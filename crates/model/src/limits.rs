@@ -13,6 +13,8 @@ pub const SPEED: [f64; 2] = [crate::edit::SPEED_MIN, crate::edit::SPEED_MAX];
 /// How much of a LUT or a look: 1 is all of it. More would be an extrapolation of a table into values it was not made for, which every
 /// other part of the chain clips in its own way.
 pub const MIX: [f32; 2] = [0.0, 1.0];
+/// Of the LUT and the look of a recording: above 1 what it does is done further.
+pub const LOOKS: [f32; 2] = [0.0, 2.0];
 /// Where a transition lies on its cut: 0 = before it, 1 = after it.
 pub const ALIGN: [f32; 2] = [0.0, 1.0];
 /// Stars; -1 is rejected.

@@ -405,7 +405,7 @@ fn pixels_are_located_where_their_trace_is() {
 fn graticules_are_complete_and_readable() {
     for id in ["rec709", "rec2020", "pq", "hlg", "display-p3"] {
         for k in SCOPES {
-            for scale in [Scale::Auto, Scale::Percent, Scale::Code10, Scale::Code8, Scale::Full10, Scale::Nits, Scale::Stops] {
+            for scale in [Scale::Auto, Scale::Percent, Scale::Ire, Scale::Code10, Scale::Code8, Scale::Full10, Scale::Nits, Scale::Stops] {
                 let g = graticule(k, &ScopeStyle { scale, ..Default::default() }, space(id), &rendering(1000.0), 400.0, 300.0);
                 assert!(g.paths.len() >= 3 && g.labels.len() >= 3, "{id} {k:?} {scale:?}");
                 assert!(g.paths.iter().flat_map(|p| &p.pts).all(|p| p[0].is_finite() && p[1].is_finite()));
@@ -483,6 +483,38 @@ fn a_histogram_does_not_outshine_the_picture() {
     let lit = i.px.iter().filter(|p| p[0].max(p[1]).max(p[2]) > 0.2).count();
     assert!((bright as f32) < (w * h) as f32 * 0.02, "{bright} of {}", w * h);
     assert!(lit as f32 > (w * h) as f32 * 0.5, "the fill is there: {lit}");
+}
+/// Full resolution: one line of a single pixel in a picture of UHD, upright or across, and one single pixel, have their trace; without it a share of the
+/// pixels stands for all of them, and the upright line is not seen. Every pixel is counted, in 8K too.
+#[test]
+fn in_full_resolution_one_line_of_a_pixel_is_seen() {
+    const AT: u32 = 2001;
+    let (w, h) = (3840u32, 2160u32);
+    let full = AnalyzeOpts { step: 1, ..Default::default() };
+    // light of the trace at the level of the line, above what the rest of the picture has
+    let seen = |o: &AnalyzeOpts, line: &dyn Fn(u32, u32) -> bool| {
+        let src = source(tex16(w, h, |x, y| if line(x, y) { [0.9; 3] } else { [0.3; 3] }), "rec709");
+        let a = run(&src, &[Scope::Waveform], o);
+        let i = picture_of(&a, Scope::Waveform, &ScopeStyle { intensity: 8.0, ..plain() }, 1024, 1000);
+        let lit = (0..1024u32).filter(|x| (95..105u32).any(|y| i.px[(y * 1024 + x) as usize][3] > 0.1)).count();
+        (lit, a.stats().unwrap_or_else(|| panic!("no numbers")))
+    };
+    let upright = |x: u32, _: u32| x == AT;
+    let (with, n) = seen(&full, &upright);
+    assert!(n.samples == (w * h) as u64 && n.luma.max > 0.89, "every pixel: {n:?}");
+    let (without, m) = seen(&AnalyzeOpts::default(), &upright);
+    assert!((1..=3).contains(&with) && without == 0 && m.luma.max < 0.31 && m.samples < n.samples / 4, "{with} columns show it with it, {without} without; {m:?}");
+    // across: in every column
+    let (with, _) = seen(&full, &|_, y| y == AT);
+    assert!(with > 900, "{with}");
+    let (_, n) = seen(&full, &|x, y| (x, y) == (AT, 77));
+    assert!(n.luma.max > 0.89, "{n:?}");
+    // 8K: the counters hold a column of one value
+    let t = gpu().main.texture(7680, 4320, fmt::RGBA16F);
+    let mut c = gpu().main.cmd("clear");
+    c.render("clear", &[Target::clear(&t, [0.5; 4])], |_| ());
+    c.commit().wait().unwrap();
+    assert_eq!(measure(&gpu().main, &source(t, "rec709"), &full).unwrap().samples, 7680 * 4320);
 }
 /// Low-pass: traces, extremes and spreads of the picture averaged over 5 x 5 places, each read from the picture as it is; what is flat and what
 /// the mean says do not move. Region and edges: only what is inside counts.

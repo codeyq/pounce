@@ -8,7 +8,8 @@
 //! leaves the engine at the right output sample. Everything runs on a grid of `Q`-frame quanta anchored at sequence sample 0, which makes
 //! the result independent of the caller's block sizes. The fixed delay before the faders lets duckers hear their key early and makes the
 //! order of tracks irrelevant. Gates and compressors may listen to another track: to its sound at [key], at the same place of the timeline, to
-//! the sample; since that lies before its own dynamics, two tracks can be each other's key.
+//! the sample; since that lies before its own dynamics, two tracks can be each other's key. A plug-in with a second input hears the same; it stands in
+//! front of [key], so that a track that it listens to is made as much earlier as the plug-in is fed earlier than it is heard (`lead`), and waits that long.
 use crate::bed::{self, Bed, PAIRS};
 use crate::dsp::dynamics::linked;
 use crate::dsp::limiter::Limiter;
@@ -124,6 +125,13 @@ pub(crate) struct TrackEngine {
     tapped: bool,
     /// It listens to another track or is listened to by one.
     together: bool,
+    /// Frames that its inserts are ahead of what plug-ins of others, which listen to it, put out; its last quanta behind the inserts, and where the newest begins.
+    lead: usize,
+    early: Vec<Block>,
+    early_at: i64,
+    newest: usize,
+    /// Its sound between the inserts and the strip, per quantum of a pass, for plug-ins of buses that listen to it.
+    wide: Vec<Block>,
     idle: bool,
     quiet: usize,
     /// Not rendered at all (muted / soloed away).
@@ -180,6 +188,11 @@ impl TrackEngine {
             taps: vec![[0.0; Q]; pass],
             tapped: false,
             together: false,
+            lead: 0,
+            early: vec![],
+            early_at: i64::MIN,
+            newest: 0,
+            wide: vec![],
             idle: true,
             quiet: 0,
             asleep: false,
@@ -194,7 +207,41 @@ impl TrackEngine {
     }
     /// Frames between a voice's output and the fader.
     fn latency(&self) -> usize {
-        self.look() + self.lim.latency() + self.chain.latency()
+        self.look() + self.lim.latency() + self.lead + self.chain.latency()
+    }
+    /// Its inserts are to be that much earlier than it needs them itself. Not in the render path.
+    fn set_lead(&mut self, frames: usize) {
+        self.lead = frames;
+        self.early = vec![Block::ZERO; if frames > 0 { frames / Q + 2 } else { 0 }];
+        (self.early_at, self.newest) = (i64::MIN, 0);
+        self.more.iter_mut().for_each(|m| m.set_lead(frames));
+    }
+    /// A quantum behind the inserts, which begins at `at`, is kept for those who listen; what it keeps back comes out.
+    fn keep(&mut self, b: Block, at: i64) -> Block {
+        let n = self.early.len();
+        if n == 0 {
+            return b;
+        }
+        self.newest = (self.newest + 1) % n;
+        self.early[self.newest] = b;
+        self.early_at = at;
+        self.early[(self.newest + n - self.lead / Q) % n]
+    }
+    /// What it sounds like behind its inserts at sample `at`, for plug-ins of others; silence where it is not made.
+    fn early(&self, at: i64) -> Block {
+        let n = self.early.len();
+        let back = (self.early_at.saturating_sub(at)).max(-1) / Q as i64;
+        if n == 0 || self.early_at == i64::MIN || self.early_at < at || back as usize >= n {
+            return Block::ZERO;
+        }
+        let of = |t: &TrackEngine| t.early[(t.newest + n - back as usize) % n];
+        if self.more.is_empty() {
+            return of(self);
+        }
+        let mut w = bed::SILENT;
+        w[0] = of(self);
+        w[1..].iter_mut().zip(&self.more).for_each(|(b, m)| *b = of(m));
+        bed::lo_ro(&w[..1 + self.more.len()])
     }
     fn settle(&self) -> usize {
         let p = &self.strip.live;
@@ -212,6 +259,8 @@ impl TrackEngine {
         self.idle = true;
         self.quiet = 0;
         self.delay.fill(Block::ZERO);
+        self.early.fill(Block::ZERO);
+        self.early_at = i64::MIN;
         self.post.reset(c0, audible);
         self.outs.reset(c0);
         self.group.reset(c0);
@@ -278,6 +327,8 @@ impl TrackEngine {
     /// warming up alone, or leaving.
     fn render(&mut self, c0: i64, nq: usize, ctx: &Ctx) {
         self.look_for_faults(c0, ctx);
+        self.chain.hush();
+        self.more.iter_mut().for_each(|m| m.chain.hush());
         for q in 0..nq {
             let c = c0 + (q * Q) as i64;
             self.sound(c, q, ctx);
@@ -298,13 +349,20 @@ impl TrackEngine {
     /// All its pairs, which are made as one or not at all.
     fn sound(&mut self, c: i64, q: usize, ctx: &Ctx) {
         if self.more.is_empty() {
-            return self.sound_one(c, q, ctx, false);
+            self.sound_one(c, q, ctx, false);
+            if let Some(w) = self.wide.get_mut(q) {
+                *w = if self.made { self.dry } else { Block::ZERO };
+            }
+            return;
         }
         let any = self.wants(c) || self.more.iter().any(|m| m.wants(c));
         self.sound_one(c, q, ctx, any);
         self.more.iter_mut().for_each(|m| m.sound_one(c, q, ctx, any));
         if self.tapped && any {
             self.taps[q] = bed::levels(&self.pairs_of(|t| &t.dry)[..1 + self.more.len()]);
+        }
+        if !self.wide.is_empty() {
+            self.wide[q] = if any { bed::lo_ro(&self.pairs_of(|t| &t.dry)[..1 + self.more.len()]) } else { Block::ZERO };
         }
     }
     /// One block of each of its pairs.
@@ -373,7 +431,7 @@ impl TrackEngine {
             self.quiet = 0;
         } else {
             self.quiet += 1;
-            if self.quiet > self.delay.len() + 4 + self.chain.settle() / Q {
+            if self.quiet > self.delay.len() + self.early.len() + 4 + self.chain.settle() / Q {
                 self.idle = true;
                 self.more.iter_mut().for_each(|m| m.idle = true);
             }
@@ -382,17 +440,20 @@ impl TrackEngine {
     /// Clips and insert effects of the quantum that is at the fader at `c`.
     fn sound_one(&mut self, c: i64, q: usize, ctx: &Ctx, anyway: bool) {
         let s = c + (self.look() + self.lim.latency()) as i64;
-        let v = s + self.chain.latency() as i64;
+        // (where its inserts are: ahead of its strip when somebody listens)
+        let h = s + self.lead as i64;
+        let v = h + self.chain.latency() as i64;
         self.active = self.voices.iter().any(|x| x.active(v));
         self.made = !self.idle || self.active || anyway;
         if !self.made {
             self.taps[q] = SILENCE;
+            self.keep(Block::ZERO, h);
             return;
         }
         if self.idle {
             self.idle = false;
             self.quiet = 0;
-            self.chain.reset(s, Time::ZERO);
+            self.chain.reset(h, Time::ZERO);
             self.strip.reset(s);
             self.lim.reset();
             self.delay.fill(Block::ZERO);
@@ -405,7 +466,8 @@ impl TrackEngine {
             }
         }
         b.sanitize();
-        self.chain.process(&mut b, s, Time::ZERO);
+        self.chain.process(&mut b, h, Time::ZERO);
+        let b = self.keep(b, h);
         self.taps[q] = if self.tapped { linked(&b) } else { SILENCE };
         self.dry = b;
     }
@@ -429,7 +491,7 @@ impl TrackEngine {
             self.quiet = 0;
         } else {
             self.quiet += 1;
-            if self.quiet > self.delay.len() + 4 + self.chain.settle() / Q {
+            if self.quiet > self.delay.len() + self.early.len() + 4 + self.chain.settle() / Q {
                 self.idle = true;
             }
         }
@@ -645,8 +707,9 @@ pub(crate) fn reads(p: &Project, s: &Sequence, only: Option<u32>, range: (i64, i
         _ => heard.sounds(t.id),
     };
     // a track that is not heard may still be what another strip ducks to, or what its gate or compressor listens to
-    let tracks = s.audio.iter().enumerate().filter(|(i, t)| audible(*i, t)).flat_map(|(_, t)| pn_model::duck::heard_by(s, t.id, &t.audio));
-    let buses = s.buses.iter().filter(|b| only.is_none() && heard.sounds(b.id)).flat_map(|b| pn_model::duck::heard_by(s, b.id, &b.audio));
+    let by = |id: Id, p: &ParamSet, fx: &[Effect]| pn_model::duck::heard_by(s, id, p).into_iter().chain(pn_model::duck::heard_by_fx(s, id, fx));
+    let tracks = s.audio.iter().enumerate().filter(|(i, t)| audible(*i, t)).flat_map(|(_, t)| by(t.id, &t.audio, &t.afx));
+    let buses = s.buses.iter().filter(|b| only.is_none() && heard.sounds(b.id)).flat_map(|b| by(b.id, &b.audio, &b.afx));
     let keys: Vec<usize> = tracks.chain(buses).collect();
     for (_, t) in s.audio.iter().enumerate().filter(|(i, t)| audible(*i, t) || !t.muted && keys.contains(i)) {
         for r in compile(p, t, rate, 0.0, 0.0) {
@@ -726,6 +789,8 @@ pub(crate) struct Engine {
     /// The latency of the buses or of the program bus changed: fade out, resync, fade in.
     resync: Option<Resync>,
     fade_in: u32,
+    /// With the next seek effects of the buses and of the main output take the latency that they need.
+    grow: bool,
     pub mix: Vec<Block>,
     /// The same with all channels, `PAIRS` blocks for each quantum, where the main output has more than two.
     pub bed: Vec<Block>,
@@ -824,14 +889,16 @@ fn only_track(s: &Sequence, i: usize) -> Sequence {
 pub(crate) type StemTap<'a> = &'a mut dyn FnMut(usize, usize, &Block);
 
 const SILENCE: [f32; Q] = [0.0; Q];
+const QUIET: Block = Block::ZERO;
 /// Marks the tracks that listen to another one, and those that are listened to, by tracks and by buses. Are there any of the first?
 fn listen(tracks: &mut [TrackEngine], graph: &Graph, old: Option<&Graph>) -> bool {
     let mut any = false;
     for i in 0..tracks.len() {
-        let by_track = tracks.iter().any(|o| !o.asleep && o.strip.listens_to(i));
+        let by_fx = tracks.iter().any(|o| !o.asleep && o.chain.listens_to(i));
+        let by_track = by_fx || tracks.iter().any(|o| !o.asleep && o.strip.listens_to(i));
         let by_bus = graph.keyed_by(i) || old.is_some_and(|g| g.keyed_by(i));
         let t = &mut tracks[i];
-        let listens = !t.asleep && t.strip.keyed().iter().any(|k| matches!(k, Some(Ear::Track(_))));
+        let listens = !t.asleep && (t.strip.keyed().iter().any(|k| matches!(k, Some(Ear::Track(_)))) || t.chain.ears().next().is_some());
         (t.tapped, t.together) = (by_track || by_bus, by_track || listens);
         any |= listens;
     }
@@ -845,8 +912,20 @@ fn render_together(tracks: &mut [TrackEngine], c0: i64, nq: usize, ctx: &Ctx) {
     }
     for q in 0..nq {
         let c = c0 + (q * Q) as i64;
-        for t in tracks.iter_mut().filter(|t| t.together && !t.asleep) {
-            t.sound(c, q, ctx);
+        for i in 0..tracks.len() {
+            if !tracks[i].together || tracks[i].asleep {
+                continue;
+            }
+            for k in 0..tracks[i].chain.len() {
+                let t = &tracks[i];
+                let Some((of, ahead)) = t.chain.ear(k) else { continue };
+                // (where the plug-in is fed: what it hears was made before, or is made in this quantum already)
+                let at = c + (t.look() + t.lim.latency() + t.lead + ahead) as i64;
+                let key = tracks.get(of).filter(|o| !o.muted && !o.asleep).map_or(Block::ZERO, |o| o.early(at));
+                tracks[i].chain.give(k, &key);
+                tracks[i].more.iter_mut().for_each(|m| m.chain.give(k, &key));
+            }
+            tracks[i].sound(c, q, ctx);
         }
         for i in 0..tracks.len() {
             if !tracks[i].together || tracks[i].asleep {
@@ -888,6 +967,7 @@ impl Engine {
             seeking: false,
             resync: None,
             fade_in: 0,
+            grow: false,
             mix: vec![Block::ZERO; pass],
             bed: vec![],
             sum: Box::new(bed::SILENT),
@@ -993,6 +1073,7 @@ impl Engine {
                 self.leaving.push(e);
             }
         }
+        self.lead(p, s, &heard, live, edge, c0);
         for i in 0..self.tracks.len() {
             let t = &s.audio[i];
             self.tracks[i].audible = self.audible(i, t, s, &heard);
@@ -1043,6 +1124,47 @@ impl Engine {
             _ => self.master = Some(Box::new(Master::new(s, self.rate))),
         }
         self.snap = Some((p.clone(), own.clone()));
+    }
+    /// Tracks that plug-ins of others listen to are made as much earlier as those are fed earlier than they are heard.
+    fn lead(&mut self, p: &Arc<Project>, s: &Sequence, heard: &Heard, live: bool, edge: f64, c0: i64) {
+        for (e, t) in self.tracks.iter_mut().zip(&s.audio) {
+            e.chain.listen(s, t.id, &t.afx);
+            e.more.iter_mut().for_each(|m| m.chain.listen(s, t.id, &t.afx));
+            let wide = s.buses.iter().any(|b| pn_model::duck::fx_hears(&b.afx, t.id));
+            if wide == e.wide.is_empty() {
+                e.wide = if wide { vec![Block::ZERO; self.pass] } else { vec![] }
+            }
+        }
+        let mut lead = vec![0; self.tracks.len()];
+        // (nobody hears themselves over others, so this ends; one quantum more, so that the order of the tracks is none)
+        for _ in 0..lead.len() {
+            for (i, e) in self.tracks.iter().enumerate() {
+                for (_, of, ahead) in e.chain.ears() {
+                    lead[of] = lead[of].max(lead[i] + ahead + Q);
+                }
+            }
+        }
+        for (i, want) in lead.into_iter().enumerate() {
+            let e = &mut self.tracks[i];
+            if e.lead == want {
+                continue;
+            }
+            if live && !e.asleep && !e.needs_seek {
+                // it begins anew at another place, as after a change of its effects
+                let mut n = TrackEngine::new(&s.audio[i], p, s, self.rate, edge, self.pass, self.rest);
+                n.chain.origin = self.origin;
+                n.more.iter_mut().for_each(|m| m.chain.origin = self.origin);
+                n.route(&s.audio[i], s, heard, c0);
+                n.chain.listen(s, s.audio[i].id, &s.audio[i].afx);
+                n.more.iter_mut().for_each(|m| m.chain.listen(s, s.audio[i].id, &s.audio[i].afx));
+                n.wide = std::mem::take(&mut e.wide);
+                n.needs_seek = true;
+                let mut old = std::mem::replace(e, n);
+                old.audible = false;
+                self.leaving.push(old);
+            }
+            self.tracks[i].set_lead(want);
+        }
     }
     fn set_graph(&mut self, s: &Sequence, heard: &Heard, live: bool) {
         let c = self.pos + self.master.as_ref().map_or(0, |m| m.latency()) as i64;
@@ -1128,6 +1250,12 @@ impl Engine {
             }
         }
         self.fade_in = 0;
+        if std::mem::take(&mut self.grow) {
+            if let Some(m) = &mut self.master {
+                m.lanes.iter_mut().for_each(|l| l.chain.grow())
+            }
+            self.graph.grow();
+        }
         let pre = self.preroll(ctx) as i64;
         self.pos = at - pre;
         let lm = self.master.as_ref().map_or(0, |m| m.latency()) as i64;
@@ -1160,6 +1288,19 @@ impl Engine {
     pub fn process(&mut self, nq: usize, ctx: &Ctx, mut stems: Option<StemTap>) {
         debug_assert!(nq <= self.pass);
         let mut done = 0;
+        // a plug-in is later than it was (there is nothing in it now): what it plays is read that much earlier from here on
+        for t in &mut self.tracks {
+            if t.chain.outgrown() || t.more.iter().any(|m| m.chain.outgrown()) {
+                t.chain.grow();
+                t.more.iter_mut().for_each(|m| m.chain.grow());
+                t.needs_seek = true;
+            }
+        }
+        if self.live && self.resync.is_none() && (self.graph.outgrown() || self.master.as_ref().is_some_and(|m| m.lanes.iter().any(|l| l.chain.outgrown()))) {
+            self.grow = true;
+            self.resync = Some(Resync { left: RESYNC_Q - self.fade_in, ..Default::default() });
+            self.fade_in = 0;
+        }
         while done < nq {
             // a resync that has faded out takes effect before the next quantum
             if self.resync.as_ref().is_some_and(|r| r.left == 0) {
@@ -1189,7 +1330,7 @@ impl Engine {
         for i in 0..self.tracks.len() {
             let needed = {
                 let t = &self.tracks[i];
-                let listens = |o: &TrackEngine| o.post.duck_source() == Some(i) || o.strip.listens_to(i);
+                let listens = |o: &TrackEngine| o.post.duck_source() == Some(i) || o.strip.listens_to(i) || o.chain.listens_to(i);
                 let listened = || self.tracks.iter().any(|o| o.audible && listens(o)) || self.graph.listens_to(i) || old.is_some_and(|g| g.listens_to(i));
                 t.audible || t.post.audible > 0.0 || !t.muted && listened()
             };
@@ -1242,10 +1383,11 @@ impl Engine {
             let (graph, mut old) = (&mut self.graph, self.graph_swap.as_mut().map(|w| &mut w.old));
             let taps = |i: usize| self.tracks.get(i).filter(|t| !t.muted && !t.asleep).map_or(&SILENCE, |t| &t.taps[q]);
             graph.push_keys(self.keys.iter().copied());
-            graph.push_taps(taps);
+            let wide = |i: usize| self.tracks.get(i).filter(|t| !t.muted && !t.asleep).and_then(|t| t.wide.get(q)).unwrap_or(&QUIET);
+            graph.push_taps(taps, wide);
             if let Some(g) = &mut old {
                 g.push_keys(self.keys.iter().copied());
-                g.push_taps(taps);
+                g.push_taps(taps, wide);
             }
             let mut to = |dest: Id, of: ChannelFormat, pair: usize, b: &Block| {
                 graph.add(dest, of, pair, b);

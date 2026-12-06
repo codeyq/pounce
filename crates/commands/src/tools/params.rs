@@ -6,7 +6,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
             desc: "Read parameters of any object. target: clip:12 (transform/composite + audio; own: name, label, speed, fades, ...), node:12/3 (node 3 of clip 12; node:12/1 = first corrector when ids are unknown use grade(op=get)), fx:88, title:12, generator:12, transition:12.head|12.tail, window:5, track:A1 (channel strip), bus:B1, send:34, group:7, master, media:7, job:5 (render job, job:0 = draft), project, timeline:3, marker:9, bin:2, still:4; or the address of one parameter: clip:12.opacity, node:12/3.gain[0], project.working. Returns non-default values; all=true returns every parameter with its range, unit and default (a track has 9 kB of them: params=[ids] picks some). at evaluates animated parameters. why=true explains where each value comes from.",
             schema: || req(obj(json!({"target": st("Address of an object or of one parameter."), "params": strs("Only these parameter ids."), "all": boolean("Include defaults and ranges."), "why": boolean("Explain where the values come from."), "at": time_s(), "timeline": tl_s()})), &["target"]), run: get }.into(),
         D { name: "param_set", title: "Set parameters", zh: "设置参数", core: true, ro: false, destr: false, idem: true, ops: &[],
-            desc: "Set parameters on one or many targets (same addresses as param_get; targets may also be a clip selector for clip transforms/audio). values: {\"position\":[100,0], \"opacity\":50, \"zoom\":1.2, \"volume\":-6, \"exposure\":0.7, \"gain\":[1.05,1,0.95,1], \"blend\":\"screen\", \"fade_in\":\"12f\"}. Relative: {\"exposure\":{\"add\":0.3}} or {\"mul\":1.1}; printer points of a node: {\"offset\":{\"points\":[1,0,-2,0]}} (red, green, blue, all; or one number for all; a point is 0.025 of density, a twelfth of a stop). null resets. {\"keys\":[{\"t\":0,\"v\":0,\"interp\":\"bezier\"}]} animates; t counts seconds from the head of the clip as it was placed, {\"at\":\"clip:12.start\"} instead of t is a time on the timeline; keys outside of what the clip shows are reported. at sets a key of a parameter that has keys (one without is refused: keyframe op=add sets the first). [100,null] leaves a component as it is; components have names: {\"gain\":{\"master\":1.2}}, {\"position\":{\"y\":40}} (one number sets both parts of a pair, so zoom and scale grow in both directions - in keys, presets and recipes too, and from a link that makes one number - and is refused for colours). speed is a factor (2 = twice as fast). Values outside of a range are brought into it and listed under clamped. {\"enabled\":false} takes a parameter out of the result (its default is used, the value is kept). Numbers may carry their unit (\"-6 dB\", \"150 %\"). Own properties of every kind are parameters too: clip name, label, note, speed, reverse, fade_in, fade_out, channel_mode; media name, rating, keywords, note, color_space, range, exposure, mode, lut, look; project working, output, drt, rate, size; timeline size, rate, start_timecode; track locked, solo, label; marker name, note, time; transition type, duration, align, enabled. Title text via target title:12 values {text,size,color:\"#ff9d33\",...}.",
+            desc: "Set parameters on one or many targets (same addresses as param_get; targets may also be a clip selector for clip transforms/audio). values: {\"position\":[100,0], \"opacity\":50, \"zoom\":1.2, \"volume\":-6, \"exposure\":0.7, \"gain\":[1.05,1,0.95,1], \"blend\":\"screen\", \"fade_in\":\"12f\"}. Relative: {\"exposure\":{\"add\":0.3}} or {\"mul\":1.1}; printer points of a node: {\"offset\":{\"points\":[1,0,-2,0]}} (red, green, blue, all; or one number for all; a point is 0.025 of density, a twelfth of a stop). null resets. {\"keys\":[{\"t\":0,\"v\":0,\"interp\":\"bezier\"}]} animates; t counts seconds from the head of the clip as it was placed, {\"at\":\"clip:12.start\"} instead of t is a time on the timeline; keys outside of what the clip shows are reported. at sets a key of a parameter that has keys (one without is refused: keyframe op=add sets the first). [100,null] leaves a component as it is; components have names: {\"gain\":{\"master\":1.2}}, {\"position\":{\"y\":40}} (one number sets both parts of a pair, so zoom and scale grow in both directions - in keys, presets and recipes too, and from a link that makes one number - and is refused for colours). speed is a factor (2 = twice as fast). contrast and saturation of a node: -100..700, 0 = as it is, -100 = none. Values outside of a range are brought into it and listed under clamped. {\"enabled\":false} takes a parameter out of the result (its default is used, the value is kept). Numbers may carry their unit (\"-6 dB\", \"150 %\"). Own properties of every kind are parameters too: clip name, label, note, speed, reverse, fade_in, fade_out, channel_mode; media name, rating, keywords, note, color_space, range, exposure, mode, lut, look; project working, output, drt, rate, size; timeline size, rate, start_timecode; track locked, solo, label; marker name, note, time; transition type, duration, align, enabled. Title text via target title:12 values {text,size,color:\"#ff9d33\",...}.",
             schema: || req(obj(json!({"target": st("Object address."), "targets": strs("Several addresses or clip selectors."), "values": free("Parameter id -> value."), "at": time_s(), "merge": boolean("Key repeats: joins the same change of the last second in one undo step."), "timeline": tl_s()})), &["values"]), run: set }.into(),
         D { name: "keyframe", title: "Keyframes", zh: "关键帧", core: false, ro: false, destr: true, idem: false, ops: &["add", "remove", "clear", "list", "move", "ease", "loop", "smooth", "edit", "scale", "reverse", "sheet", "separate", "join", "auto", "record", "policy", "expression", "modifier", "measure"],
             desc: "Keyframes of one parameter, or of a whole node. op=add(target, param, at, value, interp? linear|hold|bezier|spline|path|bounce|elastic|spring, ease? [x1,y1,x2,y2], handles? {out, in}, preset?) ; remove(at) ; clear ; without param add, remove and clear are of everything that is set in a node (target node:12/3): its values, curves (curve_shape) and windows, one step ; the curves of a node (param curve_shape) and the points of a window (param shape) have keys that hold what is there ; list ; move(at, to) ; ease(at, interp, ease, handles, or preset: back, bounce, elastic, spring and ease with _in, _out, _in_out) ; loop(mode loop|ping_pong|relative|stay, side? before|after|both) repeats them outside of their range ; smooth(at? or all keys, path?) smooth tangents. spline = a free curve per component: handles.out and handles.in are offsets in value units from this key and from the next one, ease x1 and x2 their shares of the time; path = a place moves along a curve with these handles, ease is the progress along it. Times are timeline times inside the clip. edit(edits:[{target, param, at, to?, v?, interp?, ease?, preset?, handles?, enabled?, remove?, copy?, add?}]) changes many keyframes of any parameters at once: every one is found at its time before any of them moves; copy leaves the original, add makes a new one, a null component of v stays. scale(edits:[{target, param, at}], factor, around? start|end|middle|time) brings these keyframes closer together or further apart, on frames. reverse(edits:[{target, param, at}]) plays what lies between the first and the last of them backwards, every parameter for itself; reverse(target, param) all of it. sheet(target, or targets; from?, to?) a table: a row for every moment that has a keyframe, a column for every parameter that is animated, what each of them is there and whether it has a keyframe. separate(target, param) gives every axis of a vector keyframes of its own: each is then a parameter by its name (position_x, position_y: param of every other op here; colours _r _g _b _a, crop _left ...), nothing about the value changes ; join(target, param) one list for all of them again, at all of their times (straight: between how many the axes did not go alike and are straight now). auto(on?) the mode in which a value that is set at a time (param_set with at; a person's hand at the playhead) sets a keyframe there, also the first one, of pictures, titles, effects, nodes and windows; without on: whether it is on. record(target, param, points: [[seconds, value], ...], tolerance?) a move that was played: the fewest keyframes whose lines stay within the tolerance of every point (default half a pixel, a tenth of a degree, a thousandth of the slider), in place of those between its first and last point. ; policy(target: a clip or several, mode: content (they stay on what they were set on, the usual), edges (as far from the edges of the clip), stretch (on the same part of it)) what all keyframes of a clip do when it is trimmed or gets another speed; those that come to lie outside of it are kept. expression(target, param, expr) the value is made by a formula from now on, its own value and keyframes stay (value in the formula): 50 + 20 * sin(time * 3), @clip:14.opacity / 2, 100 - 60 * @A1.level; without expr what stands there and makes; remove=true takes it away ; check=true only the value (link op=help: the language, op=list: all of them). modifier(target, param, type, params?) puts a modifier behind the value or the formula: shake, perturb, random (with a seed), follow another parameter, stretch the animation, audio level, beat, midi (file: a MIDI file); index with params changes one, with remove=true takes it away; without type and index the kinds with their arguments and those that are there. measure(target?) how loud recordings are and where their beats are, which formulas follow (done by itself when a formula is set; again after other sound came).",
@@ -537,6 +537,9 @@ pub(crate) fn current(p: &ProjectRef, seq: &SequenceRef, t: &Target, ps: &ParamS
     }
 }
 pub(crate) fn describe(s: &ParamSchema, d: &ParamDef) -> Value {
+    // (in the number that is spoken, G-52a)
+    let (spoken, kept) = (pn_model::spoken::def(s.id, d), d);
+    let d = &spoken;
     let mut o = json!({"id": d.id, "name": d.en, "name_zh": d.zh, "type": format!("{:?}", d.ty).to_lowercase(), "default": if d.ty == ParamType::Str { json!(d.choices.get(d.def[0] as usize).unwrap_or(&"")) } else { pn_model::params::value_json(d, &d.def) }, "group": d.group});
     if d.ty != ParamType::Str && d.choices.is_empty() && d.ty != ParamType::Bool {
         o["min"] = pn_model::params::num(d.min);
@@ -560,6 +563,10 @@ pub(crate) fn describe(s: &ParamSchema, d: &ParamDef) -> Value {
         })
     }
     if let Some((_, _, n)) = NOTES.iter().find(|n| n.0 == s.id && n.1 == d.id) {
+        o["note"] = json!(n)
+    }
+    // (of the definition: it speaks it itself)
+    if let Some(n) = pn_model::spoken::says(s.id, kept) {
         o["note"] = json!(n)
     }
     o
@@ -597,7 +604,6 @@ const NOTES: &[(&str, &str, &str)] = &[
     ("node", "gamma", "c to the power of 1 / gamma, after lift and gain; 1 = none"),
     ("node", "gain", "factor after lift; 1 = none; master multiplies every channel"),
     ("node", "offset", "added to the values of the node's space; 0 = none; master is added to every channel"),
-    ("node", "saturation", "factor; 1 = none"),
 ];
 fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let seq = seq_for(app, a)?;
@@ -641,7 +647,7 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 .map(|(i, d)| {
                     found.push(d.id.to_string());
                     let mut o = describe(s, d);
-                    o["value"] = if d.ty == ParamType::Str { value::shown(&of_job, d.id, json!(ps.text(d.id))) } else { value::shown(&seq, d.id, pick(pn_model::params::value_json(d, &current(&project, &seq, &t, ps, s, i, kt.unwrap_or_default())))) };
+                    o["value"] = if d.ty == ParamType::Str { value::shown(&of_job, d.id, json!(ps.text(d.id))) } else { value::shown(&seq, d.id, pick(pn_model::spoken::show_value(s.id, d, &pn_model::params::value_json(d, &current(&project, &seq, &t, ps, s, i, kt.unwrap_or_default()))))) };
                     if let Some(x) = pn_model::exact::number(ps, d).filter(|_| ps.link(d.id).is_none()) {
                         o["value"] = json!(x)
                     }
@@ -664,6 +670,7 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             return Ok(json!({"schema": s.id, "params": defs}));
         }
         let mut v = pn_model::exact::view(&ps, s, ps.to_view(s, kt));
+        pn_model::spoken::show_view(s.id, &mut v);
         // what is not set and automatic is in use too
         let found: serde_json::Map<String, Value> = s
             .defs
@@ -671,7 +678,7 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             .filter(|d| ps.is_default(d.id) || ps.is_off(d.id))
             .filter_map(|d| Some((d.id.to_string(), json!(automatic(&project, &seq, &t, d)?.value))))
             .collect();
-        for k in pn_model::duck::LISTENS.map(|x| x.0).into_iter().chain(["audio_of", "burn_track", "matte_of"].into_iter().filter(|_| s.id == "job")) {
+        for k in pn_model::duck::LISTENS.map(|x| x.0).into_iter().chain([pn_model::duck::FX_KEY]).chain(["audio_of", "burn_track", "matte_of"].into_iter().filter(|_| s.id == "job")) {
             if let Some(x) = v.get_mut(k) {
                 *x = value::shown(&of_job, k, x.take())
             }
@@ -929,9 +936,13 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                             })
                         };
                         let (add, mul) = (o.get("add").map(|x| get(x, 0.0)).transpose()?, o.get("mul").map(|x| get(x, 1.0)).transpose()?);
+                        // (of the number that is spoken, G-52a)
+                        let said = pn_model::spoken::of(s.id, k);
                         let change = |v: &mut [f32; 4]| {
+                            v.iter_mut().for_each(|c| *c = said.show32(*c));
                             v.iter_mut().zip(add.iter().flatten()).for_each(|(c, x)| *c += x);
                             v.iter_mut().zip(mul.iter().flatten()).for_each(|(c, x)| *c *= x);
+                            v.iter_mut().for_each(|c| *c = said.keep32(*c));
                         };
                         if each.is_some() && ps.split(k) {
                             // every axis as a parameter of its own, one that stands still too
@@ -976,6 +987,7 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     } else {
                         let v = placed_keys(app, &seq, t, k, v)?;
                         let v = if s.id == pn_audio::ir::KIND && k == "ir" { crate::responses::of_item(&app.project(), &v)? } else { v };
+                        let v = value::kept_of(s, k, &v);
                         value::set(ps, s, k, &v, kt, Some(of_job.as_ref().unwrap_or(&seq)))?;
                         keyed(ps, k);
                         if let (true, Target::Track(own)) = (pn_model::duck::LISTENS.iter().any(|x| x.0 == k), t) {
@@ -999,12 +1011,22 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 left.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "),
                 elsewhere(&seq, t, left[0]).unwrap_or_else(|| format!("Did you mean {}", nearest(left[0], seen.iter().flat_map(|s| s.defs.iter().map(|d| d.id))).join(", ")))
             );
+            if let Target::Fx(id) = t {
+                crate::ducking::fx_key(p, seq.id, *id)?
+            }
             if let Some(was) = draft {
                 super::render::of_draft(&was, &p.draft)
             }
         }
         Ok(())
     })?;
+    // what these numbers are, where the file keeps others (G-52a)
+    let mut info = info;
+    let nodes = targets.iter().any(|t| matches!(t, Target::Node(..)));
+    let said: serde_json::Map<String, Value> = vals.keys().filter(|_| nodes).filter_map(|k| Some((k.clone(), json!(pn_model::spoken::says("node", schemas::node().def(k)?)?)))).collect();
+    if !said.is_empty() {
+        info["numbers"] = json!(said)
+    }
     Ok(info.into())
 }
 /// The address of a target, as it is written.
@@ -1099,6 +1121,12 @@ fn edit_keys(app: &App, a: &Args) -> Result<Out> {
             }
             let act = |ps: &mut ParamSet, s: SchemaRef, param: &str, i: usize, edits: &[&Edit]| -> Result<()> {
                 let d = &s.defs[i];
+                // values and handles in the number that is spoken (G-52a)
+                let said = pn_model::spoken::of(s.id, param);
+                edits.iter().for_each(|e| value::factor_like(s, param, &e.raw));
+                let kept: Vec<Edit> = edits.iter().map(|e| Edit { at: e.at, to: e.to, raw: pn_model::spoken::keep_json(said, &e.raw) }).collect();
+                let edits: Vec<&Edit> = kept.iter().collect();
+                let edits = &edits[..];
                 let before = ps.clone();
                 let mut old: Vec<Keyframe> = ps.keys(param).map(|k| k.to_vec()).unwrap_or_default();
                 for e in edits.iter().filter(|e| e.raw["add"].as_bool() == Some(true)) {
@@ -1335,7 +1363,7 @@ fn keyframe(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             known |= s.find(&param).is_some();
             Ok(if s.find(&param).is_some() && !crate::applies::of_other_half(&seq, &t, s, &param) {
                 let mut v = ps.to_view(s, None);
-                v[&param].take()
+                pn_model::spoken::show_json(pn_model::spoken::of(s.id, &param), &v[&param].take())
             } else {
                 Value::Null
             })
@@ -1365,6 +1393,9 @@ fn keyframe(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             crate::applies::check(p, &seq, &t, &param)?
         }
         let mut act = |ps: &mut ParamSet, s: SchemaRef, param: &str, i: usize, op: &str, handles: Option<&Value>| -> Result<()> {
+            // (handles are steps of the number that is spoken)
+            let handles = handles.map(|h| pn_model::spoken::keep_json(pn_model::spoken::of(s.id, param), &json!({"handles": h}))["handles"].clone());
+            let handles = handles.as_ref();
             match op {
                 "separate" => ps.separate(s, param)?,
                 "join" => straight += ps.unite(s, param)?,
@@ -1374,7 +1405,7 @@ fn keyframe(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                     let now = current(&project, &seq, &t, ps, s, i, k);
                     ps.add_key(s, param, Keyframe::vec(k, now))?;
                     if let Some(v) = a.get("value").map(|v| v.get("v").unwrap_or(v)).or(a.get("v")).or(a.get("vec")) {
-                        value::set(ps, s, param, v, Some(k), Some(&seq))?
+                        value::set(ps, s, param, &value::kept_of(s, param, v), Some(k), Some(&seq))?
                     }
                     if op == "add" && (interp.is_some() || ease.is_some() || handles.is_some() || preset.is_some()) {
                         ease_key(ps, s, param, k, tol, interp, ease, handles, preset)?
@@ -1704,7 +1735,7 @@ fn fx(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                         ensure!(single, "values: a stack of {} effects has its own; set one of them with param_set(target=fx:<id>)", stack.len());
                         for (k, x) in v {
                             let item = if kind == pn_audio::ir::KIND && k == "ir" { Some(crate::responses::of_item(p, x)?) } else { None };
-                            value::set(&mut e.params, s, k, item.as_ref().unwrap_or(x), None, None)?
+                            value::set(&mut e.params, s, k, item.as_ref().unwrap_or(x), None, p.seq(sid).map(|q| &**q))?
                         }
                     }
                     draft.push(e)
@@ -1712,7 +1743,10 @@ fn fx(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 for (k, e) in draft.into_iter().enumerate() {
                     let id = e.id;
                     match put_fx(p, sid, t, e, audio, index.map(|i| (i, k))) {
-                        Ok(()) => out.push(format!("fx:{id}")),
+                        Ok(()) => {
+                            crate::ducking::fx_key(p, sid, id)?;
+                            out.push(format!("fx:{id}"))
+                        }
                         Err(e) => {
                             left.push(e);
                             break;

@@ -99,7 +99,12 @@ fn around(plan: &Plan, l: &Layer, p: &Prepared) -> Option<Steady> {
         return None;
     }
     // what of it the picture holds, of which eye, and how it is turned against the world, as its file says
-    let sphere = l.media.as_ref().and_then(|m| m.sphere(l.clip.stream)).filter(|_| kind != 3).unwrap_or_default();
+    // (of a timeline inside: what it shows, of VR180 the half in front; as its plan says, which is the content of the layer and in its key)
+    let inside = || match &l.content {
+        Content::Nested(n) if l.clip.kind == ClipKind::Compound && n.seq.vr180 => pn_model::around::Sphere::parse("half_equirect"),
+        _ => None,
+    };
+    let sphere = l.media.as_ref().and_then(|m| m.sphere(l.clip.stream)).or_else(inside).filter(|_| kind != 3).unwrap_or_default();
     let pose = sphere.pose;
     let turn = looks(v.f(s, cv::LOOK_YAW, lt) as f64, v.f(s, cv::LOOK_PITCH, lt) as f64, v.f(s, cv::LOOK_ROLL, lt) as f64);
     // (the file's directions are the world's turned back by its pose: yaw and pitch counter-clockwise, roll clockwise; `looks` turns to the right, up
@@ -109,6 +114,13 @@ fn around(plan: &Plan, l: &Layer, p: &Prepared) -> Option<Steady> {
     let frame = plan.seq.width.max(1) as f64 / plan.seq.height.max(1) as f64;
     let [top, bottom, left, right] = sphere.cut;
     let span = [(1.0 - left - right).max(1e-3), (1.0 - top - bottom).max(1e-3)];
+    // a fisheye: half of the angle that its circle sees, and how far its rim is from its middle across and down, of the picture of its eye
+    let fish = (sphere.kind == "fisheye").then(|| {
+        let halves = if matches!(sphere.eyes, pn_model::around::Eyes::LeftRight | pn_model::around::Eyes::RightLeft) { [2.0, 1.0] } else if sphere.eyes == pn_model::around::Eyes::One { [1.0, 1.0] } else { [1.0, 2.0] };
+        let (pw, ph) = (p.sw.max(1e-6) / halves[0], p.sh.max(1e-6) / halves[1]);
+        let d = pw.min(ph);
+        ((sphere.lens * 0.5).to_radians(), [0.5 * d / pw, 0.5 * d / ph])
+    });
     let right_eye = (plan.opts.eye == 2) != l.clip.video.b(s, cv::SWAP_EYES, lt);
     use pn_model::around::Eyes;
     let part = match (sphere.eyes, right_eye) {
@@ -122,11 +134,19 @@ fn around(plan: &Plan, l: &Layer, p: &Prepared) -> Option<Steady> {
     // a plane as wide as it is seen to be, of the shape of the picture
     let own = p.sw.max(1e-6) / p.sh.max(1e-6);
     // (as the shader reads its columns: the share across and where it begins, the share down; where that begins, the plane; the eye, the kind)
-    let c = Mat3([span[0], top, part, left, 1.0 / wide, 0.0, span[1], own / wide, kind as f64]);
+    let c = match fish {
+        None => Mat3([span[0], top, part, left, 1.0 / wide, 0.0, span[1], own / wide, kind as f64]),
+        // (its middle where the part begins, its rim as the share; the angle in the place that is spare)
+        Some((a, r)) => Mat3([r[0], 0.5, part, 0.5, 1.0 / wide, a, r[1], own / wide, kind as f64]),
+    };
+    // of a timeline of VR180 the picture is the half in front: radians across it
+    let before = if kind != 1 { Mat3::diag(if plan.seq.vr180 { std::f64::consts::PI } else { std::f64::consts::TAU }, 1.0, 1.0) } else { before };
     let turn = if kind == 3 { looks(v.f(s, cv::LOOK_YAW, lt) as f64, v.f(s, cv::LOOK_PITCH, lt) as f64, -v.f(s, cv::LOOK_ROLL, lt) as f64).inverse() } else { turn };
     // pictures of the source on one of the layer, across and down
     let degrees = v.f(s, cv::LOOK_FOV, lt) as f64;
     let halves = if part > 0.0 { 2.0 } else { 1.0 };
+    // (a fisheye as the part of everything around that holds as much of it per picture)
+    let span = fish.map_or(span, |(a, r)| [2.0 * a / (std::f64::consts::TAU * 2.0 * r[0]), 2.0 * a / (std::f64::consts::PI * 2.0 * r[1])]);
     let rate = match kind {
         1 => (wide / std::f64::consts::TAU / span[0]) * (wide / frame / std::f64::consts::PI / span[1]) * halves,
         3 => (360.0 / degrees) * (180.0 / (degrees / own)),

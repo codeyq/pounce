@@ -52,6 +52,7 @@ impl Plug {
             params: self.p.params(),
             presets: programs.chain(files).collect(),
             instrument: self.p.instrument(),
+            keyed: self.p.keyed(),
         }
         .tidy()
     }
@@ -60,6 +61,7 @@ impl Plug {
         &mut self,
         l: &mut [f32],
         r: &mut [f32],
+        key: wire::Key,
         events: &[Event],
         changes: &mut Vec<(u32, u32, f32)>,
         notes: &mut Vec<(u32, u8, u8, f32)>,
@@ -74,7 +76,7 @@ impl Plug {
             }
         }
         notes.sort_by_key(|n| n.0);
-        self.p.process(l, r, changes, notes)
+        self.p.process_keyed(l, r, key, changes, notes)
     }
     fn flush(&mut self) -> Result<()> {
         self.p.process(&mut [], &mut [], &[], &[])
@@ -148,7 +150,7 @@ enum Msg<'a> {
 }
 fn serve(mut s: UnixStream, with: &mut dyn FnMut(Msg) -> Result<Vec<u8>>) -> Result<()> {
     let (mut buf, mut out) = (vec![], Vec::with_capacity(8 * wire::HOP));
-    let (mut events, mut l, mut r): (Vec<Event>, Vec<f32>, Vec<f32>) = (vec![], vec![], vec![]);
+    let (mut events, mut l, mut r, mut k): (Vec<Event>, Vec<f32>, Vec<f32>, [Vec<f32>; 2]) = Default::default();
     let (mut changes, mut notes) = (Vec::with_capacity(wire::EVENTS), Vec::with_capacity(wire::EVENTS));
     loop {
         let Ok(kind) = wire::receive(&mut s, &mut buf) else { return Ok(()) };
@@ -167,14 +169,34 @@ fn serve(mut s: UnixStream, with: &mut dyn FnMut(Msg) -> Result<Vec<u8>>) -> Res
                     out = serde_json::to_vec(&m.classes())?;
                 }
                 wire::PROCESS => {
-                    wire::unpack(&buf, &mut events, &mut l, &mut r)?;
+                    wire::unpack(&buf, &mut events, &mut l, &mut r, &mut k)?;
                     let n = l.len();
                     ensure!(n > 0 && n <= wire::HOP, "bad block");
-                    with(Msg::Process(&mut |p| p.process(&mut l, &mut r, &events, &mut changes, &mut notes)))?;
+                    let mut moves = false;
+                    with(Msg::Process(&mut |p| {
+                        let key = (!k[0].is_empty()).then(|| [&k[0][..], &k[1][..]]);
+                        p.process(&mut l, &mut r, key, &events, &mut changes, &mut notes)?;
+                        moves = p.p.latency_changed();
+                        Ok(())
+                    }))?;
                     for v in l.iter().chain(&r) {
                         out.extend((if v.is_finite() { *v } else { 0.0 }).to_le_bytes());
                     }
                     ensure!(l.iter().chain(&r).all(|v| v.is_finite()), "it produces numbers that are none");
+                    if moves {
+                        out.extend([0; 4]);
+                    }
+                }
+                wire::LATE => {
+                    let mut n = 0;
+                    with(Msg::Process(&mut |p| {
+                        // (deactivated and activated: then it may be asked, as the SDK says)
+                        p.p.reset();
+                        p.p.latency_changed();
+                        n = p.p.latency();
+                        Ok(())
+                    }))?;
+                    out.extend(n.to_le_bytes());
                 }
                 wire::RESET => {
                     with(Msg::Process(&mut |p| {

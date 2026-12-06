@@ -112,7 +112,7 @@ fn the_sidecar_of_another_photo_stays() {
 /// A JPEG with a packet of XMP in it, as cameras and other programs write them.
 fn with_xmp(d: &Desk, name: &str, inside: &str) -> PathBuf {
     let px = (0..64 * 48).map(|i| [(i % 64) as f32 / 64.0, 0.4, 0.3, 1.0]).collect();
-    let j = pn_media::encode_said(Image { w: 64, h: 48, px, color_space: "srgb".into() }, ImageFormat::Jpeg, 1.0, Some(&Default::default())).unwrap();
+    let j = pn_media::encode_said(Image { w: 64, h: 48, px, color_space: "srgb".into() }, ImageFormat::Jpeg, 1.0, Some(&Default::default()), None).unwrap();
     let x = format!(r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">{inside}</rdf:Description></rdf:RDF></x:xmpmeta>"#);
     let seg = [b"http://ns.adobe.com/xap/1.0/\0", x.as_bytes()].concat();
     let p = d.dir.join(name);

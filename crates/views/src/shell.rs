@@ -83,6 +83,10 @@ struct Cinema {
     /// Time of the last pointer motion.
     moved: f64,
 }
+/// Panels in which pictures and signals are judged (2.19).
+fn judged(p: PanelId) -> bool {
+    matches!(p, PanelId::Viewer | PanelId::Scopes | PanelId::Nodes | PanelId::Shots)
+}
 fn clamp(v: f32, a: f32, b: f32) -> f32 {
     v.round().clamp(a, b.max(a))
 }
@@ -160,6 +164,8 @@ impl Shell {
         let w = ui.waker();
         e.background.listen(move || w.wake());
         let w = ui.waker();
+        e.health.on_change(move || w.wake());
+        let w = ui.waker();
         self.s.app.activity.listen(move || w.wake());
         self.s.agent.set_waker(ui.waker());
         self.s.files.set_waker(ui.waker());
@@ -209,6 +215,8 @@ impl Shell {
         crate::history::frame(&mut self.s, ui);
         crate::notes::frame(&mut self.s, ui);
         crate::diagnostics::frame(&mut self.s, ui);
+        crate::updates::frame(&mut self.s, ui);
+        crate::guide::frame(&mut self.s, ui);
         self.host.serve(&mut self.s, &mut self.panels, ui);
         verbs::update(&mut self.s, ui);
         let playing = self.s.f.playing || self.s.app.engine.source.is_playing();
@@ -315,7 +323,10 @@ impl Shell {
         ui.pop_scope();
         ui.focus_place(bottom, |ui| ui.focus_group(Id::new("bottom.bar"), |ui| self.bars.bottom(&mut self.s, ui, bottom)));
         ui.node(Id::new("bottom.bar"), "bottom", bottom, Role::Group, tr("bar.bottom").text, |_| {});
-        let v = self.s.win.rect_of(PanelId::Viewer);
+        // (beside photos neither over the photo nor over the strip, which is pressed all the time: over its header)
+        let strip = self.s.win.rect_of(PanelId::Shots).filter(|_| page == Page::Photo);
+        let low = strip.map_or(bottom.y, |r| r.y + dim::HEADER + 12.0);
+        let v = self.s.win.rect_of(PanelId::Viewer).map(|v| rect(v.x, v.y, v.w, low - v.y));
         ui.set_toast_anchor(v);
     }
     /// The subject of the session and the toolkit's are one (G-07).
@@ -464,6 +475,8 @@ impl Shell {
             overview,
         } = &mut self.panels;
         let s = &mut self.s;
+        // what pictures and signals are judged beside looks the same in every theme
+        let window = judged(p).then(|| ui.picture_look());
         match p {
             PanelId::Browser => {
                 let v = match d {
@@ -482,6 +495,8 @@ impl Shell {
                 viewer.ui(ui, s, v);
                 overview.ui(ui, s, over);
             }
+            PanelId::Viewer if d == "PH2" && crate::photo_card::on(ui, s) => crate::photo_card::ui(ui, s, r),
+            PanelId::Inspector if d == "PH3" && crate::photo_card::on(ui, s) => crate::photo_card::side(ui, s, r),
             PanelId::Viewer => viewer.ui(ui, s, r),
             PanelId::Inspector if d == "PH3" => crate::photo_desk::ui(ui, s, scopes, r),
             PanelId::Inspector => inspector.ui(ui, s, r, if d == "CO5" { Width::Wide } else { Width::Narrow }),
@@ -497,6 +512,7 @@ impl Shell {
             PanelId::History => history.ui(ui, s, r),
             PanelId::Assemble => assemble.ui(ui, s, r),
         }
+        window.into_iter().for_each(|w| ui.put_look(w));
         self.panel_menu(ui, p, r, d);
     }
     /// Right press on a panel header (C-20).
@@ -933,7 +949,7 @@ impl Shell {
         let o = WindowOpts { kind: WindowKind::Display(d), title, ..Default::default() };
         let w = ui.window("cinema", &o, |ui| {
             let r = ui.screen();
-            self.cinema(ui, r)
+            ui.beside_pictures(|ui| self.cinema(ui, r))
         });
         if w.closed {
             verbs::view::set_cinema(&mut self.s, ui, false);
@@ -970,7 +986,8 @@ impl Shell {
             let o = WindowOpts { title: tr("second.title").text.into(), size: vec2(960.0, 600.0), min: vec2(480.0, 320.0), ..Default::default() };
             let w = ui.window("second", &o, |ui| {
                 let r = ui.screen();
-                self.second(ui, r, &mut layout)
+                // beside a picture, or signals
+                if matches!(layout, Second::Media | Second::Mixer) { self.second(ui, r, &mut layout) } else { ui.beside_pictures(|ui| self.second(ui, r, &mut layout)) }
             });
             displays::set_layout(ui, &mut self.s, layout);
             if w.closed {
@@ -981,7 +998,7 @@ impl Shell {
         }
         if self.s.overlays.timecode {
             let o = WindowOpts { title: tr("viewer.timecode").text.into(), size: vec2(320.0, 110.0), min: vec2(180.0, 64.0), ..Default::default() };
-            let w = ui.window("timecode", &o, |ui| crate::viewer::overlay::timecode(ui, &self.s));
+            let w = ui.window("timecode", &o, |ui| ui.beside_pictures(|ui| crate::viewer::overlay::timecode(ui, &self.s)));
             if w.closed {
                 self.s.overlays.timecode = false;
             }
@@ -1011,7 +1028,7 @@ impl Shell {
             let o = WindowOpts { title: p.name().text.into(), size: vec2(420.0, 600.0), min: vec2(280.0, 220.0), ..Default::default() };
             let w = ui.window(&format!("float.{}", p.id()), &o, |ui| {
                 let r = ui.screen();
-                self.float(ui, r, p)
+                if judged(p) { ui.beside_pictures(|ui| self.float(ui, r, p)) } else { self.float(ui, r, p) }
             });
             if w.closed || w.inner == Some(true) {
                 layout::float(ui, p, false);

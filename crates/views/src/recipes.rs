@@ -161,7 +161,7 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
         s.win.recipes.asked = None;
         return;
     }
-    let of = Arc::as_ptr(&s.f.p.story) as usize;
+    let of = crate::number::number(&s.f.p.story);
     if s.win.recipes.asked.is_none_or(|a| a.0 != of || a.1.elapsed().as_secs() >= 2) {
         s.win.recipes.asked = Some((of, Instant::now()));
         ask(s, ui, json!({"op": "list"}));

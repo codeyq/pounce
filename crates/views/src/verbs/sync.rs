@@ -18,6 +18,7 @@ pub const STRINGS: &[Entry] = &[
     ("sync.in", "In points", "入点"),
     ("sync.out", "Out points", "出点"),
     ("sync.marker", "Markers", "标记"),
+    ("sync.clap", "Clap of the slate", "场记板打板"),
     ("sync.start", "Beginnings", "起点"),
     ("sync.offset", "By hand", "手动"),
     ("sync.marker_name", "Name of the marker", "标记名称"),
@@ -39,7 +40,7 @@ pub const STRINGS: &[Entry] = &[
     ("sync.in_place", "Nothing had to move", "无需移动"),
     ("sync.more", "{n} more", "另有 {n} 个"),
 ];
-const METHODS: [&str; 8] = ["auto", "waveform", "timecode", "in", "out", "marker", "start", "offset"];
+const METHODS: [&str; 9] = ["auto", "waveform", "timecode", "clap", "in", "out", "marker", "start", "offset"];
 const NAMES: [&str; 4] = ["camera", "file", "reel", "number"];
 /// What is brought onto one clock.
 #[derive(Clone)]
@@ -194,6 +195,7 @@ impl Pop {
             let how = tr(match x["method"].as_str().unwrap_or("") {
                 "waveform" => "sync.waveform",
                 "timecode" => "sync.timecode",
+                "clap" => "sync.clap",
                 "in" => "sync.in",
                 "out" => "sync.out",
                 "marker" => "sync.marker",
@@ -268,6 +270,7 @@ fn body(s: &mut Session, ui: &mut Ui, p: &mut Pop) {
         "auto" => "sync.auto",
         "waveform" => "sync.waveform",
         "timecode" => "sync.timecode",
+        "clap" => "sync.clap",
         "in" => "sync.in",
         "out" => "sync.out",
         "marker" => "sync.marker",

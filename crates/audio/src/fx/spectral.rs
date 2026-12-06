@@ -103,6 +103,10 @@ pub(super) struct Denoiser {
 }
 /// Frames between the direct sound and what counts as late reverberation (about 53 ms).
 const LATE: usize = 5;
+/// Share of the power that is no room where nobody speaks any more, and where somebody does; how far a room is taken down then (dB).
+const SILENT: f32 = 0.02;
+const SPOKEN: f32 = 0.1;
+const WITHIN: f32 = 4.0;
 #[derive(Clone, Copy)]
 pub(super) struct DenoiseParams {
     /// Largest attenuation in dB.
@@ -117,7 +121,7 @@ pub(super) struct DenoiseParams {
     pub learned: bool,
     /// Without a profile: forget the noise estimate only very slowly.
     pub steady: bool,
-    /// 0..1 suppression of late reverberation.
+    /// 0..1 suppression of late reverberation (with `tail`: how far down it is taken).
     pub room: f32,
     /// What a room does: its reverberation time (seconds for 60 dB), and how far down it is taken at most (dB).
     pub decay: f32,
@@ -228,7 +232,8 @@ impl Denoiser {
         let bias = 10f32.powf(p.bias / 10.0);
         let learned = if p.learned { self.fixed.as_deref() } else { None };
         const XI: f32 = 31.623;
-        let (mut e_in, mut e_out) = (1e-12f32, 1e-12f32);
+        let keep = if p.tail > 0.0 { 0.8 } else { 0.96 };
+        let (mut e_in, mut e_out, mut spoken) = (1e-12f32, 1e-12f32, 0.0f32);
         for k in 0..=half {
             let j = (n - k) % n;
             let y = 0.5 * (self.re[k] * self.re[k] + self.im[k] * self.im[k] + self.re[j] * self.re[j] + self.im[j] * self.im[j]);
@@ -262,7 +267,7 @@ impl Denoiser {
             if room > 0.0 {
                 let over = if p.tail > 0.0 {
                     // what was said a moment ago goes on in the room (Lebart, Boucher, Denbigh, Acta Acustica 87, 2001: a decay of white noise)
-                    self.late[k] = rho * self.late[k] + (1.0 - rho) * p.tail * room * self.past[slot][k];
+                    self.late[k] = rho * self.late[k] + (1.0 - rho) * p.tail * self.past[slot][k];
                     self.past[slot][k] = (self.smooth[k] - self.late[k]).max(0.0);
                     1.0
                 } else {
@@ -275,12 +280,20 @@ impl Denoiser {
             }
             // decision directed Wiener gain
             let gamma = (y / noise.max(1e-12)).min(1e4);
-            let xi = (0.96 * self.prior[k] + 0.04 * (gamma - 1.0).max(0.0)).max(1e-3);
+            let xi = (keep * self.prior[k] + (1.0 - keep) * (gamma - 1.0).max(0.0)).max(1e-3);
             let w = xi / (1.0 + xi);
             self.prior[k] = w * w * gamma;
-            self.gain[k] = w.max(floor);
+            // (what is taken for a room leaves the power of what is said, not less)
+            self.gain[k] = if p.tail > 0.0 { w.sqrt() } else { w }.max(floor);
             e_in += y;
             e_out += y * self.gain[k] * self.gain[k];
+            spoken += y * w;
+        }
+        if p.tail > 0.0 {
+            // where somebody speaks hardly anything is turned down: the voice hides the room, and the ends of words are as weak as what the room says of their beginnings
+            let said = ((spoken / e_in - SILENT) / (SPOKEN - SILENT)).clamp(0.0, 1.0);
+            let least = floor.powf(1.0 - said) * 10f32.powf(-WITHIN * room / 20.0).max(floor).powf(said);
+            self.gain[..=half].iter_mut().for_each(|g| *g = g.max(least));
         }
         // musical noise (after Esch and Vary): where hardly anything but noise is left, the gain is that of a wider part of the spectrum, so that no single
         // peak of the noise stands alone

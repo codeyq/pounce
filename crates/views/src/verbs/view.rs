@@ -45,7 +45,7 @@ pub const STRINGS: &[Entry] = &[
     ("view.size", "Interface size {v}", "界面大小 {v}"),
 ];
 /// Commands that only the interface itself posts (actions of messages).
-pub const HIDDEN: &[CmdDef] = &[cmd("undo.goToIt", "Go to it", "转到").hidden(), cmd("result.show", "Show", "显示").hidden(), cmd("gpu.show", "Graphics", "显卡").hidden(), cmd("library.undo", "Undo", "撤销").hidden(), cmd("job.show", "Show in Finder", "在访达中显示").hidden(), cmd("notes.show", "Repairs", "修复").hidden(), cmd("notes.refused", "Refused file", "无法打开的文件").hidden(), cmd("notes.read", "Differences from a file", "与文件的不同").hidden(), cmd("suggestion.take", "Apply", "应用").hidden(), cmd("settings.back", "Undo", "撤销").hidden(), cmd("ingest.back", "Undo", "撤销").hidden(), cmd("workspace.back", "Undo", "撤销").hidden(), cmd("media.showCard", "Show files", "显示文件").hidden(), cmd("unsaved.show", "Work that is in no file", "未存储的改动").hidden()];
+pub const HIDDEN: &[CmdDef] = &[cmd("undo.goToIt", "Go to it", "转到").hidden(), cmd("result.show", "Show", "显示").hidden(), cmd("gpu.show", "Graphics", "显卡").hidden(), cmd("health.show", "This Mac", "本机状态").hidden(), cmd("library.undo", "Undo", "撤销").hidden(), cmd("job.show", "Show in Finder", "在访达中显示").hidden(), cmd("notes.show", "Repairs", "修复").hidden(), cmd("notes.refused", "Refused file", "无法打开的文件").hidden(), cmd("notes.read", "Differences from a file", "与文件的不同").hidden(), cmd("suggestion.take", "Apply", "应用").hidden(), cmd("settings.back", "Undo", "撤销").hidden(), cmd("ingest.back", "Undo", "撤销").hidden(), cmd("workspace.back", "Undo", "撤销").hidden(), cmd("media.showCard", "Show files", "显示文件").hidden(), cmd("unsaved.show", "Work that is in no file", "未存储的改动").hidden()];
 
 /// The persistent states of GT-6 by command id.
 pub fn toggle<'a>(s: &'a mut Session, id: &str) -> Option<&'a mut bool> {
@@ -67,6 +67,7 @@ pub fn toggle<'a>(s: &'a mut Session, id: &str) -> Option<&'a mut bool> {
         "viewer.node" => &mut s.viewer.node,
         // of the viewer that is driven
         "viewer.annotations" => &mut o.annotations,
+        "viewer.seen" => &mut o.seen,
         "viewer.safe" => o.safe_of(axis),
         "viewer.guides" => o.guides_of(axis),
         "viewer.rulers" => o.rulers_of(axis),
@@ -77,6 +78,7 @@ pub fn toggle<'a>(s: &'a mut Session, id: &str) -> Option<&'a mut bool> {
         "viewer.peaking" => &mut o.peaking,
         "viewer.zebra" => &mut o.zebra,
         "viewer.gamut" => &mut o.gamut,
+        "viewer.proof" => &mut s.viewer.proofed,
         "viewer.limits" => &mut o.limits,
         "viewer.controls" => &mut o.controls,
         "viewer.data" => &mut o.data,
@@ -100,11 +102,12 @@ pub const CLUSTER: [&str; 12] = [
 ];
 /// The same on the Photo page: ways to look at photos. What is on the other pages too is at its place there, the others are beside it.
 pub const PHOTO_CLUSTER: [(&str, usize); 6] = [("viewer.lightbox", 5), ("viewer.tiles", 6), ("viewer.compare", 7), ("viewer.bypass", 8), ("viewer.key", 9), ("viewer.limits", 10)];
-pub const OVERLAYS: [&str; 16] = [
+pub const OVERLAYS: [&str; 18] = [
     "viewer.synced",
     "toggle.gang",
     "viewer.timecode",
     "viewer.annotations",
+    "viewer.seen",
     "viewer.safe",
     "viewer.guides",
     "viewer.rulers",
@@ -114,6 +117,7 @@ pub const OVERLAYS: [&str; 16] = [
     "viewer.peaking",
     "viewer.zebra",
     "viewer.gamut",
+    "viewer.proof",
     "viewer.limits",
     "viewer.controls",
     "viewer.data",
@@ -152,6 +156,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     for (id, c) in CHANNEL_IDS.into_iter().zip(CHANNELS) {
         ui.cmds.set_on(id, s.viewer.channel == c);
     }
+    ui.cmds.enable("viewer.proof", if s.seq().is_some_and(|q| q.album) { Ok(()) } else { Err(tr("day.not_album").text) });
     let node = crate::viewer::shown_node(s).is_some();
     ui.cmds.set_on("viewer.node", s.viewer.node && node);
     ui.cmds.enable("viewer.node", if node { Ok(()) } else { Err(tr("grade.choose_nodes").text) });
@@ -247,6 +252,8 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         }
         if id == "viewer.compare" && s.toggles.compare {
             s.viewer.tiles = Default::default();
+            // (a comparison has no handles: the crop by hand of a photo ends, its crop stays)
+            crate::photo_crop::end(ui, s);
         }
         ui.repaint();
         return true;
@@ -325,6 +332,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         }
         "way.clear" => crate::awake::way::clear(s, ui),
         "gpu.show" => s.win.pop = Some(crate::win::Pop::Gpu),
+        "health.show" => s.win.pop = Some(crate::win::Pop::Health),
         "library.undo" => _ = super::taken::restore(s, ui),
         "result.show" => super::answer::show(s, ui),
         "view.verticalLayout" => {
@@ -417,6 +425,7 @@ pub fn cache_found(s: &mut Session, ui: &mut Ui, agreed: bool, dir: PathBuf, fou
     let folder = dir.to_string_lossy();
     s.win.ask.push_back(Ask {
         key: "cache",
+        secret: String::new(),
         title: trf("view.clear_title", &[("folder", &folder)]),
         body: trf("view.clear_body", &[("n", &crate::status::bytes(n.bytes)), ("kept", &crate::status::bytes(n.kept))]),
         safe: tr("ui.cancel").text.into(),

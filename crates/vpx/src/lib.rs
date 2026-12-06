@@ -19,10 +19,12 @@ pub struct Settings {
     pub constant: i32,
     pub b_frames: i32,
     pub threads: i32,
+    pub live: i32,
 }
 unsafe extern "C" {
     pub fn pn_vpx_open(s: *const Settings, why: *mut i32) -> *mut c_void;
     pub fn pn_vpx_send(e: *mut c_void, y: *const u8, u: *const u8, v: *const u8, y_stride: i32, c_stride: i32, pts: i64) -> i32;
+    pub fn pn_vpx_live(e: *mut c_void, y: *const u8, u: *const u8, v: *const u8, y_stride: i32, c_stride: i32, pts: i64, lasts: i32, key: i32) -> i32;
     pub fn pn_vpx_unit(e: *mut c_void, data: *mut *const u8, n: *mut usize, pts: *mut i64, key: *mut i32) -> i32;
     pub fn pn_vpx_close(e: *mut c_void);
 }

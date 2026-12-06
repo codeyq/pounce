@@ -32,7 +32,7 @@ pub fn copy_range(p: &Project, seq: Id, a: Time, b: Time, tracks: &[Id]) -> Resu
         return Ok(None);
     }
     let first = part.seq(seq).and_then(|s| inside.iter().filter_map(|c| s.clip(*c)).map(|c| c.start).min()).unwrap_or(a);
-    let mut load = Payload::parse(&copied(&part, seq, &inside, true)?)?;
+    let mut load = Payload::parse(&copied(&part, seq, &inside, true)?, &part)?;
     (load.lead, load.span) = (first - a, b - a);
-    Ok(Some(serde_json::to_value(load)?))
+    Ok(Some(load.value(&part)?))
 }

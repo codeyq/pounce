@@ -16,6 +16,7 @@ pn-vision.workspace = true
 pn-audio.workspace = true
 pn-render.workspace = true
 pn-interchange.workspace = true
+pn-live.workspace = true
 arc-swap.workspace = true
 parking_lot.workspace = true
 crossbeam-channel.workspace = true
@@ -23,3 +24,6 @@ bytemuck.workspace = true
 half.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+[dev-dependencies]
+# pictures of the page are decoded as a browser does (tests/live_monitor.rs)
+filmcraft-vp9.workspace = true

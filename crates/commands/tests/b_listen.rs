@@ -182,6 +182,8 @@ fn every_place_that_opens_an_input_is_known() {
         ("engine/src/capture.rs", "Recorder::open(", 2),
         // device op=timecode mode=chase source=ltc
         ("engine/src/chase.rs", "Input::open(", 1),
+        // capture op=live_grade action=hear: the input that the person named, by the person alone (doors::person)
+        ("engine/src/live_in.rs", "Recorder::open(", 1),
         ("engine/src/takes.rs", "Recorder::open(", 1),
         ("media/src/imp/eye.rs", "AVCaptureDeviceInput", 1),
         ("media/src/imp/eye.rs", "AVCaptureSession", 1),

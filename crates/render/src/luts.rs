@@ -9,6 +9,24 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
+/// Stands between the path of a camera profile and the light of the photo that it is for: it has another table for every light.
+const LIGHT: char = '\u{1f}';
+/// What the store calls a LUT of a recording: a camera profile by the temperature that the recording has, in steps of 10 mired.
+pub fn for_light<'a>(id: &'a str, m: Option<&pn_model::MediaItem>) -> std::borrow::Cow<'a, str> {
+    if id.starts_with("builtin:") || !pn_color::dcp::is(id) {
+        return id.into();
+    }
+    let says = |m: &pn_model::MediaItem| match m.decode.raw.kelvin {
+        0 => m.info.meta.get("raw.kelvin").and_then(|k| k.parse::<f64>().ok()).filter(|k| *k >= 1000.0),
+        k => Some(k as f64),
+    };
+    let mired = 1e5 / m.and_then(says).unwrap_or(pn_color::dcp::KELVIN);
+    format!("{id}{LIGHT}{}", mired.round() as u32 * 10).into()
+}
+/// The file behind a name of the store.
+fn file_of(id: &str) -> &Path {
+    Path::new(id.split(LIGHT).next().unwrap_or(id))
+}
 struct Entry {
     lut: Arc<Lut>,
     tex: Tex,
@@ -24,7 +42,7 @@ struct Slot {
 #[derive(Default)]
 pub struct LutStore {
     m: Mutex<HashMap<String, Slot>>,
-    dummy: OnceLock<Tex>,
+    dummy: pn_gpu::Kept<Tex>,
     asked: AtomicU64,
     held: AtomicUsize,
 }
@@ -48,7 +66,10 @@ impl LutStore {
     fn load(id: &str) -> Result<Lut> {
         match id.strip_prefix("builtin:") {
             Some(b) => pn_color::looks::builtin(b).with_context(|| format!("no built-in LUT '{b}'")),
-            None => Lut::load(Path::new(id)),
+            None => match id.split_once(LIGHT) {
+                Some((p, mired)) => pn_color::dcp::table(Path::new(p), 1e6 / mired.parse::<f64>().unwrap_or(180.0).max(1.0)),
+                None => Lut::load(Path::new(id)),
+            },
         }
     }
     /// The next picture is of what the files hold then: somebody asked for it, and was perhaps told that they changed.
@@ -74,13 +95,13 @@ impl LutStore {
                 match &s.of {
                     Ok(e) => {
                         s.asked = asked;
-                        match crate::identity::held_by(Path::new(id), again) {
+                        match crate::identity::held_by(file_of(id), again) {
                             // one that went away is not shown as it was, but in a render that began with it
                             0 => self.held.load(Ordering::Acquire) == 0,
                             now => now != e.file,
                         }
                     }
-                    Err(_) => Path::new(id).exists() && !many && (again || rand_retry()),
+                    Err(_) => file_of(id).exists() && !many && (again || rand_retry()),
                 }
             }
         };
@@ -88,7 +109,7 @@ impl LutStore {
             // reading a file takes long: nobody else waits for it
             drop(m);
             // (what the folder said before it was read: one that is written to meanwhile is read again)
-            let stamp = if file { crate::identity::held_by(Path::new(id), true) } else { 0 };
+            let stamp = if file { crate::identity::held_by(file_of(id), true) } else { 0 };
             let of = Self::load(id)
                 .map(|l| {
                     let (size, texels) = l.texels();
@@ -104,7 +125,7 @@ impl LutStore {
         if let (Some(h), Some(s)) = (&held, m.get(id)) {
             let of = s.of.as_ref().map(|e| (e.lut.clone(), e.tex.clone())).map_err(Clone::clone);
             if let Ok(e) = &s.of {
-                h.name_as(Path::new(id), e.file)
+                h.name_as(file_of(id), e.file)
             }
             h.luts.lock().entry(id.into()).or_insert(of);
         }
@@ -112,6 +133,15 @@ impl LutStore {
             Some(Ok(e)) => Ok(f(e)),
             Some(Err(e)) => bail!("{e}"),
             None => bail!("LUT missing"),
+        }
+    }
+    /// The GPU was made anew: so are the textures of what was read.
+    pub(crate) fn renew(&self) {
+        for s in self.m.lock().values_mut() {
+            if let Ok(e) = &mut s.of {
+                let (size, texels) = e.lut.texels();
+                e.tex = gpu().main.texture3d(size, &texels)
+            }
         }
     }
     /// What `lut3` in color.metal samples; the same texture for everybody.

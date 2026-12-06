@@ -163,13 +163,18 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
         ui.relayout();
     }
     reopen(s, ui);
+    for (what, why) in s.tasks.untold() {
+        s.refused(ui, "photo", Some(&what), &why)
+    }
     crate::settings_presets::frame(s, ui);
     crate::recipes::frame(s, ui);
     crate::plugs::frame(s, ui);
+    crate::nets::frame(s, ui);
     crate::macros::frame(s, ui);
     crate::surfaces::frame(s, ui);
     crate::outside::frame(s, ui);
     crate::render_presets::frame(s, ui);
+    crate::hand_over::frame(s, ui);
     crate::browser::preset_files::frame(s, ui);
     crate::posters::frame(s, ui);
     crate::leave::step(s, ui);
@@ -223,6 +228,8 @@ fn renders(s: &mut Session, ui: &mut Ui) {
     let working = live > 0 || s.tasks.running() > 0;
     let agents = s.app.activity.running() > 0 || s.agent.lively();
     ui.plat.busy(working || agents, working);
+    let e = &s.app.engine;
+    ui.plat.stay_lit(e.playback.is_playing() || e.source.is_playing(), e.capture.busy());
 }
 // ------------------------------------------------------------------ system panels
 fn panels(s: &mut Session, ui: &mut Ui) {
@@ -357,6 +364,8 @@ fn seal(s: &mut Session, ui: &mut Ui) {
     let plain = o.json["plain_states"].as_u64().filter(|n| *n > 0).map_or(String::new(), |n| format!("\n{}", trf("seal.plain", &[("n", &n.to_string())])));
     s.win.ask.push_back(Ask {
         key: "seal",
+        // (the code opens the project anywhere: the person's alone, as `project op=seal` gives it)
+        secret: code.clone(),
         title: trf("seal.title", &[("name", &s.f.p.name)]),
         body: format!("{}\n{code}{plain}", tr("seal.body").text),
         safe: tr("seal.copy").text.into(),
@@ -382,6 +391,7 @@ fn refresh(s: &mut Session, ui: &mut Ui, prefer: Option<&str>) {
     if o.json["done"] == false {
         s.win.ask.push_back(Ask {
             key: "merge",
+            secret: String::new(),
             title: tr("merge.both").text.into(),
             body: conflicts(&o.json["conflicts"]),
             safe: tr("merge.mine").text.into(),
@@ -405,6 +415,7 @@ fn merge(s: &mut Session, ui: &mut Ui, base: &Path, other: &Path, prefer: Option
         let (b1, o1, b2, o2) = (base.to_path_buf(), other.to_path_buf(), base.to_path_buf(), other.to_path_buf());
         s.win.ask.push_back(Ask {
             key: "merge",
+            secret: String::new(),
             title: tr("merge.both").text.into(),
             body: conflicts(&o.json["conflicts"]),
             safe: tr("merge.mine").text.into(),
@@ -426,7 +437,8 @@ fn short(p: &Path) -> String {
 fn event(s: &mut Session, ui: &mut Ui, e: FileEvent) {
     let person = |t: ToastKind, text: String| Toast::new(t, text);
     match e {
-        FileEvent::Opened(_) => {
+        FileEvent::Opened(path) => {
+            crate::notes::opened(s, &path);
             s.open = true;
             s.files.read_only = std::mem::take(&mut s.win.read_only_next) || s.app.engine.doc.reading();
             s.win.elsewhere = None;
@@ -467,6 +479,7 @@ fn event(s: &mut Session, ui: &mut Ui, e: FileEvent) {
             let (a, b) = (path.clone(), path);
             s.win.ask.push_back(Ask {
                 key: "newer",
+                secret: String::new(),
                 title: trf("doc.newer_title", &[("name", &name)]),
                 body: trf("doc.newer_body", &[("list", &list)]),
                 safe: tr("doc.open_read_only").text.into(),
@@ -481,6 +494,10 @@ fn event(s: &mut Session, ui: &mut Ui, e: FileEvent) {
         }
         FileEvent::OpenFailed { path, reason, older } => {
             s.win.read_only_next = false;
+            // (locked, and its key is not in this keychain: the person types its recovery code)
+            if crate::notes::locked(s, &path, &reason) {
+                return ui.repaint();
+            }
             if let Some(t) = crate::notes::refused(s, &path, &reason, older) {
                 return s.toast(ui, t);
             }
@@ -598,7 +615,7 @@ pub fn open_files(s: &mut Session, ui: &mut Ui, paths: Vec<PathBuf>) {
 /// The blocking question that is first in line (C-15).
 pub fn questions(s: &mut Session, ui: &mut Ui) {
     let Some(a) = s.win.ask.front() else { return };
-    let q = Question::new(a.key, &a.title, &a.body, a.safe.as_str(), a.proceed.as_str());
+    let q = Question::new(a.key, &a.title, &a.body, a.safe.as_str(), a.proceed.as_str()).secret(&a.secret);
     let r = match a.cancel {
         Some(_) => q.ask(ui, tr("ui.cancel").text),
         None => match q.show(ui) {
@@ -735,9 +752,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "app.settings" => inspect(s, ui, Obj::App),
         "app.manual" => return crate::manual::run(s, ui, id),
         "app.guide" => return crate::guide::run(s, ui, id),
+        "app.updates" | "app.releasePage" | "app.skipRelease" => return crate::updates::run(s, ui, id),
         id if id.starts_with("workspace.") => return crate::workspaces::run(s, ui, id),
         id if id.starts_with("macro.") => return crate::macros::run(s, ui, id),
-        "capture.record" => return crate::outside::run(s, ui, id),
+        "capture.record" | crate::outside::LIVE => return crate::outside::run(s, ui, id),
         id if id.starts_with("surface.") || id == "connections.show" => return crate::surfaces::run(s, ui, id),
         "timecode.show" => {
             s.win.pop = Some(crate::win::Pop::Timecode);

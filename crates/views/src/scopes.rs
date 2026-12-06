@@ -39,6 +39,7 @@ pub const STRINGS: &[Entry] = &[
     ("scopes.scale", "Scale", "标尺"),
     ("scopes.scale_auto", "Output signal", "输出信号"),
     ("scopes.percent", "%", "%"),
+    ("scopes.ire", "IRE", "IRE"),
     ("scopes.code10", "10-bit code", "10 位码值"),
     ("scopes.code8", "8-bit code", "8 位码值"),
     ("scopes.full10", "10-bit full range", "10 位全范围"),
@@ -51,6 +52,7 @@ pub const STRINGS: &[Entry] = &[
     ("scopes.fill", "Coloured diagram", "彩色色度图"),
     ("scopes.remove_line", "Remove line", "移除参考线"),
     ("scopes.low_pass", "Low-pass", "低通滤波"),
+    ("scopes.full", "Full resolution", "全分辨率"),
     ("scopes.focus", "Qualifier focus", "限定器焦点"),
     ("scopes.graticule", "Graticule", "刻度线"),
     ("scopes.grat_all", "All lines", "全部"),
@@ -159,10 +161,16 @@ pub struct Setup {
     pub graticule: Lines,
     /// Waveforms, parades and vectorscopes without the noise.
     pub low_pass: bool,
+    /// Every pixel is measured, not a share of them.
+    pub full: bool,
     /// Where the pixel under the pointer, or what an eyedropper takes, lies in every scope.
     pub focus: bool,
     /// Of every place: magnification across and up, where the left and upper edges are in fractions of the whole.
     pub zoom: Vec<[f32; 4]>,
+    /// The scale where it is one that 0.4.x does not know (it reads the whole setup strictly, and these settings are shared): `scale` says `percent`
+    /// to it then (`keep`, `setup`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale_05: Option<Scale>,
 }
 impl Default for Setup {
     fn default() -> Self {
@@ -189,17 +197,36 @@ impl Default for Setup {
             lines: vec![0.0, 1.0],
             graticule: Lines::All,
             low_pass: false,
+            full: false,
             focus: true,
             zoom: vec![],
+            scale_05: None,
         }
     }
 }
 const KEY: &str = "scopes";
 pub fn setup(ui: &Ui) -> Setup {
-    ui.persist.get(KEY).and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default()
+    ui.persist.get(KEY).and_then(|t| read(t)).unwrap_or_default()
+}
+/// A setup as it is kept, and as it is read back.
+fn read(t: &str) -> Option<Setup> {
+    let mut s: Setup = serde_json::from_str(t).ok()?;
+    // (where 0.4.x chose another scale since, it says so in `scale`)
+    if let Some(x) = s.scale_05.take().filter(|_| s.scale == Scale::Percent) {
+        s.scale = x
+    }
+    Some(s)
+}
+fn kept(s: &Setup) -> Option<String> {
+    let mut s = s.clone();
+    s.scale_05 = None;
+    if s.scale == Scale::Ire {
+        (s.scale, s.scale_05) = (Scale::Percent, Some(Scale::Ire))
+    }
+    serde_json::to_string(&s).ok()
 }
 fn keep(ui: &mut Ui, s: &Setup) {
-    if let Ok(t) = serde_json::to_string(s) {
+    if let Some(t) = kept(s) {
         ui.persist.set(KEY, t);
         ui.repaint();
     }
@@ -342,6 +369,8 @@ pub struct Scopes {
     gpu: Rc<RefCell<Gpu>>,
     cells: [Cell; MOST],
     stats: Option<(u64, ScopeStats)>,
+    /// The moment they are of.
+    of: pn_base::Time,
     probe: Option<Probe>,
     raw: Option<String>,
     set: Setup,
@@ -419,6 +448,9 @@ impl Scopes {
         let frame = Self::frame(s);
         let src = frame.as_ref().map(|f| crate::viewer::picture::shot_of(f, &s.f.p.color));
         let kinds: Vec<Scope> = set.cells[..n].to_vec();
+        if set.full {
+            s.viewer.fine = 120
+        }
         self.record(ui, s, frame.as_deref(), src.as_ref(), &kinds, set);
         let at = cells(&kinds, body);
         ui.draw.rect(body, ui.theme.line_gap);
@@ -449,11 +481,11 @@ impl Scopes {
             if wants && self.stats.as_ref().is_none_or(|x| x.0 != f.serial) && g.of.as_ref().is_some_and(|o| o.0 == f.serial) {
                 let plain = g.made.iter().find(|m| !m.1 && m.0.contains(&Scope::Histogram));
                 if let Some(x) = plain.and_then(|m| m.2.stats()) {
-                    self.stats = Some((f.serial, x));
+                    (self.stats, self.of) = (Some((f.serial, x)), f.t);
                 }
             }
         }
-        let opts = AnalyzeOpts { min_luma: set.bright_only.then_some(0.05), roi: self.part, ..Default::default() };
+        let opts = AnalyzeOpts { min_luma: set.bright_only.then_some(0.05), roi: self.part, step: set.full as u32, ..Default::default() };
         let lut = crate::viewer::monitor_lut(ui, s, "scopes");
         let key = (f.serial, f.tex.width() as u64 | (f.tex.height() as u64) << 32, key_sets, opts.clone(), lut.as_ref().map(|l| l.0.id()));
         let hover = s.pick.hover.filter(|_| set.focus).map(|h| ((h.x * f.tex.width() as f32) as u32, (h.y * f.tex.height() as f32) as u32));
@@ -559,7 +591,9 @@ impl Scopes {
         if self.bare {
             // a photo has nothing below black and above white: they lie at the sides
             let (a, n) = ((cell.view.x / plot.w as f64) as f32, (1.0 / cell.view.zx) as f32);
-            st.range = [a, a + n]
+            // (an HDR photo: up to the brightest that one can be, with a line at white)
+            let k = if src.space.tf == pn_color::Transfer::Pq { pn_color::nits_to_pq(pn_color::HLG_PEAK) as f32 } else { 1.0 };
+            st.range = [a * k, (a + n) * k]
         }
         let key = GratKey { kind, style: st, space: src.space, rendering: src.rendering, w: plot.w, h: plot.h, lines: set.graticule };
         let grat = match &cell.grat {
@@ -624,7 +658,9 @@ impl Scopes {
             self.hue(ui, s, kind, &st, plot, r, src, serial);
         }
         if self.bare {
-            lamps(ui, s, r, self.stats.as_ref().map(|x| &x.1))
+            // (while a slider is dragged those of the picture before; never those of another photo)
+            let mine = s.clip_under_playhead().is_some_and(|c| c.contains(self.of));
+            lamps(ui, s, r, self.stats.as_ref().filter(|_| mine).map(|x| &x.1))
         } else if let Some((_, x)) = self.stats.as_ref().filter(|x| x.0 == serial || s.f.playing) {
             match kind {
                 Scope::Histogram => clips(ui, plot, x),
@@ -810,6 +846,7 @@ fn intensity(ui: &mut Ui, r: Rect, v: &mut f32) {
 pub fn value_text(scale: Scale, src: &Source, v: f32) -> String {
     let nits = matches!(src.space.tf, pn_color::Transfer::Pq);
     match scale {
+        Scale::Ire => num!("{:.1} IRE", v * 100.0),
         Scale::Code10 => format!("{:.0}", 64.0 + 876.0 * v),
         Scale::Code8 => format!("{:.0}", 16.0 + 219.0 * v),
         Scale::Full10 => format!("{:.0}", 1023.0 * v),
@@ -1084,5 +1121,22 @@ mod tests {
         let t = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Setup>(&t).unwrap(), s);
         assert_eq!(serde_json::from_str::<Setup>("{}").unwrap(), Setup::default());
+    }
+    /// A scale that 0.4.x does not know is kept where it reads nothing (it would take the whole setup for broken, and these settings are shared); it
+    /// comes back here, unless 0.4.x chose another one since.
+    #[test]
+    fn a_scale_that_04_does_not_know_is_kept_beside() {
+        let then = ["auto", "percent", "code10", "code8", "full10", "nits", "stops"];
+        for scale in [Scale::Ire, Scale::Nits, Scale::Percent] {
+            let s = Setup { scale, count: 4, ..Default::default() };
+            let t = kept(&s).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+            assert!(then.contains(&v["scale"].as_str().unwrap()), "0.4.1 reads {t}");
+            assert_eq!(read(&t).unwrap(), s);
+            // 0.4.x chose another one, and kept what it does not know
+            let mut v = v.clone();
+            v["scale"] = serde_json::json!("nits");
+            assert_eq!(read(&v.to_string()).unwrap().scale, Scale::Nits);
+        }
     }
 }

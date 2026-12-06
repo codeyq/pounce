@@ -97,6 +97,7 @@ impl ExportSettings {
                 store_provider: p.text("store_provider").into(),
                 store_title: p.text("store_title").into(),
                 store_textless: on("store_textless"),
+                encrypt: on("encrypt"),
             },
             color_space: p.text("color_space").into(),
             target: p.text("target").into(),
@@ -128,6 +129,8 @@ impl ExportSettings {
             timecode_track: on("timecode_track"),
             faststart: on("faststart"),
             damaged: parse(p, "damaged")?,
+            refuse_missing: on("refuse_missing"),
+            eyes: parse(p, "eyes")?,
             peak_nits: num(p, "peak_nits"),
             metadata,
             use_proxies: on("use_proxies"),
@@ -164,6 +167,8 @@ impl ExportSettings {
             passthrough: on("passthrough"),
             dynamic_hdr: parse(p, "dynamic_hdr")?,
             dynamic_hdr_file: p.text("dynamic_hdr_file").into(),
+            credentials: on("credentials"),
+            credentials_name: p.text("credentials_name").into(),
             max_cll: num(p, "max_cll"),
             max_fall: num(p, "max_fall"),
             master_max: num(p, "master_max"),
@@ -219,6 +224,7 @@ impl ExportSettings {
         set("store_provider", json!(self.dcp.store_provider));
         set("store_title", json!(self.dcp.store_title));
         set("store_textless", json!(self.dcp.store_textless));
+        set("encrypt", json!(self.dcp.encrypt));
         set("color_space", json!(self.color_space));
         set("target", json!(self.target));
         set("full_range", json!(self.full_range));
@@ -252,6 +258,8 @@ impl ExportSettings {
         set("use_proxies", json!(self.use_proxies));
         set("use_kept", json!(self.use_kept));
         set("damaged", json!(self.damaged));
+        set("refuse_missing", json!(self.refuse_missing));
+        set("eyes", json!(self.eyes));
         set("audio_file", json!(self.audio_file));
         set("audio_of", json!(self.audio_of));
         for (id, v) in [
@@ -284,6 +292,8 @@ impl ExportSettings {
             ("passthrough", json!(self.passthrough)),
             ("dynamic_hdr", json!(self.dynamic_hdr)),
             ("dynamic_hdr_file", json!(self.dynamic_hdr_file)),
+            ("credentials", json!(self.credentials)),
+            ("credentials_name", json!(self.credentials_name)),
             ("max_cll", json!(self.max_cll)),
             ("max_fall", json!(self.max_fall)),
             ("master_max", json!(self.master_max)),
@@ -413,6 +423,10 @@ impl ExportSettings {
         }
         (self.loudness_lufs.is_some()).then(|| format!("loudness is not yet brought to a target in {name}; switch it off, or choose stereo"))
     }
+    /// Subtitles go into the movie as CEA-608 and CEA-708 (packages have their own).
+    pub fn closed_captions(&self) -> bool {
+        self.kind == Kind::Movie && self.embed_subtitles && self.embed_as == crate::export::EmbedAs::ClosedCaptions && !self.dcp.on() && !self.dcp.imf()
+    }
     /// What is wrong with a movie of which every frame is shown once at another rate.
     fn pace_problem(&self, seq: &Sequence) -> Option<String> {
         let to = self.rate.filter(|r| self.rate_change == RateChange::Frames && *r != seq.rate)?;
@@ -454,6 +468,9 @@ impl ExportSettings {
         let dcp = ws.dcp.clone().map(|d| pn_media::DcpPackage { font_data: Some(Default::default()), ..d });
         let ws = pn_media::WriterSettings { dcp, ..ws };
         out.extend(pn_media::dcp_problem(&ws));
+        if self.dcp.encrypt && self.dcp.dcp_standard == crate::export::DcpStandard::Interop {
+            out.push("an encrypted package is of SMPTE: choose that standard".into());
+        }
         if self.sample_rate != 48000 {
             out.push(format!("a DCP has sound of 48 kHz here, not {} Hz: choose 48000", self.sample_rate));
         }
@@ -585,11 +602,22 @@ impl ExportSettings {
             out.push("HDR10: MaxFALL cannot be above MaxCLL, nor the black of the mastering display above its peak".into());
         }
         out.extend(self.dynamic_problem(ext));
+        // (a movie that is copied into, and one of several files, is bound in other ways)
+        if self.credentials && (self.kind != Kind::Movie || !matches!(ext, "mov" | "mp4" | "m4v") || self.patch || self.codec.is_mxf()) {
+            out.push("content credentials are written into .mov and .mp4 movies that are rendered whole: choose one, or switch credentials off".into());
+        }
         if !self.cover.is_empty() && !abs_path(&self.cover).is_file() {
             out.push(format!("the cover {} is not there", self.cover));
         }
         out.extend(crate::export::individual::burn_problems(self));
-        if self.kind == Kind::Movie && self.embed_subtitles && matches!(ext, "webm" | "m3u8") {
+        if self.closed_captions() {
+            out.extend(pn_media::captions_problem(ext, &pn_media::WriterSettings { rate: self.rate.unwrap_or(seq.rate), ..self.coding() }));
+            out.extend(crate::subtitles::unsaid(seq));
+            if self.patch {
+                out.push("pictures are put into a movie without closed captions; choose subtitle tracks, or render the whole movie".into());
+            }
+        }
+        if self.kind == Kind::Movie && self.embed_subtitles && !self.closed_captions() && matches!(ext, "webm" | "m3u8") {
             out.push("WebM and HLS get their subtitles beside them: choose sidecar, or a .mkv or .mp4 file".into());
         }
         if self.kind == Kind::Movie && self.embed_subtitles && self.embed_as == crate::export::EmbedAs::Webvtt && !matches!(ext, "mp4" | "m4v" | "mkv") {
@@ -823,13 +851,8 @@ pub fn start_timecode(seq: &Sequence, frame: i64, rate: FrameRate) -> Option<(i6
     if rate == seq.rate {
         return Some((n, drop));
     }
-    let label = seq.rate.timecode(n, drop);
-    let (head, ff) = label.split_at(label.rfind([':', ';'])?);
-    let ff: i64 = ff[1..].parse().ok()?;
-    let drop = drop && drops(rate);
-    let to = ff * rate.nominal() / seq.rate.nominal().max(1);
-    let (n, _) = rate.parse_timecode(&format!("{head}{}{to:02}", if drop { ';' } else { ':' }))?;
-    Some((n, drop))
+    let to = drop && drops(rate);
+    Some((seq.rate.same_timecode(n, drop, rate, to)?, to))
 }
 pub fn codec_name(c: VideoCodec) -> &'static str {
     use VideoCodec::*;
@@ -1041,6 +1064,9 @@ pub fn cut(j: &RenderJob, s: &Sequence) -> i64 {
 /// What the timeline of a job is now that it was not when the job got its range, as kinds of `Finding`, with a number of frames: "behind" (nothing is left of
 /// the range), "cut" (that many are not there any more), "longer" (the job was the whole, and that many are not in it).
 pub fn length(j: &RenderJob, s: &Sequence) -> Option<(&'static str, i64)> {
+    if j.photos.is_some() {
+        return None;
+    }
     let more = s.frame_count() - j.mark_out.map_or(0, |b| s.rate.to_frame(b - Time(1)) + 1);
     match cut(j, s) {
         n if behind(j, s) => Some(("behind", n)),
@@ -1108,6 +1134,9 @@ pub fn replaces(path: &Path, j: &RenderJob, p: &ProjectRef, s: &SequenceRef) -> 
 }
 /// A file that a job would replace: the file itself, or of an image sequence its first, middle or last frame.
 pub fn existing(j: &RenderJob, p: &Project, s: &Sequence) -> Option<PathBuf> {
+    if j.photos.is_some() {
+        return None;
+    }
     let path = output_path(j, p, s);
     let set = ExportSettings::from_params(&j.params).ok()?;
     if set.mode == Mode::Individual {
@@ -1122,7 +1151,8 @@ pub fn existing(j: &RenderJob, p: &Project, s: &Sequence) -> Option<PathBuf> {
     [a, (a + b) / 2, b - 1].into_iter().map(|n| frame_path(&path, n)).find(|f| f.exists())
 }
 fn claim(p: &Project, j: &RenderJob) -> Option<crate::export::Claim> {
-    let s = sequence(p, j)?;
+    // (a job of photos names its files when it runs)
+    let s = sequence(p, j).filter(|_| j.photos.is_none())?;
     let set = ExportSettings::from_params(&j.params).ok()?;
     Some(crate::export::Claim::of(&output_path(j, p, s), set.kind, range(j, s).unwrap_or_default()))
 }
@@ -1138,7 +1168,7 @@ pub fn clashes(p: &Project) -> std::collections::HashMap<Id, Id> {
 }
 /// Gives a job a file name that neither the disk nor another job of the queue has ("{timeline} 2"), and remembers the name that was taken.
 pub fn make_unique(p: &Project, j: &mut RenderJob) -> bool {
-    let Some(s) = sequence(p, j).cloned() else { return false };
+    let Some(s) = sequence(p, j).filter(|_| j.photos.is_none()).cloned() else { return false };
     let taken = |j: &RenderJob| same_file(p, j).is_some() || existing(j, p, &s).is_some();
     let Some(was) = taken(j).then(|| output_path(j, p, &s)) else { return false };
     let text = j.params.text("file_name");
@@ -1163,7 +1193,7 @@ pub fn make_unique(p: &Project, j: &mut RenderJob) -> bool {
 }
 /// The name that a job would have if it had not been taken.
 pub fn renamed<'a>(p: &Project, j: &'a RenderJob) -> Option<&'a str> {
-    let s = sequence(p, j).filter(|_| !j.renamed.is_empty())?;
+    let s = sequence(p, j).filter(|_| !j.renamed.is_empty() && j.photos.is_none())?;
     let n = file_stem_of(j, p, s);
     let n = n.rsplit('/').next()?.strip_prefix(file_stem(&j.renamed))?.strip_prefix(' ')?;
     (!n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())).then_some(&*j.renamed)
@@ -1200,7 +1230,7 @@ pub enum Level {
 #[derive(Clone, Debug, Serialize)]
 pub struct Finding {
     /// settings, offline, forbidden, replaced, short, broken, missing, grown, gaps, gamut, loudness, true_peak, space, exists, same, shape, proxies, empty, range, place, stabilisation, mask, lut,
-    /// font, colour, effect, keys, compound, sync, heard, seen, ducking, behind, cut, longer, depth, chapters, ocio, rate, size (of an animation, measured); verify, verified: of the file that was written.
+    /// network, font, colour, effect, keys, compound, sync, heard, seen, ducking, behind, cut, longer, depth, chapters, ocio, rate, size (of an animation, measured); verify, verified: of the file that was written.
     pub kind: &'static str,
     pub level: Level,
     /// For people and agents: what, why, next step.
@@ -1320,6 +1350,10 @@ pub fn quick_check(p: &Project, j: &RenderJob) -> Vec<Finding> {
     let Some(s) = sequence(p, j) else {
         return vec![Finding::new("empty", Level::Error, "there is no timeline to render; create one".into())];
     };
+    // (what keeps photos from being written is asked by whoever writes them)
+    if j.photos.is_some() {
+        return out;
+    }
     let set = match ExportSettings::from_params(&j.params) {
         Ok(x) => x,
         Err(e) => return vec![Finding::new("settings", Level::Error, format!("{e:#}"))],
@@ -1455,7 +1489,11 @@ pub fn quick_check(p: &Project, j: &RenderJob) -> Vec<Finding> {
             out.push(Finding::new("shape", Level::Info, format!("{w} × {h} has another shape than the timeline ({} × {}): {how}", s.width, s.height)));
         }
     }
-    out.extend(crate::needs::findings(p, s, a, b, set.kind != Kind::AudioOnly, set.color_space.is_empty()));
+    let mut needs = crate::needs::findings(p, s, a, b, set.kind != Kind::AudioOnly, set.color_space.is_empty());
+    if set.refuse_missing {
+        crate::needs::refuse(&mut needs)
+    }
+    out.extend(needs);
     let path = output_path(j, p, s);
     if let Some(why) = no_place(&path) {
         out.push(Finding::new("place", Level::Error, why));
@@ -1493,8 +1531,8 @@ pub fn gone(p: &Project, s: &Sequence, set: &ExportSettings, (a, b): (Time, Time
     if let Some(what) = alone::parse(&set.audio_of).filter(|w| *w != alone::Of::Main) {
         alone::solo(&mut q, what);
         // what is not heard at all need not be there
-        let (heard, ears) = (Heard::of(&q), |id: Id, p: &ParamSet| duck::heard_by(s, id, p));
-        let keys: Vec<usize> = q.audio.iter().filter(|t| heard.sounds(t.id)).flat_map(|t| ears(t.id, &t.audio)).chain(q.buses.iter().filter(|b| heard.sounds(b.id)).flat_map(|b| ears(b.id, &b.audio))).collect();
+        let (heard, ears) = (Heard::of(&q), |id: Id, p: &ParamSet, fx: &[pn_model::Effect]| duck::heard_by(s, id, p).into_iter().chain(duck::heard_by_fx(s, id, fx)).collect::<Vec<_>>());
+        let keys: Vec<usize> = q.audio.iter().filter(|t| heard.sounds(t.id)).flat_map(|t| ears(t.id, &t.audio, &t.afx)).chain(q.buses.iter().filter(|b| heard.sounds(b.id)).flat_map(|b| ears(b.id, &b.audio, &b.afx))).collect();
         for i in 0..q.audio.len() {
             let t = &mut q.audio[i];
             let needed = heard.sounds(t.id) || keys.contains(&i) && !t.muted;

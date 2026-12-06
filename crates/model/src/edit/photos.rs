@@ -1,7 +1,7 @@
 //! A photo has one edit, the same in all albums: what is done to it in one of them is done to it in the others, whatever came by to do it. A photo is a media item, so a
 //! second copy (which is to go its own way) is an item of its own, of the same file. What is of an album is where a photo lies in it and whether it was rejected there.
 //! A photo that left its last album is kept as it was developed (`MediaItem::photo`), and is there again when it comes back.
-use super::refit::clip_into;
+use super::refit::{clip_into, clip_into_by_frame, crop_fills};
 use super::shared::numbered;
 use crate::*;
 use pn_base::*;
@@ -17,7 +17,7 @@ fn is_photo(p: &Project, c: &Clip) -> bool {
 /// The edit of a photo: everything of its clip that is not of its place in an album.
 macro_rules! edit {
     ($c:expr) => {
-        (&$c.grade_off, &$c.shared, &$c.group, &$c.input, &$c.burn, &$c.video, &$c.fx, &$c.trims, &$c.stabilization)
+        (&$c.grade_off, &$c.shared, &$c.group, &$c.input, &$c.burn, &$c.video, &$c.fx, &$c.trims, &$c.stabilization, &$c.by_frame)
     };
 }
 fn same_grade(a: &Option<Arc<Grade>>, b: &Option<Arc<Grade>>) -> bool {
@@ -34,7 +34,7 @@ fn same(a: &Clip, b: &Clip) -> bool {
 /// A clip with the edit of another one.
 fn with(c: &Clip, o: &Clip) -> Clip {
     let o = o.clone();
-    Clip { grade: o.grade, versions: o.versions, grade_off: o.grade_off, shared: o.shared, group: o.group, input: o.input, burn: o.burn, video: o.video, fx: o.fx, trims: o.trims, stabilization: o.stabilization, ..c.clone() }
+    Clip { grade: o.grade, versions: o.versions, grade_off: o.grade_off, shared: o.shared, group: o.group, input: o.input, burn: o.burn, video: o.video, fx: o.fx, trims: o.trims, stabilization: o.stabilization, by_frame: o.by_frame, ..c.clone() }
 }
 /// An edit without the numbers that its nodes and effects have: they are of one clip and say nothing.
 fn plain(c: &Clip) -> Clip {
@@ -69,6 +69,80 @@ fn own_numbers(p: &mut Project, c: &mut Clip, old: &Clip) {
         crate::links::follow_copy(&o, c)
     }
 }
+/// A photo that comes into a film comes as it is developed: in an album, or as it was when it left the last one. A clip that has something of its own (a split, a copy, a paste)
+/// keeps it, and so does one that was there before.
+fn into_films(before: &Project, p: &mut Project) {
+    let films: Vec<SequenceRef> = p.sequences.values().filter(|q| !q.album && !before.sequences.get(&q.id).is_some_and(|b| Arc::ptr_eq(b, q))).cloned().collect();
+    for q in films {
+        let old = before.sequences.get(&q.id);
+        let fresh = |c: &Clip| is_photo(p, c) && c.grade.is_none() && c.fx.is_empty() && c.group == 0 && old.is_none_or(|o| o.clip(c.id).is_none());
+        let new: Vec<(usize, usize)> = q.video.iter().enumerate().flat_map(|(t, k)| k.clips.iter().enumerate().filter(|x| fresh(x.1)).map(move |(i, _)| (t, i))).collect();
+        if new.is_empty() {
+            continue;
+        }
+        let at = places(p, &|m| new.iter().any(|(t, i)| q.video[*t].clips[*i].media == m));
+        let mut n = Sequence::clone(&q);
+        let mut any = false;
+        for (t, i) in new {
+            let c = &q.video[t].clips[i];
+            let developed = at.get(&c.media).and_then(|v| v.first()).and_then(|x| Some((clip_at(p, *x)?.clone(), frame(p.seq(x.0)?))));
+            let kept = || p.media.get(&c.media).and_then(|m| m.photo.clone()).map(|k| (k, KEPT));
+            let Some((o, from)) = developed.or_else(kept) else { continue };
+            let mut x = in_film(p, c, &o, from, &q);
+            own_numbers(p, &mut x, &Clip::default());
+            Arc::make_mut(&mut n.video[t]).clips[i] = Arc::new(x);
+            any = true
+        }
+        if any {
+            p.sequences.insert(q.id, Arc::new(n));
+        }
+    }
+}
+/// A clip of a film with the edit of a photo as it is in an album of the frame `from`: what is left of a crop fills the frame as a photo of that shape would,
+/// about its middle (the anchor), and where it lies in the film is the film's (the position).
+fn in_film(p: &Project, c: &Clip, o: &Clip, from: (u32, u32), q: &Sequence) -> Clip {
+    as_placed(p, c, o, from, q, true)
+}
+/// `fills`: false as it was placed until 0.4.1, with the scale of the photo without its crop.
+fn as_placed(p: &Project, c: &Clip, o: &Clip, from: (u32, u32), q: &Sequence, fills: bool) -> Clip {
+    let mut y = into(p, o, from, q);
+    // (the anchor of a crop that fills the frame is its middle; else it is the film's)
+    let filled = fills && crop_fills(p, &mut y, q);
+    let mut x = with(c, &y);
+    for k in ["position", "anchor"].into_iter().filter(|k| !filled || *k == "position") {
+        x.video.take(k, &c.video)
+    }
+    x
+}
+/// A photo in a film follows what it is given in its albums, as long as the film gave it nothing of its own: one that is as the photo was is as it is now. One that
+/// was changed in the film in the same step is the film's.
+fn follow_in_films(before: &Project, p: &mut Project, changed: &[(Id, ClipRef, ClipRef, (u32, u32))]) {
+    if changed.is_empty() {
+        return;
+    }
+    let films: Vec<SequenceRef> = p.sequences.values().filter(|q| !q.album).cloned().collect();
+    for q in films {
+        let mut n: Option<Sequence> = None;
+        for (t, k) in q.video.iter().enumerate() {
+            for (i, c) in k.clips.iter().enumerate().filter(|(_, c)| c.kind == ClipKind::Media) {
+                let Some((_, old, new, from)) = changed.iter().find(|x| x.0 == c.media) else { continue };
+                if !before.seq(q.id).and_then(|b| b.clip(c.id)).is_some_and(|b| Arc::ptr_eq(b, c) || **b == **c) {
+                    continue;
+                }
+                // (one that was placed until 0.4.1 has the scale of the photo without its crop, and gets the right one now)
+                if plain(&in_film(before, c, old, *from, &q)) != plain(c) && plain(&as_placed(before, c, old, *from, &q, false)) != plain(c) {
+                    continue;
+                }
+                let mut x = in_film(p, c, new, *from, &q);
+                own_numbers(p, &mut x, c);
+                Arc::make_mut(&mut n.get_or_insert_with(|| Sequence::clone(&q)).video[t]).clips[i] = Arc::new(x);
+            }
+        }
+        if let Some(n) = n {
+            p.sequences.insert(q.id, Arc::new(n));
+        }
+    }
+}
 /// Where the clips of some photos are, in all albums: album, track and place.
 fn places(p: &Project, of: &dyn Fn(Id) -> bool) -> HashMap<Id, Vec<(Id, usize, usize)>> {
     let mut out: HashMap<Id, Vec<(Id, usize, usize)>> = HashMap::new();
@@ -88,9 +162,64 @@ fn frame(q: &Sequence) -> (u32, u32) {
 fn into(p: &Project, c: &Clip, from: (u32, u32), to: &Sequence) -> Clip {
     if from == frame(to) { c.clone() } else { clip_into(p, c, from, to) }
 }
+/// What is rejected as a file (its rating is below 0) is rejected in all of its albums, and when it is taken back it is back in all of them: in the pool, or where somebody
+/// takes it back in an album.
+fn reject(before: &Project, p: &mut Project) {
+    let mut turned: HashMap<Id, bool> = HashMap::new();
+    if !before.media.same(&p.media) {
+        let mut old = before.media.iter().peekable();
+        for (id, m) in p.media.iter() {
+            while old.next_if(|o| o.0 < id).is_some() {}
+            let was = old.next_if(|o| o.0 == id).map(|o| o.1);
+            if !was.is_some_and(|w| Arc::ptr_eq(w, m)) && was.is_some_and(|w| w.rating < 0) != (m.rating < 0) && m.info.is_still() {
+                turned.insert(*id, m.rating < 0);
+            }
+        }
+    }
+    let out = |p: &Project, m: Id| p.media.get(&m).is_some_and(|m| m.rating < 0 && m.info.is_still());
+    let (mut off, mut back): (Vec<(Id, usize, usize)>, Vec<Id>) = (vec![], vec![]);
+    for q in p.sequences.values().filter(|q| q.album) {
+        let old = before.sequences.get(&q.id);
+        if old.is_some_and(|b| Arc::ptr_eq(b, q)) {
+            continue;
+        }
+        for (t, k) in q.video.iter().enumerate() {
+            let (same, o, n) = clips_apart(old.and_then(|b| b.track(k.id)).map_or(&[][..], |o| &o.clips), &k.clips);
+            for (i, c) in n.iter().enumerate().filter(|(_, c)| c.enabled && c.kind == ClipKind::Media && !turned.contains_key(&c.media) && out(p, c.media)) {
+                if o.iter().any(|o| o.id == c.id && o.media == c.media && !o.enabled) {
+                    back.push(c.media)
+                } else {
+                    off.push((q.id, t, same + i))
+                }
+            }
+        }
+    }
+    off.into_iter().for_each(|x| set(p, x, |c| c.enabled = false));
+    for m in back {
+        turned.insert(m, false);
+        if let Ok(m) = p.media_mut(m) {
+            m.rating = 0
+        }
+    }
+    if turned.is_empty() {
+        return;
+    }
+    for (m, at) in places(p, &|m| turned.contains_key(&m)) {
+        let on = !turned[&m];
+        at.into_iter().filter(|x| clip_at(p, *x).is_some_and(|c| c.enabled != on)).collect::<Vec<_>>().into_iter().for_each(|x| set(p, x, |c| c.enabled = on))
+    }
+}
+/// Albums of before, where a photo that was rejected in the pool was shown as any other. How many there were.
+pub(crate) fn rejected(p: &mut Project) -> usize {
+    let at: Vec<(Id, usize, usize)> = places(p, &|m| p.media.get(&m).is_some_and(|m| m.rating < 0 && m.info.is_still())).into_values().flatten().filter(|x| clip_at(p, *x).is_some_and(|c| c.enabled)).collect();
+    at.iter().for_each(|x| set(p, *x, |c| c.enabled = false));
+    at.len()
+}
 /// After an edit: what was done to a photo in one album is done to it in all of them; photos that come into an album come as they were developed; what left its last album
 /// is kept. Costs what was changed: an edit of film nothing, an edit of a photo a look at the albums.
 pub fn spread_photos(before: &Project, p: &mut Project) {
+    reject(before, p);
+    into_films(before, p);
     let was = |q: &Sequence| before.sequences.get(&q.id);
     let touched: Vec<SequenceRef> = p.sequences.values().filter(|q| q.album && !was(q).is_some_and(|b| Arc::ptr_eq(b, q))).cloned().collect();
     let gone: Vec<&SequenceRef> = before.sequences.values().filter(|b| b.album && p.sequences.get(&b.id).is_none_or(|q| !q.album)).collect();
@@ -99,6 +228,7 @@ pub fn spread_photos(before: &Project, p: &mut Project) {
     }
     // what photos became, which ones came, and which ones left
     let mut became: HashMap<Id, Vec<(ClipRef, (u32, u32))>> = HashMap::new();
+    let mut changed: Vec<(Id, ClipRef, ClipRef, (u32, u32))> = vec![];
     let mut came: Vec<(Id, ClipRef)> = vec![];
     let mut left: HashMap<Id, (ClipRef, (u32, u32))> = HashMap::new();
     for q in &touched {
@@ -111,7 +241,10 @@ pub fn spread_photos(before: &Project, p: &mut Project) {
                 match by.get(&c.id).copied().or_else(|| old?.clip(c.id)).filter(|o| o.media == c.media) {
                     // (what another size of the album does to its photos is nothing that a person did to them)
                     Some(o) if old.is_some_and(|b| frame(b) != frame(q)) || same(o, c) => {}
-                    Some(_) if is_photo(p, c) => became.entry(c.media).or_default().push((c.clone(), frame(q))),
+                    Some(o) if is_photo(p, c) => {
+                        became.entry(c.media).or_default().push((c.clone(), frame(q)));
+                        changed.push((c.media, o.clone(), c.clone(), frame(q)))
+                    }
                     None if is_photo(p, c) => came.push((q.id, c.clone())),
                     _ => {}
                 }
@@ -134,6 +267,7 @@ pub fn spread_photos(before: &Project, p: &mut Project) {
     if became.is_empty() && came.is_empty() && left.is_empty() {
         return;
     }
+    follow_in_films(before, p, &changed);
     let meant: HashSet<Id> = became.keys().chain(left.keys()).copied().chain(came.iter().map(|c| c.1.media)).collect();
     let one = if meant.len() == 1 { meant.iter().next().copied() } else { None };
     let mut at = places(p, &|m| one.map_or_else(|| meant.contains(&m), |o| o == m));
@@ -224,12 +358,17 @@ fn becomes(p: &mut Project, x: (Id, usize, usize), media: Id) {
         painted_too(g, of, media, false)
     }
 }
-/// What was painted in a photo is there in one that was made of it; `alone`: of these two only there.
+/// What was painted in a photo, and who is in it, is there in one that was made of it; `alone`: what was painted is of these two only there.
 pub fn painted_too(g: &mut Arc<Grade>, from: Id, to: Id, alone: bool) {
-    if !g.nodes.iter().flat_map(|n| &n.windows).flat_map(|w| &w.paint).any(|s| s.media == from) {
+    let here = |w: &Window| w.paint.iter().any(|s| s.media == from) || w.outline.as_ref().is_some_and(|o| o.who.iter().any(|x| x.0 == from));
+    if !g.nodes.iter().flat_map(|n| &n.windows).any(here) {
         return;
     }
     for w in Arc::make_mut(g).nodes.iter_mut().flat_map(|n| &mut n.windows) {
+        // (where somebody is in it)
+        if let Some(o) = &mut w.outline && let Some(at) = o.who.iter().find(|x| x.0 == from).map(|x| x.1).filter(|_| !o.who.iter().any(|x| x.0 == to)) {
+            o.who.push((to, at))
+        }
         if alone {
             w.paint.iter_mut().filter(|s| s.media == from).for_each(|s| Arc::make_mut(s).media = to);
             continue;
@@ -238,17 +377,62 @@ pub fn painted_too(g: &mut Arc<Grade>, from: Id, to: Id, alone: bool) {
         w.paint.extend(new)
     }
 }
+fn near(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value::*;
+    match (a, b) {
+        (Number(x), Number(y)) => x == y || x.as_f64().zip(y.as_f64()).is_some_and(|(x, y)| (x - y).abs() <= 1e-3 * x.abs().max(y.abs()).max(1.0)),
+        (Array(x), Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| near(x, y)),
+        (Object(x), Object(y)) => x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| near(v, w))),
+        (x, y) => x == y,
+    }
+}
+/// How the photos of a project are developed, to say which ones are the same photo: those that nobody can tell apart.
+pub struct PhotoLooks<'a> {
+    of: &'a Project,
+    at: HashMap<Id, (ClipRef, (u32, u32))>,
+}
+/// How one photo is developed, whatever the numbers of it and of its set are.
+#[derive(Clone)]
+pub struct PhotoLook(serde_json::Value);
+impl PhotoLook {
+    pub fn is(&self, o: &PhotoLook) -> bool {
+        near(&self.0, &o.0)
+    }
+}
+impl<'a> PhotoLooks<'a> {
+    pub fn new(of: &'a Project) -> Self {
+        let mut at: HashMap<Id, (ClipRef, (u32, u32))> = of.media.values().filter_map(|m| Some((m.id, (m.photo.clone()?, KEPT)))).collect();
+        for q in of.sequences.values().filter(|q| q.album) {
+            at.extend(q.video.iter().flat_map(|t| &t.clips).filter(|c| is_photo(of, c)).map(|c| (c.media, (c.clone(), frame(q)))))
+        }
+        PhotoLooks { of, at }
+    }
+    /// `None`: it was never in an album, so nobody developed it.
+    pub fn get(&self, media: Id) -> Option<PhotoLook> {
+        let (c, from) = self.at.get(&media)?;
+        let mut c = if *from == KEPT { Clip::clone(c) } else { clip_into(self.of, c, *from, &Sequence { width: KEPT.0, height: KEPT.1, ..Default::default() }) };
+        let set = self.of.groups.iter().find(|g| c.group != 0 && g.id == c.group).map(|g| Clip { grade: g.pre.clone(), versions: g.post.iter().cloned().collect(), fx: g.fx.clone(), ..Default::default() });
+        c.group = 0;
+        let say = |c: &Clip| {
+            let mut c = plain(c);
+            for g in c.grade.iter_mut().chain(&mut c.versions) {
+                // what is painted is of one photo, as where somebody is in it, and what there is of that in the others of its set says nothing of this one
+                for w in Arc::make_mut(g).nodes.iter_mut().flat_map(|n| &mut n.windows) {
+                    if let Some(o) = &mut w.outline {
+                        o.who.retain(|x| x.0 == media);
+                        o.who.iter_mut().for_each(|x| x.0 = 1)
+                    }
+                    w.paint.retain(|s| s.media == media || s.media == 0);
+                    w.paint.iter_mut().filter(|s| s.media != 0).for_each(|s| Arc::make_mut(s).media = 1)
+                }
+            }
+            serde_json::to_value(c).unwrap_or_default()
+        };
+        Some(PhotoLook(serde_json::Value::Array(std::iter::once(&c).chain(&set).map(say).collect())))
+    }
+}
 /// The same edit in albums of two sizes: what counts pixels was worked out from one to the other, and is as good as the same.
 fn alike(a: &Clip, b: &Clip) -> bool {
-    fn near(a: &serde_json::Value, b: &serde_json::Value) -> bool {
-        use serde_json::Value::*;
-        match (a, b) {
-            (Number(x), Number(y)) => x == y || x.as_f64().zip(y.as_f64()).is_some_and(|(x, y)| (x - y).abs() <= 1e-3 * x.abs().max(y.abs()).max(1.0)),
-            (Array(x), Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| near(x, y)),
-            (Object(x), Object(y)) => x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| near(v, w))),
-            (x, y) => x == y,
-        }
-    }
     let of = |c: &Clip| serde_json::to_value(plain(c)).unwrap_or_default();
     same(a, b) || near(&of(a), &of(b))
 }
@@ -272,12 +456,19 @@ pub(crate) fn apart(p: &mut Project) -> usize {
                 let known = seen.entry(c.media).or_default();
                 let free = |x: &&Seen| !known.iter().any(|y| y.media == x.media && y.album == q.id);
                 let is = known.iter().filter(free).find(|x| alike(&with(c, &into(p, &x.clip, x.frame, &q)), c)).map(|x| x.media);
+                // (as it was carried over until 0.4.1: it is the same, and as large as elsewhere now)
+                let by_frame = |x: &&Seen| is.is_none() && x.frame != frame(&q) && alike(&with(c, &clip_into_by_frame(p, &x.clip, x.frame, &q)), c);
+                let as_elsewhere = known.iter().filter(free).find(by_frame).map(|x| (x.media, with(c, &into(p, &x.clip, x.frame, &q))));
+                let is = is.or(as_elsewhere.as_ref().map(|x| x.0));
                 let media = match is {
                     Some(m) => m,
                     None if known.is_empty() => c.media,
                     None => second(p, c.media),
                 };
                 known.push(Seen { media, clip: c.clone(), frame: frame(&q), album: q.id });
+                if let Some((_, n)) = as_elsewhere {
+                    set(p, (q.id, t, i), |k| *k = n)
+                }
                 if media != c.media {
                     n += 1;
                     becomes(p, (q.id, t, i), media)
@@ -343,6 +534,73 @@ mod tests {
         d.d.undo();
         assert_eq!((d.exposure(d.a, m[1]), d.exposure(d.b, m[1])), (0.0, 0.0));
     }
+    /// How large an effect is goes by the photo: it is the same number in every album. A photo of 0.4 keeps the frame of its albums for it (`Clip::by_frame`), and its
+    /// numbers as they were carried over then: it looks as it did, and is one photo; and it is carried over as then from here on.
+    #[test]
+    fn effects_are_as_large_in_every_album() {
+        let (d, m) = Desk::new();
+        let radius = |p: &Project, q: Id| p.seq(q).unwrap().video[0].clips.iter().find(|c| c.media == m[1]).map_or(-1.0, |c| c.fx[0].params.float(schemas::video_fx("unsharp_mask").unwrap(), "radius", Time::ZERO));
+        let sharp = |p: &mut Project, q: Id, r: f32| -> Result<()> {
+            let c = p.seq(q).unwrap().video[0].clips.iter().find(|c| c.media == m[1]).unwrap().id;
+            let mut e = Effect::new(p.new_id(), "unsharp_mask");
+            e.params.set_f(schemas::video_fx("unsharp_mask").unwrap(), "radius", r)?;
+            p.clip_mut(q, c)?.fx = vec![e];
+            Ok(())
+        };
+        d.d.edit("sharpen", "", |p| sharp(p, d.a, 1.5)).unwrap();
+        assert_eq!(radius(&d.d.snapshot(), d.b), 1.5);
+        // a photo 1440 lines high in a frame of 2160
+        let framed = |p: &Project, q: Id| p.seq(q).unwrap().video[0].clips.iter().any(|c| c.media == m[1] && c.by_frame);
+        for (minor, b, kept) in [(7, 1000.0, true), (8, 1500.0, false)] {
+            let mut p = Project::clone(&d.d.snapshot());
+            sharp(&mut p, d.b, 1.0).unwrap();
+            let n = p.media.len();
+            crate::older::bring_up(&mut p, minor);
+            assert_eq!((p.media.len(), (radius(&p, d.b) * 1000.0).round(), radius(&p, d.a), framed(&p, d.a), framed(&p, d.b)), (n, b, 1.5, kept, kept), "minor version {minor}");
+            if kept {
+                // (the others of the album are as they were)
+                assert!(!p.seq(d.a).unwrap().video[0].clips.iter().any(|c| c.media != m[1] && c.by_frame));
+                let o = Document::new(p);
+                o.edit("sharpen", "", |p| sharp(p, d.a, 3.0)).unwrap();
+                assert_eq!((radius(&o.snapshot(), d.b) * 1000.0).round(), 2000.0, "carried over as by the frame");
+            }
+        }
+    }
+    /// A photo that is placed in a film comes as it is developed; one that has an edit of its own there keeps it, and one that was there before is left alone.
+    /// What the photo is given in its album afterwards reaches the film, until the film gives it something of its own.
+    #[test]
+    fn a_photo_comes_into_a_film_developed() {
+        let (d, m) = Desk::new();
+        d.expose(d.a, m[1], 1.5);
+        let film = d.d.edit("film", "", |p| {
+            let t = Arc::new(Track { id: p.new_id(), kind: TrackKind::Video, ..Default::default() });
+            Ok(p.add_sequence(Sequence { name: "Film".into(), width: 1920, height: 1080, video: vec![t], ..Default::default() }))
+        }).unwrap();
+        let put = |m: Id, graded: bool| -> Id {
+            d.d.edit("place", "", |p| {
+                let id = p.new_id();
+                let mut c = Clip { id, media: m, name: "P".into(), start: Time::SECOND * id as i64, dur: Time::SECOND, ..Default::default() };
+                if graded {
+                    c.grade = Some(Arc::new(ed::default_grade(p)))
+                }
+                Arc::make_mut(&mut p.seq_mut(film)?.video[0]).clips.push(Arc::new(c));
+                Ok(id)
+            }).unwrap()
+        };
+        let exposure = |c: Id| d.d.snapshot().seq(film).unwrap().clip(c).and_then(|c| c.grade.clone()).map_or(0.0, |g| g.nodes[0].params.float(schemas::node(), "exposure", Time::ZERO));
+        let (a, b, c) = (put(m[1], false), put(m[1], true), put(m[0], false));
+        assert_eq!((exposure(a), exposure(b), exposure(c)), (1.5, 0.0, 0.0));
+        // what is done in the album afterwards reaches the film, but where it has an edit of its own
+        d.expose(d.a, m[1], 0.5);
+        assert_eq!((exposure(a), exposure(b)), (0.5, 0.0));
+        d.d.edit("own", "", |p| {
+            let c = p.clip_mut(film, a)?;
+            let g = Arc::make_mut(c.grade.as_mut().unwrap());
+            g.nodes[0].params.set_f(schemas::node(), "exposure", 2.0)
+        }).unwrap();
+        d.expose(d.a, m[1], 0.8);
+        assert_eq!(exposure(a), 2.0);
+    }
     /// A photo is in a set in all albums, and a set that nobody is in is gone.
     #[test]
     fn sets_are_of_all_albums() {
@@ -352,6 +610,39 @@ mod tests {
         assert_eq!((d.clip(d.b, m[1]).group, d.clip(d.b, m[2]).group), (g, g));
         d.d.edit("out", "", |p| ed::ungroup_clips(p, d.a, &c)).unwrap();
         assert_eq!((d.clip(d.b, m[1]).group, d.d.snapshot().groups.len()), (0, 0));
+    }
+    /// Rejected in the pool is rejected in all albums; taken back in one of them, or in the pool, it is back in all of them. One that comes into an album comes as it is.
+    #[test]
+    fn what_is_rejected_is_so_everywhere() {
+        let (d, m) = Desk::new();
+        let rate = |m: Id, n: i8| d.d.edit("rate", "", |p| { p.media_mut(m)?.rating = n; Ok(()) }).unwrap();
+        let on = |q: Id, m: Id| d.clip(q, m).enabled;
+        rate(m[1], -1);
+        assert_eq!((on(d.a, m[1]), on(d.b, m[1]), on(d.a, m[2])), (false, false, true));
+        let c = d.clip(d.b, m[1]).id;
+        d.d.edit("back", "", |p| { p.clip_mut(d.b, c)?.enabled = true; Ok(()) }).unwrap();
+        assert_eq!((on(d.a, m[1]), on(d.b, m[1]), d.d.snapshot().media[&m[1]].rating), (true, true, 0));
+        d.d.undo();
+        assert_eq!((on(d.a, m[1]), d.d.snapshot().media[&m[1]].rating), (false, -1));
+        rate(m[1], 3);
+        assert!(on(d.a, m[1]) && on(d.b, m[1]));
+        // in one album alone, and stars say nothing of that
+        let c = d.clip(d.a, m[2]).id;
+        d.d.edit("out", "", |p| { p.clip_mut(d.a, c)?.enabled = false; Ok(()) }).unwrap();
+        rate(m[2], 4);
+        assert_eq!((on(d.a, m[2]), on(d.b, m[2])), (false, true));
+        rate(m[0], -1);
+        d.d.edit("in", "", |p| {
+            let c = Clip { id: p.new_id(), media: m[0], start: p.seq(d.b).unwrap().duration(), dur: Time::SECOND, ..Default::default() };
+            Arc::make_mut(&mut p.seq_mut(d.b)?.video[0]).clips.push(Arc::new(c));
+            Ok(())
+        }).unwrap();
+        assert!(!on(d.b, m[0]) && d.d.snapshot().media[&m[0]].rating == -1);
+        // an album of before, where that was not so
+        let mut p = Project::clone(&d.d.snapshot());
+        let c = d.clip(d.a, m[0]).id;
+        p.clip_mut(d.a, c).unwrap().enabled = true;
+        assert_eq!((rejected(&mut p), rejected(&mut p)), (1, 0));
     }
     #[test]
     fn what_left_its_albums_comes_back_as_it_was() {

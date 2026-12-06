@@ -97,6 +97,10 @@ fn point(r: Rect, at: Vec2) -> Vec2 {
 const EDGE: f32 = 24.0;
 /// The room from above, with its loudspeakers; what each of them is filled with is how loud it is (0 to 1).
 fn room(ui: &mut Ui, r: Rect, f: ChannelFormat, fill: &dyn Fn(usize) -> f32) {
+    // (signals are judged here)
+    ui.picture_well(r, |ui| room_drawn(ui, r, f, fill))
+}
+fn room_drawn(ui: &mut Ui, r: Rect, f: ChannelFormat, fill: &dyn Fn(usize) -> f32) {
     let t = ui.theme;
     ui.draw.rect(r, t.bg_well);
     let g = r.inset2(EDGE, EDGE);

@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 /// The node that makes camera RAW look as its camera showed it, known by its label.
 pub const CAMERA: &str = "As the camera showed it";
+/// The one that a photo has instead whose profile is none: as light as with the other.
+pub const NEUTRAL: &str = "Neutral";
 
 /// Camera RAW that a picture of an album is made of.
 fn raw<'a>(plan: &'a Plan, out: &mut Vec<(&'a Need, Id, Id)>) {
@@ -34,8 +36,11 @@ pub fn missing(fs: &FrameServer, plan: &Plan) -> Vec<Missing> {
     v.into_iter().filter(|x| !fs.at_hand(x.0)).map(|x| (x.1, x.2, fs.other_way(x.0))).collect()
 }
 /// The project in which these photos are there at once: as they were developed before, or what their cameras made of them, with everything that was done to them since
-/// (not the node that only makes camera RAW look like that).
-pub fn stand_in(p: &ProjectRef, seq: &SequenceRef, of: &[Missing]) -> Option<(ProjectRef, SequenceRef)> {
+/// (not the node that only makes camera RAW look like that). `large`: what their cameras made of them as large as a window; None where there is nothing of them.
+pub fn stand_in(p: &ProjectRef, seq: &SequenceRef, of: &[Missing], large: bool) -> Option<(ProjectRef, SequenceRef)> {
+    if large && of.iter().all(|m| m.2.is_some()) {
+        return None;
+    }
     let mut q = Project::clone(p);
     for (clip, media, was) in of {
         let m = Arc::make_mut(q.media.get_mut(media)?);
@@ -47,17 +52,41 @@ pub fn stand_in(p: &ProjectRef, seq: &SequenceRef, of: &[Missing]) -> Option<(Pr
             }
             continue;
         }
-        m.decode.raw = Develop { reduce: pn_media::AS_SHOWN, ..Default::default() };
+        // (as light, so that what is done to the photo does the same to it; another rendering than Pounce's own makes another picture of that light)
+        let (how, space) = match (matches!(p.color.drt.as_str(), "" | "pounce" | "hue"), large) {
+            (true, false) => (pn_media::AS_LIGHT, "davinci-intermediate"),
+            (true, true) => (pn_media::AS_LIGHT_LARGE, "davinci-intermediate"),
+            (false, false) => (pn_media::AS_SHOWN, "srgb"),
+            (false, true) => (pn_media::AS_SHOWN_LARGE, "srgb"),
+        };
+        m.decode.raw = Develop { reduce: how, ..Default::default() };
         m.color_space_override.clear();
-        m.info.color_space = "srgb".into();
-        if let Some(g) = q.clip_mut(seq.id, *clip).ok().and_then(|c| c.grade.as_mut()) {
-            for n in Arc::make_mut(g).nodes.iter_mut().filter(|n| n.label == CAMERA) {
+        m.info.color_space = space.into();
+        let Ok(c) = q.clip_mut(seq.id, *clip) else { continue };
+        // the camera has taken the edges of its lens out already
+        for e in c.fx.iter_mut().filter(|e| e.kind == "chromatic_correction") {
+            ["red", "blue"].iter().for_each(|k| e.params.reset(k))
+        }
+        if let Some(g) = c.grade.as_mut() {
+            let g = Arc::make_mut(g);
+            for n in g.nodes.iter_mut().filter(|n| n.label == CAMERA || n.label == NEUTRAL) {
                 n.enabled = false
+            }
+            // (and not the profile that makes a picture of its light)
+            if pn_color::dcp::is(&g.pipeline.lut) {
+                g.pipeline = ColorPipeline { look: std::mem::take(&mut g.pipeline.look), look_mix: g.pipeline.look_mix, ..Default::default() }
             }
         }
     }
     let s = q.seq(seq.id)?.clone();
     Some((Arc::new(q), s))
+}
+/// These photos are there as they were developed for another light.
+pub fn relit(p: &Project, of: &[Missing]) -> bool {
+    of.iter().any(|(_, media, was)| {
+        let d = p.media.get(media).map(|m| m.decode.raw);
+        was.zip(d).is_some_and(|(was, d)| Develop { reduce: was.reduce, ..d } != was)
+    })
 }
 /// What a node has to do to a photo that was developed one way (`was`) so that it looks much as if it had been the other way: exposure, temperature and tint. A value that
 /// is dragged is seen with every frame so, and as it is when it rests (what a step of each does was measured: commands, `photo/white.rs`).
@@ -86,9 +115,9 @@ fn relight(p: &mut Project, seq: Id, clip: Id, more: [f32; 3]) {
         logd!("photos", "{e:#}")
     }
 }
-/// Does a photo have the node that makes it look as its camera showed it?
+/// A photo began as its camera showed it, and with what import found out about its lens; also when it has another profile now.
 pub fn likeness(c: &Clip) -> bool {
-    c.grade.as_ref().is_some_and(|g| g.nodes.iter().any(|n| n.label == CAMERA && n.enabled))
+    c.grade.as_ref().is_some_and(|g| g.nodes.iter().any(|n| n.label == CAMERA))
 }
 /// Where the photos beside one lie, the likeliest first: on in the direction that somebody goes, then back, then one further on.
 pub fn beside(seq: &Sequence, t: Time, forward: bool) -> Vec<Time> {
@@ -102,6 +131,8 @@ pub fn beside(seq: &Sequence, t: Time, forward: bool) -> Vec<Time> {
 const QUICK: Duration = Duration::from_millis(250);
 /// So long they stay at the one that they were looking for.
 pub const STAYS: u64 = 120;
+/// And so long a value rests that nobody drags any more. (What is developed for one that has gone by keeps the next pictures waiting for the GPU.)
+pub const DRAGS: u64 = 60;
 /// Develops photos before they are looked at, one after the other, behind everything that somebody waits for.
 pub struct Ahead {
     pub fs: Arc<FrameServer>,
@@ -203,9 +234,29 @@ impl Ahead {
         }
     }
 }
+/// The most things that were made at a time, the most memory that several made at a time were counted with together, and the most that one made alone was
+/// counted with (it takes what it takes), since `most_at_once` was last asked.
+static AT_ONCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static HELD: AtomicU64 = AtomicU64::new(0);
+static ALONE: AtomicU64 = AtomicU64::new(0);
+pub fn most_at_once() -> (usize, u64, u64) {
+    (AT_ONCE.swap(0, Relaxed), HELD.swap(0, Relaxed), ALONE.swap(0, Relaxed))
+}
 /// Makes things on several threads and takes them on this one, in their order; `take` is given what waits for the next one. What is made is never more than
 /// `at_once` ahead of what was taken.
-pub fn in_turn<T: Send>(n: usize, at_once: usize, make: &(dyn Fn(usize) -> Result<T> + Sync), cancelled: &(dyn Fn() -> bool + Sync), mut take: impl FnMut(usize, &mut dyn FnMut() -> Result<T>) -> Result<()>) -> Result<()> {
+pub fn in_turn<T: Send>(n: usize, at_once: usize, make: &(dyn Fn(usize) -> Result<T> + Sync), cancelled: &(dyn Fn() -> bool + Sync), take: impl FnMut(usize, &mut dyn FnMut() -> Result<T>) -> Result<()>) -> Result<()> {
+    in_turn_within(n, at_once, (u64::MAX, &|_| 0), make, cancelled, take)
+}
+/// The same, where each thing takes memory while it is made (`within.1`): those that are made at a time take no more than `within.0` together. One that takes more
+/// is made alone; they are begun in their order, so that a large one waits until there is room for it, and those after it wait for it.
+pub fn in_turn_within<T: Send>(
+    n: usize,
+    at_once: usize,
+    within: (u64, &(dyn Fn(usize) -> u64 + Sync)),
+    make: &(dyn Fn(usize) -> Result<T> + Sync),
+    cancelled: &(dyn Fn() -> bool + Sync),
+    mut take: impl FnMut(usize, &mut dyn FnMut() -> Result<T>) -> Result<()>,
+) -> Result<()> {
     if n < 2 {
         return (0..n).try_for_each(|k| take(k, &mut || make(k)));
     }
@@ -214,23 +265,43 @@ pub fn in_turn<T: Send>(n: usize, at_once: usize, make: &(dyn Fn(usize) -> Resul
         taken: usize,
         over: bool,
         made: std::collections::BTreeMap<usize, Result<T>>,
+        /// What is being made, and the memory that it takes.
+        making: usize,
+        held: u64,
     }
-    let st = (Mutex::new(State { next: 0, taken: 0, over: false, made: Default::default() }), parking_lot::Condvar::new());
+    let (most, weight) = within;
+    let st = (Mutex::new(State { next: 0, taken: 0, over: false, made: Default::default(), making: 0, held: 0 }), parking_lot::Condvar::new());
     let work = || loop {
-        let k = {
+        let (k, w) = {
             let mut g = st.0.lock();
-            while !g.over && g.next < n && g.next >= g.taken + at_once {
+            let mut known: Option<(usize, u64)> = None;
+            let (k, w) = loop {
+                if g.over || g.next >= n {
+                    return;
+                }
+                let k = g.next;
+                if k < g.taken + at_once {
+                    let need = match known {
+                        Some((j, w)) if j == k => w,
+                        _ => known.insert((k, weight(k))).1,
+                    };
+                    if g.making == 0 || g.held.saturating_add(need) <= most {
+                        break (k, need);
+                    }
+                }
                 st.1.wait(&mut g)
-            }
-            if g.over || g.next >= n {
-                return;
-            }
-            g.next += 1;
-            g.next - 1
+            };
+            (g.next, g.making, g.held) = (k + 1, g.making + 1, g.held.saturating_add(w));
+            AT_ONCE.fetch_max(g.making, Relaxed);
+            if g.making > 1 { HELD.fetch_max(g.held, Relaxed) } else { ALONE.fetch_max(g.held, Relaxed) };
+            (k, w)
         };
         // (a thread that goes down says so: nobody waits for what it was making)
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pn_gpu::autorelease(|| if cancelled() { Err(anyhow!("cancelled")) } else { make(k) }))).unwrap_or_else(|_| Err(anyhow!("internal error")));
-        st.0.lock().made.insert(k, r);
+        let mut g = st.0.lock();
+        (g.making, g.held) = (g.making - 1, g.held.saturating_sub(w));
+        g.made.insert(k, r);
+        drop(g);
         st.1.notify_all()
     };
     std::thread::scope(|s| {
@@ -364,14 +435,19 @@ mod tests {
         p.sequences.insert(1, Arc::new(Sequence { id: 1, album: true, video: vec![Arc::new(Track { id: 2, clips: vec![Arc::new(c)], ..Default::default() })], ..Default::default() }));
         let (p, s) = (Arc::new(p.clone()), p.sequences[&1].clone());
         let on = |p: &ProjectRef| p.sequences[&1].video[0].clips[0].grade.as_ref().unwrap().nodes.iter().map(|n| n.enabled).collect::<Vec<_>>();
-        let (q, _) = stand_in(&p, &s, &[(4, 3, None)]).unwrap();
-        assert_eq!((q.media[&3].decode.raw.reduce, q.media[&3].info.color_space.as_str(), on(&q)), (pn_media::AS_SHOWN, "srgb", vec![false, true]));
-        let (q, _) = stand_in(&p, &s, &[(4, 3, Some(Develop { reduce: 3, ..Default::default() }))]).unwrap();
+        let (q, _) = stand_in(&p, &s, &[(4, 3, None)], false).unwrap();
+        assert_eq!((q.media[&3].decode.raw.reduce, q.media[&3].info.color_space.as_str(), on(&q)), (pn_media::AS_LIGHT, "davinci-intermediate", vec![false, true]));
+        assert_eq!(stand_in(&p, &s, &[(4, 3, None)], true).unwrap().0.media[&3].decode.raw.reduce, pn_media::AS_LIGHT_LARGE);
+        assert!(stand_in(&p, &s, &[(4, 3, Some(Develop::default()))], true).is_none(), "it is there as it was developed");
+        let (q, _) = stand_in(&p, &s, &[(4, 3, Some(Develop { reduce: 3, ..Default::default() }))], false).unwrap();
         assert_eq!((q.media[&3].decode.raw.reduce, on(&q)), (3, vec![true, true]));
         // a light that is dragged: the photo as it was developed before, and a node that makes the rest of the way
         let mut p = Project::clone(&p);
         Arc::make_mut(p.media.get_mut(&3).unwrap()).decode.raw = Develop { kelvin: 5000, tint: 40, exposure: 50, ..Default::default() };
-        let (q, _) = stand_in(&Arc::new(p), &s, &[(4, 3, Some(Develop { kelvin: 4000, tint: 20, ..Default::default() }))]).unwrap();
+        let was = Develop { kelvin: 4000, tint: 20, ..Default::default() };
+        // (one that is only there at another size is developed at once)
+        assert!(relit(&p, &[(4, 3, Some(was))]) && !relit(&p, &[(4, 3, Some(Develop { reduce: 3, ..p.media[&3].decode.raw }))]) && !relit(&p, &[(4, 3, None)]));
+        let (q, _) = stand_in(&Arc::new(p), &s, &[(4, 3, Some(was))], false).unwrap();
         let n = &q.sequences[&1].video[0].clips[0].grade.as_ref().unwrap().nodes[0];
         let v = ["exposure", "temp", "tint"].map(|k| n.params.float(schemas::node(), k, Time::ZERO));
         assert_eq!(q.media[&3].decode.raw.kelvin, 4000);
@@ -396,6 +472,32 @@ mod tests {
                 Ok(())
             }).unwrap();
             assert_eq!(v, (0..20).collect::<Vec<_>>());
+        })
+    }
+    /// Things that take memory while they are made: small ones several at a time, never more than they may take together, a large one alone; in their order.
+    #[test]
+    fn several_at_once_within_their_memory() {
+        ends(|| {
+            let weight = |k: usize| if k % 5 == 3 { 9 } else { 2 };
+            let (making, held, most) = (AtomicUsize::new(0), AtomicU64::new(0), AtomicUsize::new(0));
+            let make = |k: usize| {
+                let (m, h) = (making.fetch_add(1, Ordering::SeqCst) + 1, held.fetch_add(weight(k), Ordering::SeqCst) + weight(k));
+                assert!(m == 1 || h <= 10, "{m} at a time with {h}");
+                most.fetch_max(m, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(15));
+                (making.fetch_sub(1, Ordering::SeqCst), held.fetch_sub(weight(k), Ordering::SeqCst));
+                Ok(k)
+            };
+            let _ = most_at_once();
+            let mut v = vec![];
+            in_turn_within(20, 4, (10, &weight), &make, &|| false, |k, made| {
+                assert_eq!(made()?, k);
+                v.push(k);
+                Ok(())
+            }).unwrap();
+            assert_eq!(v, (0..20).collect::<Vec<_>>());
+            let (at_once, counted, _) = most_at_once();
+            assert!(most.load(Ordering::SeqCst) >= 3 && at_once >= 3 && at_once <= 4 && counted <= 10, "{} {at_once} {counted}", most.load(Ordering::SeqCst));
         })
     }
     /// One that cannot be made ends it, with those before it taken; so does one that brings its thread down, and nobody waits for it.

@@ -248,8 +248,8 @@ fn sensors(t: &Turning) -> Vec<Sensor> {
     // orientations of the body in the world, or of the world for the body
     vec![of(&|a, b| axis(times(back(a), b))), of(&|a, b| axis(times(b, back(a))).map(|v| -v))].into_iter().filter(|s| s.t.len() >= 2).collect()
 }
-/// The 24 ways in which a sensor can lie along the axes of a camera.
-fn lies() -> Vec<Mat3> {
+/// The 24 ways in which a sensor can lie along the axes of a camera; `mirrored`: those of a log that has one of its axes the wrong way round, which no sensor lies in.
+fn lies(mirrored: bool) -> Vec<Mat3> {
     let mut o = vec![];
     for p in [[0, 1, 2], [1, 2, 0], [2, 0, 1], [0, 2, 1], [2, 1, 0], [1, 0, 2]] {
         for s in 0..8 {
@@ -257,7 +257,7 @@ fn lies() -> Vec<Mat3> {
             for (r, c) in p.iter().enumerate() {
                 m[r * 3 + c] = if s >> r & 1 == 1 { -1.0 } else { 1.0 }
             }
-            if det(&m) > 0.0 {
+            if (det(&m) > 0.0) != mirrored {
                 o.push(Mat3(m))
             }
         }
@@ -347,15 +347,19 @@ struct Searched {
 }
 fn search(steps: &[Vec<Step>], sensors: &[Sensor], focal: &dyn Fn(f64) -> f64, free: bool, stated: Option<Mat3>, reach: f64, coarse: f64, about: f64) -> Option<Searched> {
     let p: Vec<Vec<V3>> = steps.iter().map(|r| { let mut v: Vec<V3> = r.iter().map(|s| s.p).collect(); quick(&mut v); v }).collect();
-    let ways = lies();
-    let (mut best, mut own): (Option<Match>, Option<Match>) = (None, None);
+    let (ways, wrong) = (lies(false), lies(true));
+    let (mut best, mut own, mut mirror): (Option<Match>, Option<Match>, Option<Match>) = (None, None, None);
     let keep = |o: &mut Option<Match>, m: Match| if o.is_none_or(|b| m.score > b.score) { *o = Some(m) };
-    let look = |sync: f64, best: &mut Option<Match>, own: &mut Option<Match>| {
+    let look = |sync: f64, best: &mut Option<Match>, own: &mut Option<Match>, mirror: &mut Option<Match>| {
         for (i, s) in sensors.iter().enumerate() {
             let sums = compare(steps, s, sync, focal, &p);
             for m in &ways {
                 let (k, score) = agree(m, &sums, free);
                 keep(best, Match { sensor: i, axes: *m, sync, focal: k, score })
+            }
+            for m in &wrong {
+                let (k, score) = agree(m, &sums, free);
+                keep(mirror, Match { sensor: i, axes: *m, sync, focal: k, score })
             }
             if let Some(m) = &stated {
                 let (k, score) = agree(m, &sums, free);
@@ -364,12 +368,16 @@ fn search(steps: &[Vec<Step>], sensors: &[Sensor], focal: &dyn Fn(f64) -> f64, f
         }
     };
     let n = (reach / coarse).ceil() as i64;
-    (-n..=n).for_each(|i| look(about + i as f64 * coarse, &mut best, &mut own));
+    (-n..=n).for_each(|i| look(about + i as f64 * coarse, &mut best, &mut own, &mut mirror));
     // (a delay that a person says is taken as it is)
-    for centre in [best, own].into_iter().flatten().filter(|_| reach > 0.0) {
+    for centre in [best, own, mirror].into_iter().flatten().filter(|_| reach > 0.0) {
         for i in -20..=20 {
-            look(centre.sync + i as f64 * coarse / 20.0, &mut best, &mut own)
+            look(centre.sync + i as f64 * coarse / 20.0, &mut best, &mut own, &mut mirror)
         }
+    }
+    // (they fit nearly as well where little turns; a log that is mirrored fits far better so)
+    if let (Some(b), Some(m)) = (best, mirror) && m.score > 0.9 && 1.0 - m.score < (1.0 - b.score) * 0.4 {
+        (best, own) = (Some(m), None)
     }
     best.map(|best| Searched { best, stated: own })
 }
@@ -402,6 +410,32 @@ fn stretches(rec: &Recorded, s: &Sensor, mid: f64, fps: f64) -> Vec<(usize, usiz
 const ENOUGH: f64 = 3e-4;
 /// Share of the picture's motion that its readings have to explain.
 const AGREE: f64 = 0.6;
+
+/// How the camera turned from the frame before to each frame of a hole in its readings, and to the first one after it, by the pictures. None: it is read, or there is no
+/// picture before or after to go by (then nothing is made up).
+fn holes(src: &Arc<dyn VideoSource>, rec: &Recorded, covered: &[bool], focal: &[f32], ctl: &Ctl) -> Result<Vec<Option<V3>>> {
+    let n = covered.len();
+    let mut out = vec![None; n];
+    let mut i = 0;
+    while i < n {
+        if covered[i] {
+            i += 1;
+            continue;
+        }
+        let end = (i..n).find(|k| covered[*k]).unwrap_or(n);
+        if i > 0 && end < n {
+            let o = CameraOptions { model: Model::Perspective, size: 960, features: 180, readout: Readout::Off, depth: false };
+            let path = crate::camera::analyze(src, rec.first + i as i64 - 1, rec.first + end as i64, &o, &Ctl { progress: &|_| {}, cancelled: ctl.cancelled })?;
+            let part: Vec<V3> = path.motion.iter().skip(1).take_while(|m| !m.cut && m.confidence >= 0.3).enumerate().map(|(k, m)| axis_of(&unseen(&m.m, focal[i + k] as f64))).collect();
+            // (a cut in it, or nothing to follow: what was there before stands still through it)
+            if part.len() == end - i + 1 {
+                part.into_iter().enumerate().for_each(|(k, v)| out[i + k] = Some(v))
+            }
+        }
+        i = end + 1
+    }
+    Ok(out)
+}
 
 /// The path of the camera through frames `first..=last` as it was recorded.
 pub fn measure(src: &Arc<dyn VideoSource>, rec: &Recorded, given: &Given, ctl: &Ctl) -> Result<(CameraPath, Gyro)> {
@@ -554,12 +588,33 @@ pub fn measure(src: &Arc<dyn VideoSource>, rec: &Recorded, given: &Given, ctl: &
         rows: vec![],
     };
     let mut motion = vec![];
+    // where readings are missing the pictures say how it turned, and what was read goes on from there
+    let turned = holes(src, rec, &(0..n).map(|i| s.covers(middle(i))).collect::<Vec<_>>(), &g.focal, ctl)?;
+    let (mut on, mut was) = ([1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]);
     for i in 0..n {
-        let m = at(middle(i));
-        let row = |k: usize| axis(times(at(middle(i) + late * (k as f64 / (ROWS - 1) as f64 - 0.5)), back(m))).map(|v| v as f32);
+        let read = at(middle(i));
+        let m = match turned[i] {
+            Some(v) => times(turn(v), was),
+            None => times(read, on),
+        };
+        if turned[i].is_some() && s.covers(middle(i)) {
+            on = times(back(read), m)
+        }
+        was = m;
+        let row = |k: usize| {
+            let t = late * (k as f64 / (ROWS - 1) as f64 - 0.5);
+            match turned[i].filter(|_| !s.covers(middle(i))) {
+                Some(v) => {
+                    let next = turned.get(i + 1).copied().flatten().unwrap_or(v);
+                    let d = (rec.times[i] - rec.times[i.max(1) - 1]).max(1e-3);
+                    std::array::from_fn(|c| ((v[c] + next[c]) * 0.5 * t / d) as f32)
+                }
+                None => axis(times(at(middle(i) + t), back(read))).map(|v| v as f32),
+            }
+        };
         g.turns.push(m.map(|v| v as f32));
         g.rows.push(std::array::from_fn(row));
-        let ok = s.covers(middle(i));
+        let ok = s.covers(middle(i)) || turned[i].is_some();
         let last = g.turns.get(i.wrapping_sub(1)).map(|q| unit(q.map(|v| v as f64)));
         let m = match last {
             Some(l) => seen(&matrix(times(m, back(l))), g.focal[i - 1] as f64, g.focal[i] as f64),

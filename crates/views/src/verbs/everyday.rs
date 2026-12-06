@@ -18,6 +18,8 @@ pub const STRINGS: &[Entry] = &[
     ("day.not_round", "The timeline is no 360 video", "时间线不是 360 视频"),
     ("day.one_picture", "The timeline has one picture, not one of each eye", "时间线只有一路画面，没有双眼"),
     ("day.no_layers", "The target is no picture with layers", "目标不是带图层的图像"),
+    ("day.two_recordings", "Choose two recordings with pictures: the first is the left eye", "请选择两段有画面的素材：先选的是左眼"),
+    ("day.no_eyes_clip", "The target is no clip of a timeline of both eyes", "目标不是双眼时间线上的片段"),
     ("day.no_photos", "No photo is selected", "没有选中照片"),
     ("day.album", "Album {n}", "相册 {n}"),
     ("day.not_album", "The timeline is no album of photos", "时间线不是照片相册"),
@@ -92,8 +94,13 @@ fn frame(s: &Session) -> Option<(Id, Time)> {
     let c = s.target_clip().filter(|c| c.kind == ClipKind::Media && c.media != 0)?;
     Some((c.media, c.source_time(s.f.t.clamp(c.start, (c.end() - Time(1)).max(c.start)))))
 }
-/// What a flag is put on: clips and media.
+/// What a flag is put on: clips and media. Photos of an album have the flags of the photo, in all of its albums (`photo op=tag`, the search flag:).
 fn flagged(s: &Session) -> (Vec<Id>, Vec<Id>) {
+    if s.seq().is_some_and(|q| q.album) {
+        let mut media: Vec<Id> = crate::photo_grid::meant(s).iter().map(|c| c.media).filter(|m| *m != 0).collect();
+        media.dedup();
+        return (vec![], media);
+    }
     let media = s.ids(Kind::Media);
     if media.is_empty() { (s.target_clips().iter().map(|c| c.id).collect(), vec![]) } else { (vec![], media) }
 }
@@ -129,6 +136,8 @@ fn ramp_course(parts: &[(f64, f64)]) -> Vec<f32> {
         ((at.or(parts.last()).map_or(1.0, speed) - low) / (top - low)) as f32
     })
 }
+/// Both eyes in the viewer, and the number of each (`pn_render::EYES`).
+const BOTH: [(&str, u8); 3] = [("viewer.sideBySide", 3), ("viewer.topBottom", 4), ("viewer.anaglyph", 5)];
 pub fn update(s: &mut Session, ui: &mut Ui) {
     let view = s.playback().view();
     ui.cmds.set_on("viewer.bypassGrades", view.no_grades);
@@ -138,6 +147,14 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.set_on("viewer.look", round && view.look.is_some());
     ui.cmds.set_on("viewer.leftEye", eyes && view.eye == 1);
     ui.cmds.set_on("viewer.rightEye", eyes && view.eye == 2);
+    for (id, e) in BOTH {
+        ui.cmds.set_on(id, eyes && view.eye == e);
+        ui.cmds.enable(id, if eyes { Ok(()) } else { Err(tr("day.one_picture").text) });
+    }
+    let two = s.ids(Kind::Media).iter().filter(|i| s.f.p.media.get(i).is_some_and(|m| m.info.has_video())).count() == 2;
+    ui.cmds.enable("media.pairEyes", if two { Ok(()) } else { Err(tr("day.two_recordings").text) });
+    let aligned = eyes && !s.target_video().is_empty();
+    ui.cmds.enable("clip.alignEyes", if aligned { Ok(()) } else { Err(tr("day.no_eyes_clip").text) });
     ui.cmds.enable("viewer.look", if round { Ok(()) } else { Err(tr("day.not_round").text) });
     for id in ["viewer.leftEye", "viewer.rightEye"] {
         ui.cmds.enable(id, if eyes { Ok(()) } else { Err(tr("day.one_picture").text) });
@@ -195,10 +212,12 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let footage = s.seq().is_some_and(|q| q.video.iter().any(|t| t.clips.iter().any(|c| c.kind == ClipKind::Media)));
     ui.cmds.enable("timeline.handles", if footage { Ok(()) } else { Err(tr("day.no_media").text) });
     let markers = s.seq().is_some_and(|q| q.markers.iter().any(|m| !m.off));
-    for id in ["photo.export", "photo.group", "photo.auto"] {
+    for id in ["photo.export", "photo.print", "photo.group", "photo.auto", "photo.camera"] {
         ui.cmds.enable(id, if s.seq().is_some_and(|q| q.album) { Ok(()) } else { Err(tr("day.not_album").text) });
     }
     crate::photo_merge::enable(s, ui);
+    crate::photo_moved::enable(s, ui);
+    crate::photo_follow::enable(s, ui);
     ui.cmds.enable("still.markers", if markers { Ok(()) } else { Err(tr("day.no_markers").text) });
     let source = s.source.media != 0 && s.source.media != FILE_ID && s.source.media != REEL_ID && s.source.media != LINE_ID;
     ui.cmds.enable("place.replaceSync", if source { Ok(()) } else { Err(tr("day.not_source").text) });
@@ -285,7 +304,9 @@ fn find(s: &mut Session, ui: &mut Ui, uses: bool) {
 }
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     let mine = ["pan.", "crop.", "pip.", "collage.", "ramp.", "flag.", "sound.", "photo.merge"].iter().any(|p| id.starts_with(p))
-        || matches!(id, "photo.denoise" | "clip.fitFill" | "gap.mark" | "gap.fill" | "gap.fillSpeed" | "go.timeline" | "go.uses" | "play.scrub" | "viewer.bypassGrades" | "viewer.bypassEffects" | "viewer.bypassComps" | "viewer.look" | "viewer.leftEye" | "viewer.rightEye" | "clip.splitLayers" | "media.album" | "photo.export" | "photo.group" | "photo.auto" | "still.markers" | "place.replaceSync" | "timeline.byName" | "timeline.byTimecode" | "timeline.handles");
+        || crate::photo_moved::ALL.contains(&id)
+        || id == crate::photo_follow::ID
+        || matches!(id, "photo.denoise" | "photo.enlarge" | "clip.fitFill" | "gap.mark" | "gap.fill" | "gap.fillSpeed" | "go.timeline" | "go.uses" | "play.scrub" | "viewer.bypassGrades" | "viewer.bypassEffects" | "viewer.bypassComps" | "viewer.look" | "viewer.leftEye" | "viewer.rightEye" | "viewer.sideBySide" | "viewer.topBottom" | "viewer.anaglyph" | "clip.alignEyes" | "media.pairEyes" | "clip.splitLayers" | "media.album" | "photo.export" | "photo.print" | "photo.group" | "photo.auto" | "photo.camera" | "still.markers" | "place.replaceSync" | "timeline.byName" | "timeline.byTimecode" | "timeline.handles");
     if !mine || !super::acts(phase) {
         return false;
     }
@@ -314,6 +335,21 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let to = if s.playback().view().eye == eye { "off" } else { ["left", "right"][eye as usize - 1] };
             s.run(ui, "immersive", json!({"op": "viewer", "eye": to}));
         }
+        "viewer.sideBySide" | "viewer.topBottom" | "viewer.anaglyph" => {
+            let e = BOTH.iter().find(|x| x.0 == id).map_or(0, |x| x.1);
+            let to = if s.playback().view().eye == e { "off" } else { pn_render::EYES[e as usize] };
+            s.run(ui, "immersive", json!({"op": "viewer", "eye": to}));
+        }
+        "media.pairEyes" => {
+            let ids: Vec<String> = s.ids(Kind::Media).iter().filter(|i| s.f.p.media.get(i).is_some_and(|m| m.info.has_video())).map(|i| format!("media:{i}")).collect();
+            if let [l, r] = &ids[..] {
+                s.run(ui, "immersive", json!({"op": "pair", "left": l, "right": r}));
+            }
+        }
+        "clip.alignEyes" => {
+            let clips: Vec<String> = s.target_video().iter().map(|c| format!("clip:{}", c.id)).collect();
+            s.run(ui, "immersive", json!({"op": "align", "clips": clips}));
+        }
         "clip.splitLayers" => {
             let Some(c) = s.target_video().into_iter().find(|c| s.f.p.media.get(&c.media).is_some_and(|m| m.info.meta.contains_key("layers") && m.decode.part == 0)) else { return true };
             s.run(ui, "edit", json!({"op": "split_layers", "clip": format!("clip:{}", c.id), "label": label(ui, id, &[c])}));
@@ -323,7 +359,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let n = s.f.p.sequences.values().filter(|q| q.album).count() + 1;
             let name = trf("day.album", &[("n", &n.to_string())]);
             let l = format!("{} · {name}", ui.cmds.label(id));
-            if let Some(o) = s.run(ui, "photo", json!({"op": "album", "name": name, "ids": ids, "label": l})) {
+            if let Some(o) = s.run(ui, "photo", json!({"op": "album", "name": name, "ids": ids, "plain": true, "label": l})) {
                 s.run(ui, "timeline", json!({"op": "activate", "timeline": o.json["album"]}));
                 // (without it camera RAW is as dark as footage that is graded from nothing)
                 if s.ids(Kind::Media).iter().any(|i| s.f.p.media.get(i).is_some_and(|m| m.is_raw_photo())) {
@@ -377,9 +413,19 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 ui.set_hint(tr("cut.no_replace").text);
             }
         }
+        "photo.print" => {
+            if s.page != crate::session::Page::Photo {
+                super::view::go_page(s, ui, crate::session::Page::Photo)
+            }
+            crate::photo_print::ask(ui)
+        }
         "photo.auto" => {
             let Some(q) = s.seq().filter(|q| q.album).map(|q| q.id) else { return true };
             begin(s, ui, &json!(format!("timeline:{q}")))
+        }
+        "photo.camera" => {
+            let (v, name) = (crate::photo_grid::meant(s), ui.cmds.label(id).to_string());
+            crate::photo_menu::reset(s, ui, &v, &name)
         }
         "photo.group" => {
             let Some(q) = s.seq().filter(|q| q.album).map(|q| q.id) else { return true };
@@ -390,12 +436,14 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 Some(if g.is_empty() { tr("day.none_grouped").text.to_string() } else { trf("day.grouped", &[("n", &n.to_string()), ("g", &g.len().to_string())]) })
             });
         }
-        _ if id.starts_with("photo.merge") || id == "photo.denoise" => crate::photo_merge::run(s, ui, id),
+        _ if crate::photo_moved::ALL.contains(&id) => crate::photo_moved::run(s, ui, id),
+        crate::photo_follow::ID => crate::photo_follow::run(s, ui),
+        _ if id.starts_with("photo.merge") || crate::photo_merge::OF_ONE.iter().any(|o| o.0 == id) => crate::photo_merge::run(s, ui, id),
         "still.markers" | "photo.export" => {
             let Some(q) = s.seq().map(|q| q.id) else { return true };
             let album = id == "photo.export";
-            if album {
-                crate::photo_out::begin(ui)
+            if album && !crate::photo_out::begin(ui) {
+                return true;
             }
             let name = tr(if album { "day.photos_to" } else { "day.stills_to" }).to_string();
             let t = ui.plat.open_panel(OpenPanel { title: name.clone(), prompt: name, extensions: vec![], directories: true, files: false, multiple: false, dir: None, choice: None });

@@ -276,7 +276,8 @@ fn run(app: &Arc<App>, untold: &Arc<Untold>, d: &'static ToolDef, c: &CallCtx, a
     let ctx = Ctx { progress: &|_, _| {}, cancelled: &|| c.is_cancelled(), actor: &who };
     c.waiting(|| pn_commands::rights::agreed(agreed.clone(), || app.admit(&ctx, d.name, &a))).map_err(|e| anyhow!("{e:#}"))?;
     let target = if d.name == "command_run" { a["id"].as_str().and_then(pn_commands::find) } else { Some(d) };
-    if target.is_some_and(|t| t.slow()) {
+    let of_it = if d.name == "command_run" { &a["args"] } else { &a };
+    if target.is_some_and(|t| t.slow_with(of_it)) {
         let (app, untold, session) = (app.clone(), untold.clone(), c.session());
         let name = target.unwrap().name;
         return c.job(target.unwrap().title, move |j| {

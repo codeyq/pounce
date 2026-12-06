@@ -60,6 +60,400 @@ pub fn usda(name: &str, shots: &[Shot], rate: f64, aspect: f64, unit: f64) -> St
     o += "    uniform token[] xformOpOrder = [\"xformOp:transform\"]\n}\n";
     o
 }
+/// A name of a prim: letters, digits and _, not beginning with a digit, and not one that `taken` has.
+fn prim_name(s: &str, taken: &mut Vec<String>) -> String {
+    let w: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+    let w = if w.is_empty() || w.starts_with(|c: char| c.is_ascii_digit()) { format!("_{w}") } else { w };
+    let mut n = w.clone();
+    let mut k = 1;
+    while taken.contains(&n) {
+        k += 1;
+        n = format!("{w}_{k}")
+    }
+    taken.push(n.clone());
+    n
+}
+/// A matrix as USD writes one: rows of a matrix that is applied from the right (columns of ours).
+fn matrix(m: &M34) -> String {
+    let m = m.0;
+    let col = |j: usize, w: &str| format!("({}, {}, {}, {w})", f(m[0][j]), f(m[1][j]), f(m[2][j]));
+    format!("( {}, {}, {}, {} )", col(0, "0"), col(1, "0"), col(2, "0"), col(3, "1"))
+}
+fn tuple(v: &[f64]) -> String {
+    format!("({})", v.iter().map(|x| f(*x)).collect::<Vec<_>>().join(", "))
+}
+fn list<T>(v: &[T], each: impl Fn(&T) -> String) -> String {
+    format!("[{}]", v.iter().map(each).collect::<Vec<_>>().join(", "))
+}
+/// A scene as a USD file (text) of its own: every part as a prim, with its transform (over time, frame by frame, where it moves), meshes with their texture
+/// places, normals and materials (UsdPreviewSurface; their pictures where they lie in `dir` or below), places of meshes over time, cameras, lights
+/// (UsdLux, as `usd::lamp` reads them) and what is around. `rate`: frames a second of what moves; `aspect`: of the pictures of its cameras.
+/// What it cannot say is answered in words.
+pub fn scene(a: &Asset, name: &str, rate: f64, aspect: f64, dir: Option<&std::path::Path>) -> (String, Vec<String>) {
+    use std::fmt::Write as _;
+    let rate = if rate > 0.0 && rate.is_finite() { rate } else { 24.0 };
+    let mut said: Vec<String> = vec![];
+    let mut say = |s: &str| {
+        if !said.iter().any(|x| x == s) {
+            said.push(s.into())
+        }
+    };
+    let frames = ((a.length - a.begin).max(0.0) * rate).round().min(200_000.0) as usize;
+    let times: Vec<f64> = (0..=frames).map(|i| a.begin + i as f64 / rate).collect();
+    let up = if a.turn == Z_UP { "Z" } else { "Y" };
+    let mut taken = vec![];
+    let top = prim_name(name, &mut taken);
+    let mut o = String::new();
+    let _ = write!(
+        o,
+        "#usda 1.0\n(\n    defaultPrim = \"{top}\"\n    endTimeCode = {}\n    framesPerSecond = {}\n    metersPerUnit = {}\n    startTimeCode = 0\n    timeCodesPerSecond = {}\n    upAxis = \"{up}\"\n)\n\ndef Xform \"{top}\"\n{{\n",
+        frames,
+        f(rate),
+        f(if a.metres > 0.0 { a.metres } else { 0.01 }),
+        f(rate)
+    );
+    // materials
+    let mut looks = vec![];
+    let mut mats: Vec<String> = vec![];
+    o += "    def Scope \"Looks\"\n    {\n";
+    for (i, s) in a.surfaces.iter().enumerate() {
+        let n = prim_name(if s.name.is_empty() { "Material" } else { &s.name }, &mut looks);
+        let at = format!("/{top}/Looks/{n}");
+        mats.push(at.clone());
+        let _ = write!(o, "        def Material \"{n}\"\n        {{\n            token outputs:surface.connect = <{at}/Surface.outputs:surface>\n            def Shader \"Surface\"\n            {{\n                uniform token info:id = \"UsdPreviewSurface\"\n");
+        let (color, glow) = if s.unlit {
+            say("surfaces that light does not change are written as their glow");
+            ([0.0; 3], [s.color[0], s.color[1], s.color[2]])
+        } else {
+            ([s.color[0], s.color[1], s.color[2]], s.glow)
+        };
+        let mut inputs = vec![
+            format!("color3f inputs:diffuseColor = {}", tuple(&color)),
+            format!("color3f inputs:emissiveColor = {}", tuple(&glow)),
+            format!("float inputs:metallic = {}", f(s.metal)),
+            format!("float inputs:roughness = {}", f(s.rough)),
+            format!("float inputs:ior = {}", f(if s.unlit { 1.0 } else { s.ior })),
+            format!("float inputs:opacity = {}", f(s.color[3])),
+        ];
+        if let Some(c) = s.cut.filter(|c| *c > 0.0) {
+            inputs.push(format!("float inputs:opacityThreshold = {}", f(c)))
+        }
+        // pictures that lie in the folder of the file, by their names there
+        let mut nodes = String::new();
+        for (slot, (input, out)) in [("diffuseColor", "rgb"), ("roughness", "r"), ("metallic", "r"), ("", ""), ("normal", "rgb"), ("emissiveColor", "rgb"), ("opacity", "a")].iter().enumerate() {
+            let Some(t) = &s.pictures[slot] else { continue };
+            let file = match (a.pictures.get(t.picture), dir) {
+                (Some(Source::File(p)), Some(d)) => p.strip_prefix(d).ok().map(|r| r.to_string_lossy().replace('\\', "/")),
+                _ => None,
+            };
+            let Some(file) = file.filter(|_| !input.is_empty()) else {
+                say("pictures on surfaces that do not lie in the folder of the file are not written: their surfaces are as their numbers say");
+                continue;
+            };
+            let out = match (t.channel, *out) {
+                (1, "r") | (0, "r") => "r",
+                (2, _) => "g",
+                (3, _) => "b",
+                (4, _) => "a",
+                (_, o) => o,
+            };
+            let ty = if out.len() == 1 { "float" } else if *input == "normal" { "normal3f" } else { "color3f" };
+            inputs.retain(|x| !x.contains(&format!("inputs:{input} ")));
+            // (what it is multiplied with)
+            let k = match slot {
+                COLOR => [color[0], color[1], color[2], 1.0],
+                GLOW => [glow[0], glow[1], glow[2], 1.0],
+                ROUGH => [s.rough; 4],
+                METAL => [s.metal; 4],
+                COVER => [s.color[3]; 4],
+                _ => [1.0; 4],
+            };
+            let scale = if k != [1.0; 4] { format!("                float4 inputs:scale = {}\n", tuple(&k)) } else { String::new() };
+            inputs.push(format!("{ty} inputs:{input}.connect = <{at}/Picture{slot}.outputs:{out}>"));
+            let wrap = |w: u8| ["repeat", "mirror", "clamp"][w.min(2) as usize];
+            let _ = write!(
+                nodes,
+                "            def Shader \"Picture{slot}\"\n            {{\n                uniform token info:id = \"UsdUVTexture\"\n{scale}                asset inputs:file = @{}@\n                token inputs:wrapS = \"{}\"\n                token inputs:wrapT = \"{}\"\n                float2 inputs:st.connect = <{at}/{}.outputs:result>\n                {} outputs:{out}\n            }}\n",
+                file.replace('@', "_"),
+                wrap(t.wrap[0]),
+                wrap(t.wrap[1]),
+                if t.map != [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] { format!("Map{slot}") } else if t.second { "Places2".into() } else { "Places".into() },
+                if out.len() == 1 { "float" } else { "float3" }
+            );
+            if t.map != [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+                // (what `usd` reads of a UsdTransform2d, backwards: a turn and a scale, then a move; v goes up there)
+                let m = t.map;
+                let (m00, m01, m10, m11) = (m[0][0], -m[0][1], -m[1][0], m[1][1]);
+                let (o0, o1) = (m[0][2] - m01, 1.0 - m11 - m[1][2]);
+                let (k0, k1) = ((m00 * m00 + m10 * m10).sqrt(), (m01 * m01 + m11 * m11).sqrt());
+                let turn = m10.atan2(m00).to_degrees();
+                if ((m00 * m01 + m10 * m11) / (k0 * k1).max(1e-12)).abs() > 1e-6 {
+                    say("pictures that lie slanted are written as turned and scaled")
+                }
+                let _ = write!(
+                    nodes,
+                    "            def Shader \"Map{slot}\"\n            {{\n                uniform token info:id = \"UsdTransform2d\"\n                float2 inputs:in.connect = <{at}/{}.outputs:result>\n                float2 inputs:translation = {}\n                float2 inputs:scale = {}\n                float inputs:rotation = {}\n                float2 outputs:result\n            }}\n",
+                    if t.second { "Places2" } else { "Places" },
+                    tuple(&[o0, o1]),
+                    tuple(&[k0, k1]),
+                    f(turn)
+                );
+            }
+        }
+        for x in inputs {
+            let _ = writeln!(o, "                {x}");
+        }
+        o += "                token outputs:surface\n            }\n";
+        if !nodes.is_empty() {
+            o += &nodes;
+            o += "            def Shader \"Places\"\n            {\n                uniform token info:id = \"UsdPrimvarReader_float2\"\n                string inputs:varname = \"st\"\n                float2 outputs:result\n            }\n";
+            o += "            def Shader \"Places2\"\n            {\n                uniform token info:id = \"UsdPrimvarReader_float2\"\n                string inputs:varname = \"st1\"\n                float2 outputs:result\n            }\n";
+        }
+        o += "        }\n";
+        let _ = i;
+    }
+    o += "    }\n";
+    // parts, each under what it hangs on
+    let mut kids: Vec<Vec<usize>> = vec![vec![]; a.parts.len()];
+    let mut roots = vec![];
+    for (i, p) in a.parts.iter().enumerate() {
+        match p.parent.filter(|u| *u < a.parts.len() && *u != i) {
+            Some(u) => kids[u].push(i),
+            None => roots.push(i),
+        }
+    }
+    let mut names: Vec<Vec<String>> = vec![vec![]; a.parts.len() + 1];
+    // (depth first, a stack of what is open; parts that go round are left out)
+    let mut seen = vec![false; a.parts.len()];
+    let mut todo: Vec<(usize, usize, bool)> = roots.iter().rev().map(|r| (*r, 1, false)).collect();
+    while let Some((i, deep, close)) = todo.pop() {
+        let pad = "    ".repeat(deep);
+        if close {
+            let _ = writeln!(o, "{pad}}}");
+            continue;
+        }
+        if seen[i] || deep > DEEPEST {
+            continue;
+        }
+        seen[i] = true;
+        let p = &a.parts[i];
+        let slot = p.parent.map_or(a.parts.len(), |u| u);
+        let n = prim_name(&p.name, &mut names[slot]);
+        let one = (p.bodies.len() == 1 && p.camera.is_none() && p.light.is_none()).then(|| &p.bodies[0]);
+        let ty = match (&p.camera, &p.light, one.and_then(|b| a.meshes.get(b.mesh))) {
+            (Some(_), _, _) => "Camera",
+            (_, Some(l), _) => match l.kind {
+                LampKind::Sun => "DistantLight",
+                LampKind::Around => "DomeLight",
+                // (what shines to one side, all of it)
+                LampKind::Spot if l.cone >= 179.999 => "DiskLight",
+                _ => "SphereLight",
+            },
+            (_, _, Some(g)) if g.dots => "Points",
+            (_, _, Some(_)) => "Mesh",
+            _ => "Xform",
+        };
+        let _ = write!(o, "{pad}def {ty} \"{n}\"\n{pad}{{\n");
+        let inner = format!("{pad}    ");
+        // its transform
+        let local = |t: f64| p.steps.iter().fold(M34::ID, |m, s| m.mul(&s.at(t)));
+        let moves = p.steps.iter().any(|s| s.moves());
+        if moves && times.len() > 1 {
+            let _ = writeln!(o, "{inner}matrix4d xformOp:transform.timeSamples = {{");
+            for (k, t) in times.iter().enumerate() {
+                let _ = writeln!(o, "{inner}    {k}: {},", matrix(&local(*t)));
+            }
+            let _ = writeln!(o, "{inner}}}");
+        } else {
+            let _ = writeln!(o, "{inner}matrix4d xformOp:transform = {}", matrix(&local(a.begin)));
+        }
+        let _ = writeln!(o, "{inner}uniform token[] xformOpOrder = [{}\"xformOp:transform\"]", if p.alone { "\"!resetXformStack!\", " } else { "" });
+        if p.hidden {
+            let _ = writeln!(o, "{inner}token visibility = \"invisible\"");
+        }
+        if p.scales.is_some() {
+            say("scales that are handed down otherwise than USD does are written as they are multiplied")
+        }
+        if let Some(c) = &p.camera {
+            camera_of(&mut o, &inner, c, &times, aspect)
+        }
+        if let Some(l) = &p.light {
+            lamp_of(&mut o, &inner, l, p.reach.as_deref(), a, dir, &mut say)
+        }
+        match one {
+            Some(b) => body_of(&mut o, &inner, a, b, &mats, &times, &mut say),
+            None => {
+                let mut own = vec![];
+                for b in &p.bodies {
+                    let m = prim_name("Mesh", &mut own);
+                    let dots = a.meshes.get(b.mesh).is_some_and(|g| g.dots);
+                    let _ = write!(o, "{inner}def {} \"{m}\"\n{inner}{{\n", if dots { "Points" } else { "Mesh" });
+                    body_of(&mut o, &format!("{inner}    "), a, b, &mats, &times, &mut say);
+                    let _ = writeln!(o, "{inner}}}");
+                }
+            }
+        }
+        todo.push((i, deep, true));
+        for k in kids[i].iter().rev() {
+            todo.push((*k, deep + 1, false))
+        }
+    }
+    o += "}\n";
+    (o, said)
+}
+fn camera_of(o: &mut String, pad: &str, c: &Lens, times: &[f64], aspect: f64) {
+    use std::fmt::Write as _;
+    let h = 20.955 / aspect.max(1e-6);
+    match c.flat {
+        // (apertures are tenths of a unit)
+        Some(v) => {
+            let _ = write!(o, "{pad}token projection = \"orthographic\"\n{pad}float verticalAperture = {}\n{pad}float horizontalAperture = {}\n", f(v * 10.0), f(v * 10.0 * aspect));
+        }
+        None => {
+            let _ = write!(o, "{pad}token projection = \"perspective\"\n{pad}float verticalAperture = {}\n{pad}float horizontalAperture = {}\n", f(h), f(h * aspect));
+        }
+    }
+    let focal = |fov: f64| h * 0.5 / (fov.clamp(0.1, 175.0).to_radians() * 0.5).tan();
+    match &c.fovs {
+        Some(_) if times.len() > 1 => {
+            let _ = writeln!(o, "{pad}float focalLength.timeSamples = {{");
+            for (k, t) in times.iter().enumerate() {
+                let _ = writeln!(o, "{pad}    {k}: {},", f(focal(c.fov_at(*t))));
+            }
+            let _ = writeln!(o, "{pad}}}");
+        }
+        _ => {
+            let _ = writeln!(o, "{pad}float focalLength = {}", f(focal(c.fov)));
+        }
+    }
+    let _ = write!(o, "{pad}float horizontalApertureOffset = {}\n{pad}float verticalApertureOffset = {}\n", f(c.shift[0] * h), f(-c.shift[1] * h));
+    if c.focus > 0.0 {
+        let _ = writeln!(o, "{pad}float focusDistance = {}", f(c.focus));
+    }
+    if c.lens > 0.0 {
+        let _ = writeln!(o, "{pad}float fStop = {}", f(focal(c.fov) * 0.1 / c.lens));
+    }
+}
+fn lamp_of(o: &mut String, pad: &str, l: &Lamp, r: Option<&Reach>, a: &Asset, dir: Option<&std::path::Path>, say: &mut dyn FnMut(&str)) {
+    use std::fmt::Write as _;
+    let r = r.cloned().unwrap_or_default();
+    let top = l.color.iter().fold(0.0f64, |m, v| m.max(*v));
+    let color = if top > 0.0 { l.color.map(|v| v / top) } else { [1.0; 3] };
+    // what it gives at a unit: of a ball, its radiance times the area of a disc of its radius (`usd::lamp`)
+    let k = match l.kind {
+        LampKind::Sun => {
+            let _ = writeln!(o, "{pad}float inputs:angle = {}\n{pad}bool inputs:normalize = 1", f(l.size));
+            top
+        }
+        LampKind::Around => top,
+        _ => {
+            let radius = if l.size > 0.0 { l.size * 0.5 } else { 0.5 };
+            let _ = writeln!(o, "{pad}float inputs:radius = {}", f(radius));
+            if l.size <= 0.0 && !(l.kind == LampKind::Spot && l.cone >= 179.999) {
+                let _ = writeln!(o, "{pad}bool treatAsPoint = 1");
+            }
+            if l.kind == LampKind::Spot && l.cone >= 179.999 && l.soft < 1.0 {
+                say("lights that shine to one side fade towards their rim")
+            }
+            if l.kind == LampKind::Spot && l.cone < 179.999 {
+                let _ = writeln!(o, "{pad}float inputs:shaping:cone:angle = {}\n{pad}float inputs:shaping:cone:softness = {}", f(l.cone * 0.5), f(l.soft));
+            }
+            if r.unit <= 0.0 {
+                say("lights that do not fall off fall with the square of the distance in USD: as strong as here at a unit")
+            }
+            // (as strong as its colour at `unit`: so much more at one)
+            top / (std::f64::consts::PI * radius * radius) * if r.unit > 0.0 { r.unit * r.unit } else { 1.0 }
+        }
+    };
+    let _ = writeln!(o, "{pad}color3f inputs:color = {}\n{pad}float inputs:intensity = {}", tuple(&color), f(k));
+    if !r.shadows {
+        let _ = writeln!(o, "{pad}bool inputs:shadow:enable = 0");
+    }
+    if r.kelvin > 0.0 {
+        let _ = writeln!(o, "{pad}bool inputs:enableColorTemperature = 1\n{pad}float inputs:colorTemperature = {}", f(r.kelvin));
+    }
+    if let Some(i) = r.picture {
+        match (a.pictures.get(i), dir) {
+            (Some(Source::File(p)), Some(d)) if p.starts_with(d) => {
+                let _ = writeln!(o, "{pad}asset inputs:texture:file = @{}@\n{pad}token inputs:texture:format = \"latlong\"", p.strip_prefix(d).map(|x| x.to_string_lossy().replace('\\', "/")).unwrap_or_default().replace('@', "_"));
+            }
+            _ => say("pictures of what is around that do not lie in the folder of the file are not written"),
+        }
+    }
+}
+fn body_of(o: &mut String, pad: &str, a: &Asset, b: &Body, mats: &[String], times: &[f64], say: &mut dyn FnMut(&str)) {
+    use std::fmt::Write as _;
+    let Some(g) = a.meshes.get(b.mesh) else { return };
+    let point = |p: &[f32; 3]| tuple(&p.map(f64::from));
+    if b.skin.is_some() || !b.blends.is_empty() {
+        say("bones and shapes are not written: meshes are as they are at rest")
+    }
+    if g.moved.len() > 1 {
+        let _ = writeln!(o, "{pad}point3f[] points.timeSamples = {{");
+        // (at the frames, as they are between the samples of the file)
+        for (k, t) in times.iter().enumerate() {
+            let at: Vec<f64> = g.moved.iter().map(|m| m.0).collect();
+            let (i, j, w) = Track::around(&at, *t);
+            let (p, q) = (&g.moved[i].1, &g.moved[j].1);
+            let v: Vec<[f32; 3]> = if p.len() == q.len() { p.iter().zip(q).map(|(p, q)| std::array::from_fn(|c| p[c] + (q[c] - p[c]) * w as f32)).collect() } else { p.clone() };
+            let _ = writeln!(o, "{pad}    {k}: {},", list(&v, point));
+        }
+        let _ = writeln!(o, "{pad}}}");
+    } else {
+        let _ = writeln!(o, "{pad}point3f[] points = {}", list(&g.places, point));
+    }
+    if g.dots {
+        let _ = writeln!(o, "{pad}float[] widths = {}", list(&g.widths, |w| f(*w as f64)));
+        if !g.colors.is_empty() {
+            let _ = writeln!(o, "{pad}color3f[] primvars:displayColor = {} (\n{pad}    interpolation = \"vertex\"\n{pad})", list(&g.colors, |c| tuple(&light_of(*c))));
+        }
+        return;
+    }
+    let n = g.corners.len() / 3;
+    let _ = writeln!(o, "{pad}int[] faceVertexCounts = {}", list(&vec![3; n], |c| c.to_string()));
+    let _ = writeln!(o, "{pad}int[] faceVertexIndices = {}", list(&g.corners[..n * 3], |c| c.place.to_string()));
+    let _ = writeln!(o, "{pad}uniform token subdivisionScheme = \"none\"");
+    if g.corners.iter().all(|c| c.normal.is_some()) {
+        let _ = writeln!(o, "{pad}normal3f[] primvars:normals = {} (\n{pad}    interpolation = \"faceVarying\"\n{pad})", list(&g.corners[..n * 3], |c| point(&c.normal.unwrap_or_default())));
+    }
+    // (their v goes up)
+    let _ = writeln!(o, "{pad}texCoord2f[] primvars:st = {} (\n{pad}    interpolation = \"faceVarying\"\n{pad})", list(&g.corners[..n * 3], |c| tuple(&[c.uv[0] as f64, 1.0 - c.uv[1] as f64])));
+    if g.corners.iter().any(|c| c.uv2 != [0.0; 2]) {
+        let _ = writeln!(o, "{pad}texCoord2f[] primvars:st1 = {} (\n{pad}    interpolation = \"faceVarying\"\n{pad})", list(&g.corners[..n * 3], |c| tuple(&[c.uv2[0] as f64, 1.0 - c.uv2[1] as f64])));
+    }
+    let used: Vec<u32> = {
+        let mut u: Vec<u32> = g.mats.iter().copied().take(n).collect();
+        u.sort();
+        u.dedup();
+        u
+    };
+    let mat = |k: u32| b.mats.get(k as usize).or(b.mats.last()).copied().flatten().and_then(|s| mats.get(s));
+    match used.as_slice() {
+        [] | [_] => {
+            if let Some(m) = used.first().map_or(mat(0), |k| mat(*k)) {
+                let _ = writeln!(o, "{pad}rel material:binding = <{m}>");
+            }
+        }
+        _ => {
+            for k in used {
+                let faces: Vec<usize> = (0..n).filter(|i| g.mats.get(*i) == Some(&k)).collect();
+                let _ = write!(o, "{pad}def GeomSubset \"Part{k}\"\n{pad}{{\n{pad}    uniform token elementType = \"face\"\n{pad}    int[] indices = {}\n", list(&faces, |i| i.to_string()));
+                if let Some(m) = mat(k) {
+                    let _ = writeln!(o, "{pad}    rel material:binding = <{m}>");
+                }
+                let _ = writeln!(o, "{pad}}}");
+            }
+        }
+    }
+}
+/// Linear light of the sRGB codes of a corner.
+fn light_of(c: u32) -> [f64; 3] {
+    let d = |v: u32| {
+        let s = (v & 255) as f64 / 255.0;
+        if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    [d(c), d(c >> 8), d(c >> 16)]
+}
 /// A turn as a quaternion x, y, z, w.
 pub fn quat(m: &M34) -> [f64; 4] {
     let r = &m.0;

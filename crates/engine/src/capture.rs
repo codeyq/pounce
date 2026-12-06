@@ -5,7 +5,7 @@ use crate::sound::Sound;
 use parking_lot::Mutex;
 use pn_audio::device::host_time_ns;
 use pn_audio::record::{Fake, Recorded, Recorder, Source};
-use pn_base::{Context, FrameRate, Id, Result, Time, anyhow, bail, ensure, logw, output, sys};
+use pn_base::{AnyError, Context, FrameRate, Id, Result, Time, anyhow, bail, ensure, logw, output, sys};
 use pn_media::capture::{OnPicture, OnSound, Picture, Seen};
 use pn_media::{AudioCodec, PixelBuffer, VideoCodec, WriterSettings};
 use pn_model::edit::{PlaceMode, SourceSpec, place};
@@ -34,7 +34,12 @@ pub struct FakeEye {
 }
 impl FakeEye {
     pub fn new(id: &str, width: u32, height: u32) -> Arc<FakeEye> {
-        Arc::new(FakeEye { seen: Seen { id: id.into(), name: format!("Fake {id}"), width, height, main: false }, on: Mutex::new(None) })
+        Arc::new(FakeEye { seen: Seen { id: id.into(), name: format!("Fake {id}"), width, height, ..Default::default() }, on: Mutex::new(None) })
+    }
+    /// A capture stick that is none: these sizes, each with these rates.
+    pub fn stick(id: &str, formats: Vec<pn_media::capture::Format>) -> Arc<FakeEye> {
+        let (width, height) = formats.first().map_or((0, 0), |f| (f.width, f.height));
+        Arc::new(FakeEye { seen: Seen { id: id.into(), name: format!("Fake {id}"), width, height, external: true, formats, ..Default::default() }, on: Mutex::new(None) })
     }
     pub fn push(&self, pixels: &PixelBuffer, host: u64) {
         let f = self.on.lock().clone();
@@ -45,6 +50,12 @@ impl FakeEye {
     /// Somebody looks.
     pub fn open(&self) -> bool {
         self.on.lock().is_some()
+    }
+    pub(crate) fn attach(&self, on: OnPicture) {
+        *self.on.lock() = Some(on)
+    }
+    pub(crate) fn close(&self) {
+        *self.on.lock() = None
     }
 }
 /// What there is instead of the sources of this Mac.
@@ -68,6 +79,12 @@ pub struct Plan {
     pub name: String,
     /// Where on a timeline it goes; None: into the bin alone.
     pub at: Option<(Id, Time)>,
+    /// Of cameras and capture sticks: the size that they give (`Seen::formats`); None: as they are set.
+    pub format: Option<(u32, u32)>,
+    /// Time code of the first frame, in frames; None: the time of day.
+    pub timecode: Option<i64>,
+    /// The time code is counted as drop frame (29.97, 59.94). The time of day always is where the rate has it: so it keeps to the clock.
+    pub drop_frame: bool,
 }
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -204,7 +221,12 @@ impl Capture {
         }
         ensure!(!plan.pictures.is_empty() || plan.microphone.is_some() || plan.system, "nothing is chosen to be recorded");
         ensure!(plan.pictures.len() <= 4, "up to four screens, windows and cameras at once");
-        ensure!(RATES.iter().any(|r| FrameRate::new(r.0, r.1) == plan.rate), "it is recorded at {} frames per second", RATES.map(|r| FrameRate::new(r.0, r.1).to_string()).join(", "));
+        // (a camera gives pictures at its rate, which is that of the file: films and television have theirs. A screen is looked at as often as the rate)
+        let cameras = !plan.pictures.is_empty() && plan.pictures.iter().all(|p| p.starts_with("camera:"));
+        let rates: &[(i32, i32)] = if cameras { &pn_media::capture::RATES } else { &RATES };
+        ensure!(rates.iter().any(|r| FrameRate::new(r.0, r.1) == plan.rate), "it is recorded at {} frames per second", rates.iter().map(|r| FrameRate::new(r.0, r.1).to_string()).collect::<Vec<_>>().join(", "));
+        ensure!(plan.format.is_none() || cameras, "a size is that of cameras and capture sticks alone");
+        ensure!(plan.timecode.is_none_or(|t| t >= 0 && t < plan.rate.to_frame(Time::SECOND * 86_400)), "time code of the first frame: within a day");
         for (i, x) in plan.pictures.iter().enumerate() {
             ensure!(!plan.pictures[..i].contains(x), "{x} is recorded only once")
         }
@@ -246,6 +268,10 @@ impl Capture {
         *self.run.lock() = Some(t);
         Ok(())
     }
+    /// Ends it, as `stop` does, and waits for nothing.
+    pub fn let_go(&self) {
+        self.sh.stop.store(true, Release)
+    }
     /// Ends it, and waits until the files are in the project.
     pub fn stop(&self) -> Result<Vec<Made>> {
         self.end(false)
@@ -261,7 +287,8 @@ impl Capture {
             let _ = t.join();
         }
         let s = self.sh.status.lock();
-        ensure!(s.error.is_empty(), "{}", s.error);
+        // (what ended by itself is kept, and `status` says why it did)
+        ensure!(s.error.is_empty() || !s.made.is_empty(), "{}", s.error);
         Ok(s.made.clone())
     }
 }
@@ -292,12 +319,14 @@ fn kind(id: &str) -> &'static str {
         _ => "Screen",
     }
 }
+/// How many frames are in a file, and what ended it, where nobody did.
+type Wrote = (i64, Option<AnyError>);
 /// One source of pictures and what is made of it.
 struct Writing {
     id: String,
     path: PathBuf,
     q: Arc<Queue>,
-    thread: Option<(std::thread::JoinHandle<()>, Arc<Mutex<Option<Result<i64>>>>)>,
+    thread: Option<(std::thread::JoinHandle<()>, Arc<Mutex<Option<Result<Wrote>>>>)>,
     eye: Option<Eye>,
     /// The name that the file got.
     made: Arc<Mutex<PathBuf>>,
@@ -386,7 +415,7 @@ fn roll(plan: &Plan, opened: u64, doc: &Arc<Document>, sound: &Arc<Sound>, sh: &
                 *e.on.lock() = Some(on);
                 Eye::Fake(e)
             }
-            None if id.starts_with("camera:") => Eye::Real(pn_media::capture::camera(&id, on)?),
+            None if id.starts_with("camera:") => Eye::Real(pn_media::capture::camera_as(&id, on, plan.format.map(|(w, h)| (w, h, plan.rate.fps())))?),
             None => Eye::Real(pn_media::capture::screen(&id, plan.rate.fps(), on, onto.take())?),
         };
         let path = if wanted { free_name(&plan.dir, &plan.name, kind(&id), if plan.codec == VideoCodec::Av1 { "mp4" } else { "mov" }, &mut names) } else { PathBuf::new() };
@@ -417,22 +446,24 @@ fn roll(plan: &Plan, opened: u64, doc: &Arc<Document>, sound: &Arc<Sound>, sh: &
         // (the name that it gets when it is whole)
         let made: Arc<Mutex<PathBuf>> = Arc::default();
         files.0.push(made.clone());
-        let (q, sh, path, rate, codec) = (e.q.clone(), sh.clone(), e.path.clone(), plan.rate, plan.codec);
-        let out: Arc<Mutex<Option<Result<i64>>>> = Arc::default();
+        let (q, sh, path, rate, codec, tc) = (e.q.clone(), sh.clone(), e.path.clone(), plan.rate, plan.codec, (plan.timecode, plan.drop_frame));
+        let out: Arc<Mutex<Option<Result<Wrote>>>> = Arc::default();
         e.made = made.clone();
         let o2 = out.clone();
         let t = sys::spawn("pounce.capture.write", sys::Qos::UserInitiated, move || {
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write(&q, &sh, i, &path, rate, codec, t0, &made))).unwrap_or_else(|_| Err(anyhow!("internal error while recording (see log)")));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write(&q, &sh, i, &path, rate, codec, tc, t0, &made))).unwrap_or_else(|_| Err(anyhow!("internal error while recording (see log)")));
             *o2.lock() = Some(r)
         });
         e.thread = Some((t, out))
     }
+    let mut gone = vec![];
     while !sh.stop.load(Acquire) {
         std::thread::sleep(Duration::from_millis(5));
         for e in &eyes {
             if let Some(why) = e.eye.as_ref().and_then(Eye::ended) {
                 // one that went away ends all of them: what there is is kept
                 logw!("capture", "{}: {why}", e.id);
+                gone.push(format!("{}: {why}", e.id));
                 sh.status.lock().sources.iter_mut().filter(|s| s.source == e.id).for_each(|s| s.error = why.clone());
                 sh.stop.store(true, Release)
             }
@@ -440,7 +471,10 @@ fn roll(plan: &Plan, opened: u64, doc: &Arc<Document>, sound: &Arc<Sound>, sh: &
                 sh.stop.store(true, Release)
             }
         }
-        if heard.iter().any(|h| !h.1.alive()) {
+        for h in heard.iter().filter(|h| !h.1.alive() || h.1.broke()) {
+            if !h.1.alive() {
+                gone.push(format!("{}: the device went away", h.0))
+            }
             sh.stop.store(true, Release)
         }
     }
@@ -452,7 +486,7 @@ fn roll(plan: &Plan, opened: u64, doc: &Arc<Document>, sound: &Arc<Sound>, sh: &
     std::thread::sleep(Duration::from_millis(60));
     let sounds: Vec<(String, PathBuf, Result<Recorded>)> = heard.iter_mut().map(|(n, r, p)| (n.clone(), p.clone(), r.stop())).collect();
     drop(heard);
-    let mut frames: Vec<(String, PathBuf, Result<i64>)> = vec![];
+    let mut frames: Vec<(String, PathBuf, Result<Wrote>)> = vec![];
     for e in eyes.iter_mut() {
         if let Some(t) = e.thread.take() {
             let _ = t.0.join();
@@ -465,14 +499,17 @@ fn roll(plan: &Plan, opened: u64, doc: &Arc<Document>, sound: &Arc<Sound>, sh: &
         return Ok(vec![]);
     }
     files.1 = true;
-    keep(plan, opened, doc, sh, (t0, t1), sounds, frames)
+    keep(plan, opened, doc, sh, (t0, t1), sounds, frames, gone)
 }
 /// Frames at a constant rate: each shows what was there at its time, to half a frame. A picture that does not come is shown again.
 #[allow(clippy::too_many_arguments)]
-fn write(q: &Queue, sh: &Shared, i: usize, path: &Path, rate: FrameRate, codec: VideoCodec, t0: u64, made: &Mutex<PathBuf>) -> Result<i64> {
+fn write(q: &Queue, sh: &Shared, i: usize, path: &Path, rate: FrameRate, codec: VideoCodec, tc: (Option<i64>, bool), t0: u64, made: &Mutex<PathBuf>) -> Result<Wrote> {
     let first = q.v.lock().front().cloned().context("no picture")?;
     let (w, h) = (first.pixels.width() & !1, first.pixels.height() & !1);
-    let start = time_of_day().map(|s| rate.to_frame(Time::from_secs(s)));
+    let (start, drop_frame) = match tc {
+        (Some(t), drop) => (Some(t), drop),
+        (None, _) => (time_of_day().and_then(|s| clock(rate, s)), rate.has_drop_frame()),
+    };
     let set = WriterSettings {
         codec,
         width: w,
@@ -488,6 +525,8 @@ fn write(q: &Queue, sh: &Shared, i: usize, path: &Path, rate: FrameRate, codec: 
         audio: AudioCodec::None,
         faststart: false,
         start_timecode: start,
+        drop_frame,
+        keeps: true,
         ..Default::default()
     };
     let mut m = pn_media::create_writer(path, &set)?;
@@ -500,6 +539,7 @@ fn write(q: &Queue, sh: &Shared, i: usize, path: &Path, rate: FrameRate, codec: 
     let mut repeated = 0u64;
     // (a picture came for this frame, and it is still waited for)
     let mut waiting = false;
+    let mut broke = None;
     let host = |t: f64| t0 as f64 + t * 1e9;
     loop {
         let at = rate.from_frame(n).secs();
@@ -531,9 +571,12 @@ fn write(q: &Queue, sh: &Shared, i: usize, path: &Path, rate: FrameRate, codec: 
         let fresh = fresh | std::mem::take(&mut waiting);
         repeated += (!fresh && have) as u64;
         // a window that became another size is fitted into the frame it began with
-        let pb = fitted(&now, w, h, m.as_ref(), used)?;
+        // it ends here (the disk is full, the encoder gave up), and what there is is kept
+        if let Err(e) = fitted(&now, w, h, m.as_ref(), used).and_then(|pb| m.append_video(n, pb)) {
+            broke = Some(e);
+            break;
+        }
         used = true;
-        m.append_video(n, pb)?;
         n += 1;
         if n % 8 == 0 {
             let mut s = sh.status.lock();
@@ -544,21 +587,35 @@ fn write(q: &Queue, sh: &Shared, i: usize, path: &Path, rate: FrameRate, codec: 
     }
     if n == 0 {
         m.cancel();
-        bail!("the recording ended before it had a frame")
+        return Err(broke.unwrap_or_else(|| anyhow!("the recording ended before it had a frame")));
     }
-    *made.lock() = m.finish_named()?.1;
+    // (where nothing could be kept, what ended it is why)
+    let (at, why) = match m.finish_kept() {
+        Ok(x) => x,
+        Err(e) => return Err(broke.unwrap_or(e)),
+    };
+    *made.lock() = at;
     let mut s = sh.status.lock();
     if let Some(x) = s.sources.get_mut(i) {
         (x.frames, x.repeated, x.lost) = (n as u64, repeated, q.lost.load(Relaxed))
     }
-    Ok(n)
+    Ok((n, broke.or(why)))
 }
-/// Seconds since midnight, for the timecode of what is recorded.
+/// The frame whose time code is the time of day `s` (seconds since midnight): counted as drop frame where the rate has it, which keeps to the clock
+/// (SMPTE ST 12-1: at 29.97 two labels of every minute but each tenth are left out); elsewhere the labels of whole seconds are those of the clock.
+pub fn clock(rate: FrameRate, s: f64) -> Option<i64> {
+    let (n, secs) = (rate.nominal().max(1), s.max(0.0));
+    let whole = secs.floor() as i64;
+    let ff = (((secs - whole as f64) * n as f64).floor() as i64).min(n - 1);
+    let label = format!("{:02}:{:02}:{:02}{}{ff:02}", whole / 3600 % 24, whole / 60 % 60, whole % 60, if rate.has_drop_frame() { ';' } else { ':' });
+    rate.parse_timecode(&label).map(|x| x.0)
+}
+/// Seconds since midnight with their fraction, for the timecode of what is recorded: the frame of the moment, not the first one of its second.
 fn time_of_day() -> Option<f64> {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
-    let t = sys::local_time(now);
+    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?;
+    let t = sys::local_time(d.as_secs() as i64);
     let n: Vec<f64> = t.get(11..19)?.split(':').filter_map(|x| x.parse().ok()).collect();
-    (n.len() == 3).then(|| n[0] * 3600.0 + n[1] * 60.0 + n[2])
+    (n.len() == 3).then(|| n[0] * 3600.0 + n[1] * 60.0 + n[2] + d.subsec_nanos() as f64 / 1e9)
 }
 /// A picture of the system as one of ours.
 fn own(p: &PixelBuffer) -> Result<PixelBuffer> {
@@ -603,14 +660,21 @@ fn fitted(p: &PixelBuffer, w: u32, h: u32, m: &dyn pn_media::MovieWriter, used: 
     }
     Ok(out.freeze())
 }
-/// The files become media of the project that was open when it began, and clips where that was asked for: one step. The files are kept in any case.
-fn keep(plan: &Plan, opened: u64, doc: &Arc<Document>, sh: &Shared, (t0, t1): (u64, u64), sounds: Vec<(String, PathBuf, Result<Recorded>)>, frames: Vec<(String, PathBuf, Result<i64>)>) -> Result<Vec<Made>> {
+/// The files become media of the project that was open when it began, and clips where that was asked for: one step. The files are kept in any case. `gone`: what ended
+/// it, where nobody did.
+#[allow(clippy::too_many_arguments)]
+fn keep(plan: &Plan, opened: u64, doc: &Arc<Document>, sh: &Shared, (t0, t1): (u64, u64), sounds: Vec<(String, PathBuf, Result<Recorded>)>, frames: Vec<(String, PathBuf, Result<Wrote>)>, mut gone: Vec<String>) -> Result<Vec<Made>> {
     let mut errors = vec![];
     let mut items: Vec<(String, MediaItem, bool, f64, Time)> = vec![];
     let ns = |h: u64| (h as i128 - t0 as i128) as f64 * 1e-9;
     for (id, path, r) in frames {
-        match r.and_then(|n| Ok((n, crate::import::item(&path)?))) {
-            Ok((n, m)) => items.push((id, m, true, 0.0, plan.rate.from_frame(n))),
+        match r.and_then(|w| Ok((w, crate::import::item(&path)?))) {
+            Ok(((n, broke), m)) => {
+                gone.extend(broke.map(|e| format!("{id}: {e:#}")));
+                // (the last ones may not be in it, where it broke)
+                let n = m.info.video.first().map_or(n, |v| v.frames.min(n));
+                items.push((id, m, true, 0.0, plan.rate.from_frame(n)))
+            }
             Err(e) => errors.push(format!("{id}: {e:#}")),
         }
     }
@@ -618,7 +682,11 @@ fn keep(plan: &Plan, opened: u64, doc: &Arc<Document>, sh: &Shared, (t0, t1): (u
         let silent = r.as_ref().is_ok_and(|r| r.frames == 0);
         match r.and_then(|r| {
             ensure!(r.frames > 0, "nothing was heard");
-            Ok((Time::from_scale(r.frames as i64, r.rate as i64), ns(r.host), crate::import::item(&path)?))
+            if !r.broke.is_empty() {
+                gone.push(format!("{id}: {}", r.broke))
+            }
+            // (from where it is now: the folder may have got another name)
+            Ok((Time::from_scale(r.frames as i64, r.rate as i64), ns(r.host), crate::import::item(&r.path)?))
         }) {
             Ok((long, begins, m)) => items.push((id, m, false, begins, long)),
             Err(e) => {
@@ -633,9 +701,12 @@ fn keep(plan: &Plan, opened: u64, doc: &Arc<Document>, sh: &Shared, (t0, t1): (u
     ensure!(!items.is_empty(), "{}", if errors.is_empty() { "nothing was recorded".into() } else { errors.join("; ") });
     let group = format!("{t0:x}");
     let long = Time::from_secs(ns(t1));
+    let mut at = None;
     let (mut made, _) = doc.edit_in(Some(opened), None, "Record", "", |p| {
         let mut made = vec![];
         let bin = bin(p);
+        // (whose timeline is gone is in the bin all the same)
+        at = plan.at.filter(|x| p.seq(x.0).is_some());
         let mut clips: Vec<Id> = vec![];
         let (mut video_on, mut audio_on) = (vec![], vec![]);
         for (id, item, picture, begins, dur) in &items {
@@ -647,8 +718,8 @@ fn keep(plan: &Plan, opened: u64, doc: &Arc<Document>, sh: &Shared, (t0, t1): (u
             let path = item.path.clone();
             let media = p.add_media(item);
             let mut m = Made { source: id.clone(), path, media, clip: 0, begins: *begins, seconds: dur.secs() };
-            if let Some((seq, at)) = plan.at {
-                let rate = p.seq(seq).context("the timeline is gone; the recording is in the bin")?.rate;
+            if let Some((seq, at)) = at {
+                let rate = p.seq(seq).context("no such timeline")?.rate;
                 let start = rate.snap(at);
                 if *picture {
                     let track = track_for(p, seq, TrackKind::Video, start, start + *dur, kind(id), &video_on)?;
@@ -680,7 +751,7 @@ fn keep(plan: &Plan, opened: u64, doc: &Arc<Document>, sh: &Shared, (t0, t1): (u
             }
             made.push(m)
         }
-        if let (Some((seq, _)), true) = (plan.at, clips.len() > 1) {
+        if let (Some((seq, _)), true) = (at, clips.len() > 1) {
             let link = p.new_id();
             for c in &clips {
                 p.clip_mut(seq, *c)?.link = link
@@ -691,6 +762,15 @@ fn keep(plan: &Plan, opened: u64, doc: &Arc<Document>, sh: &Shared, (t0, t1): (u
     if !errors.is_empty() {
         logw!("capture", "{}", errors.join("; "));
         sh.status.lock().lost = errors
+    }
+    if !gone.is_empty() {
+        sh.status.lock().error = format!("{:#}", crate::takes::ended(&gone.join("; ")))
+    }
+    if plan.at.is_some() && at.is_none() {
+        let mut s = sh.status.lock();
+        if s.error.is_empty() {
+            s.error = crate::takes::GONE.into()
+        }
     }
     made.sort_by(|a, b| a.source.cmp(&b.source));
     Ok(made)

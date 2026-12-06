@@ -52,7 +52,7 @@ Without the LUT the codes are shown as they are (Blackmagic: as Film Gen 5). A c
 
 Pounce contains no LUTs of camera makers. Where a maker offers its LUTs publicly, Pounce has a button that opens that page in your browser; Settings, Privacy lists these pages. Download a LUT there, then:
 
-1. Import LUT (in the palette, or drop files on the Looks view of the Browser) copies them into `~/Library/Application Support/Pounce/LUTs`. Folders there become groups, for example one folder for each maker. Kinds: `.cube`, `.3dl`, `.spi3d`, `.spi1d`, `.dat`, `.mga`, `.m3d`, `.vlt`, `.clf`, `.ctf`.
+1. Import LUT (in the palette, or drop files on the Looks view of the Browser) copies them into `~/Library/Application Support/Pounce/LUTs`. Folders there become groups, for example one folder for each maker. Kinds: `.cube`, `.3dl`, `.spi3d`, `.spi1d`, `.dat`, `.mga`, `.m3d`, `.vlt`, `.clf`, `.ctf`, and camera profiles of the DNG format, `.dcp`.
 2. The Looks view also shows the LUT folders of Final Cut Pro, DaVinci Resolve and Adobe programs on this Mac.
 3. As the **conversion of the camera**: in the pipeline choose LUT and the file. Set the plate at the right to Camera rule and every clip of this camera uses it.
 4. As a **look** after the conversion: the line Look in the pipeline, with its mix.
@@ -75,23 +75,24 @@ A grade is a graph of nodes; each takes the picture of the one before it. `⌥N`
 - **Shared nodes**: Share node makes one node of several clips, in any timeline: a change in one is a change in all; on or off, the place in the graph and the wires are each clip's own. Lock shared node holds it, Unlink shared node makes it the clip's own again, Select clips with this node shows where it stands. Nodes of groups and timelines are shared already.
 - **Compound nodes**: Make compound node puts the chosen nodes into one with a graph of its own; the picture stays. A double press opens it, `⎋` goes back up, Decompose compound node puts its nodes back.
 - **Node layers**: Add node layer gives a clip further graphs, up to eight, in the bar over the graph. They work one after the other: a new layer goes on from what is below it and changes nothing until you grade in it. Its key, blend and opacity say how much of it is seen; `···` moves it, switches it off or lets it begin with the source instead.
-- **Node presets** keep windows or HDR zones for all projects (menu of a node); some come with Pounce.
+- **Node presets** keep windows or zones for all projects (menu of a node); some come with Pounce.
 - `⌘C` `⌘V` copy a node; `⌥⌘V` (Paste onto) asks which of the copied things are wanted. `;` takes over the grade of the clip before, `⇧;` the one of two clips back.
 - A middle press on a shot gives its grade to the selected clips. Ripple change gives the last change of a grade to other clips, as the same values, as an offset or as a percentage.
 
 ## Wheels, curves and the rest
 
 - **Wheels**: Lift, Gamma, Gain, Offset. The puck is the colour, the ring the hue, the dial below the brightness. Exposure, Contrast, Pivot, Detail, Temp, Tint above; Saturation, Hue, Boost, Lum mix, Shadows and Highlights below.
-- **Log**: shadows, midtones, highlights with ranges. **HDR**: zones with limits and a falloff that you set, on light or on perceptually even steps. **Bars**: the same numbers as bars. **RGB mixer**.
+- **Contrast** and **Saturation** say how much more or less of it there is, like Temp, Tint, Boost, Shadows and Highlights: 0 leaves the picture as it is, −100 takes all of it away (Saturation −100 is grey), 20 is a fifth more. The slider goes from −100 to 100; up to 700 can be typed. The Photo page, keyframes and commands use the same numbers.
+- **Log**: shadows, midtones, highlights with ranges. **Zones**: zones of brightness with limits and a falloff that you set, on light or on perceptually even steps. **Bars**: the same numbers as bars. **RGB mixer**.
 - **Curves** for luma, red, green and blue, with soft clip. **Hue**: hue against hue, saturation and luma, and the other pairs.
 - **Printer lights** are commands that can be given keys.
 - **Pickers**: Pick white, Pick grey and Pick black make a place in the picture neutral.
 - **Auto grade** balances exposure, white and the contrast of flat scenes from the picture. An exposure that nothing in the picture proves is not changed much; Apply suggested exposure sets what it would guess. It takes out at most a moderate cast on purpose: with a tungsten picture that was shot for daylight use the pickers.
-- **Detail**: blur, sharpening, mist, noise reduction in the frame and over time (slow: look at the frame rate). Spatial + temporal NR is both by one strength; what you set yourself of either stands in its place.
+- **Detail**: blur, sharpening, mist, noise reduction in the frame and over time (slow: look at the frame rate). Spatial + temporal NR is both by one strength; what you set yourself of either stands in its place. Temporal NR range says how far things move from frame to frame. Neural NR is the strongest and the slowest: while you play, the other two stand in for it.
 
 - **Sizing**: position, zoom, rotation, pitch, yaw and flips in five places. Input sizes the picture inside its own frame, Edit is the transform of the clip, Node works in one node (Key moves too takes its key with it), Output sizes the finished picture and can blank its edges, Reference sizes the still that you compare with. They apply in this order; subtitles lie on the blanked picture. Presets fit every place, Keep as preset makes one of your own.
 - **Warper**: a plane of hue and saturation, or of chroma and lightness. Pull takes a colour elsewhere and what is near goes along, a press makes a pin that stays, `⌫` removes the chosen point. What would fold over is held back, and the panel says how far it goes.
-- **Color slice**: eight hues (red, skin, yellow, green, cyan, blue, purple, magenta), each with density, saturation, hue, centre and softness. More saturation makes a colour darker, as dyes do; greys stay.
+- **Colour slice**: eight hues (red, skin, yellow, green, cyan, blue, purple, magenta), each with density, saturation, hue, centre and softness. More saturation makes a colour darker, as dyes do; greys stay.
 - **Keyframes**: every parameter has them. Keyframe the curves and Keyframe the outline hold the shape of that moment, Keyframe the node holds everything that the node has set. While curves or an outline have keyframes, a pull makes one at the playhead.
 
 ## Qualifier
@@ -100,7 +101,7 @@ Select the node, then Qualifier, and hold `'` and press or drag in the picture. 
 
 ## Windows, outlines and tracking
 
-![Windows on the Color page](images/windows.jpg)
+![Windows on the Colour page](images/windows.jpg)
 
 - Add window: Circle, Rectangle, Polygon, Curve, Gradient. Its shape and softness are dragged in the picture (`⌥7` shows or hides the handles). Windows are added, subtracted or intersected, inverted, switched off one by one.
 - **Outline**: Person outline and Object outline find the subject in every frame on this Mac and follow it; at most four in one grade. Pick subject takes what you press; Outline by name finds what is called so (person, dog, car), with the recognition of macOS. Its rows clean the mask as those of the qualifier do. Paint over mask and Erase from mask mend it with a brush, for this frame or for the whole clip.
@@ -113,7 +114,7 @@ Select the node, then Qualifier, and hold `'` and press or drag in the picture. 
 
 ## Scopes
 
-Luma waveform, RGB overlay, coloured luma, YRGB, RGB and YCbCr parade, vectorscope, vectorscope HLS, histogram, CIE 1931 and CIE 1976. Choose one, two, four or nine, the scale (per cent, code values, nits, stops), reference lines and the skin tone line in their menu. They measure the picture as it will be written. Where a gamut limit is chosen, what lies outside of it is red on the CIE diagrams. Agents and scripts read the same numbers with `scope_read`.
+Luma waveform, RGB overlay, coloured luma, YRGB, RGB and YCbCr parade, vectorscope, vectorscope HLS, histogram, CIE 1931 and CIE 1976. Choose one, two, four or nine, the scale (per cent, IRE, code values, nits, stops), reference lines and the skin tone line in their menu. They measure the picture as it will be written; Full resolution in the menu measures every pixel of the timeline. Where a gamut limit is chosen, what lies outside of it is red on the CIE diagrams. Agents and scripts read the same numbers with `scope_read`.
 
 In the viewer: False colour (`⌥3`), Focus peaking (`⌥4`), Zebra (`⌥5`), Gamut warning (`⌥6`), Limits warning, single channels, and Data (`⌥8`).
 
@@ -121,7 +122,7 @@ In the viewer: False colour (`⌥3`), Focus peaking (`⌥4`), Zebra (`⌥5`), Ga
 
 - **Stills**: `G` grabs the picture with its grade. They are in Looks. Press a still to see its grade on the clip; double-press makes it the reference. `C` compares, `⇧C` changes the kind of wipe, `⇧G` and `⌥G` go through the stills.
 - **Match reference** brings the clip towards the reference; look at the result. The middle of two pictures of different scenes is not a meaningful aim.
-- **Match color chart** finds a ColorChecker in the picture of the selected clip and sets a node in front of the others that makes its patches what they are. `pounce call grade '{"op":"chart",...}'` also takes its corners, another white, a display, or the numbers of another chart. A chart that is very small in the frame is not found by itself. Solved for a display, strong colours stay off: the answer says how far each patch is from what it should be.
+- **Match colour chart** finds a ColorChecker in the picture of the selected clip and sets a node in front of the others that makes its patches what they are. `pounce call grade '{"op":"chart",...}'` also takes its corners, another white, a display, or the numbers of another chart. A chart that is very small in the frame is not found by itself. **Match colour chart as shown** does it for what the output of the project shows: of a camera as it is rendered, of a movie that was made for a display as it is converted. The clip gets the look "Colour chart" too, which brings bright colours where no grade can; a clip that has a look of its own keeps it, and the answer says so. Light that is brighter on one side of the chart is allowed for.
 - **Versions** of a grade: `V` makes one, `⇧V` and `⌥V` go through them. A version can be shared by clips.
 - **Memories**: `⌥⇧1` to `⌥⇧9` store the grade, `⇧1` to `⇧9` apply it.
 - Save as look keeps a grade for all projects; Save CDL and Import CDL exchange primaries; several nodes are written as one CDL where that says all of them.
@@ -144,7 +145,9 @@ The project setting `contrast` changes the contrast of the rendering (1 is that 
 
 ## ACES
 
-`pounce call color_manage '{"op":"set","values":{"science":"aces"}}' -p film.pounce` makes a project work in ACEScct and render by ACES 2.0; the pipeline has the same settings by hand. Compress camera colours is the gamut compression of ACES 1.3 for all camera footage. The inputs of S-Log3, Apple Log, ARRI, Canon, Panasonic and RED are those of ACES; other spaces are converted by their published curves and primaries. The output transforms of ACES 1 and ACES Metadata Files are not there.
+`pounce call color_manage '{"op":"set","values":{"science":"aces"}}' -p film.pounce` makes a project work in ACEScct and render by ACES 2.0; the pipeline has the same settings by hand. Compress camera colours is the gamut compression of ACES 1.3 for all camera footage. The inputs of S-Log3, Apple Log, ARRI, Canon, Panasonic and RED are those of ACES; other spaces are converted by their published curves and primaries. The output transforms of ACES 1 are not there.
+
+**ACES Metadata Files.** Save AMF (Grade menu, or the menu of a clip) writes what a clip is seen through: the input transform of its colour space, the gamut compression, its grade as a CDL and the output transform. A grade that is more than one correction, or of a project that does not work in ACES, is written as a look in a `.clf` file beside it, without windows; so is the input of a camera that ACES has no transform for (Nikon N-Log, for example). The output transform is there where the project renders by an output of ACES 2.0. What cannot be written, and what else is seen over the clip (effects, adjustment clips, the grade of the timeline), is said. A `.clf` file of somebody else that has the same name stays; the new one gets a number. Import AMF puts such a file on the chosen clips: colour space and corrections as nodes, and ACES with its output for the project. An output transform of ACES 1 has that of ACES 2.0 for the same display in its place. A look in a `.clf` file beside it becomes a LUT of the library.
 
 ## OpenColorIO
 
@@ -195,14 +198,27 @@ Thumbnails of clips and the handles in the viewer show a clip without its trim.
 ## HDR
 
 - Output: Rec.709, sRGB, Display P3, P3, Rec.2020, HLG and PQ, with a peak in nits and a white for graphics (203 nits unless you change it). The badge HDR in the top bar says whether the display shows it.
-- HDR footage (HLG, PQ, Dolby Vision 8.4 as its base layer) is converted like any other input. In an SDR timeline it is rendered as light, or mapped as BT.2408 describes (HDR in SDR).
+- HDR footage (HLG, PQ, Dolby Vision 8.4 as its base layer) is converted like any other input. In an SDR timeline it is rendered as light, or mapped as BT.2408 describes (HDR in SDR): PQ from the brightness that its file names (MaxCLL, mastering display).
 - SDR footage and graphics in an HDR timeline have their white at the reference white. As it is: all of it as much brighter. Expanded: dark and mid tones about as on an SDR display, highlights stretched to the reference white.
 - Gamut limit keeps the colours of a wider output inside P3 or Rec.709. White of the picture shows it with the white D60 or DCI.
 - The badge HDR also says the peak of the display and whether it is in a reference mode. Without one the brightness of the display decides how bright white is. Reference modes have not been looked at on an HDR display.
 - MaxCLL and MaxFALL are measured while rendering, or beforehand: `pounce call light_report '{}' -p film.pounce`.
-- Dynamic HDR metadata (SMPTE ST 2094-40, HDR Vivid) is taken from the recordings or from a file, see [Deliver](deliver.md). It is not made from pictures. Dolby Vision mastering is not there.
+- Dynamic HDR metadata (SMPTE ST 2094-40, HDR Vivid) is taken from the recordings or from a file, see [Deliver](deliver.md). It is not made from pictures. Dolby Vision is written as profile 8.4 over HLG; its mastering is not there.
 - Broadcast safe (colour of the project) keeps the picture that is written inside of a range: nominal, 0 to 100 %, or preferred, -5 to 105 %. What is outside keeps its hue and loses colour only as far as needed; everything else stays as it is. Show what is made safe marks it in the viewer.
 
 Check colour that matters on a calibrated display. Whether the picture of the window is the same as that of the file on your display has been checked by calculation, not with a measuring device.
 
 Next: [Audio](audio.md).
+
+## Grading a live input
+
+A camera or a capture stick can be graded while it plays, as a clip (`capture op=live_grade action=start source=camera:…`; Screen and camera recording has to be on). Its pictures are those of a clip on a new timeline, Live grade, as long as it goes on: every tool of the Color page works on it, and the scopes show it.
+
+- Freeze holds the picture; once more lets it go on.
+- Snapshot puts a still of the moment on the same timeline, after the clip, with the same grade. It looks exactly as the live picture did. One step of undo takes it back.
+- LUT writes the grade of the clip as a `.cube` file, for a monitor or a LUT box.
+- Hear plays the sound of the input that you name through the output (`device`, one that `audio_record op=devices` lists; the stick's own sound is one of them). Without a name no input is opened.
+- End: the clip shows the first moment again; the stills stay.
+
+Only you can start it and open an input. Switching Screen and camera recording off closes its camera and its input; End closes them whatever became of its timeline.
+

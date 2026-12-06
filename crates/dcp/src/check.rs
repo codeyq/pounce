@@ -52,6 +52,10 @@ pub fn asset_map(dir: &Path) -> Result<(Element, HashMap<Id, String>), String> {
 }
 /// Every finding of the package in `dir`; `elsewhere`: track files of a supplemental package's base are not looked for.
 pub fn package(dir: &Path, elsewhere: bool) -> Vec<String> {
+    watched(dir, elsewhere, &mut |_, _| true)
+}
+/// The same for who waits: `on` is told how many bytes of how many have their digest (an hour for a film of 170 GB), and says whether it goes on.
+pub fn watched(dir: &Path, elsewhere: bool, on: &mut dyn FnMut(u64, u64) -> bool) -> Vec<String> {
     let mut v = vec![];
     if crate::place::unfinished(dir) {
         v.push("the package is being written, or was not finished".into());
@@ -92,6 +96,8 @@ pub fn package(dir: &Path, elsewhere: bool) -> Vec<String> {
     let mut listed = HashMap::new();
     // (a list may name a file again and again: it is read once)
     let mut sums: HashMap<PathBuf, Result<[u8; 20], String>> = HashMap::new();
+    let all = paths.values().filter_map(|p| inside(dir, p).ok()?.metadata().ok()).map(|m| m.len()).sum::<u64>().max(1);
+    let mut done = 0;
     for (pid, pkl) in &pkls {
         lists::packing(pkl, &mut v);
         if Id::parse(&pkl.text_of("Id")) != Some(*pid) {
@@ -107,7 +113,7 @@ pub fn package(dir: &Path, elsewhere: bool) -> Vec<String> {
                 v.push(format!("{id} of the packing list is not in the asset map"));
                 continue;
             };
-            lists::kind(path, a, &mut v);
+            lists::kind(path, a, cpls.iter().any(|c| c.0 == id), &mut v);
             // (why it is not looked at was said above)
             let Ok(p) = inside(dir, path) else { continue };
             let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
@@ -116,7 +122,13 @@ pub fn package(dir: &Path, elsewhere: bool) -> Vec<String> {
                 v.push(format!("{path}: {size} bytes, the packing list says {}", a.text_of("Size")));
                 continue;
             }
-            let sum = sums.entry(p).or_insert_with_key(|p| crate::sha1::of_file(p).map_err(|e| e.to_string()));
+            let sum = sums.entry(p).or_insert_with_key(|p| {
+                let mut more = |n| {
+                    done += n;
+                    on(done.min(all), all)
+                };
+                crate::sha1::watched(p, &mut more).map_err(|e| e.to_string())
+            });
             match (&*sum, unbase64(&a.text_of("Hash"))) {
                 (Ok(h), Some(want)) if h.to_vec() == want => {}
                 (Ok(h), _) => v.push(format!("{path}: its SHA-1 is {}, the packing list says {}", base64(h), a.text_of("Hash"))),

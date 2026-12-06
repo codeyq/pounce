@@ -84,13 +84,16 @@ pub(crate) struct Ctx<'a, 'e> {
     pub headroom: f32,
     /// An automatic threshold is this at the most: what was measured of the clip.
     pub found: Option<f32>,
+    /// What noise is measured of in the whole picture, for when a part of it is drawn alone (`nr::of_whole`).
+    pub whole: Option<u64>,
     /// The frame, when what is recorded is all that it shows, and whether it is opaque: the pass that ends with `Pass::out` writes into it.
     pub frame: Option<(Tex, bool)>,
 }
 impl<'a, 'e> Ctx<'a, 'e> {
     pub fn new(cmd: &'a mut Cmd, env: &'a Env<'e>, t: Time, space: ColorSpace) -> Self {
         let h = env.plan.opts.h as f32;
-        Ctx { cmd, env, space, enc: EncU::new(space), k: h / env.plan.seq.height.max(1) as f32, px: h / 1080.0, t, headroom: 1.0, found: None, frame: None }
+        let px = h * env.plan.photo().map_or(1.0, |p| p[1]) / 1080.0;
+        Ctx { cmd, env, space, enc: EncU::new(space), k: h / env.plan.seq.height.max(1) as f32, px, t, headroom: 1.0, found: None, whole: None, frame: None }
     }
     /// Work in another encoding from here on.
     pub(super) fn set_space(&mut self, s: ColorSpace) {

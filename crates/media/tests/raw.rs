@@ -75,8 +75,26 @@ fn developed(p: &std::path::Path, raw: Develop) -> Image {
 /// Flat development: nothing that depends on neighbours or on the camera's profile.
 const FLAT: Develop = Develop { noise: Some(0), sharpness: Some(0), ..NONE };
 const NONE: Develop =
-    Develop { space: RawSpace::Intermediate, gamut: pn_model::decode::RawGamut::Auto, exposure: 0, iso: 0, kelvin: 0, tint: 0, clip_highlights: false, noise: None, sharpness: None, lens: None, reduce: 0, demosaic: pn_model::decode::Demosaic::Auto };
+    Develop { space: RawSpace::Intermediate, gamut: pn_model::decode::RawGamut::Auto, exposure: 0, iso: 0, kelvin: 0, tint: 0, clip_highlights: false, noise: None, sharpness: None, lens: None, reduce: 0, demosaic: pn_model::decode::Demosaic::Auto, curve_out: false };
 
+/// A DNG can hold a tone curve for who shows it: its light is the same, up to what its sensor holds above white.
+#[test]
+fn a_tone_curve_in_the_file_is_not_in_the_light() {
+    let d = folder("curve");
+    let curve: Vec<u8> = (0..=64).flat_map(|i| { let x = i as f32 / 64.0; [x, x.powf(0.55)] }).flat_map(f32::to_le_bytes).collect();
+    let see = |x: u32, _: u32| [0.08 * 1.35f64.powi((x * 10 / W) as i32); 3];
+    let more = |c: bool| { let mut v = vec![(50730, 10, 1, [1i32, 1].iter().flat_map(|x| x.to_le_bytes()).collect())]; if c { v.push((50940, 11, 130, curve.clone())) }; v };
+    for (n, c) in [("a.dng", false), ("b.dng", true)] {
+        dng::write_with(&d.join(n), W, H, "2026:09:03 06:45:12", see, more(c))
+    }
+    let l = ["a.dng", "b.dng"].map(|n| light(&d.join(n), &FLAT).unwrap());
+    for k in 0..10 {
+        let at = |i: usize| l[i].at(k * W as usize / 10 + 20, 100)[1];
+        println!("{:.3} {:.3}", at(0), at(1));
+        assert!((at(1) / at(0) - 1.0).abs() < 0.01, "{k}: {} {}", at(0), at(1))
+    }
+    assert!(l[1].at(W as usize - 20, 100)[1] > 1.5, "what is above white is there");
+}
 #[test]
 fn facts_say_what_it_is() {
     let m = probe(&chart("facts.dng")).unwrap();

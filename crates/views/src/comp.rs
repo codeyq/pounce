@@ -669,6 +669,12 @@ impl CompGraph {
         let Some(k) = ui.menu_lit().map(str::to_string) else { return };
         let Some(shown) = s.target_comp() else { return };
         let c = shown.comp.id;
+        if k.starts_with("variant.") {
+            if let Some(n) = chosen_node(s, c).and_then(|n| shown.comp.find(n).cloned()) {
+                crate::comp_space::lit(ui, s, c, &n, &k);
+            }
+            return;
+        }
         if let Some(v) = k.strip_prefix("version.").and_then(|v| v.parse::<u32>().ok()) {
             let Some(n) = chosen_node(s, c) else { return };
             let name = trf("comp.version", &[("n", &v.to_string())]);

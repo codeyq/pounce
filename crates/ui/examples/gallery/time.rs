@@ -159,7 +159,7 @@ impl Page {
             let lane = rect(a.x, y, a.w, *h);
             let hr = rect(head.x, y, head.w, *h);
             ui.draw.rect(hr, t.bg_panel);
-            ui.draw.rect(rect(hr.x, hr.y, 3.0, hr.h), LABELS[[8, 8, 5, 6][ti]].chip);
+            ui.draw.rect(rect(hr.x, hr.y, 3.0, hr.h), LABELS[[8, 8, 5, 6][ti]].chip(ui.theme));
             ui.draw.text_in(hr.inset2(10.0, 0.0), name, T11.weight(600), t.text_2, Align::Left);
             ui.row_right_in(hr.inset2(6.0, 0.0), |ui| {
                 ui.scope(ti, |ui| {
@@ -234,7 +234,7 @@ impl Page {
         for (f, l, sel) in [(120i64, 4usize, false), (260, 0, true), (410, 8, false)] {
             let x = v.sx(ruler, f as f64);
             if x > ruler.x && x < ruler.r() {
-                ui.marker(x, ruler.y + 12.0, &MarkerLook { color: LABELS[l].chip, selected: sel, note: l == 8, off: l == 8 });
+                ui.marker(x, ruler.y + 12.0, &MarkerLook { color: LABELS[l].chip(ui.theme), selected: sel, note: l == 8, off: l == 8 });
             }
         }
         let state = if self.playing { HeadState::Rolling } else { HeadState::Parked };
@@ -245,7 +245,7 @@ impl Page {
         let lab = rect(over.x, over.y, 120.0, over.h);
         ui.draw.rect(lab, t.bg_panel);
         ui.draw.text_in(lab.inset2(10.0, 0.0), &dur, N10, t.text_3, Align::Left);
-        let markers = [(120i64, LABELS[4].chip), (260, LABELS[0].chip)];
+        let markers = [(120i64, LABELS[4].chip(ui.theme)), (260, LABELS[0].chip(ui.theme))];
         let ov = Overview {
             base: self.base,
             len: 900,

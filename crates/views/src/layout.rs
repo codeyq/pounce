@@ -12,7 +12,7 @@ pub const STRINGS: &[Entry] = &[
         "电平显示在时间线旁，此页面没有时间线",
     ),
     ("layout.no_time_here", "Photos have no timeline and no sound", "照片没有时间线和声音"),
-    ("layout.only_color", "Only on the Color page", "仅在调色页"),
+    ("layout.only_color", "Only on the Colour page", "仅在调色页"),
     ("layout.last_page", "One page stays", "至少保留一个页面"),
     ("layout.all_pages", "Every page is shown", "所有页面都已显示"),
 ];

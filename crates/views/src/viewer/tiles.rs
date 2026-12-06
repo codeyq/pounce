@@ -76,22 +76,17 @@ pub struct Grid {
     page: usize,
     kept: Option<(Key, Vec<Tile>)>,
     shots: Option<((ProjectRef, Id, Filter, Order, &'static str), Vec<Tile>)>,
-    /// Of an album.
+    /// Of an album: all photos, and some beside each other.
     photos: crate::shots::Shots,
-    /// The project in which a rejected photo is seen: what it was made from, the photo, the result.
-    off: Option<(ProjectRef, Id, ProjectRef)>,
+    pub survey: crate::photo_survey::Survey,
 }
 impl Grid {
     /// What is compared with the target, at the moment that is shown.
     fn compared(&mut self, s: &Session, q: &Sequence, f: &ViewerFrame, side: &mut compare::Compare) -> Result<Vec<Tile>, &'static str> {
         let c = s.target_clip().filter(|c| s.is_video(c.id)).ok_or("reason.no_clip")?;
         let inside = c.start <= f.t && f.t < c.end();
-        // photos: those that are chosen, else the set of the one that is
-        let with = if q.album { With::Clips } else { s.viewer.with };
-        let mut others: Vec<Id> = if with == With::Clips { s.target_clips().iter().map(|c| c.id).collect() } else { vec![] };
-        if q.album && others.len() < 2 && c.group != 0 {
-            others = q.video.iter().flat_map(|t| &t.clips).filter(|x| x.group == c.group && (x.enabled || x.id == c.id)).map(|x| x.id).take(PAGE).collect()
-        }
+        let with = s.viewer.with;
+        let others: Vec<Id> = if with == With::Clips { s.target_clips().iter().map(|c| c.id).collect() } else { vec![] };
         let key = Key { p: s.f.p.clone(), seq: q.id, clip: c.id, inside, with, others, reference: s.viewer.reference };
         if let Some((k, v)) = &self.kept
             && *k == key
@@ -131,11 +126,6 @@ impl Grid {
             })
             .collect::<Vec<_>>();
         let mut out = out;
-        if q.album {
-            // as they lie in the album
-            let at = |x: &Tile| if let Some(Obj::Clip(c)) = &x.obj { q.clip(*c).map(|c| c.start) } else { None };
-            out.sort_by_key(at)
-        }
         // the reference is the one that the viewer is compared with
         if with == With::Reference && s.viewer.reference != Reference::Ungraded {
             out[1] = Tile { want: Some(side.want(s, q.id, f)?), follows: false, name: compare::names(s).1.trim_start_matches("B ").to_string(), obj: None, current: false };
@@ -143,21 +133,6 @@ impl Grid {
         }
         self.kept = Some((key, out.clone()));
         Ok(out)
-    }
-    /// A photo that was rejected, while it is chosen: an album has nothing else to show there.
-    fn rejected(&mut self, s: &Session, q: &Sequence, c: &pn_model::Clip) -> Vec<Tile> {
-        let known = self.off.as_ref().filter(|o| Arc::ptr_eq(&o.0, &s.f.p) && o.1 == c.id).map(|o| o.2.clone());
-        let project = known.unwrap_or_else(|| {
-            let mut p = (*s.f.p).clone();
-            if let Ok(c) = p.clip_mut(q.id, c.id) {
-                c.enabled = true
-            }
-            let p = Arc::new(p);
-            self.off = Some((s.f.p.clone(), c.id, p.clone()));
-            p
-        });
-        let want = Want::Frame { project, seq: q.id, t: tiles::middle(q, c), w: 16, h: 9, only: None, ungraded: false, key: None, draft: false };
-        vec![Tile { want: Some(want), follows: false, name: format!("{} · {}", tr("grid.rejected").text, c.name), obj: Some(Obj::Clip(c.id)), current: false }]
     }
     /// A picture of every clip that is kept.
     fn lightbox(&mut self, s: &Session, q: &SequenceRef, order: Order) -> Result<Vec<Tile>, &'static str> {
@@ -191,12 +166,7 @@ impl Grid {
     pub fn show(&mut self, ui: &mut Ui, s: &mut Session, r: &Renders, q: &SequenceRef, f: &Arc<ViewerFrame>, area: Rect, base: &ViewerParams, side: &mut compare::Compare, order: Order) {
         let th = ui.theme;
         let lightbox = s.viewer.tiles == Tiles::Lightbox;
-        let off = crate::photo_grid::rejected(s).filter(|_| s.viewer.tiles == Tiles::Off);
-        let list = match off {
-            Some(c) => Ok(self.rejected(s, q, &c)),
-            None if lightbox => self.lightbox(s, q, order),
-            None => self.compared(s, q, f, side),
-        };
+        let list = if lightbox { self.lightbox(s, q, order) } else { self.compared(s, q, f, side) };
         let all = match list {
             Ok(v) => v,
             Err(why) => {
@@ -229,7 +199,7 @@ impl Grid {
         }
         let parts = s.viewer.parts && !lightbox && n > 1;
         let (cols, rows) = if parts { (1, 1) } else { tiles::grid(n) };
-        let a = if q.album { 1.5 } else { q.width.max(1) as f32 / q.height.max(1) as f32 };
+        let a = q.width.max(1) as f32 / q.height.max(1) as f32;
         let (gx, gy) = (cols as f32 - 1.0, rows as f32 - 1.0);
         let w = ((area.w - 16.0 - gx) / cols as f32).min((area.h - 16.0 - gy) / rows as f32 * a).max(8.0).floor();
         let h = (w / a).floor();
@@ -241,8 +211,7 @@ impl Grid {
                 (whole, rect(x0 + l, y0, r - l, h))
             } else {
                 let b = rect(x0 + (i % cols) as f32 * (w + 1.0), y0 + (i / cols) as f32 * (h + 1.0), w, h);
-                // a photo fills its place, without what lies beside it in the frame of its album
-                photo_in(s, q, x, b).unwrap_or((b, b))
+                (b, b)
             };
             ui.draw.rect(b, th.bg_black);
             match &x.want {
@@ -267,12 +236,7 @@ impl Grid {
             let id = ui.make_id(("tile", first + i));
             let o = ui.press_row("tiles", b, id);
             let chosen = x.obj.as_ref().is_some_and(|o| s.sel.contains(o) || s.sub.contains(o));
-            if q.album && (chosen || x.current) {
-                // as in the strip: the one that is looked at
-                if x.obj.as_ref().is_some_and(|o| s.target_clip().is_some_and(|c| *o == Obj::Clip(c.id))) {
-                    ui.draw.stroke(b, 0.0, 1.5, th.sel_edge)
-                }
-            } else if chosen || x.current {
+            if chosen || x.current {
                 ui.draw.stroke(b, 0.0, if chosen { 2.0 } else { 1.0 }, th.accent);
             } else if o.hovered {
                 ui.draw.stroke(b, 0.0, 1.0, th.sel_edge);
@@ -304,16 +268,6 @@ impl Grid {
         }
         (self.kept, self.shots, self.page) = (None, None, 0);
     }
-}
-/// Where the frame of an album lies so that the photo of a tile fills it, and the photo.
-fn photo_in(s: &Session, q: &Sequence, x: &Tile, b: Rect) -> Option<(Rect, Rect)> {
-    let Some(Obj::Clip(c)) = x.obj.as_ref().filter(|_| q.album) else { return None };
-    let c = q.clip(*c)?;
-    let part = pn_commands::tools::photo_part(q, c, s.f.p.media.get(&c.media)?);
-    let (fw, fh) = (q.width as f32, q.height as f32);
-    let k = (b.w / (part[2] * fw).max(1.0)).min(b.h / (part[3] * fh).max(1.0));
-    let frame = rect(b.cx() - (part[0] + part[2] * 0.5) * fw * k, b.cy() - (part[1] + part[3] * 0.5) * fh * k, fw * k, fh * k);
-    Some((frame, crate::photo_desk::on(frame, part)))
 }
 /// What the badge of the tiles offers.
 pub fn menu(s: &Session) -> Menu {

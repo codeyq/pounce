@@ -39,7 +39,7 @@ fn values(all: &[&Element], name: &str) -> Vec<String> {
     vec![]
 }
 pub fn read(data: &[u8]) -> Result<Xmp> {
-    let root = xml::parse(data).context("the sidecar cannot be read")?;
+    let root = xml::parse_xmp(data, false).context("the sidecar cannot be read")?;
     let rdf = if root.name == "RDF" { Some(&root) } else { root.child("RDF") }.context("this is no XMP: there is no rdf:RDF in it")?;
     let all: Vec<&Element> = rdf.all("Description").collect();
     let one = |k: &str| values(&all, k).into_iter().next();

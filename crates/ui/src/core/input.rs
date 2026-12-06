@@ -216,6 +216,15 @@ pub enum DragPhase {
     Drop,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum TouchPhase {
+    Began,
+    Moved,
+    Ended,
+    /// The system has taken it for something else.
+    Cancelled,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// `delta` is the physical motion; it keeps flowing while the cursor is captured and `pos` stands still.
@@ -253,10 +262,17 @@ pub enum Event {
         pos: Vec2,
         delta: Vec2,
     },
-    /// Stage 2: pressed harder than a click.
+    /// Stage 2: pressed harder than a click. Stage 0 with a pressure: a pen.
     Pressure {
         stage: u8,
         pressure: f32,
+    },
+    /// A finger or a pen on the display (`touch.rs`). `pressure`: a pen, and how hard it is pressed, 0 to 1.
+    Touch {
+        id: u64,
+        pos: Vec2,
+        phase: TouchPhase,
+        pressure: Option<f32>,
     },
     Key {
         key: Key,
@@ -512,8 +528,12 @@ impl Input {
                     self.keys_down.clear();
                 }
             }
-            Event::Tick | Event::By(_) | Event::TakeBack => {}
+            Event::Tick | Event::By(_) | Event::TakeBack | Event::Touch { .. } => {}
         }
+    }
+    /// How hard a pen is pressed, 0 to 1; None: there is none, or it does not say.
+    pub fn pen(&self) -> Option<f32> {
+        (self.pressure.0 == 0 && self.pressure.1 > 0.0).then_some(self.pressure.1)
     }
     pub fn any_down(&self) -> bool {
         self.down != [false; 3]

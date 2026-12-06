@@ -2,6 +2,7 @@
 //! caller's block size, allocates only at construction, and is free of denormals and zipper noise.
 pub mod biquad;
 pub mod block;
+pub mod declip;
 pub mod delay;
 pub mod dynamics;
 pub mod eq;

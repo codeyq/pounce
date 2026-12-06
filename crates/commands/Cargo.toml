@@ -14,6 +14,7 @@ pn-media.workspace = true
 pn-render.workspace = true
 pn-three.workspace = true
 pn-audio.workspace = true
+pn-adm.workspace = true
 pn-engine.workspace = true
 pn-vision.workspace = true
 pn-speech.workspace = true

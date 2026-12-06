@@ -102,10 +102,10 @@ fn doings() -> Vec<(&'static str, Value, bool, bool)> {
         ("lift", json!({"lift": [0.05, 0.0, 0.0, 0.02]}), true, true),
         ("gamma", json!({"gamma": [1.1, 1.0, 0.9, 1.2]}), true, true),
         ("offset", json!({"offset": [0.04, 0.0, -0.03, 0.0]}), true, true),
-        ("saturation", json!({"saturation": 0.4}), true, true),
+        ("saturation", json!({"saturation": -60}), true, true),
         ("exposure", json!({"exposure": 0.6}), false, true),
         ("temp", json!({"temp": 60}), false, true),
-        ("contrast", json!({"contrast": 1.4}), true, true),
+        ("contrast", json!({"contrast": 40}), true, true),
         ("shadows", json!({"shadows": 30}), false, true),
         ("blur", json!({"blur": 8}), false, false),
         ("sharpen", json!({"sharpen": 200}), false, false),
@@ -375,7 +375,7 @@ fn x3_a_copy_of_a_grade_says_what_the_group_does() {
     let app = &k.app;
     k.put("own", "gain", &json!({"gain": [1.5, 1, 1, 1]}));
     let empty = app.project();
-    k.put("after", "exposure", &json!({"exposure": 0.5, "contrast": 1.2}));
+    k.put("after", "exposure", &json!({"exposure": 0.5, "contrast": 20}));
     k.put("before", "curve", &json!({}));
     k.ok("grade_node", json!({"op": "set", "node": k.of_group("after"), "values": {"lut": "builtin:teal_orange"}}));
     let full = app.project();
@@ -426,7 +426,7 @@ fn x3_a_copy_of_a_grade_says_what_the_group_does() {
         ("still", Box::new(|| { let id = k.ok("still", json!({"op": "grab", "clip": b}))["id"].clone(); k.ok("still", json!({"op": "apply", "id": format!("still:{id}"), "clips": [k.a]})) })),
         ("paste attributes", Box::new(|| { k.ok("edit", json!({"op": "copy", "clips": [b]})); k.ok("edit", json!({"op": "paste_attributes", "clips": [k.a]})) })),
     ];
-    k.ok("param_set", json!({"target": k.own(b, 0), "values": {"saturation": 0.5}}));
+    k.ok("param_set", json!({"target": k.own(b, 0), "values": {"saturation": -50}}));
     let full = { let _ = full; app.project() };
     for (name, f) in &puts {
         app.engine.doc.reset((*full).clone());

@@ -142,6 +142,14 @@ fn comps_kept(p: &Project) -> std::collections::BTreeSet<Id> {
     let before = p.media.values().flat_map(|m| m.original.iter().chain(&m.photo));
     clips.chain(before).chain(p.story.variants.values().flat_map(|v| v.made.values())).flat_map(|c| comps_of(c)).collect()
 }
+/// With the track that a plug-in of a track or a bus listens to.
+fn map_sound_effect(e: &mut Effect, up: Up) {
+    up(&mut e.id);
+    if let Some(mut of) = crate::duck::fx_key(e) {
+        up(&mut of);
+        crate::duck::set_named(&mut e.params, crate::duck::FX_KEY, Some(of))
+    }
+}
 fn map_effect(e: &mut Effect, up: Up) {
     up(&mut e.id);
     up(&mut e.comp);
@@ -204,6 +212,7 @@ pub(crate) fn map_ids(p: &mut Project, up: Up) {
             m.original.iter_mut().chain(&mut m.photo).for_each(|c| map_clip(c, up));
             m.synced.iter_mut().for_each(|s| up(&mut s.media));
             m.mattes.iter_mut().for_each(|s| up(&mut s.media));
+            m.decode.right_eye.iter_mut().for_each(|r| up(&mut r.media));
         });
         p.media.insert(m.id, m);
     }
@@ -229,6 +238,7 @@ pub(crate) fn map_ids(p: &mut Project, up: Up) {
     for j in p.queue.iter_mut().chain([&mut p.draft]) {
         up(&mut j.id);
         up(&mut j.sequence);
+        j.photos.iter_mut().flat_map(|x| &mut x.clips).for_each(up);
     }
     for mut s in std::mem::take(&mut p.sequences).into_values() {
         changed(&mut s, |s| map_sequence(s, up));
@@ -261,6 +271,7 @@ pub fn redirect_media(p: &mut Project, to: &BTreeMap<Id, Id>) {
             m.original.iter_mut().chain(&mut m.photo).for_each(|c| map_clip(c, &up));
             m.synced.iter_mut().for_each(|s| up(&mut s.media));
             m.mattes.iter_mut().for_each(|s| up(&mut s.media));
+            m.decode.right_eye.iter_mut().for_each(|r| up(&mut r.media));
         });
     }
     for s in p.sequences.values_mut() {
@@ -288,7 +299,7 @@ pub(crate) fn map_frame(s: &mut Sequence, up: Up) {
         changed(b, |b| {
             up(&mut b.id);
             map_duck(&mut b.audio, up);
-            b.afx.iter_mut().for_each(|e| up(&mut e.id));
+            b.afx.iter_mut().for_each(|e| map_sound_effect(e, up));
             map_feed(&mut b.feed, up);
         })
     }
@@ -305,7 +316,7 @@ pub(crate) fn map_frame(s: &mut Sequence, up: Up) {
         changed(t, |t| {
             up(&mut t.id);
             map_duck(&mut t.audio, up);
-            t.afx.iter_mut().for_each(|e| up(&mut e.id));
+            t.afx.iter_mut().for_each(|e| map_sound_effect(e, up));
             t.fx.iter_mut().for_each(|e| map_effect(e, up));
             map_feed(&mut t.feed, up);
             up(&mut t.folder);
@@ -355,6 +366,25 @@ pub struct Absorbed {
     /// What stays away, in words.
     pub left_out: Vec<String>,
 }
+/// The photos of another project that are here: the same file, and developed the same way (or on one side not at all). A photo that is developed otherwise is a second copy, which
+/// it stays.
+fn same_photos(p: &Project, other: &Project) -> BTreeMap<Id, Id> {
+    let (ours, theirs) = (crate::edit::PhotoLooks::new(p), crate::edit::PhotoLooks::new(other));
+    let stills: Vec<_> = p.media.values().filter(|m| m.info.is_still()).collect();
+    let mut taken = std::collections::HashSet::new();
+    let mut out = BTreeMap::new();
+    for m in other.media.values().filter(|m| m.info.is_still()) {
+        let look = theirs.get(m.id);
+        let is = |x: &&&Arc<MediaItem>| alike(x, m) && look.as_ref().is_none_or(|l| !taken.contains(&x.id) && ours.get(x.id).is_none_or(|o| o.is(l)));
+        if let Some(x) = stills.iter().find(is) {
+            if look.is_some() {
+                taken.insert(x.id);
+            }
+            out.insert(m.id, x.id);
+        }
+    }
+    out
+}
 /// Takes the timelines, media, stills and groups of another project into this one, in a bin of their own. Ids never collide; media that are
 /// here already (the same file, used the same way) are used again.
 pub fn absorb(p: &mut Project, mut other: Project, name: &str) -> Absorbed {
@@ -364,6 +394,7 @@ pub fn absorb(p: &mut Project, mut other: Project, name: &str) -> Absorbed {
     shift_ids(&mut other, by);
     let fresh = other.up_to_date();
     p.next_id = p.next_id.max(other.next_id);
+    let mut same = same_photos(p, &other);
     let bin = p.new_id();
     out.bin = bin;
     p.bins.push(Bin { id: bin, name: name.into(), ..Default::default() });
@@ -383,12 +414,17 @@ pub fn absorb(p: &mut Project, mut other: Project, name: &str) -> Absorbed {
             p.media_fields.push(f)
         }
     }
-    let mut same: BTreeMap<Id, Id> = BTreeMap::new();
+    let shown: std::collections::HashSet<Id> = p.sequences.values().filter(|q| q.album).flat_map(|q| &q.video).flat_map(|t| &t.clips).map(|c| c.media).collect();
     let mut heard = 0;
     for m in other.media.into_inner().into_values() {
-        if let Some(x) = p.media.values_mut().find(|x| alike(x, &m)) {
+        let is = same.get(&m.id).copied();
+        if let Some(x) = p.media.values_mut().find(|x| is.map_or_else(|| !m.info.is_still() && alike(x, &m), |i| i == x.id)) {
             same.insert(m.id, x.id);
             out.media_shared += 1;
+            // (as it was developed when it left its last album)
+            if m.photo.is_some() && x.photo.is_none() && !shown.contains(&x.id) {
+                Arc::make_mut(x).photo = m.photo.clone()
+            }
             // what was heard in it comes along where nothing was heard here
             let here = |t: &Transcript| x.transcripts.iter().position(|o| (o.stream, &o.language) == (t.stream, &t.language));
             let new: Vec<_> = m.transcripts.iter().filter(|t| here(t).is_none()).cloned().collect();
@@ -399,6 +435,12 @@ pub fn absorb(p: &mut Project, mut other: Project, name: &str) -> Absorbed {
             let measured: Vec<_> = m.measured.iter().filter(|h| !x.measured.iter().any(|o| o.stream == h.stream)).cloned().collect();
             if !measured.is_empty() {
                 Arc::make_mut(x).measured.extend(measured);
+            }
+            let seen: Vec<_> = m.seen.iter().filter(|s| !x.seen.iter().any(|o| o.kind == s.kind)).cloned().collect();
+            if !seen.is_empty() {
+                let x = Arc::make_mut(x);
+                x.seen.extend(seen);
+                x.seen.sort_by_key(|s| s.kind as u8);
             }
             // sound that was recorded with it, where none is known here
             if x.synced.is_empty() && !m.synced.is_empty() {
@@ -577,6 +619,16 @@ pub fn come_home(ours: &mut Project, base: &Project, mut theirs: Project) -> Ret
         }
     }
     theirs.writing.words.iter().filter(|w| !base.writing.knows(w)).for_each(|w| drop(ours.writing.teach(w, true)));
+    // a network that was chosen there, where nobody has chosen another one here
+    for f in theirs.networks.keys().chain(base.networks.keys()).collect::<std::collections::BTreeSet<_>>() {
+        let (o, t, b) = (ours.networks.get(f), theirs.networks.get(f), base.networks.get(f));
+        match t {
+            _ if t == b || o == t => {}
+            _ if o != b => out.kept.push(format!("the network for {f}")),
+            Some(n) => _ = ours.networks.insert(f.clone(), n.clone()),
+            None => _ = ours.networks.remove(f),
+        }
+    }
     remember(ours, &theirs.luts);
     crate::own_spaces::remember(ours, &theirs.spaces);
     crate::own_spaces::came(ours, crate::colour_ids::unknown(&theirs).into_iter().map(|u| u.id).collect::<Vec<_>>());
@@ -824,6 +876,29 @@ mod tests {
         assert_eq!(ours.sequences[&ids[0]].name, "cut mine");
         assert_eq!(ours.sequences[&r.beside[0].1].name, "cut mine (returned)");
         assert_eq!(ours.sequences[&r.beside[0].1].markers.len(), 2);
+    }
+    /// The right eye of a recording of both eyes is a media item: it goes along when ids go up, and when another item takes its place
+    /// (Unite media). A job of photos names its photos.
+    #[test]
+    fn the_right_eye_and_the_photos_of_a_job_go_along() {
+        let mut p = project();
+        let left = *p.media.keys().next().unwrap();
+        let mut r = MediaItem::clone(&p.media[&left]);
+        (r.id, r.path) = (p.new_id(), "/r".into());
+        let right = p.add_media(r.clone());
+        (r.id, r.path) = (p.new_id(), "/r copy".into());
+        let copy = p.add_media(r);
+        Arc::make_mut(p.media.get_mut(&left).unwrap()).decode.right_eye = Some(crate::around::RightEye { media: right, offset: Time(7) });
+        let (s, clip) = p.sequences.values().find(|s| s.name == "cut").map(|s| (s.id, s.video[0].clips[0].id)).unwrap();
+        let id = p.new_id();
+        p.queue.push(RenderJob { id, sequence: s, photos: Some(PhotoJob { clips: vec![clip], ..Default::default() }), ..Default::default() });
+        let eye = |p: &Project, m: Id| p.media[&m].decode.right_eye.map(|r| (r.media, r.offset));
+        let mut q = p.clone();
+        shift_ids(&mut q, 1000);
+        assert_eq!(eye(&q, left + 1000), Some((right + 1000, Time(7))));
+        assert_eq!(q.queue[0].photos.as_ref().unwrap().clips, [clip + 1000]);
+        redirect_media(&mut p, &[(right, copy)].into());
+        assert_eq!(eye(&p, left), Some((copy, Time(7))));
     }
     #[test]
     fn unchanged_work_changes_nothing() {

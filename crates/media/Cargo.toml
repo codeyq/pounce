@@ -13,6 +13,7 @@ pn-demux.workspace = true
 pn-gpu.workspace = true
 pn-image.workspace = true
 pn-avc.workspace = true
+pn-cea.workspace = true
 pn-dnx.workspace = true
 pn-vc3.workspace = true
 pn-mxf.workspace = true
@@ -38,6 +39,7 @@ serde_json.workspace = true
 libc.workspace = true
 objc2.workspace = true
 block2.workspace = true
+dispatch2.workspace = true
 objc2-foundation = { workspace = true, features = ["block2", "NSArray", "NSData", "NSDictionary", "NSError", "NSProcessInfo", "NSString", "NSURL", "NSValue"] }
 objc2-core-foundation.workspace = true
 objc2-core-media.workspace = true

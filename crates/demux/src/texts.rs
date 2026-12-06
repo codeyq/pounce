@@ -1,7 +1,8 @@
 //! Words inside movies: chapters (Matroska editions, QuickTime chapter tracks, Nero's list), subtitle streams of text (SubRip, ASS, WebVTT, timed
-//! text) and captions of ancillary data (CEA-608, CEA-708), on the media clock.
+//! text) and closed captions (CEA-608, CEA-708), on the media clock.
 use crate::*;
 
+pub use crate::captions::KINDS as CAPTIONS;
 /// Streams of text hold less than this in all.
 const MOST_TEXT: usize = 64 << 20;
 const MOST_CUES: usize = 200_000;
@@ -45,7 +46,7 @@ pub fn streams(c: &Container) -> Vec<TextStream> {
         Some(TextStream { language: t.language.clone(), codec: codec.into(), readable, count: t.samples.len(), track: i })
     };
     let mut v: Vec<TextStream> = c.tracks.iter().enumerate().filter_map(one).collect();
-    for (i, t) in c.tracks.iter().enumerate().filter(|(_, t)| t.codec == "anc" && !t.samples.is_empty()) {
+    for (i, t) in c.tracks.iter().enumerate() {
         v.extend(captions::kinds(c, t).into_iter().map(|k| TextStream { language: String::new(), codec: k.into(), readable: true, count: t.samples.len(), track: i }));
     }
     v
@@ -54,8 +55,8 @@ pub fn streams(c: &Container) -> Vec<TextStream> {
 pub fn cues(c: &Container, s: &TextStream) -> Result<Vec<Cue>> {
     let t = c.tracks.get(s.track).context("no such stream")?;
     ensure!(s.readable, "these subtitles are pictures ({}); there is no text to read", s.codec);
-    if t.codec == "anc" {
-        return Ok(captions::cues(c, t, s.codec == "cea-708"));
+    if captions::KINDS.contains(&s.codec.as_str()) {
+        return Ok(captions::cues(c, t, &s.codec));
     }
     ensure!(t.samples.len() <= MOST_CUES, "{} subtitles are too many", t.samples.len());
     ensure!(t.atom("content_encoding").is_none(), "these subtitles are compressed in the file and cannot be read");

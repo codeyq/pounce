@@ -95,7 +95,7 @@ impl Controls {
         d.pts.windows(2).for_each(|w| stretch(&w[0], &w[1], &mut line));
         ui.draw.push_clip(g.area);
         if line.len() > 1 {
-            ui.draw.polyline(&line, 2.5, Color::black(0.6), false);
+            ui.draw.polyline(&line, 2.5, veil(0.6), false);
             ui.draw.polyline(&line, 1.25, t.osc_line, false);
         }
         if let (Some(a), true, false) = (d.pts.last(), over, d.pulling) {
@@ -113,7 +113,7 @@ impl Controls {
                 }
             }
             let r = if i == 0 && closes { 5.0 } else { 3.5 };
-            ui.draw.circle(c, r + 1.0, Color::black(0.6));
+            ui.draw.circle(c, r + 1.0, veil(0.6));
             ui.draw.circle(c, r, if i == 0 { t.accent } else { t.sel_edge });
             ui.node(pn_ui::core::Id::NONE, ("pen.point", i), rect(c.x - 5.0, c.y - 5.0, 10.0, 10.0), Role::Custom, &d.name, |_| {});
         }

@@ -197,7 +197,7 @@ fn name_only(p: &mut Project) {
             Place::Config => format!("OCIO/{}", file_name(s)),
             Place::Deep => format!("Deep/{}", file_name(s)),
             // (tables that titles are filled from do not come along: their names do)
-            Place::Data => file_name(s).to_string(),
+            Place::Data | Place::Written | Place::Package => file_name(s).to_string(),
             Place::LutFolder | Place::Render => String::new(),
         })
     });
@@ -439,6 +439,11 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
     rename(&mut q, |k, s| given.get(&(k, s.to_string())).cloned());
     if !o.keep_private {
         strip_private(&mut q);
+        // what is read in pictures goes where they go
+        let along: HashSet<Id> = copies.iter().filter(|c| matches!(c.item.kind, Kind::Media | Kind::Proxy)).flat_map(|c| c.item.media.iter().copied()).collect();
+        for m in q.media.values_mut().filter(|m| !m.seen.is_empty() && !along.contains(&m.id)) {
+            Arc::make_mut(m).seen.clear()
+        }
         name_only(&mut q);
     }
     q.renew(&fresh);
@@ -486,6 +491,9 @@ pub fn shift(p: &mut Project, id: Id, c: &Cut) {
         }
         for h in &mut m.measured {
             Arc::make_mut(h).part(d, c.to);
+        }
+        for s in &mut m.seen {
+            Arc::make_mut(s).part(d, c.to);
         }
         // the file is another one
         (m.info.fingerprint, m.info.file_size, m.info.mtime_ns) = (0, 0, 0);

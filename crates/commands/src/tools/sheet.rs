@@ -413,7 +413,7 @@ fn pixels(mut i: Img, profiles: &mut std::collections::HashMap<String, Option<Ar
         profile = profiles.entry("srgb".into()).or_insert_with(|| pn_media::icc_profile("srgb").map(Arc::new)).clone();
     }
     let rgb: Vec<u8> = i.px.iter().flat_map(|p| [p[0], p[1], p[2]]).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8).collect();
-    (pdf::Pixels { width: i.w, height: i.h, zlib: Arc::new(pn_media::zlib(&rgb)), profile }, changed)
+    (pdf::Pixels { width: i.w, height: i.h, zlib: Arc::new(pn_media::zlib(&rgb)), profile, inks: 0 }, changed)
 }
 fn opts(a: &Args, w: u32, h: u32) -> RenderOpts {
     // the same picture whether it stands alone or on a sheet

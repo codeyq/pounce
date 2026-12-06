@@ -75,10 +75,12 @@ impl Ui {
         self.m.ask = Default::default();
         self.forget_typed_by_others();
         let by = std::mem::replace(&mut self.m.doer.by, left);
+        self.plat.by = left;
         self.m.doer.ends = true;
         self.settle_pass(f);
         self.m.doer.ends = false;
         self.m.doer.by = by;
+        self.plat.by = by;
         // (what the pass has asked for is not asked for by the person)
         if self.m.doer.keys != 0 && !self.m.focus.is_none() {
             self.m.focus_pending = None;
@@ -173,6 +175,7 @@ impl Ui {
                 _ if d.at + 1 < frame => 0,
                 _ => d.by,
             };
+            self.plat.by = d.by;
             return;
         }
         // commands that somebody else ran are carried out first: a pass has one doer
@@ -190,6 +193,7 @@ impl Ui {
         }
         let d = &mut self.m.doer;
         (d.by, d.at) = (by, frame);
+        self.plat.by = by;
         d.taking = events.contains(&Event::TakeBack);
         if by == 0 {
             d.person = frame;
@@ -219,8 +223,10 @@ impl Ui {
     pub fn doing<R>(&mut self, by: u32, f: impl FnOnce(&mut Ui) -> R) -> R {
         self.m.doer.leaves(by);
         let old = std::mem::replace(&mut self.m.doer.by, by);
+        self.plat.by = by;
         let r = f(self);
         self.m.doer.by = old;
+        self.plat.by = old;
         r
     }
     /// A gesture or a command that did nothing, and why.
@@ -280,6 +286,10 @@ impl Ui {
     }
     /// End of a pass: what nobody took.
     pub(crate) fn end_doing(&mut self) {
+        // (a secret of the window that a request would have put onto the pasteboard: it is told why nothing was copied)
+        if let Some(by) = self.plat.kept.take() {
+            self.hold_back_for(by, super::pasteboard::KEPT, true)
+        }
         let moved = std::mem::take(&mut self.m.doer.moved);
         if std::mem::take(&mut self.m.doer.taking) {
             // a press that had not become a drag, or a drag that Escape does not take back, ends where it is

@@ -1,5 +1,5 @@
 //! Start panel (7.8): fills the window while no project is open. Nothing to fill in: ⌘N makes a project at once, its settings follow the first
-//! clip (G-96). The first run asks three things with live effect and never again.
+//! clip (G-96). The first run asks four things with live effect, then shows the first steps one after the other (`guide::tour`), and never again.
 use crate::files;
 use crate::prefs::{SCALES, max_scale, wordmark};
 use crate::session::Session;
@@ -95,6 +95,10 @@ impl Start {
         self.brand(s, ui, left, first);
         if first {
             self.first_run(s, ui, r.inset(32.0))
+        } else if s.win.tour.on() {
+            if crate::guide::tour(s, ui, r.inset(32.0)) {
+                self.demo(s, ui)
+            }
         } else if self.projects.on {
             if let Some(p) = self.projects.ui(s, ui, r) {
                 document::open(s, ui, p);
@@ -139,7 +143,15 @@ impl Start {
             ui.relayout();
         }
     }
-    /// Three choices with live effect (first run only).
+    fn demo(&mut self, s: &mut Session, ui: &mut Ui) {
+        document::begin(s, ui);
+        match demo(s) {
+            // what to try it with stands beside it
+            Ok(()) => s.win.tour.list(),
+            Err(e) => s.toast(ui, Toast::new(ToastKind::Error, format!("{e:#}"))),
+        }
+    }
+    /// Four choices with live effect (first run only).
     fn first_run(&mut self, s: &mut Session, ui: &mut Ui, r: Rect) {
         let mut p = s.prefs.clone();
         let max = max_scale(ui);
@@ -165,7 +177,17 @@ impl Start {
                     p.ui_scale = SCALES[i];
                 }
             });
-            ui.space(16.0);
+            ui.space(12.0);
+            let d = crate::prefs::find("theme");
+            Label::new(d.map_or("", |d| d.name())).color(t.text_2).show(ui);
+            let items: Vec<Choice> = d.map_or(vec![], |d| d.choices.iter().map(|c| Choice::new(c.0, pn_ui::i18n::pick(c.1, c.2))).collect());
+            let mut i = p.theme as usize;
+            ui.row(22.0, |ui| {
+                if Segmented::new(Caption::keyed("first.theme", d.map_or("", |d| d.name())), &items).show(ui, &mut i).changed {
+                    p.theme = i as u8;
+                }
+            });
+            ui.space(12.0);
             Label::new(tr("start.surround").text).color(t.text_2).show(ui);
             let d = crate::prefs::find("surround");
             let items: Vec<Choice> =
@@ -177,14 +199,16 @@ impl Start {
                 }
             });
             // what the choice looks like around a picture
-            let box_ = ui.alloc(320.0, 180.0);
+            let box_ = ui.alloc(256.0, 144.0);
             ui.draw.rect(box_, p.surround(t));
-            ui.draw.gradient(box_.inset(24.0), 0.0, false, &[(0.0, rgb(0x202020)), (0.5, rgb(0x8A8A8A)), (1.0, rgb(0xE0E0E0))]);
+            ui.draw.gradient(box_.inset(24.0), 0.0, false, &pn_ui::theme::GREYS);
             ui.space(16.0);
             ui.row(28.0, |ui| {
                 let go = Button::new(tr("start.begin")).primary().large().show(ui);
                 if go.clicked || (!ui.any_popup() && ui.key(Key::Enter)) {
                     p.started = true;
+                    // (this once)
+                    s.win.tour.begin(ui.time())
                 }
             });
         });
@@ -434,14 +458,7 @@ impl Start {
                     self.projects.on = true;
                     ui.relayout();
                 }
-                What::Demo => {
-                    document::begin(s, ui);
-                    match demo(s) {
-                        // what to try it with stands beside it
-                        Ok(()) => crate::guide::open(s, ui),
-                        Err(e) => s.toast(ui, Toast::new(ToastKind::Error, format!("{e:#}"))),
-                    }
-                }
+                What::Demo => self.demo(s, ui),
                 What::Open(p) => document::open(s, ui, p.clone()),
                 What::Journal(p) => document::open_journal(s, ui, p.clone()),
             }

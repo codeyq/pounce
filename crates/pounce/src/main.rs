@@ -13,7 +13,7 @@ use std::path::PathBuf;
 const HELP: &str = "pounce — professional editing and grading
 
   pounce [files]                  open the application (and projects or media in it)
-  pounce shot <out> [-p project]  pictures of the interface without a window: --page --size WxH --scale --lang en|zh|ja|ko|es|fr|de --script file --overwrite
+  pounce shot <out> [-p project]  pictures of the interface without a window: --page --size WxH --scale --lang en|zh|ja|ko|es|fr|de --theme dark|light --script file --overwrite
   pounce mcp                      MCP server on stdio. Without a window nobody can be asked: what an agent does only with a person's word is
                                   refused, unless the session is started with --allow replace,move,take_over,eject,unlock,place (or all), record: replace
                                   files that the session did not make (other projects and recordings never), move, rename or remove files of
@@ -142,6 +142,12 @@ fn start(mut a: Vec<String>) -> Result<()> {
     pn_base::diag::install(env!("CARGO_PKG_VERSION"));
     let cmd = a.first().cloned().unwrap_or("open".into());
     let after = a.get(1..).unwrap_or(&[]).to_vec();
+    // before anything of the library is written, whoever writes it
+    if !matches!(cmd.as_str(), "tools" | "probe" | "help")
+        && let Err(e) = pn_commands::updates::keep_before()
+    {
+        pn_base::logw!("updates", "the library of before this version was not kept: {e:#}")
+    }
     match cmd.as_str() {
         "open" => gui(after, which.film),
         "shot" => shot(after, &which),
@@ -212,9 +218,9 @@ fn gui(mut a: Vec<String>, project: Option<String>) -> Result<()> {
     }
     let files = rest("open", a, "files", usize::MAX, "--size WxH, --auto-close SECONDS, --background")?;
     o.files = project.into_iter().chain(files).map(|f| abs_path(&f)).collect();
-    // (benchmarks: `system.launch.window`)
+    // (benchmarks: `system.launch.window`, `system.launch.project`)
     if std::env::var_os("POUNCE_BENCH").is_some_and(|x| x == "launch") {
-        return gui::first_picture();
+        return gui::first_picture(o.files.first());
     }
     gui::run(o)
 }
@@ -225,10 +231,11 @@ fn shot(mut a: Vec<String>, which: &Which) -> Result<()> {
         size: opt(&mut a, "--size")?.map_or(Ok((1728.0, 1117.0)), |s| size(&s))?,
         scale: opt(&mut a, "--scale")?.map_or(Ok(1.0), |s| s.parse()).context("--scale")?,
         lang: opt(&mut a, "--lang")?.map(|l| pn_ui::i18n::Lang::parse(&l).context("--lang en, zh, ja, ko, es, fr or de")).transpose()?,
+        theme: opt(&mut a, "--theme")?,
         page: opt(&mut a, "--page")?,
         script: opt(&mut a, "--script")?.map(|s| abs_path(&s)),
         out: abs_path(
-            rest("shot", a, "one picture or directory", 1, "--page NAME, --size WxH, --scale N, --lang en|zh|ja|ko|es|fr|de, --script FILE, --overwrite")?
+            rest("shot", a, "one picture or directory", 1, "--page NAME, --size WxH, --scale N, --lang en|zh|ja|ko|es|fr|de, --theme dark|light, --script FILE, --overwrite")?
                 .first()
                 .context("give the picture to write, or a directory for all pages")?,
         ),

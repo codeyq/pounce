@@ -630,14 +630,10 @@ impl Encoder {
                 if s.two_passes {
                     self.passes()?
                 }
-                let hdr = matches!(s.transfer, 16 | 18);
-                if hdr {
-                    self.set(
-                        "HDR metadata",
-                        kVTCompressionPropertyKey_HDRMetadataInsertionMode,
-                        kVTHDRMetadataInsertionMode_Auto.as_ref(),
-                        false,
-                    )?;
+                // (of HLG the system makes the metadata of Dolby Vision 8.4: VTCompressionProperties.h)
+                if matches!(s.transfer, 16 | 18) {
+                    let how = if s.transfer == 16 || s.dolby_vision { kVTHDRMetadataInsertionMode_Auto } else { kVTHDRMetadataInsertionMode_None };
+                    self.set("HDR metadata", kVTCompressionPropertyKey_HDRMetadataInsertionMode, how.as_ref(), s.dolby_vision)?;
                 }
                 if let Some(m) = mastering(s).filter(|_| s.transfer == 16) {
                     self.set(
@@ -663,6 +659,14 @@ impl Encoder {
             }
         }
         Ok(())
+    }
+    /// Pictures of this moment: each is wanted before the next one comes.
+    pub fn at_once(&self) {
+        // SAFETY: constant keys exported by VideoToolbox.
+        unsafe {
+            let _ = self.set("real-time mode", kVTCompressionPropertyKey_RealTime, cfbool(true), false);
+            let _ = self.set("pictures it may hold", kVTCompressionPropertyKey_MaxFrameDelayCount, cfnum32(1).as_ref(), false);
+        }
     }
     pub fn pixel_buffer(&self) -> Result<NewPixelBuffer> {
         // SAFETY: valid session.

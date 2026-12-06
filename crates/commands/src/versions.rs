@@ -49,6 +49,7 @@ pub fn settle(p: &Project) {
     }
     if std::fs::create_dir_all(&h).is_ok() && std::fs::read_to_string(h.join("path")).unwrap_or_default() != p.path {
         let _ = write_atomic(&h.join("path"), p.path.as_bytes());
+        crate::others::moved()
     }
 }
 /// What happened beside the edits of a project and cannot be undone: an agent replaced a file, a project changed hands. Newest first.
@@ -282,6 +283,7 @@ fn keep_at(p: &Project, always: bool, now: u64, k: &Keeping) -> Result<Option<Pa
     }
     let to = d.join(format!("{now}.pounce"));
     write_atomic(&to, text.as_bytes())?;
+    pn_model::older::note_written(&to, text.as_bytes(), p.next_id);
     have.push(now);
     have.reverse();
     let stays = pn_model::backups::aged_by(&have, &k.sets);

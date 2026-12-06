@@ -128,6 +128,25 @@ fn compact_looks_as_it_did() {
     r.settle();
     assert!(r.golden("compact") != usual);
 }
+/// The light theme (2.19) on the pages that nobody judges colour on. The Colour page is the same in both: it has its golden as it is.
+#[test]
+fn the_light_theme_looks_as_it_did() {
+    for page in [Page::Edit, Page::Audio, Page::Color] {
+        let mut r = Rig::new(page, [1920, 1080]);
+        let dark = r.picture().0;
+        let mut p = r.sh.s.prefs.clone();
+        p.set("theme", &json!("light")).unwrap();
+        r.sh.s.set_prefs(p);
+        r.settle();
+        if page == Page::Color {
+            assert!(r.picture().0 == dark, "colour is judged beside another grey in the light theme");
+            continue;
+        }
+        let light = r.golden(&format!("light-{}", page.id()));
+        let mean = |px: &[u8]| px.iter().step_by(4).map(|v| *v as f64).sum::<f64>() / (px.len() / 4) as f64;
+        assert!(mean(&light) > mean(&dark) + 60.0, "{}", page.id());
+    }
+}
 /// Kept, everything as delivered, a new start with what was written, loaded: the golden picture of it.
 #[test]
 fn a_kept_workspace_looks_as_it_did_after_a_new_start() {

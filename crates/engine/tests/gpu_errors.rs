@@ -340,35 +340,54 @@ fn a_picture_whose_title_failed_is_not_shown() {
     until("drawn again", || frame(&pb) == Some(70));
     assert!(pb.error().is_none());
 }
-/// Renders wait for what they write: a picture that failed, or whose title did, fails the render and is not written.
+/// Renders wait for what they write: a picture that failed, or whose title did, is never written. What failed once is drawn again (a GPU that somebody else brought to a
+/// halt fails what others have under way, once), and then the render has the same bytes as one without it; what fails again ends the render with the reason.
 #[test]
 fn a_render_does_not_write_a_picture_that_failed() {
     let _turn = TURN.lock();
     let dir = std::env::temp_dir().join(format!("pn-gpu-errors-{}", std::process::id()));
-    // the title, the picture itself, and what is read of it
-    for what in ["", "gpu.title", "gpu.export", "gpu.readback"] {
+    let mut right: Vec<Vec<u8>> = vec![];
+    // the title, the picture itself, and what is read of it; how often
+    let all = [("", 0), ("gpu.title", 1), ("gpu.export", 1), ("gpu.readback", 1), ("gpu.title", 1000), ("gpu.export", 1000), ("gpu.readback", 1000)];
+    for (k, (what, times)) in all.into_iter().enumerate() {
         let mut p = project(6);
-        let mut t = Clip { id: p.new_id(), kind: ClipKind::Title, dur: R.from_frame(6), ..Default::default() };
-        t.gen_params.set_text("text", &format!("Render {what}"));
+        // (the same in every render; a title that was drawn is kept, so that each has another name for what is not seen)
+        let mut t = Clip { id: p.new_id(), name: format!("{k}"), kind: ClipKind::Title, dur: R.from_frame(6), ..Default::default() };
+        t.gen_params.set_text("text", "Render");
         let track = Track { id: p.new_id(), clips: vec![Arc::new(t)], ..Default::default() };
         let q = p.active_sequence;
         Arc::make_mut(p.sequences.get_mut(&q).unwrap()).video.push(Arc::new(track));
         let e = pn_engine::Engine::with(Document::new(p));
+        pn_render::titles::purge();
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         use pn_engine::export::*;
         let set = ExportSettings { kind: Kind::ImageSequence, image_format: pn_media::ImageFormat::Png8, width: 64, height: 0, audio: pn_media::AudioCodec::None, ..Default::default() };
         if !what.is_empty() {
-            fault::arm(what, 1);
+            fault::arm(what, times);
         }
         let id = e.exporter.add(0, &dir.join("f.png").to_string_lossy(), set, None).unwrap();
         let st = e.exporter.wait(id, Duration::from_secs(60)).unwrap();
-        let n = std::fs::read_dir(&dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|x| x == "png")).count();
-        if what.is_empty() {
-            assert_eq!((st.state, n), (JobState::Done, 6), "{}", st.error);
-        } else {
-            assert_eq!(fault::left(what), 0, "{what} is on the way");
-            assert!(st.state == JobState::Failed && st.error.contains("GPU"), "{what}: {:?} {}", st.state, st.error);
+        let left = fault::left(what);
+        fault::arm(what, 0);
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|x| x == "png")).collect();
+        files.sort();
+        let bytes: Vec<Vec<u8>> = files.iter().map(|f| std::fs::read(f).unwrap()).collect();
+        match times {
+            0 => {
+                assert_eq!((st.state, bytes.len()), (JobState::Done, 6), "{}", st.error);
+                right = bytes
+            }
+            1 => {
+                assert_eq!(left, 0, "{what} is on the way");
+                assert_eq!(st.state, JobState::Done, "{what}: {}", st.error);
+                assert!(bytes == right, "{what}: another picture than without the failure");
+            }
+            _ => {
+                assert!(left < 1000, "{what} is on the way");
+                assert!(st.state == JobState::Failed && st.error.contains("GPU"), "{what}: {:?} {}", st.state, st.error);
+                assert!(bytes.iter().all(|b| right.contains(b)), "{what}: a picture that failed was written");
+            }
         }
     }
     let _ = std::fs::remove_dir_all(&dir);

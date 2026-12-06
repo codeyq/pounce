@@ -1,12 +1,12 @@
 //! The boxes of JP2 and JPH files (T.800 Annex I, T.814 Annex D): where the codestream is, and what its colours are.
 
 /// The codestream of a file, and the enumerated colour space of its `colr` box (16 sRGB, 17 grey, 18 sYCC, …), if it has one. A bare codestream
-/// is given back as it is.
+/// is given back as it is, that of a sample of a QuickTime movie out of its box.
 pub fn codestream(d: &[u8]) -> Option<(&[u8], Option<u32>)> {
     if d.starts_with(&[0xff, 0x4f, 0xff, 0x51]) {
         return Some((d, None));
     }
-    if !d.starts_with(&[0, 0, 0, 12, b'j', b'P', b' ', b' ', 13, 10, 0x87, 10]) {
+    if !d.starts_with(&[0, 0, 0, 12, b'j', b'P', b' ', b' ', 13, 10, 0x87, 10]) && d.get(4..8) != Some(b"jp2c") {
         return None;
     }
     let mut colour = None;
@@ -44,5 +44,14 @@ fn walk<'a>(d: &'a [u8], f: &mut impl FnMut(&[u8; 4], &'a [u8])) {
         }
         f(&kind, body);
         at += len as usize;
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn samples_of_quicktime_movies() {
+        let d = [&[0, 0, 0, 13][..], b"jp2c", &[0xff, 0x4f, 0xff, 0x51, 9]].concat();
+        assert_eq!(super::codestream(&d), Some((&[0xff, 0x4f, 0xff, 0x51, 9][..], None)));
+        assert_eq!(super::codestream(&[0, 0, 0, 13, b'm', b'd', b'a', b't', 0xff, 0x4f, 0xff, 0x51]), None);
     }
 }

@@ -192,6 +192,72 @@ fn plug_ins_are_reviewed_in_the_window() {
     r.click(&p);
     r.until("gone", |r| state(r).is_empty() && pn_model::plug::find("plug:views.review@1").is_none());
 }
+/// ai-models in the window: the networks of this Mac with what they are, one that somebody gave is used by the project with a press, and taken out; what the project then misses
+/// is said. In both languages.
+#[test]
+fn networks_are_chosen_in_the_window() {
+    let mut r = Rig::new(Lang::En, 3600.0, 3000.0);
+    r.h.ui.persist.set_bool("section/app/nets", true);
+    r.h.ui.run("app.settings");
+    r.settle();
+    let row = |r: &Rig, name: &str| r.h.tree().nodes.iter().find(|n| n.role == Role::Row && n.label == name && n.path.contains("/net.")).map(|n| n.value.clone());
+    r.until("the list", |r| row(r, "Noise of film").is_some());
+    assert_eq!((row(&r, "Noise of film").as_deref(), row(&r, "Detail").as_deref()), (Some("In use"), Some("In use")));
+    assert!(r.node("", "Install a network…").is_some() && r.reads("", "Nothing is downloaded") && r.node("/remove.", "Take Noise of film out of the library").is_none(), "{}", r.h.dump());
+    // somebody's: the same numbers under another name
+    let d = scratch("nets");
+    let file = d.join("a.pouncenet");
+    r.person("model", json!({"op": "write", "id": "pounce.detail", "path": file}));
+    let refused = r.asks("person", "model", json!({"op": "install", "path": file})).err().unwrap();
+    assert!(refused.contains("comes with Pounce"), "{refused}");
+    let names = pn_base::zip::names(&std::fs::read(&file).unwrap()).unwrap();
+    let b = std::fs::read(&file).unwrap();
+    let entry = |n: &str| pn_base::zip::take(&b, names.iter().find(|x| x.0 == n).unwrap().1, 1 << 26).unwrap();
+    let mut m: Value = serde_json::from_slice(&entry("network.json")).unwrap();
+    (m["id"], m["name"]) = (json!("somebody.detail"), json!({"en": "Somebody's", "zh": "别人的"}));
+    let mut numbers = entry("network.bin");
+    let n = numbers.len();
+    numbers[n - 1] ^= 0x80;
+    m["sha256"] = json!(pn_base::sys::tls::sha256(&numbers).iter().map(|b| format!("{b:02x}")).collect::<String>());
+    std::fs::write(&file, pn_base::zip::write(&[("network.json".into(), m.to_string().into_bytes()), ("LICENSE.txt".into(), entry("LICENSE.txt")), ("network.bin".into(), numbers)]).unwrap()).unwrap();
+    r.h.platform().open_answers.push_back(vec![file.clone()]);
+    let p = r.node("", "Install a network…").unwrap();
+    r.click(&p);
+    r.until("it is listed", |r| row(r, "Somebody's").is_some());
+    let p = r.node("/use.", "Use Somebody's in this project").unwrap_or_else(|| panic!("{}", r.h.dump()));
+    r.click(&p);
+    r.until("used", |r| row(r, "Somebody's").as_deref() == Some("In use") && row(r, "Detail").as_deref() == Some("Comes with Pounce"));
+    assert_eq!(r.sh.s.app.project().networks["detail"].id, "somebody.detail");
+    let p = r.node("/remove.", "Take Somebody's out of the library").unwrap();
+    r.click(&p);
+    r.until("missed", |r| row(r, "Somebody's").as_deref() == Some("Not on this Mac"));
+    // back to Pounce's own by a press
+    let p = r.node("/use.", "Use Detail in this project").unwrap();
+    r.click(&p);
+    r.until("own", |r| row(r, "Somebody's").is_none() && row(r, "Detail").as_deref() == Some("In use"));
+    pn_ui::i18n::set_thread_lang(Some(Lang::Zh));
+    r.person("prefs", json!({"op": "set", "values": {"language": "zh"}}));
+    r.settle();
+    r.until("Chinese", |r| row(r, "视频降噪").as_deref() == Some("使用中"));
+    std::fs::remove_file(&file).unwrap();
+    std::fs::remove_dir(&d).unwrap();
+}
+/// The viewer says which network is missing, for as long as the clip asks for it.
+#[test]
+fn the_viewer_says_which_network_is_missing() {
+    let mut r = Rig::new(Lang::En, 2400.0, 1400.0);
+    let said = |r: &mut Rig| { r.settle(); r.h.tree().nodes.iter().find(|n| n.label.starts_with("Network is missing")).map(|n| n.label.clone()) };
+    r.sh.s.app.engine.doc.edit("from another Mac", "", |p| {
+        p.networks.insert("detail".into(), pn_model::Network { id: "somebody.detail".into(), name: "Somebody's".into(), sha256: "00".repeat(32) });
+        Ok(())
+    }).unwrap();
+    assert_eq!(said(&mut r), None, "nothing asks for it");
+    let clip = r.sh.s.app.project().active().unwrap().video[0].clips[0].id;
+    r.person("fx", json!({"op": "add", "target": format!("clip:{clip}"), "type": "detail_recovery", "values": {"method": "network"}}));
+    assert_eq!(said(&mut r).as_deref(), Some("Network is missing: Somebody's"), "{}", r.h.dump());
+    r.person("model", json!({"op": "use", "id": "pounce.detail"}));
+    assert_eq!(said(&mut r), None);
+}
 #[path = "../../media/tests/ofx/bundle.rs"]
 mod openfx;
 /// Hosts plug-ins of OpenFX when this program is started as their helper.
@@ -396,7 +462,7 @@ fn it_is_a_kind_among_kinds() {
     assert_eq!(rows(&r, &Obj::Clip(id), "generator").0, "Red field");
     r.person("param_set", json!({"target": format!("clip:{id}"), "values": {"generator": "solid"}}));
     let (now, l) = rows(&r, &Obj::Clip(id), "generator");
-    assert!(now == "Solid Color", "{now}");
+    assert!(now == "Solid Colour", "{now}");
     assert!(l.contains(&"Red field".to_string()));
     r.person("param_set", json!({"target": format!("clip:{id}"), "values": {"generator": gk}}));
     assert_eq!(rows(&r, &Obj::Clip(id), "generator").0, "Red field");

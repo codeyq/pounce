@@ -1,13 +1,15 @@
 //! One photo of several (docs/design/photo-page.md 4.4): the commands of the menu 合并 / Merge, what PH3 offers while several photos are chosen, and what is said
 //! of a set whose exposures are meant for one picture.
-use crate::session::Session;
+use crate::objects::Obj;
 use crate::photo_grid;
-use pn_base::Id as Num;
+use crate::session::{Page, Session};
 use crate::shots::Shot;
+use pn_base::Id as Num;
 use pn_model::ClipRef;
 use pn_ui::i18n::{Entry, tr, trf};
 use pn_ui::prelude::*;
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
 
 pub const STRINGS: &[Entry] = &[
     ("merge.menu", "Merge", "合并"),
@@ -15,10 +17,12 @@ pub const STRINGS: &[Entry] = &[
     ("merge.bracket_does", "{n} exposures of one picture: merge them to HDR", "{n} 张包围曝光：合并为 HDR"),
     ("merge.made", "{n} merged: {name}", "已合并 {n} 张：{name}"),
     ("merge.no_raw", "Only camera RAW has noise that can be told apart", "只有相机 RAW 能分辨出噪点"),
-    ("merge.few", "It takes two photos or a set", "需要两张照片或一组"),
+    ("merge.few", "It takes two photos or a group", "需要两张照片或一个分组"),
 ];
 /// The commands, and what each makes; the first finds out what is meant.
 pub const ALL: [(&str, &str); 6] = [("photo.merge", ""), ("photo.mergeHdr", "hdr"), ("photo.mergePanorama", "panorama"), ("photo.mergeHdrPanorama", "hdr_panorama"), ("photo.mergeFocus", "focus"), ("photo.mergeNoise", "noise")];
+/// Those that make another photo of each.
+pub const OF_ONE: [(&str, &str); 2] = [("photo.denoise", "denoise"), ("photo.enlarge", "enlarge")];
 pub fn menu() -> Menu {
     let ids = ALL.map(|a| a.0);
     Menu::new().cmds(&ids[..1]).sep().cmds(&ids[1..])
@@ -32,33 +36,61 @@ fn meant(s: &Session) -> Vec<ClipRef> {
     };
     v.into_iter().filter(|c| s.f.p.media.get(&c.media).is_some_and(|m| !pn_commands::tools::photo_merge::made(m))).collect()
 }
-/// Sets that a photo was made of: they fold behind it when it is there.
+/// Photos that were made of others.
 #[derive(Default)]
-struct Made(std::sync::Arc<std::sync::Mutex<Vec<Num>>>);
-fn made(ui: &mut Ui) -> std::sync::Arc<std::sync::Mutex<Vec<Num>>> {
+struct New {
+    of: Vec<Num>,
+    photos: Vec<Num>,
+    /// Their sets: they fold behind them.
+    sets: Vec<Num>,
+}
+#[derive(Default)]
+struct Made(Arc<Mutex<Vec<New>>>);
+fn made(ui: &mut Ui) -> Arc<Mutex<Vec<New>>> {
     ui.state::<Made>(Id::new("photo.merge.made")).0.clone()
 }
-pub fn enable(s: &Session, ui: &mut Ui) {
-    let folds: Vec<Num> = made(ui).lock().map(|mut m| m.drain(..).collect()).unwrap_or_default();
-    if !folds.is_empty() {
-        photo_grid::view(ui).folded.extend(folds);
+/// What was made is looked at and chosen, where those that it was made of still are. (Who went on to others stays with them.)
+fn arrived(s: &mut Session, ui: &mut Ui) {
+    let done: Vec<New> = made(ui).lock().map(|mut m| m.drain(..).collect()).unwrap_or_default();
+    if !done.is_empty() {
+        // (they may have come after this pass began)
+        let p = s.app.engine.doc.snapshot();
+        (s.f.seq, s.f.p) = (p.active().cloned(), p);
+    }
+    for n in done {
+        photo_grid::view(ui).folded.extend(n.sets);
+        let here = |v: &[Num]| !v.is_empty() && v.iter().all(|c| s.clip_ref(*c).is_some());
+        let stays = s.target_clips().iter().all(|c| n.of.contains(&c.id));
+        if s.page == Page::Photo && !s.dragging() && stays && here(&n.photos) {
+            s.reach(n.photos[0]);
+            if n.photos.len() > 1 {
+                s.sel.set(n.photos.into_iter().map(Obj::Clip));
+                s.hold()
+            }
+        }
         ui.relayout()
     }
+}
+pub fn enable(s: &mut Session, ui: &mut Ui) {
+    arrived(s, ui);
+    let s = &*s;
     let album = s.seq().is_some_and(|q| q.album);
     let few = album && meant(s).len() < 2;
     let raw = |c: &ClipRef| s.f.p.media.get(&c.media).is_some_and(|m| pn_commands::tools::photo_merge::stops(m).is_some() || m.is_raw_photo() && !pn_commands::tools::photo_merge::made(m));
     let why = if !album { Some("day.not_album") } else if !photo_grid::meant(s).iter().any(raw) { Some("merge.no_raw") } else { None };
     ui.cmds.enable("photo.denoise", why.map_or(Ok(()), |w| Err(tr(w).text)));
+    let why = if !album { Some("day.not_album") } else if photo_grid::meant(s).is_empty() { Some("photo.none") } else { None };
+    ui.cmds.enable("photo.enlarge", why.map_or(Ok(()), |w| Err(tr(w).text)));
     for (id, kind) in ALL {
         let why = if !album { Some("day.not_album") } else if few && !kind.is_empty() { Some("merge.few") } else { None };
         ui.cmds.enable(id, why.map_or(Ok(()), |w| Err(tr(w).text)));
     }
 }
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str) {
-    let Some(kind) = ALL.into_iter().find(|a| a.0 == id).map(|a| a.1).or((id == "photo.denoise").then_some("")) else { return };
-    if id == "photo.denoise" {
+    let Some(kind) = ALL.into_iter().find(|a| a.0 == id).map(|a| a.1).or(OF_ONE.iter().any(|o| o.0 == id).then_some("")) else { return };
+    if let Some((_, op)) = OF_ONE.iter().find(|o| o.0 == id) {
         let ids = addrs(photo_grid::meant(s).iter().map(|c| c.id));
-        return start(s, ui, id, json!({"op": "denoise", "ids": ids}));
+        return start(s, ui, id, json!({"op": op, "ids": ids}));
     }
     let v = meant(s);
     if v.len() < 2 {
@@ -79,17 +111,19 @@ fn addrs(v: impl Iterator<Item = Num>) -> Vec<String> {
 fn start(s: &mut Session, ui: &mut Ui, id: &str, mut a: Value) {
     let name = ui.cmds.label(id).to_string();
     a["label"] = json!(name);
-    let (app, here, sets) = (s.app.clone(), s.app.here(), made(ui));
-    s.tasks.spawn(&name, "join", ui.waker(), move |t| {
+    let of: Vec<Num> = photo_grid::meant(s).iter().map(|c| c.id).collect();
+    let (app, here, new) = (s.app.clone(), s.app.here(), made(ui));
+    s.tasks.spawn_told(&name, "join", ui.waker(), move |t| {
         let told = |f: f64, what: &str| t.progress(f as f32, what);
         let ctx = pn_commands::Ctx { progress: &told, cancelled: &|| t.cancelled(), actor: "person" };
         let o = app.for_project(&here, || app.call(&ctx, "photo", a))?;
         let made = o.json["merged"].as_array().cloned().unwrap_or_default();
-        let of = made.iter().filter_map(|m| m["path"].as_str()).next_back().map(|p| pn_base::file_name(p).to_string()).unwrap_or_default();
-        if let Ok(mut m) = sets.lock() {
-            m.extend(made.iter().filter_map(|m| pn_commands::id_of(&m["group"])))
+        let name = made.iter().filter_map(|m| m["path"].as_str()).next_back().map(|p| pn_base::file_name(p).to_string()).unwrap_or_default();
+        let ids = |k: &str| made.iter().filter_map(|m| pn_commands::id_of(&m[k])).collect();
+        if let Ok(mut m) = new.lock() {
+            m.push(New { of, photos: ids("clip"), sets: ids("group") })
         }
-        t.progress(1.0, &trf("merge.made", &[("n", &made.len().to_string()), ("name", &of)]));
+        t.progress(1.0, &trf("merge.made", &[("n", &made.len().to_string()), ("name", &name)]));
         Ok(())
     });
 }
@@ -119,7 +153,7 @@ pub fn offer(ui: &mut Ui, photo: Rect, n: usize) -> bool {
     let id = ui.make_id("bracket");
     let o = ui.interact(b, id, Sense::CLICK);
     let t = ui.theme;
-    ui.draw.rrect(b, R2, Color::BLACK.fade(if o.hovered { 0.85 } else { 0.6 }));
+    ui.draw.rrect(b, R2, veil(if o.hovered { 0.85 } else { 0.6 }));
     ui.draw.icon(rect(b.x + 3.0, b.y, 12.0, b.h), "hdr", 10.0, t.text_1);
     if w > 18.0 {
         ui.draw.text_in(rect(b.x + 15.0, b.y, b.w - 18.0, b.h), &text, N10, t.text_1, Align::Right);

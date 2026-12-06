@@ -403,6 +403,21 @@ impl Comp {
             }
         }
     }
+    /// What writes a file of the same name as in `o` writes it there: the folder is one of a Mac, and has no name in what travels.
+    pub fn write_as(&mut self, o: &Comp) {
+        for n in &mut self.nodes {
+            if n.kind == "saver"
+                && let Some(b) = o.find(n.id)
+                && file_name(n.params.text("path")) == file_name(b.params.text("path"))
+            {
+                let at = b.params.text("path").to_string();
+                n.params.set_text("path", &at)
+            }
+            if let Some(g) = &mut n.inner {
+                Arc::make_mut(g).write_as(o)
+            }
+        }
+    }
     pub fn all_nodes(&self) -> Vec<&CompNode> {
         let mut v = vec![];
         self.visit(&mut |n| v.push(n));

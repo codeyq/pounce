@@ -7,7 +7,7 @@ use crate::*;
 use pn_gpu::{Buf, ComputePso, Fence, Fmt, gpu};
 use pn_j2k::header::Comp;
 use std::collections::VecDeque;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 
 /// What the pictures are that come from the renderer.
@@ -337,7 +337,7 @@ struct Kernels {
     level: [[ComputePso; 3]; 2],
 }
 fn kernels() -> Result<&'static Kernels> {
-    static P: OnceLock<Kernels> = OnceLock::new();
+    static P: pn_gpu::Kept<Kernels> = pn_gpu::Kept::new();
     if let Some(p) = P.get() {
         return Ok(p);
     }

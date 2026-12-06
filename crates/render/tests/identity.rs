@@ -428,6 +428,7 @@ fn everything() -> (Project, Id) {
                 lut_mix: 0.8,
                 look: "builtin:teal_orange".into(),
                 look_mix: 0.5,
+                hdr: None,
             },
             channel_mode: 1,
             channel_order: vec![2, 1],
@@ -435,6 +436,7 @@ fn everything() -> (Project, Id) {
             order: 2.5,
             transcripts: vec![Arc::new(Transcript { language: "en".into(), ..Default::default() })],
             measured: vec![],
+            seen: vec![],
             fields: [("scene".to_string(), "4".to_string())].into(),
             good: true,
             limit: Some([f(1), f(950)]),
@@ -449,8 +451,16 @@ fn everything() -> (Project, Id) {
             offline: false,
             proxy_gone: false,
             replaced: None,
+            // (only beside `decode` in a file: never held)
+            eye_beside: None,
+            fisheye_beside: false,
+            fov_beside: 0,
+            curve_beside: false,
+            fisheye_set_aside: false,
+            hdr_beside: None,
             grew: None,
             growing: true,
+            by_ai: Default::default(),
         };
     }
     let ns = schemas::node();
@@ -523,6 +533,8 @@ fn everything() -> (Project, Id) {
         pipeline: ColorPipeline { look: "builtin:teal_orange".into(), look_mix: 0.4, ..Default::default() },
         off: false,
         layers: vec![],
+        // (only beside the pipeline in a file: never held)
+        hdr_beside: None,
     });
     let group = p.new_id();
     let wide = Effect::new(p.new_id(), "vignette");
@@ -536,6 +548,7 @@ fn everything() -> (Project, Id) {
         version: "one".into(),
         fx: vec![wide],
         white: None,
+        by_ai: Default::default(),
     });
     let mut title = ParamSet::default();
     title.set_text("text", "Text 34");
@@ -584,6 +597,7 @@ fn everything() -> (Project, Id) {
         versions: vec![grade.clone()],
         shared: "Day".into(),
         group: p.groups[0].id,
+        by_frame: false,
         gen_params: ParamSet::default(),
         generator: String::new(),
         stabilization: None,
@@ -602,6 +616,7 @@ fn everything() -> (Project, Id) {
         data: None,
         words: vec![],
         others: None,
+        by_ai: Default::default(),
         angle_grade: AngleGrade::Over,
         grade_off: false,
         takes: vec![Take { media, ..Default::default() }],
@@ -822,6 +837,9 @@ fn vary(p: &Project, q: Id) -> (u32, BTreeMap<String, u32>) {
     let again: Project = serde_json::from_value(json.clone()).unwrap();
     assert!(of(&again).iter().zip(&before).all(|(a, b)| a.px == b.px && key(a) == key(b)));
     let (mut wrongs, mut changes, mut seen) = (vec![], 0, BTreeMap::<String, u32>::new());
+    // what an agent changes of a picture is in what the film says of who made it (ai-provenance): noted as its step (`by_ai::note`) and read where it
+    // is seen (`by_ai::read`), whatever the identity has to read
+    let mut unsaid = vec![];
     for path in &all {
         let mut j = json.clone();
         let Some(old) = at(&mut j, path).map(|v| v.clone()) else { continue };
@@ -841,9 +859,19 @@ fn vary(p: &Project, q: Id) -> (u32, BTreeMap<String, u32>) {
                 continue;
             }
             changes += 1;
+            let mut noted: Option<Project> = None;
             for (i, (a, b)) in before.iter().zip(of(&x)).enumerate() {
                 if a.px != b.px {
                     *seen.entry(path.iter().filter(|s| s.parse::<u64>().is_err()).cloned().collect::<Vec<_>>().join(".")).or_default() += 1;
+                    let y = noted.get_or_insert_with(|| {
+                        let mut y = x.clone();
+                        pn_model::acting_as("agent:t", || by_ai::note(p, &mut y));
+                        y
+                    });
+                    let said = by_ai::read(y, y.seq(q).unwrap(), (f(MOMENTS[i]), f(MOMENTS[i] + 1)), &mut |_, _| {});
+                    if !said.iter().any(|d| d.0 == "t") {
+                        unsaid.push(format!("{} = {new:?} (was {old}) at frame {}", path.join("."), MOMENTS[i]))
+                    }
                 }
                 if wrong(a, &b) {
                     wrongs.push(format!("{} = {new:?} (was {old}) at frame {}", path.join("."), MOMENTS[i]))
@@ -852,8 +880,67 @@ fn vary(p: &Project, q: Id) -> (u32, BTreeMap<String, u32>) {
         }
     }
     assert!(wrongs.is_empty(), "another picture under the same key: {} of {changes}: {:#?}", wrongs.len(), &wrongs[..wrongs.len().min(40)]);
+    unsaid.dedup();
+    assert!(unsaid.is_empty(), "an agent changed the picture, and what the film says of who made it does not name it: {} of {changes}: {:#?}", unsaid.len(), &unsaid[..unsaid.len().min(40)]);
     eprintln!("{changes} changes of {} values; pictures changed with {} kinds of them", all.len(), seen.len());
     (changes, seen)
+}
+/// Every medium whose pictures a picture of a timeline reads, by whatever way (its clip's recording, the right eye of a pair, a matte of a node, what a
+/// composition or a timeline inside shows), is one whose notes are read where it is seen (`by_ai::read`, the credentials of the film): every frame of a
+/// timeline with all of these, as one picture and each eye.
+#[test]
+fn the_notes_of_what_is_drawn_are_read() {
+    let (mut p, q) = everything();
+    let ids: Vec<Id> = p.media.keys().copied().collect();
+    let (a, b) = (ids[0], ids[1]);
+    let right = media(&mut p, "right");
+    let matte = media(&mut p, "matte");
+    p.media_mut(a).unwrap().decode.right_eye = Some(pn_model::around::RightEye { media: right, offset: Time::ZERO });
+    // (a timeline of both eyes: eyes are drawn of it alone)
+    p.seq_mut(q).unwrap().stereo = true;
+    let s = p.seq(q).unwrap().clone();
+    let mut mattes = 0;
+    for t in s.tracks() {
+        for c in &t.clips {
+            let Some(g) = c.grade.clone() else { continue };
+            let mut g = (*g).clone();
+            if let Some(n) = g.nodes.iter_mut().find(|n| n.kind == NodeType::Corrector) {
+                pn_model::mattes::set_matte(n, Some(matte));
+                mattes += 1;
+                let id = c.id;
+                p.clip_mut(q, id).unwrap().grade = Some(Arc::new(g));
+            }
+        }
+    }
+    assert!(mattes > 0 && p.media.contains_key(&b));
+    for id in p.media.keys().copied().collect::<Vec<_>>() {
+        p.media_mut(id).unwrap().by_ai = [(format!("medium {id}"), ["cut".to_string()].into())].into();
+    }
+    let p = Arc::new(p);
+    let seq = p.seq(q).unwrap();
+    let (mut read, mut missing) = (BTreeSet::new(), vec![]);
+    for eye in [0, 1, 2] {
+        let o = RenderOpts { eye, ..opts(W, H) };
+        for n in 0..R.to_frame(seq.duration()) {
+            let plan = Plan::build(&p, seq, f(n), &o);
+            let mut needs: Vec<Id> = vec![];
+            let mut all = |pl: &Plan| needs.extend(pl.needs.iter().map(|x| x.media));
+            all(&plan);
+            plan.visit(&mut |pl, _| all(pl));
+            needs.sort_unstable();
+            needs.dedup();
+            let said = by_ai::read(&p, seq, (f(n), f(n + 1)), &mut |_, _| {});
+            for m in needs.into_iter().filter(|m| *m != 0) {
+                read.insert(m);
+                if !said.iter().any(|d| d.0 == format!("medium {m}")) {
+                    missing.push(format!("frame {n}, eye {eye}: medium {m}"))
+                }
+            }
+        }
+    }
+    missing.dedup();
+    assert!(missing.is_empty(), "pictures read media whose notes are not read there: {missing:#?}");
+    assert!(read.contains(&matte) && read.contains(&right) && read.len() >= 4, "the timeline reads {read:?}; the matte is {matte}, the right eye {right}");
 }
 #[test]
 fn the_way_it_is_rendered() {
@@ -1034,6 +1121,76 @@ fn a_film_of_a_sensor_is_its_files() {
     assert_ne!(of(20), b);
     let _ = std::fs::remove_dir_all(&dir);
 }
+/// What a clip of everything around is drawn with besides its own values (steady.rs): whether its timeline is of the half in front (VR180), whether the
+/// timeline that a compound clip shows is, and which eye is drawn. Each is another picture, so another key: a kept picture is never shown for it.
+#[test]
+fn what_everything_around_is_drawn_with() {
+    let s = schemas::clip_video();
+    let mut p = Project::default();
+    let m = media(&mut p, "around");
+    // both eyes beside each other, as its file says
+    Arc::make_mut(p.media.get_mut(&m).unwrap()).info.video[0].projection = "equirect eyes=left_right".into();
+    // everything around, turned
+    let turned = |mut c: Clip| {
+        c.video.set_f(s, "sphere", 2.0).unwrap();
+        c.video.set_f(s, "look_yaw", 40.0).unwrap();
+        c.video.set_f(s, "look_pitch", 10.0).unwrap();
+        c
+    };
+    let c = turned(Clip { id: p.new_id(), media: m, dur: f(100), ..Default::default() });
+    let q = timeline(&mut p, vec![vec![c]]);
+    // (a timeline of VR180 is as wide as high)
+    let square = |p: &mut Project, q: Id, vr180: bool| {
+        let x = p.seq_mut(q).unwrap();
+        (x.width, x.height, x.sphere, x.vr180) = (H, H, true, vr180);
+    };
+    square(&mut p, q, false);
+    p.seq_mut(q).unwrap().stereo = true;
+    // a compound clip of a timeline of the same recording, and the same of one of VR180
+    let inner = |p: &mut Project, vr180: bool| {
+        let c = Clip { id: p.new_id(), media: m, dur: f(100), ..Default::default() };
+        let q = timeline(p, vec![vec![c]]);
+        square(p, q, vr180);
+        q
+    };
+    let (flat, half) = (inner(&mut p, false), inner(&mut p, true));
+    let nest = turned(Clip { id: p.new_id(), kind: ClipKind::Compound, sequence: flat, dur: f(100), ..Default::default() });
+    let (nest, outer) = (nest.id, timeline(&mut p, vec![vec![nest]]));
+    square(&mut p, outer, false);
+    let o = opts(H, H);
+    let at = |p: &Project, q: Id, eye: u8| look(&Arc::new(p.clone()), q, f(30), &RenderOpts { eye, ..o.clone() });
+    let mut bad = vec![];
+    let mut differs = |what: &str, a: &Seen, b: &Seen| {
+        if a.px.is_empty() || a.px == b.px {
+            bad.push(format!("{what}: the same picture, it shows nothing"))
+        }
+        if a.key.as_ref().map(|i| i.key) == b.key.as_ref().map(|i| i.key) {
+            bad.push(format!("{what}: another picture under the same key"))
+        }
+    };
+    // the same project is the same picture under the same key
+    for (q, eye) in [(q, 1), (outer, 0)] {
+        let (a, b) = (at(&p, q, eye), at(&p, q, eye));
+        assert!(a.px == b.px && a.key.as_ref().ok().map(|i| i.key) == b.key.as_ref().ok().map(|i| i.key) && a.key.is_ok(), "{q} {eye}");
+    }
+    // its own timeline of the half in front
+    let mut x = p.clone();
+    square(&mut x, q, true);
+    differs("timeline of VR180", &at(&p, q, 1), &at(&x, q, 1));
+    // the other eye, and the eyes swapped
+    differs("right eye", &at(&p, q, 1), &at(&p, q, 2));
+    let mut x = p.clone();
+    x.clip_mut(q, p.seq(q).unwrap().video[0].clips[0].id).unwrap().video.set_f(s, "swap_eyes", 1.0).unwrap();
+    differs("eyes swapped", &at(&p, q, 1), &at(&x, q, 1));
+    // the timeline inside: another one, of VR180; the same one, made one of VR180
+    let mut x = p.clone();
+    x.clip_mut(outer, nest).unwrap().sequence = half;
+    differs("a compound clip of a timeline of VR180", &at(&p, outer, 0), &at(&x, outer, 0));
+    let mut x = p.clone();
+    square(&mut x, flat, true);
+    differs("the timeline inside made one of VR180", &at(&p, outer, 0), &at(&x, outer, 0));
+    assert!(bad.is_empty(), "{bad:#?}");
+}
 /// What drawing code reads of a project, a timeline, a clip and a media item: reading something that the key leaves out, beyond the plan that
 /// evaluates it, has to be decided here.
 #[test]
@@ -1073,7 +1230,8 @@ fn nothing_else_is_read() {
             // the same layers as on an SDR timeline, a plan of its own that says of the project what this one does (`painted_tones_on_hdr_outputs`)
             let sdr = (name.as_str(), x.as_str()) == ("paint.rs", "clone");
             // which helper of a plug-in draws it: a place to find that
-            let helper = (name.as_str(), x.as_str()) == ("ofx.rs", "uuid");
+            // (and whose noise was measured in the whole photo: what is drawn by it is a part alone, which has no name)
+            let helper = matches!((name.as_str(), x.as_str()), ("ofx.rs" | "nr.rs", "uuid"));
             // which frame of a recording or a timeline stands behind a repaired one: what they are is in the identity by the frames that are read of them
             let behind = name == "flow_nodes.rs" && (x == "media" || x == "seq");
             if x != "color" && !light && !sdr && !helper && !behind {
@@ -1081,22 +1239,23 @@ fn nothing_else_is_read() {
             }
         }
         for x in of(text, "plan.seq.") {
-            // (how a picture is scaled: of the timeline and the clip, both part of the key)
+            // (how a picture is scaled: of the timeline and the clip, both part of the key; whether the timeline is of everything around or of the
+            // half in front of it, written with its size: `what_everything_around_is_drawn_with`)
             // what a plug-in of OpenFX is told of the length of what it is on is part of the key (`ofx::span`)
             let span = name == "ofx.rs" && ["id", "video", "duration"].contains(&x.as_str());
-            if !["rate", "width", "height", "scaling_of", "sphere"].contains(&x.as_str()) && !span {
+            if !["rate", "width", "height", "scaling_of", "sphere", "vr180"].contains(&x.as_str()) && !span {
                 bad.push(format!("{name}: plan.seq.{x}"))
             }
         }
         for x in of(text, "clip.") {
-            let ok = ["video", "fx", "stream", "kind", "generator", "gen_params", "stabilization", "retime", "flow", "map", "local_time"];
+            let ok = ["video", "fx", "stream", "kind", "generator", "gen_params", "stabilization", "retime", "flow", "map", "local_time", "by_frame"];
             // titles and generators: the span is part of the key; transitions begin their flicker with the id of a clip; who asks for an automatic
             // value looks for the clip in a plan of its own, drawing does not
             let place = matches!(
                 (name.as_str(), x.as_str()),
                 ("titles.rs", "life_run" | "words") | ("generators.rs", "life_run") | ("compose.rs" | "layer.rs" | "automatic.rs", "id")
                     // whose pictures of nodes are kept: a place to find them, not what is drawn
-                    | ("node_cache.rs", "id")
+                    | ("node_cache.rs" | "nr.rs", "id")
                     // which helper draws it: a place to find that, not what is drawn
                     | ("ofx.rs", "id")
                     // how long what it is on is, part of the key (`ofx::span`)

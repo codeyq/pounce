@@ -46,6 +46,18 @@ impl Project {
     pub fn read_by(&self, c: &Clip) -> Option<Arc<MediaItem>> {
         Some(self.read_as(self.media.get(&c.media)?, &c.input))
     }
+    /// The recording of the right eye of `left` (`immersive op=pair`) as a clip with this reading reads the left one: how the left recording is read
+    /// (its colour space, range, exposure, colour pipeline, development and decoding) holds for both eyes, which are one recording.
+    pub fn read_right(&self, left: &MediaItem, right: &MediaItem, input: &Reading) -> Arc<MediaItem> {
+        let mut m = right.clone();
+        (m.color_space_override, m.range_override, m.exposure, m.pipeline) = (left.color_space_override.clone(), left.range_override, left.exposure, left.pipeline.clone());
+        let own = m.decode;
+        m.decode = crate::decode::Decode { pictures: own.pictures, right_eye: None, ..left.decode };
+        if m.is_raw() && own.raw.space_id() != m.decode.raw.space_id() {
+            m.set_raw_space();
+        }
+        self.read_as(&Arc::new(m), input)
+    }
     /// A medium as a clip with this reading reads it.
     pub fn read_as(&self, m: &Arc<MediaItem>, input: &Reading) -> Arc<MediaItem> {
         if !input.is_own() {

@@ -4,7 +4,7 @@
 
 Pounce is a video editor, colour grader, audio mixer and photo editor for macOS. It is written in Rust and draws with Metal. Every function is a command: the window, the command line and programs that connect over MCP call the same commands, and what one of them changes the others see, with the same undo history.
 
-This manual describes the version of 4 December 2026 (0.4.0, under development). 566 of the 707 functions of the plan are done; weighted by how often they are used that is 89.2 %. What is missing and what is known not to work is in [Troubleshooting and known limits](troubleshooting.md). Keep copies of work that matters.
+This manual describes the version of 6 December 2026 (0.5.0, under development). 599 of the 707 functions of the plan are done; weighted by how often they are used that is 91.8 %. What is missing and what is known not to work is in [Troubleshooting and known limits](troubleshooting.md). Keep copies of work that matters.
 
 ## What it runs on
 
@@ -33,13 +33,24 @@ A copy that you have built yourself has no such mark and opens at once. Building
 tools/bundle.sh dist out        # makes out/Pounce.app
 ```
 
+### New versions
+
+Pounce looks for new versions only if you switch it on: Settings, Connections, Look for new versions. It then reads the public list of releases, once a week at most. Nothing about you, this Mac or your version is sent. When there is a newer version, a message says so, New versions (menu Help) shows what is new in it, and Release page opens its page in the browser. Pounce downloads and installs nothing by itself. Where Pounce cannot write down when it looked (a full disk), it does not look, and New versions says so.
+
+### Back to an older version
+
+Quit Pounce and put the older Pounce.app in its place; the Releases page has them all.
+
+- **Projects** of a newer version open in an older one. It says what it does not know, shows the picture without it, and writes it back as it was. A project whose format has a higher main number is refused, and the message says so.
+- **Settings and presets** are shared by all versions. An older version ignores what it does not know, and may drop it when it writes. Before a new version writes into the library for the first time, it keeps what was there in `~/Library/Application Support/Pounce/Before` and its number: to have it back, quit Pounce and put the files from there into the folder above. If they cannot be kept (a full disk), a message says so at that start, New versions says why, and nothing is kept for that version later.
+
 Do not open the same project in two versions of Pounce at once. A newer version may write fields that an older one does not know; the older one keeps them and shows their defaults.
 
 ## Chapters
 
 1. This page: requirements, installation, where files lie, resetting, uninstalling
 2. [Quick start](quick-start.md): a film in ten minutes
-3. [The pages](pages.md): Media, Edit, Color, Audio, Deliver, Photo
+3. [The pages](pages.md): Media, Edit, Colour, Audio, Deliver, Photo
 4. [Media](media.md): importing, cards, recording the screen, finding, proxies
 5. [Editing in depth](editing.md): placing, trimming, titles, subtitles, keyframes and expressions, the cache
 6. [Effects](effects.md) and plug-ins
@@ -59,19 +70,37 @@ The program has a reference of its own: Help (in the menu Help or through `⌘K`
 
 ## The first start
 
-The first time there is one step with three choices that take effect at once: language, interface size (90 to 150 %) and the surround of the viewer. `Start` goes on. There is no account.
+The first time there is one step with four choices that take effect at once: language, interface size (90 to 150 %), theme and the surround of the viewer. `Start` goes on. There is no account.
+
+First steps follows: ten steps, one after the other, each with the command that does it and a moving picture of what it does: six of a film, three of photos (an album, developing on the Photo page, a Lightroom catalogue), and the last, which writes files. `Leave` or `Esc` ends it at any step, and so does a project that you make or open meanwhile. It comes this one time; First steps in the menu Help has it again, and in a project the same steps are a list that is marked as you go.
 
 Then the start panel: New project (`⌘N`), Open project (`⌘O`), a demo project, and the recent projects. Files may be dropped on it: a project opens, media make a new project.
 
 Several projects can be open at the same time. Open beside (menu File) keeps the open project in memory; the list beside the name of the project, or Next open project, changes to another one with its undo history, at once. What is copied in the Pool (media, timelines, bins) or on a timeline (clips) can be pasted in another project.
 
-Open read-only looks at a project: nothing in it can be changed, its file is not written, and the bar says so. Revert to saved goes back to what the file holds; Redo brings the changes back, unless somebody else has written the file meanwhile. Lock with the keychain encrypts the file of a project, its older states, its unsaved work and the log of what agents called from then on; the key lies in your keychain. Keep the code that is shown: it opens the project on another Mac. What was kept, rendered, exported or archived before is not encrypted.
+Open read-only looks at a project: nothing in it can be changed, its file is not written, and the bar says so. Revert to saved goes back to what the file holds; Redo brings the changes back, unless somebody else has written the file meanwhile. Lock with the keychain encrypts the file of a project, its older states, its unsaved work and the log of what agents called from then on; the key lies in your keychain. Keep the code that is shown: it opens the project on another Mac. What was kept, rendered, saved or archived before is not encrypted.
 
 Permissions are asked for when they are first needed: the microphone for recording, the screen and cameras for recording them, speech recognition for transcripts, notifications for finished work. macOS itself may ask before Pounce reads the Desktop, Documents, Downloads or a removable disk.
+
+**Theme** (Settings, Appearance): Dark, Light, or System, which follows macOS. The pages Colour and Photo, the viewer, scopes, graphs and clips are dark in every theme, so that pictures are judged beside grey.
 
 All settings stand in the Inspector: `⌘,`. The language can be changed there or in the menu Pounce at any time; the window changes at once, and the language is a setting of this Mac, not of the project.
 
 **Languages of the interface:** English, Chinese (simplified), Japanese, Korean, Spanish, French and German. System follows the first language of System Settings, Language & Region that Pounce has, else English. In Spanish, French and German numbers have a decimal comma, and dates are written as the language writes them; timecode is the same in every language, and files, the command line and agents keep English and the decimal point. macOS reads the language of its own panels and alerts when Pounce starts; it asks for permissions in the language of the system. This manual is in English and Chinese.
+
+## Touch and pen
+
+On a display that feels fingers, one finger is the pointer and two are the trackpad:
+
+| Fingers | What |
+|---|---|
+| Tap, tap twice | Click, double click |
+| Hold, then let go | The menu of what is there |
+| Drag | What is there: a clip, a handle, a slider. A list scrolls; hold first to drag something out of it |
+| Two: move, pinch, tap twice | Scroll, zoom, fit and back |
+| Three to the left or right | Back, forward |
+
+A finger need not hit a small control exactly. A pen, also on a tablet, draws at once; its pressure is the width of a stroke in paint nodes and in the brushes of masks.
 
 ## Working together
 
@@ -111,6 +140,6 @@ When the environment variable `POUNCE_HOME` names a folder, Pounce keeps everyth
 
 ## Licence and names
 
-Pounce is source-available: the MIT License with the Commons Clause. You may use it for any work, also paid work, change it and pass it on; you may not sell the software itself. The text that counts is the [LICENSE](../../LICENSE).
+Pounce is source-available: the MIT License with the Commons Clause. You may use it for any work, also paid work, change it and pass it on; you may not sell the software itself. The text that counts is the [LICENSE](../../LICENSE). About Pounce (menu Pounce) has Licences: it opens that licence and those of the parts Pounce is made of in your text editor.
 
 Names of cameras, formats, programs and companies are used only to say what is compatible. They are trademarks of their owners. Pounce is not affiliated with them. Pounce contains no LUTs, logos or footage of camera makers.

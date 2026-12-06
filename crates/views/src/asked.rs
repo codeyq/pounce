@@ -146,7 +146,7 @@ mod tests {
         for (tool, a, has) in [
             ("ui_control", json!({"op": "act", "path": "edit/timeline", "gesture": "click"}), vec!["Clicks", "timeline"]),
             ("ui_control", json!({"op": "act", "path": "edit/inspector/body", "gesture": "type", "value": "all"}), vec!["all", "body"]),
-            ("ui_control", json!({"op": "page", "name": "color"}), vec!["Color page"]),
+            ("ui_control", json!({"op": "page", "name": "color"}), vec!["Colour page"]),
             ("command_run", json!({"id": "cut.split"}), vec!["Split"]),
             ("prefs", json!({"op": "set", "values": {"agent_port": 4000, "language": "en"}}), vec!["4000", "English"]),
             ("marker", json!({"op": "add", "at": 1, "name": "Look here", "x_y": {"a": [1, 2]}}), vec!["Markers", "add", "Look here", "at 1", "1, 2"]),

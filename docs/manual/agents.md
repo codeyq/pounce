@@ -117,7 +117,7 @@ pounce call recipe '{"op":"run","id":"balance_and_match","params":{},"dry_run":t
 One of your own:
 
 ```json
-{"recipe": 1, "id": "name_and_mark", "version": "1",
+{"recipe": 2, "id": "name_and_mark", "version": "1",
  "name": {"en": "Name and mark", "zh": "命名与标记"},
  "about": {"en": "Puts a title and a marker at the beginning.", "zh": "在开头放标题和标记。"},
  "params": [{"id": "text", "kind": "text", "about": "Title.", "default": "Film"}],
@@ -130,6 +130,8 @@ One of your own:
 pounce call recipe '{"op":"import","path":"recipe.json","to":"project"}' -p film.pounce
 pounce call recipe '{"op":"run","id":"name_and_mark","params":{"text":"Lake"},"dry_run":true}' -p film.pounce
 ```
+
+`"recipe": 2` says that its numbers are those of the window: contrast and saturation of a node are 0 when nothing is changed and −100 when there is none. A recipe with `"recipe": 1`, a macro and a script that were kept by Pounce 0.4 run with the numbers of then (contrast and saturation as a factor, 1 when nothing is changed), so they do what they did.
 
 **Review.** A recipe that came with a project, from a file or from an agent runs only after a person on this Mac has read it. With the window open you are asked when an agent runs one, by its name and with its steps; a yes holds for exactly this text on this Mac, and a change of one character makes it new. Without a window it is refused; `dry_run` always works. From the command line:
 

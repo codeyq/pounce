@@ -5,10 +5,10 @@
 //! sensitivity, and knows how strong noise is: what differs by more is detail.
 use half::f16;
 use pn_base::*;
-use pn_gpu::{Buf, ComputePso, gpu};
+use crate::net::{Net, mirror};
+use pn_gpu::{Buf, gpu};
 use pn_media::Light;
 use rayon::prelude::*;
-use std::sync::OnceLock;
 
 /// What is there before and after each step.
 const STEPS: [(usize, usize); 12] = [(12, 48), (48, 48), (48, 64), (64, 64), (64, 96), (96, 96), (96, 64), (64, 64), (64, 48), (48, 48), (48, 48), (48, 12)];
@@ -20,49 +20,9 @@ const EDGE: usize = 32;
 const SLOW: usize = 32;
 
 const MORE: f32 = 1.15;
-struct Net {
-    conv: ComputePso,
-    less: ComputePso,
-    more: ComputePso,
-    k: Vec<(Buf, Buf)>,
-}
 fn net() -> Result<&'static Net> {
-    static N: OnceLock<Result<Net, String>> = OnceLock::new();
-    let make = || -> Result<Net> {
-        let lib = gpu().compile("vision.clean", include_str!("clean/net.metal"))?;
-        let p = |n: &str| gpu().compute_pipeline(&lib, n, &[]);
-        let v: Vec<f16> = NUMBERS.as_chunks::<2>().0.iter().map(|b| f16::from_le_bytes(*b)).collect();
-        ensure!(v.len() == STEPS.iter().map(|s| s.0 * s.1 * 9 + s.1).sum::<usize>(), "the network is not whole");
-        let mut at = 0;
-        let mut k = vec![];
-        for (i, o) in STEPS {
-            // as they were learned: [out][in][3][3]; as the kernel has them: columns of [out / 4][3 x 3][in / 4]
-            let w = &v[at..at + i * o * 9];
-            at += i * o * 9;
-            let off = &v[at..at + o];
-            at += o;
-            let mut m = vec![f16::ZERO; i * o * 9];
-            for a in 0..o {
-                for b in 0..i {
-                    for t in 0..9 {
-                        m[((a / 4 * 9 + t) * (i / 4) + b / 4) * 16 + b % 4 * 4 + a % 4] = w[(a * i + b) * 9 + t]
-                    }
-                }
-            }
-            k.push((gpu().main.buffer_with(&m), gpu().main.buffer_with(off)))
-        }
-        Ok(Net { conv: p("conv")?, less: p("less")?, more: p("more")?, k })
-    };
-    N.get_or_init(|| make().map_err(|e| format!("{e:#}"))).as_ref().map_err(|e| anyhow!("{e}"))
-}
-#[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-struct U {
-    w: u32,
-    h: u32,
-    i: u32,
-    o: u32,
-    bend: u32,
+    static N: pn_gpu::Kept<Result<Net, String>> = pn_gpu::Kept::new();
+    Net::of(&N, &STEPS, NUMBERS)
 }
 /// The noise in a tile of 12 channels, half as wide and high as its pixels.
 fn noise_of(a: &Buf, w: usize, h: usize) -> Result<(Buf, pn_gpu::Fence)> {
@@ -72,35 +32,20 @@ fn noise_of(a: &Buf, w: usize, h: usize) -> Result<(Buf, pn_gpu::Fence)> {
     let room = |c: usize, k: usize| q.buffer((w / k) * (h / k) * c * 2);
     let out = room(12, 1);
     cmd.compute("net", |e| {
+        let size = |k: usize| (w / k, h / k);
         let conv = |e: &mut pn_gpu::ComputeEnc, s: usize, a: &Buf, k: usize, b: Option<&Buf>| -> Buf {
-            let (i, o) = STEPS[s];
-            let b = b.cloned().unwrap_or_else(|| room(o, k));
-            e.pipeline(&n.conv);
-            e.buf(0, a);
-            e.buf(1, &b);
-            e.buf(2, &n.k[s].0);
-            e.buf(4, &n.k[s].1);
-            e.data(3, &[U { w: (w / k) as u32, h: (h / k) as u32, i: (i / 4) as u32, o: (o / 4) as u32, bend: (s != 11) as u32 }]);
-            e.dispatch(w / k, h / k * (o / 4));
+            let b = b.cloned().unwrap_or_else(|| room(STEPS[s].1, k));
+            n.conv(e, s, size(k), a, &b, s != 11);
             b
         };
         let less = |e: &mut pn_gpu::ComputeEnc, a: &Buf, c: usize, k: usize| -> Buf {
             let b = room(c, k * 2);
-            e.pipeline(&n.less);
-            e.buf(0, a);
-            e.buf(1, &b);
-            e.data(3, &[U { w: (w / k) as u32, h: (h / k) as u32, i: 0, o: 0, bend: 0 }]);
-            e.dispatch(w / k / 2, h / k / 2 * (c / 4));
+            n.less(e, c, size(k), a, &b);
             b
         };
         let more = |e: &mut pn_gpu::ComputeEnc, a: &Buf, was: &Buf, c: usize, k: usize| -> Buf {
             let b = room(c, k);
-            e.pipeline(&n.more);
-            e.buf(0, a);
-            e.buf(1, &b);
-            e.buf(2, was);
-            e.data(3, &[U { w: (w / k) as u32, h: (h / k) as u32, i: 0, o: 0, bend: 0 }]);
-            e.dispatch(w / k, h / k * (c / 4));
+            n.more(e, c, size(k), a, was, &b);
             b
         };
         let x = conv(e, 0, a, 1, None);
@@ -177,8 +122,6 @@ pub fn clean(l: &Light, shot: f32, read: f32, amount: f32, done: &dyn Fn(f64) ->
         // (three layers of four: a colour each)
         d.par_chunks_mut(area * 4).enumerate().for_each(|(c, d)| {
             for y in 0..TILE {
-                // beyond the photograph is what lies before its border
-                let mirror = |v: i64, n: usize| { let n = n as i64; let v = if v < 0 { -v - 1 } else { v }; (if v >= n { 2 * n - 1 - v } else { v }).clamp(0, n - 1) as usize };
                 let sy = mirror(ty + y as i64, h);
                 for x in 0..TILE {
                     let sx = mirror(tx + x as i64, w);
@@ -197,7 +140,72 @@ pub fn clean(l: &Light, shot: f32, read: f32, amount: f32, done: &dyn Fn(f64) ->
     while let Some(one) = waiting.pop_front() {
         take(&mut px, one)?
     }
+    ensure!(done(0.97), "cancelled");
+    colour(&mut px, (w, h), &z, &back, amount);
     Ok(Light { px, ..l.clone() })
+}
+/// What the network leaves of the noise of colours: spots that are larger than it looks at, and a pattern from pixel to pixel that comes of making three colours out of one.
+/// Colours come to those around them where they differ by less than their noise was, from near to far; light stays. `z`: to the scale on which noise is 1, `back`: from it.
+fn colour(px: &mut [[f16; 3]], (w, h): (usize, usize), z: &(dyn Fn(f32) -> f32 + Sync), back: &(dyn Fn(f32) -> f32 + Sync), amount: f32) {
+    if amount <= 0.0 || w < 64 || h < 64 {
+        return;
+    }
+    // the light of a place, and red and blue against its green, half as wide and high
+    // (a channel that holds nearly nothing is nearly all noise: in a dark blue thing the light is what blue says)
+    let green = |v: [f32; 3], [r, b]: [f32; 2], like: [f32; 3]| {
+        let k: [f32; 3] = std::array::from_fn(|c| [0.25, 0.65, 0.1][c] * like[c].max(0.3).powi(4));
+        (k[0] * (v[0] - r) + k[1] * v[1] + k[2] * (v[2] - b)) / (k[0] + k[1] + k[2])
+    };
+    let of = |p: &[f16; 3]| p.map(|v| z(v.to_f32()));
+    let (hw, hh) = (w.div_ceil(2), h.div_ceil(2));
+    let first: Vec<[f32; 3]> = {
+        let px = &*px;
+        (0..hw * hh).into_par_iter().map(|i| {
+            let (x, y) = (i % hw * 2, i / hw * 2);
+            let (x1, y1) = ((x + 1).min(w - 1), (y + 1).min(h - 1));
+            let v = [(x, y), (x1, y), (x, y1), (x1, y1)].map(|(x, y)| of(&px[y * w + x]));
+            let v: [f32; 3] = std::array::from_fn(|k| v.iter().map(|v| v[k]).sum::<f32>() * 0.25);
+            [green(v, [0.0; 2], v), v[0] - v[1], v[2] - v[1]]
+        }).collect()
+    };
+    let mut c = first.clone();
+    const BELL: [f32; 5] = [1.0, 4.0, 6.0, 4.0, 1.0];
+    for (step, near) in [(1usize, 1.0f32), (2, 0.9), (4, 0.7), (8, 0.55), (16, 0.45)] {
+        // (differences that count half)
+        let (by, light) = (1.0 / (near * near), 1.0 / (1.6f32 * 1.6));
+        c = (0..hw * hh).into_par_iter().map(|i| {
+            let (x, y, p) = ((i % hw) as i64, (i / hw) as i64, c[i]);
+            let (mut s, mut n) = ([0f32; 2], 0f32);
+            for (j, kj) in BELL.iter().enumerate() {
+                let v = (y + (j as i64 - 2) * step as i64).clamp(0, hh as i64 - 1) as usize * hw;
+                for (k, ki) in BELL.iter().enumerate() {
+                    let q = c[v + (x + (k as i64 - 2) * step as i64).clamp(0, hw as i64 - 1) as usize];
+                    let d = ((q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)) * by + (q[0] - p[0]).powi(2) * light;
+                    let g = kj * ki / (1.0 + d * d);
+                    s = [s[0] + g * q[1], s[1] + g * q[2]];
+                    n += g
+                }
+            }
+            [p[0], s[0] / n, s[1] / n]
+        }).collect()
+    }
+    // between four places of the half
+    let at = |v: &[[f32; 3]], x: usize, y: usize| -> [f32; 2] {
+        let one = |v: usize, n: usize| { let f = ((v as f32 - 0.5) * 0.5).clamp(0.0, (n - 1) as f32); (f as usize, (f as usize + 1).min(n - 1), f.fract()) };
+        let ((i, i1, a), (j, j1, b)) = (one(x, hw), one(y, hh));
+        [1, 2].map(|k| (v[j * hw + i][k] * (1.0 - a) + v[j * hw + i1][k] * a) * (1.0 - b) + (v[j1 * hw + i][k] * (1.0 - a) + v[j1 * hw + i1][k] * a) * b)
+    };
+    px.par_chunks_mut(w).enumerate().for_each(|(y, row)| row.iter_mut().enumerate().for_each(|(x, p)| {
+        let v = of(p);
+        let (r, b) = (v[0] - v[1], v[2] - v[1]);
+        let (was, now) = (at(&first, x, y), at(&c, x, y));
+        // what is finer than the half stays where it is more than noise
+        let fine = |v: f32| v.signum() * (v.abs() - 0.8).max(0.0);
+        let to = [now[0] + fine(r - was[0]), now[1] + fine(b - was[1])];
+        let (r, b) = (r + (to[0] - r) * amount, b + (to[1] - b) * amount);
+        let g = green(v, [r, b], v);
+        *p = [g + r, g, g + b].map(|v| f16::from_f32(back(v)))
+    }))
 }
 /// As sharp as the RAW engine makes a photograph that it develops by itself: what differs from its neighbours differs more, as bright as its colour is. 0..1 and more.
 pub fn crisp(l: &mut Light, amount: f32) {

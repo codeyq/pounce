@@ -267,6 +267,14 @@ impl VTrack {
                 bail!(MediaError::new(Fault::Decoder, format!("{}: {why}", path.display())))
             }
         }
+        if t.codec == "dnxuc" {
+            // (Pounce reads it, or nothing does: what it does not read says so here, not as a decoder that the system lacks)
+            match t.atoms.iter().find(|a| a.0 == plain::ATOM).map(|a| super::dnxuc::unread(&a.1)) {
+                None => bail!(MediaError::new(Fault::Damaged, format!("{}: no picture in the DNxUncompressed sample", path.display()))),
+                Some(Some(k)) => bail!(MediaError::new(Fault::Decoder, format!("{}: DNxUncompressed packed as '{}' is not read", path.display(), String::from_utf8_lossy(&k)))),
+                Some(None) => {}
+            }
+        }
         let mut desc = t.video.clone().unwrap_or_default();
         desc.alpha |= format::hevc_alpha(&t);
         if depth.is_some() && desc.chroma == 0 {
@@ -274,20 +282,15 @@ impl VTrack {
             desc.chroma = 420
         }
         let sync = *index.syncs.first().unwrap_or(&0);
-        if t.codec == "ffv1" {
-            // (the renderer has no picture of colours of a quarter of a line or a column: refused here, not at every picture; the parameters are those
-            // of the configuration record of version 3, or of the first key frame of versions 0 and 1, RFC 9043 4.2)
-            let p = match t.atom("glbl") {
-                Some(r) => pn_ffv1::configuration(r).ok(),
-                None => pn_ffv1::key_frame_parameters(&first(&t.samples[sync as usize])).ok().flatten(),
-            };
-            if p.is_some_and(|p| p.chroma_planes && p.colorspace == 0 && (p.log2_h > 1 || p.log2_v > 1)) {
-                bail!(MediaError::new(Fault::Decoder, format!("{}: FFV1 with colours of a quarter of a line or a column, or less (4:1:1, 4:1:0), is not read", path.display())))
-            }
-        }
-        let (fd, bits) = format::track_format(&t, &first(&t.samples[sync as usize]))?;
+        let head = first(&t.samples[sync as usize]);
+        let (fd, bits) = format::track_format(&t, &head)?;
         if desc.coded_w == 0 || desc.coded_h == 0 {
             (desc.coded_w, desc.coded_h) = format::dimensions(&fd)
+        }
+        if t.codec == "mjpeg" && desc.clap.is_none() {
+            if let Some(c) = pn_demux::jpeg_size(&head).and_then(|s| super::avi::above(s, (desc.coded_w, desc.coded_h))) {
+                (desc.coded_h, desc.clap) = (c[3] as u32 + c[1] as u32, Some(c));
+            }
         }
         let main = |first, fd, bits| Run {
             first,
@@ -392,7 +395,7 @@ impl VTrack {
             own: false,
             soft: false,
             paired: false,
-            plain_kind: plain::kind(&t.codec, &t.atoms),
+            plain_kind: plain::kind(&t.codec, &t.fourcc, &t.atoms),
         };
         // leading pictures of the first sync sample have nothing to refer to, unless it is an IDR picture (Sony XAVC): those are decodable
         if t.open_gop == Some(first) {

@@ -161,7 +161,7 @@ impl Spectra {
                 continue;
             }
             let u = |x: f64| ((s0 + spp * x) / span - tile as f64) as f32;
-            let o = ImageOpts { uv: [u(x0), 0.0, u(x1), 1.0], tint: Color::white(strength), opaque: true, ..Default::default() };
+            let o = ImageOpts { uv: [u(x0), 0.0, u(x1), 1.0], tint: pn_ui::theme::strength(strength), opaque: true, ..Default::default() };
             ui.draw.image(rect(r.x + (x0 / px) as f32, r.y, ((x1 - x0) / px) as f32, r.h), &t.tex, &o);
         }
     }

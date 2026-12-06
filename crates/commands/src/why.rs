@@ -153,7 +153,8 @@ fn param(p: &Project, seq: &Sequence, t: &Target, id: &str, time: Time) -> Optio
     let r = with_sets(&mut draft, seq.id, t, |ps, s| {
         let Some(i) = s.find(id).filter(|_| out.is_none()) else { return Ok(()) };
         let d = &s.defs[i];
-        let json_of = |x: &[f32; 4]| value_json(d, x);
+        // (in the number that is spoken, G-52a)
+        let json_of = |x: &[f32; 4]| pn_model::spoken::show_value(s.id, d, &value_json(d, x));
         let mut v = vec![at("default", if d.ty == ParamType::Str { json!("") } else { json_of(&d.def) }, "")];
         if let Some(x) = ps.find(id) {
             let off = ps.is_off(id);

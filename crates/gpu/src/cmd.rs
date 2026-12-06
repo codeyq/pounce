@@ -41,6 +41,8 @@ struct Keep {
 }
 pub struct Cmd {
     cb: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
+    /// Of which queue.
+    queue: usize,
     pool: Arc<Pool>,
     keep: Keep,
     done: Done,
@@ -124,7 +126,7 @@ impl Fence {
         }
         if r.cb.status() == MTLCommandBufferStatus::Error || r.wrong {
             let why = r.cb.error().map(|e| e.localizedDescription().to_string());
-            bail!("GPU error: {}", why.unwrap_or_else(|| "injected".into()))
+            return Err(anyhow!(lost::Failed(why.unwrap_or_else(|| "injected".into()))));
         }
         Ok(GpuTiming { gpu_ms: ms(&r.cb) + r.parts.iter().map(|p| ms(p)).sum::<f64>(), ok: true })
     }
@@ -170,13 +172,14 @@ impl Slice {
 struct Payload(#[allow(dead_code)] Keep, Done, Option<line::Turn>);
 impl Cmd {
     pub(crate) fn new(q: &Queue, label: &str, turn: Option<line::Turn>) -> Cmd {
-        let cb = q.q.commandBuffer().expect("command buffer");
+        let cb = q.begin().expect("command buffer");
         line::begin();
         cb.setLabel(Some(&NSString::from_str(label)));
         count::add(|w| w.buffers += 1);
-        let wrong = fault::any() && fault::take(&format!("gpu.{label}"));
+        let wrong = fault::any() && (fault::take(&format!("gpu.{label}")) || lost::pretended());
         Cmd {
             cb,
+            queue: q.no,
             pool: q.pool.clone(),
             keep: Keep::default(),
             done: vec![],
@@ -346,6 +349,17 @@ impl Cmd {
         // SAFETY: identical dimensions checked above.
         self.blit(|e| unsafe { e.copyFromTexture_toTexture(src.raw(), dst.raw()) });
     }
+    /// The part of a texture that begins at `from` and is as large as `dst`.
+    pub fn copy_part(&mut self, src: &Tex, from: [u32; 2], dst: &Tex) {
+        let (w, h) = (dst.width(), dst.height());
+        assert!(from[0] + w <= src.width() && from[1] + h <= src.height() && src.format() == dst.format(), "texture copy mismatch");
+        self.hold_tex(src);
+        self.hold_tex(dst);
+        self.hold_written(dst);
+        let (o, s) = (MTLOrigin { x: from[0] as usize, y: from[1] as usize, z: 0 }, MTLSize { width: w as usize, height: h as usize, depth: 1 });
+        // SAFETY: the part lies in the source, as checked above, and fills the destination.
+        self.blit(|e| unsafe { e.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(src.raw(), 0, 0, o, s, dst.raw(), 0, 0, MTLOrigin { x: 0, y: 0, z: 0 }) });
+    }
     pub fn copy_to_buffer(&mut self, src: &Tex, dst: &Buf) {
         self.copy_part_to_buffer(src, [0, 0, src.width(), src.height()], dst)
     }
@@ -447,14 +461,18 @@ impl Cmd {
         }
         let done = std::mem::take(&mut self.done);
         let payload = Mutex::new(Some(Payload(std::mem::take(&mut self.keep), done, self.turn.take())));
-        let (after, wrong) = (self.after.clone(), self.wrong);
+        let (after, wrong, queue) = (self.after.clone(), self.wrong, self.queue);
         let parts = std::mem::take(&mut self.parts);
         let earlier = parts.clone();
         let block = RcBlock::new(move |cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
             // SAFETY: Metal passes a valid command buffer to its completion handler.
             let cb = unsafe { cb.as_ref() };
             // what it depends on was handed over before on the same queue: it has finished
-            let ok = cb.status() != MTLCommandBufferStatus::Error && !wrong && after.iter().all(|f| f.verdict() != Some(false));
+            let own = cb.status() != MTLCommandBufferStatus::Error && !wrong;
+            let ok = own && after.iter().all(|f| f.verdict() != Some(false));
+            if own == ok {
+                lost::ended(queue, own)
+            }
             if !ok {
                 let why = cb.error().map(|e| e.localizedDescription().to_string());
                 loge!("gpu", "command buffer failed: {}", why.unwrap_or_else(|| "what it draws with failed".into()))

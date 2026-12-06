@@ -425,7 +425,7 @@ impl<'a> NodeGraph<'a> {
             ui.draw.rect(at(n.rect()), if n.off || n.silenced { t.line_firm } else { t.line_strong });
         }
         let v = at(shown);
-        ui.draw.boxed(v, &BoxStyle::new(Color::white(0.06)).border(1.0, t.text_2));
+        ui.draw.boxed(v, &BoxStyle::new(t.lift(0.06)).border(1.0, t.text_2));
         let id = ui.id_of("map");
         let o = ui.interact(m.inset(-4.0), id, Sense::CLICK | Sense::DRAG);
         if o.pressed && !v.contains(ui.input.mouse) {

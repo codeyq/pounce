@@ -125,7 +125,7 @@ fn colour(ui: &mut Ui, s: &mut Session, m: &Marker, c: &mut Rect, it: &ItemOut) 
     let b = c.cut_l(12.0);
     let id = it.resp.id.child("colour");
     let o = ui.interact(b, id, if it.lit { Sense::PART } else { Sense::CLICK });
-    let chip = super::card::label_color(m.color).unwrap_or(ui.theme.text_3);
+    let chip = super::card::label_color(ui.theme, m.color).unwrap_or(ui.theme.text_3);
     let side = if o.hovered { 8.0 } else { 6.0 };
     ui.draw.rrect(rect(b.x, b.cy() - side * 0.5, side, side), 1.0, chip);
     let word = tr("index.colour").text;

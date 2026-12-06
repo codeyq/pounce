@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 use super::app::{g, push};
 use super::{frame, input, window};
-use crate::core::{DragPhase, Event, ImeEvent, ImeState, Key, MouseButton, Phase, WindowId};
+use crate::core::{DragPhase, Event, ImeEvent, ImeState, Key, MouseButton, Phase, TouchPhase, WindowId};
 use crate::text::ct::{byte_of_utf16, utf16_of};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
@@ -225,6 +225,23 @@ define_class!(
         fn pressure(&self, e: &NSEvent) {
             push(Event::Pressure { stage: e.stage().clamp(0, 2) as u8, pressure: e.pressure() });
         }
+        // Fingers on the display. (Those on a trackpad come as scrolling and pinching: the view asks for direct ones alone.)
+        #[unsafe(method(touchesBeganWithEvent:))]
+        fn touches_began(&self, e: &NSEvent) {
+            self.touches(e, NSTouchPhase::Began, TouchPhase::Began);
+        }
+        #[unsafe(method(touchesMovedWithEvent:))]
+        fn touches_moved(&self, e: &NSEvent) {
+            self.touches(e, NSTouchPhase::Moved, TouchPhase::Moved);
+        }
+        #[unsafe(method(touchesEndedWithEvent:))]
+        fn touches_ended(&self, e: &NSEvent) {
+            self.touches(e, NSTouchPhase::Ended, TouchPhase::Ended);
+        }
+        #[unsafe(method(touchesCancelledWithEvent:))]
+        fn touches_cancelled(&self, e: &NSEvent) {
+            self.touches(e, NSTouchPhase::Cancelled, TouchPhase::Cancelled);
+        }
     }
 
     // ---------------------------------------------------------------- keyboard
@@ -393,6 +410,16 @@ define_class!(
         }
     }
 );
+/// It comes from a pen on a tablet. (Other kinds of events have no subtype, and asking them is an error.)
+fn tablet(e: &NSEvent) -> bool {
+    matches!(e.r#type(), NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged | NSEventType::LeftMouseUp) && e.subtype() == NSEventSubtype::TabletPoint
+}
+/// How hard a pen is pressed, before what it does.
+fn pen(e: &NSEvent) {
+    if tablet(e) {
+        push(Event::Pressure { stage: 0, pressure: e.pressure() })
+    }
+}
 impl View {
     pub fn new(mtm: MainThreadMarker, r: NSRect, id: WindowId) -> Retained<View> {
         let this = View::alloc(mtm).set_ivars(Ivars { id: Cell::new(id), ..Default::default() });
@@ -401,6 +428,8 @@ impl View {
         // SAFETY: constant pasteboard type name.
         let types = NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]);
         v.registerForDraggedTypes(&types);
+        // fingers on the display (those on a trackpad have their gestures)
+        v.setAllowedTouchTypes(NSTouchTypeMask::Direct);
         v
     }
     /// ⌘ combinations: ours if the registry or the text editor knows them, else the menu bar's (Quit, Hide, Minimize).
@@ -464,9 +493,20 @@ impl View {
             push(Event::Mods(m));
         }
     }
+    fn touches(&self, e: &NSEvent, of: NSTouchPhase, phase: TouchPhase) {
+        enter(self.id());
+        self.sync_mods(e);
+        for t in e.touchesMatchingPhase_inView(of, Some(self)) {
+            let p = t.locationInView(Some(self));
+            // SAFETY: an object that answers `hash`, as every one does.
+            let id: usize = unsafe { msg_send![&*t.identity(), hash] };
+            push(Event::Touch { id: id as u64, pos: vec2(p.x as f32, p.y as f32), phase, pressure: None });
+        }
+    }
     fn press(&self, e: &NSEvent, b: MouseButton) {
         g(|s| *s.mouse_event.borrow_mut() = Some(e.copy()));
         self.sync_mods(e);
+        pen(e);
         let pos = self.at(e);
         push(Event::MouseDown { pos, button: b, clicks: e.clickCount().max(1) as u32 });
         // A press in the title bar may have to move the window with this very event.
@@ -477,10 +517,14 @@ impl View {
     fn release(&self, e: &NSEvent, b: MouseButton) {
         let pos = self.at(e);
         push(Event::MouseUp { pos, button: b });
+        if tablet(e) {
+            push(Event::Pressure { stage: 0, pressure: 0.0 })
+        }
     }
     fn moved(&self, e: &NSEvent) {
         g(|s| *s.mouse_event.borrow_mut() = Some(e.copy()));
         self.sync_mods(e);
+        pen(e);
         let was = g(|s| s.pointer_win.get());
         let old = frame::pointer();
         let captured = g(|s| s.captured.get());

@@ -188,8 +188,7 @@ fn crowds_are_crowds() {
     let talk = voices(28, "talk", &|_, own| format!("{own} {own}"));
     let cry = voices(24, "cry", &|k, _| ["Yeah! Woo! Yeah!", "Hooray! Bravo! Yeah!", "Woohoo! Yes! Yes!", "Oh yeah! Woo!", "Bravo! Bravo! Woo!"][k % 5].into());
     if talk.len() < 16 || cry.len() < 12 {
-        println!("no voices here");
-        return;
+        return pn_base::skips::missing("voices of this Mac to speak with (say -v)");
     }
     let secs = 10.0;
     let mut r = Rng(9);
@@ -280,8 +279,7 @@ fn recordings_of_this_mac() {
     all.extend(files(&format!("{own}/People")).into_iter().filter(|f| !neither.iter().any(|n| f.to_string_lossy().contains(n))).map(|f| (Kind::Crowd, f)));
     all.extend(files(voices).into_iter().step_by(13).map(|f| (Kind::Speech, f)));
     if all.len() < 150 {
-        println!("no recordings here");
-        return;
+        return pn_base::skips::missing("recordings of this Mac (sounds of the system and its voices)");
     }
     let mut per: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for (kind, f) in all {
@@ -450,8 +448,7 @@ fn it_is_kept_and_found() {
 fn crowds_of_other_people_in_other_rooms() {
     let talk = voices(60, "judge7", &|_, own| format!("{own} {own} {own}"));
     if talk.len() < 24 {
-        println!("no voices here");
-        return;
+        return pn_base::skips::missing("voices of this Mac to speak with (say -v)");
     }
     // every second of them
     let (even, odd): (Vec<_>, Vec<_>) = talk.iter().cloned().enumerate().partition(|x| x.0 % 2 == 0);
@@ -487,4 +484,37 @@ fn crowds_of_other_people_in_other_rooms() {
     for (k, (r, a, _)) in &per {
         assert!(*a > 30.0 && r / a >= 0.9, "{k}: {r:.1} of {a:.1} s");
     }
+}
+
+/// Recordings of others, as FSD50K has them (Freesound, CC0 and CC BY 3.0; : crowds, speech, music and noises that people recorded and named. Not in the
+/// repository: `PN_REAL_SOUNDS`, else target/scratch/real/fsd/wav of this tree; what is not there is said. Of each recording the kind that it is heard as most.
+#[test]
+fn recordings_of_others() {
+    let dir = std::env::var_os("PN_REAL_SOUNDS").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch/real/fsd/wav"));
+    let list = std::fs::read_to_string(dir.join("list.txt")).unwrap_or_default();
+    if list.is_empty() {
+        return pn_base::skips::missing("recordings of FSD50K");
+    }
+    let mut per: BTreeMap<String, (usize, usize, f64, f64)> = BTreeMap::new();
+    for l in list.lines() {
+        let f: Vec<&str> = l.split('\t').collect();
+        let (kind, id) = (f[0], f[1]);
+        let Ok(a) = pn_media::open_audio(&dir.join(format!("{kind}-{id}.wav")), 0, SR as u32) else { continue };
+        if a.wait_ready(a.frames()).is_err() {
+            continue;
+        }
+        let v = heard::listen(&*a, 0.0, a.frames() as f64 / SR as f64, &|_| true).unwrap();
+        let want = Kind::ALL.iter().copied().find(|k| k.id() == kind).unwrap();
+        let main = heard::main_kind(&v);
+        let sound = v.iter().filter(|p| p.kind != Kind::Silence).map(|p| p.to - p.from).sum::<f64>();
+        let e = per.entry(kind.to_string()).or_default();
+        (e.0, e.1, e.2, e.3) = (e.0 + (main == want) as usize, e.1 + 1, e.2 + of(&v, want), e.3 + sound);
+        if main != want {
+            println!("{kind} {id}: {} ({})", heard::told(&v), f[2]);
+        }
+    }
+    let (right, all) = per.values().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    println!("{per:?}: {right} of {all} recordings");
+    assert!(all >= 80 && right as f64 >= all as f64 * 0.9, "{per:?}");
+    assert!(per.values().all(|e| e.0 as f64 >= e.1 as f64 * 0.8), "{per:?}");
 }

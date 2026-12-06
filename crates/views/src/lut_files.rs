@@ -27,7 +27,7 @@ pub const STRINGS: &[Entry] = &[
     ("luts.converted_baked", "Written: {file}. Its processes were made a table", "已写出：{file}，其运算已烘焙为表"),
 ];
 /// LUT files as the panels take them.
-const TYPES: [&str; 10] = pn_color::lut_text::FILES;
+const TYPES: [&str; 11] = pn_color::lut_text::FILES;
 type Found = Arc<Mutex<Option<(ProjectRef, Arc<Vec<Named>>)>>>;
 #[derive(Default)]
 pub struct State {

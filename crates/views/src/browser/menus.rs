@@ -80,7 +80,7 @@ fn extra(ui: &Ui, s: &Session, o: &Obj, v: &[Obj]) -> Menu {
                 return Menu::new().item("trash.empty", tr("browser.empty_trash").text).destructive();
             }
             let has = crate::kinds::offered(s, o);
-            let e = Menu::new().cmds(&["media.import", "bin.import", "bin.new", "timeline.new", "timeline.byName", "timeline.byTimecode"]).sep().cmd("media.refresh");
+            let e = Menu::new().cmds(&["media.import", "media.photos", "bin.import", "bin.new", "timeline.new", "timeline.byName", "timeline.byTimecode"]).sep().cmd("media.refresh");
             let e = if has.contains(&"media.autoBins") { e.cmd("media.autoBins") } else { e };
             let e = if smart::is(*i) && *i != smart::ROOT { e } else { e.item("smart.new", tr("browser.new_smart").text).icon("smart_bin") };
             let e = if media::trashed(p, o) { e.item("restore", tr("browser.restore").text).icon("undo") } else { e };

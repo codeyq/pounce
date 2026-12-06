@@ -24,7 +24,7 @@ fn video_codec_of(f: &[u8; 4]) -> Option<&'static str> {
         b"av01" | b"dav1" => "av1",
         b"vp08" | b"VP80" => "vp8",
         b"vp09" | b"VP90" => "vp9",
-        b"jpeg" | b"mjpg" | b"mjpa" | b"mjpb" | b"MJPG" | b"mjp2" | b"AVDJ" | b"dmb1" | b"AVRn" => "mjpeg",
+        b"jpeg" | b"mjpg" | b"mjpa" | b"mjpb" | b"MJPG" | b"AVDJ" | b"dmb1" | b"AVRn" => "mjpeg",
         b"png " => "png",
         b"FFV1" => "ffv1",
         b"mp4v" | b"XVID" | b"DIVX" | b"DX50" | b"3IV2" | b"FMP4" => "mpeg4",
@@ -45,7 +45,7 @@ fn video_codec_of(f: &[u8; 4]) -> Option<&'static str> {
         b"rle " => "qtrle",
         b"SVQ1" | b"SVQ3" | b"cvid" | b"rpza" | b"smc " | b"h263" | b"s263" => "legacy_video",
         b"Hap1" | b"Hap5" | b"HapY" | b"HapM" | b"HapA" | b"Hap7" | b"HapH" => "hap",
-        b"mjp3" | b"mj2k" | b"MJ2C" => "jpeg2000",
+        b"mjp2" | b"mjp3" | b"mj2k" | b"MJ2C" => "jpeg2000",
         _ => return None,
     })
 }
@@ -818,6 +818,10 @@ pub fn describe_video(v: &mut VideoDesc, f: &[u8; 4], codec: &str, atoms: &[(Str
                 if matches!(f[3], b'5' | b'6') {
                     (v.interlaced, v.top_field_first) = (true, true);
                 }
+                // what Avid's codec writes beside it: an id, the width, the lines of a field and how many fields there are
+                if f == b"AVin" && atom(atoms, "ARES").is_some_and(|a| be32(a, 20) == 2) {
+                    (v.interlaced, v.top_field_first) = (true, true);
+                }
             }
         }
         "hevc" => {
@@ -1082,6 +1086,14 @@ fn dnxhr_name(cid: u32) -> &'static str {
         _ => "",
     }
 }
+/// closed_gop of the group header of MPEG-1 and 2 (Rec. ITU-T H.262, 6.3.8), if there is one.
+fn closed_gop(head: &[u8]) -> Option<bool> {
+    Some(head.get(find(head, &[0, 0, 1, 0xb8])? + 7)? & 0x40 != 0)
+}
+/// A picture of MPEG-1 or 2 begins a group whose pictures need none before it, also those that are shown before it.
+pub fn closed_group(picture: &[u8]) -> bool {
+    closed_gop(&picture[..picture.len().min(1 << 14)]) == Some(true)
+}
 /// Whether a sync sample can be followed by decodable leading pictures (IDR / closed GOP): None when the codec has no such notion.
 pub fn closed_sync(codec: &str, atoms: &[(String, Vec<u8>)], framing: Framing, head: &[u8]) -> Option<bool> {
     match codec {
@@ -1091,10 +1103,7 @@ pub fn closed_sync(codec: &str, atoms: &[(String, Vec<u8>)], framing: Framing, h
             let nals = if framing == Framing::AnnexB { annexb(head) } else { length_prefixed(head, len_size, false)? };
             nals.iter().filter_map(|n| n.first()).find_map(|b| if hevc { match b >> 1 & 63 { 19 | 20 => Some(true), 0..=31 => Some(false), _ => None } } else { match b & 31 { 5 => Some(true), 1..=4 => Some(false), _ => None } })
         }
-        "mpeg2" | "mpeg1" => {
-            let g = head.get(find(head, &[0, 0, 1, 0xb8])? + 4..)?;
-            Some(g.get(3)? & 0x40 != 0)
-        }
+        "mpeg2" | "mpeg1" => closed_gop(head),
         _ => None,
     }
 }
@@ -1356,6 +1365,13 @@ pub fn mpeg2_sequence(d: &[u8]) -> Option<Mpeg2> {
 }
 pub fn apply_mpeg2(v: &mut VideoDesc, m: &Mpeg2) {
     (v.bit_depth, v.chroma) = (8, m.chroma);
+    // IMX codes 32 lines more than a movie says, above the picture (SMPTE ST 356)
+    let above = m.h.saturating_sub(v.coded_h);
+    let imx = m.w == 720 && (v.coded_h == 576 && m.h == 608 || (480..=486).contains(&v.coded_h) && m.h == 512);
+    if imx {
+        v.clap = Some([0., above as f64, 720., v.coded_h as f64]);
+        v.coded_h = m.h;
+    }
     if v.coded_w == 0 || v.coded_h == 0 {
         (v.coded_w, v.coded_h) = (m.w, m.h);
     }
@@ -1371,7 +1387,7 @@ pub fn apply_mpeg2(v: &mut VideoDesc, m: &Mpeg2) {
             _ => None,
         };
         if let Some((a, b)) = dar.filter(|_| !m.mpeg1) {
-            let (n, q) = (a as u64 * m.h as u64, b as u64 * m.w as u64);
+            let (n, q) = (a as u64 * (m.h - if imx { above } else { 0 }) as u64, b as u64 * m.w as u64);
             let g = gcd(n, q);
             if g > 0 && !(0.98..1.02).contains(&(n as f64 / q as f64)) {
                 v.par = ((n / g) as u32, (q / g) as u32);
@@ -1461,8 +1477,9 @@ pub fn dnx_header(d: &[u8]) -> Option<(u8, u16, bool, u32, u32, bool)> {
         3 => 12,
         _ => 8,
     };
-    let is444 = matches!(cid, 1256 | 1270);
-    Some((bits, if is444 { 444 } else { 422 }, d[5] & 2 != 0, w, h, (1270..=1274).contains(&cid)))
+    // (SSC of coding control B, SMPTE ST 2019-1:2016 7.2.5)
+    let chroma = if matches!(cid, 1256 | 1270) { 444 } else if d[4] >= 3 && d[0x2c] >> 5 & 3 == 1 { 420 } else { 422 };
+    Some((bits, chroma, d[5] & 2 != 0, w, h, (1270..=1274).contains(&cid)))
 }
 /// What a picture of DV says it is: how QuickTime calls it, its size, its colours, whether it has fields, the upper one first.
 pub struct Dv {

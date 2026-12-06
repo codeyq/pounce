@@ -32,6 +32,7 @@ impl Painter {
                 layer: self.cur,
                 at: self.layers[self.cur].insts.len(),
                 size: h,
+                icon: false,
             });
         }
         let lum = ct::lum_bucket(c.lum());
@@ -207,6 +208,20 @@ impl Painter {
             }
         };
         let Some(sl) = slot else { return };
+        if let Some(a) = self.audit.as_mut().filter(|_| self.audit_icons) {
+            let (s, top) = (self.scale, self.stack.last().unwrap());
+            a.push(TextRun {
+                text: name.into(),
+                rect: rect(x / s, y / s, px as f32 / s, px as f32 / s),
+                clip: top.rect,
+                scroll: top.scroll,
+                color: c.fade(self.alpha),
+                layer: self.cur,
+                at: self.layers[self.cur].insts.len(),
+                size: px as f32 / s,
+                icon: true,
+            });
+        }
         let i = Inst {
             rect: [x, y, x + px as f32, y + px as f32],
             a: [sl.x as f32, sl.y as f32, 0.0, 0.0],

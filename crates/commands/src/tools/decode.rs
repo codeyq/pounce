@@ -52,10 +52,12 @@ pub const ORDER: ParamDef = ch("field_order", "Field order", "场序", ORDERS, 0
 pub const PULL: ParamDef = ch("pulldown", "3:2 pulldown", "3:2 下拉", PULLS, 0, "decode");
 /// What the picture shows of everything around.
 pub const PROJECTION: ParamDef = ch("projection", "Projection", "投影方式", pn_model::around::Around::NAMES, 0, "decode");
+/// Of a fisheye: degrees that its circle sees across.
+pub const FISHEYE_FOV: ParamDef = f("fisheye_fov", "Fisheye field of view", "鱼眼视角", 180., [60., 360.], [150., 220.], "°", "decode");
 /// What its sound is, where the file does not say it: a sound field of AmbiX, FuMa or N3D. (Shown with its sound: the section Decode is of
 /// pictures, and a file of sound alone has none.)
 pub const FIELD: ParamDef = ch("sound_field", "Sound field", "声场", pn_model::SoundField::NAMES, 0, "audio");
-static ALL: [ParamDef; 25] = [ALPHA, ASPECT, TURN, START, RATE, CONFORM, METHOD, ORDER, PULL, PART, LONG_SIDE, PROJECTION, FIELD, SPACE, GAMUT, EXPOSURE, ISO, KELVIN, TINT, HIGHLIGHTS, NOISE, SHARPNESS, LENS_FIX, SIZE, DEMOSAIC];
+static ALL: [ParamDef; 26] = [ALPHA, ASPECT, TURN, START, RATE, CONFORM, METHOD, ORDER, PULL, PART, LONG_SIDE, PROJECTION, FISHEYE_FOV, FIELD, SPACE, GAMUT, EXPOSURE, ISO, KELVIN, TINT, HIGHLIGHTS, NOISE, SHARPNESS, LENS_FIX, SIZE, DEMOSAIC];
 
 pub fn ids() -> Vec<&'static str> {
     ALL.iter().map(|d| d.id).collect()
@@ -97,7 +99,7 @@ fn lacks(m: &MediaItem, id: &str) -> Option<&'static str> {
     let (ok, words) = match id {
         // whether HEVC carries one is known when it is decoded
         "alpha" => (v.is_some_and(|v| v.alpha || v.codec == "hevc" || v.codec.starts_with("prores_4444")), "its pictures have no alpha channel"),
-        "pixel_aspect" | "rotation" | "projection" => (v.is_some(), "it has no picture"),
+        "pixel_aspect" | "rotation" | "projection" | "fisheye_fov" => (v.is_some(), "it has no picture"),
         "sound_field" => (m.info.audio.iter().any(|a| matches!(a.channels, 4 | 9 | 16)), "it has no sound of 4, 9 or 16 channels, which a sound field of order 1, 2 or 3 has"),
         "start_timecode" => (m.tc_rate().is_some(), "nothing says how many frames its seconds have"),
         "sequence_rate" => (m.info.container == "image_sequence", "it is no image sequence"),
@@ -151,6 +153,7 @@ pub fn get(m: &MediaItem, id: &str) -> Option<Value> {
         "part" => num(c.part as f32),
         "long_side" => num(c.long_side as f32),
         "projection" => pick(c.around as usize)?,
+        "fisheye_fov" => num(if c.fisheye_fov == 0 { 180.0 } else { c.fisheye_fov as f32 / 10.0 }),
         "sound_field" => pick(c.field as usize)?,
         _ => return None,
     })
@@ -263,7 +266,8 @@ pub fn set(m: &mut MediaItem, id: &str, x: [f32; 4], text: &str) -> Result<()> {
                 m.info = pn_engine::import::facts(m, std::path::Path::new(&m.path))?;
             }
         }
-        "projection" => m.decode.around = [Around::Auto, Around::Flat, Around::Equirect, Around::HalfEquirect][(n as usize).min(3)],
+        "projection" => m.decode.around = [Around::Auto, Around::Flat, Around::Equirect, Around::HalfEquirect, Around::Fisheye][(n as usize).min(4)],
+        "fisheye_fov" => m.decode.fisheye_fov = if (n - 180.0).abs() < 0.05 { 0 } else { (n * 10.0).round() as u16 },
         "sound_field" => m.decode.field = pn_model::SoundField::ALL[(n as usize).min(3)],
         _ => bail!("'{id}' cannot be set"),
     }
@@ -318,10 +322,11 @@ pub fn set_of_project(p: &mut Project, id: &str, n: f32) -> Result<()> {
     let was = p.raw;
     develop(&mut p.raw, id, n, None, None)?;
     let now = p.raw;
-    let follow: Vec<Id> = p.media.values().filter(|m| m.is_raw() && m.decode.raw == was).map(|m| m.id).collect();
+    // (a DNG of 0.4 that keeps how it was developed then goes along too, and keeps that)
+    let follow: Vec<Id> = p.media.values().filter(|m| m.is_raw() && Develop { curve_out: false, ..m.decode.raw } == was).map(|m| m.id).collect();
     for i in follow {
         let m = p.media_mut(i)?;
-        m.decode.raw = now;
+        m.decode.raw = Develop { curve_out: m.decode.raw.curve_out, ..now };
         if was.space_id() != now.space_id() || m.is_raw_photo() {
             m.set_raw_space();
         }

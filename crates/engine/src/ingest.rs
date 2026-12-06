@@ -4,6 +4,7 @@
 use crate::files::{companions, volumes};
 use crate::hash::{Sum, Verify};
 use crate::recording::{Recording, Taken, recordings};
+use crate::second::{Folder, Stays};
 use crate::walk::{Limits, Missed, walk};
 use parking_lot::{Condvar, Mutex};
 use pn_base::*;
@@ -79,9 +80,9 @@ pub struct Report {
     pub seconds: f64,
     /// Checksum list that was written.
     pub list: String,
-    /// Files (copied and existing) whose copy was read back from the disk and has the checksum of the original.
+    /// Files (copied and existing) whose copy was read back from the disk, has the checksum of the original, and stays when that is gone.
     pub verified: usize,
-    /// Why files were compared but not read back from the disk itself.
+    /// Why files are not proven though their sums agree: they were not read back from the disk itself, or are no second copy.
     pub note: String,
     pub cancelled: bool,
     /// The same for each file, in order.
@@ -112,11 +113,12 @@ pub fn plan(paths: &[String], to: &Path, name: &str) -> Result<Plan> {
     let first = abs_path(&paths[0]);
     let folder = to.join(if name.is_empty() { part_of(&source_name(&first), "Media") } else { name.to_string() });
     let mut p = Plan { folder: folder.clone(), ..Default::default() };
+    let is = Folder::of(&folder);
     let mut seen = HashSet::new();
     for s in paths {
         let path = abs_path(s);
         let meta = std::fs::metadata(&path).map_err(|e| anyhow!("{}: {}", path.display(), crate::walk::why(&e)))?;
-        ensure!(!folder.starts_with(&path), "{} lies inside {}", folder.display(), path.display());
+        ensure!(!folder.starts_with(&path) && !(meta.is_dir() && is.within(&Folder::of(&path))), "{} lies inside {}", folder.display(), path.display());
         if meta.is_dir() {
             let base = if path.parent().is_none() || volumes().iter().any(|v| Path::new(&v.path) == path) {
                 folder.clone()
@@ -284,6 +286,7 @@ pub(crate) fn run_after(plan: &Plan, first: &HashMap<PathBuf, (PathBuf, String)>
     let recs = recordings(&plan.items, &pn_media::others);
     let of: HashMap<usize, usize> = recs.iter().enumerate().flat_map(|(r, x)| x.all.iter().map(move |i| (*i, r))).collect();
     let mut there = There { how: if verify == Verify::Off { Verify::Xxh64 } else { verify }, ..Default::default() };
+    let mut stays = Stays::default();
     let mut placed: HashSet<usize> = HashSet::new();
     let mut to: Vec<PathBuf> = plan.items.iter().map(|i| i.to.clone()).collect();
     for (k, it) in plan.items.iter().enumerate().filter(|_| claim.is_some()) {
@@ -315,17 +318,21 @@ pub(crate) fn run_after(plan: &Plan, first: &HashMap<PathBuf, (PathBuf, String)>
             tick(&mut pr, n, false)
         }, cancelled);
         match r {
-            Ok(c) => {
+            Ok(mut c) => {
                 if let Some(d) = c.to.parent() {
                     touched.insert(d.to_path_buf());
                 }
+                let no = stays.not(&it.from, &c.to);
+                c.proven &= no.is_none();
                 if !c.sum.is_empty() {
                     let file = c.to.strip_prefix(&plan.folder).unwrap_or(&c.to).to_string_lossy().into_owned();
                     list.push(Line { file, size: it.size, modified: it.modified, sum: c.sum });
                 }
                 rep.verified += c.proven as usize;
                 rep.files.push(done(&c.to, list.last().filter(|_| verify != Verify::Off).map_or("", |l| &l.sum), !c.new, c.proven, String::new()));
-                if !c.proven && verify != Verify::Off && rep.note.is_empty() {
+                if let Some(no) = no {
+                    rep.note = no.into()
+                } else if !c.proven && verify != Verify::Off && rep.note.is_empty() {
                     rep.note = "this disk cannot be read past the memory of the system: the checksums agree, but they say nothing about the disk".into();
                 }
                 there.came(&c.to);

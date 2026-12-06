@@ -151,7 +151,8 @@ pub fn run(opts: RunOpts) -> Result<()> {
 /// What the window does until its first picture, without a window: the engine, the interface of a new session, its renderer for both formats of drawables,
 /// one pass over it and the picture. Says on standard output how far it was after how many milliseconds since the process began, and stays until its input
 /// ends: whoever measures reads meanwhile what the process has used. (No window, no display, no drawable: what the window server adds is not in it.)
-pub fn first_picture() -> Result<()> {
+/// With a film: until its picture stands in the viewer, graded.
+pub fn first_picture(film: Option<&PathBuf>) -> Result<()> {
     let mut at = vec![];
     let mut mark = |what: &'static str| at.push((what, pn_views::app::since_start().as_secs_f64() * 1e3));
     mark("main");
@@ -160,11 +161,27 @@ pub fn first_picture() -> Result<()> {
     mark("engine");
     let mut sh = shell(&app);
     mark("interface");
+    if let Some(f) = film {
+        let c = pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() };
+        app.call(&c, "project", serde_json::json!({"op": "open", "path": f}))?;
+        mark("film");
+    }
     let mut h = Headless::new(1728.0, 1117.0, 2.0);
     h.warm(&[pn_gpu::fmt::BGR10A2, pn_gpu::fmt::RGBA16F])?;
     mark("renderer");
     h.step(0.0, &mut |ui: &mut Ui| sh.ui(ui));
     mark("pass");
+    if film.is_some() {
+        let (t, p) = (std::time::Instant::now(), app.engine.project());
+        let first = |c: &pn_engine::playback::ViewerFrame| c.complete && c.faults.is_empty() && c.seq == p.active_sequence && c.frame == 0 && c.tex.width() > 100;
+        ensure!(p.sequences.len() > 1, "the film is not the one that is open");
+        while !app.engine.playback.current().is_some_and(|c| first(&c)) {
+            ensure!(t.elapsed().as_secs() < 60, "no picture of the film in a minute");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            h.step(1.0 / 60.0, &mut |ui: &mut Ui| sh.ui(ui));
+        }
+        mark("graded")
+    }
     h.render_timed(pn_gpu::fmt::BGR10A2)?;
     mark("picture");
     let ms: serde_json::Map<String, serde_json::Value> = at.into_iter().map(|(k, v)| (k.into(), serde_json::json!((v * 1e3).round() / 1e3))).collect();
@@ -181,6 +198,8 @@ pub struct Shot {
     pub size: (f32, f32),
     pub scale: f32,
     pub lang: Option<Lang>,
+    /// "light": dark on light.
+    pub theme: Option<String>,
     pub page: Option<String>,
     pub script: Option<PathBuf>,
 }
@@ -190,6 +209,11 @@ pub fn shot(app: Arc<App>, o: Shot) -> Result<()> {
         pn_ui::i18n::set_lang(l);
     }
     let mut sh = Shell::new(app);
+    if let Some(t) = &o.theme {
+        let mut p = sh.s.prefs.clone();
+        p.set("theme", &serde_json::json!(t)).map_err(pn_base::AnyError::msg)?;
+        sh.s.set_prefs(p);
+    }
     let mut h = Headless::new(o.size.0, o.size.1, o.scale);
     h.platform().inset = 84.0;
     let pages: Vec<Page> = match &o.page {

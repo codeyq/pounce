@@ -43,13 +43,13 @@ pub fn home() {
     });
 }
 pub fn have_ffmpeg() -> bool {
-    Command::new("ffmpeg").arg("-version").output().is_ok_and(|o| o.status.success())
+    Command::new("ffmpeg").args(["-timelimit", "600"]).arg("-version").output().is_ok_and(|o| o.status.success())
 }
 pub fn run(cmd: &str, args: &[&str]) -> Vec<u8> {
     let mut args = args.to_vec();
     if cmd == "ffmpeg" {
         assert!(!args.iter().any(|a| a.contains("videotoolbox")), "fixtures use software encoders (docs/WORKING.md)");
-        args.splice(args.len() - 1..args.len() - 1, ["-threads", "4"]);
+        args.splice(args.len() - 1..args.len() - 1, ["-threads", "4", "-timelimit", "600"]);
     }
     let o = Command::new(cmd).args(&args).output().unwrap_or_else(|e| panic!("{cmd}: {e}"));
     assert!(o.status.success(), "{cmd} {args:?}\n{}", String::from_utf8_lossy(&o.stderr));

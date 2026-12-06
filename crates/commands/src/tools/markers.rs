@@ -156,6 +156,7 @@ pub(super) fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     shapes: shapes(a)?.unwrap_or_default(),
                     chapter: None,
                     cue: None,
+                    comment: String::new(),
                     others: None,
                 };
                 chapter(app, a, &seq, &mut m, clip.is_some())?;

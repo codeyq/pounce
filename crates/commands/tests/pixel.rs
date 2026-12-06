@@ -87,7 +87,7 @@ fn same(a: [f64; 3], b: [f64; 3], tol: f64, what: &str) {
 #[test]
 fn a_pixel_is_what_the_picture_holds() {
     let r = Rig::new("output");
-    r.ok("param_set", json!({"target": format!("node:{}/1", r.clip()), "values": {"exposure": 0.4, "saturation": 1.3}}));
+    r.ok("param_set", json!({"target": format!("node:{}/1", r.clip()), "values": {"exposure": 0.4, "saturation": 30}}));
     let img = r.frame(1.0);
     for (x, y, radius) in [(0, 0, 0), (63, 35, 0), (17, 9, 0), (17, 9, 1), (0, 0, 3), (63, 20, 5), (30, 18, 64)] {
         let o = r.pixel(json!({"at": ["1s"], "xy": [x, y], "radius": radius}));

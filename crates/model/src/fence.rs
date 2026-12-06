@@ -117,6 +117,8 @@ pub const WORDS: &[&str] = &[
     "text", "texts", "name", "name_zh", "names", "title", "label", "labels", "note", "notes", "keywords", "author", "by", "resolved_by", "language", "languages", "script", "ruby", "features", "axes", "metadata", "comment", "message", "description",
     "lines", "words", "query", "glossary", "prompt", "brief", "with", "find", "about", "file_name", "prefix", "suffix", "burn_top_left", "burn_top", "burn_top_right", "burn_bottom_left", "burn_bottom", "burn_bottom_right", "burn_track", "matte", "matte_of",
     "fill_stops", "renamed", "why", "album", "reason", "page", "code", "matrix", "pick", "over", "character", "store_provider", "store_title",
+    // who made a photo and whose it is, and the name in the content credentials of a movie
+    "artist", "copyright", "credentials_name",
 ];
 /// Parts of a project that hold words alone, whatever they are called; what a window keeps for itself; and states that were let in when they were made.
 const APART: &[&str] = &["meta", "fields", "vars", "ui", "snapshots", "luts", "transcript"];

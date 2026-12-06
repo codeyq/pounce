@@ -25,6 +25,7 @@ pub mod ltc;
 pub mod meter;
 pub mod mtc;
 pub mod mixer;
+pub mod objects;
 pub mod offline;
 pub mod pads;
 mod plan;

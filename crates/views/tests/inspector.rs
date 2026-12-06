@@ -528,7 +528,8 @@ fn the_hosts_that_can_be_opened_are_in_the_settings() {
         }
     }
 }
-/// No other way leads out: the interface opens addresses in one function, files it made itself, and panes of the system's settings.
+/// No other way leads out: the interface opens addresses in one function, files it made itself, panes of the system's settings, and the page of a
+/// release of Pounce.
 #[test]
 fn nothing_else_opens_a_page() {
     fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -550,7 +551,9 @@ fn nothing_else_opens_a_page() {
             let code = l.split("//").next().unwrap_or("");
             if l.contains(".open_url(") {
                 openers.push(format!("{name}: {l}"));
-                let known = l.contains("open_url(p.url())") || l.contains("open_url(&format!(\"file://") || l.contains("open_url(\"x-apple.systempreferences:");
+                // (and the page of a release of Pounce, when the person presses Release page: Settings says that it opens github.com, prefs.releases)
+                let release = name == "updates.rs" && l.contains("open_url(&r.map_or_else(|| updates::page_of_all().to_string(), |r| r.page()))");
+                let known = l.contains("open_url(p.url())") || l.contains("open_url(&format!(\"file://") || l.contains("open_url(\"x-apple.systempreferences:") || release;
                 assert!(known, "{}:{}: {l}", f.display(), i + 1);
             }
             if l.contains("openURL(") && !code.contains("fn ") {
@@ -1994,8 +1997,9 @@ fn chosen_values_equal_commands() {
                 let none = ["duck_source", "gate_key", "comp_key", "drop_frame", "path"].contains(&last);
                 // (nor a deliverable, nor a configuration of colours)
                 let ocio = matches!(&o, Obj::Fx(_, id) if schemas::VIDEO_FX.get((*id - 100) as usize).is_some_and(|s| s.id == "ocio"));
-                // (and a timeline that is not twice as wide as high is no 360 picture, nor gapless while its V1 has gaps)
-                let none = none || (["sphere", "mode"].contains(&last) && matches!(o, Obj::Timeline(_))) || (last == "target" && matches!(o, Obj::Timeline(_))) || ocio && ["from", "to", "display", "view", "looks"].contains(&last);
+                // (and a timeline that is not twice as wide as high is no 360 picture, one that is not as wide as high no VR180, nor gapless while its V1
+                // has gaps)
+                let none = none || (["sphere", "vr180", "mode"].contains(&last) && matches!(o, Obj::Timeline(_))) || (last == "target" && matches!(o, Obj::Timeline(_))) || ocio && ["from", "to", "display", "view", "looks"].contains(&last);
                 let off = r.h.tree().nodes.iter().any(|n| (n.path == path || n.path.starts_with(&format!("{path}/"))) && !n.reason.is_empty());
                 if none || off {
                     continue;

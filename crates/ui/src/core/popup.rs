@@ -105,6 +105,10 @@ impl Ui {
     pub fn popup_open(&self, id: Id) -> bool {
         self.m.popups.iter().any(|p| p.id == id)
     }
+    /// Esc closed it in this pass: what it did is taken back.
+    pub fn escaped(&self, id: Id) -> bool {
+        self.m.escaped == id
+    }
     pub fn any_popup(&self) -> bool {
         !self.m.popups.is_empty()
     }
@@ -158,6 +162,7 @@ impl Ui {
         self.m.layers[self.cur_layer() as usize].popup
     }
     pub(crate) fn begin_popups(&mut self) {
+        self.m.escaped = Id::NONE;
         if self.m.popups.is_empty() {
             return;
         }
@@ -193,7 +198,7 @@ impl Ui {
         }
         let busy = self.m.active.is_some_and(|a| a.dragging) || self.m.dnd.is_some() || self.m.composing || self.m.doer.taking;
         if !busy && self.input.take(Mods::NONE, Key::Escape) {
-            self.m.popups.pop();
+            self.m.escaped = self.m.popups.pop().map_or(Id::NONE, |p| p.id);
             self.relayout = true;
         }
     }
@@ -268,14 +273,18 @@ impl Ui {
 }
 
 // ------------------------------------------------------------------ tooltips
-/// What a command does to a few clips, shown in its tooltip (ui-help): a strip of them before it and after it, in frames of a small timeline.
+/// What a command does to a few clips, shown in its tooltip (ui-help): a strip of them before it and after it, in frames of a small timeline. Or to a picture.
 #[derive(Debug)]
 pub struct Demo {
+    /// What a picture goes through; there are no tracks then.
+    pub picture: Option<[DemoPicture; 2]>,
     /// Tracks, from the top, and how many frames stand beside each other.
     pub rows: u8,
     pub len: f32,
     /// Where the playhead stands.
     pub head: Option<f32>,
+    /// From in to out, where it needs them.
+    pub range: Option<[f32; 2]>,
     pub boxes: &'static [DemoBox],
 }
 #[derive(Debug)]
@@ -296,22 +305,88 @@ pub enum DemoKind {
     Clip,
     Source,
     Transition,
+    /// A fade: it grows from an edge of its clip.
+    Fade,
+}
+/// How a picture lies in its frame.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct DemoPicture {
+    /// How large, and turned to the other side below 0.
+    pub size: [f32; 2],
+    /// Degrees, clockwise.
+    pub turn: f32,
+    /// Where its middle is: shares of the frame.
+    pub at: [f32; 2],
+    /// Shares that are cut off at the left and right, and at the top and bottom.
+    pub crop: [f32; 2],
+    /// How light it is: 1 as it should be.
+    pub light: f32,
+}
+impl DemoPicture {
+    pub const WHOLE: DemoPicture = DemoPicture { size: [1.0, 1.0], turn: 0.0, at: [0.5, 0.5], crop: [0.0, 0.0], light: 1.0 };
+    fn mix(&self, o: &DemoPicture, k: f32) -> DemoPicture {
+        let m = |a: f32, b: f32| a + (b - a) * k;
+        let p = |a: [f32; 2], b: [f32; 2]| [m(a[0], b[0]), m(a[1], b[1])];
+        DemoPicture { size: p(self.size, o.size), turn: m(self.turn, o.turn), at: p(self.at, o.at), crop: p(self.crop, o.crop), light: m(self.light, o.light) }
+    }
 }
 /// Seconds: before, on the way, after.
 const DEMO: [f64; 3] = [0.7, 0.8, 1.3];
 const DEMO_ROW: f32 = 18.0;
 impl Demo {
-    fn height(&self) -> f32 {
-        self.rows as f32 * DEMO_ROW + 12.0
+    pub fn height(&self) -> f32 {
+        if self.picture.is_some() { 80.0 } else { self.rows as f32 * DEMO_ROW + 12.0 }
     }
-    fn paint(&self, ui: &mut Ui, r: Rect, k: f32) {
+    /// How far it is, `since` seconds after it began: it stands, goes, stands, and begins again.
+    pub fn phase(since: f64) -> f32 {
+        let at = since.max(0.0).rem_euclid(DEMO.iter().sum());
+        let k = (((at - DEMO[0]) / DEMO[1]).clamp(0.0, 1.0)) as f32;
+        k * k * (3.0 - 2.0 * k)
+    }
+    /// A hill, a tree and the sun: one sees which side is which.
+    fn paint_picture(ui: &mut Ui, r: Rect, p: &DemoPicture) {
+        let t = ui.theme.picture();
+        let frame = r.centered(((r.h - 8.0) * 16.0 / 9.0).round(), r.h - 8.0);
+        ui.draw.rect(frame, t.bg_black);
+        let (s, c) = p.turn.to_radians().sin_cos();
+        // places of the picture, from -1 to 1 in height
+        let to = |x: f32, y: f32| {
+            let (x, y) = (x * p.size[0] * frame.h * 0.5, y * p.size[1] * frame.h * 0.5);
+            vec2(frame.x + frame.w * p.at[0] + x * c - y * s, frame.y + frame.h * p.at[1] + x * s + y * c)
+        };
+        let w = 16.0 / 9.0 * (1.0 - 2.0 * p.crop[0]);
+        let h = 1.0 - 2.0 * p.crop[1];
+        let inner = rect(frame.x + frame.w * p.crop[0], frame.y + frame.h * p.crop[1], frame.w * (1.0 - 2.0 * p.crop[0]), frame.h * (1.0 - 2.0 * p.crop[1]));
+        ui.draw.push_clip(if p.crop == [0.0, 0.0] { frame } else { inner });
+        let ink = t.text_2.fade(p.light);
+        let line = |ui: &mut Ui, v: &[(f32, f32)], wide: f32, c: crate::Color, close: bool| {
+            let v: Vec<_> = v.iter().map(|q| to(q.0, q.1)).collect();
+            ui.draw.polyline(&v, wide, c, close)
+        };
+        line(ui, &[(-w, -h), (w, -h), (w, h), (-w, h)], 1.5, t.text_3, true);
+        line(ui, &[(-w, 0.55), (-1.1, 0.35), (-0.5, 0.5), (0.1, 0.1), (0.7, 0.45), (w, 0.3)], 1.5, ink, false);
+        line(ui, &[(-0.95, 0.4), (-0.95, -0.25)], 2.0, ink, false);
+        line(ui, &[(-1.25, 0.05), (-0.95, -0.65), (-0.65, 0.05)], 1.5, ink, true);
+        let sun = to(1.1, -0.5);
+        ui.draw.circle(sun, 0.16 * frame.h * p.size[1].abs() * 0.5 + 2.0, t.accent.fade(p.light));
+        ui.draw.pop_clip();
+    }
+    pub fn paint(&self, ui: &mut Ui, r: Rect, k: f32) {
         let t = ui.theme;
         ui.draw.rrect(r, R3, t.bg_well);
+        if let Some([a, b]) = &self.picture {
+            return Demo::paint_picture(ui, r, &a.mix(b, k));
+        }
         let x = |f: f32| r.x + 4.0 + f / self.len * (r.w - 8.0);
         let hair = ui.draw.hair();
+        // (as high as there is room: a tooltip has `height`)
+        let high = (r.h - 12.0) / self.rows.max(1) as f32;
         for row in 0..self.rows {
-            let lane = rect(r.x + 4.0, r.y + 6.0 + row as f32 * DEMO_ROW, r.w - 8.0, DEMO_ROW - 2.0);
+            let lane = rect(r.x + 4.0, r.y + 6.0 + row as f32 * high, r.w - 8.0, high - 2.0);
             ui.draw.rect(lane, t.bg_lane);
+        }
+        if let Some(m) = self.range {
+            ui.draw.rect(rect(x(m[0]), r.y + 2.0, x(m[1]) - x(m[0]), 2.0), t.text_2)
         }
         ui.draw.push_clip(r.inset(2.0));
         for b in self.boxes {
@@ -319,11 +394,17 @@ impl Demo {
             if at[1] - at[0] < 0.05 {
                 continue;
             }
-            let c = rect(x(at[0]), r.y + 6.0 + b.row as f32 * DEMO_ROW, x(at[1]) - x(at[0]), DEMO_ROW - 2.0).inset2(0.5, 0.0);
+            let c = rect(x(at[0]), r.y + 6.0 + b.row as f32 * high, x(at[1]) - x(at[0]), high - 2.0).inset2(0.5, 0.0);
             let (fill, ink) = match b.kind {
                 DemoKind::Clip => (t.bg_on, t.text_1),
                 DemoKind::Source => (t.info, t.bg_app),
                 DemoKind::Transition => (t.text_3.fade(0.6), t.bg_app),
+                DemoKind::Fade => {
+                    // what is faded is cut away from the corner
+                    let (full, none) = if b.before[0] == b.before[1] && b.after[0] < b.before[0] { (c.x, c.r()) } else { (c.r(), c.x) };
+                    ui.draw.polyline(&[vec2(none, c.b()), vec2(full, c.y)], 1.5, t.accent, false);
+                    continue;
+                }
             };
             ui.draw.rrect(c, R2, fill);
             if let Some(s) = b.shows {
@@ -461,10 +542,7 @@ impl Ui {
             }
             if let Some(d) = q.demo {
                 let area = rect(r.x + 8.0, r.y + text_h, r.w - 16.0, d.height());
-                let since = ui.time() - ui.m.tip.since;
-                let at = since.rem_euclid(DEMO.iter().sum());
-                let k = (((at - DEMO[0]) / DEMO[1]).clamp(0.0, 1.0)) as f32;
-                let k = if still { 0.0 } else { k * k * (3.0 - 2.0 * k) };
+                let k = if still { 0.0 } else { Demo::phase(ui.time() - ui.m.tip.since) };
                 d.paint(ui, area, k);
                 if still {
                     d.paint(ui, rect(area.x, area.b() + 4.0, area.w, area.h), 1.0);
@@ -597,7 +675,7 @@ impl Ui {
     pub fn toast(&mut self, t: Toast) {
         self.m.toasts.retain(|r| !r.t.until_next);
         self.m.given = None;
-        let left = if t.action.is_some() { 10.0 } else { 5.0 };
+        let left = if t.action.is_some() || t.kind == ToastKind::Error { 10.0 } else { 5.0 };
         let id = self.pass_no << 8 | self.m.toasts.len() as u64;
         self.m.toasts.push(ToastRec { t, left, id });
         if self.m.toasts.len() > 3 {
@@ -624,7 +702,7 @@ impl Ui {
             r.left = 10.0;
         }
     }
-    /// Column over which toasts are centered (the viewer); default is the window above the bottom bar.
+    /// Where toasts are: in the middle of it, at its bottom edge; default is the window above the bottom bar.
     pub fn set_toast_anchor(&mut self, r: Option<Rect>) {
         self.m.toast_anchor = r
     }
@@ -634,8 +712,8 @@ impl Ui {
         }
         let th = self.theme;
         let screen = self.screen();
-        let col = self.m.toast_anchor.unwrap_or(screen);
-        let mut bottom = screen.b() - dim::BOTTOM - 12.0;
+        let col = self.m.toast_anchor.unwrap_or(rect(screen.x, screen.y, screen.w, screen.h - dim::BOTTOM));
+        let mut bottom = col.b() - 12.0;
         let dt = self.input.dt;
         let mut toasts = std::mem::take(&mut self.m.toasts);
         let mut remove = vec![];
@@ -644,11 +722,23 @@ impl Ui {
             let act_w = rec.t.action.as_ref().map_or(0.0, |a| self.draw.text.width(&a.0, T11.weight(600)) + 20.0 + 8.0);
             let tw = self.draw.text.width(&rec.t.text, T11);
             let (h, lead) = if rec.t.picture.is_some() { (48.0, 64.0) } else { (36.0, 16.0) };
-            let w = (10.0 + lead + 6.0 + tw.ceil() + 8.0 + act_w + 22.0 + 7.0).min(560.0).min(screen.w - 24.0);
+            let beside = 10.0 + lead + 6.0 + 8.0 + act_w + 22.0 + 7.0;
+            let w = (beside + tw.ceil()).min(560.0).min(screen.w - 24.0);
+            // (what is too long for one line has several: it is read to its end)
+            let lines = self.draw.text.wrap(&rec.t.text, T11, (w - beside + 1.0).max(40.0));
+            let h = h + (lines.height - T11.lh).max(0.0).round();
             let t = self.animate_from(id.child("in"), 0.0, 1.0, M_SHEET);
-            let r =
-                rect((col.cx() - w * 0.5).round().clamp(12.0, (screen.w - w - 12.0).max(12.0)), bottom - h + 8.0 * (1.0 - t), w, h);
-            bottom -= h + 6.0;
+            let x = (col.cx() - w * 0.5).round().clamp(12.0, (screen.w - w - 12.0).max(12.0));
+            let mut r = rect(x, bottom - h, w, h);
+            // never over a menu or a popover: above it, and afterwards where there is no room
+            while let Some(y) = self.m.layers.iter().find(|l| !l.popup.is_none() && l.win == self.win && l.block.overlaps(&r)).map(|l| l.block.y) {
+                r.y = y - h - 6.0
+            }
+            if r.y < screen.y {
+                continue;
+            }
+            bottom = r.y - 6.0;
+            r.y += 8.0 * (1.0 - t);
             let mut paused = false;
             // one that comes while a button is down does not take the release of what was pressed
             let mine = |a: Id| self.m.hits_prev.iter().any(|h| h.id == a && self.m.layers_prev.get(h.layer as usize).is_some_and(|l| l.z == Z_TOAST));
@@ -699,7 +789,11 @@ impl Ui {
                     }
                 }
                 c.cut_r(4.0);
-                ui.draw.text_in(c, &rec.t.text, T11, th.text_1, Align::Left);
+                if lines.lines.len() > 1 {
+                    ui.draw.text_wrapped(c.mid_strip(lines.height), &rec.t.text, T11, th.text_1, Align::Left, 0);
+                } else {
+                    ui.draw.text_in(c, &rec.t.text, T11, th.text_1, Align::Left);
+                }
                 ui.pop_scope();
                 ui.node(id, ("toast", rec.id), r, Role::Toast, &rec.t.text, |_| {});
                 ui.draw.pop_alpha();

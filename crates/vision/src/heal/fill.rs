@@ -1,0 +1,422 @@
+//! A hole in a picture filled from around it: found from coarse to fine by patches that fit what is around (Wexler, Shechtman, Irani, "Space-time completion of video",
+//! IEEE PAMI 29 (2007)), searched as Barnes and others do ("PatchMatch", SIGGRAPH 2009), then put together of few areas that are copied as a whole (`areas`).
+use super::areas::{self, Grid, Way};
+use crate::fit::Rng;
+use crate::frames::Picture;
+use crate::mask::Mask;
+use rayon::prelude::*;
+
+// ------------------------------------------------------------------ pictures
+/// A picture to look at, 0..1.
+#[derive(Clone)]
+pub struct Img {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<[f32; 3]>,
+}
+impl Img {
+    pub fn at(&self, x: i32, y: i32) -> [f32; 3] {
+        self.px[y.clamp(0, self.h as i32 - 1) as usize * self.w + x.clamp(0, self.w as i32 - 1) as usize]
+    }
+    /// Half as large; what is in the hole says nothing.
+    fn half(&self, hole: &[bool]) -> (Img, Vec<bool>) {
+        let (w, h) = (self.w.div_ceil(2), self.h.div_ceil(2));
+        let mut px = Vec::with_capacity(w * h);
+        let mut gone = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                let (mut s, mut n, mut g) = ([0f32; 3], 0.0, 0);
+                for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let (a, b) = ((x * 2 + i).min(self.w - 1), (y * 2 + j).min(self.h - 1));
+                    let k = b * self.w + a;
+                    if hole[k] {
+                        g += 1
+                    } else {
+                        (0..3).for_each(|c| s[c] += self.px[k][c]);
+                        n += 1.0
+                    }
+                }
+                px.push(if n > 0.0 { s.map(|v| v / n) } else { [0.0; 3] });
+                gone.push(g > 0)
+            }
+        }
+        (Img { w, h, px }, gone)
+    }
+}
+/// A part of a picture (shares of it) at another size, every place the mean of what it covers.
+fn cut(p: &Picture, area: [f32; 4], w: usize, h: usize) -> Img {
+    let (kx, ky) = ((area[2] - area[0]) * p.w as f32 / w as f32, (area[3] - area[1]) * p.h as f32 / h as f32);
+    let (x0, y0) = (area[0] * p.w as f32, area[1] * p.h as f32);
+    let (nx, ny) = (kx.ceil().clamp(1.0, 16.0) as usize, ky.ceil().clamp(1.0, 16.0) as usize);
+    let px = (0..w * h)
+        .into_par_iter()
+        .map(|i| {
+            let (x, y) = ((i % w) as f32, (i / w) as f32);
+            let mut s = [0f32; 3];
+            for b in 0..ny {
+                for a in 0..nx {
+                    let (u, v) = (x0 + (x + (a as f32 + 0.5) / nx as f32) * kx, y0 + (y + (b as f32 + 0.5) / ny as f32) * ky);
+                    let q = ((v as i64).clamp(0, p.h as i64 - 1) as usize * p.w as usize + (u as i64).clamp(0, p.w as i64 - 1) as usize) * 4;
+                    (0..3).for_each(|c| s[c] += p.bgra[q + 2 - c] as f32)
+                }
+            }
+            s.map(|v| v / (nx * ny) as f32 / 255.0)
+        })
+        .collect();
+    Img { w, h, px }
+}
+
+// ------------------------------------------------------------------ a patchwork
+/// Half of a patch.
+pub const R: i32 = 3;
+/// Parts of a cell that a way can have.
+const PART: i32 = 4;
+/// Cells that a hole is long, at most.
+const LONG: f32 = 112.0;
+/// Where everything in a hole is copied from.
+pub struct Filled {
+    /// Left, top, right, bottom of what was looked at, in shares of the photo.
+    pub area: [f32; 4],
+    pub w: usize,
+    pub h: usize,
+    /// Parts of a cell that the ways are told in.
+    pub part: i32,
+    pub ways: Vec<Option<Way>>,
+    /// How much lighter every place is than where it comes from, as a power of e.
+    pub light: Vec<[f32; 3]>,
+    /// How badly it meets what is around it and itself: the cost of its seams and rim, for each place of the rim.
+    pub off: f32,
+}
+/// `covered`: whether a place (shares of the photo) belongs to the hole. `area`: what it lies in. `not`: from where nothing is taken. `people`: where somebody is. `was`: what
+/// another result had.
+pub fn fill(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync), not: &(dyn Fn([f32; 2]) -> bool + Sync), people: Option<&Mask>, seed: u64, was: &[[f32; 2]]) -> Option<Filled> {
+    let aspect = p.w as f32 / p.h.max(1) as f32;
+    let (hw, hh) = ((area[2] - area[0]) * aspect, area[3] - area[1]);
+    let long = hw.max(hh);
+    // a cell, in heights of the photo: not smaller than its pixels
+    let cell = (long / LONG).max(1.0 / p.h as f32);
+    // what is around it as far as it is wide, and a little more
+    let m = (long * 1.1 + cell * 24.0).min(1.0);
+    let snap = |v: f32| (v / cell).round() * cell;
+    let wide = [(area[0] - m / aspect).max(0.0), (area[1] - m).max(0.0), (area[2] + m / aspect).min(1.0), (area[3] + m).min(1.0)];
+    let (w, h) = ((snap((wide[2] - wide[0]) * aspect) / cell) as usize, (snap(wide[3] - wide[1]) / cell) as usize);
+    if w < 16 || h < 16 {
+        return None;
+    }
+    let img = cut(p, wide, w, h);
+    let place = |i: usize| [wide[0] + (wide[2] - wide[0]) * ((i % w) as f32 + 0.5) / w as f32, wide[1] + (wide[3] - wide[1]) * ((i / w) as f32 + 0.5) / h as f32];
+    let hole: Vec<bool> = (0..w * h).into_par_iter().map(|i| covered(place(i))).collect();
+    // nothing is copied out of other things that are to go
+    let taken: Vec<bool> = (0..w * h).into_par_iter().map(|i| hole[i] || not(place(i))).collect();
+    if !hole.iter().any(|v| *v) || hole.iter().all(|v| *v) {
+        return None;
+    }
+    let taken = match people {
+        Some(m) => among_people(w, &hole, taken, &|i| m.at(place(i))),
+        None => taken,
+    };
+    let taken = without_strangers(&img, &hole, taken, (long / cell * 0.12) as i32 + 6);
+    let mut rng = Rng::new(seed ^ 0xa11);
+    let mut g = Grid::new(&img, &hole, &taken);
+    // what the picture has again and again
+    let again = areas::often(&mut g, 90, &mut rng);
+    let all = areas::whole(&g, 16);
+    let near = (w.max(h) / 24) as i32 + 2;
+    let before: Vec<(Way, i32)> = was.iter().map(|s| ([(s[0] * aspect / cell).round() as i32, (s[1] / cell).round() as i32], near)).collect();
+    // a large hole can be filled in many ways: from several beginnings, and what meets best at its seams stays
+    let begins: &[u64] = if long > 0.12 { &[0, 0x9e37, 0x51f1] } else { &[0] };
+    let one = |b: &u64| -> Option<(Vec<Option<Way>>, f32)> {
+        let found: Vec<Option<Way>> = solve(&img, &hole, &taken, seed ^ b)?.into_iter().map(|w| w.map(|w| w.map(i32::from))).collect();
+        // what patches found
+        let mut ways: Vec<Way> = areas::used(&found, 24).into_iter().filter(|u| u.1 > 2).map(|u| u.0).collect();
+        again.iter().chain(&all).for_each(|s| if !ways.contains(s) { ways.push(*s) });
+        Some(areas::cut(&g, &ways, Some(&found), 4, &before))
+    };
+    let (l, off) = begins.par_iter().filter_map(one).min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let rim = (0..w * h).filter(|i| hole[*i] && (i % w == 0 || i % w + 1 == w || *i < w || i + w >= w * h || [i - 1, i + 1, i - w, i + w].iter().any(|n| !hole[*n]))).count();
+    // edges meet to a part of a cell, as far as the picture has it
+    let part = ((cell * p.h as f32).round() as i32).clamp(1, PART);
+    let fine = cut(p, wide, w * part as usize, h * part as usize);
+    let of = areas::fit(&g, &l, &fine, part);
+    let light = areas::light(&g, &of, part);
+    let of = of.into_iter().zip(&hole).map(|(s, h)| s.filter(|_| *h)).collect();
+    Some(Filled { area: wide, w, h, part, ways: of, light, off: off / rim.max(1) as f32 })
+}
+/// A place that is not somebody's is not made of people, and one within them of nothing else. `on`: how much of a place is of somebody. Where that leaves too little of them
+/// everything counts; of people it is never made.
+fn among_people(w: usize, hole: &[bool], taken: Vec<bool>, on: &(dyn Fn(usize) -> f32 + Sync)) -> Vec<bool> {
+    let h = hole.len() / w;
+    let is = |x: i32, y: i32| x >= 0 && y >= 0 && x < w as i32 && y < h as i32 && hole[y as usize * w + x as usize];
+    let people: Vec<f32> = (0..w * h).into_par_iter().map(on).collect();
+    if people.iter().all(|v| *v < 0.15) {
+        return taken;
+    }
+    const TO: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)];
+    let (mut own, mut all) = (0, 0);
+    for i in (0..w * h).filter(|i| !hole[*i]) {
+        let (x, y) = ((i % w) as i32, (i / w) as i32);
+        if TO.iter().any(|(a, b)| [2, 4, 6].iter().any(|k| is(x + a * k, y + b * k))) {
+            all += 1;
+            own += (people[i] > 0.5) as i32
+        }
+    }
+    let out = |f: &dyn Fn(f32) -> bool| -> Vec<bool> { taken.iter().zip(&people).map(|(t, v)| *t || f(*v)).collect() };
+    if own * 2 < all {
+        return out(&|v| v > 0.15);
+    }
+    let theirs = out(&|v| v < 0.5);
+    let n = |m: &[bool]| m.iter().filter(|t| !**t).count();
+    if own * 10 > all * 9 && n(&theirs) > hole.iter().filter(|v| **v).count().max(200) { theirs } else { taken }
+}
+/// What is copied has colours that are there around the hole: otherwise a badge on a suit is filled with another badge. Where that leaves too little, everything counts.
+fn without_strangers(v: &Img, hole: &[bool], taken: Vec<bool>, ring: i32) -> Vec<bool> {
+    let (w, h) = (v.w as i32, v.h as i32);
+    let is = |x: i32, y: i32, m: &[bool]| x >= 0 && y >= 0 && x < w && y < h && m[(y * w + x) as usize];
+    const TO: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)];
+    // (the grey of a road and that of a brick pavement are as light, and not of one colour)
+    let cell = |c: &[f32; 3]| [(c[0] + c[1] + c[2]) * 4.3, (c[0] - c[1]) * 34.0, (c[2] - c[1]) * 34.0].map(|v| v.round() as i32);
+    let mut has = std::collections::HashSet::new();
+    for i in (0..w * h).filter(|i| !taken[*i as usize]) {
+        let (x, y) = (i % w, i / w);
+        if TO.iter().any(|(a, b)| (2..=ring).step_by(2).any(|k| is(x + a * k, y + b * k, hole))) {
+            let c = cell(&v.px[i as usize]);
+            for k in 0..27 {
+                has.insert([c[0] + k % 3 - 1, c[1] + k / 3 % 3 - 1, c[2] + k / 9 - 1]);
+            }
+        }
+    }
+    let odd: Vec<bool> = v.px.iter().map(|c| !has.contains(&cell(c))).collect();
+    // (single pixels are noise)
+    let out: Vec<bool> = (0..w * h)
+        .map(|i| taken[i as usize] || (-2..=2).map(|b| (-2..=2).filter(|a| is(i % w + a, i / w + b, &odd)).count()).sum::<usize>() > 8)
+        .collect();
+    let n = |m: &[bool]| m.iter().filter(|t| !**t).count();
+    if n(&out) > hole.iter().filter(|v| **v).count().max(200) { out } else { taken }
+}
+struct Level {
+    img: Img,
+    hole: Vec<bool>,
+    /// Middles of patches that have nothing of the hole.
+    free: Vec<bool>,
+}
+impl Level {
+    fn new(img: Img, hole: Vec<bool>, taken: &[bool]) -> Level {
+        let (w, h) = (img.w as i32, img.h as i32);
+        let free = (0..w * h)
+            .into_par_iter()
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                x >= R && y >= R && x < w - R && y < h - R && (-R..=R).all(|j| (-R..=R).all(|k| !taken[((y + j) * w + x + k) as usize]))
+            })
+            .collect();
+        Level { img, hole, free }
+    }
+    fn fits(&self, a: i32, b: i32) -> bool {
+        a >= 0 && b >= 0 && a < self.img.w as i32 && b < self.img.h as i32 && self.free[(b * self.img.w as i32 + a) as usize]
+    }
+}
+/// How far two patches differ; more than `most` is as good as any.
+pub fn apart(v: &Img, x: i32, y: i32, a: i32, b: i32, most: f32) -> f32 {
+    let mut s = 0.0;
+    for j in -R..=R {
+        for i in -R..=R {
+            let (p, q) = (v.at(x + i, y + j), v.at(a + i, b + j));
+            s += (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)
+        }
+        if s > most {
+            return s;
+        }
+    }
+    s
+}
+fn solve(img: &Img, hole: &[bool], taken: &[bool], seed: u64) -> Option<Vec<Option<[i16; 2]>>> {
+    // from fine to coarse, until the hole is small
+    let mut levels = vec![(img.clone(), hole.to_vec(), taken.to_vec())];
+    let thick = |hole: &[bool], w: usize| {
+        let rows = hole.chunks(w).map(|r| r.iter().filter(|v| **v).count()).max().unwrap_or(0);
+        rows.min((0..w).map(|x| hole.iter().skip(x).step_by(w).filter(|v| **v).count()).max().unwrap_or(0))
+    };
+    while levels.len() < 6 {
+        let (i, h, t) = &levels[levels.len() - 1];
+        if thick(h, i.w) <= 6 || i.w.min(i.h) < 4 * (2 * R as usize + 1) {
+            break;
+        }
+        let (img, gone) = i.half(h);
+        let out = i.half(t).1;
+        levels.push((img, gone, out))
+    }
+    let mut levels: Vec<Level> = levels.into_iter().map(|(i, h, t)| Level::new(i, h, &t)).collect();
+    while levels.last().is_some_and(|l| !l.free.iter().any(|v| *v)) {
+        levels.pop();
+    }
+    let mut rng = Rng::new(seed ^ 0x51ed);
+    let mut was: Option<(usize, Vec<[i32; 2]>)> = None;
+    let mut out = vec![];
+    for (n, l) in levels.iter_mut().enumerate().rev() {
+        let (w, h) = (l.img.w as i32, l.img.h as i32);
+        let free: Vec<i32> = (0..w * h).filter(|i| l.free[*i as usize]).collect();
+        if free.is_empty() {
+            return None;
+        }
+        let all: Vec<i32> = (0..w * h).filter(|i| l.hole[*i as usize]).collect();
+        // where every place is taken from
+        let mut f: Vec<[i32; 2]> = vec![[0; 2]; (w * h) as usize];
+        let any = |rng: &mut Rng| { let q = free[rng.below(free.len())]; [q % w, q / w] };
+        for i in &all {
+            let (x, y) = (i % w, i / w);
+            f[*i as usize] = match &was {
+                Some((pw, g)) => {
+                    let o = g[(y / 2) as usize * pw + (x / 2) as usize];
+                    let q = [x + o[0] * 2, y + o[1] * 2];
+                    if l.fits(q[0], q[1]) { q } else { any(&mut rng) }
+                }
+                None => any(&mut rng),
+            }
+        }
+        // the first guess: what is around spread into it, or what the coarser one says
+        if was.is_none() {
+            smear(&mut l.img, &l.hole)
+        } else {
+            vote(l, &all, &f)
+        }
+        let turns = if n + 1 == levels_len(&was, n) { 14 } else { 6 };
+        for turn in 0..turns {
+            let mut best: Vec<f32> = vec![f32::MAX; (w * h) as usize];
+            for i in &all {
+                let (x, y) = (i % w, i / w);
+                let q = f[*i as usize];
+                best[*i as usize] = apart(&l.img, x, y, q[0], q[1], f32::MAX)
+            }
+            for pass in 0..2 {
+                let back = (turn + pass) % 2 == 1;
+                let d = if back { 1 } else { -1 };
+                let mut one = |i: i32| {
+                    let (x, y) = (i % w, i / w);
+                    let k = i as usize;
+                    let mut test = |q: [i32; 2], f: &mut Vec<[i32; 2]>, best: &mut Vec<f32>| {
+                        if l.fits(q[0], q[1]) && q != f[k] {
+                            let c = apart(&l.img, x, y, q[0], q[1], best[k]);
+                            if c < best[k] {
+                                (best[k], f[k]) = (c, q)
+                            }
+                        }
+                    };
+                    for (a, b) in [(d, 0), (0, d)] {
+                        let (u, v) = (x + a, y + b);
+                        if u >= 0 && v >= 0 && u < w && v < h && l.hole[(v * w + u) as usize] {
+                            let q = f[(v * w + u) as usize];
+                            test([q[0] - a, q[1] - b], &mut f, &mut best)
+                        }
+                    }
+                    let mut r = w.max(h) as f64;
+                    while r >= 1.0 {
+                        let q = f[k];
+                        let s = |rng: &mut Rng| ((rng.unit() * 2.0 - 1.0) * r) as i32;
+                        let t = [q[0] + s(&mut rng), q[1] + s(&mut rng)];
+                        test(t, &mut f, &mut best);
+                        r *= 0.5
+                    }
+                };
+                if back { all.iter().rev().for_each(|i| one(*i)) } else { all.iter().for_each(|i| one(*i)) }
+            }
+            vote(l, &all, &f)
+        }
+        together(l, &all, &mut f, if n == 0 { 6 } else { 2 });
+        let ways: Vec<[i32; 2]> = (0..w * h).map(|i| if l.hole[i as usize] { [f[i as usize][0] - i % w, f[i as usize][1] - i / w] } else { [0; 2] }).collect();
+        if n == 0 {
+            out = (0..(w * h) as usize).map(|i| l.hole[i].then(|| ways[i].map(|v| v as i16))).collect();
+        }
+        was = Some((w as usize, ways))
+    }
+    (!out.is_empty()).then_some(out)
+}
+/// The number of the level that has none before it.
+fn levels_len(was: &Option<(usize, Vec<[i32; 2]>)>, n: usize) -> usize {
+    if was.is_none() { n + 1 } else { 0 }
+}
+/// What is around a hole, spread into it.
+fn smear(v: &mut Img, hole: &[bool]) {
+    let (w, h) = (v.w as i32, v.h as i32);
+    let mut known: Vec<bool> = hole.iter().map(|x| !x).collect();
+    while known.iter().any(|k| !k) {
+        let edge: Vec<(usize, [f32; 3])> = (0..w * h)
+            .filter(|i| !known[*i as usize])
+            .filter_map(|i| {
+                let (mut s, mut n) = ([0f32; 3], 0.0);
+                for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)] {
+                    let (x, y) = (i % w + a, i / w + b);
+                    if x >= 0 && y >= 0 && x < w && y < h && known[(y * w + x) as usize] {
+                        (0..3).for_each(|c| s[c] += v.px[(y * w + x) as usize][c]);
+                        n += 1.0
+                    }
+                }
+                (n > 0.0).then(|| (i as usize, s.map(|v| v / n)))
+            })
+            .collect();
+        if edge.is_empty() {
+            return;
+        }
+        for (i, c) in edge {
+            (v.px[i], known[i]) = (c, true)
+        }
+    }
+}
+/// Every place becomes what the patches over it say, those that fit better count more.
+fn vote(l: &mut Level, all: &[i32], f: &[[i32; 2]]) {
+    let (w, h) = (l.img.w as i32, l.img.h as i32);
+    let cost: Vec<f32> = all.par_iter().map(|i| { let q = f[*i as usize]; apart(&l.img, i % w, i / w, q[0], q[1], f32::MAX) }).collect();
+    let mut sorted = cost.clone();
+    sorted.sort_by(f32::total_cmp);
+    let sigma = sorted[sorted.len() * 3 / 4].max(1e-4);
+    let mut weight = vec![0f32; (w * h) as usize];
+    all.iter().zip(&cost).for_each(|(i, c)| weight[*i as usize] = (-c / (2.0 * sigma)).exp().max(1e-4));
+    let new: Vec<[f32; 3]> = all
+        .par_iter()
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            let (mut s, mut n) = ([0f32; 3], 0f32);
+            for j in -R..=R {
+                for k in -R..=R {
+                    let (a, b) = (x + k, y + j);
+                    if a < 0 || b < 0 || a >= w || b >= h || !l.hole[(b * w + a) as usize] {
+                        continue;
+                    }
+                    let q = f[(b * w + a) as usize];
+                    let g = weight[(b * w + a) as usize];
+                    let c = l.img.at(q[0] - k, q[1] - j);
+                    (0..3).for_each(|m| s[m] += c[m] * g);
+                    n += g
+                }
+            }
+            s.map(|v| v / n.max(1e-9))
+        })
+        .collect();
+    all.iter().zip(new).for_each(|(i, c)| l.img.px[*i as usize] = c)
+}
+/// Neighbours are copied from neighbours where that fits nearly as well: areas of one way, as few seams as possible.
+fn together(l: &Level, all: &[i32], f: &mut [[i32; 2]], turns: usize) {
+    let (w, h) = (l.img.w as i32, l.img.h as i32);
+    const NEAR: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)];
+    let mut costs: Vec<f32> = all.par_iter().map(|i| { let q = f[*i as usize]; apart(&l.img, i % w, i / w, q[0], q[1], f32::MAX) }).collect();
+    costs.sort_by(f32::total_cmp);
+    let seam = (costs[costs.len() / 2] * 0.35).max(2e-3);
+    for turn in 0..turns {
+        let mut one = |i: i32| {
+            let (x, y) = (i % w, i / w);
+            let way = |k: i32, f: &[[i32; 2]]| [f[k as usize][0] - k % w, f[k as usize][1] - k / w];
+            let around: Vec<[i32; 2]> = NEAR.iter().map(|(a, b)| (x + a, y + b)).filter(|(a, b)| *a >= 0 && *b >= 0 && *a < w && *b < h && l.hole[(b * w + a) as usize]).map(|(a, b)| way(b * w + a, f)).collect();
+            let own = way(i, f);
+            let mut tries = vec![own];
+            around.iter().for_each(|o| if !tries.contains(o) { tries.push(*o) });
+            let best = tries
+                .into_iter()
+                .filter(|o| l.fits(x + o[0], y + o[1]))
+                .map(|o| (apart(&l.img, x, y, x + o[0], y + o[1], f32::MAX) + seam * around.iter().filter(|n| **n != o).count() as f32, o))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, o)) = best {
+                f[i as usize] = [x + o[0], y + o[1]]
+            }
+        };
+        if turn % 2 == 0 { all.iter().for_each(|i| one(*i)) } else { all.iter().rev().for_each(|i| one(*i)) }
+    }
+}

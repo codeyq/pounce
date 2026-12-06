@@ -156,9 +156,9 @@ fn grades_become_one_cdl_where_they_are_one() {
     };
     let make = [
         // contrast about the grey of the space, and about a pivot; offset behind gain
-        vec![json!({"gain": [1.1, 1.0, 0.95, 1.0], "lift": [0.01, 0.0, -0.01, 0.0], "contrast": 1.25}), json!({"offset": [0.01, -0.02, 0.0, 0.0], "contrast": 0.9, "pivot": 0.4})],
+        vec![json!({"gain": [1.1, 1.0, 0.95, 1.0], "lift": [0.01, 0.0, -0.01, 0.0], "contrast": 25}), json!({"offset": [0.01, -0.02, 0.0, 0.0], "contrast": -10, "pivot": 0.4})],
         // a power in the last one, saturation behind it
-        vec![json!({"gain": [0.9, 1.0, 1.1, 1.0]}), json!({"gain": [1.2, 1.1, 1.0, 1.0], "gamma": [1.1, 1.0, 0.9, 1.0]}), json!({"saturation": 1.3}), json!({"saturation": 0.8})],
+        vec![json!({"gain": [0.9, 1.0, 1.1, 1.0]}), json!({"gain": [1.2, 1.1, 1.0, 1.0], "gamma": [1.1, 1.0, 0.9, 1.0]}), json!({"saturation": 30}), json!({"saturation": -20})],
     ];
     for (k, nodes) in make.iter().enumerate() {
         for n in nodes {
@@ -181,9 +181,9 @@ fn grades_become_one_cdl_where_they_are_one() {
 fn what_is_more_than_a_cdl_is_said() {
     for (what, nodes) in [
         ("other nodes", vec![json!({"gain": [1.1, 1.0, 1.0, 1.0], "gamma": [1.1, 1.0, 1.0, 1.0]}), json!({"gain": [1.1, 1.0, 1.0, 1.0]})]),
-        ("other nodes", vec![json!({"saturation": 0.5}), json!({"gain": [1.1, 1.0, 1.0, 1.0]})]),
+        ("other nodes", vec![json!({"saturation": -50}), json!({"gain": [1.1, 1.0, 1.0, 1.0]})]),
         ("offset wheel beside gamma", vec![json!({"gamma": [1.1, 1.0, 1.0, 1.0], "offset": [0.1, 0.0, 0.0, 0.0]})]),
-        ("Contrast", vec![json!({"gamma": [1.1, 1.0, 1.0, 1.0], "contrast": 1.2})]),
+        ("Contrast", vec![json!({"gamma": [1.1, 1.0, 1.0, 1.0], "contrast": 20})]),
         ("Exposure", vec![json!({"exposure": 0.5})]),
     ] {
         let r = Rig::new("more", 1);

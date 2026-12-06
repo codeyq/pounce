@@ -1,5 +1,5 @@
 //! WebVTT: cue settings, the standard classes, simple `::cue` styles, voices.
-use super::rich::{Look, Rich, hex_color, parse_color};
+use super::parts::{Look, Rich, hex_color, parse_color, pieces, report_runs};
 use super::{BOLD, Cue, CueList, clock, no_empty_lines, parse_clock, report_style, set, set_f, value};
 use crate::notes::Notes;
 use crate::text;
@@ -83,7 +83,7 @@ fn cue(block: &[&str], styles: &BTreeMap<String, Look>, list: &mut CueList, note
     }
     let mut c = Cue { start, end, ..Default::default() };
     settings(&b[cut..], &mut c.style, &at, notes);
-    c.text = payload(&block[1..].join("\n"), styles, &mut c, &at, notes);
+    payload(&block[1..].join("\n"), styles, &mut c, &at, notes);
     if c.text.is_empty() {
         notes.dropped("captions without text", &at);
         return;
@@ -141,7 +141,7 @@ fn unescape(s: &str) -> String {
         .replace("&#39;", "'")
         .replace("&amp;", "&")
 }
-fn payload(s: &str, styles: &BTreeMap<String, Look>, c: &mut Cue, at: &str, notes: &mut Notes) -> String {
+fn payload(s: &str, styles: &BTreeMap<String, Look>, c: &mut Cue, at: &str, notes: &mut Notes) {
     let mut rich = Rich::default();
     let mut stack: Vec<Look> = vec![];
     let mut look = Look::default();
@@ -195,7 +195,7 @@ fn payload(s: &str, styles: &BTreeMap<String, Look>, c: &mut Cue, at: &str, note
         notes.approximated("several speakers in one caption: the first is kept", at);
     }
     c.speaker = voices.into_iter().next().map(|v| unescape(&v)).unwrap_or_default();
-    rich.finish(&mut c.style, at, notes)
+    rich.finish(c)
 }
 /// `::cue { … }` and `::cue(.class) { … }`.
 fn css(s: &str, styles: &mut BTreeMap<String, Look>, notes: &mut Notes) {
@@ -228,6 +228,7 @@ fn css(s: &str, styles: &mut BTreeMap<String, Look>, notes: &mut Notes) {
 }
 pub(super) fn write(list: &CueList, plain: bool, notes: &mut Notes) -> String {
     report_style(list, if plain { &[] } else { &CARRIED }, notes);
+    report_runs(list, if plain { &[] } else { &["weight", "italic", "color", "underline"] }, notes);
     let mut out = String::from("WEBVTT");
     if !list.title.is_empty() {
         out.push_str(&format!(" - {}", list.title.replace(['\n', '\r'], " ").replace("-->", "→")));
@@ -236,7 +237,8 @@ pub(super) fn write(list: &CueList, plain: bool, notes: &mut Notes) -> String {
     // colors without a standard class get one of their own
     let mut own: Vec<String> = vec![];
     if !plain {
-        let colors = list.cues.iter().filter(|c| !c.style.is_default("color")).map(|c| hex_color(&value(&c.style, "color")));
+        let whole = list.cues.iter().filter(|c| !c.style.is_default("color")).map(|c| hex_color(&value(&c.style, "color")));
+        let colors = whole.chain(list.cues.iter().flat_map(|c| &c.runs).filter_map(|r| r.color.as_ref()).map(hex_color));
         for c in colors.filter(|c| CLASSES.iter().all(|k| k.1 != c)) {
             if !own.contains(&c) {
                 own.push(c);
@@ -262,7 +264,25 @@ pub(super) fn write(list: &CueList, plain: bool, notes: &mut Notes) -> String {
     for c in &list.cues {
         let s = &c.style;
         let mut head = format!("{} --> {}", clock(c.start, '.'), clock(c.end, '.'));
-        let mut text = no_empty_lines(&c.text, notes).replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let escaped = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let class = |hex: &str| CLASSES.iter().find(|k| k.1 == hex).map(|k| k.0.to_string()).or_else(|| own.iter().position(|o| o == hex).map(|i| format!("c{}", i + 1)));
+        let mut text = if plain || c.runs.is_empty() {
+            escaped(&no_empty_lines(&c.text, notes))
+        } else {
+            let piece = |(t, r): &(String, pn_model::rich::TextRun)| {
+                let mut t = escaped(t);
+                if let Some(class) = r.color.as_ref().and_then(|c| class(&hex_color(c))) {
+                    t = format!("<c.{class}>{t}</c>");
+                }
+                for (on, tag) in [(r.weight.is_some_and(|w| w >= BOLD), "b"), (r.italic == Some(true), "i"), (r.underline == Some(true), "u")] {
+                    if on {
+                        t = format!("<{tag}>{t}</{tag}>");
+                    }
+                }
+                t
+            };
+            no_empty_lines(&pieces(c).iter().map(piece).collect::<String>(), notes)
+        };
         if !plain {
             let pct = |v: f32| (v as f64 * 1e4).round() / 100.0;
             // colors and faces of all captions are in the style block, places are not
@@ -278,13 +298,7 @@ pub(super) fn write(list: &CueList, plain: bool, notes: &mut Notes) -> String {
                 _ => {}
             }
             if !s.is_default("color") {
-                let hex = hex_color(&value(s, "color"));
-                let class = CLASSES
-                    .iter()
-                    .find(|k| k.1 == hex)
-                    .map(|k| k.0.to_string())
-                    .or_else(|| own.iter().position(|o| *o == hex).map(|i| format!("c{}", i + 1)));
-                if let Some(class) = class {
+                if let Some(class) = class(&hex_color(&value(s, "color"))) {
                     text = format!("<c.{class}>{text}</c>");
                 }
             }

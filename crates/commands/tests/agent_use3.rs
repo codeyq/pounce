@@ -792,8 +792,8 @@ fn a_job_replaces_only_what_was_there_when_it_was_started() {
     for n in 0..10 {
         std::fs::write(frame(n), "an earlier render").unwrap();
     }
-    // one that is rendered first, and takes a while
-    ok(&app, "timeline", json!({"op": "create", "name": "long", "rate": "25", "size": [1920, 1080]}));
+    // one that is rendered first, and takes a while (small: its pictures would need 50 GB at 1920 × 1080, more than the disk may have free)
+    ok(&app, "timeline", json!({"op": "create", "name": "long", "rate": "25", "size": [640, 360]}));
     ok(&app, "subtitle", json!({"op": "add", "text": "long", "at": 0, "dur": 600}));
     std::fs::create_dir_all(at("first")).unwrap();
     let first = ok(&app, "render", add(&at("first/f.png"), "image_sequence", "long"))["job"].clone();

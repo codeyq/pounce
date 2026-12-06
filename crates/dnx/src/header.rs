@@ -14,6 +14,7 @@ pub(crate) struct Header {
     pub header_width: u32,
     pub bits: u8,
     pub is_444: bool,
+    pub is_420: bool,
     /// Macroblocks may be coded as YCbCr; without it 4:4:4 is RGB.
     pub act: bool,
     /// Two coding units, one for each field.
@@ -73,11 +74,9 @@ impl Header {
             return Err(Error::Unsupported("8 bit 4:4:4"));
         }
         // (SSC of coding control B, SMPTE ST 2019-1:2016 7.2.5: 01b is 4:2:0, of header version 3 and more)
-        if d[4] >= 3 && d[0x2c] >> 5 & 3 == 1 {
-            return Err(Error::Unsupported("4:2:0"));
-        }
+        let is_420 = d[4] >= 3 && d[0x2c] >> 5 & 3 == 1;
         let fields = d[5] & 2 != 0;
-        if fields && !cid.interlaced {
+        if fields && (!cid.interlaced || is_420) {
             return Err(Error::Unsupported("interlaced pictures with this compression id"));
         }
         let (mut height, header_width) = (be16(d, 0x18), be16(d, 0x1a));
@@ -107,6 +106,7 @@ impl Header {
             header_width,
             bits,
             is_444,
+            is_420,
             act: d[0x2c] & 1 != 0,
             fields,
             bottom_field: fields && d[5] & 1 != 0,
@@ -129,6 +129,7 @@ impl Header {
             _ => (2, 2),
         };
         let chroma = match (self.is_444, self.act) {
+            (false, _) if self.is_420 => Chroma::C420,
             (false, _) => Chroma::C422,
             (true, true) => Chroma::C444,
             (true, false) => Chroma::Rgb444,

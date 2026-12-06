@@ -51,7 +51,7 @@ fn shape(ui: &mut Ui, pic: &Pic, d: &Drawing) {
     let width = d.stroke(h).max(1.0);
     for l in d.lines(w, h) {
         let p: Vec<Vec2> = l.iter().map(|q| vec2(pic.rect.x + q[0], pic.rect.y + q[1])).collect();
-        ui.draw.polyline(&p, width + 2.0, Color::black(0.45), false);
+        ui.draw.polyline(&p, width + 2.0, veil(0.45), false);
         ui.draw.polyline(&p, width, c, false);
     }
 }

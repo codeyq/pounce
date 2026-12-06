@@ -2,8 +2,9 @@
 use pn_base::*;
 use pn_model::{MediaInfo, Sequence};
 
+/// A time code: whose frames it counts, whether it leaves out numbers, and what it shows at the beginning.
 #[derive(Copy, Clone, Debug, PartialEq)]
-pub(crate) struct Clock {
+pub struct Clock {
     pub rate: FrameRate,
     pub drop: bool,
     /// Label frame number of time zero.
@@ -16,8 +17,17 @@ impl Clock {
     pub fn of(s: &Sequence) -> Self {
         Clock::new(s.rate, s.drop_frame, s.rate.to_frame_round(s.start_tc))
     }
+    /// Another way of counting that shows the same at the beginning.
+    pub(crate) fn counted(self, rate: FrameRate, drop: bool) -> Self {
+        let drop = drop && can_drop(rate);
+        Clock::new(rate, drop, self.rate.same_timecode(self.start, self.drop, rate, drop).unwrap_or(self.start))
+    }
+    /// It keeps with the clock on the wall: whole frames a second, or numbers that are left out.
+    pub(crate) fn keeps(self) -> bool {
+        self.drop || !self.rate.is_ntsc()
+    }
     /// The source's own timecode, counted at `rate` (the timeline's) from the media start.
-    pub fn of_media(m: &MediaInfo, rate: FrameRate) -> Self {
+    pub(crate) fn of_media(m: &MediaInfo, rate: FrameRate) -> Self {
         let start = m.start_tc.unwrap_or(0);
         match m.tc_rate {
             Some(own) if own != rate => Clock::new(rate, false, convert_label(start, own, m.drop_frame, rate)),
@@ -25,7 +35,7 @@ impl Clock {
         }
     }
     /// Label of frame `n` after time zero, wrapped at midnight.
-    pub fn label(self, n: i64) -> String {
+    pub(crate) fn label(self, n: i64) -> String {
         self.rate.timecode((self.start + n).rem_euclid(day(self.rate, self.drop)), self.drop)
     }
 }

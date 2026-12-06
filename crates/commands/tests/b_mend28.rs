@@ -369,7 +369,9 @@ fn a_device_of_another_machine_sees_what_belongs_to_the_project() {
     // a name without a folder is one all the same
     let e = k.by(who, "media_browse", json!({"op": "list", "path": "src"})).unwrap_err();
     assert!(e.contains("not allowed"), "{e}");
-    assert!(k.ok(who, "media_browse", json!({"op": "volumes"}))["volumes"].as_array().unwrap().iter().all(|v| theirs.starts_with(v["path"].as_str().unwrap())));
+    // (the disks of this Mac are of this Mac, not of the project: judged-095ae249f-t 9, 10)
+    let e = k.by(who, "media_browse", json!({"op": "volumes"})).unwrap_err();
+    assert!(e.contains("tells of this Mac"), "{e}");
     // an agent of this Mac as before, and a device that was given files
     k.by("agent:robot", "media_browse", json!({"op": "list", "path": other})).unwrap();
     *k.away.0.lock() = vec![pad("1", &["read", "files"])];

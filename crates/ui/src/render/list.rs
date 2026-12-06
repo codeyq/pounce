@@ -290,6 +290,8 @@ pub struct Painter {
     pub(crate) words: Option<Vec<String>>,
     /// Text runs of the frame, recorded for `consistency_audit`.
     pub(crate) audit: Option<Vec<TextRun>>,
+    /// Icons too.
+    pub(crate) audit_icons: bool,
     /// Icon names that were asked for and do not exist.
     pub(crate) missing_icons: Vec<String>,
 }
@@ -305,6 +307,7 @@ pub(crate) struct TextRun {
     /// Instances of the layer recorded before the text.
     pub at: usize,
     pub size: f32,
+    pub icon: bool,
 }
 impl Painter {
     pub fn new() -> Painter {
@@ -332,6 +335,7 @@ impl Painter {
             tmp: vec![],
             words: None,
             audit: None,
+            audit_icons: false,
             missing_icons: vec![],
         }
     }

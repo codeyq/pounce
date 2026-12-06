@@ -28,7 +28,7 @@ fn below(p: &Project, bin: Id) -> BTreeSet<Id> {
 /// A project with the bin and what it needs. What lies in other bins here lies in this one there.
 pub(super) fn alone(p: &Project, bin: Id) -> Result<Project> {
     let root = p.bins.iter().find(|b| b.id == bin).with_context(|| format!("no bin:{bin}"))?;
-    ensure!(!root.trash, "the Trash is not exported");
+    ensure!(!root.trash, "the Trash is not saved to a file");
     let bins = below(p, bin);
     let own: Vec<Id> = p.sequences.values().filter(|s| bins.contains(&s.bin)).map(|s| s.id).collect();
     let comps: BTreeSet<Id> = p.comps.values().filter(|c| bins.contains(&c.bin)).map(|c| c.id).collect();
@@ -74,9 +74,10 @@ fn of_these(p: &Project, name: &str, bin: Id, bins: BTreeSet<Id>, own: Vec<Id>, 
         media.extend(needs::uses(p, &timelines.iter().copied().collect::<Vec<_>>()).into_keys());
     }
     media.extend(comps.iter().filter_map(|c| p.comp(*c)).flat_map(|c| c.sources().0));
-    // the sounds and the mattes beside them, and beside those
+    // the sounds, the mattes and the right eyes beside them, and beside those
     loop {
-        let with: Vec<Id> = media.iter().filter_map(|m| p.media.get(m)).flat_map(|m| m.synced.iter().map(|s| s.media).chain(m.mattes.iter().map(|a| a.media))).filter(|i| !media.contains(i)).collect();
+        let beside = |m: &MediaItem| m.synced.iter().map(|s| s.media).chain(m.mattes.iter().map(|a| a.media)).chain(m.decode.right_eye.map(|e| e.media)).collect::<Vec<_>>();
+        let with: Vec<Id> = media.iter().filter_map(|m| p.media.get(m)).flat_map(|m| beside(m)).filter(|i| !media.contains(i)).collect();
         if with.is_empty() {
             break;
         }

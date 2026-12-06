@@ -19,6 +19,10 @@ const NAMES: &[&str] = &[
     // ids, kinds and choices
     "id", "kind", "format", "uuid", "uid", "of", "space", "param", "fx", "generator", "shared", "method", "preset", "query", "working", "output", "drt", "gamut_limit", "broadcast_safe", "white", "sdr_to_hdr", "hdr_to_sdr", "lut_input", "lut_output", "color_space_override", "default_grade", "version", "color",
     "layout", "raw", "hash", "state", "ui", "vars", "source", "text", "link", "matches", "input", "track", "object", "field", "choices", "unit", "font", "group", "key", "value", "keys",
+    // a job of photos: how large (long, short …), how it is sharpened, where its watermark stands; the watermark is words or a picture by its path, as on renders
+    "within", "sharpen", "watermark_position", "watermark",
+    // a network by its id and the checksum of its numbers
+    "networks", "sha256",
     // trees of their own, in which every text is looked at by how it looks
     "recipes", "made", "def",
     // functions, and what is never in a file of a project
@@ -35,7 +39,7 @@ fn every_text_is_a_file_or_words() {
     let mut open = vec![];
     let mut n = 0;
     // what a project is made of
-    for f in ["model.rs", "records.rs", "comp.rs", "rich.rs", "story.rs", "transcript.rs", "mixing.rs", "own_spaces.rs", "camera_rules.rs", "vector.rs", "params.rs", "plugins.rs", "found_light.rs"] {
+    for f in ["model.rs", "records.rs", "comp.rs", "rich.rs", "story.rs", "transcript.rs", "seen.rs", "mixing.rs", "own_spaces.rs", "camera_rules.rs", "vector.rs", "params.rs", "plugins.rs", "found_light.rs"] {
         let text = src(f);
         let mut at = text.as_str();
         while let Some(i) = at.find("pub ") {

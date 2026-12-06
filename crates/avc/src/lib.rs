@@ -269,9 +269,8 @@ impl Stream {
         let mut report = Report { one_field: pictures.len() == 1 && pictures[0].field.is_some(), ..Report::default() };
         let only = pictures[0].field.filter(|_| report.one_field);
         let mut frame: Option<Arc<Frame>> = None;
-        if pictures.iter().flat_map(|p| &p.slices).all(|s| s.1.kind == Type::I) {
-            self.lacking = false;
-        }
+        // a frame stands alone, too, where its second field needs nothing but the first one (so begin the groups of XAVC Long and AVC-LongG)
+        let mut alone = true;
         for (k, c) in pictures.iter().enumerate() {
             let head = &c.slices[0].1;
             let second = k == 1;
@@ -280,11 +279,16 @@ impl Stream {
             if now.idr && !second {
                 self.dpb.begin();
             }
-            report.lacking |= self.lacking || self.dpb.short && c.slices.iter().any(|s| s.1.kind != Type::I);
             let lists: Vec<[Vec<Option<Ref>>; 2]> = c.slices.iter().map(|s| self.dpb.lists(&sps, &s.1, &now)).collect();
             let d = c.decode(&sps, &used, &lists, &now, true, threads);
             report.missing += d.report.missing;
             report.damaged += d.report.damaged;
+            let own = frame.as_ref().filter(|_| second).map(|f: &Arc<Frame>| f.id as i32);
+            let others = || d.motion.iter().any(|m| !m.intra && m.keys.iter().flatten().any(|k| *k >= 0 && Some(*k >> 2) != own));
+            if c.slices.iter().any(|s| s.1.kind != Type::I) && (own.is_none() || others()) {
+                alone = false;
+                report.lacking |= self.lacking || self.dpb.short;
+            }
             let next = match (c.field, &frame) {
                 (None, _) => Frame { planes: Arc::new(d.planes), motion: Arc::new(d.motion), apart: false, mixed: sps.adaptive, poc: now.poc, id: self.dpb.next_id() },
                 (Some(low), was) => {
@@ -311,6 +315,7 @@ impl Stream {
             self.dpb.keep(&sps, head, &now, next.clone(), second);
             frame = Some(next);
         }
+        self.lacking &= !alone;
         let frame = frame.ok_or(Error::NoPicture)?;
         let order = match only {
             Some(low) => frame.poc[usize::from(low)],

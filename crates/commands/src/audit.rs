@@ -255,10 +255,11 @@ mod tests {
         assert_eq!(l["calls"], 2, "{l}");
         let l = app.call(&Ctx::none(), "history", json!({"op": "log", "failed": true, "format": "full"})).unwrap().json;
         assert_eq!((l["calls"].as_u64(), l["entries"][0]["tool"].as_str()), (Some(1), Some("param_set")), "{l}");
-        // the same again, in an empty project
+        // the same again, in an empty project, each step by whoever made it (what an AI did is part of the project)
         let other = App::new(Engine::new());
-        for (tool, a) in steps(&all) {
-            other.call(&Ctx::none(), &tool, a).unwrap();
+        let who = all.iter().filter(|c| c.get("diff").is_some() && c.get("error").is_none()).map(|c| c["actor"].as_str().unwrap().to_string());
+        for ((tool, a), who) in steps(&all).into_iter().zip(who) {
+            other.call(&Ctx { actor: &who, ..Ctx::none() }, &tool, a).unwrap();
         }
         let hash = |app: &App| {
             let mut v = serde_json::to_value(&*app.engine.doc.snapshot()).unwrap();

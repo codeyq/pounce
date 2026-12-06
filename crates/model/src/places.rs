@@ -32,17 +32,25 @@ pub enum Place {
     LutFolder,
     /// Where a render goes: nothing is read there.
     Render,
+    /// Where a composition writes its pictures: the same.
+    Written,
+    /// A folder whose files are read where they lie: a digital cinema package that is added to, the master of a store package, a shot folder.
+    Package,
     /// A configuration of OpenColorIO.
     Config,
     /// Deep pictures of a composition: one file, or a run of numbered ones (# in its name).
     Deep,
-    /// A table, or a list of metadata: read when somebody asks for what it says.
+    /// A table, a list of metadata, the font of a package's subtitles: read when somebody asks for what it says.
     Data,
 }
 impl Place {
     /// Read when the project is opened or rendered.
     pub fn read(self) -> bool {
-        !matches!(self, Place::LutFolder | Place::Render)
+        !matches!(self, Place::LutFolder | Place::Render | Place::Written)
+    }
+    /// Where something is written: it need not be there before.
+    fn written(self) -> bool {
+        matches!(self, Place::Render | Place::Written)
     }
 }
 /// Something lies there.
@@ -191,6 +199,9 @@ fn graph(c: &mut Comp, see: &mut See) -> bool {
         if let Some(fx) = n.kind.strip_prefix("fx.") {
             hit |= file_of(fx, &mut n.params, see);
         }
+        if n.kind == "saver" {
+            hit |= param(&mut n.params, "path", Place::Written, see);
+        }
         if n.kind == "deep.read" {
             hit |= param(&mut n.params, "path", Place::Deep, see);
         }
@@ -313,11 +324,15 @@ fn each(p: &mut Project, see: &mut See) {
     for d in &mut p.lut_dirs {
         text(Place::LutFolder, d, see);
     }
+    for d in &mut p.folders.shots {
+        text(Place::Package, d, see);
+    }
     for j in p.queue.iter_mut().chain([&mut p.draft]) {
         param(&mut j.params, "location", Place::Render, see);
         param(&mut j.params, "cover", Place::Picture, see);
         param_path(&mut j.params, "watermark", Place::Picture, see);
-        param(&mut j.params, "dynamic_hdr_file", Place::Data, see);
+        ["dynamic_hdr_file", "subtitle_font"].into_iter().for_each(|n| _ = param(&mut j.params, n, Place::Data, see));
+        ["base_package", "master_package"].into_iter().for_each(|n| _ = param(&mut j.params, n, Place::Package, see));
     }
     burn(&mut p.burn, see);
     if let Some(n) = path_or_word(Place::Config, &p.color.ocio, see) {
@@ -363,7 +378,10 @@ pub fn folder(p: &Project, f: &str) -> Option<PathBuf> {
         return None;
     }
     if f.starts_with(['/', '~']) {
-        return Some(abs_path(f));
+        let at = abs_path(f);
+        // (its volume may have another name now)
+        let moved = if at.exists() { None } else { rules().find(Place::Render, &at.to_string_lossy()) };
+        return Some(moved.map_or(at, PathBuf::from));
     }
     let base = Path::new(&p.path).parent().filter(|d| !d.as_os_str().is_empty())?;
     Some(abs_path(&base.join(f).to_string_lossy()))
@@ -424,15 +442,19 @@ pub(crate) fn settle(p: &mut Project, file: &str, base: Option<&Path>) {
     let fresh = p.up_to_date();
     visit(p, &mut |k, s| {
         let here = |r: &str| base.map(|b| abs_path(&b.join(r).to_string_lossy()));
+        // (a person may have written it so: it was never a name in the project's folder)
+        if s.starts_with('~') && matches!(k, Place::Written | Place::Package) {
+            return None;
+        }
         if !s.starts_with('/') {
             // "~" is nobody's folder in a file that travels
             return here(s).map(|x| x.to_string_lossy().into_owned());
         }
-        if !k.read() || there(k, s) {
+        if there(k, s) {
             return None;
         }
-        let cand = noted.get(s).and_then(Value::as_str).and_then(here).into_iter().chain(rules.map(s));
-        cand.into_iter().map(|c| c.to_string_lossy().into_owned()).find(|c| there(k, c))
+        let beside = noted.get(s).and_then(Value::as_str).and_then(here).map(|c| c.to_string_lossy().into_owned()).filter(|c| there(k, c));
+        beside.or_else(|| rules.find(k, s))
     });
     p.renew(&fresh);
 }
@@ -461,13 +483,28 @@ impl Rules {
     /// Where a path could be now: the most exact rule first. A name is the same in both forms of Unicode (as it is typed, and as HFS+ and shares give it back) and
     /// in capital letters, as it is for the system.
     pub fn map(&self, path: &str) -> Vec<PathBuf> {
-        let mut v: Vec<((usize, bool), PathBuf)> = vec![];
+        self.all(path).into_iter().map(|x| x.1).collect()
+    }
+    /// Where a rule finds something. What is written somewhere need not be there: it goes where its volume is, when that is not where it was.
+    pub fn find(&self, k: Place, path: &str) -> Option<String> {
+        let v = self.all(path).into_iter();
+        let there = |t: &PathBuf| there(k, &t.to_string_lossy());
+        let t = match k.written() {
+            true => v.filter(|x| !x.0.exists() && Path::new(x.2).exists()).map(|x| x.1).next(),
+            false => v.map(|x| x.1).find(there),
+        };
+        t.map(|t| t.to_string_lossy().into_owned())
+    }
+    /// What each rule is about, as the path has it, where the path leads then, and where it all is now.
+    fn all(&self, path: &str) -> Vec<(PathBuf, PathBuf, &str)> {
+        let mut v: Vec<((usize, bool), (PathBuf, PathBuf, &str))> = vec![];
         for r in &self.map {
             let (from, all): (Vec<_>, Vec<_>) = (Path::new(&r.from).components().collect(), Path::new(path).components().collect());
             let name = |c: &std::path::Component| alike(&c.as_os_str().to_string_lossy());
             if from.len() <= all.len() && from.iter().zip(&all).all(|(a, b)| a == b || name(a) == name(b)) {
                 let rest: PathBuf = all[from.len()..].iter().collect();
-                v.push(((from.len(), all.starts_with(&from)), if rest.as_os_str().is_empty() { PathBuf::from(&r.to) } else { Path::new(&r.to).join(rest) }));
+                let now = if rest.as_os_str().is_empty() { PathBuf::from(&r.to) } else { Path::new(&r.to).join(rest) };
+                v.push(((from.len(), all.starts_with(&from)), (all[..from.len()].iter().collect(), now, &r.to)));
             }
         }
         v.sort_by_key(|x| std::cmp::Reverse(x.0));

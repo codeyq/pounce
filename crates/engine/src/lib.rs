@@ -2,6 +2,7 @@
 pub mod adaptive;
 pub mod analysis;
 pub mod angles;
+mod asleep;
 pub mod background;
 pub mod burnin;
 pub mod drawn;
@@ -18,12 +19,16 @@ pub mod needs;
 pub mod unheard;
 pub mod numbers;
 pub mod copies;
+pub mod cinema;
 pub mod clones;
+pub mod second;
 pub mod code;
 pub mod damage;
 pub mod disks;
+pub mod farm;
 pub mod frames;
 pub mod hash;
+pub mod health;
 pub mod import;
 pub mod ingest;
 pub mod ingest_presets;
@@ -64,6 +69,8 @@ pub mod capture;
 pub mod takes;
 pub mod thumbs;
 pub mod library;
+pub mod live;
+pub mod live_in;
 pub mod variables;
 pub mod versions;
 pub mod watched;
@@ -98,6 +105,8 @@ pub fn shutdown_all(keep: bool) {
         x.shutdown(LET_GO);
     }
 }
+/// How long whoever leaves waits for a recording to end: longer than it takes to give up an encoder that does not answer.
+pub const RECORDED: Duration = Duration::from_secs(30);
 pub struct Engine {
     pub doc: Arc<Document>,
     pub frames: Arc<frames::FrameServer>,
@@ -114,6 +123,10 @@ pub struct Engine {
     /// Keys that play sounds of the pool.
     pub foley: foley::Foley,
     pub capture: capture::Capture,
+    /// The picture and the sound for people elsewhere.
+    pub live: live::Live,
+    /// A live input that is graded.
+    pub live_in: live_in::LiveIn,
     pub thumbs: Arc<thumbs::Thumbs>,
     pub files: files::Files,
     pub looks: looks::Looks,
@@ -122,6 +135,8 @@ pub struct Engine {
     /// Everything that works in the background.
     pub background: Arc<background::Background>,
     pub luts: luts::Luts,
+    /// What is wrong with this Mac right now.
+    pub health: Arc<health::Health>,
     /// Folders whose new files are imported.
     pub watched: watched::Watched,
 }
@@ -171,6 +186,10 @@ pub(crate) fn whole(p: &Project, lacks: &[frames::FrameFault], complete: bool) -
     };
     bail!("no picture: '{name}' (clip:{}) is {}: {}{more}", f.clip, f.fault.word(), f.text)
 }
+/// A picture that the GPU did not draw because the system began it anew is drawn once more (a render does the same).
+fn anew<T>(f: impl FnMut() -> Result<T>) -> Result<T> {
+    pn_gpu::lost::retried(&|| false, f)
+}
 impl Drop for Engine {
     /// The thread of a player that rests looks up once a minute, and has the player and the pictures it keeps ready until then: it ends now. So do the threads of
     /// the cache, whatever they are at.
@@ -201,6 +220,8 @@ impl Engine {
         pn_model::serialize::on_saved(carry::folder::saved);
         // what files of before say of documents in grey that look otherwise now
         pn_model::older::on_grey(pn_media::grey_by_profile);
+        // and of DNG files that hold a tone curve, which they keep
+        pn_model::older::on_curve(pn_color::dcp::holds_curve);
         let doc = Arc::new(doc);
         let frames = Arc::new(frames::FrameServer::default());
         let sound = Arc::new(sound::Sound::default());
@@ -215,14 +236,16 @@ impl Engine {
         exporter.set_kept(&cache);
         exporter.set_mix(sound.mix_factory());
         exporter.set_assets(sound.assets.clone());
-        let playback = player();
+        let (playback, source) = (player(), player());
         let engine = Arc::new(Engine {
             voice: takes::VoiceOver::new(doc.clone(), sound.clone(), playback.clone()),
             chase: chase::Chaser::default(),
             foley: foley::Foley::new(doc.clone(), sound.clone(), playback.clone()),
             capture: capture::Capture::new(doc.clone(), sound.clone()),
+            live_in: live_in::LiveIn::new(frames.clone(), [playback.clone(), source.clone()], sound.clone()),
+            live: live::Live::new([playback.clone(), source.clone()], sound.clone(), exporter.clone()),
             playback,
-            source: player(),
+            source,
             exporter,
             sound: sound.clone(),
             thumbs: Arc::new(thumbs::Thumbs::default()),
@@ -231,6 +254,7 @@ impl Engine {
             cache,
             background,
             luts: luts::Luts::default(),
+            health: Arc::default(),
             watched: watched::Watched::default(),
             doc,
             frames,
@@ -238,6 +262,7 @@ impl Engine {
         engine.playback.set_cache(engine.cache.clone());
         background::connect(&engine);
         proxies::connect(&engine);
+        health::connect(&engine);
         let mut live = LIVE.lock();
         live.retain(|l| l.0.strong_count() + l.1.strong_count() > 0);
         live.push((Arc::downgrade(&engine), Arc::downgrade(&engine.exporter)));
@@ -273,6 +298,8 @@ impl Engine {
     }
     /// Ends everything this engine does; nothing new starts afterwards. Safe to call twice.
     pub fn shutdown(&self, keep: bool) {
+        self.live.stop(None);
+        self.live_in.stop();
         self.exporter.close();
         self.background.shutdown();
         self.cache.shutdown();
@@ -290,6 +317,19 @@ impl Engine {
         self.doc.end_undo();
         self.doc.unlock();
     }
+    /// A voice, a screen or a camera is recorded.
+    pub fn recording(&self) -> bool {
+        self.voice.busy() || self.capture.busy()
+    }
+    /// It ends as Stop ends it, and nobody is waited for: it is in the project, and its file whole, when `recording` says no more.
+    pub fn end_recording(&self) {
+        if self.voice.busy() {
+            self.voice.let_go()
+        }
+        if self.capture.busy() {
+            self.capture.let_go()
+        }
+    }
     pub fn project(&self) -> ProjectRef {
         self.doc.snapshot()
     }
@@ -306,7 +346,7 @@ impl Engine {
         let plan = Plan::build(&p, seq, seq.rate.snap_down(t), o);
         let set = self.frames.collect(&plan);
         let lookup = self.frames.lookup(&set);
-        let (img, info) = render_image(&gpu().background, &plan, &lookup)?;
+        let (img, info) = anew(|| render_image(&gpu().background, &plan, &lookup))?;
         if !info.complete {
             logw!("engine", "frame at {} rendered with missing media", t.clock())
         }
@@ -322,15 +362,27 @@ impl Engine {
     }
     /// The same, of which only a part is wanted (left, top, width, height in pixels of it).
     pub fn picture_part(&self, plan: &Plan, format: pn_gpu::Fmt, part: [u32; 4]) -> Result<Picture> {
-        let (t, info, lacks) = self.texture(plan, format)?;
-        let image = read_part(&gpu().background, &t, space_of(plan), part)?;
+        let (image, info, lacks) = anew(|| {
+            let (t, info, lacks) = self.texture(plan, format)?;
+            Ok((read_part(&gpu().background, &t, space_of(plan), part)?, info, lacks))
+        })?;
         Ok(Picture { image, info, lacks, behind: reached::behind_at(&plan.project, &plan.seq, plan.t), shapes: reached::shapes_at(&plan.project, &plan.seq, plan.t), project: plan.project.clone() })
     }
     /// The same for who needs some rows at a time: `take` gets the number of the first one, and their pixels.
     pub fn picture_rows(&self, plan: &Plan, format: pn_gpu::Fmt, part: [u32; 4], take: &mut dyn FnMut(usize, &[[f32; 4]])) -> Result<(RenderInfo, Vec<frames::FrameFault>)> {
-        let (t, info, lacks) = self.texture(plan, format)?;
-        read_rows(&gpu().background, &t, part, take)?;
-        Ok((info, lacks))
+        let mut next = 0;
+        anew(|| {
+            let (t, info, lacks) = self.texture(plan, format)?;
+            // (a picture is the same the second time: rows that were taken are not given again)
+            let mut give = |from: usize, px: &[[f32; 4]]| {
+                if from >= next {
+                    take(from, px);
+                    next = from + 1
+                }
+            };
+            read_rows(&gpu().background, &t, part, &mut give)?;
+            Ok((info, lacks))
+        })
     }
     fn texture(&self, plan: &Plan, format: pn_gpu::Fmt) -> Result<(pn_gpu::Tex, RenderInfo, Vec<frames::FrameFault>)> {
         // a photo for a file is developed for this: neither it nor the engine that made it waits to be looked at again

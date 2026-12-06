@@ -118,9 +118,9 @@ impl Shared {
     }
 }
 impl Queue {
-    /// The `id<MTLCommandQueue>`, for code of others that asks for one. Valid while the queue lives.
+    /// The `id<MTLCommandQueue>`, for code of others that asks for one. Valid while this lives, also when another one has taken its place.
     pub fn metal(&self) -> *mut c_void {
-        Retained::as_ptr(&self.q) as *mut c_void
+        Retained::as_ptr(&self.raw()) as *mut c_void
     }
 }
 #[cfg(test)]

@@ -130,6 +130,8 @@ pub struct ViewerParams {
     pub alpha_checker: bool,
     /// Draw the line of a wipe (the app draws its own handle instead).
     pub split_line: bool,
+    /// The picture stands for one with more pixels that is being made: however large it is seen, its pixels are no squares.
+    pub soft: bool,
     /// Target pixels per point (stripe and checker sizes).
     pub scale_factor: f32,
     /// Video levels: this display gets its codes 16 to 235 of 255 for what would be its 0 to 255.
@@ -192,6 +194,7 @@ impl ViewerParams {
             mask: None,
             alpha_checker: false,
             split_line: true,
+            soft: false,
             scale_factor: 1.0,
             video: None,
             lut: None,
@@ -385,7 +388,7 @@ impl Viewer {
         self.slots[0].scaled.as_ref().map(|s| &s.out)
     }
     /// Texture to sample and how, for one picture.
-    fn resample(&mut self, slot: usize, cmd: &mut Cmd, q: &Queue, s: &Source, rect: [f32; 4], clip: [i32; 4]) -> Result<(Tex, VwSrc)> {
+    fn resample(&mut self, slot: usize, cmd: &mut Cmd, q: &Queue, s: &Source, rect: [f32; 4], clip: [i32; 4], soft: bool) -> Result<(Tex, VwSrc)> {
         let (sw, sh) = (s.tex.width(), s.tex.height());
         let (kx, ky) = (rect[2] / sw as f32, rect[3] / sh as f32);
         let peak = s.rendering.peak.clamp(100.0, 10000.0);
@@ -405,7 +408,7 @@ impl Viewer {
         };
         let aligned = |v: f32| (v - v.round()).abs() < 1e-3;
         let one = (kx - 1.0).abs() < 1e-4 && (ky - 1.0).abs() < 1e-4 && aligned(rect[0]) && aligned(rect[1]);
-        if one || (kx >= 3.999 && ky >= 3.999) {
+        if one || (kx >= 3.999 && ky >= 3.999 && !soft) {
             u.mode[0] = 2;
             return Ok((s.tex.clone(), u));
         }
@@ -512,12 +515,12 @@ impl Viewer {
         u.a.mode[0] = 2;
         u.b.mode[0] = 2;
         if !hidden(areas[0]) {
-            (t[0], u.a) = self.resample(0, cmd, q, src, rects[0], areas[0])?;
+            (t[0], u.a) = self.resample(0, cmd, q, src, rects[0], areas[0], p.soft)?;
             u.a.to_layer = src.space.gamut.to(to).msl();
         }
         match (still, compare) {
             (Some(s), c) if c != Compare::Off && !hidden(areas[1]) => {
-                (t[1], u.b) = self.resample(1, cmd, q, s, rects[1], areas[1])?;
+                (t[1], u.b) = self.resample(1, cmd, q, s, rects[1], areas[1], p.soft)?;
                 u.b.to_layer = s.space.gamut.to(to).msl();
             }
             _ => {

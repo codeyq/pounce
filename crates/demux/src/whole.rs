@@ -3,7 +3,7 @@
 //! Sources: ISO/IEC 14496-12 §4.2 (boxes); RIFF (Multimedia Programming Interface and Data Specifications 1.0), EBU Tech 3306 (RF64); AIFF 1.3; FLAC, RFC 9639 §8 to §10;
 //! Matroska, RFC 9559 and EBML, RFC 8794; JPEG, ITU-T T.81 B.1; PNG §5; TIFF 6.0; DPX, SMPTE ST 268; Cineon 4.5; MXF, SMPTE ST 377-1 §7; CAF, Apple Core Audio Format
 //! Specification 1.0; Ogg, RFC 3533 §6; GIF89a (CompuServe, 1990) §12 to §27; OpenEXR, "OpenEXR File Layout"; Truevision TGA File Format Specification 2.0; MPEG-2 systems,
-//! ISO/IEC 13818-1 §2.4.3 and §2.5.3; ADTS, ISO/IEC 13818-7 §6.2; JPEG 2000, ITU-T T.800 A.4 and I.
+//! ISO/IEC 13818-1 §2.4.3 and §2.5.3; camera RAW of Fujifilm and Olympus, as files of them are (the lengths add up to the file); ADTS, ISO/IEC 13818-7 §6.2; JPEG 2000, ITU-T T.800 A.4 and I.
 use crate::{Kind, Reader};
 use std::path::Path;
 
@@ -39,8 +39,15 @@ pub fn whole(p: &Path) -> Option<bool> {
     if is(0, b"\x89PNG\r\n\x1a\n") {
         return Some(png(&r));
     }
-    if is(0, b"II*\0") || is(0, b"MM\0*") {
-        return tiff(&r, is(0, b"II"));
+    // (camera RAW of Olympus is the same with letters of its own in place of 42)
+    if is(0, b"II*\0") || is(0, b"MM\0*") || is(0, b"IIRO") || is(0, b"IIRS") || is(0, b"MMOR") {
+        return tiff(&r, is(0, b"II"), &mut vec![]);
+    }
+    // camera RAW of Fujifilm: where its picture, its list and its pixels lie, and how long they are
+    if is(0, b"FUJIFILMCCD-RAW") {
+        let d = r.read_some(84, 24);
+        let int = |k: usize| d.get(k * 4..k * 4 + 4).map(|b| b.iter().fold(0u64, |x, y| x << 8 | *y as u64));
+        return Some((0..3).all(|k| matches!((int(k * 2), int(k * 2 + 1)), (Some(at), Some(n)) if at + n <= r.len)));
     }
     if is(0, b"SDPX") {
         return size(be(16, 4)?, &r);
@@ -110,6 +117,14 @@ pub fn written(p: &Path, holes: bool) -> Option<bool> {
     if ends && !holes {
         return Some(true);
     }
+    // (camera RAW and TIFF say where their pixels lie: the last of them, in a file that ends with noughts, that ends with 4 KB of noughts itself was not
+    // written to its end yet; what is coded never does, and a sensor has noise. With holes on the disk, any of them)
+    if let Some(mut pieces) = raw_pieces(&r).filter(|v| !v.is_empty()) {
+        let none = |&(at, n): &(u64, u64)| r.read_some(at + n - n.min(4096), n.min(4096) as usize).iter().all(|b| *b == 0);
+        pieces.sort_by_key(|(at, n)| at + n);
+        let last = pieces.split_off(pieces.len() - 1);
+        return Some(!last.iter().chain(pieces.iter().filter(|_| holes)).any(none));
+    }
     let c = crate::open(p).ok();
     let of = |k: Kind| c.iter().flat_map(|c| &c.tracks).filter(move |t| t.kind == k).flat_map(|t| t.samples.iter().map(|s| (s.offset, s.size))).filter(|s| s.1 > 0);
     let pictures: Vec<(u64, u32)> = of(Kind::Video).collect();
@@ -127,6 +142,22 @@ pub fn written(p: &Path, holes: bool) -> Option<bool> {
     pictures.sort_unstable();
     let some = |s: &(u64, u32)| r.read_some(s.0, (s.1 as usize).min(64)).iter().any(|b| *b != 0);
     Some(pictures.iter().step_by(step).chain(pictures.last()).all(some))
+}
+/// Where the pictures of a TIFF or a camera RAW lie (strips, tiles, previews; the pixels of Fujifilm), when it is one.
+fn raw_pieces(r: &Reader) -> Option<Vec<(u64, u64)>> {
+    let h = r.read_some(0, 108);
+    let is = |a: usize, b: &[u8]| h.get(a..a + b.len()) == Some(b);
+    let mut v = vec![];
+    if is(0, b"II*\0") || is(0, b"MM\0*") || is(0, b"IIRO") || is(0, b"IIRS") || is(0, b"MMOR") {
+        tiff(r, is(0, b"II"), &mut v)?;
+    } else if is(0, b"FUJIFILMCCD-RAW") {
+        let int = |k: usize| h.get(84 + k * 4..88 + k * 4).map(|b| b.iter().fold(0u64, |x, y| x << 8 | *y as u64));
+        v = (0..3).filter_map(|k| Some((int(k * 2)?, int(k * 2 + 1)?))).collect();
+    } else {
+        return None;
+    }
+    v.retain(|(at, n)| *n > 0 && at + n <= r.len);
+    Some(v)
 }
 /// Chunks one after the other, whose sizes do not count their heads; that of the sound may be unknown.
 fn caf(r: &Reader) -> Option<bool> {
@@ -562,7 +593,7 @@ fn png(r: &Reader) -> bool {
     false
 }
 /// The lists of its pictures (those inside of others too: the raw one of a DNG is in one), and the strips, tiles and previews that they name.
-fn tiff(r: &Reader, small: bool) -> Option<bool> {
+fn tiff(r: &Reader, small: bool, pieces: &mut Vec<(u64, u64)>) -> Option<bool> {
     let num = |b: &[u8]| if small { b.iter().rev().fold(0u64, |x, y| x << 8 | *y as u64) } else { b.iter().fold(0u64, |x, y| x << 8 | *y as u64) };
     let mut todo = vec![num(r.read_some(4, 4).get(..4)?)];
     let mut seen = std::collections::HashSet::new();
@@ -599,9 +630,10 @@ fn tiff(r: &Reader, small: bool) -> Option<bool> {
                 _ => todo.extend(v),
             }
         }
-        if [strips, tiles, preview].iter().any(|(from, len)| from.iter().zip(len).any(|(a, n)| a + n > r.len)) {
+        if [&strips, &tiles, &preview].iter().any(|(from, len)| from.iter().zip(len).any(|(a, n)| a + n > r.len)) {
             return Some(false);
         }
+        pieces.extend([strips, tiles, preview].into_iter().flat_map(|(from, len)| from.into_iter().zip(len)));
     }
     Some(true)
 }
@@ -682,6 +714,25 @@ mod tests {
         assert_eq!((written(&p, false), written(&p, true)), (None, None));
         let _ = (std::fs::remove_file(p), std::fs::remove_file(file("w1.bin", &d)));
     }
+    /// A camera RAW whose room is there and whose last strip is noughts was not written yet; written to its end, it was.
+    #[test]
+    fn a_raw_whose_pixels_are_not_there_yet() {
+        let mut tif = b"II*\0\x08\0\0\0\x02\0".to_vec();
+        for (tag, v) in [(273u16, 100u32), (279, 400_000)] {
+            tif.extend(tag.to_le_bytes());
+            tif.extend(4u16.to_le_bytes());
+            tif.extend(1u32.to_le_bytes());
+            tif.extend(v.to_le_bytes())
+        }
+        tif.extend([0; 4]);
+        tif.resize(100, 0);
+        tif.extend((0..400_000u32).map(|i| (i % 251) as u8 | 1));
+        let mut room = tif.clone();
+        room[250_000..].fill(0);
+        let (p, q) = (file("r1.dng", &tif), file("r2.dng", &room));
+        assert_eq!((written(&p, false), written(&q, false), whole(&q)), (Some(true), Some(false), Some(true)));
+        let _ = (std::fs::remove_file(p), std::fs::remove_file(q));
+    }
     /// Every length of a small file of each kind: whole only when it is there to its end; and no length of damaged ones panics.
     #[test]
     fn only_what_is_there_to_its_end() {
@@ -704,6 +755,10 @@ mod tests {
         // (no list behind this one)
         tif.extend([0; 4]);
         tif.resize(70, 9);
+        let orf = [&b"IIRO"[..], &tif[4..]].concat();
+        let mut raf = [&b"FUJIFILMCCD-RAW "[..], &[7; 68]].concat();
+        [120u32, 30, 150, 20, 170, 50].iter().for_each(|v| raf.extend(v.to_be_bytes()));
+        raf.resize(220, 9);
         let all = [
             ("mp4", [bx(b"ftyp", 8), bx(b"moov", 30), bx(b"mdat", 50)].concat()),
             ("mov", [bx(b"wide", 8), bx(b"mdat", 50), bx(b"moov", 30)].concat()),
@@ -715,6 +770,8 @@ mod tests {
             ("png", png),
             ("dpx", dpx),
             ("tif", tif),
+            ("orf", orf),
+            ("raf", raf),
             ("caf", [&b"caff\0\x01\0\0desc"[..], &32u64.to_be_bytes(), &[1; 32], b"data", &40u64.to_be_bytes(), &[5; 40]].concat()),
             ("gif", [&b"GIF89a\x04\0\x04\0\x80\0\0"[..], &[1; 6], &[0x21, 0xf9, 4, 0, 1, 0, 0, 0], &[0x2c, 0, 0, 0, 0, 4, 0, 4, 0, 0, 2, 3, 9, 9, 9, 2, 7, 7, 0], &[0x3b]].concat()),
             ("exr", exr_of(false)),

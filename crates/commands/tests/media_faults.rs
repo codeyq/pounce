@@ -1104,6 +1104,8 @@ const READ: &[&str] = &[
     "report",
     "immersive",
     "photo",
+    // (upload: a picture of the movie for the cover)
+    "deliver",
 ];
 const DO_NOT: &[&str] = &[
     "device",
@@ -1219,6 +1221,8 @@ const DO_NOT: &[&str] = &[
     "comp",
     "link",
     "generator",
+    // (networks: files of their packages)
+    "model",
 ];
 /// No number anywhere in an answer about a picture that is not there.
 fn stats(v: &Value) -> bool {

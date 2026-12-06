@@ -397,3 +397,16 @@ fn there_is_no_switch_for_what_is_not_there() {
     let l = labels(&r);
     assert!(l.iter().any(|x| x == "Not in this version") && l.iter().any(|x| x.starts_with("Scripts: what you have is kept")), "{l:?}");
 }
+/// The photo library of the system is the person's (b-prep): an agent that operates the interface with their leave does not open it, and is told so; they do.
+#[test]
+fn the_photo_library_is_the_persons() {
+    let mut r = Rig::new();
+    let asked = |r: &mut Rig| r.h.platform().log.iter().filter(|l| *l == "pick_photos").count();
+    let o = r.hand(json!({"op": "command", "id": "media.photos"}));
+    assert!(format!("{o:?}").contains("photo library is the person's"), "{o:?}");
+    assert_eq!(asked(&mut r), 0);
+    r.pause();
+    r.h.ui.run("media.photos");
+    r.settle();
+    assert_eq!(asked(&mut r), 1);
+}

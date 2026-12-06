@@ -9,9 +9,9 @@ macro_rules! theme {
     ($( $(#[$m:meta])* $name:ident = $val:expr ),* $(,)?) => {
         /// All colors of the interface. Get one with `Theme::get`; `ui.theme` holds the current one.
         #[derive(Clone, Debug, PartialEq)]
-        pub struct Theme { $( $(#[$m])* pub $name: Color, )* }
+        pub struct Theme { pub opts: ThemeOpts, $( $(#[$m])* pub $name: Color, )* }
         impl Theme {
-            fn base() -> Theme { Theme { $( $name: $val, )* } }
+            fn base() -> Theme { Theme { opts: ThemeOpts::default(), $( $name: $val, )* } }
             /// (token name with underscores, color) of every token.
             pub fn tokens(&self) -> Vec<(&'static str, Color)> { vec![ $( (stringify!($name), self.$name), )* ] }
         }
@@ -23,6 +23,8 @@ theme! {
     bg_scope = rgb(0x0A0A0A),
     bg_app = rgb(0x0E0E0E),
     bg_well = rgb(0x141414),
+    /// Where nothing is: around tracks, behind strips. (In the dark it is a well.)
+    bg_void = rgb(0x141414),
     bg_surround = rgb(0x161616),
     bg_pressed = rgb(0x181818),
     bg_lane = rgb(0x1A1A1A),
@@ -109,6 +111,8 @@ theme! {
     scrim = rgba(0x000000, 0.5),
     plate = rgba(0x000000, 0.6),
     plate_drag = rgba(0x000000, 0.75),
+    /// Beside a line that crosses everything (the playhead).
+    casing = rgba(0x000000, 0.5),
     swatch_edge = rgba(0xFFFFFF, 0.1),
     checker_0 = rgb(0x767676),
     checker_1 = rgb(0x595959),
@@ -140,29 +144,37 @@ pub struct LabelColor {
     pub id: &'static str,
     pub zh: &'static str,
     pub en: &'static str,
-    pub chip: Color,
+    chip: Color,
+    /// Dark on light: 3:1 on a row under the pointer.
+    ink: Color,
     pub head: Color,
 }
-const fn lab(id: &'static str, zh: &'static str, en: &'static str, c: u32, h: u32) -> LabelColor {
-    LabelColor { id, zh, en, chip: rgb(c), head: rgb(h) }
+impl LabelColor {
+    /// Of swatches, markers and stripes.
+    pub fn chip(&self, t: &Theme) -> Color {
+        if t.opts.light { self.ink } else { self.chip }
+    }
+}
+const fn lab(id: &'static str, zh: &'static str, en: &'static str, c: u32, i: u32, h: u32) -> LabelColor {
+    LabelColor { id, zh, en, chip: rgb(c), ink: rgb(i), head: rgb(h) }
 }
 pub const LABELS: [LabelColor; 16] = [
-    lab("orange", "橙", "Orange", 0xF18336, 0x85573A),
-    lab("apricot", "杏", "Apricot", 0xEAAF8B, 0x7B5B48),
-    lab("yellow", "黄", "Yellow", 0xF0C13E, 0x75612D),
-    lab("lime", "青柠", "Lime", 0x8ED55C, 0x516D40),
-    lab("olive", "橄榄", "Olive", 0x888C40, 0x4E5028),
-    lab("green", "绿", "Green", 0x53AF65, 0x3F6945),
-    lab("teal", "青", "Teal", 0x42B2AE, 0x356E6C),
-    lab("navy", "藏青", "Navy", 0x466FBD, 0x364D76),
-    lab("blue", "蓝", "Blue", 0x50A2E3, 0x396588),
-    lab("purple", "紫", "Purple", 0x8E5EC7, 0x55426F),
-    lab("violet", "紫罗兰", "Violet", 0xAC9EEB, 0x645C86),
-    lab("pink", "粉", "Pink", 0xEF93BC, 0x835267),
-    lab("tan", "棕黄", "Tan", 0xB19367, 0x6B5B43),
-    lab("beige", "米", "Beige", 0xDDD0B0, 0x6A6352),
-    lab("brown", "棕", "Brown", 0xAB7145, 0x65452E),
-    lab("chocolate", "巧克力", "Chocolate", 0x886154, 0x5D4740),
+    lab("orange", "橙", "Orange", 0xF18336, 0xA45925, 0x85573A),
+    lab("apricot", "杏", "Apricot", 0xEAAF8B, 0x886551, 0x7B5B48),
+    lab("yellow", "黄", "Yellow", 0xF0C13E, 0x846A22, 0x75612D),
+    lab("lime", "青柠", "Lime", 0x8ED55C, 0x507734, 0x516D40),
+    lab("olive", "橄榄", "Olive", 0x888C40, 0x6D7033, 0x4E5028),
+    lab("green", "绿", "Green", 0x53AF65, 0x3A7A47, 0x3F6945),
+    lab("teal", "青", "Teal", 0x42B2AE, 0x2C7775, 0x356E6C),
+    lab("navy", "藏青", "Navy", 0x466FBD, 0x436BB5, 0x364D76),
+    lab("blue", "蓝", "Blue", 0x50A2E3, 0x38719F, 0x396588),
+    lab("purple", "紫", "Purple", 0x8E5EC7, 0x8457B9, 0x55426F),
+    lab("violet", "紫罗兰", "Violet", 0xAC9EEB, 0x6E6596, 0x645C86),
+    lab("pink", "粉", "Pink", 0xEF93BC, 0x945B75, 0x835267),
+    lab("tan", "棕黄", "Tan", 0xB19367, 0x7F6A4A, 0x6B5B43),
+    lab("beige", "米", "Beige", 0xDDD0B0, 0x736C5C, 0x6A6352),
+    lab("brown", "棕", "Brown", 0xAB7145, 0x93613B, 0x65452E),
+    lab("chocolate", "巧克力", "Chocolate", 0x886154, 0x886154, 0x5D4740),
 ];
 
 /// Variant of the theme.
@@ -174,18 +186,48 @@ pub struct ThemeOpts {
     pub contrast: bool,
     /// The window is not active: accent becomes accent.lo.
     pub inactive: bool,
+    /// Dark on light (2.19). What pictures and signals are judged beside stays as it is: `Theme::picture`.
+    pub light: bool,
+}
+impl ThemeOpts {
+    /// Every variant, as `Theme::get` counts them.
+    pub const ALL: [ThemeOpts; 16] = {
+        let mut all = [ThemeOpts { neutral: false, contrast: false, inactive: false, light: false }; 16];
+        let mut i = 0;
+        while i < 16 {
+            all[i] = ThemeOpts { neutral: i & 1 != 0, contrast: i & 2 != 0, inactive: i & 4 != 0, light: i & 8 != 0 };
+            i += 1;
+        }
+        all
+    };
+}
+/// Black over a picture, under what is written there.
+pub const fn veil(a: f32) -> Color {
+    Color::black(a)
+}
+/// A sheet of paper, as it is seen on a display.
+pub const PAPER: Color = Color::white(0.92);
+/// A picture of nothing but light and dark.
+pub const GREYS: [(f32, Color); 3] = [(0.0, rgb(0x202020)), (0.5, rgb(0x8A8A8A)), (1.0, rgb(0xE0E0E0))];
+/// What is typed into a picture.
+pub const TYPED: Color = Color::WHITE;
+/// How strongly a picture is drawn.
+pub const fn strength(k: f32) -> Color {
+    Color::white(k)
 }
 impl Theme {
     pub fn get(o: ThemeOpts) -> &'static Theme {
-        static ALL: OnceLock<[Theme; 8]> = OnceLock::new();
-        let all = ALL.get_or_init(|| {
-            std::array::from_fn(|i| Theme::make(ThemeOpts { neutral: i & 1 != 0, contrast: i & 2 != 0, inactive: i & 4 != 0 }))
-        });
-        &all[o.neutral as usize | (o.contrast as usize) << 1 | (o.inactive as usize) << 2]
+        static ALL: OnceLock<[Theme; 16]> = OnceLock::new();
+        let all = ALL.get_or_init(|| std::array::from_fn(|i| Theme::make(ThemeOpts::ALL[i])));
+        &all[o.neutral as usize | (o.contrast as usize) << 1 | (o.inactive as usize) << 2 | (o.light as usize) << 3]
     }
     fn make(o: ThemeOpts) -> Theme {
         let mut t = Theme::base();
-        if o.neutral {
+        t.opts = o;
+        if o.light {
+            t.lighten(o)
+        }
+        if o.neutral && !o.light {
             t.accent = rgb(0xDADADA);
             t.accent_hi = rgb(0xF2F2F2);
             t.accent_lo = rgb(0xB4B4B4);
@@ -193,7 +235,7 @@ impl Theme {
             t.accent_12 = rgb(0x353535);
             t.accent_24 = rgb(0x4B4B4B);
         }
-        if o.contrast {
+        if o.contrast && !o.light {
             t.line_soft = rgb(0x3C3C3C);
             t.line_firm = rgb(0x6A6A6A);
             t.line_strong = rgb(0x9A9A9A);
@@ -204,6 +246,95 @@ impl Theme {
             t.accent = t.accent_lo;
         }
         t
+    }
+    /// The steps of 2.19: the same ladder the other way round. Surround, scopes, graticules, meters and on-screen controls have no other.
+    fn lighten(&mut self, o: ThemeOpts) {
+        let t = self;
+        t.bg_app = rgb(0xC4C4C4);
+        t.bg_well = rgb(0xF2F2F2);
+        t.bg_void = rgb(0xCCCCCC);
+        t.bg_pressed = rgb(0xECECEC);
+        t.bg_lane = rgb(0xDEDEDE);
+        t.bg_panel = rgb(0xE6E6E6);
+        t.bg_stripe = rgb(0xE1E1E1);
+        t.bg_header = rgb(0xDCDCDC);
+        t.bg_popover = rgb(0xEFEFEF);
+        t.bg_raised = rgb(0xD6D6D6);
+        t.bg_sel_dim = rgb(0xCFCFCF);
+        t.bg_hover = rgb(0xC6C6C6);
+        t.bg_sel = rgb(0xBDBDBD);
+        t.bg_on = rgb(0xB4B4B4);
+        t.line_gap = t.bg_app;
+        t.line_soft = rgb(0xCFCFCF);
+        t.line_firm = rgb(0xA8A8A8);
+        t.line_strong = rgb(0x727272);
+        t.fill_rest = rgb(0x6E6E6E);
+        t.scroll_rest = rgb(0x999999);
+        t.scroll_hover = rgb(0x777777);
+        t.hist_fill = rgb(0xD6D6D6);
+        t.spec_fill = rgb(0xDCDCDC);
+        t.resp_fill = rgb(0xD2D2D2);
+        t.text_1 = rgb(0x141414);
+        t.text_2 = rgb(0x333333);
+        t.text_3 = rgb(0x4E4E4E);
+        t.text_4 = rgb(0x6C6C6C);
+        t.text_inv = rgb(0xF6F6F6);
+        t.accent = rgb(0x3F4B00);
+        t.accent_hi = rgb(0x303900);
+        t.accent_lo = rgb(0x434B1E);
+        t.accent_dim = rgb(0x6A7036);
+        t.accent_12 = rgb(0xD2D4CA);
+        t.accent_24 = rgb(0xBEC2AE);
+        t.sel_edge = rgb(0x1A1A1A);
+        t.sel_fill = rgb(0x2C2C2C);
+        t.ok = rgb(0x11553A);
+        t.warn = rgb(0x703D00);
+        t.err = rgb(0x981A14);
+        t.info = rgb(0x254C6D);
+        t.ok_wash = rgb(0xCDDAD4);
+        t.warn_wash = rgb(0xE0D3C2);
+        t.err_wash = rgb(0xE6CDCB);
+        t.info_wash = rgb(0xCFD6DD);
+        t.ch_y = rgb(0x333333);
+        t.ch_r = rgb(0x9C1C16);
+        t.ch_g = rgb(0x0F5A22);
+        t.ch_b = rgb(0x1B4A9C);
+        t.ch_c = rgb(0x0B5660);
+        t.ch_m = rgb(0x7C2A78);
+        t.ch_ye = rgb(0x664900);
+        t.casing = rgba(0xFFFFFF, 0.65);
+        t.swatch_edge = rgba(0x000000, 0.35);
+        if o.neutral {
+            t.accent = rgb(0x2C2C2C);
+            t.accent_hi = rgb(0x141414);
+            t.accent_lo = rgb(0x444444);
+            t.accent_dim = rgb(0x666666);
+            t.accent_12 = rgb(0xD0D0D0);
+            t.accent_24 = rgb(0xBABABA);
+        }
+        if o.contrast {
+            t.line_soft = rgb(0xB8B8B8);
+            t.line_firm = rgb(0x727272);
+            t.line_strong = rgb(0x4E4E4E);
+            t.text_3 = rgb(0x333333);
+            t.text_4 = rgb(0x4E4E4E);
+        }
+    }
+    /// What lies on pictures, and everything that they and signals are judged beside (2.19): the viewer and its surround, scopes, wheels, curves, clips.
+    pub fn picture(&self) -> &'static Theme {
+        Theme::get(ThemeOpts { light: false, ..self.opts })
+    }
+    /// A little more light on a surface: what the pointer or a frame is over.
+    pub fn lift(&self, a: f32) -> Color {
+        if self.opts.light { Color::black(a) } else { Color::white(a) }
+    }
+    /// A little less: what is out of reach, outside a range, behind.
+    pub fn shade(&self, a: f32) -> Color {
+        Color::black(if self.opts.light { a * 0.5 } else { a })
+    }
+    /// The shadow of something that floats.
+    pub fn cast(&self, s: Shadow) -> Shadow {
+        Shadow { color: s.color.fade(if self.opts.light { 0.5 } else { 1.0 }), ..s }
     }
     /// One text level brighter: text on hover, selection and engaged fills (2.4 promotion rule).
     pub fn promote(&self, c: Color) -> Color {

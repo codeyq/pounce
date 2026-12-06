@@ -37,6 +37,10 @@ fn heard(s: &Session, out: &mut Vec<[f32; 2]>) {
     }
 }
 pub fn draw(ui: &mut Ui, s: &mut Session, r: Rect) {
+    // (signals are judged here)
+    ui.picture_well(r, |ui| draw_in(ui, s, r))
+}
+fn draw_in(ui: &mut Ui, s: &mut Session, r: Rect) {
     let mut f = std::mem::take(&mut s.audio.field);
     let mut frames = std::mem::take(&mut f.frames);
     s.audio.field.inject = f.inject.take();

@@ -125,7 +125,7 @@ fn near(a: f32, b: f32, tol: f32, what: &str) {
 #[test]
 fn a_parameter_of_a_node_is_set_back_by_key_and_by_its_dot() {
     let mut r = Rig::new();
-    r.call("param_set", json!({"target": format!("node:{}/1", CLIPS[0]), "values": {"exposure": 0.8, "contrast": 1.4, "gain": [1.2, 1.0, 0.9, 1.1]}}));
+    r.call("param_set", json!({"target": format!("node:{}/1", CLIPS[0]), "values": {"exposure": 0.8, "contrast": 40, "gain": [1.2, 1.0, 0.9, 1.1]}}));
     let path = |r: &Rig, id: &str| r.h.tree().nodes.iter().find(|n| n.reset && n.role == Role::Group && n.addr.ends_with(&format!(".{id}")) && n.path.contains("inspector")).unwrap_or_else(|| panic!("no {id}\n{}", r.h.dump())).path.clone();
     for (id, by_key) in [("exposure", true), ("contrast", false), ("gain", false)] {
         let before = (r.val(0, "exposure"), r.val(0, "contrast"), r.val(0, "gain"));
@@ -173,7 +173,7 @@ fn the_grade_of_two_clips_back() {
 #[test]
 fn the_middle_button_takes_a_grade() {
     let mut r = Rig::new();
-    r.call("param_set", json!({"target": format!("node:{}/1", CLIPS[2]), "values": {"exposure": 0.7, "saturation": 1.3}}));
+    r.call("param_set", json!({"target": format!("node:{}/1", CLIPS[2]), "values": {"exposure": 0.7, "saturation": 30}}));
     r.sh.s.click(Obj::Clip(CLIPS[0]), None);
     r.step(3);
     let n = r.steps();
@@ -295,7 +295,7 @@ fn several_nodes_are_chosen_together() {
 fn nodes_have_colours_and_go_in_front() {
     let mut r = Rig::new();
     let (a, b) = two(&mut r);
-    let teal = pn_ui::prelude::LABELS.iter().find(|l| l.id == "teal").unwrap().chip;
+    let teal = pn_ui::prelude::LABELS.iter().find(|l| l.id == "teal").unwrap().chip(pn_ui::theme::Theme::get(Default::default()));
     let edge = |r: &mut Rig| {
         let px = r.draw(2);
         let c = r.rect("nodes/graph/node.2");
@@ -489,7 +489,7 @@ fn the_input_of_a_clip_is_chosen_in_the_inspector() {
     assert_eq!((g(&r, 1), r.steps()), (g(&r, 0), n + 1), "pasted, in one step");
     r.run(&format!("click {p}"));
     assert_eq!(g(&r, 1).full, None, "left out again");
-    r.run(&format!("click {p}\nkey escape"));
+    r.run(&format!("click {p}\nkey enter"));
     assert_eq!(g(&r, 1).full, Some(true));
     r.run("command clip.removeAttributes");
     let p = the(&r, "Input");

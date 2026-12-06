@@ -256,6 +256,7 @@ impl Pool {
         }
         s.media.manual = self.tools.sort.first().is_some_and(|x| x.0 == "manual") && self.tools.search.trim().is_empty();
         s.media.automatic = cat.automatic_seen(&s.f.p);
+        s.media.sought.set(&self.tools.search);
         for b in ui.drain::<OpenBin>() {
             self.open = b.0;
             self.tools.search.clear();
@@ -419,7 +420,7 @@ impl Pool {
                 TreeRow {
                     open: *open,
                     count: n,
-                    chip: b.and_then(|b| card::label_color(b.label)),
+                    chip: b.and_then(|b| card::label_color(ui.theme, b.label)),
                     bold: *id == self.open,
                     container: !smart::is(*id) && b.is_none_or(|b| b.query.is_empty()),
                     dim: cat.quiet.contains(id) && b.is_some_and(|b| !b.trash),
@@ -793,6 +794,16 @@ impl Pool {
             }
             // into the timeline, as from the library
             Obj::Preset(_) => super::apply::open(s, ui, &o),
+            // an album opens on the Photo page
+            Obj::Timeline(id) if s.f.p.seq(id).is_some_and(|q| q.album) => {
+                crate::verbs::view::go_page(s, ui, crate::session::Page::Photo);
+                if s.seq().is_none_or(|q| q.id != id) {
+                    let now = s.put_aside();
+                    if s.take_up(id, None).is_ok() {
+                        s.aside = now
+                    }
+                }
+            }
             Obj::Timeline(id) => {
                 let label = format!("{} · {}", ui.cmds.label("object.open"), s.name(&Obj::Timeline(id)));
                 s.run(ui, "timeline", json!({"op": "activate", "timeline": format!("timeline:{id}"), "label": label}));
@@ -986,6 +997,10 @@ fn other_card(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, o: &Obj, it:
             let q = s.f.p.seq(*id)?.clone();
             let h = card::px(ui, r.w * 9.0 / 16.0);
             let tex = timeline_picture(ui, s, &q, h);
+            // an album is its photos
+            if q.album {
+                return card::plain(ui, r, "gallery", &name, &crate::photo_parts::photos(photos_of(s, &q)), tex.as_ref(), it, rename);
+            }
             let frames = q.rate.to_frame_round(q.duration());
             let meta = format!("{} · {} · {}", q.rate.timecode(frames, q.drop_frame), q.rate, crate::bars::frame_text(&q));
             card::plain(ui, r, if q.multicam { "multicam" } else { "timeline" }, &name, &meta, tex.as_ref(), it, rename)
@@ -1030,6 +1045,10 @@ struct Rest {
     since: f64,
 }
 /// A frame of a timeline: the one a third in.
+/// The photos of an album.
+fn photos_of(s: &Session, q: &pn_model::Sequence) -> usize {
+    q.video.iter().flat_map(|t| &t.clips).filter(|c| s.f.p.media.get(&c.media).is_some_and(|m| m.info.is_still())).count()
+}
 pub fn timeline_picture(ui: &mut Ui, s: &Session, q: &SequenceRef, h: u32) -> Option<pn_gpu::Tex> {
     if q.duration() <= Time::ZERO {
         return None;
@@ -1061,7 +1080,7 @@ pub fn timeline_picture(ui: &mut Ui, s: &Session, q: &SequenceRef, h: u32) -> Op
             files = hash64(&m.info.stamp().to_le_bytes(), files)
         }
     });
-    std::hash::Hash::hash(&(q.id, Arc::as_ptr(q) as usize, files), &mut k);
+    std::hash::Hash::hash(&(q.id, crate::number::number(q), files), &mut k);
     let key = std::hash::Hasher::finish(&k);
     s.app.engine.thumbs.timeline(key, &s.f.p, q, q.duration() / 3, None, h, Prio::Ahead)
 }
@@ -1077,7 +1096,7 @@ fn name_cell(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, o: &Obj, it: 
         Obj::Media(id) => {
             let m = s.f.p.media.get(id)?.clone();
             card::face(ui, s, pic, &m, cat.is_offline(&m));
-            if let Some(k) = card::label_color(m.label) {
+            if let Some(k) = card::label_color(ui.theme, m.label) {
                 ui.draw.rect(rect(pic.x - 4.0, r.y, 3.0, r.h), k);
             }
             if !m.flags.is_empty() {
@@ -1107,7 +1126,7 @@ fn name_cell(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, o: &Obj, it: 
                 Some(x) => {
                     card::picture(ui, pic, Some(x));
                 }
-                None => ui.draw.icon(pic, "timeline", 14.0, t.text_2),
+                None => ui.draw.icon(pic, if q.album { "gallery" } else { "timeline" }, 14.0, t.text_2),
             }
         }
         Obj::Preset(_) => {
@@ -1139,6 +1158,9 @@ fn cell(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, o: &Obj, col: &str
         Obj::Timeline(id) => {
             let q = s.f.p.seq(*id)?;
             match col {
+                "dur" if q.album => num(ui, &crate::photo_parts::photos(photos_of(s, q))),
+                "rate" | "res" if q.album => {}
+                "kind" if q.album => text(ui, pn_ui::i18n::tr("gallery.album").text),
                 "dur" => num(ui, &q.rate.timecode(q.rate.to_frame_round(q.duration()), q.drop_frame)),
                 "rate" => num(ui, &q.rate.to_string()),
                 "res" => num(ui, &crate::bars::frame_text(q)),
@@ -1229,7 +1251,7 @@ fn cell(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, o: &Obj, col: &str
             }
         }
         "label" => {
-            if let Some(c) = card::label_color(m.label) {
+            if let Some(c) = card::label_color(ui.theme, m.label) {
                 ui.draw.rrect(rect(r.x, r.cy() - 4.0, 8.0, 8.0), R2, c);
                 ui.draw.text_elided(rect(r.x + 12.0, r.y, r.w - 12.0, r.h), card::label_name(m.label), T11, one, Align::Left, Elide::End);
             }

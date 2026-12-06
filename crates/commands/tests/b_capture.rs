@@ -392,7 +392,9 @@ fn nobody_else_begins_one() {
     let o = k.ok(json!({"op": "record", "sources": ["display:1"], "dry_run": true}));
     assert!(o["dry_run"] == true && !k.app.engine.capture.busy());
     let d = k.ok(json!({"op": "devices"}));
-    assert!(d["screens"].as_array().unwrap().len() == 1 && d["cameras"].as_array().unwrap().len() == 1 && d["microphones"] == json!([]), "{d}");
+    // (of microphones the stand-in alone, which live_grade action=hear opens)
+    let mics: Vec<&Value> = d["microphones"].as_array().unwrap().iter().map(|m| &m["uid"]).collect();
+    assert!(d["screens"].as_array().unwrap().len() == 1 && d["cameras"].as_array().unwrap().len() == 1 && mics == [&json!("stand-in")], "{d}");
     // without those that are none, where devices are not used (POUNCE_AUDIO=null): nothing is listed, opened or asked for
     k.app.engine.capture.set_fakes(None);
     k.app.engine.sound.set_silent();

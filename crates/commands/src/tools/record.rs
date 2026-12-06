@@ -130,7 +130,7 @@ fn record(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         "stop" => {
             if v.busy() {
-                crate::doors::ends(app, c, "this recording", &v.agent())?
+                crate::doors::ends_recording(app, c, &v.agent())?
             }
             let t = v.stop()?;
             let seq = app.seq(a)?;

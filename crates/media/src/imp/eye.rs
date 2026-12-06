@@ -1,7 +1,7 @@
 //! Pictures of the screen, of a window and of a camera as they come (ScreenCaptureKit, which is loaded when it is first asked for, and AVFoundation), with the host
 //! time at which each was there; and the sound of the system. Nothing here asks the person anything but what says so; nothing is opened by looking.
 use crate::PixelBuffer;
-use crate::capture::{OnPicture, OnSound, Permission, Picture, Seen};
+use crate::capture::{Format, OnPicture, OnSound, Permission, Picture, Seen};
 use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject};
@@ -98,7 +98,7 @@ pub fn displays() -> Vec<Seen> {
             .enumerate()
             .map(|(i, d)| {
                 let (w, h) = (CGDisplayPixelsWide(*d), CGDisplayPixelsHigh(*d));
-                Seen { id: format!("display:{d}"), name: format!("Display {} ({w} x {h})", i + 1), width: w as u32, height: h as u32, main: CGDisplayIsMain(*d) != 0 }
+                Seen { id: format!("display:{d}"), name: format!("Display {} ({w} x {h})", i + 1), width: w as u32, height: h as u32, main: CGDisplayIsMain(*d) != 0, ..Default::default() }
             })
             .collect()
     }
@@ -161,7 +161,7 @@ pub fn windows() -> Result<Vec<Seen>> {
                 let name: Obj = if app.is_null() { std::ptr::null_mut() } else { msg_send![app, applicationName] };
                 let f: objc2_core_foundation::CGRect = msg_send![w, frame];
                 if layer == 0 && f.size.width >= 64.0 && f.size.height >= 64.0 {
-                    v.push(Seen { id: format!("window:{id}"), name: format!("{} · {}", text(name), text(title)), width: f.size.width as u32, height: f.size.height as u32, main: false })
+                    v.push(Seen { id: format!("window:{id}"), name: format!("{} · {}", text(name), text(title)), width: f.size.width as u32, height: f.size.height as u32, ..Default::default() })
                 }
             }
             Ok(v)
@@ -184,11 +184,51 @@ pub fn cameras() -> Vec<Seen> {
                 .into_iter()
                 .map(|d| {
                     let (id, name): (Obj, Obj) = (msg_send![d, uniqueID], msg_send![d, localizedName]);
-                    Seen { id: format!("camera:{}", text(id)), name: text(name), width: 0, height: 0, main: false }
+                    // ('bltn': of this Mac)
+                    let kind: u32 = msg_send![d, transportType];
+                    let f = formats(d);
+                    let (width, height) = f.iter().map(|f| (f.width, f.height)).max_by_key(|x| x.0 * x.1).unwrap_or_default();
+                    Seen { id: format!("camera:{}", text(id)), name: text(name), width, height, external: kind != u32::from_be_bytes(*b"bltn"), formats: f, ..Default::default() }
                 })
                 .collect()
         }
     })
+}
+/// Rates of pictures that a recording has: those of films and of television (SMPTE ST 428-21, ST 12-1).
+pub const RATES: [(i32, i32); 8] = [(24000, 1001), (24, 1), (25, 1), (30000, 1001), (30, 1), (50, 1), (60000, 1001), (60, 1)];
+/// The sizes of a device, each with the rates of `RATES` that it gives.
+unsafe fn formats(d: Obj) -> Vec<Format> {
+    let mut out: Vec<Format> = vec![];
+    // SAFETY: (of the caller) a device; its formats and their ranges are read as AVFoundation declares them.
+    unsafe {
+        let all: Obj = msg_send![d, formats];
+        for f in items(all) {
+            let fd: *const c_void = msg_send![f, formatDescription];
+            if fd.is_null() {
+                continue;
+            }
+            let dim = CMVideoFormatDescriptionGetDimensions(fd);
+            let (w, h) = (dim.0.max(0) as u32 & !1, dim.1.max(0) as u32 & !1);
+            let ranges: Obj = msg_send![f, videoSupportedFrameRateRanges];
+            let mut rates = vec![];
+            for r in items(ranges) {
+                let (lo, hi): (f64, f64) = (msg_send![r, minFrameRate], msg_send![r, maxFrameRate]);
+                rates.extend(RATES.iter().map(|x| x.0 as f64 / x.1 as f64).filter(|x| *x >= lo - 0.01 && *x <= hi + 0.01))
+            }
+            match out.iter_mut().find(|o| (o.width, o.height) == (w, h)) {
+                Some(o) => o.rates.extend(rates),
+                None if w > 0 && h > 0 => out.push(Format { width: w, height: h, rates }),
+                None => {}
+            }
+        }
+    }
+    for o in &mut out {
+        o.rates.sort_by(f64::total_cmp);
+        o.rates.dedup_by(|a, b| (*a - *b).abs() < 0.001)
+    }
+    out.retain(|o| !o.rates.is_empty());
+    out.sort_by_key(|o| std::cmp::Reverse(o.width * o.height));
+    out
 }
 /// What macOS says of a camera; asks nobody.
 pub fn camera_permission() -> Permission {
@@ -426,8 +466,12 @@ pub fn screen(id: &str, rate: f64, on: OnPicture, sound: Option<OnSound>) -> Res
         }
     })
 }
-/// A camera.
+/// A camera, as it is set.
 pub fn camera(id: &str, on: OnPicture) -> Result<Stream> {
+    camera_as(id, on, None)
+}
+/// A camera or a capture stick with a size and a rate of its own (`Seen::formats`).
+pub fn camera_as(id: &str, on: OnPicture, set: Option<(u32, u32, f64)>) -> Result<Stream> {
     ensure!(camera_permission() == Permission::Granted, "Pounce may not use cameras: System Settings › Privacy & Security › Camera");
     let uid = id.strip_prefix("camera:").unwrap_or(id);
     let ended: Arc<Mutex<Option<String>>> = Arc::default();
@@ -456,8 +500,36 @@ pub fn camera(id: &str, on: OnPicture) -> Result<Stream> {
             let () = msg_send![&*out, setSampleBufferDelegate: &*eye, queue: queue()];
             let (a, b): (Bool, Bool) = (msg_send![&*s, canAddInput: input], msg_send![&*s, canAddOutput: &*out]);
             ensure!(a.as_bool() && b.as_bool(), "the camera cannot be opened: another program has it");
+            let () = msg_send![&*s, beginConfiguration];
             let () = msg_send![&*s, addInput: input];
             let () = msg_send![&*s, addOutput: &*out];
+            if let Some((w, h, fps)) = set {
+                let all: Obj = msg_send![d, formats];
+                let fits = |f: Obj| {
+                    let fd: *const c_void = msg_send![f, formatDescription];
+                    let dim = if fd.is_null() { Dim(0, 0) } else { CMVideoFormatDescriptionGetDimensions(fd) };
+                    let ranges: Obj = msg_send![f, videoSupportedFrameRateRanges];
+                    (dim.0 as u32 & !1, dim.1 as u32 & !1) == (w, h)
+                        && items(ranges).into_iter().any(|r| { let (lo, hi): (f64, f64) = (msg_send![r, minFrameRate], msg_send![r, maxFrameRate]); fps >= lo - 0.01 && fps <= hi + 0.01 })
+                };
+                let f = items(all).into_iter().find(|f| fits(*f));
+                let f = f.with_context(|| format!("the device gives no {w} x {h} at {fps:.3} pictures a second"));
+                let mut e: Obj = std::ptr::null_mut();
+                let locked = f.is_ok() && { let ok: Bool = msg_send![d, lockForConfiguration: &mut e]; ok.as_bool() };
+                if let (Ok(f), true) = (&f, locked) {
+                    let () = msg_send![d, setActiveFormat: *f];
+                    // (a rate of television is 1001 parts of the whole: SMPTE ST 12-1)
+                    let t = if (fps * 1001.0 / 1000.0 - (fps * 1001.0 / 1000.0).round()).abs() < 0.01 && fps.fract() > 0.5 { CMTime::new(1001, (fps * 1001.0 / 1000.0).round() as i32 * 1000) } else { CMTime::new(1000, (fps * 1000.0).round() as i32) };
+                    let () = msg_send![d, setActiveVideoMinFrameDuration: t];
+                    let () = msg_send![d, setActiveVideoMaxFrameDuration: t];
+                    let () = msg_send![d, unlockForConfiguration];
+                }
+                let () = msg_send![&*s, commitConfiguration];
+                f?;
+                ensure!(locked, "the device cannot be set: {}", error(e));
+            } else {
+                let () = msg_send![&*s, commitConfiguration];
+            }
             let clock: *mut c_void = msg_send![&*s, synchronizationClock];
             eye.ivars().clock.store(clock, Ordering::Release);
             let () = msg_send![&*s, startRunning];

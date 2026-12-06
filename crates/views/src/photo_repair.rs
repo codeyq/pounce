@@ -19,20 +19,22 @@ pub const STRINGS: &[Entry] = &[
     ("repair.clone", "Clone", "仿制"),
     ("repair.red_eye", "Red eye", "红眼"),
     ("repair.dust", "Dust", "灰尘"),
-    ("repair.people", "People in the background", "背景中的人物"),
+    ("repair.people", "Find people in the background", "查找背景中的人物"),
     ("repair.find_dust", "Find dust", "查找灰尘"),
     ("repair.find_eyes", "Find red eyes", "查找红眼"),
     ("repair.size", "Size", "大小"),
     ("repair.soft", "Softness", "柔和度"),
     ("repair.brush", "Paint over it", "涂抹"),
     ("repair.again", "Another result", "另一个结果"),
+    ("repair.whole", "Remove all of it", "移除整个物体"),
+    ("repair.large", "{n}% of the photo is replaced: so much mostly leaves traces", "替换了照片的 {n}%：范围这么大，通常会留下痕迹"),
     ("repair.delete", "Delete", "删除"),
     ("repair.none", "Nothing was repaired yet", "还没有修复"),
     ("repair.n", "{n} repaired", "已修复 {n} 处"),
     ("repair.photo", "This photo", "只这张"),
-    ("repair.set", "Every photo of the set", "整组"),
+    ("repair.set", "Every photo of the group", "整个分组"),
 ];
-const HOW: [(&str, &str); 3] = [("remove", "repair.remove"), ("heal", "repair.heal"), ("clone", "repair.clone")];
+const HOW: [(&str, &str); 4] = [("remove", "repair.remove"), ("heal", "repair.heal"), ("clone", "repair.clone"), ("red_eye", "repair.red_eye")];
 
 #[derive(Default)]
 struct State {
@@ -41,6 +43,24 @@ struct State {
     /// The tab is open: what was repaired is drawn in the photo.
     open: f64,
     drag: Option<(u32, bool, Vec2)>,
+    /// Lines around what is replaced, by photo and spot, with what they were made of.
+    lines: std::collections::HashMap<(u64, u32), (u64, Lines)>,
+}
+type Lines = std::sync::Arc<Vec<Vec<[f32; 2]>>>;
+/// The line around what a spot replaces, made once.
+fn lines(ui: &mut Ui, clip: u64, p: &Spot, aspect: f32) -> Lines {
+    let mut k = pn_base::hash64(bytemuck::cast_slice(&p.points), p.radius.to_bits() as u64);
+    k ^= p.patches.as_ref().map_or(0, |q| pn_base::hash64(q.cells.as_bytes(), p.whole as u64));
+    let st = ui.state::<State>(id());
+    if let Some(l) = st.lines.get(&(clip, p.id)).filter(|l| l.0 == k) {
+        return l.1.clone();
+    }
+    let l: Lines = std::sync::Arc::new(photo_repair::outline(p, aspect));
+    if st.lines.len() > 500 {
+        st.lines.clear()
+    }
+    st.lines.insert((clip, p.id), (k, l.clone()));
+    l
 }
 fn id() -> Id {
     Id::new("photo.repair")
@@ -49,8 +69,9 @@ fn word(s: &Spot) -> String {
     let k = if s.dust { "repair.dust" } else { match s.how { How::Remove => "repair.remove", How::Heal => "repair.heal", How::Clone => "repair.clone", How::RedEye => "repair.red_eye" } };
     if s.name.is_empty() { tr(k).text.to_string() } else { tr("part.person").text.to_string() }
 }
-fn call(c: &Clip, v: Value) -> Value {
-    let mut a = json!({"op": "repair", "ids": [format!("clip:{}", c.id)]});
+/// For this photo and the others that are chosen.
+fn call(s: &Session, c: &Clip, v: Value) -> Value {
+    let mut a = json!({"op": "repair", "ids": crate::photo_desk::ids(s, c)});
     if let (Some(a), Some(v)) = (a.as_object_mut(), v.as_object()) {
         a.extend(v.clone())
     }
@@ -60,7 +81,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &Clip, r: Rect) {
     let now = ui.time();
     ui.state::<State>(id()).open = now + 0.5;
     ScrollArea::vertical("photo.repair").pad(dim::PAD).gap(4.0).show(ui, r, |ui| {
-        crate::photo_desk::own(ui, s, c);
+        crate::photo_desk::own(ui, s, c, 0.0);
         // ------------------------------------------------ by hand
         let names = HOW.map(|h| tr(h.1));
         let items = names.map(Choice::from);
@@ -68,21 +89,19 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &Clip, r: Rect) {
         let row = ui.alloc_fill(dim::CTL_S);
         if Segmented::new(cap("repair.how"), &items).at(row).show(ui, &mut at).changed {
             ui.state::<State>(id()).how = at;
-            photo_brush::set_args(ui, json!({"op": "repair", "how": HOW[at.min(2)].0}))
+            photo_brush::set_args(ui, json!({"op": "repair", "how": HOW[at.min(HOW.len() - 1)].0}))
         }
         let on = photo_brush::armed(ui) == Some(Tool::Repair);
         let row = ui.alloc_fill(24.0);
         if Button::new(cap("repair.brush")).icon("pen").on(on).at(row).show(ui).clicked {
-            if on { photo_brush::put_away(ui) } else { photo_brush::arm(ui, s, Tool::Repair, json!({"op": "repair", "how": HOW[at.min(2)].0})) }
+            if on { photo_brush::put_away(ui) } else { photo_brush::arm(ui, s, Tool::Repair, json!({"op": "repair", "how": HOW[at.min(HOW.len() - 1)].0})) }
         }
         let (size, soft, all) = crate::desk::pick::brush_of(ui);
-        let room = ["repair.size", "repair.soft"].map(|k| ui.draw.text.width(tr(k).text, T11).ceil()).into_iter().fold(0.0, f32::max);
         for (key, v, lo, hi) in [("repair.size", size * 100.0, 0.2, 20.0), ("repair.soft", soft * 100.0, 0.0, 100.0)] {
-            let name = tr(key).text;
-            let mut row = ui.alloc_fill(24.0);
-            row.cut_l(room - ui.draw.text.width(name, T11).ceil());
-            let d = ParamDesc::float(key, name).range(lo, hi).def(if key == "repair.size" { 2.0 } else { 50.0 }).unit("%").decimals(1);
-            for a in ui.param_at(row, &d, &ParamVal::scalar(v), ParamLook::Inline) {
+            let d = ParamDesc::float(key, tr(key).text).range(lo, hi).def(if key == "repair.size" { 2.0 } else { 50.0 }).unit("%").decimals(1);
+            // (as wide as the rows of the other tabs)
+            let row = ui.alloc_fill(dim::ROW).inset2(-dim::PAD, 0.0);
+            for a in ui.param_at(row, &d, &ParamVal::scalar(v), ParamLook::Row) {
                 if let Some((v, _)) = photo_parts::value(a, d.def[0]) {
                     let b = if key == "repair.size" { (v / 100.0, soft, all) } else { (size, v / 100.0, all) };
                     crate::desk::pick::set_brush(ui, b)
@@ -92,9 +111,15 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &Clip, r: Rect) {
         // ------------------------------------------------ found
         for (key, how, whose) in [("repair.find_dust", "dust", "repair.set"), ("repair.find_eyes", "red_eye", "repair.photo"), ("repair.people", "people", "repair.photo")] {
             let row = ui.alloc_fill(24.0);
-            if Button::new(cap(key)).tip(tr(whose).text).at(row).show(ui).clicked {
+            let o = Button::new(cap(key)).tip(tr(whose).text).at(row).show(ui);
+            if o.clicked {
                 let name = tr(key).text;
-                photo_parts::start(ui, s, name, call(c, json!({"how": how})))
+                let a = call(s, c, json!({"how": how}));
+                photo_parts::start(ui, s, name, a)
+            }
+            // what is looked for is seen
+            if how == "dust" {
+                crate::photo_versions::spots(ui, s, c, o.hovered)
             }
         }
         // ------------------------------------------------ what was repaired
@@ -110,26 +135,44 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &Clip, r: Rect) {
             let eye = row.cut_r(24.0);
             let key = format!("spot.{}", p.id);
             let text = format!("{}  {}", p.id, word(p));
-            if Button::new(Caption::keyed(&key, &text)).small().ghost().on(on).at(row).show(ui).clicked {
+            if crate::photo_desk::line(ui, &key, &text, on, row).clicked {
                 ui.state::<State>(id()).chosen = (!on).then_some(p.id)
             }
             if Button::new(Caption::keyed(&format!("{key}.on"), "")).icon(if p.off { "eye_off" } else { "eye" }).small().ghost().at(eye).show(ui).clicked {
-                s.run(ui, "photo", call(c, json!({"spot": p.id, "off": !p.off, "label": word(p)})));
+                let a = call(s, c, json!({"spot": p.id, "off": !p.off, "label": word(p)}));
+                s.run(ui, "photo", a);
             }
             if Button::new(Caption::keyed(&format!("{key}.delete"), "")).icon("trash").small().ghost().at(del).show(ui).clicked {
-                s.run(ui, "photo", call(c, json!({"spot": p.id, "remove_it": true, "label": tr("repair.delete").text})));
+                let a = call(s, c, json!({"spot": p.id, "remove_it": true, "label": tr("repair.delete").text}));
+                s.run(ui, "photo", a);
+            }
+            // (what cannot be done well says how much it is)
+            if p.large > 0.0 {
+                let row = ui.alloc_fill(28.0);
+                let t = trf("repair.large", &[("n", &format!("{:.0}", (p.large * 100.0).max(1.0)))]);
+                ui.draw.text_wrapped(row, &t, T10, ui.theme.text_3, Align::Left, 2);
             }
             if on && p.how != How::RedEye && !p.points.is_empty() {
                 let row = ui.alloc_fill(dim::CTL_S);
                 if Button::new(cap("repair.again")).small().at(row).show(ui).clicked {
                     let name = tr("repair.again").text;
-                    photo_parts::start(ui, s, name, call(c, json!({"spot": p.id, "again": true})))
+                    let a = call(s, c, json!({"spot": p.id, "again": true}));
+                    photo_parts::start(ui, s, name, a)
+                }
+                // a part of a thing: all of it is offered
+                if p.more {
+                    let row = ui.alloc_fill(dim::CTL_S);
+                    if Button::new(cap("repair.whole")).small().at(row).show(ui).clicked {
+                        let name = tr("repair.whole").text;
+                        let a = call(s, c, json!({"spot": p.id, "whole": true}));
+                        photo_parts::start(ui, s, name, a)
+                    }
                 }
             }
         }
     });
 }
-/// Outlines of what was repaired, while the tab is open; of the chosen one also where it is taken from. Either is dragged.
+/// Outlines of what is replaced, while the tab is open; of the chosen one also where it is taken from. Either is dragged.
 pub fn in_photo(ui: &mut Ui, s: &mut Session, pic: &Pic) {
     let now = ui.time();
     if ui.state::<State>(id()).open < now || s.page != crate::session::Page::Photo {
@@ -152,6 +195,15 @@ pub fn in_photo(ui: &mut Ui, s: &mut Session, pic: &Pic) {
     let ring = |c: Vec2, r: f32| -> Vec<Vec2> { (0..40).map(|i| (i as f32 / 40.0 * std::f32::consts::TAU).sin_cos()).map(|(y, x)| vec2(c.x + x * r, c.y + y * r)).collect() };
     ui.draw.push_clip(area);
     let mut act = None;
+    let aspect = { let (a, b) = (screen([0.0, 0.5]), screen([1.0, 0.5])); (b.x - a.x).hypot(b.y - a.y) / high.max(1.0) };
+    for p in list.iter().filter(|p| p.points.is_empty()) {
+        let col = if chosen == Some(p.id) { ui.theme.accent } else { ui.theme.text_1.fade(if p.off { 0.35 } else { 0.8 }) };
+        for l in lines(ui, c.id, p, aspect).iter() {
+            let v: Vec<Vec2> = l.iter().map(|q| screen(*q)).collect();
+            ui.draw.polyline(&v, 2.5, ui.theme.osc_casing, true);
+            ui.draw.polyline(&v, 1.0, col, true);
+        }
+    }
     for p in list.iter().filter(|p| !p.points.is_empty()) {
         let r = (p.radius * high).max(5.0);
         let on = chosen == Some(p.id);
@@ -161,14 +213,16 @@ pub fn in_photo(ui: &mut Ui, s: &mut Session, pic: &Pic) {
         let drag = ui.state::<State>(id()).drag.filter(|d| d.0 == p.id);
         let shift = |source: bool| drag.filter(|d| d.1 == source).map_or(vec2(0.0, 0.0), |d| d.2);
         let one = shift(false);
-        if pts.len() == 1 {
+        if pts.len() == 1 && !p.whole {
             let v = ring(mid + one, r);
             ui.draw.polyline(&v, 2.5, ui.theme.osc_casing, true);
             ui.draw.polyline(&v, 1.0, col, true);
         } else {
-            let v: Vec<Vec2> = pts.iter().map(|p| *p + one).collect();
-            ui.draw.polyline(&v, 2.5, ui.theme.osc_casing, false);
-            ui.draw.polyline(&v, 1.0, col, false);
+            for l in lines(ui, c.id, p, aspect).iter() {
+                let v: Vec<Vec2> = l.iter().map(|q| screen(*q) + one).collect();
+                ui.draw.polyline(&v, 2.5, ui.theme.osc_casing, true);
+                ui.draw.polyline(&v, 1.0, col, true);
+            }
         }
         let mut parts = vec![(false, mid)];
         if let (Some(f), true) = (p.from, on) {
@@ -213,5 +267,6 @@ pub fn in_photo(ui: &mut Ui, s: &mut Session, pic: &Pic) {
         let to: Vec<[f64; 2]> = p.points.iter().map(|q| back(screen(*q) + by)).collect();
         json!({"spot": p.id, "points": to})
     };
-    photo_parts::start(ui, s, &name, call(&c, a))
+    let a = call(s, &c, a);
+    photo_parts::start(ui, s, &name, a)
 }

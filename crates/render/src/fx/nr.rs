@@ -1,5 +1,6 @@
 //! Noise reduction: spatial (multi-scale non-local means) and motion-compensated temporal.
 use super::*;
+use pn_vision::{film_noise, nets};
 
 pub(super) static M: Module = Module::new("fx.nr", &[include_str!("nr.metal")]);
 
@@ -30,7 +31,38 @@ fn measure(c: &mut Ctx, blocks: &Tex) -> Result<Tex> {
 /// Noise of a picture without coverage (`measure`).
 pub(crate) fn level(c: &mut Ctx, t: &Tex) -> Result<Tex> {
     let b = blocks(c, t, false)?;
-    measure(c, &b)
+    of_whole(c, &b, 0)
+}
+/// Noise that was measured in whole pictures, by what it is of.
+static WHOLE: Mutex<std::collections::VecDeque<(u64, Tex)>> = Mutex::new(std::collections::VecDeque::new());
+/// The noise of a photo is that of all of it. While somebody drags what is on the screen is drawn alone (`seen`): it goes by what was found when the whole one was drawn.
+fn of_whole(c: &mut Ctx, blocks: &Tex, k: u64) -> Result<Tex> {
+    let Some(key) = c.whole.map(|w| hash64(&k.to_le_bytes(), w)) else { return measure(c, blocks) };
+    if c.env.plan.opts.cut.is_some()
+        && let Some(t) = WHOLE.lock().iter().find(|w| w.0 == key).map(|w| w.1.clone())
+    {
+        c.cmd.keep(t.clone());
+        return Ok(t);
+    }
+    let t = measure(c, blocks)?;
+    if c.env.plan.opts.cut.is_none() {
+        let mut v = WHOLE.lock();
+        v.retain(|w| w.0 != key);
+        v.push_back((key, t.clone()));
+        if v.len() > 32 {
+            v.pop_front();
+        }
+    }
+    Ok(t)
+}
+/// What noise is measured of: the picture before this node of this clip, at this size.
+pub(crate) fn whole(p: &Plan, l: &Layer, v: usize) -> u64 {
+    hash64(format!("{} {} {} {v} {} {}", p.project.uuid, p.seq.id, l.clip.id, p.opts.w, p.opts.h).as_bytes(), 0x6e6f697365)
+}
+/// The whole picture was drawn: a part of it can be drawn as it is there.
+pub(crate) fn known(p: &Plan, l: &Layer, v: usize) -> bool {
+    let key = hash64(&0u64.to_le_bytes(), whole(p, l, v));
+    WHOLE.lock().iter().any(|w| w.0 == key)
 }
 /// Strengths 0..1; `radius` 0 small, 1 medium, 2 large = number of coarser levels cleaned first (blotchy, low-frequency noise).
 pub(crate) struct Spatial {
@@ -54,10 +86,10 @@ pub(crate) fn spatial(c: &mut Ctx, t: &Tex, s: &Spatial) -> Result<Tex> {
     for i in 0..levels {
         pyr.push(blur::down2(c, &pyr[i])?);
         if level.is_none() {
-            level = Some(measure(c, &blocks)?)
+            level = Some(of_whole(c, &blocks, 1)?)
         }
     }
-    let level = level.map_or_else(|| measure(c, &blocks), Ok)?;
+    let level = level.map_or_else(|| of_whole(c, &blocks, 1), Ok)?;
     let mut diff: Option<Tex> = None;
     for i in (0..=levels).rev() {
         let (last, src) = (i == 0, &pyr[i]);
@@ -83,28 +115,44 @@ pub(crate) fn spatial(c: &mut Ctx, t: &Tex, s: &Spatial) -> Result<Tex> {
     }
     diff.context("spatial noise reduction")
 }
-/// Average with motion-compensated neighbours (pictures of other frames) wherever they agree within the assumed noise. Strengths and
-/// `motion` tolerance 0..1.
-/// `last`: nothing comes after it (`Pass::out`).
-pub(crate) fn temporal(c: &mut Ctx, t: &Tex, near: &[(i32, Tex)], luma: f32, chroma: f32, motion: f32, last: bool) -> Result<Tex> {
-    let (w, h) = (t.width(), t.height());
-    let (bw, bh) = flow::base_size(w, h);
-    // nearest frames first; at most three on each side
+/// Frames around one, the nearest first, and the motion that leads from it to each, in pixels of `size`.
+struct Around {
+    pics: Vec<Tex>,
+    flows: Vec<Tex>,
+    size: (u32, u32),
+}
+fn around(c: &mut Ctx, t: &Tex, near: &[(i32, Tex)], most: usize, range: pn_model::FlowRange) -> Result<Around> {
+    let size = flow::base_size(t.width(), t.height());
     let mut list: Vec<&(i32, Tex)> = near.iter().collect();
     list.sort_by_key(|n| n.0.abs());
-    list.truncate(6);
-    let mut pics: Vec<Tex> = list.into_iter().map(|x| x.1.clone()).collect();
+    list.truncate(most);
+    let pics: Vec<Tex> = list.into_iter().map(|x| x.1.clone()).collect();
     let mut bases = vec![];
     for x in std::iter::once(t).chain(&pics) {
-        bases.push(flow::luma(c, x, bw, bh, [0.0, 0.0, 1.0, 1.0], [0.25, 0.5, 0.25, 1.0])?)
+        bases.push(flow::luma(c, x, size.0, size.1, [0.0, 0.0, 1.0, 1.0], [0.25, 0.5, 0.25, 1.0])?)
     }
     let pyr = flow::pyramids(c, bases)?;
-    let cur = &pyr[0];
-    let pairs: Vec<flow::Pair> = pyr[1..].iter().map(|p| (&cur[..], &p[..], None)).collect();
-    let mut flows = flow::estimate(c, &pairs)?;
+    let pairs: Vec<flow::Pair> = pyr[1..].iter().map(|p| (&pyr[0][..], &p[..], None)).collect();
+    let flows = if pairs.is_empty() { vec![] } else { flow::estimate_in(c, &pairs, range)? };
+    Ok(Around { pics, flows, size })
+}
+/// Strengths and tolerance of motion 0..1; how far motion is looked for.
+#[derive(Copy, Clone)]
+pub(crate) struct Temporal {
+    pub luma: f32,
+    pub chroma: f32,
+    pub motion: f32,
+    pub range: pn_model::FlowRange,
+}
+/// Average with motion-compensated neighbours (pictures of other frames) wherever they agree within the assumed noise.
+/// `last`: nothing comes after it (`Pass::out`).
+pub(crate) fn temporal(c: &mut Ctx, t: &Tex, near: &[(i32, Tex)], how: Temporal, last: bool) -> Result<Tex> {
+    let Temporal { luma, chroma, motion, range } = how;
+    let (w, h) = (t.width(), t.height());
+    let Around { mut pics, mut flows, size: (bw, bh) } = around(c, t, near, 6, range)?;
     let n = pics.len() as i32;
     pics.resize(6, t.clone());
-    flows.resize(6, cur[0].clone());
+    flows.resize(6, t.clone());
     let k = c.k.min(1.0).sqrt();
     let (sy, sc) = (sigma(luma) * k, sigma(chroma) * k);
     let u = [
@@ -114,4 +162,56 @@ pub(crate) fn temporal(c: &mut Ctx, t: &Tex, near: &[(i32, Tex)], luma: f32, chr
     let ins: Vec<&Tex> = std::iter::once(t).chain(&pics).chain(&flows).collect();
     let pass = c.pass(&M, "nr_temporal").consts(&[(5, Const::Int(n))]).ins(&ins).u(&u);
     if last { pass.out(t) } else { pass.within().like(t) }
+}
+/// What the network goes on from.
+fn own_of(c: &mut Ctx, fused: &Tex) -> Result<Tex> {
+    spatial(c, fused, &Spatial { luma: 0.45, chroma: 0.45, radius: 1, mode: 1, blend: 1.0, alpha: false })
+}
+/// What the network for film makes of it (`pn_vision::film_noise`): `amount` 0..1 of the way there.
+pub(crate) fn film(c: &mut Ctx, t: &Tex, near: &[(i32, Tex)], range: pn_model::FlowRange, amount: f32) -> Result<Tex> {
+    let (near, per, level) = film_sees(c, t, near, range)?;
+    let (q, f) = (c.env.q, film_noise::Film { frame: t, near: &near, per, level: &level });
+    let net = networks::of(&c.env.plan.project, nets::For::FilmNoise)?.net;
+    let made = film_noise::fused(c.cmd, q, &f)?;
+    let own = own_of(c, &made[0])?;
+    film_noise::clean(c.cmd, q, &net, &f, &made, &own, amount)
+}
+type Sees = (Vec<(Tex, Tex)>, [f32; 2], Tex);
+fn film_sees(c: &mut Ctx, t: &Tex, near: &[(i32, Tex)], range: pn_model::FlowRange) -> Result<Sees> {
+    let mut noise = level(c, t)?;
+    let a = around(c, t, near, film_noise::NEAR, range)?;
+    let (w, h) = (t.width(), t.height());
+    let per = [w as f32 / a.size.0 as f32, h as f32 / a.size.1 as f32];
+    if let Some(p) = a.pics.first() {
+        let n = a.pics.len().min(2) - 1;
+        let step = 16 * ((w as f32 * h as f32 / 5e5).sqrt().round() as u32).max(1);
+        let apart = c.pass(&M, "nr_apart").ins(&[t, p, &a.pics[n], &a.flows[0], &a.flows[n]]).u(&[[step as f32, per[0], per[1], 0.0]]).at(w.div_ceil(step), h.div_ceil(step), Fmt::RG16Float)?;
+        let apart = measure(c, &apart)?;
+        noise = c.pass(&M, "nr_most").ins(&[&noise, &apart]).at(1, 1, Fmt::RG16Float)?
+    }
+    Ok((a.pics.into_iter().zip(a.flows).collect(), per, noise))
+}
+/// What the network sees of a frame (0 of `frames`) and what it would see if that had no noise, for those who teach it (`examples/film_pairs.rs`): channels of
+/// `w` x `h` places in layers of four, and how strong the noise is.
+#[doc(hidden)]
+pub fn film_pair(q: &Queue, frames: &[(i32, Tex)], clean: &Tex, w: usize, h: usize) -> Result<[Buf; 3]> {
+    let t = &frames.iter().find(|f| f.0 == 0).context("no picture")?.1;
+    let near: Vec<(i32, Tex)> = frames.iter().filter(|f| f.0 != 0).cloned().collect();
+    let plan = Plan::build(&Arc::new(Project::default()), &Arc::new(Sequence { width: t.width(), height: t.height(), ..Default::default() }), Time::ZERO, &RenderOpts::new(t.width(), t.height()));
+    let none = |_: &Need| None;
+    let env = Env { plan: &plan, frames: &none, q, below: None };
+    let mut cmd = q.cmd("film pair");
+    let mut c = Ctx::new(&mut cmd, &env, Time::ZERO, pn_color::space("rec709"));
+    let (near, per, level) = film_sees(&mut c, t, &near, Default::default())?;
+    let f = film_noise::Film { frame: t, near: &near, per, level: &level };
+    let made = film_noise::fused(c.cmd, q, &f)?;
+    let own = own_of(&mut c, &made[0])?;
+    let b = [0; 2].map(|_| q.buffer(w * h * film_noise::SEEN.0 * 2));
+    film_noise::seen(&mut cmd, &f, &made, &own, [0, 0], (w, h), &b[0])?;
+    film_noise::seen(&mut cmd, &film_noise::Film { frame: clean, ..f }, &made, &own, [0, 0], (w, h), &b[1])?;
+    let l = q.buffer(8);
+    cmd.copy_to_buffer(&level, &l);
+    cmd.commit().wait()?;
+    let [x, y] = b;
+    Ok([x, y, l])
 }

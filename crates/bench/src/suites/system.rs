@@ -30,8 +30,58 @@ fn spawn(c: &mut Cx, args: &'static [&'static str]) -> Result<()> {
     c.value("binary", Kind::Bytes, std::fs::metadata(&bin)?.len() as f64);
     Ok(())
 }
-/// What the window does until its first picture (`gui::first_picture` of the product), the stages of it, and the instructions of the process until then.
 fn first_picture(c: &mut Cx) -> Result<()> {
+    first_picture_of(c, None)
+}
+/// A film of 10,000 clips in 100 timelines and 5,000 media (core-scale: open in 2 s) that begins with a graded picture.
+#[cfg(feature = "model")]
+fn first_frame(c: &mut Cx) -> Result<()> {
+    use pn_model::*;
+    use std::sync::Arc;
+    let (mut p, r) = (Project { name: "Large".into(), ..Default::default() }, FrameRate::new(25, 1));
+    let mut ids = vec![];
+    for i in 0..5_000u64 {
+        let video = vec![VideoStream { width: 3840, height: 2160, rate: r, frames: 1500, ..Default::default() }];
+        let audio = vec![AudioStream { channels: 2, sample_rate: 48_000, duration: Time::SECOND * 60, ..Default::default() }];
+        let info = MediaInfo { container: "mov".into(), duration: Time::SECOND * 60, fingerprint: i + 1, video, audio, color_space: "slog3-sgamut3cine".into(), ..Default::default() };
+        ids.push(p.add_media(MediaItem { name: format!("C{i:04}.MP4"), path: format!("/no/such/disk/CARD{}/C{i:04}.MP4", i / 100), info, offline: true, ..Default::default() }));
+    }
+    let mut first = 0;
+    for t in 0..100usize {
+        let mut s = Sequence { name: format!("Reel {t}"), rate: r, width: 1920, height: 1080, ..Default::default() };
+        let links: Vec<Id> = (0..50).map(|_| p.new_id()).collect();
+        for kind in [TrackKind::Video, TrackKind::Audio] {
+            let mut clips = vec![];
+            for (i, link) in links.iter().enumerate() {
+                let mut x = Clip { id: p.new_id(), media: ids[(t * 37 + i) % ids.len()], name: format!("C{i:04}"), start: r.from_frame(50 * i as i64), dur: r.from_frame(50), link: *link, ..Default::default() };
+                if i == 0 && kind == TrackKind::Video {
+                    // (what a camera recorded is decoded as fast as its codec goes, which other benchmarks say)
+                    (x.kind, x.generator, x.media, x.link) = (ClipKind::Generator, "smpte_bars".into(), 0, 0);
+                    let n = Node { id: p.new_id(), inputs: vec![0], ..Default::default() };
+                    x.grade = Some(Arc::new(Grade { output: n.id, nodes: vec![n], ..Default::default() }));
+                }
+                clips.push(Arc::new(x))
+            }
+            let track = Arc::new(Track { id: p.new_id(), kind, clips, ..Default::default() });
+            if kind == TrackKind::Video { s.video.push(track) } else { s.audio.push(track) }
+        }
+        let id = p.add_sequence(s);
+        if t == 0 {
+            first = id
+        }
+    }
+    p.active_sequence = first;
+    let dir = crate::telemetry::workspace_root().join("target/scratch/perf/launch-film");
+    std::fs::create_dir_all(&dir)?;
+    let f = dir.join(format!("large-{}.pounce", std::process::id()));
+    Document::new(p).save(Some(&f))?;
+    c.value("film", Kind::Bytes, std::fs::metadata(&f)?.len() as f64);
+    let r = first_picture_of(c, Some(&f));
+    let _ = std::fs::remove_file(&f);
+    r
+}
+/// What the window does until its first picture (`gui::first_picture` of the product), the stages of it, and the instructions of the process until then.
+fn first_picture_of(c: &mut Cx, film: Option<&std::path::Path>) -> Result<()> {
     use std::io::BufRead;
     let bin = pounce()?;
     let home = crate::telemetry::workspace_root().join("target/scratch/perf/launch-home");
@@ -43,6 +93,7 @@ fn first_picture(c: &mut Cx) -> Result<()> {
     for k in 0..c.scaled(12) + 2 {
         let t = Instant::now();
         let mut p = Command::new(&bin)
+            .args(film)
             .env("POUNCE_BENCH", "launch")
             .env("POUNCE_AUDIO", "null")
             .env("POUNCE_HOME", &home)
@@ -151,7 +202,8 @@ pub fn add(s: &mut Suite) {
     s.key();
     s.add(Weight::System, "system.launch.bare", "pounce tools: process start to exit without engine work", |c| spawn(c, &["tools"]));
     s.add(Weight::System, "system.launch.window", "process start to the first picture of the interface of an empty project; no window, no display", first_picture);
-    s.pending("system.launch.project", "launch with a 5,000-clip project to the first graded frame", "the window shell does not exist yet");
+    #[cfg(feature = "model")]
+    s.add(Weight::System, "system.launch.project", "process start to the graded picture of a film of 10,000 clips, 100 timelines and 5,000 media; no window, no display", first_frame);
     s.pending(
         "system.crash_recovery",
         "kill -9, relaunch, project back on screen",

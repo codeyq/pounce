@@ -1,5 +1,5 @@
 {
-  "recipe": 1, "id": "rough_cut", "version": "1.0", "author": "Pounce",
+  "recipe": 2, "id": "rough_cut", "version": "1.0", "author": "Pounce",
   "name": {"en": "Rough cut", "zh": "粗剪"},
   "about": {"en": "Builds an assembly from a brief, what is said and what the footage shows: the sentences that are worth it with their other takes, footage over the jumps, names, and a marker with the reason at every choice.", "zh": "按简报、所说内容与画面搭出粗剪：挑出值得的句子并保留其他条，跳切处铺素材，加人名条，每个选择处留下说明原因的标记。"},
   "params": [

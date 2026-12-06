@@ -13,6 +13,12 @@ pub const OWN: &str = "user:";
 pub const EXT: &str = "pouncepreset";
 /// What such a file says it is.
 const MARK: &str = "pounce_render_preset";
+/// Choices that 0.4.x does not know, of parameters that it reads by their names (it refuses the whole file for one): (parameter, its first choice that
+/// 0.4.x does not know). Such a choice is written beside `values`, where 0.4.x keeps it and reads nothing (`NEWER`), and taken from there where `values`
+/// says nothing of that parameter (what 0.4.x set there since is its).
+pub const OF_05: [(&str, usize); 3] = [("embed_as", 2), ("sidecar", 5), ("dynamic_hdr", 3)];
+/// Where they are written.
+const NEWER: &str = "values_05";
 #[derive(Clone, Debug)]
 pub struct UserPreset {
     /// "user:<name of the file>".
@@ -60,7 +66,9 @@ fn parse(id: String, d: &[u8]) -> Result<UserPreset> {
     let text = |k: &str| file.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let mut params = ParamSet::default();
     let mut unknown = vec![];
-    for (k, x) in file.get("values").and_then(Value::as_object).into_iter().flatten() {
+    let values = file.get("values").and_then(Value::as_object).cloned().unwrap_or_default();
+    let newer = file.get(NEWER).and_then(Value::as_object).into_iter().flatten().filter(|(k, _)| OF_05.iter().any(|o| o.0 == k.as_str()) && !values.contains_key(k.as_str()));
+    for (k, x) in values.iter().chain(newer) {
         match schemas::job().def(k) {
             // file name and place belong to a job
             Some(_) if !crate::job::is_preset_param(k) => {}
@@ -98,6 +106,15 @@ impl UserPreset {
                 values.insert(d.id.into(), v);
             }
         }
+        // (what 0.4.x does not know of a choice is beside)
+        let mut newer = Map::new();
+        for (k, first) in OF_05 {
+            let at = schemas::job().find(k).map(|i| self.params.get(schemas::job(), i, Time::ZERO)[0].round() as usize);
+            if at.is_some_and(|i| i >= first) {
+                newer.extend(values.remove(k).map(|v| (k.to_string(), v)))
+            }
+        }
+        if newer.is_empty() { f.remove(NEWER) } else { f.insert(NEWER.into(), Value::Object(newer)) };
         f.insert("values".into(), Value::Object(values));
         Ok(serde_json::to_vec_pretty(&f)?)
     }
@@ -148,6 +165,13 @@ pub fn shelf() -> Arc<Shelf> {
 }
 fn forget() {
     *CACHE.lock() = None
+}
+/// The file of a new preset with these values, and the values that are read of such a file (`tests` of 0.4.x and of here).
+pub fn file_of_values(params: &ParamSet) -> Result<Vec<u8>> {
+    UserPreset { id: format!("{OWN}x"), name: "x".into(), icon: String::new(), note: String::new(), params: kept(params), only: String::new(), file: Map::new(), unknown: vec![] }.bytes()
+}
+pub fn values_of_file(d: &[u8]) -> Result<ParamSet> {
+    Ok(parse(format!("{OWN}x"), d)?.params)
 }
 pub fn get(id: &str) -> Option<UserPreset> {
     if !id.starts_with(OWN) {

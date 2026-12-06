@@ -234,6 +234,7 @@ mod avci;
 mod bytes;
 mod captions;
 mod codec;
+pub mod credentials;
 mod detect;
 pub mod dynamic;
 mod index;
@@ -247,7 +248,7 @@ pub mod ogg;
 mod order;
 pub mod around;
 pub use audio::ac3_places;
-pub use codec::{ANIMATION, CineformHead, aac_config, apply_cineform, apply_ffv1, av1_config, av1_sequence, cineform_header, dv_header};
+pub use codec::{ANIMATION, CineformHead, closed_group, aac_config, apply_cineform, apply_ffv1, av1_config, av1_sequence, cineform_header, dv_header};
 /// How large a JPEG picture says it is.
 pub fn jpeg_size(d: &[u8]) -> Option<(u32, u32)> {
     codec::jpeg_header(d).map(|x| (x.2, x.3))

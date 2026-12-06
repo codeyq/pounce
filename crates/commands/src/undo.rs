@@ -56,6 +56,13 @@ pub fn take_back(app: &App, a: &Args) -> Result<Out> {
             let (after, before) = (doc.state_at(*i)?, doc.state_at(*i - 1)?);
             now = merge3::merge(&after, &now, &before).map_err(|c| refused(app, &hist, *i, pos, &c))?;
         }
+        // what an agent did in a step that stays after them stays noted, also where one that is taken back had done the same, and so does the colour
+        // of a clip that a step of anybody gave a version of an agent (ai-provenance)
+        let (first, versions) = (steps.iter().copied().min().unwrap_or(pos), pn_model::by_ai::versions_made(&base));
+        for k in (first + 1..=pos).filter(|k| !steps.contains(k) && open(*k) && !takes(hist[*k].serial) && (versions || hist[*k].actor.starts_with("agent:"))) {
+            let (before, after) = (doc.state_at(k - 1)?, doc.state_at(k)?);
+            pn_model::by_ai::again(&before, &after, &hist[k].actor, &mut now);
+        }
         let names: Vec<Value> = steps.iter().map(|i| json!({"index": i, "label": hist[*i].label, "actor": hist[*i].actor})).collect();
         let d = diff::project(&base, &now);
         if a.bool("dry_run") == Some(true) {

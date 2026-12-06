@@ -114,7 +114,7 @@ pub(crate) fn renders(tool: &str, op: &str, a: &Value) -> bool {
         | ("media_transcode", "start")
         | ("media_manage", "transcode" | "extract_audio")
         | ("variant", "render")
-        | ("audio_process", "bounce")
+        | ("audio_process", "bounce" | "separate")
         | ("cache", "render" | "keep") => true,
         _ => false,
     }
@@ -165,7 +165,7 @@ pub fn needed(app: &App, tool: &str, args: &Value) -> BTreeMap<Scope, String> {
             if reads || dry {
                 put(Read)
             } else {
-                if !files || !matches!(tool, "frame_save" | "report" | "interchange" | "diagnostics" | "light_report") {
+                if !files || !matches!(tool, "frame_save" | "report" | "interchange" | "diagnostics" | "light_report") && (tool, op) != ("deliver", "upload") {
                     put(Edit)
                 }
                 if files || rights::moves(tool, op) {
@@ -193,6 +193,32 @@ pub fn nobody_knows(e: &str) -> bool {
 /// Who decides about limits.
 const WHOSE: &str = "The person decides about that (Settings > Agent; without a window pounce mcp --scopes and --folders). Nothing was done";
 const GUEST: &str = "A device of another machine sees what belongs to the project, unless it was paired to write files (Settings > Remote agents). Nothing was done";
+/// Words of tools and operations that read what the person keeps for every project, not what belongs to one: saved looks (`grade op=saved`), presets
+/// of nodes, renders, photo exports, ingests, sizes, projects, settings and plug-ins (`… op=presets`, `preset_list`, `export_presets`, `ingest_presets`,
+/// `render_preset`), templates of titles and projects (`template_list`, `project_template`), macros of compositions (`macro_list`), the libraries of
+/// projects. One word of the tool's or the operation's name is enough, so a library that is added under such a name is the person's from the beginning.
+const LIBRARY: &[&str] = &["saved", "preset", "presets", "template", "templates", "library", "macro", "macros", "recipe", "recipes", "favourite", "favourites"];
+/// What a call tells of this Mac and of the person rather than of the project: their other projects, settings, hooks, scripts, macros and recipes, devices and
+/// pairings, other programs, what agents were told, the window. A device of another machine that may only look sees what belongs to the project (`GUEST`), and
+/// none of this, whatever it is wrapped in (judged-eb44a8e0e-j 13). The name of what it reads, or None.
+pub(crate) fn of_this_mac(tool: &str, args: &Value) -> Option<String> {
+    let a = rights::as_read(tool, args)?;
+    let op = a["op"].as_str().unwrap_or("");
+    let mac = match (tool, op) {
+        ("command_run", _) => return find(a["id"].as_str().unwrap_or("")).and_then(|_| of_this_mac(a["id"].as_str().unwrap_or(""), &a["args"])),
+        ("batch", _) => return a["ops"].as_array().into_iter().flatten().find_map(|o| of_this_mac(o["tool"].as_str().unwrap_or(""), &o["args"])),
+        ("project", "recent" | "opened") => true,
+        ("script", "examples" | "intents") => false,
+        ("hook" | "script" | "macro" | "recipe" | "prefs" | "remote" | "assistants" | "diagnostics" | "project_manager" | "ui_snapshot" | "ui_control" | "device" | "shared_bin" | "tasks", _) => true,
+        // the person's own presets, LUTs and sounds, and the disks of this Mac (judged-095ae249f-t 9, 10)
+        ("library" | "lut" | "sound_library", _) | ("media_browse", "luts" | "volumes") => true,
+        // and their other libraries, whatever tool keeps them (judged-849e6994b-w 8): what a tool or an operation of saved looks, presets, templates,
+        // macros, recipes or favourites reads, and the profiles of lenses
+        ("lens", "list") => true,
+        _ => [tool, op].iter().any(|n| n.split('_').any(|w| LIBRARY.contains(&w))),
+    };
+    mac.then(|| if op.is_empty() { tool.to_string() } else { format!("{tool} op={op}") })
+}
 /// Where the project lies, and its media.
 fn of_project(p: &Project) -> Vec<PathBuf> {
     let dir = |f: &str| Path::new(f).parent().filter(|d| d.is_absolute() && d.parent().is_some()).map(pn_model::guard::plain);
@@ -254,6 +280,13 @@ pub(crate) fn admit(app: &App, t: &ToolDef, a: &Args, actor: &str) -> Result<()>
             let has = if have.is_empty() { "nothing".into() } else { have.iter().map(|s| s.id()).collect::<Vec<_>>().join(", ") };
             ensure!(have.contains(&s), "not allowed: {w} needs the scope {}, {} has {has}. {whose}", s.id(), if unknown { "it" } else { client });
         }
+    }
+    // (a device that may write files is no guest: `fence`. What it makes or changes is held to its scopes and rights, as that of every agent)
+    if crate::remote::limit(app, client).is_some_and(|s| !s.contains(&Files))
+        && let Some(w) = of_this_mac(t.name, a.raw())
+        && needed(app, t.name, a.raw()).keys().all(|s| *s == Read)
+    {
+        bail!("not allowed: {w} tells of this Mac and the person, not of the project. {GUEST}")
     }
     if let Some(f) = fence(app, actor) {
         // whoever has the hand in the window goes wherever a person goes

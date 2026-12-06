@@ -12,8 +12,10 @@ mod aaf;
 mod audit;
 mod build;
 mod bundle;
+pub mod amf;
 pub mod cdl;
 mod clock;
+pub mod crs;
 mod edl;
 mod exact;
 mod fcpxml;
@@ -42,11 +44,13 @@ pub mod xmp;
 
 pub use aaf::{AafOptions, Inside, Piece, export_aaf, inside, take_out};
 pub use bundle::SourceFile;
+pub use clock::Clock;
 pub use edl::edl_counts;
 pub use fcpxml::FcpxmlVersion;
 pub use format::{Class, FORMATS, Format, FormatInfo};
 pub use media::Unresolved;
 pub use notes::{Outcome, Warning};
+pub use pn_cea::stream::Stream as ClosedCaptions;
 pub use text::{Encoding, How, ReadAs};
 pub use vivid::{vivid_from_xml, vivid_to_xml};
 
@@ -74,6 +78,8 @@ pub struct ImportOptions<'a> {
     pub offset: Time,
     /// Frame rate subtitle times were made for, when it is not the timeline's: they are rescaled.
     pub timed_for: Option<FrameRate>,
+    /// Files of 29.97 that do not say how they count (EBU STL) leave out numbers.
+    pub drop_frame: bool,
     /// Text encoding; None = detect.
     pub encoding: Option<Encoding>,
     /// Bin for new media and timelines.
@@ -114,10 +120,14 @@ pub struct ExportOptions {
     pub offset: Time,
     /// Subtitles: frame rate of the copy they are for, when it is not the timeline's: times are rescaled.
     pub timed_for: Option<FrameRate>,
+    /// Subtitles: the time code that the movie they lie beside begins with; None = what the timeline shows there.
+    pub timecode: Option<Clock>,
     /// Subtitles and lists.
     pub encoding: Encoding,
     /// Subtitles: without style tags.
     pub plain_text: bool,
+    /// SCC: time code of 29.97 that leaves out numbers; None = as the timeline counts.
+    pub drop_frame: Option<bool>,
     /// Subtitles: BCP 47 language tag.
     pub language: String,
 }
@@ -178,7 +188,17 @@ fn read(p: &mut Project, bytes: &[u8], format: Format, opts: &ImportOptions) -> 
         }
         _ if format.info().class == Class::Subtitles => {
             let (id, mut report) = target(p, &imp)?;
-            let (list, found) = subtitle::parse(bytes, format, opts)?;
+            let clock = p.seq(id).map(|s| Clock::of(s)).context("no timeline")?;
+            // (what counts 30 frames counts those of the timeline, where it is of 29.97, and as it does)
+            let own = Some(clock).filter(|c| format == Format::Stl && clock::can_drop(c.rate));
+            let own = ImportOptions { rate: opts.rate.or(own.map(|c| c.rate)), drop_frame: opts.drop_frame || own.is_some_and(|c| c.drop), ..opts.clone() };
+            let (mut list, mut found) = subtitle::parse(bytes, format, &own)?;
+            // time codes that are those of the programme count from its own: where the timeline shows the same, the caption is seen
+            let start = list.labels.map_or(Time::ZERO, |(rate, drop)| rate.from_frame(clock.counted(rate, drop).start));
+            if start > Time::ZERO && list.cues.iter().all(|c| c.start >= start) {
+                list.cues.iter_mut().for_each(|c| (c.start, c.end) = (c.start - start, c.end - start));
+                found.push(Warning { outcome: Outcome::Assumed, what: "time codes are those of the timeline".into(), count: 1, first: clock.label(0) });
+            }
             // formats that count frames say for which rate
             let (tracks, placed) = subtitle::to_track(p, id, &list, &opts.name, opts.offset, opts.timed_for)?;
             report.tracks = tracks;
@@ -328,7 +348,9 @@ pub fn export(project: &Project, seq: Id, format: Format, opts: &ExportOptions) 
                 }
             }
             let mut list = subtitle::from_track(s, t);
-            list.language = opts.language.clone();
+            if !opts.language.is_empty() {
+                list.language = opts.language.clone();
+            }
             vec![(format!("{name}.{}", format.ext()), subtitle::write_noted(&list, format, opts, &mut notes)?)]
         }
         _ => bail!("{} cannot be exported", format.info().en),

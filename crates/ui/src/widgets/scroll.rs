@@ -164,7 +164,7 @@ impl Ui {
         let w = if wide { 8.0 } else { 6.0 };
         let tr = if vertical { rect(track.r() - w, thumb.y, w, thumb.h) } else { rect(thumb.x, track.b() - w, thumb.w, w) };
         if wide {
-            self.draw.rrect(track, 4.0, crate::Color::black(0.2));
+            self.draw.rrect(track, 4.0, t.shade(0.2));
         }
         let c = if o.held {
             t.fill_rest

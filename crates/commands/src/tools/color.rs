@@ -4,15 +4,15 @@ use pn_model::edit as ed;
 use pn_model::limits;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "color_manage", title: "Color management", zh: "色彩管理", core: true, ro: false, destr: false, idem: true, ops: &["get", "set", "spaces", "register", "unregister", "adopt", "keep", "input", "input_lut", "rule_set", "rule_remove", "cameras", "ocio", "trim", "hdr10plus", "hdrvivid"],
+        D { name: "color_manage", title: "Colour management", zh: "色彩管理", core: true, ro: false, destr: false, idem: true, ops: &["get", "set", "spaces", "register", "unregister", "adopt", "keep", "input", "input_lut", "rule_set", "rule_remove", "cameras", "ocio", "trim", "hdr10plus", "hdrvivid"],
             desc: "How camera code values reach the screen. op=get ; set(values:{working: davinci-intermediate|acescct, output: rec709|display-p3|pq|hlg|..., peak_nits, paper_white, drt: pounce|filmic|aces|aces2 (the output transform of ACES 2.0)|hue (keeps the hue of the light)|ocio (a view of the OpenColorIO configuration)|none, contrast (of the rendering, 1: that of its look), science: aces (works in ACEScct where it does not work in ACES, renders by ACES 2.0)|pounce, version: 2.0 (of ACES; its output transforms), aces_output: name of an output of ACES 2.0 (spaces lists them: sets output, peak_nits and gamut_limit, renders by ACES 2.0), gamut_compress (the gamut compression of ACES 1.3 on the light of cameras), gamut_limit: none|p3|rec709 (colours stay in it, in an output that holds more), white: own|d60|dci (that of the picture), sdr_to_hdr: direct (white at paper_white, all of it as bright against that) |expand (inverse tone mapping of BT.2446: white at paper_white, dark and mid tones as on a display of SDR), hdr_to_sdr: render (as light, by drt)|bt2408 (its tone mapping: paper_white at white, what is brighter rolled off), default: managed|lut|bypass, monitor_lut: {viewer, feed, scopes} (LUTs that only the viewers, the clean feed on other displays or the scopes see, never a render; \"\" none), broadcast_safe: none|nominal|preferred (EBU R 103: R, G, B and Y' within 0 to 100 %, or -5 to 105 %: what lies outside is brought inside at the output, every render and the viewers, Y' held and the colour taken towards its grey; what is inside stays), broadcast_show (the viewers stripe what it brings inside)}) ; spaces lists color spaces (without_formula: unpublished ones; own: those of the user library, with their definition) ; register(def: {id, name?, primaries: [[x, y] red, green, blue] | id of a space, white: [x, y] | D65 | D60 | D50 | DCI, curve: linear | id of a space | {gamma} | {gamma, offset, slope, cut} (code = (1 + offset) * x^(1/gamma) - offset above cut, slope * x below) | {log: {a, b, c, d, e, f, cut, base=10}} (code = c * log(a * x + b) + d above cut, e * x + f below), or luts: {to_linear, from_linear} 1D LUT files whose curve is found (fit_error in code values), kind?: camera | working | display | linear, clip?: scene light at which cameras clip} | {file}) keeps a space of one's own in the user library, for every project ; unregister(space) takes it out ; a project carries the definitions of the spaces of one's own that it uses, with the mark of what they are made of (my-space@1a2b...), and looks the same where the library has none or another one of the name; which of two counts is chosen: adopt(space) the library's for this project, keep(space) the project's goes into the library, what is there is kept aside ; cameras lists cameras/spaces in the project with the transform each currently uses ; input(ids media | clips, space|auto, range?, exposure?, lut?) overrides detection: of media, or of these clips alone (exposure: of their media); a curve without a published formula (spaces: without_formula) goes through the LUT of its maker that is installed, or lut, in the codes of the camera ; input_lut(ids media | clips, lut, lut_input?, lut_output?, lut_mix?) uses a LUT as the camera transform of these media, or of single clips ('' takes it away), and says which space it assumes the LUT expects and why ; rule_set(match: color-space id, model:<camera>, make: lens: iso:<n or a-b> reel: codec: file:<text> or <tag>=<text> of the file, several with ' & ', mode: managed|lut|bypass, lut?, lut_input?, lut_output?, lut_mix?, look?, look_mix?) chooses the transform for every clip of a camera (e.g. match=nlog mode=lut lut=/path/N-Log.cube) ; rule_remove(match) ; ocio(config?, display?, view?, looks?, text?) an OpenColorIO configuration (version 1 or 2; config: its file or folder, an archive .ocioz, or ocio://name of one built in: default, cg-config-latest, studio-config-latest and the versioned names; \"\" takes it away): what it holds (spaces, displays, views, looks; text: spaces that have it) ; with display and view (default the first) that view renders the project, and the output becomes the space it is made for; looks in place of its own ; the effect and node ocio use its spaces, views, looks, files and CDLs (schema_get kind=effect id=ocio) ; trim(target?, values?, clips? | whole?, show?, remove?) deliverables of one timeline: trim(target, values: {output, peak_nits, paper_white, gamut_limit, drt}) makes a target or changes it ; with clips, values are parameters of a node (exposure, gain, saturation, position, zoom and the rest) that these clips have for the target, behind their grades, null resets one ; whole=true: what the timeline has for it, output sizing (blanking) among them ; show=true: the timeline is seen, measured and rendered for the target (show=false: for none) ; remove=true takes the target away, or what clips or the timeline have for it ; without target: the targets, and how many clips each has trimmed ; param_set target trim:<clip>/<target> is the same, render settings {target} renders for one whatever is shown. Dynamic HDR metadata of every picture: hdr10plus (SMPTE ST 2094-40, the format known as HDR10+, exchanged as .json) and hdrvivid (CUVA HDR Vivid, T/UWA 005.1-2022, as .xml) (path: a movie or such a file | media, to?: writes the file of it, overwrite?) reads it and shows it in runs of frames that are alike ; a render carries it in HEVC with the settings dynamic_hdr (source: what the recordings say of the frames that are shown | file) and dynamic_hdr_file ; analyze=true would make it from pictures, which is not there: the holders license that (making says why).",
             schema: || obj(json!({"values": free("Project color settings."), "def": free("A space."), "ids": strs("media ids"), "clips": clips_s(), "space": st("Color space id or auto."), "range": en(&["auto", "video", "full"], "Data levels."), "exposure": num("Stops."), "match": st("Color-space id, or model:<text>."), "mode": en(&["managed", "lut", "bypass", "inherit"], "Transform mode."), "lut": st("LUT path or builtin:<id>."), "lut_input": st("Space the LUT expects: auto (default, judged from the LUT name, else the clip's own), native (no conversion) or a color-space id."), "lut_output": st("Space the LUT emits (default rec709)."), "lut_mix": num("0..1"), "look": st("Creative look LUT (path or builtin:<id>)."), "look_mix": num("0..1"), "config": st("ocio: config.ocio, a folder, .ocioz or ocio://name."), "display": st("ocio: display."), "view": st("ocio: view."), "looks": st("ocio: looks in place of the view's own."), "text": st("ocio: spaces that have it."), "target": st("trim: name of the deliverable."), "whole": boolean("trim: of the timeline."), "show": boolean("trim: the timeline is seen for the target."), "remove": boolean("trim: take it away."), "path": st("hdr10plus, hdrvivid: a movie, or a file of the metadata."), "media": st("hdr10plus, hdrvivid: media:<id>."), "to": st("hdr10plus, hdrvivid: the file it is written to (.json, .xml)."), "overwrite": boolean("Replace an existing file."), "analyze": boolean("hdr10plus, hdrvivid: make it from pictures (not there)."), "timeline": tl_s()})), run: manage }.into(),
         D { name: "lut", title: "LUTs and looks", zh: "LUT 与风格", core: false, ro: false, destr: false, idem: true, ops: &["list", "apply", "look", "clear", "import", "remove", "restore", "info", "export", "convert", "missing", "relink", "preview"],
             desc: "op=list(text?, clip?) built-in looks, camera conversions and LUT files in the library folders, what each expects and whether it fits the clip ; info(lut) ; apply(clips, lut, mix?, node? | stage=camera) puts it in a grade node (default last corrector) or as the camera transform ; look(clips, lut, mix?) creative look after the transform ('' removes) ; clear(clips) ; import(paths) copies LUT files (cube, 3dl, spi3d, spi1d, dat, mga, m3d, vlt, clf, ctf) or folders into the library ; remove(paths) takes files out of the library (kept aside; projects that use them say which), restore(paths?) brings back what was removed ; export(clip, path, size=65 (also 17, 33), space?, shaper?, overwrite?) bakes a clip's full transform+grade into a .cube or .clf; shaper puts curves in front of the table, behind which 33 points are nearly as good as 65 (not every reader takes them: Resolve and Pounce do) ; what goes in are the clip's camera code values, what comes out is the timeline's output (a display that is fed from the camera), space=log: the codes that the clip is read in (graded log, for a monitor that has its own conversion), or a colour space by name: nothing is rendered for a display where that holds scene light ; convert(lut, path, overwrite?) writes a LUT of any kind that is read as a .cube or .clf: what the table holds, exactly ; missing: LUT files that the project names and that are not there, with uses, nodes and, when the library has one of that name, found ; relink(path, lut?) points a LUT file to another one everywhere in one step, path=folder: the missing ones that lie in it by name ; preview(clip, lut, mix?, node? | stage=camera|look, at?, width?) the picture that applying it would give; nothing is changed.",
             schema: || obj(json!({"text": st("Filter."), "lut": st("Path or builtin:<id>."), "clips": clips_s(), "clip": st("Clip."), "mix": num("0..1"), "node": st("Node id."), "targets": strs("Node addresses (node:12/3) instead of clips."), "stage": en(&["node", "camera", "look"], "Where to apply (look: op=preview; else op=look)."), "lut_input": st("For stage=camera: space the LUT expects."), "paths": strs("Files or folders."), "path": st("Output path; op=relink: the file or folder."), "at": time_s(), "width": int("op=preview: pixels (default 1280)."), "format": en(&["jpeg", "png"], "op=preview."), "overwrite": boolean("Replace an existing file."), "size": int("Cube size."), "shaper": boolean("op=export: curves in front of the table."), "space": st("op=export: display (default: the timeline's output), log (the space the clip is read in), or a colour space."), "timeline": tl_s()})), run: lut }.into(),
-        D { name: "grade", title: "Grade", zh: "调色", core: true, ro: false, destr: false, idem: false, ops: &["get", "set_curve", "copy", "apply", "reset", "enable", "disable", "look", "cdl_set", "cdl_export", "cdl_import", "auto", "warp", "pick", "ripple", "pick_white", "pick_grey", "pick_black", "match", "chart", "pipeline", "save", "load", "saved", "saved_remove", "trace"],
-            desc: "Clip grades. Primary values are set with param_set target node:<clip>/<node>. op=get(clips) nodes with non-default values ; set_curve(clip, node? | targets: node addresses, curve: y|r|g|b|rgb|hue_hue|hue_sat|hue_lum|lum_sat|sat_sat|sat_lum, points:[[x,y],...], [] resets, at? a key of the curves at that time; without it all of their keys are changed) ; apply(from, clips) copies a grade to clips ; copy(clip) then apply without from pastes ; reset(clips, node? | node: address) ; disable(clips) takes the whole grade off, enable brings back the nodes that took off and no others ; look(clips, lut, mix) ; pipeline(clips, mode, lut, lut_input, look...) per-clip transform override (mode=inherit removes) ; cdl_set(clip, slope, offset, power, sat) ; cdl_export(clips, path, overwrite?) ; cdl_import(path, clips) ; auto(clips) balances exposure, white balance and (a flat scene) contrast from the image; an exposure that nothing in the picture proves is not set: suggested_exposure of the clip (stops), and suggestion, the call that sets them in one step ; warp(node | targets, points: [[from, from, to, to], ... or [at, at] a pin], plane? hue_sat|chroma_luma, range? 0.25, mode? replace|add) takes colours to others, what is nearer than range goes along smoothly, pins stay, greys stay greys: hue (0 to 1 around) and saturation (1 is more than any colour of Rec.709), or chroma along warp_axis (-1 to 1) and lightness (1 = white); [] takes them away; warp_mix, warp_smooth and warp_axis are parameters of the node ; warp(node, xy, at?) says where the colour of that place lies in both planes ; warp(node) without points tells them, and the mesh ; pick_grey | pick_white | pick_black(clip | node: address, xy: [x, y] of the frame 0..1, at?, keep?) a place that should have no colour: grey turns temperature and tint, white and black set gain and lift so that it stands at diffuse white or black (keep: only without colour, as light as it was; black first, then white) ; pick(clip | node: address, xy: [x, y], or patch: [x, y, x, y] two corners of a swept patch, at?, mode? replace | add | subtract, targets? nodes that get the same key) the eyedropper of the qualifier: the key of the node becomes what is seen there, also holds it, or no longer; answers with the ranges and how much of the picture is in the key ; trace(from_seq, to_seq?, rules?, clips?, choose?, dry_run?) gives the clips of an edit the grades that the same recordings have in another one: found by timecode (the same moment of the same recording), by name (the same recording or the same name, the nearest place of it), by similarity (pictures of the recordings that look alike, for what the other rules are not sure of); keyframes stay on their pictures, groups come along; every clip is told with the rule, what else fits, and whether somebody should look: several grades that fit equally well are left to choose ; ripple(clips | group: of this timeline, mode? exact | offset | percentage | append, from?: clip, or node?: address) does the last change of a grade (of the one of these clips that was changed last, of from, of that node) to the others: the same values, as much more or less, or as many times as much; of what was not changed nothing; nodes by number, then by label; append puts the node (default the last one) behind their grades ; match(clips, reference clip, at?, strength?, method? basic|palette, space? working|shown) matches exposure, white, contrast and saturation to a reference clip, by the statistics of the working space (shown: of the picture as it is shown), in the first corrector; palette: its hues, their saturation and lightness too, as hue curves of a node 'Palette match' ; chart(clip, chart? colorchecker (made since November 2014) | colorchecker_2005 | custom with patches: [[L, a, b], ...] (D50) row by row and columns, at?, quad? its four corners [x, y] from 0 to 1 of the frame, the first patch first, round as a clock; without it the chart is looked for, white? d65|d60|d50|dci of the picture, display? a display that shows the patches as they are through the project's rendering; without it their light is right) puts a node 'Color chart' in front that makes the camera's light of the patches theirs (its exposure and its mixer, on linear light), and says how far they are apart before and after (ΔE2000) ; save(clip, name?, album? | memory: 1 to 9) keeps the grade as a look in a file that every project can use (memory: one of nine places, what was in it is kept aside) ; saved lists those files ; load(path | memory, clips) applies one ; saved_remove(path) takes one out of the library (kept aside).",
-            schema: || obj(with(super::trace::args(), json!({"clips": clips_s(), "clip": st("Clip."), "from": st("Source clip for apply."), "patch": nums("pick: two corners, x, y, x, y."), "reference": st("Reference clip for match."), "method": en(&["basic", "palette"], "match: the palette too."), "plane": en(&["hue_sat", "chroma_luma"], "warp: of which colours."), "range": num("warp: how far a point reaches."), "space": en(&["working", "shown"], "match: whose statistics (default working)."), "node": st("Node id (default first) or address node:<clip>/<node>."), "targets": strs("Node addresses (node:12/3)."), "curve": en(&["y", "r", "g", "b", "rgb", "hue_hue", "hue_sat", "hue_lum", "lum_sat", "sat_sat", "sat_lum"], "Curve (rgb: red, green and blue alike)."), "group": st("ripple: group."), "points": json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "Control points 0..1. Hue/sat curves: y 0.5 = neutral. pick: places of a sweep."}), "lut": st("LUT."), "mix": num("0..1"), "mode": en(&["managed", "lut", "bypass", "inherit", "replace", "add", "subtract", "exact", "offset", "percentage", "append"], "pipeline: managed, lut, bypass or inherit; pick: replace, add or subtract; ripple: exact, offset, percentage or append."), "lut_input": st("Space the LUT expects: auto, native or an id."), "lut_output": st("Space the LUT emits."), "look": st("Look LUT."), "look_mix": num("0..1"), "slope": nums("rgb"), "offset": nums("rgb"), "power": nums("rgb"), "sat": num("Saturation."), "path": st("File."), "overwrite": boolean("Replace an existing file."), "chart": st("chart: colorchecker, colorchecker_2005 or custom."), "quad": json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "chart: its four corners."}), "patches": json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "chart=custom: L, a, b of the patches, row by row."}), "columns": int("chart=custom: patches in a row."), "white": en(&["d65", "d60", "d50", "dci"], "chart: white of the picture."), "display": st("chart: a display that shows the patches as they are."), "name": st("Name of a saved grade."), "album": st("Album (folder) of a saved grade."), "memory": num("save, load: one of nine places (1 to 9)."), "at": time_s(), "xy": nums("Place in the frame, 0..1 from the top left."), "keep": boolean("pick_white, pick_black: take the colour out of the place and leave its lightness."), "strength": num("auto/match strength 0..1"), "timeline": tl_s()}))), run: grade }.into(),
+        D { name: "grade", title: "Grade", zh: "调色", core: true, ro: false, destr: false, idem: false, ops: &["get", "set_curve", "copy", "apply", "reset", "enable", "disable", "look", "cdl_set", "cdl_export", "cdl_import", "amf_export", "amf_import", "auto", "warp", "pick", "ripple", "pick_white", "pick_grey", "pick_black", "match", "chart", "pipeline", "save", "load", "saved", "saved_remove", "trace"],
+            desc: "Clip grades. Primary values are set with param_set target node:<clip>/<node>. op=get(clips) nodes with non-default values ; set_curve(clip, node? | targets: node addresses, curve: y|r|g|b|rgb|hue_hue|hue_sat|hue_lum|lum_sat|sat_sat|sat_lum, points:[[x,y],...], [] resets, at? a key of the curves at that time; without it all of their keys are changed) ; apply(from, clips) copies a grade to clips ; copy(clip) then apply without from pastes ; reset(clips, node? | node: address) ; disable(clips) takes the whole grade off, enable brings back the nodes that took off and no others ; look(clips, lut, mix) ; pipeline(clips, mode, lut, lut_input, look...) per-clip transform override (mode=inherit removes) ; cdl_set(clip, slope, offset, power, sat) ; cdl_export(clips, path, overwrite?) ; cdl_import(path, clips) ; amf_export(clip, path, overwrite?) an ACES Metadata File of what a clip is seen through: the input transform of its colour space, the gamut compression, the grade as a CDL, the output transform (a grade that is more than that, or of a project that works in no space of ACES, is a look in a .clf beside it, and so is the input of a camera that ACES has no transform for) ; amf_import(path, clips, project=true) puts one on clips: colour space, corrections and looks, and of the project (unless project=false) ACES, its space of work, gamut compression and output; what is applied already is left, what is not known here is said ; auto(clips) balances exposure, white balance and (a flat scene) contrast from the image; an exposure that nothing in the picture proves is not set: suggested_exposure of the clip (stops), and suggestion, the call that sets them in one step ; warp(node | targets, points: [[from, from, to, to], ... or [at, at] a pin], plane? hue_sat|chroma_luma, range? 0.25, mode? replace|add) takes colours to others, what is nearer than range goes along smoothly, pins stay, greys stay greys: hue (0 to 1 around) and saturation (1 is more than any colour of Rec.709), or chroma along warp_axis (-1 to 1) and lightness (1 = white); [] takes them away; warp_mix, warp_smooth and warp_axis are parameters of the node ; warp(node, xy, at?) says where the colour of that place lies in both planes ; warp(node) without points tells them, and the mesh ; pick_grey | pick_white | pick_black(clip | node: address, xy: [x, y] of the frame 0..1, at?, keep?) a place that should have no colour: grey turns temperature and tint, white and black set gain and lift so that it stands at diffuse white or black (keep: only without colour, as light as it was; black first, then white) ; pick(clip | node: address, xy: [x, y], or patch: [x, y, x, y] two corners of a swept patch, at?, mode? replace | add | subtract, targets? nodes that get the same key) the eyedropper of the qualifier: the key of the node becomes what is seen there, also holds it, or no longer; answers with the ranges and how much of the picture is in the key ; trace(from_seq, to_seq?, rules?, clips?, choose?, dry_run?) gives the clips of an edit the grades that the same recordings have in another one: found by timecode (the same moment of the same recording), by name (the same recording or the same name, the nearest place of it), by similarity (pictures of the recordings that look alike, for what the other rules are not sure of); keyframes stay on their pictures, groups come along; every clip is told with the rule, what else fits, and whether somebody should look: several grades that fit equally well are left to choose ; ripple(clips | group: of this timeline, mode? exact | offset | percentage | append, from?: clip, or node?: address) does the last change of a grade (of the one of these clips that was changed last, of from, of that node) to the others: the same values, as much more or less, or as many times as much; of what was not changed nothing; nodes by number, then by label; append puts the node (default the last one) behind their grades ; match(clips, reference clip, at?, strength?, method? basic|palette, space? working|shown) matches exposure, white, contrast and saturation to a reference clip, by the statistics of the working space (shown: of the picture as it is shown), in the first corrector; palette: its hues, their saturation and lightness too, as hue curves of a node 'Palette match' ; chart(clip, chart? colorchecker (made since November 2014) | colorchecker_2005 | custom with patches: [[L, a, b], ...] (D50) row by row and columns, at?, quad? its four corners [x, y] from 0 to 1 of the frame, the first patch first, round as a clock; without it the chart is looked for, white? d65|d60|d50|dci of the picture, display? a display that shows the patches as they are through the project's rendering: for what no light can do a small table of its codes is the look of the clip then, where it has no other; without it their light is right) puts a node 'Color chart' in front that makes the camera's light of the patches theirs (its exposure and its mixer, on linear light), and says how far they are apart before and after (ΔE2000) ; save(clip, name?, album? | memory: 1 to 9) keeps the grade as a look in a file that every project can use (memory: one of nine places, what was in it is kept aside) ; saved lists those files ; load(path | memory, clips) applies one ; saved_remove(path) takes one out of the library (kept aside).",
+            schema: || obj(with(with(super::trace::args(), json!({"project": boolean("amf_import: settings of the project too (default true).")})), json!({"clips": clips_s(), "clip": st("Clip."), "from": st("Source clip for apply."), "patch": nums("pick: two corners, x, y, x, y."), "reference": st("Reference clip for match."), "method": en(&["basic", "palette"], "match: the palette too."), "plane": en(&["hue_sat", "chroma_luma"], "warp: of which colours."), "range": num("warp: how far a point reaches."), "space": en(&["working", "shown"], "match: whose statistics (default working)."), "node": st("Node id (default first) or address node:<clip>/<node>."), "targets": strs("Node addresses (node:12/3)."), "curve": en(&["y", "r", "g", "b", "rgb", "hue_hue", "hue_sat", "hue_lum", "lum_sat", "sat_sat", "sat_lum"], "Curve (rgb: red, green and blue alike)."), "group": st("ripple: group."), "points": json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "Control points 0..1. Hue/sat curves: y 0.5 = neutral. pick: places of a sweep."}), "lut": st("LUT."), "mix": num("0..1"), "mode": en(&["managed", "lut", "bypass", "inherit", "replace", "add", "subtract", "exact", "offset", "percentage", "append"], "pipeline: managed, lut, bypass or inherit; pick: replace, add or subtract; ripple: exact, offset, percentage or append."), "lut_input": st("Space the LUT expects: auto, native or an id."), "lut_output": st("Space the LUT emits."), "look": st("Look LUT."), "look_mix": num("0..1"), "slope": nums("rgb"), "offset": nums("rgb"), "power": nums("rgb"), "sat": num("Saturation."), "path": st("File."), "overwrite": boolean("Replace an existing file."), "chart": st("chart: colorchecker, colorchecker_2005 or custom."), "quad": json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "chart: its four corners."}), "patches": json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "chart=custom: L, a, b of the patches, row by row."}), "columns": int("chart=custom: patches in a row."), "white": en(&["d65", "d60", "d50", "dci"], "chart: white of the picture."), "display": st("chart: a display that shows the patches as they are."), "name": st("Name of a saved grade."), "album": st("Album (folder) of a saved grade."), "memory": num("save, load: one of nine places (1 to 9)."), "at": time_s(), "xy": nums("Place in the frame, 0..1 from the top left."), "keep": boolean("pick_white, pick_black: take the colour out of the place and leave its lightness."), "strength": num("auto/match strength 0..1"), "timeline": tl_s()}))), run: grade }.into(),
         D { name: "grade_node", title: "Grade nodes", zh: "调色节点", core: false, ro: false, destr: true, idem: false, ops: &["add", "remove", "connect", "disconnect", "insert", "extract", "swap", "set", "move", "copy", "paste", "duplicate", "copy_to", "swap_channels", "window_add", "window_set", "window_remove", "window_duplicate", "window_convert", "share", "unlink", "lock", "rename", "uses", "presets", "preset_save", "preset_apply", "preset_remove", "matte", "alpha_out", "compound", "decompose", "layer"],
             desc: "Node graph of a clip, of the timeline (clip: timeline:3) or of a group (clip: group:5). node may be an id or an address node:<clip>/<node> (then clip is not needed). A group has two graphs, before and after its clips: a node that is named (node, after, from, to) says which. op=add(clip, after? | before? node id, kind=corrector|parallel|layer|splitter|combiner|fx|transform, connect=serial|parallel|layer|outside|free (outside: behind the node, with what its key leaves out: its key connected and inverted), label?, fx? effect id, pos?) ; remove(clip, node) ; connect(clip, from, to, input?, key?) ; disconnect(clip, to, input?, key?) ; insert(clip, node, from?, to?, input?) moves a node onto a wire: what is read, by whom (0 = the output), at which input; nothing: the last one. The answer has the wire, and what is disconnected ; extract(clip, nodes) takes nodes off their wires and keeps them free in the graph ; swap(clip, nodes: two) they change places ; set(clip, node, values:{label, label_color, enabled, lut, lut_mix, pos, strokes: [] (of a key by volume)}) ; move(clip, positions:{node id: [x, y]}) ; copy(clip, nodes) then paste(clip, after?, still? | path? nodes of a still or a saved grade instead) ; duplicate(clip, nodes, positions?) ; copy_to(from: address or nothing for the copied node, targets: addresses, params?, keyframes?) copies settings of a node onto others ; swap_channels(node | targets, channels=rg|gb|rb) the RGB mixer gives two outputs each other's row (mix_r, mix_g, mix_b), keyframes included ; copy(windows) then paste(node) copies windows ; window_add(clip, node, shape=circle|linear|polygon|bezier|gradient, values:{center,size,rotation,softness,opacity}, points?, invert?, combine=add|subtract|intersect) ; window_set(window, values?, points? (with at: a key of the outline at that time, between keys it goes from one to the other), invert?, combine?, name?, enabled?, index? place in the list) ; window_duplicate(window, node?) ; window_convert(window, at?) makes a curve of a circle, rectangle or polygon: the outline it has at that time (the playhead), its track stays ; window_remove(window). Qualifiers are node parameters (qual_on, qual_hue, ...). Shared nodes are one node in several clips of any timeline: a change in one is a change in all, keyframes keep their distance from the head; place in the graph and on/off are each clip's own. share(node, clips?, name?) makes a node shared and puts it behind the last node of other clips ; share(shared: name, clips) puts one there that is shared already ; lock(node, on?) nobody changes it until on: false ; unlink(node) is its clip's own again and looks as it did ; rename(node, name) ; uses(node? | clip? | shared?) where each stands. Copies of clips, grades and nodes keep the link; stills, saved grades, groups and timelines do not. Presets of parts of a node, for every project: preset_save(node, name, params? as in copy_to, default windows, overwrite?), presets, preset_apply(node | targets, name) puts its part in place of theirs, preset_remove(name); some windows and HDR zones come with Pounce. An external matte is the picture of another medium as a key, frame by frame beside that of the clip and where its picture lies: add(clip, kind=matte, media) makes a node that hands it on (connect key=true: the key of another node) ; matte(node, media, channel? luma|alpha|red|green|blue, offset? frames, invert?) makes it a part of a node's own key, which is the product of qualifier, windows and matte (key_gain, key_offset, key_blur, key_invert of the node work on it; key_combine says how it meets a key) ; without media it is taken away. alpha_out(clip, node? the last one with a key, on=true) makes the key of a node the transparency of the clip: what lies below is seen where it is not; of several nodes what all have. node_space (param_set) says on what a node works: a colour space, so its gamma too, or lab; channel_1, channel_2, channel_3 which of its channels it changes (in lab: lightness, a, b). Lift, gamma, gain, offset, contrast, curves of channels, blur, sharpness and noise reduction work on the numbers of that space; what works in light (exposure, temperature, the HDR wheels) is the same in each, and the rest stays in the working space. Compound nodes: compound(clip, nodes, label?) makes nodes of one graph one node with a graph of its own (they read one picture from outside and give one; keys stay inside), in the place of the one of them that is read; decompose(clip, node) puts its nodes back in its place. Both leave the picture as it is. graph: a compound node or a layer, whose graph add, connect, disconnect, paste and duplicate mean where no node that is named tells it (0: the first graph). Layers: up to 8 graphs of a clip, the first one and layers over it, which work one after the other: each goes on from what is below it (set values.source=true: from the source) and lies over that as at a layer mixer (where its key is, by its blend and opacity: param_set node:<clip>/<layer>). layer(clip, index?) adds one with a corrector, on top or at index (2: right over the first graph); layer(clip, node: a layer, index) moves it; remove(node) takes it away with its graph; set(node, values: {enabled, label, source}).",
             schema: || obj(json!({"clip": st("Clip, timeline:<id> or group:<id>."), "graph": st("A compound node or a layer whose graph is meant (0: the first graph)."), "node": st("Node id or address."), "nodes": strs("Node ids."), "windows": strs("Window ids."), "targets": strs("Node addresses."), "after": st("Insert after this node (default: output)."), "before": st("op=add: in front of this node."), "kind": en(&["corrector", "parallel", "layer", "splitter", "combiner", "fx", "transform", "matte"], "Node type."), "connect": en(&["serial", "parallel", "layer", "outside", "free"], "How to connect (free: reads the node after, nothing reads it yet)."), "label": st("Label."), "fx": st("Effect id for fx nodes, or a preset of one."), "still": st("Paste the nodes of this still."), "path": st("Paste the nodes of this saved grade."), "from": st("Node id."), "to": st("Node id (0 = graph output)."), "input": int("Input index."), "key": boolean("Connect as key input."), "values": free("Values."), "pos": nums("Place in the graph: x, y."), "positions": free("Node id -> [x, y]."), "params": strs("copy_to, preset_save: parameters or groups of them, curves, lut, windows (default all; preset_save: windows)."), "keyframes": en(&["with", "only", "without"], "copy_to: with their keyframes (default), what is animated alone, or values at the head."), "channels": en(&["rg", "gb", "rb"], "swap_channels: the two outputs."), "shape": en(&["circle", "linear", "polygon", "bezier", "gradient"], "Window shape."), "points": json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "Polygon/bezier points 0..1."}), "window": st("Window id."), "at": time_s(), "invert": boolean("Invert window."), "combine": en(&["add", "subtract", "intersect"], "Mask operation."), "name": st("Name of a window, a shared node or a preset."), "enabled": boolean("Window has an effect."), "index": int("Place of the window in its list; of a layer, 2 to 8."), "clips": strs("share: clips it goes to."), "shared": st("Name of a shared node."), "on": boolean("lock: locked (default) or not."), "overwrite": boolean("preset_save: replace the preset of that name."), "media": st("matte: media:7."), "channel": en(pn_model::mattes::CHANNELS, "matte: what of its picture is the key (default luma)."), "offset": int("matte: frames of it that come later."), "timeline": tl_s()})), run: node }.into(),
@@ -157,7 +157,7 @@ fn input_lut(app: &App, a: &Args) -> Result<Out> {
     ensure!(!media.is_empty() || !clips.is_empty(), "give ids (media) or clips");
     let set = |base: &ColorPipeline| -> Result<ColorPipeline> {
         // what was declared for another LUT says nothing about this one
-        let fresh = ColorPipeline { look: base.look.clone(), look_mix: base.look_mix, ..Default::default() };
+        let fresh = ColorPipeline { look: base.look.clone(), look_mix: base.look_mix, hdr: base.hdr, ..Default::default() };
         if lut.is_empty() {
             return Ok(fresh);
         }
@@ -295,7 +295,7 @@ fn rule_match(k: &str) -> Result<String> {
     Ok(k.split(AND).map(part).collect::<Result<Vec<_>>>()?.join(AND))
 }
 /// ACES as a whole, or Pounce's own.
-fn science(c: &mut ColorSettings, science: Option<&Value>, version: Option<&Value>) -> Result<()> {
+pub(super) fn science(c: &mut ColorSettings, science: Option<&Value>, version: Option<&Value>) -> Result<()> {
     let of = ColorSettings::default();
     match science.map(|v| v.as_str().unwrap_or("")) {
         Some("aces") => {
@@ -320,7 +320,7 @@ fn science(c: &mut ColorSettings, science: Option<&Value>, version: Option<&Valu
         Some(v) => bail!("version: 2.0, not {v}"),
     }
 }
-fn set_aces_output(c: &mut ColorSettings, o: &pc::aces_outputs::Output) {
+pub(super) fn set_aces_output(c: &mut ColorSettings, o: &pc::aces_outputs::Output) {
     (c.drt, c.gamut_limit) = ("aces2".into(), o.limit.into());
     set_output(c, o.space.into(), true);
     c.peak_nits = o.peak
@@ -330,9 +330,12 @@ fn aces_state(c: &ColorSettings) -> Value {
     if c.drt != "aces2" {
         return Value::Null;
     }
+    json!({"version": "2.0", "working": c.working, "output": aces_output(c).map(|o| o.id)})
+}
+/// The output of ACES 2.0 that a project renders by.
+pub(super) fn aces_output(c: &ColorSettings) -> Option<&'static pc::aces_outputs::Output> {
     let space = pc::find_space(&c.output).map_or(c.output.as_str(), |s| s.id);
-    let o = pc::aces_outputs::output_of(space, c.peak_nits, &c.gamut_limit).filter(|_| c.white.is_empty());
-    json!({"version": "2.0", "working": c.working, "output": o.map(|o| o.id)})
+    pc::aces_outputs::output_of(space, c.peak_nits, &c.gamut_limit).filter(|_| c.drt == "aces2" && c.white.is_empty())
 }
 /// Two spaces that mean the same colours.
 fn alike(a: pc::ColorSpace, b: pc::ColorSpace) -> bool {
@@ -385,7 +388,7 @@ fn manage(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let mut rule = Value::Null;
     let mut curves = vec![];
     let its_lut = if a.op() == "input" { a.str("lut").map(lut_id).transpose()? } else { None };
-    let ((), info) = app.mutate(a, "Color management", |p| {
+    let ((), info) = app.mutate(a, "Colour management", |p| {
         match a.op() {
             "set" => {
                 let values = a.get("values").and_then(|v| v.as_object()).context("values is required")?;
@@ -830,7 +833,10 @@ fn layered(mut o: Value, g: Option<&Grade>) -> Value {
     o
 }
 fn node_json(n: &Node) -> Value {
-    let mut o = json!({"id": n.id, "type": n.kind, "inputs": n.inputs, "values": n.params.to_view(n.schema(), None)});
+    // (in the numbers that are spoken, G-52a)
+    let mut values = n.params.to_view(n.schema(), None);
+    pn_model::spoken::show_view(n.schema().id, &mut values);
+    let mut o = json!({"id": n.id, "type": n.kind, "inputs": n.inputs, "values": values});
     if !n.label.is_empty() {
         o["label"] = json!(n.label)
     }
@@ -956,13 +962,16 @@ fn grade(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         leaves::of_cdl(&p0, &seq, &of.iter().map(|x| x.0).collect::<Vec<_>>()).tell(&mut o);
         return Ok(o.into());
     }
-    if op == "chart" {
-        return chart::run(app, a, &seq);
+    match op {
+        "chart" => return chart::run(app, a, &seq),
+        "amf_export" => return amf::export(app, a, &seq),
+        "amf_import" => return amf::import(app, a, &seq),
+        _ => {}
     }
     if op == "copy" {
         let id = a.clip("clip", app, &seq)?;
         app.set_clipboard(
-            json!({"pounce": "grade", "origin": origin_of(&seq, id), "grade": seq.clip(id).and_then(|c| c.grade.clone()).map(|g| serde_json::to_value(&*g).unwrap())}),
+            json!({"pounce": "grade", "minor": pn_model::FORMAT_MINOR, "origin": origin_of(&seq, id), "grade": seq.clip(id).and_then(|c| c.grade.clone()).map(|g| apart(&p0).grade(&g, Some(id)).write(|| serde_json::to_value(&*g).unwrap()))}),
         );
         if let Some(c) = seq.clip(id) {
             leaves::group_is_not_taken(&p0, c, "what was copied are")
@@ -987,7 +996,7 @@ fn grade(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "reset" if at.is_some() => {
             let (owner, n) = graph_args(app, a, &seq)?;
             let n = n.context("node is required")?;
-            let (_, info) = app.mutate(a, "Reset node", |p| ed::mutate_graph(p, sid, owner, n, |g| reset_node(g, n)))?;
+            let (_, info) = app.mutate(a, "Reset node", |p| ed::mutate_graph(p, sid, owner, n, |g| reset_node(g, n, seq.album)))?;
             return Ok(info.into());
         }
         _ => {}
@@ -1020,7 +1029,7 @@ fn grade(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     };
     let clips = crate::applies::pictures(&seq, clips)?;
     let node = if at.is_some() { None } else { a.opt_id("node")? };
-    let mut carried = vec![];
+    let (mut carried, mut beside) = (vec![], vec![]);
     // a grade, and where its keyframes count from
     let src: Option<(Grade, Option<Time>)> = if op == "load" {
         let path = match memory(a)? {
@@ -1031,8 +1040,8 @@ fn grade(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         if let Some(s) = space.filter(|s| *s != p0.color.working && pn_model::actor() != "person") {
             crate::value::warn(format!("this grade was saved in a project that works in {s}, this one works in {}: the numbers are taken, the picture is another", p0.color.working))
         }
-        let (_, g, spaces) = load_grade(&path)?;
-        carried = spaces;
+        let (_, g, spaces) = load_grade(&path, &p0)?;
+        (carried, beside) = (spaces, saved_effects(&path));
         Some((g, None))
     } else if op == "apply" {
         Some(match a.get("from") {
@@ -1046,7 +1055,9 @@ fn grade(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
             None => {
                 let c = app.clipboard();
-                let g = serde_json::from_value(c["grade"].clone()).context("no grade copied; use grade(op=copy) first or pass from")?;
+                let mut g: Grade = serde_json::from_value(c["grade"].clone()).context("no grade copied; use grade(op=copy) first or pass from")?;
+                crate::value::pasted(&c);
+                of_04(g.nodes.iter_mut(), &p0);
                 (g, c["origin"].as_i64().map(Time))
             }
         })
@@ -1063,10 +1074,13 @@ fn grade(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             match op {
                 "apply" | "load" => {
                     let (g, from) = src.as_ref().context("nothing to apply")?;
-                    super::photo::copy::dress(p, sid, &[*id], g, *from)?
+                    super::photo::copy::dress(p, sid, &[*id], g, *from)?;
+                    if !beside.is_empty() {
+                        super::photo::copy::dress_effects(p, sid, *id, &beside)?
+                    }
                 }
                 "reset" => match node {
-                    Some(n) => ed::mutate_grade(p, sid, *id, |g| reset_node(g, n))?,
+                    Some(n) => ed::mutate_grade(p, sid, *id, |g| reset_node(g, n, seq.album))?,
                     None => p.clip_mut(sid, *id)?.grade = None,
                 },
                 "disable" => ed::mutate_grade(p, sid, *id, |g| {
@@ -1196,8 +1210,13 @@ fn set_cdl(p: &mut Project, sid: Id, clip: Id, c: &pc::cdl::Cdl) -> Result<()> {
     })
 }
 /// Own values of a node back to their defaults; its place, label, wires and windows stay (GT-1).
-fn reset_node(g: &mut Grade, n: Id) -> Result<()> {
+/// `photo`: it is of a photo, where a range of colour or light is a mask as a window is: what it does goes back, not where it works.
+fn reset_node(g: &mut Grade, n: Id, photo: bool) -> Result<()> {
     let x = crate::there::node(g, n)?;
+    let mut range = pn_model::ParamSet::default();
+    if photo && super::photo::parts::is_mask(x) {
+        schemas::node().defs.iter().filter(|d| d.group == "qualifier" && !x.params.is_default(d.id)).for_each(|d| range.take(d.id, &x.params))
+    }
     *x = Node {
         id: x.id,
         kind: x.kind,
@@ -1213,6 +1232,7 @@ fn reset_node(g: &mut Grade, n: Id) -> Result<()> {
         shared: std::mem::take(&mut x.shared),
         shared_at: x.shared_at,
         locked: x.locked,
+        params: range,
         ..Default::default()
     };
     if x.kind == NodeType::Fx {
@@ -1522,7 +1542,9 @@ fn node(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             })
             .collect::<Result<_>>()?;
         ensure!(!v.is_empty(), "windows is empty");
-        app.set_clipboard(json!({"pounce": "windows", "frame": [seq.width, seq.height], "from_head": true, "windows": v}));
+        // (as other copies are: with the minor of the project, by which a paste knows what 0.4.x copied. Windows have no expressions, in 0.4.x either:
+        // `links::linkable`)
+        app.set_clipboard(json!({"pounce": "windows", "minor": pn_model::FORMAT_MINOR, "frame": [seq.width, seq.height], "from_head": true, "windows": v}));
         return Ok(json!({"copied": v.len()}).into());
     }
     let (owner, nid) = graph_args(app, a, &seq)?;
@@ -1567,7 +1589,9 @@ fn node(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     };
     if op == "copy" {
         let v = chosen(&app.project(), &picked()?)?;
-        app.set_clipboard(json!({"pounce": "nodes", "frame": [seq.width, seq.height], "origin": origin_of(&seq, owner), "nodes": v}));
+        let p = app.project();
+        let nodes = apart(&p).nodes(&v, None).write(|| serde_json::to_value(&v))?;
+        app.set_clipboard(json!({"pounce": "nodes", "minor": pn_model::FORMAT_MINOR, "frame": [seq.width, seq.height], "origin": origin_of(&seq, owner), "nodes": nodes}));
         return Ok(json!({"copied": v.len()}).into());
     }
     let place = || -> Result<Option<[f32; 2]>> { a.get("pos").map(|v| pair(v, "pos")).transpose() };
@@ -1739,6 +1763,7 @@ fn node(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             }
             "paste" if a.get("still").is_none() && a.get("path").is_none() && app.clipboard()["pounce"] == "windows" => {
                 let v: Vec<Window> = serde_json::from_value(app.clipboard()["windows"].clone()).context("the clipboard does not hold windows")?;
+                crate::value::pasted(&app.clipboard());
                 // what is tracked or keyed keeps its distance from the head
                 let by = if app.clipboard()["from_head"] == true { Time(p.seq(sid).map_or(0, |s| origin_of(s, owner))) } else { Time::ZERO };
                 let v = fitted(app, p, sid, vec![ed::node_later(&Node { windows: v, ..Default::default() }, by)]).remove(0).windows;
@@ -1758,13 +1783,15 @@ fn node(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     let g = p.stills.iter().find(|s| s.id == id).with_context(|| format!("no still:{id}"))?.grade_for(frame_of(p, sid));
                     in_order(&g)?
                 } else if let Some(f) = a.str("path") {
-                    let (_, g, spaces) = load_grade(&saved_path(f)?)?;
+                    let (_, g, spaces) = load_grade(&saved_path(f)?, p)?;
                     crate::spaces_came::with_grade(p, &g, &spaces);
                     in_order(&g)?
                 } else {
                     let c = app.clipboard();
                     ensure!(c["pounce"] == "nodes", "no nodes copied; use grade_node(op=copy) first");
-                    let v: Vec<Node> = serde_json::from_value(c["nodes"].clone()).context("the clipboard does not hold nodes")?;
+                    let mut v: Vec<Node> = serde_json::from_value(c["nodes"].clone()).context("the clipboard does not hold nodes")?;
+                    crate::value::pasted(&c);
+                    of_04(v.iter_mut(), p);
                     // keyframes keep their distance from the head
                     let by = Time(p.seq(sid).map_or(0, |s| origin_of(s, owner))) - Time(c["origin"].as_i64().unwrap_or(0));
                     fitted(app, p, sid, v.iter().map(|n| ed::node_later(n, by)).collect())
@@ -1817,7 +1844,7 @@ fn node(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                                 ensure!(l.iter().flat_map(|s| s.colors.iter().flatten()).all(|c| c.is_finite() && (0.0..=1.0).contains(c)), "strokes: a colour is three numbers from 0 to 1");
                                 x.strokes = l
                             }
-                            _ => { let s = x.schema(); value::set(&mut x.params, s, k, v, None, None)? }
+                            _ => { let s = x.schema(); value::set(&mut x.params, s, k, &value::kept_of(s, k, v), None, None)? }
                         }
                     }
                     Ok(())
@@ -2106,7 +2133,9 @@ fn copy_to(app: &App, a: &Args, seq: &Sequence) -> Result<Out> {
         None => {
             let c = app.clipboard();
             ensure!(c["pounce"] == "nodes", "no nodes copied; use grade_node(op=copy) first, or give from");
-            let x: Node = serde_json::from_value(c["nodes"][0].clone()).context("the clipboard does not hold a node")?;
+            let mut x: Node = serde_json::from_value(c["nodes"][0].clone()).context("the clipboard does not hold a node")?;
+            crate::value::pasted(&c);
+            of_04([&mut x], &app.project());
             ed::node_later(&x, Time(-c["origin"].as_i64().unwrap_or(0)))
         }
     };
@@ -2704,6 +2733,17 @@ fn file_safe(s: &str) -> String {
     let t = t.trim().trim_start_matches('.').to_string();
     if t.is_empty() { "Grade".into() } else { t.chars().take(80).collect() }
 }
+/// The version of a saved grade since which its expressions say contrast and saturation of a node as they are said now (G-52a), in `now` beside `link`,
+/// which says them for 0.4.x (it shares the library and reads every version alike).
+const SAVED_NUMBERS: u64 = 2;
+fn apart(p: &Project) -> pn_model::older_numbers::Apart<'_> {
+    pn_model::older_numbers::Apart::of(p)
+}
+/// Nodes that 0.4.x copied (also from a film of minor 8 that it opened) into `into`: their expressions that came without the one of now are said in the
+/// numbers of now, and what they read of other nodes as those are in `into`.
+fn of_04<'a>(nodes: impl IntoIterator<Item = &'a mut Node>, into: &Project) {
+    pn_model::older_numbers::nodes_of_04(nodes, into, None);
+}
 /// Only files of the library may be loaded or deleted by this tool.
 fn saved_path(s: &str) -> Result<std::path::PathBuf> {
     let p = abs_path(s);
@@ -2711,15 +2751,56 @@ fn saved_path(s: &str) -> Result<std::path::PathBuf> {
     ensure!(p.exists(), "no saved grade at {}", p.display());
     Ok(p)
 }
-fn load_grade(p: &std::path::Path) -> Result<(String, Grade, Vec<pn_model::own_spaces::OwnSpace>)> {
+/// A saved grade, for `into`.
+fn load_grade(p: &std::path::Path, into: &Project) -> Result<(String, Grade, Vec<pn_model::own_spaces::OwnSpace>)> {
     let v: Value = serde_json::from_str(&pn_base::bounded::text(p, pn_base::bounded::DOCUMENT)?).with_context(|| format!("{} is not a saved grade", p.display()))?;
     ensure!(v["format"] == "pounce-grade", "{} is not a saved grade", p.display());
-    let g: Grade = serde_json::from_value(v["grade"].clone()).with_context(|| format!("{} is damaged", p.display()))?;
+    let mut g: Grade = serde_json::from_value(v["grade"].clone()).with_context(|| format!("{} is damaged", p.display()))?;
+    // (one of 0.4.x said contrast and saturation of a node otherwise in its expressions, and so does one of now that 0.4.x saved again: every expression that
+    // came without the one of now)
+    pn_model::older_numbers::nodes_of_04(g.nodes.iter_mut(), into, None);
     ensure!(ed::topo_order(&g).is_some() && !g.nodes.is_empty(), "{} holds no usable node graph", p.display());
     let name = v["name"].as_str().map(str::to_string).unwrap_or_else(|| file_stem(&p.to_string_lossy()).to_string());
     let mut spaces: Vec<pn_model::own_spaces::OwnSpace> = v["spaces"].as_array().into_iter().flatten().take(pn_model::own_spaces::MOST).filter_map(|s| serde_json::from_value(s.clone()).ok()).filter(pn_model::own_spaces::sound).collect();
     spaces.dedup_by(|a, b| a.id == b.id);
     Ok((name, g, spaces))
+}
+/// Effects that a saved grade of a photo has beside its nodes.
+fn saved_effects(p: &std::path::Path) -> Vec<Effect> {
+    let v = pn_base::bounded::text(p, pn_base::bounded::DOCUMENT).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or_default();
+    v["effects"].as_array().into_iter().flatten().filter_map(|e| serde_json::from_value::<Effect>(e.clone()).ok()).filter(|e| pn_model::schemas::video_fx(&e.kind).is_some()).collect()
+}
+/// A look from elsewhere comes into the library. One that is there already, the same in every number, is that one.
+pub(super) fn keep_look(album: &str, name: &str, g: &Grade, fx: &[Effect], working: &str) -> Result<std::path::PathBuf> {
+    let (dir, name) = (grades_dir().join(file_safe(album)), file_safe(name));
+    std::fs::create_dir_all(&dir)?;
+    // (numbers of nodes are those of the project that was open)
+    let plain = |v: &Value| { let mut g: Grade = serde_json::from_value(v.clone()).unwrap_or_default(); let mut e = 0; let ids: std::collections::HashMap<Id, Id> = g.nodes.iter().map(|n| { e += 1; (n.id, e) }).collect(); g.output = ids.get(&g.output).copied().unwrap_or(0); g.nodes.iter_mut().for_each(|n| { n.id = ids[&n.id]; n.inputs.iter_mut().for_each(|i| *i = ids.get(i).copied().unwrap_or(0)); n.windows.iter_mut().for_each(|w| w.id = 0) }); json!(g) };
+    let kept = ed::own_nodes(g);
+    let mut i = 0;
+    loop {
+        i += 1;
+        let path = dir.join(if i == 1 { format!("{name}.{SAVED_EXT}") } else { format!("{name} {i}.{SAVED_EXT}") });
+        if let Some(v) = pn_base::bounded::text(&path, pn_base::bounded::DOCUMENT).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+            if plain(&v["grade"]) == plain(&json!(kept)) && saved_effects(&path) == fx {
+                return Ok(path);
+            }
+        }
+        if path.exists() || path.with_extension("jpg").exists() {
+            continue;
+        }
+        // (what versions before 8 read of its expressions: as a grade of no project says them)
+        let grade = apart(&Project::default()).grade(&kept, None).write(|| serde_json::to_value(&kept))?;
+        let mut body = json!({"format": "pounce-grade", "version": SAVED_NUMBERS, "name": file_stem(&path.to_string_lossy()), "working": working, "grade": grade});
+        if !fx.is_empty() {
+            body["effects"] = json!(fx)
+        }
+        match write_own(&path, serde_json::to_string_pretty(&body)?.as_bytes(), Taken::Fail) {
+            Ok(path) => return Ok(path),
+            Err(_) if path.exists() => {}
+            Err(e) => return Err(e),
+        }
+    }
 }
 /// One saved grade.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -2806,7 +2887,9 @@ fn save_grade(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
         if path.exists() || path.with_extension("jpg").exists() {
             continue;
         }
-        let body = json!({"format": "pounce-grade", "version": 1, "name": file_stem(&path.to_string_lossy()), "working": p.color.working, "grade": kept});
+        // (0.4.x shares the library: what it reads of the expressions is said in its numbers, `now` beside it, as in a film)
+        let grade = apart(&p).grade(&kept, Some(c.id)).write(|| serde_json::to_value(&kept))?;
+        let body = json!({"format": "pounce-grade", "version": SAVED_NUMBERS, "name": file_stem(&path.to_string_lossy()), "working": p.color.working, "grade": grade});
         let mut body = body;
         // (what it names of one's own is the same on another Mac)
         let spaces = pn_model::own_spaces::definitions(&pn_model::own_spaces::of_one_grade(&g));

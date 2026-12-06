@@ -7,9 +7,9 @@ use std::time::Duration;
 
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "review", title: "Comments and review", zh: "批注与评审", core: false, ro: false, destr: true, idem: false, ops: &["add", "reply", "resolve", "set", "remove", "list", "export", "import", "to_markers", "from_markers", "publish", "collect"],
-            desc: "Comments on moments of a timeline. op=add(at, text, author?, dur?, shapes?: [{kind: stroke|line|arrow|rectangle|ellipse, points: [[x, y], ...] 0..1 of the picture, color, width}]) ; reply(id, text, author?) ; resolve(id, on=true) ; set(id, text?, at?, dur?, shapes?) ; remove(id) ; list(status?: open|resolved, author?, text?) ; export(path .json) and import(path): comments that are there are brought up to date, answers added, nothing is taken away ; to_markers(ids?), from_markers(color?) ; publish(path .html, movie?: files that are rendered already, newest first; embed=true; password?: only who knows it sees what is in the page) one page that works offline, shows the cut, takes comments with drawings and gives them back as a file; nothing is uploaded; without movie the timeline is rendered small first (height=720) ; collect(path, password?) takes the file from a page, or the page itself, back. Times in frames of the timeline.",
-            schema: || obj(json!({"id": st("Comment id."), "ids": strs("Comment ids."), "at": time_s(), "dur": dur_s("Length."), "text": st("Text."), "author": st("Who."), "shapes": objs("Drawings."), "on": boolean("Resolved or open again."), "status": en(&["open", "resolved"], "Which."), "path": st("File."), "movie": strs("Rendered movies, newest first."), "embed": boolean("Movies inside the page (default true), else beside it."), "height": int("Height of the movie that is rendered (default 720)."), "title": st("Title of the page."), "about": st("Line below it."), "language": en(&["zh", "en"], "Language of the page."), "password": st("Of the page; kept nowhere."), "color": st("Marker colour."), "overwrite": boolean("Replace an existing file."), "timeline": tl_s()})), run }.into(),
+        D { name: "review", title: "Comments and review", zh: "批注与评审", core: false, ro: false, destr: true, idem: false, ops: &["add", "reply", "resolve", "set", "remove", "list", "export", "import", "to_markers", "from_markers", "publish", "collect", "sync"],
+            desc: "Comments on moments of a timeline. op=add(at, text, author?, dur?, shapes?: [{kind: stroke|line|arrow|rectangle|ellipse, points: [[x, y], ...] 0..1 of the picture, color, width}]) ; reply(id, text, author?) ; resolve(id, on=true) ; set(id, text?, at?, dur?, shapes?) ; remove(id) ; list(status?: open|resolved, author?, text?) ; export(path .json) and import(path): comments that are there are brought up to date, answers added, nothing is taken away ; to_markers(ids?), from_markers(color?) ; sync(folder, movie?, markers?) with people who see a folder: the movie goes there as the newest version, comments, answers and what is settled go both ways (hosted services need accounts: none is in this version) ; publish(path .html, movie?: files that are rendered already, newest first; embed=true; password?: only who knows it sees what is in the page) one page that works offline, shows the cut, takes comments with drawings and gives them back as a file; nothing is uploaded; without movie the timeline is rendered small first (height=720) ; collect(path, password?) takes the file from a page, or the page itself, back. Times in frames of the timeline.",
+            schema: || obj(json!({"id": st("Comment id."), "ids": strs("Comment ids."), "at": time_s(), "dur": dur_s("Length."), "text": st("Text."), "author": st("Who."), "shapes": objs("Drawings."), "on": boolean("Resolved or open again."), "status": en(&["open", "resolved"], "Which."), "path": st("File."), "movie": strs("Rendered movies, newest first."), "folder": st("sync: a folder that others see."), "markers": boolean("sync: comments become markers as well."), "embed": boolean("Movies inside the page (default true), else beside it."), "height": int("Height of the movie that is rendered (default 720)."), "title": st("Title of the page."), "about": st("Line below it."), "language": en(&["zh", "en"], "Language of the page."), "password": st("Of the page; kept nowhere."), "color": st("Marker colour."), "overwrite": boolean("Replace an existing file."), "timeline": tl_s()})), run }.into(),
     ]
 }
 pub(super) fn shapes(a: &Args) -> Result<Option<Vec<Drawing>>> {
@@ -151,28 +151,9 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             if let Some(i) = ids.iter().find(|i| !s.comments.iter().any(|c| c.uid == **i)) {
                 bail!("no comment '{i}'; the timeline has {} (review op=list)", s.comments.len())
             }
-            let pick: Vec<Comment> = s.comments.iter().filter(|c| ids.is_empty() || ids.contains(&c.uid)).cloned().collect();
+            let pick: Vec<String> = s.comments.iter().filter(|c| ids.is_empty() || ids.contains(&c.uid)).map(|c| c.uid.clone()).collect();
             ensure!(!pick.is_empty(), "no comments");
-            let (n, info) = app.mutate(a, "Comments to markers", |p| {
-                let mut new = vec![];
-                for c in &pick {
-                    let mut note = c.text.clone();
-                    for r in &c.replies {
-                        note += &format!("\n{}: {}", r.author, r.text);
-                    }
-                    let name = c.author.clone();
-                    // what is there already is not made twice
-                    if p.seq(s.id).is_some_and(|q| q.markers.iter().any(|m| m.t == c.t && m.note == note && m.name == name)) {
-                        continue;
-                    }
-                    new.push(Marker { id: p.new_id(), t: c.t, dur: c.dur, name, note, color: if c.resolved { LabelColor::Green } else { LabelColor::Orange }, ..Default::default() });
-                }
-                let n = new.len();
-                let q = p.seq_mut(s.id)?;
-                q.markers.extend(new);
-                q.markers.sort_by_key(|m| m.t);
-                Ok(n)
-            })?;
+            let (n, info) = app.mutate(a, "Comments to markers", |p| to_markers(p, s.id, &pick))?;
             with(info, json!({"markers": n}))
         }
         "from_markers" => {
@@ -192,9 +173,134 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 Ok(())
             })?
         }
+        "sync" => sync(app, c, a, &s)?,
         _ => publish(app, c, a, &s)?,
     }
     .into())
+}
+/// Markers of comments: one for each, which follows its words, answers and status (green when it is settled, orange while it is open); one that was made before
+/// it was linked is found by its time and words. How many were made.
+fn to_markers(p: &mut Project, seq: Id, pick: &[String]) -> Result<usize> {
+    let all: Vec<Comment> = p.seq(seq).context("the timeline is gone")?.comments.iter().filter(|c| pick.contains(&c.uid)).cloned().collect();
+    let mut new = 0;
+    for c in &all {
+        let mut note = c.text.clone();
+        for r in &c.replies {
+            note += &format!("\n{}: {}", r.author, r.text);
+        }
+        let (name, color) = (c.author.clone(), if c.resolved { LabelColor::Green } else { LabelColor::Orange });
+        let id = p.new_id();
+        let q = p.seq_mut(seq)?;
+        let was = q.markers.iter().position(|m| m.comment == c.uid).or_else(|| q.markers.iter().position(|m| m.comment.is_empty() && m.t == c.t && (m.note == note || m.note == c.text) && m.name == name));
+        match was {
+            Some(i) => {
+                let m = &mut q.markers[i];
+                (m.t, m.dur, m.name, m.note, m.color, m.comment) = (c.t, c.dur, name, note, color, c.uid.clone())
+            }
+            None => {
+                q.markers.push(Marker { id, t: c.t, dur: c.dur, name, note, color, comment: c.uid.clone(), ..Default::default() });
+                new += 1
+            }
+        }
+        q.markers.sort_by_key(|m| m.t);
+    }
+    Ok(new)
+}
+/// What was written there, as it is to be taken over here: of what only this side has changed since both were the same, this side's stays. Where both have changed the words,
+/// those of this side stand, and the others come as an answer: nothing is lost. Where nobody knows how they were, what one side has settled is settled.
+fn as_meant(base: Option<&[u8]>, mine: &[u8], theirs: &[u8]) -> Result<Vec<u8>> {
+    let read = |b: &[u8]| serde_json::from_slice::<Value>(b).map_err(|_| anyhow!("what lies there are no comments of a review"));
+    let (base, mine, mut theirs) = (base.map(read).transpose()?, read(mine)?, read(theirs)?);
+    fn of<'a>(s: &'a Value, id: &Value) -> Option<&'a Value> {
+        s["comments"].as_array()?.iter().find(|c| c["id"] == *id)
+    }
+    for t in theirs["comments"].as_array_mut().into_iter().flatten() {
+        let Some(o) = of(&mine, &t["id"]) else { continue };
+        let b = base.as_ref().and_then(|b| of(b, &t["id"]));
+        for k in ["resolved", "text", "shapes"] {
+            let was = b.map(|b| &b[k]);
+            if o[k] == t[k] || was == Some(&o[k]) {
+                continue;
+            }
+            let both = was != Some(&t[k]);
+            if k == "text" && both {
+                let id = format!("{:012x}", hash64(t[k].to_string().as_bytes(), 3) & 0xffff_ffff_ffff);
+                let said = json!({"uid": id, "author": t["author"], "at": t["at"], "text": t[k]});
+                match t["replies"].as_array_mut() {
+                    Some(r) if r.iter().all(|x| x["uid"] != said["uid"]) => r.push(said),
+                    Some(_) => {}
+                    None => t["replies"] = json!([said]),
+                }
+            }
+            // (without a common state: settled is settled)
+            if k == "resolved" && both && t[k] == true {
+                continue;
+            }
+            // (what is as it usually is is not written)
+            for k in [k].into_iter().chain((k == "resolved").then_some("resolved_by")) {
+                match (o.get(k), t.as_object_mut()) {
+                    (Some(x), Some(m)) => _ = m.insert(k.into(), x.clone()),
+                    (None, Some(m)) => _ = m.remove(k),
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(serde_json::to_vec_pretty(&theirs)?)
+}
+/// The newest version goes to a service, comments, answers and what is settled go both ways. The comments of both are one set: what each side wrote is there, once.
+fn sync(app: &App, c: &Ctx, a: &Args, s: &SequenceRef) -> Result<Value> {
+    use crate::review_service::{Folder, Service, asked};
+    let svc = Folder(abs_path(a.need("folder")?));
+    let wait = |d: Duration| {
+        let t = std::time::Instant::now();
+        while t.elapsed() < d && !(c.cancelled)() {
+            std::thread::sleep(Duration::from_millis(50))
+        }
+        !(c.cancelled)()
+    };
+    let movies = a.strings("movie");
+    ensure!(movies.len() < 2, "movie: one version at a time");
+    let version = movies.first().map(|m| asked(&svc, "put the version there", &wait, &|| svc.put(&abs_path(m)))).transpose()?;
+    let there = asked(&svc, "take the comments", &wait, &|| svc.take())?;
+    // how both were when they were last the same
+    let kept = support_dir().join("Reviews").join(format!("{:016x}.json", hash64(format!("{} {} {}", svc.0.display(), app.project().uuid, s.id).as_bytes(), 7)));
+    let base = pn_base::bounded::read(&kept, 64 << 20).ok();
+    let mut m = review::Merged::default();
+    let mut info = json!({});
+    // (one step of the history: comments that came, and their markers)
+    let marked = a.bool("markers") == Some(true);
+    let mut markers = 0;
+    if there.is_some() || marked && !s.comments.is_empty() {
+        info = app.mutate(a, "Sync comments", |p| {
+            if let Some(b) = &there {
+                let q = p.seq_mut(s.id)?;
+                m = review::read(&as_meant(base.as_deref(), &review::write(q)?, b)?, q)?;
+            }
+            if marked {
+                let all: Vec<String> = p.seq(s.id).context("the timeline is gone")?.comments.iter().map(|c| c.uid.clone()).collect();
+                markers = to_markers(p, s.id, &all)?
+            }
+            Ok(())
+        })?.1
+    }
+    let now = app.project().seq(s.id).cloned().context("the timeline is gone")?;
+    let mine = review::write(&now)?;
+    if there.as_ref() != Some(&mine) && !now.comments.is_empty() {
+        asked(&svc, "send the comments", &wait, &|| svc.give(&mine))?
+    }
+    if base.as_ref() != Some(&mine) {
+        std::fs::create_dir_all(kept.parent().context("no folder")?)?;
+        write_atomic(&kept, &mine)?
+    }
+    let mut o = with(info, json!({"service": svc.name(), "added": m.added.len(), "changed": m.changed.len(), "comments": now.comments.len(), "open": now.comments.iter().filter(|c| !c.resolved).count()}));
+    if let Some(v) = version {
+        o["version"] = json!(v)
+    }
+    if marked && !now.comments.is_empty() {
+        o["markers"] = json!(markers)
+    }
+    Ok(o)
 }
 /// What browsers play.
 fn kind_of(p: &Path) -> Result<&'static str> {

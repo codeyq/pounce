@@ -42,6 +42,7 @@ pub const STRINGS: &[Entry] = &[
     ("colour.why_look", "A look for finished pictures", "用于成片画面的风格"),
     ("colour.origin", "Origin", "来源"),
     ("colour.builtin", "built in", "内置"),
+    ("colour.chart", "Colour chart", "色卡"),
     ("colour.none", "None", "无"),
     ("colour.missing", "The official {vendor} LUT is not in the library", "风格库中没有 {vendor} 官方 LUT"),
     ("colour.there", "{vendor} LUT in the library: {file} · {origin}", "风格库中的 {vendor} LUT：{file} · {origin}"),
@@ -138,6 +139,9 @@ pub fn transform(p: &Project, items: &[Arc<MediaItem>], camera: Option<&CameraKe
 fn builtin_name(id: &str) -> String {
     if let Some(d) = pn_color::looks::LOOKS.iter().find(|l| l.id == id) {
         return pick(d.en, d.zh).into();
+    }
+    if pn_color::looks::is_chart(id) {
+        return tr("colour.chart").text.into();
     }
     match id.strip_suffix("_to_rec709") {
         Some(sp) => format!("{} → Rec.709", short_space(sp)),

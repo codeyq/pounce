@@ -83,6 +83,7 @@ Exit codes: 0 everything is there; 1 nothing was begun; 2 a render failed or was
 ```sh
 pounce shot color.png -p film.pounce --page color --lang en --size 1728x1117
 pounce shot pages -p film.pounce --lang zh --size 1440x900
+pounce shot edit.png -p film.pounce --page edit --theme light
 ```
 
 The second form, with a folder, makes one picture of each page. `--scale` sets the pixels of a point, `--script FILE` does steps first, one on each line: `click PATH`, `drag PATH dx dy`, `key cmd+right`, `type text`, `wait 2`. Nothing is saved into the project.

@@ -164,7 +164,8 @@ pub fn clip_name(c: &pn_model::Clip) -> &str {
     if c.generator.is_empty() || pn_ui::i18n::lang() == pn_ui::i18n::Lang::En {
         return &c.name;
     }
-    pn_model::schemas::generator(&c.generator).filter(|s| s.en == c.name).map_or(&c.name, |s| pn_ui::i18n::pick(s.en, s.zh))
+    // (older projects have "Solid Color")
+    pn_model::schemas::generator(&c.generator).filter(|s| s.en == c.name || s.en.replace("Colour", "Color") == c.name).map_or(&c.name, |s| pn_ui::i18n::pick(s.en, s.zh))
 }
 impl Obj {
     pub fn kind(&self) -> Kind {
@@ -259,7 +260,7 @@ impl Obj {
             let s = seq.filter(|s| s.album)?;
             let own = s.clip(*c).and_then(|c| c.grade.as_ref());
             let g = own.into_iter().chain(p.groups.iter().filter(|g| g.id == *c).flat_map(|g| g.pre.iter().chain(&g.post)));
-            g.flat_map(|g| &g.nodes).find(|x| x.id == *n).map(crate::photo_parts::node_name)
+            g.flat_map(|g| &g.nodes).find(|x| x.id == *n).map(|n| if pn_commands::tools::photo_point::is_point(n) { pn_ui::i18n::tr("photo.point").text.to_string() } else { crate::photo_parts::node_name(n) })
         };
         match self {
             Obj::App => "Pounce".into(),

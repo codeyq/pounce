@@ -1,4 +1,4 @@
-//! FBX, binary (versions 7.0 to 7.7) and text: meshes, the hierarchy with its pivots, cameras, lights, skins, shapes that are blended, the first animation, Phong
+//! FBX, binary (versions 7.0 to 7.7, of either byte order) and text: meshes, the hierarchy with its pivots, cameras, lights, skins (dual quaternions too), shapes that are blended, the first animation, Phong
 //! materials and their pictures. The format has no published description; the binary records are as the Blender Foundation described them (FBX binary file format
 //! specification, 2013), the composition of a transform as Autodesk's documentation of FbxNode gives it, what is handed down of scales, what the numbers of cameras mean
 //! and of keys (`curve`) as ufbx reads it (Samuli Raivio, MIT).
@@ -81,15 +81,32 @@ const NODES: usize = 2_000_000;
 struct Reader<'a> {
     r: Bytes<'a>,
     wide: bool,
+    /// The bytes of every number the other way round (the byte after the 0x1a of its head is not 0: as ufbx reads such files).
+    big: bool,
     nodes: usize,
     numbers: usize,
 }
 impl Reader<'_> {
+    /// The bytes of a number, the lowest first.
+    fn num<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let mut a = self.r.array::<N>()?;
+        if self.big {
+            a.reverse()
+        }
+        Ok(a)
+    }
+    fn u32(&mut self) -> Result<u32> {
+        Ok(u32::from_le_bytes(self.num()?))
+    }
+    fn u64(&mut self) -> Result<u64> {
+        Ok(u64::from_le_bytes(self.num()?))
+    }
     fn node(&mut self, deep: usize) -> Result<Option<Node>> {
         ensure!(deep < 64, "records lie in one another too deep");
         self.nodes += 1;
         ensure!(self.nodes <= NODES, "more than {NODES} records");
-        let (end, count, _) = if self.wide { (self.r.u64()?, self.r.u64()?, self.r.u64()?) } else { (self.r.u32()? as u64, self.r.u32()? as u64, self.r.u32()? as u64) };
+        let (end, count, _) =
+            if self.wide { (self.u64()?, self.u64()?, self.u64()?) } else { (self.u32()? as u64, self.u32()? as u64, self.u32()? as u64) };
         let n = self.r.u8()? as usize;
         let name = String::from_utf8_lossy(self.r.take(n)?).into_owned();
         if end == 0 {
@@ -116,24 +133,24 @@ impl Reader<'_> {
         Ok(Some(out))
     }
     fn val(&mut self) -> Result<Val> {
-        let r = &mut self.r;
-        Ok(match r.u8()? {
-            b'Y' => Val::Int(r.u16()? as i16 as i64),
-            b'C' | b'B' => Val::Int(r.u8()? as i64),
-            b'I' => Val::Int(r.i32()? as i64),
-            b'L' => Val::Int(r.u64()? as i64),
-            b'F' => Val::Num(r.f32()? as f64),
-            b'D' => Val::Num(r.f64()?),
+        Ok(match self.r.u8()? {
+            b'Y' => Val::Int(i16::from_le_bytes(self.num()?) as i64),
+            b'C' | b'B' => Val::Int(self.r.u8()? as i64),
+            b'I' => Val::Int(i32::from_le_bytes(self.num()?) as i64),
+            b'L' => Val::Int(i64::from_le_bytes(self.num()?)),
+            b'F' => Val::Num(f32::from_le_bytes(self.num()?) as f64),
+            b'D' => Val::Num(f64::from_le_bytes(self.num()?)),
             b'S' => {
-                let n = r.u32()? as usize;
-                Val::Text(String::from_utf8_lossy(r.take(n)?).into_owned())
+                let n = self.u32()? as usize;
+                Val::Text(String::from_utf8_lossy(self.r.take(n)?).into_owned())
             }
             b'R' => {
-                let n = r.u32()? as usize;
-                Val::Raw(r.take(n)?.to_vec())
+                let n = self.u32()? as usize;
+                Val::Raw(self.r.take(n)?.to_vec())
             }
             t @ (b'f' | b'd' | b'l' | b'i' | b'b' | b'c') => {
-                let (n, how, len) = (r.u32()? as usize, r.u32()?, r.u32()? as usize);
+                let (n, how, len) = (self.u32()? as usize, self.u32()?, self.u32()? as usize);
+                let r = &mut self.r;
                 let each = match t {
                     b'f' | b'i' => 4,
                     b'd' | b'l' => 8,
@@ -152,6 +169,13 @@ impl Reader<'_> {
                     r.take(n * each)?
                 };
                 ensure!(b.len() == n * each, "a list is shorter than it says");
+                let turned: Vec<u8>;
+                let b = if self.big && each > 1 {
+                    turned = b.chunks_exact(each).flat_map(|c| c.iter().rev().copied()).collect();
+                    &turned[..]
+                } else {
+                    b
+                };
                 match t {
                     b'f' => Val::Nums(f32s(b).into_iter().map(f64::from).collect()),
                     b'd' => Val::Nums(f64s(b)),
@@ -166,10 +190,12 @@ impl Reader<'_> {
 }
 fn binary(b: &[u8]) -> Result<Vec<Node>> {
     let mut r = Bytes::new(b);
-    r.take(23)?;
+    r.take(22)?;
+    let big = r.u8()? != 0;
+    let mut r = Reader { r, wide: false, big, nodes: 0, numbers: 0 };
     let v = r.u32()?;
     ensure!((7000..8000).contains(&v), "version {}.{} of FBX: 7.0 and later are read", v / 1000, v / 100 % 10);
-    let mut r = Reader { r, wide: v >= 7500, nodes: 0, numbers: 0 };
+    r.wide = v >= 7500;
     let mut out = vec![];
     while r.r.left() > 13 {
         match r.node(0)? {
@@ -232,7 +258,16 @@ fn text(b: &[u8]) -> Result<Vec<Node>> {
                 at += 1
             }
             match b.get(at).copied() {
-                None | Some(b'\n') | Some(b';') => break,
+                None | Some(b'\n') | Some(b';') => {
+                    // (a list may begin on the line after its colon: names never begin with a number)
+                    let mut k = at;
+                    skip(&mut k);
+                    if n.vals.is_empty() && b.get(k).is_some_and(|c| c.is_ascii_digit() || matches!(c, b'-' | b'+' | b'.')) {
+                        at = k;
+                        continue;
+                    }
+                    break;
+                }
                 Some(b'}') => break,
                 Some(b'{') => {
                     at += 1;
@@ -617,8 +652,9 @@ pub fn read(b: &[u8], dir: Option<&Path>) -> Result<Asset> {
     for id in &models {
         let t = &things[id];
         let p = &nodes[id];
-        // (where they are switched off, turns have no order and nothing before and behind them)
-        let turns = get(p, "RotationActive", 1.0) != 0.0;
+        // (where they are switched off, or are there for the limits of turns alone, turns have no order and nothing before and behind them: Autodesk's
+        // FbxNode, RotationActive and RotationSpaceForLimitOnly)
+        let turns = get(p, "RotationActive", 1.0) != 0.0 && get(p, "RotationSpaceForLimitOnly", 0.0) == 0.0;
         let order = ORDERS[if turns { (get(p, "RotationOrder", 0.0) as usize).min(5) } else { 0 }];
         let mv = |k: &str| if turns || !matches!(k, "PreRotation" | "PostRotation") { get3(p, k, [0.0; 3]) } else { [0.0; 3] };
         let neg = |v: V| v.map(|x| -x);
@@ -692,8 +728,12 @@ pub fn read(b: &[u8], dir: Option<&Path>) -> Result<Asset> {
                     a.note(format!("what moves a mesh by '{}' is not read", things[&d].class));
                     continue;
                 }
-                if things[&d].n.word("SkinningType").contains("DualQuaternion") || things[&d].n.word("SkinningType") == "Blend" {
-                    a.note("a skin of dual quaternions is moved as one of matrices: where bones turn far it is thinner")
+                // how much of a place is moved by dual quaternions: all of it in such a skin, or as its own number says (BlendWeights, in a skin of both)
+                let mut dq = vec![if things[&d].n.word("SkinningType") == "DualQuaternion" { 1.0f32 } else { 0.0 }; a.meshes[mesh].places.len()];
+                for (v, x) in things[&d].n.lists("Indexes").iter().zip(things[&d].n.list("BlendWeights")) {
+                    if let Some(s) = usize::try_from(*v).ok().and_then(|v| dq.get_mut(v)) {
+                        *s = x as f32
+                    }
                 }
                 let mut k = Skin { rest: Some(geometric), ..Default::default() };
                 let mut w: Vec<Vec<(u16, f32)>> = vec![vec![]; a.meshes[mesh].places.len()];
@@ -724,6 +764,7 @@ pub fn read(b: &[u8], dir: Option<&Path>) -> Result<Asset> {
                             std::array::from_fn(|i| l.get(i).copied().unwrap_or((0, 0.0)))
                         })
                         .collect();
+                    a.meshes[mesh].dq = if dq.iter().any(|v| *v > 0.0) { dq } else { vec![] };
                     a.skins.push(k);
                     skin = Some(a.skins.len() - 1)
                 }

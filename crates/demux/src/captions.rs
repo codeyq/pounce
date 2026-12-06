@@ -1,18 +1,47 @@
-//! Closed captions in ancillary data (SMPTE ST 436 in MXF): caption distribution packets (ST 334-2) and line 21 itself (ST 334-1), with CEA-608 (channel
-//! CC1) and CEA-708 (service 1) decoded into what stands on the screen, and when.
+//! Closed captions of a file: in its pictures (ATSC A/53, in H.264, HEVC and MPEG-2), in ancillary data (SMPTE ST 436 in MXF: caption distribution packets of
+//! ST 334-2, and line 21 itself, ST 334-1) and in caption tracks of QuickTime. What CEA-608 and CEA-708 (`pn_cea`) show, and when.
 use crate::bytes::*;
 use crate::texts::Cue;
 use crate::*;
+use pn_cea::carry::{self, Coding};
+use pn_cea::stream::{Receivers, START, Triplet, triplet};
+use pn_cea::digital;
 
 /// Packets of one frame that are looked at, and bytes of one of them.
 const MOST_PACKETS: u16 = 256;
 const MOST_BYTES: usize = 1 << 16;
-/// Frames in which a stream of captions has to show itself.
+/// Frames in which a stream of captions has to show itself: so many at the beginning, then pieces all along.
 const LOOK: usize = 3000;
+const PIECE: usize = 60;
+/// What is read of a picture: its captions stand in front of what is seen.
+const HEAD: usize = 4096;
 
-/// A pair of bytes: field 1 or 2 of line 21 (0, 1), or of a packet of 708 (2 data, 3 its beginning).
-type Pair = (u8, u8, u8);
+/// A frame of 29.97: a field of line 21 has a pair in each.
+const PAIR: Time = Time(Time::SECOND.0 / 30_000 * 1001);
 
+/// Where the captions of a track are.
+#[derive(Copy, Clone, PartialEq)]
+enum Place {
+    Ancillary,
+    /// What codes the pictures, and the bytes of the lengths of their units (0: start codes).
+    Pictures(Coding, usize),
+    Track,
+}
+fn place(t: &Track) -> Option<Place> {
+    let len = |atom: &str, at: usize| match t.framing {
+        Framing::LengthPrefixed => t.atom(atom).and_then(|a| a.get(at)).map_or(4, |b| (b & 3) as usize + 1),
+        _ => 0,
+    };
+    Some(match t.codec.as_str() {
+        "anc" => Place::Ancillary,
+        _ if &t.fourcc == b"c608" => Place::Track,
+        _ if t.kind != Kind::Video => return None,
+        "h264" => Place::Pictures(Coding::H264, len("avcC", 4)),
+        "hevc" => Place::Pictures(Coding::Hevc, len("hvcC", 21)),
+        "mpeg2" => Place::Pictures(Coding::Mpeg2, 0),
+        _ => return None,
+    })
+}
 /// The ancillary packets of one frame: (DID, SDID, data).
 fn packets(d: &[u8], mut f: impl FnMut(u8, u8, &[u8])) {
     let mut c = Cur::new(d);
@@ -36,47 +65,61 @@ fn packets(d: &[u8], mut f: impl FnMut(u8, u8, &[u8])) {
         }
     }
 }
-/// What a frame says in captions.
-fn pairs(d: &[u8], out: &mut Vec<Pair>) {
-    packets(d, |did, sdid, v| match (did, sdid) {
-        (0x61, 1) => cdp(v, out),
-        (0x61, 2) if v.len() >= 3 => out.push((if v[0] & 0x80 != 0 { 0 } else { 1 }, v[1], v[2])),
-        _ => {}
-    })
-}
-fn cdp(d: &[u8], out: &mut Vec<Pair>) {
-    if d.len() < 7 || d[..2] != [0x96, 0x69] {
-        return;
-    }
-    let end = (d[2] as usize).min(d.len());
-    let mut p = 7;
-    while p + 2 <= end {
-        match d[p] {
-            0x71 => p += 5,
-            0x72 => {
-                let n = (d[p + 1] & 31) as usize;
-                for t in d.get(p + 2..(p + 2 + n * 3).min(d.len())).unwrap_or(&[]).as_chunks::<3>().0 {
-                    // marker bits and "valid"
-                    if t[0] & 4 != 0 {
-                        out.push((t[0] & 3, t[1], t[2]));
-                    }
+/// What a sample says in captions.
+fn said(c: &Container, t: &Track, p: Place, x: &Sample) -> Vec<Triplet> {
+    match p {
+        Place::Ancillary => {
+            let mut out = vec![];
+            packets(&c.reader.read_some(x.offset, (x.size as usize).min(MOST_BYTES)), |did, sdid, v| match (did, sdid) {
+                (0x61, 1) => out.extend(carry::of_cdp(v)),
+                (0x61, 2) if v.len() >= 3 => out.push(triplet((v[0] & 0x80 == 0) as u8, true, [v[1], v[2]])),
+                _ => {}
+            });
+            out
+        }
+        Place::Pictures(coding, len) => {
+            let n = (x.size as usize).min(HEAD);
+            let d = match t.ts {
+                Some(l) if l.packet > 0 => mpegts::read(&c.reader, l, x.offset, n).unwrap_or_default(),
+                Some(_) => return vec![],
+                None => c.reader.read_some(x.offset, n),
+            };
+            carry::of_picture(coding, &d, len)
+        }
+        Place::Track => {
+            // boxes of pairs: those of the first field, those of the second
+            let d = c.reader.read_some(x.offset, (x.size as usize).min(MOST_BYTES));
+            let (mut at, mut out) = (0, vec![]);
+            while let Some(h) = d.get(at..at + 8) {
+                let n = be32(&d, at) as usize;
+                let body = d.get(at + 8..at.saturating_add(n).min(d.len())).unwrap_or(&[]);
+                let field = match &h[4..] {
+                    b"cdat" => 0,
+                    b"cdt2" => 1,
+                    _ => 2,
+                };
+                if field < 2 {
+                    out.extend(body.as_chunks::<2>().0.iter().map(|p| triplet(field, true, *p)));
                 }
-                p += 2 + n * 3;
+                if n < 8 {
+                    break;
+                }
+                at += n;
             }
-            0x73 => p += 2 + (d[p + 1] & 15) as usize * 7,
-            _ => return,
+            out
         }
     }
 }
-/// What stands on the screen, as cues: text that is added to a line goes on in the same one.
+/// What stands on the screen, as cues: text that is added to a line goes on in the same one; what is shown at once (another turn) is another one.
 #[derive(Default)]
-struct Screen { since: Time, text: String, out: Vec<Cue> }
+struct Screen { since: Time, text: String, turn: u32, out: Vec<Cue> }
 impl Screen {
-    fn show(&mut self, at: Time, text: String) {
-        if text == self.text {
+    fn show(&mut self, at: Time, turn: u32, text: String) {
+        let new = std::mem::replace(&mut self.turn, turn) != turn;
+        if text == self.text && !new {
             return;
         }
-        if self.text.is_empty() || !text.starts_with(&self.text) {
+        if new || self.text.is_empty() || !text.starts_with(&self.text) {
             self.close(at);
             self.since = at;
         }
@@ -89,333 +132,72 @@ impl Screen {
         }
     }
 }
-// ------------------------------------------------------------------ 608
-const ROWS: usize = 15;
-const COLS: usize = 32;
-type Page = [[char; COLS]; ROWS];
-const EMPTY: Page = [['\0'; COLS]; ROWS];
-#[derive(Copy, Clone, PartialEq)]
-enum Mode { None, PopOn, RollUp(usize), PaintOn }
-struct Line21 { mode: Mode, shown: Page, hidden: Page, row: usize, col: usize, last: (u8, u8), mine: bool }
-impl Default for Line21 {
-    fn default() -> Self { Line21 { mode: Mode::None, shown: EMPTY, hidden: EMPTY, row: ROWS - 1, col: 0, last: (0, 0), mine: false } }
-}
-const BASIC: &[(u8, char)] = &[(0x27, '’'), (0x2a, 'á'), (0x5c, 'é'), (0x5e, 'í'), (0x5f, 'ó'), (0x60, 'ú'), (0x7b, 'ç'), (0x7c, '÷'), (0x7d, 'Ñ'), (0x7e, 'ñ'), (0x7f, '█')];
-const SPECIAL: &str = "®°½¿™¢£♪à èâêîôû";
-const EXTENDED: [&str; 2] = ["ÁÉÓÚÜü‘¡*'—©℠•“”ÀÂÇÈÊËëÎÏïÔÙùÛ«»", "ÃãÍÌìÒòÕõ{}\\^_|~ÄäÖöß¥¤│ÅåØø┌┐└┘"];
-fn text(p: &Page) -> String {
-    let rows = p.iter().filter(|r| r.iter().any(|c| *c != '\0' && *c != ' '));
-    rows.map(|r| r.iter().map(|c| if *c == '\0' { ' ' } else { *c }).collect::<String>().trim().to_string()).collect::<Vec<_>>().join("\n")
-}
-impl Line21 {
-    fn page(&mut self) -> &mut Page { if self.mode == Mode::PopOn { &mut self.hidden } else { &mut self.shown } }
-    fn put(&mut self, c: char) {
-        if self.mode == Mode::None {
-            return;
-        }
-        let (r, k) = (self.row, self.col.min(COLS - 1));
-        self.page()[r][k] = c;
-        self.col = (self.col + 1).min(COLS);
-    }
-    fn back(&mut self) {
-        self.col = self.col.saturating_sub(1);
-        let (r, k) = (self.row, self.col.min(COLS - 1));
-        if self.mode != Mode::None {
-            self.page()[r][k] = '\0';
-        }
-    }
-    fn feed(&mut self, a: u8, b: u8) {
-        let (a, b) = (a & 0x7f, b & 0x7f);
-        if a == 0 && b == 0 {
-            return;
-        }
-        if (0x10..0x20).contains(&a) {
-            // commands come twice
-            if std::mem::replace(&mut self.last, (a, b)) == (a, b) {
-                self.last = (0, 0);
-                return;
-            }
-            self.mine = a & 8 == 0;
-            if self.mine {
-                self.command(a, b);
-            }
-            return;
-        }
-        self.last = (0, 0);
-        if !self.mine || a < 0x20 {
-            return;
-        }
-        for x in [a, b].into_iter().filter(|x| *x >= 0x20) {
-            let c = BASIC.iter().find(|y| y.0 == x).map_or(x as char, |y| y.1);
-            self.put(c);
-        }
-    }
-    fn command(&mut self, a: u8, b: u8) {
-        match (a, b) {
-            (0x14 | 0x15, 0x20..=0x2f) => match b {
-                0x20 => self.mode = Mode::PopOn,
-                0x21 => self.back(),
-                0x24 => {
-                    let (r, k) = (self.row, self.col.min(COLS));
-                    if self.mode != Mode::None {
-                        self.page()[r][k..].fill('\0');
-                    }
-                }
-                0x25..=0x27 => {
-                    let n = (b - 0x23) as usize;
-                    if !matches!(self.mode, Mode::RollUp(_)) {
-                        (self.shown, self.hidden) = (EMPTY, EMPTY);
-                        (self.row, self.col) = (ROWS - 1, 0);
-                    }
-                    self.mode = Mode::RollUp(n);
-                }
-                0x29 => self.mode = Mode::PaintOn,
-                0x2c => self.shown = EMPTY,
-                0x2d => {
-                    if let Mode::RollUp(n) = self.mode {
-                        let top = (self.row + 1).saturating_sub(n);
-                        self.shown.copy_within(top + 1..self.row + 1, top);
-                        self.shown[self.row] = ['\0'; COLS];
-                        self.shown[..top].fill(['\0'; COLS]);
-                        self.col = 0;
-                    }
-                }
-                0x2e => self.hidden = EMPTY,
-                0x2f => {
-                    self.mode = Mode::PopOn;
-                    std::mem::swap(&mut self.shown, &mut self.hidden);
-                    self.hidden = EMPTY;
-                }
-                _ => {}
-            },
-            (0x17, 0x21..=0x23) => self.col = (self.col + (b - 0x20) as usize).min(COLS - 1),
-            (0x11, 0x30..=0x3f) => self.put(SPECIAL.chars().nth((b - 0x30) as usize).unwrap_or(' ')),
-            // an extended letter stands for the plain one that was sent before it
-            (0x12 | 0x13, 0x20..=0x3f) => {
-                self.back();
-                self.put(EXTENDED[(a - 0x12) as usize].chars().nth((b - 0x20) as usize).unwrap_or(' '))
-            }
-            (0x11, 0x20..=0x2f) => self.put(' '),
-            (0x10..=0x17, 0x40..=0x7f) => {
-                const FIRST: [usize; 8] = [11, 1, 3, 12, 14, 5, 7, 9];
-                let row = FIRST[(a & 7) as usize] + (b & 0x20 != 0 && a & 7 != 0) as usize - 1;
-                if let Mode::RollUp(n) = self.mode && row != self.row {
-                    // the lines go along
-                    let from = (self.row + 1).saturating_sub(n);
-                    let lines: Vec<_> = self.shown[from..=self.row].to_vec();
-                    self.shown = EMPTY;
-                    for (k, l) in lines.iter().rev().enumerate().take(row + 1) {
-                        self.shown[row - k] = *l;
-                    }
-                }
-                (self.row, self.col) = (row, if b & 0x10 != 0 { (b & 0x0e) as usize * 2 } else { 0 });
-            }
-            _ => {}
-        }
-    }
-}
-// ------------------------------------------------------------------ 708
-#[derive(Clone, Default)]
-struct Window { there: bool, shown: bool, rows: Vec<String>, row: usize, high: usize, anchor: u8 }
-#[derive(Default)]
-struct Digital { packet: Vec<u8>, want: usize, windows: [Window; 8], now: usize }
-const G2: &[(u8, char)] = &[(0x20, ' '), (0x21, ' '), (0x25, '…'), (0x2a, 'Š'), (0x2c, 'Œ'), (0x30, '█'), (0x31, '‘'), (0x32, '’'), (0x33, '“'), (0x34, '”'), (0x35, '•'), (0x39, '™'), (0x3a, 'š'), (0x3c, 'œ'), (0x3d, '℠'), (0x3f, 'Ÿ'), (0x76, '⅛'), (0x77, '⅜'), (0x78, '⅝'), (0x79, '⅞')];
-impl Digital {
-    fn text(&self) -> String {
-        let mut w: Vec<&Window> = self.windows.iter().filter(|w| w.there && w.shown).collect();
-        w.sort_by_key(|w| w.anchor);
-        w.iter().flat_map(|w| w.rows.iter()).map(|r| r.trim()).filter(|r| !r.is_empty()).collect::<Vec<_>>().join("\n")
-    }
-    /// True when a packet is whole: what stands there may have changed.
-    fn feed(&mut self, kind: u8, a: u8, b: u8) -> bool {
-        if kind == 3 {
-            self.packet.clear();
-            self.want = match a & 0x3f { 0 => 128, n => n as usize * 2 };
-        } else if self.packet.is_empty() {
-            return false;
-        }
-        self.packet.extend([a, b]);
-        if self.packet.len() < self.want {
-            return false;
-        }
-        let p = std::mem::take(&mut self.packet);
-        let mut at = 1;
-        while let Some(h) = p.get(at..).and_then(|x| x.first()) {
-            let (mut service, n) = (h >> 5, (h & 31) as usize);
-            at += 1;
-            if service == 7 {
-                service = p.get(at).map_or(0, |x| x & 0x3f);
-                at += 1;
-            }
-            if service == 0 && n == 0 {
-                break;
-            }
-            let Some(block) = p.get(at..(at + n).min(p.len())) else { break };
-            if service == 1 {
-                self.block(block);
-            }
-            at += n;
-        }
-        true
-    }
-    fn put(&mut self, c: char) {
-        let w = &mut self.windows[self.now];
-        if !w.there {
-            return;
-        }
-        if w.rows.len() <= w.row {
-            w.rows.resize(w.row + 1, String::new());
-        }
-        if w.rows[w.row].len() < 256 {
-            w.rows[w.row].push(c);
-        }
-    }
-    fn block(&mut self, b: &[u8]) {
-        let mut c = Cur::new(b);
-        while c.left() > 0 {
-            let x = c.u8();
-            match x {
-                0x08 => {
-                    let w = &mut self.windows[self.now];
-                    if let Some(r) = w.rows.get_mut(w.row) {
-                        r.pop();
-                    }
-                }
-                0x0c => {
-                    let w = &mut self.windows[self.now];
-                    w.rows.clear();
-                    w.row = 0;
-                }
-                0x0d => {
-                    let w = &mut self.windows[self.now];
-                    if w.there {
-                        w.row += 1;
-                        if w.row >= w.high.max(1) {
-                            if !w.rows.is_empty() {
-                                w.rows.remove(0);
-                            }
-                            w.row = w.high.max(1) - 1;
-                        }
-                        w.rows.resize(w.row + 1, String::new());
-                    }
-                }
-                0x0e => {
-                    let w = &mut self.windows[self.now];
-                    if let Some(r) = w.rows.get_mut(w.row) {
-                        r.clear();
-                    }
-                }
-                0x10 => {
-                    let y = c.u8();
-                    match y {
-                        0x00..=0x07 => {}
-                        0x08..=0x0f => c.skip(1),
-                        0x10..=0x17 => c.skip(2),
-                        0x18..=0x1f => c.skip(3),
-                        0x20..=0x7f => self.put(G2.iter().find(|g| g.0 == y).map_or('_', |g| g.1)),
-                        0x80..=0x87 => c.skip(4),
-                        0x88..=0x8f => c.skip(5),
-                        _ => {}
-                    }
-                }
-                0x11..=0x17 => c.skip(1),
-                // two bytes of another alphabet (P16)
-                0x18 => {
-                    let u = c.u16();
-                    self.put(char::from_u32(u as u32).filter(|c| !c.is_control()).unwrap_or(' '))
-                }
-                0x19..=0x1f => c.skip(2),
-                0x7f => self.put('♪'),
-                0x20..=0x7e => self.put(x as char),
-                0xa0..=0xff => self.put(x as char),
-                0x80..=0x87 => self.now = (x - 0x80) as usize,
-                0x88..=0x8c => {
-                    let m = c.u8();
-                    for (i, w) in self.windows.iter_mut().enumerate().filter(|(i, _)| m >> i & 1 == 1) {
-                        match x {
-                            0x88 => {
-                                w.rows.clear();
-                                w.row = 0
-                            }
-                            0x89 => w.shown = true,
-                            0x8a => w.shown = false,
-                            0x8b => w.shown = !w.shown,
-                            _ => *w = Window::default(),
-                        }
-                        let _ = i;
-                    }
-                }
-                0x8d => c.skip(1),
-                0x8f => self.windows = Default::default(),
-                0x90 => c.skip(2),
-                0x91 => c.skip(3),
-                0x92 => {
-                    let r = (c.u8() & 15) as usize;
-                    c.skip(1);
-                    let w = &mut self.windows[self.now];
-                    w.row = r;
-                    if w.there {
-                        w.rows.resize(w.rows.len().max(r + 1), String::new());
-                    }
-                }
-                0x97 => c.skip(4),
-                0x98..=0x9f => {
-                    let v = c.take(6);
-                    if v.len() == 6 {
-                        self.now = (x - 0x98) as usize;
-                        let w = &mut self.windows[self.now];
-                        let new = !w.there;
-                        (w.there, w.shown, w.anchor, w.high) = (true, v[0] & 0x20 != 0, v[1] & 0x7f, (v[3] & 15) as usize + 1);
-                        if new {
-                            w.rows.clear();
-                            w.row = 0;
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-}
-// ------------------------------------------------------------------ streams
-/// The kinds of captions that the ancillary data of a track hold.
+/// The kinds of captions: of line 21 the first channel of each field, of CEA-708 the first two services.
+pub const KINDS: [&str; 4] = ["cea-608", "cea-608 cc3", "cea-708", "cea-708 service 2"];
+/// The kinds of captions that a track holds.
 pub fn kinds(c: &Container, t: &Track) -> Vec<&'static str> {
-    let (mut v, mut p) = ([false; 2], vec![]);
-    for x in t.samples.iter().take(LOOK) {
-        p.clear();
-        pairs(&c.reader.read_some(x.offset, (x.size as usize).min(MOST_BYTES)), &mut p);
-        for (k, a, b) in &p {
-            // filling is no caption
-            if *k < 2 && (a & 0x7f, b & 0x7f) != (0, 0) {
-                v[0] |= *k == 0
-            } else if *k == 3 && a & 0x3f != 0 {
-                v[1] = true
+    let Some(p) = place(t) else { return vec![] };
+    let n = t.samples.len();
+    // a movie with captions has them in every picture: without any in the first ones, and here and there, there are none
+    let some = |i: &usize| !said(c, t, p, &t.samples[*i]).is_empty();
+    if matches!(p, Place::Pictures(..)) && !(0..n.min(4)).chain((1..4).map(|k| k * n / 4)).any(|i| i < n && some(&i)) {
+        return vec![];
+    }
+    let (mut v, mut r) = ([false; 4], Receivers::default());
+    let step = (n.saturating_sub(LOOK) / LOOK).max(1) * PIECE;
+    for x in t.samples.iter().enumerate().filter(|(i, _)| *i < LOOK || i % step < PIECE).map(|x| x.1) {
+        for [k, a, b] in said(c, t, p, x).into_iter().filter(|t| t[0] & 4 != 0) {
+            match k & 3 {
+                // filling is no caption; what the second field says beside captions (its programmes) is none either
+                k @ 0..=1 if (a & 0x7f, b & 0x7f) != (0, 0) => v[k as usize] |= k == 0 || (0x10..0x20).contains(&(a & 0x7f)),
+                k @ 2..=3 => {
+                    if let Some(p) = r.digital[0].feed(k, a, b) {
+                        let s = digital::Receiver::services(&p);
+                        (v[2], v[3]) = (v[2] || s & 2 != 0, v[3] || s & 4 != 0);
+                    }
+                }
+                _ => {}
             }
         }
-        if v == [true; 2] {
+        if v == [true; 4] {
             break;
         }
     }
-    ["cea-608", "cea-708"].into_iter().zip(v).filter(|x| x.1).map(|x| x.0).collect()
+    KINDS.into_iter().zip(v).filter(|x| x.1).map(|x| x.0).collect()
 }
-pub fn cues(c: &Container, t: &Track, digital: bool) -> Vec<Cue> {
+pub fn cues(c: &Container, t: &Track, kind: &str) -> Vec<Cue> {
+    let (Some(p), Some(kind)) = (place(t), KINDS.iter().position(|k| *k == kind)) else { return vec![] };
     let sc = index::Scale::new(t.timescale);
-    let (mut s, mut a, mut d, mut p) = (Screen::default(), Line21::default(), Digital::default(), vec![]);
+    let (mut s, mut r) = (Screen::default(), Receivers::default());
     let mut end = Time::ZERO;
-    for x in t.samples.iter() {
+    // in the order in which they are seen
+    let mut order: Vec<u32> = (0..t.samples.len() as u32).collect();
+    order.sort_by_key(|i| t.samples[*i as usize].pts);
+    for x in order.into_iter().map(|i| &t.samples[i as usize]) {
         let at = t.start + sc.time(x.pts);
         end = at + sc.time(x.dur as i64);
-        p.clear();
-        pairs(&c.reader.read_some(x.offset, (x.size as usize).min(MOST_BYTES)), &mut p);
-        for (k, b0, b1) in &p {
-            match (digital, k) {
-                (false, 0) => {
-                    a.feed(*b0, *b1);
-                    s.show(at, text(&a.shown));
+        let v = said(c, t, p, x);
+        // pairs of a sample of a track follow each other as those of a field do, 29.97 a second, however long it lasts (and where it is shorter: as long as it lasts)
+        let each = |field: u8| PAIR.min(sc.time(x.dur as i64) / v.iter().filter(|t| t[0] & 3 == field).count().max(1) as i64);
+        let each = [each(0), each(1)];
+        let mut before = [0i64; 2];
+        for [k, a, b] in v.into_iter().filter(|t| t[0] & 4 != 0) {
+            let at = match p {
+                Place::Track => {
+                    let f = (k & 1) as usize;
+                    before[f] += 1;
+                    at + each[f] * (before[f] - 1)
                 }
-                (true, 2 | 3) => {
-                    if d.feed(*k, *b0, *b1) {
-                        s.show(at, d.text());
+                _ => at,
+            };
+            match (kind, k & 3) {
+                (f @ 0..=1, k) if k as usize == f => {
+                    r.line21[f].feed(a, b);
+                    s.show(at, r.line21[f].turns, r.line21[f].words());
+                }
+                (2..=3, k) if k + 1 >= START => {
+                    if r.digital[kind - 2].feed(k, a, b).is_some() {
+                        s.show(at, r.digital[kind - 2].turns, r.digital[kind - 2].words());
                     }
                 }
                 _ => {}
@@ -428,8 +210,9 @@ pub fn cues(c: &Container, t: &Track, digital: bool) -> Vec<Cue> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn line21(pairs: &[(u8, u8)]) -> Line21 {
-        let mut l = Line21::default();
+    use pn_cea::line21::{Receiver, text};
+    fn line21(pairs: &[(u8, u8)]) -> Receiver {
+        let mut l = Receiver::new(false);
         pairs.iter().for_each(|p| l.feed(p.0, p.1));
         l
     }
@@ -444,9 +227,9 @@ mod tests {
         v.extend(words("Caf"));
         v.extend([(0x92, 0x22), (0x61, 0x80)]);
         let l = line21(&v);
-        assert_eq!((text(&l.shown).as_str(), text(&l.hidden).as_str()), ("", "CaÓa"));
+        assert_eq!(text(&l.shown), "");
         let l = line21(&[v.clone(), vec![(0x94, 0x2f), (0x94, 0x2f)]].concat());
-        assert_eq!((text(&l.shown).as_str(), text(&l.hidden).as_str()), ("CaÓa", ""));
+        assert_eq!(text(&l.shown), "CaÓa");
         // roll-up: two lines, the third pushes the first away
         let mut v = vec![(0x14, 0x25), (0x14, 0x25), (0x14, 0x2d), (0x14, 0x70)];
         for s in ["one", "two", "three"] {
@@ -463,13 +246,13 @@ mod tests {
     }
     #[test]
     fn digital_captions() {
-        let mut d = Digital::default();
-        let mut send = |d: &mut Digital, block: &[u8]| {
+        let mut d = digital::Receiver::new(1);
+        let mut send = |d: &mut digital::Receiver, block: &[u8]| {
             let mut p = vec![0u8, 1 << 5 | block.len() as u8];
             p.extend(block);
             p.resize(p.len().next_multiple_of(2), 0);
             p[0] = (p.len() / 2) as u8;
-            p.chunks(2).enumerate().map(|(i, c)| d.feed(if i == 0 { 3 } else { 2 }, c[0], c[1])).last().unwrap()
+            p.chunks(2).enumerate().map(|(i, c)| d.feed(if i == 0 { 3 } else { 2 }, c[0], c[1]).is_some()).last().unwrap()
         };
         // a window that is not shown, text, shown, hidden, cleared
         assert!(send(&mut d, &[0x98, 0x00, 0x46, 0x10, 0x01, 0x1f, 0x09]));

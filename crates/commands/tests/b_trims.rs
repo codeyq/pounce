@@ -49,7 +49,7 @@ fn each_trim_renders_by_itself() {
     assert!(seen(&k) == plain);
     let clip = |i: usize| format!("clip:{}", c[i]);
     k.ok("color_manage", json!({"op": "trim", "target": "SDR", "clips": [clip(0)], "values": {"exposure": -1.0}}));
-    k.ok("color_manage", json!({"op": "trim", "target": "HDR", "clips": [clip(0)], "values": {"exposure": 0.5, "saturation": 0.8}}));
+    k.ok("color_manage", json!({"op": "trim", "target": "HDR", "clips": [clip(0)], "values": {"exposure": 0.5, "saturation": -20}}));
     k.ok("color_manage", json!({"op": "trim", "target": "HDR", "clips": [clip(1)], "values": {"zoom": 2.0, "position": [8, 0]}}));
     assert!(seen(&k) == plain, "what is trimmed for a target is not seen without it");
     show(&k, "SDR");
@@ -86,7 +86,7 @@ fn a_timeline_is_trimmed_and_sized_for_a_target() {
     let (k, _) = kit("b-trims-whole");
     targets(&k);
     let plain = seen(&k);
-    k.ok("color_manage", json!({"op": "trim", "target": "SDR", "whole": true, "values": {"blanking": [0, 0, 9, 9], "saturation": 0.0, "exposure": 0.5}}));
+    k.ok("color_manage", json!({"op": "trim", "target": "SDR", "whole": true, "values": {"blanking": [0, 0, 9, 9], "saturation": -100, "exposure": 0.5}}));
     assert!(seen(&k) == plain);
     show(&k, "HDR");
     let hdr = seen(&k);

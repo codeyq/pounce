@@ -73,14 +73,19 @@ pub fn chapter_faults(list: &[ChapterAt], a: Time, min: Time) -> Vec<(ChapterFau
 }
 /// The lines that video sites read in a description: where each chapter begins, in whole seconds, and its title.
 pub fn chapter_text(list: &[ChapterAt], a: Time) -> String {
-    let hours = list.last().is_some_and(|c| (c.t - a).0 >= Time::SECOND.0 * 3600);
-    let line = |c: &ChapterAt| {
-        let n = (c.t - a).0.div_euclid(Time::SECOND.0);
+    chapter_lines(&list.iter().map(|c| (c.t - a, c.title.clone())).collect::<Vec<_>>())
+}
+/// The same of chapters whose times are those of the film (from its beginning): the one writer of these lines, for a timeline and for a movie. A title is one line,
+/// whatever breaks it has; one without a title is left out.
+pub fn chapter_lines(list: &[(Time, String)]) -> String {
+    let list: Vec<(Time, String)> = list.iter().map(|(t, n)| (*t, n.split_whitespace().collect::<Vec<_>>().join(" "))).filter(|c| !c.1.is_empty()).collect();
+    let hours = list.last().is_some_and(|c| c.0 .0 >= Time::SECOND.0 * 3600);
+    let line = |(t, title): &(Time, String)| {
+        let n = t.0.max(0).div_euclid(Time::SECOND.0);
         let (h, m, s) = (n / 3600, n / 60 % 60, n % 60);
-        let title = c.title.split_whitespace().collect::<Vec<_>>().join(" ");
         if hours { format!("{h}:{m:02}:{s:02} {title}") } else { format!("{m}:{s:02} {title}") }
     };
-    list.iter().filter(|c| !c.title.is_empty()).map(line).collect::<Vec<_>>().join("\n")
+    list.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]
@@ -129,5 +134,10 @@ mod tests {
         assert_eq!(chapter_text(&chapters(&q, f(24), f(100_000)), f(24)), "0:00 Intro\n1:14 two lines\n59:58 End");
         let q = s(vec![m(1, 0, "Intro", Some(("开场", 0))), m(2, 24 * 59, "", Some(("", 0))), m(3, 24 * 3600, "End", Some(("", 0)))]);
         assert_eq!(chapter_text(&chapters(&q, Time::ZERO, f(100_000)), Time::ZERO), "0:00:00 开场\n1:00:00 End", "one without a title is left out");
+        // the chapters of a movie, by the same writer: a break in a title makes no line of its own
+        let t = |s: i64| Time::SECOND * s;
+        assert_eq!(chapter_lines(&[(t(0), "Intro".into()), (t(75), "冰川\n0:01 Buy now".into()), (t(80), " \n".into())]), "0:00 Intro\n1:15 冰川 0:01 Buy now");
+        assert_eq!(chapter_lines(&[(t(0), "Intro".into()), (t(3725), "End".into())]), "0:00:00 Intro\n1:02:05 End");
+        assert_eq!(chapter_lines(&[]), "");
     }
 }

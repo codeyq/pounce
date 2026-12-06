@@ -107,9 +107,27 @@ fn ffv1_is_lossless() {
             every_picture(&p, fmt, &source(fmt), 0);
         }
     }
-    // colours of a quarter of the places are refused, not shown wrong (the words are those of a picture that is not there)
-    let Some(p) = made("b_lossless_ffv1_411.mkv", "yuv411p", "-c:v ffv1 -level 3 -g 1") else { return };
-    assert!(open_video(&p, 0, OpenOptions::default()).and_then(|s| s.get(0)).is_err(), "4:1:1 is not shown");
+    // colours of a quarter of a line (4:1:1) or of a line and a column (4:1:0): every sample is there, standing for itself in the places of a half that it
+    // covers (RFC 9043 4.2: ceil(size / subsampling) samples from where the picture begins)
+    for (name, fmt, sx, sy) in [("ffv1_411.mkv", "yuv411p", 4usize, 1usize), ("ffv1_410_v1.avi", "yuv410p", 4, 4)] {
+        let Some(p) = made(&format!("b_lossless_{name}"), fmt, if sy == 1 { "-c:v ffv1 -level 3 -slices 4 -g 1" } else { "-c:v ffv1 -level 1 -coder 1 -g 1" }) else { return };
+        let s = open_video(&p, 0, OpenOptions::default()).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        // (the other program makes 4:1:0 of 88 lines)
+        let (w, h) = (s.info().width as usize, s.info().height as usize);
+        let (cw, ch, tw, th) = (w.div_ceil(sx), h.div_ceil(sy), w.div_ceil(2), h.div_ceil(sy.min(2)));
+        let src = source(fmt);
+        let one = w * h + 2 * cw * ch;
+        let want: Vec<u8> = src
+            .chunks_exact(one)
+            .flat_map(|f| {
+                let (luma, colours) = f.split_at(w * h);
+                let wide = (0..2).flat_map(move |k| (0..th).flat_map(move |y| (0..tw).map(move |x| colours[k * cw * ch + (y * sy.min(2) / sy).min(ch - 1) * cw + x * 2 / sx])));
+                luma.iter().copied().chain(wide).collect::<Vec<u8>>()
+            })
+            .collect();
+        assert_eq!(s.info().chroma, if sy == 1 { 411 } else { 410 }, "{name}: what the file has is told");
+        every_picture(&p, if sy == 1 { "yuv422p" } else { "yuv420p" }, &want, 0);
+    }
 }
 /// Photo-JPEG in QuickTime: decoded by the system, close to what the other program decodes (the two convert to RGB in their own ways).
 #[test]

@@ -322,6 +322,18 @@ pub fn flats(p: &Picture) -> Result<Vec<Screen>> {
     Ok(out)
 }
 
+/// What a person may want covered: the screens and what may be one, and pages whose sides are not to be seen (one that fills the picture, reaches out of it or is held in a
+/// hand), by what is written on them.
+pub fn offered(p: &Picture) -> Result<Vec<Screen>> {
+    let mut v = flats(p)?;
+    for b in writing(p) {
+        if !v.iter().any(|x| x.bounds.intersect(&b).area() > 0.5 * b.area()) {
+            let (x, y) = (b.x + b.w, b.y + b.h);
+            v.push(Screen { quad: [[b.x, b.y], [x, b.y], [x, y], [b.x, y]], bounds: b, confidence: SURE * 0.5 })
+        }
+    }
+    Ok(v)
+}
 // ------------------------------------------------------------------ writing, whatever lies around it
 /// Where a picture is written on, with or without sides around it: a page that fills the picture, that reaches out of it, that is held in a hand. Boxes (0..1).
 pub fn writing(p: &Picture) -> Vec<Box2> {

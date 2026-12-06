@@ -10,6 +10,11 @@ pub struct Sheet {
     /// Lines below the title.
     pub about: Vec<String>,
     pub cols: usize,
+    /// Rows on a page; 0 = as many as have room. With a number of them every picture is as large as its place on the page.
+    pub rows: usize,
+    /// The page in points, and what is left white around it; 0 = A4 as the pictures stand, and half an inch. Without a title there is nothing else on the page.
+    pub paper: [f64; 2],
+    pub margin: f64,
     pub tiles: Vec<Tile>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -20,12 +25,14 @@ pub struct Tile {
     /// Below the label.
     pub below: Option<Pixels>,
 }
-/// Eight bits of R, G and B, row by row, as a zlib stream.
+/// Eight bits of R, G and B, or of each of so many `inks` (one or four), row by row, as a zlib stream.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pixels {
     pub width: u32,
     pub height: u32,
     pub zlib: Arc<Vec<u8>>,
+    /// 0 = R, G and B.
+    pub inks: u8,
     /// ICC profile of the values; none: device RGB.
     pub profile: Option<Arc<Vec<u8>>>,
 }
@@ -45,8 +52,12 @@ struct Layout {
     page: [f64; 2],
     places: Vec<Place>,
     pages: usize,
+    margin: f64,
 }
 fn layout(s: &Sheet) -> Layout {
+    if s.rows > 0 {
+        return placed(s);
+    }
     let cols = s.cols.max(1);
     let shape = |p: &Pixels| p.height as f64 / p.width.max(1) as f64;
     // the tallest one decides: every tile has the same room
@@ -88,7 +99,38 @@ fn layout(s: &Sheet) -> Layout {
         }
         y -= block(w) + GAP
     }
-    Layout { page, places, pages: n + 1 }
+    Layout { page, places, pages: n + 1, margin: MARGIN }
+}
+/// So many on a page: each in the middle of its place, as large as it fits.
+fn placed(s: &Sheet) -> Layout {
+    let page = if s.paper[0] > 0.0 { s.paper } else { [SHORT, LONG] };
+    let (cols, rows, m) = (s.cols.max(1), s.rows, s.margin.max(0.0));
+    let head = if s.title.is_empty() { 0.0 } else { 26.0 + LEAD * s.about.len() as f64 };
+    let lines = s.tiles.iter().map(|t| t.label.len()).max().unwrap_or(0) as f64 * LEAD + if s.tiles.iter().any(|t| !t.label.is_empty()) { 4.0 } else { 0.0 };
+    let gap = if cols * rows > 1 { GAP } else { 0.0 };
+    let (w, h) = ((page[0] - 2.0 * m - gap * (cols - 1) as f64) / cols as f64, (page[1] - 2.0 * m - head - gap * (rows - 1) as f64) / rows as f64);
+    let places = s.tiles.iter().enumerate().map(|(i, t)| {
+        let at = i % (cols * rows);
+        let (x, top) = (m + (at % cols) as f64 * (w + gap), page[1] - m - head - (at / cols) as f64 * (h + gap));
+        let room = (h - lines).max(1.0);
+        let k = (w / t.picture.width.max(1) as f64).min(room / t.picture.height.max(1) as f64);
+        let (pw, ph) = (t.picture.width as f64 * k, t.picture.height as f64 * k);
+        let low = top - room + (room - ph) / 2.0;
+        Place { page: i / (cols * rows), picture: [x + (w - pw) / 2.0, low, pw, ph], label: [x + (w - pw) / 2.0, low - 4.0 - SIZE], below: [x, low, w, 0.0] }
+    });
+    let places: Vec<Place> = places.collect();
+    Layout { page, pages: s.tiles.len().div_ceil(cols * rows), places, margin: m }
+}
+/// Where the pictures of the first page lie, in points from its lower left corner.
+pub fn places(s: &Sheet) -> Vec<[f64; 4]> {
+    layout(s).places.into_iter().filter(|p| p.page == 0).map(|p| p.picture).collect()
+}
+fn device(inks: u8) -> (u8, &'static str) {
+    match inks {
+        1 => (1, "/DeviceGray"),
+        4 => (4, "/DeviceCMYK"),
+        _ => (3, "/DeviceRGB"),
+    }
 }
 pub fn write(s: &Sheet) -> Result<Vec<u8>> {
     ensure!(!s.tiles.is_empty(), "a sheet without pictures");
@@ -106,11 +148,12 @@ pub fn write(s: &Sheet) -> Result<Vec<u8>> {
     let mut profiles: Vec<(Arc<Vec<u8>>, usize)> = vec![];
     let mut object = |p: &Pixels, add: &mut dyn FnMut(Vec<u8>) -> usize| -> usize {
         let space = match &p.profile {
-            None => "/DeviceRGB".to_string(),
+            None => device(p.inks).1.to_string(),
             Some(icc) => {
                 let known = profiles.iter().find(|x| x.0 == *icc).map(|x| x.1);
                 let id = known.unwrap_or_else(|| {
-                    let mut b = format!("<< /N 3 /Alternate /DeviceRGB /Length {} >>\nstream\n", icc.len()).into_bytes();
+                    let (n, as_) = device(p.inks);
+                    let mut b = format!("<< /N {n} /Alternate {as_} /Length {} >>\nstream\n", icc.len()).into_bytes();
                     b.extend(icc.iter());
                     b.extend(b"\nendstream");
                     let id = add(b);
@@ -128,11 +171,12 @@ pub fn write(s: &Sheet) -> Result<Vec<u8>> {
     let mut kids = vec![];
     for n in 0..l.pages {
         let (mut o, mut images) = (String::new(), String::new());
-        if n == 0 {
-            let y = l.page[1] - MARGIN - SIZE;
-            show_as(&mut o, MARGIN, y - 4.0, &s.title, true, 14.0);
+        let bare = s.title.is_empty() && s.rows > 0;
+        if n == 0 && !bare {
+            let y = l.page[1] - l.margin - SIZE;
+            show_as(&mut o, l.margin, y - 4.0, &s.title, true, 14.0);
             for (i, a) in s.about.iter().enumerate() {
-                show_as(&mut o, MARGIN, y - 22.0 - LEAD * i as f64, &fit(a, l.page[0] - 2.0 * MARGIN), false, SIZE)
+                show_as(&mut o, l.margin, y - 22.0 - LEAD * i as f64, &fit(a, l.page[0] - 2.0 * l.margin), false, SIZE)
             }
         }
         for (i, (t, p)) in s.tiles.iter().zip(&l.places).enumerate().filter(|x| x.1.1.page == n) {
@@ -146,7 +190,9 @@ pub fn write(s: &Sheet) -> Result<Vec<u8>> {
             }
         }
         let foot = format!("{} / {}", n + 1, l.pages);
-        show_as(&mut o, l.page[0] - MARGIN - measure(&foot), MARGIN - 12.0, &foot, false, SIZE);
+        if !bare {
+            show_as(&mut o, l.page[0] - l.margin - measure(&foot), l.margin - 12.0, &foot, false, SIZE)
+        }
         let mut b = format!("<< /Length {} >>\nstream\n", o.len()).into_bytes();
         b.extend(o.as_bytes());
         b.extend(b"endstream");
@@ -159,7 +205,7 @@ pub fn write(s: &Sheet) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     fn px(w: u32, h: u32) -> Pixels {
-        Pixels { width: w, height: h, zlib: Arc::new(vec![0x78, 0x9c, w as u8, h as u8]), profile: Some(Arc::new(vec![1, 2, 3])) }
+        Pixels { width: w, height: h, zlib: Arc::new(vec![0x78, 0x9c, w as u8, h as u8]), profile: Some(Arc::new(vec![1, 2, 3])), inks: 0 }
     }
     fn sheet(n: usize, cols: usize, below: bool, shape: (u32, u32)) -> Sheet {
         let t = |i: usize| Tile {
@@ -167,7 +213,29 @@ mod tests {
             label: vec![format!("{} 00:00:0{i}:00", i + 1), format!("V1 片段 (x) {i}")],
             below: below.then(|| px(160, 36)),
         };
-        Sheet { title: "长 film".into(), about: vec!["24 frames".into()], cols, tiles: (0..n).map(t).collect() }
+        Sheet { title: "长 film".into(), about: vec!["24 frames".into()], cols, tiles: (0..n).map(t).collect(), ..Default::default() }
+    }
+    /// A photo fills what its margins leave of the paper, and stands in the middle of it.
+    #[test]
+    fn so_many_on_a_page() {
+        for (cols, rows, n, label) in [(1, 1, 3, false), (3, 4, 30, true), (2, 1, 5, true)] {
+            let t = |i: usize| Tile { picture: if i % 2 == 0 { px(300, 200) } else { px(200, 300) }, label: if label { vec![format!("{i}")] } else { vec![] }, below: None };
+            let s = Sheet { cols, rows, paper: [400.0, 600.0], margin: 20.0, tiles: (0..n).map(t).collect(), ..Default::default() };
+            let l = layout(&s);
+            assert_eq!((l.pages, l.places.len(), l.page), (n.div_ceil(cols * rows), n, [400.0, 600.0]));
+            for (i, p) in l.places.iter().enumerate() {
+                let [x, y, w, h] = p.picture;
+                let low = if label { p.label[1] } else { y };
+                assert!(x >= 19.99 && x + w <= 380.01 && low >= 19.0 && y + h <= 580.01, "{i}: {:?}", p.picture);
+                let next = l.places.iter().skip(i + 1).filter(|q| q.page == p.page);
+                next.for_each(|q| assert!(q.picture[0] >= x + w || q.picture[1] + q.picture[3] <= low));
+            }
+            let one = &l.places[0].picture;
+            assert!(cols > 1 || (one[2] - 360.0).abs() < 0.01 && (one[1] + one[3] / 2.0 - 300.0).abs() < 0.01, "{one:?}");
+            let b = write(&s).unwrap();
+            let said: Vec<String> = super::super::pdf::text_of(&b).iter().flat_map(|p| p.lines()).map(str::to_string).collect();
+            assert_eq!(said, (0..if label { n } else { 0 }).map(|i| i.to_string()).collect::<Vec<_>>(), "nothing else is on the paper");
+        }
     }
     #[test]
     fn every_tile_is_inside_of_its_page_and_beside_the_others() {

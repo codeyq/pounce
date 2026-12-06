@@ -146,6 +146,7 @@ pub struct Encoder {
     volume: Volume,
     /// Bits of the amplitude codes `[run > 0][amplitude]`, with the sign and the index.
     cost: Box<[[u8; 4097]; 2]>,
+    quarter: bool,
 }
 fn cid_of(class: Class, w: usize, h: usize) -> &'static Cid {
     match (class, (w, h) == (1920, 1080)) {
@@ -191,7 +192,12 @@ impl Encoder {
                 *c = cid.vlc.amp[run][index as usize][base as usize - 1].len + 1 + if index { pbits } else { 0 };
             }
         }
-        Ok(Encoder { cid, w, h, nw, ns, header, frame, volume, cost })
+        Ok(Encoder { cid, w, h, nw, ns, header, frame, volume, cost, quarter: false })
+    }
+    /// Colours of half the lines (4:2:0, of DNxHR alone): no export has them, the tests of the decoder do.
+    #[doc(hidden)]
+    pub fn quarter(self) -> Encoder {
+        Encoder { quarter: self.cid.hvn >= 3 && !self.cid.c444, ..self }
     }
     pub fn cid(&self) -> u32 {
         self.cid.id
@@ -214,7 +220,7 @@ impl Encoder {
         if p.luma_stride < self.w * size || need(p.luma_stride, self.w).is_none_or(|n| p.luma.len() < n) {
             return Err(Error::Planes("the luma plane is smaller than the picture"));
         }
-        if p.chroma_stride < 2 * cw * size || need(p.chroma_stride, 2 * cw).is_none_or(|n| p.chroma.len() < n) {
+        if p.chroma_stride < 2 * cw * size || !self.quarter && need(p.chroma_stride, 2 * cw).is_none_or(|n| p.chroma.len() < n) {
             return Err(Error::Planes("the chroma plane is smaller than the picture"));
         }
         let threads = threads.clamp(1, self.ns);
@@ -305,7 +311,7 @@ impl Encoder {
     }
     /// Blocks of a macroblock: 8 (4:2:2) or 12 (4:4:4).
     fn blocks(&self) -> usize {
-        if self.cid.c444 { 12 } else { 8 }
+        if self.cid.c444 { 12 } else if self.quarter { 6 } else { 8 }
     }
     /// Coefficients of scan line `s` in the order of the bitstream (Tables 5 and 6, Figure 48), eight times as large, and the bits of its DC codes.
     fn transform(&self, p: &Picture<'_>, s: usize) -> Line {
@@ -314,20 +320,21 @@ impl Encoder {
         let bits = self.cid.bits as u32;
         let shift = 1i32 << (bits - 1);
         let max = (1i32 << bits) - 1;
-        let sample = |plane: &[u8], stride: usize, step: usize, x: usize, y: usize| -> i32 {
-            let y = y.min(self.h - 1);
+        let sample = |plane: &[u8], stride: usize, lines: usize, x: usize, y: usize| -> i32 {
+            let y = y.min(lines - 1);
             if p.words {
-                let i = y * stride + x * step * 2;
+                let i = y * stride + x * 2;
                 let v = u16::from_le_bytes([plane[i], plane[i + 1]]) as i32;
                 let sh = 16 - bits;
                 ((v + (1 << (sh - 1))) >> sh).min(max)
             } else {
-                let v = plane[y * stride + x * step] as i32;
+                let v = plane[y * stride + x] as i32;
                 v << (bits - 8)
             }
         };
         let c444 = self.cid.c444;
         let cw = if c444 { self.w } else { self.w.div_ceil(2) };
+        let ch = if self.quarter { self.h.div_ceil(2) } else { self.h };
         let mut dc_bits = 0u64;
         let mut pred = [0i32; 3];
         let dc_lim = if bits == 8 { 1023 } else { 4095 };
@@ -341,6 +348,8 @@ impl Encoder {
                 } else {
                     match k {
                         0 | 1 | 4 | 5 => (0, m * 16 + (k % 2) * 8, s * 16 + (k / 4) * 8),
+                        // (table 4: one pair of colours)
+                        2 | 3 if self.quarter => (k - 1, m * 8, s * 8),
                         2 | 6 => (1, m * 8, s * 16 + (k / 4) * 8),
                         _ => (2, m * 8, s * 16 + (k / 4) * 8),
                     }
@@ -348,10 +357,10 @@ impl Encoder {
                 for (j, line) in x.iter_mut().enumerate() {
                     for (i, v) in line.iter_mut().enumerate() {
                         *v = match comp {
-                            0 => sample(p.luma, p.luma_stride, 1, (bx + i).min(self.w - 1), by + j),
+                            0 => sample(p.luma, p.luma_stride, self.h, (bx + i).min(self.w - 1), by + j),
                             c => {
                                 let cx = (bx + i).min(cw - 1);
-                                sample(p.chroma, p.chroma_stride, 1, cx * 2 + c - 1, by + j)
+                                sample(p.chroma, p.chroma_stride, ch, cx * 2 + c - 1, by + j)
                             }
                         } - shift;
                     }
@@ -489,7 +498,7 @@ impl Encoder {
             _ => 0,
         };
         // frame encoding, 4:2:2 or 4:4:4, the colour volume; CLF 0 (Y'CbCr) for 4:2:2, CLF 1 for 4:4:4 (its macroblocks say Y'CbCr)
-        o[0x2c] = 0x80 | if c.c444 { 2 << 5 | 1 } else { 0 } | clv << 1;
+        o[0x2c] = 0x80 | if c.c444 { 2 << 5 | 1 } else { (self.quarter as u8) << 5 } | clv << 1;
         // no time code, no user data
         o[0x5f] = 0x01;
         let area = 4 * self.ns.max(68);

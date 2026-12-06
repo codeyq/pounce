@@ -31,6 +31,19 @@ fn keys(s: &Sequence, was: Option<&Sequence>, own: pn_base::Id, label: &str, kin
         out.push(format!("the {what} of {label} of '{}' listens to nothing: {why}, {so}; param_set(target={kind}:{label}, values={{\"{k}\": \"own\"}}) lets it listen to its own sound", s.name))
     }
 }
+/// The second input of a plug-in hears the track that it names, or that is refused.
+pub(crate) fn fx_key(p: &Project, sid: pn_base::Id, fx: pn_base::Id) -> pn_base::Result<()> {
+    let Some(q) = p.seq(sid) else { return Ok(()) };
+    let of = |v: &[Effect]| v.iter().find(|e| e.id == fx).and_then(duck::fx_key);
+    if let Some((t, to)) = q.audio.iter().find_map(|t| Some((t, of(&t.afx)?))) {
+        let (own, it) = (q.track_label(t.id), q.track_label(to));
+        pn_base::ensure!(to != t.id, "sidechain: {own} cannot be its own key; \"own\" is its own sound");
+        pn_base::ensure!(!duck::in_a_circle(q, t.id, to), "sidechain: {it} listens to {own} already, at once or over others");
+    } else if q.audio.iter().flat_map(|t| &t.clips).any(|c| of(&c.afx).is_some()) || of(&q.master_fx).is_some() {
+        pn_base::bail!("sidechain: a plug-in hears another track on a track or on a bus; on a clip or on the main output it has its own sound alone")
+    }
+    Ok(())
+}
 pub(crate) fn lost(before: &Project, after: &Project) -> Vec<String> {
     if pn_model::actor() == "person" {
         return vec![];

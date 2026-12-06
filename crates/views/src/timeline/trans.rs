@@ -106,7 +106,7 @@ pub fn visible(p: &Project, g: &Geom, l: &Lane, out: &mut Vec<Trans>) {
 /// What lies under a transition is darker, and its course is drawn: what comes rises, what goes falls.
 pub fn bow(ui: &mut Ui, r: Rect, x: &Trans, audio: bool) {
     let t = ui.theme;
-    ui.draw.rect(r, Color::black(0.45));
+    ui.draw.rect(r, veil(0.45));
     let ink = t.text_2;
     if x.course.straight() && !audio {
         ui.draw.line_butt(vec2(r.x, r.y), vec2(r.r(), r.b()), 1.0, ink);

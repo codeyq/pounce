@@ -95,6 +95,9 @@ fn put(ui: &mut Ui, s: &mut Session, name: &str, mut a: Value) {
 /// While something is dragged over the program picture. `area` = the side, `picture` = the visible part of the picture.
 pub fn program(ui: &mut Ui, s: &mut Session, area: Rect, picture: Rect) {
     let Some(d) = ui.dragged::<ObjDrag>() else { return };
+    if crate::photo_join::out(ui, s, area) {
+        return;
+    }
     let v = sources(s, &d);
     if !v.is_empty() {
         let what = title(s, &d);

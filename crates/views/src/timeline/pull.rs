@@ -82,7 +82,8 @@ impl Drag {
         if !self.began && d.x == 0.0 && d.y == 0.0 {
             self.rest(s);
         } else {
-            self.send(s, "keyframe", json!({"op": "add", "target": k.target, "param": k.def.id, "at": t.secs(), "value": pn_model::params::num(v)}));
+            let v = pn_model::spoken::show_json(pn_model::spoken::of_def(k.def), &pn_model::params::num(v));
+            self.send(s, "keyframe", json!({"op": "add", "target": k.target, "param": k.def.id, "at": t.secs(), "value": v}));
             if self.err.is_none() {
                 self.pulled = true;
                 let key = Obj::Key(k.addr().as_str().into(), k.local(t));

@@ -74,7 +74,7 @@ fn a_lut_is_its_grade_on_random_colours() {
         let (r, id) = Rig::new(&format!("lut-{space}"), space, |x, y| random(11)(x / 2, y / 2).map(|v| 0.05 + 0.75 * v));
         r.ok("color_manage", json!({"op": "set", "values": {"output": output}}));
         let first = r.ok("grade_node", json!({"op": "add", "clip": format!("clip:{id}")}))["node"].clone();
-        r.ok("param_set", json!({"target": format!("node:{id}/{first}"), "values": {"exposure": 0.35, "contrast": 1.12, "temp": 18, "saturation": 1.15, "lift": [0.01, 0.0, -0.01, 0.0], "gamma": [1.02, 1.0, 0.97, 1.0]}}));
+        r.ok("param_set", json!({"target": format!("node:{id}/{first}"), "values": {"exposure": 0.35, "contrast": 12, "temp": 18, "saturation": 15, "lift": [0.01, 0.0, -0.01, 0.0], "gamma": [1.02, 1.0, 0.97, 1.0]}}));
         r.ok("grade", json!({"op": "set_curve", "clip": format!("clip:{id}"), "curve": "y", "points": [[0, 0.02], [0.4, 0.42], [1, 0.98]]}));
         let shown = r.picture(1.0);
         let lab = Lab::of(output);
@@ -422,7 +422,7 @@ fn a_window_becomes_a_curve_of_the_same_outline() {
 fn a_saved_grade_is_there_in_another_project() {
     let _home = Home::new();
     let (a, id) = Rig::new("library-a", "slog3-sgamut3cine", |x, y| random(5)(x / 8, y / 8).map(|v| 0.1 + 0.6 * v));
-    a.ok("param_set", json!({"target": format!("node:{id}/1"), "values": {"exposure": 1.1, "saturation": 1.3, "temp": -20}}));
+    a.ok("param_set", json!({"target": format!("node:{id}/1"), "values": {"exposure": 1.1, "saturation": 30, "temp": -20}}));
     a.ok("grade_node", json!({"op": "window_add", "node": format!("node:{id}/1"), "shape": "circle"}));
     let s = a.ok("grade", json!({"op": "save", "clip": format!("clip:{id}"), "name": "Dusk", "album": "Sea"}));
     let want = a.picture(1.0);
@@ -510,7 +510,7 @@ fn a_memory_keeps_the_grade_of_now() {
     let one = a.picture(1.0);
     assert!(first["memory"] == 3 && first["path"].as_str().unwrap().ends_with("Grades/Memories/Memory 3.pgrade") && first.get("kept_aside").is_none(), "{first}");
     // another grade into the same place: the place has that one, the other is kept
-    a.ok("param_set", json!({"target": node, "values": {"exposure": -0.5, "saturation": 1.6}}));
+    a.ok("param_set", json!({"target": node, "values": {"exposure": -0.5, "saturation": 60}}));
     let second = a.ok("grade", json!({"op": "save", "clip": clip, "memory": 3}));
     let two = a.picture(1.0);
     assert!(second["path"] == first["path"] && one.px != two.px, "{second}");
@@ -602,7 +602,9 @@ fn a_perturbed_picture_is_matched() {
         let g = r.clip(b).grade.clone().unwrap();
         for k in ["exposure", "temp", "tint", "contrast", "saturation"] {
             let v = g.nodes[0].params.value(schemas::node(), k, Time::ZERO)[0] as f64;
-            assert!((v - o["matched"][0][k].as_f64().unwrap()).abs() < 2e-3, "{k} of the node is what the answer says: {v}, {o}");
+            // (contrast and saturation are said as how much more of them there is, to a tenth: G-52a)
+            let said = pn_model::spoken::of("node", k).keep(o["matched"][0][k].as_f64().unwrap());
+            assert!((v - said).abs() < 2e-3, "{k} of the node is what the answer says: {v}, {o}");
         }
         println!("{name}: {was:.2} before, {is:.2} after; {}", o["matched"][0]);
         said.push((name, was, is));
@@ -636,7 +638,8 @@ fn a_flatter_and_a_harder_picture_are_matched() {
         println!("{name}: {was:.2} before, {is:.2} after, contrast {c}");
         said.push((name, was, is, c, 1.0 / slope as f64));
     }
-    assert!(said.iter().all(|s| s.1 > 2.0 && s.2 <= 1.0 && (s.3 > 1.0) == (s.4 > 1.0) && (s.3 - 1.0).abs() > 0.05), "{said:?}");
+    // (contrast as it is said, 0 = as it is: G-52a)
+    assert!(said.iter().all(|s| s.1 > 2.0 && s.2 <= 1.0 && (s.3 > 0.0) == (s.4 > 1.0) && s.3.abs() > 5.0), "{said:?}");
 }
 /// color-match, "palette": a reference whose hues were turned, taken out and lifted by hue, which no exposure or white can follow, is matched within 2 of
 /// CIEDE2000 by hue curves in a node of its own, which a second match takes the place of. "Statistics in working space": of a log clip against another, in the codes

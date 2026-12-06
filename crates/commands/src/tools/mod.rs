@@ -12,6 +12,8 @@ pub(crate) mod together_files;
 mod burnins;
 mod cache;
 mod capture;
+mod live_grade;
+mod amf;
 mod chart;
 mod checkerboard;
 pub mod by_code;
@@ -35,6 +37,7 @@ pub(crate) mod device;
 mod trace;
 mod trims;
 pub(crate) mod decode;
+pub mod deliver;
 mod assist;
 mod diagnostics;
 mod edit;
@@ -51,19 +54,28 @@ mod index;
 mod photo;
 pub(crate) use manage::{goes as manage_goes, place as manage_to};
 pub(crate) use photo::ending as photo_ending;
+pub(crate) use photo::made_of_a_photo as photo_made;
+pub(crate) use photo::out::presets as photo_presets;
+pub(crate) use photo::{PASS as IN_PARTS, later::wait as photos_begun};
+pub(crate) use models::replaces as network_of_the_person;
 pub(crate) use render::{any_replaces as render_replaces, saved as render_saved, written as render_written};
 pub use render::replaced as jobs_replace;
 pub use photo::{bytes as photo_bytes, part as photo_part, room as photo_room, shown as photo_shown, whole as photo_whole};
+pub use photo::blur as photo_blur;
 pub use photo::effects as photo_effects;
+pub use photo::hdr as photo_hdr;
 pub use photo::parts as photo_parts;
 pub use photo::repair as photo_repair;
 pub use photo::copy as photo_copy;
 pub use photo::cull as photo_cull;
 pub use photo::pairs as photo_pairs;
+pub use photo::print as photo_print;
+pub use photo::proof as photo_proof;
 pub use photo::out as photo_out;
+pub use photo::queued::preset_of as photo_job_preset;
 pub use photo::merge as photo_merge;
 pub use photo::cull::Facts as PhotoFacts;
-pub use photo::{like as photo_like, looks as photo_looks, values as photo_values, white as photo_white};
+pub use photo::{follow as photo_follow, like as photo_like, moved as photo_moved, point as photo_point, profile as photo_profile, upright as photo_upright, looks as photo_looks, values as photo_values, white as photo_white};
 /// What the temperature and the tint of camera RAW are called, in English and Chinese.
 pub const RAW_WHITE: [&pn_model::ParamDef; 2] = [&decode::KELVIN, &decode::TINT];
 mod ingest;
@@ -77,6 +89,8 @@ mod manage;
 mod manager;
 mod layers;
 mod light;
+mod models;
+pub use models::ENDING as NETWORK_PACKAGE;
 mod screen;
 pub mod script;
 pub(crate) mod found;
@@ -85,6 +99,7 @@ pub use listed::{INSTRUCTIONS, instructed, more, says_the_name};
 pub(crate) mod markers;
 pub(crate) mod media;
 mod match_look;
+pub mod machine;
 mod meta;
 pub(crate) mod mixer;
 pub(crate) mod room;
@@ -130,7 +145,9 @@ mod sheet;
 mod sound_kinds;
 mod adr;
 mod foley;
+mod adm;
 mod field_mix;
+mod separate;
 mod ltc;
 mod soundings;
 mod snapshots;
@@ -200,6 +217,7 @@ pub fn all() -> &'static [ToolDef] {
             render::tools,
             presets::tools,
             light::tools,
+            models::tools,
             texts::tools,
             cache::tools,
             inplace::tools,
@@ -235,6 +253,7 @@ pub fn all() -> &'static [ToolDef] {
             hook::tools,
             script::tools,
             away::tools,
+            deliver::tools,
             capture::tools,
             openfx::tools,
         ] {
@@ -259,16 +278,17 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
         ("project_manager", "list" | "info" | "library_list") | ("project_template", "list" | "preset_list") | ("media_location", "get" | "check") => (true, true),
         ("project_template", "preset_apply") | ("media_location", "set" | "apply") => (true, true),
         ("help", op) => (op != "write", op != "write"),
-        ("photo", "export" | "sidecar_write") => (false, false),
-        ("photo", "merge" | "denoise") => (true, false),
+        ("photo", "export" | "sidecar_write" | "print") => (false, false),
+        ("photo", "merge" | "denoise" | "enlarge") => (true, false),
         ("photo", "export_save" | "export_remove") => (true, false),
-        ("photo", "list" | "get" | "export_presets" | "incoming") | ("immersive", "view" | "get") => (true, true),
+        ("photo", "list" | "get" | "export_presets" | "incoming" | "sharpest" | "proof") | ("immersive", "view" | "get") => (true, true),
         // where the viewer of the app looks
         ("immersive", "viewer") => (false, true),
         ("conform", "edl") => (false, false),
         ("device", "list" | "state") => (true, true),
         ("device", _) => (false, false),
         ("capture", "state" | "devices") => (true, true),
+        ("capture", "live_grade") => (false, false),
         ("capture", "record") => (true, false),
         ("capture", _) => (false, false),
         ("remote", "state") => (true, true),
@@ -282,6 +302,9 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
         ("macro", "state" | "list" | "get") => (true, true),
         ("macro", _) => (false, false),
         ("review", "export" | "publish") => (false, false),
+        // keys of films, jobs in a shared folder, this Mac's word to render for it, comments in a folder that others see: files outside of the project
+        ("deliver", "credentials" | "upload" | "nodes") => (true, true),
+        ("deliver", _) | ("review", "sync") => (false, false),
         ("report", "lists") => (true, true),
         ("report", _) => (false, false),
         ("media_manage", "plan" | "verify" | "ingest_presets") => (true, true),
@@ -298,6 +321,10 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
 /// May run longer than a client waits.
 pub(crate) fn slow(tool: &str) -> bool {
     matches!(tool, "project_package" | "project_manager" | "media_manage" | "report" | "review" | "still_export" | "photo" | "script")
+}
+/// A call of a tool that is quick otherwise: the digest of a package is that of every byte of it.
+pub(crate) fn slow_call(tool: &str, a: &Value) -> bool {
+    tool == "render" && a["op"] == "validate" && a["path"].as_str().is_some_and(|p| ["ASSETMAP.xml", "ASSETMAP"].iter().any(|n| pn_base::abs_path(p).join(n).is_file()))
 }
 // ---- schema helpers
 pub(crate) fn obj(props: Value) -> Value {

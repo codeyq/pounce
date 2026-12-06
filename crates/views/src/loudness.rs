@@ -286,6 +286,10 @@ fn target_row(ui: &mut Ui, s: &mut Session) {
 }
 /// History on the programme's time: it is an axis (G-25), a press places the playhead.
 fn history(ui: &mut Ui, s: &mut Session, r: Rect, nine: bool, target: f32, limit: f32, integrated: f32) {
+    // (signals are judged here)
+    ui.picture_well(r, |ui| history_drawn(ui, s, r, nine, target, limit, integrated))
+}
+fn history_drawn(ui: &mut Ui, s: &mut Session, r: Rect, nine: bool, target: f32, limit: f32, integrated: f32) {
     let t = ui.theme;
     let hair = ui.draw.hair();
     let (lo, hi) = if nine { (-41.0f32, -14.0f32) } else { (-59.0, -5.0) };

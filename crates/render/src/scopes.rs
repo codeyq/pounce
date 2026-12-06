@@ -72,7 +72,7 @@ pub struct Source {
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct AnalyzeOpts {
-    /// Every n-th pixel in both directions; 0 = automatic (at most 1.6 M samples).
+    /// Every n-th pixel in both directions; 0 = automatic (at most 1.6 M samples), 1 = every pixel (up to 8K; beyond it rows are left out).
     pub step: u32,
     /// Region of interest in fractions of the picture: x, y, w, h.
     pub roi: Option<[f32; 4]>,
@@ -89,6 +89,8 @@ pub enum Scale {
     #[default]
     Auto,
     Percent,
+    /// Units of the signal between black (0, code 64) and white (100, code 940): no setup, as everywhere since video is digital.
+    Ire,
     /// 10-bit video levels: 64 = black, 940 = white.
     Code10,
     /// 8-bit video levels: 16 = black, 235 = white.

@@ -37,6 +37,8 @@ pub(crate) struct TexInner {
     t: RawTex,
     desc: TexDesc,
     home: Weak<Pool>,
+    /// When it was made (`lost::lives`): what is older than the GPU as it is now is not used again.
+    life: u32,
     /// GPU commands may write it.
     pub(crate) writable: bool,
     pub(crate) failed: Failure,
@@ -56,6 +58,7 @@ pub struct Tex(pub(crate) Arc<TexInner>);
 impl Drop for TexInner {
     fn drop(&mut self) {
         if self.failed.is_none()
+            && self.life == lost::lives()
             && let Some(p) = self.home.upgrade()
         {
             p.put_tex(self.desc, self.t.clone())
@@ -103,7 +106,7 @@ impl Tex {
     }
     pub(crate) fn external(t: RawTex, writable: bool, writers: Option<Arc<Writers>>, keep: Option<Box<dyn Any + Send + Sync>>) -> Tex {
         let desc = TexDesc { w: t.width() as u32, h: t.height() as u32, fmt: t.pixelFormat(), shared: t.storageMode() == MTLStorageMode::Shared, ..Default::default() };
-        Tex(Arc::new(TexInner { t, desc, home: Weak::new(), writable, failed: None, writers, _keep: keep, beyond: AtomicBool::new(false) }))
+        Tex(Arc::new(TexInner { t, desc, home: Weak::new(), life: 0, writable, failed: None, writers, _keep: keep, beyond: AtomicBool::new(false) }))
     }
     /// Shared textures only.
     pub fn upload(&self, x: u32, y: u32, w: u32, h: u32, data: &[u8]) {
@@ -146,6 +149,7 @@ pub(crate) struct BufInner {
     b: RawBuf,
     pub(crate) cap: usize,
     home: Weak<Pool>,
+    life: u32,
     pub(crate) failed: Failure,
     /// CPU copies in and out of different clones must not overlap.
     cpu: RwLock<()>,
@@ -156,6 +160,7 @@ unsafe impl Sync for BufInner {}
 impl Drop for BufInner {
     fn drop(&mut self) {
         if self.failed.is_none()
+            && self.life == lost::lives()
             && let Some(p) = self.home.upgrade()
         {
             p.put_buf(self.cap, self.b.clone())
@@ -307,13 +312,20 @@ impl Pool {
     /// Allocate; when there is no memory give idle resources back and try again; the failure is kept in the resource (E-10: no panic).
     fn make<T>(&self, what: impl Fn() -> String, f: impl Fn() -> Option<T>) -> std::result::Result<T, Arc<str>> {
         let go = || if self.refuse.load(Ordering::Relaxed) { None } else { f() };
+        let there = |t: T| {
+            if SHORT.load(Ordering::Relaxed) {
+                short(false)
+            }
+            t
+        };
         if let Some(t) = go() {
-            return Ok(t);
+            return Ok(there(t));
         }
         self.trim(0.0);
-        go().ok_or_else(|| {
+        go().map(there).ok_or_else(|| {
             let e = format!("out of GPU memory for {}", what());
             loge!("gpu", "{e}");
+            short(true);
             e.into()
         })
     }
@@ -336,6 +348,7 @@ impl Pool {
             t,
             desc: d,
             home: Arc::downgrade(this),
+            life: lost::lives(),
             writable: true,
             failed,
             writers: None,
@@ -387,6 +400,7 @@ impl Pool {
             t,
             desc,
             home: Weak::new(),
+            life: 0,
             writable: false,
             failed,
             writers: None,
@@ -416,7 +430,7 @@ impl Pool {
             Ok(b) => (b, None),
             Err(e) => (this.none.1.clone(), Some(e)),
         };
-        Buf { i: Arc::new(BufInner { b, cap, home: Arc::downgrade(this), failed, cpu: RwLock::new(()) }), len }
+        Buf { i: Arc::new(BufInner { b, cap, home: Arc::downgrade(this), life: lost::lives(), failed, cpu: RwLock::new(()) }), len }
     }
     fn put_tex(&self, d: TexDesc, v: RawTex) {
         let bytes = MTLResource::allocatedSize(&*v) as u64;
@@ -456,8 +470,37 @@ impl Pool {
         let gone = self.store.lock().shrink(bytes);
         drop(gone);
     }
+    /// What is idle is not used again, nor what comes back.
+    pub(crate) fn renew(&self) {
+        self.trim(0.0)
+    }
     pub(crate) fn set_refuse(&self, on: bool) {
         self.refuse.store(on, Ordering::Relaxed)
+    }
+}
+/// The last thing that was asked for could not be made: there was no memory.
+static SHORT: AtomicBool = AtomicBool::new(false);
+type Told = Box<dyn Fn(bool) -> bool + Send>;
+static TOLD: Mutex<Vec<Told>> = Mutex::new(vec![]);
+/// `f` is told when there is no memory of the GPU for what is asked for, and when there is again, on a thread of its own, until it answers no.
+pub fn on_short(f: impl Fn(bool) -> bool + Send + 'static) {
+    TOLD.lock().push(Box::new(f))
+}
+#[cold]
+fn short(on: bool) {
+    if SHORT.swap(on, Ordering::AcqRel) != on {
+        sys::spawn("gpu.short", sys::Qos::UserInitiated, || {
+            // (one after the other, as it is then: none is lost, and the last one is right)
+            static SAID: Mutex<bool> = Mutex::new(false);
+            let mut said = SAID.lock();
+            let on = SHORT.load(Ordering::Acquire);
+            if std::mem::replace(&mut *said, on) == on {
+                return;
+            }
+            let mut l = std::mem::take(&mut *TOLD.lock());
+            l.retain(|f| f(on));
+            TOLD.lock().extend(l)
+        });
     }
 }
 fn make_tex(dev: &Device, d: &TexDesc) -> Option<RawTex> {

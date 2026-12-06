@@ -43,6 +43,15 @@ pub(crate) fn note_read(d: &ParamDef, v: &Value) {
         read_as(d.id, format!("{}{}{unit}", n.join(", "), if unit.is_empty() { "" } else { " " }))
     }
 }
+/// What is said of a payload of the clipboard that Pounce 0.4 wrote: it holds nothing of what 0.4 does not know (the window says it in its words).
+pub const OF_04: &str = "copied in Pounce 0.4: it holds nothing of what 0.4 does not know (what an AI did, the right eye of a recording and the like); what was copied there keeps it";
+/// A payload of clips, nodes, a grade, windows or nodes of a composition that is pasted, and that 0.4.x wrote (it says no `minor`): said so.
+pub(crate) fn pasted(v: &Value) {
+    let ours = matches!(v["pounce"].as_str(), Some("clips" | "nodes" | "grade" | "windows" | "comp_nodes"));
+    if ours && v["minor"].as_u64().is_none() {
+        warn(OF_04.into())
+    }
+}
 /// Something the caller should know although the command did what it said.
 pub(crate) fn warn(s: String) {
     WARNINGS.with(|w| {
@@ -61,6 +70,14 @@ pub fn told<T>(f: impl FnOnce() -> T) -> (T, Vec<Value>) {
     take_warnings();
     let r = f();
     (r, take_clamped().into_iter().chain(take_warnings().into_iter().map(Value::from)).collect())
+}
+/// What `f` does is only looked at: what it tells is nobody's, and what was told before stays.
+pub(crate) fn quietly<T>(f: impl FnOnce() -> T) -> T {
+    let was = (CLAMPED.take(), WARNINGS.take());
+    let r = f();
+    CLAMPED.set(was.0);
+    WARNINGS.set(was.1);
+    r
 }
 /// Values of the running command that were outside of their range.
 pub(crate) fn take_clamped() -> Vec<Value> {
@@ -121,6 +138,27 @@ pub fn vector(s: &ParamSchema, d: &ParamDef, v: &Value) -> Result<Value> {
         _ => Ok(v.clone()),
     }
 }
+/// A value as a person or an agent says it (`param_set`, `keyframe`, `grade_node op=set`), as the file keeps it (G-52a).
+pub(crate) fn kept_of(s: &ParamSchema, id: &str, v: &Value) -> Value {
+    let said = pn_model::spoken::of(s.id, id);
+    if said.same() {
+        return v.clone();
+    }
+    factor_like(s, id, v);
+    pn_model::spoken::keep_json(said, v)
+}
+/// A number of earlier versions, which said a factor (between 0 and 2, not whole), is what it says now, and that is told (E-3): a number, the
+/// value of keys and of a key that is edited, an expression that is only a number.
+pub(crate) fn factor_like(s: &ParamSchema, id: &str, v: &Value) {
+    let said = pn_model::spoken::of(s.id, id);
+    let Some(d) = s.def(id).filter(|_| !said.same()) else { return };
+    let one = |v: &Value| v.as_f64().or_else(|| v.as_str()?.trim().trim_start_matches('=').trim().parse().ok()).filter(|x: &f64| *x > 0.0 && *x < 2.0 && x.fract() != 0.0);
+    let keys = v["keys"].as_array().into_iter().flatten().map(|k| &k["v"]);
+    let found = [v, &v["v"], &v["value"], &v["link"]].into_iter().chain(keys).find_map(one);
+    if let Some(x) = found {
+        warn(format!("{id} {x} is {x} more than as it is: {id} is {}; a factor of {x} is {}", pn_model::spoken::says(s.id, d).unwrap_or_default(), said.show(x)))
+    }
+}
 /// Components that were not given take their default (a key has all of them).
 fn full(d: &ParamDef, v: &Value) -> Value {
     match v.as_array() {
@@ -135,8 +173,8 @@ pub fn set(ps: &mut ParamSet, s: &'static ParamSchema, id: &str, v: &Value, key_
         // the list of the window has "none" too
         (pn_model::duck::SOURCE, Value::String(t), Some(_)) if t.is_empty() && pn_model::actor() == "person" => Value::Null,
         (pn_model::duck::SOURCE, _, Some(q)) if !v.is_null() => json!(audio_track(id, q, v)?),
-        (pn_model::duck::GATE_KEY | pn_model::duck::COMP_KEY, Value::String(t), Some(_)) if t == OWN || t.is_empty() && pn_model::actor() == "person" => Value::Null,
-        (pn_model::duck::GATE_KEY | pn_model::duck::COMP_KEY, _, Some(q)) if !v.is_null() => json!(audio_track(id, q, v)?),
+        (pn_model::duck::GATE_KEY | pn_model::duck::COMP_KEY | pn_model::duck::FX_KEY, Value::String(t), Some(_)) if t == OWN || t.is_empty() && pn_model::actor() == "person" => Value::Null,
+        (pn_model::duck::GATE_KEY | pn_model::duck::COMP_KEY | pn_model::duck::FX_KEY, _, Some(q)) if !v.is_null() => json!(audio_track(id, q, v)?),
         ("ir", _, _) if s.id == pn_audio::ir::KIND => json!(crate::responses::path(v)?),
         ("audio_of", _, Some(q)) if s.id == "job" && !v.is_null() => json!(crate::sound_file::source(q, v)?),
         ("burn_track", _, Some(q)) if s.id == "job" && !v.is_null() => json!(crate::tools::burn_track(q, v)?),
@@ -273,7 +311,7 @@ pub(crate) fn shown(q: &Sequence, id: &str, v: Value) -> Value {
     if id == "burn_track" {
         return json!(crate::tools::burnt(q, v.as_str().unwrap_or("")));
     }
-    if !pn_model::duck::LISTENS.iter().any(|x| x.0 == id) {
+    if id != pn_model::duck::FX_KEY && !pn_model::duck::LISTENS.iter().any(|x| x.0 == id) {
         return v;
     }
     match v.as_str().and_then(pn_model::duck::id) {
@@ -340,7 +378,10 @@ fn note_components(s: &ParamSchema, d: &ParamDef, asked: &[f32; 4], given: &[boo
                 Some(c) => format!("{}.{c}", d.id),
                 None => d.id.into(),
             };
-            CLAMPED.with(|c| c.borrow_mut().push(json!({"param": name, "asked": a, "set": used, "range": [d.min, d.max], "unit": d.unit})))
+            // (in the number that is spoken, G-52a)
+            let said = pn_model::spoken::of(s.id, d.id);
+            let n = |x: f32| if said.same() { json!(x) } else { pn_model::params::num(said.show32(x)) };
+            CLAMPED.with(|c| c.borrow_mut().push(json!({"param": name, "asked": n(*a), "set": n(used), "range": [n(d.min), n(d.max)], "unit": d.unit})))
         }
     }
 }

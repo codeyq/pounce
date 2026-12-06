@@ -11,12 +11,12 @@ use serde_json::{Value, json};
 type Num = pn_base::Id;
 
 pub const STRINGS: &[Entry] = &[
-    ("brush.paint", "Paint over what belongs to it · [ ] size · Esc ends", "涂抹属于它的部分 · [ ] 大小 · Esc 结束"),
-    ("brush.linear", "Drag from where it is full to where it ends · Esc cancels", "从完全生效处拖到消失处 · Esc 取消"),
+    ("brush.paint", "Paint · hold D: erase · [ ] size · Esc ends", "涂抹 · 按住 D 擦除 · [ ] 大小 · Esc 结束"),
+    ("brush.linear", "Drag from full to nothing · Esc cancels", "从完全生效处拖到消失处 · Esc 取消"),
     ("brush.radial", "Drag from the middle to a corner · Esc cancels", "从中心向一角拖动 · Esc 取消"),
     ("brush.color", "Press a colour in the photo · Esc cancels", "点按照片中的颜色 · Esc 取消"),
     ("brush.person", "Press the person · Esc cancels", "点按人物 · Esc 取消"),
-    ("brush.repair", "Press a spot or paint over it · [ ] size · Esc ends", "点按或涂抹要修复的位置 · [ ] 大小 · Esc 结束"),
+    ("brush.repair", "Press or paint · [ ] size · Esc ends", "点按或涂抹 · [ ] 大小 · Esc 结束"),
 ];
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -33,10 +33,16 @@ pub enum Tool {
 struct State {
     tool: Option<(Tool, Value)>,
     stroke: Vec<Vec2>,
+    /// How hard each point of it was pressed.
+    press: Vec<f32>,
     /// Mask that lies over the photo (owner, node), and until when.
     film: Option<(Num, Num)>,
     until: f64,
     flash: f64,
+    /// Strokes of masks go over edges of the photo.
+    over_edges: bool,
+    /// What is painted now takes away.
+    less: bool,
 }
 fn id() -> Id {
     Id::new("photo.brush")
@@ -44,10 +50,19 @@ fn id() -> Id {
 /// The next press or drag in the photo is for this; `args`: the command that it becomes.
 pub fn arm(ui: &mut Ui, s: &mut Session, tool: Tool, args: Value) {
     s.pick.aim = None;
+    if matches!(tool, Tool::Paint | Tool::Repair) {
+        soon(s)
+    }
     let st = ui.state::<State>(id());
     st.stroke.clear();
     st.tool = Some((tool, args));
     ui.repaint();
+}
+/// The photo is read before the first stroke ends.
+pub fn soon(s: &Session) {
+    if let Some(m) = s.target_clip().and_then(|c| s.f.p.media.get(&c.media).cloned()) {
+        pn_commands::tools::photo_repair::soon(&m)
+    }
 }
 pub fn put_away(ui: &mut Ui) {
     ui.state::<State>(id()).tool = None
@@ -60,6 +75,13 @@ pub fn set_args(ui: &mut Ui, args: Value) {
     if let Some(t) = &mut ui.state::<State>(id()).tool {
         t.1 = args
     }
+}
+/// Strokes of masks stop at edges of the photo.
+pub fn to_edges(ui: &mut Ui) -> bool {
+    !ui.state::<State>(id()).over_edges
+}
+pub fn set_to_edges(ui: &mut Ui, on: bool) {
+    ui.state::<State>(id()).over_edges = !on
 }
 /// A mask lies over the photo while this is said.
 pub fn show(ui: &mut Ui, owner: Num, node: Num) {
@@ -92,6 +114,34 @@ pub fn film(ui: &mut Ui, s: &Session) -> Option<(Num, Num)> {
         None => s.target_node().filter(|t| t.1 != 0).map(|t| (c, t.1)),
     }
 }
+/// The key that switches things off and on (`D`) while somebody paints.
+#[derive(Clone, Copy, Default)]
+struct Less {
+    /// It was pressed and waits until it is let go; whether something was painted meanwhile.
+    waits: Option<bool>,
+    /// It was only tapped: what it always does is on its way.
+    sent: bool,
+}
+/// That key is held: what is painted takes away. Tapped it does what it always does.
+fn takes_away(ui: &mut Ui) -> bool {
+    const CMD: &str = "object.enable";
+    let key = Id::new("photo.brush.less");
+    let mut st = *ui.state::<Less>(key);
+    let down = ui.cmds.shortcut(CMD).is_some_and(|k| ui.key_down(k.key)) && !ui.editing_text();
+    if ui.peek_command().is_some_and(|c| c.0 == CMD) && !std::mem::take(&mut st.sent) {
+        ui.command(CMD);
+        st.waits = Some(false)
+    }
+    if down && ui.input.any_down() && st.waits.is_some() {
+        st.waits = Some(true)
+    }
+    if !down && st.waits.take() == Some(false) {
+        st.sent = true;
+        ui.run(CMD)
+    }
+    *ui.state::<Less>(key) = st;
+    down
+}
 /// The viewer calls this after its handles.
 pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
     let Some((tool, args)) = ui.state::<State>(id()).tool.clone() else { return };
@@ -115,12 +165,17 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
             }
         }
     }
+    // held, D takes away what is painted; tapped it is the key that it always is
+    let held = tool == Tool::Paint && args.get("mask").is_some() && takes_away(ui);
     let mouse = ui.input.mouse;
     let place = pic.place(mouse);
     let mut st = std::mem::take(&mut ui.state::<State>(id()).stroke);
     if o.pressed {
-        st.clear()
+        st.clear();
+        ui.state::<State>(id()).less = held
     }
+    // (a stroke goes on as it began)
+    let less = if o.held || !st.is_empty() { ui.state::<State>(id()).less } else { held };
     let mut done = None;
     if o.pressed || o.held {
         let far = |q: &Vec2| (q.x - place.x).hypot(q.y - place.y) > 0.002;
@@ -136,6 +191,10 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
             _ if st.last().is_none_or(far) && st.len() < 500 => st.push(place),
             _ => {}
         }
+        let (n, p) = (st.len(), crate::desk::pick::pressed(ui));
+        let press = &mut ui.state::<State>(id()).press;
+        press.truncate(n - 1);
+        press.push(p);
         ui.repaint();
     } else if !st.is_empty() {
         done = Some(std::mem::take(&mut st))
@@ -145,7 +204,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
     let to = |p: &Vec2| map.to_screen(vec2(p.x * pic.size.x, p.y * pic.size.y));
     let (radius, soft, _) = brush_of(ui);
     let px = radius * pic.rect.h;
-    let col = ui.theme.info;
+    let col = if less { ui.theme.warn } else { ui.theme.info };
     ui.draw.push_clip(area);
     let pts: Vec<Vec2> = st.iter().map(to).collect();
     match tool {
@@ -191,13 +250,23 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
     let at = |p: &Vec2| apply(&m, [p.x as f64, p.y as f64]);
     let points: Vec<Value> = v.iter().map(|p| { let a = at(p); json!([a[0], a[1]]) }).collect();
     let mut a = args;
-    a["ids"] = json!([format!("clip:{}", c.id)]);
+    // (a stroke of a mask is of the photo that it is painted over; everything else is for all that are chosen)
+    a["ids"] = if tool == Tool::Paint { json!([format!("clip:{}", c.id)]) } else { json!(crate::photo_desk::ids(s, &c)) };
     a["points"] = json!(points);
+    if less {
+        a["erase"] = json!(true)
+    }
     if brush {
         // heights of the photo, not of the frame
         let (x, y) = (at(&v[0]), at(&vec2(v[0].x, v[0].y + radius)));
         a["radius"] = json!(((y[1] - x[1]).abs()).clamp(0.0005, 0.5));
         a["soft"] = json!(soft);
+        if tool == Tool::Paint && to_edges(ui) {
+            a["to_edges"] = json!(true)
+        }
+        if let Some(p) = crate::desk::pick::pressure(&ui.state::<State>(id()).press).filter(|_| tool == Tool::Paint) {
+            a["pressure"] = p
+        }
     }
     let name = match tool { Tool::Repair => tr("repair.repair").text, _ => crate::photo_parts::name_of(a["part"].as_str().unwrap_or("")) };
     if tool == Tool::Person || tool == Tool::Repair {

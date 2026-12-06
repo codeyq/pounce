@@ -24,8 +24,8 @@ pub fn packed(d: &[u8]) -> bool {
     };
     of().unwrap_or(false)
 }
-/// The whole file anew, without compression; None: it is another kind of file, or one that the engine has to read itself.
-pub fn unpacked(d: &[u8]) -> Result<Option<Vec<u8>>> {
+/// The whole file anew, without compression, in what `room` gives for so many bytes; None: it is another kind of file, or one that the engine has to read itself.
+pub fn unpacked<B: std::ops::DerefMut<Target = [u8]>>(d: &[u8], room: impl FnOnce(usize) -> Result<B>) -> Result<Option<B>> {
     let Some(t) = Tiff::open(d).filter(|_| packed(d)) else { return Ok(None) };
     let Some((main, at)) = main(&t) else { return Ok(None) };
     let Some((dir, _)) = t.dir(at) else { return Ok(None) };
@@ -46,10 +46,15 @@ pub fn unpacked(d: &[u8]) -> Result<Option<Vec<u8>>> {
     // everything that is said of the photo lies before its sensels
     let head = from.iter().fold(f64::MAX, |a, b| a.min(*b)) as usize;
     let bytes = w * h * 2;
-    let mut out = vec![0u8; head + bytes];
+    // the directory anew behind them, without its tiles. (As long as it has to be from the beginning: one that grew by it would be copied, and twice as large as long as the
+    // photo is kept.)
+    let dir = directory(&t, at, head, bytes).context("its directory")?;
+    let place = head + bytes;
+    let mut out = room(place + dir.len())?;
     out[..head].copy_from_slice(&d[..head]);
+    out[place..].copy_from_slice(&dir);
     let band = w * 2 * th;
-    let work = parking_lot::Mutex::new((out[head..].chunks_mut(band).enumerate().collect::<Vec<_>>(), Ok(())));
+    let work = parking_lot::Mutex::new((out[head..place].chunks_mut(band).enumerate().collect::<Vec<_>>(), Ok(())));
     let many = std::thread::available_parallelism().map_or(4, |n| n.get());
     let across = w / tw;
     let one = || loop {
@@ -80,11 +85,7 @@ pub fn unpacked(d: &[u8]) -> Result<Option<Vec<u8>>> {
     };
     std::thread::scope(|s| (0..many.min(h / th)).for_each(|_| drop(s.spawn(one))));
     work.into_inner().1?;
-    // the directory anew behind them, without its tiles
-    let dir = directory(&t, at, head, bytes).context("its directory")?;
-    let place = (out.len() as u32).to_le_bytes();
-    out.extend(dir);
-    out[main..main + 4].copy_from_slice(&place);
+    out[main..main + 4].copy_from_slice(&(place as u32).to_le_bytes());
     Ok(Some(out))
 }
 /// Does a tile say that it has four components of this size?
@@ -126,6 +127,9 @@ fn directory(t: &Tiff, at: usize, from: usize, len: usize) -> Option<Vec<u8>> {
 mod tests {
     use super::super::tests::made;
     use super::*;
+    fn plain(d: &[u8]) -> Result<Option<Vec<u8>>> {
+        unpacked(d, |n| Ok(vec![0u8; n]))
+    }
     const W: usize = 96;
     const H: usize = 64;
     const T: usize = 32;
@@ -176,7 +180,7 @@ mod tests {
     /// Every sensel lies where it was, and the file says that nothing is compressed.
     #[test]
     fn sensels_lie_where_they_were() {
-        let out = unpacked(&file(4)).unwrap().expect("it is such a file");
+        let out = plain(&file(4)).unwrap().expect("it is such a file");
         let t = Tiff::open(&out).unwrap();
         let (dir, _) = t.dir(main(&t).unwrap().1).unwrap();
         let n = |tag: u16| t.number(&dir, tag);
@@ -189,11 +193,11 @@ mod tests {
     /// What is none of these files, or is hurt, is the engine's to read: nothing is made up.
     #[test]
     fn others_are_left_alone() {
-        assert!(unpacked(&file(2)).unwrap().is_none() && unpacked(b"II").unwrap().is_none() && !packed(&file(2)));
+        assert!(plain(&file(2)).unwrap().is_none() && plain(b"II").unwrap().is_none() && !packed(&file(2)));
         let d = file(4);
         assert!(packed(&d[..400]));
         for n in (1..d.len()).step_by(97) {
-            assert!(!matches!(unpacked(&d[..n]), Ok(Some(_))), "{n} bytes of it");
+            assert!(!matches!(plain(&d[..n]), Ok(Some(_))), "{n} bytes of it");
         }
     }
 }

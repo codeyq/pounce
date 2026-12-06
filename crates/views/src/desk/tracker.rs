@@ -222,7 +222,7 @@ pub fn live(ui: &mut Ui, s: &mut Session) {
     let Some((begun, project, window)) = run.at.clone() else { return };
     let play = s.app.engine.playback.clone();
     let here = begun.is(&s.app.engine.doc);
-    let found = if runs && here { pn_commands::tools::tracking(&project, window) } else { None };
+    let found = if runs && here { pn_commands::tools::tracking(&s.app, &project, window) } else { None };
     if let Follow::Yes { put, .. } = &mut run.follow {
         if play.position() != *put || play.state().playing {
             // somebody looks at something else

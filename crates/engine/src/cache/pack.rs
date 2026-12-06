@@ -2,7 +2,6 @@
 //! kept picture is shown in the time of a compositing pass, and a minute of them fits where five seconds would be otherwise.
 use pn_base::*;
 use pn_gpu::*;
-use std::sync::OnceLock;
 
 /// Pixels of a tile's side.
 const TILE: u32 = 16;
@@ -37,7 +36,7 @@ struct Code {
     join: ComputePso,
 }
 fn code() -> Result<&'static Code> {
-    static C: OnceLock<Code> = OnceLock::new();
+    static C: pn_gpu::Kept<Code> = pn_gpu::Kept::new();
     if let Some(c) = C.get() {
         return Ok(c);
     }

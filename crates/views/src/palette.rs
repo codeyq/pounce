@@ -15,6 +15,7 @@ use pn_ui::prelude::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub mod known;
 mod offer;
 
 pub const STRINGS: &[Entry] = &[
@@ -206,7 +207,8 @@ pub(crate) fn names_ahead() {
     let schemas = [schemas::node(), schemas::clip_video(), schemas::clip_audio(), schemas::title(), schemas::track_audio()];
     let kinds = || schemas::VIDEO_FX.iter().chain(schemas::AUDIO_FX).chain(schemas::TRANSITIONS).chain(schemas::GENERATORS);
     let params = schemas.into_iter().flat_map(|s| s.defs.iter().flat_map(|d| [d.zh, d.group]));
-    let all: Vec<&str> = cmds.chain(params).chain(kinds().map(|x| x.zh)).chain(schemas::TITLE_PRESETS.iter().map(|x| x.zh)).chain(prefs::DEFS.iter().map(|d| d.zh)).collect();
+    let known = known::KNOWN.iter().flat_map(|k| k.1.split(',').map(str::trim));
+    let all: Vec<&str> = cmds.chain(known).chain(params).chain(kinds().map(|x| x.zh)).chain(schemas::TITLE_PRESETS.iter().map(|x| x.zh)).chain(prefs::DEFS.iter().map(|d| d.zh)).collect();
     let others: Vec<String> = all.iter().filter(|t| t.chars().any(|c| OTHER.iter().any(|o| o.0 == c))).map(|t| other_reading(t)).collect();
     pn_ui::text::latin::ahead(all.into_iter().chain(others.iter().map(String::as_str)));
 }
@@ -656,6 +658,9 @@ impl Palette {
                     What::Generator(x.id),
                 );
             }
+            // the adjustment clip, which the library has beside the generators
+            let name = tr("browser.adjustment").text;
+            push(&mut v, "generator:adjustment".into(), name.into(), tr(crate::browser::library::cat_key("utility")).text.into(), "generator", Sec::Generators, known_by(&["Adjustment clip", "调整片段", name], &["adjustment"]), What::Generator("adjustment"));
             for x in schemas::TITLE_PRESETS {
                 push(
                     &mut v,
@@ -682,6 +687,12 @@ impl Palette {
                     known_by(&[d.en, d.zh], &[d.id, &format!("app.{}", d.id)]),
                     What::Setting(d.id),
                 );
+            }
+        }
+        // what people call it elsewhere finds it too
+        for it in v.iter_mut() {
+            if let Some(w) = known::words(&it.key) {
+                it.words.push_str(&w)
             }
         }
         v
@@ -1236,11 +1247,8 @@ impl Palette {
                 s.run(ui, "title", json!({"op": "add", "text": text, "preset": p, "at": crate::verbs::cut::place_at(s), "label": put("title:", &text, "")}));
             }
             What::Generator(g) => {
-                s.run(
-                    ui,
-                    "place",
-                    json!({"source": {"kind": "generator", "generator": g, "name": text}, "mode": "on_top", "at": crate::verbs::cut::place_at(s), "label": put("generator:", &text, "")}),
-                );
+                let source = if g == "adjustment" { json!({"kind": "adjustment", "name": text}) } else { json!({"kind": "generator", "generator": g, "name": text}) };
+                s.run(ui, "place", json!({"source": source, "mode": "on_top", "at": crate::verbs::cut::place_at(s), "label": put("generator:", &text, "")}));
             }
             What::Look(l) => {
                 let verb = crate::verbs::object::put(&crate::objects::Obj::Lut(l.as_str().into()));
@@ -1288,7 +1296,10 @@ fn set_param(s: &mut Session, ui: &mut Ui, addr: &str, id: &'static str, val: &s
         return Ok(());
     }
     let name = param_name(d);
-    let range = || format!("{} – {} {}", d.min, d.max, d.unit);
+    // (the number that the Inspector shows and commands take, G-52a)
+    let said = pn_model::spoken::of_def(d);
+    let (least, most) = (said.show32(d.min), said.show32(d.max));
+    let range = || format!("{least} – {most} {}", d.unit);
     let bad = || trf("pal.bad_value", &[("name", name), ("range", &range())]);
     let v = val.trim().trim_end_matches(d.unit).trim().replace('−', "-");
     let x: Value = match d.ty {
@@ -1311,7 +1322,7 @@ fn set_param(s: &mut Session, ui: &mut Ui, addr: &str, id: &'static str, val: &s
                 None => {
                     let n: Vec<f64> =
                         v.split([',', ' ']).filter(|x| !x.is_empty()).map(str::parse).collect::<Result<_, _>>().map_err(|_| bad())?;
-                    if n.iter().any(|x| *x < d.min as f64 || *x > d.max as f64) {
+                    if n.iter().any(|x| *x < least as f64 || *x > most as f64) {
                         return Err(bad());
                     }
                     if n.len() == 1 && d.ty.comps() > 1 {

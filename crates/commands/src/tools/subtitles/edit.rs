@@ -531,7 +531,7 @@ pub(super) fn export(app: &App, a: &Args) -> Result<Out> {
     let found = if ext == "txt" { Some(ix::Format::Text) } else { ix::Format::detect(&ext, b"") };
     let format = found
         .filter(|f| f.info().class == ix::Class::Subtitles)
-        .with_context(|| format!("path: '.{ext}' is not a subtitle format (srt, vtt, ttml, itt, ass, sbv, lrc, txt)"))?;
+        .with_context(|| format!("path: '.{ext}' is not a subtitle format (srt, vtt, ttml, itt, imsc, ebutt, ebuttd, ass, sbv, lrc, scc, stl, txt)"))?;
     let mut ts = a.tracks("tracks", &seq)?;
     ts.extend(a.track("track", &seq)?);
     if ts.is_empty() {

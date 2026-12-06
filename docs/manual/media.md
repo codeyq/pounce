@@ -22,7 +22,7 @@ pounce call media_manage '{"op":"ingest_save","name":"Two disks","values":{"to":
 pounce call media_manage '{"op":"ingest","preset":"Two disks","paths":["/Volumes/CARD"]}' -p film.pounce
 ```
 
-Picking from the photo library of the system is not there.
+**Import from photo library…** (File) opens the picker of macOS. Pounce sees only what you pick; it is copied and checked like the files of a card, into a folder called Photo library. Of a Live Photo the still comes. Only you can open it: agents cannot.
 
 ## Recording the screen and cameras
 
@@ -34,6 +34,8 @@ Record screen and camera (menu Pounce) records screens, windows, cameras, a micr
 
 Pictures are H.265 of 25 to 60 frames a second. Only you can begin a recording: agents and control surfaces cannot.
 
+Capture sticks (UVC, with HDMI or SDI in) are cameras here. Each lists its sizes and rates; a recording of cameras and sticks alone has their rate, also 23.976 and 24, and the size that you choose (`capture op=record format=1920x1080`). The time code of the first frame is the time of day (at 29.97 and 59.94 as drop frame, which keeps to the clock), or one that you give (`timecode=01:00:00:00`, drop frame `01:00:00;00`). The sound of a stick is a microphone of its own: tick it as well. Decks, their control and cards for video are not there.
+
 ## What is known of a recording
 
 ![The Pool as a table, and what the camera wrote](images/metadata.jpg)
@@ -42,7 +44,7 @@ Pictures are H.265 of 25 to 60 frames a second. Only you can begin a recording: 
 - A recording that the camera made upright or upside down is shown as it was meant. Rotation turns it further. Stabilising, tracking, masks and faces look at the picture as it is shown; what an earlier version measured of a turned recording has to be measured again.
 - **Fields of one's own** (Inspector of the project): text, number, date, choice or checkbox. They are filled in for one or several items in the Inspector, and are found (`field:mood=calm`), burned in and used in names (`{mood}`) like the others.
 - **Timecode from LTC** (Media, Analyse): where a channel of the sound carries LTC (a timecode box on the microphone input of a camera, or a channel of a recorder), it becomes the start timecode of the item, at every rate from 23.976 to 60 and drop frame. Places where the code could not be read or jumps are named. Code of another rate than the pictures is not taken; the message says why.
-- **Export metadata** (File, Save) writes a list (CSV), **Import metadata** (File, Import) reads one: its rows are matched by file, name, timecode or reel, and what would change is shown before anything is written. Rows that fit nothing are named.
+- **Save metadata** (File, Save) writes a list (CSV), **Import metadata** (File, Import) reads one: its rows are matched by file, name, timecode or reel, and what would change is shown before anything is written. Rows that fit nothing are named.
 
 ## Bins
 
@@ -69,7 +71,8 @@ The search of the Pool takes words, and fields such as `cam:zf`, `space:nlog`, `
 | Shot size, people, main colours | `media_analyze` with `shot_type` and `write`; the Inspector shows them |
 | Slates | `media_analyze` with `slate` and `write`: scene, shot, take, roll and production, where a slate can be read at the head or the tail |
 | Faces | `media_analyze` with `faces`: followed and grouped by person over all footage; with names they are found by `person:` |
-| Text in the picture | `media_analyze` with `ocr` |
+| Text and things in the picture | Find text and things, in the menu of media items. Type a word of a sign into the search: the recording is found, the source viewer stands where the word is seen, and a box lies on it. `seen:exit` looks in pictures alone |
+| The best of several takes | Compare takes, in the menu of media items that are transcribed: every line that is said more than once, the best reading first, with the reasons |
 | Speech, music, crowd, effects, silence | `media_analyze` with `sound` and `write`; found by `sound:speech` |
 | Anything in words, or by an example | `media_search` |
 
@@ -94,8 +97,12 @@ A TIFF or PSD with layers becomes a stack of clips with **Split layers** (menu C
 
 ## 360 video, both eyes, depth
 
-- A **360 video** that says so is one at once; of others a person says it (`media_set`, `projection`). In a timeline of everything around (settings of the timeline) **Look around** shows a flat view that a drag turns; clips, titles and pictures are put into it, turned, or made a flat view in the Inspector under 360 video. Exports with the shape 2:1 say that they are 360 video (MP4, MOV, WebM, MKV). Files of both eyes side by side or above each other (VR180), of a part of everything around, or turned by a pose are drawn so; other projections (cube maps, meshes) are named at import and shown flat. A compound clip of a 360 timeline is one of everything around as well.
-- **Spatial video** (MV-HEVC) is edited with both eyes in a timeline that has them; Left eye and Right eye show one of them, the Inspector adjusts the convergence, and an HEVC export writes both.
+- A **360 video** that says so is one at once; of others a person says it (`media_set`, `projection`). In a timeline of everything around (settings of the timeline) **Look around** shows a flat view that a drag turns; clips, titles and pictures are put into it, turned, or made a flat view in the Inspector under 360 video. Renders with the shape 2:1 say that they are 360 video (MP4, MOV, WebM, MKV). Files of both eyes side by side or above each other (VR180), of a part of everything around, or turned by a pose are drawn so; other projections (cube maps, meshes) are named at import and shown flat. A compound clip of a 360 timeline is one of everything around as well.
+- **Spatial video** (MV-HEVC) is edited with both eyes in a timeline that has them; Left eye and Right eye show one of them, the Inspector adjusts the convergence, and an HEVC render writes both.
+- **Two cameras of a rig**: choose the recording of the left eye, then that of the right eye, and Pair as both eyes (menu of media items, Analyse). The right one follows the left one at the same timecode, or `offset` frames later (`immersive`, `op=pair`). Both are read as the left recording is: its colour space, range, exposure, development and decoding hold for the right eye too. A pair that is copied into another project takes its right eye along. Align eyes (menu Clip) measures at the playhead how the right eye lies against the left one (higher or lower, turned, larger or smaller) and sets Right Eye Up, Roll and Size in the Inspector under Eyes, so that it lies on the left one; it also says how deep the picture is. Floating windows (Inspector, Eyes) make the left border of the left eye and the right border of the right eye black, as wide as you set at the top and at the bottom.
+- **Both eyes at once**: the viewer shows them side by side, above each other, or as an anaglyph for red and cyan glasses (menu View). A render of one picture a frame writes the eye that a flat picture shows, or both side by side, above each other, or as an anaglyph (render setting Both eyes); side by side, each eye gets half of the frame.
+- **VR180**: a timeline of the half in front is as wide as high (settings of the timeline: VR180). Recordings of fisheye lenses are drawn into it when their projection is set to fisheye (`media_set`, `projection`, `fisheye_fov`: the degrees that the circle sees, 180 if not said); a picture twice as wide as high holds both eyes, the left one at the left (Swap Eyes in the Inspector for cameras that record it the other way round). Renders of it say that they are half of everything around (MP4, MOV). The viewer with both eyes side by side and Look around shows what each eye of a headset would see; Pounce does not send it to a headset.
+- **Patches**: `immersive` with `op=patch` takes what the chosen clips show at a place (the ground below, 60 degrees wide, unless you say another place) as a flat timeline of its own and puts it back where it was. What you put over it in that timeline (paint, a picture, a title, effects) covers that place, for example a tripod.
 - Recordings **with depth** have an aperture and a focus point in the Inspector under Depth of field. Both can have keyframes.
 
 ## Proxies and copies

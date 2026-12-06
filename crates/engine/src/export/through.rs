@@ -216,6 +216,7 @@ impl Exporter {
                     _ if c.par.0 as u64 * s.par_of(seq).1 as u64 != c.par.1 as u64 * s.par_of(seq).0 as u64 => Some("its pixels have another shape than those of the movie".to_string()),
                     _ if !told(c.tags.primaries, tags.0) || !told(c.tags.transfer, tags.1) || !told(c.tags.matrix, tags.2) => Some(format!("its colours are tagged {}/{}/{}, those of the movie {}/{}/{}", c.tags.primaries, c.tags.transfer, c.tags.matrix, tags.0, tags.1, tags.2)),
                     _ if c.tags.full_range != s.full_range => Some("its range is another than that of the movie".to_string()),
+                    _ if s.dynamic_hdr == crate::dynamic_hdr::Carry::Dv84 && m.info.meta.get("video.dolby_vision").is_none_or(|d| d != "8.4") => Some("it has no metadata of Dolby Vision 8.4".to_string()),
                     _ => None,
                 };
                 match no {
@@ -253,6 +254,11 @@ impl Exporter {
             let (mut from, end, mut none) = (*first, first + (x.to - x.from) as usize, true);
             while from < end {
                 let Some((a, b)) = c.whole(from, end) else { break };
+                // (what lies before it is encoded; a group whose I picture is no IDR may lie there whole and untouched, and that is said)
+                if a > from && c.no_idr(from) {
+                    let at = |k: usize| x.from + (k - first) as i64;
+                    why.push(format!("{name}: frames {} to {} begin with an I picture that is no IDR, and a stream of H.264 begins only with an IDR", at(from), at(a) - 1));
+                }
                 let frames = x.from + (a - first) as i64..x.from + (b - first) as i64;
                 match self.proved(p, seq, s, src, frames.clone(), &x.cuts, a, ctl)? {
                     None => {
@@ -276,7 +282,11 @@ impl Exporter {
             }
             if none {
                 // (Rec. ITU-T H.264, 3.30: an I picture with a recovery point is no beginning, see `Copyable`)
-                let open = if c.codec == VideoCodec::H264 && c.needs_before() { " (its groups are open, and a stream of H.264 begins only with an IDR)" } else { "" };
+                let open = match () {
+                    _ if c.codec == VideoCodec::H264 && c.needs_before() => " (its groups are open, and a stream of H.264 begins only with an IDR)",
+                    _ if c.no_idr(*first) => " (its first picture is an I picture that is no IDR, and a stream of H.264 begins only with an IDR)",
+                    _ => "",
+                };
                 why.push(format!("{name}: no group of its pictures that begins anew lies whole inside of the cut at frame {}{open}", x.from));
             }
         }
@@ -463,6 +473,8 @@ impl Drop for Pieces {
 pub(super) type Whole = [(i64, i64, Arc<Copyable>, usize)];
 /// Writes them, in order; `made` is told how far it is.
 pub(super) fn copy(w: &mut Box<dyn pn_media::MovieWriter>, from: &Whole, go_on: &dyn Fn() -> Result<()>, made: &mut dyn FnMut(&mut Box<dyn pn_media::MovieWriter>, i64) -> Result<()>) -> Result<()> {
+    // a movie is Dolby Vision from its first picture to its last, or it is not
+    let all = from.iter().all(|x| x.2.dolby_vision());
     for (at, n, x, i) in from {
         // (a few seconds at a time, cut where groups of pictures end)
         let (mut a, end) = (*i, i + *n as usize);
@@ -470,7 +482,7 @@ pub(super) fn copy(w: &mut Box<dyn pn_media::MovieWriter>, from: &Whole, go_on: 
             go_on()?;
             let to = if end - a <= 240 { end } else { x.ends(a, a + 240) };
             for p in x.packets(a, to, at + (a - i) as i64)? {
-                w.append_packet(p)?;
+                w.append_packet(if all { p } else { p.without_dolby_vision() })?;
             }
             a = to;
             made(w, at + (a - i) as i64)?;

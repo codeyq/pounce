@@ -38,6 +38,10 @@ pub mod fl {
     pub const WARP: u32 = 67108864;
     /// Vectors of hue: `slice::bake`, its place in `NodeU::mixer[3]`.
     pub const SLICE: u32 = 134217728;
+    /// Exposure and contrast of a picture that was made for a display, and its colours stay inside of it: `pictures::bake`, its place in `NodeU::mixer[3]`.
+    pub const PICTURE: u32 = 268435456;
+    /// With `BOOST`: less of skin.
+    pub const SKIN: u32 = 536870912;
     pub const LUMMIX: u32 = 262144;
     pub const KEYIN: u32 = 524288;
     pub const EXTQ: u32 = 1048576;
@@ -74,13 +78,22 @@ pub struct Spatial {
     pub nr_t_luma: f32,
     pub nr_t_chroma: f32,
     pub nr_motion: f32,
+    /// How far motion is looked for.
+    pub nr_range: pn_model::FlowRange,
     /// One strength of both, per cent (`nr_ml`): over time and in the frame, wherever the node sets neither itself.
     pub nr_both: f32,
+    /// How much of what the network finds, per cent: before the rest, and instead of what the node does over time.
+    pub nr_net: f32,
 }
 impl Spatial {
     /// It compares with other frames.
     pub fn temporal(&self) -> bool {
-        self.own_temporal() || self.nr_both > 0.0
+        self.own_temporal() || self.nr_both > 0.0 || self.nr_net > 0.0
+    }
+    /// Frames on each side that are looked at.
+    pub fn looks(&self) -> i32 {
+        let own = if self.own_temporal() { self.nr_frames } else { 0 };
+        if self.nr_net > 0.0 || own == 0 && self.nr_both > 0.0 { own.max(BOTH_LOOKS) } else { own }
     }
     pub fn own_temporal(&self) -> bool {
         self.nr_frames > 0 && (self.nr_t_luma > 0.0 || self.nr_t_chroma > 0.0)
@@ -109,9 +122,16 @@ pub struct Env {
     pub key: Option<Id>,
     /// The picture of this node is one by itself (`parts`).
     pub keep: Option<Id>,
+    /// Where white is, in stops above middle grey.
+    pub white: f32,
+    /// A photograph with light above white, for a display that has it.
+    pub above: bool,
     /// From places of the frame to places of the picture that lies there (0..1), for windows that lie on it. None: none does, or there is no picture.
     pub picture: Option<[f64; 9]>,
 }
+/// Where a picture of light is white as it is shown, and one that was made for a display.
+pub const SCENE_WHITE: f32 = 5.2;
+pub const DISPLAY_WHITE: f32 = 2.474;
 /// Some window of a grade lies on the picture.
 pub(crate) fn on_picture(g: &Grade) -> bool {
     g.nodes.iter().flat_map(|n| &n.windows).any(|w| w.on_picture > 0.0)
@@ -207,7 +227,7 @@ pub fn topo(g: &Grade) -> Vec<&Node> {
 }
 /// `t` is clip-local content time. `space` is the node space. `aspect` = frame width / height.
 pub fn compile(g: &Grade, t: Time, space: ColorSpace, aspect: f32, store: &LutStore) -> Compiled {
-    compile_env(g, t, &Env { space, aspect, shown: Rendering::default(), key: None, keep: None, picture: None }, store)
+    compile_env(g, t, &Env { space, aspect, shown: Rendering::default(), key: None, keep: None, white: SCENE_WHITE, above: false, picture: None }, store)
 }
 /// Cheap test: can this grade contain neighbourhood work at all?
 pub(crate) fn may_be_staged(g: &Grade, t: Time) -> bool {
@@ -217,7 +237,7 @@ pub(crate) fn may_be_staged(g: &Grade, t: Time) -> bool {
             && match n.kind {
                 NodeType::Fx => true,
                 NodeType::Corrector => {
-                    spatial(n, t).any() || n.params.f(s, np::KEY_BLUR, t) > 0.0 || crate::fx::spatial::Finesse::of(n, t).spatial() || Sizing::node(n, t).is_some() || mattes::matte(n).is_some()
+                    spatial(n, t).any() || !over(n, t).is_empty() || n.params.f(s, np::KEY_BLUR, t) > 0.0 || crate::fx::spatial::Finesse::of(n, t).spatial() || Sizing::node(n, t).is_some() || mattes::matte(n).is_some() || [np::KEEP_ENDS, np::SLICE_EVEN].iter().any(|i| n.params.b(s, *i, t))
                 }
                 _ => false,
             }
@@ -237,6 +257,33 @@ fn branch_point(g: &Grade, inputs: &[Id], order: &[&Node]) -> Id {
     let Some(all) = inputs.iter().map(|i| above(*i)).reduce(|a, b| a.intersection(&b).copied().collect()) else { return 0 };
     order.iter().rev().map(|n| n.id).find(|i| all.contains(i)).unwrap_or(0)
 }
+/// What a corrector lays over the picture where it works, as effects that a whole photograph has too: less haze, clarity and texture, grain.
+fn over(n: &Node, t: Time) -> Vec<Effect> {
+    const ALL: [&str; 4] = ["dehaze", "clarity", "texture", "grain"];
+    // (one look at the parameters that are set is all that it costs)
+    if n.kind != NodeType::Corrector || !n.params.iter().any(|p| ALL.contains(&&*p.id)) {
+        return vec![];
+    }
+    let s = schemas::node();
+    let one = |kind: &str, values: &[(&str, f32)]| {
+        let (mut e, sc) = (Effect::new(n.id, kind), schemas::video_fx(kind)?);
+        schemas::begin(kind, &mut e.params);
+        values.iter().for_each(|(k, v)| drop(e.params.set_f(sc, k, *v)));
+        Some(e)
+    };
+    let [haze, clear, fine, grain] = [np::DEHAZE, np::CLARITY, np::TEXTURE, np::GRAIN].map(|i| n.params.f(s, i, t));
+    let mut v = vec![];
+    if haze != 0.0 {
+        v.extend(one("dehaze", &[("amount", haze), ("method", 1.0)]))
+    }
+    if clear != 0.0 || fine != 0.0 {
+        v.extend(one("clarity", &[("clarity", clear), ("texture", fine), ("method", 1.0)]))
+    }
+    if grain > 0.0 {
+        v.extend(one("film_grain", &[("amount", grain)]))
+    }
+    v
+}
 fn effect_of(n: &Node) -> Effect {
     Effect { params: n.params.clone(), ..Effect::new(n.id, &n.fx) }
 }
@@ -246,7 +293,7 @@ pub(crate) const BOTH_LOOKS: i32 = 2;
 fn looks_around(n: &Node, t: Time) -> i32 {
     let (s, p) = (schemas::node(), &n.params);
     let own = if p.f(s, np::NR_T_LUMA, t) <= 0.0 && p.f(s, np::NR_T_CHROMA, t) <= 0.0 { 0 } else { p.i(s, np::NR_FRAMES, t).clamp(0, 3) };
-    if own == 0 && p.f(s, np::NR_ML, t) > 0.0 { BOTH_LOOKS } else { own }
+    if p.f(s, np::NR_NET, t) > 0.0 || own == 0 && p.f(s, np::NR_ML, t) > 0.0 { own.max(BOTH_LOOKS) } else { own }
 }
 /// Largest number of neighbour frames (each side) any active node asks for.
 pub(crate) fn temporal_frames(g: &Grade, t: Time) -> i32 {
@@ -310,7 +357,7 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
         let out = match n.kind {
             NodeType::Corrector => {
                 let a = src(0, &mut vals);
-                let (mut u, mut f) = corrector(n, t, space, aspect, picture, store, &mut o);
+                let (mut u, mut f) = corrector(n, t, space, (aspect, env.white, env.above), picture, store, &mut o);
                 if n.params.f(schemas::node(), np::MIX, t) <= 0.0 {
                     let r = passed(a, &mut vals, &mut o);
                     map.insert(n.id, r);
@@ -326,7 +373,9 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                 // (a key that is handed on is one too: it may be inverted, or made of two)
                 let key_out = f & (fl::QUAL | fl::WIN | fl::KEYIN) != 0;
                 let size = Sizing::node(n, t);
-                if f & !(fl::QUAL | fl::WIN | fl::KEYIN) == 0 && !sp.any() && size.is_none() && !(key_out && key_read) && env.key != Some(n.id) {
+                let over = over(n, t);
+                let plain = !sp.any() && over.is_empty();
+                if f & !(fl::QUAL | fl::WIN | fl::KEYIN) == 0 && plain && size.is_none() && !(key_out && key_read) && env.key != Some(n.id) {
                     let r = passed(a, &mut vals, &mut o);
                     map.insert(n.id, r);
                     continue;
@@ -339,7 +388,13 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                 let fix_key = sp.key_blur > 0.0 && f & (fl::QUAL | fl::WIN | fl::KEYIN) != 0;
                 o.put(u);
                 let own = own.map(|w| w.put(u, &mut o));
-                if own.is_none() && !sp.any() && !fix_qual && !fix_key && size.is_none() {
+                // the light and the colours around a place say what highlights, shadows and the mixer do there
+                let even = own.is_none() && f & fl::QUAL == 0 && (f & fl::SLICE != 0 && u.mixer[3][1] > 0.0 || u.mixer[3][2] > 0.0);
+                let around = || Work::Around(u.mixer[3][2] > 0.0, u.mixer[3][1] > 0.0);
+                if even && plain && !fix_key && size.is_none() {
+                    let c = push(&mut vals, Val::Work(around(), a));
+                    push(&mut vals, Val::Op(PixOp { ty: 5, node, src: vec![a, a, c, a], key, n: 1, blend: 0, w: f }))
+                } else if own.is_none() && plain && !fix_qual && !fix_key && size.is_none() {
                     push(&mut vals, Val::Op(PixOp { ty: 0, node, src: vec![a], key, n: 1, blend: 0, w: f }))
                 } else {
                     // input -> sizing -> noise reduction -> detail -> corrector; the key looks at the denoised input and everything is mixed over the untouched input
@@ -353,6 +408,7 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                         Some(w) if sp.denoise() || sp.detail() => (w.back(p, &mut vals), if sp.denoise() { w.back(d, &mut vals) } else { m }),
                         _ => (p, d),
                     };
+                    let p = over.into_iter().fold(p, |p, e| push(&mut vals, Val::Work(Work::Fx(e), p)));
                     // what the node does to colours it does here, in its own space; the key is made of the picture as it is
                     let p = own.as_ref().map_or(p, |w| w.graded(p, a, f, &mut vals));
                     let f = if own.is_some() { f & (fl::QUAL | fl::WIN | fl::KEYIN) } else { f };
@@ -385,6 +441,7 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                         ext = moves.map_or(k, |x| push(&mut vals, Val::Work(Work::Size(x, true), k)));
                         fl_ = (fl_ & !fl::EXTQ) | fl::EXTK;
                     }
+                    let d = if even && size.is_none() { push(&mut vals, Val::Work(around(), a)) } else { d };
                     let o = push(&mut vals, Val::Op(PixOp { ty: 5, node, src: vec![p, a, d, ext], key, n: 1, blend: 0, w: fl_ }));
                     if size.is_some() { push(&mut vals, Val::Op(PixOp { ty: 12, node, src: vec![o, a, m], key: None, n: 3, blend: 0, w: 0 })) } else { o }
                 }
@@ -467,7 +524,7 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                     v = push(&mut vals, Val::Op(PixOp { ty, node, src: vec![v], key: None, n: 1, blend: 0, w: 0 }));
                 }
                 if !n.lut.is_empty() {
-                    let (u, f) = corrector(n, t, space, aspect, picture, store, &mut o);
+                    let (u, f) = corrector(n, t, space, (aspect, env.white, env.above), picture, store, &mut o);
                     if f & fl::LUT != 0 {
                         let node = o.nodes.len() as u32;
                         o.put(u);
@@ -764,7 +821,9 @@ pub fn spatial(n: &Node, t: Time) -> Spatial {
         nr_t_luma: f(np::NR_T_LUMA),
         nr_t_chroma: f(np::NR_T_CHROMA),
         nr_motion: f(np::NR_MOTION),
+        nr_range: [FlowRange::Small, FlowRange::Medium, FlowRange::Large][n.params.i(s, np::NR_RANGE, t).clamp(0, 2) as usize],
         nr_both: f(np::NR_ML),
+        nr_net: f(np::NR_NET),
     }
 }
 impl NodeU {
@@ -883,14 +942,23 @@ fn perceptual_wheels(g: &dyn Fn(usize) -> [f32; 4], space: ColorSpace, u: &mut N
     u.log_range[3] = 1.0;
     at
 }
-fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, picture: Option<[f64; 9]>, store: &LutStore, o: &mut Compiled) -> (NodeU, u32) {
+fn corrector(n: &Node, t: Time, space: ColorSpace, (aspect, white, above): (f32, f32, bool), picture: Option<[f64; 9]>, store: &LutStore, o: &mut Compiled) -> (NodeU, u32) {
     let s = schemas::node();
     let mut u = NodeU::default_();
     let mut f = 0u32;
     if n.kind == NodeType::Corrector {
         let g = |i: usize| n.params.get(s, i, t);
         let v = |i: usize| n.params.f(s, i, t);
-        let (ex, tp, ti) = (v(np::EXPOSURE), v(np::TEMP), v(np::TINT));
+        let (mut ex, tp, ti) = (v(np::EXPOSURE), v(np::TEMP), v(np::TINT));
+        let mut ct = v(np::CONTRAST);
+        // (a node that works on numbers of its own has nothing of it)
+        if n.params.b(s, np::KEEP_HUE, t) && white <= DISPLAY_WHITE && n.params.str(s, np::NODE_SPACE).is_empty() {
+            f |= fl::PICTURE;
+            let pv = v(np::PIVOT);
+            let pivot = if pv > 0.0 { space.tf.decode(pv as f64) as f32 } else { 0.18 };
+            u.mixer[3][3] = crate::pictures::bake(space.gamut, ex, ct, pivot, above, &mut o.curves) as f32;
+            (ex, ct) = (0.0, 1.0)
+        }
         if ex != 0.0 || tp != 0.0 || ti != 0.0 {
             f |= fl::BALANCE;
             u.bal = m4(&balance_matrix(space.gamut, ex, tp, ti))
@@ -960,6 +1028,18 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, picture: Option<
                 tone.add(at, half, light, [stops; 3], 1.0)
             }
         }
+        let keep = n.params.b(s, np::KEEP_ENDS, t) && (rs != 0.0 || rh != 0.0);
+        let (rs, rh) = if keep {
+            // a table of its own: it is read by how bright it is around a place
+            f |= fl::RECOV;
+            u.mixer[3][2] = o.curves.len() as f32 + 1.0;
+            let mut z = zones::Zones::default();
+            z.between(rh, rs, white);
+            o.curves.extend(z.bake());
+            (0.0, 0.0)
+        } else {
+            (rs, rh)
+        };
         if !tone.is_empty() {
             f |= fl::HDR;
             tone.add(2.25, 1.95, true, [rh; 3], 1.0);
@@ -975,7 +1055,7 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, picture: Option<
             let w = wheel(z);
             u.hdr_global = [w[0], w[1], w[2], z[3].max(0.0)]
         }
-        let (ct, pv, sa, bo) = (v(np::CONTRAST), v(np::PIVOT), v(np::SAT), v(np::COLOR_BOOST) / 100.0);
+        let (pv, sa, bo) = (v(np::PIVOT), v(np::SAT), v(np::COLOR_BOOST) / 100.0);
         if ct != 1.0 {
             f |= fl::CONTRAST
         }
@@ -983,7 +1063,10 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, picture: Option<
             f |= fl::SAT
         }
         if bo != 0.0 {
-            f |= fl::BOOST
+            f |= fl::BOOST;
+            if n.params.b(s, np::SPARE_SKIN, t) {
+                f |= fl::SKIN
+            }
         }
         u.tone = [ct, if pv > 0.0 { pv } else { pivot_auto(space) }, sa, bo];
         let hue = v(np::HUE).to_radians();
@@ -1013,7 +1096,9 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, picture: Option<
         }
         if m != Mat3::ID || mono {
             f |= fl::MIXER;
-            u.mixer = m4(&m)
+            let more = u.mixer[3];
+            u.mixer = m4(&m);
+            u.mixer[3] = more
         }
         u.lut_info[2] = (keep && !mono) as u8 as f32;
         // curves
@@ -1061,7 +1146,8 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, aspect: f32, picture: Option<
         }
         if let Some(at) = crate::slice::bake(n, t, &OK_CONES.mul(&space.gamut.to(Gamut::Rec709)), &mut o.curves) {
             f |= fl::SLICE;
-            u.mixer[3][0] = at as f32
+            u.mixer[3][0] = at as f32;
+            u.mixer[3][1] = n.params.b(s, np::SLICE_EVEN, t) as u8 as f32
         }
         if u.curve_a[0] >= 0 {
             f |= fl::CURVE_Y

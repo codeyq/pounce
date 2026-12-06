@@ -59,6 +59,7 @@ fn switch(app: &App, next: pn_model::Ready, held: Held) -> Result<Left> {
     life::whole(|| switched(app, next, held))
 }
 fn switched(app: &App, next: pn_model::Ready, mut held: Held) -> Result<Left> {
+    rolling::end(app);
     let mut kept = held.kept.take().map(|k| app.engine.doc.keep_now(k)).transpose()?;
     // what was taken up and not changed is still where it was
     if kept.is_none() && !held.discard && app.engine.doc.dirty() {
@@ -555,7 +556,11 @@ fn project_get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let on = |k: &str, def: bool| if f.is_empty() { def } else { f.iter().any(|x| x == k) };
     let mut o = json!({"rev": doc.revision()});
     if on("project", true) {
-        o["project"] = elsewhere(doc, json!({"name": p.name, "path": p.path, "unsaved": doc.dirty(), "default_rate": p.default_rate, "default_size": [p.default_w, p.default_h], "undo": doc.undo_label(), "redo": doc.redo_label()}))
+        o["project"] = elsewhere(doc, json!({"name": p.name, "path": p.path, "unsaved": doc.dirty(), "default_rate": p.default_rate, "default_size": [p.default_w, p.default_h], "undo": doc.undo_label(), "redo": doc.redo_label()}));
+        // what an AI did to the project's own settings, by whom (ai-provenance)
+        if !p.by_ai.is_empty() {
+            o["project"]["by_ai"] = json!(p.by_ai)
+        }
     }
     if on("project", true) && doc.open_projects().len() > 1 {
         o["projects"] = together_files::list(app)

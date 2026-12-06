@@ -2,7 +2,9 @@
 //! for in each transcript with up to two fifths of its letters wrong (what a recogniser mishears, words left out or added). A short line ("Yes.")
 //! is believed only beside a neighbour of the script that is said right before or after it in the same recording: alone it is said everywhere.
 //! Where two lines claim the same words, the one that fits better keeps them.
+use crate::filler;
 use crate::search::Index;
+use crate::timeline::Said;
 use pn_base::*;
 use pn_model::{MediaItem, Transcript};
 use rayon::prelude::*;
@@ -106,6 +108,119 @@ pub fn reads(lines: &[String], all: &[(Arc<MediaItem>, Arc<Transcript>)], stop: 
     Ok(out)
 }
 
+/// Sentences that are looked at for what is said again.
+const SENTENCES: usize = 600;
+/// A breath between two sentences.
+pub const BREATH: Time = Time(Time::SECOND.0 * 7 / 10);
+/// How alike two of them are when one is the other said again.
+const AGAIN: f32 = 0.55;
+/// Words that tell the beginning of a line from anything else that is said.
+const EARLY: usize = 3;
+/// And when both say the same.
+const SAME: f32 = 0.85;
+
+/// A sentence ends with this word.
+fn ends(word: &str) -> bool {
+    word.trim_end_matches(['"', '”', '’', ')']).ends_with(['.', '?', '!', '…', '。', '？', '！'])
+}
+/// Words in sentences: up to a mark that ends one, or to a breath.
+pub fn sentences(t: &Transcript) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = vec![];
+    let mut from = 0;
+    for i in 0..t.words.len() {
+        if ends(&t.words[i].text) || t.words.get(i + 1).is_none_or(|n| n.start - t.words[i].end >= BREATH) {
+            out.push(from..i + 1);
+            from = i + 1;
+        }
+    }
+    out
+}
+/// Words of a transcript as the search for fillers takes them.
+pub fn said(m: &MediaItem, t: &Transcript, r: Range<usize>) -> Vec<Said> {
+    let one = |i: usize| {
+        let w = &t.words[i];
+        Said { start: w.start, end: w.end, text: w.text.clone(), confidence: w.confidence, speaker: w.speaker, clip: 0, track: 0, media: m.id, stream: t.stream, word: i }
+    };
+    r.map(one).collect()
+}
+/// What is said more than once: the line, and every sentence that is a reading of it (the transcript, its words).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub text: String,
+    pub said: Vec<(usize, Range<usize>)>,
+}
+/// A sentence without its fillers, and without what was begun again.
+struct Sentence {
+    at: (usize, Range<usize>),
+    text: String,
+    key: Vec<char>,
+    words: usize,
+    /// It ends with a mark, as a sentence does.
+    ends: bool,
+}
+impl Sentence {
+    fn of(take: usize, m: &MediaItem, t: &Transcript, r: Range<usize>, tongues: &filler::Tongues) -> Sentence {
+        let found = filler::find(&said(m, t, r.clone()), tongues, false, true, &[]);
+        let mut left: Vec<usize> = r.clone().filter(|i| !found.iter().any(|f| (f.from..f.to).contains(&(i - r.start)))).collect();
+        let key = |i: &usize| crate::text::key(&t.words[*i].text);
+        // the longest beginning that is said again right behind it
+        while let Some(n) = (2..=left.len() / 2).rev().find(|n| left[..*n].iter().map(key).eq(left[*n..2 * n].iter().map(key))) {
+            left.drain(..n);
+        }
+        let text = pn_model::transcript::join(left.iter().map(|i| t.words[*i].text.as_str()));
+        let ends = left.last().is_some_and(|i| ends(&t.words[*i].text));
+        Sentence { at: (take, r), key: crate::text::key(&text), words: crate::text::units(&text).len(), text, ends }
+    }
+    /// The other one begins as all of this does, and goes on by more than a word.
+    fn begins(&self, o: &Sentence) -> bool {
+        let n = self.key.len();
+        o.words >= self.words + 2 && o.key.len() > n && distance(&self.key, &o.key[..n]) * 8 <= n
+    }
+    /// Somebody stopped here in the middle of what the other one says: it does not end as a sentence, or a good part of the other is missing.
+    fn stops(&self, o: &Sentence) -> bool {
+        self.begins(o) && (!self.ends && o.ends || o.words * 3 >= self.words * 4)
+    }
+}
+/// What is said more than once, in the order in which it is said first: the lines of takes without a script. Of its readings the line is the one that is most like the others,
+/// among those that did not stop in the middle: most takes may have been flubbed.
+pub fn repeated(all: &[(Arc<MediaItem>, Arc<Transcript>)], stop: &(dyn Fn() -> bool + Sync)) -> Result<Vec<Line>> {
+    let tongues: filler::Tongues = all.iter().map(|(m, t)| ((m.id, t.stream), t.language.clone())).collect();
+    let sentence = |(k, (m, t)): (usize, &(Arc<MediaItem>, Arc<Transcript>))| sentences(t).into_iter().map(|r| Sentence::of(k, m, t, r, &tongues)).collect::<Vec<_>>();
+    let (mut v, few): (Vec<Sentence>, Vec<Sentence>) = all.iter().enumerate().flat_map(sentence).partition(|s| s.key.iter().map(|c| says(*c)).sum::<usize>() >= SHORT);
+    v.truncate(SENTENCES);
+    let like = |a: &Sentence, b: &Sentence| {
+        let (s, l) = (a.key.len().min(b.key.len()), a.key.len().max(b.key.len()));
+        if s * 2 < l { 0.0 } else { 1.0 - distance(&a.key, &b.key) as f32 / l.max(1) as f32 }
+    };
+    let rows: Vec<Vec<f32>> = (0..v.len()).into_par_iter().map(|i| if stop() { vec![] } else { (0..v.len()).map(|j| if i == j { 0.0 } else { like(&v[i], &v[j]) }).collect() }).collect();
+    ensure!(!stop(), "cancelled");
+    // (somebody may stop early: little of the line is left then)
+    let again = |i: usize, j: usize| rows[i][j] >= AGAIN || [(i, j), (j, i)].iter().any(|(a, b)| !v[*a].ends && v[*a].begins(&v[*b]));
+    let mut of: Vec<bool> = vec![false; v.len()];
+    let mut groups: Vec<Vec<usize>> = vec![];
+    for i in 0..v.len() {
+        if !std::mem::replace(&mut of[i], true) {
+            let more: Vec<usize> = (i + 1..v.len()).filter(|j| !of[*j] && again(i, *j)).collect();
+            more.iter().for_each(|j| of[*j] = true);
+            groups.push([vec![i], more].concat())
+        }
+    }
+    let line = |g: &Vec<usize>| {
+        // (a whole sentence that many say is one, also where somebody once said more)
+        let part = |i: usize| {
+            let whole = g.iter().filter(|j| v[i].stops(&v[**j])).count();
+            let so = 1 + g.iter().filter(|j| rows[i][**j] >= SAME).count();
+            whole > 0 && (!v[i].ends || whole * 3 >= so)
+        };
+        let all: Vec<usize> = g.iter().copied().filter(|i| !part(*i)).collect();
+        let sum = |i: usize| all.iter().map(|j| rows[i][*j]).sum::<f32>();
+        let i = all.iter().copied().max_by(|a, b| sum(*a).total_cmp(&sum(*b)).then(b.cmp(a)))?;
+        // (a few words are no line, and may be the beginning of one)
+        let early = few.iter().filter(|s| !s.ends && s.words >= EARLY && s.begins(&v[i]));
+        Some(Line { text: v[i].text.clone(), said: g.iter().map(|i| &v[*i]).chain(early).map(|s| s.at.clone()).collect() })
+    };
+    Ok(groups.iter().filter_map(line).filter(|l| l.said.len() > 1).collect())
+}
 /// A word of the line is said among these words, letter for letter (fillers of one or two letters do not count).
 fn shares_a_word(t: &Transcript, r: Range<usize>, line: &str) -> bool {
     let own: Vec<Vec<char>> = crate::text::tokens(line).iter().map(|w| crate::text::key(w)).filter(|k| !k.is_empty()).collect();
@@ -153,6 +268,39 @@ mod tests {
         assert_eq!(r[1].iter().map(|x| (x.take, x.words.clone())).collect::<Vec<_>>(), [(0, 9..10), (1, 20..21), (1, 21..22)]);
         assert_eq!(r[2].len(), 2);
         assert!(reads(&lines, &all, &|| true).is_err());
+    }
+    /// Without a script: what is said again is a line, in the words that most of the takes have; what is said once is none.
+    #[test]
+    fn what_is_said_again_is_a_line() {
+        let all = [
+            of("we had driven all night to see this."),
+            of("um we had we had driven all night to see this."),
+            of("we had driven all night to see the sea. and then nobody came to open the gate."),
+            of("we had driven all night to see this. cut."),
+        ];
+        assert_eq!(lines(&all), ["we had driven all night to see this."]);
+        assert!(repeated(&all[..1], &|| false).unwrap().is_empty() && repeated(&all, &|| true).is_err());
+    }
+    fn lines(all: &[(Arc<MediaItem>, Arc<Transcript>)]) -> Vec<String> {
+        repeated(all, &|| false).unwrap().into_iter().map(|l| l.text).collect()
+    }
+    /// Most takes may be flubbed: stopped in the middle (early, late, with a full stop of the recogniser), begun again, with fillers. The line is what they were to say; and
+    /// what many say as a whole stays one where somebody goes on once.
+    #[test]
+    fn the_line_is_what_was_to_be_said() {
+        let whole = "we had driven all night to see this.";
+        for stop in ["we had driven all night", "we had driven all night.", "we had driven all night we had driven all night", "um we had driven uh all night to see this.", "we had driven all", "we had driven all night to"] {
+            let v = lines(&[of(stop), of(stop), of(stop), of(whole)]);
+            assert_eq!(v, [whole], "{stop}");
+        }
+        let more = "we had driven all night to see this today.";
+        assert_eq!(lines(&[of(whole), of(whole), of(more)]), [whole]);
+        let more = "we had driven all night to see this and nobody was there at all.";
+        assert_eq!(lines(&[of(whole), of(more), of(whole), of(whole), of(whole)]), [whole]);
+        // two lines of which one begins as the other
+        let short = "we had driven all night.";
+        let r = repeated(&[of(short), of(short), of(short), of("then we slept until the evening of the next day.")], &|| false).unwrap();
+        assert_eq!((r.len(), r[0].text.as_str(), r[0].said.len()), (1, short, 3));
     }
     /// A line of seven characters says as much as four words: it is found by itself. "好的" is said everywhere.
     #[test]

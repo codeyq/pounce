@@ -49,6 +49,20 @@ fn referred(p: &Project) -> HashSet<String> {
     }
     out
 }
+/// The files that a project names, and the folders that its media lie in: where nothing of it is, `never` and `among_recordings` have nothing to say for it.
+pub fn named(p: &Project) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let set = |v: &mut Vec<PathBuf>| {
+        v.sort_unstable();
+        v.dedup()
+    };
+    let mut files: Vec<PathBuf> = referred(p).iter().map(|f| plain(Path::new(f))).collect();
+    let mut folders: Vec<PathBuf> = p.media.values().filter_map(|m| Path::new(&m.path).parent()).map(Path::to_path_buf).collect();
+    set(&mut folders);
+    folders.iter_mut().for_each(|d| *d = plain(d));
+    set(&mut files);
+    set(&mut folders);
+    (files, folders)
+}
 /// Folder names of camera cards: what is inside belongs to the card.
 const CARD: &[&str] = &["dcim", "m4root", "xdroot", "bpav", "avchd", "bdmv", "private", "clips001", "red_crm"];
 /// Files that are folders: what is inside belongs to their application.

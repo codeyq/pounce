@@ -149,7 +149,7 @@ pub(super) fn with_core<R>(f: impl FnOnce(&mut Core) -> R) -> Option<R> {
     Some(r)
 }
 /// Some window can be seen.
-fn any_visible() -> bool {
+pub(super) fn any_visible() -> bool {
     let mut on = g(|s| s.visible.get());
     window::each(|w| on |= !w.id.is_main() && window::seen(w));
     on

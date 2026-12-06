@@ -4,15 +4,18 @@ resolver = "3"
 members = [
     "crates/base",
     "crates/lock",
+    "crates/live",
     "crates/model",
     "crates/color",
     "crates/avc",
+    "crates/cea",
     "crates/demux",
     "crates/dav1d",
     "crates/dnx",
     "crates/vc3",
     "crates/mxf",
     "crates/dcp",
+    "crates/adm",
     "crates/ffv1",
     "crates/qtrle",
     "crates/j2k",
@@ -44,7 +47,7 @@ members = [
 default-members = ["crates/pounce"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 license-file = "LICENSE"
 publish = false
@@ -55,11 +58,13 @@ pn-model = { path = "crates/model" }
 pn-color = { path = "crates/color" }
 pn-demux = { path = "crates/demux" }
 pn-avc = { path = "crates/avc" }
+pn-cea = { path = "crates/cea" }
 pn-dav1d = { path = "crates/dav1d" }
 pn-dnx = { path = "crates/dnx" }
 pn-vc3 = { path = "crates/vc3" }
 pn-mxf = { path = "crates/mxf" }
 pn-dcp = { path = "crates/dcp" }
+pn-adm = { path = "crates/adm" }
 pn-ffv1 = { path = "crates/ffv1" }
 pn-qtrle = { path = "crates/qtrle" }
 pn-j2k = { path = "crates/j2k" }
@@ -75,6 +80,7 @@ pn-audio = { path = "crates/audio" }
 pn-render = { path = "crates/render" }
 pn-engine = { path = "crates/engine" }
 pn-interchange = { path = "crates/interchange" }
+pn-live = { path = "crates/live" }
 pn-mcp = { path = "crates/mcp" }
 pn-commands = { path = "crates/commands" }
 pn-ui = { path = "crates/ui" }

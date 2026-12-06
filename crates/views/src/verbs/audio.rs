@@ -11,7 +11,7 @@ use pn_ui::prelude::{CmdPhase, Ui, tr};
 use serde_json::json;
 
 /// The commands that write a field mix, and what they write it as.
-const FIELD_MIX: [(&str, &str, &str); 3] = [("audio.fieldAmbix", "ambix", "caf"), ("audio.field514", "5.1.4", "wav"), ("audio.field714", "7.1.4", "wav")];
+const FIELD_MIX: [(&str, &str, &str); 4] = [("audio.fieldAmbix", "ambix", "caf"), ("audio.field514", "5.1.4", "wav"), ("audio.field714", "7.1.4", "wav"), ("audio.objects", "objects", "wav")];
 pub fn update(s: &mut Session, ui: &mut Ui) {
     audio::frame(s, ui);
     queue::frame(s, ui);
@@ -49,13 +49,18 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         }
     };
     for id in FIELD_MIX.map(|x| x.0) {
-        ui.cmds.enable(id, if seq.is_none() { timeline } else if fields { Ok(()) } else { Err(tr("audio.no_field").text) });
+        ui.cmds.enable(id, if seq.is_none() { timeline } else if fields || id == "audio.objects" { Ok(()) } else { Err(tr("audio.no_field").text) });
     }
     if let Some((what, t)) = s.audio.field_mix.take() {
         match t.poll() {
             Some(Some(path)) => {
                 let label = ui.cmds.label(FIELD_MIX.iter().find(|x| x.1 == what).map_or("audio.fieldAmbix", |x| x.0));
-                crate::verbs::media::background(s, ui, &label, "waveform", "audio_process", json!({"op": "field_mix", "as": what, "path": path, "overwrite": true}));
+                let (tool, args) = if what == "objects" {
+                    ("audio_bus", json!({"op": "objects", "path": path, "overwrite": true}))
+                } else {
+                    ("audio_process", json!({"op": "field_mix", "as": what, "path": path, "overwrite": true}))
+                };
+                crate::verbs::media::background(s, ui, &label, "waveform", tool, args);
             }
             Some(None) => {}
             None => s.audio.field_mix = Some((what, t)),
@@ -72,6 +77,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let need = |ok: bool, why: &'static str| if ok { Ok(()) } else { Err(tr(why).text) };
     ui.cmds.enable("job.quick", timeline);
     crate::render_presets::update(s, ui);
+    crate::hand_over::update(s, ui);
     ui.cmds.enable("job.add", timeline);
     let one = real.iter().any(|i| s.job_status(*i).is_none_or(|x| !x.live()));
     // no job is a target by itself (G-05)
@@ -99,7 +105,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     if !acts(phase) {
         return mine;
     }
-    if crate::render_presets::run(s, ui, id) {
+    if crate::render_presets::run(s, ui, id) || crate::hand_over::run(s, ui, id) {
         return true;
     }
     let jobs = s.selected_jobs();
@@ -127,9 +133,13 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         }
         "audio.record" => audio::voice::toggle(s, ui),
         "audio.recordCue" => audio::voice::record_cue(s, ui),
-        "audio.fieldAmbix" | "audio.field514" | "audio.field714" => {
+        "audio.fieldAmbix" | "audio.field514" | "audio.field714" | "audio.objects" => {
             let Some(&(_, what, ext)) = FIELD_MIX.iter().find(|x| x.0 == id) else { return true };
-            let name = format!("{} {}.{ext}", s.seq().map_or("", |q| q.name.as_str()), if what == "ambix" { "AmbiX" } else { what });
+            let name = format!("{} {}.{ext}", s.seq().map_or("", |q| q.name.as_str()), match what {
+                "ambix" => "AmbiX",
+                "objects" => "ADM",
+                x => x,
+            });
             let panel = pn_ui::prelude::SavePanel { title: ui.cmds.label(id), name, extensions: vec![ext.into()], ..Default::default() };
             s.audio.field_mix = Some((what, ui.plat.save_panel(panel)));
         }
@@ -165,8 +175,8 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             s.audio.loudness = Default::default();
             ui.repaint();
         }
-        // (an album is written as photos, never as a film)
-        "job.quick" | "job.add" if crate::photo_out::again(s, ui) => {}
+        // (an album is written as photos, never as a film: the photos of the last time again, unless the new job of the Deliver page is one of photos)
+        "job.quick" | "job.add" if (s.page == crate::Page::Photo || s.jobs.draft.photos.is_none()) && crate::photo_out::again(s, ui) => {}
         "job.quick" => {
             if let Some(id) = queue::add(s, ui) {
                 queue::start(s, ui, vec![id]);

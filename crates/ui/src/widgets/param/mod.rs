@@ -9,6 +9,7 @@ mod parts;
 mod row;
 
 pub(crate) use cols::ColsRec;
+pub use cols::RowGrid;
 pub use desc::*;
 pub use grid::*;
 pub(crate) use number::*;

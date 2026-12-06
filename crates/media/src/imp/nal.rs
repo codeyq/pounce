@@ -87,11 +87,12 @@ pub fn is_parameter_set(c: Codec, nal: &[u8]) -> bool {
         Codec::Other => false,
     }
 }
-/// Parameter sets, access unit delimiters, end-of-sequence, filler: not wanted inside samples handed to the decoder.
+/// Parameter sets, access unit delimiters, end-of-sequence, filler: not wanted inside samples handed to the decoder. Picture parameters of H.264 stay: those of
+/// Panasonic's AVCHD change from picture to picture and from field to field under the same number, and the system's decoder takes them where they are.
 fn strip(c: Codec, nal: &[u8]) -> bool {
     let t = nal_type(c, nal);
     match c {
-        Codec::H264 => matches!(t, 7..=13),
+        Codec::H264 => matches!(t, 7 | 9..=13),
         Codec::Hevc => matches!(t, 32..=38),
         Codec::Other => false,
     }
@@ -174,8 +175,15 @@ pub fn parse_avcc(b: &[u8]) -> Option<(usize, Vec<Vec<u8>>)> {
 }
 /// H.264 slice that may reference later pictures.
 pub fn is_b_slice(nal: &[u8]) -> bool {
-    if !matches!(nal[0] & 31, 1 | 5) {
-        return false;
+    slice_type(nal).is_some_and(|t| t % 5 == 1)
+}
+/// H.264 slice of intra prediction alone (I or SI: Rec. ITU-T H.264, table 7-6).
+pub fn is_i_slice(nal: &[u8]) -> bool {
+    slice_type(nal).is_some_and(|t| matches!(t % 5, 2 | 4))
+}
+fn slice_type(nal: &[u8]) -> Option<u32> {
+    if !nal.first().is_some_and(|b| matches!(b & 31, 1 | 5)) {
+        return None;
     }
     // first_mb_in_slice, slice_type
     let mut p = 8;
@@ -193,8 +201,8 @@ pub fn is_b_slice(nal: &[u8]) -> bool {
         }
         Some(v - 1)
     };
-    ue();
-    ue().is_some_and(|t| t % 5 == 1)
+    ue()?;
+    ue()
 }
 /// NAL units of an HEVCDecoderConfigurationRecord.
 fn hvcc_nals(b: &[u8]) -> Option<Vec<&[u8]>> {
@@ -272,7 +280,8 @@ mod tests {
         assert_eq!(Prefixed::new(&p, 2).collect::<Vec<_>>(), nals);
         let mut o = vec![];
         annexb_to_prefixed(Codec::H264, &b, &mut o);
-        assert_eq!(Prefixed::new(&o, 4).collect::<Vec<_>>(), &nals[2..]);
+        // (picture parameters stay)
+        assert_eq!(Prefixed::new(&o, 4).collect::<Vec<_>>(), &nals[1..]);
         assert_eq!(Prefixed::new(&p[..p.len() - 1], 2).count(), 3);
         assert_eq!(AnnexB::new(&[]).count() + AnnexB::new(&[0, 0, 1]).count() + AnnexB::new(&[0; 64]).count(), 0);
         assert!(complete(Codec::H264, &parameter_sets(Codec::H264, AnnexB::new(&b))));

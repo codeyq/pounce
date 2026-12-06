@@ -16,7 +16,7 @@ pub const STRINGS: &[Entry] = &[
     ("copy.masks", "Masks", "蒙版"),
     ("copy.frame", "Frame", "构图"),
     ("copy.repair", "Repair", "修复"),
-    ("copy.none_before", "There is no photo before this one", "前面没有照片"),
+    ("copy.none_before", "There is no photo before it", "前面没有照片"),
 ];
 /// The groups of settings of `photo op=paste`, what they are called, and whether they go along at first.
 pub const PARTS: [(&str, &str, bool); 8] = [
@@ -35,23 +35,45 @@ fn addrs(v: &[ClipRef]) -> Vec<String> {
 fn who(v: &[ClipRef]) -> String {
     if v.len() == 1 { v[0].name.clone() } else { trf("grid.photos", &[("n", &v.len().to_string())]) }
 }
-/// The call that puts groups of settings onto photos, or takes them back.
-pub fn call(photos: &[String], what: &[&str], remove: bool, label: &str) -> Value {
-    json!({"op": if remove { "reset" } else { "paste" }, "ids": photos, "what": what, "label": label})
+/// The call that puts groups of settings onto photos, or takes them back: of their sets, unless "This photo" is lit.
+pub fn call(photos: &[String], what: &[&str], remove: bool, alone: bool, label: &str) -> Value {
+    json!({"op": if remove { "reset" } else { "paste" }, "ids": photos, "what": what, "alone": alone, "label": label})
 }
-/// Settings of the photo before, in the order that is shown.
+/// The photo whose settings `;` puts onto the chosen ones: the `n`th before the first of them, in the order that is shown, of another set (photos of one set have
+/// the same already). None: there is none. Of an album only.
+pub fn before(s: &Session, ui: &mut Ui, n: usize) -> Option<ClipRef> {
+    let v = photo_grid::meant(s);
+    let q = s.seq().filter(|q| q.album)?;
+    let shown = photo_grid::view(ui).clone();
+    let all: Vec<ClipRef> = photo_grid::list(&s.f.p, q, &shown).0.into_iter().filter_map(|f| f.clip).collect();
+    let at = all.iter().position(|c| v.iter().any(|x| x.id == c.id))?;
+    let first = &all[at];
+    let other = |c: &&ClipRef| first.group == 0 || c.group != first.group;
+    all[..at].iter().rev().filter(other).nth(n.max(1) - 1).cloned()
+}
+/// Whether there is one, for the menu: found again when the photos, the choice or what is shown changed.
+pub fn has_before(s: &Session, ui: &mut Ui, n: usize) -> bool {
+    #[derive(Default)]
+    struct Known(Option<(u64, u64, Vec<Obj>, photo_grid::View, [bool; 2])>);
+    let key = (s.app.engine.doc.revision(), s.seq().map_or(0, |q| q.id), s.sel.to_vec(), photo_grid::view(ui).clone());
+    let k = ui.state::<Known>(Id::new("photo.copy.before"));
+    if let Some(x) = k.0.as_ref().filter(|x| (x.0, x.1, &x.2, &x.3) == (key.0, key.1, &key.2, &key.3)) {
+        return x.4[n.clamp(1, 2) - 1];
+    }
+    let found = [before(s, ui, 1).is_some(), before(s, ui, 2).is_some()];
+    ui.state::<Known>(Id::new("photo.copy.before")).0 = Some((key.0, key.1, key.2, key.3, found));
+    found[n.clamp(1, 2) - 1]
+}
+/// Settings of the photo before, in the order that is shown, onto all that are chosen.
 pub fn from_before(s: &mut Session, ui: &mut Ui, n: usize) -> bool {
     let v = photo_grid::meant(s);
-    let (Some(q), Some(first)) = (s.seq().filter(|q| q.album).cloned(), v.first().cloned()) else { return false };
-    let shown = photo_grid::view(ui).clone();
-    let all: Vec<ClipRef> = photo_grid::list(&s.f.p, &q, &shown).0.into_iter().filter_map(|f| f.clip).collect();
-    // (of another set: photos of one set have the same already)
-    let at = all.iter().position(|c| c.id == first.id).unwrap_or(0);
-    let other = |c: &&ClipRef| first.group == 0 || c.group != first.group;
-    match all[..at].iter().rev().filter(other).nth(n - 1) {
+    if !s.seq().is_some_and(|q| q.album) || v.is_empty() {
+        return false;
+    }
+    match before(s, ui, n) {
         Some(from) => {
             let label = format!("{} · {} → {}", ui.cmds.label("grade.fromPrev"), from.name, who(&v));
-            s.run(ui, "photo", json!({"op": "paste", "from": format!("clip:{}", from.id), "ids": addrs(&v), "label": label}));
+            s.run(ui, "photo", json!({"op": "paste", "from": format!("clip:{}", from.id), "ids": addrs(&v), "alone": crate::photo_desk::alone(s), "label": label}));
         }
         None => ui.set_hint(tr("copy.none_before").text),
     }
@@ -64,7 +86,7 @@ pub fn take(s: &mut Session, ui: &mut Ui, from: &ClipRef) {
         return ui.set_hint(tr("shots.own_grade").text);
     }
     let label = trf("shots.grade_of", &[("name", &from.name), ("who", &who(&v))]);
-    s.run(ui, "photo", json!({"op": "paste", "from": format!("clip:{}", from.id), "ids": addrs(&v), "label": label}));
+    s.run(ui, "photo", json!({"op": "paste", "from": format!("clip:{}", from.id), "ids": addrs(&v), "alone": crate::photo_desk::alone(s), "label": label}));
 }
 /// Second ones of photos; they are chosen then. False: what is open is no album.
 pub fn double(s: &mut Session, ui: &mut Ui, q: &Sequence, clips: &[String], label: &str) -> bool {

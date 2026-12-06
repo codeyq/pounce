@@ -7,9 +7,10 @@ use pn_render::scopes::{Scale, Scope};
 use pn_ui::prelude::{Menu, Ui, tr};
 use serde_json::{Value, json};
 
-pub(super) const SCALES: [(Scale, &str, &str); 7] = [
+pub(super) const SCALES: [(Scale, &str, &str); 8] = [
     (Scale::Auto, "scale.auto", "scopes.scale_auto"),
     (Scale::Percent, "scale.percent", "scopes.percent"),
+    (Scale::Ire, "scale.ire", "scopes.ire"),
     (Scale::Code10, "scale.code10", "scopes.code10"),
     (Scale::Code8, "scale.code8", "scopes.code8"),
     (Scale::Full10, "scale.full10", "scopes.full10"),
@@ -19,9 +20,10 @@ pub(super) const SCALES: [(Scale, &str, &str); 7] = [
 const LINES: [(Lines, &str, &str); 3] = [(Lines::All, "lines.all", "scopes.grat_all"), (Lines::Main, "lines.main", "scopes.grat_main"), (Lines::None, "lines.none", "scopes.grat_none")];
 /// Yes or no: id, name, where it is kept.
 type Flag = (&'static str, &'static str, fn(&mut Setup) -> &mut bool);
-const FLAGS: [Flag; 7] = [
+const FLAGS: [Flag; 8] = [
     ("colorize", "scopes.colorize", |s| &mut s.colorize),
     ("low_pass", "scopes.low_pass", |s| &mut s.low_pass),
+    ("full", "scopes.full", |s| &mut s.full),
     ("focus", "scopes.focus", |s| &mut s.focus),
     ("refs", "scopes.refs", |s| &mut s.refs),
     ("only75", "scopes.only75", |s| &mut s.only_75),

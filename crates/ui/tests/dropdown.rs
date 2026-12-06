@@ -617,3 +617,31 @@ fn other_menus_rest_too() {
     drop(f);
     assert!(got.is_empty(), "{got:?}");
 }
+/// Judge 41, eye 7, #1: with a submenu open, Escape did nothing three times over, and ← neither: the submenu closed and opened again at once under the pointer that
+/// rested on its row. Escape closes the submenu, a second Escape the menu; ← closes the submenu; a pointer that moves on its row opens it again.
+#[test]
+fn escape_and_left_close_the_submenu_first() {
+    let mut h = Headless::new(500.0, 300.0, 1.0);
+    let mut f = |ui: &mut Ui| {
+        let a = Button::new("Thing").at(rect(20.0, 20.0, 100.0, 22.0)).show(ui);
+        ui.context_menu(&a, || Menu::new().item("a", "Alpha").sub("More##more", Menu::new().item("b", "Beta").item("c", "Gamma")));
+    };
+    h.settle(0.2, &mut f);
+    let shown = |h: &Headless, what: &str| h.tree().nodes.iter().any(|n| n.role == Role::MenuItem && n.label == what);
+    for how in ["click", "hover"] {
+        h.run(&format!("rclick Thing\nwait 0.2\n{how} sub.more\nwait 0.4"), &mut f).unwrap();
+        assert!(shown(&h, "Beta"), "{how}: the submenu is open\n{}", h.dump());
+        h.run("key esc\nwait 0.4", &mut f).unwrap();
+        assert!(!shown(&h, "Beta") && shown(&h, "Alpha"), "{how}: Escape closes the submenu\n{}", h.dump());
+        h.run("key esc\nwait 0.4", &mut f).unwrap();
+        assert!(!shown(&h, "Alpha") && !h.ui.any_popup(), "{how}: a second Escape the menu\n{}", h.dump());
+    }
+    h.run("rclick Thing\nwait 0.2\nhover sub.more\nwait 0.4\nkey left\nwait 0.4", &mut f).unwrap();
+    assert!(!shown(&h, "Beta") && shown(&h, "Alpha"), "← closes the submenu\n{}", h.dump());
+    // (the pointer moves on its row: it opens again, as it opens anywhere)
+    let r = h.tree().find("sub.more").unwrap().rect;
+    h.run(&format!("mouse {} {}\nwait 0.4", r.cx() + 3.0, r.cy()), &mut f).unwrap();
+    assert!(shown(&h, "Beta"), "{}", h.dump());
+    h.run("key esc\nkey esc\nwait 0.3", &mut f).unwrap();
+    assert!(!h.ui.any_popup());
+}

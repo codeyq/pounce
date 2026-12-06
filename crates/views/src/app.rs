@@ -27,8 +27,11 @@ impl App for Shell {
                 ui.repaint();
             }
             AppEvent::Unmounted(v) => {
-                let frames = self.s.app.engine.frames.clone();
-                std::thread::spawn(move || frames.release(&v));
+                let e = self.s.app.engine.clone();
+                std::thread::spawn(move || {
+                    e.health.film(&e.doc);
+                    e.frames.release(&v)
+                });
                 look(&self.s, ui);
                 ui.repaint();
             }
@@ -41,6 +44,13 @@ impl App for Shell {
                     Ok(left) if left.is_empty() => {}
                     _ => pn_base::logw!("files", "{} is being unmounted while files of it are read", v.display()),
                 }
+                ui.repaint();
+            }
+            AppEvent::WillSleep => self.s.app.engine.before_sleep(),
+            AppEvent::Woke => {
+                self.s.app.engine.after_sleep();
+                // (volumes that did not come back)
+                look(&self.s, ui);
                 ui.repaint();
             }
             AppEvent::Active(on) => {

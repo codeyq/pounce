@@ -39,7 +39,7 @@ Recordings that the camera made upright, upside down or mirrored are shown as th
 | DV | DV, DVCPRO, DVCPRO 50; DVCPRO HD where macOS has a decoder |
 | Uncompressed | MOV: v210, 2vuy, yuvs. AVI: v210, UYVY, YUY2, I420, YV12, RGB (1 to 32 bit) |
 | DNxHD, DNxHR | 4:2:2, 4:4:4 and RGB, 8 to 12 bit, by Pounce, with alpha (alpha inside the rows was tried with generated files only) |
-| Lossless | FFV1 (MKV, MOV, AVI; 8 to 16 bit), QuickTime Animation (1 to 32 bit, grey, with transparency) and DNxUncompressed in MXF (8 and 10 bit; tried with generated files only) by Pounce; TGA; every sample as it is. |
+| Lossless | FFV1 (MKV, MOV, AVI; 8 to 16 bit), QuickTime Animation (1 to 32 bit, grey, with transparency) and DNxUncompressed in MXF (Y'CbCr of 8 to 16 bit; RGB of 8 to 16 bit, half floats and floats; with alpha; tried with generated files only; a packing that is not read is named when the file is opened) by Pounce; TGA; every sample as it is. |
 | Photo-JPEG | by macOS |
 | CineForm | 4:2:2 at 10 bit, interlaced too, RGB and RGBA at 12 bit, in MOV and AVI, by Pounce; at half size when playback is at `1/2`; tried with generated files and GoPro's sample clips, not with recordings of a camera |
 | JPEG 2000, HTJ2K | in MXF (DCP and IMF picture files among them) and as files of codestreams (`.j2c`, `.j2k`, `.jph`, `.jhc`, `.jp2`): RGB, YCbCr 4:4:4, 4:2:2 and 4:2:0, X'Y'Z' of digital cinema (its colour space is DCDM X'Y'Z', SMPTE ST 428-1, converted like any other input), 8 to 16 bit, lossless and lossy, by Pounce; at half size when playback is at `1/2` |
@@ -73,11 +73,14 @@ What plays in real time depends on the Mac. On a Mac with M4 Pro 4K60 with grade
 | Nikon N-RAW (NEV) and R3D NE | The same. Use H.265, ProRes or N-Log recordings of the camera |
 | RED R3D | The same |
 | ARRIRAW, Canon Cinema RAW Light, X-OCN, other cinema RAW | Not done |
-| DNxHR 4:2:0, FFV1 4:1:1 and 4:1:0, Motion JPEG B, RLE and Y800 in AVI | Not done; named when they are opened |
+| DNxHR 4:2:0, Motion JPEG B, RLE and Y800 in AVI | Not done; named when they are opened |
 | CineForm RAW and 3D | Not done |
 | DVCPRO HD | No decoder in Pounce; Apple's Pro Video Formats or a media extension may add one |
 | MPEG-4 with B-frames, quarter-pel motion or MPEG quantisation (DivX, Xvid) | No decoder; refused when it is opened, with the reason |
-| VP8, DTS | Not done |
+| VP8 | Not done |
+| DTS sound | No decoder; make WAV or FLAC of it |
+| Affinity documents | Export them there as PSD (with their layers) or PDF |
+| Projects of Premiere Pro, DaVinci Resolve, Final Cut Pro and Media Composer | Export the timeline there as FCPXML, AAF, OpenTimelineIO, XML or EDL, and import that |
 | Deep OpenEXR as a clip | Not done; [compositions](compositions.md) read it |
 | QuickTime Animation of 2, 4 or 8 bit in the standard Macintosh colours, which the file names without carrying them | Not done; named when it is opened |
 | HLS (.m3u8) as a source, CinemaDNG in MXF | Not done |

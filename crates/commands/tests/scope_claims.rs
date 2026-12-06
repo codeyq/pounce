@@ -29,7 +29,7 @@ fn hash(x: u32, y: u32, c: u32) -> f32 {
 impl Rig {
     fn new(name: &str, output: &str) -> Rig {
         // beyond the signal at both ends
-        Rig::of(name, output, json!({"exposure": if output == "pq" { 1.8 } else { 0.35 }, "offset": [0.0, 0.0, 0.0, -0.03], "saturation": 1.2}))
+        Rig::of(name, output, json!({"exposure": if output == "pq" { 1.8 } else { 0.35 }, "offset": [0.0, 0.0, 0.0, -0.03], "saturation": 20}))
     }
     fn of(name: &str, output: &str, grade: Value) -> Rig {
         let dir = std::env::temp_dir().join(format!("pounce-scope-{name}-{}", std::process::id()));
@@ -258,7 +258,7 @@ fn mean(v: &[f64]) -> f64 {
 /// where the picture lies within the signal (0.1 of L*, a*, b*); values far beyond it count as the last code there is (1.125), which a mean sees.
 #[test]
 fn lab_zones_and_a_region_are_counts_of_their_pixels() {
-    for (name, grade, mean_by, lab_by) in [("within", Some(json!({"exposure": -0.02, "offset": [0.0, 0.0, 0.0, 0.002], "saturation": 0.99})), 1e-3, 0.1), ("more", None, 1.2e-3, 0.25)] {
+    for (name, grade, mean_by, lab_by) in [("within", Some(json!({"exposure": -0.02, "offset": [0.0, 0.0, 0.0, 0.002], "saturation": -1})), 1e-3, 0.1), ("more", None, 1.2e-3, 0.25)] {
         lab_zones(&grade.map_or_else(|| Rig::new(name, "rec709-g24"), |g| Rig::of(name, "rec709-g24", g)), mean_by, lab_by);
     }
 }

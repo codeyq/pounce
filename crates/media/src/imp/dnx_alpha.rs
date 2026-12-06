@@ -14,7 +14,8 @@ pub fn picture(
     wrong: impl Fn(pn_dnx::Error) -> AnyError,
 ) -> Result<(NewPixelBuffer, pn_dnx::Report)> {
     let (w, h, n) = (x.width as usize, x.height as usize, if x.bits == 8 { 1 } else { 2 });
-    let half = x.chroma == pn_dnx::Chroma::C422;
+    let quarter = x.chroma == pn_dnx::Chroma::C420;
+    let half = quarter || x.chroma == pn_dnx::Chroma::C422;
     let cw = if half { w.div_ceil(2) } else { w };
     let (mut y, mut c) = (vec![0u8; w * h * n], vec![0u8; cw * 2 * h * n]);
     let mut pb = PixelBuffer::new(x.width, x.height, pn_gpu::fourcc(b"s4as"))?;
@@ -31,7 +32,7 @@ pub fn picture(
         };
         for (l, (to, from)) in luma.0.chunks_mut(luma.1).zip(y.chunks(w * n)).enumerate() {
             to[..w * 2].as_chunks_mut::<2>().0.iter_mut().enumerate().for_each(|(k, o)| *o = wide(from, k).to_le_bytes());
-            let colours = &c[l * cw * 2 * n..][..cw * 2 * n];
+            let colours = &c[if quarter { l / 2 } else { l } * cw * 2 * n..][..cw * 2 * n];
             for (k, o) in chroma.0[l * chroma.1..][..w * 4].as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 for part in 0..2 {
                     let at = |i: usize| wide(colours, i.min(cw - 1) * 2 + part);

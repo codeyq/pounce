@@ -33,7 +33,7 @@ macro_rules! indices { ($($m:ident { $($n:ident),* $(,)? })*) => { $(pub mod $m 
 indices! {
     cv { POSITION, ZOOM, ROTATION, ANCHOR, PITCH, YAW, FLIP_H, FLIP_V, CROP, CROP_SOFT, OPACITY, BLEND, FIT, FILTER, DISTORT, MOTION_BLUR, STAB_STRENGTH, STAB_ZOOM, FADE_CURVE, CROP_STAYS, ORIENT, IN_POSITION, IN_ZOOM, IN_ROTATION, IN_PITCH, IN_YAW, IN_FLIP_H, IN_FLIP_V,
         SPHERE, LOOK_YAW, LOOK_PITCH, LOOK_ROLL, LOOK_FOV, CONVERGENCE, SWAP_EYES, APERTURE, FOCUS_POINT,
-        UPSCALE, UPSCALE_BY, UPSCALE_SHARP, UPSCALE_NOISE }
+        UPSCALE, UPSCALE_BY, UPSCALE_SHARP, UPSCALE_NOISE, ALIGN_VERTICAL, ALIGN_ROLL, ALIGN_ZOOM, WINDOW_LEFT, WINDOW_RIGHT }
     ca { VOLUME, PAN, PITCH, FADE_IN_CURVE, FADE_OUT_CURVE, STRETCH, FIELD_YAW, FIELD_PITCH, FIELD_ROLL, FIELD_ON, FIELD_AZIMUTH, FIELD_ELEVATION, FIELD_SPREAD }
     ta { VOLUME, PAN, WIDTH, PHASE, EQ_ON,
         EQ1_TYPE, EQ1_FREQ, EQ1_GAIN, EQ1_Q, EQ2_TYPE, EQ2_FREQ, EQ2_GAIN, EQ2_Q, EQ3_TYPE, EQ3_FREQ, EQ3_GAIN, EQ3_Q, EQ4_TYPE, EQ4_FREQ, EQ4_GAIN, EQ4_Q, EQ5_TYPE, EQ5_FREQ, EQ5_GAIN, EQ5_Q, EQ6_TYPE, EQ6_FREQ, EQ6_GAIN, EQ6_Q,
@@ -48,7 +48,7 @@ indices! {
         MATTE, MATTE_CHANNEL, MATTE_OFFSET, LUT_INTENSITY, CURVE_SHAPE, WARP_MIX, WARP_SMOOTH, WARP_AXIS,
         NODE_SPACE, CHANNEL_1, CHANNEL_2, CHANNEL_3, ALPHA_OUT,
         SLICE_RED, SLICE_SKIN, SLICE_YELLOW, SLICE_GREEN, SLICE_CYAN, SLICE_BLUE, SLICE_MAGENTA,
-        SLICE_RED_SOFT, SLICE_SKIN_SOFT, SLICE_YELLOW_SOFT, SLICE_GREEN_SOFT, SLICE_CYAN_SOFT, SLICE_BLUE_SOFT, SLICE_MAGENTA_SOFT, NR_ML, WHITES, BLACKS, SLICE_PURPLE, SLICE_PURPLE_SOFT }
+        SLICE_RED_SOFT, SLICE_SKIN_SOFT, SLICE_YELLOW_SOFT, SLICE_GREEN_SOFT, SLICE_CYAN_SOFT, SLICE_BLUE_SOFT, SLICE_MAGENTA_SOFT, NR_ML, WHITES, BLACKS, SLICE_PURPLE, SLICE_PURPLE_SOFT, KEEP_ENDS, SLICE_EVEN, NR_RANGE, NR_NET, TEXTURE, CLARITY, DEHAZE, GRAIN, KEEP_HUE, SPARE_SKIN }
     sz { POSITION, ZOOM, ROTATION, PITCH, YAW, FLIP_H, FLIP_V, BLANKING }
     wp { CENTER, SIZE, ROTATION, SOFTNESS, OPACITY, TRACK_POS, TRACK_SCALE, TRACK_ROTATION, TRACK_SHEAR, TRACK_PERSP, SHAPE, MATTE_CLEAN, MATTE_GROW, MATTE_INOUT, MATTE_CLIP }
     lp { BLEND, OPACITY, JOIN }
@@ -127,6 +127,13 @@ static CLIP_VIDEO: [ParamDef; cv::COUNT] = [
     ch("upscale_by", "Upscale By", "放大方式", UPSCALE_BY, 1, "upscale"),
     f("upscale_sharp", "Sharpness", "锐度", 50., [0., 100.], [0., 100.], "%", "upscale"),
     f("upscale_noise", "Noise Reduction", "降噪量", 0., [0., 100.], [0., 100.], "%", "upscale"),
+    // both eyes: the right one brought to the left one, after everything else of the clip, about the middle of the frame (`immersive op=align` measures it)
+    f("align_vertical", "Right Eye Up", "右眼上移", 0., [-10., 10.], [-2., 2.], "%", "eyes"),
+    f("align_roll", "Right Eye Roll", "右眼旋转", 0., [-10., 10.], [-2., 2.], "°", "eyes"),
+    f("align_zoom", "Right Eye Size", "右眼缩放", 0., [-10., 10.], [-2., 2.], "%", "eyes"),
+    // floating windows: black at the left border of the left eye and at the right border of the right one, at the top and at the bottom of the frame
+    v2("window_left", "Floating Window Left", "浮动窗口左边", [0., 0.], [0., 20.], [0., 5.], "%", "eyes"),
+    v2("window_right", "Floating Window Right", "浮动窗口右边", [0., 0.], [0., 20.], [0., 5.], "%", "eyes"),
 ];
 /// What a clip does with everything around: nothing (its picture is a picture), a flat view of it, the whole of it turned, or a flat picture placed inside.
 pub const SPHERE: &[&str] = &["off", "view", "turn", "place"];
@@ -237,7 +244,7 @@ static NODE: [ParamDef; np::COUNT] = [
     f("pivot", "Pivot", "轴心", 0., U, U, "", "primary"),
     f("saturation", "Saturation", "饱和度", 1., [0., 8.], [0., 2.], "", "primary"),
     ang("hue", "Hue", "色相", 0., "primary"),
-    f("color_boost", "Color boost", "色彩增强", 0., HUN, HUN, "", "primary"),
+    f("color_boost", "Colour boost", "色彩增强", 0., HUN, HUN, "", "primary"),
     f("lum_mix", "Lum mix", "亮度混合", 0., [0., 100.], [0., 100.], "%", "primary"),
     v4("lift", "Lift", "暗部", [0.; 4], W, WU, "wheels"),
     v4("gamma", "Gamma", "中灰", [1.; 4], [0.05, 8.], [0.2, 2.], "wheels"),
@@ -307,7 +314,8 @@ static NODE: [ParamDef; np::COUNT] = [
     on("key_invert", "Key invert", "键反转", false, "key"),
     f("key_blur", "Key blur", "键模糊", 0., [0., 200.], [0., 50.], "px", "key"),
     ch("key_combine", "Key combine", "键合并", KEY_COMBINE, 0, "key"),
-    f("mix", "Node mix", "节点混合", 1., U, U, "", "key"),
+    // (more than 1: what the node changes goes on in the same way)
+    f("mix", "Node mix", "节点混合", 1., [0., 2.], U, "", "key"),
     f("soft_low", "Soft clip low", "柔切 低", 0., [0., 100.], [0., 100.], "", "softclip"),
     f("soft_high", "Soft clip high", "柔切 高", 0., [0., 100.], [0., 100.], "", "softclip"),
     p("curve_mix", "Curve intensity", "曲线强度", Vec4, [100.; 4], [0., 100.], [0., 100.], "%", "curves"),
@@ -356,6 +364,23 @@ static NODE: [ParamDef; np::COUNT] = [
     // an eighth vector between blue and magenta: it lies over those two and changes none of their reach
     v4("slice_purple", "Purple slice", "紫切片", [0.; 4], [-100., 100.], [-100., 100.], "slice"),
     f("slice_purple_soft", "Purple softness", "紫柔化", 100., [0., 100.], [0., 100.], "%", "slice"),
+    // highlights and shadows move the tones between white and black, not those two (photographs: `edit::mutate_graph`)
+    on("keep_ends", "Keep white and black", "保留黑与白", false, "primary"),
+    // what the slices do at a place goes by the colour around it: no hem beside branches and edges (photographs)
+    on("slice_even", "Even slices", "均匀切片", false, "slice"),
+    // how far a thing may go from frame to frame and still be found (`FlowRange`); nr_motion is how much it may differ
+    ch("nr_range", "Temporal NR range", "时域降噪 运动范围", NRR, 1, "nr"),
+    // what a network of Pounce's own finds (`pn_vision::film_noise`), in the frame and over time
+    f("nr_net", "Neural NR", "AI 降噪", 0., [0., 100.], [0., 100.], "%", "nr"),
+    // what a photograph has as a whole too (`Node::over`), where the node works
+    f("texture", "Texture", "纹理", 0., HUN, HUN, "", "detail"),
+    f("clarity", "Clarity", "清晰度", 0., HUN, HUN, "", "detail"),
+    f("dehaze", "Dehaze", "去雾", 0., HUN, HUN, "", "detail"),
+    f("grain", "Grain", "颗粒", 0., [0., 100.], [0., 100.], "", "detail"),
+    // exposure and contrast turn no hue of a picture that was made for a display, and burn nothing out of it (photographs)
+    on("keep_hue", "Keep hue", "保持色相", false, "primary"),
+    // vibrance is of every colour, less of what is strong already and least of skin (photographs)
+    on("spare_skin", "Spare skin", "保护肤色", false, "primary"),
 ];
 /// What tracking writes into a window.
 pub const TRACKED: [&str; 5] = ["track_pos", "track_scale", "track_rotation", "track_shear", "track_persp"];
@@ -395,7 +420,7 @@ schema_fn! {
     node = "node", "Corrector", "校正器", "grade", NODE;
     window = "window", "Window", "窗口", "grade", WINDOW;
     layer = "mixer", "Mixer", "混合器", "grade", LAYER;
-    transform_node = "transform_node", "Color Space Transform", "色彩空间转换", "grade", TRANSFORM_NODE;
+    transform_node = "transform_node", "Colour Space Transform", "色彩空间转换", "grade", TRANSFORM_NODE;
     title = "title", "Title", "标题", "title", TITLE;
     output_sizing = "output_sizing", "Output sizing", "输出尺寸", "grade", OUTPUT_SIZING;
     reference_sizing = "reference_sizing", "Reference sizing", "参考尺寸", "grade", REFERENCE_SIZING;

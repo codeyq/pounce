@@ -11,6 +11,9 @@ pub(super) fn schema() -> Value {
 }
 /// Proxies that are being rendered: what each becomes when it is done. By project: numbers of media mean nothing in another one.
 struct Pending {
+    /// The application that started it (`App::session`): another application in the process, with a copy of the project perhaps, gives its jobs
+    /// the same numbers and has nothing to do with it.
+    app: u64,
     project: String,
     job: Id,
     media: Id,
@@ -60,7 +63,7 @@ pub(super) fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     crate::value::warn(format!("{}: the proxy is {h} pixels high, not {high}: it is not made larger than its media", mid(m.id)))
                 }
                 jobs.push(json!({"media": mid(m.id), "job": format!("job:{job}"), "path": path}));
-                pending().push(Pending { project: p.uuid.clone(), job, media: m.id });
+                pending().push(Pending { app: app.session, project: p.uuid.clone(), job, media: m.id });
             }
             app.engine.background.poke();
             Ok(json!({"jobs": jobs, "note": "call media_proxy(op=status) when done to attach"}).into())
@@ -172,7 +175,7 @@ fn status(app: &App, a: &Args, p: &ProjectRef, ids: &[Id]) -> Result<Out> {
     let mut failed = vec![];
     let mut list = std::mem::take(&mut *pending());
     list.retain(|x| {
-        if x.project != p.uuid {
+        if x.app != app.session || x.project != p.uuid {
             return true;
         }
         match ex.status(x.job) {
@@ -194,7 +197,7 @@ fn status(app: &App, a: &Args, p: &ProjectRef, ids: &[Id]) -> Result<Out> {
     }
     px::look(p);
     let p = app.project();
-    let making = |m: &MediaItem| pending().iter().any(|x| x.media == m.id && x.project == p.uuid);
+    let making = |m: &MediaItem| pending().iter().any(|x| x.app == app.session && x.media == m.id && x.project == p.uuid);
     let items: Vec<Value> = p
         .media
         .values()

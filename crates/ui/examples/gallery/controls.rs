@@ -371,7 +371,7 @@ impl Page {
                 x += 16.0;
             }
             for l in LABELS {
-                ui.draw.rrect(rect(x, r.cy() - 5.0, 10.0, 10.0), R2, l.chip);
+                ui.draw.rrect(rect(x, r.cy() - 5.0, 10.0, 10.0), R2, l.chip(ui.theme));
                 x += 13.0;
             }
             section(ui, pick("Toasts", "通知条"));

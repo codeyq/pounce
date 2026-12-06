@@ -10,7 +10,7 @@ use pn_model::edit as ed;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub(super) const OPS: &[&str] = &["normalize", "remove_silence", "bounce", "type_preset", "auto_mix", "fit_music", "beats", "learn_noise", "renew", "checkerboard", "match", "zero_crossing", "repair_samples", "field_mix"];
+pub(super) const OPS: &[&str] = &["normalize", "remove_silence", "bounce", "type_preset", "auto_mix", "fit_music", "beats", "learn_noise", "renew", "checkerboard", "match", "zero_crossing", "repair_samples", "field_mix", "separate"];
 pub(super) fn props(mut o: Value) -> Value {
     for (k, v) in [
         ("ids", strs("renew: media:7 ...")),
@@ -55,10 +55,11 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "zero_crossing" => super::samples::zero_crossing(app, a),
         "repair_samples" => super::samples::repair(app, a),
         "field_mix" => super::field_mix::run(app, c, a),
+        "separate" => super::separate::run(app, c, a),
         _ => learn_noise(app, c, a),
     }
 }
-fn snapped(p: Project, seq: Id) -> Result<(ProjectRef, SequenceRef)> {
+pub(super) fn snapped(p: Project, seq: Id) -> Result<(ProjectRef, SequenceRef)> {
     let p = Arc::new(p);
     let s = p.seq(seq).cloned().context("timeline")?;
     Ok((p, s))
@@ -88,7 +89,7 @@ pub(super) fn only_clips(p: &Project, seq: &Sequence, ids: &[Id]) -> Result<(Pro
     s.audio.retain(|t| !t.clips.is_empty());
     snapped(q, seq.id)
 }
-fn free_wav(dir: &std::path::Path, name: &str) -> Result<PathBuf> {
+pub(super) fn free_wav(dir: &std::path::Path, name: &str) -> Result<PathBuf> {
     pn_base::ground::folder(dir)?;
     let clean: String = name.chars().map(|c| if matches!(c, '/' | ':' | '\\') || c.is_control() { '-' } else { c }).take(80).collect();
     (1..10_000).map(|n| dir.join(format!("{} {n:02}.wav", clean.trim()))).find(|p| !p.exists()).context("no free file name")
@@ -110,13 +111,13 @@ fn render(app: &App, c: &Ctx, mix: &(ProjectRef, SequenceRef), rate: u32, range:
     Ok(m)
 }
 /// Nothing came of it: the files that were made for it go again, as long as they are those.
-fn unmade(files: &[String], e: AnyError) -> AnyError {
+pub(super) fn unmade(files: &[String], e: AnyError) -> AnyError {
     for f in files {
         output::unmake(std::path::Path::new(f));
     }
     e
 }
-fn bin(p: &mut Project, name: &str) -> Id {
+pub(super) fn bin(p: &mut Project, name: &str) -> Id {
     if let Some(b) = p.bins.iter().find(|b| b.name == name && b.parent == 0 && !b.trash) {
         return b.id;
     }
@@ -152,6 +153,10 @@ fn bounce(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let b = bin(p, "Bounces");
             let mut out = vec![];
             for (id, m) in &made {
+                // (it took a while: what was made is of the clip as it was then)
+                let sound = |k: &Clip| Clip { start: Time::ZERO, link: 0, name: String::new(), label: Default::default(), flags: vec![], note: String::new(), role: String::new(), markers: vec![], connected: Default::default(), ..k.clone() };
+                let (was, now) = (seq.find(*id).map(|x| x.2), p.seq(seq.id).and_then(|s| s.find(*id)).map(|x| x.2));
+                ensure!(was.map(|k| sound(k)) == now.map(|k| sound(k)), "'{}' was changed while it was bounced; nothing was replaced: bounce it again", was.map_or("", |k| &k.name));
                 let media = p.add_media(MediaItem { bin: b, ..m.clone() });
                 let k = p.clip_mut(seq.id, *id)?;
                 let was = k.media;

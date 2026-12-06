@@ -28,6 +28,8 @@
 
 **A device or a link does nothing.** It is off until you switch it on: Settings, [Connections](connections.md). The sign in the bottom bar says what is on.
 
+**A warning sign stands in the bottom bar.** Something is wrong with this Mac: a disk is full, a volume is disconnected, memory is short, the sound device does not answer, or the graphics processor draws nothing. Click the sign: it says what and offers what helps. It goes by itself when it is over, and your unsaved changes are kept meanwhile. When the disk of the project itself is gone, go on working and save when it is back, or save a copy elsewhere.
+
 **A disk cannot be ejected.** Pounce says what uses it. Stop playing and cancel renders from it, or use Eject on the Media page. Files of cards and other disks are let go about two seconds after the last picture.
 
 **A project does not open.** A damaged file is repaired, and what was repaired is said, or refused; Project versions and the hidden folder `.Name.pounce.saves` have older states. Work that was never saved is on the start panel under Unsaved work.
@@ -44,43 +46,43 @@
 
 ## What "not done yet" means
 
-The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 4 December 2026: 566 done, 90 partly, 51 not. Weighted by how often an item is used, the done ones are 89.2 %.
+The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 6 December 2026: 599 done, 78 partly, 30 not. Weighted by how often an item is used, the done ones are 91.8 %.
 
 Something that is not done may be there in part. This manual says what works, and says where a first version is meant.
 
 | Area | Done | Partly | Not |
 |---|---|---|---|
-| Project | 23 | 2 | 0 |
-| Media | 39 | 3 | 0 |
-| Formats | 26 | 7 | 10 |
-| Viewer and playback | 23 | 7 | 2 |
+| Project | 22 | 3 | 0 |
+| Media | 42 | 0 | 0 |
+| Formats | 26 | 8 | 9 |
+| Viewer and playback | 26 | 6 | 0 |
 | Editing | 68 | 2 | 0 |
-| Fast cutting | 6 | 2 | 1 |
-| Clips | 21 | 3 | 0 |
+| Fast cutting | 7 | 1 | 1 |
+| Clips | 22 | 2 | 0 |
 | Multicam and nesting | 11 | 0 | 0 |
 | Transitions | 13 | 0 | 0 |
 | Titles | 18 | 1 | 1 |
-| Subtitles and transcripts | 18 | 5 | 0 |
+| Subtitles and transcripts | 19 | 4 | 0 |
 | Keyframes | 10 | 0 | 0 |
-| Grading | 49 | 5 | 1 |
-| Colour management | 23 | 7 | 1 |
-| Scopes | 9 | 1 | 0 |
-| Effects | 46 | 5 | 1 |
-| Compositing | 26 | 5 | 1 |
-| Audio | 39 | 4 | 4 |
+| Grading | 50 | 5 | 0 |
+| Colour management | 25 | 5 | 1 |
+| Scopes | 10 | 0 | 0 |
+| Effects | 48 | 3 | 1 |
+| Compositing | 29 | 3 | 0 |
+| Audio | 41 | 4 | 2 |
 | Audio effects | 5 | 1 | 0 |
-| Analysis and assembling | 5 | 5 | 5 |
-| Deliver | 32 | 7 | 4 |
+| Analysis and assembling | 10 | 3 | 2 |
+| Deliver | 34 | 8 | 1 |
 | Exchange with other programs | 9 | 1 | 2 |
-| Working together | 4 | 1 | 3 |
-| Interface | 9 | 6 | 1 |
+| Working together | 5 | 1 | 2 |
+| Interface | 12 | 4 | 0 |
 | Agents | 30 | 3 | 1 |
-| Control surfaces and video hardware | 1 | 3 | 7 |
-| Photographs | 0 | 2 | 2 |
-| 360 and immersive video | 2 | 0 | 3 |
-| Platform | 1 | 2 | 1 |
+| Control surfaces and video hardware | 2 | 3 | 6 |
+| Photographs | 0 | 4 | 0 |
+| 360 and immersive video | 2 | 2 | 1 |
+| Platform | 3 | 1 | 0 |
 
-Not there at all: grading panels and audio consoles that speak neither Mackie Control nor HUI, cards for video output and capture, object-based sound, Dolby Vision mastering, encrypted DCPs, render nodes, upload, catalogues of other photo programs, shooting into Pounce.
+Not there at all: grading panels and audio consoles that speak neither Mackie Control nor HUI, cards for video output and capture, object-based sound, Dolby Vision mastering, encrypted DCPs, render nodes, upload.
 
 ## Known limits
 
@@ -91,12 +93,12 @@ Those that a film can meet.
 - **D-Log M** is an approximation ([Colour](color.md)).
 - **Rendering**: the default turns the hue of very saturated colours a little; True hue does not. The film looks are models.
 - **Logs without a published formula** (Blackmagic Film before and after Gen 5, Z-Log2, vivo Log, OM-Log400) go through the maker's LUT, which is known by its file name alone. No recordings of these cameras have been examined.
-- **ACES**: there are no output transforms of ACES 1 and no ACES Metadata Files.
+- **ACES**: there are no output transforms of ACES 1.
 - **OpenColorIO**: the hue curve of version 2 is not read, and the way into ADX10 and ADX16 is not made; titles and graphics are brought back from the display by the rendering of Pounce ([Colour](color.md)). A project whose configuration is not on this Mac is rendered otherwise; the pictures and the finished job say so.
 - **Traced grades**: two cameras of one timecode without reel names are taken for each other; look at what is marked.
 - **Targets**: a trim has no keyframes, windows or curves, and thumbnails are made without it.
 - **Auto grade** raises an exposure by at most 0.12 stop without proof in the picture and never lowers it. It takes out at most a moderate cast.
-- **Colour charts** solved for a display leave strong colours off; solved for light they do not. Very small charts are not found.
+- **Colour charts**: very small charts are not found. In HDR, "as shown" brings colours outside of Rec.709 no nearer.
 - **LUTs** of 17 points are a little off for strong grades; 33 and 65 are not. `.cube` files have no place for windows and keys.
 - **External mattes** are of nodes of clips, not of groups and timelines.
 - **Sizing** of input, node, output and reference is numbers and presets, without handles in the viewer.
@@ -119,7 +121,8 @@ Those that a film can meet.
 ### Editing
 
 - **Ripple keeps sync** trims one edit at a time.
-- **Synced angles** are stills, and Paint over the timeline places the picture alone.
+- **Paint over the timeline** places the picture alone.
+- **Text and things** are looked for twice a second: what is seen for less time can be missed. Things have English names; common ones are found in Chinese too.
 - **Keyframes** of a clip stay at their time of the clip under a ramp and under warp markers. Putting separate axes together makes a stretch straight where their ways differ.
 - **Cut by voice** was tried with drawn people; look at its cuts.
 - **Titles made of a template** are not brought to its next version; clips, effects and transitions of compositions are.
@@ -134,13 +137,16 @@ Those that a film can meet.
 
 ### Photos
 
-- **Masks**: in crowds some people are not told apart. A blue wall can be taken for the sky, and between leaves holes stay in a burnt-out one. Near and far is a guess. Parts of a face may be some pixels off.
-- **Remove** is best at small and thin things: large ones on a patterned ground leave traces, and what a stroke covers only in part leaves its rest.
+- **Masks**: in crowds, and where people wear the same and cover one another, one can be taken for another. Hills in the haze and leaves before a white sky can be taken for the sky. Hair and clothes are told apart by colour: where those are alike, the mask is wrong. A beard is hair; short stubble is skin. Near and far is a guess. Parts of a face may be some pixels off.
+- **Remove** fills a place with other parts of the same photo. A large thing can leave traces: lines and edges that do not meet, above all at the border of the photo. People in the background who are partly hidden can leave smudges.
+- **Enlarge** is for photos of up to 8192 pixels a side.
+- **Profiles**: `.dcp` files of camera makers have not been tried. Of a DNG the first profile is read.
 - **Merging**: HDR needs camera RAW. A panorama has at most 16,384 pixels a side and 220 megapixels; photos of different sizes, or some of them upright, are refused. Series of a camera with different exposures or focus have not been tried; generated ones have.
 - **AI noise reduction** is for camera RAW alone, and leaves some noise at high sensitivities.
-- **Sets** of people who move have not been tried.
 - **Camera RAW** is developed by macOS. Files of the DJI Mini 4 Pro and the Osmo Pocket 4 have not been examined. RAW of telephones is furthest from what the telephone shows, because that lightens single places.
-- Not there: a preview of print colours, development settings of other programs (a sidecar brings stars, label and words only), and the photo library of the system.
+- **Printing** and the soft proof of paper were tried with a printer profile that comes with macOS, not with a printer.
+- **From Lightroom**: catalogs and settings were tried with generated files, not with ones that Lightroom wrote.
+- **Shoot into an album** takes in what another program writes; Pounce does not control the camera. It was tried with files that were copied into the folder, not with a camera.
 
 ### Media
 
@@ -197,7 +203,7 @@ Those that a film can meet.
 
 - 4K60 with grades, titles, layers and dissolves plays without late pictures. 8K60 does not.
 - Jumping in graded long-GOP 4K takes up to 0.14 s, in 8K up to half a second.
-- Exports of 4K60: about 1.5 times real time in H.265 10 bit, about real time in H.264.
+- Renders of 4K60: about 1.5 times real time in H.265 10 bit, about real time in H.264.
 
 On other Macs it will be different. It has not been measured there.
 

@@ -10,9 +10,11 @@ mod frame;
 mod input;
 mod language;
 mod menu;
+mod photos;
 mod plat;
 #[doc(hidden)]
 pub mod probe;
+mod rates;
 mod view;
 mod window;
 
@@ -75,6 +77,10 @@ pub enum AppEvent {
     WillUnmount(PathBuf),
     /// A volume is gone.
     Unmounted(PathBuf),
+    /// The Mac is about to sleep, which waits until this was handled.
+    WillSleep,
+    /// It is awake again.
+    Woke,
     /// Dock icon clicked without a visible window.
     Reopen,
     /// Last call before the process ends: save.

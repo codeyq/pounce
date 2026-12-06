@@ -15,7 +15,8 @@ fn worn(f: &Path) -> (u32, u32, u32, i64, i64, String, String) {
     let m = std::fs::metadata(f).unwrap();
     let said = |c: &str, a: &[&str]| String::from_utf8_lossy(&Command::new(c).args(a).arg(f).output().unwrap().stdout).into_owned();
     let acl: String = said("/bin/ls", &["-le"]).lines().skip(1).map(|l| format!("{l}\n")).collect();
-    let mut x: Vec<String> = said("/usr/bin/xattr", &["-l"]).lines().filter(|l| !l.contains("com.apple.provenance")).map(String::from).collect();
+    // (what the system notes, and what Pounce notes of the bytes that it wrote: `pn_model::older::WRITTEN`, new with every save)
+    let mut x: Vec<String> = said("/usr/bin/xattr", &["-l"]).lines().filter(|l| !l.contains("com.apple.provenance") && !l.contains("com.pounce.written")).map(String::from).collect();
     x.sort();
     use std::os::macos::fs::MetadataExt as _;
     (m.permissions().mode() & 0o7777, m.uid(), m.gid(), m.st_birthtime(), m.st_birthtime_nsec(), acl, x.join("\n"))

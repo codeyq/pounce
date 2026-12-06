@@ -137,7 +137,9 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             q.uuid = new_uuid();
             q.path = path.to_string_lossy().into_owned();
             let dir = path.parent().context("no folder")?;
-            crate::files::put(app, a, &path, pn_model::serialize::project_bytes(&q, Some(dir))?.as_bytes())?;
+            let text = pn_model::serialize::project_bytes(&q, Some(dir))?;
+            crate::files::put(app, a, &path, text.as_bytes())?;
+            pn_model::older::note_written(&path, text.as_bytes(), q.next_id);
             json!({"saved": path, "name": q.name})
         }
         "compare" => {

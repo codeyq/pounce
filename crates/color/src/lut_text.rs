@@ -3,7 +3,7 @@ use crate::Lut;
 use pn_base::*;
 
 /// What is read, by the end of the file name.
-pub const FILES: [&str; 10] = ["cube", "3dl", "spi3d", "spi1d", "dat", "mga", "m3d", "vlt", "clf", "ctf"];
+pub const FILES: [&str; 11] = ["cube", "3dl", "spi3d", "spi1d", "dat", "mga", "m3d", "vlt", "clf", "ctf", "dcp"];
 /// What is written.
 pub const WRITTEN: [&str; 2] = ["cube", "clf"];
 

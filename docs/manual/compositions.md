@@ -6,7 +6,7 @@ A composition is a graph of nodes that makes one picture. It stands on the timel
 
 ## Making one
 
-1. Select a clip, go to Color (`⌘3`) and press the tab Composition above the nodes.
+1. Select a clip, go to Colour (`⌘3`) and press the tab Composition above the nodes.
 2. **New composition of the clip** makes one that looks as the clip does. **New composition as effect** adds one to the effects of the clip; its node Input is the picture of the clip.
 3. Add (above the nodes, or a right press on the empty graph) has the kinds of nodes in groups, your macros and your own nodes.
 
@@ -29,7 +29,7 @@ A composition is a graph of nodes that makes one picture. It stands on the timel
 
 | Group | Nodes |
 |---|---|
-| Sources | Input, Media, Timeline, Color, Gradient (linear, radial, angle, diamond), Noise, Shape, Text, Background, Plasma, Fractal, Day Sky, and the generators |
+| Sources | Input, Media, Timeline, Colour, Gradient (linear, radial, angle, diamond), Noise, Shape, Text, Background, Plasma, Fractal, Day Sky, and the generators |
 | Merging | Merge (over, in, held out, atop, xor, under, plus and others, with blend modes), Multi Merge, Dissolve, Set Alpha, Alpha Multiply, Alpha Divide, Channels |
 | Transform | Transform, Crop, Corner Pin, Plane, Resize, Letterbox |
 | Colour | Colour, Matrix, Log, Gamut, OpenColorIO, Grade (a node of a grade) |
@@ -66,7 +66,9 @@ Solid, Image Plane, Text 3D, Model, Point Cloud, Light, Surroundings and Camera 
 
 **Models** are files: FBX (7.0 and later), OBJ with its materials, PLY, glTF and GLB, USD (usd, usda, usdc, usdz) and Alembic (Ogawa). Meshes with the colours of their corners and two sets of texture places, materials with their pictures (as they are scaled, moved and repeated), the hierarchy and its animation, skins of glTF, FBX and USD, shapes that are blended (FBX, glTF, USD), places that move over time in USD and Alembic, instancers of USD, points, cameras (also those that zoom) and lights are read. Of USD, layers below, references, payloads, classes and the variants that are chosen are read too. A file whose time begins at a frame of its own (1, 1001) begins with that frame. What is left out is said. *Fit into* makes a model as large as is wanted, 0 leaves it as it is. A model that brings a camera can be seen from it (Its camera).
 
-**Export camera** (menu of a camera, a model or Draw Scene) writes its way frame by frame as USD or glTF: y up, 100 pixels are one unit.
+**Save camera** (menu of a camera, a model or Draw Scene) writes its way frame by frame as USD or glTF: y up, 100 pixels are one unit.
+
+**USD scenes.** Of a USD file, **Variants** in the menu of its model lists every set of variants with its choices; the one that is drawn is ticked, pointing at another shows it in the viewer, choosing it draws it (one step of undo). Agents do the same with `comp op=variants`. MaterialX surfaces are read, in the file and in .mtlx files that it references: standard_surface, open_pbr_surface, gltf_pbr and UsdPreviewSurface, with their colour, metal, roughness, index of refraction, glow, opacity, normal maps and pictures (also through node graphs and as they are repeated); coat, sheen, transmission and subsurface are not drawn, and that is said. Lights are drawn as the file has them: what each gives by its intensity, exposure, colour, colour temperature and size, falling off with the square of the distance; discs and rectangles shine to one side; cones and their softness; shadows that are off; a dome with its picture is what is around. The brightest light where the things are is a light of 1, the others as much more or less as the file says. Lights of meshes and portals, the focus of a light and shadows of a colour are not drawn. **Save scene** (menu of a thing, Merge 3D, a model or Draw Scene) writes what it holds as a USD file: meshes with their materials, lights, the camera, and what moves frame by frame; y up, 100 pixels are one unit. Pictures on surfaces are not written yet: their surfaces are as their numbers say.
 
 **Track the camera of the footage** (menu of a Camera; `motion_track op=camera target=comp:5`) follows what can be followed in the footage and finds from it how the camera went, its field of view, how its lens bends lines, and the ground. With a composition as target it makes the camera, the points it was found by, and a scene over the footage; a thing at the origin stands on the ground. What moves by itself can be left out, a known field of view can be given. A camera that only turns is told: then there is no depth.
 

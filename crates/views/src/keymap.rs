@@ -144,7 +144,7 @@ fn import(a: &Value) -> Result<Keys> {
     Ok(keysets::settled(&out).1)
 }
 /// Commands that open an input of this Mac.
-pub const LISTEN: [&str; 3] = ["audio.record", "audio.recordCue", "capture.record"];
+pub const LISTEN: [&str; 4] = ["audio.record", "audio.recordCue", "capture.record", "capture.liveGrade"];
 /// A call: the settings as they are afterwards, when it changes them, and the answer.
 pub fn call(p: &Prefs, a: &Value) -> Result<(Option<Prefs>, Value)> {
     let keys = match a["op"].as_str().unwrap_or("") {

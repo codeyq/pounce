@@ -67,6 +67,7 @@ pub(crate) struct Params {
     dc_start: i32,
     pub mbaff: bool,
     is_444: bool,
+    is_420: bool,
     pub mbs: usize,
     pub width: usize,
     chroma_width: usize,
@@ -95,6 +96,7 @@ impl Params {
             dc_start: 1 << (h.bits + 2),
             mbaff: h.mbaff,
             is_444: h.is_444,
+            is_420: h.is_420,
             mbs: h.width.div_ceil(16) as usize,
             width: h.width as usize,
             chroma_width: if h.is_444 { h.width as usize } else { h.width.div_ceil(2) as usize },
@@ -154,9 +156,9 @@ impl<'p> Decoder<'p> {
             let qscale = r.take(if p.mbaff { 10 } else { 11 });
             let act = r.take(1);
             act_seen |= 1 << act;
-            suspect |= act != 0 && !C444;
             self.set_qscale(qscale);
-            for n in 0..if C444 { 12 } else { 8 } {
+            // (tables 4 to 6: 4:2:0 has no second pair of colours)
+            for n in 0..if C444 { 12 } else if p.is_420 { 6 } else { 8 } {
                 let component = if C444 {
                     n / 2 % 3
                 } else if n & 2 != 0 {
@@ -188,6 +190,8 @@ impl<'p> Decoder<'p> {
             suspect |= r.rest().iter().take(size - used).any(|&b| b != 0);
         }
         self.act_seen |= act_seen;
+        // (7.3.1.1, figure 30: the last bit of the header is 0. Older encoders of broadcasters set it, in every macroblock)
+        suspect |= act_seen == 3 && !C444;
         if suspect { Outcome::Suspect } else { Outcome::Ok }
     }
     #[inline(always)]
@@ -254,9 +258,16 @@ impl<'p> Decoder<'p> {
             let (lower, j) = if field_mb { (l & 1, l >> 1) } else { (l >> 3, l & 7) };
             let px = |block: usize| -> &[u16; 8] { self.pixels[block + lower * below][j * 8..].first_chunk().expect("a line of a block") };
             let dst = &mut b.luma[line * b.luma_stride + x * 16 * bytes..][..luma_n];
-            let cdst = &mut b.chroma[line * b.chroma_stride + chroma_x * 2 * bytes..][..chroma_n];
             let luma: [u16; 16] = std::array::from_fn(|i| if i < 8 { px(0)[i] } else { px(1)[i - 8] });
             write::<D>(dst, &luma);
+            if p.is_420 {
+                if l % 2 == 0 {
+                    let of = |block: usize| -> &[u16; 8] { self.pixels[block][l / 2 * 8..].first_chunk().expect("a line of a block") };
+                    write::<D>(&mut b.chroma[line / 2 * b.chroma_stride + chroma_x * 2 * bytes..][..chroma_n], &pairs(of(2), of(3)));
+                }
+                continue;
+            }
+            let cdst = &mut b.chroma[line * b.chroma_stride + chroma_x * 2 * bytes..][..chroma_n];
             if C444 {
                 let (left, right) = cdst.split_at_mut(chroma_n.min(16 * bytes));
                 write::<D>(left, &pairs(px(2), px(4)));

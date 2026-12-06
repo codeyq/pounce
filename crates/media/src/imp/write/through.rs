@@ -17,6 +17,26 @@ pub struct Packet {
     /// What the decoder is set up with.
     pub atoms: Atoms,
 }
+/// Boxes that say that pictures are Dolby Vision.
+fn of_dolby(name: &str) -> bool {
+    matches!(name, "dvcC" | "dvvC" | "dvwC" | "hvcE")
+}
+impl Packet {
+    /// The picture without metadata of Dolby Vision (H.265: units of type 62, and those of a second layer, 63), as if it had never had any.
+    pub fn without_dolby_vision(mut self) -> Packet {
+        if !self.atoms.iter().any(|a| of_dolby(&a.0)) {
+            return self;
+        }
+        self.atoms = Arc::new(self.atoms.iter().filter(|a| !of_dolby(&a.0)).cloned().collect());
+        let d = &self.data;
+        let read = |at: u64, n: usize| d.get(at as usize..at as usize + n).map(<[u8]>::to_vec);
+        if let Some(v) = units(d.len() as u64, &read) {
+            let kept = v.into_iter().map(|(at, n)| (at as usize, n as usize)).filter(|(at, _)| !matches!(d[*at] >> 1 & 63, 62 | 63));
+            self.data = kept.flat_map(|(at, n)| d[at - 4..at + n].iter().copied()).collect()
+        }
+        self
+    }
+}
 /// A group of pictures that lie one after the other: seen from frame `at` on, so many; from this sample on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Group {
@@ -174,6 +194,10 @@ impl Copyable {
     pub fn frames(&self) -> usize {
         self.index.frames.len()
     }
+    /// Its pictures have metadata of Dolby Vision.
+    pub fn dolby_vision(&self) -> bool {
+        self.atoms.iter().any(|a| of_dolby(&a.0))
+    }
     /// The frame that is seen at a time of the recording.
     pub fn at(&self, t: Time) -> Option<usize> {
         self.index.at(t)
@@ -196,6 +220,16 @@ impl Copyable {
     /// behind pictures of the same coding what it refers to and when it is seen are counted on those (H.264, 8.2.1; H.265, 8.3.1).
     pub fn anew(&self, at: usize) -> bool {
         self.groups.iter().find(|g| g.start == Some(at)).is_some_and(|g| g.anew)
+    }
+    /// The picture that is seen at this frame is an I picture of H.264 that is no IDR (slices of type I in a unit of type 1, Rec. ITU-T H.264, 7.4.1 and
+    /// table 7-6): no stream begins with it (3.30), and what is decoded behind it may refer to pictures before it (8.2.5.4.1).
+    pub fn no_idr(&self, frame: usize) -> bool {
+        let t = &self.c.tracks[self.track];
+        let Some(s) = self.index.frames.get(frame).and_then(|f| t.samples.get(f.0 as usize)).filter(|_| self.codec == VideoCodec::H264) else { return false };
+        let Ok(d) = self.c.read_sample(t, s) else { return false };
+        let read = |at: u64, n: usize| d.get(at as usize..at as usize + n).map(<[u8]>::to_vec);
+        let first = units(d.len() as u64, &read).into_iter().flatten().map(|(at, n)| &d[at as usize..(at + n) as usize]).find(|u| matches!(u[0] & 0x1f, 1 | 5));
+        first.is_some_and(|u| u[0] & 0x1f == 1 && crate::imp::nal::is_i_slice(u))
     }
     /// Some of its groups need the one before them.
     pub fn needs_before(&self) -> bool {
@@ -242,6 +276,17 @@ mod tests {
         let s = sample(units);
         let read = |at: u64, n: usize| s.get(at as usize..at as usize + n).map(<[u8]>::to_vec);
         (begins(codec, s.len() as u64, &read), left_out(codec, s.len() as u64, &read))
+    }
+    /// A picture of a phone in a movie that is no Dolby Vision: its metadata goes, all else stays.
+    #[test]
+    fn a_picture_without_its_metadata() {
+        let (sei, slice, meta): (&[u8], &[u8], &[u8]) = (&[0x4e, 0x01, 0x05, 0x80], &[0x26, 0x01, 0xaf, 0x10], &[0x7c, 0x01, 0x19, 0x08]);
+        let atoms = |v: &[&str]| Arc::new(v.iter().map(|a| (a.to_string(), vec![1u8])).collect::<Vec<_>>());
+        let p = |atoms| Packet { frame: 3, sync: true, data: sample(&[sei, slice, meta]), atoms };
+        let q = p(atoms(&["hvcC", "dvvC", "colr"])).without_dolby_vision();
+        assert_eq!((q.data, q.atoms), (sample(&[sei, slice]), atoms(&["hvcC", "colr"])));
+        // (where nothing is said of it the units are somebody else's)
+        assert_eq!(p(atoms(&["hvcC"])).without_dolby_vision().data, sample(&[sei, slice, meta]));
     }
     /// How a group begins and which pictures before its first one can be left out: Rec. ITU-T H.264 and H.265, tables 7-1.
     #[test]

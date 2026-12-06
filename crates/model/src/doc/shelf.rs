@@ -59,6 +59,10 @@ impl Document {
         v.extend(shelf.iter().rev().map(|x| told(&x.hist, x.opened, false)));
         v
     }
+    /// Whether that opening is still open, with the place or beside it.
+    pub fn is_open(&self, id: u64) -> bool {
+        id == self.opened() || self.shelf.lock().iter().any(|x| x.opened == id)
+    }
     /// More than one project is open.
     pub fn several(&self) -> bool {
         !self.shelf.lock().is_empty()

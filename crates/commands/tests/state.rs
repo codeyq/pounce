@@ -52,7 +52,7 @@ fn film() -> Kit {
     k.ok("fx", json!({"op": "add", "target": a, "type": "gaussian_blur", "values": {"radius": 12}}));
     k.ok("fx", json!({"op": "add", "target": "track:A1", "type": "compressor"}));
     k.ok("fx", json!({"op": "add", "target": "master", "type": "limiter"}));
-    k.ok("param_set", json!({"target": format!("node:{}/1", &a[5..]), "values": {"exposure": 0.7, "saturation": 1.1, "gain": [1.05, 1, 0.95, 1]}}));
+    k.ok("param_set", json!({"target": format!("node:{}/1", &a[5..]), "values": {"exposure": 0.7, "saturation": 10, "gain": [1.05, 1, 0.95, 1]}}));
     k.ok("grade", json!({"op": "set_curve", "clip": a, "curve": "y", "points": [[0, 0], [0.4, 0.5], [1, 1]]}));
     k.ok("grade_node", json!({"op": "window_add", "clip": a, "shape": "circle"}));
     k.ok("grade", json!({"op": "pipeline", "clips": [v[2].0], "mode": "bypass"}));
@@ -120,6 +120,7 @@ fn rebuild(o: &Value) -> Sequence {
     let mut s = Sequence { id: id(&g["timeline"]), name: g["name"].as_str().unwrap().into(), rate: rate(&g["rate"]), width: g["size"][0].as_u64().unwrap() as u32, height: g["size"][1].as_u64().unwrap() as u32, ..Default::default() };
     s.sample_rate = own(&o["own"], "sample_rate").as_str().and_then(|x| x.parse().ok()).or_else(|| own(&o["own"], "sample_rate").as_u64().map(|x| x as u32)).unwrap_or(s.sample_rate);
     s.drop_frame = own(&o["own"], "drop_frame") == true;
+    s.by_ai = g.get("by_ai").map_or(Default::default(), |b| serde_json::from_value(b.clone()).unwrap());
     for t in g["tracks"].as_array().unwrap() {
         let label = t["track"].as_str().unwrap();
         let more = &o["tracks"][label];
@@ -132,6 +133,9 @@ fn rebuild(o: &Value) -> Sequence {
         }
         if let Some(l) = t.get("label") {
             x.label = serde_json::from_value(l.clone()).unwrap()
+        }
+        if let Some(b) = t.get("by_ai") {
+            x.by_ai = serde_json::from_value(b.clone()).unwrap()
         }
         if x.kind == TrackKind::Audio {
             x.audio = values(schemas::track_audio(), &more["set"]["values"]);
@@ -209,6 +213,7 @@ fn what_is_read_is_the_whole_film() {
     q.color = serde_json::from_value(d["project"]["color"].clone()).unwrap();
     q.camera_rules = serde_json::from_value(d["project"]["camera_rules"].clone()).unwrap();
     q.name = d["project"]["project"]["name"].as_str().unwrap().into();
+    q.by_ai = d["project"]["project"].get("by_ai").map_or(Default::default(), |b| serde_json::from_value(b.clone()).unwrap());
     q.default_rate = serde_json::from_value(d["project"]["project"]["default_rate"].clone()).unwrap();
     assert!(bad.is_empty(), "{} differences: {bad:#?}", bad.len());
     // the file would be the same
@@ -319,6 +324,7 @@ fn what_is_read_of_the_pool_is_the_whole_pool() {
     // settings
     q.name = got["project"]["name"].as_str().unwrap().into();
     q.default_rate = serde_json::from_value(got["project"]["default_rate"].clone()).unwrap();
+    q.by_ai = got["project"].get("by_ai").map_or(Default::default(), |b| serde_json::from_value(b.clone()).unwrap());
     (q.default_w, q.default_h) = (set["size"][0].as_u64().unwrap() as u32, set["size"][1].as_u64().unwrap() as u32);
     q.default_sample_rate = set["sample_rate"].as_u64().unwrap() as u32;
     q.notes = set["notes"].as_str().unwrap().into();
@@ -353,7 +359,7 @@ fn what_is_read_of_the_pool_is_the_whole_pool() {
         m.color_space_override = text("color_space");
         m.range_override = match text("range").as_str() { "video" => Some(false), "full" => Some(true), _ => None };
         m.exposure = float("exposure");
-        m.pipeline = ColorPipeline { mode: serde_json::from_value(v("mode")).unwrap(), lut: text("lut"), lut_input: text("lut_input"), lut_output: text("lut_output"), lut_mix: float("lut_mix"), look: text("look"), look_mix: float("look_mix") };
+        m.pipeline = ColorPipeline { mode: serde_json::from_value(v("mode")).unwrap(), lut: text("lut"), lut_input: text("lut_input"), lut_output: text("lut_output"), lut_mix: float("lut_mix"), look: text("look"), look_mix: float("look_mix"), hdr: None };
         let modes = ["stereo", "left", "right", "mono"];
         m.channel_mode = modes.iter().position(|x| *x == text("channel_mode")).unwrap_or_else(|| panic!("{}", text("channel_mode"))) as u8;
         m.channel_order = text("channel_order").split(' ').filter(|x| !x.is_empty()).map(|x| x.parse().unwrap()).collect();
@@ -366,6 +372,7 @@ fn what_is_read_of_the_pool_is_the_whole_pool() {
         m.good = g["good"] == true;
         m.limit = g["subclip_s"].as_array().map(|l| [Time::from_secs(l[0].as_f64().unwrap()), Time::from_secs(l[1].as_f64().unwrap())]);
         m.order = g["order"].as_f64().unwrap_or(0.0);
+        m.by_ai = g.get("by_ai").map_or(Default::default(), |b| serde_json::from_value(b.clone()).unwrap());
         q.media.insert(i, Arc::new(m));
     }
     let mut bad = vec![];

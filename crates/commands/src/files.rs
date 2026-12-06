@@ -52,7 +52,7 @@ pub(crate) const PRESET: &[&str] = &[pn_engine::render_presets::EXT];
 /// What a list is written as (`pn_interchange::report::Kind`).
 pub(crate) const LISTS: &[&str] = &["csv", "tsv", "json", "html", "pdf", "ale"];
 /// Subtitles that are written (`pn_interchange::subtitle`).
-pub(crate) const CAPTIONS: &[&str] = &["srt", "vtt", "webvtt", "ttml", "dfxp", "itt", "ass", "ssa", "sbv", "lrc", "txt"];
+pub(crate) const CAPTIONS: &[&str] = &["srt", "vtt", "webvtt", "ttml", "dfxp", "itt", "imsc", "ebutt", "ebuttd", "ass", "ssa", "sbv", "lrc", "scc", "stl", "txt"];
 /// What a transcript is written as.
 pub(crate) const TRANSCRIPTS: &[&str] = &["txt", "csv", "srt"];
 /// Every path argument of every command. A test fails when a command has one that is not here.
@@ -68,6 +68,7 @@ pub const PATHS: &[PathArg] = &[
     p("project", &["recent_remove"], "path", Refer),
     p("diagnostics", &["save"], "path", Write(&["json"])),
     p("audio_process", &["field_mix"], "path", Write(&["caf", "wav"])),
+    p("audio_bus", &["objects"], "path", Write(&["wav"])),
     p("diff", &["compare"], "a", Read),
     p("diff", &["compare"], "b", Read),
     p("project_settings", &[], "values.lut_dirs", Refer),
@@ -111,7 +112,8 @@ pub const PATHS: &[PathArg] = &[
     p("grade", &[], "lut", Refer),
     p("grade", &[], "look", Refer),
     p("grade", &["cdl_export"], "path", Write(&["cdl", "cc", "ccc"])),
-    p("grade", &["cdl_import", "load"], "path", Read),
+    p("grade", &["amf_export"], "path", Write(&["amf"])),
+    p("grade", &["cdl_import", "amf_import", "load"], "path", Read),
     p("grade", &["trace"], "from_seq", Read),
     p("grade", &["saved_remove"], "path", Own),
     p("grade_node", &[], "path", Read),
@@ -133,16 +135,31 @@ pub const PATHS: &[PathArg] = &[
     p("frame_save", &[], "path", Write(PICTURES)),
     p("still_export", &["markers", "clips", "times"], "folder", Into),
     p("still_export", &["plan"], "folder", Refer),
-    p("photo", &["export", "sidecar_write", "merge", "denoise"], "folder", Into),
+    p("photo", &["export", "sidecar_write", "merge", "denoise", "enlarge"], "folder", Into),
     p("photo", &["incoming"], "folder", Read),
+    p("photo", &["ingest"], "paths", Read),
+    p("photo", &["ingest"], "to", Into),
+    p("photo", &["take_over"], "path", Read),
+    p("photo", &["take_over", "follow"], "folder", Read),
+    p("photo", &["ingest"], "also", Into),
+    p("photo", &["proof", "print"], "profile", Refer),
+    p("photo", &["print"], "path", Write(&["pdf"])),
     // (a text, or the path of a picture)
     p("photo", &["export"], "watermark", Refer),
     p("openfx", &["look"], "bundle", Read),
+    p("model", &["install"], "path", Read),
+    p("model", &["write"], "path", Write(&["pouncenet"])),
     p("openfx", &["folders"], "folders", Refer),
     p("qc", &["scan", "flash", "verify"], "path", Read),
     p("frame_compare", &[], "a", Read),
     p("frame_compare", &[], "b", Read),
     p("render", &[], "path", Render),
+    p("deliver", &["credentials", "upload", "kdm"], "path", Read),
+    p("deliver", &["kdm"], "cert", Read),
+    p("deliver", &["kdm"], "signer", Read),
+    p("deliver", &["kdm"], "to", Write(&["xml"])),
+    p("deliver", &["dispatch"], "folder", Into),
+    p("deliver", &["nodes", "node_add", "recall", "retry"], "folder", Refer),
     p("render", &[], "values.location", Into),
     p("render", &[], "values.cover", Refer),
     p("render", &[], "values.watermark", Refer),
@@ -180,7 +197,8 @@ pub const PATHS: &[PathArg] = &[
     p("review", &["export"], "path", Write(JSON)),
     p("review", &["publish"], "path", Write(HTML)),
     p("review", &["import", "collect"], "path", Read),
-    p("review", &["publish"], "movie", Read),
+    p("review", &["publish", "sync"], "movie", Read),
+    p("review", &["sync"], "folder", Into),
     p("project_package", &["write", "handoff"], "path", Write(PACKAGE)),
     p("project_package", &["archive"], "path", Into),
     p("project_package", &["contents", "verify", "restore", "merge", "return"], "path", Read),
@@ -225,6 +243,7 @@ pub const PATHS: &[PathArg] = &[
     p("comp", &["macro_add"], "path", Read),
     p("comp", &["import_3d"], "path", Refer),
     p("comp", &["export_camera"], "path", Write(crate::tools::comp_space::CAMERA)),
+    p("comp", &["export_3d"], "path", Write(crate::tools::comp_space::SCENE)),
     p("comp", &["add", "import_3d"], "values.path", Refer),
     p("comp", &["set"], "values.lut", Refer),
     // (pictures between letters, also in what is nested: `mentioned` finds them by their name)
@@ -321,6 +340,8 @@ pub(crate) fn writes(app: &App, tool: &str, args: &Value) -> bool {
     let named = |x: &&PathArg| matches!(x.role, Write(_) | Into | Moved) && !values(x, args).is_empty();
     let _ = app;
     PATHS.iter().filter(|x| x.tool == tool && (x.ops.is_empty() || x.ops.contains(&op))).any(|x| named(&x)) || matches!((tool, op), ("project", "save" | "save_as" | "save_copy" | "archive" | "seal") | ("media_ingest", _) | ("still_export", "markers" | "clips" | "times"))
+        // (a cover that it proposes, beside the movie)
+        || (tool, op) == ("deliver", "upload")
 }
 /// The name of a file that is written: with only one ending it may be left out.
 pub(crate) fn ended(f: PathBuf, exts: &[&str]) -> PathBuf {
@@ -376,68 +397,6 @@ pub(crate) fn made_here(app: &App, f: &Path) -> bool {
 pub(crate) fn made(app: &App, f: &Path) -> bool {
     made_by(app, f, !pn_model::actor().starts_with("agent:"))
 }
-/// Where every project lies that Pounce has opened or saved on this Mac. It is asked before every file that is written, and there may be thousands: what was read
-/// is kept for a second, as long as no project came or went.
-fn remembered() -> Vec<PathBuf> {
-    type Kept = (std::time::Instant, Option<std::time::SystemTime>, PathBuf, Vec<PathBuf>);
-    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
-    let dir = support_dir().join("Projects");
-    let changed = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
-    let mut kept = KEPT.lock();
-    if let Some((t, c, d, v)) = kept.as_ref() {
-        if *d == dir && *c == changed && t.elapsed().as_millis() < 1000 {
-            return v.clone();
-        }
-    }
-    let v: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|e| std::fs::read_to_string(e.path().join("path")).ok()).map(PathBuf::from).collect();
-    *kept = Some((std::time::Instant::now(), changed, dir, v.clone()));
-    v
-}
-/// Projects that are known on this Mac: those that Pounce has opened or saved, and those that lie around a file.
-fn projects_known(app: &App, f: &Path) -> Vec<PathBuf> {
-    let own = guard::plain(Path::new(&app.project().path));
-    let mut out = remembered();
-    out.extend(app.met.lock().iter().cloned());
-    let here = |d: &Path, out: &mut Vec<PathBuf>, below: &mut Vec<PathBuf>| {
-        for e in std::fs::read_dir(d).into_iter().flatten().flatten().take(2000) {
-            let p = e.path();
-            if file_ext(&p.to_string_lossy()) == "pounce" {
-                out.push(p)
-            } else if e.file_type().is_ok_and(|t| t.is_dir()) {
-                below.push(p)
-            }
-        }
-    };
-    for (i, d) in f.ancestors().skip(1).take(6).enumerate().filter(|(_, d)| d.components().count() > 2) {
-        let mut below = vec![];
-        here(d, &mut out, &mut below);
-        // and one level down, beside the file and beside its folder
-        if i < 2 {
-            below.iter().take(200).for_each(|b| here(b, &mut out, &mut vec![]))
-        }
-    }
-    let mut seen = HashSet::from([own]);
-    out.retain(|p| p.is_file() && seen.insert(guard::plain(p)));
-    out
-}
-/// A project as it is in its file; read once as long as it stays the same.
-fn other_project(f: &Path) -> Option<Arc<Project>> {
-    type Known = std::collections::HashMap<PathBuf, (Seen, Option<Arc<Project>>)>;
-    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
-    let now = Seen::of(f)?;
-    if let Some(x) = KNOWN.lock().get_or_insert_default().get(f).filter(|x| x.0 == now) {
-        return x.1.clone();
-    }
-    // (it is asked whose files it names, and not opened for anybody)
-    let p = pn_model::fence::within(None, || pn_model::serialize::load_project(f)).ok().map(Arc::new);
-    let mut k = KNOWN.lock();
-    let k = k.get_or_insert_default();
-    if k.len() > 100 {
-        k.clear()
-    }
-    k.insert(f.to_path_buf(), (now, p.clone()));
-    p
-}
 /// Unsaved work is open, and nobody can tell whether this is its film: a person may say that it is.
 fn may_be_its_film(app: &App, f: &Path) -> bool {
     let doc = &app.engine.doc;
@@ -467,11 +426,7 @@ pub(crate) fn theirs(app: &App, f: &Path) -> Option<String> {
     if me.components().any(|c| part(&c.as_os_str().to_string_lossy())) {
         return Some("it belongs to another project (its lock or its backups)".into());
     }
-    projects_known(app, &me).into_iter().find_map(|x| {
-        let p = other_project(&x)?;
-        let why = guard::never(&p, f).or_else(|| guard::among_recordings(&p, f, |_| false))?;
-        Some(why.replace("this project", &format!("another project, '{}' ({})", p.name, x.display())).replace("the open project", "another project"))
-    })
+    crate::others::why(app, f, &me)
 }
 /// An agent calls, or stands behind what runs.
 pub(crate) fn by_agent(app: &App) -> bool {
@@ -487,7 +442,7 @@ pub(crate) fn given(app: &App) -> ground::Given {
     ground::Given::new(writes_into(app).into_iter().chain(crate::rights::places()))
 }
 /// The folder for temporary files of this session. (Made when an agent is told of it; the system clears it away.)
-fn passing() -> PathBuf {
+pub fn passing() -> PathBuf {
     std::env::temp_dir().join(format!("Pounce {}", std::process::id()))
 }
 /// The folders that an agent is told of.
@@ -519,7 +474,9 @@ pub(crate) fn elsewhere(app: &App, tool: &str, args: &Value) -> Vec<PathBuf> {
     let mut to = vec![];
     for x in PATHS.iter().filter(|x| x.tool == tool && (x.ops.is_empty() || x.ops.contains(&op)) && matches!(x.role, Write(_) | Into | Render)) {
         let named = values(x, args).into_iter().filter(|s| !s.trim().is_empty()).map(abs_path);
-        to.extend(named.filter_map(|f| if x.role == Into { Some(f) } else { f.parent().map(Path::to_path_buf) }))
+        // (the path of a job of photos is the folder that they go into, as the folder of photo op=export)
+        let into = x.role == Into || x.role == Render && photo_job(tool, op, args);
+        to.extend(named.filter_map(|f| if into { Some(f) } else { f.parent().map(Path::to_path_buf) }))
     }
     if tool == "render" && to.is_empty() {
         let p = &*app.project();
@@ -558,7 +515,7 @@ pub(crate) fn allowed(app: &App, f: &Path, overwrite: bool) -> Result<()> {
         bail!("cannot write {}: {why}; choose another place", f.display());
     }
     if std::fs::symlink_metadata(f).is_ok() {
-        if let Some(why) = theirs(app, f).filter(|_| by_agent(app)) {
+        if let Some(why) = by_agent(app).then(|| theirs(app, f)).flatten() {
             bail!("cannot write {}: it exists and is not replaced, {why}; choose another name", f.display());
         }
         ensure!(overwrite, "{} exists; pass overwrite=true to replace it, or choose another name", f.display());
@@ -657,13 +614,26 @@ pub(crate) fn may_put(app: &App, a: &Args, f: &Path) -> Result<()> {
 }
 /// Writes a file for a command: the whole of it or nothing, and nothing that was not agreed to is replaced.
 pub(crate) fn put(app: &App, a: &Args, f: &Path, data: &[u8]) -> Result<()> {
+    put_by(app, a, f, |write| write(data))
+}
+/// Writes a piece of a file, behind those before it.
+pub(crate) type Write<'a> = &'a mut dyn FnMut(&[u8]) -> Result<()>;
+/// The same of a file that is made piece by piece.
+pub(crate) fn put_by(app: &App, a: &Args, f: &Path, make: impl FnOnce(Write) -> Result<()>) -> Result<()> {
     let overwrite = a.bool("overwrite") == Some(true);
     let there = Seen::of(f);
     may_put(app, a, f)?;
     if let Some(d) = f.parent().filter(|d| !d.is_dir()) {
         bail!("cannot write {}: there is no folder {}; make it first (project_manager op=folder, to = the folder it goes into, name)", f.display(), d.display())
     }
-    write_output(f, data, if overwrite { Taken::OnlyOrFail(there) } else { Taken::Fail })?;
+    let o = pn_base::output::Output::create(f, if overwrite { Taken::OnlyOrFail(there) } else { Taken::Fail })?;
+    let mut at = 0;
+    make(&mut |b| {
+        o.write_all_at(b, at).with_context(|| format!("cannot write {}", f.display()))?;
+        at += b.len() as u64;
+        Ok(())
+    })?;
+    o.commit_exactly()?;
     remember(app, f);
     Ok(())
 }
@@ -734,22 +704,41 @@ pub fn replaces(app: &App, tool: &str, args: &Value) -> Vec<PathBuf> {
     out.retain(|f| f.exists() && !saved(f) && !made_by(app, f, false) && allowed(app, f, true).is_ok() && theirs(app, f).is_none());
     out
 }
+/// `render op=add` of photos: a job that writes into the folder that `path` names.
+fn photo_job(tool: &str, op: &str, args: &Value) -> bool {
+    (tool, op) == ("render", "add") && !args["photos"].is_null()
+}
 /// The arguments are those the command gets (`rights::needed` unwraps).
 fn replaced(app: &App, tool: &str, args: &Value) -> Vec<PathBuf> {
     let p = &*app.project();
     let op = args["op"].as_str().unwrap_or("");
     let agreed = args["overwrite"] == true;
-    if tool != "render" && !agreed {
+    // a job of photos is photo op=export of the queue: its folder is `path`, what the writer takes is in `values` (and the preset), overwrite also there
+    let photos = photo_job(tool, op, args);
+    let said = if photos { &args["values"] } else { args };
+    // `again` replaces what earlier exports made of these photos: the person is asked about those, as about what `overwrite` replaces
+    let again = (photos || (tool, op) == ("photo", "export")) && said["again"] == true && !agreed && said["overwrite"] != true;
+    if tool != "render" && !agreed && !again {
         return vec![];
     }
-    if tool == "still_export" && op != "plan" || (tool, op) == ("photo", "export") {
-        // which names it gives is known when it runs: every picture of its kind that is there may be one of them
-        let ext = match args["format"].as_str() {
-            None => if tool == "photo" { "jpg" } else { "png" },
-            Some(f) => if tool == "photo" { crate::tools::photo_ending(f) } else { f },
+    if photos && !(agreed || said["overwrite"] == true || again) {
+        return vec![];
+    }
+    if tool == "still_export" && op != "plan" || (tool, op) == ("photo", "export") || photos {
+        // which names it gives is known when it runs: every picture of its kind that is there may be one of them (of `again`, those that were made of photos)
+        let format = if photos {
+            let preset = || crate::tools::photo_presets().into_iter().find(|p| args["preset"].as_str().is_some_and(|n| p.id == n || p.name == n)).and_then(|p| p.values.get("format").and_then(Value::as_str).map(str::to_string));
+            args["values"]["format"].as_str().map(str::to_string).or_else(preset)
+        } else {
+            args["format"].as_str().map(str::to_string)
         };
-        let here = args["folder"].as_str().map(abs_path).and_then(|d| std::fs::read_dir(d).ok());
-        return here.into_iter().flatten().flatten().map(|e| e.path()).filter(|f| file_ext(&f.to_string_lossy()) == ext).collect();
+        let ext = match format.as_deref() {
+            None => if tool == "still_export" { "png" } else { "jpg" },
+            Some(f) => if tool == "still_export" { f } else { crate::tools::photo_ending(f) },
+        };
+        let here = args[if photos { "path" } else { "folder" }].as_str().map(abs_path).and_then(|d| std::fs::read_dir(d).ok());
+        let all = here.into_iter().flatten().flatten().map(|e| e.path()).filter(|f| file_ext(&f.to_string_lossy()) == ext);
+        return all.filter(|f| !again || crate::tools::photo_made(f)).collect();
     }
     // several files are named after the one that is given
     if tool == "interchange" {
@@ -782,7 +771,7 @@ fn replaced(app: &App, tool: &str, args: &Value) -> Vec<PathBuf> {
         let draft = pn_engine::job::draft(p);
         let add = agreed || by_itself(&draft) || said(&args["values"]) || said(&args["settings"]);
         let all: Vec<PathBuf> = match (op, args["path"].as_str()) {
-            ("add", Some(f)) if add => vec![abs_path(f)],
+            ("add", Some(f)) if add => std::iter::once(abs_path(f)).chain(crate::tools::render::of_new_job(app, args).unwrap_or_default()).collect(),
             ("add", None) if add => of(&draft),
             // (what its pictures replace is gone, whatever the call is called)
             ("patch", Some(f)) => vec![abs_path(f)],
@@ -806,6 +795,8 @@ mod tests {
     const NO_PATH: &[&str] = &[
         // (what a plug-in remembers, and a score that an instrument plays)
         "score",
+        // (ids of jobs whose files of more than one name are read: `deliver op=node_add allow`)
+        "allow",
         "sync", "flags", "artist", "copyright", "within", "state", "crossfade", "link", "ref", "of", "layer", "amounts", "graph",
         // (the cards of cameras, beside the recording of a switcher: a role in PATHS)
         "originals",
@@ -832,6 +823,12 @@ mod tests {
         "why", "phase",
         // (names of presets of exports, the mask of a node, and a watermark, whose picture has its role above)
         "presets", "mask", "watermark",
+        // (stars of photos by their paths, which have their role above; a size of paper)
+        "ratings", "paper", "new_album",
+        // (the certificate of a cinema's device and one's own signer, which have their role above; the time code of a recording; variants of a USD file and the prim whose they are)
+        "cert", "signer", "timecode", "set", "choice", "prim",
+        // (the photos of a job of the render queue, by their ids or their album: its folder is `path`, which has its role above)
+        "photos",
     ];
     /// Names that are paths wherever they stand: every command with one says what it is for.
     const ALWAYS: &[&str] = &["path", "paths", "folder", "folders", "file", "files", "dir", "dirs", "volume", "search", "lut", "look"];
@@ -859,7 +856,9 @@ mod tests {
                 let about = v["description"].as_str().unwrap_or("").to_lowercase();
                 let says = ["file", "folder", "directory", "disk"].iter().any(|w| about.split(|c: char| !c.is_alphanumeric()).any(|x| x == *w));
                 // an interface element's path, ui_control's, is the one that is none
-                let none = matches!((t.name, k.as_str()), ("ui_control", "path") | ("track", "folder" | "tracks") | ("frame_get", "ids") | ("grade", "album") | ("subtitle", "encoding"));
+                let none = matches!((t.name, k.as_str()), ("ui_control", "path") | ("track", "folder" | "tracks") | ("frame_get", "ids") | ("grade", "album") | ("subtitle", "encoding") | ("deliver", "id" | "allow") | ("comp", "set" | "choice")
+                    // (the LUT of a live grade is written by lut op=export, which has its role and is held to it)
+                    | ("capture", "path"));
                 if !(none || of(t.name, k) || !(ALWAYS.contains(&k.as_str()) || says && k != "op")) {
                     open.push(format!("{}.{k} is a path ('{about}') without a role in files::PATHS", t.name));
                 }
@@ -902,7 +901,8 @@ mod tests {
             ("scripts/mod.rs", "remove_file(", 1),
             ("scripts/mod.rs", "write_atomic(", 1),
             ("scripts/mod.rs", "write_own(", 1),
-            ("files.rs", "write_output(", 1),
+            // (`put_by`, which `put` writes through: the same as `write_output`, piece by piece)
+            ("files.rs", "Output::create(", 1),
             // (what a command made aside, put where it belongs: `put_from`)
             ("files.rs", "Output::clone_of(", 1),
             ("makers.rs", "write_atomic(", 1),
@@ -912,10 +912,12 @@ mod tests {
             // (Pounce's own: the steps of earlier sessions of a project that is locked with a key are not kept)
             ("steps.rs", "remove_file(", 1),
             ("steps.rs", "write_atomic(", 1),
+            // (the library: a look of an ACES Metadata File as a LUT, never over anything)
+            ("tools/amf.rs", "write_output(", 1),
             ("tools/color.rs", "rename_new(", 4),
             ("tools/color.rs", "save_image(", 2),
             ("tools/color.rs", "write_output(", 1),
-            ("tools/color.rs", "write_own(", 1),
+            ("tools/color.rs", "write_own(", 2),
             ("tools/daw.rs", "Output::create(", 1),
             ("tools/daw.rs", "remove_dir_all(", 1),
             ("tools/interchange.rs", "Output::create(", 1),
@@ -934,6 +936,11 @@ mod tests {
             // (Pounce's own: presets of exports of photos)
             ("tools/photo/out.rs", "write_own(", 1),
             ("tools/photo/out.rs", "rename_new(", 1),
+            // (a copy of a catalogue that is in use, in a temporary folder that was made for it, and what is taken away of it again)
+            ("tools/photo/moved/catalogue.rs", "fs::copy(", 1),
+            ("tools/photo/moved/catalogue.rs", "remove_dir(", 1),
+            ("tools/photo/moved/catalogue.rs", "remove_file(", 2),
+            ("tools/photo/proof.rs", "write_atomic(", 1),
             ("tools/prefs.rs", "remove_file(", 1),
             ("tools/project.rs", "save_project(", 1),
             ("tools/snapshots.rs", "remove_file(", 1),
@@ -943,6 +950,9 @@ mod tests {
             ("tools/story/eval.rs", "write_atomic(", 1),
             // (previews that are too large, and the sound of one that has been read: in the cache, under names of their own)
             ("tools/story/preview.rs", "remove_file(", 2),
+            // (the comments of a review in the folder that was named for it, and Pounce's own: how they were when both sides were last the same)
+            ("review_service.rs", "write_atomic(", 1),
+            ("tools/review.rs", "write_atomic(", 1),
             ("tools/story/recipe.rs", "rename_new(", 1),
             ("tools/story/recipe.rs", "write_own(", 1),
             // (Pounce's own: what was reviewed on this Mac, and what was told by a project from elsewhere)
@@ -965,6 +975,10 @@ mod tests {
             ("versions.rs", "remove_dir(", 1),
             ("versions.rs", "remove_file(", 1),
             ("versions.rs", "rename_new(", 2),
+            ("updates.rs", "fs::copy(", 1),
+            ("updates.rs", "rename_new(", 1),
+            // (Pounce's own: the time of a look for new versions, and the mark of the version that has run, also when what the one before left could not be kept)
+            ("updates.rs", "write_atomic(", 3),
             ("versions.rs", "serialize::prepare(", 1),
             ("versions.rs", "write_atomic(", 3),
             ("tools/settings_files.rs", "write_own(", 1),
@@ -1045,10 +1059,12 @@ mod tests {
             ("lut", "export") => json!({"clip": "clip:2", "size": 5}),
             ("lut", "convert") => json!({"lut": "builtin:teal_orange"}),
             ("grade", "cdl_export") => json!({"clips": ["clip:2"]}),
+            ("grade", "amf_export") => json!({"clip": "clip:2"}),
             ("interchange", "export") => json!({"format": "fcpxml"}),
             ("history" | "help" | "prefs" | "diagnostics", _) => json!({}),
             ("render_preset", _) => json!({"id": "user:guarded"}),
             ("light_report", _) => json!({"timeline": "plain"}),
+            ("model", "write") => json!({"id": "pounce.detail"}),
             ("media_ingest", _) => json!({"paths": [dir.join("foot/take.mov")], "to": dir.join("copies"), "import": false}),
             ("media_manage", "clone") => json!({"paths": [dir.join("foot/take.mov")], "to": dir.join("copies")}),
             ("media_manage", "ingest") => json!({"paths": [dir.join("foot/take.mov")], "to": dir.join("copies"), "preset": "guarded"}),
@@ -1071,7 +1087,7 @@ mod tests {
             ("recipe", _) => json!({"id": "guarded"}),
             ("media_table", _) => json!({}),
             ("comp", "template_save") => json!({"comp": "guarded", "name": "guarded", "kind": "generator"}),
-            ("comp", "export_camera") => json!({"comp": "guarded", "node": CAMERA.load(std::sync::atomic::Ordering::Relaxed)}),
+            ("comp", "export_camera" | "export_3d") => json!({"comp": "guarded", "node": CAMERA.load(std::sync::atomic::Ordering::Relaxed)}),
             ("comp", _) => json!({"comp": "guarded", "name": "guarded"}),
             ("title", _) => json!({"timeline": "plain", "clip": "clip:7", "name": "guarded"}),
             // (dynamic metadata of one frame, in a file of its own)
@@ -1091,7 +1107,13 @@ mod tests {
                 }
                 json!({"path": f})
             }
-            ("audio_process", "field_mix") => json!({}),
+            ("audio_process", "field_mix") | ("audio_bus", "objects") => json!({}),
+            ("photo", _) => json!({"album": "guarded"}),
+            // (the package and the device that the test made; the person's word for its keys is given in the test)
+            ("deliver", "kdm") => {
+                let day = |n: i64| pn_base::sys::local_time(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 + n * 86400)[..10].to_string();
+                json!({"path": dir.join("out/Plain.dcp"), "cert": dir.join("out/room.pem"), "window": [day(-1), day(7)]})
+            }
             x => panic!("{x:?} writes a file: say here what else it needs, so that the rule is tested"),
         }
     }
@@ -1215,10 +1237,33 @@ mod tests {
         ] {
             app.call(&Ctx::none(), t, a).unwrap_or_else(|e| panic!("{t}: {e:#}"));
         }
+        let photo = dir.join("foot/photo.png");
+        pn_media::save_image(&photo, &pn_media::Image { w: 32, h: 32, px: vec![[0.5, 0.5, 0.5, 1.0]; 1024], color_space: "srgb".into() }, pn_media::ImageFormat::Png8, 1.0).unwrap();
+        let m = app.call(&Ctx::none(), "media_import", json!({"paths": [photo]})).unwrap().json["imported"][0]["id"].clone();
+        app.call(&Ctx::none(), "photo", json!({"op": "album", "name": "guarded", "ids": [m]})).unwrap();
         let o = app.call(&Ctx::none(), "comp", json!({"op": "add", "comp": "guarded", "kind": "3d.camera"})).unwrap().json;
         CAMERA.store(o["node"].as_str().unwrap().rsplit('/').next().unwrap().parse().unwrap(), std::sync::atomic::Ordering::Relaxed);
         if !pn_engine::library::shelf().own.iter().any(|o| o.name == "guarded") {
             app.call(&Ctx::none(), "library", json!({"op": "save", "name": "guarded", "type": "fx:gaussian_blur"})).unwrap();
+        }
+        // an encrypted package of the timeline that can be rendered, and the certificate of a device that plays it
+        let j = app.call(&Ctx::none(), "render", json!({"op": "add", "timeline": "plain", "path": dir.join("out/Plain.dcp"), "settings": {"package": "dcp", "encrypt": true, "audio": "pcm24", "audio_channels": "timeline", "rate": "24"}})).unwrap().json;
+        let t = std::time::Instant::now();
+        loop {
+            let r = app.call(&Ctx::none(), "job", json!({"op": "wait", "job": j["job"], "timeout": 5})).unwrap().json;
+            match r["state"].as_str() {
+                Some("done") => break,
+                Some("failed" | "cancelled") => panic!("{r}"),
+                _ => assert!(t.elapsed() < std::time::Duration::from_secs(120), "{r}"),
+            }
+        }
+        {
+            use pn_base::sys::keys::*;
+            let (k, top) = (Key::make(Kind::Rsa).unwrap(), Key::make(Kind::Rsa).unwrap());
+            let n = |cn: &str| vec![("CN".to_string(), cn.to_string())];
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+            let c = certificate(&k.public(), &Wanted { of: &n("SM.Room 1"), from: &n("maker"), valid: (now - 5 * 86400, now + 86400 * 400), authority: None, purposes: &[] }, &top).unwrap();
+            std::fs::write(dir.join("out/room.pem"), to_pem(&c, "CERTIFICATE")).unwrap();
         }
         app.engine.doc.save(Some(&dir.join("out/film.pounce"))).unwrap();
         let mut n = 0;
@@ -1226,6 +1271,11 @@ mod tests {
             let Write(exts) = x.role else { continue };
             let ext = if exts.is_empty() { "fcpxml" } else { exts[0] };
             for op in if x.ops.is_empty() { &[""][..] } else { x.ops } {
+                // keys of a film only with the person's word, which is given for them here, and again after the other words are taken back
+                let keys = (x.tool, *op) == ("deliver", "kdm");
+                if keys {
+                    app.allow("unlock").unwrap();
+                }
                 let call = |path: &Path, over: bool| -> Result<Value> {
                     let mut a = recipe(&dir, x.tool, op);
                     if !op.is_empty() {
@@ -1283,9 +1333,13 @@ mod tests {
                 call(&f, true).unwrap_or_else(|e| panic!("{what}: {e:#}"));
                 assert_ne!(hash(&f), b"old", "{what}");
                 app.rights.lock().clear();
+                if keys {
+                    app.allow("unlock").unwrap();
+                }
                 // a new one needs nothing
                 let f = dir.join(format!("out/new-{n}.{ext}"));
                 call(&f, false).unwrap_or_else(|e| panic!("{what}: {e:#}"));
+                app.rights.lock().clear();
                 assert!(f.exists(), "{what}");
                 let parts = std::fs::read_dir(dir.join("out")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".part-")).count();
                 assert_eq!(parts, 0, "{what}");
@@ -1331,8 +1385,11 @@ mod tests {
                 if x.tool == "media_manage" {
                     a.as_object_mut().unwrap().remove(if *op == "clone" { "ids" } else { "paths" });
                 }
-                if x.tool == "project" {
+                if matches!(x.tool, "project" | "review") {
                     a.as_object_mut().unwrap().remove("ids");
+                }
+                if x.tool == "photo" {
+                    a.as_object_mut().unwrap().remove(if *op == "ingest" { "ids" } else { "paths" });
                 }
                 if matches!(x.tool, "vfx" | "interchange") {
                     a.as_object_mut().unwrap().remove("paths");
@@ -1357,6 +1414,36 @@ mod tests {
                 let _ = std::fs::remove_file(e.path());
             }
         }
+        drop(app);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// A job of photos of the render queue writes into the folder that `path` names, as photo op=export does into its folder: that folder is asked
+    /// about, not the one that it lies in, and what it may replace are the pictures of its kind there, not the folder.
+    #[test]
+    fn a_job_of_photos_is_asked_about_as_its_folder_and_its_pictures() {
+        let dir = std::env::temp_dir().join(format!("pn-files-photos-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // (beside the folder of the project, which an agent is given)
+        let shots = dir.join("shots");
+        for d in [&shots, &dir.join("p/out")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        for f in ["a.jpg", "b.png", "c.heic", "d.tif"] {
+            std::fs::write(shots.join(f), b"x").unwrap();
+        }
+        let app = app(&dir.join("p"));
+        // (what Cargo starts is given the temporary folder: as the application, which is not)
+        app.with_cargo.store(false, std::sync::atomic::Ordering::Relaxed);
+        let job = |values: Value| json!({"op": "add", "photos": ["clip:2"], "path": shots, "values": values});
+        assert_eq!(elsewhere(&app, "render", &job(json!({}))), [shots.clone()], "the folder that they go into");
+        assert_eq!(replaces(&app, "render", &job(json!({}))), Vec::<PathBuf>::new());
+        assert_eq!(replaces(&app, "render", &job(json!({"overwrite": true}))), [shots.join("a.jpg")]);
+        assert_eq!(replaces(&app, "render", &job(json!({"overwrite": true, "format": "heic"}))), [shots.join("c.heic")]);
+        let mut print = job(json!({}));
+        (print["overwrite"], print["preset"]) = (json!(true), json!("print"));
+        assert_eq!(replaces(&app, "render", &print), [shots.join("d.tif")], "the format of its preset");
+        // (a film's path is its file: the folder that it lies in is asked about)
+        assert_eq!(elsewhere(&app, "render", &json!({"op": "add", "path": shots.join("a.mov")})), [shots.clone()]);
         drop(app);
         std::fs::remove_dir_all(&dir).unwrap();
     }

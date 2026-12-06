@@ -63,7 +63,7 @@ fn subtitles_are_tracks_of_the_movie() {
         assert_eq!(subs.len(), 2, "{name}: {streams}");
         assert!(subs[0].contains("mov_text") && subs[0].contains("zho") && subs[1].contains("eng"), "{name}: {streams}");
         // and what they say, when
-        let srt = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&p).args(["-map", "0:s:0", "-f", "srt", "-"]).output().unwrap();
+        let srt = Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "error", "-i"]).arg(&p).args(["-map", "0:s:0", "-f", "srt", "-"]).output().unwrap();
         let text = String::from_utf8_lossy(&srt.stdout).replace("\r\n", "\n");
         // ffmpeg writes the font of the track into every line
         let text: String =

@@ -43,6 +43,16 @@ impl Eval<'_> {
         s.loads.iter().map(|v| self.img(*v)).collect()
     }
 }
+/// How far an image work looks around a pixel, in those of a frame `h` high (`k`: of one of the timeline).
+pub(crate) fn looks(w: &Work, k: f32, h: u32) -> f32 {
+    match w {
+        Work::Detail(sp) | Work::Denoise(sp) => fx::spatial::reach(sp, k, h),
+        Work::Matte(m) => 16.0 + 3.0 * k * (m.blur + m.grow.abs() + m.denoise.min(100.0) * 0.06),
+        Work::KeyBlur(r) => 16.0 + 1.5 * r * k,
+        Work::Around(light, colour) => fx::photo::reach(*light, *colour, h),
+        _ => 0.0,
+    }
+}
 impl Renderer {
     /// Runs the passes of a grade that needs several, all but its last program. None: nothing visible.
     pub(crate) fn stage(
@@ -57,6 +67,11 @@ impl Renderer {
         let Some(graph) = &comp.graph else { return Ok(None) };
         let Some(set) = self.setup(env.plan, l, p, env.plan.opts.w, env.plan.opts.h) else { return Ok(None) };
         let alpha = set.alpha;
+        networks::told(&env.plan.project, graph.vals.iter().map(|v| match v {
+            Val::Work(Work::Denoise(s), _) if s.nr_net > 0.0 => Some(pn_vision::nets::For::FilmNoise),
+            Val::Work(Work::Fx(f), _) => networks::by_effect(&f.kind, &f.params),
+            _ => None,
+        }), info);
         let Some(mut stages) = graph.schedule(&[graph.out], true, alpha) else {
             info.warn("grade", format!("node graph is too complex ({} values)", graph.vals.len()));
             return Ok(None);
@@ -111,7 +126,7 @@ impl Renderer {
         let Some(g) = l.grade.as_ref() else { bail!("no grade") };
         let (plan, o) = (env.plan, &env.plan.opts);
         let aspect = plan.seq.width as f32 / plan.seq.height.max(1) as f32;
-        let ge = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key: None, keep: Some(node), picture: plan.under(l) };
+        let ge = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key: None, keep: Some(node), white: plan.white_of(l), above: plan.above(l).is_some_and(|a| a > 0.0), picture: plan.under(l) };
         let mut comp = grade::compile_env(g, l.graded.1, &ge, luts::LutStore::global());
         info.warnings.append(&mut comp.warnings);
         self.mattes(cmd, env, l, &p, &mut comp, info)?;
@@ -132,10 +147,10 @@ impl Renderer {
             return Ok(());
         }
         cmd.room();
-        let o = &ev.env.plan.opts;
+        let (o, (w, h)) = (&ev.env.plan.opts, ev.env.plan.size());
         // log code values near white keep only 11 bits in half floats; final renders do not accept that
         let rgba = if o.quality == Quality::High { fmt::RGBA32F } else { fmt::RGBA16F };
-        let outs: Vec<Tex> = s.stores.iter().map(|(_, _, mono)| ev.env.q.texture(o.w, o.h, if *mono { fmt::R16F } else { rgba })).collect();
+        let outs: Vec<Tex> = s.stores.iter().map(|(_, _, mono)| ev.env.q.texture(w, h, if *mono { fmt::R16F } else { rgba })).collect();
         let stores: Vec<u32> = s.stores.iter().map(|(r, _, mono)| r | (*mono as u32) << 8).collect();
         let mut set = ev.set.clone();
         set.bits &= !(bit::NODES | bit::IDENTITY);
@@ -168,7 +183,7 @@ impl Renderer {
             for i in 0..grade::MAX_STORES {
                 e.tex(24 + i, outs.get(i).unwrap_or(&unused))
             }
-            e.dispatch(o.w as usize, o.h as usize);
+            e.dispatch(w as usize, h as usize);
         });
         info.passes += 1;
         ev.imgs.extend(s.stores.iter().map(|x| x.1).zip(outs));
@@ -184,8 +199,7 @@ impl Renderer {
             let input = ev.img(*src)?;
             let near = match w {
                 Work::Denoise(sp) if ev.temporal && sp.temporal() => {
-                    let n = if sp.own_temporal() { sp.nr_frames } else { grade::BOTH_LOOKS };
-                    self.neighbours(cmd, ev, *src, n, info)?.into_iter().map(|(k, t, _)| (k, t)).collect()
+                    self.neighbours(cmd, ev, *src, sp.looks(), info)?.into_iter().map(|(k, t, _)| (k, t)).collect()
                 }
                 Work::Fx(f) => self.compared(cmd, ev, *src, f, info)?,
                 _ => vec![],
@@ -193,13 +207,11 @@ impl Renderer {
             let weights = ev.imgs.get(&SOURCE).filter(|_| ev.set.alpha).cloned();
             let weights = weights.as_ref();
             let mut c = fx::Ctx::new(cmd, ev.env, ev.l.local_t, ev.env.plan.stages(ev.l).node);
+            if matches!(w, Work::Denoise(s) if s.nr_net > 0.0) && near.is_empty() && !ev.env.plan.hurried() {
+                c.whole = Some(fx::nr::whole(ev.env.plan, ev.l, *v))
+            }
             // of everything around: over its left and right borders, as far as it looks
-            let reach = match w {
-                Work::Detail(sp) | Work::Denoise(sp) => fx::spatial::reach(sp, c.k, ev.env.plan.opts.h),
-                Work::Matte(m) => 16.0 + 3.0 * c.k * (m.blur + m.grow.abs() + m.denoise.min(100.0) * 0.06),
-                Work::KeyBlur(r) => 16.0 + 1.5 * r * c.k,
-                _ => 0.0,
-            };
+            let reach = looks(w, c.k, ev.env.plan.opts.h);
             let around = match w {
                 Work::Denoise(sp) if near.is_empty() => fx::round(&mut c, &[&input], reach.ceil() as u32, |c, t| c.overlap(|c| fx::spatial::denoise(c, sp, &t[0], &[])))?,
                 Work::Detail(sp) => match weights {
@@ -217,6 +229,7 @@ impl Renderer {
                 Work::Matte(m) => fx::spatial::matte(&mut c, &input, m)?,
                 Work::KeyBlur(r) => fx::spatial::key_blur(&mut c, &input, *r)?,
                 Work::Size(x, key) => fx::spatial::sized(&mut c, x, &input, weights, *key)?,
+                Work::Around(light, colour) => fx::photo::around(&mut c, &input, *light, *colour)?,
                 Work::Keep => input,
                 Work::External(n, channel) => self.external(cmd, ev.env, ev.l, *n, *channel, info)?,
                 Work::Fx(f) => {

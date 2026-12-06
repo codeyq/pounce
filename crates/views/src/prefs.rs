@@ -18,7 +18,11 @@ pub const STRINGS: &[Entry] = &[
     ("prefs.no_network", "Pounce itself opens no connection to the network, but for what you switch on under Connections.", "除你在“连接”中开启的内容外，Pounce 自己不连接任何网络。"),
     ("prefs.units", "An Audio Unit is a program of another maker. Where an effect uses one, it runs in a process of its own and may open connections itself.", "音频单元是其他厂商的程序。有效果用到它时，它在独立的进程里运行，并可能自行联网。"),
     ("prefs.pages", "These hosts are opened in your browser, and only when you press a button that says so (official LUTs of camera makers):", "只有按下相应的按钮（相机厂商官方 LUT 的获取途径）时，才会在浏览器里打开下列网站："),
+    ("prefs.releases", "Release page opens github.com in your browser. With Look for new versions switched on, the list of releases at api.github.com is read, once a week at most.", "“发布页面”会在浏览器中打开 github.com。开启“检查新版本”后，最多每周读取一次 api.github.com 上的发布列表。"),
     ("prefs.version", "Version {v}", "版本 {v}"),
+    ("prefs.licences", "Licences", "许可证"),
+    ("prefs.licences_tip", "The licence of Pounce and those of the parts it is made of, in the text editor", "在文本编辑器中打开 Pounce 及其所含组件的许可证"),
+    ("prefs.licences_none", "The files of the licences are not beside this program", "此程序旁没有许可证文件"),
     ("prefs.cache_now", "In use", "已使用"),
     ("prefs.default_place", "Default location", "默认位置"),
     ("prefs.choose", "Choose", "选择"),
@@ -38,6 +42,8 @@ pub struct Prefs {
     pub density: u8,
     /// 0 black, 1 dim, 2 10 %, 3 18 %.
     pub surround: u8,
+    /// 0 dark, 1 light, 2 as the system.
+    pub theme: u8,
     /// 0 off, 1 on the Color page, 2 always.
     pub neutral_accent: u8,
     /// 0 system, 1 on, 2 off.
@@ -82,6 +88,9 @@ pub struct Prefs {
     pub monitor_levels: u8,
     /// The same of single displays, by name and size (`displays::key`); of what has none nothing is kept.
     pub monitor_levels_of: BTreeMap<String, u8>,
+    /// The refresh rate of a display that shows the picture: as it is set, or a multiple of the timeline's. The same of single displays, where it is another one.
+    pub monitor_rate: u8,
+    pub monitor_rate_of: BTreeMap<String, u8>,
     /// Displays that are connected, as far as it is known: name and key.
     #[serde(skip)]
     pub displays: Vec<(String, String)>,
@@ -141,10 +150,19 @@ pub struct Prefs {
     pub links: bool,
     pub hooks: bool,
     pub capture: bool,
+    pub streams: bool,
+    /// A look for new versions, once a week at most.
+    pub updates: bool,
     pub mcp_remote: bool,
     pub mcp_remote_port: u32,
+    /// Renders for other Macs, of this folder.
+    pub render_nodes: bool,
+    pub render_folder: String,
     /// The first run is over.
     pub started: bool,
+    /// What a newer version has written and this one does not know: it is written back as it was.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
 }
 impl Default for Prefs {
     fn default() -> Self {
@@ -153,6 +171,7 @@ impl Default for Prefs {
             ui_scale: 1.0,
             density: 0,
             surround: 1,
+            theme: 0,
             neutral_accent: 0,
             contrast: 0,
             reduce_motion: 0,
@@ -177,6 +196,8 @@ impl Default for Prefs {
             osc_playing: false,
             monitor_levels: 0,
             monitor_levels_of: BTreeMap::new(),
+            monitor_rate: 0,
+            monitor_rate_of: BTreeMap::new(),
             displays: vec![],
             around: 2.0,
             nudge: 1,
@@ -213,9 +234,14 @@ impl Default for Prefs {
             links: false,
             hooks: false,
             capture: false,
+            streams: false,
+            updates: false,
             mcp_remote: false,
             mcp_remote_port: 7822,
+            render_nodes: false,
+            render_folder: String::new(),
             started: false,
+            unknown: BTreeMap::new(),
         }
     }
 }
@@ -320,6 +346,7 @@ const fn number(
     Def { range, unit, ..def(id, en, zh, group, ParamKind::Float, a) }
 }
 pub const MONITOR_LEVELS: &[Entry] = &[("auto", "Automatic", "自动"), ("full", "Full (0–255)", "全范围（0–255）"), ("video", "Video (16–235)", "视频范围（16–235）")];
+pub const MONITOR_RATES: &[Entry] = &[("keep", "As the display is set", "保持显示器设置"), ("match", "Match the timeline", "匹配时间线帧率")];
 const SYSTEM: &[Entry] = &[("system", "System", "跟随系统"), ("on", "On", "开"), ("off", "Off", "关")];
 /// Every setting, once (E-1): Inspector, palette, agents and the file use this table.
 pub const DEFS: &[Def] = &[
@@ -362,6 +389,7 @@ pub const DEFS: &[Def] = &[
         ),
     ),
     choice("density", "Density", "密度", "appearance", &[("usual", "Usual", "标准"), ("compact", "Compact", "紧凑")], num!(density, u8)),
+    choice("theme", "Theme", "主题", "appearance", &[("dark", "Dark", "深色"), ("light", "Light", "浅色"), ("system", "System", "跟随系统")], num!(theme, u8)),
     choice(
         "surround",
         "Viewer surround",
@@ -375,7 +403,7 @@ pub const DEFS: &[Def] = &[
         "Neutral accent",
         "中性强调色",
         "appearance",
-        &[("off", "Off", "关"), ("color", "On the Color page", "仅调色页"), ("always", "Always", "始终")],
+        &[("off", "Off", "关"), ("color", "On the Colour page", "仅调色页"), ("always", "Always", "始终")],
         num!(neutral_accent, u8),
     ),
     choice(
@@ -424,6 +452,7 @@ pub const DEFS: &[Def] = &[
     ),
     def("osc_playing", "On-screen controls while playing", "播放时显示屏上控件", "playback", ParamKind::Bool, flag!(osc_playing)),
     choice("monitor_levels", "Levels on other displays", "其他显示器的信号范围", "playback", MONITOR_LEVELS, num!(monitor_levels, u8)),
+    choice("monitor_rate", "Refresh rate of other displays", "其他显示器的刷新率", "playback", MONITOR_RATES, num!(monitor_rate, u8)),
     number("around", "Play around, before and after", "前后播放时长", "playback", (0.5, 10.0), "s", float!(around)),
     Def { kind: ParamKind::Int, ..number("nudge", "Nudge by", "微移步长", "playback", (1.0, 100.0), "f", num!(nudge, u32)) },
     def("audio_device", "Audio device", "音频设备", "playback", ParamKind::Choice, text!(audio_device)),
@@ -510,8 +539,12 @@ pub const DEFS: &[Def] = &[
     theirs(def("links", "Links and AppleScript", "链接与 AppleScript", "connections", ParamKind::Bool, flag!(links))),
     theirs(def("hooks", "Hooks", "触发动作", "connections", ParamKind::Bool, flag!(hooks))),
     theirs(def("capture", "Screen and camera recording", "录屏与摄像头录制", "connections", ParamKind::Bool, flag!(capture))),
+    theirs(def("streams", "Remote monitoring and SRT", "远程监看与 SRT", "connections", ParamKind::Bool, flag!(streams))),
+    theirs(def("updates", "Look for new versions", "检查新版本", "connections", ParamKind::Bool, flag!(updates))),
     theirs(def("mcp_remote", "Remote agents", "远程智能体", "connections", ParamKind::Bool, flag!(mcp_remote))),
     theirs(Def { kind: ParamKind::Int, ..number("mcp_remote_port", "Port for remote agents", "远程智能体端口", "connections", (1024.0, 65535.0), "", num!(mcp_remote_port, u32)) }),
+    theirs(def("render_nodes", "Rendering for other Macs", "为其他 Mac 渲染", "connections", ParamKind::Bool, flag!(render_nodes))),
+    theirs(def("render_folder", "Shared folder that it renders for", "渲染所用的共享文件夹", "connections", ParamKind::Text, text!(render_folder))),
 ];
 const GROUPS: &[Entry] = &[
     ("appearance", "Appearance", "外观"),
@@ -667,6 +700,16 @@ impl Prefs {
             x => self.monitor_levels_of.insert(display.into(), x.min(2)),
         };
     }
+    /// The picture on a display has its rate changed for it.
+    pub fn matches_rate(&self, display: &str) -> bool {
+        self.monitor_rate_of.get(display).copied().unwrap_or(self.monitor_rate) == 1
+    }
+    pub fn set_rate(&mut self, display: &str, rate: u8) {
+        match rate == self.monitor_rate {
+            true => self.monitor_rate_of.remove(display),
+            false => self.monitor_rate_of.insert(display.into(), rate.min(1)),
+        };
+    }
     /// "" is the device's own pair.
     pub fn set_pair(&mut self, uid: &str, s: &str) {
         match pair_of(s) {
@@ -703,13 +746,14 @@ impl Prefs {
             return Ok(());
         }
         // of single displays, by name; "auto": as the others
-        if let ("monitor_levels", Value::Object(m)) = (id, v) {
+        if let ("monitor_levels" | "monitor_rate", Value::Object(m)) = (id, v) {
+            let rate = id == "monitor_rate";
             let d = find(id).ok_or(id)?;
             for (name, x) in m {
                 let Val::N(x) = d.parse(x)? else { continue };
                 let keys: Vec<String> = match self.displays.iter().filter(|d| d.1.eq_ignore_ascii_case(name) || d.0.eq_ignore_ascii_case(name)).map(|d| d.1.clone()).collect::<Vec<_>>() {
                     // (one that is not connected now can be forgotten)
-                    v if v.is_empty() && self.monitor_levels_of.contains_key(name) => vec![name.clone()],
+                    v if v.is_empty() && if rate { self.monitor_rate_of.contains_key(name) } else { self.monitor_levels_of.contains_key(name) } => vec![name.clone()],
                     v => v,
                 };
                 if keys.is_empty() {
@@ -717,7 +761,7 @@ impl Prefs {
                     return Err(format!("{id}: no display '{name}' is connected. Displays: {}", if all.is_empty() { "known only while the window is open" } else { &all }));
                 }
                 for k in keys {
-                    self.set_levels(&k, x as u8)
+                    if rate { self.set_rate(&k, x as u8) } else { self.set_levels(&k, x as u8) }
                 }
             }
             return Ok(());
@@ -754,6 +798,12 @@ impl Prefs {
             pn_ui::i18n::set_lang(l);
         }
         ui.opts.theme.neutral = self.neutral_accent == 2 || (self.neutral_accent == 1 && page == Page::Color);
+        // colour is judged beside what is dark and grey
+        ui.opts.light = match self.theme {
+            _ if matches!(page, Page::Color | Page::Photo) => Some(false),
+            2 => None,
+            x => Some(x == 1),
+        };
         ui.opts.contrast = match self.contrast {
             0 => None,
             x => Some(x == 1),
@@ -792,6 +842,7 @@ impl Prefs {
             let _ = app.set_limits("none", "");
         }
         app.doors.set(&self.doors());
+        app.updates.allow(self.updates);
     }
     /// What the person has switched on.
     pub fn doors(&self) -> Vec<pn_commands::doors::Door> {
@@ -855,6 +906,9 @@ impl Def {
             if let (Some(a), false) = (o["displays"].as_array_mut(), gone.is_empty()) {
                 a.extend(gone)
             }
+        }
+        if self.id == "monitor_rate" {
+            o["displays"] = p.displays.iter().map(|d| serde_json::json!({"name": d.0, "rate": MONITOR_RATES[p.matches_rate(&d.1) as usize].0})).collect();
         }
         if self.id == "audio_outputs" {
             o["device"] = p.output().into()
@@ -1154,12 +1208,15 @@ pub fn body(ui: &mut Ui, s: &mut Session) {
         privacy(ui);
         crate::recipes::section(ui, s);
         crate::plugs::section(ui, s);
+        crate::nets::section(ui, s);
         crate::keyboard::section(ui, s);
         crate::ingest_presets::section(ui, s);
         crate::workspaces::section(ui, s);
         crate::surfaces::section(ui, s);
         crate::outside::sections(ui, s);
+        crate::live::section(ui, s);
         crate::macros::section(ui, s);
+        crate::updates::section(ui, s);
         crate::manual::section(ui, s);
     });
 }
@@ -1192,12 +1249,13 @@ fn privacy(ui: &mut Ui) {
                 n.value(h.vendor);
             });
         }
+        pad(ui, "prefs.releases", t.text_3);
         ui.space(6.0);
     });
 }
 /// Settings that are seen at once are shown while the pointer is on an entry; everything else waits for the choice.
 fn previews(id: &str) -> bool {
-    matches!(id, "surround" | "neutral_accent" | "contrast")
+    matches!(id, "theme" | "surround" | "neutral_accent" | "contrast")
 }
 fn act(ui: &mut Ui, s: &mut Session, d: &Def, a: ParamAct) {
     let mut p = s.prefs.clone();
@@ -1240,7 +1298,7 @@ fn about(ui: &mut Ui, s: &mut Session) {
     if s.win.show_about {
         s.win.show_about = false;
         let r = o.resp.rect;
-        ui.reveal(rect(r.x, r.y, r.w, 220.0));
+        ui.reveal(rect(r.x, r.y, r.w, 250.0));
     }
     if !o.open {
         return;
@@ -1250,6 +1308,28 @@ fn about(ui: &mut Ui, s: &mut Session) {
     wordmark(ui, rect(r.cx() - 40.0, r.y + 128.0, 80.0, 24.0), t.text_1);
     let v = pn_ui::i18n::trf("prefs.version", &[("v", env!("CARGO_PKG_VERSION"))]);
     ui.draw.text_in(rect(r.x, r.y + 160.0, r.w, 16.0), &v, T11, t.text_3, Align::Center);
+    let r = ui.alloc_fill(32.0);
+    let name = tr("prefs.licences");
+    let w = (ui.draw.text.width(name.text, T11.weight(500)) + 28.0).min(r.w - 20.0);
+    let files = licences();
+    let none = files.is_none().then(|| tr("prefs.licences_none").text);
+    if Button::new(name).ghost().at(rect(r.cx() - w * 0.5, r.y + 2.0, w, 24.0)).tip(tr("prefs.licences_tip").text).unavailable(none).show(ui).clicked
+        && let Some(f) = files
+    {
+        ui.plat.open_text(f)
+    }
+}
+/// What a licence says of Pounce and of what it is made of (both of them lie in its bundle, and beside the sources that it is built from).
+const LICENCES: [&str; 2] = ["LICENSE", "THIRD-PARTY-LICENSES.md"];
+fn licences() -> Option<&'static [PathBuf]> {
+    static AT: std::sync::OnceLock<Option<Vec<PathBuf>>> = std::sync::OnceLock::new();
+    let find = || {
+        let exe = std::env::current_exe().ok()?;
+        let bundle = exe.parent()?.parent()?.join("Resources");
+        let all = std::iter::once(bundle).chain(exe.ancestors().skip(1).map(std::path::Path::to_path_buf));
+        all.map(|d| LICENCES.map(|n| d.join(n))).find(|f| f.iter().all(|f| f.is_file())).map(Vec::from)
+    };
+    AT.get_or_init(find).as_deref()
 }
 /// The wordmark of 1.2 in a box of the proportions 80 × 24.
 pub fn wordmark(ui: &mut Ui, r: Rect, c: Color) {
@@ -1389,7 +1469,7 @@ mod tests {
         let v = list(&old);
         assert_eq!(v.len(), DEFS.len());
         let theirs: Vec<&str> = v.iter().filter(|x| x["consent"] == true).filter_map(|x| x["id"].as_str()).collect();
-        assert_eq!(theirs, ["cache_dir", "autosave", "point_minutes", "points_newest", "points_hours", "points_days", "points_weeks", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http", "agent_port", "control_surfaces", "osc", "osc_port", "osc_hosts", "scripts", "links", "hooks", "capture", "mcp_remote", "mcp_remote_port"]);
+        assert_eq!(theirs, ["cache_dir", "autosave", "point_minutes", "points_newest", "points_hours", "points_days", "points_weeks", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http", "agent_port", "control_surfaces", "osc", "osc_port", "osc_hosts", "scripts", "links", "hooks", "capture", "streams", "updates", "mcp_remote", "mcp_remote_port", "render_nodes", "render_folder"]);
         // what is read can be written back
         for x in &v {
             let m = serde_json::Map::from_iter([(x["id"].as_str().unwrap().to_string(), x["value"].clone())]);

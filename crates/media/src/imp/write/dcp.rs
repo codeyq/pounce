@@ -96,7 +96,10 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     let profile = if set.four_k() { pn_j2k::profile::Profile::Cinema4k } else { pn_j2k::profile::Profile::Cinema2k };
     let coding = profile.settings(s.width, s.height, s.rate.fps(), None).map_err(|e| anyhow!("{e}"))?;
     let pictures = j2c_enc::Pictures::new(s.width, s.height, Form::Rgb12(BT709.0, BT709.1), &coding)?;
-    let package = Package::create(path, set).map_err(|e| anyhow!("{e}"))?;
+    let mut package = Package::create(path, set).map_err(|e| anyhow!("{e}"))?;
+    if let Some(v) = &d.vault {
+        package.encrypt(v.signer.clone())
+    }
     Ok(Box::new(Dcp::new(path, s, Pack::Dcp(package), Some(pictures), None)))
 }
 /// An interoperable master (`imf.rs`): of JPEG 2000 coded here, or of ProRes: the pictures go into a movie in the folder first, whose frames are
@@ -194,6 +197,8 @@ struct Dcp {
     next: i64,
     early: BTreeMap<i64, Vec<u8>>,
     channels: usize,
+    /// Of an encrypted package: its title, and where its keys go.
+    vault: Option<(String, std::sync::Arc<crate::Vault>)>,
 }
 impl Dcp {
     fn new(
@@ -204,6 +209,7 @@ impl Dcp {
         movie: Option<(PathBuf, Box<dyn MovieWriter>)>,
     ) -> Dcp {
         Dcp {
+            vault: s.dcp.as_ref().and_then(|d| Some((d.title.clone(), d.vault.clone()?))),
             package: Some(package),
             path: path.to_path_buf(),
             pictures,
@@ -284,6 +290,10 @@ impl MovieWriter for Dcp {
             let base: Vec<PathBuf> = p.settings().base.iter().cloned().collect();
             let found = pn_dcp::imf_check::compositions(&self.path, &base);
             ensure!(found.is_empty(), "the master does not hold what its playlist says: {}", found.join("; "));
+        }
+        // (a package that nobody can open is none)
+        if let (Some((cpl, keys)), Some((title, v))) = (&written.keys, &self.vault) {
+            (v.keep)(*cpl, title, keys).context("the keys of the package could not be kept, so it was not made")?
         }
         // (whole: nothing of it is taken away any more)
         self.package = None;

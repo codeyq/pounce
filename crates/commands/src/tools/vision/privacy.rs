@@ -109,7 +109,7 @@ fn find(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                     text.push((f.index, apple::text(&p, &["en-US", "zh-Hans"], true, None)?));
                 }
                 if on("screens") {
-                    lit.push((f.index, pn_vision::screens::flats(&p)?.iter().map(covering::screen).collect()));
+                    lit.push((f.index, pn_vision::screens::offered(&p)?.iter().map(covering::screen).collect()));
                 }
                 Ok(true)
             })

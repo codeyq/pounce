@@ -1400,8 +1400,8 @@
   {
    "id": "photo.zoom.60mp",
    "metric": "at100.change.median",
-   "max": "33 ms",
-   "reason": "A slider at 100 % of 60 MP, while the next photo is read at the same size.",
+   "max": "8.3 ms",
+   "reason": "A slider at 100 % of 60 MP: what is on the screen changes within a frame of a 120 Hz display.",
    "group": "Photographs"
   },
   {
@@ -1409,6 +1409,20 @@
    "metric": "change.median",
    "max": "16.7 ms",
    "reason": "The light that camera RAW is developed for is dragged: each change is seen within a frame.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.white.60mp",
+   "metric": "change.p95",
+   "max": "16.7 ms",
+   "reason": "The same of 95 changes of 100: nothing is developed while the hand moves.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.jump.60mp",
+   "metric": "clear.median",
+   "max": "250 ms",
+   "reason": "And what its camera stored as large as the window follows.",
    "group": "Photographs"
   },
   {
@@ -1435,7 +1449,7 @@
   {
    "id": "photo.import",
    "metric": "strip_seen.p95",
-   "max": "1 s",
+   "max": "300 ms",
    "reason": "A page of the strip of photos, scrolled to for the first time.",
    "group": "Photographs"
   },
@@ -1454,16 +1468,65 @@
    "group": "Photographs"
   },
   {
+   "id": "photo.drag.set.60mp",
+   "metric": "at100.change.median",
+   "max": "8.3 ms",
+   "reason": "The same of a photo in a set of twenty.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.drag.album2000",
+   "metric": "at100.change.median",
+   "max": "8.3 ms",
+   "reason": "And in an album of two thousand.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.drag.album2000",
+   "metric": "command.median",
+   "max": "1 ms",
+   "reason": "What a change costs before anything is drawn does not grow with the album.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.drag.jpeg.60mp",
+   "metric": "at100.change.median",
+   "max": "8.3 ms",
+   "reason": "A slider changes a JPEG as fast as camera RAW: within a frame of a 120 Hz display.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.drag.begun.60mp",
+   "metric": "at100.change.median",
+   "max": "16.7 ms",
+   "reason": "A photo as camera RAW begins, sharpened: each change is seen within a frame of 60 Hz. (All of it would take 31 ms.)",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.strip",
+   "metric": "strip_seen.p95",
+   "max": "300 ms",
+   "reason": "A page of the strip of photos, scrolled to for the first time, as their cameras showed them.",
+   "group": "Photographs"
+  },
+  {
+   "id": "photo.strip",
+   "metric": "strip.median",
+   "max": "3.5 s",
+   "reason": "The same page, developed.",
+   "group": "Photographs"
+  },
+  {
    "id": "photo.memory",
    "metric": "most.max",
-   "max": "11 GB",
+   "max": "6 GB",
    "reason": "Two hundred photos one after another: what is kept of them has a part of the memory, however many there are.",
    "group": "Photographs"
   },
   {
    "id": "photo.memory",
    "metric": "after.max",
-   "max": "2 GB",
+   "max": "1.5 GB",
    "reason": "And it is given back when nobody looks at them any more.",
    "group": "Photographs"
   }

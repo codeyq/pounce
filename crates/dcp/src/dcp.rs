@@ -3,6 +3,7 @@
 //! supplemental package (a version file) holds its own sound and subtitles and refers to the pictures of the package that it supplements.
 use crate::subtitle::{self, Cue};
 use crate::track::{self, Asset, Flavour, Kind};
+use crate::crypt::{ContentKey, Sealer};
 use crate::xml::{self, Writer};
 use crate::{Id, Ids, base64, check, date};
 use std::io;
@@ -160,6 +161,8 @@ struct Reel {
 pub struct Written {
     pub files: Vec<Asset>,
     pub notes: Vec<String>,
+    /// Of an encrypted package: the id of its playlist, and its keys.
+    pub keys: Option<(Id, Vec<ContentKey>)>,
 }
 /// A package being written: pictures and sound come in order; reels close as they are full.
 pub struct Package {
@@ -174,6 +177,10 @@ pub struct Package {
     sounds: Option<(usize, track::Sounds)>,
     sound_frames: i64,
     pcm: Vec<u8>,
+    /// Pictures, sound and subtitles open with keys alone, and the playlist and the packing list are signed by this one.
+    signer: Option<crate::sign::Signer>,
+    /// By the id of their track file.
+    keys: Vec<(Id, ContentKey)>,
     /// What the package does not keep to, in words (RDD 52 beside the standards).
     notes: Vec<String>,
     /// Files that this package has made, and folders, by their names in its own: what `abandon` takes away, and nothing else.
@@ -227,11 +234,17 @@ impl Package {
             sounds: None,
             sound_frames: 0,
             pcm: vec![],
+            signer: None,
+            keys: vec![],
             notes: vec![],
             made: vec![],
             folders: vec![],
             own_folder,
         })
+    }
+    /// The essence opens with keys alone (ST 429-6), which `finish` gives; said before the first frame comes.
+    pub fn encrypt(&mut self, by: crate::sign::Signer) {
+        self.signer = Some(by)
     }
     pub fn settings(&self) -> &Settings {
         &self.s
@@ -243,6 +256,13 @@ impl Package {
     /// Pictures are made (else they are those of the base).
     pub fn wants_pictures(&self) -> bool {
         self.s.base.is_none()
+    }
+    /// A key of its own for a track file, where the package has some (ST 429-2 10.2: one for each).
+    fn sealer(&mut self, kind: &'static str, file: Id) -> Option<Sealer> {
+        self.signer.as_ref()?;
+        let k = ContentKey::fresh(kind);
+        self.keys.push((file, k.clone()));
+        Some(Sealer::new(k, file, self.s.standard == Standard::Interop))
     }
     fn flavour(&self) -> Flavour {
         if self.s.standard == Standard::Smpte { Flavour::Smpte } else { Flavour::Interop }
@@ -268,7 +288,9 @@ impl Package {
             };
             let name = format!("j2c_{id}.mxf");
             self.made.push(name.clone());
-            self.pictures = Some(track::Pictures::new(&self.dir, &name, id, self.ids.fresh().0, what, self.flavour()));
+            let mut p = track::Pictures::new(&self.dir, &name, id, self.ids.fresh().0, what, self.flavour());
+            p.sealer = self.sealer("MDIK", id);
+            self.pictures = Some(p);
         }
         let p = self.pictures.as_mut().ok_or_else(|| io::Error::other("no reel is open"))?;
         p.push(cs)?;
@@ -303,6 +325,7 @@ impl Package {
                 let sound = pn_mxf::Sound { channels: self.s.channels, bits: 24, rate: self.s.sample_rate };
                 let name = format!("pcm_{id}.mxf");
                 self.made.push(name.clone());
+                let sealer = self.sealer("MDAK", id);
                 let w = track::Sounds::new(
                     &self.dir,
                     &name,
@@ -312,6 +335,7 @@ impl Package {
                     sound,
                     self.flavour(),
                     &self.s.language,
+                    sealer,
                 )?;
                 self.sounds = Some((reel, w));
             }
@@ -341,12 +365,13 @@ impl Package {
         for r in &self.reels {
             assets.extend([&r.picture, &r.sound, &r.subtitle, &r.font].into_iter().flatten().cloned());
         }
+        let keys = self.signer.is_some().then(|| (assets[0].id, std::mem::take(&mut self.keys).into_iter().map(|k| k.1).collect()));
         let pkl = self.pkl(&assets)?;
         self.asset_map(&pkl, &assets)?;
         crate::place::end(&self.dir);
         let mut all = vec![pkl];
         all.extend(assets);
-        Ok(Written { files: all, notes: std::mem::take(&mut self.notes) })
+        Ok(Written { files: all, notes: std::mem::take(&mut self.notes), keys })
     }
     /// Takes away what this package has written, file by file by the names it gave them, then its folders where nothing else is in them. What
     /// somebody else put there stays.
@@ -406,7 +431,8 @@ impl Package {
                     let seed = self.ids.fresh().0;
                     let name = format!("sub_{id}.mxf");
                     self.made.push(name.clone());
-                    let a = track::timed_text(&self.dir, &name, id, seed, (self.s.rate, 1), d, &xml, font_id, &font, &self.s.language)?;
+                    let sealer = self.sealer("MDSK", id);
+                    let a = track::timed_text(&self.dir, &name, id, seed, (self.s.rate, 1), d, &xml, font_id, &font, &self.s.language, sealer)?;
                     self.reels[k].subtitle = Some(a);
                 }
                 Standard::Interop => {
@@ -428,6 +454,13 @@ impl Package {
             at += d;
         }
         Ok(())
+    }
+    /// A document of an encrypted package says who signs it, and is signed (ST 429-7 6.12 and 6.13; ST 429-8 5.9 and 5.10).
+    fn signed(&self, mut w: Writer) -> io::Result<String> {
+        let Some(by) = &self.signer else { return Ok(w.finish()) };
+        let who = crate::sign::issuer_serial(&by.chain[0], "dsig:", "");
+        w.line("Signer", &[("xmlns:dsig", crate::sign::DSIG)], &format!("<dsig:X509Data><dsig:X509IssuerSerial>{who}</dsig:X509IssuerSerial></dsig:X509Data>"));
+        crate::sign::sign(&w.finish(), by, &[crate::sign::Part { uri: "", is: &|_| true, sha256: false, enveloped: true }], false)
     }
     fn cpl(&mut self) -> io::Result<Asset> {
         let s = &self.s;
@@ -468,6 +501,9 @@ impl Package {
                     w.leaf("IntrinsicDuration", &intrinsic.to_string());
                     w.leaf("EntryPoint", &entry.to_string());
                     w.leaf("Duration", &duration.to_string());
+                    if let Some(k) = self.keys.iter().find(|k| k.0 == id) {
+                        w.leaf("KeyId", &k.1.id.urn());
+                    }
                     if !hash.is_empty() {
                         w.leaf("Hash", hash);
                     }
@@ -526,7 +562,7 @@ impl Package {
             w.close();
         }
         w.close();
-        let doc = w.finish();
+        let doc = self.signed(w)?;
         let name = format!("cpl_{id}.xml");
         self.made.push(name.clone());
         std::fs::write(self.dir.join(&name), doc)?;
@@ -597,7 +633,7 @@ impl Package {
             w.close();
         }
         w.close();
-        let doc = w.finish();
+        let doc = self.signed(w)?;
         let name = format!("pkl_{id}.xml");
         self.made.push(name.clone());
         std::fs::write(self.dir.join(&name), doc)?;

@@ -243,7 +243,19 @@ impl VoiceOver {
                     output::unmake(&path);
                     Ok(None)
                 }
-                Ok(r) => keep(&plan, &r, end, &doc, opened).map(Some),
+                Ok(r) => match keep(&plan, &r, end, &doc, opened) {
+                    Ok(t) => {
+                        if !r.broke.is_empty() {
+                            sh.status.lock().error = format!("{:#}", ended(&r.broke))
+                        } else if t.iter().all(|t| t.clip == 0) {
+                            sh.status.lock().error = GONE.into()
+                        }
+                        Ok(Some(t))
+                    }
+                    // (the disk that it lies on has gone)
+                    Err(e) if !r.broke.is_empty() => Err(e.context(r.broke)),
+                    Err(e) => Err(e),
+                },
                 Err(e) => Err(e),
             };
             let mut s = sh.status.lock();
@@ -311,6 +323,12 @@ fn begin(rec: &mut Recorder, dir: &std::path::Path, name: &str) -> Result<PathBu
     }
     bail!("no free file name")
 }
+/// Somebody has deleted what it was recorded over.
+pub(crate) const GONE: &str = "the timeline or the track is gone; the recording is in the media pool";
+/// A recording that nobody has ended.
+pub(crate) fn ended(why: &str) -> AnyError {
+    anyhow!("the recording ended by itself, and what was recorded until then is kept: {why}")
+}
 pub(crate) fn is_taken(e: &AnyError) -> bool {
     e.chain().any(|c| c.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists))
 }
@@ -345,7 +363,8 @@ fn roll(plan: &Plan, rec: &mut Recorder, player: &Arc<pn_audio::Player>, playbac
     loop {
         std::thread::sleep(Duration::from_millis(5));
         let now = host_time_ns();
-        if sh.stop.load(Acquire) {
+        // (who speaks is not left to speak for nothing)
+        if sh.stop.load(Acquire) || rec.broke() {
             break;
         }
         if !playing && now as f64 * ns >= begun as f64 * ns + wait && runs() {
@@ -402,7 +421,7 @@ fn roll(plan: &Plan, rec: &mut Recorder, player: &Arc<pn_audio::Player>, playbac
             }
         }
         if now.saturating_sub(begun) > 3_000_000_000 && now.saturating_sub(rec.reached()) > 3_000_000_000 {
-            sh.status.lock().error = "the input device stopped delivering sound; what was recorded until then is kept".into();
+            sh.status.lock().error = format!("{:#}", ended("the input device stopped delivering sound"));
             break;
         }
     }
@@ -432,14 +451,19 @@ fn keep(plan: &Plan, r: &Recorded, end: End, doc: &Arc<Document>, opened: u64) -
     let first = plan.tracks[0].track;
     let label = if plan.tracks.len() > 1 { "Record tracks" } else { "Record voice" };
     let (takes, _) = doc.edit_in(Some(opened), None, label, "", |p| {
-        let seq = p.seq(plan.seq).cloned().context("the timeline is gone; the recording is kept as a file")?;
+        // (a loop makes layers of the tracks that it is recorded for; one take finds another track)
+        let on: Vec<Armed> = plan.tracks.iter().filter(|x| p.seq(plan.seq).is_some_and(|s| plan.passes.is_none() || s.track(x.track).is_some())).copied().collect();
+        let Some(seq) = p.seq(plan.seq).cloned().filter(|_| !on.is_empty()) else {
+            (item.name, item.bin) = (plan.name.clone(), bin(p));
+            return Ok(vec![Take { media: p.add_media(item.clone()), path: path.clone(), dur: long, lost_frames: r.lost, clipped: r.clipped, ..Default::default() }]);
+        };
         let rate = seq.rate;
         let start = rate.snap(plan.at.max(t0 + rate.frame_dur() - Time(1)).max(Time::ZERO));
         let stop = rate.snap_down(until);
         ensure!(stop > start, "the recording ended before the punch in; it is kept as {path}");
         let number = takes(p, plan.seq, first).last().map_or(1, |t| t.1 + 1);
-        let on = plan.tracks.iter().map(|x| x.track.to_string()).collect::<Vec<_>>().join(",");
-        for (k, v) in [(T0, t0.0.to_string()), (TRACK, on), (SEQ, plan.seq.to_string()), (NUMBER, number.to_string())] {
+        let ids = plan.tracks.iter().map(|x| x.track.to_string()).collect::<Vec<_>>().join(",");
+        for (k, v) in [(T0, t0.0.to_string()), (TRACK, ids), (SEQ, plan.seq.to_string()), (NUMBER, number.to_string())] {
             item.info.meta.insert(k.into(), v);
         }
         if let Some(m) = plan.cue.and_then(|c| seq.markers.iter().find(|m| m.id == c)) {
@@ -487,7 +511,7 @@ fn keep(plan: &Plan, r: &Recorded, end: End, doc: &Arc<Document>, opened: u64) -
             }
         }
         ensure!(!parts.is_empty(), "the recording ended before a pass was a quarter of a second long; it is kept as {path}");
-        for x in &plan.tracks {
+        for x in &on {
             for (pass, a, b, from) in &parts {
                 let name = format!("{} pass {pass}", plan.name);
                 let layer = pn_model::edit::layers::add_layer(p, plan.seq, x.track, &name)?;

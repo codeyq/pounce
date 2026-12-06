@@ -4,8 +4,9 @@
 //! the original. A place that fails (a full disk, a disk that is gone) does not keep the others from theirs.
 use crate::hash::Verify;
 use crate::ingest::{self, Plan, Progress, Report};
+use crate::second::{self, Folder};
 use pn_base::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 /// A place and what became of it.
@@ -23,9 +24,10 @@ impl Place {
 pub fn plans(paths: &[String], to: &[PathBuf], name: &str) -> Result<Vec<Plan>> {
     ensure!(!to.is_empty(), "nowhere to copy to");
     let all = to.iter().map(|t| ingest::plan(paths, t, name)).collect::<Result<Vec<Plan>>>()?;
+    let are: Vec<Folder> = all.iter().map(|p| Folder::of(&p.folder)).collect();
     for (k, p) in all.iter().enumerate() {
-        // (the same folder twice is one place, and a copy inside of another would be copied again)
-        if let Some(q) = all.iter().take(k).find(|q| p.folder.starts_with(&q.folder) || q.folder.starts_with(&p.folder)) {
+        // (the same folder twice is one place, whatever it is called, and a copy inside of another would be copied again)
+        if let Some((q, _)) = all.iter().zip(&are).take(k).find(|(_, q)| are[k].within(q) || q.within(&are[k])) {
             bail!("{} and {} are one place; a second copy needs a folder, better a disk, of its own", q.folder.display(), p.folder.display())
         }
     }
@@ -35,13 +37,22 @@ pub fn plans(paths: &[String], to: &[PathBuf], name: &str) -> Result<Vec<Plan>> 
 pub fn run(plans: &[Plan], verify: Verify, progress: &(dyn Fn(usize, &Progress) + Sync), cancelled: &(dyn Fn() -> bool + Sync)) -> Vec<Place> {
     let mut first: HashMap<PathBuf, (PathBuf, String)> = HashMap::new();
     let mut out: Vec<Place> = vec![];
+    // the data of the copies so far
+    let mut had: HashSet<(u64, u64)> = HashSet::new();
     for (k, p) in plans.iter().enumerate() {
         if cancelled() {
             out.push(Place { folder: p.folder.clone(), report: Err("cancelled before it began".into()) });
             continue;
         }
-        let r = ingest::run_after(p, &first, verify, &|x| progress(k, x), cancelled).map_err(|e| format!("{e:#}"));
-        if let Ok(r) = &r {
+        let mut r = ingest::run_after(p, &first, verify, &|x| progress(k, x), cancelled).map_err(|e| format!("{e:#}"));
+        if let Ok(r) = &mut r {
+            let data: Vec<_> = r.files.iter().map(|f| sys::data_of(&f.to)).collect();
+            for f in r.files.iter_mut().zip(&data).filter(|(f, d)| f.proven && d.is_some_and(|d| had.contains(&d))).map(|x| x.0) {
+                f.proven = false;
+                r.verified -= 1;
+                r.note = second::SHARED.into();
+            }
+            had.extend(data.into_iter().flatten());
             for f in r.files.iter().filter(|f| f.proven && !f.sum.is_empty()) {
                 first.entry(f.from.clone()).or_insert_with(|| (f.to.clone(), f.sum.clone()));
             }

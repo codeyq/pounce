@@ -3,6 +3,7 @@
 use super::super::*;
 use super::desc::*;
 use super::row::{CLUSTER, DIAMOND, LINK, label_columns};
+use crate::core::RectExt;
 use crate::theme::*;
 use pn_base::{Rect, hash64};
 
@@ -38,6 +39,16 @@ impl Cols {
         }
     }
 }
+/// What a panel says of its columns itself, so that they are the same in all of its tabs.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct RowGrid {
+    /// Where its names end.
+    pub names: f32,
+    /// The least room for a number with its padding.
+    pub digits: f32,
+    /// What is kept free for a unit.
+    pub unit: f32,
+}
 /// Columns of the rows of one panel at one place.
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct ColsRec {
@@ -59,7 +70,7 @@ impl Ui {
         if d.animatable {
             c.cluster = CLUSTER;
         }
-        if !d.plain {
+        if self.linkable(d, v) {
             c.link = LINK;
         }
         if matches!(d.kind, ParamKind::Float | ParamKind::Int | ParamKind::Angle) {
@@ -68,9 +79,29 @@ impl Ui {
             let digits = w(self, d.smin).max(w(self, d.smax)).max(w(self, v.v[0]));
             c.unit = if d.unit.is_empty() { 0.0 } else { (self.draw.text.width(d.unit, T10) + 3.0).ceil().min(MAX_UNIT) };
             // 56, or 72 where one row needs it (C-25)
-            c.digits = [56.0, 72.0].into_iter().find(|w| digits.ceil() + 12.0 <= *w).unwrap_or(digits.ceil() + 12.0);
+            c.digits = [self.m.grid.map_or(56.0, |g| g.digits), 56.0, 72.0].into_iter().find(|w| digits.ceil() + 12.0 <= *w).unwrap_or(digits.ceil() + 12.0);
+            c.unit = c.unit.max(self.m.grid.map_or(0.0, |g| g.unit));
         }
         c
+    }
+    /// A place for what it is linked to: where a panel has its own columns only of what is linked.
+    fn linkable(&self, d: &ParamDesc, v: &ParamVal) -> bool {
+        !d.plain && (self.m.grid.is_none() || matches!(v.source, Source::Link(_) | Source::Expr(_)))
+    }
+    /// The rows that are built by `f` have the columns of `g`.
+    pub fn rows_in<R>(&mut self, g: RowGrid, f: impl FnOnce(&mut Ui) -> R) -> R {
+        let was = self.m.grid.replace(g);
+        let r = f(self);
+        self.m.grid = was;
+        r
+    }
+    /// Label and value of a row here, the value up to the right padding.
+    pub fn row_columns(&self, r: Rect) -> (Rect, Rect) {
+        let Some(g) = self.m.grid else { return label_columns(r) };
+        let mut b = r.inset2(dim::PAD, 0.0);
+        let l = b.cut_l(g.names.min(b.w * 0.5));
+        b.cut_l(6.0);
+        (l, b)
     }
     /// Columns for a row whose editor and numbers share `w` points.
     pub(crate) fn row_cols(&mut self, r: Rect, w: f32, d: &ParamDesc, v: &ParamVal) -> Cols {
@@ -113,8 +144,8 @@ impl Ui {
                 fit.cluster = DIAMOND;
             }
         }
+        let wish = Cols { digits: own.digits, unit: own.unit, link: if self.linkable(d, v) { fit.link } else { 0.0 }, cluster: fit.cluster };
         let rec = &mut self.m.cols[k];
-        let wish = Cols { digits: own.digits, unit: own.unit, link: if d.plain { 0.0 } else { fit.link }, cluster: fit.cluster };
         rec.next = if rec.next == Cols::default() { wish } else { rec.next.join(wish) };
         // a row without keyframes keeps the column free
         let cluster = if fit.cluster > 0.0 { fit.cluster } else { c.cluster };
@@ -124,7 +155,7 @@ impl Ui {
     pub fn value_column(&self, r: Rect) -> Rect {
         let key = (self.panels_last(), r.x.round() as i32, r.w.round() as i32);
         let c = self.m.cols.iter().find(|c| c.key == key).map(|c| c.cur).unwrap_or_default();
-        let mut b = label_columns(r).1;
+        let mut b = self.row_columns(r).1;
         b.cut_r(c.link + c.cluster);
         b
     }

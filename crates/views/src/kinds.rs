@@ -72,6 +72,7 @@ const WORDS: &[(&str, &[Kind])] = &[
     ("subject effect", &[Kind::Fx]),
     ("subject parameter", &[Kind::Param]),
     ("selected jobs", &[Kind::Job]),
+    ("selected job", &[Kind::Job]),
     ("selected jobs, else what is rendered", &[Kind::Job]),
     ("selected jobs, else what is paused", &[Kind::Job]),
     ("mixer", &[Kind::Bus]),
@@ -133,6 +134,8 @@ pub fn offered(s: &Session, o: &Obj) -> Vec<&'static str> {
                 "template" => !sound && c.is_some_and(|c| matches!(c.kind, ClipKind::Title | ClipKind::Comp)),
                 _ => match *id {
                     "clip.decompose" => group,
+                    // (where the timeline has both eyes, as the commands of a multicam clip where it is one)
+                    "clip.alignEyes" => !sound && s.seq().is_some_and(|q| q.stereo),
                     "clip.stabilize" | "clip.stabilizeRecorded" | "clip.unstabilize" | "clip.splitLayers" | "clip.flipH" | "clip.flipV" | "clip.privacy" | "clip.reframe" | "clip.closeUp" | "lens.straighten" | "lens.profile" | "lens.save" | "mask.ellipse" | "mask.rectangle" | "mask.pen" | "cut.scenes" | "cut.scenesHeld" | "pipeline.show" => !sound,
                     _ => true,
                 },
@@ -140,9 +143,9 @@ pub fn offered(s: &Session, o: &Obj) -> Vec<&'static str> {
         }
         Obj::Media(i) => {
             let video = p.media.get(i).is_some_and(|m| m.info.has_video());
-            let picture = ["media.scenes", "media.sceneSubclips", "media.sceneTimeline", "media.quality", "media.bestFrames", "media.album", "media.transcode", "media.proxies", "media.proxyAttach", "media.proxyRemove"];
+            let picture = ["media.scenes", "media.sceneSubclips", "media.sceneTimeline", "media.quality", "media.bestFrames", "media.look", "media.album", "media.transcode", "media.proxies", "media.proxyAttach", "media.proxyRemove"];
             let sound = p.media.get(i).is_some_and(|m| m.info.has_audio());
-            v.retain(|id| (video || !picture.contains(id)) && (sound || !matches!(*id, "media.renewSound" | "media.listen" | "media.ltc")));
+            v.retain(|id| (video || !picture.contains(id)) && (sound || !matches!(*id, "media.renewSound" | "media.openObjects" | "media.listen" | "media.ltc" | "media.takes")));
         }
         Obj::Bin(i) => {
             if p.bins.iter().any(|b| b.id == *i && b.trash) {
@@ -217,9 +220,19 @@ pub fn never(why: &str) -> bool {
 pub fn menu(ui: &Ui, s: &Session, o: &Obj, name: &str, addr: &str, avail: &dyn Fn(&str) -> Result<(), String>, own: Menu) -> Menu {
     let photo = matches!(o, Obj::Clip(i) if s.photo_of(*i).is_some());
     let avail = |v: &str| if photo && v == "object.removeClose" { Err(String::new()) } else { avail(v).map_err(|why| if never(&why) { String::new() } else { why }) };
-    let mut m = Menu::object(s.noun(o), name, addr, &avail, with_recent(ui, s, o, own));
-    if let Some(i) = m.items.iter_mut().find(|i| photo && i.id == "object.pasteOnto") {
-        i.text = tr("shot.paste").text.into()
+    // (an address is for agents; what a photo is called is its name, and what several chosen photos are called is how many they are: all of it is for all of them)
+    let meant = if photo { crate::photo_grid::meant(s) } else { vec![] };
+    let several = meant.len() > 1 && meant.iter().any(|c| *o == Obj::Clip(c.id));
+    let (noun, name) = if several { ("", crate::photo_parts::photos(meant.len())) } else { (s.noun(o), name.to_string()) };
+    let mut m = Menu::object(noun, &name, if photo { "" } else { addr }, &avail, with_recent(ui, s, o, own));
+    let at = |m: &Menu, id: &str| m.items.iter().position(|i| photo && i.id == id);
+    if let Some(i) = at(&m, "object.pasteOnto") {
+        m.items[i].text = tr("shot.paste").text.into()
+    }
+    // R of a photo is its crop tool; what takes all settings back has a key that nobody presses by mistake (photo.camera, in its commands)
+    if let Some(i) = at(&m, "object.reset") {
+        m.items[i].text = tr("crop.tool").text.into();
+        m.items[i].icon = "crop".into();
     }
     m
 }

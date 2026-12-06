@@ -19,6 +19,8 @@ pub enum Taker {
     Curve,
     Hue,
     Warp,
+    /// A colour of a photo by itself.
+    Point,
 }
 /// What the next click in the viewer names.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -38,6 +40,10 @@ pub enum Aim {
     White,
     Grey,
     Black,
+    /// Lines of a photo that are to stand or lie; until it is put away.
+    Guide,
+    /// What of a photo is sharp.
+    Focus,
 }
 impl Aim {
     /// Command of a picker that balances.
@@ -69,6 +75,8 @@ pub struct Pick {
     /// The stroke that goes on, fractions of the frame, and the one that is finished.
     pub stroke: Vec<Vec2>,
     pub painted: Option<(Aim, Vec<Vec2>)>,
+    /// How hard each point of it was pressed.
+    pub press: Vec<f32>,
     began: bool,
 }
 impl Pick {
@@ -101,17 +109,27 @@ pub fn set_brush(ui: &mut Ui, b: (f32, f32, bool)) {
         ui.persist.set_floats("mask_brush", &[b.0, b.1, b.2 as u32 as f32]);
     }
 }
+/// How hard the pen is pressed at this moment. A finger and a mouse paint with all of the brush.
+pub fn pressed(ui: &Ui) -> f32 {
+    ui.input.pen().map_or(1.0, |p| p.clamp(0.05, 1.0))
+}
+/// As a command takes it: nothing, where it was pressed fully everywhere.
+pub fn pressure(v: &[f32]) -> Option<serde_json::Value> {
+    v.iter().any(|p| *p < 1.0).then(|| serde_json::json!(v.iter().map(|p| (p * 1000.0).round() / 1000.0).collect::<Vec<f32>>()))
+}
 /// A drag with the brush, and the brush at the pointer.
 fn brush(ui: &mut Ui, s: &mut Session, r: Rect, pic: &crate::viewer::picture::Pic, aim: Aim, o: Response) {
     let m = ui.input.mouse;
     if o.pressed {
         s.pick.stroke.clear();
+        s.pick.press.clear();
     }
     if o.pressed || o.held {
         let p = pic.place(m);
         let far = |q: &Vec2| (q.x - p.x).hypot(q.y - p.y) > 0.002;
         if s.pick.stroke.last().is_none_or(far) && s.pick.stroke.len() < pn_model::MaskStroke::POINTS {
             s.pick.stroke.push(p);
+            s.pick.press.push(pressed(ui));
         }
         ui.repaint();
     } else if !s.pick.stroke.is_empty() {
@@ -147,6 +165,13 @@ pub fn in_viewer(ui: &mut Ui, s: &mut Session, area: Rect, pic: &crate::viewer::
     };
     s.pick.hover = (!r.is_empty() && ui.over(r)).then(|| frac(m));
     s.pick.phase = None;
+    if s.pick.aim == Some(Aim::Guide) && !r.is_empty() {
+        if ui.input.take(Mods::NONE, Key::Escape) || crate::photo_guides::on(s).is_none() {
+            s.pick.aim = None;
+            return false;
+        }
+        return crate::photo_guides::in_viewer(ui, s, r, pic);
+    }
     if let (Some(aim), false) = (s.pick.aim, r.is_empty()) {
         let id = ui.make_id("pick.aim");
         let sense = if matches!(aim, Aim::Paint | Aim::Erase) { Sense::CLICK | Sense::DRAG } else { Sense::CLICK };
@@ -173,6 +198,8 @@ pub fn in_viewer(ui: &mut Ui, s: &mut Session, area: Rect, pic: &crate::viewer::
             Aim::White => tr("grade.click_white"),
             Aim::Grey => tr("grade.click_grey"),
             Aim::Black => tr("grade.click_black"),
+            Aim::Guide => tr("guides.hint"),
+            Aim::Focus => tr("photo.lens_blur_press"),
         };
         ui.set_hint(hint.text);
         // colours are looked at pixel by pixel
@@ -186,7 +213,7 @@ pub fn in_viewer(ui: &mut Ui, s: &mut Session, area: Rect, pic: &crate::viewer::
                 ui.draw.rect(rect(p.x - 3.0, p.y - 3.0, 6.0, 6.0), ui.theme.accent);
             }
         }
-        return !matches!(aim, Aim::Subject | Aim::Feature | Aim::Paint | Aim::Erase | Aim::Stamp(_) | Aim::Corner(_));
+        return !matches!(aim, Aim::Subject | Aim::Feature | Aim::Paint | Aim::Erase | Aim::Stamp(_) | Aim::Corner(_) | Aim::Focus);
     }
     if r.is_empty() || !s.pick.active(ui) {
         s.pick.began = false;

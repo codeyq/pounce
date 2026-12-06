@@ -4,7 +4,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
     vec![D {
         name: "media_text", title: "Chapters and subtitles in media", zh: "媒体内的章节与字幕", core: false, ro: false, destr: false, idem: false,
         ops: &["list", "cues", "subtitles", "markers"],
-        desc: "What a file says in words: chapters and subtitle streams of MKV, WebM, MP4 and MOV. op=list(id) both ; cues(id, stream=0) the text of a stream, seconds of the media ; subtitles(id, stream=0) puts them on the subtitle track, markers(id) makes its chapters those of the timeline (markers): at the place of clip (default: the first clip of it on the timeline), else from offset seconds on. Subtitles that are pictures (PGS, VobSub) are listed and cannot be read.",
+        desc: "What a file says in words: chapters and subtitle streams of MKV, WebM, MP4 and MOV, closed captions (CEA-608, CEA-708) of MXF, TS, MP4 and MOV. op=list(id) both ; cues(id, stream=0) the text of a stream, seconds of the media ; subtitles(id, stream=0) puts them on the subtitle track, markers(id) makes its chapters those of the timeline (markers): at the place of clip (default: the first clip of it on the timeline), else from offset seconds on. Subtitles that are pictures (PGS, VobSub) are listed and cannot be read.",
         schema: || obj(json!({"id": st("media id"), "stream": int("Subtitle stream, 0 = first."), "clip": st("Clip of it on the timeline."), "offset": num("Seconds of the timeline where the media begins, instead of a clip."), "limit": int("Most cues to return (default 500)."), "timeline": tl_s()})),
         run,
     }.into()]

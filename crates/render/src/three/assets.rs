@@ -20,6 +20,8 @@ const KEPT: usize = 1536 << 20;
 
 pub struct Loaded {
     pub asset: Asset,
+    /// The variants that are chosen, as they are written (`read::usd::Choice::list`).
+    pub chosen: String,
     /// What of the file, and of those that it names, it was made of.
     pub stamp: u64,
     files: Vec<PathBuf>,
@@ -29,7 +31,7 @@ pub struct Loaded {
     side: u32,
     meshes: Mutex<HashMap<(usize, usize, u64), Arc<Mesh>>>,
 }
-type Kept = Vec<(PathBuf, u64, std::result::Result<Arc<Loaded>, String>)>;
+type Kept = Vec<((PathBuf, String), u64, std::result::Result<Arc<Loaded>, String>)>;
 fn kept() -> &'static Mutex<Kept> {
     static K: OnceLock<Mutex<Kept>> = OnceLock::new();
     K.get_or_init(Default::default)
@@ -46,32 +48,39 @@ fn stamps(files: &[PathBuf]) -> u64 {
 }
 /// A file, read when it was not yet, or is another one now; for a render, what it was when it was first asked for.
 pub fn load(path: &Path) -> Result<Arc<Loaded>> {
-    crate::held::once(|h| &h.models, &path.to_path_buf(), path, || load_now(path))
+    load_chosen(path, "")
 }
-fn load_now(path: &Path) -> Result<Arc<Loaded>> {
+/// The same with the variants that are chosen of it (`read::usd::Choice::list`).
+pub fn load_chosen(path: &Path, chosen: &str) -> Result<Arc<Loaded>> {
+    let key = (path.to_path_buf(), chosen.trim().to_string());
+    crate::held::once(|h| &h.models, &key, path, || load_now(&key))
+}
+fn load_now(key: &(PathBuf, String)) -> Result<Arc<Loaded>> {
+    let (path, chosen) = (key.0.as_path(), key.1.as_str());
     let mut st = stamp(path);
     ensure!(st != 0, "'{}' is not there", path.display());
     {
         let mut k = kept().lock();
-        if let Some(i) = k.iter().position(|x| x.0 == path && x.1 == st && x.2.as_ref().is_ok_and(|l| stamps(&l.files) == l.beside)) {
+        if let Some(i) = k.iter().position(|x| x.0 == *key && x.1 == st && x.2.as_ref().is_ok_and(|l| stamps(&l.files) == l.beside)) {
             let x = k.remove(i);
             k.push(x.clone());
             return x.2.map_err(|e| anyhow!("{e}"));
         }
         // (what cannot be read is not read for every picture)
-        if let Some(e) = k.iter().find(|x| x.0 == path && x.1 == st).and_then(|x| x.2.as_ref().err()) {
+        if let Some(e) = k.iter().find(|x| x.0 == *key && x.1 == st).and_then(|x| x.2.as_ref().err()) {
             bail!("{e}")
         }
     }
+    let pick = read::usd::Choice::list(chosen)?;
     // one that is being written is read again, until it is whole
-    let mut made = read::load(path);
+    let mut made = read::load_chosen(path, &pick);
     for _ in 0..4 {
         let now = stamp(path);
         if now == st || now == 0 {
             break;
         }
         st = now;
-        made = read::load(path)
+        made = read::load_chosen(path, &pick)
     }
     let made = made.map(|asset| {
         let pictures = asset.pictures.iter().map(|_| Default::default()).collect();
@@ -79,12 +88,12 @@ fn load_now(path: &Path) -> Result<Arc<Loaded>> {
         let side = (each as f64).sqrt().clamp(64.0, SIDE as f64) as u32;
         let files = asset.files();
         let beside = stamps(&files);
-        Arc::new(Loaded { asset, stamp: hash64(&beside.to_le_bytes(), st), files, beside, pictures, side, meshes: Default::default() })
+        Arc::new(Loaded { asset, chosen: chosen.into(), stamp: hash64(chosen.as_bytes(), hash64(&beside.to_le_bytes(), st)), files, beside, pictures, side, meshes: Default::default() })
     });
     let made = made.map_err(|e| format!("{e:#}"));
     let mut k = kept().lock();
-    k.retain(|x| x.0 != path);
-    k.push((path.to_path_buf(), st, made.clone()));
+    k.retain(|x| x.0 != *key);
+    k.push((key.clone(), st, made.clone()));
     while k.len() > 1 && (k.len() > MOST || k.iter().filter_map(|x| x.2.as_ref().ok()).map(|l| l.bytes()).sum::<usize>() > KEPT) {
         drop(k.remove(0))
     }
@@ -114,7 +123,7 @@ fn halved(i: &Image) -> Image {
 }
 impl Loaded {
     /// A picture as numbers as they are stored, or as light of sRGB's primaries.
-    fn picture(&self, i: usize, light: bool) -> Option<&Arc<Image>> {
+    pub(crate) fn picture(&self, i: usize, light: bool) -> Option<&Arc<Image>> {
         self.pictures.get(i)?[light as usize]
             .get_or_init(|| {
                 let b = bytes(&self.asset.pictures[i]).ok()?;
@@ -244,7 +253,7 @@ impl Loaded {
     }
 }
 /// The light of a picture in other primaries.
-fn in_light(lit: &Arc<Image>, light: &dyn Fn([f32; 3]) -> [f32; 3]) -> Arc<Image> {
+pub(crate) fn in_light(lit: &Arc<Image>, light: &dyn Fn([f32; 3]) -> [f32; 3]) -> Arc<Image> {
         if light([1.0, 0.0, 0.0]) == [1.0, 0.0, 0.0] {
             return lit.clone();
         }
@@ -269,9 +278,12 @@ fn in_light(lit: &Arc<Image>, light: &dyn Fn([f32; 3]) -> [f32; 3]) -> Arc<Image
         }
         img
 }
-/// What a file holds, in words for whoever imports it: parts, triangles, cameras, lights, seconds, what was left out.
+/// What a file holds, in words for whoever imports it: parts, triangles, cameras, lights, seconds, sets of variants, what was left out.
 pub fn told(path: &Path) -> Result<serde_json::Value> {
-    let l = load(path)?;
+    told_chosen(path, "")
+}
+pub fn told_chosen(path: &Path, chosen: &str) -> Result<serde_json::Value> {
+    let l = load_chosen(path, chosen)?;
     let a = &l.asset;
     let tris: usize = a.meshes.iter().map(|m| m.corners.len() / 3).sum();
     let dots: usize = a.meshes.iter().filter(|m| m.dots).map(|m| m.places.len()).sum();
@@ -280,5 +292,10 @@ pub fn told(path: &Path) -> Result<serde_json::Value> {
         "triangles": tris, "points": dots, "materials": a.surfaces.len(), "pictures": a.pictures.len(), "missing_pictures": l.missing(),
         "cameras": a.parts.iter().filter(|p| p.camera.is_some()).map(|p| p.name.clone()).collect::<Vec<_>>(),
         "lights": a.parts.iter().filter(|p| p.light.is_some()).count(), "seconds": a.length - a.begin, "animated": a.moves(), "notes": a.notes,
+        "variants": variants(a),
     }))
+}
+/// Sets of variants, what they may be and what is chosen.
+pub fn variants(a: &Asset) -> serde_json::Value {
+    serde_json::Value::Array(a.variants.iter().take(200).map(|v| serde_json::json!({"prim": v.prim, "set": v.set, "choices": v.choices, "chosen": v.chosen})).collect())
 }

@@ -310,6 +310,9 @@ pub fn make_compound_with(p: &mut Project, seq: Id, clips: &[Id], name: &str, fo
                     duck::set_named(&mut Arc::make_mut(t).audio, k, Some(ids.get(&of).copied().unwrap_or(of)))
                 }
             }
+            if t.afx.iter().any(|e| duck::fx_key(e).is_some()) {
+                duck::fx_follow(&mut Arc::make_mut(t).afx, &ids)
+            }
         }
         for (tr, mut c) in into(e, &sel, &w)? {
             c.start -= base;

@@ -1,10 +1,11 @@
 //! SubRip, with the tags players understand: <i> <b> <u> <s> <font> and {\an8}.
-use super::rich::{Look, Rich, hex_color, parse_color};
+use super::parts::{Look, Rich, hex_color, parse_color, pieces, report_runs};
 use super::{BOLD, Cue, CueList, clock, no_empty_lines, parse_clock, report_speakers, report_style, set_f, value};
 use crate::notes::Notes;
 use crate::text;
 use pn_base::*;
 use pn_model::ParamSet;
+use pn_model::rich::TextRun;
 
 pub(super) const TAGGED: [&str; 6] = ["weight", "italic", "color", "position", "align", "valign"];
 
@@ -50,7 +51,7 @@ pub(super) fn read(s: &str, list: &mut CueList, notes: &mut Notes) {
             notes.assumed("text after an empty line belongs to the caption above it", format!("line {}", at + 2 + i));
         }
         let mut c = Cue { start: *start, end: *end, ..Default::default() };
-        c.text = markup(&body.join("\n"), &mut c.style, &format!("line {}", at + 1), notes);
+        markup(&body.join("\n"), &mut c, &format!("line {}", at + 1), notes);
         if c.text.trim().is_empty() {
             notes.dropped("captions without text", format!("line {}", at + 1));
             list.leave(format!("line {}", at + 1), "has no text", lines[*at]);
@@ -69,8 +70,8 @@ fn times(l: &str) -> Option<(Time, Time, &str)> {
     let end = b.find(char::is_whitespace).unwrap_or(b.len());
     Some((parse_clock(a)?, parse_clock(&b[..end])?, &b[end..]))
 }
-/// Text without its tags, whose meaning goes to `style`. What is not a known tag is text.
-pub(super) fn markup(s: &str, style: &mut ParamSet, at: &str, notes: &mut Notes) -> String {
+/// Text without its tags, whose meaning goes to the style. What is not a known tag is text.
+fn markup(s: &str, c: &mut Cue, at: &str, notes: &mut Notes) {
     let mut rich = Rich::default();
     let mut stack: Vec<(String, Look)> = vec![];
     let mut look = Look::default();
@@ -82,7 +83,7 @@ pub(super) fn markup(s: &str, style: &mut ParamSet, at: &str, notes: &mut Notes)
         let used = match tag {
             Some(t) if close == '>' => html(t, &mut look, &mut stack),
             Some(t) if t.starts_with('\\') => {
-                override_tags(t, style, at, notes);
+                override_tags(t, &mut c.style, at, notes);
                 true
             }
             _ => false,
@@ -94,7 +95,7 @@ pub(super) fn markup(s: &str, style: &mut ParamSet, at: &str, notes: &mut Notes)
         rest = &rest[i + skip..];
     }
     rich.push(rest, &look);
-    rich.finish(style, at, notes)
+    rich.finish(c)
 }
 fn html(tag: &str, look: &mut Look, stack: &mut Vec<(String, Look)>) -> bool {
     let body = tag.trim().trim_end_matches('/');
@@ -150,6 +151,19 @@ fn override_tags(t: &str, style: &mut ParamSet, at: &str, notes: &mut Notes) {
         }
     }
 }
+/// A part that looks different, in its tags.
+fn piece(t: &str, r: &TextRun) -> String {
+    let mut t = t.to_string();
+    if let Some(c) = &r.color {
+        t = format!("<font color=\"#{}\">{t}</font>", hex_color(c));
+    }
+    for (on, tag) in [(r.weight.is_some_and(|w| w >= BOLD), "b"), (r.italic == Some(true), "i"), (r.underline == Some(true), "u"), (r.strike == Some(true), "s")] {
+        if on {
+            t = format!("<{tag}>{t}</{tag}>");
+        }
+    }
+    t
+}
 /// Numeric keypad placement: 2 is the usual place, bottom center.
 pub(super) fn place(n: u8, style: &mut ParamSet) {
     let (col, row) = ((n - 1) % 3, (n - 1) / 3);
@@ -173,7 +187,9 @@ pub(super) fn keypad(s: &ParamSet) -> Option<u8> {
 pub(super) fn write(list: &CueList, plain: bool, notes: &mut Notes) -> String {
     if plain {
         report_style(list, &[], notes);
+        report_runs(list, &[], notes);
     } else {
+        report_runs(list, &["weight", "italic", "color", "underline", "strike"], notes);
         report_style(list, &TAGGED, notes);
         for (c, look) in list.cues.iter().map(|c| (c, list.look(c))).filter(|(_, l)| !l.is_default("position")) {
             let mut back = ParamSet::default();
@@ -186,7 +202,8 @@ pub(super) fn write(list: &CueList, plain: bool, notes: &mut Notes) -> String {
     report_speakers(list, notes);
     let mut out = String::new();
     for (i, c) in list.cues.iter().enumerate() {
-        let mut text = no_empty_lines(&c.text, notes);
+        let parts = if plain || c.runs.is_empty() { c.text.clone() } else { pieces(c).iter().map(|(t, r)| piece(t, r)).collect() };
+        let mut text = no_empty_lines(&parts, notes);
         if text.contains("-->") {
             notes.approximated("\"-->\" in a caption: written as an arrow", c.start.clock());
             text = text.replace("-->", "→");

@@ -18,7 +18,7 @@ To remove it, delete Pounce.app. Settings, the library and caches are in `~/Libr
 
 ![Edit page: media pool, viewer, inspector and timeline](docs/images/edit-en.jpg)
 
-**Status: in development, before 1.0.** The plan has 707 functions, sorted by how often editors use them. 566 of them are finished (89.2 % when weighted by use) and 90 are partly there. "Finished" means that every sentence of the definition has a test that fails when it is not true. A function that is only partly there can be usable and is not promised. Releases are previews and have not passed all of the project's release checks. Changes by release: [CHANGELOG.md](CHANGELOG.md).
+**Status: in development, before 1.0.** The plan has 707 functions, sorted by how often editors use them. 599 of them are finished (91.8 % when weighted by use) and 78 are partly there. "Finished" means that every sentence of the definition has a test that fails when it is not true. A function that is only partly there can be usable and is not promised. Releases are previews and have not passed all of the project's release checks. Changes by release: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it does
 

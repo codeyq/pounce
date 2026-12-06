@@ -167,7 +167,7 @@ fn a_render_takes_what_is_shown() {
     assert!(said.iter().any(|x| x.contains("2 frames show nothing")), "{said:?}");
     // a graded clip is said
     let c = seq.video[0].clips[0].id;
-    call(&a, "param_set", json!({"targets": [format!("node:{c}/1")], "values": {"saturation": 1.5}}));
+    call(&a, "param_set", json!({"targets": [format!("node:{c}/1")], "values": {"saturation": 50}}));
     let p = a.project();
     let seq = p.seq(p.active_sequence).unwrap().clone();
     let (_, said) = of_render(&p, &seq, &s, (0, 22), rate, 22, 16, &|| false).unwrap();

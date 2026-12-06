@@ -37,13 +37,14 @@ pub const FIELDS: &[(&str, &str)] = &[
     ("field", "name=value of a field of one's own"),
     ("meta", "name=value of what the file says: meta:iso=800, meta:lens=sigma"),
     ("person", "who speaks, by the names of its transcripts, or is seen and was named; yes, no: anybody who is named"),
+    ("seen", "text in its pictures, or a thing in them; yes, no: looked at"),
     ("sound", "what is heard: speech, music, crowd, effects, silence (a quarter of it or most); yes, no: listened to"),
     ("edited", "photo that was developed: yes, no"),
-    ("set", "photos that are developed with it: yes, no, a number"),
+    ("group", "photos that are developed with it: yes, no, a number"),
     ("album", "album that it is in; yes, no"),
 ];
-/// Fields that albums answer (`Around::edited`, `set`, `albums`).
-const ALBUMS: [&str; 3] = ["edited", "set", "album"];
+/// Fields that albums answer (`Around::edited`, `set` as `group:`, `albums`).
+const ALBUMS: [&str; 3] = ["edited", "group", "album"];
 /// Kinds of sound that a search asks for.
 const SOUNDS: [&str; 7] = ["speech", "music", "crowd", "effects", "silence", "yes", "no"];
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -106,7 +107,8 @@ impl Rule {
             _ => (false, tok),
         };
         // (key: and keyword:, cam: and camera:)
-        let named = |k: &str| FIELDS.iter().find(|f| f.0 == k).or_else(|| FIELDS.iter().find(|f| f.1 == k));
+        // (set: is what group: was called before)
+        let named = |k: &str| FIELDS.iter().find(|f| f.0 == if k == "set" { "group" } else { k }).or_else(|| FIELDS.iter().find(|f| f.1 == k));
         let hit = tok.split_once(':').and_then(|(k, v)| Some((named(&k.to_lowercase())?.0, v)));
         Some(match hit {
             Some((field, v)) => {
@@ -245,7 +247,7 @@ pub struct Around<'a> {
     pub albums: &'a str,
 }
 /// Something that can be seen.
-fn seen(c: char) -> bool {
+fn visible(c: char) -> bool {
     !(c.is_whitespace() || c.is_control() || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}'))
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -340,7 +342,7 @@ impl Query {
                 "used" => number() || word(&["yes", "true", "no", "false"]),
                 "kind" => word(&["video", "audio", "sound", "still", "image"]),
                 "offline" | "proxy" | "log" | "edited" => word(&["yes", "no", "1", "0", "true", "false", "是", "否"]),
-                "set" => number() || word(&["yes", "no"]),
+                "group" => number() || word(&["yes", "no"]),
                 "sound" => SOUNDS.iter().any(|s| *s == v),
                 "date" => date_like(v),
                 "meta" => v.contains('='),
@@ -363,7 +365,7 @@ impl Query {
                     let op = OPS.iter().find(|o| o.0 == r.op).map_or(Op::Is, |o| o.1);
                     let value = sys::folded(&r.value);
                     // a field without a value yet does not filter
-                    if !value.chars().any(seen) {
+                    if !value.chars().any(visible) {
                         bare.extend(field.map(|i| FIELDS[i].0));
                         return None;
                     }
@@ -396,6 +398,11 @@ impl Query {
     }
     pub fn is_empty(&self) -> bool {
         self.root.is_empty()
+    }
+    /// The words that a picture may show: plain ones, and those of `seen:`.
+    pub fn sought(&self) -> Vec<&str> {
+        let seen = |t: &&&Term| !t.not && t.field.is_none_or(|f| FIELDS[f].0 == "seen" && !matches!(t.value.as_str(), "yes" | "no"));
+        self.terms().iter().filter(seen).map(|t| t.value.as_str()).collect()
     }
     /// It asks what only albums know: whoever answers finds that out first.
     pub fn asks_albums(&self) -> bool {
@@ -511,6 +518,12 @@ fn camera_names(model: &str) -> Vec<String> {
     v
 }
 pub fn text_of(m: &MediaItem) -> String {
+    text_with(m, "")
+}
+/// Stands between what is written about an item and what is seen in its pictures.
+const SEEN: char = '\u{1}';
+/// With more words that it is found by.
+pub fn text_with(m: &MediaItem, more: &str) -> String {
     let mut s = String::with_capacity(256);
     let mut add = |x: &str| {
         if !x.is_empty() {
@@ -546,10 +559,40 @@ pub fn text_of(m: &MediaItem) -> String {
     for n in camera_names(m.info.camera()) {
         add(&n)
     }
+    s.push_str(more);
+    s.push_str(&seen_in(m));
     match sys::nfc(&s) {
         std::borrow::Cow::Borrowed(_) => s,
         std::borrow::Cow::Owned(t) => t,
     }
+}
+/// What a sight is found by, as `sys::folded` writes it. (Labels are English: a dog is found by 狗 too.)
+pub fn sight_text(kind: seen::What, x: &seen::Sight) -> String {
+    // (hundreds of thousands of them are looked through: letters without accents are folded at once)
+    let mut s = if x.text.is_ascii() { x.text.to_ascii_lowercase() } else { sys::folded(&x.text) };
+    if kind == seen::What::Things {
+        for w in x.text.split(", ").flat_map(pn_vision::words::said) {
+            s.push(' ');
+            s.push_str(w)
+        }
+    }
+    s
+}
+/// What is seen in its pictures, each text once; nothing where nobody looked.
+fn seen_in(m: &MediaItem) -> String {
+    let mut s = String::new();
+    let mut once = std::collections::HashSet::new();
+    for (kind, x) in m.sights() {
+        if !once.insert((kind, x.text.as_str())) {
+            continue;
+        }
+        if s.is_empty() {
+            s.push(SEEN)
+        }
+        s.push_str(&sight_text(kind, x));
+        s.push('\n');
+    }
+    s
 }
 impl Term {
     fn hit(&self, m: &MediaItem, a: &Around) -> bool {
@@ -616,6 +659,13 @@ impl Term {
             "offline" => a.offline == yes(v),
             "proxy" => m.proxy().is_empty() != yes(v),
             "log" => (m.info.has_video() && pn_color::space(m.color_space()).scene_referred()) == yes(v),
+            "seen" => match v {
+                "yes" | "no" => m.seen.iter().any(|s| s.is_of(m)) == yes(v),
+                v => match a.text {
+                    Some(t) => t.split_once(SEEN).is_some_and(|t| t.1.contains(v)),
+                    None => seen_in(m).contains(v),
+                },
+            },
             // kept by `media_analyze op=sound`: "speech 82 %, music 12 %"
             "sound" => match v {
                 "yes" | "no" => !meta("sound.kind").is_empty() == yes(v),
@@ -623,7 +673,7 @@ impl Term {
             },
             "good" => m.good == yes(v),
             "edited" => a.edited == yes(v),
-            "set" => match v {
+            "group" => match v {
                 "yes" | "no" => (a.set > 1) == yes(v),
                 v => num(self.op, a.set as f64, v),
             },

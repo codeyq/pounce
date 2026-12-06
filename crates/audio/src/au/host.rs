@@ -22,8 +22,10 @@ enum Fake {
     Gain { db: Shared },
     /// What it does is no parameter: it is in its state alone.
     Secret { db: Shared },
-    /// Late by 100 frames, which it says.
-    Late { ring: Vec<[f32; 2]>, at: usize },
+    /// Late by 100 frames, which it says; `test:moves` by 300 more after 60 blocks, or by fewer.
+    Late { ring: Vec<[f32; 2]>, at: usize, then: Option<(u32, usize)> },
+    /// A compressor that a second input drives: the sound is as much quieter as that is loud, at once.
+    Keyed,
     Crash { left: u32 },
     Hang { left: u32 },
     Nan,
@@ -36,7 +38,10 @@ impl Fake {
         Some(match id {
             "test:gain" | "test:window_crash" | "test:window_hang" | "test:closes" | "test:slow" | "test:slower" | "test:refuses" => Fake::Gain { db: Default::default() },
             "test:secret" => Fake::Secret { db: Default::default() },
-            "test:late" => Fake::Late { ring: vec![[0.0; 2]; 100], at: 0 },
+            "test:late" => Fake::Late { ring: vec![[0.0; 2]; 100], at: 0, then: None },
+            "test:moves" => Fake::Late { ring: vec![[0.0; 2]; 100], at: 0, then: Some((60, 400)) },
+            "test:moves_less" => Fake::Late { ring: vec![[0.0; 2]; 100], at: 0, then: Some((60, 90)) },
+            "test:keyed" => Fake::Keyed,
             "test:crash" => Fake::Crash { left: 60 },
             "test:crash_at_once" => Fake::Crash { left: 0 },
             "test:hang" => Fake::Hang { left: 60 },
@@ -60,13 +65,21 @@ impl Fake {
         }
         Ok(())
     }
-    fn process(&mut self, l: &mut [f32], r: &mut [f32]) -> Result<()> {
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], key: wire::Key) -> Result<()> {
         match self {
+            Fake::Keyed => {
+                for (v, k) in [l, r].into_iter().zip(key.iter().flatten()) {
+                    v.iter_mut().zip(*k).for_each(|(v, k)| *v *= (1.0 - k.abs()).max(0.0));
+                }
+            }
             Fake::Gain { db } | Fake::Secret { db } => {
                 let g = crate::dsp::math::lin(get(db));
                 l.iter_mut().chain(r).for_each(|v| *v *= g);
             }
-            Fake::Late { ring, at } => {
+            Fake::Late { ring, at, then } => {
+                if let Some((left, _)) = then {
+                    *left = left.saturating_sub(1)
+                }
                 for (a, b) in l.iter_mut().zip(r) {
                     let x = std::mem::replace(&mut ring[*at], [*a, *b]);
                     (*a, *b) = (x[0], x[1]);
@@ -132,8 +145,8 @@ impl Plug {
     }
     fn says(&self) -> Opened {
         match self {
-            Plug::Real(u) => Opened { latency: u.latency(), tail: u.tail(), params: u.params(), presets: u.presets(), instrument: false },
-            Plug::Fake(f) => Opened { latency: if matches!(f, Fake::Late { .. }) { 100.0 / 48000.0 } else { 0.0 }, tail: 0.0, params: f.params(), presets: vec![], instrument: false },
+            Plug::Real(u) => Opened { latency: u.latency(), tail: u.tail(), params: u.params(), presets: u.presets(), instrument: false, keyed: u.keyed() },
+            Plug::Fake(f) => Opened { latency: if let Fake::Late { ring, .. } = f { ring.len() as f64 / 48000.0 } else { 0.0 }, params: f.params(), keyed: matches!(f, Fake::Keyed), ..Default::default() },
         }
     }
     fn set(&mut self, id: u32, v: f32) {
@@ -143,16 +156,40 @@ impl Plug {
             Plug::Fake(_) => {}
         }
     }
-    fn process(&mut self, l: &mut [f32], r: &mut [f32]) -> Result<()> {
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], key: wire::Key) -> Result<()> {
         match self {
-            Plug::Real(u) => u.process(l, r),
-            Plug::Fake(f) => f.process(l, r),
+            Plug::Real(u) => u.process_keyed(l, r, key),
+            Plug::Fake(f) => f.process(l, r, key),
+        }
+    }
+    /// It is late by another number of frames than it said before.
+    fn moves(&self) -> bool {
+        match self {
+            Plug::Real(u) => u.moves(),
+            Plug::Fake(Fake::Late { then: Some((0, _)), .. }) => true,
+            Plug::Fake(_) => false,
+        }
+    }
+    /// Takes that up: frames.
+    fn late(&mut self, rate: u32) -> u32 {
+        match self {
+            Plug::Real(u) => {
+                u.reset();
+                (u.latency() * rate as f64).round() as u32
+            }
+            Plug::Fake(Fake::Late { ring, at, then }) => {
+                if let Some((0, n)) = then.take_if(|t| t.0 == 0) {
+                    (*ring, *at) = (vec![[0.0; 2]; n], 0)
+                }
+                ring.len() as u32
+            }
+            Plug::Fake(_) => 0,
         }
     }
     fn reset(&mut self) {
         match self {
             Plug::Real(u) => u.reset(),
-            Plug::Fake(Fake::Late { ring, at }) => {
+            Plug::Fake(Fake::Late { ring, at, .. }) => {
                 ring.fill([0.0; 2]);
                 *at = 0;
             }
@@ -379,8 +416,9 @@ fn beside(id: &str, rate: u32, seat: &Seat, before: &[u8]) -> Option<Vec<u8>> {
 }
 fn serve(mut s: UnixStream, open: &mut dyn FnMut(&str, u32, &[u8]) -> Result<Plug>) -> Result<()> {
     let (mut buf, mut out) = (vec![], Vec::with_capacity(8 * wire::HOP));
-    let (mut events, mut l, mut r): (Vec<Event>, Vec<f32>, Vec<f32>) = (vec![], vec![], vec![]);
+    let (mut events, mut l, mut r, mut k): (Vec<Event>, Vec<f32>, Vec<f32>, [Vec<f32>; 2]) = Default::default();
     let mut plug: Option<Plug> = None;
+    let mut at_rate = 48000;
     loop {
         let Ok(kind) = wire::receive(&mut s, &mut buf) else { return Ok(()) };
         let mut answer = || -> Result<()> {
@@ -393,11 +431,11 @@ fn serve(mut s: UnixStream, open: &mut dyn FnMut(&str, u32, &[u8]) -> Result<Plu
                     ensure!(buf.len() >= 8 + n, "short message");
                     let p = open(std::str::from_utf8(&buf[8..8 + n])?, rate, &buf[8 + n..])?;
                     out.extend(serde_json::to_vec(&p.opened())?);
-                    plug = Some(p);
+                    (plug, at_rate) = (Some(p), rate);
                 }
                 wire::PROCESS => {
                     let p = plug.as_mut().context("nothing is open")?;
-                    wire::unpack(&buf, &mut events, &mut l, &mut r)?;
+                    wire::unpack(&buf, &mut events, &mut l, &mut r, &mut k)?;
                     let n = l.len();
                     ensure!(n > 0 && n <= wire::HOP, "bad block");
                     let (mut at, mut e) = (0, 0);
@@ -407,14 +445,19 @@ fn serve(mut s: UnixStream, open: &mut dyn FnMut(&str, u32, &[u8]) -> Result<Plu
                             e += 1;
                         }
                         let end = events.get(e).map_or(n, |x| (x.frame as usize).clamp(at + 1, n));
-                        p.process(&mut l[at..end], &mut r[at..end])?;
+                        let key = (!k[0].is_empty()).then(|| [&k[0][at..end], &k[1][at..end]]);
+                        p.process(&mut l[at..end], &mut r[at..end], key)?;
                         at = end;
                     }
                     for v in l.iter().chain(&r) {
                         out.extend((if v.is_finite() { *v } else { 0.0 }).to_le_bytes());
                     }
                     ensure!(l.iter().chain(&r).all(|v| v.is_finite()), "it produces numbers that are none");
+                    if p.moves() {
+                        out.extend([0; 4]);
+                    }
                 }
+                wire::LATE => out.extend(plug.as_mut().context("nothing is open")?.late(at_rate).to_le_bytes()),
                 wire::INFO => out.extend(serde_json::to_vec(&plug.as_ref().context("nothing is open")?.opened())?),
                 wire::RESET => plug.as_mut().context("nothing is open")?.reset(),
                 wire::STATE => out = plug.as_ref().context("nothing is open")?.state()?,

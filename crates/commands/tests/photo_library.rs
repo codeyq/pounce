@@ -70,7 +70,7 @@ fn settings_go_to_other_photos_and_their_sets() {
     d.f.call("photo", json!({"op": "group", "album": "A"}));
     let was = d.out("was");
     // what each would be by itself
-    let look = json!({"exposure": 0.7, "saturation": 0.5, "clarity": 60});
+    let look = json!({"exposure": 0.7, "saturation": -50, "clarity": 60});
     d.f.call("photo", json!({"op": "edit", "album": "A", "values": look}));
     let all = d.out("all");
     d.f.undo();
@@ -136,7 +136,7 @@ fn photos_go_back_to_how_they_came_in() {
     d.f.call("photo", json!({"op": "group", "album": "A"}));
     let was = d.out("was");
     d.f.call("photo", json!({"op": "edit", "album": "A", "values": {"exposure": 0.5, "grain": 50, "highlights": 30}}));
-    d.f.call("photo", json!({"op": "edit", "ids": [clips[1]], "alone": true, "values": {"contrast": 1.3}}));
+    d.f.call("photo", json!({"op": "edit", "ids": [clips[1]], "alone": true, "values": {"contrast": 30}}));
     d.f.call("photo", json!({"op": "edit", "ids": [clips[1]], "values": {"straighten": 5}}));
     let before = state(&d);
     d.f.call("photo", json!({"op": "reset", "ids": [clips[1]], "what": ["frame"]}));
@@ -160,7 +160,7 @@ fn before_is_how_it_came_in() {
     d.f.call("photo", json!({"op": "group", "album": "A"}));
     let was = d.out("was");
     d.f.call("photo", json!({"op": "edit", "ids": [clips[1]], "values": {"exposure": 1.0, "clarity": 50}}));
-    d.f.call("photo", json!({"op": "edit", "ids": [clips[1]], "alone": true, "values": {"saturation": 0.2}}));
+    d.f.call("photo", json!({"op": "edit", "ids": [clips[1]], "alone": true, "values": {"saturation": -80}}));
     d.f.call("photo", json!({"op": "edit", "ids": [clips[1]], "values": {"crop": [0.0, 0.0, 0.5, 1.0]}}));
     let p = d.f.app.project();
     let id = pn_commands::id_of(&json!(clips[1])).unwrap();
@@ -283,4 +283,25 @@ fn what_is_here_is_not_taken_twice() {
     let o = d.f.call("photo", json!({"op": "incoming", "folder": d.dir.join("CARD")}));
     assert_eq!((&o["new_count"], &o["here_count"]), (&json!(1), &json!(2)), "{o}");
     assert!(o["new"][0].as_str().unwrap().ends_with("DSC_0000.jpg"), "the same name, another photo: {o}");
+}
+/// What is on a card and nowhere else is not here, also when somebody looked at it from the card; nor is a photo whose copy is gone. In a folder of a disk that stays it is.
+#[test]
+fn what_is_on_the_card_alone_is_not_here() {
+    let d = desk("card alone");
+    d.photo("DSC_0000.jpg", USUAL);
+    let card = d.dir.join("CARD/DCIM/100NIKON");
+    std::fs::create_dir_all(&card).unwrap();
+    pn_base::sys::pretend_volume(&d.dir.join("CARD"), Some("a card"));
+    std::fs::create_dir_all(d.dir.join("folder")).unwrap();
+    std::fs::copy(d.dir.join("DSC_0000.jpg"), card.join("DSC_0101.jpg")).unwrap();
+    std::fs::copy(d.dir.join("DSC_0000.jpg"), d.dir.join("folder/a.jpg")).unwrap();
+    std::fs::remove_file(d.dir.join("DSC_0000.jpg")).unwrap();
+    let here = |f: &str| d.f.call("photo", json!({"op": "incoming", "folder": d.dir.join(f)}))["here_count"].as_u64().unwrap();
+    assert_eq!((here("CARD"), here("folder")), (0, 0));
+    d.f.call("media_import", json!({"paths": [card.join("DSC_0101.jpg")]}));
+    assert_eq!((here("CARD"), here("CARD/DCIM/100NIKON"), here("folder")), (0, 0, 0), "only the card has it");
+    d.f.call("media_import", json!({"paths": [d.dir.join("folder/a.jpg")]}));
+    assert_eq!((here("CARD"), here("CARD/DCIM/100NIKON"), here("folder")), (1, 1, 1));
+    std::fs::remove_file(d.dir.join("folder/a.jpg")).unwrap();
+    assert_eq!(here("CARD"), 0, "its copy is gone");
 }

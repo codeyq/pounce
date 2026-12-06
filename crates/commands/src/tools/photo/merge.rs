@@ -40,6 +40,10 @@ impl Plan1 {
     pub fn of_one(x: Photo) -> Plan1 {
         Plan1 { photos: vec![x], kind: Kind::Noise, each: 1, end: "NR" }
     }
+    /// One with more pixels.
+    pub fn larger(x: Photo) -> Plan1 {
+        Plan1 { end: "2x", ..Plan1::of_one(x) }
+    }
 }
 pub(super) fn item(p: &Project, x: &Photo) -> Result<Arc<MediaItem>> {
     let m = p.media.get(&x.1.media).cloned().with_context(|| format!("media:{}", x.1.media))?;
@@ -58,9 +62,24 @@ fn by_time(p: &Project, list: &mut [Photo]) {
         (t.is_none(), t, m.map(|m| m.name.clone()), x.1.id)
     })
 }
-/// What was merged of others: its file says so.
+/// What was merged of others: its file says so. (An enlarged picture is one as this program exports it, with a name of its own.)
 pub fn made(m: &MediaItem) -> bool {
-    m.info.meta.get("encoder").is_some_and(|e| e == pn_media::MERGED)
+    m.info.meta.get("encoder").is_some_and(|e| e == pn_media::MERGED || e == "Pounce" && m.path.ends_with(".tif") && m.path.contains("-2x"))
+}
+/// A finished picture that becomes larger stays one: its white is white, and its colours are those that it has.
+fn stays(f: &Plan1, like: &MediaItem) -> bool {
+    f.end == "2x" && !like.is_raw_photo()
+}
+/// Light of a picture in the codes of its colour space.
+fn codes(l: &Light, space: &str) -> pn_media::Image {
+    let s = pn_color::space(space);
+    let m = pn_color::Gamut::Rec2020.to(s.gamut).0.map(|v| v as f32);
+    let px = l.px.par_iter().map(|p| {
+        let [r, g, b] = p.map(|v| v.to_f32());
+        let c = [0, 3, 6].map(|k| s.tf.encode((m[k] * r + m[k + 1] * g + m[k + 2] * b).clamp(0.0, 1.0) as f64) as f32);
+        [c[0], c[1], c[2], 1.0]
+    });
+    pn_media::Image { w: l.w as u32, h: l.h as u32, px: px.collect(), color_space: space.into() }
 }
 /// Stops of light that the camera let in, of camera RAW that was not merged of others.
 pub fn stops(m: &MediaItem) -> Option<f64> {
@@ -123,7 +142,7 @@ pub(super) fn bare(m: &MediaItem) -> Result<Light> {
     Ok(turned(pn_media::light(std::path::Path::new(&m.path), &d).with_context(|| format!("'{}'", m.name))?, m.decode.turn))
 }
 /// As it was turned by hand.
-fn turned(l: Light, turn: u16) -> Light {
+pub(super) fn turned(l: Light, turn: u16) -> Light {
     let (w, h) = (l.w, l.h);
     let (nw, at): (usize, Box<dyn Fn(usize, usize) -> usize + Sync>) = match turn % 360 {
         90 => (h, Box::new(move |x, y| (h - 1 - x) * w + y)),
@@ -143,7 +162,7 @@ pub(super) struct Made {
 }
 /// As the camera showed light: of the photo that the others agree with.
 pub(super) fn shown(l: &Light, m: &MediaItem, like: &Light) -> pn_media::Image {
-    let i = pn_media::preview(std::path::Path::new(&m.path), 1200).ok().filter(|_| m.is_raw_photo() && m.decode.turn == 0);
+    let i = pn_media::preview(std::path::Path::new(&m.path), 1200).ok().filter(|_| m.decode.turn == 0);
     pn_media::at_a_glance(l, i.as_ref().map(|i| (like, i)))
 }
 /// `white`: the white balance that it gets, where it is one of several.
@@ -290,7 +309,7 @@ pub(super) fn merge(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
 pub(super) type Told<'a> = &'a dyn Fn(f64, &str);
 /// Makes a file of each, and puts it at the head of the set that it is made of.
 pub(super) fn each(app: &App, c: &Ctx, a: &Args, p0: &Project, found: &[Plan1], label: &str, make: &dyn Fn(&Plan1, Told) -> Result<Made>) -> Result<Out> {
-    let what = |f: &Plan1| if f.end == "NR" { "denoise" } else { f.kind.id() };
+    let what = |f: &Plan1| match f.end { "NR" => "denoise", "2x" => "enlarge", _ => f.kind.id() };
     if app.rehearsing(a) {
         let rows: Vec<Value> = found.iter().map(|f| json!({"kind": what(f), "photos": f.photos.iter().map(|x| cid(x.1.id)).collect::<Vec<_>>()})).collect();
         return Ok(json!({"dry_run": true, "merges": rows}).into());
@@ -309,14 +328,35 @@ pub(super) fn each(app: &App, c: &Ctx, a: &Args, p0: &Project, found: &[Plan1], 
         done(1.0, "writing");
         let like = item(p0, &f.photos[m.of])?;
         let says = pn_media::says(std::path::Path::new(&like.path)).unwrap_or_default();
-        let bytes = pn_media::dng(&m.light, &Dng { says, what: format!("{} of {} photos", f.end, f.photos.len()), preview: Some(m.preview) })?;
         let size = [m.light.w, m.light.h];
         let new = !file.exists();
-        crate::files::put(app, a, file, &bytes)?;
-        drop(bytes);
+        let picture = stays(f, &like);
+        if picture {
+            let said = pn_media::Said { from: Some(PathBuf::from(&like.path)), place: true, ..Default::default() };
+            let b = pn_media::encode_said(codes(&m.light, &like.info.color_space), pn_media::ImageFormat::Tiff16, 1.0, Some(&said), None)?;
+            crate::files::put_by(app, a, file, |write| write(&b))?
+        } else {
+            let d = Dng { says, what: format!("{} of {} photos", f.end, f.photos.len()), preview: Some(m.preview) };
+            crate::files::put_by(app, a, file, |write| pn_media::dng_to(&m.light, &d, write))?
+        }
+        // (one of a hundred megapixels is a gigabyte, and the new photo is developed next)
+        drop(m.light);
         names::note(p0, &f.photos[reference(p0, f)?], file);
         crate::files::remember(app, file);
-        let there = pn_engine::import::item(file).with_context(|| format!("{} cannot be read again", file.display())).and_then(|i| app.mutate(a, label, |p| put(p, f, m.of, i.clone())));
+        // (what was made of finished pictures begins as they look: nobody developed them)
+        let there = pn_engine::import::item(file).with_context(|| format!("{} cannot be read again", file.display())).and_then(|mut i| {
+            if picture {
+                i.color_space_override = like.color_space_override.clone()
+            }
+            let begins = if picture || like.is_raw_photo() { None } else { as_before(app, p0, f, m.of, &i) };
+            app.mutate(a, label, |p| {
+                let made = put(p, f, m.of, i.clone())?;
+                if let Some(e) = &begins {
+                    sets::labelled(p, f.photos[m.of].0.id, made.0, sets::START, |n| e.like.put(n))?
+                }
+                Ok(made)
+            })
+        });
         // (what is in no album is nobody's photo)
         let (made, info) = there.inspect_err(|_| if new { let _ = std::fs::remove_file(file); })?;
         parts::find(app, c, &[(f.photos[m.of].0.id, made.0)]);
@@ -327,6 +367,15 @@ pub(super) fn each(app: &App, c: &Ctx, a: &Args, p0: &Project, found: &[Plan1], 
         last = info
     }
     Ok(with(last, json!({"merged": rows})).into())
+}
+/// What makes a new photo look like the picture in its file.
+fn as_before(app: &App, p0: &Project, f: &Plan1, of: usize, new: &MediaItem) -> Option<like::Fitted> {
+    let mut p = p0.clone();
+    let made = put(&mut p, f, of, new.clone()).ok()?;
+    let s = p.seq(f.photos[of].0.id)?.clone();
+    let x = (s.clone(), s.video.iter().flat_map(|t| &t.clips).find(|c| c.id == made.0)?.clone());
+    let m = p.media.get(&made.1)?.clone();
+    sets::begins(app, &p, &x, &m).map_err(|e| logw!("photo", "{e:#}")).ok()
 }
 /// Beside the photo that the others agree with, or in `folder`.
 fn name(p: &Project, a: &Args, f: &Plan1, taken: &mut std::collections::HashSet<PathBuf>) -> Result<PathBuf> {
@@ -341,8 +390,9 @@ fn name(p: &Project, a: &Args, f: &Plan1, taken: &mut std::collections::HashSet<
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     // (what is replaced was made of this photo, and not of another one of its name)
     let again = a.bool("overwrite") == Some(true);
+    let kind = if stays(f, &m) { "tif" } else { "dng" };
     let free = |f: &PathBuf| !taken.contains(f) && (!f.exists() || again && !names::of_another(p, x, f));
-    let f = (1..1000).map(|n| dir.join(if n == 1 { format!("{stem}-{}.dng", f.end) } else { format!("{stem}-{}-{n}.dng", f.end) })).find(free).context("no free name")?;
+    let f = (1..1000).map(|n| dir.join(if n == 1 { format!("{stem}-{}.{kind}", f.end) } else { format!("{stem}-{}-{n}.{kind}", f.end) })).find(free).context("no free name")?;
     taken.insert(f.clone());
     Ok(f)
 }

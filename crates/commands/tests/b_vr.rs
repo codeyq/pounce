@@ -229,7 +229,7 @@ fn files_say_it() {
     let dir = std::env::temp_dir().join(format!("pn-vr-files-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let frames: Vec<Vec<u8>> = (0..3).map(|_| recorded::grey((64, 32), |_, _| 0.5)).collect();
-    for (name, entry, track, want) in [("v2", pn_demux::around::equirect(), vec![], "equirect"), ("v1", vec![], pn_demux::around::equirect_uuid(), "equirect"), ("none", vec![], vec![], "")] {
+    for (name, entry, track, want) in [("v2", pn_demux::around::equirect(false, 0), vec![], "equirect"), ("v1", vec![], pn_demux::around::equirect_uuid(), "equirect"), ("none", vec![], vec![], "")] {
         let p = dir.join(format!("{name}.mov"));
         recorded::Movie { size: (64, 32), entry, track, ..Default::default() }.write(&p, &frames);
         let i = pn_media::probe(&p).unwrap();

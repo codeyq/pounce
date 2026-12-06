@@ -259,9 +259,9 @@ impl Files {
     fn entries(&mut self, s: &Session, cat: &Catalog, l: &Arc<Listing>) -> (Arc<Vec<Entry>>, Arc<Vec<Obj>>) {
         let t = &self.tools;
         let mut h = StableHasher::default();
-        (Arc::as_ptr(l) as usize, &t.search, &t.sort, t.kind, t.fresh).hash(&mut h);
+        (crate::number::number(l), &t.search, &t.sort, t.kind, t.fresh).hash(&mut h);
         if t.fresh {
-            (Arc::as_ptr(&cat.by_path) as usize).hash(&mut h);
+            (crate::number::number(&cat.by_path)).hash(&mut h);
         }
         let key = h.finish();
         if let Some(c) = self.list.as_ref().filter(|c| c.key == key) {
@@ -697,7 +697,7 @@ fn file_card(ui: &mut Ui, s: &mut Session, cat: &Catalog, e: &Entry, r: Rect, it
         ui.tooltip(&it.resp, &e.name, None, Some(why));
     }
     if cat.by_path.contains_key(&*e.path) {
-        card::mark(ui, b.r() - 20.0, b.y + 4.0, "check", "", t.ok);
+        card::mark(ui, b.r() - 20.0, b.y + 4.0, "check", "", t.picture().ok);
     }
     let pro = it.lit || ui.over_free(r);
     let mut c = f.inset2(6.0, 0.0);

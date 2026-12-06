@@ -162,7 +162,7 @@ impl<'a> Ruler<'a> {
             }
         }
         if let Some(h) = self.head.filter(|_| ppf >= 8.0) {
-            ui.draw.rect(rect(x(h as f64), r.b() - 3.0, ppf as f32, 3.0), Color::white(0.10));
+            ui.draw.rect(rect(x(h as f64), r.b() - 3.0, ppf as f32, 3.0), t.lift(0.10));
         }
         // The axis itself.
         let o = ui.interact(r, id, Sense::CLICK | Sense::DRAG);
@@ -393,8 +393,8 @@ impl Ui {
         let radius = if state == HeadState::Idle { 5.0 } else { 6.0 };
         self.overlay(|ui| {
             ui.draw.push_clip(body);
-            ui.draw.rect(rect(x - hair, body.y, hair, body.h), Color::black(0.5));
-            ui.draw.rect(rect(x + 1.0, body.y, hair, body.h), Color::black(0.5));
+            ui.draw.rect(rect(x - hair, body.y, hair, body.h), t.casing);
+            ui.draw.rect(rect(x + 1.0, body.y, hair, body.h), t.casing);
             ui.draw.rect(rect(x, body.y, 1.0, body.h), c);
             ui.draw.pop_clip();
             // whole at the first frame of the view, over what stands at the left
@@ -562,7 +562,7 @@ impl Overview<'_> {
         }
         if !all {
             let hair = ui.draw.hair();
-            ui.draw.boxed(win, &crate::render::BoxStyle::new(Color::white(0.06)).border(hair, t.line_strong));
+            ui.draw.boxed(win, &crate::render::BoxStyle::new(t.lift(0.06)).border(hair, t.line_strong));
         }
         for hx in [win.x, win.r() - 5.0] {
             ui.draw.rect(rect(hx, r.y, 5.0, r.h), t.text_3);

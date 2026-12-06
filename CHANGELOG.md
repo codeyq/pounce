@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.5.0 (preview) — 2026-12-06
+
+- New for photos: masks of skin, hair, clothes and sky; edits, looks and menus act on all chosen photos; photos shot into a watched folder come into the album; photos, albums and edits come in from Lightroom catalogues; a photo in a film follows its edit; HDR, lens blur, and faster export of JPEG and TIFF. 照片新增：皮肤、头发、衣服和天空蒙版；调整、风格和菜单作用于所有选中的照片；拍进监视文件夹的照片自动进相册；可从 Lightroom 目录导入照片、相册和调整；放进影片的照片随调整更新；HDR、镜头虚化，JPEG 和 TIFF 导出更快。
+- New: one render queue for films and photos, also on other Macs of a shared folder; content credentials (C2PA) that say what an AI did; encrypted cinema packages with key messages; title, text and cover prepared for YouTube, Bilibili, Vimeo and TikTok; review comments through a shared folder. 新增：影片和照片共用一个渲染队列，也可以让共享文件夹里的其他 Mac 渲染；说明 AI 做了什么的内容凭证（C2PA）；加密影院包和密钥；为 YouTube、哔哩哔哩、Vimeo 和 TikTok 准备标题、简介和封面；通过共享文件夹交换审阅批注。
+- New: remote monitoring in a browser of the local network, SRT output, capture devices and live grading; stereo pairs and VR180; USD scenes; AI noise reduction of video, search by text and objects in the picture, repair and separation of sound, broadcast subtitles, ACES, Dolby Vision 8.4 and a light theme. 新增：在局域网浏览器里远程监看、SRT 推流、采集设备和实时调色；立体双眼和 VR180；USD 场景；视频 AI 降噪，按画面里的文字和物体找素材，修复和分离声音，广播字幕，ACES，杜比视界 8.4，浅色主题。
+- Changed: contrast and saturation are one number (0 is as shot), also in expressions, macros and controls; projects of 0.4 open as they looked, and what 0.5 saves, copies or shares opens in 0.4 as 0.5 shows it. Fixed: recordings could be lost on a full disk or when quitting; copies of a card were called verified twice when both places were one folder or on the card itself (check copies made with 0.4.0 before you erase a card); recordings of a day longer than twelve hours were a day apart when synced by timecode. 变更：对比度和饱和度改为一个数（0 为原样），表达式、宏和控制设备里也一样；0.4 的工程打开后与原来一样，0.5 保存、拷贝或共享的内容在 0.4 中与 0.5 显示的一样。修正：磁盘满了或退出时录制可能丢失；存储卡拷到同一文件夹的两处或拷到卡自己上，也会算成两份已校验（用 0.4.0 拷的，清空存储卡之前请先检查）；一天拍摄超过十二小时，按时间码同步时会错开一天。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.4.0 (preview) — 2026-12-04
 
 - New: a page for photos: albums, developing camera RAW and other photos, masks, repairs, bursts developed as one, HDR and panoramas out of several photos, noise reduction, export with presets. 新增照片页：相册，相机 RAW 和其他照片的调整，蒙版，修复，连拍一起调整，多张合成 HDR 和全景，降噪，按预设导出。

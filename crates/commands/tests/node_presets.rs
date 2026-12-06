@@ -41,7 +41,7 @@ fn windows_and_zones_go_to_another_project() {
     let b = empty("node-presets-b");
     let (d, m) = film(&b, [1280, 720]);
     let to = format!("node:{d}/{m}");
-    b.ok("param_set", json!({"target": to, "values": {"exposure": 1.0, "saturation": 1.0}}));
+    b.ok("param_set", json!({"target": to, "values": {"exposure": 1.0, "saturation": 0}}));
     b.ok("grade_node", json!({"op": "preset_apply", "node": to, "name": "Two windows"}));
     b.ok("grade_node", json!({"op": "preset_apply", "targets": [to], "name": "My zones"}));
     assert!(far(&picture(&b, 0.5), &want) < 2e-3, "{}", far(&picture(&b, 0.5), &want));

@@ -1,5 +1,5 @@
 //! Advanced SubStation Alpha (and SSA v4 on reading). A play resolution 1080 lines high makes its pixels Pounce's points.
-use super::rich::{Look, Rich};
+use super::parts::{pieces, report_runs, Look, Rich};
 use super::{BOLD, Cue, CueList, parse_clock, set, set_f, state, value};
 use crate::notes::Notes;
 use crate::text;
@@ -103,12 +103,11 @@ pub(super) fn read(s: &str, list: &mut CueList, notes: &mut Notes) -> Result<()>
             notes.dropped("scroll and banner effects", &at);
         }
         let margins: [f32; 3] = ["marginl", "marginr", "marginv"].map(|k| e.get(k).and_then(|m| m.trim().parse().ok()).unwrap_or(0.0));
-        if let Some(text) = dialogue(e.get("text").map_or("", |t| t), &mut c, own, margins, canvas, &at, notes) {
+        if dialogue(e.get("text").map_or("", |t| t), &mut c, own, margins, canvas, &at, notes).is_some() {
             // what the named style has on top of the track's
             let mut s = own.params.clone();
             s.merge(&c.style);
             c.style = difference(&list.style, &s);
-            c.text = text;
             list.cues.push(c);
         }
     }
@@ -233,7 +232,7 @@ fn anchor(p: &mut ParamSet, n: u8, m: [f32; 3], canvas: Canvas) {
     set_f(p, "max_width", if (width - usual).abs() * canvas.w <= 1.01 { usual } else { width });
 }
 /// Text of a dialogue line; its override tags go to the cue's style. None = nothing to show.
-fn dialogue(raw: &str, c: &mut Cue, own: &Style, margins: [f32; 3], canvas: Canvas, at: &str, notes: &mut Notes) -> Option<String> {
+fn dialogue(raw: &str, c: &mut Cue, own: &Style, margins: [f32; 3], canvas: Canvas, at: &str, notes: &mut Notes) -> Option<()> {
     let mut rich = Rich::default();
     let (mut n, mut pos) = (own.place, None);
     // a caption's own switches count against its style
@@ -255,11 +254,13 @@ fn dialogue(raw: &str, c: &mut Cue, own: &Style, margins: [f32; 3], canvas: Canv
         rest = &rest[i + t.len() + 2..];
     }
     rich.push(&plain(rest), &look);
-    let mut over = ParamSet::default();
+    let mut own_look = Cue::default();
     // what the style has and the whole caption switches off
     let off = |on: bool, f: fn(&Look) -> bool| on && !rich.any(f);
     let (light, upright) = (off(base.bold, |l| l.bold), off(base.italic, |l| l.italic));
-    let text = rich.finish(&mut over, at, notes);
+    rich.over(&base, &mut own_look);
+    let mut over = own_look.style;
+    (c.text, c.runs) = (own_look.text, own_look.runs);
     // the weight of the style stays what it is
     if base.bold {
         over.reset("weight");
@@ -271,7 +272,7 @@ fn dialogue(raw: &str, c: &mut Cue, own: &Style, margins: [f32; 3], canvas: Canv
     if upright {
         state(&mut c.style, "italic", [0.0; 4]);
     }
-    if text.trim().is_empty() {
+    if c.text.trim().is_empty() {
         notes.dropped("captions without text", at);
         return None;
     }
@@ -285,7 +286,7 @@ fn dialogue(raw: &str, c: &mut Cue, own: &Style, margins: [f32; 3], canvas: Canv
         set_f(&mut c.style, "valign", 2.0 - ((n - 1) / 3) as f32);
         set(&mut c.style, "position", [x / canvas.w, y / canvas.h, 0.0, 0.0]);
     }
-    Some(text)
+    Some(())
 }
 fn plain(s: &str) -> String {
     s.replace("\\N", "\n")
@@ -329,6 +330,10 @@ fn tags(
         }
     } else if let Some(v) = starts("fn") {
         look.font = Some(v.trim().to_string()).filter(|f| !f.is_empty() && f != NO_FONT);
+    } else if t == "fs" {
+        look.size = None;
+    } else if t == "c" || t == "1c" {
+        look.color = None;
     } else if let Some(v) = starts("fsp").and_then(number) {
         let size = value(&c.style, "size")[0].max(1.0);
         set_f(&mut c.style, "tracking", canvas.pt(v) / size * 1000.0);
@@ -411,6 +416,7 @@ pub(super) fn write(list: &CueList, notes: &mut Notes) -> String {
     let (w, h) = (list.size.0.max(1) as f64 * 1080.0 / list.size.1.max(1) as f64, 1080.0);
     let w = w.round();
     super::report_style(list, &[&CARRIED[..], &["shadow_blur", "box_radius"]].concat(), notes);
+    report_runs(list, &["weight", "italic", "color", "underline", "strike", "size", "font"], notes);
     let mut styles: Vec<ParamSet> = vec![style_key(&list.style)];
     let mut events = String::new();
     for c in &list.cues {
@@ -436,7 +442,8 @@ pub(super) fn write(list: &CueList, notes: &mut Notes) -> String {
         if a > 0.0 || b > 0.0 {
             tags.push_str(&format!("\\fad({a},{b})"));
         }
-        let mut text = c.text.replace('\\', &format!("\\{JOINER}")).replace('{', "\\{").replace('}', "\\}").replace('\n', "\\N");
+        let escaped = |t: &str| t.replace('\\', &format!("\\{JOINER}")).replace('{', "\\{").replace('}', "\\}").replace('\n', "\\N");
+        let mut text = if c.runs.is_empty() { escaped(&c.text) } else { pieces(c).iter().map(|(t, r)| switched(&escaped(t), r, &look)).collect() };
         if !tags.is_empty() {
             text = format!("{{{tags}}}{text}");
         }
@@ -465,6 +472,37 @@ pub(super) fn write(list: &CueList, notes: &mut Notes) -> String {
     out.push_str("\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
     out.push_str(&events);
     out
+}
+/// A part that looks different: switched on before it, off behind it.
+fn switched(t: &str, r: &pn_model::rich::TextRun, look: &ParamSet) -> String {
+    let (mut on, mut off) = (String::new(), String::new());
+    let mut tag = |a: String, b: &str| {
+        on.push_str(&a);
+        off.push_str(b);
+    };
+    let flag = |x: bool| x as u8;
+    if let Some(w) = r.weight {
+        tag(format!("\\b{}", flag(w >= BOLD)), if value(look, "weight")[0] >= BOLD { "\\b1" } else { "\\b0" });
+    }
+    if let Some(i) = r.italic {
+        tag(format!("\\i{}", flag(i)), if value(look, "italic")[0] > 0.5 { "\\i1" } else { "\\i0" });
+    }
+    if r.underline == Some(true) {
+        tag("\\u1".into(), "\\u0");
+    }
+    if r.strike == Some(true) {
+        tag("\\s1".into(), "\\s0");
+    }
+    if let Some(c) = r.color {
+        tag(format!("\\c{}&", ass_color([c[0], c[1], c[2], 1.0]).replace("&H00", "&H")), "\\c");
+    }
+    if let Some(k) = r.size {
+        tag(format!("\\fs{}", (value(look, "size")[0] * k * 100.0).round() / 100.0), "\\fs");
+    }
+    if !r.font.is_empty() {
+        tag(format!("\\fn{}", r.font), "\\fn");
+    }
+    if on.is_empty() { t.to_string() } else { format!("{{{on}}}{t}{{{off}}}") }
 }
 fn number(s: &ParamSet) -> u8 {
     (2 - value(s, "valign")[0] as u8) * 3 + value(s, "align")[0] as u8 + 1

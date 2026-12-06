@@ -87,7 +87,7 @@ fn registered_spaces_render_as_the_built_in_ones() {
         ("HDR", ("own-slog3", "davinci-intermediate", "pq"), ("slog3-sgamut3cine", "davinci-intermediate", "pq")),
         ("output S-Log3", ("own-srgb", "davinci-intermediate", "own-slog3"), ("srgb", "davinci-intermediate", "slog3-sgamut3cine")),
     ] {
-        r.ok("param_set", json!({"target": format!("node:{}/1", r.clip.trim_start_matches("clip:")), "values": {"exposure": 0.4, "contrast": 1.1}}));
+        r.ok("param_set", json!({"target": format!("node:{}/1", r.clip.trim_start_matches("clip:")), "values": {"exposure": 0.4, "contrast": 10}}));
         let (x, y) = (r.in_spaces(a.0, a.1, a.2), r.in_spaces(b.0, b.1, b.2));
         assert!(far(&x, &y) < 1e-4, "{what}: {}", far(&x, &y));
         let plain = r.in_spaces("rec709", "davinci-intermediate", "rec709");

@@ -311,6 +311,55 @@ pub fn camera(p: &ProjectRef, s: &SequenceRef, clip: &ClipRef, comp: Id, node: I
     let tr = Arc::new(Track::default());
     plan.comp_camera(&tr, comp, node, &of).or_else(|| drawn.then(Camera::default))
 }
+/// What a scene is at a moment, as files of other programs say it (comp op=export_3d): px of a 1080-line frame, y down, z away, as space of compositions is.
+#[derive(Clone, Debug)]
+pub struct Seen {
+    pub things: Vec<SeenThing>,
+    pub lights: Vec<SeenLight>,
+    pub camera: Option<Camera>,
+    /// Of the materials of the things.
+    pub surfaces: Vec<pn_three::read::Surface>,
+    /// Light from everywhere that surroundings give.
+    pub sky: Option<[f64; 3]>,
+    /// What is not said as it is.
+    pub notes: Vec<String>,
+}
+#[derive(Clone, Debug)]
+pub struct SeenThing {
+    pub name: String,
+    /// Which thing it is, from moment to moment.
+    pub object: u32,
+    pub mesh: Arc<Mesh>,
+    pub place: M34,
+    /// Of every material of the mesh: one of `surfaces`.
+    pub surfaces: Vec<usize>,
+    pub seen: bool,
+}
+/// A light as the kernel has it: kind (0 sun, 1 point, 2 spot, 3 from everywhere), place, where it shines, what it gives to a white surface that faces it,
+/// its whole cone (degrees) and the share of it that is soft, its radius (px; of the sun: of what it is at the distance of one), how it falls off (0 not, 1
+/// with the distance, 2 with its square) from where it is full (px), how dense its shadows are.
+#[derive(Clone, Debug)]
+pub struct SeenLight {
+    pub kind: u8,
+    pub at: [f64; 3],
+    pub dir: [f64; 3],
+    pub color: [f64; 3],
+    pub cone: f64,
+    pub soft: f64,
+    pub radius: f64,
+    pub falloff: u8,
+    pub reach: f64,
+    pub shadows: f64,
+}
+/// The scene of a node of a composition that a clip shows (or the composition by itself), at a moment of the timeline.
+pub fn scene(p: &ProjectRef, s: &SequenceRef, clip: &ClipRef, comp: Id, node: Id, t: Time) -> Option<Seen> {
+    let q = Arc::new(Sequence { video: vec![], audio: vec![], subs: vec![], ..Sequence::clone(s) });
+    let mut plan = Plan::build(p, &q, t, &RenderOpts::new(s.width, s.height));
+    let light = crate::comp::Light::new(plan.out, false, None);
+    let of = crate::comp::For { clip, fx: None, seq_t: t, depth: 0, space: light, echo: true, sides: false };
+    let tr = Arc::new(Track::default());
+    plan.comp_scene(&tr, comp, node, &of)
+}
 /// The kernel of scenes, made ahead: the first scene does not wait for it.
 pub(crate) fn warm() -> Result<()> {
     gpu().compute_pipeline(&M.lib()?, "space", &[]).map(|_| ())
@@ -428,12 +477,15 @@ fn laid(q: &Queue, meshes: &[Arc<Mesh>]) -> Arc<Laid> {
     }
     l
 }
-/// Pictures of files as textures with their reductions.
+/// Pictures of files as textures with their reductions: of which queue.
+static FILES: Mutex<Vec<(u64, usize, Tex)>> = Mutex::new(vec![]);
+pub(crate) fn forget() {
+    FILES.lock().clear()
+}
 fn file_texture(q: &Queue, img: &pn_media::Image, key: u64) -> Tex {
-    static KEPT: Mutex<Vec<(u64, usize, Tex)>> = Mutex::new(vec![]);
     let of = q as *const Queue as usize;
     {
-        let mut k = KEPT.lock();
+        let mut k = FILES.lock();
         if let Some(i) = k.iter().rposition(|x| x.0 == key && x.1 == of) {
             let x = k.remove(i);
             k.push(x.clone());
@@ -446,7 +498,7 @@ fn file_texture(q: &Queue, img: &pn_media::Image, key: u64) -> Tex {
     let mut cmd = q.cmd("space.picture");
     cmd.mipmaps(&t);
     cmd.commit();
-    let mut k = KEPT.lock();
+    let mut k = FILES.lock();
     k.push((key, of, t.clone()));
     // (half floats, and a third for the smaller ones)
     while k.len() > 1 && k.iter().map(|x| x.2.width() as usize * x.2.height() as usize * 32 / 3).sum::<usize>() > 1 << 30 {

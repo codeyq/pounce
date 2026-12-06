@@ -20,7 +20,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 COLOUR = [
     ("colour-science", "https://github.com/colour-science/colour", "curves, gamuts and patches of charts, checked", "colour-science.txt"),
     ("OpenColorIO and its ACES configurations", "https://github.com/AcademySoftwareFoundation/OpenColorIO", "tonescale of ACES 2 and its test values, parameters of curves, transforms and built-in styles of configurations, the grading transforms and readers of files, test files and values; the configurations it has built in are part of Pounce", "opencolorio.txt"),
-    ("ACES", "https://github.com/aces-aswf", "tonescale, output presets, gamut compression, camera spaces", "aces-apache-2.0.txt"),
+    ("ACES", "https://github.com/aces-aswf", "tonescale, output presets, gamut compression, camera spaces, names of transforms, schema and examples of AMF (tests)", "aces-apache-2.0.txt"),
     ("ACES 1.3", "https://github.com/ampas/aces-dev", "camera matrices, gamut compression", "aces-dev-1.3.txt"),
     ("dlogm-dctl", "https://github.com/jens-krause/dlogm-dctl", "measurements of D-Log M", "dlogm-dctl.txt"),
     ("utility-dctls", "https://github.com/thatcherfreeman/utility-dctls", "curves, checked", "utility-dctls.txt"),
@@ -32,7 +32,7 @@ COLOUR = [
     ("minimp3", "https://github.com/lieff/minimp3", "code tables, bands and window of MP3", "minimp3.txt"),
     ("Alembic", "https://github.com/alembic/alembic", "the layout of Ogawa archives and what their schemas mean", "alembic.txt"),
     ("OpenUSD", "https://github.com/PixarAnimationStudios/OpenUSD", "the layout of binary USD files and what its schemas mean", "openusd.txt"),
-    ("ufbx", "https://github.com/ufbx/ufbx", "what the numbers of keys, cameras, scales that are handed down and shapes of FBX files mean", "ufbx.txt"),
+    ("ufbx", "https://github.com/ufbx/ufbx", "what the numbers of keys, cameras, scales that are handed down, shapes and skins of dual quaternions of FBX files mean", "ufbx.txt"),
     ("gomcu", "https://github.com/chabad360/gomcu", "buttons, lamps and displays of Mackie Control", "gomcu.txt"),
     ("libMackieControl", "https://github.com/Do-sth-sharp/libMackieControl", "knobs and wheel of Mackie Control", "libmackiecontrol.txt"),
     ("swift-midi-controlsurfaces", "https://github.com/orchetect/swift-midi-controlsurfaces", "zones, ports and displays of HUI", "swift-midi-controlsurfaces.txt"),
@@ -41,7 +41,9 @@ COLOUR = [
     ("OpenJPEG 2.5.4", "https://github.com/uclouvain/openjpeg", "the limits of the cinema and IMF profiles of JPEG 2000 as it checks them, and how it reads HT packet headers, read", "openjpeg.txt"),
     ("CineForm SDK", "https://github.com/gopro/cineform-sdk", "the codebooks of CineForm (Common/table9.inc, table17.inc, table18.inc), copied; what its decoder does, read and written again in Rust", "cineform-sdk.txt"),
     ("Codestreams of ITU-T T.803 | ISO/IEC 15444-4", "https://github.com/uclouvain/openjpeg-data", "conformance codestreams of JPEG 2000 that the tests of pn-j2k decode", "jpeg2000-conformance.txt"),
-    ("asdcplib 2.13.3", "https://github.com/cinecert/asdcplib", "the two labels of MXF Interop (OP-Atom and SubDescriptors of their earlier versions) and how a reader tells MXF Interop from SMPTE, read", "asdcplib.txt"),
+    ("asdcplib 2.13.3", "https://github.com/cinecert/asdcplib", "the two labels of MXF Interop (OP-Atom and SubDescriptors of their earlier versions) and how a reader tells MXF Interop from SMPTE; labels, encrypted triplets and the derivation of the integrity key of SMPTE ST 429-6, read", "asdcplib.txt"),
+    ("ClairMeta 1.6.3", "https://github.com/Ymagis/ClairMeta", "how the sealed block of a key delivery message (SMPTE ST 430-1) is laid out, read", "clairmeta.txt"),
+    ("c2pa-rs 0.92.5", "https://github.com/contentauth/c2pa-rs", "what a checker of content credentials (C2PA) asks of the parts of a manifest, read", "c2pa-rs.txt"),
 ]
 
 # interfaces that Pounce speaks with programs of others, written after the headers that declare them: name, where, for what, the file of its licence in assets/licenses

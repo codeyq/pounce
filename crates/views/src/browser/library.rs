@@ -103,7 +103,7 @@ pub fn how_many() -> usize {
 /// Another number when they may be others, or are called otherwise.
 pub fn stamp() -> u64 {
     let lang = pn_ui::i18n::lang() as u64;
-    pn_base::hash64(&(std::sync::Arc::as_ptr(&pn_engine::library::shelf()) as u64).to_le_bytes(), lang + 1 + 2 * (pn_engine::plug::told() + pn_media::ofx::changes()))
+    pn_base::hash64(&(crate::number::number(&pn_engine::library::shelf()) as u64).to_le_bytes(), lang + 1 + 2 * (pn_engine::plug::told() + pn_media::ofx::changes()))
 }
 pub(crate) fn cat_key(c: &str) -> &'static str {
     match c {
@@ -444,7 +444,10 @@ pub fn describe(ui: &mut Ui, o: &Obj, r: Rect, it: &ItemOut, name: &str) {
 /// The picture of a row: the one that moves, else as it is at rest.
 pub fn preview(ui: &mut Ui, s: &mut Session, pv: &Previews, o: &Obj, r: Rect, moved: Option<pn_gpu::Tex>, off: bool) {
     let t = ui.theme;
-    let h = (r.h * ui.draw.scale).ceil() as u32;
+    // (of a photo what is seen is only a part of the album's frame)
+    let whole = matches!(o, Obj::Preset(p) if !p.starts_with("fx:") && !p.starts_with("own:"));
+    let inner = if whole { None } else { crate::photo_desk::inner(s, r.w / r.h.max(1.0)) };
+    let h = (r.h * ui.draw.scale / inner.map_or(1.0, |v| (v[3] - v[1]).max(0.2))).ceil() as u32;
     let prio = if ui.over_free(r) { Prio::Pointer } else { Prio::Visible };
     let moved_none = moved.is_none();
     let tex = moved.or_else(|| pv.picture(s, o, h, still(o), prio));
@@ -458,7 +461,7 @@ pub fn preview(ui: &mut Ui, s: &mut Session, pv: &Previews, o: &Obj, r: Rect, mo
             let sid = pn_ui::prelude::Id::new("title-crop");
             let uv = match o {
                 Obj::Preset(p) if p.starts_with("title:") => *ui.state::<HashMap<Obj, Option<[f32; 4]>>>(sid).entry(o.clone()).or_insert_with(|| super::previews::closer(o)),
-                _ => None,
+                _ => inner,
             };
             match uv {
                 Some(uv) => ui.draw.image(r, x, &ImageOpts { opaque: true, uv, ..Default::default() }),
@@ -475,7 +478,10 @@ pub fn preview(ui: &mut Ui, s: &mut Session, pv: &Previews, o: &Obj, r: Rect, mo
     if let (Some(b), Some(_)) = (&before, &tex) {
         let left = rect(r.x, r.y, (r.w * 0.5).round(), r.h);
         ui.draw.push_clip(left);
-        super::card::picture(ui, r, Some(b));
+        match inner {
+            Some(uv) => ui.draw.image(r, b, &ImageOpts { opaque: true, uv, ..Default::default() }),
+            None => _ = super::card::picture(ui, r, Some(b)),
+        }
         ui.draw.pop_clip();
         let hair = ui.draw.hair();
         ui.draw.rect(rect(left.r() - hair * 0.5, r.y, hair, r.h), t.text_1);

@@ -3,7 +3,8 @@
 use super::*;
 use pn_vision::frames::Picture;
 use pn_vision::heal::{self, Dust};
-pub use pn_vision::heal::{How, Spot};
+use pn_vision::mask::Mask;
+pub use pn_vision::heal::{How, Spot, outline};
 use std::sync::Arc;
 
 pub(super) const HOW: &[&str] = &["remove", "heal", "clone", "red_eye", "dust", "people"];
@@ -31,7 +32,7 @@ fn put(p: &mut Project, album: Id, clip: Id, list: &[Spot]) -> Result<()> {
     f.params.set_json(s, "spots", &json!(serde_json::to_string(list)?), None)
 }
 /// The picture of a photo as it is looked at. The last ones are kept: strokes come one after the other.
-fn picture(m: &Arc<MediaItem>) -> Result<Arc<Picture>> {
+pub(in crate::tools) fn picture(m: &Arc<MediaItem>) -> Result<Arc<Picture>> {
     static LAST: Mutex<Vec<(u64, Arc<Picture>)>> = Mutex::new(vec![]);
     let key = hash64(m.path.as_bytes(), m.pictured());
     if let Some(p) = LAST.lock().iter().find(|x| x.0 == key).map(|x| x.1.clone()) {
@@ -43,23 +44,54 @@ fn picture(m: &Arc<MediaItem>) -> Result<Arc<Picture>> {
     v.truncate(3);
     Ok(p)
 }
+/// Where people are in it, found once.
+fn people(p: &Arc<Picture>) -> Result<Arc<Mask>> {
+    static LAST: Mutex<Vec<(std::sync::Weak<Picture>, Arc<Mask>)>> = Mutex::new(vec![]);
+    if let Some(m) = LAST.lock().iter().find(|x| x.0.upgrade().is_some_and(|q| Arc::ptr_eq(&q, p))).map(|x| x.1.clone()) {
+        return Ok(m);
+    }
+    let m = Arc::new(heal::people(p)?);
+    let mut v = LAST.lock();
+    v.retain(|x| x.0.strong_count() > 0);
+    v.push((Arc::downgrade(p), m.clone()));
+    Ok(m)
+}
+/// The picture of a photo is looked at soon: a brush was taken up.
+pub fn soon(m: &Arc<MediaItem>) {
+    let m = m.clone();
+    sys::spawn("pounce.photo", sys::Qos::Utility, move || {
+        let _ = picture(&m);
+    });
+}
 /// A place of a photo on its sensor, and back: cameras are held upright and lying.
 fn on_sensor(m: &MediaItem, q: [f32; 2], back: bool) -> [f32; 2] {
     // (how it was turned by hand is in there)
     let quarters = m.info.video.first().map_or(0, |v| v.rotation / 90) % 4;
     heal::turned(q, if back { quarters } else { 4 - quarters })
 }
-fn made(how: How, s: &mut Spot, p: &Picture, others: &[Spot], seed: u64) -> Result<()> {
-    (s.from, s.patches) = (None, None);
+/// `whole`: what was said of it; nobody said anything: a stroke that leaves a little of a thing takes it along.
+fn made(how: How, s: &mut Spot, p: &Arc<Picture>, others: &[Spot], seed: u64, was: Option<&Spot>, whole: Option<bool>) -> Result<()> {
+    (s.from, s.patches, s.more, s.large) = (None, None, false, 0.0);
     match how {
         How::RedEye => {}
         // a small place is like one beside it; what is larger is put together
         How::Remove => {
-            s.patches = heal::of_stroke(p, s, others, seed);
-            ensure!(s.patches.is_some(), "there is nothing around it to make it from: a smaller radius leaves more")
+            // (a speck is no thing)
+            let people = people(p)?;
+            let thing = if s.whole || s.radius > 0.008 { heal::thing(p, s, Some(&people))? } else { None };
+            ensure!(whole != Some(true) || thing.is_some(), "nothing that the stroke is over stands out as one thing: a stroke over all of it takes it");
+            let part = thing.as_ref().is_some_and(|t| t.under < 0.88);
+            // (a stroke is a hint: where it is over a good part of a thing, the thing is meant)
+            let all = thing.filter(|t| whole != Some(false) && (s.whole || t.under > 0.5));
+            let left = if whole != Some(false) && s.radius > 0.008 { heal::rest(p, s, Some(&*people).filter(|m| all.is_some() && heal::over(m, s))) } else { None };
+            s.whole = all.is_some() || left.is_some();
+            s.more = !s.whole && part;
+            let around = heal::Around { not: others, people: Some(&people), thing: all.as_ref(), left: left.as_ref(), was: was.and_then(|s| s.patches.as_ref()) };
+            let (patches, off) = heal::of_stroke(p, s, &around, seed).context("there is nothing around it to make it from: a smaller radius leaves more")?;
+            (s.large, s.patches) = (heal::too_much(patches.share(), off), Some(patches))
         }
         _ => {
-            s.from = heal::source(p, s, others);
+            s.from = heal::source(p, s, others, if s.dust { None } else { Some(people(p)?) }.as_deref());
             ensure!(s.from.is_some(), "no place was found to take it from: source=[x, y] says one, a smaller radius leaves more")
         }
     }
@@ -129,7 +161,7 @@ pub(super) fn repair(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                         continue;
                     }
                     let mut s = Spot { dust: true, soft: 0.4, ..one(How::Heal, vec![at], d.radius) };
-                    if made(How::Heal, &mut s, p, &has, 1).is_ok() {
+                    if made(How::Heal, &mut s, p, &has, 1, None, None).is_ok() {
                         has.push(s.clone());
                         v.push(s)
                     }
@@ -145,26 +177,47 @@ pub(super) fn repair(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 let v = if how == "red_eye" {
                     heal::red_eyes(&p)?.into_iter().map(|(q, r)| one(How::RedEye, vec![q], r)).collect()
                 } else {
-                    let m = heal::people_behind(&p)?;
-                    m.iter().enumerate().filter_map(|(k, m)| Some(Spot { patches: Some(heal::of_mask(&p, m, k as u64)?), name: format!("person {}", k + 1), ..one(How::Remove, vec![], 0.0) })).collect()
+                    let o = heal::people_behind(&p)?;
+                    o.away.iter().enumerate().filter_map(|(k, m)| Some(Spot { patches: Some(heal::of_mask(&p, m, &o, k as u64)?), name: format!("person {}", k + 1), ..one(How::Remove, vec![], 0.0) })).collect()
                 };
                 new.push((x.clone(), v))
             }
-            ensure!(new.iter().any(|x| !x.1.is_empty()), "{}", if how == "red_eye" { "no red eye was found; points=[[x, y]] says where one is" } else { "nobody was found behind those whom it is of; how=remove with a stroke takes anything" })
+            ensure!(new.iter().any(|x| !x.1.is_empty()), "{}", if how == "red_eye" { "no red eye was found; how=red_eye with points=[[x, y]] takes the one that is there" } else { "nobody was found behind those whom it is of; how=remove with a stroke takes anything" })
         }
         _ => {
             ensure!(!points.is_empty(), "points: a place, or a stroke over what is to be repaired, [x, y] in shares of the photo");
             ensure!(points.len() <= 512, "points: at most 512");
             let kind = match how { "heal" => How::Heal, "clone" => How::Clone, "red_eye" => How::RedEye, "people" => bail!("points: people are found; how=remove takes what a stroke is over"), _ => How::Remove };
+            let mut not = None;
             for x in &list {
-                let mut s = one(kind, points.clone(), radius as f32);
+                if kind == How::RedEye && a.get("source").is_none() {
+                    // a press is a hint: the pupil that is there is meant, as large as it is; without a size whatever is red near by
+                    let p = picture(&media(x)?)?;
+                    let said = a.f64("radius").map(|r| r as f32 * 1.3);
+                    let near = |q: &[f32; 2]| said.map_or_else(|| [0.02, 0.05, 0.12].iter().find_map(|r| heal::pupil(&p, *q, *r)), |r| heal::pupil(&p, *q, r));
+                    let v: Vec<Spot> = points.iter().filter_map(|q| near(q).or(said.map(|r| (*q, r / 1.3)))).map(|(q, r)| one(kind, vec![q], r)).collect();
+                    if v.is_empty() {
+                        not = Some(anyhow!("there is no red pupil at {:?} of '{}'; radius (0.0005 to 0.5 heights of the photo) says how large it is", points[0], x.1.name))
+                    } else {
+                        new.push((x.clone(), v))
+                    }
+                    continue;
+                }
+                let mut s = Spot { whole: kind == How::Remove && a.bool("whole") == Some(true), ..one(kind, points.clone(), radius as f32) };
                 let has = of(&x.1);
                 match from(a)? {
                     Some(q) if matches!(kind, How::Heal | How::Clone) => s.from = Some([q[0] - points[0][0], q[1] - points[0][1]]),
                     Some(_) => bail!("source is of heal and clone; what is removed is put together from around it"),
-                    None => made(kind, &mut s, &*picture(&media(x)?)?, &has, 1)?,
+                    // (of several photos those are repaired where it can be done)
+                    None => if let Err(e) = made(kind, &mut s, &picture(&media(x)?)?, &has, 1, None, a.bool("whole")) {
+                        not = Some(e);
+                        continue
+                    },
                 }
                 new.push((x.clone(), vec![s]))
+            }
+            if let Some(e) = not.filter(|_| new.is_empty()) {
+                return Err(e)
             }
         }
     }
@@ -181,6 +234,17 @@ pub(super) fn repair(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         Ok(ids)
     })?;
     let mut o = json!({"repaired": ids, "places": new.iter().map(|x| x.1.len()).sum::<usize>()});
+    let none: Vec<String> = new.iter().filter(|x| x.1.is_empty()).map(|x| cid(x.0.1.id)).collect();
+    if !none.is_empty() && how != "dust" {
+        o["found_nothing_in"] = json!(none)
+    }
+    if new.iter().flat_map(|x| &x.1).any(|s| s.more) {
+        o["part_of"] = json!("the stroke is over a part of a thing that stands out: repair(spot, whole=true) takes all of it")
+    }
+    if let Some(v) = new.iter().flat_map(|x| &x.1).map(|s| s.large).filter(|v| *v > 0.0).max_by(f32::total_cmp) {
+        // (no advice: smaller pieces one after the other left the ghost of a face where the whole left blocks, and again=true other blocks)
+        o["large"] = json!(format!("{:.0} % of the photo is replaced: so much mostly leaves traces", (v * 100.0).max(1.0)))
+    }
     if not_seen > 0 {
         o["not_taken"] = json!(format!("{not_seen} dark spots that the other photos have not, or that one photo alone cannot be sure of"))
     }
@@ -194,56 +258,33 @@ fn from(a: &Args) -> Result<Option<[f32; 2]>> {
     ensure!(v.len() == 2 && v.iter().all(|x| (-1.0..=2.0).contains(x)), "source: [x, y], the place that it is taken from, in shares of the photo");
     Ok(Some([v[0], v[1]]))
 }
-/// A spot that is there: moved, larger, taken from elsewhere, off, made anew, or gone. Of dust the same of every photo of its set.
+/// A spot that is there: moved, larger, taken from elsewhere, off, made anew, or gone. Of dust the same of every photo of its set; of other photos that are named that
+/// which was made at the same place with it.
 fn change(app: &App, a: &Args, p0: &Project, list: &[Photo]) -> Result<Out> {
-    let id = a.i64("spot").context("spot: its number; photo(op=get) tells them")? as u32;
-    ensure!(list.len() == 1, "spot: of one photo");
+    let id = a.i64("spot").context("spot: its number of the first photo; photo(op=get) tells them")? as u32;
     let x = &list[0];
     let has = of(&x.1);
     let was = has.iter().find(|s| s.id == id).with_context(|| format!("{} has no spot {id}; it has {}", cid(x.1.id), has.iter().map(|s| s.id.to_string()).collect::<Vec<_>>().join(", ")))?.clone();
-    let mut now = was.clone();
-    let points = parts::places(a)?;
-    if !points.is_empty() {
-        now.points = points.iter().map(|q| q.map(|v| v as f32)).collect()
-    }
-    if let Some(r) = a.f64("radius") {
-        ensure!((0.0005..=0.5).contains(&r), "radius: 0.0005 to 0.5 heights of the photo");
-        now.radius = r as f32
-    }
-    if let Some(s) = a.f64("soft") {
-        now.soft = s as f32
-    }
-    if let Some(v) = a.f64("amount") {
-        now.amount = (v / 100.0) as f32
-    }
-    if let Some(v) = a.bool("off") {
-        now.off = v
-    }
-    let others: Vec<Spot> = has.iter().filter(|s| s.id != id).cloned().collect();
-    if let Some(h) = a.str("how") {
-        now.how = match h { "remove" => How::Remove, "heal" => How::Heal, "clone" => How::Clone, "red_eye" => How::RedEye, _ => bail!("how: remove, heal, clone or red_eye") }
-    }
-    let again = a.bool("again") == Some(true);
     let gone = a.bool("remove_it") == Some(true);
-    if let Some(q) = from(a)? {
-        ensure!(matches!(now.how, How::Heal | How::Clone) && !now.points.is_empty(), "source is of heal and clone; again makes another filling");
-        now.from = Some([q[0] - now.points[0][0], q[1] - now.points[0][1]])
-    } else if !gone && !now.points.is_empty() && (again || now.how != was.how || (now.how == How::Remove && (now.points != was.points || now.radius != was.radius))) {
-        let m = p0.media.get(&x.1.media).cloned().context("media")?;
-        let mut not = others.clone();
-        if let (true, Some(f)) = (again, was.from) {
-            // (not from where it was taken before)
-            not.push(Spot { id: u32::MAX, points: was.points.iter().map(|q| [q[0] + f[0], q[1] + f[1]]).collect(), radius: was.radius, ..Default::default() })
-        }
-        let seed = hash64(&serde_json::to_vec(&was)?, 5);
-        made(now.how, &mut now, &*picture(&m)?, &not, seed)?
-    }
+    let now = changed(a, p0, x, &has, &was, gone)?;
+    let with_it = |s: &&Spot| (s.how, s.dust, s.radius, &s.points) == (was.how, was.dust, was.radius, &was.points) && !s.points.is_empty();
+    let also: Vec<(&Photo, Vec<Spot>)> = list[1..]
+        .iter()
+        .filter_map(|x| {
+            let has = of(&x.1);
+            let was = has.iter().find(with_it)?.clone();
+            // (where it cannot be done it stays as it is)
+            let now = changed(a, p0, x, &has, &was, gone).ok()?;
+            Some((x, has.into_iter().filter(|s| !gone || s.id != was.id).map(|s| if s.id == was.id { now.clone() } else { s }).collect()))
+        })
+        .collect();
     // dust that goes, or is off, is that in every photo of the set
     let mates = if was.dust && a.bool("alone") != Some(true) { sets::mates(p0, list) } else { vec![] };
     let (n, info) = app.mutate(a, "Repair", |p| {
-        let mut n = 1;
+        let mut n = 1 + also.len();
         let v: Vec<Spot> = has.iter().filter(|s| !gone || s.id != id).map(|s| if s.id == id { now.clone() } else { s.clone() }).collect();
         put(p, x.0.id, x.1.id, &v)?;
+        also.iter().try_for_each(|(x, v)| put(p, x.0.id, x.1.id, v))?;
         let place = |x: &Photo, q: [f32; 2]| p0.media.get(&x.1.media).map(|m| on_sensor(m, q, false));
         let here = was.points.first().and_then(|q| place(x, *q));
         for m in &mates {
@@ -259,6 +300,52 @@ fn change(app: &App, a: &Args, p0: &Project, list: &[Photo]) -> Result<Out> {
     })?;
     Ok(with(info, json!({"spot": id, "photos": n, "removed": gone})).into())
 }
+/// What becomes of a spot of one photo.
+fn changed(a: &Args, p0: &Project, x: &Photo, has: &[Spot], was: &Spot, gone: bool) -> Result<Spot> {
+    let id = was.id;
+    let mut now = was.clone();
+    let points = parts::places(a)?;
+    if !points.is_empty() {
+        now.points = points.iter().map(|q| q.map(|v| v as f32)).collect()
+    }
+    if let Some(r) = a.f64("radius") {
+        ensure!((0.0005..=0.5).contains(&r), "radius: 0.0005 to 0.5 heights of the photo");
+        now.radius = r as f32
+    }
+    if let Some(s) = a.f64("soft") {
+        now.soft = s as f32
+    }
+    if let Some(v) = a.f64("amount") {
+        ensure!(v <= 100.0, "amount: 0 to 100 of a repaired place");
+        now.amount = (v / 100.0) as f32
+    }
+    if let Some(v) = a.bool("off") {
+        now.off = v
+    }
+    let others: Vec<Spot> = has.iter().filter(|s| s.id != id).cloned().collect();
+    if let Some(h) = a.str("how") {
+        now.how = match h { "remove" => How::Remove, "heal" => How::Heal, "clone" => How::Clone, "red_eye" => How::RedEye, _ => bail!("how: remove, heal, clone or red_eye") }
+    }
+    let again = a.bool("again") == Some(true);
+    if let Some(v) = a.bool("whole") {
+        ensure!(!v || (now.how == How::Remove && !now.points.is_empty()), "whole: of how=remove, where a stroke is over a part of a thing");
+        now.whole = v
+    }
+    if let Some(q) = from(a)? {
+        ensure!(matches!(now.how, How::Heal | How::Clone) && !now.points.is_empty(), "source is of heal and clone; again makes another filling");
+        now.from = Some([q[0] - now.points[0][0], q[1] - now.points[0][1]])
+    } else if !gone && !now.points.is_empty() && (again || now.how != was.how || now.whole != was.whole || (now.how == How::Remove && (now.points != was.points || now.radius != was.radius))) {
+        let m = p0.media.get(&x.1.media).cloned().context("media")?;
+        let mut not = others.clone();
+        if let (true, Some(f)) = (again, was.from) {
+            // (not from where it was taken before)
+            not.push(Spot { id: u32::MAX, points: was.points.iter().map(|q| [q[0] + f[0], q[1] + f[1]]).collect(), radius: was.radius, ..Default::default() })
+        }
+        let seed = hash64(&serde_json::to_vec(was)?, 5);
+        made(now.how, &mut now, &picture(&m)?, &not, seed, Some(was).filter(|_| again), a.bool("whole"))?
+    }
+    Ok(now)
+}
 /// What was repaired in a photo.
 pub(super) fn told(c: &Clip) -> Vec<Value> {
     let r = |v: f32| round(v as f64, 5);
@@ -268,6 +355,15 @@ pub(super) fn told(c: &Clip) -> Vec<Value> {
             let mut o = json!({"spot": s.id, "how": s.how, "at": s.points.first().map(|q| q.map(r)), "radius": r(s.radius), "on": !s.off});
             if let (Some(f), Some(q)) = (s.from, s.points.first()) {
                 o["from"] = json!([r(q[0] + f[0]), r(q[1] + f[1])])
+            }
+            if s.whole {
+                o["whole"] = json!(true)
+            }
+            if s.more {
+                o["part_of"] = json!("a thing that stands out: whole=true takes all of it")
+            }
+            if s.large > 0.0 {
+                o["large"] = json!(format!("{:.0} % of the photo is replaced: so much mostly leaves traces", (s.large * 100.0).max(1.0)))
             }
             if s.dust {
                 o["dust"] = json!(true)

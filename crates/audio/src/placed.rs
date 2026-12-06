@@ -25,7 +25,7 @@ impl Place {
     pub fn of(c: &Clip) -> Place {
         Place([ca::FIELD_AZIMUTH, ca::FIELD_ELEVATION, ca::FIELD_SPREAD].map(|k| Keyed::new(&schemas::clip_audio().defs[k], &c.audio)))
     }
-    fn at(&self, t: Time) -> [f32; 3] {
+    pub fn at(&self, t: Time) -> [f32; 3] {
         self.0.each_ref().map(|k| k.at(t))
     }
 }
@@ -70,6 +70,22 @@ fn encode(at: [f32; 3], one: bool, power: &[f64; 4], head: Option<&[[f64; 3]; 3]
         o.iter_mut().for_each(|y| *y *= g);
     }
     out
+}
+/// Where the left and the right of a sound of two channels are that is put there, as `encode` has them: direction to the left and height, in degrees.
+pub(crate) fn sides(azimuth: f64, elevation: f64, spread: f64) -> [(f64, f64); 2] {
+    let (az, el, half) = (azimuth.to_radians(), elevation.to_radians(), 0.5 * spread.to_radians());
+    let (ahead, side, (s, c)) = (field::unit(az, el), [-az.sin(), az.cos(), 0.0], half.sin_cos());
+    [s, -s].map(|s| {
+        let [x, y, z] = [0, 1, 2].map(|k| c * ahead[k] + s * side[k]);
+        (y.atan2(x).to_degrees(), z.clamp(-1.0, 1.0).asin().to_degrees())
+    })
+}
+/// How loud each of them is: both together are as loud as the sound was, however near they are.
+pub(crate) fn side_gain(spread: f64) -> f64 {
+    let re = field::max_re(ORDER);
+    let power: [f64; 4] = std::array::from_fn(|l| (2 * l + 1) as f64 * re[l] * re[l]);
+    let like = power.iter().zip(legendre(spread.to_radians().cos())).map(|(w, p)| w * p).sum::<f64>() / power.iter().sum::<f64>();
+    (1.0 / (1.0 + like)).sqrt()
 }
 #[derive(Copy, Clone, PartialEq)]
 enum On {

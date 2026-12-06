@@ -262,9 +262,9 @@ fn generate(p: &Project, m: &Sequence, v: &Variant) -> Result<Made> {
     }
     Ok(out)
 }
-/// The same clip but for who it is.
+/// The same clip but for who it is, and for who touched it (what an AI did is no change by hand).
 fn bare(c: &Clip) -> Clip {
-    Clip { id: 0, link: 0, ..c.clone() }
+    Clip { id: 0, link: 0, by_ai: Default::default(), ..c.clone() }
 }
 /// Links of the master's clips, carried over as links of their own.
 fn links(p: &mut Project, map: &mut BTreeMap<Id, Id>, l: Id) -> Id {

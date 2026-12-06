@@ -1,8 +1,11 @@
 //! Subtitles: cue lists in text formats ↔ subtitle tracks. A cue's style is a set of title parameters that differ from the style of the list, which
 //! is the style of the track.
 mod ass;
+pub mod closed;
+#[cfg(test)]
+mod conforms;
 mod lines;
-mod rich;
+mod parts;
 mod srt;
 mod stl;
 mod track;
@@ -10,11 +13,12 @@ mod ttml;
 mod vtt;
 pub use track::{from_track, moved, to_track};
 
+use crate::clock::Clock;
 use crate::notes::Notes;
 use crate::text;
 use crate::{Encoding, ExportOptions, Format, ImportOptions, Warning};
 use pn_base::*;
-use pn_model::*;
+use pn_model::{rich, *};
 use std::sync::OnceLock;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -25,6 +29,8 @@ pub struct Cue {
     pub text: String,
     /// Title parameters that differ from the list's style.
     pub style: ParamSet,
+    /// Parts of the text that look different (characters from, to).
+    pub runs: Vec<rich::TextRun>,
     pub speaker: String,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +45,11 @@ pub struct CueList {
     pub size: (u32, u32),
     /// Rate of formats that count frames.
     pub rate: FrameRate,
+    /// Its time code keeps with the clock (where it counts 29.97 it leaves out numbers), and where it begins.
+    pub drop: bool,
+    pub from: Time,
+    /// The times that were read are time codes (counted like this) that nothing but the programme says the beginning of.
+    pub labels: Option<(FrameRate, bool)>,
     /// Captions of the document that are not among the cues: where they stand, their text, and why.
     pub left: Vec<String>,
 }
@@ -51,6 +62,9 @@ impl Default for CueList {
             language: String::new(),
             size: (1920, 1080),
             rate: FrameRate::default(),
+            drop: false,
+            from: Time::ZERO,
+            labels: None,
             left: vec![],
         }
     }
@@ -73,8 +87,9 @@ pub fn parse(bytes: &[u8], format: Format, o: &ImportOptions) -> Result<(CueList
     let mut notes = Notes::default();
     let mut list = CueList { rate: o.rate.unwrap_or_default(), ..Default::default() };
     match format {
-        Format::Ttml | Format::Itt => ttml::read(bytes, o.rate, &mut list, &mut notes)?,
-        Format::Stl => stl::read(bytes, &mut list, &mut notes)?,
+        Format::Itt => ttml::read_as(bytes, true, o.rate, &mut list, &mut notes)?,
+        Format::Ttml | Format::Imsc | Format::EbuTt | Format::EbuTtD => ttml::read(bytes, o.rate, &mut list, &mut notes)?,
+        Format::Stl => stl::read(bytes, o.rate, o.drop_frame, &mut list, &mut notes)?,
         _ => {
             let text = text::decode(bytes, o.encoding)?;
             if text.read.guessed() {
@@ -86,6 +101,7 @@ pub fn parse(bytes: &[u8], format: Format, o: &ImportOptions) -> Result<(CueList
                 Format::Ass => ass::read(&text.text, &mut list, &mut notes)?,
                 Format::Sbv => lines::read_sbv(&text.text, &mut list, &mut notes),
                 Format::Lrc => lines::read_lrc(&text.text, &mut list, &mut notes),
+                Format::Scc => closed::read(&text.text, o.rate, &mut list, &mut notes)?,
                 _ => bail!("{} is not a subtitle format that can be read", format.info().en),
             }
         }
@@ -101,6 +117,7 @@ pub fn write(list: &CueList, format: Format, o: &ExportOptions) -> Result<(Vec<u
     Ok((bytes, notes.into_vec()))
 }
 pub(crate) fn write_noted(list: &CueList, format: Format, o: &ExportOptions, notes: &mut Notes) -> Result<Vec<u8>> {
+    let (clock, keeps) = code(list, o);
     let list = &timed(list, o, notes);
     let plain = o.plain_text;
     let text = match format {
@@ -110,7 +127,13 @@ pub(crate) fn write_noted(list: &CueList, format: Format, o: &ExportOptions, not
         Format::Sbv => lines::write_sbv(list, notes),
         Format::Lrc => lines::write_lrc(list, notes),
         Format::Text => lines::write_text(list, notes),
-        Format::Ttml | Format::Itt => return Ok(ttml::write(list, format == Format::Itt, notes)),
+        Format::Scc => return closed::write(list, clock.counted(closed::NTSC, o.drop_frame.unwrap_or(keeps)), notes).map(String::into_bytes),
+        Format::Stl => return stl::write(list, clock, keeps, notes),
+        Format::Ttml => return Ok(ttml::write(list, ttml::Kind::Ttml, notes)),
+        Format::Itt => return Ok(ttml::write(list, ttml::Kind::Itt, notes)),
+        Format::Imsc => return Ok(ttml::write(list, ttml::Kind::Imsc, notes)),
+        Format::EbuTt => return Ok(ttml::write(list, ttml::Kind::EbuTt, notes)),
+        Format::EbuTtD => return Ok(ttml::write(list, ttml::Kind::EbuTtD, notes)),
         _ => bail!("{} is not a subtitle format that can be written", format.info().en),
     };
     ensure!(
@@ -119,6 +142,18 @@ pub(crate) fn write_noted(list: &CueList, format: Format, o: &ExportOptions, not
         o.encoding.name()
     );
     text::encode(&text, o.encoding)
+}
+/// What the time code shows at the beginning of what is written, and whether it keeps with the clock.
+fn code(list: &CueList, o: &ExportOptions) -> (Clock, bool) {
+    let own = Clock::new(list.rate, list.drop, list.rate.to_frame_round(list.from + o.range.map_or(Time::ZERO, |r| r.0)));
+    match (o.timecode, o.timed_for) {
+        (Some(c), _) => (c, c.keeps()),
+        (None, Some(r)) if r != own.rate => {
+            let c = own.counted(r, own.drop);
+            (c, c.keeps())
+        }
+        _ => (own, list.drop),
+    }
 }
 /// Range, offset and frame rate conversion of an export.
 fn timed(list: &CueList, o: &ExportOptions, notes: &mut Notes) -> CueList {
@@ -198,6 +233,8 @@ fn tag(s: &str, close: char) -> Option<&str> {
     let end = (0..=s.len().min(MAX_TAG)).rev().find(|i| s.is_char_boundary(*i)).unwrap_or(0);
     s[..end].find(close).map(|n| &s[..n])
 }
+/// What every caption has of itself (a border, a shadow, a size): nobody misses it where captions have a look of their own.
+const CARRIED_ANYWAY: [&str; 10] = ["size", "weight", "stroke_width", "stroke_color", "shadow", "shadow_blur", "shadow_offset", "shadow_color", "shadow_strength", "font"];
 const MAX_TAG: usize = 1000;
 /// Weight that counts as bold text.
 const BOLD: f32 = 700.0;

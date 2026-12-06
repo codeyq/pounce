@@ -78,6 +78,138 @@ impl Rig {
         p.sequences.values().find(|q| q.album).unwrap().clip(self.c[i]).map(|c| Clip::clone(c)).unwrap()
     }
 }
+/// The photos are there: six colours side by side in each.
+struct Files(std::path::PathBuf);
+impl Drop for Files {
+    fn drop(&mut self) {
+        (0..2).for_each(|i| drop(std::fs::remove_file(self.0.join(format!("{i}.png")))));
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+const COLOURS: [[f32; 3]; 6] = [[0.7, 0.2, 0.2], [0.7, 0.6, 0.2], [0.2, 0.6, 0.25], [0.2, 0.3, 0.75], [0.5, 0.5, 0.5], [0.85, 0.85, 0.85]];
+fn files(r: &mut Rig, name: &str) -> Files {
+    let dir = std::env::temp_dir().join(format!("pn-develop-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let px: Vec<[f32; 4]> = (0..600 * 400).map(|i| { let c = COLOURS[i % 600 / 100]; [c[0], c[1], c[2], 1.0] }).collect();
+    let i = pn_media::Image { w: 600, h: 400, px, color_space: "srgb".into() };
+    let bytes = pn_media::encode_image(&i, pn_media::ImageFormat::Png8, 1.0).unwrap();
+    (0..2).for_each(|i| std::fs::write(dir.join(format!("{i}.png")), &bytes).unwrap());
+    r.sh.s.app.engine.doc.edit("found", "", |p| {
+        let m: Vec<Id> = p.sequences.values().find(|q| q.album).unwrap().video[0].clips.iter().map(|c| c.media).collect();
+        for (i, m) in m.into_iter().enumerate() {
+            let m = p.media_mut(m)?;
+            (m.path, m.offline) = (dir.join(format!("{i}.png")).to_string_lossy().into_owned(), false)
+        }
+        Ok(())
+    }).unwrap();
+    r.settle();
+    Files(dir)
+}
+impl Rig {
+    /// A place of the photo in the window.
+    fn at(&self, x: f32, y: f32) -> (f32, f32) {
+        let a = self.sh.panels.viewer.shown().expect("a photo is shown").visible();
+        (a.x + a.w * x, a.y + a.h * y)
+    }
+    /// The same of a place of the whole photo, however it is turned.
+    fn lies_at(&self, x: f64, y: f64) -> Vec2 {
+        use pn_commands::tools::photo_parts::{apply, inverse, to_photo};
+        let s = &self.sh.s;
+        let (p, q, c) = (self.sh.panels.viewer.shown().unwrap(), s.seq().unwrap(), self.clip(0));
+        let a = apply(&inverse(&to_photo(q, &c, &s.f.p.media[&c.media])), [x, y]);
+        p.map().to_screen(vec2(a[0] as f32 * p.size.x, a[1] as f32 * p.size.y))
+    }
+    /// The node that lies over the photo.
+    fn film(&mut self) -> Option<(Id, Id)> {
+        pn_views::photo_brush::film(&mut self.h.ui, &self.sh.s)
+    }
+    fn points(&self) -> Vec<(Id, bool, pn_commands::tools::photo_point::Colour)> {
+        let p = self.sh.s.app.engine.doc.snapshot();
+        pn_commands::tools::photo_point::of_photo(&p, &self.clip(0)).into_iter().map(|x| (x.1.id, x.1.enabled, x.2)).collect()
+    }
+}
+/// A press on the photo picks a colour: its chip is lit, its rows change it in every photo of the set, what is meant is seen while one is held, and everything beside it goes
+/// on changing the whole photo. D, R and Backspace do to it what they do everywhere.
+#[test]
+fn a_colour_is_picked_and_changed() {
+    let mut r = Rig::new();
+    let _f = files(&mut r, "point");
+    r.run("click photo.tabs/photo.colour\nclick inspector/photo/photo.point_pick");
+    let (x, y) = r.at(0.58, 0.5);
+    r.run(&format!("mouse {x} {y}\ndown {x} {y}\nup {x} {y}"));
+    let v = r.points();
+    assert_eq!(v.len(), 1, "{}", r.h.dump().lines().filter(|l| l.contains("hint")).collect::<Vec<_>>().join("\n"));
+    assert!((v[0].2.at[0] - 0.63).abs() < 0.05, "blue: {:?}", v[0].2);
+    assert!(r.h.dump().lines().any(|l| l.contains("point.1") && l.contains("selected")), "its chip is lit");
+    r.run("dblclick inspector/photo/point/hue/value\nkey cmd+a\ntype 40\nkey enter");
+    r.run("dblclick inspector/photo/point/range/value\nkey cmd+a\ntype 80\nkey enter");
+    let c = r.points()[0].2;
+    assert_eq!((c.hue, c.range), (40.0, 80.0));
+    // held: what it means is seen
+    assert_eq!(r.film(), None);
+    r.run("press inspector/photo/point/saturation");
+    let (x, y) = (r.h.ui.input.mouse.x, r.h.ui.input.mouse.y);
+    r.run(&format!("mouse {} {y}", x + 12.0));
+    assert_eq!(r.film().map(|f| f.1), Some(v[0].0), "what is meant is seen while it is held");
+    let film = r.film().unwrap();
+    assert!(pn_views::photo_point::of(&r.sh.s, film), "by itself, not below a film of colour: {film:?}");
+    r.run("release\nwait 0.4");
+    assert_eq!(r.film(), None);
+    // everything else is of the whole photo
+    r.run("click inspector/photo/point.1\nclick photo.tabs/photo.light");
+    r.set("whites", "30");
+    assert_eq!(r.node("whites")[0], 30.0);
+    r.run("click photo.tabs/photo.colour\nclick inspector/photo/point.1\nkey d");
+    assert!(!r.points()[0].1, "D puts it out of the photo");
+    r.run("key d\nkey r");
+    let c = r.points()[0];
+    assert!(c.1 && (c.2.hue, c.2.saturation, c.2.range) == (0.0, 0.0, 50.0), "R takes back what it does, not what it is: {c:?}");
+    r.run("click inspector/photo/point.1\nkey backspace");
+    assert!(r.points().is_empty());
+    assert_eq!(r.node("whites")[0], 30.0, "the photo stays as it is");
+    // the colours of the mixer are there again
+    r.run("click inspector/photo/photo.blue");
+    r.set("slice_blue.1", "-40");
+    assert_eq!(r.node("slice_blue")[1], -40.0);
+}
+/// Lines are drawn over the whole photo: it follows when one is let go, each end can be moved, Backspace removes the one that was touched, Escape ends it.
+#[test]
+fn a_photo_is_set_upright_by_lines() {
+    let mut r = Rig::new();
+    let _f = files(&mut r, "guides");
+    r.run("click photo.tabs/photo.frame\nclick inspector/photo/guides.draw");
+    let s = schemas::clip_video();
+    let turn = |r: &Rig| ["rotation", "pitch", "yaw"].map(|k| r.clip(0).video.f(s, s.find(k).unwrap(), Time::ZERO));
+    let lines = |r: &Rig| pn_commands::tools::photo_upright::lines(&r.clip(0));
+    let draw = |r: &mut Rig, a: (f32, f32), b: (f32, f32)| {
+        let ((x, y), (u, v)) = (r.at(a.0, a.1), r.at(b.0, b.1));
+        r.run(&format!("mouse {x} {y}\ndown {x} {y}\nmouse {} {}\nmouse {u} {v}\nup {u} {v}", (x + u) * 0.5, (y + v) * 0.5));
+    };
+    draw(&mut r, (0.25, 0.9), (0.28, 0.1));
+    let one = turn(&r);
+    assert!(lines(&r).len() == 1 && one[0] < -1.0 && one[1..] == [0.0, 0.0], "one line straightens: {one:?} {:?}", lines(&r));
+    // the other side leans the other way: the photo is turned in space
+    draw(&mut r, (0.75, 0.9), (0.66, 0.1));
+    let two = turn(&r);
+    assert!(lines(&r).len() == 2 && two[1].abs() > 2.0, "{two:?}");
+    // an end is moved: back where the line stands by itself
+    let l = lines(&r)[1];
+    let end = r.lies_at(l[2], l[3]);
+    r.run(&format!("mouse {} {}\ndown {} {}\nmouse {} {}\nup {} {}", end.x, end.y, end.x, end.y, end.x + 9.0, end.y, end.x + 18.0, end.y));
+    assert!(lines(&r).len() == 2 && lines(&r)[1] != l && turn(&r) != two);
+    let first = lines(&r)[0];
+    r.run("key backspace");
+    assert_eq!((lines(&r), turn(&r)[1]), (vec![first], 0.0), "the one that was touched goes");
+    r.run("key cmd+z");
+    assert_eq!(lines(&r).len(), 2);
+    r.run("key escape");
+    assert!(!r.h.dump().contains("viewer/guides"), "it ended");
+    assert_eq!(turn_of(&r.clip(1)), [0.0; 3], "it is of one photo");
+}
+fn turn_of(c: &Clip) -> [f32; 3] {
+    let s = schemas::clip_video();
+    ["rotation", "pitch", "yaw"].map(|k| c.video.f(s, s.find(k).unwrap(), Time::ZERO))
+}
 #[test]
 fn what_is_set_in_the_tabs_is_kept() {
     let mut r = Rig::new();
@@ -98,7 +230,7 @@ fn what_is_set_in_the_tabs_is_kept() {
     let s = schemas::clip_video();
     let of = |c: &Clip| (c.video.f(s, schemas::cv::DISTORT, Time::ZERO), c.video.f(s, schemas::cv::PITCH, Time::ZERO));
     assert_eq!(of(&r.clip(0)), (0.2, 5.0));
-    assert_eq!(of(&r.clip(1)), (0.0, 0.0), "how a photo lies is its own");
+    assert_eq!(of(&r.clip(1)), (0.2, 0.0), "a set has one lens; how a photo lies is its own");
     assert!(r.clip(0).video.get(s, schemas::cv::CROP, Time::ZERO).iter().all(|v| *v > 1.0), "what is left has no empty corner");
     r.run("click photo.tabs/photo.detail");
     r.set("sharpening", "80");

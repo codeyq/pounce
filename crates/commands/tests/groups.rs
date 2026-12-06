@@ -93,7 +93,7 @@ fn a_copy_of_a_timeline_shares_the_groups_and_that_is_said() {
     let id = f.node.trim_start_matches("node:").split('/').nth(1).unwrap().to_string();
     let changes: Vec<(&str, Value)> = vec![
         ("param_set", json!({"target": f.node, "values": {"exposure": -0.5, "temp": -30}})),
-        ("grade_node", json!({"op": "set", "clip": f.group, "node": id, "values": {"saturation": 0.8}})),
+        ("grade_node", json!({"op": "set", "clip": f.group, "node": id, "values": {"saturation": -20}})),
         ("grade_node", json!({"op": "window_add", "clip": f.group, "node": id, "shape": "circle"})),
         ("grade", json!({"op": "set_curve", "targets": [f.node], "curve": "y", "points": [[0, 0.02], [1, 0.9]]})),
         ("batch", json!({"ops": [{"tool": "param_set", "args": {"target": f.node, "values": {"tint": 12}}}, {"tool": "marker", "args": {"op": "add", "at": 0}}]})),
@@ -197,10 +197,10 @@ fn a_clip_that_changes_its_group_changes_its_look() {
     let other = o["group"].as_str().unwrap().to_string();
     says(&o, &[&f.clips[0], "leaves", "'Look' (after: exposure 0.5", "for", "'Other' (no grade yet)", "its look changes"]);
     let n = ok(app, "grade_group", json!({"op": "grade", "group": other, "side": "before"}))["nodes"][0].as_str().unwrap().to_string();
-    ok(app, "param_set", json!({"target": n, "values": {"saturation": 0.5, "temp": 20}}));
+    ok(app, "param_set", json!({"target": n, "values": {"saturation": -50, "temp": 20}}));
     // two at once into one that has a grade
     let o = ok(app, "grade_group", json!({"op": "add", "clips": [f.clips[1], f.clips[2]], "group": other, "dry_run": true}));
-    says(&o, &["and 1 more leave", "'Look' (after: exposure 0.5", "'Other' (before: ", "saturation 0.5", "temp 20", "their looks change"]);
+    says(&o, &["and 1 more leave", "'Look' (after: exposure 0.5", "'Other' (before: ", "saturation -50", "temp 20", "their looks change"]);
     // out of it: the last one takes the group with it
     let o = ok(app, "grade_group", json!({"op": "remove", "clips": [f.clips[0]]}));
     says(&o, &[&f.clips[0], "leaves", "'Other' (before: ", "gone with its grade", "its look changes"]);
@@ -275,14 +275,14 @@ fn rich() -> Film {
     let f = Film::new();
     let app = &f.app;
     let before = ok(app, "grade_group", json!({"op": "grade", "group": f.group, "side": "before"}))["nodes"][0].as_str().unwrap().to_string();
-    ok(app, "param_set", json!({"target": before, "values": {"contrast": 1.4, "gain": {"r": 1.2}}}));
+    ok(app, "param_set", json!({"target": before, "values": {"contrast": 40, "gain": {"r": 1.2}}}));
     ok(app, "grade", json!({"op": "set_curve", "targets": [before], "curve": "y", "points": [[0, 0], [0.4, 0.55], [1, 0.95]]}));
     ok(app, "grade_node", json!({"op": "window_add", "node": f.node, "shape": "circle", "values": {"center": [0.4, 0.5], "size": [0.3, 0.4]}}));
     // (its keyframes are those of every clip, from its head: a place on the timeline is that of the clip that lies there, see group_grades)
     ok(app, "keyframe", json!({"op": "add", "target": f.node, "param": "exposure", "at": 0.5, "value": 1}));
     ok(app, "param_set", json!({"target": f.node, "values": {"exposure": {"keys": [{"t": 0, "v": 0}, {"t": 1.5, "v": 1}]}}}));
     ok(app, "grade_node", json!({"op": "add", "clip": f.group, "node": f.node, "connect": "parallel"}));
-    ok(app, "param_set", json!({"target": format!("node:{}/1", clip(&f, 0).id), "values": {"saturation": 0.4, "exposure": -0.3}}));
+    ok(app, "param_set", json!({"target": format!("node:{}/1", clip(&f, 0).id), "values": {"saturation": -60, "exposure": -0.3}}));
     ok(app, "grade", json!({"op": "look", "clips": [f.clips[0]], "lut": "builtin:teal_orange", "mix": 0.6}));
     ok(app, "keyframe", json!({"op": "add", "target": format!("node:{}/1", clip(&f, 1).id), "param": "hue", "at": 2.5, "value": 40.0}));
     ok(app, "keyframe", json!({"op": "add", "target": format!("node:{}/1", clip(&f, 1).id), "param": "hue", "at": 3.5, "value": -40.0}));

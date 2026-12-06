@@ -16,7 +16,8 @@ pub struct Held {
     pub(crate) luts: Kept<String, (Arc<pn_color::Lut>, Tex)>,
     pub(crate) configs: Kept<String, Arc<Config>>,
     pub(crate) programs: Kept<(String, String), Arc<Program>>,
-    pub(crate) models: Kept<PathBuf, Arc<crate::three::assets::Loaded>>,
+    /// (by the file and the variants that are chosen of it)
+    pub(crate) models: Kept<(PathBuf, String), Arc<crate::three::assets::Loaded>>,
     /// Pictures in titles, with what their files were called by then.
     pub(crate) pictures: Mutex<HashMap<String, (u64, Arc<crate::titles::Picture>)>>,
     pub(crate) crypto: Mutex<HashMap<PathBuf, Arc<Cryptomatte>>>,

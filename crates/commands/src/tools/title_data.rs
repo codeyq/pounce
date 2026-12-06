@@ -56,7 +56,9 @@ impl Table {
     }
 }
 fn same(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
+    // (however somebody spells colour)
+    let word = |t: &str| t.trim().to_lowercase().replace("colour", "color");
+    word(a) == word(b)
 }
 /// Columns stand for words of their own while a text is filled.
 fn own_word(i: usize) -> String {

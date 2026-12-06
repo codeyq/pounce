@@ -55,9 +55,11 @@ impl<'a> Build<'a, '_> {
                 (0..count).map(|i| t + self.step.mul_f64(step * (first + i as f64))).collect()
             }
             "time.keys" => {
-                // what it is stretched to is how long the clip is that uses the composition
-                let (_, long) = self.of.clip.life_run();
-                let long = if self.user.speed.abs() < 1e-9 { long } else { long.mul_f64(self.user.speed.abs()) };
+                // what it is stretched to is the part of the composition's time that the clip that uses it shows, wherever that begins (backwards at its end)
+                let (from, dur) = self.of.clip.life_run();
+                let at = |tl| pn_model::links::User::new(&self.plan.project, self.user.clip, self.user.fx, self.user.comp, tl).ct;
+                let (a, b) = (at(from), at(from + dur));
+                let (from, long) = (a.min(b), if a == b { dur } else { (b - a).abs() });
                 // (lengths are single floats and a stretch is a fraction: what falls on a frame but for what they round is that frame, not the one before)
                 let rate = self.plan.seq.rate;
                 let near = |t: Time| {
@@ -66,7 +68,7 @@ impl<'a> Build<'a, '_> {
                 };
                 let secs = |id: &str| near(Time::from_secs(x.f(id) as f64));
                 let g = Comp { duration: secs("length"), intro: secs("intro"), outro: secs("outro"), ..Default::default() };
-                vec![near(g.fitted(t, long).0)]
+                vec![near(g.fitted(t - from, long).0)]
             }
             _ => return None,
         })
@@ -177,14 +179,18 @@ impl<'a> Build<'a, '_> {
                 if r < 1.0 {
                     return Some(a);
                 }
-                // as many places as a tile holds (a draft: a quarter of them), further apart where the window is larger
-                let most = if self.plan.opts.quality == crate::Quality::Draft { 4.0 } else { 8.0 };
+                // as many places as a tile holds, further apart where the window is larger (a draft: a quarter of a small one)
+                let draft = self.plan.opts.quality == crate::Quality::Draft;
+                let most = if draft { 4.0 } else { 24.0 };
                 let step = (r / most).ceil().max(1.0);
+                if step > 1.0 && !draft {
+                    self.warn(format!("{}: in a picture of this size it looks at every {} pixel of its window", n.title(), if step == 2.0 { "second".to_string() } else { format!("{step}th") }))
+                }
                 let own = (r / step).round().clamp(1.0, most);
                 let reach = own * step + 1.0;
                 let e = self.edges(a, p, reach);
                 let u = [[own as f32, p.pct("rank"), step as f32, p.f("window")]];
-                let v = self.kern("kn_rank", &[a], &u, &[e.mode], Some(reach), &e);
+                let v = self.kern(if own > 8.0 { "kn_rank_wide" } else { "kn_rank" }, &[a], &u, &[e.mode], Some(reach), &e);
                 self.limited(a, v, mask)
             }
             "filter.grow" => {

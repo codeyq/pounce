@@ -53,6 +53,7 @@ impl Eq for crate::model::Grade {}
 impl Eq for crate::mixing::Bus {}
 impl Eq for crate::comp::Comp {}
 impl Eq for crate::transcript::Transcript {}
+impl Eq for crate::seen::Seen {}
 impl<T: PartialEq> PartialEq for Shared<T> {
     fn eq(&self, o: &Self) -> bool {
         self.same(o) || *self.0 == *o.0

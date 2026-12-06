@@ -352,7 +352,11 @@ pub(super) fn go_along(app: &App, cut: impl Iterator<Item = (Id, Time)>, link: &
     }
 }
 // ------------------------------------------------------------------ transcodes
+/// A transcode that is being rendered: what it becomes when it is done.
 struct Pending {
+    /// The application that started it (`App::session`): the list is of the process, and another application in it, with a copy of the project
+    /// perhaps (two windows, an agent's session beside the person's), gives its jobs the same numbers and has nothing to do with it.
+    app: u64,
     project: String,
     job: Id,
     media: Id,
@@ -398,7 +402,7 @@ fn transcode(app: &App, a: &Args) -> Result<Value> {
             if !left.is_empty() {
                 (o["left_out"], o["note"]) = (json!(left), json!("without all of its sound the copy does not take the place of the recording: it is written beside, and not linked"))
             }
-            PENDING.lock().push(Pending { project: p.uuid.clone(), job, media: j.media, path: path.clone(), part: (x, y), left });
+            PENDING.lock().push(Pending { app: app.session, project: p.uuid.clone(), job, media: j.media, path: path.clone(), part: (x, y), left });
             Ok(o)
         })();
         match r {
@@ -411,7 +415,13 @@ fn transcode(app: &App, a: &Args) -> Result<Value> {
 fn status(app: &App, a: &Args) -> Result<Value> {
     let p = app.project();
     let (mut linked, mut failed, mut rendering) = (vec![], vec![], vec![]);
-    let list = std::mem::take(&mut *PENDING.lock());
+    // (only its own: those of other applications stay in the list, unseen)
+    let list: Vec<Pending> = {
+        let mut all = PENDING.lock();
+        let (mine, others) = std::mem::take(&mut *all).into_iter().partition(|x: &Pending| x.app == app.session);
+        *all = others;
+        mine
+    };
     let mut keep = vec![];
     for x in list {
         if x.project != p.uuid {

@@ -63,8 +63,8 @@ struct Lane {
     ramp: Option<ObjId>,
     /// Of a ramp: its speed over time in percent, not the frames it shows.
     pace: bool,
-    /// Shown value = stored value × k.
-    k: f32,
+    /// Shown value of a kept one (G-52a).
+    k: crate::params::Factor,
     limits: (f32, f32),
     /// What its expression makes, over time (shown values).
     made: Option<Rc<Made>>,
@@ -205,7 +205,7 @@ fn column(l: &Lane) -> crate::keyframes_sheet::Column {
 }
 type Cell = std::cell::RefCell<HashMap<String, (u64, Option<Rc<Made>>)>>;
 /// The line of an expression over the clip; made anew when anything is another.
-fn line_of(s: &Session, o: &Obj, table: Table, addr: &str, id: &str, k: f32, cache: &Cell) -> Option<Rc<Made>> {
+fn line_of(s: &Session, o: &Obj, table: Table, addr: &str, id: &str, k: crate::params::Factor, cache: &Cell) -> Option<Rc<Made>> {
     if let Some(x) = cache.borrow().get(addr).filter(|x| x.0 == s.f.rev) {
         return x.1.clone();
     }
@@ -218,7 +218,7 @@ fn line_of(s: &Session, o: &Obj, table: Table, addr: &str, id: &str, k: f32, cac
     let step = (b - a) / (n - 1) as f64;
     let times: Vec<Time> = (0..n).map(|i| time_of(s, a + step * i as f64).min(to - Time(1)).max(from)).collect();
     let v = crate::params::made(s, o, table, id, &times)?;
-    let m = Some(Rc::new(Made { from: a, step, v: v.into_iter().map(|v| v.map(|x| x * k)).collect() }));
+    let m = Some(Rc::new(Made { from: a, step, v: v.into_iter().map(|v| v.map(|x| k.show(x))).collect() }));
     let mut c = cache.borrow_mut();
     if c.len() > 64 {
         c.clear()
@@ -312,14 +312,14 @@ fn collect(s: &Session, graphs: &HashMap<String, f32>, made: &Cell) -> (Vec<Para
     if let Some(c) = ramp_clip(s).filter(|c| c.remap.len() > 1) {
         let off = c.start - c.key_origin;
         let keys: Vec<Keyframe> = c.remap.iter().map(|p| Keyframe { interp: p.interp, ease: p.ease, ..Keyframe::new(p.t, p.src.secs() as f32) }).collect();
-        let marks = keys.iter().map(|k| mark_of(s, k, off, 0, 1.0)).collect();
+        let marks = keys.iter().map(|k| mark_of(s, k, off, 0, crate::params::Factor::ONE)).collect();
         let g = ("ramp".to_string(), tr_("keys.speed"));
-        let lane = |of: &str, name: &'static str, keys, marks, limits, pace| Lane { addr: format!("clip:{}.{of}", c.id), target: format!("clip:{}", c.id), param: of.into(), comp: Some(0), comps: 1, name: tr_(name), group: g.clone(), off, keys, around: Around::STAY, marks, at: None, ramp: Some(c.id), pace, k: 1.0, limits, made: None };
+        let lane = |of: &str, name: &'static str, keys, marks, limits, pace| Lane { addr: format!("clip:{}.{of}", c.id), target: format!("clip:{}", c.id), param: of.into(), comp: Some(0), comps: 1, name: tr_(name), group: g.clone(), off, keys, around: Around::STAY, marks, at: None, ramp: Some(c.id), pace, k: crate::params::Factor::ONE, limits, made: None };
         lanes.push(lane("remap", "keys.ramp", keys, marks, (0.0, f32::MAX), false));
         // a ramp whose speed goes evenly from point to point is a curve of speeds too
         if let Some(v) = pn_model::edit::ramps::speeds(&c.remap) {
             let keys: Vec<Keyframe> = v.iter().enumerate().map(|(i, p)| Keyframe { interp: if v.get(i + 1).is_some_and(|n| n.before == p.behind) { Interp::Hold } else { Interp::Linear }, ..Keyframe::new(p.t, (if i + 1 < v.len() { p.behind } else { p.before } * 100.0) as f32) }).collect();
-            let marks = keys.iter().map(|k| mark_of(s, k, off, 0, 1.0)).collect();
+            let marks = keys.iter().map(|k| mark_of(s, k, off, 0, crate::params::Factor::ONE)).collect();
             lanes.push(lane("pace", "keys.pace", keys, marks, (-10_000.0, 10_000.0), true));
         }
     }
@@ -334,7 +334,7 @@ fn ramp_clip(s: &Session) -> Option<pn_model::ClipRef> {
         _ => None,
     }
 }
-fn mark_of(s: &Session, k: &Keyframe, off: Time, c: usize, f: f32) -> KeyMark {
+fn mark_of(s: &Session, k: &Keyframe, off: Time, c: usize, f: crate::params::Factor) -> KeyMark {
     let interp = match k.interp {
         Interp::Linear => KeyInterp::Linear,
         Interp::Hold => KeyInterp::Hold,
@@ -342,7 +342,7 @@ fn mark_of(s: &Session, k: &Keyframe, off: Time, c: usize, f: f32) -> KeyMark {
         Interp::Spline => KeyInterp::Free,
         Interp::Path | Interp::Bounce | Interp::Elastic | Interp::Spring => KeyInterp::Path,
     };
-    KeyMark { t: frame_of(s, k.t + off), v: k.v[c] * f, interp, ease: k.ease, h: [k.h[0][c] * f, k.h[1][c] * f], off: k.off }
+    KeyMark { t: frame_of(s, k.t + off), v: f.show(k.v[c]), interp, ease: k.ease, h: [f.step(k.h[0][c]), f.step(k.h[1][c])], off: k.off }
 }
 /// Is there anything to show?
 pub fn any(s: &Session) -> bool {
@@ -497,7 +497,7 @@ impl Keyframes {
                 for (key, m) in keys.iter_mut().zip(&l.marks) {
                     if self.held.is_some() {
                         key.t = Time((m.t * frame).round() as i64) - off;
-                        key.v[c] = m.v / k;
+                        key.v[c] = k.kept(m.v);
                     }
                 }
                 let discrete = l.at.is_some_and(|(n, i)| sets[n].def(i).ty.discrete());
@@ -514,7 +514,7 @@ impl Keyframes {
                 if keys.iter().any(|k| k.gathered) {
                     return Box::new(|_| 0.0f32) as Box<dyn Fn(f64) -> f32>;
                 }
-                let f = move |f: f64| pn_model::eval_around(&keys, around, Time((f * frame).round() as i64) - off, discrete)[c] * k;
+                let f = move |f: f64| k.show(pn_model::eval_around(&keys, around, Time((f * frame).round() as i64) - off, discrete)[c]);
                 Box::new(f) as Box<dyn Fn(f64) -> f32>
             })
             .collect();
@@ -727,7 +727,7 @@ impl Keyframes {
                 let Some(l) = at[row].map(|n| &lanes[n]) else { return };
                 let (Some(k), Some(c), None) = (l.keys.get(index), l.comp, l.ramp) else { return };
                 let mut arm = k.h;
-                (arm[0][c], arm[1][c]) = (h[0] / l.k, h[1] / l.k);
+                (arm[0][c], arm[1][c]) = (l.k.spoken(h[0]), l.k.spoken(h[1]));
                 let side = |v: [f32; 4]| if l.comps == 1 { pn_model::params::num(v[0]) } else { json!(v[..l.comps].iter().map(|x| pn_model::params::num(*x)).collect::<Vec<_>>()) };
                 let edit = json!({"target": l.target, "param": l.param, "at": secs(k.t + l.off), "ease": [pn_model::params::num(x[0]), 0.0, pn_model::params::num(x[1]), 1.0], "handles": {"out": side(arm[0]), "in": side(arm[1])}});
                 let label = format!("{} · {}", tr("keys.ease"), l.name);
@@ -913,7 +913,7 @@ fn change(s: &Session, lanes: &[Lane], list: &[(usize, usize, f64, f32)], copy: 
             e["to"] = secs(to.max(Time::ZERO));
         }
         if let (Some(c), true) = (l.comp, (v - m.v).abs() > 1e-6) {
-            let x = v.clamp(l.limits.0, l.limits.1) / l.k;
+            let x = l.k.spoken(v.clamp(l.limits.0, l.limits.1));
             if l.comps == 1 {
                 e["v"] = pn_model::params::num(x);
             } else {
@@ -986,7 +986,7 @@ fn new_key(s: &Session, l: &Lane, frame: f64, value: f32, _shown: f32) -> Option
         let v: Vec<Value> = pts.iter().map(point).collect();
         return Some(("speed", json!({"op": "points", "clip": format!("clip:{id}"), "points": v, "ripple": false})));
     }
-    let x = value.clamp(l.limits.0, l.limits.1) / l.k;
+    let x = l.k.spoken(value.clamp(l.limits.0, l.limits.1));
     if l.keys.iter().any(|k| k.gathered) {
         // every axis has its own line: of the whole it is a keyframe where all of them are
         return Some(("keyframe", json!({"op": "add", "target": l.target, "param": l.param, "at": secs(t)})));

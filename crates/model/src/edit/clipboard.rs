@@ -19,6 +19,10 @@ use std::sync::Arc;
 #[derive(Serialize, Deserialize)]
 pub(super) struct Payload {
     pounce: String,
+    /// Of the format of the file of the project that it was copied from: what 0.4.x copied (no number) says contrast and saturation of a node
+    /// otherwise in its expressions (`older_numbers`).
+    #[serde(default)]
+    minor: u32,
     /// Project uuid and file: pasting back into it reuses timelines by id.
     pub project: String,
     #[serde(default)]
@@ -56,11 +60,22 @@ pub(super) struct Item {
     pub clip: Clip,
 }
 impl Payload {
-    pub fn parse(v: &Value) -> Result<Payload> {
+    /// What is pasted into `into`.
+    pub fn parse(v: &Value, into: &Project) -> Result<Payload> {
         ensure!(v.get("pounce").and_then(Value::as_str) == Some("clips"), "the clipboard does not hold Pounce clips");
-        let p = Payload::deserialize(v).context("damaged clipboard")?;
+        let mut p = Payload::deserialize(v).context("damaged clipboard")?;
         ensure!(!p.clips.is_empty(), "the clipboard is empty");
+        // (what 0.4.x copied says contrast and saturation of a node in its numbers, also where it copied from a film of minor 8: every expression
+        // that came without the one of now; what it names of nodes that did not come along is read as they are where it is pasted)
+        let mut clips: Vec<&mut Clip> = p.clips.iter_mut().map(|i| &mut i.clip).collect();
+        crate::older_numbers::pasted_of_04(&mut clips, &mut p.sequences, &mut p.comps, &mut p.groups, &mut p.media, into);
+        p.minor = p.minor.max(FORMAT_MINOR);
         Ok(p)
+    }
+    /// As it is put on the clipboard: what versions before 8 read of its expressions is said as `from`, the project that it comes from, names things.
+    pub fn value(&self, from: &Project) -> Result<Value> {
+        let a = crate::older_numbers::Apart::of(from).clips(self.clips.iter().map(|i| &i.clip)).timelines(&self.sequences).comps(&self.comps);
+        Ok(a.groups(&self.groups).media(&self.media).write(|| serde_json::to_value(self))?)
     }
     /// The first copied clip of pictures, or of sound.
     pub fn first(&self, sound: bool) -> Option<Clip> {
@@ -129,8 +144,13 @@ pub(super) fn copied(p: &Project, seq: Id, clips: &[Id], range: bool) -> Result<
             nested.extend(s);
             comps.insert(g.id, Comp::clone(g));
         }
-        for m in files.into_iter().filter_map(|id| p.media_item(id)) {
-            media.insert(m.id, MediaItem::clone(m));
+        // (and what goes with a recording, as `project op=copy` takes it: its synced sound, its mattes, the right eye of a pair, and what goes with those)
+        let mut files: Vec<Id> = files.into_iter().collect();
+        while let Some(id) = files.pop() {
+            let Some(m) = p.media_item(id) else { continue };
+            if media.insert(m.id, MediaItem::clone(m)).is_none() {
+                files.extend(m.synced.iter().map(|s| s.media).chain(m.mattes.iter().map(|a| a.media)).chain(m.decode.right_eye.map(|e| e.media)));
+            }
         }
         for n in nested.into_iter().filter_map(|id| p.seq(id)) {
             if sequences.insert(n.id, Sequence::clone(n)).is_none() {
@@ -141,6 +161,7 @@ pub(super) fn copied(p: &Project, seq: Id, clips: &[Id], range: bool) -> Result<
     out.iter_mut().for_each(|i| i.clip.start -= t0);
     let payload = Payload {
         pounce: "clips".into(),
+        minor: FORMAT_MINOR,
         project: p.uuid.clone(),
         file: p.path.clone(),
         frame: Some((s.width, s.height)),
@@ -154,7 +175,7 @@ pub(super) fn copied(p: &Project, seq: Id, clips: &[Id], range: bool) -> Result<
         groups: p.groups.iter().filter(|g| groups.contains(&g.id)).cloned().collect(),
         spaces: p.spaces.clone(),
     };
-    Ok(serde_json::to_value(payload)?)
+    payload.value(p)
 }
 /// The compositions a clip uses.
 fn comps_of(c: &Clip) -> Vec<Id> {
@@ -189,6 +210,7 @@ fn import(p: &mut Project, load: &mut Payload) -> Result<()> {
     let home = !load.project.is_empty() && load.project == p.uuid && load.file == p.path;
     crate::own_spaces::remember(p, &load.spaces);
     let mut media: HashMap<Id, Id> = HashMap::new();
+    let mut added = vec![];
     for m in std::mem::take(&mut load.media) {
         // an id says nothing about the content: it only decides between several items of the same file
         let same = |x: &&Arc<MediaItem>| {
@@ -201,7 +223,19 @@ fn import(p: &mut Project, load: &mut Payload) -> Result<()> {
         };
         let old = p.media.get(&m.id).filter(same).or_else(|| p.media.values().find(same)).map(|x| x.id);
         let id = m.id;
-        media.insert(id, old.unwrap_or_else(|| p.add_media(MediaItem { id: 0, bin: 0, ..m })));
+        let new = old.unwrap_or_else(|| {
+            let n = p.add_media(MediaItem { id: 0, bin: 0, ..m });
+            added.push(n);
+            n
+        });
+        media.insert(id, new);
+    }
+    // what a new item names of the payload is what that became here; what did not come along is not there
+    for id in added {
+        let Ok(m) = p.media_mut(id) else { continue };
+        m.synced.retain_mut(|s| media.get(&s.media).map(|n| s.media = *n).is_some());
+        m.mattes.retain_mut(|a| media.get(&a.media).map(|n| a.media = *n).is_some());
+        m.decode.right_eye = m.decode.right_eye.and_then(|e| media.get(&e.media).map(|n| crate::around::RightEye { media: *n, ..e }));
     }
     // timelines that are here already: by id at home, elsewhere only when nothing in them differs
     let mut here: HashSet<Id> = load.sequences.iter().filter(|s| p.seq(s.id).is_some_and(|x| home || **x == **s)).map(|s| s.id).collect();
@@ -251,7 +285,7 @@ fn import(p: &mut Project, load: &mut Payload) -> Result<()> {
                 let versions = g.versions.iter().map(|v| GroupVersion { name: v.name.clone(), pre: v.pre.as_ref().map(|x| Arc::new(fresh_grade(p, x))), post: v.post.as_ref().map(|x| Arc::new(fresh_grade(p, x))) }).collect();
                 let mut fx = g.fx.clone();
                 fx.iter_mut().for_each(|e| fresh_fx(p, e));
-                p.groups.push(GradeGroup { id, name: g.name, pre, post, versions, version: g.version, fx, white: g.white });
+                p.groups.push(GradeGroup { id, name: g.name, pre, post, versions, version: g.version, fx, white: g.white, by_ai: g.by_ai });
                 id
             }
         };
@@ -354,7 +388,7 @@ impl Ed<'_> {
 /// Pastes at t keeping relative times and track layout (shifted by d_track). Overwrite, Insert, Append (behind the destination
 /// tracks) and PlaceOnTop (the lowest higher tracks where everything is free) are possible. Returns the new clips.
 pub fn paste_clips(p: &mut Project, seq: Id, payload: &Value, t: Time, mode: PlaceMode, d_track: i32) -> Result<Vec<Id>> {
-    let mut load = Payload::parse(payload)?;
+    let mut load = Payload::parse(payload, p)?;
     all_or_nothing(p, |p| {
         import(p, &mut load)?;
         for c in load.clips.iter().map(|i| &i.clip) {
@@ -510,7 +544,7 @@ fn paste(p: &mut Project, seq: Id, mut load: Payload, t: Time, mode: PlaceMode, 
 /// Puts attributes of the first copied video (audio) clip onto the given video (audio) clips. Keyframes keep their distance from the
 /// clip's head; speed keeps durations.
 pub fn paste_attributes(p: &mut Project, seq: Id, payload: &Value, clips: &[Id], what: &PasteAttrs) -> Result<()> {
-    let load = Payload::parse(payload)?;
+    let load = Payload::parse(payload, p)?;
     let (video, mut audio) = (load.picture(p, seq, clips), load.first(true));
     // (the numbers of another project say nothing here: what a file holds does)
     if load.project != p.uuid && let Some(c) = &mut audio {

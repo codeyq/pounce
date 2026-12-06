@@ -11,6 +11,7 @@ pub const STRINGS: &[Entry] = &[
     ("produce.sfx", "As effects", "按音效处理"),
     ("produce.ambience", "As ambience", "按环境声处理"),
     ("produce.isolate", "Isolate the voice", "隔离人声"),
+    ("produce.separate", "Separate dialogue from the rest", "分离对白与其余声音"),
     ("produce.bounce", "Bounce in place", "原位并轨"),
     ("produce.beats", "Mark beats", "标记节拍"),
     ("produce.bars", "Mark bars", "标记小节"),
@@ -69,7 +70,7 @@ pub fn button(ui: &mut Ui, s: &mut Session, r: Rect, clips: &[ClipRef], addrs: &
         for k in ["dialogue", "music", "sfx", "ambience"] {
             m = m.item(k, tr(["produce.dialogue", "produce.music", "produce.sfx", "produce.ambience"][["dialogue", "music", "sfx", "ambience"].iter().position(|x| *x == k).unwrap_or(0)]).text);
         }
-        m = m.sep().item("isolate", tr("produce.isolate").text).item("bounce", tr("produce.bounce").text);
+        m = m.sep().item("isolate", tr("produce.isolate").text).item("separate", tr("produce.separate").text).item("bounce", tr("produce.bounce").text);
         m = m.item("match", tr("produce.match").text);
         if addrs.len() < 2 {
             m = m.unavailable(Some(tr("produce.two_clips").text));
@@ -103,6 +104,7 @@ pub fn button(ui: &mut Ui, s: &mut Session, r: Rect, clips: &[ClipRef], addrs: &
             let label = tr("produce.isolate").text.to_string();
             crate::verbs::media::background(s, ui, &label, "denoise", "fx", json!({"op": "add", "clips": addrs, "type": "voice_isolation", "domain": "audio", "label": label}));
         }
+        "separate" => go(s, ui, "produce.separate", "split", "audio_process", json!({"op": "separate", "clips": addrs})),
         "bounce" => go(s, ui, "produce.bounce", "waveform", "audio_process", json!({"op": "bounce", "clips": addrs})),
         "by_speaker" => go(s, ui, "produce.by_speaker", "split", "audio_process", json!({"op": "checkerboard", "clips": addrs, "by": "speaker"})),
         "by_shot" => go(s, ui, "produce.by_shot", "split", "audio_process", json!({"op": "checkerboard", "clips": addrs, "by": "shot"})),

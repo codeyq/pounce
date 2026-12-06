@@ -24,11 +24,11 @@ Nothing in the engine is tied to 4K60: sizes are arbitrary (16 to 16384 per side
 
 | Movie | Pictures | Sound | Besides |
 |---|---|---|---|
-| MOV | H.264; H.265 8 bit and 10 bit 4:2:0, 10 bit 4:2:2; ProRes Proxy, LT, 422, HQ, 4444, 4444 XQ | AAC, Apple Lossless, PCM 16, 24, 32 bit float | alpha with ProRes 4444 and H.265 8 bit; subtitles, chapters, timecode |
-| MP4 | H.264, H.265, AV1 and VP9 8 and 10 bit 4:2:0 | AAC, Apple Lossless, Opus | subtitles, chapters |
+| MOV | H.264; H.265 8 bit and 10 bit 4:2:0, 10 bit 4:2:2; ProRes Proxy, LT, 422, HQ, 4444, 4444 XQ | AAC, Apple Lossless, PCM 16, 24, 32 bit float | alpha with ProRes 4444 and H.265 8 bit; subtitles, closed captions (CEA-608, CEA-708), chapters, timecode |
+| MP4 | H.264, H.265, AV1 and VP9 8 and 10 bit 4:2:0 | AAC, Apple Lossless, Opus | subtitles, closed captions with H.264 and H.265, chapters |
 | MKV | H.264, H.265, AV1, VP9 | AAC, Apple Lossless, Opus, PCM | subtitles, chapters, metadata |
 | WebM | AV1, VP9 | Opus | subtitles beside it |
-| HLS | H.264, H.265 4:2:0, AV1 | AAC | fragmented MP4 in segments of about six seconds, media playlist and multivariant playlist; subtitles beside it |
+| HLS | H.264, H.265 4:2:0, AV1 | AAC | fragmented MP4 in segments of about six seconds, media playlist and multivariant playlist; closed captions with H.264 and H.265, subtitles beside it |
 | MXF | VC-3 LB, SQ, HQ, HQX (4:2:2, 8 and 10 bit, constant bit rate; at 1920×1080 the HD ids of the same tables), VC-3 444 (Y'CbCr 4:4:4, 10 bit, BT.709 or BT.2020) | PCM 16, 24 bit | OP1a, or OP-Atom with a file for every stream of sound; timecode; AS-11 core metadata from the job's metadata |
 | MXF | JPEG 2000 and HTJ2K, 8, 10, 12 or 16 bit 4:2:2 (frame-wrapped, ST 422); lossless without a bit rate, within it with one | PCM 16, 24 bit | OP1a or OP-Atom; timecode |
 | DCP (folder) | X'Y'Z' JPEG 2000 of the 2K and 4K cinema profiles in MXF (SMPTE ST 429-4; Interop with the labels of MXF Interop), 2K and 4K flat, scope and full | 5.1 or 7.1 PCM 24 bit, 48 kHz, with the labels of channels of ST 429-2 (a stereo mix in L and R of 5.1) | SMPTE (ST 429-2 and its parts, composition metadata of ST 429-16) or Interop; reels; subtitles of ST 428-7 in MXF with their look and font (Interop: DCSubtitle beside its font); supplemental packages that use the pictures of another; unencrypted |
@@ -40,9 +40,26 @@ JPEG 2000 is encoded by Pounce on the processor; pictures are also written as `.
 
 VC-3 is encoded on the processor, after SMPTE ST 2019-1; the files carry SMPTE labels and no maker's name. AV1 (SVT-AV1) and VP9 (libvpx) are encoded on the processor, up to 8192 × 4352, with quality or an average or constant bit rate, in one pass. Opus is written at 48 kHz, mono and stereo, by macOS, whose encoder takes away what lies below about 60 Hz. The tags of colour, mastering display and light level are in the stream and in the container.
 
+Live out: SRT (listener, AES-128 with a passphrase) carrying an MPEG transport stream of H.264 and AAC at the rate of the timeline, up to 1920 × 1080; a page for browsers on HTTPS with VP9 and 16-bit PCM. In: cameras and capture sticks (UVC) through the system at their sizes and at 23.976 to 60 frames a second. NDI, SDI cards and decks are not there.
+
 Mixed rates on one timeline are normal: every source maps by time, with nearest, frame-blend or optical-flow conversion per clip.
 
 Fades and dissolves have the value of their curve at the middle of each frame: the first and the last frame of a fade are never nothing (the last one of a linear fade to black over 24 frames has 2 % of the picture), and only a dissolve of an odd number of frames has one that is half of each clip.
+
+### Time code
+
+A moment has one time code: what the timeline shows there, what the time code track of a movie says and what a file of captions says are the same.
+
+| | Begins with | Goes on |
+|---|---|---|
+| Movie | what the timeline shows at its first frame; at another rate the same hours, minutes and seconds, and the place inside the second in proportion | in its own frames; drop frame where the timeline and the movie have it |
+| SCC | the time code of the movie that it goes with, also of a part; without one what the timeline shows | in frames of 29.97: drop frame where the movie has it or counts whole frames a second (24, 25, 30, 50, 60), else without. `drop_frame` of the export says it otherwise |
+| EBU STL | the same (the start of programme of its header) | in 25 frames a second, or in 30 as the timeline counts them |
+| SRT, WebVTT, ASS, TTML, IMSC, EBU-TT, EBU-TT-D, iTT | 0 | |
+
+A file that is read is laid where the timeline shows its time codes: from the start of programme of an EBU STL or EBU-TT on; where a file says none, and all of its captions lie behind the time code that the timeline begins with, from there on. Two cameras whose time codes show the same time recorded at the same time, whether one of them leaves out numbers (drop frame) or not.
+
+After SMPTE ST 12-1 (drop frame), 47 CFR 15.119 (line 21), EBU Tech 3264 (STL) and Tech 3350 (EBU-TT).
 
 ## Sources
 
@@ -57,8 +74,8 @@ Fades and dissolves have the value of their curve at the middle of each frame: t
 | MPEG-2 (XDCAM, HDV, program and transport streams) | 8-bit 4:2:0 and 4:2:2, by the system | any, interlaced |
 | DV, DVCPRO, DVCPRO 50; DVCPRO HD | 8-bit 4:1:1, 4:2:0, 4:2:2, by the system; DVCPRO HD only where a decoder is installed (Apple's Pro Video Formats), else told: size, rate and fields are known | intra |
 | Uncompressed | MOV v210, 2vuy, yuvs; AVI v210, UYVY, YUY2, I420, YV12, RGB of 1, 2, 4 and 8 bits with a palette, 16 (5 5 5, or as masks say), 24 and 32: the codes as they are; RLE, Y800 and RGBA in AVI are named and refused | |
-| FFV1 | versions 0, 1 and 3, 8 to 16 bit, Y'CbCr 4:2:0, 4:2:2, 4:4:4 and grey, RGB; range coder with the default or its own table, Golomb Rice; slices and their parity; in MKV, MOV and AVI; by Pounce on the processor (RFC 9043), every sample as it is; the transparency plane is not shown, chroma of a quarter or less (4:1:1, 4:1:0) is refused when it is opened | any |
-| DNxUncompressed | in MXF: y208, y210 (4:2:2), y408, y410 (4:4:4), rg08, rg10 (RGB), by Pounce (SMPTE RDD 50:2019), the codes as they are; read from generated files only | intra |
+| FFV1 | versions 0, 1 and 3, 8 to 16 bit, Y'CbCr 4:2:0, 4:2:2, 4:4:4, 4:1:1, 4:1:0 and grey, RGB; range coder with the default or its own table, Golomb Rice; slices and their parity; in MKV, MOV and AVI; by Pounce on the processor (RFC 9043), every sample as it is; the transparency plane is not shown; of 4:1:1 and 4:1:0 each colour sample is shown over the places that it covers | any |
+| DNxUncompressed | in MXF, by Pounce (SMPTE RDD 50:2019), the codes as they are: Y'CbCr 4:2:2 and 4:4:4 of 8, 10, 12 and 16 bits (y208, y210, y212, y216, y408, y410, y412, y416, and the 16-bit words y2p6, y4p6, y2p4, y4p4); RGB of 8, 10, 12 and 16 bits (rg08, rg10, rg12, rg16, rgp6, rgp4), of S2.14 (rgS1), of half floats and of floats (' rgh', ' rgf'); alpha of 8 and 16 bits as a component of its own (' a08', ' a16'). Refused when the file is opened, with the packing named: Y'CbCr of half floats, floats and S2.14, colours in planes of their own, alpha of runs (rl08, rl16). Read from generated files only | intra |
 | Photo-JPEG, TGA | by macOS; TGA of 24 and 32 bits (uncompressed and RLE) every sample as it is | intra |
 | QuickTime Animation | 1, 2, 4 and 8 bits in the colours of the sample description, the grey tables of the system, the eight colours of basic QuickDraw; grey of 1, 2, 4 and 8 bits; 16 (5 bits made 8 by the nearest value), 24 and 32 bits with transparency (not multiplied, unless the movie's graphics mode says so); by Pounce on the processor, every sample as it is (Apple's and ffmpeg's files). The standard colour tables of 2, 4 and 8 bits, which a file names without carrying them, are refused when it is opened | any; a sample of less than 8 bytes repeats the picture before; damage is marked to the next key frame |
 | DNxHD, DNxHR | 8/10/12-bit 4:2:2, 10/12-bit 4:4:4 and RGB, by Pounce (an installed decoder goes first); alpha, always by Pounce: in the rows, with the transform or without loss (SMPTE ST 2019-1:2016, amendment 1:2023; read from generated files only), and as a second picture behind each one (QuickTime); DNxHR 4:2:0 is refused | intra, interlaced HD |
@@ -76,7 +93,7 @@ Fades and dissolves have the value of their curve at the middle of each frame: t
 | Recorded depth | `dish`, `deph` beside the pictures (H.264, HEVC): aperture and focus point of clips, effects that go by depth | the points of focus that the telephone chose are not read |
 | Things in space (nodes of compositions) | OBJ with MTL, PLY, glTF 2 and GLB, FBX 7.0 to 7.7 (binary and text), USD (usda, usdc 0.4 to 0.12, usdz), Alembic (Ogawa) | meshes, materials with pictures beside or inside of them, the hierarchy and its first animation, skins (glTF, FBX), places over time (USD, Alembic), points, cameras, lights. Not read and said: shapes that are blended, curves, skeletons of USD, instancers, variants, parts in other files, Draco, meshopt, HDF5. Cameras are written as usda and gltf |
 | Audio | AAC, USAC (xHE-AAC), PCM 16/24/32/float, µ-law and A-law, ALAC, MP3, FLAC, Opus, Vorbis (by `pn-vorbis`), AC-3, E-AC-3 (through the system); 8 to 192 kHz; mono to 7.1 in the order of film; what the encoder put in front is taken away, to the sample | in any container or alone (Ogg, bare AC-3 and E-AC-3 too) |
-| Containers | MOV, MP4/M4V (incl. fragmented), MXF OP1a and OP-Atom, MKV/WebM, Ogg, MTS/M2TS, AVI, WAV/BWF/RF64, AIFF, CAF | |
+| Containers | MOV, MP4/M4V (incl. fragmented), MXF OP1a and OP-Atom, MKV/WebM, Ogg, MTS/M2TS, AVI, WAV/BWF/RF64/BW64 (with beds and objects: ITU-R BS.2076), AIFF, CAF | |
 | Recordings in pieces | GoPro chapters, DJI pieces of 4 GB, AVCHD, P2 with its sound files | one item, exact across the joins |
 
 Known limit: MPEG-4 with the tools of the Advanced Simple Profile (B-frames, quarter-pel motion, MPEG quantisation) is refused when it is opened,

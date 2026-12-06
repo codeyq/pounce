@@ -71,6 +71,7 @@ impl VideoFrame {
         self.planes.iter().map(|t| t.width() as u64 * t.height() as u64 * pn_gpu::bytes_per_pixel(t.format()) as u64).sum()
     }
 }
+pub use imp::Pages;
 pub type FrameRef = Arc<VideoFrame>;
 
 // ------------------------------------------------------------------ what can go wrong
@@ -127,8 +128,23 @@ impl Fault {
         }
     }
 }
+/// Folders that stand for volumes, in tests: what is below one that is not there is on a volume that is not mounted. (No volume of anybody is taken away for it.)
+static STAND_INS: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(vec![]);
+#[doc(hidden)]
+pub fn pretend_volume(root: &Path) {
+    STAND_INS.lock().unwrap_or_else(|e| e.into_inner()).push(root.into())
+}
+/// The folder under which the volume of a path lies, whether it is there or not; None: the disk of the system, or one that is mounted elsewhere.
+pub fn volume_root(path: &Path) -> Option<std::path::PathBuf> {
+    let s = STAND_INS.lock().unwrap_or_else(|e| e.into_inner());
+    let one = s.iter().find(|r| path.starts_with(r)).cloned();
+    one.or_else(|| Some(Path::new("/Volumes").join(path.strip_prefix("/Volumes").ok()?.components().next()?)))
+}
 /// The name of the volume a path is on, when that is not there.
 fn absent_volume(path: &Path) -> Option<String> {
+    if let Some(r) = volume_root(path).filter(|r| !r.starts_with("/Volumes")) {
+        return (!r.exists()).then(|| pn_base::file_name(&r.to_string_lossy()).to_string());
+    }
     let name = path.strip_prefix("/Volumes").ok()?.components().next()?.as_os_str();
     let root = Path::new("/Volumes").join(name);
     // what is left of a volume that went away is an empty folder, on the same device as its parent
@@ -702,6 +718,9 @@ pub struct WriterSettings {
     pub subtitles: Vec<TextTrack>,
     /// They are written as WebVTT (MP4 only).
     pub webvtt: bool,
+    /// Closed captions (CEA-608, CEA-708) of every frame.
+    #[serde(skip)]
+    pub captions: Option<std::sync::Arc<pn_cea::stream::Stream>>,
     /// ("title", ..), ("com.apple.quicktime.software", ..)
     pub metadata: Vec<(String, String)>,
     pub faststart: bool,
@@ -716,6 +735,12 @@ pub struct WriterSettings {
     /// The picture is everything around (equirectangular), and the file says it.
     #[serde(default)]
     pub sphere: bool,
+    /// It is the half in front (VR180: half-equirectangular), and the file says it.
+    #[serde(default)]
+    pub half: bool,
+    /// Of a picture of everything around: both eyes in it, the left one above (1) or at the left (2); 0: one (`st3d` of Spherical Video V2).
+    #[serde(default)]
+    pub layout: u8,
     /// Both eyes are in it (MV-HEVC), and how they lie.
     #[serde(default)]
     pub eyes: Option<pn_model::around::Stereo>,
@@ -726,6 +751,9 @@ pub struct WriterSettings {
     /// Dynamic HDR metadata of frames (`pn_model::dynamic_hdr`): in a SEI in front of every picture of HEVC that has some.
     #[serde(default)]
     pub dynamic: Vec<pn_model::dynamic_hdr::Run>,
+    /// The system makes metadata of Dolby Vision, profile 8.4, for every picture of HLG (HEVC of 10 bits), and the movie says so.
+    #[serde(default)]
+    pub dolby_vision: bool,
     /// MXF: OP-Atom, a file for the pictures and one for every stream of sound, in place of OP1a.
     #[serde(default)]
     pub op_atom: bool,
@@ -744,6 +772,12 @@ pub struct WriterSettings {
     /// JPEG 2000 and HTJ2K in MXF: bits of a sample, 8, 10, 12 or 16; 0: 10.
     #[serde(default)]
     pub j2k_bits: u8,
+    /// A recording, its sound uncompressed where it has some: it goes onto the disk as it comes, and what is there when something goes wrong is a movie (`MovieWriter::finish_kept`).
+    #[serde(skip)]
+    pub keeps: bool,
+    /// What the movie says of how it was made (C2PA), in MOV and MP4.
+    #[serde(skip)]
+    pub credentials: Option<pn_demux::credentials::Wanted>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -792,6 +826,7 @@ impl Default for WriterSettings {
             drop_frame: false,
             subtitles: vec![],
             webvtt: false,
+            captions: None,
             metadata: vec![],
             faststart: true,
             replace: false,
@@ -799,16 +834,21 @@ impl Default for WriterSettings {
             streams: vec![],
             chapters: vec![],
             sphere: false,
+            half: false,
+            layout: 0,
             eyes: None,
             cover: vec![],
             split: None,
             dynamic: vec![],
+            dolby_vision: false,
             op_atom: false,
             dcp: None,
             imf: None,
             only: None,
             beside: Default::default(),
             j2k_bits: 0,
+            keeps: false,
+            credentials: None,
         }
     }
 }
@@ -867,6 +907,10 @@ pub trait MovieWriter: Send {
     fn next_pass(&mut self) -> Result<Option<Vec<(i64, i64)>>> {
         Ok(None)
     }
+    /// The Mac is about to sleep: when this returns nothing that was appended is in an encoder of the hardware. What comes afterwards goes on behind it.
+    fn rest(&mut self) -> Result<()> {
+        Ok(())
+    }
     /// Interleaved f32 at audio_rate, of the first audio stream.
     fn append_audio(&mut self, samples: &[f32]) -> Result<()> {
         self.append_stream(0, samples)
@@ -885,12 +929,17 @@ pub trait MovieWriter: Send {
     fn finish_told(self: Box<Self>) -> Result<(u64, std::path::PathBuf, Vec<String>)> {
         self.finish_named().map(|m| (m.0, m.1, vec![]))
     }
+    /// Of a recording (`WriterSettings::keeps`): the name that it got, and what went wrong before its end, where something did.
+    fn finish_kept(self: Box<Self>) -> Result<(std::path::PathBuf, Option<AnyError>)> {
+        self.finish_named().map(|m| (m.1, None))
+    }
     fn cancel(self: Box<Self>);
 }
 
 // ------------------------------------------------------------------ entry points (bodies in imp.rs)
 mod imp;
 pub mod ofx;
+pub mod pressure;
 /// Sound that is being conformed in the background, and how far it is (0..1).
 pub fn conforming() -> Vec<(std::path::PathBuf, f32)> {
     imp::conforming()
@@ -1073,8 +1122,12 @@ pub struct LayerInfo {
     pub lost: Vec<String>,
 }
 /// Why the pictures of a file cannot be decoded on this Mac, as a decoder says it of the first one. None: they can be, or it is another matter than
-/// decoders. What every Mac decodes (H.264 and HEVC of 4:2:0, ProRes) is not asked for.
+/// decoders. What every Mac decodes (H.264 and HEVC of 4:2:0, ProRes) is not asked for. A file whose pictures are not read at all, and that opens with
+/// its sound alone, says so too.
 pub fn undecoded(path: &Path, info: &MediaInfo, decode: Decode) -> Option<String> {
+    if info.video.is_empty() {
+        return info.meta.get(imp::UNREAD).cloned();
+    }
     let v = info.video.first()?;
     let sure = match v.codec.as_str() {
         "h264" => v.bit_depth <= 8 && v.chroma == 420 && !v.interlaced,
@@ -1251,27 +1304,57 @@ pub struct Said {
     pub rating: Option<i8>,
 }
 /// A picture file in memory that says something of itself (JPEG, HEIC, TIFF, PNG). It is the last that is done with the picture: that goes while its file is made.
-pub fn encode_said(img: Image, f: ImageFormat, quality: f32, said: Option<&Said>) -> Result<Vec<u8>> {
-    imp::encode_said(img, f, quality, said)
+/// `gain`: what lies above white in it (JPEG and HEIC).
+pub fn encode_said(img: Image, f: ImageFormat, quality: f32, said: Option<&Said>, gain: Option<&Gain>) -> Result<Vec<u8>> {
+    imp::encode_said(img, f, quality, said, gain)
 }
-pub use imp::Rows;
+pub use imp::{Gain, Rows};
+/// A picture as AVIF, ten bits deep, by an encoder of the processor. Its space is one that a file can name (sRGB, Display P3, PQ, HLG).
+pub fn encode_avif(img: &Image, quality: f32) -> Result<Vec<u8>> {
+    imp::encode_avif(img, quality)
+}
 /// Engines of camera RAW that were kept for the same photo to be developed once more go.
 pub fn forget_engines() {
     imp::forget_engines()
 }
 /// Reduction of camera RAW (`Develop::reduce`) that is none: the picture that its camera made of it and stored, in sRGB, instead of one that is developed.
 pub const AS_SHOWN: u8 = u8::MAX;
+/// The same as large as a window, where there is one: it takes several times as long to read.
+pub const AS_SHOWN_LARGE: u8 = u8::MAX - 1;
+/// Both as light of a scene, in DaVinci Intermediate: Pounce's rendering shows that picture again.
+pub const AS_LIGHT: u8 = u8::MAX - 2;
+pub const AS_LIGHT_LARGE: u8 = u8::MAX - 3;
+/// From here on a reduction is none: something stands in for the photo.
+pub const STANDS_IN: u8 = AS_LIGHT_LARGE;
 /// What a photograph shows, as fast as the file allows: of camera RAW the preview that the camera stored. No side is longer than `max`.
 pub fn preview(path: &Path, max: u32) -> Result<Image> {
     imp::preview(path, max)
 }
+/// Pictures in the colours of an ICC profile, and how these look.
+pub use imp::{darkest, from_profile, paler, to_profile};
+/// When a photo was taken ("2026:09:03 06:45:12"), without all the rest that its file says.
+pub fn taken(path: &Path) -> Option<String> {
+    imp::taken(path)
+}
+/// By its name: a photo of camera RAW.
+pub fn is_raw_photo(path: &Path) -> bool {
+    imp::is_raw_photo(path)
+}
+/// `preview` for a small picture among many, where nothing is measured: quicker, and not always of the same one of its stored pictures.
+pub fn small_preview(path: &Path, max: u32) -> Result<Image> {
+    imp::small_preview(path, max)
+}
 /// What a photograph saw in linear light, and a photograph that is made of such light.
-pub use imp::{Dng, Light, MERGED, at_a_glance, dng, light};
+pub use imp::{Dng, Light, MERGED, at_a_glance, dng, dng_to, light};
 /// The focal length of a photograph in lengths of its longer side, as its file says it.
 pub use imp::focal;
 /// What stands in a picture file of what people say of it (rating, label, keywords, title, ...), as a packet of XMP: what is there as EXIF or IPTC is in it too.
 pub fn xmp(path: &Path) -> Result<Vec<u8>> {
     imp::xmp(path)
+}
+/// How the stored pixels of a picture lie in what is seen of it (EXIF, 1 to 8).
+pub fn orientation(path: &Path) -> Result<u8> {
+    imp::orientation(path)
 }
 /// What a picture file says of itself: "camera.model", "date", "rating", "keywords", "gps", ...
 pub fn says(path: &Path) -> Result<std::collections::BTreeMap<String, String>> {
@@ -1349,6 +1432,10 @@ pub fn zlib(data: &[u8]) -> Vec<u8> {
 }
 /// The movie that an HLS (.m3u8, as `create_writer` writes it) is, in one file that is gone with it.
 pub use imp::WholeHls;
+/// What a movie of closed captions cannot be, in words.
+pub fn captions_problem(ext: &str, s: &WriterSettings) -> Option<String> {
+    imp::captions_problem(ext, s)
+}
 /// What a movie file of an extension does not hold of these settings, in words.
 pub fn container_problem(ext: &str, s: &WriterSettings) -> Option<String> {
     imp::container_problem(ext, s)
@@ -1360,6 +1447,26 @@ pub fn create_writer(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWri
 pub use pn_dcp::subtitle as captions;
 pub use pn_dcp::dcp::MARKERS;
 pub use pn_dcp::font;
+/// What a movie says of how it was made.
+pub use pn_demux::credentials;
+/// Encrypted packages and what opens them.
+pub use pn_dcp::{Id as CinemaId, crypt::ContentKey, kdm, sign::Signer};
+/// Who signs an encrypted package, and where its keys go when it is whole: what the first says, keys must be kept, or there is no package.
+pub struct Vault {
+    pub signer: Signer,
+    #[allow(clippy::type_complexity)]
+    pub keep: Box<dyn Fn(CinemaId, &str, &[ContentKey]) -> Result<()> + Send + Sync>,
+}
+impl PartialEq for Vault {
+    fn eq(&self, o: &Vault) -> bool {
+        self.signer == o.signer
+    }
+}
+impl std::fmt::Debug for Vault {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Vault")
+    }
+}
 /// Documents of packages for stores, and the master that they are made of.
 pub use pn_dcp::store;
 pub use pn_dcp::imf::{Contents as Master, contents as master};
@@ -1390,6 +1497,9 @@ pub struct DcpPackage {
     pub markers: Vec<(String, i64)>,
     /// A supplemental package: the folder of the package whose pictures it refers to.
     pub base: Option<std::path::PathBuf>,
+    /// The package opens with a key delivery message alone.
+    #[serde(skip)]
+    pub vault: Option<std::sync::Arc<Vault>>,
 }
 impl DcpPackage {
     /// Frames of every reel.
@@ -1427,8 +1537,8 @@ pub struct ImfPackage {
 }
 /// What is wrong with a package that is there, a DCP or an IMF master: its documents against its files (sizes, digests, ids, durations), and of a
 /// master its descriptors and the rules of its application. `others`: the packages that it supplements. None: the folder is no package.
-pub fn package_findings(dir: &Path, others: &[std::path::PathBuf]) -> Option<(&'static str, Vec<String>)> {
-    imp::package_findings(dir, others)
+pub fn package_findings(dir: &Path, others: &[std::path::PathBuf], on: &mut dyn FnMut(u64, u64) -> bool) -> Option<(&'static str, Vec<String>)> {
+    imp::package_findings(dir, others, on)
 }
 /// What an interoperable master of these settings cannot be, in words; `colours`: the movie's tags are in the settings.
 pub fn imf_problem(s: &WriterSettings, colours: bool) -> Option<String> {
@@ -1585,9 +1695,14 @@ pub mod inject {
     }
 }
 
+/// Pictures and sound of this moment for who looks at them elsewhere.
+pub mod live {
+    pub use crate::imp::live::{Aac, Avc, OnUnit, annex_b};
+    pub use crate::imp::live::{Vp9, frame_of};
+}
 /// Recording the screen, windows and cameras (hw-screen-capture): what is there, whether macOS lets it be recorded, and its pictures as they come.
 pub mod capture {
-    pub use crate::imp::eye::{Stream, ask_for_camera, ask_for_screen, camera, camera_permission, cameras, displays, may_see_screen, screen, windows};
+    pub use crate::imp::eye::{RATES, Stream, ask_for_camera, ask_for_screen, camera, camera_as, camera_permission, cameras, displays, may_see_screen, screen, windows};
     /// One picture, and the host time (ns) at which it was there.
     #[derive(Clone)]
     pub struct Picture {
@@ -1598,8 +1713,15 @@ pub mod capture {
     pub type OnPicture = std::sync::Arc<dyn Fn(Picture) + Send + Sync>;
     /// Stereo, interleaved, 48 kHz; the host time of the first sample.
     pub type OnSound = std::sync::Arc<dyn Fn(&[f32], u64) + Send + Sync>;
+    /// A size of pictures that a camera or a capture stick gives, and its rates.
+    #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+    pub struct Format {
+        pub width: u32,
+        pub height: u32,
+        pub rates: Vec<f64>,
+    }
     /// A display, window or camera that is there.
-    #[derive(Clone, Debug, PartialEq, serde::Serialize)]
+    #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
     pub struct Seen {
         /// "display:1", "window:123", "camera:0x14"
         pub id: String,
@@ -1607,6 +1729,12 @@ pub mod capture {
         pub width: u32,
         pub height: u32,
         pub main: bool,
+        /// Of a camera: it is not of this Mac (a capture stick, a camera of USB).
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pub external: bool,
+        /// Of a camera: what it gives.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub formats: Vec<Format>,
     }
     #[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
     #[serde(rename_all = "snake_case")]

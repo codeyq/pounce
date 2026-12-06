@@ -75,6 +75,10 @@ struct Drag {
 }
 /// The canvas. `addr` is the owner's address, `on` false = bypassed.
 pub fn canvas(ui: &mut Ui, s: &mut Session, r: Rect, addr: &str, p: &mut Params, on: bool, strip: Option<Id>) {
+    // (signals are judged here)
+    ui.picture_well(r, |ui| canvas_drawn(ui, s, r, addr, p, on, strip))
+}
+fn canvas_drawn(ui: &mut Ui, s: &mut Session, r: Rect, addr: &str, p: &mut Params, on: bool, strip: Option<Id>) {
     let t = ui.theme;
     let hair = ui.draw.hair();
     let sec = format!("{addr}.eq");

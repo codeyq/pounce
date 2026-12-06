@@ -255,11 +255,15 @@ fn walk(r: &Reader, a: &mut Avi) {
         }
     }
 }
+/// The key of `MediaInfo::meta` under which a file says the pictures that are not read, and why.
+pub const UNREAD: &str = "picture.unread";
 pub fn open(path: &Path) -> Result<Container> {
     let r = Reader::open(path)?;
     let a = parse(&r)?;
     let mut tracks = vec![];
     let mut why = anyhow!("no streams");
+    // pictures that are not read: said in the facts of the file (`undecoded` tells it on import)
+    let mut unread = vec![];
     for (i, s) in a.streams.iter().enumerate() {
         let t = match &fcc(&s.header, 0) {
             // type 1 DV: picture and sound in one stream
@@ -271,6 +275,9 @@ pub fn open(path: &Path) -> Result<Container> {
             Ok(t) => tracks.push(t),
             Err(e) => {
                 logw!("media", "{}: stream {i} ignored: {e:#}", path.display());
+                if fcc(&s.header, 0) != *b"auds" {
+                    unread.push(format!("{e:#}"));
+                }
                 why = e
             }
         }
@@ -279,7 +286,11 @@ pub fn open(path: &Path) -> Result<Container> {
         return Err(why);
     }
     let duration = tracks.iter().map(|t| t.duration).max().unwrap_or_default();
-    Ok(Container { format: "avi".into(), reader: r, tracks, meta: BTreeMap::new(), duration, blobs: vec![] })
+    let mut meta = BTreeMap::new();
+    if !unread.is_empty() {
+        meta.insert(UNREAD.to_string(), unread.join("; "));
+    }
+    Ok(Container { format: "avi".into(), reader: r, tracks, meta, duration, blobs: vec![] })
 }
 fn track(id: u32, kind: Kind, fourcc: [u8; 4], codec: &str, timescale: i64, samples: Vec<Sample>, duration: Time) -> Track {
     Track {
@@ -307,7 +318,8 @@ fn track(id: u32, kind: Kind, fourcc: [u8; 4], codec: &str, timescale: i64, samp
 }
 fn video(r: &Reader, s: &Stream, id: u32) -> Result<Track> {
     let (mut w, mut h) = (u32le(&s.format, 4), u32le(&s.format, 8).cast_signed().unsigned_abs());
-    let compression = fcc(&s.format, 16);
+    // type 1 of DV has the header of DV and no picture's: its kind is that of the stream
+    let compression = if fcc(&s.header, 0) == *b"iavs" { fcc(&s.header, 4) } else { fcc(&s.format, 16) };
     let (scale, rate) = (u32le(&s.header, 20).max(1) as i64, u32le(&s.header, 24) as i64);
     ensure!(rate > 0, "no frame rate");
     // an empty chunk repeats the picture before it. (Numbers of a file have no bounds but their bits: what has no room is as long as there is room)
@@ -346,6 +358,8 @@ fn video(r: &Reader, s: &Stream, id: u32) -> Result<Track> {
                 let f = super::jpegs::fields(&all).filter(|f| f.size.1 == sof_h);
                 let f = f.context("interlaced Motion-JPEG with one field in a chunk is not supported")?;
                 v.top_field_first = f.lower != Some(true);
+            } else if let Some(c) = above((sof_w, sof_h), (w, h)) {
+                (h, v.clap) = (sof_h, Some(c));
             } else {
                 h = sof_h;
             }
@@ -391,7 +405,7 @@ fn video(r: &Reader, s: &Stream, id: u32) -> Result<Track> {
             atoms.push(("esds".to_string(), esds(&config)));
             ("mpeg4", *b"mp4v")
         }
-        b"DVSD" | b"DVHD" | b"DV25" | b"CDVC" | b"DVC " | b"DVCP" | b"DVIS" => {
+        b"DVSD" | b"DVHD" | b"DV25" | b"CDVC" | b"DVC " | b"DVCP" | b"DVIS" | b"DV50" | b"DVPP" | b"DV5P" | b"DV5N" | b"DVH1" | b"DVH5" | b"DVH6" | b"AVDV" => {
             samples.iter_mut().for_each(|s| s.sync = true);
             v.interlaced = true;
             v.top_field_first = false;
@@ -437,17 +451,37 @@ fn video(r: &Reader, s: &Stream, id: u32) -> Result<Track> {
             (v.bit_depth, v.chroma, v.interlaced) = (10, 422, s.fields == 2);
             ("v210", *b"v210")
         }
-        b"UYVY" | b"2VUY" | b"HDYC" | b"Y422" | b"UYNV" => {
+        // (UYNY and auv2 are UYVY, V422 is YUY2, P422 is 4:2:2 in planes, as FFmpeg reads these names: measured from outside, on the recordings of
+        // samples.ffmpeg.org's V-codecs and on what `ffmpeg -vtag` writes)
+        b"UYVY" | b"2VUY" | b"HDYC" | b"Y422" | b"UYNV" | b"UYNY" | b"AUV2" => {
             v.chroma = 422;
             ("uyvy", *b"2vuy")
         }
-        b"YUY2" | b"YUYV" | b"YUVS" | b"YUNV" => {
+        b"YUY2" | b"YUYV" | b"YUVS" | b"YUNV" | b"V422" => {
             v.chroma = 422;
             ("yuyv", *b"yuvs")
+        }
+        b"P422" => {
+            atoms.push(plain::Kind::Planes422.atom());
+            v.chroma = 422;
+            ("raw_video", *b"P422")
         }
         b"I420" | b"IYUV" | b"YV12" => {
             atoms.push(plain::Kind::Planes { v_first: up == *b"YV12" }.atom());
             ("raw_video", *b"I420")
+        }
+        // brightness alone, and red, green, blue, alpha (which is not looked at), from above
+        b"Y800" | b"Y8  " | b"GREY" => {
+            atoms.push(plain::Kind::Numbers { bits: 8, palette: Arc::new(std::array::from_fn(|n| [n as u8, n as u8, n as u8, 0])), below: false }.atom());
+            v.chroma = 444;
+            v.tags.full_range = true;
+            ("raw_video", *b"raw ")
+        }
+        b"RGBA" => {
+            atoms.push(plain::Kind::Masks { bytes: 4, masks: [0xff, 0xff00, 0xff_0000], below: false }.atom());
+            v.chroma = 444;
+            v.tags.full_range = true;
+            ("raw_video", *b"raw ")
         }
         // RGB as Windows lays it out: lines from below, unless the height is negative
         [0, 0, 0, 0] | [3, 0, 0, 0] | b"DIB " | b"RGB " | b"RAW " if u16le(&s.format, 14) > 0 => {
@@ -478,6 +512,12 @@ fn video(r: &Reader, s: &Stream, id: u32) -> Result<Track> {
     let mut t = track(id, Kind::Video, fourcc, codec, rate, samples, duration);
     (t.video, t.atoms, t.framing) = (Some(v), atoms, framing);
     Ok(t)
+}
+/// What is shown of Motion JPEG that codes more lines than its file says, by fewer than 16: the lowest of them. Avid's of 525 lines codes 496 lines, the 486
+/// that its file says and ten above them, which FFmpeg does not show (measured from outside on two recordings of Avid, in AVI and in a movie: its picture is
+/// the lower 486 lines, to the code).
+pub fn above((cw, ch): (u32, u32), (w, h): (u32, u32)) -> Option<[f64; 4]> {
+    (cw == w && h > 0 && ch > h && ch - h < 16).then(|| [0., (ch - h) as f64, w as f64, h as f64])
 }
 /// What a picture is coded in, in words: the numbers of BITMAPINFOHEADER have names, four letters are told as they are, and anything else by its number.
 fn called(c: [u8; 4]) -> String {

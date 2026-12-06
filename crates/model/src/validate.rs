@@ -136,7 +136,12 @@ pub(crate) fn transcript_errors(m: &MediaItem) -> Vec<String> {
         let first = seen.insert((t.stream, t.language.as_str()));
         t.errors().or((!first).then_some("two in the same language"))
     });
-    errors.map(|e| format!("transcript of media {}: {e}", m.id)).chain(crate::heard::wrong(m).map(|e| format!("media {}: {e}", m.id))).collect()
+    errors.map(|e| format!("transcript of media {}: {e}", m.id)).collect()
+}
+/// And with what was measured of its sound and seen in its pictures.
+fn known_errors(m: &MediaItem) -> Vec<String> {
+    let more = crate::heard::wrong(m).into_iter().chain(crate::seen::wrong(m)).map(|e| format!("media {}: {e}", m.id));
+    transcript_errors(m).into_iter().chain(more).collect()
 }
 pub(crate) fn mend_transcripts(m: &mut MediaItem) {
     m.transcripts.iter_mut().for_each(|t| Arc::make_mut(t).repair());
@@ -221,12 +226,16 @@ pub fn validate(p: &Project) -> Vec<String> {
         if m.bin != 0 && !bins.contains_key(&m.bin) {
             out.push(format!("media {} is in a missing bin", m.id));
         }
-        out.extend(transcript_errors(m));
+        out.extend(known_errors(m));
         for g in &m.grades {
             grade_errors(g, p.next_id, &mut out, &|| format!("media {}", m.id));
         }
         if !limit_sound(m) {
             out.push(format!("media {} is limited to an empty range", m.id));
+        }
+        // (load: `media.eye`)
+        if let Some(e) = m.decode.right_eye.filter(|e| !p.media.contains_key(&e.media)) {
+            out.push(format!("media {}: its right eye, media {}, is not in the project", m.id, e.media));
         }
     }
     ids.extend(p.bins.iter().map(|b| (b.id, "bin")));
@@ -361,7 +370,7 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
         return false;
     }
     let in_bin = |bin: Id| bin == 0 || a.bins.iter().any(|b| b.id == bin);
-    let sound = |m: &MediaItem, o: &MediaItem| limit_sound(m) && (m.transcripts == o.transcripts || transcript_errors(m).is_empty()) && (m.measured == o.measured || crate::heard::wrong(m).is_none());
+    let sound = |m: &MediaItem, o: &MediaItem| limit_sound(m) && (m.transcripts == o.transcripts || transcript_errors(m).is_empty()) && (m.measured == o.measured || crate::heard::wrong(m).is_none()) && (m.seen == o.seen || crate::seen::wrong(m).is_none());
     let media = !a.media.same(&b.media);
     if media && a.media.iter().zip(b.media.values()).any(|((k, m), o)| !Arc::ptr_eq(m, o) && (m.id != *k || !in_bin(m.bin) || !sound(m, o))) {
         return false;
@@ -481,7 +490,10 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
     }
     old.sort_unstable();
     new.sort_unstable();
-    let fresh = |id: Id| id >= b.next_id;
+    // (a draft that gives its numbers from a lane, after an undo and in a film that several share, has the end of the lane for its next one: what the lane has not
+    // given is new all the same)
+    let lane = b.lane.next.max(b.lane.below)..b.lane.end;
+    let fresh = |id: Id| id >= b.next_id || lane.contains(&id);
     if new.windows(2).any(|w| w[0] == w[1]) || !new.iter().all(|id| *id != 0 && *id < a.next_id && (fresh(*id) || old.binary_search(id).is_ok())) {
         return false;
     }

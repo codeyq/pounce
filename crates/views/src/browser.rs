@@ -122,7 +122,7 @@ impl Browser {
                 let items = [Choice::new("albums", tr("photo.albums").text).icon("gallery"), Choice::new("looks", tr("browser.looks").text).icon("lut")];
                 let was = (ui.persist.get(KEPT) == Some("looks")) as usize;
                 let mut tab = was;
-                let Browser { looks, previews, go, .. } = self;
+                let Browser { looks, previews, .. } = self;
                 let mut card = None;
                 Panel::new("browser", tr("photo.albums")).tabs(&items, &mut tab).show(ui, area, |ui| {
                     let r = ui.area();
@@ -131,10 +131,9 @@ impl Browser {
                         _ => ui.scope("looks", |ui| looks.ui(ui, s, previews, r)),
                     }
                 });
-                // what is on a card is seen, left out and copied where all footage is
+                // the photos of a card are looked at where those of albums are
                 if let Some(c) = card {
-                    *go = Some(c);
-                    crate::verbs::view::go_page(s, ui, crate::session::Page::Media)
+                    crate::photo_card::open(ui, s, c)
                 }
                 if tab != was {
                     ui.persist.set(KEPT, items[tab].key);
@@ -383,7 +382,7 @@ pub const STRINGS: &[Entry] = &[
     ("browser.restore_luts", "Put removed LUTs back", "放回移除的 LUT"),
     ("browser.restore_presets", "Put removed presets back", "放回移除的预设"),
     ("browser.presets_import", "Import presets…", "导入预设…"),
-    ("browser.presets_export", "Export as file…", "导出为文件…"),
+    ("browser.presets_export", "Save as file…", "存储为文件…"),
     ("browser.preset_default", "Use for new effects", "新添加时默认使用"),
     ("browser.preset_delivered", "As delivered again", "恢复出厂默认"),
     ("browser.presets_imported", "{n} presets imported", "已导入 {n} 个预设"),

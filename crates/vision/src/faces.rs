@@ -118,6 +118,42 @@ pub fn eye_openness(p: &Picture, f: &Face) -> Option<f32> {
     let ramp = |x: f32, lo: f32, hi: f32| ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
     Some((0.35 * ramp(shape, 0.12, 0.30) + 0.65 * ramp(detail, 0.18, 0.60)).clamp(0.0, 1.0))
 }
+/// Where somebody looks, against the camera: radians to the right and up in the picture, of the head and (to the sides) of the eyes in it. None where the eyes are not seen well enough.
+/// It is for comparing with the same person a moment later, not for telling what they look at.
+pub fn gaze(p: &Picture, f: &Face) -> Option<[f32; 2]> {
+    let l = f.landmarks.as_ref()?;
+    let (w, h) = (p.w as f32, p.h as f32);
+    let (a, b) = eyes_px(l, w, h)?;
+    if (b[0] - a[0]).hypot(b[1] - a[1]) < 12.0 || f.yaw.abs() > 1.2 {
+        return None;
+    }
+    // how far the iris is from the middle of its eye, in widths of that: where it is darkest (the pupils that the system tells stay near the middle)
+    let off = |eye: &[[f32; 2]]| {
+        let c = center(eye)?;
+        let x = eye.iter().fold([f32::MAX, f32::MIN], |m, p| [m[0].min(p[0]), m[1].max(p[0])]);
+        let (wide, c) = ((x[1] - x[0]) * w, [c[0] * w, c[1] * h]);
+        if wide < 6.0 {
+            return None;
+        }
+        let at = |i: i32, j: i32| luma(p, c[0] + i as f32 / 20.0 * 0.9 * wide, c[1] + j as f32 / 20.0 * 0.5 * wide);
+        let all: Vec<(i32, i32, f32)> = (-10..=10).flat_map(|j| (-10..=10).map(move |i| (i, j))).map(|(i, j)| (i, j, at(i, j))).collect();
+        let (lo, hi) = all.iter().fold((1.0f32, 0.0f32), |m, a| (m.0.min(a.2), m.1.max(a.2)));
+        let dark = |v: f32| ((lo + 0.4 * (hi - lo) - v) / (0.4 * (hi - lo)).max(1e-3)).max(0.0).powi(2);
+        let sum: f32 = all.iter().map(|a| dark(a.2)).sum();
+        (sum > 1.0 && hi - lo > 0.1).then(|| [wide * wide, all.iter().map(|a| a.0 as f32 * dark(a.2)).sum::<f32>() / sum / 20.0 * 0.9])
+    };
+    let both: Vec<[f32; 2]> = [off(&l.left_eye), off(&l.right_eye)].into_iter().flatten().collect();
+    // (of a head that is turned the eye on the far side is half hidden: the one that is seen better counts for more)
+    let n: f32 = both.iter().map(|b| b[0].powi(2)).sum();
+    if both.is_empty() || n <= 0.0 {
+        return None;
+    }
+    let eye = both.iter().map(|b| b[1] * b[0].powi(2)).sum::<f32>() / n;
+    // (and the more a head is turned the less its eyes are seen as they are)
+    let k = 1.5 * (1.0 - f.yaw.abs() / 0.7).max(0.0);
+    // (up and down the lids go with the eyes: what is dark there says nothing)
+    Some([f.yaw + k * eye, -f.pitch])
+}
 fn luma(p: &Picture, x: f32, y: f32) -> f32 {
     let (x, y) = ((x.max(0.0) as usize).min(p.w as usize - 1), (y.max(0.0) as usize).min(p.h as usize - 1));
     let c = &p.bgra[(y * p.w as usize + x) * 4..];

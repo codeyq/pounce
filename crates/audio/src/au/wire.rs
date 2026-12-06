@@ -25,10 +25,14 @@ pub const RESET: u32 = 3;
 pub const STATE: u32 = 4;
 pub const PRESET: u32 = 5;
 pub const INFO: u32 = 6;
+/// Takes up another latency (the plug-in stops and begins anew for it) and answers with its frames.
+pub const LATE: u32 = 8;
 /// Of a VST3 bundle: its classes.
 pub const SCAN: u32 = 7;
 /// In the frame of an event: it is a note (id: channel << 8 | pitch; value: velocity, 0 is off).
 pub const NOTE: u32 = 1 << 31;
+/// In the number of events of a block: the sound of another track comes with it, for the second input of the plug-in.
+const KEYED: u32 = 1 << 31;
 /// On the second channel: the application asks for the window, the helper says what happens in it (`control::Say`).
 pub const SHOW: u32 = 20;
 pub const HIDE: u32 = 21;
@@ -74,26 +78,30 @@ pub fn receive(r: &mut impl Read, buf: &mut Vec<u8>) -> Result<u32> {
     r.read_exact(buf)?;
     Ok(kind)
 }
-/// Body of a PROCESS message: number of events, events, left, right.
-pub fn pack(out: &mut Vec<u8>, l: &[f32], r: &[f32], events: &[Event]) {
+/// What the second input of a plug-in hears.
+pub type Key<'a> = Option<[&'a [f32]; 2]>;
+/// Body of a PROCESS message: number of events, events, left, right, and left and right of the second input where it hears something.
+pub fn pack(out: &mut Vec<u8>, l: &[f32], r: &[f32], key: Key, events: &[Event]) {
     out.clear();
-    out.extend((events.len() as u32).to_le_bytes());
+    out.extend((events.len() as u32 | if key.is_some() { KEYED } else { 0 }).to_le_bytes());
     for e in events {
         out.extend(e.frame.to_le_bytes());
         out.extend(e.id.to_le_bytes());
         out.extend(e.value.to_le_bytes());
     }
-    for v in l.iter().chain(r) {
+    for v in l.iter().chain(r).chain(key.iter().flatten().copied().flatten()) {
         out.extend(v.to_le_bytes());
     }
 }
-pub fn unpack(b: &[u8], events: &mut Vec<Event>, l: &mut Vec<f32>, r: &mut Vec<f32>) -> Result<()> {
+/// `key` is empty where the second input hears nothing.
+pub fn unpack(b: &[u8], events: &mut Vec<Event>, l: &mut Vec<f32>, r: &mut Vec<f32>, key: &mut [Vec<f32>; 2]) -> Result<()> {
     let word = |i: usize| b.get(i * 4..i * 4 + 4).map(|x| [x[0], x[1], x[2], x[3]]);
-    let Some(n) = word(0).map(|x| u32::from_le_bytes(x) as usize) else { bail!("short message") };
+    let Some(n) = word(0).map(u32::from_le_bytes) else { bail!("short message") };
+    let (n, channels) = ((n & !KEYED) as usize, if n & KEYED == 0 { 2 } else { 4 });
     ensure!(n <= EVENTS && b.len() % 4 == 0 && b.len() / 4 > n * 3, "bad message");
     let words = b.len() / 4;
-    let frames = (words - 1 - n * 3) / 2;
-    ensure!(words == 1 + n * 3 + frames * 2, "bad message");
+    let frames = (words - 1 - n * 3) / channels;
+    ensure!(words == 1 + n * 3 + frames * channels, "bad message");
     events.clear();
     for k in 0..n {
         let at = |j: usize| word(1 + k * 3 + j).unwrap_or_default();
@@ -101,10 +109,13 @@ pub fn unpack(b: &[u8], events: &mut Vec<Event>, l: &mut Vec<f32>, r: &mut Vec<f
     }
     let first = 1 + n * 3;
     let f = |i: usize| word(i).map_or(0.0, f32::from_le_bytes);
-    l.clear();
-    l.extend((0..frames).map(|i| f(first + i)));
-    r.clear();
-    r.extend((0..frames).map(|i| f(first + frames + i)));
+    let [a, b] = key;
+    for (c, v) in [l, r, a, b].into_iter().enumerate() {
+        v.clear();
+        if c < channels {
+            v.extend((0..frames).map(|i| f(first + c * frames + i)));
+        }
+    }
     Ok(())
 }
 #[cfg(test)]
@@ -122,16 +133,21 @@ mod tests {
         let (l, r): (Vec<f32>, Vec<f32>) = ((0..HOP).map(|i| i as f32).collect(), (0..HOP).map(|i| -(i as f32)).collect());
         let ev = [Event { frame: 64, id: 7, value: 0.5 }, Event { frame: 128, id: 9, value: -3.0 }];
         let mut b = vec![];
-        pack(&mut b, &l, &r, &ev);
+        pack(&mut b, &l, &r, None, &ev);
         let mut wire = vec![];
         send(&mut wire, PROCESS, &[&b]).unwrap();
         let mut buf = vec![];
         assert_eq!(receive(&mut &wire[..], &mut buf).unwrap(), PROCESS);
-        let (mut e, mut x, mut y) = (vec![], vec![], vec![]);
-        unpack(&buf, &mut e, &mut x, &mut y).unwrap();
-        assert!(e == ev && x == l && y == r);
-        assert!(unpack(&buf[..buf.len() - 4], &mut e, &mut x, &mut y).is_err() && unpack(&[], &mut e, &mut x, &mut y).is_err());
-        assert!(unpack(&u32::MAX.to_le_bytes(), &mut e, &mut x, &mut y).is_err());
+        let (mut e, mut x, mut y, mut k) = (vec![], vec![], vec![], [vec![1.0], vec![]]);
+        unpack(&buf, &mut e, &mut x, &mut y, &mut k).unwrap();
+        assert!(e == ev && x == l && y == r && k.iter().all(Vec::is_empty));
+        assert!(unpack(&buf[..buf.len() - 4], &mut e, &mut x, &mut y, &mut k).is_err() && unpack(&[], &mut e, &mut x, &mut y, &mut k).is_err());
+        assert!(unpack(&u32::MAX.to_le_bytes(), &mut e, &mut x, &mut y, &mut k).is_err());
+        // with what the second input hears
+        pack(&mut b, &l, &r, Some([&r, &l]), &ev);
+        unpack(&b, &mut e, &mut x, &mut y, &mut k).unwrap();
+        assert!(e == ev && x == l && y == r && k == [r.clone(), l.clone()]);
+        assert!(unpack(&b[..b.len() - 8], &mut e, &mut x, &mut y, &mut k).is_err());
         assert!(receive(&mut &[2u8, 0, 0, 0, 255, 255, 255, 255][..], &mut buf).is_err() && receive(&mut &wire[..20], &mut buf).is_err());
     }
 }

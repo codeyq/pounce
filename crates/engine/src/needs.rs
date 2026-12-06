@@ -54,10 +54,24 @@ pub fn plug_ins(p: &Project, s: &Sequence, a: Time, b: Time) -> Result<()> {
         None => Ok(()),
     }
 }
-/// What stands in for something in a picture that is rendered: the fonts and colour spaces. The renderer itself says what it misses (LUTs,
-/// masks, effects).
-pub fn stand_ins(p: &Project, s: &Sequence, a: Time, b: Time, output: bool) -> Vec<String> {
-    findings(p, s, a, b, true, output).into_iter().filter(|f| ["font", "colour"].contains(&f.kind)).map(|f| f.message).collect()
+/// What stands in for something in a picture that is rendered: the fonts and colour spaces, and what is left out because this version does not know it. The renderer itself says
+/// what it misses (LUTs, masks, effects of clips).
+pub fn stand_ins(p: &Project, s: &Sequence, a: Time, b: Time, pictures: bool, output: bool) -> Vec<String> {
+    findings(p, s, a, b, pictures, output).into_iter().filter(|f| ["font", "colour", "unknown"].contains(&f.kind)).map(|f| f.message).collect()
+}
+/// What is not on this Mac as the project asks for it, and is left out or has something else in its place. A job may refuse to be rendered so (`refuse_missing`).
+const STAND_INS: [&str; 6] = ["lut", "font", "colour", "ocio", "network", "unknown"];
+/// (of an effect, see `Walk::idle`)
+const IDLE: &str = "{n} effects do not apply to what they are on: {names}; fx(op=remove)";
+/// For such a job: they end it.
+pub fn refuse(v: &mut [Finding]) {
+    v.iter_mut().filter(|f| f.level == Level::Warning && STAND_INS.contains(&f.kind)).for_each(|f| f.level = Level::Error)
+}
+/// The same when it begins: what was there when it was asked for may be gone.
+pub fn whole(p: &Project, s: &Sequence, a: Time, b: Time, pictures: bool, output: bool) -> Result<()> {
+    let v: Vec<String> = findings(p, s, a, b, pictures, output).into_iter().filter(|f| f.level == Level::Warning && STAND_INS.contains(&f.kind)).map(|f| f.message).collect();
+    ensure!(v.is_empty(), "{}", v.join("; "));
+    Ok(())
 }
 /// By level, kind and what it is about: the message, the objects, the places.
 type Found = BTreeMap<(Level, &'static str, String), (String, Vec<String>, Vec<f64>)>;
@@ -141,6 +155,16 @@ impl Walk<'_> {
             self.say("ducking", Level::Warning, "", help, who, a)
         }
     }
+    /// An effect on something that it does nothing for, or one that this version has never heard of: it came with a project of a newer one.
+    fn idle(&mut self, kind: &str, about: &str, message: &str, name: String, at: Time) {
+        if kind == "comp" || plugins::hosted(kind) || schemas::video_fx(kind).is_some() || schemas::audio_fx(kind).is_some() {
+            return self.say("effect", Level::Warning, about, message.into(), name, at);
+        }
+        self.unknown(name, at)
+    }
+    fn unknown(&mut self, name: String, at: Time) {
+        self.say("unknown", Level::Warning, "", "{n} effects are not known to this version of Pounce, what they do is left out: {names}; a newer version knows them".into(), name, at)
+    }
     /// Effects of a track, a timeline or a grade group.
     fn picture_fx(&mut self, l: &[Effect], who: &str, at: Time) {
         for e in l.iter().filter(|e| e.enabled) {
@@ -148,12 +172,13 @@ impl Walk<'_> {
             if e.kind == "lut" {
                 self.lut(e.params.text("path"), who, at)
             }
+            self.network(pn_render::networks::by_effect(&e.kind, &e.params), who, at);
             self.ocio(Some(&e.kind), Some(&e.params), who, at);
             if self.plug(&e.kind, &format!("fx:{} on {who}", e.id), at) {
                 continue;
             }
             if schemas::video_fx(&e.kind).is_none() {
-                self.say("effect", Level::Warning, "clip", "{n} effects do not apply to what they are on: {names}; fx(op=remove)".into(), format!("fx:{} {} on {who}", e.id, e.kind), at)
+                self.idle(&e.kind, "clip", IDLE, format!("fx:{} {} on {who}", e.id, e.kind), at)
             }
         }
     }
@@ -223,13 +248,20 @@ impl Walk<'_> {
                 }
             }
             for e in t.afx.iter().filter(|e| e.enabled && schemas::audio_fx(&e.kind).is_none()) {
-                self.say("effect", Level::Warning, "track", "{n} effects on tracks have no effect on sound: {names}; fx(op=remove)".into(), format!("fx:{} {}", e.id, e.kind), a);
+                self.idle(&e.kind, "track", "{n} effects on tracks have no effect on sound: {names}; fx(op=remove)", format!("fx:{} {}", e.id, e.kind), a);
             }
         }
         if self.pictures {
             for g in s.grade.iter() {
                 self.grade(g, format!("timeline:{}", s.id), a)
             }
+        }
+    }
+    /// A network that somebody gave and that is not on this Mac.
+    fn network(&mut self, asks: Option<pn_vision::nets::For>, who: &str, at: Time) {
+        let Some((f, n)) = asks.and_then(|f| Some((f, self.p.networks.get(f.id())?))) else { return };
+        if pn_render::networks::instead(self.p, f).is_some() {
+            self.say("network", Level::Warning, f.id(), format!("the network {} is not on this Mac or cannot be used, Pounce's own stands in for it in {{n}} places: {{names}}; model(op=install, path=its package) brings it, model(op=use, id={}) leaves it", n.name, pn_vision::nets::own_id(f)), who.into(), at)
         }
     }
     fn space(&mut self, what: &str, id: &str, shown: &str, who: &str, at: Time) {
@@ -295,12 +327,13 @@ impl Walk<'_> {
         colour_ids::grade(g, &mut |what, id, shown| self.space(what, id, shown, &who, at));
         for n in pn_model::edit::compound::on(g) {
             self.lut(&n.lut, &who, at);
+            self.network(pn_render::networks::by_node(n), &who, at);
             if n.fx == "lut" {
                 self.lut(n.params.text("path"), &who, at)
             }
             self.ocio(Some(&n.fx), Some(&n.params), &format!("{who} node {}", n.id), at);
             if !n.fx.is_empty() && !self.plug(&n.fx, &format!("{who} node {}", n.id), at) && schemas::video_fx(&n.fx).is_none() {
-                self.say("effect", Level::Warning, "node", "{n} grade nodes have an effect that does not exist here: {names}".into(), format!("{who} node {} ({})", n.id, n.fx), at)
+                self.idle(&n.fx, "node", "{n} grade nodes have an effect that is none of a picture: {names}", format!("{who} node {} ({})", n.id, n.fx), at)
             }
         }
     }
@@ -309,6 +342,7 @@ impl Walk<'_> {
         for n in g.all_nodes().into_iter().filter(|n| n.enabled) {
             let name = format!("comp:{}/{} ({who})", g.id, n.id);
             self.lut(&n.lut, &name, at);
+            self.network(pn_render::networks::by_effect(&n.kind, &n.params), &name, at);
             if n.kind == "fx.lut" {
                 self.lut(n.params.text("path"), &name, at)
             }
@@ -326,7 +360,7 @@ impl Walk<'_> {
                 self.say("code", Level::Error, "comp", format!("{{n}} custom nodes of compositions hand their first picture on, their programs {}: {{names}}{help}", w.words().split(':').next().unwrap_or_default()), name.clone(), at)
             }
             if !self.plug(&n.kind, &name, at) && n.info().is_none() {
-                self.say("effect", Level::Warning, "comp", "{n} nodes of compositions are of kinds that this version does not know, they hand their picture on: {names}".into(), name.clone(), at)
+                self.unknown(format!("{} of {name}", n.kind), at)
             }
             let gone = match n.kind.as_str() {
                 "media" => self.p.media.get(&n.media).is_none_or(|m| m.offline),
@@ -377,6 +411,7 @@ impl Walk<'_> {
                 if e.kind == "lut" {
                     self.lut(e.params.text("path"), &who, at)
                 }
+                self.network(pn_render::networks::by_effect(&e.kind, &e.params), &who, at);
                 self.ocio(Some(&e.kind), Some(&e.params), &who, at)
             }
             if let Some(g) = self.p.groups.iter().find(|g| c.group != 0 && g.id == c.group) {
@@ -443,17 +478,21 @@ impl Walk<'_> {
                 self.plug(&e.kind, &format!("fx:{} on {who}", e.id), at);
             }
             if c.kind == ClipKind::Generator {
-                self.plug(&c.generator, &who, at);
+                if !self.plug(&c.generator, &who, at) && !c.generator.is_empty() && schemas::generator(&c.generator).is_none() {
+                    self.unknown(format!("{} of {who}", c.generator), at)
+                }
             }
             for x in c.head.iter().chain(&c.tail).filter(|x| !x.off) {
-                self.plug(&x.kind, &format!("transition of {who}"), at);
+                if !self.plug(&x.kind, &format!("transition of {who}"), at) && x.kind != pn_model::transition::COMP && schemas::transition(&x.kind).is_none() {
+                    self.unknown(format!("the transition {} of {who}", x.kind), at)
+                }
             }
         }
         for e in c.fx.iter().filter(|e| e.enabled && (!picture || e.kind != "comp" && !e.kind.starts_with(plug::PLUG) && !e.kind.starts_with(plugins::OFX) && schemas::video_fx(&e.kind).is_none())) {
-            self.say("effect", Level::Warning, "clip", "{n} effects do not apply to what they are on: {names}; fx(op=remove)".into(), format!("fx:{} {} on {who}", e.id, e.kind), at)
+            self.idle(&e.kind, "clip", IDLE, format!("fx:{} {} on {who}", e.id, e.kind), at)
         }
         for e in c.afx.iter().filter(|e| e.enabled && (picture || schemas::audio_fx(&e.kind).is_none())) {
-            self.say("effect", Level::Warning, "clip", "{n} effects do not apply to what they are on: {names}; fx(op=remove)".into(), format!("fx:{} {} on {who}", e.id, e.kind), at)
+            self.idle(&e.kind, "clip", IDLE, format!("fx:{} {} on {who}", e.id, e.kind), at)
         }
         // animation that the clip never shows
         let (from, to) = (c.key_origin, c.key_origin + c.dur);
@@ -484,7 +523,7 @@ fn masks(m: &MediaItem, c: &Clip, o: &Outline) -> Vec<std::path::PathBuf> {
     let r = m.info.video.get(c.stream as usize).or(m.info.video.first()).map(|v| v.rate).unwrap_or_default();
     let (lo, hi) = c.source_range();
     let (first, last) = (r.to_frame(lo), r.to_frame((hi - Time(1)).max(lo)));
-    pn_render::mask_files(m.pictured(), c.stream, o, first, last)
+    o.in_photo(m.id).map_or(vec![], |o| pn_render::mask_files(m.pictured(), c.stream, &o, first, last))
 }
 /// Empty = automatic. Families are known by their name, their name in the language of the system, and "Family Weight".
 pub fn known_font(name: &str) -> bool {

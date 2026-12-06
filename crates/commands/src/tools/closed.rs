@@ -69,7 +69,7 @@ pub(super) fn settle_clips(p: &mut Project, seq: Id, clips: &[Id], lut: Option<&
         };
         if let Some(pl) = pl {
             ed::mutate_grade(p, seq, *id, |g| {
-                g.pipeline = ColorPipeline { look: g.pipeline.look.clone(), look_mix: g.pipeline.look_mix, ..pl.clone() };
+                g.pipeline = ColorPipeline { look: g.pipeline.look.clone(), look_mix: g.pipeline.look_mix, hdr: g.pipeline.hdr, ..pl.clone() };
                 Ok(())
             })?
         }

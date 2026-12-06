@@ -260,3 +260,38 @@ impl From<Curves> for Track {
         Track { times: vec![c.end()], wide: first.len(), values: first, curves: Some(std::sync::Arc::new(c)), ..Default::default() }
     }
 }
+/// A step as the file writes it beside its curves (the numbers of its curve node, `d|X` and the others), without them; what is not of curves as it is.
+fn written(s: &super::Step) -> super::Step {
+    use super::Step;
+    let of = |t: &Track| t.curves.as_ref().map(|c| super::v3(&c.0.iter().map(|x| x.1).collect::<Vec<f64>>()));
+    match s {
+        Step::Moves(t) => of(t).map_or_else(|| s.clone(), Step::Move),
+        Step::Scales(t) => of(t).map_or_else(|| s.clone(), Step::Scale),
+        Step::Turns(t, o) => of(t).map_or_else(|| s.clone(), |v| Step::Turn(v, *o)),
+        Step::Back(b) => Step::Back(Box::new(written(b))),
+        _ => s.clone(),
+    }
+}
+impl super::Asset {
+    /// The scene as its file writes it, no time played: parts where the numbers beside their curves put them, shapes by the amounts written beside theirs,
+    /// lenses as written (what ufbx's own tests hold an OBJ without a frame to: the scene as loaded).
+    pub fn as_written(&self) -> super::Asset {
+        let mut a = self.clone();
+        for p in &mut a.parts {
+            p.steps = p.steps.iter().map(written).collect();
+            if let Some(s) = &mut p.scales {
+                s.turn = s.turn.iter().map(written).collect();
+                s.scale = written(&s.scale)
+            }
+            if let Some(c) = &mut p.camera {
+                c.fovs = None
+            }
+            for b in &mut p.bodies {
+                for x in &mut b.blends {
+                    x.over = None
+                }
+            }
+        }
+        a
+    }
+}

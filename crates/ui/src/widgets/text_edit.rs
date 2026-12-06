@@ -30,12 +30,14 @@ pub struct EditOpts<'a> {
     pub caret: Option<usize>,
     /// Lines are columns from right to left: the arrow keys go where they point.
     pub vertical: bool,
+    /// A password (`TextField::secret`): nothing is copied or cut out of it, as out of a password field of macOS, and what is edited is noted secret.
+    pub secret: bool,
 }
 impl Default for EditOpts<'_> {
     fn default() -> Self {
         EditOpts {
             font: T11,
-            color: Color::WHITE,
+            color: crate::theme::TYPED,
             align: Align::Left,
             multiline: false,
             placeholder: "",
@@ -46,6 +48,7 @@ impl Default for EditOpts<'_> {
             keep: false,
             caret: None,
             vertical: false,
+            secret: false,
         }
     }
 }
@@ -126,7 +129,7 @@ impl Ui {
         let mut out = self.with_state::<Box_, _>(id, |ui, b| ui.edit_body(id, r, text, o, &resp, focused, b));
         out.cancel |= back.is_some();
         out.changed |= back == Some(true);
-        self.note_editing(id, hit, text, focused);
+        self.note_editing(id, hit, text, focused, o.secret);
         (resp, out)
     }
     /// What an agent has typed here and not taken over itself is nobody's when its hand has ended (`Ui::hand_ends`), or the field loses the keyboard without it: the text is
@@ -334,16 +337,17 @@ impl Ui {
     pub fn edited_text(&self) -> Option<&str> {
         self.state_ref::<Box_>(self.focus()).and_then(|b| b.e.as_ref()).map(|e| e.text.as_str())
     }
-    fn note_editing(&mut self, id: Id, hit: Rect, text: &str, focused: bool) {
+    fn note_editing(&mut self, id: Id, hit: Rect, text: &str, focused: bool, secret: bool) {
         if focused && self.record {
             let mut n = Node::new(id, format!("{}/editing", self.path()), Role::Field, crate::i18n::tr("ui.text_field").text, hit, hit);
-            n.value(text);
+            n.value(text).secret(if secret { text } else { "" });
             self.m.editing = Some(n);
         }
     }
     /// A text edited in place (names on clips, canvases) is read out even if its owner has no node.
     pub(crate) fn end_editing(&mut self) {
         if let Some(n) = self.m.editing.take().filter(|n| !self.m.nodes.iter().any(|x| x.id == n.id)) {
+            self.plat.secret(&n.secret);
             self.m.nodes.push(n);
         }
     }
@@ -398,6 +402,9 @@ impl Ui {
         };
         if let Some(c) = outer.filter(|c| self.cmds.get(c).is_some()) {
             self.run(c);
+        } else if let Some(c) = cmd.filter(|c| o.secret && matches!(c, EditCmd::Copy | EditCmd::Cut)) {
+            // (the pasteboard is read by every program of this Mac: the text stays where it is)
+            self.held_back(format!("a password field: nothing is {} out of it", if c == EditCmd::Cut { "cut" } else { "copied" }));
         } else if let Some(c) = cmd {
             acted = true;
             // Escape during a composition only cancels the composition.
@@ -472,7 +479,7 @@ impl Ui {
         let mut out = self.with_state::<Box_, _>(id, |ui, b| ui.edit_over_body(id, text, f, o, &resp, focused, b));
         out.cancel |= back.is_some();
         out.changed |= back == Some(true);
-        self.note_editing(id, hit, text, focused);
+        self.note_editing(id, hit, text, focused, o.secret);
         (resp, out)
     }
     #[allow(clippy::too_many_arguments)]
@@ -687,6 +694,7 @@ pub struct TextField<'a> {
     filter: Option<fn(char) -> bool>,
     right: f32,
     held: bool,
+    secret: bool,
     a: Attr<'a>,
 }
 crate::attrs!(TextField);
@@ -706,11 +714,17 @@ impl<'a> TextField<'a> {
             filter: None,
             right: 0.0,
             held: false,
+            secret: false,
             a: Attr { place: Place::Fill, ..Default::default() },
         }
     }
     pub fn placeholder(mut self, s: &'a str) -> Self {
         self.placeholder = s;
+        self
+    }
+    /// A password: what is typed is the person's alone, masked wherever the window is read from outside (`Node::secret`).
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
         self
     }
     /// Grows from `min` to `max` lines, then scrolls.
@@ -809,6 +823,7 @@ impl<'a> TextField<'a> {
             filter: self.filter,
             keep: self.keep,
             select_all: !self.multiline,
+            secret: self.secret,
             ..Default::default()
         };
         #[derive(Default)]
@@ -841,8 +856,9 @@ impl<'a> TextField<'a> {
         }
         let val = text.clone();
         let a = Attr { tip: self.invalid.unwrap_or(self.a.tip), ..self.a };
+        let secret = if self.secret { val.clone() } else { String::new() };
         ui.end_ctl(&a, &resp, self.label.key, self.label.text, if self.multiline { Role::TextArea } else { Role::Field }, false, |n| {
-            n.value(val).flag(Flags::READONLY, self.readonly).flag(Flags::MIXED, self.mixed);
+            n.value(val).secret(secret).flag(Flags::READONLY, self.readonly).flag(Flags::MIXED, self.mixed);
         });
         resp
     }

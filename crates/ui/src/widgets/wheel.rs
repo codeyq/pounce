@@ -120,7 +120,7 @@ impl<'a> ColorWheel<'a> {
     }
     pub fn show(&self, ui: &mut Ui, r: Rect, v: &ParamVal) -> Vec<ParamAct> {
         let d = *self.d;
-        ui.param_frame(r, &d, v, |ui, c| self.body(ui, r, &d, v, c))
+        ui.picture_well(r, |ui| ui.param_frame(r, &d, v, |ui, c| self.body(ui, r, &d, v, c)))
     }
     fn body(&self, ui: &mut Ui, r: Rect, d: &ParamDesc, v: &ParamVal, c: &mut ParamCtx) {
         let t = ui.theme;

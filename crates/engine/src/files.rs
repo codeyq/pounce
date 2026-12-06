@@ -298,7 +298,7 @@ fn dcim(root: &Path) -> Vec<String> {
 pub fn volume_of(path: &Path) -> VolumeKind {
     volume_among(path, &sys::mounts())
 }
-fn volume_among(path: &Path, all: &[sys::Mount]) -> VolumeKind {
+pub(crate) fn volume_among(path: &Path, all: &[sys::Mount]) -> VolumeKind {
     let m = all.iter().filter(|m| path.starts_with(&m.path)).max_by_key(|m| m.path.len());
     match m {
         Some(m) if !m.local => VolumeKind::Network,

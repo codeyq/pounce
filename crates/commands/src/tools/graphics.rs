@@ -22,7 +22,7 @@ const WORDS: [(&str, &str); 22] = [
     ("Center", "中心"),
     ("Size", "大小"),
     ("Rotation", "旋转"),
-    ("Color", "颜色"),
+    ("Colour", "颜色"),
     ("Width", "宽度"),
     ("Length", "长度"),
     ("Fill Opacity", "填充不透明度"),
@@ -33,11 +33,11 @@ const WORDS: [(&str, &str); 22] = [
     ("Stroke Width", "描边宽度"),
     ("Progress", "进度"),
     ("Text Size", "字号"),
-    ("Text Color", "文字颜色"),
+    ("Text Colour", "文字颜色"),
     ("Text Position", "文字位置"),
     ("Looks at", "放大位置"),
     ("Enlargement", "放大倍数"),
-    ("Ring Color", "边框颜色"),
+    ("Ring Colour", "边框颜色"),
     ("Ring Width", "边框粗细"),
     ("Comes after", "出现于（秒）"),
     ("Stays for", "停留时长（秒）"),
@@ -146,7 +146,7 @@ fn built(p: &mut Project, kind: &str, anim: &str) -> Result<Id> {
             };
             let s = b.node("shape", "Shape", with(v, if shape == "rectangle" { json!({}) } else { json!({"type": shape}) }))?;
             b.wire(s, 0, "")?;
-            b.publish(s, &[("type", "Type"), ("center", "Center"), ("size", "Size"), ("rotation", "Rotation"), ("radius", "Corner Radius"), ("sides", "Sides"), ("inner", "Inner Radius"), ("fill", "Fill"), ("fill_color", "Fill Color"), ("stroke", "Stroke"), ("stroke_color", "Stroke Color"), ("stroke_width", "Stroke Width"), ("dash", "Dash"), ("gap", "Gap"), ("trim_start", "Trim Start"), ("trim_end", "Trim End"), ("softness", "Softness"), ("opacity", "Opacity"), ("head", "Arrow Head"), ("heads", "Heads"), ("cap", "Cap"), ("join", "Join")])?
+            b.publish(s, &[("type", "Type"), ("center", "Center"), ("size", "Size"), ("rotation", "Rotation"), ("radius", "Corner Radius"), ("sides", "Sides"), ("inner", "Inner Radius"), ("fill", "Fill"), ("fill_color", "Fill Colour"), ("stroke", "Stroke"), ("stroke_color", "Stroke Colour"), ("stroke_width", "Stroke Width"), ("dash", "Dash"), ("gap", "Gap"), ("trim_start", "Trim Start"), ("trim_end", "Trim End"), ("softness", "Softness"), ("opacity", "Opacity"), ("head", "Arrow Head"), ("heads", "Heads"), ("cap", "Cap"), ("join", "Join")])?
         }
         "callout.arrow" | "callout.circle" | "callout.box" => {
             let v = match kind {
@@ -169,10 +169,10 @@ fn built(p: &mut Project, kind: &str, anim: &str) -> Result<Id> {
                 }
                 _ => {}
             }
-            let mut list = vec![("center", "Center"), ("size", "Size"), ("rotation", "Rotation"), ("stroke_color", "Color"), ("stroke_width", "Width")];
+            let mut list = vec![("center", "Center"), ("size", "Size"), ("rotation", "Rotation"), ("stroke_color", "Colour"), ("stroke_width", "Width")];
             match kind {
                 "callout.arrow" => list.extend([("head", "Arrow Head"), ("heads", "Heads")]),
-                "callout.box" => list.extend([("radius", "Corner Radius"), ("fill_color", "Fill Color"), ("fill_opacity", "Fill Opacity")]),
+                "callout.box" => list.extend([("radius", "Corner Radius"), ("fill_color", "Fill Colour"), ("fill_opacity", "Fill Opacity")]),
                 _ => {}
             }
             b.publish(s, &list)?
@@ -200,7 +200,7 @@ fn built(p: &mut Project, kind: &str, anim: &str) -> Result<Id> {
                 b.wire(m, n, "bg")?;
                 b.wire(t, n, "fg")?;
                 shown = n;
-                b.publish(front, &[("center", "Center"), ("size", "Length"), ("stroke_width", "Width"), ("stroke_color", "Color")])?
+                b.publish(front, &[("center", "Center"), ("size", "Length"), ("stroke_width", "Width"), ("stroke_color", "Colour")])?
             }
             if anim == "pop" {
                 let big = b.node("transform", "Pop", json!({}))?;
@@ -217,7 +217,7 @@ fn built(p: &mut Project, kind: &str, anim: &str) -> Result<Id> {
             }
             b.wire(g, 0, "")?;
             b.publish(c, &[("from", "From"), ("to", "To"), ("decimals", "Decimals"), ("group", "Group thousands"), ("prefix", "Before"), ("suffix", "After"), ("a", "Progress")])?;
-            b.publish(t, &[("font", "Font"), ("size", "Text Size"), ("color", "Text Color"), ("position", "Text Position")])?
+            b.publish(t, &[("font", "Font"), ("size", "Text Size"), ("color", "Text Colour"), ("position", "Text Position")])?
         }
         _ => {
             let i = b.node("input", "Picture", json!({}))?;
@@ -277,7 +277,7 @@ fn built(p: &mut Project, kind: &str, anim: &str) -> Result<Id> {
             b.publish(c, &[("point", "Looks at")])?;
             b.publish(lens, &[("center", "Center"), ("size", "Size")])?;
             b.publish(big, &[("scale", "Enlargement")])?;
-            b.publish(ring, &[("stroke_color", "Ring Color"), ("stroke_width", "Ring Width")])?;
+            b.publish(ring, &[("stroke_color", "Ring Colour"), ("stroke_width", "Ring Width")])?;
             b.publish(c, &[("a", "Comes after"), ("b", "Stays for")])?
         }
     }

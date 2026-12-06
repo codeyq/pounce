@@ -1,5 +1,6 @@
 //! Cue lists ↔ subtitle tracks. A caption is a title clip; captions that overlap need a track each.
 use super::{Cue, CueList, rescale};
+use crate::clock::Clock;
 use crate::notes::Notes;
 use crate::resolved::enabled_only;
 use crate::{Warning, ids};
@@ -20,11 +21,11 @@ pub fn from_track(s: &Sequence, t: &Track) -> CueList {
         let mut style = c.gen_params.clone();
         enabled_only(&mut style);
         style.reset("text");
-        Cue { start: c.start, end: c.end(), text: c.gen_params.text("text").into(), style, speaker: String::new() }
+        Cue { start: c.start, end: c.end(), text: c.gen_params.text("text").into(), style, runs: c.runs.clone(), speaker: String::new() }
     });
     let mut style = t.style.clone();
     enabled_only(&mut style);
-    CueList { cues: cues.collect(), style, title: s.name.clone(), language: t.language.clone(), size: (s.width, s.height), rate: s.rate, left: vec![] }
+    CueList { cues: cues.collect(), style, title: s.name.clone(), language: t.language.clone(), size: (s.width, s.height), rate: s.rate, drop: Clock::of(s).keeps(), from: s.start_tc, labels: None, left: vec![] }
 }
 /// Adds captions to a timeline as one new subtitle track, or several when they overlap. Times land on frames. `timed_for`: the rate the times
 /// were made for when it is not the timeline's.
@@ -50,7 +51,7 @@ pub fn to_track(
         let a = a.max(Time::ZERO);
         // never shorter than a frame
         let b = b.max(rate.from_frame(rate.to_frame(a) + 1));
-        let mut c = Clip { kind: ClipKind::Title, start: a, dur: b - a, gen_params: cue.style.clone(), ..Default::default() };
+        let mut c = Clip { kind: ClipKind::Title, start: a, dur: b - a, gen_params: cue.style.clone(), runs: cue.runs.clone(), ..Default::default() };
         c.gen_params.set_text("text", &cue.text);
         c.name = crate::notes::clip(&cue.text, 60);
         if !cue.speaker.is_empty() {

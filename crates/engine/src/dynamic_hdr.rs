@@ -18,6 +18,8 @@ pub enum Carry {
     Source,
     /// A file of it (.json of ST 2094-40, .xml of HDR Vivid), from the first frame of the range on.
     File,
+    /// Dolby Vision of profile 8.4 over HLG, which the encoder of the system makes of every picture.
+    Dv84,
 }
 
 pub use pn_demux::dynamic::Found;
@@ -137,6 +139,10 @@ pub fn of_render(p: &ProjectRef, seq: &SequenceRef, s: &ExportSettings, range: (
     let mut said = vec![];
     let frames: Vec<Vec<Vec<u8>>> = match s.dynamic_hdr {
         Carry::None => return Ok((vec![], said)),
+        Carry::Dv84 => {
+            ensure!(transfer == 18, "Dolby Vision 8.4 is HLG with metadata of its own, and this render is not HLG: choose the output Rec.2100 HLG");
+            return Ok((vec![], said));
+        }
         Carry::File => {
             let (k, f) = load(&abs_path(&s.dynamic_hdr_file))?;
             if f.len() as i64 != total {
@@ -212,6 +218,9 @@ impl ExportSettings {
         }
         if self.kind != Out::Movie || self.mode == Mode::Individual || !matches!(self.codec, Hevc | Hevc10 | Hevc42210) || !matches!(ext, "mov" | "mp4" | "m4v") {
             return Some("dynamic HDR metadata is carried by pictures of H.265 in one .mov or .mp4 movie: choose kind movie, codec hevc10 and one file".into());
+        }
+        if self.dynamic_hdr == Carry::Dv84 && self.codec != Hevc10 {
+            return Some("Dolby Vision 8.4 is H.265 of 10 bits (4:2:0): choose the codec hevc10".into());
         }
         if self.dynamic_hdr == Carry::File {
             if self.dynamic_hdr_file.is_empty() {

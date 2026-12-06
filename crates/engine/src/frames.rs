@@ -108,9 +108,14 @@ pub struct FrameServer {
     /// Told when another file lies under the path of a source than the one that was open.
     replaced: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     health_rev: AtomicU64,
+    /// What is wrong with this Mac is told there.
+    machine: std::sync::OnceLock<Arc<crate::health::Health>>,
     readers: AtomicU64,
     /// Parts of vector graphics that were drawn for the player, or are being drawn.
     parts: Arc<Mutex<HashMap<Key, Drawn>>>,
+    /// A file whose pictures come from a live input.
+    live: Mutex<Option<(String, Arc<dyn VideoSource>)>>,
+    any_live: std::sync::atomic::AtomicBool,
 }
 struct Drawn {
     /// (The source as well: who waits for it finds it by that.)
@@ -175,10 +180,26 @@ impl FrameServer {
             o.looked = long.unwrap_or(o.looked);
         }
     }
+    /// All of them: the Mac has slept.
+    pub(crate) fn look_again_at_all(&self) {
+        let long = Instant::now().checked_sub(LOOK);
+        self.open.lock().values_mut().for_each(|o| o.looked = long.unwrap_or(o.looked))
+    }
     pub fn source(&self, path: &str, stream: u32) -> Result<Arc<dyn VideoSource>> {
         self.source_as(path, stream, OpenOptions { downscale: 1, ..Default::default() })
     }
+    /// A file whose pictures come from somewhere else as long as this is set (a live input); None: the file again.
+    pub fn set_live(&self, live: Option<(String, Arc<dyn VideoSource>)>) {
+        let mut l = self.live.lock();
+        *l = live;
+        self.any_live.store(l.is_some(), std::sync::atomic::Ordering::Release)
+    }
     pub fn source_as(&self, path: &str, stream: u32, o: OpenOptions) -> Result<Arc<dyn VideoSource>> {
+        if self.any_live.load(std::sync::atomic::Ordering::Acquire)
+            && let Some(s) = self.live.lock().as_ref().filter(|l| l.0 == path).map(|l| l.1.clone())
+        {
+            return Ok(s);
+        }
         let key = (path.to_string(), stream, o);
         let held = pn_render::held::now();
         if let Some((s, _)) = held.as_ref().and_then(|h| h.still(&key)) {
@@ -257,7 +278,7 @@ impl FrameServer {
         let alike = |o: &OpenOptions| {
             let d = Decode { raw: own.decode.raw, ..o.decode };
             let (a, b) = (o.decode.raw, own.decode.raw);
-            a.reduce != pn_media::AS_SHOWN && OpenOptions { decode: d, ..*o } == own && (a.space, a.gamut) == (b.space, b.gamut)
+            a.reduce < pn_media::STANDS_IN && OpenOptions { decode: d, ..*o } == own && (a.space, a.gamut) == (b.space, b.gamut)
         };
         let all: Vec<(Develop, Instant, Arc<dyn VideoSource>)> = {
             let g = self.open.lock();
@@ -373,6 +394,7 @@ impl FrameServer {
         }
         self.learn(&list, &needs, &out.faults);
         self.tell(&out.faults);
+        self.tell_machine(&out, &needs);
         out
     }
     /// A part of a vector graphic, if it is there; else it is drawn beside what is going on.
@@ -476,6 +498,24 @@ impl FrameServer {
     }
     pub fn health_rev(&self) -> u64 {
         self.health_rev.load(Relaxed)
+    }
+    pub(crate) fn set_health(&self, h: &Arc<crate::health::Health>) {
+        let _ = self.machine.set(h.clone());
+    }
+    /// Decoders that refuse and volumes that are not there are no fault of a file; the first picture of it says that it is over.
+    fn tell_machine(&self, out: &FrameSet, needs: &[&Need]) {
+        use crate::health::Fault as Machine;
+        let Some(h) = self.machine.get().filter(|h| !out.faults.is_empty() || h.count() > 0) else { return };
+        for f in &out.faults {
+            match f.fault {
+                Fault::NotMounted => h.away(&f.path),
+                Fault::Unavailable => _ = h.tell(Machine::Decoder, file_name(&f.path), &f.text),
+                _ => {}
+            }
+        }
+        for n in needs.iter().filter(|n| !out.faults.iter().any(|f| f.path == n.path)) {
+            h.over(Machine::Decoder, Some(file_name(&n.path)))
+        }
     }
     /// Logs each kind of trouble of a file every few seconds, not for every frame.
     fn tell(&self, faults: &[FrameFault]) {

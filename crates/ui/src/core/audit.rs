@@ -376,8 +376,61 @@ fn backdrop(layers: &[LayerBuf], clips: &[Clip], run: &TextRun, at: (f32, f32), 
     }
     bg
 }
+/// What a piece of text or an icon is drawn in, and what it lies on.
+#[derive(Clone, Debug)]
+pub struct Contrast {
+    pub text: String,
+    pub icon: bool,
+    pub rect: Rect,
+    pub ink: Color,
+    pub ground: Color,
+    pub is: f32,
+    /// At least so much (8.1).
+    pub need: f32,
+}
+impl Contrast {
+    pub fn weak(&self) -> bool {
+        self.is < self.need - 0.05
+    }
+    pub fn says(&self) -> String {
+        format!("contrast {:.2} of {} on {}, at least {}", self.is, self.ink.to_hex(), self.ground.to_hex(), self.need)
+    }
+}
+/// None: it lies on a picture.
+fn contrast(ui: &Ui, r: &TextRun, at: (f32, f32)) -> Option<Contrast> {
+    let ground = backdrop(&ui.draw.layers, &ui.draw.clips, r, at, ui.theme.bg_app)?;
+    // what is written on pictures and signals has their colours
+    let themes = [ui.theme, ui.theme.picture()];
+    let quiet = r.icon || r.size >= 18.0 || themes.iter().any(|t| same(r.color, t.text_4));
+    // Semantic text on its own wash is below 4.5 by the values of 2.5 (err: 3.92); C-24 asks for it.
+    let wash = themes.iter().flat_map(|t| [(t.err, t.err_wash), (t.warn, t.warn_wash), (t.ok, t.ok_wash), (t.info, t.info_wash)]).any(|(a, b)| same(r.color, a) && same(ground, b));
+    let need = if quiet {
+        3.0
+    } else if wash {
+        3.9
+    } else {
+        4.5
+    };
+    Some(Contrast { text: r.text.to_string(), icon: r.icon, rect: r.rect, ink: r.color, ground, is: r.color.over(ground).contrast(ground), need })
+}
+impl Headless {
+    /// Every text and icon of one frame that does not lie on a picture, with what it lies on.
+    pub fn contrasts(&mut self, f: &mut dyn FnMut(&mut Ui)) -> Vec<Contrast> {
+        (self.ui.draw.audit, self.ui.draw.audit_icons) = (Some(vec![]), true);
+        self.step(1.0 / 60.0, f);
+        let runs = self.ui.draw.audit.take().unwrap_or_default();
+        self.ui.draw.audit_icons = false;
+        let s = self.ui.draw.scale;
+        runs.iter()
+            .filter(|r| !r.text.trim().is_empty())
+            .filter_map(|r| {
+                let v = r.rect.intersect(&r.clip);
+                if v.w > 1.0 && v.h > 1.0 { contrast(&self.ui, r, (v.cx() * s, v.cy() * s)) } else { None }
+            })
+            .collect()
+    }
+}
 fn texts(ui: &Ui, out: &mut Out) {
-    let t = ui.theme;
     let s = ui.draw.scale;
     let Some(runs) = &ui.draw.audit else { return };
     let vis: Vec<(&TextRun, Rect)> = runs.iter().map(|r| (r, r.rect.intersect(&r.clip))).filter(|(_, v)| v.w > 1.0 && v.h > 1.0).collect();
@@ -397,24 +450,8 @@ fn texts(ui: &Ui, out: &mut Out) {
             out.add("G-76", name(), "hyphen used as minus sign (U+2212)");
         }
         let at = (v.cx() * s, v.cy() * s);
-        if let Some(bg) = backdrop(&ui.draw.layers, &ui.draw.clips, r, at, t.bg_app) {
-            let ink = r.color.over(bg);
-            let k = ink.contrast(bg);
-            let quiet = same(r.color, t.text_4) || r.size >= 18.0;
-            // Semantic text on its own wash is below 4.5 by the values of 2.5 (err: 3.92); C-24 asks for it.
-            let wash = [(t.err, t.err_wash), (t.warn, t.warn_wash), (t.ok, t.ok_wash), (t.info, t.info_wash)]
-                .iter()
-                .any(|(a, b)| same(r.color, *a) && same(bg, *b));
-            let need = if quiet {
-                3.0
-            } else if wash {
-                3.9
-            } else {
-                4.5
-            };
-            if k < need - 0.05 {
-                out.add("8.1", name(), format!("contrast {k:.2} of {} on {}, at least {need}", r.color.to_hex(), bg.to_hex()));
-            }
+        if let Some(c) = contrast(ui, r, at).filter(Contrast::weak) {
+            out.add("8.1", name(), c.says());
         }
     }
     // Overlaps, in one layer.

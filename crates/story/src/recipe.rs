@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// The format of the file; a newer one is refused.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
+/// The format since which a recipe says contrast and saturation of a node as they are said now (G-52a: 0 = as it is, -100 = none); one of format 1
+/// was written for 0.4.x, says the factor that the file keeps, and runs so.
+pub const NUMBERS: u32 = 2;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Text {
@@ -136,7 +139,8 @@ impl Recipe {
     pub fn hash(&self) -> String {
         let r = Recipe { review: None, ..self.clone() };
         // (a mark that no other text can be made to have: what somebody has read is known by it)
-        plain::mark(format!("{FORMAT}{}", serde_json::to_string(&r).unwrap_or_default()).as_bytes())
+        // (the mark began with the format, which was 1, when the first ones were reviewed: what is in it says the format now)
+        plain::mark(format!("1{}", serde_json::to_string(&r).unwrap_or_default()).as_bytes())
     }
     /// What is wrong with it, as far as that can be seen without the commands.
     pub fn problems(&self) -> Vec<String> {

@@ -36,6 +36,27 @@ fn apart(a: &Value, b: &Value, at: &str) -> String {
         _ => format!("\n{at}: {a} | {b}"),
     }
 }
+/// A state without what an AI did (ai-provenance), and that: (where, by whom, what).
+fn noted(p: &Project) -> (Value, Vec<(String, String, String)>) {
+    fn walk(at: &str, v: &mut Value, out: &mut Vec<(String, String, String)>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(Value::Object(b)) = m.remove("by_ai") {
+                    for (who, what) in b {
+                        out.extend(what.as_array().into_iter().flatten().map(|w| (at.to_string(), who.clone(), w.as_str().unwrap_or("").to_string())))
+                    }
+                }
+                m.iter_mut().for_each(|(k, x)| walk(&format!("{at}.{k}"), x, out))
+            }
+            Value::Array(l) => l.iter_mut().enumerate().for_each(|(i, x)| walk(&format!("{at}[{i}]"), x, out)),
+            _ => {}
+        }
+    }
+    let (mut v, mut out) = (serde_json::to_value(p).unwrap(), vec![]);
+    walk("", &mut v, &mut out);
+    out.sort();
+    (v, out)
+}
 fn run(app: &App, actor: &str, tool: &str, a: Value) -> Result<Value> {
     app.call(&Ctx { actor, ..Ctx::none() }, tool, a).map(|o| o.json)
 }
@@ -223,6 +244,8 @@ fn what_one_did_is_taken_back_from_under_the_others() {
             Project::clone(&alone.project())
         };
         assert!(without(&steps) == *app.project(), "{seed}: what it is compared with");
+        // agents that took something back: that is noted with what it changed, as what an AI did
+        let mut askers = std::collections::BTreeSet::new();
         // the last step that is there of a value is nobody's ground
         let built = |steps: &[Step], i: usize| steps[i + 1..].iter().find(|s| s.there && s.of == steps[i].of).cloned();
         for _ in 0..14 {
@@ -262,7 +285,14 @@ fn what_one_did_is_taken_back_from_under_the_others() {
                     assert!(blocked.is_none(), "{seed} {a}: somebody built on it: {o}");
                     steps = then;
                     let want = without(&steps);
-                    assert!(*app.project() == want, "{seed} {a}: it is not as if it had never been done: {}\n{o}", apart(&serde_json::to_value(&*app.project()).unwrap(), &serde_json::to_value(&want).unwrap(), ""));
+                    if let Some(x) = asker.strip_prefix("agent:") {
+                        askers.insert(x.to_string());
+                    }
+                    // the film is as if it had never been done; what the steps that stay did stays noted, and besides it only what agents that took back did
+                    let ((is, is_noted), (was, was_noted)) = (noted(&app.project()), noted(&want));
+                    assert!(is == was, "{seed} {a}: it is not as if it had never been done: {}\n{o}", apart(&is, &was, ""));
+                    let more: Vec<_> = is_noted.iter().filter(|x| !was_noted.contains(x)).collect();
+                    assert!(was_noted.iter().all(|x| is_noted.contains(x)) && more.iter().all(|x| askers.contains(&x.1)), "{seed} {a} by {asker}: what an AI did is {is_noted:?}, and would be {was_noted:?}");
                     // one step more, by who asked
                     let last = app.engine.doc.history().pop().unwrap();
                     assert!(app.engine.doc.history().len() == h + 1 && last.actor == asker, "{seed} {a}: {} by {}", last.label, last.actor);

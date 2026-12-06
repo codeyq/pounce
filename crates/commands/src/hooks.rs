@@ -204,6 +204,8 @@ pub struct Hooks {
     notices: Mutex<VecDeque<(String, String)>>,
     wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
     opened: Mutex<(String, String)>,
+    /// Jobs (project, id) whose hooks were named by the person when they were started (render.rs `theirs`).
+    vouched: Mutex<std::collections::HashMap<(String, Id), bool>>,
 }
 impl Hooks {
     pub fn log(&self) -> Vec<Ran> {
@@ -215,6 +217,19 @@ impl Hooks {
     }
     pub fn set_waker(&self, f: impl Fn() + Send + Sync + 'static) {
         *self.wake.write() = Some(Box::new(f))
+    }
+    /// The hooks that a job names were named by the person (true), or by somebody else: an agent, a project from elsewhere. Said when it is started.
+    pub(crate) fn vouch(&self, project: &str, job: Id, theirs: bool) {
+        let mut v = self.vouched.lock();
+        if v.len() > 4096 {
+            v.clear()
+        }
+        v.insert((project.into(), job), theirs);
+    }
+    /// The hooks of a job that run: those that the person has named, and the notification and the sound, which reach nothing but this Mac.
+    fn named<'a>(&self, project: &str, job: Id, named: &'a str) -> (Vec<&'a str>, Vec<&'a str>) {
+        let theirs = self.vouched.lock().get(&(project.to_string(), job)).copied().unwrap_or(false);
+        named.split(',').map(str::trim).filter(|n| !n.is_empty()).partition(|n| theirs || matches!(*n, "notify" | "sound"))
     }
     /// Notifications that nobody has shown yet.
     pub fn notices(&self) -> Vec<(String, String)> {
@@ -264,25 +279,57 @@ fn of_event(event: &str, named: &str) -> (Vec<Hook>, Vec<String>) {
     v.extend(kept.into_iter().filter(|h| (h.all_jobs || project) && h.on.iter().any(|e| e == event) && !names.contains(&h.name.as_str())));
     (v, none)
 }
+/// A job as a hook is told of it. `path` (and POUNCE_FILE) is a file that the render writes (render.before) or has written (render.after), of several the first one, and
+/// `files` all of them; nothing where it wrote nothing: never only the name that a call gave, under which a sequence of pictures writes nothing (judged-eb44a8e0e-j 6).
 pub fn job_json(s: &pn_engine::export::JobStatus) -> Value {
-    json!({"id": s.id, "name": s.name, "path": s.path, "state": s.state, "project": s.project_name, "frames": s.frames_total, "seconds": (s.elapsed * 1e3).round() / 1e3, "bytes": s.size, "error": s.error, "warnings": s.warnings})
+    let path = s.files.first().cloned().unwrap_or_default();
+    json!({"id": s.id, "name": s.name, "path": path, "files": s.files, "state": s.state, "project": s.project_name, "frames": s.frames_total, "seconds": (s.elapsed * 1e3).round() / 1e3, "bytes": s.size, "error": s.error, "warnings": s.warnings})
 }
+/// What goes through Screen and camera recording, as the list of what is open says it: a recording, a live grade.
+pub const CAPTURE_WORDS: [&str; 2] = ["recording", "live grade"];
 impl App {
     /// The hooks of the exporter and of the document: called once, when the application is made.
     pub(crate) fn hook_up(self: &Arc<App>) {
         use pn_engine::export::Around;
-        // a recording is said as long as it goes on, and ends when it is switched off
+        // a recording and a live grade are said as long as they go on, and every camera and input that the switch allowed is closed when it is off
+        let tell = |app: &App| {
+            let words = [(app.engine.capture.busy(), CAPTURE_WORDS[0]), (app.engine.live_in.status().is_some(), CAPTURE_WORDS[1])];
+            app.doors.tell(Door::Capture, &words.iter().filter(|w| w.0).map(|w| w.1).collect::<Vec<_>>().join(", "))
+        };
         let weak = Arc::downgrade(self);
         self.engine.capture.on_change(move || {
             if let Some(app) = weak.upgrade() {
-                let on = app.engine.capture.busy();
-                app.doors.tell(Door::Capture, if on { "recording" } else { "" })
+                tell(&app)
+            }
+        });
+        let weak = Arc::downgrade(self);
+        self.engine.live_in.on_change(move || {
+            if let Some(app) = weak.upgrade() {
+                tell(&app)
             }
         });
         let weak = Arc::downgrade(self);
         self.doors.listen(move || {
-            if let Some(app) = weak.upgrade().filter(|a| !a.doors.open(Door::Capture) && a.engine.capture.busy()) {
-                sys::spawn("pounce.capture.end", sys::Qos::UserInitiated, move || _ = app.engine.capture.stop());
+            if let Some(app) = weak.upgrade().filter(|a| !a.doors.open(Door::Capture) && (a.engine.capture.busy() || a.engine.live_in.status().is_some())) {
+                sys::spawn("pounce.capture.end", sys::Qos::UserInitiated, move || {
+                    app.engine.live_in.stop();
+                    if app.engine.capture.busy() {
+                        _ = app.engine.capture.stop()
+                    }
+                });
+            }
+        });
+        // what is shown to others is said as long as it goes on, and ends when it is switched off
+        let weak = Arc::downgrade(self);
+        self.engine.live.on_change(move || {
+            if let Some(app) = weak.upgrade() {
+                app.doors.tell(Door::Streams, &app.engine.live.words())
+            }
+        });
+        let weak = Arc::downgrade(self);
+        self.doors.listen(move || {
+            if let Some(app) = weak.upgrade().filter(|a| !a.doors.open(Door::Streams) && a.engine.live.on()) {
+                sys::spawn("pounce.live.end", sys::Qos::UserInitiated, move || _ = app.engine.live.stop(None));
             }
         });
         let weak = Arc::downgrade(self);
@@ -295,7 +342,15 @@ impl App {
                 (_, JobState::Failed) => "render.failed",
                 _ => return,
             };
-            app.around(event, json!({"job": job_json(st)}), Some(st.id), named, when == Around::Before, cancelled)
+            // (what somebody else has named for a job is said once, and not run)
+            let (named, not) = app.hooks.named(&st.project, st.id, named);
+            if when == Around::Before && !crate::doors::held(Door::Hooks) && app.doors.open(Door::Hooks) {
+                for n in not {
+                    let error = "named for this job by somebody else than the person at this Mac (an agent, or a project from elsewhere): only the person names the hooks of a job. It was not run".to_string();
+                    app.hooks.note(Ran { n: 0, at: versions::unix_now(), hook: n.into(), event: event.into(), job: Some(st.id), ok: false, error, attempts: 0, ms: 0 })
+                }
+            }
+            app.around(event, json!({"job": job_json(st)}), Some(st.id), &named.join(","), when == Around::Before, cancelled)
         }));
     }
     /// Runs the hooks of an event. `wait`: until they have ended, or their time is over, or nobody wants it any more.
@@ -381,7 +436,7 @@ impl App {
     }
     /// One hook at once, as a rehearsal of what it does.
     pub(crate) fn hook_test(&self, h: &Hook) -> Ran {
-        let body = json!({"event": "test", "at": versions::unix_now(), "pounce": env!("CARGO_PKG_VERSION"), "job": {"id": 0, "name": "Test", "path": "", "state": "Done", "project": "", "frames": 0, "seconds": 0, "bytes": 0, "error": "", "warnings": []}});
+        let body = json!({"event": "test", "at": versions::unix_now(), "pounce": env!("CARGO_PKG_VERSION"), "job": {"id": 0, "name": "Test", "path": "", "files": [], "state": "Done", "project": "", "frames": 0, "seconds": 0, "bytes": 0, "error": "", "warnings": []}});
         let t = Instant::now();
         let mut attempts = 0;
         let r = one(self, h, "test", &body, &mut attempts);

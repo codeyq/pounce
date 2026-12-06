@@ -48,6 +48,8 @@ pub struct Looks {
 struct Built {
     lib: Option<Arc<Library>>,
     key: Option<CameraKey>,
+    /// For photos: they are developed already, so what makes a picture of footage is none of their looks.
+    photo: bool,
     search: String,
     zh: pn_ui::i18n::Lang,
     closed: u64,
@@ -115,8 +117,8 @@ impl Looks {
         pv.update(ui, s);
         self.closed.load(ui, "browser/closed");
         let lib = s.app.engine.looks.library(&s.f.p);
-        let key = target_key(s);
-        self.build(ui, lib.clone(), key, crate::lut_files::list(s));
+        let photo = s.page == crate::session::Page::Photo;
+        self.build(ui, lib.clone(), target_key(s).filter(|_| !photo), photo, crate::lut_files::list(s));
         let Some(built) = self.built.take() else { return };
         if built.list.is_empty() {
             super::no_match(ui, r, &mut self.search);
@@ -168,7 +170,7 @@ impl Looks {
         self.list.events(ui, s, out.events);
         self.list.viewer(ui, s, pv, hovered);
     }
-    fn build(&mut self, ui: &Ui, lib: Option<Arc<Library>>, key: Option<CameraKey>, gone: Arc<Vec<pn_commands::tools::luts::Named>>) {
+    fn build(&mut self, ui: &Ui, lib: Option<Arc<Library>>, key: Option<CameraKey>, photo: bool, gone: Arc<Vec<pn_commands::tools::luts::Named>>) {
         let zh = pn_ui::i18n::lang();
         let shelf = pn_engine::library::shelf();
         let (starred, recent) = (apply::starred(ui), self.recent.get(ui));
@@ -178,7 +180,7 @@ impl Looks {
                 (None, None) => true,
                 _ => false,
             };
-            if same && b.key == key && b.search == self.search && b.zh == zh && b.starred == starred && b.recent == recent && Arc::ptr_eq(&b.shelf, &shelf) && b.gone == gone && b.closed == 0 {
+            if same && b.key == key && b.photo == photo && b.search == self.search && b.zh == zh && b.starred == starred && b.recent == recent && Arc::ptr_eq(&b.shelf, &shelf) && b.gone == gone && b.closed == 0 {
                 return;
             }
         }
@@ -207,7 +209,8 @@ impl Looks {
             let n = colour::lut_name(id);
             hit(&[&n, id])
         };
-        let known = |id: &str| id.starts_with("builtin:") || l.files.iter().any(|f| *f.path == *id);
+        let footage = |id: &str| photo && id.starts_with("builtin:") && id.ends_with("_to_rec709");
+        let known = |id: &str| id.starts_with("builtin:") && !footage(id) || l.files.iter().any(|f| *f.path == *id);
         let of = |v: &[String]| -> Vec<Line> {
             v.iter().filter_map(|k| k.strip_prefix("lut:")).filter(|p| known(p) && fits(p)).map(|p| Line::Item(Obj::Lut(p.into()))).collect()
         };
@@ -296,17 +299,17 @@ impl Looks {
             let mut v = vec![];
             for d in pn_color::SPACES.iter().filter(|d| d.cat == Category::Camera && d.space.scene_referred() && d.vendor == vendor) {
                 v.extend(l.files.iter().filter(|f| f.input == d.id && hit(&[&f.name, &f.title, d.name, vendor])).map(|f| Line::Item(Obj::Lut(f.path.as_ref().into()))));
-                if hit(&[d.name, d.id, vendor]) {
+                if !photo && hit(&[d.name, d.id, vendor]) {
                     v.push(Line::Item(Obj::Lut(format!("builtin:{}_to_rec709", d.id).into())));
                 }
-                if q.is_empty() && lib.is_some() {
+                if !photo && q.is_empty() && lib.is_some() {
                     v.extend(note(d.id));
                 }
             }
             let name = if vendor.is_empty() { tr("cat.other").text.to_string() } else { trf("looks.cameras", &[("vendor", vendor)]) };
             section(&mut list, format!("looks/vendor/{vendor}"), &name, v);
         }
-        self.built = Some(Built { lib, key, search: self.search.clone(), zh, closed: 0, starred, recent, shelf: shelf.clone(), gone, list });
+        self.built = Some(Built { lib, key, photo, search: self.search.clone(), zh, closed: 0, starred, recent, shelf: shelf.clone(), gone, list });
     }
 }
 /// Camera of the target: the clip, else the media item on the source side.
@@ -334,14 +337,17 @@ fn row(ui: &mut Ui, s: &mut Session, pv: &Previews, lib: Option<&Library>, o: &O
     if let Some(w) = file.map(|f| colour::origin_word(f.origin)).filter(|w| !w.is_empty()) {
         facts.push(w.to_string());
     }
-    match file {
-        Some(f) => facts.push(f.size_text()),
-        None => facts.push("65³".into()),
+    // (beside photos a look is its name; the rest is in the tip)
+    if s.page != crate::session::Page::Photo {
+        match file {
+            Some(f) => facts.push(f.size_text()),
+            None => facts.push("65³".into()),
+        }
+        facts.push(match input {
+            Some(i) => format!("{} → Rec.709", short_space(i)),
+            None => "Rec.709".into(),
+        });
     }
-    facts.push(match input {
-        Some(i) => format!("{} → Rec.709", short_space(i)),
-        None => "Rec.709".into(),
-    });
     let mix = pn_engine::library::shelf().mix(p);
     if mix < 1.0 {
         facts.push(format!("{:.0} %", mix * 100.0));
@@ -352,7 +358,7 @@ fn row(ui: &mut Ui, s: &mut Session, pv: &Previews, lib: Option<&Library>, o: &O
         ui.draw.text_in(b, &format!("⇧{n}"), N10, t.promote_if(t.text_3, it.lit), Align::Right);
         c.cut_r(4.0);
     }
-    let mut c = c.mid_strip(31.0);
+    let mut c = c.mid_strip(if facts.is_empty() { 17.0 } else { 31.0 });
     let top = c.cut_t(17.0);
     ui.draw.text_elided(top, &name, T11, if off { t.text_4 } else { t.promote_if(t.text_1, it.lit) }, Align::Left, Elide::Middle);
     ui.draw.text_elided(c, &facts.join(" · "), N10, t.promote_if(t.text_3, it.lit), Align::Left, Elide::End);

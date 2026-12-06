@@ -627,13 +627,19 @@ fn a_mask_is_mended_with_the_brush_and_found_by_name() {
         r.steps(2);
         r.h.mouse_down(a.0, a.1);
         for k in 1..=6 {
+            // (with a pen the first time: it is wider where it is pressed harder)
+            if !erase {
+                r.h.event(pn_ui::core::Event::Pressure { stage: 0, pressure: 0.1 + k as f32 * 0.15 });
+            }
             r.h.mouse_move(a.0 + (b.0 - a.0) * k as f32 / 6.0, a.1);
             r.steps(1);
         }
         r.h.mouse_up(b.0, b.1);
+        r.h.event(pn_ui::core::Event::Pressure { stage: 0, pressure: 0.0 });
         r.steps(4);
         let p = window(&r).paint.last().cloned().unwrap_or_else(|| panic!("{cmd}: no stroke"));
         assert!(p.erase == erase && p.first == p.last && p.points.len() >= 4, "{p:?}");
+        assert!(if erase { p.press.is_empty() } else { p.press.len() == p.points.len() && p.press.last() > p.press.get(2) }, "{p:?}");
         assert!((p.points[0][0] - at[0]).abs() < 0.02 && (p.points[0][1] - at[1]).abs() < 0.02 && (p.points.last().unwrap()[0] - at[0] - 0.1).abs() < 0.02, "{:?}", p.points);
         assert!(r.sh.s.pick.aim.is_some(), "the brush stays until it is put away");
         r.run("key escape");

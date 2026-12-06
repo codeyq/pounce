@@ -29,6 +29,8 @@ type Nodes = Arc<HashMap<Id, u64>>;
 struct Cache {
     /// Colour settings, camera rules, groups, size and grade of the timeline.
     frame: Option<(ProjectRef, u64)>,
+    /// The same of albums that are not open.
+    albums: HashMap<Id, (ProjectRef, u64)>,
     clips: HashMap<Id, ClipEntry>,
     nodes: HashMap<(Id, usize), (Arc<Grade>, Nodes)>,
     objects: Objects,
@@ -110,7 +112,10 @@ fn entry(c: &mut Cache, s: &Session, id: Id) -> Option<(u64, u64)> {
     Some(if extra == 0 { (body, whole) } else { (mix(body, extra), mix(whole, extra)) })
 }
 fn own_entry(c: &mut Cache, s: &Session, id: Id) -> Option<(u64, u64)> {
-    let clip = s.seq()?.clip(id)?;
+    entry_of(c, s, s.seq()?, id)
+}
+fn entry_of(c: &mut Cache, s: &Session, q: &Sequence, id: Id) -> Option<(u64, u64)> {
+    let clip = q.clip(id)?;
     let media = s.f.p.media.get(&clip.media);
     if let Some(e) = c.clips.get(&id) {
         let same = match (&e.media, media) {
@@ -135,6 +140,19 @@ fn own_entry(c: &mut Cache, s: &Session, id: Id) -> Option<(u64, u64)> {
         c.clips.clear();
     }
     Some((body, whole))
+}
+/// The same of a photo of an album that is not open.
+pub fn photo(s: &Session, q: &SequenceRef, id: Id) -> Option<u64> {
+    CACHE.with_borrow_mut(|c| {
+        let p = &s.f.p;
+        let known = c.albums.get(&q.id).filter(|x| Arc::ptr_eq(&x.0, p)).map(|x| x.1);
+        let f = known.unwrap_or_else(|| {
+            let h = json(&(&p.color, &p.groups, q.id, q.width, q.height, &q.grade));
+            c.albums.insert(q.id, (p.clone(), h));
+            h
+        });
+        entry_of(c, s, q, id).map(|e| mix(f, e.1))
+    })
 }
 /// Everything the picture of a clip depends on, except the time.
 pub fn clip(s: &Session, id: Id) -> Option<u64> {

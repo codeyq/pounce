@@ -22,7 +22,15 @@ pub struct File {
     pub profiles: Vec<Profile>,
 }
 const FORMAT: &str = "pounce-controls";
-const VERSION: u32 = 1;
+/// 2: the ends of contrast and saturation of a grade node are said as everywhere (G-52a); those of before are marked `factors`. Written only where a
+/// binding has such ends (`version_of`): every other file is 1, which 0.4.x reads.
+const VERSION: u32 = 2;
+/// The version that these bindings are written in: 2 where one of them has ends on contrast or saturation in the numbers of now (0.4.x would take
+/// them for factors), else 1. (Any parameter of those names: which object an address means is known only when it is used.)
+fn version_of<'a>(b: impl IntoIterator<Item = &'a Binding>) -> u32 {
+    let spoken = |b: &Binding| matches!(b.param.rsplit('.').next().and_then(|p| p.split('[').next()), Some("contrast" | "saturation"));
+    if b.into_iter().any(|b| !b.factors && (b.min.is_some() || b.max.is_some()) && spoken(b)) { VERSION } else { 1 }
+}
 pub const MOST: usize = 2000;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -90,6 +98,9 @@ pub struct Binding {
     /// How much a step is: of the whole way for a parameter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<f64>,
+    /// Bound by 0.4.x: min and max of contrast and saturation of a grade node are the factor that the project file keeps (1 = as it is).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub factors: bool,
     /// What the things were that the command names, when it was put here (`meant`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub means: BTreeMap<String, String>,
@@ -144,6 +155,10 @@ impl Binding {
         if self.param.is_empty() { self.command.clone() } else { self.param.clone() }
     }
 }
+/// Bindings of 0.4.x: where they have ends, those are what the file kept then (`Spot::ends` says them as they are said now).
+fn of_04(b: &mut [Binding]) {
+    b.iter_mut().filter(|b| b.min.is_some() || b.max.is_some()).for_each(|b| b.factors = true)
+}
 /// `selected.x` and the like as an address that the commands could read, for a look at its form.
 fn plain(a: &str) -> String {
     for (w, b) in [("selected.", "clip:1."), ("node.", "node:1/1.")] {
@@ -167,8 +182,11 @@ impl File {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(File::default()),
             Err(e) => bail!("{} cannot be read: {e}", f.display()),
         };
-        let x: File = serde_json::from_slice(&b).with_context(|| format!("{} cannot be read", f.display()))?;
+        let mut x: File = serde_json::from_slice(&b).with_context(|| format!("{} cannot be read", f.display()))?;
         x.sound()?;
+        if x.version < VERSION {
+            x.profiles.iter_mut().for_each(|p| of_04(&mut p.bindings))
+        }
         Ok(x)
     }
     fn sound(&self) -> Result<()> {
@@ -177,8 +195,12 @@ impl File {
         ensure!(self.profiles.iter().map(|p| p.bindings.len()).sum::<usize>() <= MOST, "more than {MOST} controls");
         Ok(())
     }
+    /// As it is written.
+    fn written(&self) -> File {
+        File { format: FORMAT.into(), version: version_of(self.profiles.iter().flat_map(|p| &p.bindings)), ..self.clone() }
+    }
     pub fn store(&self) -> Result<()> {
-        let x = File { format: FORMAT.into(), version: VERSION, ..self.clone() };
+        let x = self.written();
         x.sound()?;
         if let Some(d) = path().parent() {
             std::fs::create_dir_all(d)?
@@ -191,6 +213,9 @@ impl File {
         ensure!(v["format"] == "pounce-control-profile", "it is no profile of controls");
         ensure!(v["version"].as_u64().unwrap_or(0) <= VERSION as u64, "it was made by a newer Pounce");
         let mut p: Profile = serde_json::from_value(v["profile"].clone()).context("it is no profile of controls")?;
+        if v["version"].as_u64().unwrap_or(0) < VERSION as u64 {
+            of_04(&mut p.bindings)
+        }
         ensure!(!p.name.trim().is_empty() && p.bindings.len() <= MOST, "it is no profile of controls");
         for (i, x) in p.bindings.iter_mut().enumerate() {
             x.check().with_context(|| format!("bindings[{i}]"))?;
@@ -203,7 +228,7 @@ impl File {
     pub fn write_profile(p: &Profile) -> Vec<u8> {
         let mut p = p.clone();
         p.bindings.iter_mut().for_each(|b| (b.by, b.means) = Default::default());
-        serde_json::to_vec_pretty(&json!({"format": "pounce-control-profile", "version": VERSION, "profile": p})).unwrap_or_default()
+        serde_json::to_vec_pretty(&json!({"format": "pounce-control-profile", "version": version_of(&p.bindings), "profile": p})).unwrap_or_default()
     }
     pub fn profile(&mut self, name: &str) -> &mut Profile {
         let i = match self.profiles.iter().position(|p| p.name == name) {
@@ -293,8 +318,11 @@ pub struct Spot {
     pub target: String,
     pub id: String,
     pub comp: Option<usize>,
+    /// As commands and the window say it (G-52a).
     pub def: ParamDef,
     pub value: f64,
+    /// How that is said of what the file keeps.
+    pub said: pn_model::spoken::Spoken,
 }
 pub fn spot(app: &App, seq: &SequenceRef, address: &str, at: Time) -> Result<Spot> {
     let (target, id, comp) = params::split_param(address);
@@ -312,22 +340,25 @@ pub fn spot(app: &App, seq: &SequenceRef, address: &str, at: Time) -> Result<Spo
     };
     let table = schemas::track_audio();
     match (strip, table.find(&id)) {
-        (Some(ps), Some(i)) => found = Some((table.defs[i].clone(), params::current(&p, seq, &t, ps, table, i, kt))),
+        (Some(ps), Some(i)) => found = Some((table.defs[i].clone(), params::current(&p, seq, &t, ps, table, i, kt), table.id)),
         _ => {
             let mut draft = params::to_read(&p, seq.id, &t);
             params::with_sets(&mut draft, seq.id, &t, |ps, s| {
                 if found.is_none() && let Some(i) = s.find(&id) {
-                    found = Some((s.defs[i].clone(), params::current(&p, seq, &t, ps, s, i, kt)))
+                    found = Some((s.defs[i].clone(), params::current(&p, seq, &t, ps, s, i, kt), s.id))
                 }
                 Ok(())
             })?;
         }
     }
-    let (def, v) = found.with_context(|| format!("{target} has no parameter '{id}'"))?;
+    let (def, v, schema) = found.with_context(|| format!("{target} has no parameter '{id}'"))?;
+    // the number that param_set takes, along the slider of the window
+    let said = pn_model::spoken::of(schema, &id);
+    let (def, v) = (pn_model::spoken::def(schema, &def), v.map(|x| said.show32(x)));
     ensure!(def.ty != ParamType::Str, "{address} is a text: a control cannot set it");
     let comp = comp.filter(|c| *c < def.ty.comps());
     ensure!(comp.is_some() || def.ty.comps() == 1, "{address} has {} numbers: {address}[0] is the first", def.ty.comps());
-    Ok(Spot { target, id, comp, def, value: v[comp.unwrap_or(0)] as f64 })
+    Ok(Spot { target, id, comp, def, value: v[comp.unwrap_or(0)] as f64, said })
 }
 /// The law along a control.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -351,7 +382,8 @@ impl Spot {
             ParamType::Choice => (0.0, d.choices.len().saturating_sub(1) as f64),
             _ => (d.smin as f64, d.smax as f64),
         };
-        (b.min.unwrap_or(lo), b.max.unwrap_or(hi))
+        let end = |x: f64| if b.factors { self.said.show(x) } else { x };
+        (b.min.map(end).unwrap_or(lo), b.max.map(end).unwrap_or(hi))
     }
     pub fn at(&self, b: &Binding, v: f64) -> f64 {
         let (lo, hi) = self.ends(b);

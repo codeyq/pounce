@@ -162,6 +162,8 @@ pub fn rename_shared(p: &mut Project, media: Id, name: &str, to: &str) -> Result
     if m.default_grade == was {
         m.default_grade = to.into()
     }
+    // (who made it is who made it under its new name)
+    crate::by_ai::renamed(&mut m.by_ai, &was, to);
     each_user(p, media, &was, |c| {
         c.shared = to.into();
         if let Some(g) = &mut c.grade {

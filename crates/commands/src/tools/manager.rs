@@ -145,7 +145,14 @@ fn states_along(m: Option<Moving>, from: &Path, to: &Path) {
     use pn_model::serialize::shared_saves_of;
     let copy = |a: &Path, b: &Path, which: &dyn Fn(&Path) -> bool| {
         for f in std::fs::read_dir(a).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| f.extension().is_some_and(|e| e == "pounce") && which(f)) {
-            let r = pn_base::ground::folder(b).map_err(AnyError::from).and_then(|_| Ok(write_output(&b.join(f.file_name().context("no name")?), &pn_base::bounded::read(&f, pn_base::bounded::PROJECT)?, Taken::Fail)?));
+            let to = |name| b.join(name);
+            let r = pn_base::ground::folder(b).map_err(AnyError::from).and_then(|_| {
+                let at = to(f.file_name().context("no name")?);
+                write_output(&at, &pn_base::bounded::read(&f, pn_base::bounded::PROJECT)?, Taken::Fail)?;
+                // (what Pounce noted of a state's bytes goes with them: `pn_model::older::writer`)
+                pn_model::older::note_along(&f, &at);
+                Ok(())
+            });
             if let Err(e) = r {
                 logw!("project", "{}: {e:#}", f.display())
             }
@@ -182,6 +189,8 @@ fn put(app: &App, q: &Project, to: &Path) -> Result<String> {
     let dir = to.parent().context("no folder")?;
     let text = pn_model::serialize::project_bytes(q, Some(dir))?;
     write_output(to, text.as_bytes(), Taken::Fail)?;
+    // (as every film that Pounce writes: what 0.4.x makes in it later is known, `pn_model::older::writer`)
+    pn_model::older::note_written(to, text.as_bytes(), q.next_id);
     let back = std::fs::read(to)?;
     ensure!(back == text.as_bytes(), "{} is not what was written", to.display());
     Ok(sum(&back))
@@ -269,7 +278,9 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 let whole = q.foreign.repairs().is_empty();
                 if whole && q.name != name && q.name != "Untitled" && !q.name.is_empty() {
                     q.name = name.clone();
-                    write_output(&to, pn_model::serialize::project_bytes(&q, to.parent())?.as_bytes(), Taken::OnlyOrFail(there))?;
+                    let text = pn_model::serialize::project_bytes(&q, to.parent())?;
+                    write_output(&to, text.as_bytes(), Taken::OnlyOrFail(there))?;
+                    pn_model::older::note_written(&to, text.as_bytes(), q.next_id);
                 }
                 Ok(whole)
             };
@@ -496,6 +507,7 @@ fn copy_all(from: &Path, to: &Path, items: Vec<(PathBuf, String)>, name: &str, m
         let dst = made.dir.join(rel);
         pn_base::ground::folder(dst.parent().context("no folder")?)?;
         write_output(&dst, &data, Taken::Fail)?;
+        pn_model::older::note_along(&src, &dst);
         ensure!(sum(&std::fs::read(&dst)?) == s, "{} is not what was written", dst.display());
         sums.insert(rel.to_string_lossy().into_owned(), s);
     }

@@ -403,7 +403,7 @@ impl Package {
         crate::place::end(&self.dir);
         let mut files = vec![pkl];
         files.extend(assets);
-        Ok(Written { files, notes })
+        Ok(Written { files, notes, keys: None })
     }
     /// Takes away what this package has written, by the names it gave; its folder where it made that and nothing else is in it.
     pub fn abandon(mut self) {

@@ -37,10 +37,15 @@ pub struct Set {
 }
 /// Pauses in seconds, and how alike two photographs have to be that are no further apart.
 const NEAR: [(i64, f32); 3] = [(3, 0.50), (60, 0.62), (900, 0.75)];
+/// After a longer pause people are others, however alike the photos are: in the same clothes before the same wall the next one stands there.
+const SITTING: i64 = 60;
 /// Without times only the pictures speak.
 const UNTIMED: f32 = 0.75;
 /// Stops by which the light of a scene may differ from one photograph to the next, and from the first of a set.
 const LIGHT: [f64; 2] = [1.0, 1.5];
+/// Stops that it may differ by besides, where nothing of the camera was changed and the photos are seconds apart: who comes into the picture, or a door that opens, is no
+/// other light.
+const STAYS: [f64; 2] = [0.6, 0.4];
 /// Mireds of the white balance as shot: daylight and lamps are 150 apart and more, what an automatic does within a burst is a tenth of it.
 const WHITE: f64 = 80.0;
 
@@ -48,13 +53,18 @@ const WHITE: f64 = 80.0;
 fn scene(s: &Shot) -> Option<f64> {
     s.exposure.map(|e| s.bright - e)
 }
+/// Nothing of the camera was changed between them, and not more than so many seconds went by.
+fn untouched(a: &Shot, b: &Shot, seconds: i64) -> bool {
+    a.exposure.zip(b.exposure).is_some_and(|(x, y)| (x - y).abs() < 0.06) && a.time.zip(b.time).is_some_and(|(x, y)| (y - x).abs() <= seconds)
+}
 fn same_light(a: &Shot, b: &Shot, most: f64) -> bool {
     let light = scene(a).zip(scene(b)).is_none_or(|(x, y)| (x - y).abs() <= most);
     let white = a.kelvin.zip(b.kelvin).is_none_or(|(x, y)| (1e6 / x.max(1.0) - 1e6 / y.max(1.0)).abs() <= WHITE);
     light && white
 }
-/// Stretches of photographs that belong together, of two and more. `strict`: 0..1, 0.5 = as usual; more wants them more alike.
-pub fn sets(shots: &[Shot], strict: f32) -> Vec<Set> {
+/// Stretches of photographs that belong together, of two and more. `strict`: 0..1, 0.5 = as usual; more wants them more alike. `people`: somebody is in it (asked only
+/// where it matters).
+pub fn sets(shots: &[Shot], strict: f32, people: &dyn Fn(usize) -> bool) -> Vec<Set> {
     let more = (strict.clamp(0.0, 1.0) - 0.5) * 0.4;
     let mut out: Vec<Set> = vec![];
     let mut i = 0;
@@ -71,7 +81,12 @@ pub fn sets(shots: &[Shot], strict: f32) -> Vec<Set> {
             let s = crate::search::alike(&a.print, &b.print);
             // (the first one holds the set together: many small steps do not lead to another scene)
             let first = crate::search::alike(&shots[i].print, &b.print);
-            if a.camera != b.camera || s < want || first < want - 0.2 || !same_light(a, b, LIGHT[0]) || !same_light(&shots[i], b, LIGHT[1]) {
+            let near = LIGHT[0] + if untouched(a, b, 3) { STAYS[0] } else { 0.0 };
+            let all = LIGHT[1] + if untouched(&shots[i], b, 10) { STAYS[1] } else { 0.0 };
+            if a.camera != b.camera || s < want || first < want - 0.2 || !same_light(a, b, near) || !same_light(&shots[i], b, all) {
+                break;
+            }
+            if gap.is_some_and(|g| g > SITTING) && (people(to - 1) || people(to)) {
                 break;
             }
             alike = alike.min(s);
@@ -119,18 +134,26 @@ mod tests {
         Shot { time: Some(time), camera: "Z f".into(), exposure: Some(0.0), kelvin: Some(5500.0), bright: -2.5, print: print(scene, 0.1) }
     }
     fn found(s: &[Shot]) -> Vec<(usize, usize)> {
-        sets(s, 0.5).iter().map(|s| (s.from, s.to)).collect()
+        sets(s, 0.5, &|_| false).iter().map(|s| (s.from, s.to)).collect()
     }
     #[test]
     fn a_burst_is_a_set_and_a_single_photo_is_none() {
         let s: Vec<Shot> = [(0, 0), (0, 0), (1, 0), (40, 1), (90, 2), (91, 2)].map(|(t, n)| shot(t, n)).to_vec();
         assert_eq!(found(&s), [(0, 3), (4, 6)]);
-        assert_eq!(sets(&s, 0.5)[0].pause_s, Some(1));
+        assert_eq!(sets(&s, 0.5, &|_| false)[0].pause_s, Some(1));
     }
     #[test]
     fn the_same_thing_much_later_is_another_set() {
         let s: Vec<Shot> = [0, 1, 5000, 5001].map(|t| shot(t, 0)).to_vec();
         assert_eq!(found(&s), [(0, 2), (2, 4)]);
+    }
+    /// Two people in the same clothes before the same wall, ten minutes apart: the photos are alike, and each is of somebody else. A thing is the same thing.
+    #[test]
+    fn who_comes_minutes_later_is_somebody_else() {
+        let s: Vec<Shot> = [0, 1, 609, 610].map(|t| shot(t, 0)).to_vec();
+        let of = |people: &dyn Fn(usize) -> bool| sets(&s, 0.5, people).iter().map(|s| (s.from, s.to)).collect::<Vec<_>>();
+        assert_eq!(of(&|_| true), [(0, 2), (2, 4)]);
+        assert_eq!(of(&|_| false), [(0, 4)]);
     }
     #[test]
     fn another_camera_or_other_light_ends_it() {
@@ -146,6 +169,20 @@ mod tests {
         let mut s = vec![shot(0, 0); 4];
         (s[2].kelvin, s[3].kelvin) = (Some(2900.0), Some(2900.0));
         assert_eq!(found(&s), [(0, 2), (2, 4)]);
+    }
+    /// A door opens, somebody comes into the picture: seconds apart and nothing of the camera was changed, so it is the same light. Twice as much is another.
+    #[test]
+    fn who_comes_into_the_picture_is_no_other_light() {
+        let mut s = vec![shot(0, 0), shot(1, 0), shot(2, 0), shot(3, 0)];
+        (s[1].bright, s[2].bright, s[3].bright) = (-1.45, -0.9, -0.95);
+        assert_eq!(found(&s), [(0, 4)]);
+        // minutes later it is
+        (s[1].time, s[2].time, s[3].time) = (Some(40), Some(41), Some(42));
+        assert_eq!(found(&s)[0], (1, 4));
+        // and where the camera let in more light for it
+        let mut s = vec![shot(0, 0), shot(1, 0)];
+        (s[1].exposure, s[1].bright) = (Some(0.5), -0.7);
+        assert!(found(&s).is_empty(), "{:?}", found(&s))
     }
     /// The camera lets in two stops more and the picture is two stops brighter: the light of the scene is what it was.
     #[test]
@@ -169,7 +206,7 @@ mod tests {
         let mut s = vec![shot(0, 0), shot(0, 0), shot(0, 1)];
         s.iter_mut().for_each(|s| s.time = None);
         assert_eq!(found(&s), [(0, 2)]);
-        assert_eq!(sets(&s, 0.5)[0].pause_s, None);
+        assert_eq!(sets(&s, 0.5, &|_| false)[0].pause_s, None);
     }
     #[test]
     fn what_the_camera_changed_is_taken_back_and_what_the_light_did_is_not() {

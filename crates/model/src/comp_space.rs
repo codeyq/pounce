@@ -38,7 +38,7 @@ static THINGS: [PortDef; 1] = [scene("scene1", "Scene", "场景", false)];
 static GIVEN: [PortDef; 2] = [scene("scene", "Scene", "场景", true), mat("material", "Material", "材质")];
 static RENDER_P: [PortDef; 4] = [scene("scene", "Scene", "场景", true), scene("camera", "Camera", "摄像机", false), img("below", "Below", "下层"), MASK];
 static PBR_P: [PortDef; 7] = [
-    img("color", "Color", "颜色"),
+    img("color", "Colour", "颜色"),
     msk("rough", "Roughness", "粗糙度"),
     msk("metal", "Metal", "金属度"),
     msk("bump", "Height", "高度"),
@@ -46,8 +46,8 @@ static PBR_P: [PortDef; 7] = [
     img("glow", "Glow", "自发光"),
     msk("opacity", "Opacity", "不透明度"),
 ];
-static LOBE_P: [PortDef; 4] = [img("color", "Color", "颜色"), msk("shine", "Highlight", "高光"), msk("bump", "Height", "高度"), msk("opacity", "Opacity", "不透明度")];
-static COLOR_P: [PortDef; 1] = [img("color", "Color", "颜色")];
+static LOBE_P: [PortDef; 4] = [img("color", "Colour", "颜色"), msk("shine", "Highlight", "高光"), msk("bump", "Height", "高度"), msk("opacity", "Opacity", "不透明度")];
+static COLOR_P: [PortDef; 1] = [img("color", "Colour", "颜色")];
 static PROJECT_P: [PortDef; 3] = [need("image", "Image", "图像"), scene("camera", "Camera", "摄像机", true), mat("material", "Elsewhere", "其余材质")];
 static MAP_P: [PortDef; 1] = [PortDef { id: "material", en: "Material", zh: "材质", ty: PortType::Material, needed: true }];
 
@@ -62,7 +62,7 @@ static SHAPE: [ParamDef; 11] = [
     v3("size", "Size", "大小", [300.; 3], LONG, [0., 1000.], "px@1080", "shape"),
     pct("inner", "Thickness of the tube", "管粗", 40., "shape"),
     int("segments", "Pieces of a circle", "圆周分段", 64., [3., 512.], "shape"),
-    col("color", "Color", "颜色", [0.8, 0.8, 0.8, 1.], "look"),
+    col("color", "Colour", "颜色", [0.8, 0.8, 0.8, 1.], "look"),
     OPACITY,
     CASTS,
     POSITION,
@@ -82,9 +82,11 @@ static IMAGE: [ParamDef; 9] = [
     PIVOT,
 ];
 /// `title()` of `schemas` and these behind it would be two tables: text in space has the title's, whose group `d3` says how it becomes a body.
-static MODEL: [ParamDef; 16] = [
+static MODEL: [ParamDef; 17] = [
     txt("path", "File", "文件", "file"),
     txt("only", "Only these parts (names)", "仅这些部分（名称）", "file"),
+    // (of USD files: /Prim{set=choice} apart by spaces; comp op=variants lists and chooses them)
+    txt("variants", "Variants", "变体", "file"),
     f("fit", "Fit into (0 = as it is)", "适应大小（0 为原大小）", 600., LONG, [0., 1080.], "px@1080", "shape"),
     f("unit", "Size of a unit", "单位大小", 100., [1e-4, 1e6], [1., 1000.], "px@1080", "shape"),
     f("start", "Start", "起点", 0., [-86400., 86400.], [0., 60.], "s", "time"),
@@ -105,7 +107,7 @@ static POINTS: [ParamDef; 8] = [
     // (kept, not typed: the group that lists leave out)
     txt("points", "Points", "点", "shapes"),
     f("dots", "Size of points", "点的大小", 6., [0.01, 1000.], [0.5, 20.], "px@1080", "look"),
-    col("color", "Color", "颜色", [0.2, 0.9, 0.5, 1.], "look"),
+    col("color", "Colour", "颜色", [0.2, 0.9, 0.5, 1.], "look"),
     on("casts", "Casts shadows", "投射阴影", false, "look"),
     POSITION,
     TURN,
@@ -129,7 +131,7 @@ static CAMERA: [ParamDef; 13] = [
 ];
 static LIGHT: [ParamDef; 12] = [
     ch("type", "Type", "类型", LIGHTS, 0, "light"),
-    col("color", "Color", "颜色", WHITE, "light"),
+    col("color", "Colour", "颜色", WHITE, "light"),
     f("intensity", "Intensity", "强度", 1., [0., 1e6], [0., 8.], "", "light"),
     v3("position", "Position", "位置", [-400., -600., -800.], FAR, FIELD, "px@1080", "place"),
     v3("target", "Shines at", "照向", [0.; 3], FAR, FIELD, "px@1080", "place"),
@@ -142,7 +144,7 @@ static LIGHT: [ParamDef; 12] = [
     pct("density", "Density of shadows", "阴影浓度", 100., "shadow"),
 ];
 static SKY: [ParamDef; 5] = [
-    col("color", "Color", "颜色", WHITE, "light"),
+    col("color", "Colour", "颜色", WHITE, "light"),
     f("intensity", "Intensity", "强度", 1., [0., 1e6], [0., 4.], "", "light"),
     v3("turn", "Rotation", "旋转", [0.; 3], [-36000., 36000.], [-180., 180.], "°", "place"),
     on("seen", "Seen behind things", "作为背景可见", true, "look"),
@@ -167,7 +169,7 @@ static RENDER: [ParamDef; 15] = [
     int("seed", "Random Seed", "随机种子", 1., [0., 99999.], "quality"),
     pct("opacity", "Opacity", "不透明度", 100., "look"),
 ];
-const BASE: ParamDef = col("color", "Color", "颜色", [0.8, 0.8, 0.8, 1.], "surface");
+const BASE: ParamDef = col("color", "Colour", "颜色", [0.8, 0.8, 0.8, 1.], "surface");
 const BUMP: ParamDef = f("bump", "Height of bumps", "凹凸高度", 10., [-1000., 1000.], [-50., 50.], "px@1080", "bump");
 const GLOW: ParamDef = col("glow", "Glow", "自发光", [0., 0., 0., 1.], "glow");
 const GLOWS: ParamDef = f("glow_gain", "Strength of the glow", "自发光强度", 1., [0., 1e5], [0., 10.], "", "glow");
@@ -196,10 +198,10 @@ macro_rules! lobe { ($n:expr, $max:expr) => { [
 ] } }
 static BLINN: [ParamDef; 9] = lobe!(60., 400.);
 static PHONG: [ParamDef; 9] = lobe!(20., 200.);
-static PLAIN: [ParamDef; 3] = [col("color", "Color", "颜色", WHITE, "surface"), f("gain", "Strength", "强度", 1., [0., 1e5], [0., 10.], "", "surface"), M_OPACITY];
+static PLAIN: [ParamDef; 3] = [col("color", "Colour", "颜色", WHITE, "surface"), f("gain", "Strength", "强度", 1., [0., 1e5], [0., 10.], "", "surface"), M_OPACITY];
 static CATCHER: [ParamDef; 4] = [
     pct("density", "Density of shadows", "阴影浓度", 100., "surface"),
-    col("color", "Color of shadows", "阴影颜色", [0., 0., 0., 1.], "surface"),
+    col("color", "Colour of shadows", "阴影颜色", [0., 0., 0., 1.], "surface"),
     pct("reflect", "Reflection", "反射", 0., "surface"),
     pct("rough", "Roughness", "粗糙度", 0., "surface"),
 ];

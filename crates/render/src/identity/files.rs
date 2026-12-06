@@ -37,6 +37,18 @@ fn one(p: &Path, ends: bool) -> u64 {
         .iter()
         .fold(hash64(p.as_os_str().as_encoded_bytes(), 0x1d), |h, v| hash64(&v.to_le_bytes(), h))
 }
+/// Files whose picture is another one all the time (a live input): what they are is said by who has them, and they never rest.
+static LIVE: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
+static ANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// `picture`: the number of the picture that it has now; None: it is a file again.
+pub(crate) fn live(p: &Path, picture: Option<u64>) {
+    let mut l = LIVE.lock();
+    l.retain(|x| x.0 != p);
+    if let Some(n) = picture {
+        l.push((p.to_path_buf(), hash64(&n.to_le_bytes(), 0x11fe)))
+    }
+    ANY.store(!l.is_empty(), std::sync::atomic::Ordering::Release)
+}
 #[derive(Default)]
 pub(super) struct Files(Mutex<HashMap<PathBuf, Entry>>);
 impl Files {
@@ -46,6 +58,11 @@ impl Files {
     }
     /// `fresh`: what it is right now, whenever somebody looked last.
     pub fn see(&self, p: &Path, fresh: bool) -> Seen {
+        if ANY.load(std::sync::atomic::Ordering::Acquire)
+            && let Some(id) = LIVE.lock().iter().find(|x| x.0 == p).map(|x| x.1)
+        {
+            return Seen { id, rested: false };
+        }
         self.see_at(p, Instant::now(), fresh, stamp)
     }
     /// These files are asked about with the next picture.

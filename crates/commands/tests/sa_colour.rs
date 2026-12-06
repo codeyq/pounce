@@ -452,7 +452,8 @@ fn what_auto_found_is_on_the_node_and_in_the_picture() {
     let a = &o["clips"][0];
     let g = r.clips()[0].grade.clone().unwrap();
     for id in ["exposure", "temp", "tint", "contrast"] {
-        let v = g.nodes[0].params.value(schemas::node(), id, Time::ZERO)[0] as f64;
+        // (as it is said, G-52a)
+        let v = pn_model::spoken::of("node", id).show(g.nodes[0].params.value(schemas::node(), id, Time::ZERO)[0] as f64);
         let said = a[id].as_f64().unwrap_or_else(|| panic!("{id}: {a}"));
         assert!((v - said).abs() < 1e-3, "{id}: {v} on the node, {said} in the answer");
     }
@@ -486,14 +487,16 @@ fn a_flat_scene_gets_contrast() {
         let o = r.ok("grade", json!({"op": "auto", "clips": [r.clip(0)]}));
         let c = o["clips"][0]["contrast"].as_f64().unwrap_or_else(|| panic!("{o}"));
         let range = o["clips"][0]["evidence"]["range_stops"].as_f64().unwrap();
-        (c, range, r.clips()[0].grade.as_ref().unwrap().nodes[0].params.value(schemas::node(), "contrast", Time::ZERO)[0] as f64)
+        // (the answer says contrast as everywhere, 0 = as it is: G-52a)
+        let on = r.clips()[0].grade.as_ref().unwrap().nodes[0].params.value(schemas::node(), "contrast", Time::ZERO)[0] as f64;
+        (c, range, pn_model::spoken::of("node", "contrast").show(on))
     };
     let (c, range, on) = contrast(1.0, "flat-no");
-    assert!(c == 1.0 && on == 1.0 && range > 4.0, "{c} {range}");
+    assert!(c == 0.0 && on == 0.0 && range > 4.0, "{c} {range}");
     let (c, range, on) = contrast(0.55, "flat-yes");
-    assert!(range < 3.5 && c > 1.04 && c <= 1.2 && (on - c).abs() < 1e-3, "{c} {range} {on}");
+    assert!(range < 3.5 && c > 4.0 && c <= 20.0 && (on - c).abs() < 0.1, "{c} {range} {on}");
     let (more, ..) = contrast(0.4, "flat-more");
-    assert!(more > 1.04 && more <= 1.2, "{more} {c}");
+    assert!(more > 4.0 && more <= 20.0, "{more} {c}");
 }
 // ------------------------------------------------------------------ scope-vectorscope
 /// "Hue readout" by command: hue and saturation of the mean chroma, as the vectorscope has them.

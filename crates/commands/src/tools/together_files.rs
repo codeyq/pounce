@@ -37,6 +37,7 @@ fn named(app: &App, v: &str) -> Result<u64> {
 }
 /// What is in no file is kept on the disk before something else is worked in: it comes back with the project, and also when this process does not.
 fn keep(app: &App) -> Result<()> {
+    rolling::end(app);
     let doc = &app.engine.doc;
     if doc.dirty() && !doc.is_kept() {
         doc.autosave().with_context(|| format!("the unsaved changes of '{}' could not be kept, nothing was changed (project op=save or save_as saves them)", doc.snapshot().name))?;

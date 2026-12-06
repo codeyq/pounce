@@ -60,7 +60,7 @@ fn case(s: &mut Suite, id: &'static str, about: &'static str, fixture: &'static 
         // the window asks for the grid with every refresh
         
         let cols = (n as f64).sqrt().ceil() as u32;
-        let view = AngleView { multicam: mc, track, first: 0, count: n, w: 1440 / cols, h: 810 / cols, ungraded: false, proxy: false };
+        let view = AngleView { multicam: mc, track, first: 0, count: n, w: 1440 / cols, h: 810 / cols, ungraded: false, proxy: false, beside: None };
         let done = Arc::new(AtomicBool::new(false));
         let watch = {
             let (done, feed, e) = (done.clone(), feed.clone(), e.clone());

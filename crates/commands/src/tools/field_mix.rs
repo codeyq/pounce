@@ -16,7 +16,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "7.1.4" => As::Surround714(order),
         x => bail!("as: {x} is none of ambix, 5.1.4, 7.1.4"),
     };
-    let path = std::path::PathBuf::from(a.str("path").context("path: the file to write (.caf of AmbiX, .wav of 5.1.4 or 7.1.4)")?);
+    let path = abs_path(a.str("path").context("path: the file to write (.caf of AmbiX, .wav of 5.1.4 or 7.1.4)")?);
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let want = if matches!(out, As::Ambix(_)) { "caf" } else { "wav" };
     ensure!(

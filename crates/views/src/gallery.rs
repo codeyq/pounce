@@ -363,7 +363,7 @@ impl Gallery {
             ui.draw.image(crate::desk::fit_picture(b, &p), &p, &ImageOpts { opaque: true, ..Default::default() });
         }
         let plate = |ui: &mut Ui, p: Rect, text: &str, font: Font| {
-            ui.draw.rrect(p, R2, Color::BLACK.fade(0.6));
+            ui.draw.rrect(p, R2, veil(0.6));
             ui.draw.text_in(p, text, font, t.text_1, Align::Center);
         };
         if let Some(n) = favourites::number(ui, s, &x.key) {
@@ -382,7 +382,7 @@ impl Gallery {
             let cur = own.or_else(|| s.f.p.groups.iter().find(|g| g.id == c).map(|g| group_state(g).0));
             if cur == Some(v as usize) {
                 let p = rect(b.x + 4.0, b.b() - 20.0, 16.0, 16.0);
-                ui.draw.rrect(p, R2, Color::BLACK.fade(0.6));
+                ui.draw.rrect(p, R2, veil(0.6));
                 ui.draw.icon(p, "check", 12.0, t.text_1);
             }
         }
@@ -562,7 +562,7 @@ pub fn version_call(s: &Session, owner: Id, i: u32, mut a: serde_json::Value) ->
     a
 }
 /// What hovering shows: the look on the target.
-fn preview(s: &Session, o: &Obj) -> Option<(&'static str, serde_json::Value)> {
+pub(crate) fn preview(s: &Session, o: &Obj) -> Option<(&'static str, serde_json::Value)> {
     match o {
         Obj::Version(c, v) => Some(("grade_version", version_call(s, *c, *v, json!({"op": "select", "clips": [owner_address(s, *c)]})))),
         o => favourites::apply(s, o, &s.target_clips().iter().map(|c| c.id).collect::<Vec<_>>()).ok(),

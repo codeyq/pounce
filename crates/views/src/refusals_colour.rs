@@ -3,6 +3,19 @@
 use crate::said::Line;
 
 pub(crate) const REFUSED: &[Line] = &[
+    // ACES Metadata Files (grade op=amf_export, op=amf_import)
+    ("{} shows no recording: an ACES Metadata File is of one", "The clip shows no recording: an ACES Metadata File is of one", "片段没有录制的素材：ACES 元数据文件针对素材"),
+    ("this is no ACES metadata file: it begins with {}", "It is no ACES Metadata File", "不是 ACES 元数据文件"),
+    ("the file has no pipeline", "The ACES Metadata File says nothing of a picture", "ACES 元数据文件没有说明任何画面"),
+    ("in the AMF a correction has no {}", "A correction of the file has no {0}", "文件中的校正缺少 {0}"),
+    ("in the AMF {} has to be three numbers, not '{}'", "{0} of a correction has to be three numbers", "校正的 {0} 须为三个数"),
+    ("in the AMF {} has to be {} {}, not '{}'", "A number of {0} of a correction is out of range", "校正的 {0} 有数值超出范围"),
+    ("in the AMF Saturation has to be a number of at least 0", "The saturation of a correction has to be a number of at least 0", "校正的饱和度须为不小于 0 的数"),
+    ("Dolby Vision 8.4 is HLG with metadata of its own, and this render is not HLG: choose the output Rec.2100 HLG", "Dolby Vision 8.4 needs the output Rec.2100 HLG", "杜比视界 8.4 需要 Rec.2100 HLG 输出"),
+    // a colour chart as a display shows it (grade op=chart display)
+    ("clip:{} is not shown by the rendering of Pounce: {}", "This clip is not shown by the rendering of Pounce: use Match colour chart", "此片段不是由 Pounce 的渲染显示的：请使用“匹配色卡”"),
+    ("a look is a cube of ACEScct", "This table is no look of ACES", "此表不是 ACES 风格"),
+    ("Dolby Vision 8.4 is H.265 of 10 bits", "Dolby Vision 8.4 needs the codec H.265 10-bit", "杜比视界 8.4 需要 H.265 10 位编码"),
     // dynamic HDR metadata (color_manage op=hdr10plus, op=hdrvivid; renders that carry it)
     ("metadata of ST 2094-40 is made from pictures only by tools of adopters", "Making metadata of ST 2094-40 from pictures needs an agreement of its holder that Pounce does not have: what a file or a source has is carried", "由画面生成 ST 2094-40 元数据需要其持有方的协议，Pounce 没有：只传递文件或素材已有的元数据"),
     ("metadata of HDR Vivid is made from pictures under the patents", "Making metadata of HDR Vivid from pictures needs patents and a certification that Pounce does not have: what a file or a source has is carried", "由画面生成 HDR Vivid 元数据需要 Pounce 所没有的专利与认证：只传递文件或素材已有的元数据"),
@@ -191,9 +204,9 @@ pub(crate) const REFUSED: &[Line] = &[
     ("none of the nodes of clip:{} has a key{}", "No node of the clip has a key", "片段中没有带键控的节点"),
     ("none of the nodes of clip:{} is its transparency", "No key is the transparency of the clip", "没有键用作片段的透明度"),
     // charts
-    ("clip:{} shows no recording: a chart is solved on the light of a camera", "A color chart is matched on footage", "只能在拍摄素材上匹配色卡"),
+    ("clip:{} shows no recording: a chart is solved on the light of a camera", "A colour chart is matched on footage", "只能在拍摄素材上匹配色卡"),
     ("at: that is not in clip:{}", "That time is not in the clip", "这个时间不在片段内"),
-    ("no {} is found in the picture of clip:{}{}", "No color chart is found in the picture: go to a frame that shows it large", "画面中找不到色卡，请移到色卡够大的一帧"),
+    ("no {} is found in the picture of clip:{}{}", "No colour chart is found in the picture: go to a frame that shows it large", "画面中找不到色卡，请移到色卡够大的一帧"),
     ("the patches say nothing: they are all alike there", "The patches are all alike", "色块全都一样"),
     ("what lies there is not this chart{}", "What lies there is not this chart", "该处不是这种色卡"),
     // keys of curves and outlines

@@ -1,6 +1,6 @@
 //! Decode cursors: a VideoToolbox session and the position it has reached.
 use super::super::cf::FormatDesc;
-use super::super::image;
+use super::super::{image, jpegs};
 use super::super::nal::{self, Codec};
 use super::super::vt::{Data, Decoder, SampleBuf};
 use super::*;
@@ -271,7 +271,17 @@ impl Inner {
         }
         let b = &self.t.runs[r].bits;
         let data = if b.codec == Codec::Other {
-            data
+            // the pictures before the first one of XDCAM: its group is closed, they need nothing else
+            if s.sync && c.skip == Some(s.pts) && self.t.runs[r].codec.starts_with("mpeg") && pn_demux::closed_group(data.bytes()) {
+                c.skip = None
+            }
+            match &*self.t.runs[r].codec {
+                "mjpeg" => match jpegs::whole(data.bytes()) {
+                    std::borrow::Cow::Owned(d) => Data::from_vec(d),
+                    _ => data,
+                },
+                _ => data,
+            }
         } else {
             let info = match b.framing {
                 Framing::AnnexB => nal::au_info(b.codec, nal::AnnexB::new(data.bytes()), b.max_tid),

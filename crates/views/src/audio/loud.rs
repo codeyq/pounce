@@ -60,7 +60,7 @@ pub fn stamp(p: &ProjectRef, q: &SequenceRef) -> u64 {
         if let Some((_, _, x)) = l.as_ref().filter(|l| Arc::ptr_eq(&l.0, p) && Arc::ptr_eq(&l.1, q)) {
             return *x;
         }
-        let mut h = Arc::as_ptr(q) as u64;
+        let mut h = crate::number::number(q) as u64;
         pn_engine::reached::used(p, q, Time::ZERO, q.duration(), &mut |u| {
             if !u.video && let Some(m) = p.media.get(&u.clip.media) {
                 h = hash64(&m.info.stamp().to_le_bytes(), h)

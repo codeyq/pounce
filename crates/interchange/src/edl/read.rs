@@ -173,8 +173,11 @@ pub(super) fn parse(text: &str, imp: &mut Import) -> Result<Doc> {
         } else if let Some(e) = event(line, i + 1, drop) {
             doc.events.push(e);
         } else if let Some(m) = upper.strip_prefix("M2") {
-            let m = motion(m);
+            let (reel, m) = (reel_of(m), motion(m));
+            // behind a dissolve there may be one for the clip that goes, whose own event has it already
+            let goes = matches!(&doc.events[..], [.., a, b] if a.number == b.number && b.kind != Kind::Cut && a.reel.eq_ignore_ascii_case(&reel) && !b.reel.eq_ignore_ascii_case(&reel));
             match (doc.events.last_mut(), m) {
+                (Some(_), Some(_)) if goes => {}
                 (Some(e), Some(m)) => e.motion = Some(m),
                 _ => imp.notes.dropped("motion lines that are not understood", format!("line {}", i + 1)),
             }
@@ -279,6 +282,11 @@ fn channels(s: &str) -> Option<BTreeSet<Channel>> {
             set
         }
     })
+}
+/// The reel of a motion line.
+fn reel_of(rest: &str) -> String {
+    let w: Vec<&str> = rest.split_whitespace().take_while(|x| !is_tc(x)).collect();
+    w[..w.len().saturating_sub(1)].join(" ")
 }
 /// `REEL  047.6  trigger`, the reel may be missing. Returns the speed and its number of decimals.
 fn motion(rest: &str) -> Option<(f64, u32)> {

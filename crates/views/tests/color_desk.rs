@@ -182,8 +182,9 @@ fn master_dial_and_typed_values_reach_the_picture() {
 fn strips_of_all_tabs_edit_their_parameters() {
     let mut r = Rig::new();
     let mut was = r.pixel();
-    for (path, id, v) in [("top/exposure", "exposure", -0.75), ("top/contrast", "contrast", 1.2), ("top/temp", "temp", -12.0), ("bottom/saturation", "saturation", 0.8), ("bottom/shadows", "shadows", 20.0)] {
-        r.typed(&format!("inspector/{path}/value"), v);
+    // (typed as the strip shows it, kept as the node keeps it: contrast and saturation are how much more or less, G-52a)
+    for (path, id, typed, v) in [("top/exposure", "exposure", -0.75, -0.75), ("top/contrast", "contrast", 20.0, 1.2), ("top/temp", "temp", -12.0, -12.0), ("bottom/saturation", "saturation", -20.0, 0.8), ("bottom/shadows", "shadows", 20.0, 20.0)] {
+        r.typed(&format!("inspector/{path}/value"), typed);
         near(r.val(0, id)[0], v, 1e-4, id);
         // what the picture of a grey of code 0.4 does (gamma 2.4, formulas in color-spaces.md 9.4)
         let px = r.pixel();
@@ -539,7 +540,7 @@ fn curves_outlines_and_nodes_have_keys() {
     r.run("key cmd+z");
     assert_eq!(keys(&r, "curve_shape"), [0.0, 1.0]);
     // the whole node: everything that is set, in one step
-    r.call("param_set", json!({"target": format!("node:{}/{}", CLIPS[0], r.node(0).id), "values": {"exposure": 0.5, "contrast": 1.2}}));
+    r.call("param_set", json!({"target": format!("node:{}/{}", CLIPS[0], r.node(0).id), "values": {"exposure": 0.5, "contrast": 20}}));
     at(&mut r, 0.6);
     r.sh.s.set_sub(Obj::Node(CLIPS[0], r.node(0).id));
     r.step(4);
@@ -779,7 +780,7 @@ fn favourites_and_luts() {
 #[test]
 fn a_saved_grade_has_a_key_in_every_project() {
     let mut r = Rig::new();
-    r.call("param_set", json!({"target": format!("node:{}/1", CLIPS[0]), "values": {"exposure": 0.7, "saturation": 1.4}}));
+    r.call("param_set", json!({"target": format!("node:{}/1", CLIPS[0]), "values": {"exposure": 0.7, "saturation": 40}}));
     let path = r.call("grade", json!({"op": "save", "clip": format!("clip:{}", CLIPS[0]), "name": "Dusk"}))["path"].as_str().unwrap().to_string();
     let o = Obj::Preset(format!("{}{path}", pn_views::favourites::GRADE).into());
     pn_views::favourites::set(&mut r.h.ui, &r.sh.s, 4, Some(&o));
@@ -815,7 +816,7 @@ fn a_key_stores_the_grade_of_now() {
     assert_eq!(r.h.ui.cmds.reason("memory.2"), Some(pn_ui::i18n::tr("grade.no_grade").text));
     r.run("key alt+shift+2");
     for (exposure, saturation) in [(0.6, 1.3), (-0.4, 0.8)] {
-        r.call("param_set", json!({"target": format!("node:{}/1", CLIPS[0]), "values": {"exposure": exposure, "saturation": saturation}}));
+        r.call("param_set", json!({"target": format!("node:{}/1", CLIPS[0]), "values": {"exposure": exposure, "saturation": (saturation - 1.0) * 100.0}}));
         r.sh.s.click(Obj::Clip(CLIPS[0]), None);
         r.step(3);
         let before = r.undo_steps();

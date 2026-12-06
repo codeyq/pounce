@@ -279,6 +279,10 @@ impl FrameRate {
         }
         FrameRate::from_f64(d)
     }
+    /// Drop-frame time code is counted at this rate (29.97, 59.94, 119.88: SMPTE ST 12-1).
+    pub fn has_drop_frame(self) -> bool {
+        self.drop_count() > 0
+    }
     fn drop_count(self) -> i64 {
         if self.den != 1001 || self.nominal() % 30 != 0 { 0 } else { self.nominal() / 15 }
     }
@@ -350,6 +354,14 @@ impl FrameRate {
         let total = (mins * 60 + p[2]) * self.nominal() + p[3] - dc * (mins - mins / 10);
         let fits = total as i128 * FLICKS as i128 * self.den as i128 / self.num as i128 <= i64::MAX as i128 / 2;
         fits.then_some((if neg { -total } else { total }, dc > 0))
+    }
+    /// The frame that has the same time code at another rate: the same hours, minutes and seconds, the place inside of the second in proportion. What a timeline
+    /// shows at a moment is what a movie and a file of captions of it begin with there (docs/FORMATS.md, Time code).
+    pub fn same_timecode(self, frame: i64, drop: bool, to: FrameRate, to_drop: bool) -> Option<i64> {
+        let label = self.timecode(frame, drop);
+        let (head, ff) = label.split_at(label.rfind([':', ';'])?);
+        let ff = ff[1..].parse::<i64>().ok()? * to.nominal() / self.nominal().max(1);
+        Some(to.parse_timecode(&format!("{head}{}{ff:02}", if to_drop { ';' } else { ':' }))?.0)
     }
 }
 impl std::fmt::Display for FrameRate {

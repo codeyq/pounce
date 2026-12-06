@@ -282,6 +282,19 @@ impl Node {
         (self.strip.settle() + self.chain.settle()).max(lim).max(duck)
     }
 }
+/// The plug-ins of a bus hear what the tracks that they listen to sound like where they are fed: earlier than what comes out of them. `lag`: quanta that the
+/// strip of the bus is behind the newest one.
+fn give(chain: &mut FxChain, near: &[usize], sounds: &[Block], at: usize, lag: usize) {
+    if near.is_empty() {
+        return;
+    }
+    let slots = sounds.len() / near.len();
+    for k in 0..chain.len() {
+        let Some((track, ahead)) = chain.ear(k) else { continue };
+        let Some(i) = near.iter().position(|n| *n == track) else { continue };
+        chain.give(k, &sounds[((at + 2 * slots - 1 - lag.saturating_sub(ahead / Q)) % slots) * near.len() + i]);
+    }
+}
 pub(crate) struct Graph {
     rate: u32,
     /// Every bus before those it feeds.
@@ -302,6 +315,9 @@ pub(crate) struct Graph {
     /// Tracks that gates and compressors of buses listen to, and their levels, frame by frame, of the last quanta.
     heard: Vec<usize>,
     taps: Vec<[f32; Q]>,
+    /// Those that plug-ins of buses listen to, and their sound.
+    near: Vec<usize>,
+    sounds: Vec<Block>,
     tap_at: usize,
     /// Quanta that the tap of a track is ahead of its fader.
     look: usize,
@@ -320,6 +336,7 @@ impl Graph {
             let out = dests.iter().map(|d| nodes.iter().find(|n: &&Node| n.id == *d).map_or(0, |n| n.lead)).max().unwrap_or(0);
             let (mut chain, lim) = (FxChain::new(&b.afx, r), Limiter::new(r));
             chain.origin = origin;
+            chain.listen(s, b.id, &b.afx);
             let mut post = Post::new(&b.audio, r);
             post.in_bed(s.beds());
             post.route = b.feed.channels;
@@ -353,26 +370,58 @@ impl Graph {
         let depth = nodes.iter().map(|n| n.lead).max().unwrap_or(0);
         for n in &mut nodes {
             n.inbox = Inbox::new((depth - n.lead) / Q, n.format.pairs());
+            let b = s.bus(n.id);
             n.more.iter_mut().for_each(|l| {
+                if let Some(b) = b {
+                    l.chain.listen(s, b.id, &b.afx)
+                }
                 l.chain.origin = origin;
                 l.post.key_of = n.post.key_of;
             });
         }
         let look = crate::engine::look(rate) / Q;
         let main = Inbox::new(depth / Q, s.main_format.pairs());
-        let mut g = Graph { rate, nodes, main, format: s.main_format, beds: s.beds(), bed: Box::new(bed::SILENT), added: 0, depth, keys: vec![], tracks: 0, key_at: 0, heard: vec![], taps: vec![], tap_at: 0, look, heard_at: 0, tapped: Block::ZERO };
+        let mut g = Graph { rate, nodes, main, format: s.main_format, beds: s.beds(), bed: Box::new(bed::SILENT), added: 0, depth, keys: vec![], tracks: 0, key_at: 0, heard: vec![], taps: vec![], near: vec![], sounds: vec![], tap_at: 0, look, heard_at: 0, tapped: Block::ZERO };
         g.resize(s.audio.len());
         g.listen();
         g
+    }
+    /// An effect of a bus needs more latency than it has.
+    pub fn outgrown(&self) -> bool {
+        self.nodes.iter().any(|n| n.chain.outgrown() || n.more.iter().any(|l| l.chain.outgrown()))
+    }
+    /// They take it: how far ahead the buses have to be is another thing then. A reset follows.
+    pub fn grow(&mut self) {
+        for i in (0..self.nodes.len()).rev() {
+            let out = self.nodes[i].dests.iter().map(|d| self.nodes.iter().find(|n| n.id == *d).map_or(0, |n| n.lead)).max().unwrap_or(0);
+            let n = &mut self.nodes[i];
+            n.chain.grow();
+            n.more.iter_mut().for_each(|l| l.chain.grow());
+            (n.out, n.lead) = (out, out + n.chain.latency() + n.lim.latency());
+        }
+        self.depth = self.nodes.iter().map(|n| n.lead).max().unwrap_or(0);
+        let depth = self.depth;
+        for n in &mut self.nodes {
+            n.inbox = Inbox::new((depth - n.lead) / Q, n.format.pairs());
+        }
+        self.main = Inbox::new(depth / Q, self.main.pairs);
+        let tracks = std::mem::replace(&mut self.tracks, usize::MAX);
+        self.resize(tracks);
+        (self.heard, self.near) = (vec![usize::MAX], vec![]);
+        self.listen();
     }
     /// Which tracks are to be remembered.
     fn listen(&mut self) {
         let mut heard: Vec<usize> = self.nodes.iter().flat_map(|n| n.strip.ears).filter_map(|e| if let Ear::Track(t) = e { Some(t) } else { None }).collect();
         heard.sort_unstable();
         heard.dedup();
-        if heard != self.heard {
+        let mut near: Vec<usize> = self.nodes.iter().flat_map(|n| n.chain.ears().map(|e| e.1)).collect();
+        near.sort_unstable();
+        near.dedup();
+        if heard != self.heard || near != self.near {
             self.taps = vec![[0.0; Q]; heard.len() * self.slots()];
-            (self.heard, self.tap_at) = (heard, 0);
+            self.sounds = vec![Block::ZERO; near.len() * self.slots()];
+            (self.heard, self.near, self.tap_at) = (heard, near, 0);
         }
     }
     fn slots(&self) -> usize {
@@ -380,16 +429,19 @@ impl Graph {
     }
     /// A gate or compressor of a bus listens to a track, or a bus that is heard ducks under it.
     pub fn listens_to(&self, track: usize) -> bool {
-        self.nodes.iter().any(|n| n.audible && (n.strip.listens_to(track) || n.post.duck_source() == Some(track)))
+        self.nodes.iter().any(|n| n.audible && (n.strip.listens_to(track) || n.chain.listens_to(track) || n.post.duck_source() == Some(track)))
     }
     pub fn keyed_by(&self, track: usize) -> bool {
         self.heard.contains(&track)
     }
-    /// Levels of the next quantum of every track that is listened to, before its strip.
-    pub fn push_taps<'a>(&mut self, of: impl Fn(usize) -> &'a [f32; Q]) {
-        let (n, slots) = (self.heard.len(), self.slots());
-        if n == 0 {
+    /// Levels, and the sound, of the next quantum of every track that is listened to, before its strip.
+    pub fn push_taps<'a>(&mut self, of: impl Fn(usize) -> &'a [f32; Q], sound: impl Fn(usize) -> &'a Block) {
+        let (n, m, slots) = (self.heard.len(), self.near.len(), self.slots());
+        if n + m == 0 {
             return;
+        }
+        for (k, t) in self.near.iter().enumerate() {
+            self.sounds[self.tap_at * m + k] = *sound(*t);
         }
         for (k, t) in self.heard.iter().enumerate() {
             self.taps[self.tap_at * n + k] = *of(*t);
@@ -455,6 +507,7 @@ impl Graph {
             let at = c + n.out as i64;
             let inner = t(at + n.lim.latency() as i64);
             n.chain.set(&b.afx, inner);
+            n.chain.listen(s, b.id, &b.afx);
             n.strip.live.set(&b.audio, inner);
             n.post.live.set(&b.audio, t(at));
             n.post.in_bed(s.beds());
@@ -462,6 +515,7 @@ impl Graph {
             n.post.key_of = pn_model::duck::place_of_bus(s, b);
             for l in &mut n.more {
                 l.chain.set(&b.afx, inner);
+                l.chain.listen(s, b.id, &b.afx);
                 l.strip.live.set(&b.audio, inner);
                 l.post.live.set(&b.audio, t(at));
                 l.post.key_of = n.post.key_of;
@@ -478,6 +532,7 @@ impl Graph {
         self.main.ring.fill(Block::ZERO);
         self.keys.fill(0.0);
         self.taps.fill([0.0; Q]);
+        self.sounds.fill(Block::ZERO);
         for n in &mut self.nodes {
             n.inbox.ring.fill(Block::ZERO);
             n.idle = true;
@@ -538,6 +593,8 @@ impl Graph {
                     n.lim.reset();
                 }
                 b.sanitize();
+                let lag = (self.depth - n.out) / Q + self.look;
+                give(&mut n.chain, &self.near, &self.sounds, self.tap_at, lag);
                 n.chain.process(&mut b, s, Time::ZERO);
                 // (a tap is ahead of the fader of its track by its look-ahead and its limiter, the strip of a bus of its output by its limiter)
                 let (m, slots) = (self.heard.len(), self.depth / Q + self.look + 1);
@@ -617,6 +674,9 @@ impl Graph {
                 }
             }
             w.iter_mut().for_each(Block::sanitize);
+            let lag = (self.depth - n.out) / Q + self.look;
+            give(&mut n.chain, &self.near, &self.sounds, self.tap_at, lag);
+            n.more.iter_mut().for_each(|l| give(&mut l.chain, &self.near, &self.sounds, self.tap_at, lag));
             let (one, rest) = w.split_at_mut(1);
             n.chain.process(&mut one[0], s, Time::ZERO);
             n.strip.begin(&mut one[0], s);

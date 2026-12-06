@@ -275,7 +275,7 @@ impl Ui {
             self.draw.slit(vec2(r.x + 2.0, line.cy()), 2.5, 12.0, t.accent, None);
         }
         self.modified_dot(rect(if subject { r.x + 1.0 } else { r.x }, line.cy() - 10.0, 14.0, 20.0), d, v, &mut c.acts);
-        let (lr, mut body) = label_columns(r);
+        let (lr, mut body) = self.row_columns(r);
         self.param_label(lr.top_strip(dim::ROW), d, v, c);
         // The right side is shared by the rows of the panel.
         let k = self.row_cols(r, body.w, d, v);
@@ -745,7 +745,8 @@ impl Ui {
         let mut i = v.v[0].round().max(0.0) as usize;
         let given = (i, v.mixed);
         let widths: Vec<f32> =
-            d.choices.iter().map(|c| if c.icon.is_empty() { self.draw.text.width(c.text, T11.weight(500)) + 16.0 } else { 28.0 }).collect();
+            d.choices.iter().map(|c| if c.icon.is_empty() { self.draw.text.width(c.text, T11.weight(500)).max(self.draw.text.width(c.key, T11.weight(500))) + 16.0 } else { 28.0 }).collect();
+        // (with its key: what is too long in English is a list in every language)
         let widest = widths.iter().fold(0f32, |a, b| a.max(*b));
         // (one alone is no choice between segments: its list says what there is)
         let fits = (2..=3).contains(&d.choices.len()) && widest <= 72.0 && widest * d.choices.len() as f32 <= row.w;

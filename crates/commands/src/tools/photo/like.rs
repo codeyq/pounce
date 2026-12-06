@@ -169,6 +169,12 @@ impl Colour {
     fn new(p: &[f32; 3], space: ColorSpace, to: &pn_color::Mat3, gain: f64) -> Colour {
         Colour { c: p.map(|v| space.tf.encode(space.tf.decode(v as f64) * gain)), key: key_color(space, to, *p) }
     }
+    /// Where `graded` reads each of the tables.
+    fn places(&self, t: [&[f32]; KINDS]) -> [f64; KINDS] {
+        let (h, y) = (self.key.h as f64, luma(self.c));
+        let d = read(t[0], y) - y;
+        [y, h, h, h, (self.key.l as f64).clamp(0.0, 1.0), self.c[0] + d, self.c[2] + d]
+    }
     fn graded(&self, t: [&[f32]; KINDS]) -> [f64; 3] {
         let (h, s, l) = (self.key.h as f64, self.key.s as f64, self.key.l as f64);
         let x = ((s - 0.02) / 0.18).clamp(0.0, 1.0);
@@ -211,6 +217,11 @@ impl Display {
     pub fn tone(&self, code: f32) -> f32 {
         let v = self.space.tf.decode(code as f64);
         luma(self.drt.apply([v; 3])) as f32
+    }
+    /// The light of a grey that has this code, 1 is white.
+    pub fn light(&self, code: f32) -> f64 {
+        let v = [self.space.tf.decode(code as f64); 3];
+        if self.drt.drt == pn_color::Drt::None { self.drt.out.tf.decode(self.drt.apply(v)[1]) } else { self.drt.render(v)[1] }
     }
     pub fn lab(&self, code: [f64; 3]) -> [f64; 3] {
         let out = self.drt.render(code.map(|v| self.space.tf.decode(v)));
@@ -320,22 +331,28 @@ pub fn fit(patches: &[Patch], d: &Display) -> Fitted {
                 let m = d.lab(x);
                 std::array::from_fn(|r| [1.0, colour, colour][r] * (m[r] - l[r]) / 1e-3)
             });
-            let row: [[f64; 3]; COUNT] = std::array::from_fn(|i| {
+            // (a value moves a part of its curve: most of them do nothing to this colour)
+            let (at, mut row, mut those, mut n) = (c.places(t0), [[0f64; 3]; COUNT], [0usize; COUNT], 0);
+            for i in 0..COUNT {
                 let k = part(i).0;
+                if read(&moved[i], at[k]) == read(t0[k], at[k]) {
+                    continue;
+                }
                 let mut t = t0;
                 t[k] = &moved[i];
                 let x = c.graded(t);
                 let dc = [0, 1, 2].map(|q| (x[q] - g[q]) / D);
-                std::array::from_fn(|r| (0..3).map(|q| j[q][r] * dc[q]).sum())
-            });
-            for i in 0..COUNT {
-                if row[i] == [0.0; 3] {
-                    continue;
+                row[i] = std::array::from_fn(|r| (0..3).map(|q| j[q][r] * dc[q]).sum());
+                if row[i] != [0.0; 3] {
+                    those[n] = i;
+                    n += 1
                 }
-                for k in 0..=i {
-                    a[i][k] += w * (0..3).map(|r| row[i][r] * row[k][r]).sum::<f64>()
+            }
+            for (q, i) in those[..n].iter().enumerate() {
+                for k in &those[..=q] {
+                    a[*i][*k] += w * (0..3).map(|r| row[*i][r] * row[*k][r]).sum::<f64>()
                 }
-                b[i] += w * (0..3).map(|r| row[i][r] * e[r]).sum::<f64>()
+                b[*i] += w * (0..3).map(|r| row[*i][r] * e[r]).sum::<f64>()
             }
         }
         for (g, r) in tied(&v) {
@@ -453,4 +470,38 @@ fn solved(a: &[[f64; COUNT]], b: &[f64; COUNT], damp: f64) -> [f64; COUNT] {
         x[i] = (y[i] - (i + 1..COUNT).map(|k| l[k][i] * x[k]).sum::<f64>()) / l[i][i]
     }
     x
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A value that moves nothing where a colour is read does nothing to that colour: the fit leaves it out.
+    #[test]
+    fn what_is_left_out_does_nothing() {
+        let space = pn_color::space("davinci-intermediate");
+        let (shape, to) = (Shape::new(space), space.gamut.to(Gamut::Rec709));
+        let mut v = [0f64; COUNT];
+        (0..COUNT).for_each(|i| v[i] = ((i * 37 % 11) as f64 - 5.0) * 0.004);
+        let now: [Vec<f32>; KINDS] = std::array::from_fn(|k| shape.table(&v, k));
+        let t: [&[f32]; KINDS] = std::array::from_fn(|k| now[k].as_slice());
+        let (mut out, mut all) = (0, 0);
+        for i in 0..COUNT {
+            let k = part(i).0;
+            let mut w = v;
+            w[i] += 2e-3;
+            let moved = shape.table(&w, k);
+            for n in 0..300usize {
+                let p = [n * 7 % 97, n * 13 % 89, n * 29 % 101].map(|x| 0.05 + x as f32 * 0.007);
+                let c = Colour::new(&p, space, &to, 1.2);
+                let at = c.places(t)[k];
+                all += 1;
+                if read(&moved, at) == read(t[k], at) {
+                    let mut other = t;
+                    other[k] = &moved;
+                    assert_eq!(c.graded(other), c.graded(t), "value {i} and the colour {p:?}");
+                    out += 1
+                }
+            }
+        }
+        assert!(out * 2 > all && out < all, "{out} of {all} are left out");
+    }
 }

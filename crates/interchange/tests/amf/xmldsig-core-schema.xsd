@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written for the tests of Pounce: acesMetadataFile.xsd names this schema and takes nothing from it. -->
+<xs:schema targetNamespace="http://www.w3.org/2000/09/xmldsig#" xmlns:xs="http://www.w3.org/2001/XMLSchema"/>

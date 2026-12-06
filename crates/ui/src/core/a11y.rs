@@ -123,6 +123,10 @@ pub struct Node {
     pub min_hit: f32,
     /// Window it is in; its rects are in points of that window.
     pub win: super::WindowId,
+    /// What is for the eyes of the person alone (a code, a passphrase, a password): it is drawn, and masked wherever the window is read from outside of
+    /// it (by agents, accessibility, a dump, a picture for others), as macOS masks a password. It stands in the value; the label, the help and the rest are
+    /// words of the interface and are never masked: a mask over them tells the secret where it is a part of a word ("Pass••••").
+    pub secret: String,
     pub(crate) layer: u16,
 }
 impl Node {
@@ -146,8 +150,23 @@ impl Node {
             hit: rect,
             min_hit: super::grammar::HIT_DENSE,
             win: super::WindowId::MAIN,
+            secret: String::new(),
             layer: 0,
         }
+    }
+    /// The part of its texts that only the person reads (`secret`).
+    pub fn secret(&mut self, s: impl Into<String>) -> &mut Self {
+        self.secret = s.into();
+        self
+    }
+    /// Its value as it may be read from outside of the window: what is secret in it masked, a letter by a dot (a passphrase in an address leaves the
+    /// address).
+    pub fn value_shown(&self) -> std::borrow::Cow<'_, str> {
+        let (k, s) = (self.secret.trim(), self.value.as_str());
+        if k.is_empty() || !s.contains(k) {
+            return s.into();
+        }
+        s.replace(k, &"•".repeat(k.chars().count())).into()
     }
     pub fn desc(&mut self, d: impl Into<String>) -> &mut Self {
         self.desc = d.into();
@@ -226,7 +245,7 @@ impl Tree {
                 let _ = write!(o, " {:?}", n.label);
             }
             if !n.value.is_empty() {
-                let _ = write!(o, " = {}", n.value);
+                let _ = write!(o, " = {}", n.value_shown());
             }
             if !n.addr.is_empty() {
                 let _ = write!(o, " @{}", n.addr);

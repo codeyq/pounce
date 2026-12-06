@@ -11,6 +11,46 @@ pub const GATE_KEY: &str = "gate_key";
 pub const COMP_KEY: &str = "comp_key";
 /// Every parameter that names a track of sound, and the switch without which it means nothing.
 pub const LISTENS: [(&str, &str); 3] = [(SOURCE, "duck_on"), (GATE_KEY, "gate_on"), (COMP_KEY, "comp_on")];
+/// What the second input of a hosted plug-in hears ("track:12"; "" = nothing but the sound itself), on tracks and buses.
+pub const FX_KEY: &str = "sidechain";
+/// The track that an effect listens to.
+pub fn fx_key(e: &Effect) -> Option<Id> {
+    if crate::plugins::hosted(&e.kind) { named(&e.params, FX_KEY) } else { None }
+}
+/// Places of the tracks that effects listen to, `own` left out.
+pub fn heard_by_fx(s: &Sequence, own: Id, fx: &[Effect]) -> Vec<usize> {
+    fx.iter().filter(|e| e.enabled).filter_map(|e| fx_key(e).filter(|of| *of != own)).filter_map(|of| s.audio.iter().position(|x| x.id == of)).collect()
+}
+/// An effect of these listens to that track.
+pub fn fx_hears(fx: &[Effect], track: Id) -> bool {
+    fx.iter().any(|e| fx_key(e) == Some(track))
+}
+/// Effects listen to what those tracks are now.
+pub fn fx_follow(fx: &mut [Effect], now: &HashMap<Id, Id>) {
+    for e in fx {
+        if let Some(n) = fx_key(e).and_then(|of| now.get(&of)) {
+            set_named(&mut e.params, FX_KEY, Some(*n))
+        }
+    }
+}
+/// Would the track `own` hear itself, over the effects of others, when one of its effects listened to `to`? (What an effect hears is what comes out of the
+/// effects of the other track, which would have to be there before it.)
+pub fn in_a_circle(s: &Sequence, own: Id, to: Id) -> bool {
+    let (mut seen, mut next) = (vec![to], vec![to]);
+    while let Some(at) = next.pop() {
+        if at == own {
+            return true;
+        }
+        let Some(t) = s.audio.iter().find(|t| t.id == at) else { continue };
+        for of in t.afx.iter().filter_map(fx_key).filter(|of| *of != at) {
+            if !seen.contains(&of) {
+                seen.push(of);
+                next.push(of);
+            }
+        }
+    }
+    false
+}
 /// The track that is named, whether it is there or not.
 pub fn source(p: &ParamSet) -> Option<Id> {
     id(p.text(SOURCE))
@@ -119,10 +159,16 @@ pub fn follow(s: &mut Sequence, now: &HashMap<Id, Id>) {
         for (k, n) in to(&t.audio) {
             set_named(&mut Arc::make_mut(t).audio, k, Some(n))
         }
+        if t.afx.iter().any(|e| fx_key(e).is_some_and(|of| now.contains_key(&of))) {
+            fx_follow(&mut Arc::make_mut(t).afx, now)
+        }
     }
     for b in &mut s.buses {
         for (k, n) in to(&b.audio) {
             set_named(&mut Arc::make_mut(b).audio, k, Some(n))
+        }
+        if b.afx.iter().any(|e| fx_key(e).is_some_and(|of| now.contains_key(&of))) {
+            fx_follow(&mut Arc::make_mut(b).afx, now)
         }
     }
 }

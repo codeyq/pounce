@@ -30,3 +30,8 @@ kernel void more(device const half4* a [[buffer(0)]], device const half4* c [[bu
     uint o = g.y / u.h, y = g.y - o * u.h, at = o * u.w * u.h + y * u.w + g.x;
     b[at] = a[o * (u.w / 2) * (u.h / 2) + (y / 2) * (u.w / 2) + g.x / 2] + c[at];
 }
+// what was there before, added
+kernel void sum(device half4* a [[buffer(0)]], device const half4* c [[buffer(2)]], constant U& u [[buffer(3)]], uint2 g [[thread_position_in_grid]]) {
+    uint at = g.y * u.w + g.x;
+    a[at] += c[at];
+}

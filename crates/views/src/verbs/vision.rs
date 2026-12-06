@@ -50,6 +50,7 @@ pub const STRINGS: &[Entry] = &[
     ("vision.judged", "{name}: {n} of 100", "{name}:{n} 分(满分 100)"),
     ("vision.judged_n", "{n} items judged", "已评估 {n} 项"),
     ("vision.best", "{n} best frames found", "找到 {n} 个最佳帧"),
+    ("vision.looked", "{n} texts and things found", "找到 {n} 处文字和物体"),
     ("vision.outline_by_itself", "An outline follows its subject by itself", "轮廓会自动跟随主体"),
 ];
 /// What a piece of work is about.
@@ -132,8 +133,9 @@ pub fn mask_there(s: &Session, owner: Id, w: &Window) -> bool {
     };
     let Some(c) = of else { return true };
     let (Some(o), Some(m)) = (&w.outline, s.f.p.media.get(&c.media)) else { return true };
+    let Some(o) = o.in_photo(m.id) else { return true };
     let frame = m.info.video.get(c.stream as usize).map_or(0, |v| v.rate.to_frame(c.source_time(s.f.t)));
-    let f = pn_render::mattes::place(&pn_render::mattes::piece(o, frame), m, c.stream);
+    let f = pn_render::mattes::place(&pn_render::mattes::piece(&o, frame), m, c.stream);
     s.app.engine.files.exists(&f.to_string_lossy()) != Some(false)
 }
 fn footage(s: &Session) -> Vec<ClipRef> {
@@ -269,6 +271,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     };
     ui.cmds.enable("media.quality", e);
     ui.cmds.enable("media.bestFrames", e);
+    ui.cmds.enable("media.look", e);
 }
 /// Why the subjects of what a grade belongs to cannot be outlined.
 fn nothing_to_outline(s: &Session, owner: Id) -> Option<&'static str> {
@@ -344,6 +347,12 @@ fn paint(ui: &mut Ui, s: &mut Session) {
     let points: Vec<Value> = pts.iter().map(|p| json!([p.x, p.y])).collect();
     let name = ui.cmds.label(if aim == Aim::Erase { "window.erase" } else { "window.paint" });
     let mut a = json!({"op": "paint", "target": format!("window:{}", w.id), "points": points, "radius": radius, "soft": soft, "erase": aim == Aim::Erase, "at": "playhead", "label": name});
+    if let Some(p) = crate::desk::pick::pressure(&std::mem::take(&mut s.pick.press)) {
+        a["pressure"] = p
+    }
+    if s.page == crate::session::Page::Photo && crate::photo_brush::to_edges(ui) {
+        a["to_edges"] = json!(true)
+    }
     if all {
         a["from"] = json!(format!("clip:{k}.start"));
         a["to"] = json!(format!("clip:{k}.end"));
@@ -424,6 +433,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             | "window.clearPaint"
             | "media.quality"
             | "media.bestFrames"
+            | "media.look"
     ) {
         return false;
     }
@@ -549,6 +559,12 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 _ => trf("browser.n_items", &[("n", &ids.len().to_string())]),
             };
             let addr: Vec<String> = ids.iter().map(|i| format!("media:{i}")).collect();
+            if id == "media.look" {
+                let label = format!("{name} · {what}");
+                let a = json!({"op": "look", "ids": addr, "write": true, "label": label});
+                work(s, ui, &name, "text", About::Media(ids), "media_analyze", a, |o| ok(trf("vision.looked", &[("n", &o["kept"].to_string())])));
+                return true;
+            }
             let a = json!({"op": if best { "best_frames" } else { "quality" }, "ids": addr, "write": true, "label": format!("{name} · {what}")});
             work(s, ui, &name, if best { "star" } else { "focus_peaking" }, About::Media(ids), "media_analyze", a, move |o| {
                 let r = o["results"].as_array().cloned().unwrap_or_default();

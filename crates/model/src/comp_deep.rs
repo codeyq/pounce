@@ -29,7 +29,7 @@ static POINTS_D: [ParamDef; 6] = [
     f("dots", "Size of points", "点的大小", 4., [0.01, 1000.], [0.5, 20.], "px@1080", "look"),
     int("most", "Points at most", "最多点数", 20000., [1., 200000.], "look"),
     on("every", "Every sample", "每个采样", false, "look"),
-    col("color", "Color", "颜色", [0.2, 0.9, 0.5, 1.], "look"),
+    col("color", "Colour", "颜色", [0.2, 0.9, 0.5, 1.], "look"),
 ];
 const FROM: ParamDef = ch("source", "Depth from", "深度来源", CHANNEL, 2, "depth");
 static AO: [ParamDef; 5] = [
@@ -42,7 +42,7 @@ static AO: [ParamDef; 5] = [
 static FOG: [ParamDef; 4] = [
     f("near", "Fog begins at", "雾起始深度", 0., [-1e9, 1e9], [0., 100.], "", "fog"),
     f("density", "Density", "浓度", 0.1, [0., 1e6], [0., 2.], "", "fog"),
-    col("color", "Fog Color", "雾颜色", [0.7, 0.75, 0.8, 1.], "fog"),
+    col("color", "Fog Colour", "雾颜色", [0.7, 0.75, 0.8, 1.], "fog"),
     FROM,
 ];
 static POSITION_M: [ParamDef; 6] = [

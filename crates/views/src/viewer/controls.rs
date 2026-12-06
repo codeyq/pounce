@@ -160,7 +160,8 @@ pub fn subject(s: &Session) -> What {
         match &o {
             Obj::Window(k, n, w) => return What::Window(*k, *n, *w),
             Obj::Fx(_, f) => return What::Fx(*f),
-            Obj::Node(k, n) => return What::Node(*k, *n),
+            // (a chosen mask of a photo is taken hold of at once)
+            Obj::Node(k, n) => return crate::photo_parts::handled(s, *k, *n).map_or(What::Node(*k, *n), |w| What::Window(*k, *n, w)),
             Obj::CompNode(c, n) => return What::Comp(*c, *n),
             Obj::Param(a) => {
                 if let Some((Some(Obj::Clip(c)), id)) = a.rsplit_once('.').map(|x| (owner_of(x.0), x.1)) {
@@ -826,7 +827,12 @@ impl Controls {
         let key = format!("window.{}", w.id);
         let label = |id: &str| format!("{} · {name}", sc.def(id).map_or("", param_name));
         let set = |ui: &mut Ui, s: &mut Session, phase: EditPhase, param: &str, values: Value| {
-            s.set(ui, phase, &label(param), "param_set", json!({"targets": [addr], "values": values, "at": "playhead"}));
+            // (of a mask of several photos the same piece of each)
+            let all = match s.settle(Obj::Window(0, 0, w.id)) {
+                Obj::Window(k, n, _) if s.seq().is_some_and(|q| q.album) => crate::photo_parts::pieces(s, k, n, w.id),
+                _ => vec![addr.clone()],
+            };
+            s.set(ui, phase, &label(param), "param_set", json!({"targets": all, "values": values, "at": "playhead"}));
             if w.params.animated(param) && phase != EditPhase::Cancel {
                 ui.set_hint(tr("viewer.hint_key").text);
             }

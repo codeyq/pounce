@@ -212,6 +212,12 @@ fn curve(l: &Light, i: &Image) -> Option<[f32; BINS]> {
 }
 /// Light as a photograph. What is brighter than white is kept.
 pub fn dng(l: &Light, d: &Dng) -> Result<Vec<u8>> {
+    let mut out = vec![];
+    dng_to(l, d, &mut |b| { out.extend_from_slice(b); Ok(()) })?;
+    Ok(out)
+}
+/// The same in pieces, one behind the other: a large one takes no second place in memory.
+pub fn dng_to(l: &Light, d: &Dng, write: &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> {
     let _p = perf::scope("media.encode_dng");
     ensure!(l.w > 0 && l.h > 0 && l.px.len() == l.w * l.h, "the picture is empty");
     ensure!(l.w <= 65_000 && l.h <= 65_000, "{}x{} is larger than a DNG may be", l.w, l.h);
@@ -317,18 +323,18 @@ pub fn dng(l: &Light, d: &Dng) -> Result<Vec<u8>> {
         *p = u32::try_from(at).map_err(|_| anyhow!("{}x{} is more than 4 GB, which a DNG cannot hold", l.w, l.h))?;
         at += bytes(s).next_multiple_of(4)
     }
-    let mut out = Vec::with_capacity(at);
-    out.extend(b"II\x2a\0\x08\0\0\0");
+    let mut out = b"II\x2a\0\x08\0\0\0".to_vec();
     out.extend(dir(head(sub as u32, about as u32, preview as u32), 8));
     out.extend(dir(main(&places), sub));
     out.extend(exif);
     out.extend(&jpeg);
     out.resize(out.len().next_multiple_of(4), 0);
-    for many in strips.chunks(64) {
-        for s in many.par_iter().map(|s| strip(l, s.clone(), &m)).collect::<Vec<_>>() {
-            out.extend(s);
-            out.resize(out.len().next_multiple_of(4), 0)
+    write(&out)?;
+    for many in strips.chunks(8) {
+        for mut s in many.par_iter().map(|s| strip(l, s.clone(), &m)).collect::<Vec<_>>() {
+            s.resize(s.len().next_multiple_of(4), 0);
+            write(&s)?
         }
     }
-    Ok(out)
+    Ok(())
 }

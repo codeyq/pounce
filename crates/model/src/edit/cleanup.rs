@@ -213,7 +213,7 @@ impl Ed<'_> {
             let mut left = list.len();
             for t in list.iter().rev().filter(|t| t.clips.is_empty()) {
                     let hears = |p: &ParamSet| crate::duck::LISTENS.iter().any(|(k, _)| crate::duck::named(p, k) == Some(t.id));
-                let wired = kind == TrackKind::Audio && (self.s.audio.iter().any(|x| hears(&x.audio)) || self.s.buses.iter().any(|x| hears(&x.audio)) || hears(&self.s.master));
+                let wired = kind == TrackKind::Audio && (self.s.audio.iter().any(|x| hears(&x.audio) || crate::duck::fx_hears(&x.afx, t.id)) || self.s.buses.iter().any(|x| hears(&x.audio) || crate::duck::fx_hears(&x.afx, t.id)) || hears(&self.s.master));
                 if self.s.fixed(t) || !bare(t) || wired {
                     out.kept.push(t.id);
                 } else if left > 1 || kind == TrackKind::Subtitle {

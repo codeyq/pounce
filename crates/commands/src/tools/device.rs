@@ -7,9 +7,9 @@ use std::time::Duration;
 
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "device", title: "Control surfaces", zh: "控制设备", core: false, ro: false, destr: false, idem: false, ops: &["list", "state", "midi_map", "hid_map", "osc_map", "unmap", "learn", "protocol", "page", "remove", "export", "import", "discover", "timecode", "allow", "refuse"],
-            desc: "Control surfaces: MIDI (plain, Mackie Control, HUI), HID (jog wheels, macro pads, game controllers, 3D mice), OSC. No device is opened and no port before the person at this Mac has switched it on (Settings > Connections: control_surfaces, osc); an agent cannot. op=list devices, profiles, what each control does ; state which controls were moved last, OSC addresses that nothing listens to, problems ; midi_map(control, param or command) a control of a MIDI device (midi:X-Touch/cc/1/16, of any device midi:*/cc/1/16; kinds cc, note, pitch, pressure, program with the channel 1 to 16, or the names of a desk: fader/1, knob/1, f/1) ; hid_map(device, control, command or param) (hid:ShuttleXpress/dial, button/3, x, wheel) ; osc_map(control = /master/volume, param or command) ; with learn=true instead of a control: the next control that is moved ; unmap(control) ; learn(stop=true) ends it ; protocol(device, protocol: mcu|hui|midi) ; page(profile, page) the page of the window that a profile holds on ; remove(profile) ; export(profile, path), import(path) ; discover(seconds) OSC programs that are announced on this Mac or, where hosts of the network are allowed, there. param: an address (track:A1.volume, node:12/3.gain[0]) or what is meant at the moment: selected.opacity (the chosen clip), node.exposure (the chosen node), strip:3.volume (third strip of the bank). command: a tool with args, a command of the interface (cut.split), or a word: play, stop, play_stop, rewind, forward, to_start, to_end, jog, shuttle, bank_left, bank_right, channel_left, channel_right, record. mode: absolute, pickup (no jump), relative (127 = one back), relative_sign, relative_offset, counter, rate (how far it is held), toggle, hold, press. One gesture is one undo step; values go back to MIDI controls that can show them and to OSC. What an agent puts on a control runs in its name. Without a mapping: /pounce/play, /stop, /goto, /timecode, /strip/1/volume, /pan, /mute, /solo, /master/volume. Transport for programs on this Mac: lines on TCP at the port of OSC (play [speed], stop, goto TIME, timecode, state, help). op=timecode(mode, source, device, channel, offset, freewheel): mode=chase follows time code that comes in, source=ltc from a channel of an input device (device: its identifier, audio_record op=devices; default the system's) or source=mtc from a MIDI device; the transport plays where the code is plus offset (frames of the timeline), runs on for freewheel frames (default 15) when it stops coming, then stops ; mode=generate source=mtc sends MIDI time code of the transport to a MIDI device (LTC goes out of a track: the generator ltc) ; mode=off ends both ; without mode: what holds (state locking, locked, freewheel, off) and what goes out. To follow LTC is to open an input: an agent needs the right to record for it. allow(device), refuse(device): the person's answer about an HID device; none is opened before it.",
-            schema: || obj(json!({"control": st("Control: midi:X-Touch/cc/1/16, dial, /master/volume."), "device": st("Device, as list names it."), "param": st("Address of a parameter."), "command": st("Tool, command of the interface, or word of the transport."), "args": free("Arguments of the tool."), "mode": en(&MODES.iter().copied().chain(["chase", "generate", "off"]).collect::<Vec<_>>(), "How the control is meant; timecode: chase, generate or off."), "min": num("Value at the lowest place."), "max": num("Value at the highest place."), "step": num("What one step is: share of the whole way; jog: frames."), "profile": st("Profile (default: Controls)."), "page": en(&["all", "media", "edit", "color", "audio", "deliver"], "Page that the profile holds on."), "learn": boolean("The next control that is moved."), "stop": boolean("learn: end it."), "seconds": num("learn: how long it waits; discover: how long it looks."), "protocol": en(&["mcu", "hui", "midi"], "What the device speaks."), "path": st("File (.json)."), "overwrite": boolean("Replace a file that is there."), "source": en(&["ltc", "mtc"], "timecode: LTC of an input, MIDI time code."), "channel": int("timecode: channel of the input that carries LTC, from 1."), "offset": int("timecode: frames of the timeline added to the code."), "freewheel": int("timecode: frames that it runs on without code (default 15).")})), run }.into(),
+        D { name: "device", title: "Control surfaces", zh: "控制设备", core: false, ro: false, destr: false, idem: false, ops: &["list", "state", "midi_map", "hid_map", "osc_map", "unmap", "learn", "protocol", "page", "remove", "export", "import", "discover", "timecode", "allow", "refuse", "remote_monitor", "stream_out"],
+            desc: "Control surfaces: MIDI (plain, Mackie Control, HUI), HID (jog wheels, macro pads, game controllers, 3D mice), OSC. No device is opened and no port before the person at this Mac has switched it on (Settings > Connections: control_surfaces, osc); an agent cannot. op=list devices, profiles, what each control does ; state which controls were moved last, OSC addresses that nothing listens to, problems ; midi_map(control, param or command) a control of a MIDI device (midi:X-Touch/cc/1/16, of any device midi:*/cc/1/16; kinds cc, note, pitch, pressure, program with the channel 1 to 16, or the names of a desk: fader/1, knob/1, f/1) ; hid_map(device, control, command or param) (hid:ShuttleXpress/dial, button/3, x, wheel) ; osc_map(control = /master/volume, param or command) ; with learn=true instead of a control: the next control that is moved ; unmap(control) ; learn(stop=true) ends it ; protocol(device, protocol: mcu|hui|midi) ; page(profile, page) the page of the window that a profile holds on ; remove(profile) ; export(profile, path), import(path) ; discover(seconds) OSC programs that are announced on this Mac or, where hosts of the network are allowed, there. param: an address (track:A1.volume, node:12/3.gain[0]) or what is meant at the moment: selected.opacity (the chosen clip), node.exposure (the chosen node), strip:3.volume (third strip of the bank). command: a tool with args, a command of the interface (cut.split), or a word: play, stop, play_stop, rewind, forward, to_start, to_end, jog, shuttle, bank_left, bank_right, channel_left, channel_right, record. mode: absolute, pickup (no jump), relative (127 = one back), relative_sign, relative_offset, counter, rate (how far it is held), toggle, hold, press. One gesture is one undo step; values go back to MIDI controls that can show them and to OSC. What an agent puts on a control runs in its name. Without a mapping: /pounce/play, /stop, /goto, /timecode, /strip/1/volume, /pan, /mute, /solo, /master/volume. Transport for programs on this Mac: lines on TCP at the port of OSC (play [speed], stop, goto TIME, timecode, state, help). op=timecode(mode, source, device, channel, offset, freewheel): mode=chase follows time code that comes in, source=ltc from a channel of an input device (device: its identifier, audio_record op=devices; default the system's) or source=mtc from a MIDI device; the transport plays where the code is plus offset (frames of the timeline), runs on for freewheel frames (default 15) when it stops coming, then stops ; mode=generate source=mtc sends MIDI time code of the transport to a MIDI device (LTC goes out of a track: the generator ltc) ; mode=off ends both ; without mode: what holds (state locking, locked, freewheel, off) and what goes out. To follow LTC is to open an input: an agent needs the right to record for it. allow(device), refuse(device): the person's answer about an HID device; none is opened before it. remote_monitor(action: start|stop|state|new_code, height?, network?): the viewer with its sound for a browser of the local network, behind a code that the Mac shows; stream_out(action, kind: srt, name?, height?): the programme as an SRT source. Both are switched on (Settings > Connections: streams), begun, ended and given a new code (SRT: passphrase; whoever came with the one before is out) by the person at this Mac alone; an agent reads the state, without code or passphrase.",
+            schema: || obj(json!({"control": st("Control: midi:X-Touch/cc/1/16, dial, /master/volume."), "device": st("Device, as list names it."), "param": st("Address of a parameter."), "command": st("Tool, command of the interface, or word of the transport."), "args": free("Arguments of the tool."), "mode": en(&MODES.iter().copied().chain(["chase", "generate", "off"]).collect::<Vec<_>>(), "How the control is meant; timecode: chase, generate or off."), "min": num("Value at the lowest place."), "max": num("Value at the highest place."), "step": num("What one step is: share of the whole way; jog: frames."), "profile": st("Profile (default: Controls)."), "page": en(&["all", "media", "edit", "color", "audio", "deliver"], "Page that the profile holds on."), "learn": boolean("The next control that is moved."), "stop": boolean("learn: end it."), "seconds": num("learn: how long it waits; discover: how long it looks."), "protocol": en(&["mcu", "hui", "midi"], "What the device speaks."), "path": st("File (.json)."), "overwrite": boolean("Replace a file that is there."), "source": en(&["ltc", "mtc"], "timecode: LTC of an input, MIDI time code."), "channel": int("timecode: channel of the input that carries LTC, from 1."), "offset": int("timecode: frames of the timeline added to the code."), "freewheel": int("timecode: frames that it runs on without code (default 15)."), "action": en(&["start", "stop", "state", "new_code"], "remote_monitor, stream_out: what is done (default state)."), "kind": en(&["srt", "ndi"], "stream_out: the protocol."), "name": st("stream_out: the name that programs show."), "height": int("remote_monitor, stream_out: lines of the picture at most, 1080 or 720."), "network": boolean("remote_monitor, stream_out: devices of the local network may look (default); false: this Mac alone.")})), run }.into(),
     ]
 }
 const PROFILE: &str = "Controls";
@@ -59,6 +59,7 @@ fn binding(app: &App, a: &Args, c: &Ctx) -> Result<Binding> {
         min: a.f64("min"),
         max: a.f64("max"),
         step: a.f64("step"),
+        factors: false,
         by: crate::doors::maker(app, c),
         means: a.get("args").map(|x| crate::meant::of(app, a.str("command").unwrap_or("").trim(), x)).unwrap_or_default(),
     })
@@ -201,6 +202,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             json!({"imported": name, "controls": n})
         }
         "timecode" => timecode(app, c, a)?,
+        op @ ("remote_monitor" | "stream_out") => live(app, c, a, op)?,
         op @ ("allow" | "refuse") => {
             ensure!(crate::doors::person(app, c), "only the person at this Mac says which device is opened: in the window, when it is there for the first time, or in Settings, Control surfaces. Nothing was done");
             json!({"device": s.allow(a.need("device")?.trim(), op == "allow")?, "opened": op == "allow"})
@@ -288,4 +290,47 @@ impl App {
         self.control.follow(self, &place, |_| true);
         Ok(())
     }
+}
+/// The picture for people elsewhere: begun and ended by the person alone, read by everybody, its code by the person alone.
+fn live(app: &App, c: &Ctx, a: &Args, op: &str) -> Result<Value> {
+    use pn_engine::live::{HEIGHTS, Kind, Plan};
+    let kind = if op == "remote_monitor" { Kind::Monitor } else { Kind::Srt };
+    if kind == Kind::Srt {
+        let k = a.str("kind").unwrap_or("srt");
+        ensure!(k != "ndi", "NDI is not in Pounce: it is had only through the SDK of its maker. SRT is (kind=srt): OBS, vMix, VLC and ffmpeg take it. Nothing was started");
+        ensure!(k == "srt", "kind: srt");
+    }
+    let live = &app.engine.live;
+    let person = crate::doors::person(app, c);
+    match a.str("action").unwrap_or("state") {
+        "start" => {
+            app.through(Door::Streams)?;
+            ensure!(person, "only the person at this Mac shows the viewer to others, in the window, each time; an agent cannot, nor ask for it. Nothing was started");
+            let height = a.f64("height").unwrap_or(1080.0);
+            let height = HEIGHTS.into_iter().find(|h| *h as f64 == height).with_context(|| format!("height: {}", HEIGHTS.map(|h| h.to_string()).join(" or ")))?;
+            let name = pn_base::plain::name(a.str("name").unwrap_or("Pounce"), 60);
+            live.start(kind, Plan { height, network: a.bool("network").unwrap_or(true), port: 0, name: if name.is_empty() { "Pounce".into() } else { name } })?
+        }
+        "stop" => {
+            ensure!(person, "it was begun by the person at this Mac: it is theirs to end, in the window. Nothing was done");
+            live.stop(Some(kind));
+        }
+        "new_code" => {
+            ensure!(person, "only the person at this Mac sees the code, and makes another one. Nothing was done");
+            live.new_code(kind)?
+        }
+        "state" => {}
+        x => bail!("action: start, stop, state or new_code, not {x}"),
+    }
+    let mut all = vec![];
+    for s in live.status().into_iter().filter(|s| s.kind == kind) {
+        let mut v = serde_json::to_value(&s)?;
+        if !person {
+            // (a code and a passphrase are for the eyes of the person, who gives them to whom they like)
+            v.as_object_mut().map(|o| o.shift_remove("code"));
+            v["urls"] = json!(s.urls.iter().map(|u| u.split("&passphrase=").next().unwrap_or("").to_string()).collect::<Vec<_>>());
+        }
+        all.push(v)
+    }
+    Ok(json!({"on": app.doors.open(Door::Streams), "streams": all}))
 }

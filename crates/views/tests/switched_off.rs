@@ -220,8 +220,8 @@ fn cases() -> Vec<Case> {
             kind: "Parameter",
             inside: false,
             name: "Saturation",
-            off: vec![set(node_addr, "saturation", json!(1.5)), off(node_addr, "saturation")],
-            edits: vec![set(node_addr, "saturation", json!(0.5)), ("grade_node", json!({"op": "set", "node": node_addr, "values": {"saturation": 0.5}}))],
+            off: vec![set(node_addr, "saturation", json!(50)), off(node_addr, "saturation")],
+            edits: vec![set(node_addr, "saturation", json!(-50)), ("grade_node", json!({"op": "set", "node": node_addr, "values": {"saturation": -50}}))],
             is: |r| node(r).params.is_off("saturation"),
         },
         Case {
@@ -312,7 +312,7 @@ fn cases() -> Vec<Case> {
                 curve.clone(),
                 ("keyframe", json!({"op": "add", "target": node_addr, "param": "saturation", "at": 2.0})),
                 ("grade_node", json!({"op": "window_add", "node": node_addr, "shape": "circle"})),
-                ("grade_node", json!({"op": "set", "node": node_addr, "values": {"contrast": 1.2}})),
+                ("grade_node", json!({"op": "set", "node": node_addr, "values": {"contrast": 20}})),
             ],
             is: |r| !node(r).enabled,
         },
@@ -395,7 +395,7 @@ fn cases() -> Vec<Case> {
             inside: true,
             name: "",
             off: vec![set("track:V1", "enabled", json!(false))],
-            edits: vec![set("clip:11", "opacity", json!(40)), set(node_addr, "saturation", json!(0.5)), set("fx:100", "radius", json!(20))],
+            edits: vec![set("clip:11", "opacity", json!(40)), set(node_addr, "saturation", json!(-50)), set("fx:100", "radius", json!(20))],
             is: |r| r.p().active().unwrap().video[0].muted,
         },
         Case {
@@ -660,7 +660,7 @@ fn one_undo_takes_the_bypass_and_the_message_back() {
         r.sh.s.toggles.bypass = true;
         r.settle();
         let said = r.sh.s.notices.len();
-        let a = set("node:11/401", "saturation", json!(0.5));
+        let a = set("node:11/401", "saturation", json!(-50));
         match how {
             "Esc" => r.act(Way::Esc, a.0, &a.1),
             "undo of a drag" => r.act(Way::Drag, a.0, &a.1),
@@ -687,7 +687,7 @@ fn one_undo_takes_the_bypass_and_the_message_back() {
     call(&r, "param_set", json!({"target": "node:11/401", "values": {"enabled": false}}));
     r.settle();
     let said = r.sh.s.notices.len();
-    let a = set("node:11/401", "saturation", json!(0.5));
+    let a = set("node:11/401", "saturation", json!(-50));
     r.act(Way::Drag, a.0, &a.1);
     let text = r.said(said)[0].clone();
     assert!(r.h.dump().contains(&text), "{text}");

@@ -85,7 +85,7 @@ pub(in crate::tools) fn went(p: &mut Project, was: &[Arc<MediaItem>]) -> Result<
 fn outlines(p: &Project, (s, c): &(SequenceRef, ClipRef)) -> Vec<Outline> {
     let c = p.seq(s.id).and_then(|s| s.clip(c.id)).unwrap_or(c);
     let set = p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
-    c.grade.iter().chain(set.into_iter().flat_map(|g| g.pre.iter().chain(&g.post))).flat_map(|g| &g.nodes).flat_map(|n| &n.windows).filter_map(|w| w.outline.clone()).collect()
+    c.grade.iter().chain(set.into_iter().flat_map(|g| g.pre.iter().chain(&g.post))).flat_map(|g| &g.nodes).flat_map(|n| &n.windows).filter_map(|w| Some(w.outline.as_ref()?.in_photo(c.media)?.into_owned())).collect()
 }
 /// How a photo that is turned in space lies after it was turned on its side: what stood upright in it is level now. `k`: how much smaller it is in its frame, whose camera
 /// stays where it is. Angle, pitch and yaw in degrees.
@@ -120,8 +120,11 @@ fn things(c: &mut Clip, t: &Turn) -> Result<()> {
     }
     Ok(())
 }
-/// What was painted in the picture of a photo.
+/// What was painted in the picture of a photo, and where somebody is in it.
 fn strokes(w: &mut Window, t: &Turn, media: Id) {
+    for x in w.outline.iter_mut().flat_map(|o| &mut o.who).filter(|x| x.0 == media) {
+        x.1 = heal::turned(x.1, t.quarters)
+    }
     for s in w.paint.iter_mut().filter(|s| s.media == media) {
         let s = Arc::make_mut(s);
         s.points.iter_mut().for_each(|q| *q = heal::turned(*q, t.quarters));

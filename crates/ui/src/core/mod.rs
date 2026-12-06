@@ -16,30 +16,33 @@ pub mod input;
 pub mod interact;
 pub mod layout;
 pub mod persist;
+pub mod pasteboard;
 pub mod platform;
 pub mod popup;
 pub mod select;
 pub mod speak;
 pub mod surface;
+pub mod touch;
 pub mod value;
 pub mod window;
 
 pub use a11y::{Flags, Node, Role, Tree};
 pub use anim::{Anim, Motion};
-pub use audit::Violation;
+pub use audit::{Contrast, Violation};
 pub use canvas::{Axes, Nav, NavOpts, View};
 pub use command::{CmdDef, CmdKind, CmdPhase, CmdState, Commands, cmd};
 pub use headless::Headless;
 pub use id::{Caption, Id, IdKey};
-pub use input::{DragPhase, Event, ImeEvent, Input, Key, Mods, MouseButton, Phase, Shortcut};
+pub use input::{DragPhase, Event, ImeEvent, Input, Key, Mods, MouseButton, Phase, Shortcut, TouchPhase};
 pub use interact::{Response, Sense};
 pub use layout::{Place, RectExt, Track, tracks};
+pub use pasteboard::Plat;
 pub use persist::Persist;
-pub use platform::{Alert, Cursor, FrameOut, FrameStats, HeadlessPlatform, ImeState, OpenPanel, PanelChoice, Platform, SavePanel, Ticket, Waker};
-pub use popup::{Demo, DemoBox, DemoKind, PopupOpts, Side, Toast, ToastKind};
+pub use platform::{Alert, Cursor, FrameOut, FrameStats, HeadlessPlatform, ImeState, OpenPanel, PanelChoice, Picked, Platform, SavePanel, Ticket, Waker};
+pub use popup::{Demo, DemoBox, DemoKind, DemoPicture, PopupOpts, Side, Toast, ToastKind};
 pub use surface::Surface;
 pub use select::{ItemEvent, ItemOut, Items, ItemsMove, ItemsOpts, Selection};
-pub use window::{Display, WindowId, WindowKind, WindowOpts, WindowOut, WindowView};
+pub use window::{Display, rate_for, WindowId, WindowKind, WindowOpts, WindowOut, WindowView};
 pub use value::{EditPhase, NumFmt, Scale, fader_db, fader_pos, minus};
 
 use crate::render::Painter;
@@ -62,6 +65,8 @@ pub struct UiOpts {
     pub reduced_motion: Option<bool>,
     /// Increased contrast (8.1); None: as the system says.
     pub contrast: Option<bool>,
+    /// Dark on light (2.19); None: as the system says.
+    pub light: Option<bool>,
     /// Tab reaches every control. None = follow the system.
     pub full_keyboard: Option<bool>,
     /// Suppress tooltips (playback).
@@ -69,7 +74,7 @@ pub struct UiOpts {
 }
 impl Default for UiOpts {
     fn default() -> Self {
-        UiOpts { theme: ThemeOpts::default(), scale: 1.0, letters: 1.0, reduced_motion: None, contrast: None, full_keyboard: None, quiet: false }
+        UiOpts { theme: ThemeOpts::default(), scale: 1.0, letters: 1.0, reduced_motion: None, contrast: None, light: Some(false), full_keyboard: None, quiet: false }
     }
 }
 
@@ -139,6 +144,8 @@ pub(crate) struct Mem {
     focus_claimed: bool,
     focus_seen: bool,
     pub popups: Vec<popup::PopupRec>,
+    /// The popup that Esc closed in this pass.
+    pub escaped: Id,
     pub tip: popup::TipState,
     pub toasts: Vec<popup::ToastRec>,
     pub toast_anchor: Option<Rect>,
@@ -174,6 +181,7 @@ pub(crate) struct Mem {
     pub why: String,
     /// Who does what, and what came of the gestures of agents.
     pub doer: doer::Doer,
+    pub touch: touch::Touch,
     pub typing_was: Id,
     /// An open field is asked to settle without an event (`Ui::settle_first`): 1 asked, 2 it settles in this pass, 3 it would not.
     pub settling: u8,
@@ -198,6 +206,7 @@ pub(crate) struct Mem {
     /// Parameters of this pass in reading order.
     pub params: Vec<crate::widgets::ParamReg>,
     pub cols: Vec<crate::widgets::ColsRec>,
+    pub grid: Option<crate::widgets::RowGrid>,
     /// Parameter whose number opens for typing when it is built, and whether with its last component (Tab while typing).
     pub type_into: Option<(String, bool)>,
     /// Parameter whose text is chosen when its row is built, and the field that takes it.
@@ -253,7 +262,10 @@ pub struct Ui {
     pub draw: Painter,
     pub input: Input,
     pub theme: &'static Theme,
-    pub plat: Box<dyn Platform>,
+    /// That of the window, whatever is being drawn: what floats wears it.
+    pub(crate) look: &'static Theme,
+    /// The platform; its pasteboard takes no secret of the window from any hand but the person's (`pasteboard`).
+    pub plat: Plat,
     pub out: FrameOut,
     /// Saved interface state (splitters, columns, workspaces).
     pub persist: Persist,
@@ -307,7 +319,8 @@ impl Ui {
             draw: Painter::new(),
             input: Input::default(),
             theme: Theme::get(ThemeOpts::default()),
-            plat,
+            look: Theme::get(ThemeOpts::default()),
+            plat: Plat::new(plat),
             out: FrameOut::default(),
             persist: Persist::default(),
             opts: UiOpts::default(),
@@ -352,6 +365,7 @@ impl Ui {
                 focus_claimed: false,
                 focus_seen: false,
                 popups: vec![],
+                escaped: Id::NONE,
                 tip: Default::default(),
                 toasts: vec![],
                 toast_anchor: None,
@@ -375,6 +389,7 @@ impl Ui {
                 show_field: (Id::NONE, 0),
                 why: String::new(),
                 doer: Default::default(),
+                touch: Default::default(),
                 typing_was: Id::NONE,
                 settling: 0,
                 refused: false,
@@ -390,6 +405,7 @@ impl Ui {
                 unpressed: [false; 3],
                 params: vec![],
                 cols: vec![],
+                grid: None,
                 type_into: None,
                 text_into: None,
                 text_of: Id::NONE,
@@ -457,11 +473,13 @@ impl Ui {
         let dt = if self.m.moving { dt } else { dt.min(1.0 / 60.0) };
         self.plat.poll();
         let contrast = self.increased_contrast();
-        let theme = Theme::get(ThemeOpts { inactive: self.opts.theme.inactive || !self.input.window_focused, contrast, ..self.opts.theme });
-        if !std::ptr::eq(theme, self.theme) {
-            self.theme = theme;
+        let light = self.light();
+        let look = Theme::get(ThemeOpts { inactive: self.opts.theme.inactive || !self.input.window_focused, contrast, light, ..self.opts.theme });
+        if !std::ptr::eq(look, self.look) {
             self.surfaces.clear();
         }
+        (self.look, self.theme) = (look, look);
+        self.plat.set_light(light);
         self.out = FrameOut::default();
         let s = self.opts.scale.clamp(0.5, 3.0);
         if let Some(up) = self.m.ask.step.take() {
@@ -469,6 +487,7 @@ impl Ui {
             self.settle_pass(f);
             self.step_now(up);
         }
+        let events = self.touched(events);
         let events = self.asked_by_key(events, s);
         let events = self.one_pointer(events);
         // One discrete event per pass; continuous events are merged. Nobody's events share a pass with somebody else's.
@@ -508,6 +527,7 @@ impl Ui {
         if self.relayout {
             self.out.repaint = true;
         }
+        self.touch_waits();
         self.m.moving = self.out.repaint;
         self.close_windows();
     }
@@ -612,6 +632,7 @@ impl Ui {
         self.draw.finish();
         self.finish_windows();
         self.end_editing();
+        self.plat.next_pass(self.record);
         self.m.tree = Tree { nodes: std::mem::take(&mut self.m.nodes) };
         self.m.tree.name_lists();
         if self.frame_no.is_multiple_of(64) && first {
@@ -650,6 +671,10 @@ impl Ui {
     /// Run another pass before anything is shown (after changing state that earlier widgets already used).
     pub fn relayout(&mut self) {
         self.relayout = true
+    }
+    /// The window is dark on light.
+    pub fn light(&self) -> bool {
+        self.opts.light.unwrap_or_else(|| self.plat.light())
     }
     pub fn increased_contrast(&self) -> bool {
         self.opts.theme.contrast || self.opts.contrast.unwrap_or_else(|| self.plat.increased_contrast())
@@ -960,7 +985,9 @@ impl Ui {
         let g = self.default_gap;
         self.regions.push(Region::new(full, Dir::Col, g));
         let dis = std::mem::take(&mut self.reasons);
+        let theme = std::mem::replace(&mut self.theme, self.look);
         let r = self.on_surface(self.theme.bg_popover, f);
+        self.theme = theme;
         self.reasons = dis;
         self.regions.pop();
         self.draw.pop_layer(old);
@@ -1074,6 +1101,9 @@ impl Ui {
         }
         node.flag(Flags::FOCUSED, self.m.focus == id && !id.is_none());
         f(&mut node);
+        if !node.secret.is_empty() {
+            self.plat.secret(&node.secret)
+        }
         self.m.nodes.push(node);
     }
     /// Tree of the last pass (empty unless recording).

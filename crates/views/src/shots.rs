@@ -161,7 +161,8 @@ impl Shots {
         let shots = kept.into_iter().filter_map(|f| {
             let c = f.clip?;
             let same = |o: &&Shot| frame && Arc::ptr_eq(&o.clip, &c) && o.photo.as_ref().is_some_and(|x| Arc::ptr_eq(&x.media, &f.media));
-            let mut x = old.get(&c.id).filter(same).and_then(|o| o.photo.clone()).unwrap_or_else(|| Photo::of(q, &c, &f.media));
+            let of = if f.album == q.id { Some(q) } else { p.seq(f.album) };
+            let mut x = old.get(&c.id).filter(same).and_then(|o| o.photo.clone()).unwrap_or_else(|| Photo::of(of.unwrap_or(q), &c, &f.media));
             // the first one of a set tells how many there are
             x.folded = f.behind > 0;
             x.count = if x.folded { f.behind + 1 } else { sizes.remove(&c.group).unwrap_or(0) };
@@ -190,7 +191,7 @@ impl Shots {
             let name = LABELS.iter().find(|x| x.id == id);
             l = l.item(&format!("label.{id}"), name.map_or("", |x| pick(x.en, x.zh))).checked(*filter == Filter::Label(*c));
             if let Some(x) = name {
-                l = l.swatch(x.chip);
+                l = l.swatch(x);
             }
         }
         if !used.is_empty() {
@@ -206,7 +207,7 @@ impl Shots {
                 let x = LABELS.iter().find(|x| x.id == id);
                 l = l.item(&format!("flag.{id}"), x.map_or("", |x| pick(x.en, x.zh))).checked(*filter == Filter::Flag(Some(c)));
                 if let Some(x) = x {
-                    l = l.swatch(x.chip);
+                    l = l.swatch(x);
                 }
             }
             m = m.sub(tr("shots.flag").text, l);
@@ -307,9 +308,17 @@ impl Shots {
         let size = photo_grid::view(ui).size;
         let upright = !self.grid && body.h > body.w;
         let lay = q.album.then(|| if self.grid || upright { Lay::seen(&shots, body, if upright { body.w } else { size }) } else { Lay::strip(&shots, body.h) });
+        if let Some(c) = lay.as_ref().filter(|_| !self.grid).and_then(|l| l.cells.first()) {
+            *ui.state::<f32>(pn_ui::prelude::Id::new(photo_grid::STRIP)) = c.h - photo_grid::LINE
+        }
         let across = lay.as_ref().map_or(body.w > 3.0 * body.h, |l| !l.grid);
         let (tw, th, row) = if across { beside(body, shape) } else { measure(body, shots.len(), shape) };
         let mut sel = s.sel.clone();
+        // a look was pressed: it is for the photos that are chosen, and they are seen to be
+        if !s.photos_before().is_empty() {
+            sel.set(s.photos_before().iter().map(|c| Obj::Clip(*c)));
+            (sel.lead, sel.anchor) = (None, sel.iter().next().cloned())
+        }
         let find = |o: &Obj| keys.iter().position(|k| k == o);
         let range = |a: &Obj, b: &Obj| -> Vec<Obj> {
             match (find(a), find(b)) {
@@ -352,9 +361,10 @@ impl Shots {
             let drop = match &x.photo {
                 Some(p) => {
                     let gone = offline(&s.f.p, &x.clip);
-                    let pic = if gone { None } else { this.borrow_mut().photo(ui, s, q, &x.clip, p, r.h - photo_grid::LINE) };
+                    let of = if p.album == q.id { q.clone() } else { s.f.p.seq(p.album).unwrap_or(q).clone() };
+                    let pic = if gone { None } else { this.borrow_mut().photo(ui, s, &of, &x.clip, p, r.h - photo_grid::LINE) };
                     let changes = owners.contains(&x.clip.id) || x.clip.group != 0 && owners.contains(&x.clip.group);
-                    match photo_grid::cell(ui, s, q, x, p, r, pic, gone, it.lit, changes) {
+                    match photo_grid::cell(ui, s, &of, x, p, r, pic, gone, it.lit, changes) {
                         Some(photo_grid::Press::Fold) => folds = Some(x.clip.group),
                         Some(photo_grid::Press::Merge) => merges = Some(x.clip.group),
                         // one that is chosen stands for all that are
@@ -391,6 +401,7 @@ impl Shots {
                 s.hover = Some(key.clone());
             }
         };
+        let mut placed: Vec<(usize, Rect)> = vec![];
         if let Some(l) = &lay {
             let area = if l.grid { ScrollArea::vertical("rows") } else { ScrollArea::horizontal("rows") };
             area.show(ui, body, |ui| {
@@ -403,6 +414,7 @@ impl Shots {
                 for i in (0..shots.len()).filter(|i| seen(&at(&l.cells[*i]))).collect::<Vec<_>>() {
                     ui.push_scope(i);
                     cell(ui, i, at(&l.cells[i]));
+                    placed.push((i, at(&l.cells[i])));
                     ui.pop_scope();
                 }
                 if let Some(i) = reveal {
@@ -424,6 +436,9 @@ impl Shots {
             });
         } else {
             VirtualList::new("rows", shots.len(), row).reveal(reveal).show(ui, body, &mut cell);
+        }
+        if lay.is_some() {
+            crate::photo_join::over(ui, s, &shots, &placed, body)
         }
         let step = |l: Option<&Obj>, dx: i32, dy: i32| -> Option<Obj> {
             if let (Some(lay), Some(i)) = (&lay, l.and_then(find)) {
@@ -451,7 +466,11 @@ impl Shots {
         for e in events {
             match e {
                 ItemEvent::Selected(true) => {
-                    if let Some(o) = sel.iter().last().cloned() {
+                    if let Some(Obj::Clip(c)) = sel.iter().last().filter(|o| matches!(o, Obj::Clip(c) if q.album && q.clip(*c).is_none())) {
+                        // a photo of another album, which a search of all of them found
+                        photo_grid::come_to(s, *c);
+                        ui.relayout()
+                    } else if let Some(o) = sel.iter().last().cloned() {
                         // another cell: the parts in use come along; the current one: the clip itself
                         let (current, parts) = (o == Obj::Clip(lead), s.sub.clone());
                         s.click(o.clone(), None);
@@ -473,7 +492,7 @@ impl Shots {
                 ItemEvent::Selected(false) => match (arrow && sel.len() == 1, sel.lead.clone()) {
                     (true, Some(Obj::Clip(c))) => {
                         s.push_back();
-                        s.reach(c);
+                        if q.album { photo_grid::come_to(s, c) } else { s.reach(c) }
                         ui.relayout();
                     }
                     _ => {
@@ -482,11 +501,16 @@ impl Shots {
                     }
                 },
                 ItemEvent::Verb(c) => verbs::part_verb(s, ui, &c),
-                ItemEvent::Menu(Some(_), _) => open = true,
+                ItemEvent::Menu(Some(_), _) => {
+                    open = true;
+                    if q.album {
+                        crate::photo_parts::up(s)
+                    }
+                }
                 // a photo is looked at by itself
                 ItemEvent::Open(Obj::Clip(c)) if q.album => {
                     s.viewer.tiles = Default::default();
-                    s.reach(c);
+                    photo_grid::come_to(s, c);
                     ui.relayout()
                 }
                 ItemEvent::Open(Obj::Clip(_)) => ui.run("go.source"),
@@ -552,20 +576,20 @@ impl Shots {
             ui.draw.icon(tr_, "offline", 16.0, t.err);
         } else if let Some(p) = self.picture(ui, s, q, c, size.y) {
             let dim = !c.enabled;
-            ui.draw.image(tr_, &p, &ImageOpts { opaque: true, grey: dim, tint: Color::white(if dim { 0.4 } else { 1.0 }), ..Default::default() });
+            ui.draw.image(tr_, &p, &ImageOpts { opaque: true, grey: dim, tint: strength(if dim { 0.4 } else { 1.0 }), ..Default::default() });
         } else {
             // being made: black would read as a black shot
             ui.draw.rect(tr_, t.bg_well);
             ui.draw.icon(tr_, crate::inspector::header::icon_of(s, &Obj::Clip(c.id)), 24.0, t.text_4);
         }
         if let Some(l) = LABELS.iter().find(|l| l.id == label_id(c.label)) {
-            ui.draw.rect(rect(tr_.x, tr_.y, 3.0, tr_.h), l.chip);
+            ui.draw.rect(rect(tr_.x, tr_.y, 3.0, tr_.h), l.chip(ui.theme));
         }
         // marks
         if !x.marks.is_empty() {
             let w = x.marks.len() as f32 * 12.0 + 4.0;
             let p = rect(tr_.x + 3.0, tr_.b() - 17.0, w.min(tr_.w - 6.0), 14.0);
-            ui.draw.rrect(p, R2, Color::BLACK.fade(0.6));
+            ui.draw.rrect(p, R2, veil(0.6));
             for (i, (icon, accent)) in x.marks.iter().enumerate() {
                 let ir = rect(p.x + 3.0 + i as f32 * 12.0, p.y + 2.0, 10.0, 10.0);
                 if ir.r() <= p.r() {
@@ -585,7 +609,7 @@ impl Shots {
         }
         if c.group != 0 {
             let p = rect(tr_.r() - 17.0, tr_.b() - 17.0, 14.0, 14.0);
-            ui.draw.rrect(p, R2, Color::BLACK.fade(0.6));
+            ui.draw.rrect(p, R2, veil(0.6));
             ui.draw.icon(p, "group", 10.0, t.text_1);
         }
         // line
@@ -615,7 +639,8 @@ impl Shots {
         if it.lit {
             let (w, c) = if s.clip_follows() { (ui.draw.hair(), t.sel_edge.alpha(0.7)) } else { (1.5, t.sel_edge) };
             ui.draw.stroke(tr_.inset(-1.0), 0.0, w, c);
-            if !s.held {
+            // (photos have no playhead that could be at one)
+            if !s.held && s.page != crate::session::Page::Photo {
                 ui.draw.rrect(rect(tr_.x - 5.0, tr_.cy() - 12.0, 2.5, 24.0), 1.25, t.accent);
             }
         } else if under && s.sel.is_empty() {
@@ -635,7 +660,8 @@ impl Shots {
         let ok = |d: &ObjDrag| match d.0.first() {
             Some(Obj::Lut(_) | Obj::Still(_)) => true,
             Some(Obj::Preset(p)) => p.starts_with(favourites::GRADE),
-            Some(Obj::Clip(i)) => *i != c.id && d.0.len() == 1,
+            // (photos that are dragged together become a set)
+            Some(Obj::Clip(i)) => *i != c.id && d.0.len() == 1 && s.photo_of(*i).is_none(),
             _ => false,
         };
         let d = ui.drop_target::<ObjDrag>(r, ok).filter(|d| d.over)?;
@@ -654,10 +680,31 @@ impl Shots {
         }
         // (the album is higher than a photo that lies in it)
         let part = pn_commands::tools::photo_part(q, c, m)[3].clamp(0.3, 1.0);
-        match self.picture(ui, s, q, c, h / part) {
-            Some(t) => Some((t, false)),
-            None => camera(Prio::Visible).filter(|_| m.decode.turn == 0).map(|t| (t, true)),
+        if let Some(t) = self.picture(ui, s, q, c, h / part) {
+            return Some((t, false));
         }
+        // (with what was done to it, until it is developed)
+        let (t, px2) = Self::middle(ui, q, c, h / part);
+        let soon = Self::stamp(s, q, c.id).filter(|_| m.is_raw_photo()).and_then(|k| s.app.engine.thumbs.photo_soon(k, &s.f.p, q, t, (c.id, c.media), px2, Prio::Visible));
+        soon.map(|t| (t, false)).or_else(|| camera(Prio::Visible).filter(|_| m.decode.turn == 0).map(|t| (t, true)))
+    }
+    /// The same of a photo that stands in no cell: on the page of a printer.
+    pub fn small(ui: &Ui, s: &Session, q: &SequenceRef, c: &ClipRef, m: &Arc<MediaItem>, h: f32) -> Option<(Tex, bool)> {
+        let camera = || s.app.engine.thumbs.camera(m, ((h * ui.draw.scale) as u32).next_multiple_of(64), Prio::Visible).map(|t| (t, true));
+        if m.decode.turn == 0 && !cull::edited(&s.f.p, c) {
+            return camera();
+        }
+        let (t, px) = Self::middle(ui, q, c, h / pn_commands::tools::photo_part(q, c, m)[3].clamp(0.3, 1.0));
+        let made = s.app.engine.thumbs.timeline(Self::stamp(s, q, c.id)?, &s.f.p, q, t, Some(c.id), px, Prio::Visible);
+        made.map(|t| (t, false)).or_else(|| camera().filter(|_| m.decode.turn == 0))
+    }
+    /// What the picture of a clip depends on; `q` may be an album that is not open.
+    fn stamp(s: &Session, q: &SequenceRef, c: Id) -> Option<u64> {
+        if s.seq().is_some_and(|o| o.id == q.id) { stamp::clip(s, c) } else { stamp::photo(s, q, c) }
+    }
+    /// The frame that stands for a clip, and how high it is made.
+    fn middle(ui: &Ui, q: &Sequence, c: &Clip, h: f32) -> (Time, u32) {
+        (q.rate.snap_down(c.start + c.dur / 2), ((h * ui.draw.scale) as u32).next_multiple_of(18))
     }
     /// The middle frame of a clip; while something is dragged the pictures stay.
     fn picture(&mut self, ui: &Ui, s: &Session, q: &SequenceRef, c: &ClipRef, h: f32) -> Option<Tex> {
@@ -667,15 +714,16 @@ impl Shots {
                 return Some(x.1.clone());
             }
         }
-        let key = stamp::clip(s, c.id)?;
+        let key = Self::stamp(s, q, c.id)?;
         if let Some((k, x)) = last {
             if *k == key {
                 return Some(x.clone());
             }
         }
-        let t = q.rate.snap_down(c.start + c.dur / 2);
-        let px = ((h * ui.draw.scale) as u32).next_multiple_of(18);
-        let made = s.app.engine.thumbs.timeline(key, &s.f.p, q, t, Some(c.id), px, Prio::Visible);
+        let (t, px) = Self::middle(ui, q, c, h);
+        // (what is there at once of the photos of a page comes before the first of them is developed)
+        let prio = if q.album && last.is_none() { Prio::Ahead } else { Prio::Visible };
+        let made = s.app.engine.thumbs.timeline(key, &s.f.p, q, t, Some(c.id), px, prio);
         if let Some(x) = made {
             if self.pics.len() > 2000 {
                 self.pics.clear();
@@ -715,7 +763,7 @@ fn take_grade(ui: &mut Ui, s: &mut Session, from: Id) {
     s.run(ui, "grade", serde_json::json!({"op": "apply", "from": format!("clip:{from}"), "clips": clips, "label": label}));
 }
 /// The menu of a clip with the commands of its grade.
-fn menu(ui: &mut Ui, s: &mut Session, id: pn_ui::prelude::Id) {
+pub(crate) fn menu(ui: &mut Ui, s: &mut Session, id: pn_ui::prelude::Id) {
     let Some(o) = s.sel.iter().last().cloned() else { return };
     let (name, addr) = (s.name(&o), s.addr(&o));
     let Obj::Clip(clip) = o else { return };

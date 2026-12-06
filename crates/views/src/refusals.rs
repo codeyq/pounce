@@ -506,6 +506,7 @@ pub(crate) mod tests {
         ("tools/script", include_str!("../../commands/src/tools/script.rs")),
         ("tools/away", include_str!("../../commands/src/tools/away.rs")),
         ("tools/capture", include_str!("../../commands/src/tools/capture.rs")),
+        ("tools/live_grade", include_str!("../../commands/src/tools/live_grade.rs")),
         ("difference", include_str!("../../commands/src/difference.rs")),
         ("strip", include_str!("../../commands/src/strip.rs")),
         ("rights", include_str!("../../commands/src/rights.rs")),
@@ -559,6 +560,9 @@ pub(crate) mod tests {
         ("tools/review", include_str!("../../commands/src/tools/review.rs")),
         ("tools/speech", include_str!("../../commands/src/tools/speech.rs")),
         ("tools/produce", include_str!("../../commands/src/tools/produce.rs")),
+        ("tools/separate", include_str!("../../commands/src/tools/separate.rs")),
+        ("tools/adm", include_str!("../../commands/src/tools/adm.rs")),
+        ("ducking", include_str!("../../commands/src/ducking.rs")),
         ("tools/vision", include_str!("../../commands/src/tools/vision.rs")),
         ("tools/manager", include_str!("../../commands/src/tools/manager.rs")),
         ("tools/variables", include_str!("../../commands/src/tools/variables.rs")),
@@ -623,6 +627,7 @@ pub(crate) mod tests {
         ("tools/vision/track", include_str!("../../commands/src/tools/vision/track.rs")),
         ("tools/immersive", include_str!("../../commands/src/tools/immersive.rs")),
         ("tools/photo", include_str!("../../commands/src/tools/photo.rs")),
+        ("tools/photo/queued", include_str!("../../commands/src/tools/photo/queued.rs")),
         ("tools/layers", include_str!("../../commands/src/tools/layers.rs")),
         ("vision/gyro", include_str!("../../vision/src/gyro.rs")),
         ("undo", include_str!("../../commands/src/undo.rs")),
@@ -663,7 +668,7 @@ pub(crate) mod tests {
     const CALLS_MADE: &[(&str, &str)] = &[
         // values of photographs and of mattes
         ("X X is outside of X..X", ""), ("size: [width, height] of the frame", ""), ("within is empty", ""), ("within: X", ""), ("within.X: X", ""), ("quality X is outside", ""), ("format 'X' is none", ""),
-        ("crop: [x, y", ""), ("aspect: ", ""), ("ids: 'X' is no photo", ""),
+        ("crop: [x, y", ""), ("crop: {", ""), ("aspect: ", ""), ("ids: 'X' is no photo", ""),
         // control surfaces, hooks, scripts: what a call that is written by hand says wrongly, and what is answered to who sends OSC, lines or links
         ("X is for controls of", ""), ("either control, or learn", ""), ("seconds: ", ""), ("learn: stop", ""), ("an address of OSC", ""), ("control: ", ""), ("either param or command", ""), ("a name of more than 200", ""),
         ("param is the address of a parameter (", ""), ("args is an object", ""), ("min, max and step", ""), ("min and max are", ""), ("it was made by a newer", ""), ("X has X numbers", ""), ("mode is one of X, not", ""), ("control is like", ""),
@@ -790,7 +795,7 @@ pub(crate) mod tests {
     #[test]
     fn no_words_are_hidden() {
         let mut bad = vec![];
-        for (p, en, zh) in [crate::refusals_photo::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED, crate::refusals_together::REFUSED, crate::refusals_formulas::REFUSED, crate::refusals_exchange::REFUSED, crate::refusals_outside::REFUSED, crate::refusals_outside::LAST].concat() {
+        for (p, en, zh) in [crate::refusals_photo::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED, crate::refusals_together::REFUSED, crate::refusals_formulas::REFUSED, crate::refusals_exchange::REFUSED, crate::refusals_outside::REFUSED, crate::refusals_outside::LAST, crate::refusals_hand::REFUSED].concat() {
             let n = p.matches("{}").count();
             let words: Vec<String> = (0..n).map(|i| format!("Q{i}")).collect();
             let s = p.split("{}").enumerate().map(|(i, b)| if i < n { format!("{b}Q{i}") } else { b.to_string() }).collect::<String>();

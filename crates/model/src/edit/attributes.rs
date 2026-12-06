@@ -96,7 +96,7 @@ fn still(set: &mut ParamSet, s: Option<&'static ParamSchema>, t: Time) {
 }
 /// Puts attributes of the first copied video (audio) clip onto the given video (audio) clips. Keyframes keep their distance from the head.
 pub fn paste_chosen(p: &mut Project, seq: Id, payload: &Value, clips: &[Id], what: &Attributes) -> Result<()> {
-    let load = Payload::parse(payload)?;
+    let load = Payload::parse(payload, p)?;
     crate::own_spaces::remember(p, &load.spaces);
     let first = |sound: bool| {
         let c = if sound { load.first(true) } else { load.picture(p, seq, clips) };

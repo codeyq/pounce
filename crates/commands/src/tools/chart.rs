@@ -1,8 +1,10 @@
-//! `grade op=chart` (color-chart): a colour chart in the picture, where it is and which way up, and the matrix that makes its patches what they are.
+//! `grade op=chart` (color-chart): a colour chart in the picture, where it is and which way up, and the matrix that makes its patches what they are; for what a display
+//! shows a small table of its codes on top of that.
 use super::view::exact;
 use super::*;
 use pn_color::chart::{self, Chart};
-use pn_color::{Gamut, Mat3};
+use pn_color::chart_shown::{self, GAMUT, Shown, Table};
+use pn_color::Mat3;
 use pn_media::Image as Img;
 use pn_model::edit as ed;
 use pn_render::RenderOpts;
@@ -11,7 +13,6 @@ use pn_render::RenderOpts;
 pub(crate) const LABEL: &str = "Color chart";
 /// The space of the numbers that the matrix works on: light.
 const SPACE: &str = "linear-rec2020";
-const GAMUT: Gamut = Gamut::Rec2020;
 type P = [f64; 2];
 
 /// Mean light of the middle of every patch, and how many of its pixels are clipped or no number.
@@ -62,97 +63,26 @@ fn solved(seen: &[[f64; 3]], want: &[[f64; 3]], of: &Chart) -> Option<Solved> {
     let mean = each.iter().sum::<f64>() / each.len() as f64;
     Some(Solved { m, before, mean, max: each.iter().copied().fold(0.0, f64::max), each })
 }
-/// What a display shows of light, and what it is to show of every patch (1 = its peak; white is `k` of it).
-struct Shown {
-    params: pn_color::DrtParams,
-    gamut: Gamut,
-    k: f64,
-    codes: Vec<[f64; 3]>,
-}
-impl Shown {
-    fn lab(&self, v: [f64; 3]) -> [f64; 3] {
-        chart::lab(self.gamut, pn_color::D65, v.map(|x| x / self.k))
-    }
-    /// Light as the node makes it and the display shows it.
-    fn of(&self, x: &[f64; 9], light: [f64; 3]) -> [f64; 3] {
-        self.lab(self.params.render(Mat3(*x).apply(light)))
-    }
-    /// The matrix that a rendering shows nearest, from one for the light that it would need for each patch by itself (none makes all of that: a rendering takes purity
-    /// from bright colours): least squares of what is seen, greys twice (Levenberg 1944, Marquardt 1963). How far off is told of the display.
-    fn nearer(&self, seen: &[[f64; 3]], from: &Solved, of: &Chart) -> Solved {
-        let used: Vec<usize> = (0..seen.len()).filter(|k| seen[*k].iter().all(|v| v.is_finite())).collect();
-        let to: Vec<[f64; 3]> = self.codes.iter().map(|c| self.lab(*c)).collect();
-        let off = |x: &[f64; 9]| -> Vec<f64> {
-            let mut out = Vec::with_capacity(used.len() * 3);
-            for k in &used {
-                let (g, w) = (self.of(x, seen[*k]), if of.neutral(*k) { 2f64.sqrt() } else { 1.0 });
-                out.extend((0..3).map(|c| (g[c] - to[*k][c]) * w))
-            }
-            out
-        };
-        let sum = |r: &[f64]| r.iter().map(|x| x * x).sum::<f64>();
-        let mut x = from.m.0;
-        let mut r = off(&x);
-        let mut damp = 1e-2;
-        for _ in 0..80 {
-            let size = x.iter().map(|v| v.abs()).fold(0.0, f64::max).max(1e-6);
-            let h = size * 1e-5;
-            let d: Vec<Vec<f64>> = (0..9)
-                .map(|i| {
-                    let mut n = x;
-                    n[i] += h;
-                    off(&n).iter().zip(&r).map(|(a, b)| (a - b) / h).collect()
-                })
-                .collect();
-            let mut better = false;
-            for _ in 0..8 {
-                let mut a = [[0.0f64; 10]; 9];
-                for i in 0..9 {
-                    (0..9).for_each(|j| a[i][j] = d[i].iter().zip(&d[j]).map(|(x, y)| x * y).sum());
-                    a[i][i] *= 1.0 + damp;
-                    a[i][9] = -d[i].iter().zip(&r).map(|(x, y)| x * y).sum::<f64>()
-                }
-                let Some(step) = eliminated(&mut a) else { break };
-                let mut n = x;
-                (0..9).for_each(|i| n[i] += step[i]);
-                let q = off(&n);
-                if sum(&q).is_finite() && sum(&q) < sum(&r) {
-                    better = sum(&r) - sum(&q) > 1e-9 * sum(&r);
-                    (x, r) = (n, q);
-                    damp = (damp * 0.3).max(1e-9);
-                    break;
-                }
-                damp *= 4.0
-            }
-            if !better {
-                break;
-            }
-        }
-        let each: Vec<f64> = (0..seen.len()).map(|k| de(self.of(&x, seen[k]), to[k])).collect();
-        // before: with the light of the picture as bright as it should be
-        let g = from.m.row(1).iter().sum::<f64>().abs();
-        let plain = [g, 0.0, 0.0, 0.0, g, 0.0, 0.0, 0.0, g];
-        let before = (0..seen.len()).map(|k| de(self.of(&plain, seen[k]), to[k])).sum::<f64>() / seen.len() as f64;
-        let mean = each.iter().sum::<f64>() / each.len() as f64;
-        Solved { m: Mat3(x), before, mean, max: each.iter().copied().fold(0.0, f64::max), each }
-    }
-}
-/// The solution of nine equations, rows with their right side.
-fn eliminated(a: &mut [[f64; 10]; 9]) -> Option<[f64; 9]> {
-    for i in 0..9 {
-        let p = (i..9).max_by(|x, y| a[*x][i].abs().total_cmp(&a[*y][i].abs()))?;
-        a.swap(i, p);
-        if a[i][i].abs() < 1e-14 {
-            return None;
-        }
-        for k in (0..9).filter(|k| *k != i) {
-            let f = a[k][i] / a[i][i];
-            for j in i..10 {
-                a[k][j] -= f * a[i][j]
-            }
-        }
-    }
-    Some(std::array::from_fn(|i| a[i][9] / a[i][i]))
+/// How many patches of a table are enough: what is nearer than that is not told from it.
+const ENOUGH: f64 = 0.5;
+/// What the chart comes to on a display: the matrix that its rendering shows nearest, and the table of codes on top of it.
+fn on_display(s: &Shown, seen: &[[f64; 3]], from: &Solved, of: &Chart, table: bool) -> (Solved, Table) {
+    let m = s.nearer(seen, &from.m, |k| of.neutral(k));
+    let with = |m: Mat3| {
+        let t = if table { s.table(seen, &m, ENOUGH, de) } else { Table::default() };
+        let each: Vec<f64> = (0..seen.len()).map(|k| de(s.of(&m, (!t.points.is_empty()).then_some(&t), seen[k]), s.patch(k))).collect();
+        (m, t, each)
+    };
+    let worst = |x: &(Mat3, Table, Vec<f64>)| x.2.iter().copied().fold(0.0, f64::max);
+    let near = with(m);
+    // (where a curve has been over the picture, from its white on)
+    let other = s.to_white(seen, &near.0, |k| of.neutral(k)).filter(|_| table && worst(&near) > 1.0).map(with).filter(|o| worst(o) < 0.8 * worst(&near));
+    let (m, t, each) = other.unwrap_or(near);
+    // before: with the light of the picture as bright as it should be
+    let g = from.m.row(1).iter().sum::<f64>().abs();
+    let before = (0..seen.len()).map(|k| de(s.of(&Mat3::diag(g, g, g), None, seen[k]), s.patch(k))).sum::<f64>() / seen.len() as f64;
+    let mean = each.iter().sum::<f64>() / each.len() as f64;
+    (Solved { m, before, mean, max: each.iter().copied().fold(0.0, f64::max), each }, t)
 }
 // ------------------------------------------------------------------ where it is
 /// An even part of the picture: where its middle is, how large it is.
@@ -380,7 +310,7 @@ pub(super) fn run(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
     let o = RenderOpts { only: Some(id), output: Some(SPACE.into()), bypass_grades: true, bypass_fx: true, hide_subtitles: true, ..RenderOpts::new(w, h) };
     let mut p = (*app.project()).clone();
     // (what the project compresses of it is compressed before the node sees it)
-    p.color.drt = "none".into();
+    let renders = std::mem::replace(&mut p.color.drt, "none".into());
     // (whatever the clip is shown as: half seen through, fading, blending with what lies below)
     {
         let x = p.clip_mut(seq.id, id)?;
@@ -392,23 +322,25 @@ pub(super) fn run(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
     let p = std::sync::Arc::new(p);
     let s = p.seq(seq.id).context("no such timeline")?.clone();
     let img = exact(app.engine.picture(&pn_render::Plan::build(&p, &s, s.rate.snap_down(t), &o))?)?;
-    // what the patches are to be: light, or codes of a display
+    // what the patches are to be: light, and what a display shows of it
     let light = of.light(GAMUT, white);
-    let mut shown: Option<Shown> = None;
-    let want: Vec<[f64; 3]> = match a.str("display") {
-        None => light.clone(),
+    let shown = match a.str("display") {
+        None => None,
         Some(id) => {
             let d = crate::reasons::space(id)?;
-            ensure!(!d.space.scene_referred(), "display: a display that shows the patches; {id} is of cameras");
-            let r = pn_render::Rendering { drt: pn_color::Drt::parse(&app.project().color.drt), peak: app.project().color.peak_nits, white: app.project().color.paper_white, contrast: app.project().color.contrast, ..Default::default() };
-            ensure!(r.drt != pn_color::Drt::None, "display: the project shows light without a rendering; solve for the light of the patches (without display)");
-            let params = r.params(GAMUT, d.space);
-            let k = if pn_color::is_hdr(d.space) { r.white as f64 / params.peak } else { 1.0 };
+            ensure!(pn_color::is_hdr(d.space) || !d.space.scene_referred(), "display: a display that shows the patches; {id} is of cameras");
+            // as this clip is shown there: one of a camera is rendered, one that was made for a display already is not
+            let o = RenderOpts { only: Some(c.id), output: Some(d.id.into()), hide_subtitles: true, ..RenderOpts::new(w, h) };
+            let mut q = (*p).clone();
+            q.color.drt = renders;
+            let q = std::sync::Arc::new(q);
+            let rendered = pn_render::Plan::build(&q, &s, s.rate.snap_down(t), &o);
+            ensure!(q.color.drt != "none" || rendered.way(c.id, GAMUT).is_some(), "display: the project shows light without a rendering; solve for the light of the patches (without display)");
+            let params = rendered.way(c.id, GAMUT).with_context(|| format!("clip:{} is not shown by the rendering of Pounce: a LUT shows it, a view of OpenColorIO, or its codes as they are; match the chart without display", c.id))?;
+            let k = if pn_color::is_hdr(d.space) { q.color.paper_white as f64 / params.peak() } else { 1.0 };
             let m = GAMUT.to(d.space.gamut);
-            let codes: Vec<[f64; 3]> = light.iter().map(|l| m.apply(*l).map(|x| (x * k).clamp(0.0, 1.0))).collect();
-            let want = codes.iter().map(|c| unrendered(&params, *c)).collect();
-            shown = Some(Shown { params, gamut: d.space.gamut, k, codes });
-            want
+            let want = light.iter().map(|l| m.apply(*l).map(|x| (x * k).clamp(0.0, 1.0))).collect();
+            Some(Shown { params, gamut: d.space.gamut, k, want })
         }
     };
     let quad = match a.get("quad") {
@@ -421,13 +353,30 @@ pub(super) fn run(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
         None => find(&img, &of, &light).with_context(|| format!("no {} is found in the picture of clip:{id}: give its corners (quad), or a time at which it is seen (at)", if of.id == "custom" { "such chart".into() } else { of.id.clone() }))?.0,
     };
     let hm = chart::homography(quad).context("quad: its corners make no area")?;
-    let seen = patches(&img, &hm, of.cols, of.rows());
+    let mut seen = patches(&img, &hm, of.cols, of.rows());
     let lost = seen.iter().filter(|c| c[0].is_nan()).count();
     ensure!(lost * 4 <= seen.len(), "quad: {lost} of {} patches lie outside of the picture", seen.len());
-    let mut x = solved(&seen, &want, &of).context("the patches say nothing: they are all alike there")?;
-    if let Some(s) = &shown {
-        x = s.nearer(&seen, &x, &of)
+    let mut x = solved(&seen, &light, &of).context("the patches say nothing: they are all alike there")?;
+    // light that is brighter on one side of the chart is no colour of the camera: the patches count as they are in the middle of it
+    if x.mean < 15.0 {
+        for _ in 0..6 {
+            let g = chart_shown::light_over(of.cols, &seen, &light, &x.m);
+            seen.iter_mut().zip(g).for_each(|(s, g)| *s = s.map(|v| v / g));
+            let Some(n) = solved(&seen, &light, &of) else { break };
+            x = Solved { before: x.before, ..n }
+        }
     }
+    // (a clip has one look, and another one that it has stays)
+    let has = app.project().resolve_pipeline(c.grade.as_deref(), app.project().read_by(&c).as_deref()).look;
+    let own = has.is_empty() || has.strip_prefix("builtin:").is_some_and(pn_color::looks::is_chart);
+    let mut table = Table::default();
+    if let Some(s) = &shown {
+        (x, table) = on_display(s, &seen, &x, &of, own);
+        if !own && x.max > 3.0 {
+            crate::value::warn(format!("the clip has a look ({}): the table that brings bright colours nearer is left out (look \"\" takes it off)", file_name(has.strip_prefix("builtin:").unwrap_or(&has))))
+        }
+    }
+    let look = if table.points.is_empty() { String::new() } else { table.look() };
     ensure!(x.mean < 15.0, "what lies there is not this chart: after the best matrix the patches are {:.1} (ΔE2000) apart from it", x.mean);
     if x.mean > 4.0 {
         crate::value::warn(format!("the patches stay {:.1} (ΔE2000) from the chart in the mean: a reflection, a shadow or clipped patches, or another chart", x.mean))
@@ -435,7 +384,7 @@ pub(super) fn run(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
     // how bright it is is the exposure of the node, the rest its mixer (whose numbers go to 4)
     let gain = x.m.row(1).iter().sum::<f64>().abs().max(1e-4);
     let m = Mat3(x.m.0.map(|v| v / gain));
-    let ((), info) = app.mutate(a, "Color chart", |p| {
+    let ((), info) = app.mutate(a, "Colour chart", |p| {
         // in front of all others, on the light of the camera: in the first graph, and in layers that work on the source
         let begins = |g: &Grade| -> Vec<Id> {
             let own = g.layers.iter().copied().filter(|l| g.node(*l).is_some_and(ed::compound::takes_source));
@@ -444,6 +393,9 @@ pub(super) fn run(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
         let many = ed::graph_of(p, seq.id, id, ed::GraphOf::In(0)).map_or(1, |g| begins(&g).len());
         let fresh: Vec<Id> = (0..many).map(|_| p.new_id()).collect();
         ed::mutate_grade(p, seq.id, id, |g| {
+            if own && (!look.is_empty() || g.pipeline.look.strip_prefix("builtin:").is_some_and(pn_color::looks::is_chart)) {
+                (g.pipeline.look, g.pipeline.look_mix) = (look.clone(), 1.0)
+            }
             let set = |n: &mut Node| {
                 let s = schemas::node();
                 n.params.set_text("node_space", SPACE);
@@ -466,7 +418,7 @@ pub(super) fn run(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
         })
     })?;
     let round = |v: f64| (v * 100.0).round() / 100.0;
-    Ok(with(info, json!({"chart": of.id, "quad": quad.map(|p| p.map(|v| (v * 1e4).round() / 1e4)), "found": a.get("quad").is_none(), "delta_e": {"before": round(x.before), "mean": round(x.mean), "max": round(x.max), "patches": x.each.iter().map(|v| round(*v)).collect::<Vec<_>>()}, "exposure": round(gain.log2()), "matrix": (0..3).map(|k| m.row(k)).collect::<Vec<_>>()})).into())
+    Ok(with(info, json!({"chart": of.id, "quad": quad.map(|p| p.map(|v| (v * 1e4).round() / 1e4)), "found": a.get("quad").is_none(), "delta_e": {"before": round(x.before), "mean": round(x.mean), "max": round(x.max), "patches": x.each.iter().map(|v| round(*v)).collect::<Vec<_>>()}, "exposure": round(gain.log2()), "table": table.points.len(), "matrix": (0..3).map(|k| m.row(k)).collect::<Vec<_>>()})).into())
 }
 /// Sets the node of a chart in a graph; a new one stands in front of all others.
 fn in_front(g: &mut Grade, new: Id, set: &dyn Fn(&mut Node) -> Result<()>) -> Result<()> {
@@ -485,27 +437,4 @@ fn in_front(g: &mut Grade, new: Id, set: &dyn Fn(&mut Node) -> Result<()>) -> Re
         }
     };
     set(&mut g.nodes[at])
-}
-/// Light that the rendering shows as `want` (display light, 1 = peak).
-fn unrendered(p: &pn_color::DrtParams, want: [f64; 3]) -> [f64; 3] {
-    if let Some(l) = p.unrender(want) {
-        return l;
-    }
-    let back = p.to_display.inverse();
-    let inv = |x: f64| p.ts.inv(x * p.peak).clamp(0.0, 200.0);
-    let mut d = want.map(inv);
-    let mut best = (f64::MAX, back.apply(d));
-    for _ in 0..80 {
-        let v = back.apply(d);
-        let e = p.render(v);
-        let err = (0..3).map(|c| (e[c] - want[c]).abs()).fold(0.0, f64::max);
-        if err < best.0 {
-            best = (err, v)
-        }
-        (0..3).for_each(|c| {
-            let r = (inv(want[c]) + 1e-4) / (inv(e[c]) + 1e-4);
-            d[c] = (d[c] * r.clamp(0.25, 4.0).powf(0.7) + if d[c] <= 0.0 { 1e-5 } else { 0.0 }).min(400.0)
-        })
-    }
-    best.1
 }

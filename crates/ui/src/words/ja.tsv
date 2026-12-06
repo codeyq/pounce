@@ -142,7 +142,7 @@ A clip is at least a frame long	クリップの長さは1フレーム以上で�
 A clip keeps at least one frame	クリップには少なくとも1フレーム残ります
 A closing brace is missing in {0}	{0}に閉じ波括弧がありません
 A collage takes two pictures or more	コラージュには2つ以上の画像が必要です
-A color chart is matched on footage	カラーチャートは撮影素材で合わせます
+A colour chart is matched on footage	カラーチャートは撮影素材で合わせます
 A colour is #RGB, #RRGGBB or #RRGGBBAA	カラーは #RGB、#RRGGBB、#RRGGBBAA のいずれかで指定します
 A colour space has a name of up to 80 characters	色空間の名前は最大80文字です
 A colour space has either a curve or LUTs	色空間にはカーブかLUTのどちらか一方を指定します
@@ -162,6 +162,7 @@ A configuration of version {0} cannot be read	バージョン {0} の設定は�
 A control cannot run {0}	コントロールから{0}を実行することはできません
 A copy of what is kept of {name} is open: saving asks for a place	保持されている{name}のコピーを開いています：保存時に場所を尋ねます
 A corner of the crop lies beside the photo, which is turned by {2}°	写真は {2}° 回転しているため、切り抜きの角が写真の外にあります
+A correction of the file has no {0}	ファイルの補正に{0}がありません
 A crop or a shape, not both	切り抜きか形状のどちらか一方です
 A crossfade is 0 to 1 second	クロスフェードは0〜1秒です
 A crossfade is of whole frames	クロスフェードはフレーム単位です
@@ -195,6 +196,7 @@ A field has letters, digits and _, a letter first	フィールドは英字、数
 A file in the bundle is larger than 4 GB	バンドル内に4 GBを超えるファイルがあります
 A file is replaced by relinking it	ファイルは再リンクで置き換えます
 A file says everything by itself	ファイル自体にすべての情報が含まれています
+A file to write or one to read, not both	書き出すファイルか読み込むファイルのどちらか一方です
 A film package is called like its film's number: {0}	映画パッケージの名前は映画番号と同じです：{0}
 A film package takes 1920 × 1080, 3840 × 2160 and 4096 × 2160, not {0} × {1}: render such a master	映画パッケージに使えるのは1920 × 1080、3840 × 2160、4096 × 2160で、{0} × {1}は使えません：対応するマスターをレンダーしてください
 A film package takes ProRes 422 HQ, 4444 and 4444 XQ, not {0}: render such a master	映画パッケージに使えるのはProRes 422 HQ、4444、4444 XQで、{0}は使えません：対応するマスターをレンダーしてください
@@ -276,6 +278,7 @@ A number is needed	数値が必要です
 A number is needed, not a text	テキストではなく数値が必要です
 A number is needed, not {0}: use one of its components (.x)	{0} ではなく数値が必要です：成分の1つ（.x）を使用してください
 A number of the curve is none	カーブに無効な数値があります
+A number of {0} of a correction is out of range	補正の{0}に範囲外の数値があります
 A package has one track of sound	パッケージの音声トラックは1つです
 A package holds whole files: archive into a folder to cut media to what is used	パッケージにはファイル全体が含まれます。使用部分だけにメディアを切り詰めるには、フォルダにアーカイブしてください
 A parallel mixer joins its inputs; composite modes are of layer mixers	パラレルミキサーは入力を結合します。コンポジットモードはレイヤーミキサー用です
@@ -436,6 +439,7 @@ ASS event '{}'	ASSイベント「{}」
 ASS style field '{0}'	ASSスタイルフィールド「{0}」
 ASS style field '{}'	ASSスタイルフィールド「{}」
 AV1 10 bit	AV1 10 bit
+AVC-Intra in MXF without its levels: video range, although its stream is flagged full range (as P2 cameras, Avid and Premiere write it)	MXF内のAVC-Intraにレベルの記載がありません：ストリームはフルレンジとされていますが、ビデオレンジとして読み込みます（P2カメラ、Avid、Premiereはこのように書き出します）
 About	説明
 About Pounce	Pounceについて
 About and capabilities	情報と機能
@@ -446,7 +450,7 @@ Above white {n} %	ホワイト超過{n} %
 Absolute level	絶対レベル
 Abstraction	抽象画
 Accent Line	アクセントライン
-Accent Line Color	アクセント線のカラー
+Accent Line Colour	アクセント線のカラー
 Accent Line Width	アクセントラインの幅
 Actual size	実際のサイズ
 Adaptive	アダプティブ
@@ -835,7 +839,7 @@ B-roll role	役割：Bロール
 B-spline	B スプライン
 BT.2111 HDR Bars	BT.2111 HDRカラーバー
 Back	戻る
-Back Color	背面のカラー
+Back Colour	背面のカラー
 Back a tenth of a frame	1/10フレーム戻る
 Back and forth	往復
 Back by timecode	タイムコード分戻る
@@ -847,11 +851,11 @@ Background	背景
 Background Around	背景の範囲
 Background Blur	背景ブラー
 Background Box	背景ボックス
-Background Color	背景カラー
+Background Colour	背景カラー
 Background Fill	背景の塗りつぶし
 Background Gain	背景ゲイン
 Background Outline	背景の輪郭線
-Background Outline Color	背景の輪郭線のカラー
+Background Outline Colour	背景の輪郭線のカラー
 Background Padding	背景の余白
 Background Radius	背景の角丸
 Background from	背景しきい値
@@ -898,6 +902,7 @@ Batch	バッチ
 Beat	ビート
 Beauty	ビューティー
 Becomes smaller	自動縮小
+Beds and objects are written into a WAV file	ベッドとオブジェクトはWAVファイルに書き出されます
 Beeps	ビープ音
 Before	接頭辞
 Before the fader	フェーダー前
@@ -929,7 +934,7 @@ Between Frames	フレーム間
 Between its neighbours	前後のフレームの間
 Between points	ポイント間
 Bevel	ベベル
-Bevel Color	ベベルのカラー
+Bevel Colour	ベベルのカラー
 Bevel Light	ベベルの光源角度
 Bevel Shape	ベベルの形状
 Bevel Size	ベベルのサイズ
@@ -1006,7 +1011,7 @@ Bookmark	ブックマーク
 Boolean	ブーリアン
 Boost	ブースト
 Border	ボーダー
-Border Color	ボーダーのカラー
+Border Colour	ボーダーのカラー
 Both	両側
 Both are the same folder	両方とも同じフォルダです
 Both changed the same things. Which hold?	両方が同じ箇所を変更しました。どちらを残しますか？
@@ -1039,7 +1044,7 @@ Breath Control	ブレスコントロール
 Breathe	呼吸
 Breaths	ブレス
 Bright	明るい
-Bright Color	明部のカラー
+Bright Colour	明部のカラー
 Brighten	明るく
 Brighten Eyes	目を明るく
 Brightest Light in Rough Reflections (0 = any)	粗い反射の最大輝度（0 = 制限なし）
@@ -1094,6 +1099,7 @@ By flag	フラグ別
 By hand	手動
 By label	ラベル別
 By page	ページ単位
+By rating	レーティング順
 By size	サイズ順
 By time	時間ベース
 Bypass	バイパス
@@ -1227,8 +1233,8 @@ Checkers	チェッカー
 Checking the damage	破損を確認中
 Checks	チェック
 Checksum	チェックサム
-Cheek Color	チークのカラー
-Cheek Color Amount	チークの量
+Cheek Colour	チークのカラー
+Cheek Colour Amount	チークの量
 Cheeks	頬
 Chinese	中国語
 Chinese (Simplified)	中国語（簡体字）
@@ -1341,7 +1347,7 @@ Cinema	シネマ
 Cinema viewer	シネマビューア
 Cinematic	シネマティック
 Cineon files hold film log	Cineon ファイルにはフィルムログが入っています
-Cineon files hold film log: choose the color space Cineon Film Log for them, or DPX, which says its space	Cineonファイルはフィルムログを格納します。色空間にCineon Film Logを選ぶか、色空間を記録するDPXを使用してください
+Cineon files hold film log: choose the colour space Cineon Film Log for them, or DPX, which says its space	Cineonファイルはフィルムログを格納します。色空間にCineon Film Logを選ぶか、色空間を記録するDPXを使用してください
 Cineon files of {0} channels are not supported	{0}チャンネルのCineonファイルには対応していません
 Cineon files whose channels differ, or have no 10 bits, are not supported	チャンネルが不揃いのCineonファイル、または10ビットでないCineonファイルには対応していません
 Circle	円
@@ -1426,65 +1432,68 @@ Close the source timeline	ソースタイムラインを閉じる
 Close viewer	ビューアを閉じる
 Close-up	クローズアップ
 Closed	閉
+Closed captions (CEA-608, CEA-708)	クローズドキャプション（CEA-608、CEA-708）
+Closed captions have Latin letters only	クローズドキャプションはラテン文字のみです
 Closed: thin lanes	閉じた状態：細いレーン
 Cloud Speed	雲の速度
 Cloudless, hazy, wide corona	雲なし、もや、広い光環
 Clouds	雲
-Coarse Color	粗い色
+Coarse Colour	粗い色
 Code	コード
 Code that the device shows	デバイスに表示されたコード
 Codec	コーデック
 Codec padding	コーデックのパディング
 Collage	コラージュ
 Collapse group	グループをクリップに統合
-Color	カラー
-Color 1	カラー1
-Color 2	カラー2
-Color 3	カラー3
-Color 4	カラー4
-Color 5	カラー5
-Color 6	カラー6
-Color 7	カラー7
-Color 8	カラー8
-Color A	カラーA
-Color Amount	カラー量
-Color B	カラーB
-Color Bleed	色にじみ
-Color C	カラーC
-Color Checker	カラーチェッカー
-Color Codes	カラーコード
-Color Compression	カラーの集約
-Color Cycle	カラーサイクル
-Color D	カラーD
-Color Density	色濃度
-Color Palette	カラーパレット
-Color Shift	カラーシフト
-Color Space Transform	色空間変換
-Color Spread	カラーの広がり
-Color Too	カラーも安定化
-Color at the end	終了時のカラー
 Color boost	カラーブースト
-Color chart matched · ΔE {d}	カラーチャートに合わせました · ΔE {d}
-Color management	カラーマネジメント
-Color of shadows	影の色
 Color page	カラーページ
-Color slice	カラースライス
-Colors	色数
-Colors of the picture	画像のカラー
 Colour	カラー
+Colour	纯色	単色
+Colour	调色	カラー
+Colour 1	カラー1
+Colour 2	カラー2
+Colour 3	カラー3
+Colour 4	カラー4
+Colour 5	カラー5
+Colour 6	カラー6
+Colour 7	カラー7
+Colour 8	カラー8
+Colour A	カラーA
+Colour Amount	カラー量
+Colour B	カラーB
+Colour Bleed	色にじみ
+Colour C	カラーC
+Colour Checker	カラーチェッカー
+Colour Codes	カラーコード
+Colour Compression	カラーの集約
+Colour Cycle	カラーサイクル
+Colour D	カラーD
+Colour Density	色濃度
+Colour Palette	カラーパレット
+Colour Shift	カラーシフト
 Colour Space	色空間
+Colour Space Transform	色空間変換
 Colour Spread	色分散
+Colour Too	カラーも安定化
+Colour at the end	終了時のカラー
+Colour boost	カラーブースト
 Colour burn	焼き込みカラー
 Colour by label	ラベルで色分け
 Colour by role	役割で色分け
 Colour certainty	色の確度
+Colour chart	カラーチャート
+Colour chart matched · ΔE {d}	カラーチャートに合わせました · ΔE {d}
 Colour clips by label	ラベルでクリップを色分け
 Colour clips by role	役割でクリップを色分け
 Colour dodge	覆い焼きカラー
 Colour luma	カラー輝度
+Colour management	カラーマネジメント
+Colour of shadows	影の色
 Colour of the drawing	描画のカラー
 Colour output	カラー出力
+Colour page	カラーページ
 Colour pipeline	カラーパイプライン
+Colour slice	カラースライス
 Colour space	色空間
 Colour space in the library: {name}	色空間をライブラリに保存：{name}
 Colour space transform	色空間変換
@@ -1492,8 +1501,9 @@ Colour tags	カラータグ
 Colour traces	カラートレース
 Coloured diagram	カラーダイアグラム
 Colours	色数
-Colours are picked on the Color page	色はカラーページで取得します
+Colours are picked on the Colour page	色はカラーページで取得します
 Colours are warped by correctors	色をワープできるのはコレクターです
+Colours of the picture	画像のカラー
 Columns	列
 Columns: {list}	列：{list}
 Combine	結合
@@ -1726,7 +1736,7 @@ Damaged pictures	破損フレーム
 Damaged sound in {k} places, the first at {t}: {names}	{k}か所で音声が破損、最初は{t}：{names}
 Damping	ダンピング
 Dark	ダーク
-Dark Color	暗部のカラー
+Dark Colour	暗部のカラー
 Dark Edges	暗いエッジ
 Dark greys	暗いグレー
 Dark or bright	暗いか明るい
@@ -1857,7 +1867,7 @@ Digits are for a counter: {counter:4}	桁数はカウンター用です：{count
 Dim	暗め
 Dim is 0 to −100 dB	ディムは0〜−100 dBです
 Dim monitoring by 20 dB	モニタリングを 20 dB 下げる
-Dip to Color	ディップ・トゥ・カラー
+Dip to Colour	ディップ・トゥ・カラー
 Direction	方向
 Directional	平行光源
 Directional Blur	方向ブラー
@@ -1907,7 +1917,10 @@ Do not use	使用しない
 Does not apply to	適用対象外
 Does not apply to a parameter	パラメーターには適用されません
 Does not fit into its text frame	テキスト枠に収まりません
-Dominant colors	主要な色
+Dolby Vision 8.4	ドルビービジョン8.4
+Dolby Vision 8.4 needs the codec H.265 10-bit	Dolby Vision 8.4にはコーデックH.265 10ビットが必要です
+Dolby Vision 8.4 needs the output Rec.2100 HLG	Dolby Vision 8.4には出力Rec.2100 HLGが必要です
+Dominant colours	主要な色
 Don't save	保存しない
 Done	完了
 Done with damage	完了（破損あり）
@@ -1920,6 +1933,7 @@ Down	下へ
 Draft	ドラフト
 Drag	抵抗
 Drag clips here, or press ,	クリップをここにドラッグするか、,キーを押してください
+Drag from full to nothing · Esc cancels	効果の最大から消える所までドラッグ · Esc で取消
 Drag in the source: what is passed over is placed at its timecode	ソース内をドラッグ：通過した部分がそのタイムコードの位置に配置されます
 Drag media here	ここにメディアをドラッグ
 Drag out a guide	ドラッグしてガイドを作成
@@ -1980,6 +1994,8 @@ EBU +18 scale	EBU +18スケール
 EBU +9 scale	EBU +9スケール
 EBU Bars	EBUカラーバー
 EBU STL	EBU STL
+EBU-TT	EBU-TT
+EBU-TT-D	EBU-TT-D
 EXR sequence (ACEScg)	EXR連番（ACEScg）
 EXR with alpha (ACEScg)	EXR、アルファ付き（ACEScg）
 Earlier by 1 ms	1 ms早く
@@ -2105,11 +2121,21 @@ Expected {0} at character {1}	{1} 文字目には {0} が必要です
 Expected {0} at character {1}, not {2}	{1} 文字目には {2} ではなく {0} が必要です
 Expects {space}	入力は{space}
 Exponential	指数
+Save to a file	ファイルに保存
+Save as file…	ファイルとして保存…
+Save camera…	カメラを保存…
+Save metadata	メタデータを保存
+Render photos…	写真をレンダー…
+Save render preset to a file…	レンダープリセットをファイルに保存…
+Save settings to a file	設定をファイルに保存
+Save stills	スチルを保存
+Save template to a file	テンプレートをファイルに保存
 Export	書き出す
 Export as file…	ファイルとして書き出す…
 Export camera…	カメラを書き出す…
 Export metadata	メタデータを書き出す
 Export photos…	写真を書き出す…
+Save scene…	シーンを保存…
 Export render preset…	レンダープリセットを書き出す…
 Export settings	設定を書き出す
 Export stills	スチルを書き出す
@@ -2196,7 +2222,7 @@ Files	ファイル
 Files .{0} cannot be read as a LUT	.{0}ファイルはLUTとして読み込めません
 Files of the kind .{0} are not read	.{0} ファイルは読み込めません
 Fill	塗り
-Fill Color	塗りのカラー
+Fill Colour	塗りのカラー
 Fill From	塗りつぶし元
 Fill Opacity	塗りの不透明度
 Fill Type	塗りの種類
@@ -2230,6 +2256,7 @@ Find best frames	ベストフレームを検索
 Find dead pixels	デッドピクセルを検出
 Find footage	素材を検索
 Find in timeline	タイムラインで検索
+Find people in the background	背景の人物を検出
 Find source	マッチフレーム
 Find the faces	顔を検出
 Find the sky	空を検出
@@ -2258,6 +2285,8 @@ Five frames earlier	5フレーム前へ
 Five frames later	5フレーム後へ
 Fix subtitles	字幕を修正
 Flag	フラグ
+Flags are the colours of labels: orange, apricot, yellow, lime, olive, green, teal, navy, blue, purple, violet, pink, tan, beige, brown, chocolate. A red label of Lightroom comes in as orange	フラグはラベルの色です：オレンジ、アプリコット、イエロー、ライム、オリーブ、グリーン、ティール、ネイビー、ブルー、パープル、バイオレット、ピンク、タン、ベージュ、ブラウン、チョコレート。Lightroom の赤のラベルはオレンジとして読み込まれます
+A label has no colour or one of orange, apricot, yellow, lime, olive, green, teal, navy, blue, purple, violet, pink, tan, beige, brown, chocolate. A red label of Lightroom comes in as orange	ラベルは色なし、またはオレンジ、アプリコット、イエロー、ライム、オリーブ、グリーン、ティール、ネイビー、ブルー、パープル、バイオレット、ピンク、タン、ベージュ、ブラウン、チョコレートのいずれかです。Lightroom の赤のラベルはオレンジとして読み込まれます
 Flag apricot	フラグ：アプリコット
 Flag beige	フラグ：ベージュ
 Flag blue	フラグ：ブルー
@@ -2309,7 +2338,7 @@ Focus Point	フォーカスポイント
 Focus Width	フォーカス幅
 Focus peaking	フォーカスピーキング
 Fog	フォグ
-Fog Color	フォグのカラー
+Fog Colour	フォグのカラー
 Fog begins at	フォグの開始深度
 Foldback	フォールドバック
 Folder	フォルダ
@@ -2428,6 +2457,7 @@ Full	フル
 Full (0–255)	フル（0–255）
 Full intensity at	最大強度の距離
 Full range	フルレンジ
+Full resolution	フル解像度
 Full screen	フルスクリーン
 Full waveform	フル波形
 Fullness	ふっくら
@@ -2471,7 +2501,7 @@ Glare	グレア
 Glitch	グリッチ
 Global	グローバル
 Glow	発光
-Glow Color	グローのカラー
+Glow Colour	グローのカラー
 Glow Radius	グローの半径
 Glow Strength	グローの強さ
 Go	移動
@@ -2541,7 +2571,7 @@ Grid	グリッド
 Grid Warp	グリッドワープ
 Grid {fps} of {rate} fps	グリッド {fps}/{rate} fps
 Grit	ざらつき
-Ground Color	地面のカラー
+Ground Colour	地面のカラー
 Group	グループ
 Group fader	グループフェーダー
 Group heard	グループ可聴
@@ -2650,7 +2680,7 @@ Highest in 5 s	5 秒間の最大
 Highest quality	最高品質
 Highlight	ハイライト
 Highlight Boost	ハイライトブースト
-Highlight Color	ハイライトのカラー
+Highlight Colour	ハイライトのカラー
 Highlight Recovery	ハイライトの回復
 Highlight Threshold	ハイライトしきい値
 Highlight Tone	ハイライトの色調
@@ -2679,7 +2709,7 @@ Hooks are off: switch them on in Settings, Connections	フックはオフです�
 Hooks were switched off	フックがオフにされました
 Hop	ホップ
 Horizon	地平線
-Horizon Color	地平線のカラー
+Horizon Colour	地平線のカラー
 Horizontal	水平
 Horizontal by	水平方向の基準
 Horizontal wipe	水平ワイプ
@@ -2699,6 +2729,7 @@ Hysteresis	ヒステリシス
 IMF master (a folder)	IMFマスター（フォルダ）
 IMF master, JPEG 2000 lossless	IMFマスター、JPEG 2000ロスレス
 IMF master, ProRes 422 HQ	IMFマスター、ProRes 422 HQ
+IMSC 1.1	IMSC 1.1
 ISO is a number or a range, such as 800 or 800-3200	ISOは800や800-3200のような数値または範囲です
 Icon	アイコン
 Identifier	識別子
@@ -2724,6 +2755,7 @@ Images have no sound	画像には音声がありません
 Immersive video	イマーシブビデオ
 Impact	インパクト
 Import	読み込み
+Import AMF	AMFを読み込む
 Import CDL	CDLを読み込む
 Import LUT	LUTを読み込む
 Import as one clip	1つのクリップとして読み込む
@@ -2776,11 +2808,11 @@ Information	情報
 Ingest presets	取り込みプリセット
 Inherit	継承
 Ink	インク
-Ink Color	インクのカラー
+Ink Colour	インクのカラー
 Inner Radius	内側の半径
 Inner Shadow	シャドウ（内側）
 Inner Shadow Blur	内シャドウのブラー
-Inner Shadow Color	内シャドウのカラー
+Inner Shadow Colour	内シャドウのカラー
 Inner Shadow Offset	内シャドウのずれ
 Inner shadow	シャドウ（内側）
 Input	入力
@@ -2973,6 +3005,7 @@ It is neither a table of Discreet nor of Houdini	Discreet と Houdini のどち�
 It is neither a title nor a generator	タイトルでもジェネレーターでもありません
 It is no .cube LUT: it does not say its size	.cube LUTではありません。サイズが記載されていません
 It is no AAF	AAF ではありません
+It is no ACES Metadata File	ACESメタデータファイルではありません
 It is no Audio Unit	Audio Unit ではありません
 It is no Audio Unit or VST3 plug-in	Audio UnitまたはVST3プラグインではありません
 It is no CLF file: it has no list of processes	CLFファイルではありません。処理リストがありません
@@ -2982,6 +3015,7 @@ It is no ICC profile	ICC プロファイルではありません
 It is no Nuke vector field (.vf)	Nuke ベクトルフィールド（.vf）ではありません
 It is no OpenColorIO configuration	OpenColorIO の設定ではありません
 It is no OpenFX bundle: OfxGetNumberOfPlugins or OfxGetPlugin is missing	OpenFXバンドルではありません：OfxGetNumberOfPluginsまたはOfxGetPluginがありません
+It is no SCC file	SCC ファイルではありません
 It is no Truelight cube (.cub)	Truelight キューブ（.cub）ではありません
 It is no VST3 preset	VST3プリセットではありません
 It is no animation with texts or colours of its own	独自のテキストや色を持つアニメーションではありません
@@ -3219,6 +3253,7 @@ Its white ({0}) does not lie above its black ({1})	ホワイトレベル（{0}�
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	{1}:{2}ピクセルの{0}列が幅に合いませんでした：{3}列になりました
 JPEG 2000 (J2C)	JPEG 2000（J2C）
 JPEG 2000 depth	JPEG 2000のビット深度
+Stop if something is missing	不足があれば停止
 JPEG 2000 is written in 8, 10, 12 or 16 bits, not {0}	JPEG 2000は8、10、12、16ビットで書き込まれます（{0}ビットは不可）
 JPEG Damage	JPEG破損
 Japanese	日本語
@@ -3229,6 +3264,7 @@ Job	ジョブ
 Jobs	ジョブ
 Jog	ジョグ
 Join	角の形状
+Join the group	グループに入れる
 Join through edit	スルー編集を結合
 Joins	前と結合
 Judge quality	画質を評価
@@ -3241,7 +3277,7 @@ Kai Script	楷書
 Kaleidoscope	万華鏡
 Karaoke	カラオケ
 Keep Brightness	明るさを維持
-Keep HDR zones as preset	HDR ゾーンをプリセットとして保持
+Keep zones as preset	ゾーンをプリセットとして保持
 Keep Its Brightness	前景の明るさを保持
 Keep Shadows	影を保持
 Keep Texture	質感を保持
@@ -3268,7 +3304,7 @@ Kept beside it	併用
 Kept for {name}	{name}用に保存しました
 Kept from others	ほかの人からロック中
 Key	キー
-Key Color	キーカラー
+Key Colour	キーカラー
 Key blur	キーブラー
 Key combine	キー結合
 Key gain	キーゲイン
@@ -3321,6 +3357,7 @@ LUT folders	LUTフォルダ
 LUT input	LUT入力
 LUT intensity	LUTの強度
 LUT is missing: {name}	LUTが見つかりません：{name}
+Network is missing: {name}	ネットワークが見つかりません：{name}
 LUT mix	LUTミックス
 LUT of the viewer	ビューアLUT
 LUT output	LUT出力
@@ -3413,7 +3450,9 @@ Light 1	ライト1
 Light 2	ライト2
 Light 3	ライト3
 Light Angle	光の角度
-Light Color	ライトのカラー
+Light Colour	ライトのカラー
+Light Colour	亮部颜色	明部の色
+Light Colour	光线颜色	ライトの色
 Light From	発光しきい値
 Light From Everywhere	環境光
 Light From: Right, Above	光源方向：右、上
@@ -3449,7 +3488,7 @@ Line	線
 Line Balance	行長の均等化
 Line Breaking	改行規則
 Line Caption	行ごとのキャプション
-Line Color	線のカラー
+Line Colour	線のカラー
 Line Jitter	ラインジッター
 Line Spacing	行間
 Line Width	線幅
@@ -3516,8 +3555,8 @@ Linked with	リンク先
 Links and AppleScript	リンクとAppleScript
 Links are off	リンクはオフです
 Links go in a circle: {0}	リンクが循環しています：{0}
-Lip Color	リップのカラー
-Lip Color Amount	リップの量
+Lip Colour	リップのカラー
+Lip Colour Amount	リップの量
 List	リスト
 Listen	モニター
 Listen from here	ここから試聴
@@ -3719,7 +3758,8 @@ Match	マッチ
 Match EQ	マッチEQ
 Match Loudness	ラウドネスを合わせる
 Match Surroundings	周囲に合わせる
-Match color chart	カラーチャートに合わせる
+Match colour chart	カラーチャートに合わせる
+Match colour chart as shown	表示どおりにカラーチャートに合わせる
 Match frame	マッチフレーム
 Match grade	グレードをマッチ
 Match reference	参照に合わせる
@@ -3803,7 +3843,7 @@ Middle	中間
 Middle Picture	中央の画像
 Middle greys	中間グレー
 Midtone	ミッドトーン
-Midtone detail	ミッドトーンディテール
+Midtone detail	中間調ディテール
 Midtones	ミッドトーン
 Midtones Only	ミッドトーンのみ
 Minimal	ミニマル
@@ -3945,6 +3985,55 @@ Neither sound nor picture could be measured	音声も映像も測定できませ
 Neon	ネオン
 Neon Night	ネオンナイト
 Network	ネットワーク
+Networks	ネットワーク
+SCC	SCC
+Scenarist closed captions	Scenarist クローズドキャプション
+Subtitles of the file	ファイル内の字幕を取り出す
+The pictures cannot take closed captions	この映像にはクローズドキャプションを入れられません
+The recording holds no subtitles	素材に字幕が含まれていません
+The subtitle at {0} is too long for STL	{0} の字幕は STL には長すぎます
+There are no subtitles to write	書き出す字幕がありません
+There are too many subtitles for STL	字幕が多すぎて STL に収まりません
+The ACES Metadata File says nothing of a picture	ACESメタデータファイルに映像の記述がありません
+The clip shows no recording: an ACES Metadata File is of one	クリップに収録素材がありません。ACESメタデータファイルは収録素材のためのものです
+The saturation of a correction has to be a number of at least 0	補正の彩度は0以上の数値でなければなりません
+This table is no look of ACES	このテーブルはACESのルックではありません
+Where the sky is	空の場所
+Noise of photos	写真のノイズ
+Noise of film	動画のノイズ
+It is not on this Mac	この Mac にありません
+captions that come later: there is no time to send them before	遅れて表示される字幕：事前に送る時間がありません
+captions too short to be sent	短すぎて送れない字幕
+codes that are none	無効なコード
+iTT	iTT
+letters that closed captions do not have	クローズドキャプションにない文字
+letters that the STL table does not have	STL の文字表にない文字
+lines of a caption from the fifth on	字幕の 5 行目以降
+lines of more than 32 letters: broken	32 文字を超える行：折り返し
+lines of more than 36 letters: teletext cuts them	36 文字を超える行：文字放送では切れます
+lines without a time code	タイムコードのない行
+subtitle tracks from the third on (closed captions hold two)	3 つ目以降の字幕トラック（クローズドキャプションは 2 つまで）
+time codes are those of the timeline	タイムコードはタイムラインのものとして読み取り
+times: written in 25 frames a second	時間：毎秒 25 フレームで書き出し
+{0} comes with Pounce	{0} は Pounce に付属しています
+{0} does not run on this Mac	{0} はこの Mac では動作しません
+The package is damaged	パッケージが破損しています
+The package has no licence	パッケージにライセンスがありません
+The package was changed after it was made: get it again	パッケージは作成後に変更されています。入手し直してください
+The package is for something that this version does not have	パッケージの用途がこのバージョンにはありません
+The package has no proper name	パッケージに正しい名前がありません
+This version does not read the package	このバージョンではパッケージを読み込めません
+This is no package of a network	これはネットワークのパッケージではありません
+Damaged	破損
+Neural	AI
+Nothing is downloaded: a network comes as a file	何もダウンロードしません。ネットワークはファイルで追加します
+Pounce's own stands in for it	代わりに Pounce 付属のものを使用
+{0} of a correction has to be three numbers	補正の{0}は3つの数値でなければなりません
+{name} is in the library	{name} をライブラリに追加しました
+Install a network…	ネットワークをインストール…
+Use {name} in this project	このプロジェクトで {name} を使用
+Not on this Mac	この Mac にありません
+Does not run here	ここでは動作しません
 Neutral	ニュートラル
 Neutral accent	ニュートラル色
 Neutral print	ニュートラルプリント
@@ -4045,7 +4134,7 @@ No clip with camera footage here	ここには撮影素材のクリップがあ�
 No clips on the video tracks	ビデオトラックにクリップがありません
 No code	タイムコードなし
 No codestream	コードストリームがありません
-No color chart is found in the picture: go to a frame that shows it large	映像にカラーチャートが見つかりません。チャートが大きく写っているフレームに移動してください
+No colour chart is found in the picture: go to a frame that shows it large	映像にカラーチャートが見つかりません。チャートが大きく写っているフレームに移動してください
 No comments · write one below	コメントなし · 下に入力
 No cue of ADR at the playhead or after it	再生ヘッドの位置以降にADRキューがありません
 No cuts were given	カットが指定されていません
@@ -4539,7 +4628,7 @@ On opening	開くとき
 On other tracks: {n}	別のトラックへ：{n}
 On paper	紙の地色
 On straight colour	非乗算カラーに適用
-On the Color page	カラーページのみ
+On the Colour page	カラーページのみ
 On what looks away too	背面にも落とす
 On · exact up to ×{m}	オン · ×{m} まで正確
 On-screen controls	オンスクリーンコントロール
@@ -4614,12 +4703,13 @@ Only in {name}	{name}のみ
 Only marked ranges	マークした範囲のみ
 Only media that moves has a speed	速度があるのは動画メディアだけです
 Only media that moves has frames to retime	リタイムできるフレームがあるのは動画メディアだけです
-Only on the Color page	カラーページのみ
+Only on the Colour page	カラーページのみ
 Only one display is connected	接続されているディスプレイは1台だけです
 Only one project is open	開いているプロジェクトは1つだけです
 Only outlines are painted over	ペイントできるのはアウトラインだけです
 Only pictures are kept on disk	ディスクに保持できるのは画像だけです
-Only presets of your own can be exported	書き出せるのは自分のプリセットだけです
+Only plug-ins of tracks and buses can listen to another track	別のトラックを聞けるのは、トラックとバスのプラグインだけです
+Only presets of your own can be saved to a file	ファイルに保存できるのは自分のプリセットだけです
 Only recorded pictures are upscaled: this is drawn as large as it is shown	アップスケールするのは収録された画像だけです：これは表示サイズで描画されます
 Only roles	指定した役割のみ
 Only the application can record	録音できるのはアプリケーションだけです
@@ -4631,6 +4721,7 @@ Only the person at this Mac begins a recording	収録を開始できるのはこ
 Only the person at this Mac connects assistants	アシスタントを接続できるのはこの Mac の前にいる人だけです
 Only the person at this Mac pairs and removes remote agents	リモートエージェントのペアリングと解除ができるのはこのMacのユーザーだけです
 Only the person at this Mac reviews hooks	フックをレビューできるのはこのMacのユーザーだけです
+Only the person at this Mac tries a hook	フックを試せるのはこのMacのユーザーだけです
 Only the person at this Mac reviews plug-ins	プラグインをレビューできるのは、このMacを使っている人だけです
 Only the person at this Mac reviews programs from elsewhere	外部からのプログラムをレビューできるのは、このMacを使っている人だけです
 Only the person at this Mac reviews recipes	レシピをレビューできるのはこの Mac の前にいる人だけです
@@ -4679,6 +4770,7 @@ Open a timeline to render it	レンダーするにはタイムラインを開い
 Open again	再び開く
 Open all sections	すべてのセクションを開く
 Open angles	アングルを開く
+Open bed and objects (ADM)	ベッドとオブジェクトを開く（ADM）
 Open beside	並べて開く
 Open bin in window	ビンをウインドウで開く
 Open comment again	コメントを再オープン
@@ -4686,7 +4778,7 @@ Open here as well	同時に開いている人
 Open in source viewer	ソースビューアで開く
 Open it	開く
 Open on several computers	複数のコンピュータで開いています
-Open on the Color page	カラーページで開く
+Open on the Colour page	カラーページで開く
 Open project	プロジェクトを開く
 Open projects	開いているプロジェクト
 Open read-only	読み出し専用で開く
@@ -4817,6 +4909,7 @@ Pages in this bar	このバーのページ
 Paint	ペイント
 Paint over mask	マスクをペイント
 Paint over the timeline	タイムライン上に描いて配置
+Paint · hold D: erase · [ ] size · Esc ends	塗る · D を押しながらで消す · [ ] サイズ · Esc で終了
 Pair subtitles	字幕をペアにする
 Palette	パレット
 Palette of the picture	映像のパレット
@@ -4836,7 +4929,7 @@ Panels	パネル
 Panels of this dock	このドックのパネル
 Panned	パンに従う
 Paper	紙
-Paper Color	紙のカラー
+Paper Colour	紙のカラー
 Parade	パレード
 Paragraph	段落
 Paragraph Spacing	段落間隔
@@ -4887,7 +4980,7 @@ Peak {n} nits	ピーク{n} nits
 Peaking	ピーキング
 Peaking colour	ピーキングの色
 Pencil	鉛筆
-Pencil Color	鉛筆のカラー
+Pencil Colour	鉛筆のカラー
 Pentagon	五角形
 People	人物
 Percent	パーセント
@@ -4907,14 +5000,15 @@ Phase correlation {v}	位相相関 {v}
 Phaser	フェイザー
 Phong Material	Phongマテリアル
 Photo	写真
+Photo library	写真ライブラリ
 Photo page	写真ページ
 Photos	写真
 Photos have no timeline and no sound	写真にはタイムラインも音声もありません
 Physical Material	物理マテリアル
 Pick a place in the picture	画面内の位置を選んでください
 Pick black	ブラックポイントを選択
-Pick color from screen	画面から色を取得
 Pick colour	色を取得
+Pick colour from screen	画面から色を取得
 Pick grey	グレーポイントを選択
 Pick subject	被写体を選択
 Pick what is there	ここにあるものを選択
@@ -4934,6 +5028,7 @@ Picture that cannot be decoded	デコードできない映像
 Picture {0} of {1} cannot be read	{1}の画像{0}を読み込めません
 Pictures	画像
 Pictures and edit points move by whole frames	映像と編集点はフレーム単位で動きます
+Pictures not read	読み込めない映像
 Pictures of the timeline in their places	タイムラインの映像が正しい位置にある
 Pictures of {0}	{0}の画像
 Pictures of {name} are missing, replaced, or cannot be read	{name} のフレームが欠落しているか、置き換えられたか、読み込めません
@@ -5099,6 +5194,7 @@ Presets saved to {name}	プリセットを {name} に保存しました
 Press	押す
 Press G to grab a still	G を押してスチルを取り込みます
 Press a row to leave it visible	行を押すと表示したままにします
+Press or paint · [ ] size · Esc ends	クリックか塗る · [ ] サイズ · Esc で終了
 Press the new shortcut · ⌫ removes it · Esc cancels	新しいショートカットを押してください · ⌫ で取り除きます · Esc でキャンセルします
 Press to go to this step · press the step you came from to return	押すとこのステップに移動します · 元のステップを押すと戻ります
 Press to place the playhead, drag to scrub	押して再生ヘッドを配置、ドラッグでスクラブ
@@ -5204,7 +5300,6 @@ Qualifier	クオリファイア
 Qualifier focus	クオリファイアーフォーカス
 Quality	品質
 Quality check	品質チェック
-Quality is of JPEG and HEIC	画質は JPEG と HEIC 用です
 Quarter	1/4
 Question	検索語
 Queue	キュー
@@ -5541,7 +5636,7 @@ Right half	右半分
 Right to both	右を両方へ
 Right to left	右から左
 Ring	リング
-Ring Color	枠のカラー
+Ring Colour	枠のカラー
 Ring Width	枠の幅
 Ripple	波紋
 Ripple change	変更を波及
@@ -5644,6 +5739,7 @@ Sat-sat	彩度-彩度
 Saturation	彩度
 Saturation and brightness	彩度と明るさ
 Save	保存
+Save AMF	AMFを保存
 Save CDL	CDLを保存
 Save a copy	コピーを保存
 Save all as preset	すべてをプリセットとして保存
@@ -5703,6 +5799,7 @@ Scanlines	走査線
 Scatter	散らばり
 Scene	シーン
 Scene Light Levels	シーン光レベル
+Scene written to {name}	シーンを{name}に書き出しました
 Scenes	シーン
 Scope	スコープ
 Scope options	スコープオプション
@@ -5735,13 +5832,13 @@ Search commands and keys	コマンドとキーを検索
 Search projects	プロジェクトを検索
 Search the manual	マニュアルを検索
 Searching files	ファイルを検索中
-Second Color	2番目のカラー
+Second Colour	2番目のカラー
 Second Line Opacity	2行目の不透明度
 Second Line Size	2行目のサイズ
 Second Line Weight (0 = auto)	2行目のウェイト（0 = 自動）
 Second Picture	2番目の映像
 Second Stroke	2番目の線
-Second Stroke Color	2番目の線のカラー
+Second Stroke Colour	2番目の線のカラー
 Second display	2台目のディスプレイ
 Second display window	セカンドディスプレイウインドウ
 Second field	第2フィールド
@@ -5822,6 +5919,7 @@ Sending to {device}	{device}に送信中
 Sends only	センドのみ
 Sensitivity	感度
 Separate axes	軸を分離
+Separate dialogue from the rest	台詞とそれ以外を分離
 Sepia	セピア
 Serif Chapter	明朝チャプター
 Serif Name	明朝ネーム
@@ -5833,7 +5931,7 @@ Set for all {space} clips	すべての{space}クリップに設定済み
 Set in and out first	先にインとアウトを設定してください
 Set in and out first: the marked range is played again and again	先にイン/アウトを設定してください：マークした範囲が繰り返し再生されます
 Set keyframe	キーフレームを設定
-Set of {n}	{n}枚のセット
+Group of {n}	{n}枚のグループ
 Set parameters	パラメーターを設定
 Set still	スチルを設定
 Set up the new job and add it to the queue	新規ジョブを設定してキューに追加します
@@ -5855,7 +5953,7 @@ Shading	シェーディング
 Shadow	シャドウ
 Shadow Blur	シャドウのブラー
 Shadow Catcher	シャドウキャッチャー
-Shadow Color	シャドウのカラー
+Shadow Colour	シャドウのカラー
 Shadow Offset	シャドウのオフセット
 Shadow Only	シャドウのみ
 Shadow Recovery	シャドウの回復
@@ -5963,7 +6061,7 @@ Shuttle	シャトル
 Shuttle back	逆方向シャトル
 Shuttle forward	順方向シャトル
 Side	位置
-Side Color	側面のカラー
+Side Colour	側面のカラー
 Side by side	左右に並べる
 Sidechain	サイドチェーン
 Sides	側面
@@ -6005,7 +6103,7 @@ Skin slice	肌スライス
 Skin softness	肌のソフトネス
 Skip	スキップ
 Sky	空
-Sky Color	空のカラー
+Sky Colour	空のカラー
 Sky Gradient	空のグラデーション
 Sky Replacement	空の置き換え
 Sky picture	空の画像
@@ -6018,6 +6116,7 @@ Slate: roll	スレート：ロール
 Slate: scene	スレート：シーン
 Slate: shot	スレート：ショット
 Slate: take	スレート：テイク
+Slice	スライス
 Slide	スライド
 Slide down	下へスライド
 Slide left	左へスライド
@@ -6083,7 +6182,7 @@ Softness of the Picture	画像のソフトネス
 Softness of the cone	円錐のソフトネス
 Softness outside	外側ソフトネス
 Solid	ソリッド
-Solid Color	単色
+Solid Colour	単色
 Solid Gold	立体ゴールド
 Solid from	ソリッドしきい値
 Solo	ソロ
@@ -6329,9 +6428,9 @@ Stripes	ストライプ
 Strips	フィルムストリップ
 Strobe	ストロボ
 Stroke	線
-Stroke Color	線のカラー
+Stroke Colour	線のカラー
 Stroke Fill	線の塗り
-Stroke Second Color	線の2番目のカラー
+Stroke Second Colour	線の2番目のカラー
 Stroke Width	線の幅
 Structure	構造
 Style	スタイル
@@ -6363,7 +6462,7 @@ Subtitles to titles	字幕をタイトルに変換
 Subtract	減算
 Sum of changes	変更の合計
 Sun	太陽
-Sun Color	太陽のカラー
+Sun Colour	太陽のカラー
 Sun Direction	太陽の方位
 Sun Elevation	太陽の高度
 Sun Size	太陽のサイズ
@@ -6447,7 +6546,7 @@ Tangential 1	接線 1
 Tangential 2	接線 2
 Tape	テープ
 Target	納品先
-Target Color	目標カラー
+Target Colour	目標カラー
 Target Loudness	ターゲットラウドネス
 Target Space	変換先色空間
 Target track	ターゲットトラック
@@ -6489,6 +6588,8 @@ Temporal NR chroma	時間NR クロマ
 Temporal NR frames	時間NR フレーム数
 Temporal NR luma	時間NR ルマ
 Temporal NR motion	時間NR 動き
+Temporal NR range	時間NR 範囲
+Neural NR	AI ノイズ除去
 Test	テスト
 Test Tone	テストトーン
 Test patterns	テストパターン
@@ -6496,7 +6597,7 @@ Test signal	テスト信号
 Tetrahedral	四面体
 Text	テキスト
 Text 3D	3Dテキスト
-Text Color	テキストのカラー
+Text Colour	テキストのカラー
 Text Direction	文字方向
 Text Position	テキストの位置
 Text Shape	テキストシェイプ
@@ -6636,7 +6737,7 @@ The RAW data cannot be decoded	RAWデータをデコードできません
 The RAW picture has another size than it says	RAW画像のサイズが記載と異なります
 The Trash cannot be removed	ゴミ箱は取り除けません
 The Trash is always left out of searches	ゴミ箱は常に検索対象外です
-The Trash is not exported	ゴミ箱は書き出せません
+The Trash is not saved to a file	ゴミ箱はファイルに保存できません
 The Trash shows what was put into it	ゴミ箱には入れたものだけが表示されます
 The Trash stays at the end	ゴミ箱は常に最後です
 The Trash stays where it is	ゴミ箱の位置は変更できません
@@ -6674,6 +6775,8 @@ The audio output {0} is not available	オーディオ出力{0}を使用できま
 The axes have one list of keyframes: Separate axes gives each its own	軸のキーフレームは共通です：「軸を分離」で軸ごとに分けられます
 The axis {0} is neither across nor up and down	軸{0}は水平でも垂直でもありません
 The base is above 1	底は1より大きい値です
+The beds and objects cannot be written	ベッドとオブジェクトを書き出せません
+The beds and objects of {0} cannot be read	{0}のベッドとオブジェクトを読み込めません
 The beginning and the end are longer than the template	開始部分と終了部分がテンプレートより長くなっています
 The beginning and the end are parts of a length	開始と終了は長さの一部です
 The bin cannot be written alone	このビンだけを書き出すことはできません
@@ -7479,6 +7582,7 @@ The sound is damaged	音声が壊れています
 The sound is longer than a day	音声が1日より長いです
 The sound is not whole frames	音声が完全なフレーム単位ではありません
 The sound is too long	音声が長すぎます
+The sound isolation of macOS is not there: dialogue cannot be separated	macOSのサウンド分離がないため、台詞を分離できません
 The sound of another file cannot be written	別のファイルの音声は書き出せません
 The sound of key {0} cannot be read	キー{0}の音を読み込めません
 The sound of the system cannot be recorded	システムの音声を収録できません
@@ -7590,8 +7694,6 @@ The timeline has {a} and this job {b} frames a second: one of a thousand frames 
 The timeline has {n} chapters, the file will not have them: turn Chapters on	タイムラインには{n}個のチャプターがありますが、ファイルには含まれません。「チャプター」をオンにしてください
 The timeline is empty	タイムラインが空です
 The timeline is gone	タイムラインがなくなりました
-The timeline is gone: the recording is kept as a file	タイムラインがなくなったため、録音はファイルとして保存しました
-The timeline is gone; the recording is kept as files	タイムラインがもうありません。収録はファイルとして残されています
 The timeline is no 360 video	タイムラインは360ビデオではありません
 The timeline is no album of photos	タイムラインは写真のアルバムではありません
 The timeline is not in that state of the project	その状態のプロジェクトにはこのタイムラインがありません
@@ -7602,6 +7704,7 @@ The timeline of the job does not exist any more	ジョブのタイムライン�
 The timeline of the job is not there any more	ジョブのタイムラインはもうありません
 The timeline of {a} is delivered at {b}: every frame once, picture and sound 0.1 % faster	{a} fpsのタイムラインを{b} fpsで書き出します：全フレームを1回ずつ、映像と音声は0.1 %速くなります
 The timeline of {a} is delivered at {b}: every frame once, picture and sound 0.1 % slower	{a} fpsのタイムラインを{b} fpsで書き出します：全フレームを1回ずつ、映像と音声は0.1 %遅くなります
+The timeline or the track is gone; the recording is in the media pool	タイムラインまたはトラックがもうありません。収録はメディアプールにあります
 The timelines are nested too deep	タイムラインの入れ子が深すぎます
 The timelines are nested too deeply	タイムラインの入れ子が深すぎます
 The title preset is damaged	タイトルプリセットが破損しています
@@ -7984,7 +8087,7 @@ These clips are of several sources	これらのクリップは複数のソース
 These clips end at different times: extend them one by one	これらのクリップは終了時刻が異なります：1つずつ延長してください
 These clips touch no other clip	これらのクリップは他のクリップに隣接していません
 These edits are at different times: extend them one by one, or without a ripple	これらの編集点は時刻が異なります：1つずつ延長するか、リップルなしで延長してください
-These export settings do not go together	これらの書き出し設定は組み合わせられません
+These render settings do not go together	これらのレンダー設定は両立しません
 These hosts are opened in your browser, and only when you press a button that says so (official LUTs of camera makers):	次のホストは、そのことが書かれたボタンを押したときにのみブラウザで開かれます（カメラメーカーの公式 LUT）：
 These photos are in no album yet	これらの写真はまだどのアルバムにもありません
 These pictures have no alpha channel	これらの画像にはアルファチャンネルがありません
@@ -7997,6 +8100,7 @@ They are on different tracks	異なるトラックにあります
 They are on several tracks: one is translated at a time	複数のトラックにあります：翻訳は一度に1トラックずつです
 They are one timeline	同じタイムラインです
 They are used differently: make them alike first	使われ方が異なります：先にそろえてください
+They are developed differently: both stay	調整が異なるため、両方を残します
 They cannot be merged: {0}	マージできません：{0}
 They show {0} timelines: one name is not enough	{0} 個のタイムラインを表示しています：1つの名前では足りません
 They take too much memory	メモリを使いすぎます
@@ -8004,7 +8108,7 @@ Thickness	太さ
 Thickness of the tube	チューブの太さ
 Things	オブジェクト
 Third Stroke	3番目の線
-Third Stroke Color	3番目の線のカラー
+Third Stroke Colour	3番目の線のカラー
 Thirds	三分割
 This	この操作
 This CDL has no inverse	この CDL には逆変換がありません
@@ -8020,6 +8124,7 @@ This Mac has no encoder for {0}	このMacには{0}のエンコーダがありま
 This bin is empty	このビンは空です
 This clip	このクリップ
 This clip has no takes	このクリップにはテイクがありません
+This clip is not shown by the rendering of Pounce: use Match colour chart	このクリップはPounceのレンダリングで表示されていません：「カラーチャートに合わせる」を使ってください
 This control was not set by the person at this Mac	このコントロールは、このMacのユーザーが設定したものではありません
 This does not pass the frame	これはフレームを通過しません
 This edit is not possible here	ここではこの編集はできません
@@ -8152,7 +8257,7 @@ Timelines lie too deep in each other	タイムラインの入れ子が深すぎ�
 Timer	タイマー
 Times used	使用回数
 Tint	色合
-Tint Color	色付けのカラー
+Tint Colour	色付けのカラー
 Title	タイトル
 Title and the like	タイトルなど
 Title style	タイトルスタイル
@@ -8191,7 +8296,7 @@ Tools of the timeline	タイムラインツール
 Top	上
 Top 1	上辺 1
 Top 2	上辺 2
-Top Color	上部のカラー
+Top Colour	上部のカラー
 Top Left	左上
 Top Right	右上
 Top bar	上部バー
@@ -8642,7 +8747,7 @@ Without this node	このノードなし
 Without {name}	{name}なし
 Without {n} kinds of things (missing media, LUT files, pictures of stills, fonts)	{n}種類のものを除く（見つからないメディア、LUTファイル、スチルの画像、フォント）
 Word	単語
-Word Color	単語のカラー
+Word Colour	単語のカラー
 Word by word	1語ずつ
 Word impact	単語ごとにインパクト
 Word pop	単語ごとにポップ
@@ -8672,6 +8777,7 @@ Write On	ライトオン
 Write a script first	先にスクリプトを書いてください
 Write a title	タイトルを入力します
 Write automation	オートメーションを書き込む
+Write bed and objects (ADM)…	ベッドとオブジェクトを書き出す（ADM）…
 Write files	ファイルを書き出す
 Write sound fields as AmbiX…	音場をAmbiXで書き出す…
 Write sound fields for 5.1.4…	音場を5.1.4用に書き出す…
@@ -8798,6 +8904,7 @@ animations of letters	文字アニメーション
 another track is soloed	別のトラックがソロです
 app_info says what this Mac can do.	app_info でこのMacでできることを確認できます。
 apply	適用
+artist	作成者
 as far as the controls reach	コントロールの限界まで
 as the parameter	パラメーターと同じ
 ascending	昇順
@@ -8945,6 +9052,7 @@ container says video range	コンテナの表記はビデオレンジ
 container says {0} range, the stream {1} range (stream used)	コンテナの表記は{0}レンジ、ストリームは{1}レンジ（ストリームを使用）
 contains	を含む
 copy	コピー
+copyright	著作権表示
 counter of identities	IDのカウンター
 covers {n} · {t}	{n}を覆う · {t}
 create	作成
@@ -9072,6 +9180,7 @@ first timecode	開始タイムコード
 flips	反転
 following	追従中
 follows {path}	{path}をフォロー中
+format	フォーマット
 frame header	フレームヘッダ
 frame rate	フレームレート
 frame size is odd: the even size below it is used	フレームサイズが奇数：1つ小さい偶数を使用
@@ -9314,6 +9423,7 @@ music	音楽
 muted tracks	ミュートされたトラック
 name	名前
 names of audio tracks	オーディオトラックの名前
+names of files	ファイル名
 names of subtitle tracks	字幕トラックの名前
 nested timelines: only their place is in the list	入れ子のタイムライン：リストには位置のみ
 neutral surfaces {n} %	ニュートラルな面{n} %
@@ -9355,6 +9465,7 @@ on	オン
 one edit	1件の変更
 opacity	不透明度
 opacity keyframes	不透明度のキーフレーム
+opacity of the watermark	透かしの不透明度
 open or close projects	プロジェクトを開く／閉じる
 open timeline	開いているタイムライン
 opening	オープニング
@@ -9404,6 +9515,7 @@ place in the graph	グラフ内の位置
 place of a node	ノードの位置
 place of its transition	トランジションの位置
 place of the caption style: moved to where margins can put it	字幕スタイルの位置：マージンで配置できる位置に移動
+place of the watermark	透かしの位置
 placement of transitions on the cut	カット上のトランジションの配置
 plays the animation before it at another speed, from a moment on	それまでのアニメーションを、ある時点から別の速度で再生します
 points of a curve were impossible	カーブのポイントがあり得ない値でした
@@ -9418,6 +9530,7 @@ prompter text	プロンプターのテキスト
 proxy's path	プロキシのパス
 published parameter	公開パラメーター
 px/frame	px/フレーム
+quality	品質
 range	範囲
 rating	レーティング
 reached to {0}, it ends at the limit of a timeline	{0}まで続いていたため、タイムラインの上限で終わるようにしました
@@ -9427,7 +9540,7 @@ record the microphone	マイクで録音する
 recorded tracks of multicam clips: the first one is written	マルチカムクリップの収録トラック：最初のもののみ書き出し
 reel	リール
 reference white	リファレンスホワイト
-regions not measured in percent	パーセントで指定されていないリージョン
+regions not measured in percent, cells or pixels	パーセント、セル、ピクセルのいずれでも指定されていないリージョン
 remove	取り除く
 removed	取り除き
 rename	名前を変更
@@ -9481,6 +9594,8 @@ shaky	手ぶれ
 shape of pixels	ピクセルの形
 shapes of an unknown kind	不明な種類のシェイプ
 shapes that cannot be drawn were left out	描画できないシェイプを除外しました
+sharpening	シャープ
+sharpness	シャープネス
 short shot	短いショット
 showed angle {0}, the last one is {1}	アングル{0}を表示していましたが、最後のアングルは{1}です
 showed take {0} of {1}, it shows the first	{1}個中{0}番目のテイクを表示していましたが、最初のテイクを表示します
@@ -9489,11 +9604,13 @@ shown twice	重複表示
 silence	無音
 silenced	ミュート中
 size	サイズ
+size of the watermark	透かしのサイズ
 slide	スライド
 slip	スリップ
 smoothed speed changes: read as straight pieces	滑らかな速度変更：直線の区間として読み込み
 soloed	ソロ中
 soloed tracks	ソロのトラック
+some files are no second copy: they are the original or the other copy under another name	一部のファイルは2つ目のコピーではなく、別名の元ファイルまたはもう一方のコピーです
 sound	音声
 sound alone was asked for	音声のみが要求されました
 sound clips of nested timelines that have no sound	音声のない入れ子のタイムラインの音声クリップ
@@ -9551,10 +9668,12 @@ text encoding	テキストエンコーディング
 text on a path	パス上のテキスト
 text with several styles: the first one is used for all of it	複数のスタイルを持つテキスト：全体に最初のスタイルを使用
 the GP-Log grey point depends on the firmware	GP-Log のグレーポイントはファームウェアによって異なります
+the MXF descriptor says the levels of video range, the stream full range	MXFディスクリプターはビデオレンジのレベルを示し、ストリームはフルレンジとされています
 the caches are on it	キャッシュがあります
 the clip holds light up to {n} × white: {d} of what is bright in it	クリップには白の{n}倍までの明るさがあります：明部の{d}
 the clip is disabled	クリップが無効です
 the colour space of its JP2 header ({0})	JP2 ヘッダの色空間（{0}）
+the copies lie on the disk that they were made from and are gone when it is erased	コピーはコピー元と同じディスク上にあり、ディスクを消去すると失われます
 the disk does not answer	ディスクが応答しません
 the disk is full	ディスクがいっぱいです
 the disk is read-only	ディスクは読み出し専用です
@@ -9581,6 +9700,7 @@ the list states no frame rate	リストにフレームレートの記載なし
 new files in {folder}, which agents have not been given	{folder} への新しいファイル（このフォルダはエージェントにまだ許可されていません）
 sound without timecode: the list does not say which part of it is heard, it plays from its beginning	タイムコードのない音声：どの部分かリストに記載がないため、先頭から再生します
 a source counts its frames otherwise than the list	リストとは異なるフレームの数え方をするソース
+the grade of a group: written as the clip's own	グループのグレード：クリップ自身のグレードとして書き出し
 the lock of {name} is taken off: anybody can read it then	{name} のロックが外れます：その後は誰でも読み取れます
 the log states no frame rate	ログにフレームレートの記載なし
 the media at the stated path is not the recording the document describes: it is used	記載パスのメディアはドキュメントが示す収録と異なります：そのまま使用
@@ -9715,10 +9835,12 @@ wanders around the value in waves of several sizes	大きさの異なる波で�
 was linked to another timeline, it is linked here only	別のタイムラインにリンクされていたため、このタイムライン内でのみリンクしました
 was turned by {0} degrees by hand, and is as its file says	手動で{0}度回転していましたが、ファイルの指定どおりにしました
 was turned by {0} degrees, it is not turned	{0}度回転していましたが、回転なしにしました
+watermark	透かし
 waveform	波形
 what a gate or compressor listens to	ゲートやコンプレッサーのサイドチェーン入力
 what a track ducks under	トラックのダッキングの基準
 what it follows was impossible	追従対象があり得ない値でした
+what its photos are no larger than had sizes that there are not; they went	写真のサイズ上限に存在しないサイズがあったため、取り除きました
 what keyframes do with trims	トリム時のキーフレームの動作
 what was measured of its sound was none, it is measured again	音声の測定結果が無効だったため、測定し直します
 when playback stops	再生停止時
@@ -9758,6 +9880,7 @@ zoom	ズーム
 {0} and {1} are both sound of the same pictures: an angle has one track of sound; unlink one first	{0}と{1}はどちらも同じ映像の音声です：1つのアングルの音声トラックは1つです。先に一方のリンクを解除してください
 {0} and {1} are linked to each other	{0}と{1}は互いにリンクされています
 {0} and {1} are locked: unlock one of them	{0}と{1}はロックされています：どちらかのロックを解除してください
+{0} and {1} are on one disk: both copies are gone when it fails	{0}と{1}は同じディスク上にあります。故障すると両方のコピーが失われます
 {0} and {1} are one place: a second copy needs a folder of its own	{0}と{1}は同じ場所です。2つ目のコピーには別のフォルダが必要です
 {0} and {1} do not go together	{0} と {1} は組み合わせられません
 {0} and {1} were recorded at the same time: they need angles of their own	{0} と {1} は同時に収録されています：それぞれ別のアングルが必要です
@@ -9804,6 +9927,15 @@ zoom	ズーム
 {0} cannot be run	{0}を実行できません
 {0} cannot be set here	{0} はここでは設定できません
 {0} cannot be started	{0} を起動できません
+{0} cannot be taken apart	{0}は分離できません
+{0} is not on the timeline any more	{0}はタイムラインにもうありません
+The clips are not on the timeline any more	クリップはタイムラインにもうありません
+The timeline was deleted meanwhile	タイムラインは処理中に削除されました
+Not on the timeline any more, and not separated: {0}	タイムラインにもうないため分離していません：{0}
+The clips kept changing and were not separated: try again when they stay as they are	クリップが変更され続けたため分離していません。変更が終わってからもう一度お試しください
+The fade at the beginning of {0} is too long for one side: separate the clips on both sides together	{0}の先頭のフェードは片側だけには長すぎます。両側のクリップを一緒に分離してください
+Two clips fade into the short one between them: separate all three together	2つのクリップが間の短いクリップにフェードしています。3つを一緒に分離してください
+{0} was changed meanwhile and was not bounced: bounce it again	{0}は処理中に変更されたためバウンスしていません。もう一度バウンスしてください
 {0} cannot be the name of a bus	{0}はバスの名前に使えません
 {0} cannot be the name of a field: letters, digits and _ only, a letter first	{0}はフィールド名に使えません。英字、数字、_のみで、先頭は英字にしてください
 {0} cannot be the name of a file	{0} はファイル名にできません
@@ -9876,6 +10008,7 @@ zoom	ズーム
 {0} has no angle {1}	{0} にアングル {1} はありません
 {0} has no array	{0}に配列がありません
 {0} has no audio stream {1}	{0}にオーディオストリーム{1}はありません
+{0} has no beds and objects	{0}にはベッドもオブジェクトもありません
 {0} has no camera	{0} にはカメラがありません
 {0} has no channels that make a picture	{0}には画像を構成するチャンネルがありません
 {0} has no chapters	{0}にはチャプターがありません
@@ -10230,6 +10363,9 @@ zoom	ズーム
 {0} is the unsaved work of {1}: it is given up with their word only	{0}は{1}の未保存の作業です。本人の同意がある場合にのみ破棄できます
 {0} is there already	{0} はすでにあります
 {0} is too large	{0}は大きすぎます
+{0} is a project of {1}: export its timeline there ({2}), and import that	{0} は {1} のプロジェクトです：そちらでタイムラインを書き出し（{2}）、そのファイルを読み込んでください
+{0} is a document of Affinity: export it there as PSD (with its layers) or PDF, and import that	{0} は Affinity の書類です：そちらで PSD（レイヤー付き）か PDF に書き出し、そのファイルを読み込んでください
+{0} is DTS sound, which is not decoded: make WAV or FLAC of it, and import that	{0} は DTS 音声で、デコードできません：WAV か FLAC に変換してから読み込んでください
 {0} is too long	{0} が長すぎます
 {0} is too short to be matched to	{0}は短すぎて合わせる基準にできません
 {0} is unknown	{0}は不明です
@@ -10249,6 +10385,7 @@ zoom	ズーム
 {0} lies on {1}, which is locked	{0}はロックされている{1}にあります
 {0} lies outside of the folder of the configuration	{0} は設定ファイルのフォルダの外にあります
 {0} lies under a part of it and {1} over another	{0} は一部の下にあり、{1} は別の部分の上にあります
+{0} listens to {1} already	{0}はすでに{1}を聞いています
 {0} lists no file	{0}にファイルが記載されていません
 {0} looks of its characters were impossible, they are gone	文字のスタイル{0}件があり得ない値だったため、取り除きました
 {0} more of the same kind	同じ種類が他に{0}件
@@ -10380,6 +10517,9 @@ zoom	ズーム
 {1} has the project open	{1} がプロジェクトを開いています
 {1} has the project open since {3}	{1} が {3} からプロジェクトを開いています
 {1} is a 360 picture itself	{1} 自体が 360 度映像です
+{1}: its lens distortion draws it out without an end, so it has no edge to align. Use less of it	{1}：レンズ歪みで映像が際限なく伸び、揃える端がありません。歪みを小さくしてください
+{1}: its corner pin shows nothing of it, so there is nothing to align	{1}：コーナーピンにより何も表示されず、揃えるものがありません
+The corner pin of {0} has keyframes: put the playhead inside of it, where it gets one	{0} のコーナーピンにはキーフレームがあります：再生ヘッドをクリップ内に置くと、そこに追加されます
 {1} is cropped away: nothing of it is seen to align	{1}はすべてクロップされています：揃える対象が見えません
 {1}: its position follows an expression and cannot be moved there: change the expression first	{1}：位置は式に従っているため、そこへ移動できません。先に式を変更してください
 {1} is moved out of its own frame: nothing of it is seen to align	{1}は自身のフレームの外にあります：揃える対象が見えません
@@ -10576,6 +10716,8 @@ zoom	ズーム
 {n} more	他{n}件
 {n} multicam clips made, {m} items by themselves	マルチカムクリップを{n}個作成、{m}個は単独
 {n} new pictures lie beside a sequence: {names}	連番画像の横に新しい画像が{n}枚あります：{names}
+{n} effects are made with Pounce's own network, the chosen one is not on this Mac: {names}	選択したネットワークがこの Mac にないため、{n}個のエフェクトに Pounce 付属のものを使用：{names}
+{n} effects are not known to this version of Pounce and are left out: {names}	このバージョンの Pounce が認識できないエフェクト{n}個は適用されません：{names}
 {n} nodes	{n}個のノード
 {n} numbered stills from {name} on came one by one	{name} 以降の連番スチル {n} 枚が1枚ずつ読み込まれました
 {n} of 100	{n}/100
@@ -10722,21 +10864,20 @@ At least {n} stars	星 {n} 以上
 By ISO	ISO 順
 By lens	レンズ順
 By name	名前順
-By stars	星の数順
 Camera only	カメラ情報のみ
 Delete	削除
 Edited	調整済み
 Edited photo	調整済みの写真
-Export photos once: then this writes them again	まず写真を一度書き出すと、次からこれで同じ書き出しを繰り返せます
-Export {n} photos…	{n} 枚の写真を書き出す…
+Render photos once: then this writes them again	まず写真を一度レンダーすると、次からこれで同じように書き出せます
+Render {n} photos…	{n} 枚の写真をレンダー…
 Find the same: {what}	同じものを検索：{what}
-Fold sets	セットをたたむ
+Fold groups	グループをたたむ
 For printing, 16 bit	印刷用、16 ビット
 For the web, 2048 px	Web 用、2048 px
 From the camera	カメラの情報
 Full size	元のサイズ
-In a set	セット内
-In no set	セット外
+In a group	グループ内
+In no group	グループ外
 Long side {n}	長辺 {n}
 Masks	マスク
 Name of the preset	プリセットの名前
@@ -10748,17 +10889,16 @@ No photos in this album	このアルバムに写真はありません
 Not edited	未調整
 Not rejected	不採用以外
 Own settings	独自の設定
-Photos in its set	セット内の写真数
+Photos in its group	グループ内の写真数
 Read sidecar files	サイドカーファイルを読み込む
 Sharpen for	シャープの対象
 Small, 1200 px	小、1200 px
 Smart album {n}	スマートアルバム {n}
-Stars	星
 Taken	撮影日時
 That of the project	プロジェクトと同じ
 The other way round	逆順
-There is no photo before this one	この前に写真はありません
-Unfold sets	セットを開く
+There is no photo before it	この前に写真はありません
+Unfold groups	グループを開く
 Write sidecar files	サイドカーファイルを書き込む
 {n} photos	{n} 枚の写真
 {n} photos in {folder}	{folder} に {n} 枚の写真
@@ -10777,7 +10917,7 @@ No sidecar file lies beside these photos	これらの写真の横にサイドカ
 A preset is called {0} already	{0} という名前のプリセットがすでにあります
 Import photos	写真を読み込む
 Add mask	マスクを追加
-Amount of the look	ルックの強さ
+Look amount	ルックの強さ
 Aqua	水色
 Blue and yellow edges	青と黄の縁
 Cloudy	曇り
@@ -10800,11 +10940,17 @@ Subject	被写体
 Tungsten	白熱灯
 Upright	直立補正
 What is changed	調整する内容
+What was recorded is kept, but the input device has stopped	収録した内容は保存されていますが、入力デバイスが停止しました
+What was recorded is kept, but the recording has ended	収録した内容は保存されていますが、収録は途中で終了しました
 Whole photo	写真全体
 Whites	白レベル
 Blacks	黒レベル
 Purple slice	パープルスライス
 Purple softness	パープルの柔らかさ
+Keep white and black	白と黒を保持
+Even slices	均一なスライス
+Keep hue	色相を保つ
+Spare skin	肌色を保護
 As in the camera	カメラの見た目
 A composition is kept as a template	合成请存为模板	コンポジションはテンプレートとして保存してください
 Add	相加	加算
@@ -10880,8 +11026,6 @@ Clip	片段名	クリップ名
 Clips	片段数	クリップ数
 Close tab	关闭标签	タブを閉じる
 Clouds	云雾	雲
-Color	纯色	単色
-Color	调色	カラー
 Colour	彩色	カラー
 Colour	色彩	カラー
 Colours	颜色平面	色平面
@@ -10908,6 +11052,7 @@ Cover faces, plates and screens	人脸、车牌、屏幕打码	顔・ナンバ�
 Custom	自定	カスタム
 Cut	硬切	カット
 Damage	损伤	ダメージ
+Dark	深色	ダーク
 Dead Pixels	坏点修复	デッドピクセル補正
 Defocus	散焦	デフォーカス
 Deliver	交付	デリバー
@@ -11019,6 +11164,7 @@ Last	末帧	末尾
 Layer mixer	层混合	レイヤーミキサー
 Layers	图层	レイヤー
 Layout	版式	レイアウト
+Leave	終了
 Left out	未导入	未読み込み
 Length	原长	元の長さ
 Length	时长	長さ
@@ -11031,8 +11177,6 @@ Light	光	光
 Light	光线	光
 Light	打光对象	照らす対象
 Light	灯光强度	ライト強度
-Light Color	亮部颜色	明部の色
-Light Color	光线颜色	ライトの色
 Line	直线	直線
 Line	线条	線
 Line	逐行	行ごと
@@ -11303,6 +11447,7 @@ Warp	变形	ワープ
 Warp	颜色扭曲	カラーワープ
 What	字段	項目
 What	类型	種類
+What is new	新機能
 Window	窗口本身	ウィンドウ自体
 Wipe	划像	ワイプ
 Word	变量	変数
@@ -11342,8 +11487,7 @@ Choose the photo that the stroke is in	ストロークのある写真を選ん�
 Colour range	色の範囲
 Distortion goes from -100 to 100	歪みは -100 から 100 までです
 Drag from the middle to a corner · Esc cancels	中央から角へドラッグ · Esc でキャンセル
-Drag from where it is full to where it ends · Esc cancels	最大の位置から終わる位置へドラッグ · Esc でキャンセル
-Every photo of the set	セットのすべての写真
+Every photo of the group	グループのすべての写真
 Eyebrows	眉
 Facial skin	顔の肌
 Find dust	ほこりを検出
@@ -11358,11 +11502,8 @@ Nothing was repaired yet	まだ何も修復していません
 One person	1 人
 Only where both are	両方が重なる部分のみ
 Paint over it	塗って指定
-Paint over what belongs to it · [ ] size · Esc ends	含める部分を塗る · [ ] サイズ · Esc で終了
-People in the background	背景の人物
 Perspective goes to 45°	遠近は 45° までです
 Press a colour in the photo · Esc cancels	写真の色をクリック · Esc でキャンセル
-Press a spot or paint over it · [ ] size · Esc ends	点をクリックするか塗る · [ ] サイズ · Esc で終了
 Press the person · Esc cancels	人物をクリック · Esc でキャンセル
 Red eye	赤目
 Retouch	レタッチ
@@ -11373,7 +11514,7 @@ The photo is damaged	写真が破損しています
 {n} more masks	ほか {n} 個のマスク
 {n} repaired	{n} か所を修復
 AI noise reduction	AIノイズ除去
-It takes two photos or a set	写真が2枚、またはセットが必要です
+It takes two photos or a group	写真が2枚、またはグループが必要です
 Merge focus	ピントを合成
 Merge photos	写真を合成
 Merge to HDR	HDRに合成
@@ -11384,18 +11525,16 @@ Only camera RAW has noise that can be told apart	ノイズを見分けられる�
 {n} exposures	{n}枚の露出
 {n} exposures of one picture: merge them to HDR	1枚の絵の露出{n}枚：HDRに合成
 {n} merged: {name}	{n}枚を合成：{name}
-Do not reject	除外しない
-No stars	星なし
 Back to the camera's picture	カメラの画像に戻す
 Reset some settings…	一部の設定をリセット…
 Settings of the photo before	前の写真の設定
 Paste settings…	設定をペースト…
-Make one set	1 つの組にする
-Take out of the set	組から外す
-Out of the set, as it looks now	今の見た目のまま組から外す
-Their sets, {n}	組の {n} 枚
+Make one group	1 つのグループにする
+Take out of the group	グループから外す
+Out of the group, as it looks now	今の見た目のままグループから外す
+Their groups, {n}	グループの {n} 枚
 These {n}	この {n} 枚だけ
-Export this photo…	この写真を書き出す…
+Render this photo…	この写真をレンダー…
 Which photos	書き出す写真
 {n} chosen	選択した {n} 枚
 All {n}	すべての {n} 枚
@@ -11406,12 +11545,12 @@ Shadows clipped: {n} %	黒つぶれ: {n} %
 Highlights clipped: {n} %	白飛び: {n} %
 Luminance noise	輝度ノイズ
 Colour noise	カラーノイズ
-Red, cyan edges	赤・シアンの縁
-Blue, yellow edges	青・黄の縁
+Red, cyan	赤・シアン
+Blue, yellow	青・黄
 Vibrance	自然な彩度
 Turn left	左に回転
 Turn right	右に回転
-Corner: keeps the shape · side: changes it · beside it: turns the photo	角: 比率を保つ · 辺: 比率を変える · 外側: 写真を回す
+Corner: same shape · beside: turn	角: 比率そのまま · 外側: 回転
 A photo does not show the same thing	同じものが写っていない写真があります
 AI noise reduction is damaged: install Pounce again	AI ノイズ除去が破損しています。Pounce を再インストールしてください
 No two of these photos overlap	重なり合う写真がありません
@@ -11421,9 +11560,31 @@ These photos were not taken from one place	同じ場所から撮った写真で�
 {0} × {1} is larger than a DNG may be	{0} × {1} は DNG の上限を超えています
 {0} × {1} is more than 4 GB, which a DNG cannot hold	{0} × {1} は 4 GB を超え、DNG に保存できません
 {0} × {1}° is too wide for perspective: choose cylindrical or spherical	{0} × {1}° は透視投影には広すぎます。円筒か球面を選んでください
+Profile amount	プロファイルの強さ
+Draw along what stands or lies, two to four lines · drag an end to move it · ⌫ removes · Esc ends	垂直または水平な縁に沿って線を 2〜4 本引く · 端をドラッグして調整 · ⌫ で削除 · Esc で終了
+Draw lines	線を引く
+Enlarge to twice the size	2 倍に拡大
+Import…	読み込む…
+Pick a colour in the photo	写真から色を取得
+Point colour	ポイントカラー
+There are four lines already: move one, or remove one with ⌫	線はすでに 4 本あります。動かすか、⌫ で 1 本削除してください
+This is no camera profile	これはカメラプロファイルではありません
+The file holds no camera profile	ファイルにカメラプロファイルがありません
+Hair	髪
+Clothes	服
+Keep to edges	輪郭で止める
+Not found in	見つからなかった写真
+Remove all of it	全体を取り除く
+Nothing stands out there as one thing: paint over all of it	そこには一つの物として見分けられるものがありません。全体を塗ってください
+There is not enough around it to fill it: use a smaller brush	周りに埋めるための内容が足りません。小さいブラシを使ってください
+No sky was found in it	空は見つかりませんでした
+Nobody was recognised in it	人物は見つかりませんでした
+Nobody was recognised there	そこに人物は見つかりませんでした
+Nothing stands out from the background in it	背景から際立つものがありません
+No face was found in it that is large enough	十分な大きさの顔が見つかりませんでした
 RAW and JPEG are two photos	RAWとJPEGを別々の写真にする
 Second copies have no sidecar of their own	複製した写真に専用のサイドカーファイルはありません
-{1} was rejected and is not exported	{1} は不採用のため書き出されません
+{1} was rejected and is not rendered	{1} は不採用のためレンダーされません
 Every photo of it was rejected	すべての写真が不採用です
 {0} is the sidecar file of another photo: choose another folder	{0} は別の写真のサイドカーファイルです。別のフォルダを選んでください
 OpenFX plug-ins are programs of other makers. Pounce runs those in the folder of this Mac and in folders that you add. Add only folders you trust: whatever is in them may run, also what comes there later	OpenFXプラグインは他社のプログラムです。PounceはこのMacのフォルダと、追加したフォルダにあるものを実行します。信頼できるフォルダだけを追加してください。後から入れたものも含め、中にあるものは実行される可能性があります
@@ -11472,6 +11633,9 @@ script	スクリプト
 workflow	ワークフロー
 hook	フック
 control	コントロール
+network	ネットワーク
+New versions	新しいバージョン
+Next step	次のステップ
 Opens {path} in the place of this project	このプロジェクトの代わりに{path}を開きます
 Starts a new project in the place of this one	このプロジェクトの代わりに新規プロジェクトを始めます
 Closes this project	このプロジェクトを閉じます
@@ -11499,6 +11663,56 @@ Files run by themselves where {0} would lie: choose another place	{0} の場所�
 Agents have not been given {0}	{0} はエージェントに許可されていません
 The folder of {0} has not been given to agents	{0} のフォルダはエージェントに許可されていません
 Take the folder away in Settings, Plug-ins	フォルダは「設定」の「プラグイン」で取り除いてください
+1 photo	1 枚の写真
+As its group	グループと同じ
+Back to the album	アルバムに戻る
+All photos are here already or left out	すべての写真は取り込み済みか、除外されています
+Choose a folder…	フォルダを選ぶ…
+Choose several photos, or one of a group	写真を数枚、またはグループの 1 枚を選んでください
+Choose where the photos go first	先に写真のコピー先を選んでください
+Contact sheet	コンタクトシート
+Copy photos	写真をコピー
+Copy {n}	{n}をコピー
+Here already	取り込み済み
+In all albums	すべてのアルバムから
+Into the group of {n}	{n} 枚のグループに入れる
+It differs from its group. Press: as the group	グループと異なります。クリックするとグループと同じになります
+It is not there any more	もうありません
+Looking for photos…	写真を探しています…
+Margin	余白
+Mark colours that are lost	失われる色を示す
+None: the printer does it	なし（プリンタに任せる）
+Of these {of} the sharpest: at the eyes {n} % sharper than the middle one	この {of} 枚で最も鮮明：目の部分が中間の写真より {n}% 鮮明
+Of these {of} the sharpest: {n} % sharper than the middle one	この {of} 枚で最も鮮明：中間の写真より {n}% 鮮明
+On a page	1 ページに
+One photo	写真 1 枚
+One group with {name}	{name} と 1 つのグループにする
+Print photos…	写真をプリント…
+Printer profile	プリンタプロファイル
+Printers	プリンタ
+Print…	プリント…
+Save PDF…	PDF を保存…
+Second copy	2 つ目のコピー
+Sharpest	最も鮮明
+Show spots	汚れを目立たせる
+Soft proof	ソフトプルーフ
+The photos stay on the card. Each copy is read back and compared.	写真はカードに残ります。コピーはそれぞれ読み戻して照合します。
+There are no photos on it	写真がありません
+the person at this Mac prints, not an agent's gestures: photo(op=print) writes a PDF	印刷するのはこのMacを使っている人で、エージェントの操作ではできません：photo(op=print) で PDF を書き出せます
+{name} · {n} photos, {new} of them new	{name} · 写真 {n} 枚、うち新規 {new} 枚
+{n} here already	{n} 枚は取り込み済み
+{n} left out	{n} 枚を除外
+{n} · one page	{n} · 1 ページ
+{n} · {p} pages	{n} · {p} ページ
+It takes another photo to make a group	グループにするにはもう 1 枚写真が必要です
+There is no other photo in the group	グループにほかの写真がありません
+The photos and the group are in different albums	写真とグループが別のアルバムにあります
+There is no photo in it, or every one is rejected	写真がないか、すべて不採用です
+The margins leave nothing of the paper	余白が大きすぎて紙に何も入りません
+The printer profile {0} is not there	プリンタプロファイル {0} がありません
+This colour profile cannot be used	このカラープロファイルは使えません
+A profile of {0} inks cannot be used here	{0} 色のインクのプロファイルはここでは使えません
+There is no colour profile of {0}	{0} のカラープロファイルはありません
 write into a folder that agents have not been given	エージェントに許可されていないフォルダに書き込む
 Not in this version	このバージョンにはありません
 {name}: what you have is kept, and not run	{name}：すでにあるものは保持され、実行されません
@@ -11524,3 +11738,417 @@ Goes back to the file: what you have not saved since is given up	ファイルの
 Puts a practice project in the place of this one	このプロジェクトを練習用プロジェクトに置き換えます
 {0} was {1} and is {2} now: not done	{0} は {1} でしたが、現在は {2} です：実行されませんでした
 {0}: not in this version	{0}：このバージョンにはありません
+HDR amount	HDRの強さ
+The profile or the look ends at white: there is no light above it	プロファイルまたはルックは白までです。それより明るい光はありません
+Lens blur	レンズぼかし
+In the photo	写真内の位置
+Press what is to be sharp · Esc ends	くっきりさせる部分をクリック · Escで終了
+{n} blades	{n}枚羽根
+Finding what is near and far	遠近を検出中
+Quality is of JPEG, HEIC and AVIF	画質は JPEG、HEIC、AVIF 用です
+HDR needs more than eight bits: choose HEIC, AVIF, PNG or TIFF	HDR には 8 ビットより多く必要です。HEIC、AVIF、PNG、TIFF を選んでください
+AVIF has no name for {0}: choose sRGB, Display P3, PQ or HLG	AVIF には {0} の名前がありません。sRGB、Display P3、PQ、HLG を選んでください
+HDR goes from 0 to 200 %	HDR は 0〜200 % です
+Lens blur goes from 0 to 100	レンズぼかしは 0〜100 です
+The aperture is round or has 5 to 9 blades	絞りは円形、または羽根5〜9枚です
+Press a place of the photo	写真の一部をクリックしてください
+There is no lens blur yet	レンズぼかしはまだありません
+Choose their folder…	フォルダを選択…
+Import from Lightroom…	Lightroomから読み込む…
+Lightroom is writing {0}: close it and try again	Lightroomが {0} に書き込み中です：終了してからもう一度お試しください
+Make an album with a photo first: the curve of the preset goes by it	先に写真入りのアルバムを作成してください：プリセットのカーブは写真を基準にします
+No Lightroom edits stand beside these photos. In Lightroom, choose Metadata > Save Metadata to Files	これらの写真にLightroomの編集がありません。Lightroomで「メタデータ > メタデータをファイルに保存」を選択してください
+No catalog is open whose photos are elsewhere	写真が別の場所にあるカタログは開かれていません
+Not taken over: {what}	引き継がれなかったもの：{what}
+Nothing of this preset is a setting here	このプリセットに対応する設定はここにありません
+Photos from Lightroom: {n}, with edits: {m}	Lightroomからの写真：{n} 枚、編集あり：{m} 枚
+Photos that are not where the catalog says: {n}	カタログの記録した場所にない写真：{n} 枚
+Photos with their edits from Lightroom: {n}	Lightroomの編集を引き継いだ写真：{n} 枚
+Presets among the saved looks: {n}	保存済みのルックに追加したプリセット：{n}
+Smart collections come without their rules: {what}	スマートコレクションのルールは引き継がれません：{what}
+Take over Lightroom edits	Lightroomの編集を引き継ぐ
+Shoot into an album…	アルバムへ撮影…
+Photos written into {name} come into the album as they are taken	{name}に書き込まれた写真は撮影と同時にアルバムに入ります
+No more photos come from {name}	{name}からの写真の取り込みを終了しました
+The photos of {1} are not where the catalog says	{1} の写真がカタログの記録した場所にありません
+There are no photos in {0}	{0} に写真がありません
+There are no presets in {0}	{0} にプリセットがありません
+Where the photos of the catalog are…	カタログの写真の場所…
+camera profile or look	カメラプロファイルまたはルック
+perspective	遠近補正
+lens corrections by hand	手動のレンズ補正
+healed and cloned places	修復とコピーの箇所
+red eyes	赤目補正
+point colors	ポイントカラー
+camera calibration	カメラキャリブレーション
+lens blur	レンズぼかし
+fine settings of sharpening, noise, grain or grading	シャープ、ノイズ、粒子、グレーディングの詳細設定
+less sharpening than usual	標準より弱いシャープ
+masks of a kind that Pounce does not read	読み取れない種類のマスク
+some settings within masks	マスク内の一部の設定
+that it is mirrored	左右反転
+editing for HDR displays	HDRディスプレイ向けの編集
+white balance and crop of a preset	プリセットのホワイトバランスと切り抜き
+{0} cannot be read: open it in Lightroom, which repairs it	{0} を読み込めません：Lightroomで開くと修復されます
+{0} has more than 20,000 presets	{0} のプリセットは20,000個を超えています
+{0} is no Lightroom catalog	{0} はLightroomカタログではありません
+{0} is no preset of photos	{0} は写真のプリセットではありません
+{what} ({n})	{what}（{n} 枚）
+The edits of this photo cannot be read	この写真の編集を読み込めません
+As the display is set	ディスプレイの設定のまま
+Clear unused cache	使っていないキャッシュを消去
+Everything works	すべて正常です
+Little memory is left, fewer pictures are kept	メモリが残り少ないため、保持する画像を減らしています
+Match the timeline	タイムラインに合わせる
+Pause background work	バックグラウンド処理を一時停止
+Pounce does not look for new versions	Pounceは新しいバージョンを確認しません
+Pounce {v} is there	Pounce {v}が公開されました
+Projects open in older versions too. Settings and presets as they were before {v}:	プロジェクトは古いバージョンでも開けます。{v}より前の設定とプリセット：
+Refresh rate of other displays	ほかのディスプレイのリフレッシュレート
+Refresh rate of {name} matches the timeline	{name} のリフレッシュレートをタイムラインに合わせる
+The graphics processor draws nothing any more. Your work is kept	グラフィックスプロセッサが描画しなくなりました。作業内容は保持されています
+The graphics processor draws nothing any more: save the project and restart the Mac	グラフィックスプロセッサが描画しなくなりました：プロジェクトを保存して Mac を再起動してください
+The output device	出力デバイス
+This Mac	この Mac
+Unsaved changes cannot be kept: {why}	保存されていない変更を保持できません：{why}
+Use the system's output	システムの出力を使用
+{what} does not answer, playing without sound	{what}が応答しないため、音声なしで再生しています
+{what} is disconnected	{what}が切断されています
+{what} is full	{what}がいっぱいです
+{what} waits for a decoder	{what}がデコーダを待っています
+Seen in its pictures	映像に写っているもの
+Seen in the pictures	映像の内容
+No text and nothing known in its pictures	映像に文字も既知の物体もありません
+Text and things in the source	ソースの文字と物体
+Import from photo library…	写真ライブラリから読み込む…
+Find text and things	文字と物体を検索
+The photo library is the person's: they pick from it themselves	写真ライブラリは使用者本人のものです。本人だけが選べます
+{n} could not be read from the photo library	写真ライブラリから{n}件を読み込めませんでした
+{n} texts and things found	文字と物体が{n}件見つかりました
+Clap of the slate	カチンコの音
+Takes of a line	同じ台詞のテイク
+Nothing is said twice in them	二度話されている内容はありません
+said as the line is	台詞どおり
+{x} words differ	{x}語が異なる
+stops before the end	最後まで言っていない
+begins again: {x}	言い直し：{x}
+says {x}	「{x}」と言う
+stops for {x} s	{x}秒止まる
+eyes closed, {x} %	目を閉じている {x} %
+less sharp, {x} %	ピントが甘い {x} %
+Light	浅色	ライト
+Look for new versions	新しいバージョンを確認
+Looked on {date}. At most once a week	{date}に確認しました。確認は週に1回までです
+looks elsewhere, {x} %	視線が外れる {x} %
+Looks for the first time when Pounce starts	次回Pounceの起動時に初めて確認します
+room {x} dB below the voice	周囲の音は声より{x} dB低いだけ
+recorded too loud	録音レベルが大きすぎる
+Release page	リリースページ
+Release page opens github.com in your browser. With Look for new versions switched on, the list of releases at api.github.com is read, once a week at most.	「リリースページ」はブラウザでgithub.comを開きます。「新しいバージョンを確認」をオンにすると、api.github.comのリリース一覧を週に1回まで読み込みます。
+not judged: no picture	未評価：映像なし
+not judged: focus	未評価：ピント
+not judged: eye line	未評価：視線
+not judged: sound	未評価：音
+Transcribe them first: takes are compared by what is said	先に書き起こしてください。テイクは話した内容で比べます
+Compare takes	テイクを比較
+{0} takes are more than are compared at once: choose fewer recordings	{0}テイクは一度に比べられる数を超えています。素材を減らしてください
+{v} is the newest version	{v}は最新バージョンです
+Say what to look for	探す内容を入力してください
+Skip this version	このバージョンをスキップ
+The part of the picture is empty	画面の範囲が空です
+When this is on, the public list of releases is read. Nothing about you or this Mac is sent.	オンにすると、公開されているリリース一覧だけを読み込みます。あなたやこのMacの情報は送信しません。
+Theme	テーマ
+There is no newer version that is known	新しいバージョンは見つかっていません
+There was no answer on {date}	{date}の確認では応答がありませんでした
+some of what is seen in its pictures was impossible, that is gone	映像の内容に無効な項目があったため取り除きました
+All skin	すべての肌
+No red eye was found: choose Red eye and press on one	赤目は見つかりませんでした。「赤目」を選んで目を押してください
+Nothing was found in {n} of the photos	{n} 枚の写真では何も見つかりませんでした
+There is no red pupil in {1}	{1} のこの位置に赤い瞳はありません
+{1} is out of the frame, or its effects show nothing of it: there is nothing to align	{1}はフレームの外にあるか、エフェクトによって何も見えません：揃えるものがありません
+{n}% of the photo is replaced: so much mostly leaves traces	写真の {n}% を置き換えました。これほど広いと、たいてい跡が残ります
+Step before	前のステップ
+Step {n} of {of}	ステップ {n}/{of}
+Settings and presets as they were before {v} could not be kept	{v}より前の設定とプリセットを保持できませんでした
+Settings and presets as they were before {v} could not be kept: {why}	{v}より前の設定とプリセットを保持できませんでした：{why}
+Pounce does not look: it cannot write down when it looked ({why})	Pounceは確認しません：確認した日時を記録できません（{why}）
+Put photos into an album	写真をアルバムに入れます
+Develop a photo on the Photo page	写真ページで写真を現像します
+Bring over a Lightroom catalogue: its albums, stars and edits	Lightroomカタログを取り込みます：アルバム、レーティング、現像設定
+Licences	ライセンス
+The licence of Pounce and those of the parts it is made of, in the text editor	Pounceと構成部品のライセンスをテキストエディタで開きます
+The files of the licences are not beside this program	ライセンスのファイルがこのプログラムの横にありません
+Crop by hand	手動でクロップ
+These photos are not parts of one picture. The menu Merge says what they are to become	これらは 1 枚の画像の各部分ではありません。何にするかは「マージ」メニューで選べます
+There is no picture to judge	判定できる画像がありません
+Select a job that is rendered	レンダリング済みのジョブを選択してください
+Select one job of the queue	キューのジョブを 1 つ選択してください
+Select a rendered package that is encrypted	暗号化済みのパッケージを選択してください
+Cinemas, platforms, other Macs	映画館、プラットフォーム、ほかの Mac
+Platform	プラットフォーム
+Copy title	タイトルをコピー
+Copy text and chapters	説明とチャプタをコピー
+Pounce sends nothing. Sign in on the page and choose the movie there.	Pounce は何も送信しません。ページでサインインし、ムービーを選んでください。
+Open {host}	{host} を開く
+pages of the web are opened by the person's own hand	ウェブページは本人だけが開けます
+keys of films are given by the person's own hand	映画の鍵は本人だけが渡せます
+Until	終了
+Certificate: {name}	証明書: {name}
+Save key…	キーを保存…
+Key for {name} saved	{name} のキーを保存しました
+{name} waits for other Macs	{name} はほかの Mac を待っています
+Only for movies in one file	1 ファイルのムービーのみ
+Turn Content credentials on	コンテンツ認証情報をオンにしてください
+Content credentials	コンテンツ認証情報
+Name in the credentials	認証情報の名前
+Encrypted	暗号化
+Upload to a platform…	プラットフォームにアップロード…
+Key for a cinema…	映画館のキー…
+Render on other Macs…	ほかの Mac でレンダリング…
+Rendering for other Macs	ほかの Mac のためのレンダリング
+Shared folder that it renders for	対象の共有フォルダ
+The keychain does not give out who signs the package	キーチェーンからパッケージの署名者を取得できません
+{0} is no folder that can be read	{0} は読み込めるフォルダではありません
+{0} is no package for cinemas	{0} は映画館用パッケージではありません
+The keys of this film are on the Mac that rendered it	このフィルムのキーはレンダリングした Mac にあります
+The keys of the package cannot be read	パッケージのキーを読み込めません
+The keys could not be kept, so the package was not made	キーを保存できず、パッケージは作成されませんでした
+{0} is not encrypted: every cinema can play it	{0} は暗号化されておらず、どの映画館でも上映できます
+The file has no certificate	ファイルに証明書がありません
+{0} is no certificate	{0} は証明書ではありません
+The certificate is of no device of a cinema	証明書は映画館の機器のものではありません
+The certificate is good from {0} to {1}: choose days in between	証明書の有効期間は {0} から {1} です。その間の日を選んでください
+The end comes before the beginning	終了が開始より前です
+The package is not encrypted	パッケージは暗号化されていません
+An encrypted DCP is of SMPTE: choose that standard	暗号化 DCP は SMPTE のみです。その規格を選んでください
+Content credentials are written into whole MOV and MP4 movies	コンテンツ認証情報は全体をレンダリングした MOV と MP4 に書き込まれます
+The content credentials are damaged	コンテンツ認証情報が壊れています
+The content credentials could not be written	コンテンツ認証情報を書き込めませんでした
+The shared folder cannot be written	共有フォルダに書き込めません
+Another Mac renders one file: render this one here	ほかの Mac は 1 ファイルだけをレンダリングします。この Mac で行ってください
+A movie is patched on this Mac: render it here	ムービーの差し替えはこの Mac で行ってください
+An encrypted package is rendered on this Mac	暗号化パッケージはこの Mac でレンダリングします
+{0} files are outside of the shared folder: {2}	{0} 個のファイルが共有フォルダの外にあります: {2}
+Give the file another name	ファイルに別の名前を付けてください
+It is rendered already	すでにレンダリング済みです
+The job is no longer in the folder	ジョブはもうフォルダにありません
+The project of the job cannot be read	ジョブのプロジェクトを読み込めません
+Files are outside of the shared folder	共有フォルダの外にファイルがあります
+The job is of Pounce {0}, this Mac has {1}	ジョブは Pounce {0}、この Mac は {1} です
+The film cannot be put into the shared folder	フィルムを共有フォルダに置けません
+{0} is no time	{0} は日時ではありません
+Say from when until when	開始と終了を指定してください
+Choose the certificates and the private key	証明書と秘密鍵を選んでください
+The job is not rendered yet	ジョブはまだレンダリングされていません
+Choose a movie	ムービーを選んでください
+Pounce has to be open to render for other Macs	ほかの Mac のためのレンダリングには Pounce を開いておく必要があります
+Only the person at this Mac switches this on	この Mac の本人だけがオンにできます
+Sign in to {0} again	{0} にもう一度サインインしてください
+{0} does not answer: {2}	{0} が応答しません: {2}
+Choose one movie	ムービーを 1 つ選んでください
+The comments in the folder cannot be read	フォルダのコメントを読み込めません
+Remote monitoring and SRT	リモートモニタリングと SRT
+Switch on remote monitoring and SRT to show the viewer to others	ビューアを他の人に見せるには、リモートモニタリングと SRT をオンにしてください
+Show in a browser	ブラウザーで表示
+Send as SRT	SRT で送信
+Devices of the local network may look	ローカルネットワークのデバイスに見せる
+720 lines (less of the network)	720 ライン（ネットワークの負荷を軽く）
+Too many wrong codes: nobody comes in until there is a new one	誤ったコードが多すぎます：新しいコードを作るまで誰も入れません
+New code	新しいコード
+{n} watching: {who}	{n} 人が視聴中：{who}
+Nobody watches	視聴者なし
+Waits while a render has the encoder	レンダリングがエンコーダーを使用中のため待機
+{n} pictures left out	{n} 枚の画像を省略
+Only cameras and capture sticks have a size to choose	サイズを選べるのはカメラとキャプチャースティックだけです
+The time code of the first frame is within a day	最初のフレームのタイムコードは 1 日以内です
+Give the size as 1920x1080	サイズは 1920x1080 の形で指定してください
+{0} does not give {1} x {2} at {3}	{0} は {3} で {1}×{2} を出力しません
+Give the time code as 01:00:00:00	タイムコードは 01:00:00:00 の形で指定してください
+The device does not give {0} x {1} at {2}	このデバイスは {2} で {0}×{1} を出力しません
+The device cannot be set	デバイスを設定できません
+NDI is not in Pounce: use SRT	Pounce に NDI はありません：SRT を使ってください
+Only SRT can be sent	送信できるのは SRT だけです
+Only the person at this Mac shows the viewer to others	ビューアを他の人に見せられるのはこの Mac の使用者だけです
+The picture has {0} lines	画像は {0} ラインです
+Only the person at this Mac ends it	終了できるのはこの Mac の使用者だけです
+Only the person at this Mac makes a new code	新しいコードを作れるのはこの Mac の使用者だけです
+Start, stop, state or new code	開始、停止、状態、または新しいコード
+It is on already	すでにオンです
+Nothing is shown to browsers	ブラウザーには何も表示していません
+This Mac is in no local network	この Mac はどのローカルネットワークにもありません
+Only the local network is listened to	ローカルネットワークだけを待ち受けます
+The port cannot be opened	ポートを開けません
+No certificate could be made	証明書を作成できませんでした
+Only the person at this Mac opens a camera	カメラを開けるのはこの Mac の使用者だけです
+Choose a camera or a capture stick	カメラまたはキャプチャースティックを選んでください
+The input could not be placed	入力を配置できませんでした
+No live input is graded	ライブ入力はグレーディングされていません
+The clip of the live input is gone	ライブ入力のクリップがありません
+The timeline of the live input is gone	ライブ入力のタイムラインがありません
+The snapshot could not be placed	スナップショットを配置できませんでした
+Only the person at this Mac opens an input	入力を開けるのはこの Mac の使用者だけです
+Start, freeze, snapshot, LUT, hear, stop or state	開始、フリーズ、スナップショット、LUT、モニター、停止、または状態
+A live input is graded already	すでにライブ入力をグレーディング中です
+No picture of the input yet	入力の画像がまだありません
+The input gives pictures of another kind	この入力の画像形式には対応していません
+There is no sound output	サウンド出力がありません
+The picture for others could not be drawn	他の人に見せる画像を描画できませんでした
+The picture for others cannot be coded	他の人に見せる画像をエンコードできません
+The picture has a form that is not taken	この画像の形式には対応していません
+The coded picture is damaged	エンコードされた画像が壊れています
+The picture for others cannot be coded at this size	このサイズでは他の人に見せる画像をエンコードできません
+Right Eye Up	右目を上へ
+Right Eye Roll	右目の回転
+Right Eye Size	右目のサイズ
+Floating Window Left	フローティングウインドウ左
+Floating Window Right	フローティングウインドウ右
+Both eyes side by side	両目を左右に並べる
+Both eyes above each other	両目を上下に並べる
+Anaglyph	アナグリフ
+The eye that is shown	表示中の目
+Align eyes	両目を揃える
+Pair as both eyes	両目としてペアにする
+Choose two recordings with pictures: the first is the left eye	映像のある素材を2つ選んでください。先に選んだ方が左目です
+The target is no clip of a timeline of both eyes	対象は両目のタイムラインのクリップではありません
+The viewer shows an eye, or both: side by side, above each other, as an anaglyph	ビューアは片目、または両目を左右・上下・アナグリフで表示します
+{1}: both eyes are pictures of the same size, at least 64 pixels	{1}：両目は同じサイズで 64 ピクセル以上の画像である必要があります
+{1} has too little in both eyes that can be followed	{1} は両目に追跡できるものが少なすぎます
+{1}: too few places agree on how the eyes lie	{1}：両目のずれについて一致する箇所が少なすぎます
+The eyes lie too far apart to be brought together: are they of one moment?	両目のずれが大きすぎて揃えられません。同じ瞬間のものですか？
+{0} has both eyes in its file already	{0} はファイル自体に両目があります
+{0} is the left eye of another pair	{0} は別のペアの左目です
+{0} is the right eye of {1} already	{0} はすでに {1} の右目です
+A recording is the right eye of another one, not of itself	素材は別の素材の右目にしかなれません
+{0} is paired with no recording of the right eye	{0} には右目の素材がペアになっていません
+A picture of VR180 is as wide as high: set the size of {0} first	VR180 の画像は幅と高さが同じです。まず {0} のサイズを設定してください
+{0} is no 360 timeline: there is nothing around to cover	{0} は 360 タイムラインではありません。覆う全周の場所がありません
+{1} is not turned into this 360 timeline	{1} はこの 360 タイムラインに回転して入っていません
+VR180: the half in front	VR180：前方の半分
+Fisheye field of view	魚眼の画角
+Both eyes are pictures of the same size, at least 64 pixels	両目は同じサイズで 64 ピクセル以上の画像である必要があります
+Too little in both eyes can be followed	両目に追跡できるものが少なすぎます
+Too few places agree on how the eyes lie	両目のずれについて一致する箇所が少なすぎます
+The places that were found lie on one line	見つかった箇所が一直線上にあります
+{0} is no model of a file: only those have variants	{0} はファイルのモデルではありません。バリアントがあるのはそれだけです
+{0} has no scene	{0} にはシーンがありません
+{0} holds nothing that can be written	{0} には書き出せるものがありません
+{0} has no such set of variants	{0} にはそのバリアントセットがありません
+{0} is a set of variants of several parts: choose the part	{0} は複数のパーツのバリアントセットです。パーツを選んでください
+{0} shows no scene at {1}	{0} は {1} にシーンを表示しません
+{1} cannot be aligned	{1} は揃えられません
+Every photo of the album	アルバムのすべての写真
+Photo {n} of {t}	写真 {n} / {t}
+Colour space of the project	プロジェクトの色空間
+{n} photos are in the render queue	{n} 枚の写真をレンダーキューに追加しました
+Photos are not written with {0}	写真のレンダーに{0}はありません
+These settings of photos are not possible	この写真の設定は使えません
+Choose photos or an album	写真またはアルバムを選んでください
+This is no job of photos	これは写真のジョブではありません
+Pounce is quitting	Pounceを終了しています
+Settings are of films: photos take their own values	この設定はムービー用です。写真には写真の設定があります
+Photos are rendered from an album	写真はアルバムからレンダーします
+{name} is not there: its photos come again when it is back	{name} が見つかりません。戻ると写真がまた届きます
+This project is open to be looked at: nothing that is photographed can come into it. A copy of it can be changed	このプロジェクトは閲覧用に開いています。撮影した写真は入りません。コピーなら変更できます
+{0} is followed for the project {1}, which is open beside this one	{0} は隣で開いているプロジェクト {1} のために監視されています
+Sharpening comes first	先にシャープの量を設定してください
+As shot: nothing is surely grey	撮影時のまま: 確かなグレーがありません
+As shot: hardly anything is grey	撮影時のまま: グレーがほとんどありません
+Nothing is sent as SRT	SRT では何も送信していません
+Name the input that is heard	モニターする入力を指定してください
+recording	録画中
+live grade	ライブグレーディング
+Live grade	ライブグレーディング
+Cover: {name}	カバー: {name}
+Cover: {name} (a picture of the movie)	カバー: {name}（ムービーの画面）
+Show cover in Finder	カバーをFinderに表示
+No name for the film is free in the shared folder	共有フォルダにムービーの空き名がありません
+An encrypted package is rendered on the Mac that makes it	暗号化パッケージは作成する Mac でレンダリングされます
+{0} is a link: other Macs follow none	{0} はリンクです: ほかの Mac はリンクをたどりません
+Footage for other Macs lies in a folder of the shared folder	ほかの Mac が読む素材は共有フォルダ内のフォルダに置きます
+{0} was changed while the film was made: it is not put into the folder	ムービーの作成中に {0} が変更されました: フォルダには入れません
+The job reads too many files for other Macs	このジョブはほかの Mac には読み込むファイルが多すぎます
+The time of the key is over: choose days that end later	キーの期間は終わっています: もっと後に終わる日付を選んでください
+The movie has no pictures for a cover	ムービーにカバーにできる画像がありません
+{0} expressions said contrast or saturation of a node as the factor of 0.4; they are written in the numbers of now and give what they gave: {1}	{0}個の式がノードのコントラストまたは彩度を0.4の係数で表していました。現在の数値で書き直され、結果は変わりません：{1}
+A version before 8 (0.4) saved this film: {0} expressions on contrast or saturation of a node are in its numbers there and are written in the numbers of now again: {1}	このフィルムは8より前のバージョン（0.4）で保存されました：ノードのコントラストまたは彩度に関する{0}個の式がそのバージョンの数値で書かれており、現在の数値で書き直されました：{1}
+{0} of them follow a parameter in another scale and may give a little otherwise than in 0.4; look at them: {1}	そのうち{0}個は別の尺度のパラメーターに従っており、0.4とはわずかに異なる結果になる場合があります。確認してください：{1}
+{0} has more than one name (a hard link): the person at the Mac that renders may allow it for this job	{0} には複数の名前があります（ハードリンク）: レンダリングする Mac の前にいる人がこのジョブに限り許可できます
+{0} cannot be read on this Mac	この Mac では {0} を読み込めません
+Only the person at this Mac allows files of more than one name for a job	複数の名前を持つファイルをジョブに許可できるのは、この Mac の前にいる人だけです
+{0} is no time code at {1}	{0} は {1} では有効なタイムコードではありません
+Tick one camera or capture stick above	上でカメラまたはキャプチャデバイスを1つ選んでください
+Heard input	モニターする入力
+Live grade: {name} · {time}	ライブグレーディング：{name} · {time}
+What lies on the way to the footage changes all the time: the film is not put into the folder	素材までのフォルダが絶えず変更されています: ムービーはフォルダに入れません
+A file without a folder	フォルダのないファイル
+Somebody else saved this film since (a version before 8, 0.4, or another program): {0} DNGs made there are developed as there, their tone curve taken out of the light above white: {1}	このフィルムはその後、ほかのもの（8 より前のバージョン 0.4、または別のプログラム）で保存されました：そこで加えられた {0} 個の DNG はそこと同じように現像され、トーンカーブは白より上の光から取り除かれます：{1}
+Somebody else saved this film since (a version before 8, 0.4, or another program): {0} photos placed there keep the frame of their album for perspective and effects, as there: {1}	このフィルムはその後、ほかのもの（8 より前のバージョン 0.4、または別のプログラム）で保存されました：そこで置かれた {0} 枚の写真は、パースペクティブと効果にアルバムのフレームを使い続けます（そこと同じ）：{1}
+The movie has another frame rate than the timeline	ムービーのフレームレートがタイムラインと異なります
+The movie has another size than the timeline	ムービーのサイズがタイムラインと異なります
+Proxies are used	プロキシを使用しています
+The timeline has both eyes	タイムラインに両眼の映像があります
+A matte is written	マットを書き出します
+Texts or a watermark are written over the pictures	映像の上にテキストか透かしを書き込みます
+The timeline has a grade	タイムラインにグレードがあります
+The timeline has effects or a sizing of its own	タイムライン独自のエフェクトかサイズ調整があります
+The movie is tagged with other colours than it is made in	ムービーには制作時と異なる色がタグ付けされています
+A setting of the movie may change its pictures	ムービーの設定が映像を変える可能性があります
+Nowhere is one recording seen alone and untouched	単独で手を加えていない収録映像はどこにもありません
+{0}: its pictures are turned, cropped, interlaced or of two eyes	{0}：映像が回転・クロップされているか、インターレースまたは両眼の映像です
+{0}: its coding changes inside of it	{0}：途中でエンコードが変わります
+{0}: its pictures are stored otherwise than in a MOV or MP4	{0}：映像の格納方法が MOV や MP4 と異なります
+{0}: it has alpha	{0}：アルファがあります
+{0}: its pictures come at irregular times	{0}：フレームの間隔が不規則です
+{0}: it has no picture	{0}：映像がありません
+{0}: {1} of {2} bits {3} is not written by Pounce	{0}：{2} ビット {3} の {1} は Pounce では書き出せません
+{0}: its codec is another than that of the movie	{0}：コーデックがムービーと異なります
+{0}: its size is another than that of the movie	{0}：サイズがムービーと異なります
+{0}: its frame rate is another than that of the movie	{0}：フレームレートがムービーと異なります
+{0}: its pixels have another shape than those of the movie	{0}：ピクセルの形状がムービーと異なります
+{0}: its colours are tagged {1}/{2}/{3}, those of the movie {4}/{5}/{6}	{0}：色のタグは {1}/{2}/{3}、ムービーは {4}/{5}/{6} です
+{0}: its range is another than that of the movie	{0}：レンジがムービーと異なります
+{0}: it has no metadata of Dolby Vision 8.4	{0}：Dolby Vision 8.4 のメタデータがありません
+{0}: its pictures are not those of the timeline one by one	{0}：映像がタイムラインと 1 フレームずつ対応していません
+{0}: a picture of it is damaged (frame {1})	{0}：フレームが壊れています（フレーム {1}）
+{0}: a picture of it cannot be decoded (frame {2})	{0}：フレームをデコードできません（フレーム {2}）
+{0}: a picture of it cannot be decoded (frame {1})	{0}：フレームをデコードできません（フレーム {1}）
+{0}: it holds light beyond the video range, which the movie cuts off; Keep sub-black and super-white keeps it (frame {1})	{0}：ビデオレンジ外の明るさがあり、ムービーでは切り捨てられます。スーパーブラックとスーパーホワイトを保持で残せます（フレーム {1}）
+{0}: its pictures are stored in a way that cannot be compared (frame {1})	{0}：映像の格納方法を比較できません（フレーム {1}）
+{0}: a picture of it cannot be rendered as it is (frame {1})	{0}：フレームをそのままレンダーできません（フレーム {1}）
+{0}: what is seen at frame {1} is not what it holds	{0}：フレーム {1} に見えるものは元の内容ではありません
+{0}: no group of its pictures that begins anew lies whole inside the cut at frame {1}: its groups are open, and H.264 begins only with an IDR	{0}：フレーム {1} のカット内に、単独で始まる完全な GOP がありません。GOP がオープンで、H.264 は IDR からしか始まりません
+{0}: no group of its pictures that begins anew lies whole inside the cut at frame {1}: its first picture is an I picture that is no IDR, and H.264 begins only with an IDR	{0}：フレーム {1} のカット内に、単独で始まる完全な GOP がありません。最初のフレームが IDR ではない I フレームで、H.264 は IDR からしか始まりません
+{0}: no group of its pictures that begins anew lies whole inside the cut at frame {1}	{0}：フレーム {1} のカット内に、単独で始まる完全な GOP がありません
+Frame {0}: its group of pictures does not begin anew, and pictures of the same coding lie right before it	フレーム {0}：GOP が単独で始まらず、直前に同じエンコードのフレームがあります
+{0}: frames {1} to {2} begin with an I picture that is no IDR, and H.264 begins only with an IDR	{0}：フレーム {1}〜{2} は IDR ではない I フレームで始まり、H.264 は IDR からしか始まりません
+goes on while somebody plays or records	再生中や録音中も続行
+before it was started	開始前
+Not copied: {why}	コピーされず：{why}
+Disable job	ジョブを無効にする
+Enable job	ジョブを有効にする
+It is disabled	無効になっています
+Copied in Pounce 0.4: it has nothing of what 0.4 does not know; what was copied there keeps it	Pounce 0.4 でコピーされました：0.4 が知らない内容は含まれません。コピー元には残っています
+Switch on Rendering for other Macs and choose its shared folder to see its jobs	「他の Mac のためにレンダリング」をオンにして共有フォルダを選ぶと、そのジョブが表示されます
+No jobs in the shared folder	共有フォルダにジョブはありません
+Waiting	待機中
+{by}: {n} %	{by}：{n}%
+A file of it has more than one name (a hard link): its other name may be a file of this Mac	その中に複数の名前を持つファイル（ハードリンク）があります：もう一つの名前はこの Mac のファイルかもしれません
+This Mac reads its files of more than one name for this job, and tries it again	この Mac はこのジョブのために複数の名前を持つファイルを読み込み、もう一度試します
+{0} · {1} frames in {2} s ({3} fps) · {4}	{0} · {1} フレーム、{2} 秒（{3} fps）· {4}
+{0} · {1} of {2} in {3} s · {4}	{0} · {1}/{2}、{3} 秒 · {4}
+After {0} of {1} frames	{1} フレーム中 {0} フレームの後
+After {0} of {1}	{1} 中 {0} の後
+Frame {0}: waits for a decoder for {1}	フレーム {0}：{1} のデコーダを待っています
+There is no such job in the queue	そのジョブはキューにありません
+The timeline of the job is gone	ジョブのタイムラインはもうありません
+{1} has one picture: switch on both eyes in its settings	{1} の映像は1つだけです：設定で両目をオンにしてください
+This job is not in a shared folder that this Mac renders for: nothing was allowed	このジョブは、この Mac がレンダリングする共有フォルダにありません: 何も許可されませんでした
+The job was made again while this Mac read it: nothing was allowed	この Mac が読み込んでいる間にジョブが作り直されました: 何も許可されませんでした
+The job was made again while this Mac read it: it is not rendered	この Mac が読み込んでいる間にジョブが作り直されました: レンダリングされません
+Its key is not in the keychain of this Mac. Type the recovery code that was shown when it was locked: it opens the project, and the key is kept in this keychain	このMacのキーチェーンに鍵がありません。ロックしたときに表示された復旧コードを入力してください: プロジェクトが開き、鍵はこのキーチェーンに保管されます
+Recovery code	復旧コード
+Somebody else saved this film since (a version before 8, 0.4, or another program): {0} of its snapshots hold what was made there and are restored as it looked there	このフィルムはその後、ほかのもの（8 より前のバージョン 0.4、または別のプログラム）で保存されました：スナップショットのうち {0} 個はそこで加えられたものを含み、そこでの見え方のまま復元されます
+This film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made. {0} DNGs that hold a tone curve are developed as this version develops them; those made in 0.4 had the curve taken out of the light above white there: {1}	このフィルムには書き込んだバージョンの記録がありません（属性なしでコピーされたか、8 より前のバージョン 0.4 の「別名で保存」や「複製」、または別のプログラムで書き直されました）。それが書かれた場所で加えられたものは、このバージョンが加えたものと区別できません。トーンカーブを含む {0} 個の DNG はこのバージョンの方法で現像されます。0.4 で加えられたものは、そこではカーブが白より上の光から取り除かれていました：{1}
+This film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made. {0} photos of albums size their perspective and effects by the photo, as this version does; those placed in 0.4 went by the frame of their album there: {1}	このフィルムには書き込んだバージョンの記録がありません（属性なしでコピーされたか、8 より前のバージョン 0.4 の「別名で保存」や「複製」、または別のプログラムで書き直されました）。それが書かれた場所で加えられたものは、このバージョンが加えたものと区別できません。アルバムの {0} 枚の写真は、このバージョンと同じく、パースペクティブと効果を写真自体に合わせます。0.4 で置かれたものは、そこではアルバムのフレームに合わせていました：{1}
+{0} recordings that this version showed as fisheyes were given another projection by a version before 8 (0.4), which counts now: {1}	このバージョンで魚眼として表示していた {0} 個の素材に、8 より前のバージョン（0.4）で別の投影が設定され、今はそれが有効です：{1}
+its right eye, media {0}, is not in the project (a version before 8, 0.4, does not know pairs and may have removed it there): this recording is shown in both eyes	右目の素材 {0} がプロジェクトにありません（8 より前のバージョン 0.4 はペアを知らず、そこで削除された可能性があります）：この素材を両目に表示します

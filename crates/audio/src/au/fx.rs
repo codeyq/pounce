@@ -68,8 +68,11 @@ enum Live {
     Block,
     /// Blocks are no sound, one after the other.
     Blocks,
+    /// It is late by another number of frames.
+    Moves,
     Other,
 }
+const MOVES: &str = "the plug-in changed its latency while it played; its delay moves where it is quiet next";
 /// Reports of the mix thread, which must not wait for a lock.
 fn mailbox() -> &'static Sender<(&'static str, Live)> {
     static S: OnceLock<Sender<(&'static str, Live)>> = OnceLock::new();
@@ -82,6 +85,7 @@ fn mailbox() -> &'static Sender<(&'static str, Live)> {
                     Live::Slow => "the plug-in does not keep up; its effect is off until it is open again",
                     Live::Block => "the plug-in gave a block that is no sound; it was left out",
                     Live::Blocks => "the plug-in gives what is no sound; its effect is off until it is open again",
+                    Live::Moves => MOVES,
                     Live::Other => "the plug-in failed; its effect is off until it is open again",
                 };
                 report(id, says.into(), matches!(what, Live::Crashed));
@@ -114,6 +118,8 @@ struct Plan {
     /// The effect that it plays, by its id in the project, and its type; 0: nobody sees it.
     effect: pn_base::Id,
     kind: &'static str,
+    /// Its second input hears another track.
+    keyed: bool,
 }
 impl Plan {
     fn late(&self, seconds: f64) -> usize {
@@ -126,7 +132,7 @@ fn open(p: &Plan) -> Result<(Box<Link>, f64)> {
     // buffers grow here and not in the mix thread
     let (x, mut y, mut z) = ([0.0f32; HOP], [0.0f32; HOP], [0.0f32; HOP]);
     let ev: Vec<Event> = p.values.iter().map(|v| Event { frame: 0, id: v.0, value: v.1 }).take(EVENTS).collect();
-    match l.process(&x, &x, &ev, &mut y, &mut z, OPEN) {
+    match l.process_keyed(&x, &x, p.keyed.then_some([&x, &x]), &ev, &mut y, &mut z, OPEN) {
         // (one that has no sound for its first block has not failed)
         Ok(()) | Err(Trouble::Block(_)) => {}
         Err(e) => return Err(e.into()),
@@ -155,6 +161,8 @@ pub struct PluginFx {
     par: Vec<Par>,
     mix_slot: Option<usize>,
     x: [Vec<f32>; CH],
+    /// What its second input hears (empty: nothing but the sound itself).
+    k: [Vec<f32>; CH],
     y: [Vec<f32>; CH],
     fill: usize,
     events: Vec<Event>,
@@ -171,6 +179,10 @@ pub struct PluginFx {
     /// Quanta for which it gave no sound; blocks without one in a row.
     none: usize,
     bad: usize,
+    /// It said that it is late by another number of frames; blocks without sound since; how many frames, where this latency has no room for them.
+    moving: bool,
+    still: usize,
+    grown: Option<usize>,
     latency: usize,
     tail: usize,
     /// An instrument: what it plays is added to what passes.
@@ -202,7 +214,7 @@ impl PluginFx {
         let par: Vec<Par> = s.defs.iter().enumerate().filter_map(|(slot, d)| number(d.id).map(|n| Par { slot, id: n, base: base(n), last: f32::NAN })).collect();
         let t = pn_base::Time::ZERO;
         let values = par.iter().map(|p| (p.id, v.f(s, p.slot, t) + p.base)).collect();
-        let plan = Plan { id, rate: rate as u32, state: (!state.is_empty()).then(|| pn_base::base64_decode(state).ok()).flatten(), values, off, effect: 0, kind };
+        let plan = Plan { id, rate: rate as u32, state: (!state.is_empty()).then(|| pn_base::base64_decode(state).ok()).flatten(), values, off, effect: 0, kind, keyed: s.def(pn_model::duck::FX_KEY).is_some() && pn_model::duck::named(v, pn_model::duck::FX_KEY).is_some() };
         let state_hash = hash(state);
         let frames = |s: f64| whole(s, rate);
         let late = learnt(kind, state_hash, rate as u32).map(|f| f as usize);
@@ -217,6 +229,7 @@ impl PluginFx {
             failed: known.as_ref().map(|k| k.problem.clone()).filter(|p| !p.is_empty()),
             mix_slot: s.find(mix),
             x: [vec![0.0; HOP], vec![0.0; HOP]],
+            k: std::array::from_fn(|_| if plan.keyed { vec![0.0; HOP] } else { vec![] }),
             y: [vec![0.0; HOP], vec![0.0; HOP]],
             fill: 0,
             events: Vec::with_capacity(EVENTS),
@@ -229,6 +242,9 @@ impl PluginFx {
             warm: 0,
             none: 0,
             bad: 0,
+            moving: false,
+            still: 0,
+            grown: None,
             latency: 0,
             tail: known.as_ref().map_or(0, |k| frames(k.tail)),
             instrument: known.as_ref().is_some_and(|k| k.instrument),
@@ -249,7 +265,12 @@ impl PluginFx {
     fn sizes(&mut self, late: usize) {
         let total = (HOP + late).next_multiple_of(Q);
         let pad = total - HOP - late;
-        self.pad = [vec![0.0; pad], vec![0.0; pad]];
+        // (with room for a plug-in that is less late later)
+        self.pad = std::array::from_fn(|_| {
+            let mut v = Vec::with_capacity(total);
+            v.resize(pad, 0.0);
+            v
+        });
         self.pad_at = 0;
         self.dry = vec![Block::ZERO; total / Q];
         self.mixes = vec![1.0; total / Q];
@@ -335,10 +356,14 @@ impl PluginFx {
         let Some(l) = &mut self.link else { return };
         let [xl, xr] = &self.x;
         let [yl, yr] = &mut self.y;
-        let e = l.process(xl, xr, &self.events, yl, yr, if self.wait { OPEN } else { PATIENCE });
+        let key = self.plan.keyed.then(|| [&self.k[0][..], &self.k[1][..]]);
+        let e = l.process_keyed(xl, xr, key, &self.events, yl, yr, if self.wait { OPEN } else { PATIENCE });
         self.events.clear();
         let Err(e) = e else {
             self.bad = 0;
+            if self.moving || self.link.as_ref().is_some_and(|l| l.moves()) {
+                self.move_delay()
+            }
             return;
         };
         // what it gave is heard in the next quanta (and in one more, where its latency is no whole number of them): they are the dry sound
@@ -378,6 +403,39 @@ impl PluginFx {
         let _ = mailbox().try_send((self.kind, what));
     }
 }
+impl PluginFx {
+    /// Its latency is another one: what is in it is lost when that is taken up, and what comes out stands elsewhere. So it waits for a moment in which nothing is.
+    fn move_delay(&mut self) {
+        if !std::mem::replace(&mut self.moving, true) {
+            if self.wait {
+                report(self.kind, MOVES.into(), false)
+            } else {
+                let _ = mailbox().try_send((self.kind, Live::Moves));
+            }
+        }
+        let quiet = self.x.iter().chain(&self.y).flatten().all(|v| v.abs() < 1e-5);
+        self.still = if quiet { self.still + 1 } else { 0 };
+        if self.still < self.latency / HOP + 2 {
+            return;
+        }
+        (self.moving, self.still) = (false, 0);
+        let Some(Ok(n)) = self.link.as_mut().map(|l| l.late(if self.wait { OPEN } else { PATIENCE })) else { return };
+        let late = (n as i64 + self.plan.off as i64).max(0) as usize;
+        self.par.iter_mut().for_each(|p| p.last = f32::NAN);
+        learn(self.kind, self.state_hash, self.plan.rate, late as u32);
+        match self.latency.checked_sub(HOP + late) {
+            Some(pad) => {
+                for p in &mut self.pad {
+                    p.clear();
+                    p.resize(pad, 0.0);
+                }
+                self.pad_at = 0;
+            }
+            // (the mixer makes room)
+            None => self.grown = Some(late),
+        }
+    }
+}
 /// What `link` says of a plug-in that is to be kept out (its opening has words alone).
 fn hung_or_crashed(e: &str) -> bool {
     e.contains("crashed") || e.contains("does not answer")
@@ -396,11 +454,19 @@ impl Fx for PluginFx {
     fn ahead(&self) -> usize {
         self.latency
     }
+    fn outgrown(&self) -> bool {
+        self.grown.is_some()
+    }
+    fn grow(&mut self) {
+        if let Some(late) = self.grown.take() {
+            self.sizes(late)
+        }
+    }
     fn settle(&self, _: &LiveSet) -> usize {
         self.tail.max(self.plan.rate as usize / 4) + self.latency
     }
     fn reset(&mut self, c: &FxCtx) {
-        for v in self.x.iter_mut().chain(&mut self.y).chain(&mut self.pad) {
+        for v in self.x.iter_mut().chain(&mut self.k).chain(&mut self.y).chain(&mut self.pad) {
             v.fill(0.0);
         }
         self.dry.fill(Block::ZERO);
@@ -413,7 +479,7 @@ impl Fx for PluginFx {
         self.fill = (c.sample + self.latency as i64).rem_euclid(HOP as i64) as usize;
         self.wet.reset();
         self.warm = 0;
-        (self.none, self.bad) = (0, 0);
+        (self.none, self.bad, self.still) = (0, 0, 0);
         let t = c.sample + self.latency as i64;
         self.next = self.notes.partition_point(|n| n.0 < t);
         self.sounding.clear();
@@ -444,6 +510,9 @@ impl Fx for PluginFx {
         let mut wet = Block::ZERO;
         for ch in 0..CH {
             self.x[ch][at..at + Q].copy_from_slice(&b.ch[ch]);
+            if self.plan.keyed {
+                self.k[ch][at..at + Q].copy_from_slice(&c.key.unwrap_or(&Block::ZERO).ch[ch]);
+            }
             wet.ch[ch].copy_from_slice(&self.y[ch][at..at + Q]);
         }
         // (before the next block comes)
@@ -500,7 +569,7 @@ impl Fx for PluginFx {
 }
 /// A block through a plug-in, outside of any mixer (tests, analysis): interleaved stereo, aligned with the input.
 pub fn process_whole(id: &str, rate: u32, state: Option<&[u8]>, values: &[(u32, f32)], x: &[f32]) -> Result<Vec<f32>> {
-    let (mut l, late) = open(&Plan { id: id.into(), rate, state: state.map(<[u8]>::to_vec), values: values.to_vec(), off: 0, effect: 0, kind: "" })?;
+    let (mut l, late) = open(&Plan { id: id.into(), rate, state: state.map(<[u8]>::to_vec), values: values.to_vec(), off: 0, effect: 0, kind: "", keyed: false })?;
     let late = whole(late, rate as f64);
     let frames = x.len() / 2;
     let mut out = Vec::with_capacity(x.len() + 4 * HOP);

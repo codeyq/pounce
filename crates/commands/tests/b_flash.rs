@@ -187,7 +187,8 @@ fn the_darkness_that_is_suggested_makes_it_clean() {
     k.colours(&flashes(6, (2, 2), red, blue), vec![]);
     let o = k.ok("qc", json!({"op": "flash"}));
     let d = &o["passages"][0]["dim"];
-    assert!(d["tried"] == true && d["saturation"].as_f64().unwrap() < 0.95, "{o}");
+    // (saturation as it is said: 0 = as it is, G-52a)
+    assert!(d["tried"] == true && d["saturation"].as_f64().unwrap() < -5.0, "{o}");
     k.ok("batch", d["call"]["args"].clone());
     let now = k.ok("qc", json!({"op": "flash", "suggest": false}));
     assert!(kinds(&now).is_empty(), "{now}");

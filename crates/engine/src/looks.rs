@@ -139,7 +139,7 @@ pub struct Library {
     pub roots: Vec<Root>,
     pub files: Vec<LutFile>,
 }
-/// A page of the web. It is made here only, from `OFFICIAL`: nothing else is ever opened in the browser, and only when a button is pressed.
+/// A page of the web. It is made here only, from `OFFICIAL` and `UPLOADS`: nothing else is ever opened in the browser, and only when a button is pressed.
 /// Pounce itself opens no connection.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
@@ -153,20 +153,36 @@ impl WebPage {
         s.split('/').next().unwrap_or(s)
     }
 }
+/// Where a platform takes films (out-upload): the page that the person opens, with the film and its words in hand. Nothing is sent to it: what goes there the person chooses
+/// on the page, signed in with their own account.
+#[derive(Copy, Clone, Debug, PartialEq, Serialize)]
+pub struct Upload {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub page: WebPage,
+    /// The presets that are made for it begin so.
+    pub preset: &'static str,
+}
+pub const UPLOADS: [Upload; 4] = [
+    Upload { id: "youtube", name: "YouTube", page: WebPage("https://studio.youtube.com/"), preset: "youtube" },
+    Upload { id: "bilibili", name: "Bilibili", page: WebPage("https://member.bilibili.com/platform/upload/video/frame"), preset: "bilibili" },
+    Upload { id: "vimeo", name: "Vimeo", page: WebPage("https://vimeo.com/upload"), preset: "vimeo" },
+    Upload { id: "tiktok", name: "TikTok", page: WebPage("https://www.tiktok.com/upload"), preset: "tiktok" },
+];
 /// A host whose pages can be opened in the browser.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Host {
     pub host: &'static str,
-    /// Whose LUTs are there.
+    /// Whose LUTs are there, or who takes films.
     pub vendor: &'static str,
     pub pages: Vec<WebPage>,
 }
 /// Every host, with the pages that the buttons open.
 pub fn hosts() -> Vec<Host> {
     let mut v: Vec<Host> = vec![];
-    for (x, page) in OFFICIAL.iter().filter_map(|x| x.page.map(|p| (x, p))) {
+    for (vendor, page) in OFFICIAL.iter().filter_map(|x| x.page.map(|p| (x.vendor, p))).chain(UPLOADS.iter().map(|u| (u.name, u.page))) {
         let i = v.iter().position(|h| h.host == page.host()).unwrap_or_else(|| {
-            v.push(Host { host: page.host(), vendor: x.vendor, pages: vec![] });
+            v.push(Host { host: page.host(), vendor, pages: vec![] });
             v.len() - 1
         });
         if !v[i].pages.contains(&page) {
@@ -380,7 +396,7 @@ pub fn roots(p: &Project) -> Vec<Root> {
     }
     v
 }
-const EXT: [&str; 10] = pn_color::lut_text::FILES;
+const EXT: [&str; 11] = pn_color::lut_text::FILES;
 pub fn scan(roots: &[Root]) -> Library {
     let mut lib = Library::default();
     for r in roots {
@@ -442,6 +458,11 @@ fn facts(p: &Path) -> Facts {
 }
 fn describe(p: &Path, folder: String, root: usize) -> LutFile {
     let path = p.to_string_lossy().into_owned();
+    // (a camera profile says what it is)
+    if pn_color::dcp::is(&path) {
+        let title = pn_color::dcp::Profile::open(p).map(|p| p.name).unwrap_or_default();
+        return LutFile { origin: Origin::Unknown, known: None, name: file_stem(&path).into(), path: path.into(), folder: folder.into(), root, size: 65, one_d: false, title, input: pn_color::dcp::INPUT, vendor: "" };
+    }
     let name = file_stem(&path).to_string();
     let Facts { title, size, one_d, known } = facts(p);
     // the folder often names the camera when the file does not; what is known about the content is stronger than any name
@@ -541,7 +562,7 @@ mod tests {
     #[test]
     fn the_pages_are_few_and_named() {
         let v = hosts();
-        assert_eq!(v.iter().map(|h| h.vendor).collect::<Vec<_>>(), ["Apple", "DJI", "Nikon", "Sony"]);
+        assert_eq!(v.iter().map(|h| h.vendor).collect::<Vec<_>>(), ["Apple", "Bilibili", "DJI", "Nikon", "Sony", "TikTok", "Vimeo", "YouTube"]);
         for (x, page) in OFFICIAL.iter().filter_map(|x| x.page.map(|p| (x, p))) {
             assert!(page.url().starts_with(&format!("https://{}/", page.host())), "{}", page.url());
             assert_eq!(v.iter().filter(|h| h.host == page.host() && h.vendor == x.vendor && h.pages.contains(&page)).count(), 1, "{}", page.url());

@@ -55,6 +55,23 @@ impl Display {
         if reference > 1.0 { now.min(reference) } else { now }.max(1.0)
     }
 }
+/// Of the rates that a display can go at the one for a picture of so many frames a second, when it is another one than now: every frame stays equally long. A rate
+/// that is a multiple within the rounding of what displays say (59.94 for 29.97), the nearest one to the one it has; else one that is off by a thousandth (60). None:
+/// it is one already, or there is none.
+pub fn rate_for(now: f64, all: &[f64], frames: f64) -> Option<f64> {
+    let off = |hz: f64| {
+        let n = (hz / frames).round();
+        if n < 1.0 || hz <= 0.0 { f64::INFINITY } else { (hz / (n * frames) - 1.0).abs() }
+    };
+    let best = |most: f64| {
+        let fits = |hz: &f64| off(*hz) <= most;
+        if fits(&now) {
+            return Some(now);
+        }
+        all.iter().copied().filter(fits).min_by(|a, b| (a - now).abs().total_cmp(&(b - now).abs()).then(b.total_cmp(a)))
+    };
+    best(0.000_4).or_else(|| best(0.001_5)).filter(|hz| *hz != now)
+}
 /// A window as the host has it now.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct WindowView {

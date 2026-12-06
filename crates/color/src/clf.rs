@@ -462,6 +462,59 @@ pub fn parse(text: &str) -> Result<(Lut, bool)> {
     }
     Ok((out, true))
 }
+/// The codes of a space -> light of ACES2065-1, for programs that have no name for it: its curve as a table that has every code of 10 bits, then its primaries.
+pub fn input_transform(s: &crate::SpaceDef) -> String {
+    use std::fmt::Write;
+    const CODES: usize = 4 * 1023 + 1;
+    let mut t = String::new();
+    let name = s.name.replace('&', "&amp;");
+    let _ = writeln!(t, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ProcessList xmlns=\"urn:AMPAS:CLF:v3.0\" id=\"{}_to_ACES2065-1\" name=\"{name} to ACES2065-1\" compCLFversion=\"3.0\">", s.id);
+    let _ = writeln!(t, "  <InputDescriptor>{name}</InputDescriptor>\n  <OutputDescriptor>ACES2065-1</OutputDescriptor>");
+    let _ = writeln!(t, "  <LUT1D id=\"p1\" inBitDepth=\"32f\" outBitDepth=\"32f\" interpolation=\"linear\">\n    <Array dim=\"{CODES} 1\">");
+    for i in 0..CODES {
+        let _ = writeln!(t, "{}", s.space.tf.decode(i as f64 / (CODES - 1) as f64) as f32);
+    }
+    let m = s.space.gamut.to(crate::Gamut::Ap0).0;
+    let _ = writeln!(t, "    </Array>\n  </LUT1D>\n  <Matrix id=\"p2\" inBitDepth=\"32f\" outBitDepth=\"32f\">\n    <Array dim=\"3 3\">\n{} {} {}\n{} {} {}\n{} {} {}\n    </Array>\n  </Matrix>\n</ProcessList>", m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
+    t
+}
+/// A look that other programs of ACES read: light of ACES2065-1 -> ACEScct, the table (which is of it), and back.
+pub fn aces_look(l: &Lut, name: &str) -> Result<String> {
+    use std::fmt::Write;
+    ensure!(l.is_3d() && l.shaper.is_empty(), "a look is a cube of ACEScct");
+    let name = name.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
+    let matrix = |from: crate::Gamut, to: crate::Gamut| {
+        let m = from.to(to).0;
+        format!("  <Matrix inBitDepth=\"32f\" outBitDepth=\"32f\">\n    <Array dim=\"3 3\">\n{} {} {}\n{} {} {}\n{} {} {}\n    </Array>\n  </Matrix>\n", m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8])
+    };
+    // ACEScct (Academy S-2016-001): 2^-7 is where its line begins
+    let log = |style: &str| format!("  <Log inBitDepth=\"32f\" outBitDepth=\"32f\" style=\"{style}\">\n    <LogParams base=\"2\" logSideSlope=\"{}\" logSideOffset=\"{}\" linSideSlope=\"1\" linSideOffset=\"0\" linSideBreak=\"0.0078125\"/>\n  </Log>\n", 1.0 / 17.52, 9.72 / 17.52);
+    let mut s = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ProcessList xmlns=\"urn:AMPAS:CLF:v3.0\" id=\"{name}\" name=\"{name}\" compCLFversion=\"3.0\">\n  <InputDescriptor>ACES2065-1</InputDescriptor>\n  <OutputDescriptor>ACES2065-1</OutputDescriptor>\n");
+    s += &matrix(crate::Gamut::Ap0, crate::Gamut::Ap1);
+    s += &log("cameraLinToLog");
+    let n = l.n;
+    let _ = writeln!(s, "  <LUT3D inBitDepth=\"32f\" outBitDepth=\"32f\" interpolation=\"tetrahedral\">\n    <Array dim=\"{n} {n} {n} 3\">");
+    for (r, g, b) in (0..n).flat_map(|r| (0..n).flat_map(move |g| (0..n).map(move |b| (r, g, b)))) {
+        let v = l.table[b * n * n + g * n + r];
+        let _ = writeln!(s, "{} {} {}", v[0], v[1], v[2]);
+    }
+    s += "    </Array>\n  </LUT3D>\n";
+    s += &log("cameraLogToLin");
+    s += &matrix(crate::Gamut::Ap1, crate::Gamut::Ap0);
+    Ok(s + "</ProcessList>\n")
+}
+/// The whole of a process list for one colour.
+pub struct Chain(Vec<Op>);
+impl Chain {
+    pub fn parse(text: &str) -> Result<Chain> {
+        let v = processes(text)?;
+        ensure!(!v.is_empty(), "the ProcessList is empty");
+        Ok(Chain(v))
+    }
+    pub fn apply(&self, v: [f64; 3]) -> [f64; 3] {
+        self.0.iter().fold(v, |v, o| o.apply(v))
+    }
+}
 /// A LUT as a process list: exactly what it holds.
 pub fn write(l: &Lut) -> Result<String> {
     use std::fmt::Write;

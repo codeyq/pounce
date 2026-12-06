@@ -140,6 +140,35 @@ pub fn shown(codec_id: &str, atoms: &[(String, Vec<u8>)], n: usize, read: impl F
     order.iter().enumerate().for_each(|(k, i)| out[*i] = k as i64);
     Some(out)
 }
+/// The same of MPEG-2, of which every picture says its place among those of its group (temporal_reference of ten bits, from 0 after a group's header; Rec. ITU-T H.262,
+/// 6.3.9) and what it is made of: the order, and where decoding may begin (pictures of their own behind a sequence header).
+pub fn mpeg2(n: usize, read: impl Fn(usize, usize) -> Vec<u8>) -> Option<(Vec<i64>, Vec<bool>)> {
+    let head = |d: &[u8]| {
+        let at = d.windows(6).position(|w| w[..4] == [0, 0, 1, 0])?;
+        let group = find(&d[..at], &[0, 0, 1, 0xb8]).is_some();
+        let sequence = find(&d[..at], &[0, 0, 1, 0xb3]).is_some();
+        Some((group, sequence, (d[at + 4] as i64) << 2 | d[at + 5] as i64 >> 6, d[at + 5] >> 3 & 7))
+    };
+    let (mut group, mut last, mut turns) = (0usize, 0i64, 0i64);
+    let mut at: Vec<(usize, i64)> = Vec::with_capacity(n.min(1 << 22));
+    let mut alone = vec![];
+    for i in 0..n {
+        let (begins, sequence, t, kind) = [512usize, 1 << 14].into_iter().find_map(|k| head(&read(i, k)))?;
+        if begins && i > 0 {
+            group += 1;
+            (last, turns) = (0, 0);
+        }
+        turns += if t < last - 512 { 1024 } else if t > last + 512 { -1024 } else { 0 };
+        last = t;
+        at.push((group, turns + t));
+        alone.push(sequence && kind == 1);
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|i| at[*i]);
+    let mut out = vec![0i64; n];
+    order.iter().enumerate().for_each(|(k, i)| out[*i] = k as i64);
+    alone.contains(&true).then_some((out, alone))
+}
 /// H.264 whose pictures may be made of two fields, with more than 8 bits or more colour than 4:2:0, in words ("10 bit 4:2:2"); few decoders take it.
 pub fn rare_fields(codec_id: &str, atoms: &[(String, Vec<u8>)]) -> Option<String> {
     let c = atoms.iter().find(|a| a.0 == "avcC").filter(|_| codec_id == "h264")?;

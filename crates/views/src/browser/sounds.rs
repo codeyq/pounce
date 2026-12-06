@@ -216,7 +216,7 @@ impl Sounds {
         });
     }
     fn rows(&mut self, l: &Arc<Library>) -> (Arc<Vec<Obj>>, Arc<Vec<SoundFile>>) {
-        let key = Arc::as_ptr(l) as usize;
+        let key = crate::number::number(l);
         if let Some((k, q, f, sort, v, h)) = &self.list
             && *k == key
             && *q == self.search

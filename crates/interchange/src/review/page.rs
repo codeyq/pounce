@@ -93,6 +93,13 @@ mod tests {
         let p = Page { title: "A <cut>", about: "v2", zh: false, versions: vec![Version { name: "v2".into(), movie: Movie::Inside("video/mp4", vec![1, 2, 3]) }, Version { name: "v1".into(), movie: Movie::Beside("old cut 1.mp4".into()) }], poster: None, password: "" };
         String::from_utf8(page(&seq(), &p).unwrap()).unwrap()
     }
+    /// What the page says to a reviewer in either language has the words of the glossary: comments are saved into a file, never exported.
+    #[test]
+    fn the_page_saves_and_never_exports() {
+        let said = made();
+        let words: Vec<&str> = ["Export", "export", "导出"].into_iter().filter(|w| said.contains(w)).collect();
+        assert!(words.is_empty() && said.contains("Save comments") && said.contains("保存批注"), "{words:?}");
+    }
     #[test]
     fn it_is_whole_and_asks_nobody() {
         let h = made();

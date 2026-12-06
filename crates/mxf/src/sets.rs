@@ -74,6 +74,8 @@ mod n {
     pub const GENERATION: u64 = 7;
     pub const DESCRIPTOR: u64 = 8;
     pub const AS11: u64 = 9;
+    /// And the next.
+    pub const CRYPT: u64 = 10;
     /// Of a track: its set, sequence and component, in packages 0 (material) and 1 (file).
     pub fn track(pkg: u64, k: u64, part: u64) -> u64 {
         1000 + pkg * 300 + k * 3 + part
@@ -134,7 +136,7 @@ pub(crate) fn build<W: std::io::Write + std::io::Seek>(w: &Writer<W>, done: bool
         t.put(0x3b03, &ids.uid(n::STORAGE));
         t.put(0x3b09, &w.op());
         t.put(0x3b0a, &batch(&w.containers()));
-        let schemes: Vec<Ul> = d.as11.iter().map(|_| labels::AS11_SCHEME).collect();
+        let schemes: Vec<Ul> = d.as11.iter().map(|_| labels::AS11_SCHEME).chain(w.crypt.iter().map(|_| labels::CRYPT_SCHEME)).collect();
         t.put(0x3b0b, &batch(&schemes));
         if atom || imf {
             // ST 390 7.2, ST 2067-5 5.1.1: the primary package is the top-level file package
@@ -252,6 +254,9 @@ pub(crate) fn build<W: std::io::Write + std::io::Seek>(w: &Writer<W>, done: bool
         let comp = vec![(0x1201, 0i64.to_be_bytes().to_vec()), (0x1101, [0u8; 32].to_vec()), (0x1102, 0u32.to_be_bytes().to_vec())];
         let number = u32::from_be_bytes(w.element_key(k)[12..].try_into().unwrap_or_default());
         fp_tracks.push(track(&mut sets, 1, k as u64, track_id(k), number, rate_of(t), def, comp, kind::SOURCE_CLIP, length(k)));
+    }
+    if let Some(c) = &w.crypt {
+        fp_tracks.push(crypt(&mut sets, &mut dynamic, ids, c, w.container(&d.tracks[0]), track_id(d.tracks.len())));
     }
     // the sub-descriptors of every track, with their ids; the properties that other mappings add to a descriptor
     let sub_ids: Vec<(usize, [u8; 16])> = d.subs.iter().enumerate().map(|(i, (k, _))| (*k, ids.uid(n::subdescriptor(i as u64)))).collect();
@@ -395,6 +400,44 @@ pub(crate) fn build<W: std::io::Write + std::io::Seek>(w: &Writer<W>, done: bool
         o.extend(s);
     }
     o
+}
+/// A static track of the file package with a segment that says how its essence is sealed (ST 429-6: the cryptographic framework and its context).
+fn crypt(sets: &mut Vec<Vec<u8>>, dynamic: &mut Dynamic, ids: &Ids, c: &crate::Crypt, source: Ul, id: u32) -> [u8; 16] {
+    let uid = |part: u64| ids.uid(n::track(2, 1, part));
+    let (framework, context) = (ids.uid(n::CRYPT), ids.uid(n::CRYPT + 1));
+    let mut t = Tags::default();
+    t.put(0x3c0a, &uid(0));
+    t.put(0x4801, &id.to_be_bytes());
+    t.put(0x4804, &0u32.to_be_bytes());
+    t.put(0x4803, &uid(1));
+    sets.push(t.set(labels::set(kind::STATIC_TRACK)));
+    let mut t = Tags::default();
+    t.put(0x3c0a, &uid(1));
+    t.put(0x0201, &labels::DM_DEF);
+    t.put(0x1001, &batch(&[uid(2)]));
+    sets.push(t.set(labels::set(kind::SEQUENCE)));
+    let mut t = Tags::default();
+    t.put(0x3c0a, &uid(2));
+    t.put(0x0201, &labels::DM_DEF);
+    t.put(0x6101, &framework);
+    sets.push(t.set(labels::set(kind::DM_SEGMENT)));
+    let mut t = Tags::default();
+    t.put(0x3c0a, &framework);
+    t.put(dynamic.tag(labels::CRYPT_CONTEXT_REF), &context);
+    sets.push(t.set(labels::CRYPT_FRAMEWORK));
+    let mut t = Tags::default();
+    t.put(0x3c0a, &context);
+    for (ul, v) in [
+        (labels::CRYPT_CONTEXT_ID, c.context),
+        (labels::CRYPT_SOURCE, source),
+        (labels::CRYPT_CIPHER, labels::AES_128_CBC),
+        (labels::CRYPT_MIC, labels::HMAC_SHA1),
+        (labels::CRYPT_KEY_ID, c.key_id),
+    ] {
+        t.put(dynamic.tag(ul), &v);
+    }
+    sets.push(t.set(labels::CRYPT_CONTEXT));
+    uid(0)
 }
 /// A static track of the material package with a segment that holds the AS-11 core framework (ST 377-1 B.27.3, B.32; the register).
 fn as11(sets: &mut Vec<Vec<u8>>, dynamic: &mut Dynamic, ids: &Ids, a: &As11, id: u32) -> [u8; 16] {

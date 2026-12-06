@@ -423,10 +423,10 @@ fn read_fields() -> Fields {
         }
     )* } }
     of!(Project, MediaItem, MediaInfo, VideoStream, AudioStream, ColorTags, ColorPipeline, ColorSettings, CameraRule, Bin, Effect, Curves);
-    of!(Node, Grade, Still, GradeGroup, Marker, Transition, RemapPoint, Clip, Track, Sequence, RenderJob, Outline, Stabilize, FrameRate);
+    of!(Node, Grade, Still, GradeGroup, Marker, Transition, RemapPoint, Clip, Track, Sequence, RenderJob, PhotoJob, Outline, Stabilize, FrameRate);
     of!(crate::rich::TextRun, Transcript, Speaker, CaptionWord, Comment, Reply, Drawing, Snapshot, Handoff, Folders, Story, Variant);
     of!(crate::Bus, crate::SendTo, crate::Feed, crate::Vca, crate::Cue, crate::Connection);
-    of!(Decode, Develop, Take, SyncedSound, crate::mattes::Attached, crate::around::Stereo);
+    of!(Decode, Develop, Take, SyncedSound, Network, crate::mattes::Attached, crate::around::Stereo, crate::seen::Seen);
     of!(Comp, CompNode, Published, crate::comp::FromTemplate, crate::comp::NodeState, crate::comp::GraphNote, crate::vector::VShape, crate::vector::VState, crate::vector::VPoint);
     let _ = window_fields(Names(&mut out));
     Fields { known: out.into_iter().collect(), empty: null.into_iter().filter(|n| n.1).map(|n| n.0).collect() }

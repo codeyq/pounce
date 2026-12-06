@@ -99,7 +99,24 @@ impl Picture {
         let (rgb, full) = (p.color.color_space == 7 && cut == Cut::C444, p.color.full_range);
         Picture { width: p.width, height: p.height, bits: p.bit_depth as u8, cut, rgb, full, siting: 0, alpha: false, of: Of::Vp9(Arc::new(p)) }
     }
-    fn ffv1(p: pn_ffv1::Picture, log2: (u32, u32)) -> Picture {
+    fn ffv1(mut p: pn_ffv1::Picture, log2: (u32, u32)) -> Picture {
+        // colours of a quarter of a line or a column, or less (4:1:1, 4:1:0): each sample stands for itself in as many places of a half as it covers
+        // (RFC 9043 4.2: ceil(size / subsampling) samples, from where the picture begins); every sample that is coded is there
+        let log2 = if !p.rgb && p.planes.len() >= 3 && (log2.0 > 1 || log2.1 > 1) {
+            let (th, tv) = (log2.0.min(1), log2.1.min(1));
+            let (w, h) = p.sizes[0];
+            let (cw, ch) = (w.div_ceil(1 << th), h.div_ceil(1 << tv));
+            for k in 1..3 {
+                let (sw, sh) = p.sizes[k];
+                let src = std::mem::take(&mut p.planes[k]);
+                let at = |x: usize, y: usize| src[(y >> (log2.1 - tv)).min(sh - 1) * sw + (x >> (log2.0 - th)).min(sw - 1)];
+                p.planes[k] = (0..ch).flat_map(|y| (0..cw).map(move |x| (x, y))).map(|(x, y)| at(x, y)).collect();
+                p.sizes[k] = (cw, ch)
+            }
+            (th, tv)
+        } else {
+            log2
+        };
         let cut = match (p.planes.len() >= 3, log2) {
             (false, _) => Cut::Mono,
             (_, _) if p.rgb => Cut::C444,
@@ -481,12 +498,7 @@ impl Stream {
                 match d.decode(data) {
                     Ok(p) => {
                         let log2 = d.parameters().map_or(log2, |p| (p.log2_h, p.log2_v));
-                        // (4:1:1 and the like have no picture of the renderer)
-                        if log2.0 > 1 || log2.1 > 1 {
-                            wrong = Some("FFV1 with colours of a quarter or less is not shown");
-                        } else {
-                            self.came(sample, Picture::ffv1(p, log2))
-                        }
+                        self.came(sample, Picture::ffv1(p, log2))
                     }
                     Err(e) => {
                         logd!("media", "FFV1: {e}");

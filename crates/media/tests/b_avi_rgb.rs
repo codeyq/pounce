@@ -109,7 +109,7 @@ fn every_number_of_bits_both_ways_up() {
 fn as_ffmpeg_shows_them() {
     for (pix, off) in [("rgb555le", 1u8), ("pal8", 0), ("bgr24", 0)] {
         let Some(p) = make(&format!("b_avi_rgb_{pix}.avi"), |o| drop(run("ffmpeg", &["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=322x180:r=25:d=0.2", "-c:v", "rawvideo", "-pix_fmt", pix, o]))) else { return };
-        let o = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&p).args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).output().unwrap();
+        let o = Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "error", "-i"]).arg(&p).args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).output().unwrap();
         for k in [0usize, 4] {
             let (got, want) = (shown(&p, k as i64), &o.stdout[k * 322 * 180 * 3..][..322 * 180 * 3]);
             let worst = got.as_flattened().iter().zip(want).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
@@ -165,11 +165,80 @@ fn what_is_not_read_is_named() {
         ("64", 64, [0; 4], vec![], "RGB of 64 bits"),
         ("bare", 8, [0; 4], vec![], "without a palette"),
         ("tens", 32, [3, 0, 0, 0], le(&[0x3ff0_0000, 0xffc00, 0x3ff]), "RGB of 32 bits with the masks 3ff00000"),
-        ("grey", 8, *b"Y800", vec![], "codec 'Y800'"),
         ("odd", 24, [0xff, 7, 0, 0x1b], vec![], "codec '0x1b0007ff'"),
     ] {
         let p = put(&format!("not-{name}"), &avi(W as u32, H as i32, bits, coded, 0, &behind, &[(b"00db", d.clone())], true));
         said(&p, what);
         std::fs::remove_file(p).unwrap();
+    }
+}
+/// A file whose pictures are not read and whose sound is opens with its sound, and says it: in its facts, and to the import, which tells it (`undecoded`).
+/// (HuffYUV, which Pounce does not read.)
+#[test]
+fn a_picture_that_is_not_read_beside_sound_is_said() {
+    if !have_ffmpeg() {
+        return pn_base::skips::missing("ffmpeg");
+    }
+    let p = put("unread", &[]);
+    run("ffmpeg", &["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=64x48:r=25:d=0.2", "-f", "lavfi", "-i", "sine=r=22050:d=0.2", "-c:v", "huffyuv", "-c:a", "pcm_u8", "-shortest", "-f", "avi", p.to_str().unwrap()]);
+    let i = probe(&p).unwrap();
+    let told = undecoded(&p, &i, pn_model::Decode::default());
+    std::fs::remove_file(&p).unwrap();
+    assert_eq!((i.video.len(), i.audio.len()), (0, 1));
+    assert!(i.meta.get("picture.unread").is_some_and(|w| w.contains("HFYU")), "{:?}", i.meta);
+    assert!(told.as_ref().is_some_and(|w| w.contains("HFYU") && w.contains("not supported")), "{told:?}");
+}
+/// Brightness alone (Y800 and its other names) and RGBA: lines from above, as long as the picture.
+#[test]
+fn grey_and_rgba() {
+    let grey: Vec<u8> = (0..W * H).map(|i| (i * 7) as u8).collect();
+    let rgba: Vec<u8> = (0..W * H).flat_map(|i| [i as u8, (i * 3) as u8, (i / 5) as u8, 9]).collect();
+    for name in [b"Y800", b"GREY", b"Y8  "] {
+        let p = put("grey", &avi(W as u32, H as i32, 8, *name, 0, &[], &[(b"00db", grey.clone())], true));
+        assert!(shown(&p, 0).iter().zip(&grey).all(|(a, b)| a == &[*b; 3]), "{name:?}");
+        std::fs::remove_file(p).unwrap();
+    }
+    let p = put("rgba", &avi(W as u32, H as i32, 32, *b"RGBA", 0, &[], &[(b"00db", rgba.clone())], true));
+    assert!(shown(&p, 0).iter().zip(rgba.as_chunks::<4>().0).all(|(a, b)| a == &b[..3]));
+    std::fs::remove_file(p).unwrap();
+}
+/// Motion JPEG of cameras and capture cards leaves out the tables that all of it has: it is the picture that it is with them, a frame or two fields of it.
+#[test]
+fn motion_jpeg_without_its_tables() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let coded = |size: &str, pix: &str, skip: &str| run("ffmpeg", &["-v", "error", "-f", "lavfi", "-i", &format!("testsrc2=s={size}:r=5:d=2,trim=start_frame={skip}"), "-frames:v", "1", "-pix_fmt", pix, "-c:v", "mjpeg", "-huffman", "default", "-q:v", "2", "-f", "mjpeg", "-"]);
+    // (segments up to the scan, without that of the tables; AVI1 in the place of JFIF)
+    let bare = |d: &[u8], mark: u8| {
+        let (mut o, mut p) = ([&[0xff, 0xd8, 0xff, 0xe0, 0, 16][..], b"AVI1", &[mark, 0, 0, 0, 0, 0, 0, 0, 0, 0]].concat(), 2);
+        while d[p + 1] != 0xda {
+            let n = 2 + u16::from_be_bytes([d[p + 2], d[p + 3]]) as usize;
+            if !matches!(d[p + 1], 0xc4 | 0xe0) {
+                o.extend(&d[p..p + n]);
+            }
+            p += n;
+        }
+        o.extend(&d[p..]);
+        o
+    };
+    for (pix, size) in [("yuvj420p", "320x240"), ("yuvj422p", "640x480")] {
+        let (w, h) = size.split_once('x').map(|(w, h)| (w.parse::<u32>().unwrap(), h.parse::<u32>().unwrap())).unwrap();
+        let d = coded(size, pix, "0");
+        let light = |name: &str, d: Vec<u8>, h: u32| {
+            let p = put(&format!("jpeg-{name}"), &avi(w, h as i32, 24, *b"MJPG", 0, &[], &[(b"00dc", d)], true));
+            let s = open_video(&p, 0, OpenOptions::default()).unwrap_or_else(|e| panic!("{name} {pix}: {e:#}"));
+            let f = s.get(0).unwrap_or_else(|e| panic!("{name} {pix}: {e:#}"));
+            assert!(!f.concealed, "{name} {pix}");
+            std::fs::remove_file(p).unwrap();
+            let k = if &f.pb.format().to_be_bytes() == b"BGRA" { 4 } else { 1 };
+            f.pb.map_read(0, |d, row| (0..h as usize).flat_map(|y| (0..w as usize).map(move |x| (x, y))).map(|(x, y)| d[y * row + x * k + k / 4]).collect::<Vec<u8>>()).unwrap()
+        };
+        let whole = light("whole", d.clone(), h);
+        let apart = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / a.len() as f64;
+        let without = light("bare", bare(&d, 0), h);
+        assert!(apart(&whole, &without) < 2.0, "{pix}: {}", apart(&whole, &without));
+        let two = light("fields", [bare(&d, 1), bare(&d, 2)].concat(), h * 2);
+        assert!(two.len() == 2 * whole.len() && two.iter().any(|v| *v > 100));
     }
 }

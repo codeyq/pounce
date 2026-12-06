@@ -75,7 +75,8 @@ fn branches_are_their_state_and_snapshots_cost_what_changed() {
             let q = serialize::load_project(&f).unwrap();
             assert!(text(&q) == *want, "{name}: the branch of {n}");
             assert_ne!(q.uuid, k.p().uuid);
-            k.ok("snapshot", json!({"op": "restore", "id": n.to_string()}));
+            // (by the person: an agent that restores is noted with what that changes of the film, as what an AI did)
+            k.run_as(&pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() }, "snapshot", json!({"op": "restore", "id": n.to_string()})).unwrap();
             assert!(text(&k.p()) == *want, "{name}: restored {n}");
         }
     }

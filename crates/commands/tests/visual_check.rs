@@ -59,7 +59,7 @@ fn sown_faults_are_found_where_they_are() {
     c.k.ok("color_manage", json!({"op": "set", "values": {"output": "rec2020"}}));
     assert!(c.found(json!({})).is_empty(), "{:?}", c.found(json!({})));
     let rev = c.k.app.engine.doc.revision();
-    c.set(&c.node(1), json!({"saturation": 4}));
+    c.set(&c.node(1), json!({"saturation": 300}));
     let o = c.look(json!({"since_rev": rev}));
     let f = o["findings"].as_array().unwrap().iter().find(|f| f["what"] == "gamut").unwrap_or_else(|| panic!("no gamut: {o}"));
     assert!(f["clips"] == json!([c.clips[1]]) && f["value"].as_f64() > f["limit"].as_f64() && o["shots"] == 1, "{f}");

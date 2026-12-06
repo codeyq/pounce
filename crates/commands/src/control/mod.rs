@@ -6,6 +6,7 @@ pub mod mcu;
 pub mod midi;
 pub mod osc;
 
+use crate::activity::Activity;
 use crate::doors::Door;
 use crate::*;
 use map::{Binding, Chosen, File, Mode, Spot};
@@ -660,12 +661,12 @@ impl Surfaces {
             return;
         }
         let protocol = self.protocol_of(device).unwrap_or_default();
-        let r = match binding {
+        let r = Activity::by_hand(true, || match binding {
             // (what works by itself is the person's as much as what they have put there)
             Some(b) if b.own() || !self.by_itself(&control) => self.bound(app, hand, &control, &b, i, raw, most, at),
             _ if protocol != Protocol::Plain => self.built_in(app, hand, &control, name, i, at),
             _ => Ok(()),
-        };
+        });
         if let Err(e) = r {
             hand.said(&format!("{e:#}"));
             self.m.lock().problem = format!("{control}: {e:#}")
@@ -866,6 +867,7 @@ impl Surfaces {
     }
     #[allow(clippy::too_many_arguments)]
     fn command(&self, app: &App, hand: &mut dyn Hand, control: &str, b: &Binding, i: In, raw: i64, most: i64) -> Result<()> {
+        crate::rolling::control(app, &b.by, &b.command)?;
         let turn = (b.mode.turns() || matches!(i, In::By(_))).then(|| self.turned(control, b.mode, i, raw, most)).flatten();
         match b.command.as_str() {
             "jog" => {
@@ -1052,7 +1054,9 @@ impl Surfaces {
                     (_, i) => i,
                 };
                 let name = format!("osc:{}", b.control.trim_start_matches("osc:"));
-                self.bound(app, hand, &name, b, i, 0, 127, at)
+                // (it comes from a program: it is the person's hand where they have taken in the file that says what it does)
+                let theirs = b.by.strip_prefix("import:").is_some_and(|f| !f.starts_with(doors::UNKNOWN));
+                Activity::by_hand(theirs, || self.bound(app, hand, &name, b, i, 0, 127, at))
             })
         } else {
             self.known_address(app, hand, &msg, from)
@@ -1238,7 +1242,7 @@ impl Surfaces {
             let Ok(s) = map::spot(app, &seq, &a, t) else { continue };
             let at = s.at(&b, s.value);
             if b.control.starts_with("osc:") {
-                let v = if b.min.is_some() && b.max.is_some() { s.value } else { at };
+                let v = if b.min.is_some() && b.max.is_some() { if b.factors { s.said.keep(s.value) } else { s.value } } else { at };
                 for p in &peers {
                     let key = (*p, b.control.clone());
                     if m.osc_shown.get(&key).is_none_or(|x| (x - v).abs() > 1e-6) {

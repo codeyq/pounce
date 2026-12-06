@@ -66,8 +66,8 @@ impl Sequence {
     }
 }
 fn same_track(a: &Track, b: &Track) -> bool {
-    let Track { id, kind, name, label, locked, position_lock, muted, solo, sync_lock, target, auto_select, source, height, audio, afx, fx, feed, folder, style, language, others, clips: _ } = a;
-    (id, kind, name, label, locked, position_lock, muted, solo) == (&b.id, &b.kind, &b.name, &b.label, &b.locked, &b.position_lock, &b.muted, &b.solo)
+    let Track { id, kind, name, label, locked, position_lock, muted, solo, sync_lock, target, auto_select, source, height, audio, afx, fx, feed, folder, style, language, others, by_ai, clips: _ } = a;
+    (id, kind, name, label, locked, position_lock, muted, solo, by_ai) == (&b.id, &b.kind, &b.name, &b.label, &b.locked, &b.position_lock, &b.muted, &b.solo, &b.by_ai)
         && (sync_lock, target, auto_select, source, height, audio, afx, feed, folder, style, language, others)
             == (&b.sync_lock, &b.target, &b.auto_select, &b.source, &b.height, &b.audio, &b.afx, &b.feed, &b.folder, &b.style, &b.language, &b.others)
         && *fx == b.fx
@@ -198,6 +198,8 @@ impl Project {
             story,
             scores,
             writing,
+            networks,
+            by_ai,
             ui,
         } = self;
         ProjectChanges {
@@ -208,7 +210,7 @@ impl Project {
             bins: ObjectChanges::listed(bins, &old.bins, |b| b.id),
             stills: ObjectChanges::listed(stills, &old.stills, |s| s.id),
             jobs: ObjectChanges::listed(queue, &old.queue, |j| j.id),
-            look: (color, camera_rules, lut_dirs, luts, targets) != (&old.color, &old.camera_rules, &old.lut_dirs, &old.luts, &old.targets),
+            look: (color, camera_rules, lut_dirs, luts, targets, networks) != (&old.color, &old.camera_rules, &old.lut_dirs, &old.luts, &old.targets, &old.networks),
             other: (uuid, name, path, default_rate, default_w, default_h) != (&old.uuid, &old.name, &old.path, &old.default_rate, &old.default_w, &old.default_h)
                 || (active_sequence, draft, ui) != (&old.active_sequence, &old.draft, &old.ui)
                 || (default_chosen, default_sample_rate, default_scaling, default_pixels, notes, folders) != (&old.default_chosen, &old.default_sample_rate, &old.default_scaling, &old.default_pixels, &old.notes, &old.folders)
@@ -220,6 +222,8 @@ impl Project {
                 || writing != &old.writing
                 // fields of one's own: what is written in them, and how it is edited
                 || media_fields != &old.media_fields
+                // (what an AI did is said in the movies, never seen)
+                || by_ai != &old.by_ai
                 // (what is under a name never changes)
                 || spaces != &old.spaces,
         }

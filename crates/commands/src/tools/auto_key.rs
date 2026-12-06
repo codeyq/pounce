@@ -55,13 +55,15 @@ pub(super) fn record(app: &App, a: &Args) -> Result<Out> {
                 .iter()
                 .map(|(k, v)| {
                     let mut x = ps.clone();
-                    value::set(&mut x, s, &param, v, Some(*k), Some(&seq))?;
+                    value::set(&mut x, s, &param, &value::kept_of(s, &param, v), Some(*k), Some(&seq))?;
                     Ok((*k, x.value(s, &param, *k)))
                 })
                 .collect::<Result<_>>()?;
             // (an axis that nothing was said of has not moved)
             let said: Vec<Value> = inside.iter().map(|x| value::vector(s, d, x.1)).collect::<Result<_>>()?;
             let which = std::array::from_fn(|c| said.iter().any(|v| v.as_array().is_none_or(|a| a.get(c).is_some_and(|x| !x.is_null()))));
+            // (a tolerance in the number that is spoken)
+            let tol = tol.map(|x| pn_model::spoken::of(s.id, &param).step(x as f64) as _);
             Ok(Some(pn_model::recorded::write(ps, s, &param, &seen, tol.unwrap_or_else(|| pn_model::recorded::tolerance(d)), which)?))
         })?;
         r.into_iter().flatten().next().with_context(|| super::params::unknown(&seq, &t, &param))

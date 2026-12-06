@@ -7,7 +7,7 @@ use std::sync::Arc;
 /// Orders of photos. The first is that of the album (of the pool: as they came).
 pub const ORDERS: &[&str] = &["album", "taken", "name", "rating", "camera", "lens", "iso", "size"];
 
-/// What albums say of a photo; the search asks it: `edited:yes`, `set:yes`, `album:paris`.
+/// What albums say of a photo; the search asks it: `edited:yes`, `group:yes` (once `set:`), `album:paris`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Of {
     pub edited: bool,
@@ -66,7 +66,17 @@ pub struct Ask {
 pub struct Found {
     pub media: Arc<MediaItem>,
     pub clip: Option<ClipRef>,
+    /// Where it lies; 0 = the pool was asked.
+    pub album: Id,
     pub behind: usize,
+}
+/// Where photos are looked for.
+#[derive(Copy, Clone)]
+pub enum In<'a> {
+    Pool,
+    Album(&'a Sequence),
+    /// Every album; a photo that is in several is there once: in the one that is named here, else in the first.
+    Albums(Id),
 }
 /// The photo of a set that stands for it: the one with most stars of those that were not rejected, else the first.
 fn front(set: &[Found]) -> usize {
@@ -74,19 +84,28 @@ fn front(set: &[Found]) -> usize {
     (0..set.len()).max_by_key(worth).unwrap_or(0)
 }
 /// Photos of an album, or of the pool; and how many there are of them all.
-pub fn photos(p: &Project, album: Option<&Sequence>, ask: &Ask) -> Result<(Vec<Found>, usize)> {
+pub fn photos(p: &Project, at: In, ask: &Ask) -> Result<(Vec<Found>, usize)> {
     ensure!(ask.order.is_empty() || ORDERS.contains(&ask.order.as_str()), "order: '{}' is none of {}", ask.order, ORDERS.join(", "));
     let q = Query::parse(&ask.text);
-    let mut all: Vec<(Arc<MediaItem>, Option<ClipRef>)> = match album {
-        Some(s) => of_album(p, s).into_iter().filter_map(|c| Some((p.media.get(&c.media)?.clone(), Some(c)))).collect(),
-        None => p.media.values().filter(|m| m.info.is_still()).map(|m| (m.clone(), None)).collect(),
+    let there = |s: &Sequence| -> Vec<One> { of_album(p, s).into_iter().filter_map(|c| Some((p.media.get(&c.media)?.clone(), Some(c), s.id))).collect() };
+    let mut all: Vec<One> = match at {
+        In::Album(s) => there(s),
+        In::Albums(first) => {
+            // (in the order of the albums; the one that is named goes before the others where a photo is in both)
+            let own: std::collections::HashSet<Id> = p.seq(first).filter(|s| s.album).map(|s| of_album(p, s).iter().map(|c| c.media).collect()).unwrap_or_default();
+            let mut seen = std::collections::HashSet::new();
+            let mut v: Vec<One> = albums(p).flat_map(|s| there(s)).filter(|x| x.2 == first || !own.contains(&x.0.id)).collect();
+            v.retain(|x| seen.insert((x.0.id, if x.2 == first { x.1.as_ref().map_or(0, |c| c.id) } else { 0 })));
+            v
+        }
+        In::Pool => p.media.values().filter(|m| m.info.is_still()).map(|m| (m.clone(), None, 0)).collect(),
     };
     let of = all.len();
     if !q.is_empty() {
         let used = pn_model::use_counts(p);
         let bins = pn_engine::query::bin_paths(p);
         let facts = Facts::of(p, [&q]);
-        all.retain(|(m, c)| {
+        all.retain(|(m, c, _)| {
             let flags = c.as_ref().map(|c| p.flags_seen(c));
             let f = facts.around(m.id);
             // in an album it is this photo that is meant, not what another album made of the file
@@ -113,7 +132,19 @@ pub fn photos(p: &Project, album: Option<&Sequence>, ask: &Ask) -> Result<(Vec<F
     if ask.reverse {
         all.reverse()
     }
-    Ok((all.into_iter().map(|(media, clip)| Found { media, clip, behind: 0 }).collect(), of))
+    Ok((all.into_iter().map(|(media, clip, album)| Found { media, clip, album, behind: 0 }).collect(), of))
+}
+type One = (Arc<MediaItem>, Option<ClipRef>, Id);
+/// What every smart album begins with: it asks for photos.
+pub const STILL: &str = "kind:still";
+/// What a smart album looks for, without that it asks for photos. None: it is no smart album.
+pub fn smart(b: &Bin) -> Option<String> {
+    b.query.split_whitespace().any(|w| w == STILL).then(|| b.query.replacen(STILL, "", 1).trim().to_string())
+}
+/// Photos of all albums that a smart album finds.
+pub fn found(p: &Project, b: &Bin) -> usize {
+    let ask = Ask { text: smart(b).unwrap_or_default(), ..Default::default() };
+    photos(p, In::Albums(0), &ask).map_or(0, |f| f.0.len())
 }
 /// Of every set that is folded only the photo that stands for it, where the first of its photos was found.
 pub fn fold(all: Vec<Found>, folded: &dyn Fn(Id) -> bool) -> Vec<Found> {

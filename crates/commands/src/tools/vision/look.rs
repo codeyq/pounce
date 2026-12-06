@@ -2,6 +2,7 @@
 use super::stabilize::{KEY_PX, reframe_options, seen};
 use super::*;
 use pn_model::Keyframe;
+use pn_model::seen::{Place, Seen, Sight, What};
 use pn_vision::camera::{CameraOptions, CameraPath};
 use pn_vision::quality::{self, QualityOptions};
 use pn_vision::reframe::ReframePath;
@@ -9,27 +10,41 @@ use pn_vision::frames::Pixels;
 use pn_vision::{faces, palette, search, shot, text};
 use std::collections::BTreeMap;
 
-pub(crate) const OPS: [&str; 8] = ["quality", "best_frames", "shot_type", "faces", "ocr", "slate", "objects", "reframe"];
+pub(crate) const OPS: [&str; 10] = ["quality", "best_frames", "shot_type", "faces", "ocr", "slate", "objects", "look", "takes", "reframe"];
 
 pub(crate) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
+    if a.op() == "takes" {
+        return super::best::run(app, c, a);
+    }
     let list = footage(app, a)?;
     if a.op() == "faces" {
         return people(app, c, a, &list);
     }
     let write = a.bool("write") == Some(true);
     let (mut out, mut found): (Vec<Value>, Vec<(Id, Facts)>) = (vec![], vec![]);
+    // what is seen, and between which times was looked
+    let mut seen: Vec<(Id, Seen, Time, Time)> = vec![];
     let share = shares(list.iter().map(|s| (s.last - s.first + 1) as f64 / s.f.fps()));
     for (s, (from, to)) in list.iter().zip(share) {
         let part = Part { c, what: format!("{} of {}", a.op().replace('_', " "), s.f.media.name), from, to };
+        let mut sights = vec![];
         let r = match a.op() {
             "quality" => shots(s, a, &part)?,
             "best_frames" => best(s, a, &part)?,
             "shot_type" => kinds(s, a, &part)?,
-            "ocr" => read(s, a, &part)?,
+            "ocr" => read(s, a, &part, &mut sights)?,
             "slate" => slate(s, a, &part)?,
-            "objects" => things(s, a, &part)?,
+            "objects" => things(s, a, &part, &mut sights)?,
+            "look" => {
+                let half = (from + to) * 0.5;
+                let t = read(s, a, &Part { c, what: part.what.clone(), from, to: half }, &mut sights)?;
+                with(t, things(s, a, &Part { c, what: part.what.clone(), from: half, to }, &mut sights)?)
+            }
             _ => shapes(s, a, &part)?,
         };
+        if write {
+            seen.extend(sights.into_iter().map(|x| (s.f.media.id, x, s.f.src.frame_pts(s.first), after(&s.f, s.last))));
+        }
         part.report(1.0);
         if write && s.clip.is_none() {
             found.push((s.f.media.id, facts(a.op(), &r)));
@@ -37,6 +52,9 @@ pub(crate) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         let r = with(s.name(), r);
         crate::partial::tell(&r);
         out.push(r);
+    }
+    if !seen.is_empty() {
+        return keep(app, a, seen, out);
     }
     if found.iter().all(|k| k.1.is_empty()) {
         return Ok(json!({"results": out}).into());
@@ -56,6 +74,69 @@ pub(crate) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     });
     let (_, info) = bound::kept(r, || format!("What was found is not kept with the media, it is: {}", json!(out)))?;
     let mut o = with(info, json!({"results": out}));
+    left.say(&mut o);
+    Ok(o.into())
+}
+/// The time behind a frame.
+fn after(f: &Footage, frame: i64) -> Time {
+    if frame + 1 < f.src.frame_count() { f.src.frame_pts(frame + 1) } else { f.src.frame_pts(frame) + f.rate().frame_dur() }
+}
+fn list_of(f: &Footage, kind: What, sights: Vec<Sight>) -> Seen {
+    Seen { kind, source: "apple".into(), fingerprint: f.media.pictured(), sights }
+}
+fn sight(f: &Footage, first: i64, last: i64, text: String, sure: f32, places: &[(i64, geom::Box2)]) -> Sight {
+    let at = |p: &(i64, geom::Box2)| Place { t: f.src.frame_pts(p.0), at: [p.1.x, p.1.y, p.1.w, p.1.h] };
+    Sight { from: f.src.frame_pts(first), to: after(f, last), text, sure, places: places.iter().map(at).collect() }
+}
+/// The clap of the slate at the head of a recording, or at its tail.
+pub(crate) struct Clapped {
+    pub at: Time,
+    /// A frame of it.
+    pub frame: Time,
+    pub sure: f32,
+    pub slate: String,
+}
+pub(crate) fn clap_of(m: &Arc<MediaItem>, progress: &dyn Fn(f64), cancelled: &dyn Fn() -> bool) -> Result<Option<Clapped>> {
+    let f = Footage::open(m, 0)?;
+    let last = f.src.frame_count() - 1;
+    let near = (15.0 * f.fps()) as i64;
+    let step = 1.max((f.fps() / 4.0).round() as u32);
+    let parts = [(0, last.min(near)), (last - near, last)];
+    for (i, (a, b)) in parts.into_iter().enumerate().filter(|(i, p)| *i == 0 || p.0 > near) {
+        let at = |x: f64| progress((i as f64 + x) / 2.0);
+        let ctl = |from: f64| move |x: f64| at(from + 0.5 * x);
+        let (one, two) = (ctl(0.0), ctl(0.5));
+        let Some(s) = text::find_slate(&f.src, a, b, step, f.view(), &text::LANGUAGES, &Ctl { progress: &one, cancelled })? else { continue };
+        // (it is read best when it is held still: a few seconds to both sides)
+        let reach = (8.0 * f.fps()) as i64;
+        if let Some(k) = pn_vision::clap::find(&f.src, &s, (s.frame - reach).max(0), (s.frame + reach).min(last), &Ctl { progress: &two, cancelled })? {
+            let slate = [("scene", &s.scene), ("shot", &s.shot), ("take", &s.take), ("roll", &s.roll)].iter().filter(|x| !x.1.is_empty()).map(|x| format!("{} {}", x.0, x.1)).collect::<Vec<_>>().join(", ");
+            return Ok(Some(Clapped { at: f.src.frame_pts(k.frame), frame: f.rate().frame_dur(), sure: k.confidence, slate }));
+        }
+    }
+    Ok(None)
+}
+/// What is seen is kept with the media: searches find it (`media_search mode=seen`, the pool, smart bins), and the source viewer shows where it is.
+fn keep(app: &App, a: &Args, seen: Vec<(Id, Seen, Time, Time)>, out: Vec<Value>) -> Result<Out> {
+    let p = app.project();
+    let mut left = bound::Left::default();
+    let r = app.mutate(a, "Find text and things", |q| {
+        let (mut n, mut kept, mut gone) = (0, 0, 0);
+        for (id, s, from, to) in &seen {
+            let name = p.media.get(id).map_or("", |m| m.name.as_str());
+            let Some(m) = left.media(q, *id, name) else { continue };
+            kept += s.sights.len();
+            gone += m.see(s.clone(), *from, *to);
+            n += 1;
+        }
+        left.some(n)?;
+        Ok((kept, gone))
+    });
+    let ((kept, gone), info) = bound::kept(r, || format!("What was found is not kept with the media, it is: {}", json!(out)))?;
+    let mut o = with(info, json!({"results": out, "kept": kept.saturating_sub(gone)}));
+    if gone > 0 {
+        o["left_out"] = json!(format!("{gone} of the least sure: a recording keeps {} of a kind", pn_model::seen::MOST))
+    }
     left.say(&mut o);
     Ok(o.into())
 }
@@ -299,11 +380,12 @@ fn languages(a: &Args) -> Vec<String> {
     let v = a.strings("languages");
     if v.is_empty() { text::LANGUAGES.map(String::from).to_vec() } else { v }
 }
-fn read(x: &Stretch, a: &Args, part: &Part) -> Result<Value> {
+fn read(x: &Stretch, a: &Args, part: &Part, all: &mut Vec<Seen>) -> Result<Value> {
     let (f, first, last) = (&x.f, x.first, x.last);
     let l = languages(a);
     let l: Vec<&str> = l.iter().map(String::as_str).collect();
     let v = part.run(|ctl| text::read_screen(&f.src, first, last, f.step(a, 2.0), f.view(), &l, ctl))?;
+    all.push(list_of(f, What::Text, v.iter().map(|t| sight(f, t.first, t.last, t.text.clone(), t.confidence, &t.places)).collect()));
     Ok(
         json!({"text": v.iter().map(|t| with(f.span(t.first, t.last), json!({"text": t.text, "confidence": r3(t.confidence), "bounds": t.bounds}))).collect::<Vec<_>>()}),
     )
@@ -324,21 +406,27 @@ fn slate(x: &Stretch, a: &Args, part: &Part) -> Result<Value> {
     let s = head.into_iter().chain(tail).max_by(|a, b| a.confidence.total_cmp(&b.confidence));
     Ok(json!({"slate": s.map(|s| with(json!(s), json!({"at": f.at(s.frame), "confidence": r3(s.confidence)})))}))
 }
-fn things(x: &Stretch, a: &Args, part: &Part) -> Result<Value> {
+fn things(x: &Stretch, a: &Args, part: &Part, all: &mut Vec<Seen>) -> Result<Value> {
     let (f, first, last) = (&x.f, x.first, x.last);
     let step = f.step(a, 2.0);
-    let v = part.run(|ctl| search::index(&f.src, f.media.pictured(), first, last, step, f.view(), true, ctl))?;
+    let (v, found) = part.run(|ctl| search::look(&f.src, first, last, step, f.view(), ctl))?;
     // samples that agree follow each other
     let mut spans: BTreeMap<String, Vec<(i64, i64, f32)>> = BTreeMap::new();
-    for e in &v {
-        for (l, k) in &e.labels {
+    for (frame, labels) in &v {
+        for (l, k) in labels {
             let s = spans.entry(l.clone()).or_default();
-            match s.last_mut().filter(|s| e.frame - s.1 <= 2 * step as i64) {
-                Some(s) => (s.1, s.2) = (e.frame, s.2.max(*k)),
-                None => s.push((e.frame, e.frame, *k)),
+            match s.last_mut().filter(|s| frame - s.1 <= 2 * step as i64) {
+                Some(s) => (s.1, s.2) = (*frame, s.2.max(*k)),
+                None => s.push((*frame, *frame, *k)),
             }
         }
     }
+    let mut sights: Vec<Sight> = found.iter().map(|t| sight(f, t.first, t.last, t.labels.join(", "), t.confidence, &t.places)).collect();
+    // (what the whole picture is of is everywhere in it)
+    for (l, s) in &spans {
+        sights.extend(s.iter().map(|s| sight(f, s.0, s.1, l.clone(), s.2, &[(s.0, geom::Box2::FULL)])));
+    }
+    all.push(list_of(f, What::Things, sights));
     let mut rows: Vec<(f32, Value)> = spans
         .into_iter()
         .map(|(l, s)| {
@@ -347,7 +435,11 @@ fn things(x: &Stretch, a: &Args, part: &Part) -> Result<Value> {
         })
         .collect();
     rows.sort_by(|x, y| y.0.total_cmp(&x.0));
-    Ok(json!({"labels": rows.into_iter().take(a.i64("count").unwrap_or(40) as usize).map(|r| r.1).collect::<Vec<_>>()}))
+    let most = a.i64("count").unwrap_or(40) as usize;
+    let mut found = found;
+    found.sort_by(|a, b| (b.last - b.first).cmp(&(a.last - a.first)).then(b.confidence.total_cmp(&a.confidence)));
+    let things: Vec<Value> = found.iter().take(most).map(|t| with(f.span(t.first, t.last), json!({"is": t.labels, "confidence": r3(t.confidence), "bounds": t.places.first().map(|p| p.1)}))).collect();
+    Ok(json!({"labels": rows.into_iter().take(most).map(|r| r.1).collect::<Vec<_>>(), "things": things}))
 }
 /// "9:16", "4:5", "1.85" -> width / height.
 pub(crate) fn aspect(s: &str) -> Result<f64> {

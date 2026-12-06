@@ -46,7 +46,7 @@ pub fn lines(s: &Session, axis: Axis, q: &Sequence, size: Vec2) -> (Vec<f32>, Ve
     (xs, ys)
 }
 fn color(t: &Theme, g: &Guide) -> Color {
-    crate::timeline::label_color(g.color).map_or(t.accent, |l| l.chip)
+    crate::timeline::label_color(g.color).map_or(t.accent, |l| l.chip(t))
 }
 /// The distance between two numbers of a ruler: 1, 2 or 5 and noughts, at least this many of its own unit.
 pub fn step(least: f32) -> f32 {

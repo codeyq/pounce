@@ -6,6 +6,7 @@ use crate::job_log::{Line, Logs, What};
 pub(crate) mod animation;
 mod ahead;
 pub mod alone;
+pub mod credentials;
 pub mod individual;
 mod store;
 pub mod streams;
@@ -100,6 +101,8 @@ pub enum EmbedAs {
     TimedText,
     /// wvtt: WebVTT in MP4.
     Webvtt,
+    /// CEA-608 and CEA-708, as broadcasters have them: in the pictures, in ancillary data of MXF, or as a track beside ProRes.
+    ClosedCaptions,
 }
 /// How an MXF file is made (`pn_model::schemas_job::MXF_PATTERNS`).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +158,8 @@ pub struct DcpJob {
     pub store_provider: String,
     pub store_title: String,
     pub store_textless: bool,
+    /// A DCP whose pictures, sound and subtitles open with a key delivery message alone.
+    pub encrypt: bool,
 }
 impl Default for DcpJob {
     fn default() -> DcpJob {
@@ -170,6 +175,7 @@ impl Default for DcpJob {
             store_provider: String::new(),
             store_title: String::new(),
             store_textless: true,
+            encrypt: false,
         }
     }
 }
@@ -366,6 +372,10 @@ pub struct ExportSettings {
     pub raw: bool,
     /// What happens when media cannot be decoded in places.
     pub damaged: Damaged,
+    /// It is not rendered where LUTs, fonts, colour spaces or networks of the project are not on this Mac.
+    pub refuse_missing: bool,
+    /// Of a timeline of both eyes (`pn_model::schemas_job::EYES`): the eye that a flat picture shows (of HEVC both), one of them, or both in one picture.
+    pub eyes: Eyes,
     /// Override H.273 (primaries, transfer, matrix) tags, e.g. to carry the source tags of raw transcodes.
     pub tags: Option<[u16; 3]>,
     pub alpha: Alpha,
@@ -417,9 +427,12 @@ pub struct ExportSettings {
     pub patch_at: i64,
     /// Pictures that nothing has changed are copied from their recording; the others are encoded.
     pub passthrough: bool,
-    /// Dynamic HDR metadata in front of every picture: of the sources, or of `dynamic_hdr_file`.
+    /// Dynamic HDR metadata in front of every picture: of the sources, of `dynamic_hdr_file`, or made by the system.
     pub dynamic_hdr: crate::dynamic_hdr::Carry,
     pub dynamic_hdr_file: String,
+    /// The movie says what an AI did to it (C2PA), signed with a key that is made for it; and how the person wants to be called in it, "" = not at all.
+    pub credentials: bool,
+    pub credentials_name: String,
     /// It goes into a timeline that ends as this one does (`RenderOpts::unfinished`).
     #[serde(skip)]
     pub unfinished: bool,
@@ -427,6 +440,9 @@ pub struct ExportSettings {
     /// nothing is mixed. Empty: the mix.
     #[serde(skip)]
     pub recorded: Vec<u32>,
+    /// What an AI chose of the settings of its job (`RenderJob::by_ai`): the credentials say it of the whole film.
+    #[serde(skip)]
+    pub by_ai: pn_model::by_ai::ByAi,
 }
 impl Default for ExportSettings {
     fn default() -> Self {
@@ -483,6 +499,8 @@ impl Default for ExportSettings {
             timecode_track: true,
             faststart: true,
             damaged: Damaged::Fail,
+            refuse_missing: false,
+            eyes: Eyes::Shown,
             peak_nits: 0.0,
             metadata: vec![],
             use_proxies: false,
@@ -525,8 +543,11 @@ impl Default for ExportSettings {
             passthrough: false,
             dynamic_hdr: Default::default(),
             dynamic_hdr_file: String::new(),
+            credentials: false,
+            credentials_name: String::new(),
             unfinished: false,
             recorded: vec![],
+            by_ai: Default::default(),
         }
     }
 }
@@ -763,8 +784,30 @@ fn both_eyes(p: &Project, seq: &Sequence, s: &ExportSettings) -> Option<pn_model
     Some(pn_model::around::Stereo { hero: 1, ..said.unwrap_or_default() })
 }
 /// A movie that can have both eyes in it.
+/// The shape of the picture of one eye, as the smallest whole numbers across and down, of a frame that may hold both.
+fn eyes_shape(w: u32, h: u32, seq: &Sequence, s: &ExportSettings) -> (u32, u32) {
+    let (w, h) = match s.eyes {
+        Eyes::SideBySide if seq.stereo => (w / 2, h),
+        Eyes::TopBottom if seq.stereo => (w, h / 2),
+        _ => (w, h),
+    };
+    let g = (1..=w.min(h)).rev().find(|k| w % k == 0 && h % k == 0).unwrap_or(1);
+    (w / g, h / g)
+}
+/// What a timeline of both eyes writes into a file (`pn_model::schemas_job::EYES`); by its number, what `RenderOpts::eye` draws.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Eyes {
+    #[default]
+    Shown,
+    Left,
+    Right,
+    SideBySide,
+    TopBottom,
+    Anaglyph,
+}
 pub fn writes_eyes(s: &ExportSettings) -> bool {
-    s.kind == Kind::Movie && matches!(s.codec, VideoCodec::Hevc | VideoCodec::Hevc10) && s.alpha == Alpha::None && !s.passes_twice()
+    s.eyes == Eyes::Shown && s.kind == Kind::Movie && matches!(s.codec, VideoCodec::Hevc | VideoCodec::Hevc10) && s.alpha == Alpha::None && !s.passes_twice()
 }
 
 /// What a movie cannot say of its colours, in words; None: it says all, or the job says it.
@@ -1295,7 +1338,7 @@ pub struct JobStatus {
     /// What is not as it was asked for although the job is done.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
-    /// Clips rendered as files of their own: those that were written.
+    /// Clips rendered as files of their own: those that were written. (Whoever is called around a job is told of every file that it writes, `told`.)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
     /// Done: places where something stands in for damaged media. Failed because of damage: how much of it there is.
@@ -1327,6 +1370,16 @@ pub struct JobStatus {
     /// Nobody waits for it (proxies): it lets others go first, and waits while somebody plays.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub background: bool,
+    /// It waits while somebody plays or records ("pause on foreground activity"); `render op=resume` lets it go on meanwhile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held: Option<crate::background::Why>,
+    /// The chapters of what it renders, from its beginning, as the timeline had them when it was queued (`chapters`). Of this session.
+    #[serde(skip)]
+    pub chapters: Vec<(Time, String)>,
+    /// It wrote photos (a job of photos, `begin_work`): what a film of the same job made is no result of it, nor this of a film. A version before 8 writes
+    /// none of it, also where it rendered a job of photos as the film that it shows.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub photos: bool,
 }
 fn is_zero(n: &i64) -> bool {
     *n == 0
@@ -1343,6 +1396,9 @@ impl JobStatus {
         self.state == JobState::Done && !self.damage.is_empty()
     }
 }
+/// Lines of the log that the window says in its own words: resumed while somebody plays or records, cancelled before it began.
+pub const THROUGH: &str = "goes on while somebody plays or records";
+pub const UNBEGUN: &str = "before it was started";
 /// Switches of a running job.
 #[derive(Default)]
 struct Ctl {
@@ -1354,16 +1410,42 @@ struct Ctl {
     hurry: AtomicBool,
     /// Nanoseconds spent paused.
     idle: AtomicU64,
+    /// The Mac sleeps, or is about to (`Exporter::rest`).
+    asleep: Arc<AtomicBool>,
+    /// It has an encoder, which it leaves by itself before it stands still (`stands`, `stand`): `check` does not wait then.
+    encodes: AtomicBool,
+    /// It stands still with nothing in an encoder.
+    rests: AtomicBool,
+    /// What a person does in the foreground.
+    front: Arc<Front>,
+    /// The person let it go on while they play or record.
+    through: AtomicBool,
+    /// What it waits for at this moment.
+    held: Mutex<Option<crate::background::Why>>,
+}
+/// What a person does in the foreground (plays, records): renders of the queue wait for it ("at low priority; pause on foreground activity"), unless
+/// the person lets one go on (`Exporter::pause` off). Told by the engine (`background::connect`); nobody tells it: nothing waits.
+#[derive(Default)]
+pub(crate) struct Front {
+    now: Mutex<Option<Arc<dyn Fn() -> Option<crate::background::Why> + Send + Sync>>>,
+    ex: Mutex<std::sync::Weak<Exporter>>,
+}
+impl Front {
+    fn now(&self) -> Option<crate::background::Why> {
+        let f = self.now.lock().clone();
+        f.and_then(|f| f())
+    }
 }
 impl Ctl {
-    /// Waits while paused; an error when cancelled.
+    /// Waits while paused, while the Mac sleeps and while a person plays or records; an error when cancelled. One that has frames in an encoder waits only
+    /// where it has given them back (`stand`): no long wait, cancel or quit finds a compression session with frames in flight (docs/WORKING.md 1).
     fn check(&self) -> Result<()> {
         let t = Instant::now();
-        while self.pause.load(Acquire) && !self.cancel.load(Acquire) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        if self.background.load(Acquire) {
-            pace::breathe(pace::Class::Proxies, &|| self.cancelled() || self.hurry.load(Acquire));
+        if !self.encodes.load(Acquire) {
+            self.wait()
+        } else if self.background.load(Acquire) && pace::get(pace::Class::Proxies) != pace::Pace::Hold {
+            // (a gentle pace is a short rest between two pictures; one that holds them back is waited for where nothing is in the encoder)
+            self.breathe()
         }
         self.idle.fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
         ensure!(!self.cancel.load(Acquire), "cancelled");
@@ -1371,6 +1453,67 @@ impl Ctl {
     }
     fn cancelled(&self) -> bool {
         self.cancel.load(Acquire)
+    }
+    fn wait(&self) {
+        if self.asleep.load(Acquire) {
+            self.rest()
+        }
+        self.yield_to_front();
+        if self.pause.load(Acquire) {
+            self.rests.store(true, Release);
+            while self.pause.load(Acquire) && !self.cancel.load(Acquire) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            self.rests.store(false, Release)
+        }
+        if self.background.load(Acquire) {
+            self.breathe()
+        }
+    }
+    fn breathe(&self) {
+        pace::breathe(pace::Class::Proxies, &|| self.cancelled() || self.hurry.load(Acquire));
+    }
+    /// It would stand still now (`check`): the Mac sleeps, it is paused, a person plays or records, or (nobody waits for it) its pace holds it back. Asked
+    /// once a picture.
+    fn stands(&self) -> bool {
+        let background = self.background.load(Acquire);
+        let front = || !background && !self.through.load(Acquire) && self.front.now().is_some();
+        let held_back = || background && !self.hurry.load(Acquire) && pace::get(pace::Class::Proxies) == pace::Pace::Hold;
+        !self.cancelled() && (self.asleep.load(Acquire) || self.pause.load(Acquire) || held_back() || front())
+    }
+    /// With nothing in an encoder any more: stands still for as long as `check` would.
+    fn stand(&self) {
+        let t = Instant::now();
+        self.wait();
+        self.idle.fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
+    }
+    /// While a person plays or records, a render of the queue stands still between two frames (proxies wait by their pace); what it waits for is told.
+    fn yield_to_front(&self) {
+        if self.background.load(Acquire) {
+            return;
+        }
+        loop {
+            // (the Mac that sleeps is looked after by `rest`)
+            let free = self.through.load(Acquire) || self.cancelled() || self.asleep.load(Acquire);
+            let w = if free { None } else { self.front.now() };
+            if std::mem::replace(&mut *self.held.lock(), w) != w {
+                if let Some(x) = self.front.ex.lock().upgrade() {
+                    x.tell()
+                }
+            }
+            if w.is_none() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20))
+        }
+    }
+    /// Until the Mac is awake again.
+    fn rest(&self) {
+        self.rests.store(true, Release);
+        while self.asleep.load(Acquire) && !self.cancel.load(Acquire) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.rests.store(false, Release)
     }
 }
 struct Job {
@@ -1391,6 +1534,60 @@ struct Job {
     of: String,
     /// Who chose where its files go, and whether they are an agent's.
     hand: (ground::Hand, u64),
+    /// Work that its caller does in its place (`begin_work`), until it runs.
+    work: Option<Work>,
+}
+impl Job {
+    /// Its state, with what it waits for at this moment.
+    fn status(&self) -> JobStatus {
+        let mut st = self.st.clone();
+        st.held = (st.state == JobState::Running && !st.paused).then(|| *self.ctl.held.lock()).flatten();
+        if let (Some(w), true) = (st.held, st.waiting.is_empty()) {
+            st.waiting = format!("waits while {}; render op=resume lets it go on meanwhile", if w == crate::background::Why::Recording { "something is recorded" } else { "somebody plays" })
+        }
+        st
+    }
+}
+/// Work of a job of the queue that its caller does (photos): run when its turn comes, as a render is. Says how far it is by `Doing`.
+pub type Work = Box<dyn FnOnce(&Doing) -> Result<WorkDone> + Send>;
+/// What work tells, and is told, while it runs.
+pub struct Doing<'a> {
+    rep: &'a Report<'a>,
+    ctl: &'a Ctl,
+}
+impl Doing<'_> {
+    /// So much of it is done (0..1).
+    pub fn progress(&self, part: f64) {
+        let e = self.rep.t0.elapsed().as_secs_f64() - self.ctl.idle.load(Relaxed) as f64 * 1e-9;
+        let part = part.clamp(0.0, 1.0);
+        self.rep.update(|st| {
+            st.stage = Stage::Rendering;
+            st.progress = part as f32;
+            st.frames_done = (part * st.frames_total as f64).floor() as i64;
+            st.elapsed = e;
+            st.fps = st.frames_done as f64 / e.max(1e-3);
+            st.eta = if part > 0.0 { e * (1.0 - part) / part } else { 0.0 }
+        })
+    }
+    /// It was cancelled; while it is paused this waits.
+    pub fn cancelled(&self) -> bool {
+        self.ctl.check().is_err()
+    }
+    /// What is not as it was asked for although it goes on.
+    pub fn warn(&self, w: &[String]) {
+        self.rep.warn(w)
+    }
+    /// The files that it has written so far: known also when it is cancelled or fails, and its own to write again.
+    pub fn wrote(&self, files: Vec<String>) {
+        self.rep.update(|st| st.files = files)
+    }
+}
+/// What work has made.
+#[derive(Clone, Debug, Default)]
+pub struct WorkDone {
+    pub files: Vec<String>,
+    pub bytes: u64,
+    pub warnings: Vec<String>,
 }
 /// Reports of a running job.
 struct Report<'a> {
@@ -1499,6 +1696,20 @@ pub enum Around {
     /// Done, failed or cancelled: the status says which.
     After,
 }
+/// The files that whoever is called around a job is told of (`JobStatus::files`): those that it writes under its own name (before it begins) or has written (when it is
+/// done), and nothing else. Not the name that it was given where it writes nothing under it (pictures of a sequence, clips by themselves, photos), not what lies there
+/// when it failed or was cancelled.
+fn told(j: &Job, when: Around, work: bool) -> Vec<String> {
+    if when == Around::After && j.st.state != JobState::Done {
+        return vec![];
+    }
+    if work || j.set.mode == Mode::Individual {
+        return if when == Around::After { j.st.files.clone() } else { vec![] };
+    }
+    let path = std::path::Path::new(&j.st.path);
+    let v = if j.set.kind == Kind::ImageSequence { (j.range.0..j.range.1).map(|n| frame_path(path, n)).collect() } else { crate::job::files_at(path, &j.set, &j.seq) };
+    v.into_iter().map(|f| f.to_string_lossy().into_owned()).collect()
+}
 /// Is called before a job begins (which waits for it) and after it ended; with the names of its hooks, and whether it was cancelled meanwhile.
 pub type AroundJob = Arc<dyn Fn(Around, &JobStatus, &str, &dyn Fn() -> bool) + Send + Sync>;
 pub struct Exporter {
@@ -1510,6 +1721,7 @@ pub struct Exporter {
     running: AtomicBool,
     /// The process is ending: nothing new is started.
     closing: AtomicBool,
+    asleep: Arc<AtomicBool>,
     mix: Mutex<Option<MixFactory>>,
     assets: Mutex<Option<Arc<pn_audio::MediaAssets>>>,
     kept: Mutex<Option<std::sync::Weak<crate::cache::Cache>>>,
@@ -1523,6 +1735,7 @@ pub struct Exporter {
     around: Mutex<Option<AroundJob>>,
     /// Jobs that have ended, or run, and whose end nobody was told of yet.
     untold: AtomicU64,
+    front: Arc<Front>,
 }
 /// Work that is not in a project's queue (proxies) is numbered from here.
 const OWN: Id = 1 << 32;
@@ -1536,6 +1749,7 @@ impl Exporter {
             next: Mutex::new(OWN),
             running: false.into(),
             closing: false.into(),
+            asleep: Arc::default(),
             mix: Mutex::new(None),
             assets: Mutex::new(None),
             kept: Mutex::new(None),
@@ -1546,7 +1760,13 @@ impl Exporter {
             told: Mutex::new(None),
             around: Mutex::default(),
             untold: AtomicU64::new(0),
+            front: Arc::default(),
         })
+    }
+    /// What a person does in the foreground, which renders of the queue wait for (None: nothing); `pause` off lets a job go on meanwhile.
+    pub fn set_front(self: &Arc<Self>, f: impl Fn() -> Option<crate::background::Why> + Send + Sync + 'static) {
+        *self.front.now.lock() = Some(Arc::new(f));
+        *self.front.ex.lock() = Arc::downgrade(self)
     }
     /// Who is called around jobs.
     pub fn set_around(&self, f: AroundJob) {
@@ -1556,10 +1776,10 @@ impl Exporter {
     pub fn told_around(&self) -> bool {
         self.untold.load(Acquire) == 0
     }
-    /// (copies of media, proxies and the like are nobody's renders)
-    fn around(&self, key: &JobKey, when: Around, hooks: &str, ctl: &Ctl) {
+    /// (copies of media, proxies and the like are nobody's renders) `work`: of its caller (`begin_work`).
+    fn around(&self, key: &JobKey, when: Around, hooks: &str, ctl: &Ctl, work: bool) {
         let Some(f) = self.around.lock().clone() else { return };
-        let Some(st) = self.jobs.lock().get(key).map(|j| j.st.clone()).filter(|s| !s.background && s.id < OWN) else { return };
+        let Some(st) = self.jobs.lock().get(key).filter(|j| !j.st.background && j.st.id < OWN).map(|j| JobStatus { files: told(j, when, work), ..j.st.clone() }) else { return };
         let cancelled = || ctl.cancelled() || self.closing.load(Acquire);
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(when, &st, hooks, &cancelled))).is_err() {
             loge!("export", "a hook panicked")
@@ -1655,7 +1875,7 @@ impl Exporter {
         let j = project.queue.iter().find(|j| j.id == id).cloned().with_context(|| format!("no job:{id}"))?;
         ensure!(!self.status(id).is_some_and(|s| s.live()), "job:{id} is being rendered already");
         let seq = crate::job::sequence(&project, &j).cloned().context("its timeline is gone; choose another one")?;
-        let set = ExportSettings::from_params(&j.params)?;
+        let set = ExportSettings { by_ai: j.by_ai.clone(), ..ExportSettings::from_params(&j.params)? };
         if let Some(e) = crate::burnin::own_words(&set, &project).problems(&seq, &file_ext(&path.to_string_lossy())).into_iter().next() {
             bail!("{e}")
         }
@@ -1664,6 +1884,51 @@ impl Exporter {
             bail!("cannot write {}: {why}; choose another place", path.display())
         }
         self.submit(id, project, seq, path, set, range, (replace, named), false).map(drop)
+    }
+    /// A job of the project's queue whose work its caller does (`Work`): it waits for those before it and is held, paused, cancelled and logged as a render.
+    /// `folder` is where it writes, `total` how many things it makes (photos), `what` the first line of its log.
+    pub fn begin_work(self: &Arc<Self>, id: Id, name: &str, folder: &std::path::Path, total: i64, what: &str, work: Work) -> Result<()> {
+        let project = self.doc.snapshot();
+        let j = project.queue.iter().find(|j| j.id == id).cloned().with_context(|| format!("no job:{id}"))?;
+        ensure!(!self.status(id).is_some_and(|s| s.live()), "job:{id} is being rendered already");
+        // (whose work it is asks of each file whether it may be written there)
+        let seq = crate::job::sequence(&project, &j).cloned().context("its album is gone")?;
+        life::check()?;
+        let key = JobKey { project: project.uuid.as_str().into(), id };
+        let st = JobStatus { id, name: name.into(), path: folder.to_string_lossy().into(), frames_total: total, project: project.uuid.clone(), project_name: project.name.clone(), photos: true, ..Default::default() };
+        // (it gives its files names when it runs: nothing that it writes is another job's place)
+        let claim = Claim { dir: folder.into(), name: format!("\u{0}job {id}"), frames: None };
+        let mut g = self.jobs.lock();
+        let n = g.values().map(|j| j.n).max().unwrap_or(0) + 1;
+        let uuid = project.uuid.clone();
+        let mut what = what.to_string();
+        match pn_model::actor().as_str() {
+            "" | "person" => {}
+            who => what += &format!(" · {who}"),
+        }
+        let ctl = Ctl { asleep: self.asleep.clone(), front: self.front.clone(), ..Default::default() };
+        life::commit(|| {
+            g.insert(key.clone(), Job { st, seq, project, range: (0, total), set: ExportSettings::default(), agreed: Agreed::default(), claim, ctl: Arc::new(ctl), n, by: pn_model::actor(), of: pn_model::actor(), hand: (ground::now(), ground::for_agent()), work: Some(work) })
+        })?;
+        drop(g);
+        self.log(&key, What::Queued, what);
+        if let Some(l) = life::now() {
+            let me = Arc::downgrade(self);
+            life::did(|| format!("job:{id} was begun, and is cancelled"));
+            l.owns(move || {
+                if let Some(x) = me.upgrade() {
+                    x.cancel_key(&key);
+                }
+            });
+        }
+        let mut past = self.past.lock();
+        if past.0 == uuid {
+            past.1.remove(&id);
+        }
+        drop(past);
+        self.kick();
+        self.tell();
+        Ok(())
     }
     /// Who is writing to this place already.
     pub fn claimed(&self, path: &std::path::Path, kind: Kind, range: (i64, i64)) -> Option<JobStatus> {
@@ -1728,6 +1993,7 @@ impl Exporter {
             project: project.uuid.clone(),
             project_name: project.name.clone(),
             background,
+            chapters: if set.kind == Kind::Movie { chapters(&seq, range) } else { vec![] },
             ..Default::default()
         };
         let mut g = self.jobs.lock();
@@ -1743,13 +2009,13 @@ impl Exporter {
             "" | "person" => {}
             who => what += &format!(" · {who}"),
         }
-        let ctl = Ctl { background: background.into(), ..Default::default() };
+        let ctl = Ctl { background: background.into(), asleep: self.asleep.clone(), front: self.front.clone(), ..Default::default() };
         life::commit(|| {
             if !background {
                 // the one that is being made can only be finished
                 g.values().filter(|j| j.st.background).for_each(|j| j.ctl.hurry.store(true, Release));
             }
-            g.insert(key.clone(), Job { st, seq, project, range, set, agreed, claim, ctl: Arc::new(ctl), n, by: pn_model::actor(), of: pn_model::actor(), hand: (ground::now(), ground::for_agent()) })
+            g.insert(key.clone(), Job { st, seq, project, range, set, agreed, claim, ctl: Arc::new(ctl), n, by: pn_model::actor(), of: pn_model::actor(), hand: (ground::now(), ground::for_agent()), work: None })
         })?;
         drop(g);
         self.log(&key, What::Queued, what);
@@ -1799,9 +2065,10 @@ impl Exporter {
             return;
         }
         let me = self.clone();
-        sys::spawn("pounce.export", sys::Qos::UserInitiated, move || {
+        // (low priority: what a person does goes first, and while they play or record it waits: `Ctl::yield_to_front`)
+        sys::spawn("pounce.export", sys::Qos::Utility, move || {
             loop {
-                let next = || me.pick().filter(|_| !me.closing.load(Acquire));
+                let next = || me.pick().filter(|_| !me.closing.load(Acquire) && !me.asleep.load(Acquire));
                 let Some(key) = next() else {
                     me.running.store(false, Release);
                     me.cv.notify_all();
@@ -1826,11 +2093,21 @@ impl Exporter {
             let Some(j) = g.get_mut(key).filter(|j| j.st.state == JobState::Queued && !j.st.paused) else { return };
             j.st.state = JobState::Running;
             j.by.clear();
+            if let Some(w) = j.work.take() {
+                let ctl = j.ctl.clone();
+                drop(g);
+                return self.run_work(key, w, &ctl);
+            }
             (j.seq.clone(), j.project.clone(), j.range, j.set.clone(), j.ctl.clone(), PathBuf::from(&j.st.path), j.agreed.clone())
         };
         self.tell();
         self.untold.fetch_add(1, AcqRel);
-        self.around(key, Around::Before, &set.hooks, &ctl);
+        // nothing of it begins while somebody plays or records
+        ctl.yield_to_front();
+        if ctl.cancelled() {
+            return self.unbegun(key);
+        }
+        self.around(key, Around::Before, &set.hooks, &ctl, false);
         let _luts = pn_render::luts::LutStore::global().hold();
         // (one render is of one state of them, whatever is installed, followed or taken out meanwhile)
         let _plugs = pn_model::plug::now().bind();
@@ -1848,15 +2125,15 @@ impl Exporter {
         let rep = Report { ex: self, key, t0: Instant::now(), ctl: &ctl, ledger: Default::default(), part: Default::default(), beside: agreed.1.clone(), still: &still };
         rep.log(What::Started, "");
         let replace = agreed.0.is_some();
-        if set.kind != Kind::AudioOnly {
-            let (a, b) = (seq.rate.from_frame(range.0), seq.rate.from_frame(range.1));
-            rep.warn(&crate::needs::stand_ins(&project, &seq, a, b, set.color_space.is_empty()));
-        }
+        let (a, b, pictures) = (seq.rate.from_frame(range.0), seq.rate.from_frame(range.1), set.kind != Kind::AudioOnly);
+        rep.warn(&crate::needs::stand_ins(&project, &seq, a, b, pictures, set.color_space.is_empty()));
+        let lacks = if set.refuse_missing { crate::needs::whole(&project, &seq, a, b, pictures, set.color_space.is_empty()).err().map(|e| e.to_string()) } else { None };
         // a frame that came while the job waited: before anything is written
         let other = if set.kind == Kind::ImageSequence && set.mode == Mode::Single { agreed.other(&path, range) } else { None };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match set.mode {
             _ if moved_before.is_some() => Err(gone(&moved_before.unwrap_or_default())),
             _ if other.is_some() => Err(stays(&other.unwrap_or_default())),
+            _ if lacks.is_some() => Err(anyhow!(lacks.unwrap_or_default())),
             Mode::Single => self.one(&project, &seq, range, &set, &path, &ctl, &rep, &agreed),
             Mode::Individual => self.individual(&project, &seq, range, &set, &path, &ctl, &rep, &agreed),
         }))
@@ -1867,6 +2144,8 @@ impl Exporter {
                 pn_base::output::unmake(&at);
                 Err(gone(&n))
             }
+            // (what lies there now may be shorter, or no film at all: that is why a frame of it failed)
+            (Err(_), Some(n)) if !ctl.cancelled() => Err(gone(&n)),
             (r, _) => r,
         };
         // what is too large to be held, if it became another one meanwhile: nothing that is of two states is done without a word
@@ -1970,7 +2249,84 @@ impl Exporter {
         self.remember(&project.uuid);
         self.cv.notify_all();
         self.tell();
-        self.around(key, Around::After, &set.hooks, &ctl);
+        self.around(key, Around::After, &set.hooks, &ctl, false);
+        self.untold.fetch_sub(1, AcqRel);
+    }
+
+    /// Cancelled while it waited to begin (for somebody who plays or records): nothing of it began, its hooks neither ("render begins", "render ends").
+    fn unbegun(&self, key: &JobKey) {
+        let mut g = self.jobs.lock();
+        let mut uuid = String::new();
+        if let Some(j) = g.get_mut(key) {
+            (j.st.state, j.st.paused) = (JobState::Cancelled, false);
+            j.st.ended = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+            uuid = j.project.uuid.clone();
+        }
+        drop(g);
+        self.log(key, What::Cancelled, UNBEGUN);
+        self.remember(&uuid);
+        self.cv.notify_all();
+        self.tell();
+        self.untold.fetch_sub(1, AcqRel);
+    }
+    /// Work of its caller, from its beginning to its end, as `run_it` does a render.
+    fn run_work(self: &Arc<Self>, key: &JobKey, work: Work, ctl: &Arc<Ctl>) {
+        self.tell();
+        self.untold.fetch_add(1, AcqRel);
+        ctl.yield_to_front();
+        if ctl.cancelled() {
+            return self.unbegun(key);
+        }
+        self.around(key, Around::Before, "", ctl, true);
+        let rep = Report { ex: self, key, t0: Instant::now(), ctl, ledger: Default::default(), part: Default::default(), beside: Default::default(), still: &|| Ok(()) };
+        rep.log(What::Started, "");
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match ctl.check() {
+            Ok(()) => work(&Doing { rep: &rep, ctl }),
+            Err(e) => Err(e),
+        }))
+        .unwrap_or_else(|_| Err(anyhow!("internal error while rendering (see log)")));
+        let mut end: Vec<(What, String)> = vec![];
+        let mut g = self.jobs.lock();
+        let mut uuid = String::new();
+        if let Some(j) = g.get_mut(key) {
+            uuid = j.project.uuid.clone();
+            let told = j.st.warnings.len();
+            j.st.elapsed = rep.t0.elapsed().as_secs_f64() - ctl.idle.load(Relaxed) as f64 * 1e-9;
+            j.st.paused = false;
+            j.st.ended = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+            match r {
+                Ok(d) => {
+                    for w in d.warnings {
+                        if j.st.warnings.len() < 50 && !j.st.warnings.contains(&w) {
+                            j.st.warnings.push(w)
+                        }
+                    }
+                    (j.st.state, j.st.progress, j.st.eta, j.st.size) = (JobState::Done, 1.0, 0.0, d.bytes);
+                    j.st.frames_done = d.files.len() as i64;
+                    j.st.files = d.files;
+                    j.by.clear();
+                    end.push((What::Done, format!("{} · {} of {} in {:.1} s · {}", j.st.path, j.st.frames_done, j.st.frames_total, j.st.elapsed, crate::job::bytes(j.st.size))));
+                }
+                Err(_) if ctl.cancelled() => {
+                    j.st.state = JobState::Cancelled;
+                    end.push((What::Cancelled, format!("after {} of {}", j.st.frames_done, j.st.frames_total)));
+                }
+                Err(e) => {
+                    j.st.state = JobState::Failed;
+                    j.by.clear();
+                    j.st.error = format!("{e:#}");
+                    loge!("export", "{}: {e:#}", j.st.path);
+                    end.push((What::Failed, j.st.error.clone()));
+                }
+            }
+            end.splice(0..0, j.st.warnings[told..].iter().map(|w| (What::Warning, w.clone())));
+        }
+        end.into_iter().for_each(|(w, t)| rep.log(w, t));
+        drop(g);
+        self.remember(&uuid);
+        self.cv.notify_all();
+        self.tell();
+        self.around(key, Around::After, "", ctl, true);
         self.untold.fetch_sub(1, AcqRel);
     }
 
@@ -2034,13 +2390,15 @@ impl Exporter {
     pub fn status(&self, id: Id) -> Option<JobStatus> {
         let k = self.key(id);
         if let Some(j) = self.jobs.lock().get(&k) {
-            return Some(j.st.clone());
+            return Some(j.status());
         }
         if k.project.is_empty() {
             return None;
         }
         self.load_past(&k.project);
-        self.past.lock().1.get(&id).cloned()
+        // (a result of earlier sessions counts where it is of the kind that the job is now: a version before 8 renders a job of photos as a film)
+        let photos = self.doc.snapshot().queue.iter().find(|j| j.id == id).map(|j| j.photos.is_some());
+        self.past.lock().1.get(&id).filter(|s| photos.is_none_or(|p| p == s.photos)).cloned()
     }
     fn log(&self, key: &JobKey, what: What, text: impl Into<String>) {
         // work without a project (proxies) is in nobody's queue
@@ -2059,15 +2417,15 @@ impl Exporter {
     }
     /// Everything of this session, of all projects (`JobStatus::project` says which).
     pub fn list(&self) -> Vec<JobStatus> {
-        self.jobs.lock().values().map(|j| j.st.clone()).collect()
+        self.jobs.lock().values().map(Job::status).collect()
     }
     /// The same, each with who brought it into the state that it has (empty: the queue by itself).
     pub fn list_by(&self) -> Vec<(JobStatus, String)> {
-        self.jobs.lock().values().map(|j| (j.st.clone(), j.by.clone())).collect()
+        self.jobs.lock().values().map(|j| (j.status(), j.by.clone())).collect()
     }
     /// The job being rendered.
     pub fn current(&self) -> Option<JobStatus> {
-        self.jobs.lock().values().find(|j| j.st.state == JobState::Running).map(|j| j.st.clone())
+        self.jobs.lock().values().find(|j| j.st.state == JobState::Running).map(Job::status)
     }
     /// Latest frame written by a job.
     pub fn preview(&self, id: Id) -> Option<Tex> {
@@ -2099,7 +2457,7 @@ impl Exporter {
         drop(g);
         // one that runs says it when it has stopped
         if waited {
-            self.log(key, What::Cancelled, "before it was started")
+            self.log(key, What::Cancelled, UNBEGUN)
         }
         self.cv.notify_all();
         self.tell();
@@ -2133,16 +2491,38 @@ impl Exporter {
         }
         true
     }
-    /// Stop writing for a while, or go on. A job that waits lets the others pass.
+    /// The Mac is about to sleep: what is rendered finishes the frames it has begun, leaves the encoder (WORKING 1) and stands still until `wake`. False when that
+    /// took longer than `limit`.
+    pub fn rest(&self, limit: Duration) -> bool {
+        self.asleep.store(true, Release);
+        let until = Instant::now() + limit;
+        loop {
+            // (one that is paused with frames in an encoder gives them back first)
+            let busy = |c: &Ctl| !c.rests.load(Acquire) && !(c.pause.load(Acquire) && !c.encodes.load(Acquire));
+            let busy = self.jobs.lock().values().any(|j| j.st.state == JobState::Running && busy(&j.ctl));
+            if !busy || Instant::now() >= until {
+                return !busy;
+            }
+            std::thread::sleep(Duration::from_millis(5))
+        }
+    }
+    /// It is awake: they go on where they were.
+    pub fn wake(self: &Arc<Self>) {
+        self.asleep.store(false, Release);
+        self.kick()
+    }
+    /// Stop writing for a while, or go on. A job that waits lets the others pass. Going on while somebody plays or records: it goes on meanwhile.
     pub fn pause(self: &Arc<Self>, id: Id, on: bool) -> bool {
         let k = self.key(id);
+        let front = if on { None } else { self.front.now() };
         let mut g = self.jobs.lock();
         let Some(j) = g.get_mut(&k).filter(|j| j.st.live()) else { return false };
         j.ctl.pause.store(on, Release);
         let was = std::mem::replace(&mut j.st.paused, on);
+        let through = !on && !j.st.background && (front.is_some() || j.ctl.held.lock().is_some()) && !j.ctl.through.swap(true, AcqRel);
         drop(g);
-        if was != on {
-            self.log(&k, if on { What::Paused } else { What::Resumed }, "")
+        if was != on || through {
+            self.log(&k, if on { What::Paused } else { What::Resumed }, if through { THROUGH } else { "" })
         }
         self.kick();
         self.tell();
@@ -2214,6 +2594,7 @@ impl Exporter {
             output: (s.dcp.on() || !s.color_space.is_empty() || !seq.output.is_empty()).then(|| s.space(p, seq)),
             peak_nits: Some(s.peak(p, seq)),
             unfinished: s.unfinished,
+            eye: if seq.stereo { s.eyes as u8 } else { 0 },
             ..RenderOpts::new(w, h)
         }
     }
@@ -2299,8 +2680,8 @@ impl Exporter {
         if let Some(t) = untold(&out_id, out, (pr, tr, mx)) {
             rep.warn(&[t])
         }
-        if seq.stereo && !writes_eyes(s) {
-            rep.warn(&["the timeline has both eyes and the file one picture a frame, that of the eye which a flat picture shows: both are written by HEVC without transparency, in one pass".into()])
+        if seq.stereo && !writes_eyes(s) && s.eyes == Eyes::Shown {
+            rep.warn(&["the timeline has both eyes and the file one picture a frame, that of the eye which a flat picture shows: both are written by HEVC without transparency, in one pass, or both in one picture (eyes: side_by_side, top_bottom, anaglyph)".into()])
         }
         let levels = s.levels();
         let rate = s.rate.unwrap_or(seq.rate);
@@ -2341,7 +2722,7 @@ impl Exporter {
             max_fall: if hdr { chosen(s.max_fall, s.peak(p, seq) * 0.4) } else { 0.0 },
             audio: if mix.is_empty() { AudioCodec::None } else { s.audio },
             audio_channels: channels,
-            subtitles: if s.embed_subtitles { crate::subtitles::tracks_at(seq, range, pace) } else { vec![] },
+            subtitles: if s.embed_subtitles && !s.closed_captions() { crate::subtitles::tracks_at(seq, range, pace) } else { vec![] },
             webvtt: s.embed_as == EmbedAs::Webvtt,
             start_timecode: tc.map(|t| t.0),
             drop_frame: tc.is_some_and(|t| t.1),
@@ -2354,8 +2735,12 @@ impl Exporter {
             cover: cover(s)?,
             par: s.par_of(seq),
             // (a frame of another shape is no picture of everything around)
-            sphere: seq.sphere && o.w == o.h * 2,
+            // (both eyes beside each other: twice as wide, above each other: twice as high)
+            sphere: seq.sphere && !seq.vr180 && eyes_shape(o.w, o.h, seq, s) == (2, 1),
+            half: seq.sphere && seq.vr180 && eyes_shape(o.w, o.h, seq, s) == (1, 1),
+            layout: if seq.stereo { [0, 0, 0, 2, 1, 0][s.eyes as usize] } else { 0 },
             eyes: both_eyes(p, seq, s),
+            credentials: credentials::wanted(p, seq, (t0, seq.rate.from_frame(range.1)), s, &|t| tempo::then(t - t0, pace)),
             ..s.coding()
         };
         // (frame by frame, or as long as the timeline)
@@ -2371,7 +2756,9 @@ impl Exporter {
         // what is said of every picture for displays that map its light
         let (dynamic, said) = crate::dynamic_hdr::of_render(p, seq, s, range, rate, total, tr, &|| ctl.cancelled())?;
         rep.warn(&said);
-        let ws = WriterSettings { split, dynamic, ..ws };
+        let (captions, said) = if s.closed_captions() { crate::subtitles::closed(seq, range, rate, each)? } else { Default::default() };
+        rep.warn(&said);
+        let ws = WriterSettings { split, dynamic, captions, dolby_vision: s.dynamic_hdr == crate::dynamic_hdr::Carry::Dv84, ..ws };
         // (their look, which other movies have no place for)
         let captions = if s.embed_subtitles && (ws.dcp.is_some() || ws.imf.is_some()) { crate::captions::of(seq, range, s, rate)? } else { Default::default() };
         rep.warn(&captions.notes);
@@ -2383,7 +2770,7 @@ impl Exporter {
             Some(d) => {
                 let title = path.file_stem().map_or_else(String::new, |x| x.to_string_lossy().into_owned());
                 let reel_frames = s.dcp.reel_minutes.max(0) * 60 * rate.nominal();
-                WriterSettings { dcp: Some(pn_media::DcpPackage { frames: total, reel_frames, title, cues: cues.clone(), font_data, markers, ..d }), ..ws }
+                WriterSettings { dcp: Some(pn_media::DcpPackage { frames: total, reel_frames, title, cues: cues.clone(), font_data, markers, vault: crate::cinema::vault(s.dcp.encrypt)?, ..d }), ..ws }
             }
             None => ws,
         };
@@ -2446,8 +2833,59 @@ impl Exporter {
                 }
                 Ok(())
             };
+            // a picture, or that of one eye, into a buffer of the writer
+            let draw = |n: i64, plan: &Plan, pb: &NewPixelBuffer, kept: &mut Option<crate::cache::deliver::Deliver>, frames: &crate::frames::Reader| -> Result<(Fence, Tex, Option<crate::light::Reading>)> {
+                let (right, f) = (plan.opts.eye == 2 && eyes, seq.rate.to_frame(plan.t));
+                let mut cmd = q.cmd(if right { "export.right" } else { "export" });
+                let ready = kept.as_mut().and_then(|k| k.picture(plan, frames, q, &mut cmd));
+                let tex = match ready {
+                    Some(t) => t,
+                    None => {
+                        let set = {
+                            let _p = perf::scope("export.wait_frames");
+                            had(frames, plan, f, p, rep)?
+                        };
+                        let lookup = frames.lookup(&set);
+                        let tex = plan.target(q, fmt::RGBA16F);
+                        let info = Renderer::global().render(&mut cmd, plan, &lookup, &tex, q)?;
+                        rep.warn(&info.warnings);
+                        all_drawn(&info, f)?;
+                        whole(p, &set, info.complete, f, step, s.damaged, rep)?;
+                        tex
+                    }
+                };
+                // (one that was kept does not know)
+                tex.set_beyond(plan.reaches_beyond());
+                let seed = (n as u32).wrapping_mul(2654435761) | 1;
+                if s.alpha == Alpha::None || right {
+                    to_pixel_buffer(&mut cmd, &tex, pb, mx, levels, seed)?;
+                } else {
+                    let straight = if s.alpha == Alpha::Straight { Some(pn_render::alpha::straighten(&mut cmd, q, &tex)?) } else { None };
+                    to_pixel_buffer(&mut cmd, straight.as_ref().unwrap_or(&tex), pb, mx, levels, seed)?;
+                    pn_render::alpha::to_plane(&mut cmd, &tex, pb, 2)?;
+                }
+                let lit = meter.as_ref().filter(|_| !right).map(|m| m.record(&mut cmd, q, &tex));
+                Ok((cmd.commit(), tex, lit))
+            };
+            // until it is drawn; once more when the GPU gave up meanwhile
+            let drawn = |n: i64, eye: u8, pb: &NewPixelBuffer, made: (Fence, Tex, Option<crate::light::Reading>), frames: &crate::frames::Reader| {
+                let mut made = Some(made);
+                pn_gpu::lost::retried(&|| ctl.cancelled(), || {
+                    let (f, tex, lit) = match made.take() {
+                        Some(m) => m,
+                        None => {
+                            let t = if each { seq.rate.from_frame(range.0 + n) } else { seq.rate.snap_down(t0 + rate.from_frame(n)) };
+                            let (fp, fs) = frame.at(t);
+                            draw(n, &Plan::build(&fp, &fs, t, &RenderOpts { eye, ..o.clone() }), pb, &mut None, frames)?
+                        }
+                    };
+                    f.wait()?;
+                    Ok((tex, lit))
+                })
+            };
             // (pictures of this pass: all of them, and of a second one those that the encoder wants again)
             let (mut these, mut made) = (total, 0i64);
+            ctl.encodes.store(coded.is_none() && !s.supplements(), Release);
             if let Some(from) = coded {
                 through::copy(&mut w, from, &|| ctl.check(), &mut |w, made| {
                     rep.frames(made);
@@ -2489,60 +2927,25 @@ impl Exporter {
                         let _p = perf::scope("export.wait_encoder");
                         w.pixel_buffer_of(n)?
                     };
-                    let mut cmd = q.cmd("export");
-                    let ready = kept.as_mut().and_then(|k| k.picture(&plan, frames, q, &mut cmd));
-                    let tex = match ready {
-                        Some(t) => t,
-                        None => {
-                            let set = {
-                                let _p = perf::scope("export.wait_frames");
-                                had(frames, &plan, seq.rate.to_frame(t), p, rep)?
-                            };
-                            let lookup = frames.lookup(&set);
-                            let tex = plan.target(q, fmt::RGBA16F);
-                            let info = Renderer::global().render(&mut cmd, &plan, &lookup, &tex, q)?;
-                            rep.warn(&info.warnings);
-                            all_drawn(&info, seq.rate.to_frame(t))?;
-                            whole(p, &set, info.complete, seq.rate.to_frame(t), step, s.damaged, rep)?;
-                            tex
-                        }
-                    };
-                    // (one that was kept does not know)
-                    tex.set_beyond(plan.reaches_beyond());
-                    let seed = (n as u32).wrapping_mul(2654435761) | 1;
-                    if s.alpha == Alpha::None {
-                        to_pixel_buffer(&mut cmd, &tex, &pb, mx, levels, seed)?;
-                    } else {
-                        let straight = if s.alpha == Alpha::Straight { Some(pn_render::alpha::straighten(&mut cmd, q, &tex)?) } else { None };
-                        to_pixel_buffer(&mut cmd, straight.as_ref().unwrap_or(&tex), &pb, mx, levels, seed)?;
-                        pn_render::alpha::to_plane(&mut cmd, &tex, &pb, 2)?;
-                    }
-                    let lit = meter.as_ref().map(|m| m.record(&mut cmd, q, &tex));
-                    let fence = cmd.commit();
+                    let (fence, tex, lit) = draw(n, &plan, &pb, &mut kept, frames)?;
                     let other = match eyes {
                         false => None,
                         true => {
                             let plan = Plan::build(&fp, &fs, t, &RenderOpts { eye: 2, ..o.clone() });
                             let pb = w.pixel_buffer_of(n)?;
-                            let set = had(frames, &plan, seq.rate.to_frame(t), p, rep)?;
-                            let lookup = frames.lookup(&set);
-                            let mut cmd = q.cmd("export.right");
-                            let tex = plan.target(q, fmt::RGBA16F);
-                            let info = Renderer::global().render(&mut cmd, &plan, &lookup, &tex, q)?;
-                            rep.warn(&info.warnings);
-                            all_drawn(&info, seq.rate.to_frame(t))?;
-                            whole(p, &set, info.complete, seq.rate.to_frame(t), step, s.damaged, rep)?;
-                            to_pixel_buffer(&mut cmd, &tex, &pb, mx, levels, seed)?;
-                            Some((pb, cmd.commit(), tex))
+                            let (fence, tex, _) = draw(n, &plan, &pb, &mut None, frames)?;
+                            Some((pb, fence, tex))
                         }
                     };
                     inflight.push_back((n, pb, fence, tex, lit, other));
-                    while inflight.len() > 4 || (made == these && !inflight.is_empty()) {
+                    let stands = ctl.stands();
+                    let most = if stands { 0 } else { 4 };
+                    while inflight.len() > most || (made == these && !inflight.is_empty()) {
                         let (k, pb, f, tex, lit, other) = inflight.pop_front().unwrap();
-                        {
+                        let (tex, lit) = {
                             let _p = perf::scope("export.wait_gpu");
-                            f.wait()?;
-                        }
+                            drawn(k, eyes as u8, &pb, (f, tex, lit), frames)?
+                        };
                         if let Some(x) = lit {
                             light.join(x.read());
                         }
@@ -2550,13 +2953,18 @@ impl Exporter {
                         let _p = perf::scope("export.append");
                         match other {
                             None => w.append_video(k, pb.freeze())?,
-                            Some((right, f, _tex)) => {
-                                f.wait()?;
+                            Some((right, f, tex)) => {
+                                drawn(k, 2, &right, (f, tex, None), frames)?;
                                 w.append_eyes(k, pb.freeze(), right.freeze())?
                             }
                         }
                         appended += 1;
                         rep.frames(if ws.two_passes { (appended * total / planned.max(1)).min(total) } else { appended })
+                    }
+                    // what it stands still for (the Mac sleeps, it is paused, a person plays or records) finds nothing of it in the encoder
+                    if stands && inflight.is_empty() {
+                        w.rest()?;
+                        ctl.stand()
                     }
                     Ok(())
                 })?;
@@ -2583,6 +2991,8 @@ impl Exporter {
             }
             (rep.still)()
         })();
+        // (what comes after it waits where it is: no frame of it is drawn any more)
+        ctl.encodes.store(false, Release);
         match r {
             Ok(()) => {
                 let (size, at, said) = w.finish_told()?;
@@ -2702,15 +3112,17 @@ impl Exporter {
                 let set = had(&frames, &plan, f, p, rep)?;
                 let lookup = frames.lookup(&set);
                 let q = &gpu().background;
-                // files of 16 bits hold more than half floats do
-                let tex = q.texture(o.w, o.h, fmt::RGBA32F);
-                let mut cmd = q.cmd("export");
-                let info = Renderer::global().render(&mut cmd, &plan, &lookup, &tex, q)?;
-                cmd.commit().wait()?;
-                rep.warn(&info.warnings);
-                all_drawn(&info, f)?;
-                whole(p, &set, info.complete, f, 1, s.damaged, rep)?;
-                let img = read_image(q, &tex, o.output.as_deref().unwrap_or(&p.color.output))?;
+                let img = pn_gpu::lost::retried(&|| ctl.cancelled(), || {
+                    // files of 16 bits hold more than half floats do
+                    let tex = q.texture(o.w, o.h, fmt::RGBA32F);
+                    let mut cmd = q.cmd("export");
+                    let info = Renderer::global().render(&mut cmd, &plan, &lookup, &tex, q)?;
+                    cmd.commit().wait()?;
+                    rep.warn(&info.warnings);
+                    all_drawn(&info, f)?;
+                    whole(p, &set, info.complete, f, 1, s.damaged, rep)?;
+                    read_image(q, &tex, o.output.as_deref().unwrap_or(&p.color.output))
+                })?;
                 self.show_small(rep.key, &img);
                 let img = laid_out(img, s.alpha, s.image_format);
                 // every picture of a sequence is laid out alike, the opaque ones too
@@ -2894,6 +3306,11 @@ mod tests {
         buffers: Vec<i64>,
         /// What lies there when it is finished.
         file: Vec<u8>,
+        /// Pictures that it was given and has not given back: an encoder holds them until it is told to complete (`rest`, the end).
+        flying: usize,
+        /// How often it was told to give everything back, and how many were in flight when it was cancelled.
+        rests: usize,
+        cancelled: Option<usize>,
     }
     /// A writer that encodes nothing and remembers what it was given.
     pub struct Recorder(PathBuf, Arc<Mutex<Seen2>>);
@@ -2915,7 +3332,14 @@ mod tests {
         }
         fn append_video(&mut self, n: i64, pb: PixelBuffer) -> Result<()> {
             let y = pb.map_read(0, |b, row| b[18 * row + 32])?;
-            self.1.lock().did.push(Did::Picture(n, y));
+            let mut s = self.1.lock();
+            s.did.push(Did::Picture(n, y));
+            s.flying += 1;
+            Ok(())
+        }
+        fn rest(&mut self) -> Result<()> {
+            let mut s = self.1.lock();
+            (s.flying, s.rests) = (0, s.rests + 1);
             Ok(())
         }
         fn next_pass(&mut self) -> Result<Option<Vec<(i64, i64)>>> {
@@ -2937,11 +3361,15 @@ mod tests {
             Ok(())
         }
         fn finish_named(self: Box<Self>) -> Result<(u64, PathBuf)> {
-            let s = self.1.lock();
+            let mut s = self.1.lock();
+            s.flying = 0;
             std::fs::write(&self.0, if s.file.is_empty() { &b"nothing"[..] } else { &s.file })?;
             Ok((7, self.0.clone()))
         }
-        fn cancel(self: Box<Self>) {}
+        fn cancel(self: Box<Self>) {
+            let mut s = self.1.lock();
+            s.cancelled = Some(s.flying)
+        }
     }
     /// A constant rate, after: the job says what the file holds of it, and is warned of nothing else than a rate that was not kept; a variable one says
     /// nothing. (The movies are of another program: 8 s, the third and the fourth flat.)
@@ -2987,6 +3415,97 @@ mod tests {
         let st = run("c.mp4", &wild, RateMode::Variable);
         assert!(st.rate.is_none() && st.warnings.is_empty(), "{:?}", st.warnings);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// Whatever a render of a movie stands still for (somebody plays or records, it is paused, the Mac sleeps, paused while the Mac goes to sleep), it has given
+    /// back every picture that it gave its encoder before, as before the Mac sleeps: no cancel, quit or long wait finds a compression session with frames in
+    /// flight (docs/WORKING.md 1). The encoder is a stand-in that holds what it is given until it is told to complete.
+    #[test]
+    fn what_stands_still_has_nothing_in_the_encoder() {
+        use crate::background::Why;
+        let rate = FrameRate::new(25, 1);
+        let mut p = Project::default();
+        let c = pn_model::Clip { id: p.new_id(), kind: pn_model::ClipKind::Generator, generator: "noise".into(), dur: rate.from_frame(20_000), ..Default::default() };
+        let video = pn_model::Track { id: p.new_id(), clips: vec![Arc::new(c)], ..Default::default() };
+        let id = p.add_sequence(Sequence { rate, width: 64, height: 36, video: vec![Arc::new(video)], ..Default::default() });
+        let e = crate::Engine::with(Document::new(p));
+        e.sound.set_silent();
+        let front: Arc<Mutex<Option<Why>>> = Arc::default();
+        let f = front.clone();
+        e.exporter.set_front(move || *f.lock());
+        let p = e.doc.snapshot();
+        let seq = p.seq(id).cloned().unwrap();
+        let d = std::env::temp_dir().join(format!("pn-in-flight-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let d = d.canonicalize().unwrap();
+        #[track_caller]
+        fn until(what: &str, f: &dyn Fn() -> bool) {
+            let t = Instant::now();
+            while !f() {
+                assert!(t.elapsed() < Duration::from_secs(30), "{what}: not within 30 s");
+                std::thread::sleep(Duration::from_millis(10))
+            }
+        }
+        let x = &e.exporter;
+        for how in ["plays", "records", "paused", "asleep", "paused, then asleep"] {
+            let f = d.join(format!("{}.mov", how.replace([',', ' '], "")));
+            let seen = Arc::new(Mutex::new(Seen2::default()));
+            RECORDERS.lock().push((f.clone(), seen.clone()));
+            let s = ExportSettings { codec: VideoCodec::H264, bitrate_mbps: 1.0, audio: AudioCodec::None, ..Default::default() };
+            let j = x.add_snapshot(p.clone(), seq.clone(), &f, s, false).unwrap();
+            let done = || x.status(j).map_or(0, |s| s.frames_done);
+            until(&format!("{how}: pictures"), &|| done() >= 12);
+            let flying = || seen.lock().flying;
+            match how {
+                "plays" => *front.lock() = Some(Why::Playing),
+                "records" => *front.lock() = Some(Why::Recording),
+                "paused" => assert!(x.pause(j, true)),
+                "asleep" => assert!(x.rest(Duration::from_secs(20)), "it did not stand still before the Mac sleeps"),
+                _ => {
+                    assert!(x.pause(j, true));
+                    assert!(x.rest(Duration::from_secs(20)), "it did not stand still before the Mac sleeps");
+                    assert_eq!(flying(), 0, "{how}: the Mac may sleep, and the encoder has {} pictures of it", flying());
+                }
+            }
+            // it stands still: no picture comes any more, and it was told to give back what it has
+            until("it stands still", &|| {
+                let a = done();
+                std::thread::sleep(Duration::from_millis(300));
+                done() == a
+            });
+            let st = x.status(j).unwrap();
+            assert_eq!(flying(), 0, "{how}: it stands still with {} pictures in the encoder: {st:?}", flying());
+            assert!(seen.lock().rests > 0);
+            match how {
+                "plays" => assert_eq!(st.held, Some(Why::Playing)),
+                "records" => assert_eq!(st.held, Some(Why::Recording)),
+                _ => {}
+            }
+            // cancelled meanwhile: what it ends has nothing in it
+            x.cancel(j);
+            until("it ends", &|| x.status(j).is_some_and(|s| !s.live()));
+            assert_eq!(seen.lock().cancelled, Some(0), "{how}");
+            *front.lock() = None;
+            x.wake()
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// A proxy (nobody waits for it) that the pace of proxies holds back stands still where it has given its encoder back everything (`stands`, then the drain
+    /// of `pictures`), not between two pictures of it (`check` does not wait then). (The pace is of the process, and other tests of it may hold proxies back too:
+    /// only what holds them is set here, by a name of this test, and taken back.)
+    #[test]
+    fn a_proxy_that_its_pace_holds_back_gives_its_encoder_back_first() {
+        let c = Arc::new(Ctl { background: true.into(), encodes: true.into(), ..Default::default() });
+        pace::set(0xB53, pace::Class::Proxies, pace::Pace::Hold);
+        let stands = c.stands();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let k = c.clone();
+        std::thread::spawn(move || _ = tx.send(k.check().is_ok()));
+        let went_on = rx.recv_timeout(Duration::from_secs(3)).ok();
+        // (one that waited there is let go, so that the test ends)
+        c.hurry.store(true, Release);
+        pace::set(0xB53, pace::Class::Proxies, pace::Pace::Free);
+        assert!(stands, "the pace holds it back, and it would go on drawing pictures");
+        assert_eq!(went_on, Some(true), "it waited between two pictures, with its pictures in the encoder");
     }
     /// What is cancelled or paused between being chosen and being begun is not begun.
     #[test]

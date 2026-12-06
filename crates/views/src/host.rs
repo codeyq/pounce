@@ -261,6 +261,8 @@ impl Host {
                         }
                         let by = {
                             let mut m = self.m.lock();
+                            // (what the window shows is known while a request acts: a secret of it stays the person's, `Plat`)
+                            record(&mut m, ui);
                             m.driven = Some(std::time::Instant::now());
                             m.last += 1;
                             m.last
@@ -517,7 +519,7 @@ fn lines(op: &str, a: &Value) -> Result<VecDeque<String>> {
         return Ok(v.lines().map(str::to_string).collect());
     }
     // op=gesture names what a hand does on the trackpad, act everything that can be done to an element
-    const TRACKPAD: [&str; 6] = ["scroll", "momentum", "pinch", "smart_zoom", "swipe", "force_click"];
+    const TRACKPAD: [&str; 7] = ["scroll", "momentum", "pinch", "smart_zoom", "swipe", "force_click", "touch"];
     let g = a[if op == "gesture" { "kind" } else { "gesture" }].as_str().unwrap_or("click");
     ensure!(op != "gesture" || TRACKPAD.contains(&g), "kind is one of {}; other gestures: ui_control(op=act, path, gesture)", TRACKPAD.join(", "));
     let p = a["path"].as_str().unwrap_or("");
@@ -539,6 +541,7 @@ fn lines(op: &str, a: &Value) -> Result<VecDeque<String>> {
         "smart_zoom" => one(format!("smartzoom {p}")),
         "swipe" => one(format!("swipe {p} {v}")),
         "force_click" => one(format!("force {p}")),
+        "touch" => one(format!("touch {p} {}", if v.trim().is_empty() { "tap" } else { v.trim() })),
         "set" => one(format!("set {p} {v}")),
         "key" => one(format!("key {v}")),
         "type" if p.is_empty() => one(format!("type {v}")),
@@ -566,14 +569,15 @@ impl Look {
         Look { nodes, focus: ui.focus(), popup: ui.any_popup(), rev }
     }
     fn before(ui: &Ui, line: &str, rev: u64) -> Option<Look> {
-        matches!(line.split_whitespace().next(), Some("click" | "dblclick" | "tripleclick" | "rclick" | "drag" | "dragto")).then(|| Look::of(ui, rev))
+        let touch = line.starts_with("touch ") && [" tap", " double", " hold", " drag "].iter().any(|k| line.contains(k));
+        (touch || matches!(line.split_whitespace().next(), Some("click" | "dblclick" | "tripleclick" | "rclick" | "drag" | "dragto"))).then(|| Look::of(ui, rev))
     }
     /// Why the line did nothing: it took hold of nothing (that can be dragged), and nothing is different.
     fn idle(&self, ui: &Ui, line: &str, rev: u64) -> Option<String> {
         let (verb, path) = line.trim().split_once(' ').unwrap_or((line, ""));
         // a text that the panel's own ground lies under is no button
         let text = |id| ui.tree().find(path.trim()).is_some_and(|n| n.role == Role::Text && n.id != id);
-        let why = match (ui.took_hold(), verb.starts_with("drag")) {
+        let why = match (ui.took_hold(), verb.starts_with("drag") || verb == "touch" && path.contains(" drag ")) {
             (None, _) => "nothing at that place can be pressed",
             (Some((_, false)), true) => "what is there is not something to drag",
             (Some((id, _)), false) if text(id) => "it is only a text, nothing at that place can be pressed",
@@ -937,9 +941,12 @@ pub fn state(s: &Session, ui: &Ui) -> Value {
 }
 // ------------------------------------------------------------------ what can be seen
 fn node(n: &pn_ui::prelude::Node) -> Value {
+    // (what is for the eyes of the person alone is masked, as a password is)
     let mut o = json!({"path": n.path, "role": n.role.name(), "label": n.label, "rect": [n.rect.x.round(), n.rect.y.round(), n.rect.w.round(), n.rect.h.round()]});
+    if !n.value.is_empty() {
+        o["value"] = json!(n.value_shown())
+    }
     for (k, v) in [
-        ("value", &n.value),
         ("address", &n.addr),
         ("command", &n.command),
         ("shortcut", &n.shortcut),
@@ -949,6 +956,9 @@ fn node(n: &pn_ui::prelude::Node) -> Value {
         if !v.is_empty() {
             o[k] = json!(v)
         }
+    }
+    if !n.secret.trim().is_empty() {
+        o["secret"] = json!(true)
     }
     let flags: Vec<&str> = [
         (Flags::SELECTED, "selected"),
@@ -977,7 +987,8 @@ fn shot(ui: &mut Ui, r: &mut Renderer, rects: &[(PanelId, pn_base::Rect)], a: &V
     let (k, size) = (ui.draw.scale, ui.size());
     let (w, h) = ((size.x * k).round() as u32, (size.y * k).round() as u32);
     let o = FrameOpts { clear: ui.theme.bg_app, wide: false, headroom: 1.0, time: ui.time() as f32 };
-    let (px, _) = r.render_rgba8(&mut ui.draw, w, h, &o)?;
+    let (mut px, _) = r.render_rgba8(&mut ui.draw, w, h, &o)?;
+    covered(&mut px, (w, h), k, ui.tree());
     let mut area = [0, 0, w, h];
     if let Some(p) = a["panel"].as_str().filter(|p| !p.is_empty()) {
         let id = PanelId::parse(p).with_context(|| format!("no panel '{p}'"))?;
@@ -998,6 +1009,23 @@ fn shot(ui: &mut Ui, r: &mut Renderer, rects: &[(PanelId, pn_base::Rect)], a: &V
         let info = json!({"width": cw, "height": ch, "points": [size.x, size.y], "scale": k * cw as f32 / (area[2] - area[0]) as f32});
         Ok((info, png::encode_rgba(cw, ch, &out), "image/png"))
     })
+}
+/// What is for the eyes of the person alone is not in a picture of the window for others: each place of it is the colour of its corner.
+fn covered(px: &mut [u8], (w, h): (u32, u32), k: f32, t: &Tree) {
+    for n in t.nodes.iter().filter(|n| !n.secret.trim().is_empty() && !n.visible.is_empty() && n.win == pn_ui::core::WindowId::MAIN) {
+        let v = n.visible;
+        let c = |x: f32, m: u32| ((x * k).round().max(0.0) as u32).min(m);
+        let (x0, y0, x1, y1) = (c(v.x, w), c(v.y, h), c(v.r(), w), c(v.b(), h));
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+        let at = ((y0 * w + x0) * 4) as usize;
+        let ground = [px[at], px[at + 1], px[at + 2], px[at + 3]];
+        for y in y0..y1 {
+            let row = ((y * w + x0) * 4) as usize;
+            px[row..row + ((x1 - x0) * 4) as usize].chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&ground));
+        }
+    }
 }
 /// Area average down to a width; never enlarges.
 fn shrink(w: u32, h: u32, px: Vec<u8>, want: u32) -> (u32, u32, Vec<u8>) {

@@ -177,15 +177,21 @@ pub fn patch_to(master: &Path, piece: &Path, first: usize, to: &Path, taken: Tak
     let skip = if be32(&moov, 0) == Some(1) { 16 } else { 8 };
     let body = &moov[skip..];
     // everything new lies behind what is there
-    let total: u64 = p.samples().iter().map(|s| s.size as u64).sum();
     let data = len + 16;
     let mut sizes: Vec<u32> = m.samples().iter().map(|s| s.size).collect();
     let mut places: Vec<u64> = m.samples().iter().map(|s| s.offset).collect();
+    // (a picture keeps the closed captions of the one that it replaces)
+    let new = |i: usize| -> Result<Vec<u8>> {
+        let d = p.read(i)?;
+        Ok(if prores.is_some() { d } else { super::closed::kept(a, &m.read(first + i)?, d) })
+    };
     let mut next = data;
     for (i, s) in p.samples().iter().enumerate() {
-        (sizes[first + i], places[first + i]) = (s.size, next);
-        next += s.size as u64;
+        let size = if prores.is_some() { s.size } else { new(i)?.len() as u32 };
+        (sizes[first + i], places[first + i]) = (size, next);
+        next += size as u64;
     }
+    let total = next - data;
     // the same settings of the codec are the same sample entry; others are one more
     let same = prores.is_some() || ["avcC", "hvcC"].iter().all(|k| a.atom(k) == b.atom(k));
     let entry = if same { None } else { Some(entry_of(piece, &p)?) };
@@ -262,7 +268,7 @@ pub fn patch_to(master: &Path, piece: &Path, first: usize, to: &Path, taken: Tak
     o.write_all_at(&head, len)?;
     let mut at = data;
     for i in 0..k {
-        let d = p.read(i)?;
+        let d = new(i)?;
         o.write_all_at(&d, at)?;
         at += d.len() as u64;
     }

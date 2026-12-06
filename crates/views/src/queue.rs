@@ -26,7 +26,7 @@ pub const STRINGS: &[Entry] = &[
     ("queue.empty_hint", "Set up the new job and add it to the queue", "设置新任务并加入队列"),
     ("queue.choose", "Choose folder", "选择文件夹"),
     ("queue.waiting", "Queued", "等待"),
-    ("queue.held", "Held", "搁置"),
+    ("queue.held", "Disabled", "停用"),
     ("queue.renamed", "Renamed · {name} exists", "已改名 · {name} 已存在"),
     ("queue.select_job", "Select a job first", "先选中一个任务"),
     ("queue.rendering", "Rendering", "渲染中"),
@@ -70,6 +70,8 @@ pub const STRINGS: &[Entry] = &[
     ("queue.two_passes", "Needs an average bit rate and no alpha", "需要平均码率，且没有透明通道"),
     ("queue.mark_unread", "The watermark {name} cannot be read: nothing was written without it", "无法读取水印 {name}，未写入缺少水印的文件"),
     ("queue.only_movie", "Only for movies", "仅用于影片"),
+    ("queue.only_movie_file", "Only for movies in one file", "仅用于单个影片文件"),
+    ("queue.no_credentials", "Turn Content credentials on", "请打开“内容凭证”"),
     ("queue.only_chapters", "Only for movies and M4A", "仅用于影片和 M4A"),
     ("queue.only_images", "Only for images", "仅用于图像"),
     ("queue.only_animation", "Only for animations", "仅用于动图"),
@@ -139,6 +141,9 @@ pub const STRINGS: &[Entry] = &[
     ("queue.log.waits", "Waits", "等待"),
     ("queue.log.resumed", "Resumed", "继续"),
     ("queue.log.warning", "Warning", "警告"),
+    ("queue.log.through", "goes on while somebody plays or records", "播放或录制时也继续"),
+    ("queue.not_taken", "Not copied: {why}", "未直通：{why}"),
+    ("queue.log.unbegun", "before it was started", "开始之前"),
     ("queue.relink", "Relink", "重新链接"),
     ("queue.tokens", "Words in braces: {t}", "大括号内可用：{t}"),
 ];
@@ -197,8 +202,8 @@ impl Session {
         self.ids(Kind::Job)
     }
 }
-fn stamp<T>(a: &std::sync::Arc<T>) -> usize {
-    std::sync::Arc::as_ptr(a) as usize
+fn stamp<T: std::any::Any + Send + Sync>(a: &std::sync::Arc<T>) -> usize {
+    crate::number::number(a)
 }
 /// Once per frame, before the panels.
 pub fn frame(s: &mut Session, ui: &mut Ui) {
@@ -470,8 +475,17 @@ fn preset_row(ui: &mut Ui, s: &mut Session, id: Id, reason: Option<&str>) {
     for p in &own.presets {
         items.push(Choice { sub: tr("queue.group.user").text, ..Choice::new(&p.id, &p.name) });
     }
-    let all: Vec<(&str, &str)> = PRESETS.iter().map(|p| (p.id, pick(p.en, p.zh))).chain(own.presets.iter().map(|p| (p.id.as_str(), p.name.as_str()))).collect();
-    let cur = all.iter().position(|p| p.0 == j.preset);
+    let mut all: Vec<(&str, &str)> = PRESETS.iter().map(|p| (p.id, pick(p.en, p.zh))).chain(own.presets.iter().map(|p| (p.id.as_str(), p.name.as_str()))).collect();
+    // of an album the new job may be one of photos: presets of both kinds, each under its heading
+    let photos = if id == 0 && s.seq().is_some_and(|q| q.album) { pn_commands::tools::photo_out::presets() } else { vec![] };
+    let names: Vec<String> = photos.iter().map(|p| p.names.map_or(p.name.clone(), |n| pick(n.0, n.1).to_string())).collect();
+    let films = all.len();
+    for (p, n) in photos.iter().zip(&names) {
+        items.push(Choice { sub: tr("pjob.what").text, ..Choice::new(&p.id, n) });
+        all.push((p.id.as_str(), n.as_str()));
+    }
+    let of_photos = j.photos.is_some();
+    let cur = all.iter().enumerate().position(|(i, p)| p.0 == j.preset && (i >= films) == of_photos);
     if cur.is_none() {
         items.push(Choice::new("none", tr("queue.no_preset").text));
     }
@@ -487,7 +501,11 @@ fn preset_row(ui: &mut Ui, s: &mut Session, id: Id, reason: Option<&str>) {
             _ => continue,
         };
         if let Some(p) = all.get(k) {
-            s.run(ui, "render", json!({"op": "set", "job": format!("job:{id}"), "preset": p.0, "label": format!("{} · {}", tr("queue.preset"), p.1)}));
+            let mut a = json!({"op": "set", "job": format!("job:{id}"), "preset": p.0, "label": format!("{} · {}", tr("queue.preset"), p.1)});
+            if id == 0 && (k >= films || of_photos) {
+                a["photos"] = json!(k >= films)
+            }
+            s.run(ui, "render", a);
         }
     }
 }
@@ -574,6 +592,9 @@ impl<'a> Source<'a> {
             "dynamic_hdr" | "dynamic_hdr_file" if k != Output::Movie || !matches!(self.set.codec, pn_media::VideoCodec::Hevc | pn_media::VideoCodec::Hevc10 | pn_media::VideoCodec::Hevc42210) => "queue.only_hevc",
             "dynamic_hdr_file" if self.set.dynamic_hdr != pn_engine::dynamic_hdr::Carry::File => "queue.no_dynamic_file",
             "audio_file" | "audio_of" if k != Output::AudioOnly => "queue.only_sound",
+            "credentials" | "credentials_name" if k != Output::Movie || self.set.dcp.package != Default::default() => "queue.only_movie_file",
+            "credentials_name" if !self.set.credentials => "queue.no_credentials",
+            "encrypt" if k != Output::Movie || !self.set.dcp.on() => "queue.only_dcp",
             "cover" if k != Output::Movie && k != Output::AudioOnly => "queue.only_movie",
             "chapters" if k != Output::Movie && !(k == Output::AudioOnly && self.set.audio_file == pn_media::SoundFormat::M4a) => "queue.only_chapters",
             "audio" | "audio_tracks" | "audio_languages" | "audio_channels" | "sample_rate" | "loudness_on" | "loudness_lufs" | "true_peak" | "audio_bitrate_kbps" if images || k == Output::Animation => "queue.no_sound",
@@ -662,7 +683,7 @@ fn source<'a>(s: &Session, id: Id, p: &'a mut Params, ids: Vec<&'static str>) ->
     }
     // (rows of a package are there when it is one)
     let of_package = |id: &str| match id {
-        "dcp_standard" | "dcp_format" | "reel_minutes" | "subtitle_font" => Some(set.dcp.on()),
+        "dcp_standard" | "dcp_format" | "reel_minutes" | "subtitle_font" | "encrypt" => Some(set.dcp.on()),
         "content_kind" | "base_package" => Some(set.dcp.on() || set.dcp.imf()),
         "master_package" | "store_provider" | "store_title" | "store_textless" => Some(set.dcp.store()),
         _ => None,
@@ -689,8 +710,13 @@ fn tidy(p: &std::path::Path) -> String {
 }
 /// Sections of the Inspector for a job: preset, file, video, colour, audio, burn in, advanced, what it will weigh, what to look at.
 pub fn sections(ui: &mut Ui, s: &mut Session, id: Id) {
-    if s.job(id).is_none() {
-        return;
+    let Some(j) = s.job(id) else { return };
+    if j.photos.is_some() {
+        if id == 0 {
+            preset_row(ui, s, 0, None);
+        }
+        crate::photo_jobs::sections(ui, s, id);
+        return log_section(ui, s, id);
     }
     ui.push_scope("job");
     ui.gap(0.0);
@@ -759,13 +785,38 @@ fn log_word(w: What) -> &'static str {
     })
     .text
 }
+/// What a line of the log says, in the words of the window where it has them.
+pub fn log_said(l: &Line) -> String {
+    match l.text.as_str() {
+        pn_engine::export::THROUGH => tr("queue.log.through").text.into(),
+        pn_engine::export::UNBEGUN => tr("queue.log.unbegun").text.into(),
+        t if matches!(l.what, What::Warning) => warning_said(t),
+        t if matches!(l.what, What::Failed) => crate::said::error(t).unwrap_or_else(|| t.into()),
+        t => crate::said::find(LOG, t, str::to_string).unwrap_or_else(|| t.into()),
+    }
+}
+/// Lines of the log of a job that the engine writes (`pn_engine::export`: what was done, how far it came, what it waits for), in the window's words.
+const LOG: &[crate::said::Line] = &[
+    ("{} · {} frames in {} s ({} fps) · {}", "{0} · {1} frames in {2} s ({3} fps) · {4}", "{0} · {1} 帧，用时 {2} 秒（{3} fps）· {4}"),
+    ("{} · {} of {} in {} s · {}", "{0} · {1} of {2} in {3} s · {4}", "{0} · {1}/{2}，用时 {3} 秒 · {4}"),
+    ("after {} of {} frames", "After {0} of {1} frames", "完成 {0}/{1} 帧后"),
+    ("after {} of {}", "After {0} of {1}", "完成 {0}/{1} 后"),
+    ("frame {}: waits for a decoder for {}", "Frame {0}: waits for a decoder for {1}", "第 {0} 帧：正在等待 {1} 的解码器"),
+];
+/// A warning of a render in the window's words: why pictures were not copied (`not_taken`), or what the refusals say of it; else as it is.
+pub fn warning_said(w: &str) -> String {
+    if w.starts_with("not taken over: ") {
+        return crate::not_taken::said(w);
+    }
+    crate::said::error(w).unwrap_or_else(|| w.into())
+}
 /// The log of a job as text: its name, then a line per line.
 pub fn log_text(s: &Session, id: Id) -> String {
     let v = log(s, id);
     if v.is_empty() {
         return String::new();
     }
-    let one = |l: &Line| format!("{}  {}{}{}", pn_base::sys::local_time(l.at), log_word(l.what), if l.text.is_empty() { "" } else { "  " }, l.text);
+    let one = |l: &Line| format!("{}  {}{}{}", pn_base::sys::local_time(l.at), log_word(l.what), if l.text.is_empty() { "" } else { "  " }, log_said(l));
     format!("{}\n{}\n", s.name(&Obj::Job(id)), v.iter().map(one).collect::<Vec<_>>().join("\n"))
 }
 /// Newest first: that is what is asked for.
@@ -786,7 +837,7 @@ fn log_section(ui: &mut Ui, s: &mut Session, id: Id) {
             What::Done => ("check", t.ok),
             _ => ("info", t.text_3),
         };
-        let word = log_word(l.what);
+        let (word, said) = (log_word(l.what), log_said(l));
         let when = pn_ui::i18n::local_time(l.at);
         let id = ui.make_id(("log", i));
         let o = ui.interact(r, id, Sense::HOVER);
@@ -801,11 +852,11 @@ fn log_section(ui: &mut Ui, s: &mut Session, id: Id) {
         ui.draw.text_in(b.cut_l(w), &clock, N11, t.text_3, Align::Left);
         let w = ui.draw.text.width(word, T11) + 8.0;
         ui.draw.text_in(b.cut_l(w), word, T11, t.text_1, Align::Left);
-        ui.draw.text_elided(b, &l.text, T11, t.text_2, Align::Left, Elide::Middle);
+        ui.draw.text_elided(b, &said, T11, t.text_2, Align::Left, Elide::Middle);
         ui.node(id, format!("log.{i}"), r, Role::Row, word, |n| {
-            n.value(l.text.clone());
+            n.value(said.clone());
         });
-        o.tip(ui, &format!("{when}  {word}\n{}", l.text));
+        o.tip(ui, &format!("{when}  {word}\n{said}"));
     }
     ui.space(6.0);
 }
@@ -970,7 +1021,7 @@ fn doubts(x: &JobStatus) -> String {
     let missed = x.normalised.as_ref().filter(|n| n.missed()).map(|n| trf("queue.missed", &[("v", &db_text(n.lufs, 1)), ("t", &db_text(n.target, 1))]));
     let hurt = (!x.damage.is_empty()).then(|| damage_text(x, "queue.concealed", "queue.silenced"));
     match (hurt, missed) {
-        (None, None) => x.warnings.iter().map(|w| if w.contains("over the constant rate") { over(x).unwrap_or_else(|| w.clone()) } else { w.clone() }).collect::<Vec<_>>().join("; "),
+        (None, None) => x.warnings.iter().map(|w| if w.contains("over the constant rate") { over(x).unwrap_or_else(|| w.clone()) } else { warning_said(w) }).collect::<Vec<_>>().join("; "),
         (a, b) => a.into_iter().chain(b).collect::<Vec<_>>().join("; "),
     }
 }
@@ -1028,6 +1079,8 @@ pub fn finding_text(f: &Finding) -> String {
         "sidechain" => if f.message.contains(" gates ") { "check.gate_key" } else { "check.comp_key" },
         "short" if f.names.len() > 1 => "check.short",
         "missing" if !names.is_empty() => "check.missing",
+        "network" => "check.network",
+        "unknown" => "check.unknown",
         "grown" if !names.is_empty() => "check.grown",
         "gamut" => "check.gamut",
         "loudness" if f.value.is_some() => "check.loudness",
@@ -1086,6 +1139,8 @@ pub const CHECKS: &[Entry] = &[
     ("check.no_good", "{n} clips have frames replaced and no good one near, they are shown as they are: {names}", "{n} 个片段有需要替换的帧，但附近没有完好的帧，仍按原样显示：{names}"),
     ("check.short", "{n} clips reach behind the end of their media: {names}", "{n} 个片段超出素材结尾：{names}"),
     ("check.missing", "{n} pictures of a sequence are missing or cannot be read: {names}", "序列中有 {n} 帧画面缺失或无法读取：{names}"),
+    ("check.unknown", "{n} effects are not known to this version of Pounce and are left out: {names}", "此版本的 Pounce 不认识 {n} 个特效，画面与声音不含它们：{names}"),
+    ("check.network", "{n} effects are made with Pounce's own network, the chosen one is not on this Mac: {names}", "{n} 处效果改用 Pounce 自带的模型，所选模型不在本机：{names}"),
     ("check.grown", "{n} new pictures lie beside a sequence: {names}", "序列旁边有 {n} 帧新画面：{names}"),
     ("check.gaps", "{n} gaps without a picture, {s} s in all", "{n} 处没有画面的空隙，共 {s} 秒"),
     ("check.frames_up", "The timeline of {a} is delivered at {b}: every frame once, picture and sound 0.1 % faster", "时间线为 {a}，以 {b} 交付：逐帧对应，画面与声音加快 0.1%"),
@@ -1319,12 +1374,18 @@ impl Queue {
         let t = ui.theme;
         let st = s.job_status(j.id).cloned();
         let q = jobs::sequence(&s.f.p, j).cloned();
+        let photos = j.photos.is_some();
         let path = match (&st, &q) {
             (Some(st), _) if !st.path.is_empty() => st.path.clone(),
+            _ if photos => j.params.text("location").to_string(),
             (_, Some(q)) => jobs::output_path(j, &s.f.p, q).to_string_lossy().into_owned(),
             _ => String::new(),
         };
-        let name = if j.name.is_empty() { pn_base::file_name(&path).to_string() } else { j.name.clone() };
+        let name = match q.as_ref().filter(|_| photos && j.name.is_empty()) {
+            Some(q) => q.name.clone(),
+            None if j.name.is_empty() => pn_base::file_name(&path).to_string(),
+            None => j.name.clone(),
+        };
         ui.push_scope(("job", j.id as usize));
         let mut relink = None;
         let mut conceal = false;
@@ -1334,7 +1395,7 @@ impl Queue {
         // frames, when the job makes pictures
         let of = st.as_ref().filter(|x| set.kind != Output::AudioOnly && x.frames_total > 1).map(|x| [("n", x.frames_done.to_string()), ("t", x.frames_total.to_string())]);
         let say = |key: &'static str| of.as_ref().map(|v| trf(key, &[(v[0].0, &v[0].1), (v[1].0, &v[1].1)]));
-        if running && set.kind != Output::AudioOnly {
+        if running && set.kind != Output::AudioOnly && !photos {
             // from the first moment, so that nothing moves when the first frame is there
             let f = b.cut_l(64.0);
             let f = rect(f.x, f.cy() - 18.0, 64.0, 36.0);
@@ -1361,7 +1422,8 @@ impl Queue {
             if IconButton::new("close", Caption::keyed("cancel", ui.cmds.label("job.cancel").as_str())).small().at(rect(act.x + 2.0, act.y - 1.0, 20.0, 20.0)).show(ui).clicked {
                 s.run(ui, "render", json!({"op": "cancel", "job": format!("job:{}", j.id)}));
             }
-            let paused = st.as_ref().is_some_and(|x| x.paused);
+            // (one that waits while somebody plays or records goes on meanwhile)
+            let paused = st.as_ref().is_some_and(|x| x.paused || x.held.is_some());
             let p = right.cut_r(22.0);
             let (ic, cmd) = if paused { ("play", "job.resume") } else { ("pause", "job.pause") };
             if IconButton::new(ic, Caption::keyed("pause", ui.cmds.label(cmd).as_str())).small().at(rect(p.x + 2.0, p.y - 1.0, 20.0, 20.0)).show(ui).clicked {
@@ -1439,8 +1501,16 @@ impl Queue {
                 }
             }
         }
-        let sum = q.as_ref().map(|q| set.summary(q, &s.f.p.color_of(q).output)).unwrap_or_else(|| tr("queue.no_timeline").to_string());
-        let frame = if running && st.as_ref().is_some_and(|x| !matches!(x.stage, Stage::Loudness | Stage::Checking)) { say("queue.frame_of") } else { None };
+        let sum = match &q {
+            _ if photos => crate::photo_jobs::line(s, j),
+            Some(q) => set.summary(q, &s.f.p.color_of(q).output),
+            None => tr("queue.no_timeline").to_string(),
+        };
+        let frame = match &st {
+            Some(x) if running && photos => Some(crate::photo_jobs::progress(x.frames_done, x.frames_total)),
+            _ if running && st.as_ref().is_some_and(|x| !matches!(x.stage, Stage::Loudness | Stage::Checking)) => say("queue.frame_of"),
+            _ => None,
+        };
         let mut l2 = l2;
         if let Some(f) = &frame {
             let r = l2.cut_r(ui.draw.text.width(f, N11));
@@ -1489,9 +1559,9 @@ impl Queue {
                 if !whole {
                     let id = ui.make_id("warning");
                     let e = ui.interact(l3, id, Sense::HOVER);
-                    let mut tip: Vec<&str> = x.warnings.iter().take(12).map(String::as_str).collect();
+                    let mut tip: Vec<String> = x.warnings.iter().take(12).map(|w| warning_said(w)).collect();
                     if x.warnings.len() > tip.len() {
-                        tip.push("…");
+                        tip.push("…".into());
                     }
                     ui.tooltip(&e, &tip.join("\n"), None, None);
                     ui.node(id, "warning", l3, Role::Text, &text, |_| {});
@@ -1501,7 +1571,8 @@ impl Queue {
                 let text = tidy(std::path::Path::new(&path));
                 // what it may become; of a cancelled job, what is there: the frames of a sequence stay, a file that is not whole does not
                 let size = match &st {
-                    Some(x) if x.state == JobState::Cancelled => if set.kind == Output::ImageSequence && x.frames_done > 0 { say("queue.kept").unwrap_or_default() } else { String::new() },
+                    Some(x) if x.state == JobState::Cancelled => if set.kind == Output::ImageSequence && x.frames_done > 0 && !photos { say("queue.kept").unwrap_or_default() } else { String::new() },
+                    _ if photos => String::new(),
                     _ => estimate(s, j),
                 };
                 let sw = if size.is_empty() { 0.0 } else { ui.draw.text.width(&size, N11) + 6.0 };
@@ -1556,8 +1627,12 @@ impl Queue {
                 let live = st.as_ref().is_some_and(|x| x.live());
                 e = e.local("job.render").named(word).unavailable(live.then(|| tr("queue.running").text));
                 e = e.cmds(&["job.pause", "job.resume", "job.cancel", "job.copyLog"]);
+                // (what is made of it goes on: to a platform, a key for a cinema, other Macs)
+                e = e.sep().cmds(&["job.upload", "job.key", "job.otherMacs"]).sep();
                 e = e.item("first", tr("queue.first").text).icon("chevron_up");
-                e = e.item("draft", tr("queue.to_draft").text);
+                if j.photos.is_none() {
+                    e = e.item("draft", tr("queue.to_draft").text);
+                }
                 if st.as_ref().is_some_and(|x| x.can_conceal) {
                     e = e.item("anyway", tr("queue.anyway").text);
                 }
@@ -1634,10 +1709,12 @@ pub fn verb(s: &mut Session, ui: &mut Ui, v: &str) {
         // D: on hold, skipped by Render all
         "object.enable" if !real.is_empty() => {
             let held = ids.iter().filter_map(|i| s.job(*i)).any(|j| j.held);
-            all(s, ui, real.iter().map(|j| json!({"op": "set", "job": j, "held": !held})).collect());
+            all(s, ui, real.iter().map(|j| json!({"op": "set", "job": j, "enabled": held})).collect());
         }
         "object.reset" => {
-            let calls = ids.iter().map(|id| json!({"op": "set", "job": format!("job:{id}"), "preset": s.job(*id).map(|j| j.preset.clone()).unwrap_or_default()})).collect();
+            // (a job of photos goes back to its preset of photos; one that has none, or one of films that a version before 8 set, has nothing to go back to)
+            let preset = |j: &pn_model::RenderJob| if j.photos.is_some() { pn_commands::tools::photo_job_preset(j).map(str::to_string) } else { Some(j.preset.clone()) };
+            let calls = ids.iter().filter_map(|id| Some(json!({"op": "set", "job": format!("job:{id}"), "preset": preset(s.job(*id)?)?}))).collect();
             all(s, ui, calls);
         }
         // the clipboard is text that an agent can read (G-32)
@@ -1646,7 +1723,7 @@ pub fn verb(s: &mut Session, ui: &mut Ui, v: &str) {
                 .iter()
                 .filter_map(|i| s.job(*i))
                 .map(|j| {
-                    let mut o = json!({"preset": j.preset, "name": j.name, "timeline": j.sequence, "held": j.held, "values": j.params.to_view(schemas::job(), None)});
+                    let mut o = json!({"preset": j.preset, "name": j.name, "timeline": j.sequence, "enabled": !j.held, "values": j.params.to_view(schemas::job(), None)});
                     // a copy has the range of what it is a copy of; the draft has none
                     if let (Some(a), Some(b), Some(q)) = (j.mark_in, j.mark_out, jobs::sequence(&s.f.p, j).filter(|_| j.id != 0)) {
                         o["from"] = json!(format!("{}f", q.rate.to_frame(a)));
@@ -1749,7 +1826,8 @@ fn draft(ui: &mut Ui, s: &mut Session, c: Rect) {
     let head = b.cut_t(18.0);
     ui.draw.text_in(head.inset2(10.0, 0.0), tr("queue.draft").text, T11.weight(600), t.text_1, Align::Left);
     let j = s.jobs.draft.clone();
-    if differs(&j) {
+    let photos = j.photos.is_some();
+    if differs(&j) && !photos {
         ui.draw.text_in(head.inset2(10.0, 0.0), tr("queue.changed").text, T10, t.text_3, Align::Right);
     }
     let rows = b.cut_t(96.0);
@@ -1758,8 +1836,9 @@ fn draft(ui: &mut Ui, s: &mut Session, c: Rect) {
         ui.column(rows, |ui| {
             ui.gap(0.0);
             preset_row(ui, s, 0, None);
-            if let Some(mut p) = Params::of(s, &[Obj::Job(0)], false, |d| matches!(d.id, "file_name" | "location" | "range")) {
-                let ids = vec!["file_name", "location", "range"];
+            // (photos have the names of their files, and no range)
+            if let Some(mut p) = Params::of(s, &[Obj::Job(0)], false, |d| if photos { d.id == "location" } else { matches!(d.id, "file_name" | "location" | "range") }) {
+                let ids = if photos { vec!["location"] } else { vec!["file_name", "location", "range"] };
                 let mut acts: Vec<(usize, ParamAct)> = vec![];
                 let mut choose = false;
                 if let Some(src) = source(s, 0, &mut p, ids) {
@@ -1768,7 +1847,7 @@ fn draft(ui: &mut Ui, s: &mut Session, c: Rect) {
                         for a in ui.param_at(r, &src.desc(i), &src.value(i), ParamLook::Row) {
                             acts.push((i, a));
                         }
-                        if i == 1 {
+                        if i == !photos as usize {
                             // inside the field, at its end
                             let f = rect(r.r() - 10.0 - 22.0, r.y + 2.0, 21.0, 20.0);
                             ui.draw.rect(f.inset(1.0), t.bg_well);
@@ -1794,7 +1873,9 @@ fn draft(ui: &mut Ui, s: &mut Session, c: Rect) {
     let label = ui.cmds.label("job.add");
     let w = (ui.draw.text.width(&label, T11.weight(500)) + 44.0).min(foot.w * 0.6);
     Button::cmd("job.add").primary().at(rect(foot.r() - w, foot.y + 1.0, w, 22.0)).show(ui);
-    if has {
+    if has && photos {
+        ui.draw.text_elided(rect(foot.x, foot.y, foot.w - w - 8.0, 24.0), &crate::photo_jobs::line(s, &j), N11, t.text_2, Align::Left, Elide::End);
+    } else if has {
         let size = estimate(s, &j);
         let ext = jobs::extension(&j.params).to_uppercase();
         let text = format!("{size}  ·  {ext}");
@@ -1821,7 +1902,7 @@ fn draft(ui: &mut Ui, s: &mut Session, c: Rect) {
     ui.pop_scope();
 }
 fn bytes_of(s: &Session, j: &RenderJob) -> Option<u64> {
-    let q = jobs::sequence(&s.f.p, j)?;
+    let q = jobs::sequence(&s.f.p, j).filter(|_| j.photos.is_none())?;
     let (a, b) = jobs::range(j, q).ok()?;
     let set = ExportSettings::from_params(&j.params).ok()?;
     Some(set.estimate(q, (q.rate.from_frame(b) - q.rate.from_frame(a)).secs()))
@@ -1833,6 +1914,7 @@ fn free_space(s: &Session, _now: f64, j: &RenderJob) -> Option<u64> {
 fn look(t: &Theme, j: &RenderJob, st: Option<&JobStatus>) -> (&'static str, String, Color) {
     match st {
         Some(x) if x.state == JobState::Running && x.paused => ("pause", tr("queue.paused").to_string(), t.text_2),
+        Some(x) if x.state == JobState::Running && x.held.is_some() => ("clock", x.held.map_or("", crate::kept::why).to_string(), t.text_2),
         Some(x) if x.state == JobState::Running => ("", match x.stage { Stage::Loudness => tr("queue.measuring"), Stage::Checking => tr("queue.checking"), _ => tr("queue.rendering") }.to_string(), t.text_1),
         Some(x) if x.done_with_damage() => ("warning", format!("{}  {}  ·  {}", tr("queue.done_damaged"), clock(x.elapsed), size(x.size)), t.warn),
         Some(x) if x.state == JobState::Done => ("check", format!("{}  {}  ·  {}", tr("queue.done"), clock(x.elapsed), size(x.size)), t.ok),

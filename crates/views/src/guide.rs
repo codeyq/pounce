@@ -1,7 +1,10 @@
-//! First steps (ui-help): from recordings to a file, as a list in the application's Inspector. Every step is said in a line, has the command that does it and is
-//! marked when the project shows that it was done, by whom and however. It opens with the demo project, which has something to do every one of them with.
+//! First steps (ui-help): from recordings to a file, and from photos to developed ones, as a list in the application's Inspector. Every step is said in a line,
+//! has the command that does it and is marked when the project shows that it was done, by whom and however. It opens with the demo project, which has something
+//! to do every step of a film with (photos are files of their own). At the very first start the same steps come one after the other (`Tour`).
 use crate::session::Session;
+use pn_base::{Rect, rect};
 use pn_model::*;
+use pn_ui::core::Demo;
 use pn_ui::i18n::{Entry, trf};
 use pn_ui::prelude::*;
 
@@ -14,26 +17,47 @@ pub const STRINGS: &[Entry] = &[
     ("guide.sound", "Give it its sound: fades, level", "处理声音：淡入淡出、音量"),
     ("guide.grade", "Make its colours agree", "统一颜色"),
     ("guide.title_step", "Write a title", "添加字幕标题"),
+    ("guide.album", "Put photos into an album", "把照片放进相册"),
+    ("guide.develop", "Develop a photo on the Photo page", "在照片页调整一张照片"),
+    ("guide.lightroom", "Bring over a Lightroom catalogue: its albums, stars and edits", "导入 Lightroom 目录：相册、星级和调整"),
     ("guide.deliver", "Choose a preset and add it to the queue", "选择预设并加入队列"),
     ("guide.more", "Everything else is in the manual", "其余内容见手册"),
     ("guide.step_done", "Done", "已完成"),
+    ("guide.step", "Step {n} of {of}", "第 {n} 步，共 {of} 步"),
+    ("guide.next", "Next step", "下一步"),
+    ("guide.before", "Step before", "上一步"),
+    ("guide.leave", "Leave", "离开"),
 ];
 struct Step {
     id: &'static str,
     cmd: &'static str,
     done: fn(&Project) -> bool,
 }
-fn clips(p: &Project) -> impl Iterator<Item = &ClipRef> {
-    p.sequences.values().flat_map(|q| q.tracks().flat_map(|t| t.clips.iter()))
+/// Timelines of a film: albums are of photos.
+fn films(p: &Project) -> impl Iterator<Item = &SequenceRef> {
+    p.sequences.values().filter(|q| !q.album)
 }
-const STEPS: [Step; 7] = [
+fn clips(p: &Project) -> impl Iterator<Item = &ClipRef> {
+    films(p).flat_map(|q| q.tracks().flat_map(|t| t.clips.iter()))
+}
+fn photos(p: &Project) -> impl Iterator<Item = &ClipRef> {
+    p.sequences.values().filter(|q| q.album).flat_map(|q| q.video.iter().flat_map(|t| t.clips.iter()))
+}
+const STEPS: [Step; 10] = [
     Step { id: "import", cmd: "media.import", done: |p| !p.media.is_empty() },
     Step { id: "place", cmd: "place.append", done: |p| clips(p).next().is_some() },
     // a part of what there was
     Step { id: "trim", cmd: "trim.tail", done: |p| clips(p).any(|c| c.src_in.0 > 0) || p.sequences.values().any(|q| q.video.iter().any(|t| t.clips.len() > 1)) },
     Step { id: "grade", cmd: "grade.auto", done: |p| clips(p).any(|c| c.grade.as_ref().is_some_and(|g| g.nodes.iter().any(|n| !n.params.is_empty()))) },
-    Step { id: "sound", cmd: "page.audio", done: |p| p.sequences.values().any(|q| q.audio.iter().any(|t| t.clips.iter().any(|c| !c.audio.is_empty() || c.fade_in.0 > 0 || c.fade_out.0 > 0))) },
+    Step { id: "sound", cmd: "page.audio", done: |p| films(p).any(|q| q.audio.iter().any(|t| t.clips.iter().any(|c| !c.audio.is_empty() || c.fade_in.0 > 0 || c.fade_out.0 > 0))) },
     Step { id: "title_step", cmd: "title.add", done: |p| clips(p).any(|c| c.kind == ClipKind::Title) },
+    // whoever comes for photos
+    Step { id: "album", cmd: "media.album", done: |p| photos(p).next().is_some() },
+    // (how camera RAW begins, and that a set was evened, nobody did)
+    Step { id: "develop", cmd: "page.photo", done: |p| photos(p).any(|c| pn_commands::tools::photo_cull::edited(p, c)) },
+    // (the albums of a catalogue come in a bin of its name; albums made here lie at the top until they are put into one)
+    Step { id: "lightroom", cmd: "photo.fromLightroom", done: |p| p.sequences.values().any(|q| q.album && q.bin != 0) },
+    // films and photos alike
     Step { id: "deliver", cmd: "page.deliver", done: |p| !p.queue.is_empty() },
 ];
 /// Which of them the project shows to be done.
@@ -50,7 +74,8 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
     if id != "app.guide" {
         return false;
     }
-    open(s, ui);
+    if s.open { open(s, ui) } else { s.win.tour.begin(ui.time()) }
+    ui.relayout();
     true
 }
 /// The section of the application's Inspector, first of all.
@@ -67,16 +92,7 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
     for (i, st) in STEPS.iter().enumerate() {
         let on = all[i].1;
         let r = ui.alloc_fill(46.0);
-        let words = tr(match st.id {
-            "import" => "guide.import",
-            "place" => "guide.place",
-            "trim" => "guide.trim",
-            "grade" => "guide.grade",
-            "sound" => "guide.sound",
-            "title_step" => "guide.title_step",
-            _ => "guide.deliver",
-        })
-        .text;
+        let words = words(st.id);
         let mark = rect(r.x + 10.0, r.y + 3.0, 14.0, 14.0);
         if on {
             ui.draw.icon(mark, "check", 14.0, t.ok)
@@ -97,4 +113,131 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
     if Button::new(tr("guide.more")).ghost().at(rect(r.x + 10.0, r.y + 3.0, w, 22.0)).show(ui).clicked {
         ui.run("app.manual")
     }
+}
+// ------------------------------------------------------------------ the first start
+/// The same steps one after the other, each with its command and what that does, moving: at the very first start, after its choices, and from the menu while no
+/// project is open. It is left at any of them, and does not come again by itself.
+#[derive(Default)]
+pub struct Tour {
+    at: Option<usize>,
+    since: f64,
+    /// The list is opened after so many frames.
+    list: u8,
+}
+impl Tour {
+    pub fn begin(&mut self, now: f64) {
+        (self.at, self.since) = (Some(0), now)
+    }
+    /// The list beside a project that was opened just now: what it shows first is chosen with its first frames.
+    pub fn list(&mut self) {
+        self.list = 3
+    }
+    pub fn on(&self) -> bool {
+        self.at.is_some()
+    }
+}
+fn words(id: &str) -> &'static str {
+    tr(match id {
+        "import" => "guide.import",
+        "place" => "guide.place",
+        "trim" => "guide.trim",
+        "grade" => "guide.grade",
+        "sound" => "guide.sound",
+        "title_step" => "guide.title_step",
+        "album" => "guide.album",
+        "develop" => "guide.develop",
+        "lightroom" => "guide.lightroom",
+        _ => "guide.deliver",
+    })
+    .text
+}
+/// What is seen at a step: of the command that does it, or of what it comes to.
+pub fn shown(id: &str) -> Option<&'static Demo> {
+    let cmd = STEPS.iter().find(|s| s.id == id)?.cmd;
+    crate::demos::step(id).or_else(|| crate::demos::of(cmd))
+}
+pub fn frame(s: &mut Session, ui: &mut Ui) {
+    // a project that is made or opened while it is shown (⌘N, a drop, the Finder) ends it: it does not stand behind the project and come again when that is closed
+    if s.open && s.win.tour.on() {
+        s.win.tour.at = None
+    }
+    if s.win.tour.list > 0 && s.open {
+        s.win.tour.list -= 1;
+        if s.win.tour.list == 0 { open(s, ui) } else { ui.repaint() }
+    }
+}
+/// True: it was left; the demo project is wanted.
+pub fn tour(s: &mut Session, ui: &mut Ui, r: Rect) -> bool {
+    let Some(i) = s.win.tour.at else { return false };
+    let t = ui.theme;
+    let st = &STEPS[i.min(STEPS.len() - 1)];
+    let last = i + 1 == STEPS.len();
+    let mut r = r;
+    let head = r.cut_t(24.0);
+    ui.draw.text_in(head, tr("guide.title").text, T15, t.text_1, Align::Left);
+    let n = trf("guide.step", &[("n", &(i + 1).to_string()), ("of", &STEPS.len().to_string())]);
+    ui.draw.text_in(head, &n, T11, t.text_3, Align::Right);
+    r.cut_t(20.0);
+    let line = r.cut_t(22.0);
+    ui.draw.text_elided(line, words(st.id), T13, t.text_1, Align::Left, Elide::End);
+    ui.node(Id::NONE, ("step", st.id), line, Role::Text, words(st.id), |x| {
+        x.value(n.clone());
+    });
+    r.cut_t(6.0);
+    // the command that does it, and its key
+    let c = r.cut_t(20.0);
+    let icon = ui.cmds.get(st.cmd).map_or("", |d| d.icon);
+    ui.draw.icon(rect(c.x, c.y, 16.0, c.h), icon, 16.0, t.text_2);
+    let name = ui.cmds.label(st.cmd);
+    ui.draw.text_in(rect(c.x + 24.0, c.y, c.w - 24.0, c.h), &name, T11, t.text_2, Align::Left);
+    if let Some(k) = ui.cmds.shortcut(st.cmd) {
+        let w = ui.draw.text.width(&name, T11).ceil();
+        let caps = rect(c.x + 24.0 + w + 10.0, c.y, 120.0, c.h);
+        let used = ui.draw.text.width(&k.label(), T10).ceil() + 24.0;
+        ui.draw_shortcut(rect(caps.x, caps.y, used.min(caps.w), caps.h), &k);
+    }
+    r.cut_t(24.0);
+    if let Some(d) = shown(st.id) {
+        let a = rect(r.x, r.y, r.w, if d.picture.is_some() { 150.0 } else { d.rows as f32 * 44.0 + 12.0 });
+        let still = ui.reduced_motion();
+        let k = if still { 0.0 } else { Demo::phase(ui.time() - s.win.tour.since) };
+        d.paint(ui, a, k);
+        if still {
+            d.paint(ui, rect(a.x, a.b() + 8.0, a.w, a.h), 1.0)
+        } else {
+            ui.repaint()
+        }
+        ui.node(Id::NONE, "demo", a, Role::Image, words(st.id), |x| {
+            x.value(pn_ui::num!("{k:.2}"));
+        });
+    }
+    let mut foot = r;
+    let foot = foot.cut_b(28.0);
+    let (mut go, mut demo) = (None, false);
+    let free = !ui.any_popup();
+    ui.row_in(foot, |ui| {
+        if Button::new(tr("guide.leave")).ghost().large().show(ui).clicked {
+            go = Some(None)
+        }
+        ui.right(|ui| {
+            if last {
+                if Button::new(tr("start.demo")).primary().large().show(ui).clicked {
+                    (go, demo) = (Some(None), true)
+                }
+            } else if Button::new(tr("guide.next")).primary().large().show(ui).clicked || free && (ui.key(Key::Enter) || ui.key(Key::Right)) {
+                go = Some(Some(i + 1))
+            }
+            if i > 0 && (Button::new(tr("guide.before")).large().show(ui).clicked || free && ui.key(Key::Left)) {
+                go = Some(Some(i - 1))
+            }
+        });
+    });
+    if free && ui.key(Key::Escape) {
+        go = Some(None)
+    }
+    if let Some(to) = go {
+        (s.win.tour.at, s.win.tour.since) = (to, ui.time());
+        ui.relayout()
+    }
+    demo
 }

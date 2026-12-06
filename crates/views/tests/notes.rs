@@ -635,7 +635,7 @@ fn what_a_grade_as_a_file_leaves_out_is_said() {
     r.until("the file", |_| path.is_file());
     r.settle();
     assert!(r.toast().contains("a.cdl") && !r.toast().contains("differences"), "{:?}", r.said());
-    call(&r.sh.s.app, "param_set", json!({"target": node, "values": {"exposure": 0.5, "contrast": 1.2}}));
+    call(&r.sh.s.app, "param_set", json!({"target": node, "values": {"exposure": 0.5, "contrast": 20}}));
     r.settle();
     std::fs::remove_file(&path).unwrap();
     r.h.platform().save_answers.push_back(Some(path.clone()));

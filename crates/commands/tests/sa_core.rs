@@ -569,7 +569,7 @@ fn a_frame_is_had_at_a_node() {
     assert_eq!(nodes.len(), 3, "{nodes:?}");
     // (a chain: dark, red, and no colour at all)
     ok(&app, "param_set", json!({"target": format!("node:{id}/2"), "values": {"gain": [1.6, 1, 1, 1]}}));
-    ok(&app, "param_set", json!({"target": format!("node:{id}/3"), "values": {"saturation": 0}}));
+    ok(&app, "param_set", json!({"target": format!("node:{id}/3"), "values": {"saturation": -100}}));
     let get = |a: Value| picture(&run(&app, "agent:t", "frame_get", a.clone()).unwrap_or_else(|e| panic!("{a}: {e:#}")), &d, "png");
     let at = |n: usize| get(json!({"op": "frame", "at": ["0.5s"], "width": 640, "format": "png", "node": format!("node:{id}/{n}")}));
     let full = get(json!({"op": "frame", "at": ["0.5s"], "width": 640, "format": "png"}));
@@ -687,7 +687,8 @@ fn a_difference_that_is_applied_gives_the_other_state() {
         assert!(i == j || !o["diff"].as_object().unwrap().is_empty(), "in words: {o}");
         // on a project that is in the one state
         let other = App::new(Engine::with(Document::new(state(revs[i]))));
-        ok(&other, "diff", json!({"op": "apply", "patch": o["patch"]}));
+        // (by the person: what an agent applies is noted with what it changes, as what an AI did)
+        run(&other, "person", "diff", json!({"op": "apply", "patch": o["patch"]})).unwrap();
         assert!(whole(&other.project()) == whole(&state(revs[j])), "{i} to {j}: applied, it is not the other state");
         if i != j {
             assert!(other.engine.doc.undo() && whole(&other.project()) == whole(&state(revs[i])), "one step");
@@ -742,7 +743,7 @@ fn differences_of_files_timelines_and_grades() {
     // grades: of two clips, of a still, of a version, of another state
     let (c, k) = (&v[0], &v[1]);
     ok(&app, "grade_node", json!({"op": "add", "clip": k}));
-    ok(&app, "param_set", json!({"target": format!("node:{}/1", k.trim_start_matches("clip:")), "values": {"exposure": 1.5, "saturation": 0.4}}));
+    ok(&app, "param_set", json!({"target": format!("node:{}/1", k.trim_start_matches("clip:")), "values": {"exposure": 1.5, "saturation": -60}}));
     let g = ok(&app, "diff", json!({"op": "compare", "a": c, "b": k, "as": "json"}));
     assert!(g["same"] == false && g["patch"]["of"] == "grade" && g["diff"]["grade"].to_string().contains("exposure"), "{g}");
     ok(&app, "diff", json!({"op": "apply", "patch": g["patch"]}));
@@ -787,7 +788,8 @@ fn a_difference_of_two_files_is_applied() {
         let other = App::new(Engine::new());
         run(&other, "person", "project", json!({"op": "open", "path": x, "discard": true})).unwrap();
         assert!(whole(&other.project()) != whole(&there(y)));
-        ok(&other, "diff", json!({"op": "apply", "patch": o["patch"]}));
+        // (by the person: what an agent applies is noted with what it changes, as what an AI did)
+        run(&other, "person", "diff", json!({"op": "apply", "patch": o["patch"]})).unwrap();
         assert!(whole(&other.project()) == whole(&there(y)), "{} to {}", x.display(), y.display());
     }
 }

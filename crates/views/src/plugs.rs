@@ -488,7 +488,7 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
                 let mut b = rect(a.x + 24.0, a.y + 3.0, a.w - 34.0, 22.0);
                 let press = b.cut_r(90.0);
                 b.cut_r(6.0);
-                TextField::new(Caption::keyed("password", tr("plugs.password").text)).placeholder(tr("plugs.password").text).at(b).show(ui, &mut s.win.plugs.password);
+                TextField::new(Caption::keyed("password", tr("plugs.password").text)).placeholder(tr("plugs.password").text).secret().at(b).show(ui, &mut s.win.plugs.password);
                 let o = Button::new(Caption::keyed("open", tr("plugs.open").text)).small().at(press).show(ui);
                 if o.clicked && !s.win.plugs.password.is_empty() {
                     unseal = Some((r.key.clone(), told.hash.clone()))

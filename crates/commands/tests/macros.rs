@@ -84,7 +84,9 @@ fn drags_and_failures() {
     let n = format!("d{}", std::process::id());
     let k = fresh("macro-drag");
     let c = format!("clip:{}", k.p().active().unwrap().video[0].clips[0].id);
-    k.ok("macro", json!({"op": "record"}));
+    // (the person records it: a macro that an agent records or names is the agent's, and what it does is noted as what an AI did)
+    let person = pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() };
+    k.run_as(&person, "macro", json!({"op": "record"})).unwrap();
     let doc = &k.app.engine.doc;
     let drag = |values: &[f64], keep: bool| {
         doc.gesture_begin("Opacity");
@@ -95,14 +97,17 @@ fn drags_and_failures() {
     };
     drag(&[90.0, 70.0, 40.0], true);
     drag(&[10.0, 5.0], false);
-    let m = k.ok("macro", json!({"op": "stop", "name": n}));
+    let m = k.run_as(&person, "macro", json!({"op": "stop", "name": n})).unwrap();
     assert_eq!(m["steps"].as_array().unwrap().len(), 1, "{m}");
     assert_eq!(m["steps"][0]["args"]["values"]["opacity"], 40.0);
     let o = fresh("macro-drag-2");
-    o.ok("macro", json!({"op": "run", "name": n}));
+    // (by the person, whose drag it was: what an agent does to a clip is noted with it, as what an AI did)
+    o.run_as(&person, "macro", json!({"op": "run", "name": n})).unwrap();
     assert_eq!(state(&o), state(&k));
-    o.ok("history", json!({"op": "undo"}));
+    o.run_as(&person, "history", json!({"op": "undo"})).unwrap();
     let before = state(&o);
+    // (the person's macro is the person's to replace: an agent makes one of its own under that name)
+    k.run_as(&person, "macro", json!({"op": "remove", "name": n})).unwrap();
     k.ok("macro", json!({"op": "set", "name": n, "steps": [{"tool": "marker", "args": {"op": "add", "at": "5f", "name": "x"}}, {"tool": "edit", "args": {"op": "delete", "clips": ["clip:99999"]}}]}));
     assert!(o.no("macro", json!({"op": "run", "name": n})).contains("no clip"));
     assert_eq!(state(&o), before, "nothing of it stayed");

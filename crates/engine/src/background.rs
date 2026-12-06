@@ -3,6 +3,12 @@
 //! Work goes on by itself, in threads of whoever does it, and asks `pn_base::pace` between two pieces. What may go on is decided here, in one
 //! table (`policy`): a person who plays or records has the machine, what somebody waits for goes before what nobody asked for, and a machine that
 //! is hot, on its battery or told to save energy is left alone. Whatever waits says what it waits for (I-5).
+//!
+//! What a person pressed in the window and waits for (Auto, a mask, a render of photos that they wait on) is none of this: it goes on at once and
+//! rests nowhere, also on a warm Mac (`Task::while_played`), because a pause there is a pause of the person, and the heat it saves is small beside
+//! the minutes that background work takes. Only what is played or recorded holds it, so that nothing of that drops (play-background-tasks). Work of
+//! agents and work behind what is shown that nobody waits for (`pn_commands::App::nobody_waits`) keep the table below. (2026-12-05: Auto on a warm
+//! Mac rested 40 % of its time.)
 use parking_lot::Mutex;
 use pn_base::pace::{self, Class, Pace};
 use pn_base::*;
@@ -12,7 +18,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 /// What work waits for.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Why {
     /// Paused by somebody.
@@ -197,6 +203,17 @@ impl Task {
         pace::breathe_after(self.0.class, work, &|| self.cancelled() || held() && stop());
         self.0.idle.fetch_add(t.elapsed().as_millis() as u64, Relaxed);
         *self.0.rested.lock() = Instant::now();
+        !self.cancelled()
+    }
+    /// Between two pieces of work that a person waits for: no rest, whatever the heat; while something is played or recorded it waits, so that nothing of
+    /// that drops. False: it was cancelled.
+    pub fn while_played(&self, stop: &dyn Fn() -> bool) -> bool {
+        let played = || self.0.home.upgrade().is_some_and(|b| { let c = b.conditions(); c.playing || c.recording });
+        let t = Instant::now();
+        while played() && !self.cancelled() && !stop() {
+            std::thread::sleep(Duration::from_millis(20))
+        }
+        self.0.idle.fetch_add(t.elapsed().as_millis() as u64, Relaxed);
         !self.cancelled()
     }
     /// Between two pieces of work of somebody who does something else when it has to wait: false then.
@@ -620,6 +637,16 @@ pub(crate) fn connect(e: &Arc<crate::Engine>) {
             }
         },
     );
+    // renders of the queue (exports, transcodes) wait while a person plays or records, between two frames
+    let w = of();
+    e.exporter.set_front(move || {
+        let e = w.upgrade()?;
+        if e.recording() {
+            Some(Why::Recording)
+        } else {
+            (e.playback.is_playing() || e.source.is_playing()).then_some(Why::Playing)
+        }
+    });
     let w = of();
     e.background.source(move || w.upgrade().map_or_else(Vec::new, |e| e.exporter.list().iter().filter(|j| j.live()).map(job).collect()));
     e.background.other(Class::Sound, || !pn_media::conforming().is_empty(), || {});
@@ -650,13 +677,13 @@ pub(crate) fn connect(e: &Arc<crate::Engine>) {
     });
 }
 fn job(j: &crate::export::JobStatus) -> Item {
-    let waits = j.paused || j.state == pn_model::JobState::Queued;
+    let waits = j.paused || j.held.is_some() || j.state == pn_model::JobState::Queued;
     Item {
         id: format!("job:{}", j.id),
         class: j.background.then_some(Class::Proxies),
         title: j.name.clone(),
         state: if waits { State::Waiting } else { State::Running },
-        why: j.paused.then_some(Why::Paused),
+        why: if j.paused { Some(Why::Paused) } else { j.held },
         progress: Some(j.progress),
         note: if j.fps > 0.0 { format!("{:.0} fps", j.fps) } else { String::new() },
         elapsed: j.elapsed,
@@ -783,6 +810,25 @@ mod tests {
                 (t.0.idle.load(Relaxed) - before) as f64 / (work.as_secs_f64() * 1000.0)
             })
             .collect();
+        // what a person waits for rests nowhere on the same hot machine, also when it is hotter; what is recorded holds it, and nothing else
+        for heat in [2, 3] {
+            b.pretend(Some((heat, false, false)));
+            let p = b.begin(Class::Analysis, "Auto", true);
+            let t0 = Instant::now();
+            for _ in 0..20 {
+                std::thread::sleep(Duration::from_millis(4));
+                assert!(p.while_played(&|| false));
+            }
+            assert!(p.0.idle.load(Relaxed) < 20 && t0.elapsed() < Duration::from_millis(400), "heat {heat}: idle {} ms of {:?}", p.0.idle.load(Relaxed), t0.elapsed());
+            let h = b.hold("recording");
+            let q = p.clone();
+            let held = std::thread::spawn(move || { let t = Instant::now(); q.while_played(&|| false); t.elapsed() });
+            std::thread::sleep(Duration::from_millis(150));
+            drop(h);
+            assert!(held.join().unwrap() >= Duration::from_millis(120), "heat {heat}: it went on while something was recorded");
+            p.finish(Ok(()));
+        }
+        b.pretend(Some((2, false, false)));
         // what is held, for as long as that takes, asks whoever wanted it
         b.pretend(Some((3, false, false)));
         let asked = AtomicU64::new(0);

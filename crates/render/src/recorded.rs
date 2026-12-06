@@ -24,7 +24,10 @@ fn no_grade(g: &Option<Arc<Grade>>, o: &RenderOpts) -> bool {
 impl Plan {
     /// The frame of a recording that is all that is seen, with nothing done to it.
     pub fn as_recorded(&self) -> Option<Recorded> {
-        let Plan { project: _ /* its colours: the stages and `ends` */, seq, t, opts, out: _, working: _, drt: _, peak: _ /* the stages */, ends, items, texts: _ /* which items there are */, needs, wishes, over } = self;
+        let Plan { project: _ /* its colours: the stages and `ends` */, seq, t, opts, out: _, working: _, drt: _, peak: _ /* the stages */, ends, items, texts: _ /* which items there are */, needs, wishes, over, pair, window } = self;
+        if pair.is_some() || window.is_some() {
+            return None;
+        }
         // that a picture is asked for that is a picture, as a recording has one
         let RenderOpts {
             w,
@@ -44,6 +47,7 @@ impl Plan {
             bypass_comps: _,
             key,
             roi,
+            cut,
             hide_subtitles: _, // which items there are
             subtitles_of: _,
             hide_watermark: _,
@@ -55,7 +59,7 @@ impl Plan {
             eye,
             target,     // trims of clips and of the timeline are of a target
         } = opts;
-        let asked = target.is_empty() && *eye == 0 && !*unfinished && !*raw && !*proxy && !*optimised && *decode == 1 && !*transparent && only.is_none() && key.is_none() && roi.is_none() && over.is_none() && wishes.is_empty();
+        let asked = target.is_empty() && *eye == 0 && !*unfinished && !*raw && !*proxy && !*optimised && *decode == 1 && !*transparent && only.is_none() && key.is_none() && roi.is_none() && cut.is_none() && over.is_none() && wishes.is_empty();
         // what is done to all of it. (Of the timeline the plan has made what is seen: tracks, titles, effects are items of it.)
         let whole = no_grade(&seq.grade, opts) && ends.is_none() && sizing::output_of(seq, *t).is_none() && unset(schemas::output_sizing(), &seq.sizing);
         // (what lies below it is covered: it is opaque and fills the picture)
@@ -65,7 +69,7 @@ impl Plan {
         let alone = *opacity == 1.0 && *blend == 0 && near.is_empty() && woven.is_empty() && echoes.is_empty() && stages.is_none() && comps.is_empty() && notes.is_empty() && sharp.is_none() && mattes.is_empty() && stand_in.is_none() && kept_node.is_none() && deep.is_none();
         let st = self.stages(l);
         let Stages { node: _, convert, out } = st;
-        let ColorPipeline { mode: _ /* the stages */, lut: _, lut_input: _, lut_output: _, lut_mix: _, look, look_mix: _ } = pipeline;
+        let ColorPipeline { mode: _ /* the stages */, lut: _, lut_input: _, lut_output: _, lut_mix: _, look, look_mix: _, hdr: _ } = pipeline;
         let light = !convert && out == OutStage::None && !self.compresses(l) && look.is_empty() && no_grade(grade, opts);
         let m = media.as_ref()?;
         if !(alone && light && neutral_media(m) && neutral_clip(clip)) {
@@ -111,6 +115,7 @@ fn neutral_media(m: &MediaItem) -> bool {
         original_in: _,
         photo: _, // of a photo that is in no album
         measured: _, // of its sound
+        seen: _,
         synced: _,
         offline,
         proxy_gone: _,
@@ -119,6 +124,10 @@ fn neutral_media(m: &MediaItem) -> bool {
         mattes: _, // of grades
         grew: _, // what it became is in `info`
         growing: _, // what it holds now is in `info`
+        by_ai: _, // what is said of it, never seen
+        eye_beside: _, fisheye_beside: _, fov_beside: _, curve_beside: _, // always empty: `decode` has them
+        hdr_beside: _, // always empty: `pipeline` has it
+        fisheye_set_aside: _, // of an opening: said in its notes
         replaced,
     } = m;
     color_space_override.is_empty() && range_override.is_none() && *exposure == 0.0 && *decode == Decode::default() && !offline && replaced.is_none() && !info.is_still()
@@ -160,6 +169,7 @@ fn neutral_clip(c: &Clip) -> bool {
         grade: _, // Layer::grade
         versions: _,
         group: _,
+        by_frame: _, // of what is turned in space and of effects, which it has not
         gen_params: _,
         generator: _,
         stabilization,
@@ -185,6 +195,7 @@ fn neutral_clip(c: &Clip) -> bool {
         shared: _,
         take: _,
         conform_lock: _,
+        by_ai: _,
         trims: _, // of a target, and there is none
         data: _,  // of titles
     } = c;

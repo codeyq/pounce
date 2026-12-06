@@ -1,6 +1,7 @@
 //! Track files of a package (`pn_mxf`): pictures of JPEG 2000 (ST 429-4), sound of PCM (ST 429-3 and ST 382 with the labels of channels of
 //! ST 429-2 Annex A.3 and ST 377-4), and the timed text of a reel with its font (ST 429-5).
 //! Each is one essence track; its id is the material number of its file package (ST 429-3 9.3); its metadata is in the header alone.
+use crate::crypt::Sealer;
 use crate::{Id, Ids};
 use pn_mxf::labels::Ul;
 use pn_mxf::{Data, Description, Pattern, Rate, Sound, Sub, Timecode, Track, Wrapping, Writer};
@@ -99,10 +100,11 @@ pub struct Pictures {
     pub what: pn_mxf::j2k::Pictures,
     w: Option<Writer<File>>,
     frames: i64,
+    pub sealer: Option<Sealer>,
 }
 impl Pictures {
     pub fn new(dir: &Path, name: &str, id: Id, seed: [u8; 16], what: pn_mxf::j2k::Pictures, flavour: Flavour) -> Pictures {
-        Pictures { path: dir.join(name), name: name.into(), id, seed, rate: what.rate, flavour, what, w: None, frames: 0 }
+        Pictures { path: dir.join(name), name: name.into(), id, seed, rate: what.rate, flavour, what, w: None, frames: 0, sealer: None }
     }
     pub fn push(&mut self, cs: &[u8]) -> io::Result<()> {
         if self.w.is_none() {
@@ -111,9 +113,9 @@ impl Pictures {
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not a codestream of JPEG 2000"))?;
             let mut d = base(Track::Picture(picture), self.rate, self.id, self.seed, self.flavour, false, &self.name);
             d.subs = vec![(0, sub)];
-            self.w = Some(Writer::new(File::create(&self.path)?, d)?);
+            self.w = Some(Writer::sealed(File::create(&self.path)?, d, self.sealer.as_ref().map(Sealer::how))?);
         }
-        self.w.as_mut().ok_or_else(|| io::Error::other("closed"))?.frame(&[cs])?;
+        frame(self.w.as_mut().ok_or_else(|| io::Error::other("closed"))?, &mut self.sealer, cs)?;
         self.frames += 1;
         Ok(())
     }
@@ -127,6 +129,16 @@ impl Pictures {
     }
 }
 
+/// A frame, sealed where the file is.
+fn frame(w: &mut Writer<File>, sealer: &mut Option<Sealer>, b: &[u8]) -> io::Result<()> {
+    match sealer {
+        None => w.frame(&[b]),
+        Some(s) => {
+            let v = s.seal(&w.source_key(0), b)?;
+            w.frame(&[&v])
+        }
+    }
+}
 /// Channels of ST 428-12 Table 1 (byte 12 of their label; Table 2): name, symbol.
 pub const CHANNELS: [(u8, &str, &str); 10] = [
     (0x01, "Left", "L"),
@@ -246,6 +258,7 @@ pub struct Sounds {
     pub id: Id,
     w: Writer<File>,
     frames: i64,
+    sealer: Option<Sealer>,
 }
 impl Sounds {
     #[allow(clippy::too_many_arguments)]
@@ -258,6 +271,7 @@ impl Sounds {
         sound: Sound,
         flavour: Flavour,
         language: &str,
+        sealer: Option<Sealer>,
     ) -> io::Result<Sounds> {
         let mut d = base(Track::Sound(sound), rate, id, seed, flavour, false, name);
         if flavour == Flavour::Smpte {
@@ -267,12 +281,12 @@ impl Sounds {
             let field = Field::of_cinema(sound.channels).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no soundfield"))?;
             d.subs = labels_of_channels(field, language, &mut ids).into_iter().map(|s| (0, s)).collect();
         }
-        let w = Writer::new(File::create(dir.join(name))?, d)?;
-        Ok(Sounds { path: dir.join(name), name: name.into(), id, w, frames: 0 })
+        let w = Writer::sealed(File::create(dir.join(name))?, d, sealer.as_ref().map(Sealer::how))?;
+        Ok(Sounds { path: dir.join(name), name: name.into(), id, w, frames: 0, sealer })
     }
     /// The samples of one frame.
     pub fn push(&mut self, pcm: &[u8]) -> io::Result<()> {
-        self.w.frame(&[pcm])?;
+        frame(&mut self.w, &mut self.sealer, pcm)?;
         self.frames += 1;
         Ok(())
     }
@@ -298,6 +312,7 @@ pub fn timed_text(
     resource: Id,
     font: &[u8],
     language: &str,
+    mut sealer: Option<Sealer>,
 ) -> io::Result<Asset> {
     let data = Data { descriptor: group(0x64), container: TIMED_TEXT_CONTAINER, element: TIMED_TEXT_ELEMENT };
     let mut d = base(Track::Data(data), rate, id, seed, Flavour::Smpte, true, name);
@@ -324,9 +339,19 @@ pub fn timed_text(
             ],
         },
     )];
-    let mut w = Writer::new(File::create(dir.join(name))?, d)?;
-    w.append(xml.as_bytes(), duration as u64)?;
-    w.resource(3, font)?;
+    let mut w = Writer::sealed(File::create(dir.join(name))?, d, sealer.as_ref().map(Sealer::how))?;
+    match &mut sealer {
+        None => {
+            w.append(xml.as_bytes(), duration as u64)?;
+            w.resource(3, font)?
+        }
+        // (the font is as much a part of what is shown)
+        Some(s) => {
+            let v = s.seal(&TIMED_TEXT_ELEMENT, xml.as_bytes())?;
+            w.append(&v, duration as u64)?;
+            w.resource(3, &s.seal(&pn_mxf::labels::GENERIC_STREAM_DATA, font)?)?
+        }
+    }
     w.finish()?;
     Asset::of(dir, name, id, Kind::Subtitle, duration, "application/mxf")
 }

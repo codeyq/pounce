@@ -45,7 +45,7 @@ fn apart(a: &Image, b: &Image) -> f32 {
 /// Changed through its group, a photo looks as if it had been changed itself, and so do the others of the group; nothing else moves.
 #[test]
 fn a_change_of_one_is_a_change_of_all() {
-    let look = json!({"exposure": 0.7, "contrast": 1.15, "saturation": 0.8, "temp": 9});
+    let look = json!({"exposure": 0.7, "contrast": 15, "saturation": -20, "temp": 9});
     // each photo by itself
     let d = desk("each");
     d.album(&day());
@@ -118,7 +118,7 @@ fn camera_raw_begins_as_the_camera_showed_it() {
     }).collect();
     let o = d.f.call("media_import", json!({"paths": files}));
     let ids: Vec<&str> = o["imported"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
-    d.f.call("photo", json!({"op": "album", "name": "A", "ids": ids}));
+    d.f.call("photo", json!({"op": "album", "plain": true, "name": "A", "ids": ids}));
     let seen: Vec<f64> = files.iter().map(|f| mean(&pn_media::preview(f, 448).unwrap())).collect();
     let off = |name: &str| -> Vec<f64> { d.out(name).iter().zip(&seen).map(|(i, s)| mean(&i.0) - s).collect() };
     let was = off("was");
@@ -157,7 +157,7 @@ fn camera_raw_of_a_burst_comes_out_alike() {
     }).collect();
     let o = d.f.call("media_import", json!({"paths": files}));
     let ids: Vec<&str> = o["imported"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
-    d.f.call("photo", json!({"op": "album", "name": "A", "ids": ids}));
+    d.f.call("photo", json!({"op": "album", "plain": true, "name": "A", "ids": ids}));
     let was = d.out("was");
     println!("apart before: {} {}", apart(&was[0].0, &was[1].0), apart(&was[0].0, &was[2].0));
     assert!(apart(&was[0].0, &was[1].0) > 0.03 && apart(&was[0].0, &was[2].0) > 0.02, "they differ");
@@ -305,7 +305,7 @@ fn camera_raw() {
     }
     out("before");
     if let Some(c) = first {
-        d.f.call("photo", json!({"op": "edit", "ids": [c], "values": {"exposure": 0.6, "temp": 25, "contrast": 1.15}}));
+        d.f.call("photo", json!({"op": "edit", "ids": [c], "values": {"exposure": 0.6, "temp": 25, "contrast": 15}}));
         out("after");
     }
 }

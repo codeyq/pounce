@@ -66,7 +66,12 @@ pub(crate) fn vignette(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     if amount == 0.0 {
         return Ok(t.clone());
     }
-    let (w, h) = (t.width() as f32, t.height() as f32);
+    let (mut from, [mut w, mut h]) = c.env.plan.place_of(t);
+    // (of a photo, not of what lies beside it in the frame of its album)
+    if let Some([x, y]) = c.env.plan.photo() {
+        (from[0], from[1]) = (from[0] - w * (1.0 - x) * 0.5, from[1] - h * (1.0 - y) * 0.5);
+        (w, h) = (w * x, h * y)
+    }
     let (ctr, color, round) = (p.v("center"), c.linear_color(p.v("color")), p.pct("roundness"));
     // roundness: 0 ellipse of the frame, +1 circle, -1 rounded rectangle
     let r = w.hypot(h) * 0.5;
@@ -74,7 +79,7 @@ pub(crate) fn vignette(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     let half = [w * 0.5 + (r - w * 0.5) * k, h * 0.5 + (r - h * 0.5) * k];
     let exponent = 2.0 + (-round).max(0.0).powi(2) * 8.0;
     let u = [
-        [ctr[0] * w, ctr[1] * h, 1.0 / half[0], 1.0 / half[1]],
+        [ctr[0] * w - from[0], ctr[1] * h - from[1], 1.0 / half[0], 1.0 / half[1]],
         [amount, 0.35 + p.pct("size") * 1.3, p.pct("feather") * 0.75, exponent],
         [color[0], color[1], color[2], p.pct("highlights")],
     ];

@@ -58,6 +58,8 @@ pub struct RenderOpts {
     pub key: Option<(Id, Id)>,
     /// Of compositions only this part is made (x, y, width, height, 0..1 of the frame); beside it there is nothing.
     pub roi: Option<[f32; 4]>,
+    /// Only this part of the frame is drawn (left, top, width, height in its pixels), into a picture of that size (`Renderer::part_of`).
+    pub cut: Option<[u32; 4]>,
     pub hide_subtitles: bool,
     /// This subtitle track and no other one, hidden or not (0 = none).
     pub subtitles_of: Option<Id>,
@@ -72,7 +74,8 @@ pub struct RenderOpts {
     pub parts: Option<Arc<dyn crate::parts::Parts>>,
     /// Of a timeline that shows everything around: a flat view of it, to the right, up and how wide, in degrees.
     pub look: Option<[f32; 3]>,
-    /// Which eye of spatial recordings: 0 = the one that a flat picture shows, 1 the left, 2 the right one.
+    /// Which eye of spatial recordings: 0 = the one that a flat picture shows, 1 the left, 2 the right one; of a timeline of both eyes both in one
+    /// picture (`EYES`): 3 side by side, 4 above each other, 5 anaglyph (red of the left, green and blue of the right one), 6 their difference.
     pub eye: u8,
     /// What clips have for this target is with their grades ("" = nothing). Of a plan that is built it is that of its timeline (`trims`).
     pub target: String,
@@ -97,6 +100,7 @@ impl RenderOpts {
             bypass_comps: false,
             key: None,
             roi: None,
+            cut: None,
             hide_subtitles: false,
             subtitles_of: None,
             hide_watermark: false,
@@ -225,6 +229,15 @@ pub struct Layer {
     /// How near everything is, as it was recorded: index into Plan.needs, and whether more is farther away.
     pub deep: Option<(usize, bool)>,
 }
+impl Layer {
+    /// Nits that its recording in PQ was made for: the brightest there is in it (MaxCLL), but no more than the peak of the display that it was mastered on; what one of
+    /// them says where the other is missing. `HLG_PEAK` where its file says neither, as for everything that is no recording.
+    fn made_for(&self) -> f32 {
+        let tags = self.media.as_ref().and_then(|m| m.info.video.first()).map(|v| (v.tags.max_cll, v.tags.master_max));
+        let said = tags.map_or(f32::MAX, |(cll, master)| [cll, master].into_iter().filter(|n| *n > 0.0).fold(f32::MAX, f32::min));
+        if said < f32::MAX { said.clamp(100.0, 10_000.0) } else { HLG_PEAK as f32 }
+    }
+}
 impl Plan {
     /// The same moment without layers, at a reduced size (`w` px wide) and draft quality: measuring neighbouring frames.
     pub(crate) fn resized(p: &Plan, w: u32) -> Plan {
@@ -238,6 +251,7 @@ impl Plan {
             needs: p.needs.clone(),
             wishes: p.wishes.clone(),
             over: p.over.clone(),
+            pair: None,
             ..*p
         }
     }
@@ -388,7 +402,14 @@ pub struct Plan {
     pub wishes: Vec<Need>,
     /// The multicam clip this timeline is shown by, when its grade stands in place of that of the recordings, and its time.
     pub(crate) over: Option<(ClipRef, Time)>,
+    /// Both eyes in one picture (`RenderOpts::eye` 3 and more): the plans of the left and of the right one, drawn and put together.
+    pub pair: Option<Box<[Plan; 2]>>,
+    /// A floating window of an eye: shares of the width that are black at its border (of the left eye the left one, of the right eye the right one), at
+    /// the top and at the bottom of the frame.
+    pub window: Option<[f32; 2]>,
 }
+/// What `RenderOpts::eye` says, by its number.
+pub const EYES: [&str; 7] = ["", "left", "right", "side_by_side", "top_bottom", "anaglyph", "difference"];
 /// The small copy has what is shown: of a recording that grows (media-growing) it has what there was when it was made, and what came since is that of the recording.
 fn reaches(m: &MediaItem, t: Time) -> bool {
     let grows = m.growing || m.replaced.as_ref().is_some_and(|r| r.grew().is_some());
@@ -407,13 +428,16 @@ impl Plan {
             [Item::Transition { .. }] => true,
             _ => false,
         };
-        let (w, h) = (self.opts.w, self.opts.h);
+        let (w, h) = self.size();
         if ends && f == pn_gpu::fmt::RGBA16F { q.texture(w, h, f) } else { q.drawn(w, h, f) }
     }
     pub fn build(p: &ProjectRef, seq: &SequenceRef, t: Time, o: &RenderOpts) -> Plan {
         // (an eye is of a timeline of both)
         if o.eye > 0 && !seq.stereo {
             return Plan::build(p, seq, t, &RenderOpts { eye: 0, ..o.clone() });
+        }
+        if o.eye > 2 {
+            return Plan::paired(p, seq, t, o);
         }
         if let Some(look) = o.look.filter(|_| seq.sphere) {
             let (p, s) = looked(p, seq, look, o);
@@ -453,7 +477,12 @@ impl Plan {
             needs: vec![],
             wishes: vec![],
             over,
+            pair: None,
+            window: None,
         };
+        if depth == 0 && matches!(o.eye, 1 | 2) {
+            pl.window = window(seq, t, o.eye)
+        }
         let any_solo = seq.video.iter().any(|t| t.solo);
         for (i, tr) in seq.video.iter().enumerate() {
             if let Some(a) = angle {
@@ -702,7 +731,8 @@ impl Plan {
     }
     /// `echo`: a secondary evaluation for temporal effects (no neighbours of its own, opacity ignored).
     pub(crate) fn layer_at(&mut self, tr: &TrackRef, c: &ClipRef, t: Time, depth: u32, echo: bool, hole: Option<(Hole, Missing)>) -> Option<Layer> {
-        if !c.enabled {
+        // (a photo that was rejected is looked at too: at its place in the album there is nothing else. What is written leaves it out)
+        if !c.enabled && !(depth == 0 && self.seq.album && !self.opts.exact) {
             return None;
         }
         // linked parameters have their values from here on
@@ -718,20 +748,14 @@ impl Plan {
         };
         let s = schemas::clip_video();
         let lt = c.local_time(t);
-        // both eyes: what is shifted inwards is nearer
+        // both eyes: what is shifted inwards is nearer; the right one is brought to the left one first
         let shifted;
-        let c = match self.opts.eye {
-            0 => c,
-            e => match c.video.f(s, cv::CONVERGENCE, lt) {
-                0.0 => c,
-                by => {
-                    let by = by / 200.0 * self.seq.width as f32 * if e == 2 { -1.0 } else { 1.0 };
-                    let mut x = Clip::clone(c);
-                    x.video.map_values(s, "position", lt, &|_, v| [v[0] + by, v[1], v[2], v[3]]);
-                    shifted = Arc::new(x);
-                    &shifted
-                }
-            },
+        let c = match eyed(c, lt, self.opts.eye, (self.seq.width, self.seq.height)) {
+            Some(x) => {
+                shifted = Arc::new(x);
+                &shifted
+            }
+            None => c,
         };
         let mut opacity = c.video.f(s, cv::OPACITY, lt) / 100.0;
         let curve = c.video.i(s, cv::FADE_CURVE, lt);
@@ -772,6 +796,13 @@ impl Plan {
             c
         };
         let media = if c.kind == ClipKind::Media { self.project.read_by(c) } else { None };
+        // the right eye of a recording that has its own recording of the right eye is that one, at its moment (`immersive op=pair`), read as
+        // the left one is read, by its recording and by the clip (colour space, range, development, decoding, texts of an animation)
+        let right = media.as_ref().and_then(|m| m.decode.right_eye).filter(|_| self.opts.eye > 0 && (self.opts.eye == 2) != c.video.b(s, cv::SWAP_EYES, lt));
+        let media = match (right, self.project.media.get(&c.media)) {
+            (Some(r), Some(left)) => self.project.media.get(&r.media).map(|m| self.project.read_right(left, m, &c.input)),
+            _ => media,
+        };
         // what is no picture of everything around, in a timeline that is none either, has no view of it (`pn_commands::applies` says so)
         let flat;
         let round = |c: &Clip| self.seq.sphere || if c.kind == ClipKind::Media { media.as_ref().is_some_and(|m| m.around(c.stream) > 0.0) } else { self.project.seq(c.sequence).is_some_and(|s| s.sphere) };
@@ -819,12 +850,15 @@ impl Plan {
                     // one eye of a recording of both: what was made of it has one picture
                     let eye = match self.opts.eye {
                         0 => 0,
-                        e if m.both_eyes(c.stream) => if c.video.b(s, cv::SWAP_EYES, lt) { 3 - e.min(2) } else { e },
+                        e if m.spatial(c.stream) => if c.video.b(s, cv::SWAP_EYES, lt) { 3 - e.min(2) } else { e },
                         _ => 0,
                     };
                     let otherwise = otherwise || eye > 0;
-                    let shown =
+                    let mut shown =
                         hole.map_or_else(|| self.project.shown(c, tr.kind, t), |(h, how)| h.shown(&self.project, c, tr.kind, t, how));
+                    if let Some(r) = right {
+                        shown.t = shown.t + r.offset
+                    }
                     let proxy = self.opts.proxy && !otherwise && !m.proxy().is_empty() && reaches(m, shown.t);
                     let light = if self.opts.optimised && !otherwise && !proxy && c.stream == 0 { crate::optimised::of(m.info.fingerprint) } else { None };
                     let (path, proxy) = match light {
@@ -855,6 +889,9 @@ impl Plan {
                     let mut wanted = wanted;
                     if let Some(v) = v.filter(|v| self.seq.album && still && v.raw && !proxy) {
                         wanted.decode.raw.reduce = wanted.decode.raw.reduce.max(self.enough(c, lt, v))
+                    }
+                    if self.seq.album && self.out.tf == Transfer::Pq && still && !proxy && m.info.meta.contains_key(decode::GAIN_MAP) {
+                        wanted.decode.gain = m.above_white(c.grade.as_deref()) > 0.0
                     }
                     // proxies are rendered, so they are progressive
                     let film = timed.filter(|_| !proxy).and_then(|v| Some((v, m.film(v)?)));
@@ -1072,7 +1109,7 @@ impl Plan {
     /// What is written is made of all its pixels.
     fn enough(&self, c: &Clip, lt: Time, v: &VideoStream) -> u8 {
         // a viewer in a window; not smaller, or every other size of it would be developed anew
-        const LEAST: f64 = 2880.0;
+        const LEAST: f64 = 2560.0;
         if self.opts.exact || self.opts.quality == Quality::High {
             return 1;
         }
@@ -1226,7 +1263,7 @@ impl Plan {
             PipelineMode::Bypass => Stages { node: src, convert: false, out: OutStage::None },
             PipelineMode::Lut if !l.pipeline.lut.is_empty() && l.media.is_some() => {
                 let node = lut_input_space(&l.pipeline, src).0;
-                let lo = if l.pipeline.lut_output.is_empty() { space("rec709") } else { space(&l.pipeline.lut_output) };
+                let lo = if l.pipeline.lut_output.is_empty() { space(if pn_color::dcp::is(&l.pipeline.lut) { pn_color::dcp::OUTPUT } else { "rec709" }) } else { space(&l.pipeline.lut_output) };
                 Stages { node, convert: node != src, out: OutStage::Lut { out: lo } }
             }
             _ => {
@@ -1255,6 +1292,10 @@ impl Plan {
         // HDR video says itself how many nits it means: it is converted to the other HDR encoding, and rendered only for SDR
         !self.scene_out() && if is_hdr(src) { !is_hdr(self.out) && self.project.color.hdr_to_sdr != "bt2408" } else { src.scene_referred() }
     }
+    /// Where what reaches the nodes of a layer is white, in stops above middle grey.
+    pub(crate) fn white_of(&self, l: &Layer) -> f32 {
+        if l.src_space.scene_referred() || is_hdr(l.src_space) { crate::grade::SCENE_WHITE } else { crate::grade::DISPLAY_WHITE }
+    }
     /// The light of the recording is compressed into AP1 as it comes: that of a camera, where it is colour managed.
     pub(crate) fn compresses(&self, l: &Layer) -> bool {
         self.project.color.gamut_compress && l.media.is_some() && matches!(l.pipeline.mode, PipelineMode::Managed | PipelineMode::Inherit) && l.stages.is_none() && l.src_space.scene_referred() && !is_hdr(l.src_space) && !self.opts.raw
@@ -1273,18 +1314,35 @@ impl Plan {
             Content::Comp(c) => c.space.clip,
             _ => l.src_space.tf.sensor_clip().filter(|_| l.media.is_some()).map(|c| c * gain),
         };
-        self.rendering().params(from, self.out).clip(clip)
+        match self.above(l) {
+            Some(a) => self.rendering().params(from, ColorSpace { tf: Transfer::Gamma24, ..self.out }).clip(clip).above(self.out, self.project.color.paper_white as f64, a as f64),
+            None => self.rendering().params(from, self.out).clip(clip),
+        }
+    }
+    /// A photograph on an HDR display: how much of its light above white that gets (`ColorPipeline::hdr`).
+    pub(crate) fn above(&self, l: &Layer) -> Option<f32> {
+        let own = self.project.color.drt != "ocio" && !matches!(self.drt, Drt::None | Drt::Aces | Drt::Aces2);
+        let m = l.media.as_ref().filter(|_| self.seq.album && self.out.tf == Transfer::Pq && own)?;
+        Some(l.pipeline.hdr.map_or_else(|| m.above_white(None), |h| h.clamp(0.0, 2.0)))
     }
     /// Light of `src` in `node` -> output without a rendering (BT.2408): SDR white at the project's reference white, PQ as it is, HLG as on its
     /// nominal display.
-    pub(crate) fn converted(&self, src: ColorSpace, node: Gamut) -> DrtU {
+    pub(crate) fn converted(&self, l: &Layer, node: Gamut) -> DrtU {
+        let src = l.src_space;
         let mut u = DrtU::new(&Rendering { drt: Drt::None, ..self.rendering() }.params(node, self.out));
+        // The white of a recording is adapted to that of the output once, the way it goes without nodes (`Gamut::to`: a camera to ACES by CAT02, as
+        // its maker's transform does), also when its nodes lie in a working space between whose own way is another: a node that changes nothing
+        // changes nothing. (Ways that are the same compose to the same matrix.)
+        if node != src.gamut {
+            u.to_display = src.gamut.to(self.out.gamut).mul(&node.to(src.gamut)).msl()
+        }
         let c = &self.project.color;
         u.light = match src.tf {
             t @ (Transfer::Hlg | Transfer::Pq) if !is_hdr(self.out) && !self.scene_out() && c.hdr_to_sdr == "bt2408" => {
                 // (BT.2408 annex 5: what the recording was made for -> SDR, its reference white where that of SDR is)
                 let k = 100.0 / c.paper_white;
-                u.ts = [HLG_PEAK as f32 * k, k * HDR_WHITE_NITS as f32, (t == Transfer::Hlg) as u8 as f32, 0.0];
+                let made = if t == Transfer::Pq { l.made_for() } else { HLG_PEAK as f32 };
+                u.ts = [made * k, k * HDR_WHITE_NITS as f32, (t == Transfer::Hlg) as u8 as f32, 0.0];
                 light::TO_SDR
             }
             Transfer::Hlg if self.out.tf == Transfer::Hlg || !is_hdr(self.out) => light::CODED,
@@ -1301,6 +1359,30 @@ impl Plan {
             }
         }
         u
+    }
+    /// How light of `from` that the nodes of a clip give comes onto the display. None: a LUT shows it, a view of OpenColorIO, nothing does (it is not seen, or its codes are
+    /// shown as they are), or the project has no rendering for light of cameras.
+    pub fn way(&self, clip: Id, from: Gamut) -> Option<pn_color::chart_shown::Way> {
+        let l = self.items.iter().find_map(|i| if let Item::Layer(l) = i { Some(l).filter(|l| l.clip.id == clip) } else { None })?;
+        if l.pipeline.mode == PipelineMode::Bypass || l.pipeline.mode == PipelineMode::Lut && !l.pipeline.lut.is_empty() || self.scene_out() {
+            return None;
+        }
+        let src = l.src_space;
+        if self.rendered(src) {
+            return (self.drt != Drt::None && self.project.color.drt != "ocio").then(|| self.rendering_of(l, from).into());
+        }
+        // (as `converted` says it to the GPU)
+        let hdr = is_hdr(self.out);
+        let light = match src.tf {
+            t @ (Transfer::Hlg | Transfer::Pq) if !hdr => Meant::InSdr { made: if t == Transfer::Pq { l.made_for() as f64 } else { HLG_PEAK }, white: self.project.color.paper_white as f64, hlg: t == Transfer::Hlg },
+            Transfer::Hlg => Meant::Hlg,
+            _ => match self.expands(src) {
+                Some(x) => Meant::Stretched(x),
+                None if hdr => Meant::Nits(HDR_WHITE_NITS * self.white_gain(src)),
+                None => Meant::Nits(100.0),
+            },
+        };
+        Some(pn_color::chart_shown::Way::Converted(Converted { to_display: from.to(self.out.gamut), out: self.out, peak: if hdr { self.peak as f64 } else { 100.0 }, light }))
     }
     /// How SDR becomes HDR where it is not shown as it is.
     pub(crate) fn expands(&self, src: ColorSpace) -> Option<Expansion> {
@@ -1340,6 +1422,7 @@ pub fn lut_input_space(p: &ColorPipeline, src: ColorSpace) -> (ColorSpace, bool)
     match p.lut_input.as_str() {
         "native" => (src, false),
         "" if p.lut.strip_prefix("builtin:").is_some_and(|b| pn_color::film::Film::of(b).is_some()) => (space(pn_color::film::INPUT), false),
+        "" if pn_color::dcp::is(&p.lut) => (space(pn_color::dcp::INPUT), false),
         "" => match guess_input(file_name(p.lut.strip_prefix("builtin:").unwrap_or(&p.lut))) {
             Some(id) => (space(id), true),
             None => (src, false),
@@ -1394,6 +1477,77 @@ pub fn fitted(c: &Clip, lt: Time, sw: f64, sh: f64, seq: &Sequence) -> (f64, f64
     };
     (sw * kx, sh * ky)
 }
+/// A clip as an eye sees it: of the right eye turned, sized and moved up about the middle of the frame, after everything else of the clip, so that it lies
+/// on the left one; then both shifted against each other by the convergence. None: as it is.
+fn eyed(c: &Clip, lt: Time, eye: u8, (w, h): (u32, u32)) -> Option<Clip> {
+    if !matches!(eye, 1 | 2) {
+        return None;
+    }
+    let s = schemas::clip_video();
+    let f = |i: usize| c.video.f(s, i, lt);
+    let right = eye == 2;
+    let by = f(cv::CONVERGENCE) / 200.0 * w as f32 * if right { -1.0 } else { 1.0 };
+    let [up, roll, size] = if right { [f(cv::ALIGN_VERTICAL), f(cv::ALIGN_ROLL), f(cv::ALIGN_ZOOM)] } else { [0.0; 3] };
+    if by == 0.0 && up == 0.0 && roll == 0.0 && size == 0.0 {
+        return None;
+    }
+    let mut x = c.clone();
+    let k = 1.0 + size as f64 / 100.0;
+    let (sn, cs) = (roll as f64).to_radians().sin_cos();
+    let up = up as f64 / 100.0 * h as f64;
+    // (positions are pixels of the timeline from its middle, down; turns are clockwise)
+    x.video.map_values(s, "position", lt, &|_, v| {
+        let (px, py) = (v[0] as f64, v[1] as f64);
+        [(k * (cs * px - sn * py)) as f32 + by, (k * (sn * px + cs * py) - up) as f32, v[2], v[3]]
+    });
+    if roll != 0.0 {
+        x.video.map_values(s, "rotation", lt, &|_, v| [v[0] + roll, v[1], v[2], v[3]]);
+    }
+    if size != 0.0 {
+        x.video.map_values(s, "zoom", lt, &|_, v| [v[0] * k as f32, v[1] * k as f32, v[2], v[3]]);
+    }
+    Some(x)
+}
+/// The floating window of an eye at a moment: that of the topmost clip that is seen there.
+fn window(seq: &Sequence, t: Time, eye: u8) -> Option<[f32; 2]> {
+    let s = schemas::clip_video();
+    let c = seq.video.iter().rev().filter(|tr| !tr.muted).find_map(|tr| tr.clips.iter().find(|c| c.enabled && c.contains(t)))?;
+    let v = c.video.v2(s, if eye == 1 { cv::WINDOW_LEFT } else { cv::WINDOW_RIGHT }, c.local_time(t));
+    (v.x > 0.0 || v.y > 0.0).then(|| [v.x / 100.0, v.y / 100.0])
+}
+impl Plan {
+    /// Both eyes of a timeline in one picture: each drawn as it is shown alone, in halves of the frame beside or above each other, or both in all of it.
+    fn paired(p: &ProjectRef, seq: &SequenceRef, t: Time, o: &RenderOpts) -> Plan {
+        let (w, h) = match o.eye {
+            3 => ((o.w / 2).max(1), o.h),
+            4 => (o.w, (o.h / 2).max(1)),
+            _ => (o.w, o.h),
+        };
+        let one = |eye: u8| Plan::build(p, seq, t, &RenderOpts { eye, w, h, cut: None, roi: None, ..o.clone() });
+        let (l, r) = (one(1), one(2));
+        let mut seen = std::collections::HashSet::new();
+        let needs: Vec<Need> = l.all_needs().into_iter().chain(r.all_needs()).filter(|n| seen.insert((&n.path, n.decode, n.stream, n.t, n.step, n.levels))).cloned().collect();
+        let wishes = l.wishes.iter().chain(&r.wishes).cloned().collect();
+        Plan {
+            project: p.clone(),
+            seq: seq.clone(),
+            t,
+            opts: o.clone(),
+            out: l.out,
+            working: l.working,
+            drt: l.drt,
+            peak: l.peak,
+            ends: None,
+            items: vec![],
+            texts: 0,
+            needs,
+            wishes,
+            over: None,
+            pair: Some(Box::new([l, r])),
+            window: None,
+        }
+    }
+}
 /// A view into a timeline that shows everything around, as a timeline: the size and the rate of the first, its picture as one clip.
 fn looked(p: &ProjectRef, seq: &SequenceRef, look: [f32; 3], o: &RenderOpts) -> (ProjectRef, SequenceRef) {
     let mut q = Project::clone(p);
@@ -1424,8 +1578,9 @@ pub fn geometry(c: &Clip, lt: Time, sw: f64, sh: f64, seq: &Sequence, ow: u32, o
     let (pitch, yaw) = (c.video.f(s, cv::PITCH, lt) as f64, c.video.f(s, cv::YAW, lt) as f64);
     let (fx, fy) = (if c.video.b(s, cv::FLIP_H, lt) { -1.0 } else { 1.0 }, if c.video.b(s, cv::FLIP_V, lt) { -1.0 } else { 1.0 });
     let tr = |x: f64, y: f64| Mat3([1., 0., x, 0., 1., y, 0., 0., 1.]);
-    // 3D rotation (z, then x, then y) projected with the camera two frame heights away
-    let persp = crate::sizing::turned(rot, pitch, yaw, h);
+    // 3D rotation (z, then x, then y) projected with the camera two frame heights away (of a photo: two heights of it, whatever the shape of its album is, but
+    // where it keeps the frame as it had it in 0.4)
+    let persp = crate::sizing::turned(rot, pitch, yaw, if seq.album && !c.by_frame { lh } else { h });
     let m = Mat3::diag(ow as f64 / w, oh as f64 / h, 1.0)
         .mul(&tr(w * 0.5 + pos.x as f64, h * 0.5 + pos.y as f64))
         .mul(&persp)

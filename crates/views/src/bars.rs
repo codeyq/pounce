@@ -93,6 +93,16 @@ pub struct Bars {
     find: String,
     run: Option<(u64, f64)>,
 }
+/// Name (or its picture) and value of a thing of the status cluster: values never move their neighbours, there is room for the longest.
+fn item_widths(ui: &mut Ui, p: Pop, name: &str, val: &str, wide: bool) -> (f32, f32) {
+    let room = match p {
+        Pop::Disk => "888.8 GB",
+        Pop::Dropped => "888",
+        _ => "100 %",
+    };
+    let value = ui.draw.text.width(room, N11).ceil().max(ui.draw.text.width(val, N11).ceil());
+    (if wide { ui.draw.text.width(name, T11).ceil() } else { 14.0 }, value)
+}
 /// Short name of a colour space: "S-Log3", "DI", "709 2.4".
 pub fn short_space(id: &str) -> String {
     if let Some(u) = pn_color::closed(id) {
@@ -325,7 +335,8 @@ impl Bars {
         let sb = put(sc, 22.0);
         let rb = (rc > 0.0).then(|| put(rc, 22.0));
         let hb = (hc > 0.0).then(|| put(hc, 18.0));
-        let pb = (pc > 0.0).then(|| put(pc, 22.0));
+        // (how footage becomes a picture is of film: a photo has its profile)
+        let pb = (pc > 0.0 && s.page != crate::session::Page::Photo).then(|| put(pc, 22.0));
         // in reading order, for the keyboard and agents
         if let (Some(b), Some(p)) = (pb, &pipe) {
             let text = if step >= 4 { p.short.clone() } else { pipe_full.clone().unwrap_or_default() };
@@ -376,8 +387,14 @@ impl Bars {
             warn: false,
             open: ui.popup_open(id),
         };
-        let o = chip(ui, "resolution", tr("bar.resolution").text, sb, &l);
-        ui.tooltip(&o, tr("bar.resolution").text, None, Some(&res));
+        // (photos do not play: its place stays free)
+        let o = if s.page == crate::session::Page::Photo {
+            Response::new(ui.id_of("resolution"), sb)
+        } else {
+            let o = chip(ui, "resolution", tr("bar.resolution").text, sb, &l);
+            ui.tooltip(&o, tr("bar.resolution").text, None, Some(&res));
+            o
+        };
         self.pop(s, ui, Pop::Resolution, &o, 180.0, 1.0, |_, s, ui| resolution_pop(s, ui));
         let id = ui.id_of("agent").child("pop");
         let l = ChipLook {
@@ -789,13 +806,21 @@ impl Bars {
         }
         path.retain(|n| !n.is_empty());
         path.reverse();
-        let left = path.join(" · ");
+        // (how a brush is used needs all of the room)
+        let left = if crate::photo_brush::armed(ui).is_some() { String::new() } else { path.join(" · ") };
         let whole = hr;
         if !left.is_empty() && hr.w > 40.0 {
-            let w = (ui.draw.text.width(&left, T11).ceil() + 16.0).min(hr.w * 0.45);
-            let mut c = hr.cut_l(w);
-            c.w -= 12.0;
-            ui.draw.text_elided(c, &left, T11, t.text_2, Align::Left, Elide::End);
+            // (what nothing else is said beside has all of the room; what is said beside it has the room that it needs, and the subject what is left of
+            // 45 %, cut at its end: none where that would show nothing)
+            let said = ui.hint().to_string();
+            let need = ui.draw.text.width(&said, T11).ceil();
+            let most = if said.is_empty() { hr.w } else { (hr.w - need).min(hr.w * 0.45) };
+            let w = (ui.draw.text.width(&left, T11).ceil() + 16.0).min(most);
+            if w >= 40.0 {
+                let mut c = hr.cut_l(w);
+                c.w -= 12.0;
+                ui.draw.text_elided(c, &left, T11, t.text_2, Align::Left, Elide::End);
+            }
         }
         let hint = ui.hint().to_string();
         ui.draw.text_elided(hr, &hint, T11, t.text_3, Align::Left, Elide::End);
@@ -808,7 +833,7 @@ impl Bars {
         let t = ui.theme;
         let wide = r.w >= 1728.0;
         let mut x = r.r() - 12.0;
-        // right to left: disk, dropped, GPU, cache, background work
+        // right to left: disk, GPU, cache, dropped, background work
         let free = self.status.free();
         let disk = free.map_or("—".into(), bytes);
         let dc = match free {
@@ -817,11 +842,6 @@ impl Bars {
             _ => t.text_2,
         };
         self.item(s, ui, &mut x, r, Pop::Disk, "disk", "drive", tr("bar.disk").text, &disk, dc, wide, |b, s, ui| b.disk_pop(s, ui));
-        let n = self.status.dropped;
-        let c = if self.status.growing() { t.warn } else { t.text_2 };
-        self.item(s, ui, &mut x, r, Pop::Dropped, "dropped", "film", tr("bar.dropped").text, &n.to_string(), c, wide, |b, s, ui| {
-            b.dropped_pop(s, ui)
-        });
         let (g, m) = (self.status.gpu, self.status.gpu_max);
         let c = if m > 0.95 { t.warn } else { t.text_2 };
         self.item(s, ui, &mut x, r, Pop::Gpu, "gpu", "gpu", "GPU", &percent(g), c, wide, |b, s, ui| b.gpu_pop(s, ui));
@@ -841,8 +861,18 @@ impl Bars {
             wide,
             |b, s, ui| b.cache_pop(s, ui),
         );
+        // photos drop no frames; what comes and goes before it stays where it is on every page
+        let n = self.status.dropped.to_string();
+        if s.page == crate::session::Page::Photo {
+            let (name, value) = item_widths(ui, Pop::Dropped, tr("bar.dropped").text, &n, wide);
+            x -= name + 6.0 + value + 16.0
+        } else {
+            let c = if self.status.growing() { t.warn } else { t.text_2 };
+            self.item(s, ui, &mut x, r, Pop::Dropped, "dropped", "film", tr("bar.dropped").text, &n, c, wide, |b, s, ui| b.dropped_pop(s, ui));
+        }
         self.jobs(s, ui, &mut x, r);
         self.open(s, ui, &mut x, r);
+        self.health(s, ui, &mut x, r);
         // time code that is chased or sent, and its popover while it is open
         let id = ui.id_of("timecode").child("pop");
         if crate::timecode::running(s) || s.win.pop == Some(Pop::Timecode) || ui.popup_open(id) {
@@ -862,7 +892,9 @@ impl Bars {
         if open.is_empty() && s.win.pop != Some(Pop::Open) && !ui.popup_open(id.child("pop")) {
             return;
         }
-        let rec = open.iter().any(|o| o.0 == pn_commands::doors::Door::Capture && !o.1.is_empty());
+        // a camera or a screen in use is red; "Recording" is said of a recording alone
+        let eye = open.iter().any(|o| o.0 == pn_commands::doors::Door::Capture && !o.1.is_empty());
+        let rec = open.iter().any(|o| o.0 == pn_commands::doors::Door::Capture && o.1.contains(tr("open.recording").text));
         let n = open.len().to_string();
         let nw = ui.draw.text.width("8", N11).ceil();
         let w = 14.0 + 6.0 + nw;
@@ -875,8 +907,8 @@ impl Bars {
         if o.hovered || shown {
             ui.draw.rrect(hit, R3, if shown { t.bg_on } else { t.bg_hover });
         }
-        let c = if rec { t.err } else { t.accent };
-        ui.draw.icon(rect(b.x, b.cy() - 7.0, 14.0, 14.0), if rec { "record" } else { "link" }, 14.0, c);
+        let c = if eye { t.err } else { t.accent };
+        ui.draw.icon(rect(b.x, b.cy() - 7.0, 14.0, 14.0), if eye { "record" } else { "link" }, 14.0, c);
         ui.draw.text_in(rect(b.x + 20.0, b.y, nw, b.h), &n, N11, t.promote_if(t.text_2, o.hovered || shown), Align::Left);
         let name = tr(if rec { "open.rec" } else { "open.title" }).text;
         let all = open.iter().map(|(d, w)| if w.is_empty() { crate::surfaces::name(*d).to_string() } else { format!("{} · {w}", crate::surfaces::name(*d)) }).collect::<Vec<_>>().join(", ");
@@ -887,6 +919,37 @@ impl Bars {
         let mut o = o;
         o.rect = hit;
         self.pop(s, ui, Pop::Open, &o, 320.0, 1.0, |_, s, ui| crate::surfaces::popover(s, ui));
+    }
+    /// What is wrong with this Mac; nothing is shown while nothing is.
+    fn health(&mut self, s: &mut Session, ui: &mut Ui, x: &mut f32, r: Rect) {
+        let n = s.app.engine.health.count();
+        let id = ui.make_id("health");
+        if n == 0 && s.win.pop != Some(Pop::Health) && !ui.popup_open(id.child("pop")) {
+            return;
+        }
+        let t = ui.theme;
+        *x -= 14.0;
+        let b = rect(*x, r.y, 14.0, r.h);
+        *x -= 16.0;
+        let hit = b.inset2(-6.0, 4.0);
+        let mut o = ui.interact(hit, id, Sense::PART);
+        let shown = ui.popup_open(id.child("pop"));
+        if o.hovered || shown {
+            ui.draw.rrect(hit, R3, if shown { t.bg_on } else { t.bg_hover });
+        }
+        ui.draw.icon(rect(b.x, b.cy() - 7.0, 14.0, 14.0), "warning", 14.0, if n > 0 { t.err } else { t.text_3 });
+        let (name, all) = (tr("health.title").text, s.app.engine.health.list().iter().map(crate::health::text).collect::<Vec<_>>().join(", "));
+        ui.node(id, "health", hit, Role::Button, name, |nd| {
+            nd.value(all.clone());
+            nd.icon_only = true;
+        });
+        ui.tooltip(&o, name, None, Some(&all));
+        if n > 0 {
+            // (room on a disk, a volume that is back: seen when it is looked at)
+            ui.repaint_after(1.0)
+        }
+        o.rect = hit;
+        self.pop(s, ui, Pop::Health, &o, 320.0, 1.0, |_, s, ui| crate::health::popover(s, ui));
     }
     #[allow(clippy::too_many_arguments)]
     fn item(
@@ -905,14 +968,7 @@ impl Bars {
         f: impl FnOnce(&mut Bars, &mut Session, &mut Ui),
     ) {
         let t = ui.theme;
-        // values never move their neighbours: room for the longest
-        let room = match p {
-            Pop::Disk => "888.8 GB",
-            Pop::Dropped => "888",
-            _ => "100 %",
-        };
-        let vw = ui.draw.text.width(room, N11).ceil().max(ui.draw.text.width(val, N11).ceil());
-        let lw = if wide { ui.draw.text.width(name, T11).ceil() } else { 14.0 };
+        let (lw, vw) = item_widths(ui, p, name, val, wide);
         let w = lw + 6.0 + vw;
         *x -= w;
         let b = rect(*x, r.y, w, r.h);
@@ -960,9 +1016,12 @@ impl Bars {
             .chain(work.iter().filter(|i| i.state.live()).filter_map(|i| i.progress))
             .collect();
         let p = if parts.is_empty() { None } else { Some(parts.iter().sum::<f32>() / parts.len() as f32) };
-        let n = running.to_string();
+        // (what failed is said with a word, not with how many run)
+        let over = failed && running == 0;
+        let n = if over { tr("bar.failed").text.to_string() } else { running.to_string() };
         let nw = ui.draw.text.width(&n, N11).ceil().max(8.0);
-        let w = 14.0 + 6.0 + 64.0 + 6.0 + nw;
+        let bw = if over { 0.0 } else { 64.0 + 6.0 };
+        let w = 14.0 + 6.0 + bw + nw;
         *x -= w;
         let b = rect(*x, r.y, w, r.h);
         *x -= 16.0;
@@ -975,15 +1034,13 @@ impl Bars {
         }
         ui.draw.icon(rect(b.x, b.cy() - 7.0, 14.0, 14.0), "render", 14.0, if failed { t.err } else { t.text_2 });
         let bar = rect(b.x + 20.0, b.cy() - 2.0, 64.0, 4.0);
-        ui.draw.rrect(bar, 2.0, t.bg_well);
-        if let Some(p) = p {
-            ui.draw.rrect(
-                rect(bar.x, bar.y, (64.0 * p.clamp(0.0, 1.0)).max(2.0), 4.0),
-                2.0,
-                if failed && running == 0 { t.err } else { t.accent },
-            );
+        if !over {
+            ui.draw.rrect(bar, 2.0, t.bg_well)
         }
-        ui.draw.text_in(rect(bar.r() + 6.0, b.y, nw, b.h), &n, N11, if failed { t.err } else { t.text_2 }, Align::Left);
+        if let Some(p) = p {
+            ui.draw.rrect(rect(bar.x, bar.y, (64.0 * p.clamp(0.0, 1.0)).max(2.0), 4.0), 2.0, t.accent);
+        }
+        ui.draw.text_in(rect(bar.x + bw, b.y, nw, b.h), &n, N11, if failed { t.err } else { t.text_2 }, Align::Left);
         let name = tr("bar.jobs").text;
         ui.node(id, "jobs", hit, Role::Progress, name, |nd| {
             nd.value(format!("{running}, {}", percent(p.unwrap_or(0.0))));
@@ -1059,12 +1116,17 @@ pub fn title(ui: &mut Ui, s: &str) {
     ui.draw.text_elided(r, s, T11.weight(600), t.text_1, Align::Left, Elide::Middle);
 }
 pub fn pair(ui: &mut Ui, name: &str, val: &str) {
+    secret_pair(ui, name, val, "")
+}
+/// A pair of which a part of the value is for the eyes of the person alone (a code, a passphrase): drawn, and masked wherever the window is read from
+/// outside of it (`Node::secret`).
+pub fn secret_pair(ui: &mut Ui, name: &str, val: &str, secret: &str) {
     let t = ui.theme;
     let r = ui.alloc_fill(20.0);
     ui.draw.text_in(r, name, T11, t.text_3, Align::Left);
     ui.draw.text_in(r, val, N11, t.text_1, Align::Right);
     ui.node(Id::NONE, name, r, Role::Text, name, |n| {
-        n.value(val);
+        n.value(val).secret(secret);
     });
 }
 pub fn note(ui: &mut Ui, s: &str) {
@@ -1200,12 +1262,20 @@ fn jobs_pop(s: &mut Session, ui: &mut Ui) {
         note(ui, tr("bar.no_jobs").text);
         return;
     }
-    let h = ((tasks.len() + renders.len() + work.len()) as f32 * 40.0).min(320.0);
+    // why something failed, to its end
+    let width = ui.avail().w;
+    let why = |e: &str| crate::said::why(e);
+    let more = |ui: &mut Ui, e: &str| if e.is_empty() { 0.0 } else { (ui.draw.text.wrap(&why(e), T10, width - JOB_SIDES).height - T10.lh).max(0.0).ceil() };
+    let failed = |k: &crate::tasks::Task| if let TaskState::Failed(e) = k.state() { e } else { String::new() };
+    let reasons: Vec<String> = tasks.iter().map(failed).chain(renders.iter().map(|j| j.error.clone())).collect();
+    let higher: f32 = reasons.iter().map(|e| more(ui, e)).sum();
+    let h = ((tasks.len() + renders.len() + work.len()) as f32 * 40.0 + higher).min(320.0);
     let area = ui.alloc_fill(h);
     let mut go = None;
     ScrollArea::vertical("list").gap(0.0).show(ui, area, |ui| {
         for k in &tasks {
-            let r = ui.alloc_fill(40.0);
+            let room = more(ui, &failed(k));
+            let r = ui.alloc_fill(40.0 + room);
             let st = k.state();
             let (word, c) = match &st {
                 TaskState::Running => (k.fraction().map_or_else(|| span(k.elapsed().as_secs_f64()), percent), t.text_1),
@@ -1213,7 +1283,7 @@ fn jobs_pop(s: &mut Session, ui: &mut Ui) {
                 TaskState::Failed(_) => (tr("bar.failed").text.into(), t.err),
                 TaskState::Cancelled => (tr("bar.cancelled").text.into(), t.text_3),
             };
-            let sub = if let TaskState::Failed(e) = &st { e.clone() } else { k.note() };
+            let sub = if let TaskState::Failed(e) = &st { why(e) } else { k.note() };
             let close = job_row(
                 ui,
                 r,
@@ -1254,7 +1324,8 @@ fn jobs_pop(s: &mut Session, ui: &mut Ui) {
             }
         }
         for j in renders.iter().rev() {
-            let r = ui.alloc_fill(40.0);
+            let room = more(ui, &j.error);
+            let r = ui.alloc_fill(40.0 + room);
             let (word, c) = match j.state {
                 JobState::Queued => (tr("bar.queued").text.to_string(), t.text_3),
                 JobState::Running => (percent(j.progress), t.text_1),
@@ -1263,7 +1334,9 @@ fn jobs_pop(s: &mut Session, ui: &mut Ui) {
                 JobState::Cancelled => (tr("bar.cancelled").text.into(), t.text_3),
             };
             let sub = if !j.error.is_empty() {
-                j.error.clone()
+                why(&j.error)
+            } else if let Some(w) = j.held {
+                crate::kept::why(w).to_string()
             } else if j.state == JobState::Running {
                 num!("{:.1} fps · {}", j.fps, trf("bar.left", &[("t", &span(j.eta))]))
             } else {
@@ -1285,6 +1358,8 @@ fn jobs_pop(s: &mut Session, ui: &mut Ui) {
         s.click(Obj::Job(i), None);
     }
 }
+/// What a row of them has beside its words.
+const JOB_SIDES: f32 = 6.0 + 16.0 + 6.0 + 6.0 + 18.0 + 6.0;
 /// (row pressed, close pressed)
 #[allow(clippy::too_many_arguments)]
 fn job_row(ui: &mut Ui, r: Rect, key: &str, icon: &str, name: &str, word: &str, c: Color, sub: &str, p: Option<f32>) -> (bool, bool) {
@@ -1316,7 +1391,11 @@ fn job_row(ui: &mut Ui, r: Rect, key: &str, icon: &str, name: &str, word: &str, 
         ui.draw.rrect(l, 2.0, t.bg_well);
         ui.draw.rrect(rect(l.x, l.y, (l.w * p.clamp(0.0, 1.0)).max(2.0), 4.0), 2.0, t.accent);
     }
-    ui.draw.text_elided(b, sub, T10, t.text_3, Align::Left, Elide::Middle);
+    if r.h > 40.0 {
+        ui.draw.text_wrapped(b, sub, T10, t.text_3, Align::Left, 0);
+    } else {
+        ui.draw.text_elided(b, sub, T10, t.text_3, Align::Left, Elide::Middle);
+    }
     ui.node(id, key, r, Role::Row, name, |n| {
         n.value(word);
     });

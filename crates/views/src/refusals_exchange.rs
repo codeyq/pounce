@@ -1,6 +1,10 @@
 //! What OpenColorIO configurations, AAF documents, deliverables, traced grades and turnovers refuse, in words.
 
 pub(crate) const REFUSED: &[(&str, &str, &str)] = &[
+    // ---- what only another program reads
+    ("{} is a project that only {} reads: export its timeline there ({}), and import that file", "{0} is a project of {1}: export its timeline there ({2}), and import that", "{0} 是 {1} 的项目：请在其中导出时间线（{2}），再导入该文件"),
+    ("{} is a document that only Affinity reads: export it there as PSD, which keeps its layers, or as PDF, and import that file", "{0} is a document of Affinity: export it there as PSD (with its layers) or PDF, and import that", "{0} 是 Affinity 文档：请在其中导出为 PSD（保留图层）或 PDF，再导入该文件"),
+    ("{} is sound in DTS, for which there is no decoder: make WAV or FLAC of it, and import that file", "{0} is DTS sound, which is not decoded: make WAV or FLAC of it, and import that", "{0} 是 DTS 音频，无法解码：请转换为 WAV 或 FLAC 后再导入"),
     // ---- OpenColorIO
     // (of version 2: archives, configurations built in, files of every kind)
     ("'{}' is no name inside of an archive", "{0} is no name inside of an archive", "{0} 不是归档中的名称"),

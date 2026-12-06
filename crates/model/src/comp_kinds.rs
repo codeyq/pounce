@@ -246,8 +246,8 @@ static CONTROL: [ParamDef; 14] = [
     num_("b", "B", "B", 0.),
     num_("c", "C", "C", 0.),
     pt("point", "Point", "点", [0.5, 0.5], "control"),
-    col("color", "Color", "颜色", WHITE, "control"),
-    col("color_b", "Second Color", "第二颜色", BLACK, "control"),
+    col("color", "Colour", "颜色", WHITE, "control"),
+    col("color_b", "Second Colour", "第二颜色", BLACK, "control"),
     on("switch", "Switch", "开关", false, "control"),
 ];
 // ---- sources
@@ -264,11 +264,11 @@ static TIMELINE: [ParamDef; 4] = [
     ch("ends", "Beyond the ends", "两端以外", ENDS, 0, "time"),
     on("opaque", "Ignore alpha", "忽略 Alpha", false, "image"),
 ];
-static COLOR: [ParamDef; 1] = [col("color", "Color", "颜色", [0.5, 0.5, 0.5, 1.], "color")];
+static COLOR: [ParamDef; 1] = [col("color", "Colour", "颜色", [0.5, 0.5, 0.5, 1.], "color")];
 static GRADIENT_S: [ParamDef; 5] = [
     ch("type", "Type", "类型", GRADIENT, 0, "gradient"),
-    col("color_a", "Color A", "颜色 A", BLACK, "gradient"),
-    col("color_b", "Color B", "颜色 B", WHITE, "gradient"),
+    col("color_a", "Colour A", "颜色 A", BLACK, "gradient"),
+    col("color_b", "Colour B", "颜色 B", WHITE, "gradient"),
     pt("from", "From", "起点", [0.5, 0.], "gradient"),
     pt("to", "To", "终点", [0.5, 1.], "gradient"),
 ];
@@ -277,8 +277,8 @@ static NOISE: [ParamDef; 7] = [
     int("octaves", "Detail", "细节", 4., [1., 8.], "noise"),
     f("speed", "Speed", "速度", 1., [0., 60.], [0., 10.], "Hz", "noise"),
     pct("contrast", "Contrast", "对比度", 50., "noise"),
-    col("color_a", "Color A", "颜色 A", BLACK, "noise"),
-    col("color_b", "Color B", "颜色 B", WHITE, "noise"),
+    col("color_a", "Colour A", "颜色 A", BLACK, "noise"),
+    col("color_b", "Colour B", "颜色 B", WHITE, "noise"),
     int("seed", "Random Seed", "随机种子", 0., [0., 9999.], "noise"),
 ];
 pub mod sh {
@@ -298,13 +298,13 @@ static SHAPE_S: [ParamDef; 43] = [
     ch("heads", "Heads", "箭头位置", HEADS, 0, "shape"),
     on("fill", "Fill", "填充", true, "fill"),
     ch("fill_type", "Fill Type", "填充类型", FILL, 0, "fill"),
-    col("fill_color", "Fill Color", "填充颜色", WHITE, "fill"),
-    col("fill_color_b", "Second Color", "第二颜色", BLACK, "fill"),
+    col("fill_color", "Fill Colour", "填充颜色", WHITE, "fill"),
+    col("fill_color_b", "Second Colour", "第二颜色", BLACK, "fill"),
     pt("fill_from", "From", "起点", [0.5, 0.], "fill"),
     pt("fill_to", "To", "终点", [0.5, 1.], "fill"),
     pct("fill_opacity", "Opacity", "不透明度", 100., "fill"),
     on("stroke", "Stroke", "描边", false, "stroke"),
-    col("stroke_color", "Stroke Color", "描边颜色", WHITE, "stroke"),
+    col("stroke_color", "Stroke Colour", "描边颜色", WHITE, "stroke"),
     px("stroke_width", "Width", "宽度", 6., 2000., 60., "stroke"),
     ch("stroke_side", "Side", "位置", SIDE, 0, "stroke"),
     ch("join", "Join", "拐角", JOIN, 0, "stroke"),
@@ -406,7 +406,7 @@ static RESIZE: [ParamDef; 4] = [
     ch("filter", "Filter", "滤镜", FILTER, 0, "sampling"),
 ];
 static LETTERBOX: [ParamDef; 2] =
-    [f("aspect", "Aspect", "宽高比", 2.39, [0.1, 10.], [0.5, 3.], "", "letterbox"), col("color", "Color", "颜色", BLACK, "letterbox")];
+    [f("aspect", "Aspect", "宽高比", 2.39, [0.1, 10.], [0.5, 3.], "", "letterbox"), col("color", "Colour", "颜色", BLACK, "letterbox")];
 // ---- color
 static GAIN: [ParamDef; 10] = [
     f("exposure", "Exposure", "曝光", 0., [-16., 16.], [-4., 4.], "stops", "color"),
@@ -522,7 +522,7 @@ static KEY_DIFF: [ParamDef; 6] = [
     PRE,
 ];
 static KEY_CHROMA: [ParamDef; 7] = [
-    col("color", "Key Color", "抠像颜色", GREEN, "key"),
+    col("color", "Key Colour", "抠像颜色", GREEN, "key"),
     pct("tolerance", "Tolerance", "容差", 30., "key"),
     pct("softness", "Softness", "柔化", 20., "key"),
     pct("despill", "Despill", "去溢色", 50., "spill"),
@@ -540,7 +540,7 @@ static KEY_LUMA: [ParamDef; 7] = [
     PRE,
 ];
 static KEY_ULTRA: [ParamDef; 15] = [
-    col("color", "Key Color", "抠像颜色", GREEN, "key"),
+    col("color", "Key Colour", "抠像颜色", GREEN, "key"),
     un("low", "Background from", "背景阈值", 0.02, "key"),
     un("high", "Foreground to", "前景阈值", 0.95, "key"),
     pct("tolerance", "Tolerance", "容差", 100., "key"),
@@ -557,7 +557,7 @@ static KEY_ULTRA: [ParamDef; 15] = [
     PRE,
 ];
 static KEY_VOLUME: [ParamDef; 7] = [
-    col("color", "Key Color", "抠像颜色", GREEN, "key"),
+    col("color", "Key Colour", "抠像颜色", GREEN, "key"),
     p("radius", "Radius (light, colour)", "半径 (亮度, 颜色)", Vec3, [0.2, 0.1, 0., 0.], [0., 4.], U, "", "key"),
     pct("softness", "Softness", "柔化", 30., "key"),
     pct("despill", "Despill", "去溢色", 0., "spill"),
@@ -622,7 +622,7 @@ kinds! {
     "input", "Input", "输入", "source", Image, NO_PORTS, NONE, flags::SOURCE;
     "media", "Media", "素材", "source", Image, NO_PORTS, MEDIA, flags::SOURCE;
     "timeline", "Timeline", "时间线", "source", Image, NO_PORTS, TIMELINE, flags::SOURCE;
-    "color", "Color", "纯色", "source", Image, NO_PORTS, COLOR, flags::SOURCE;
+    "color", "Colour", "纯色", "source", Image, NO_PORTS, COLOR, flags::SOURCE;
     "gradient", "Gradient", "渐变", "source", Image, NO_PORTS, GRADIENT_S, flags::SOURCE;
     "noise", "Noise", "噪波", "source", Image, NO_PORTS, NOISE, flags::SOURCE;
     "shape", "Shape", "形状", "source", Image, BELOW, SHAPE_S, flags::SOURCE | flags::SHAPES;

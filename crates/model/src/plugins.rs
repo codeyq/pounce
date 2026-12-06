@@ -68,13 +68,16 @@ pub fn all() -> Vec<&'static ParamSchema> {
     v.sort_by_key(|s| s.id);
     v
 }
-/// Makes (or finds) the table of a plug-in. It ends with `mix`.
-pub fn register(id: &str, name: &str, params: &[PluginParam]) -> &'static ParamSchema {
+/// Makes (or finds) the table of a plug-in. It ends with `mix`. `keyed`: it has a second input, which hears another track.
+pub fn register(id: &str, name: &str, params: &[PluginParam], keyed: bool) -> &'static ParamSchema {
     let mut t = table().write().unwrap_or_else(|e| e.into_inner());
-    if let Some(old) = t.get(id).filter(|s| same(s, params)) {
+    if let Some(old) = t.get(id).filter(|s| same(s, params, keyed)) {
         return old;
     }
     let mut defs: Vec<ParamDef> = params.iter().map(def).collect();
+    if keyed {
+        defs.push(crate::schemas::txt(crate::duck::FX_KEY, "Sidechain", "侧链", "plugin"));
+    }
     defs.push(crate::schemas::f("mix", "Mix", "混合", 100., [0., 100.], [0., 100.], "%", "output"));
     let name = keep(name);
     let s: &'static ParamSchema =
@@ -148,8 +151,9 @@ fn def(p: &PluginParam) -> ParamDef {
         auto: false,
     }
 }
-fn same(s: &ParamSchema, params: &[PluginParam]) -> bool {
-    s.defs.len() == params.len() + 1
+fn same(s: &ParamSchema, params: &[PluginParam], keyed: bool) -> bool {
+    s.defs.len() == params.len() + 1 + keyed as usize
+        && s.def(crate::duck::FX_KEY).is_some() == keyed
         && s.defs.iter().zip(params).all(|(d, p)| {
             let n = def_shape(p);
             d.id == p.id && d.en == p.name && d.unit == p.unit && (d.min, d.max) == n && d.choices.len() == if p.choices.len() > 1 { p.choices.len() } else { 0 }
@@ -164,12 +168,14 @@ mod tests {
     #[test]
     fn tables_are_made_once_and_replaced_when_the_plug_in_changes() {
         let p = PluginParam { id: "p0".into(), name: "Cutoff".into(), unit: "Hz".into(), min: 10.0, max: 20000.0, def: 6900.0, choices: vec![], toggle: false };
-        let a = register("au:test:a:b", "Low pass", std::slice::from_ref(&p));
-        let b = register("au:test:a:b", "Low pass", std::slice::from_ref(&p));
+        let a = register("au:test:a:b", "Low pass", std::slice::from_ref(&p), false);
+        let b = register("au:test:a:b", "Low pass", std::slice::from_ref(&p), false);
         assert!(std::ptr::eq(a, b) && find("au:test:a:b").is_some_and(|s| std::ptr::eq(s, a)));
         assert_eq!((a.defs[0].def[0], a.defs[1].id), (6900.0, "mix"));
-        let c = register("au:test:a:b", "Low pass", &[PluginParam { max: 10000.0, ..p }]);
+        let c = register("au:test:a:b", "Low pass", &[PluginParam { max: 10000.0, ..p.clone() }], false);
         assert_eq!(c.defs[0].max, 10000.0);
-        assert!(crate::schemas::audio_fx("au:test:a:b").is_some_and(|s| std::ptr::eq(s, c)) && crate::schemas::audio_fx("au:none").is_none());
+        let d = register("au:test:a:b", "Low pass", &[PluginParam { max: 10000.0, ..p }], true);
+        assert_eq!((d.defs[1].id, d.defs[2].id), ("sidechain", "mix"));
+        assert!(crate::schemas::audio_fx("au:test:a:b").is_some_and(|s| std::ptr::eq(s, d)) && crate::schemas::audio_fx("au:none").is_none());
     }
 }

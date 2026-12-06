@@ -14,6 +14,11 @@ use std::sync::OnceLock;
 const ABOUT: &[Line] = &[
     ("what it was made of cannot be read, it cannot be reset", "What it was made of cannot be read: it cannot be reset", "原来的内容无法读取，不能重置"),
     (
+        "its right eye, media {}, is not in the project (a version before 8, 0.4, does not know pairs and may have removed it there): this recording is shown in both eyes",
+        "its right eye, media {0}, is not in the project (a version before 8, 0.4, does not know pairs and may have removed it there): this recording is shown in both eyes",
+        "它的右眼素材 {0} 不在项目中（8 之前的版本 0.4 不认识双眼素材，可能在那里将其删除）：两眼都显示这段素材",
+    ),
+    (
         "{} was longer than {} bytes, the rest is cut off",
         "{0} was longer than {1} bytes, the rest is cut off",
         "{0}超过 {1} 字节，多出的部分已截去",
@@ -82,6 +87,7 @@ const ABOUT: &[Line] = &[
     ),
     ("its {} had {} bytes, {} are left", "{0} had {1} bytes, {2} are left", "{0}有 {1} 字节，保留 {2}"),
     ("its in and out points were impossible, they are gone", "", "入点和出点不可能成立，已清除"),
+    ("what its photos are no larger than had sizes that there are not; they went", "", "照片的尺寸上限里有不存在的尺寸，已去掉"),
     ("had the id {}, which is none; it has {}", "Had no identity, it has a new one", "没有有效的编号，已换新编号"),
     (
         "had the id {}, which another object has; it has {}",
@@ -178,6 +184,7 @@ const ABOUT: &[Line] = &[
         "{0} 份转写里有无效或重复的内容，已移除",
     ),
     ("what was measured of its sound had {}, that is gone", "what was measured of its sound was none, it is measured again", "对其声音的测量结果无效，将重新测量"),
+    ("what is seen in its pictures had {}, that is gone", "some of what is seen in its pictures was impossible, that is gone", "画面内容中有无效的条目，已移除"),
     ("comments stood at impossible times or had drawings that are none", "", "批注的时间或图形不可能成立，已整理"),
     ("guides that lie far outside were left out", "", "远离画面的参考线已移除"),
     ("trims that move, or are there twice, were left out", "", "带关键帧或重复的版本修整已移除"),
@@ -268,6 +275,51 @@ const WHOLE: &[Line] = &[
         "{} clip(s) were stabilised by an earlier version whose result was only in the cache: stabilise them again",
         "{0} clips were stabilised by an earlier version; stabilise them again",
         "{0} 个片段由较早的版本稳定，请重新稳定",
+    ),
+    (
+        "{} expression(s) said contrast or saturation of a node as the factor of 0.4 (1 = as it is): they are written in the numbers of now (0 = as it is, -100 = none) and give what they gave: {}",
+        "{0} expressions said contrast or saturation of a node as the factor of 0.4; they are written in the numbers of now and give what they gave: {1}",
+        "{0} 个表达式按 0.4 的倍数表示节点的对比度或饱和度，现已改写为当前的数值，结果不变：{1}",
+    ),
+    (
+        "a version before 8 (0.4) saved this film: {} expression(s) on contrast or saturation of a node are in its numbers there, and are written in the numbers of now again: {}",
+        "A version before 8 (0.4) saved this film: {0} expressions on contrast or saturation of a node are in its numbers there and are written in the numbers of now again: {1}",
+        "此影片由 8 之前的版本（0.4）存储过：其中 {0} 个关于节点对比度或饱和度的表达式按该版本的数值书写，现已重新改写为当前的数值：{1}",
+    ),
+    (
+        "somebody else saved this film since this version did (a version before 8, 0.4, or another program): {} DNG(s) that were made there are developed as there, with their tone curve taken out of the light above white: {}",
+        "Somebody else saved this film since (a version before 8, 0.4, or another program): {0} DNGs made there are developed as there, their tone curve taken out of the light above white: {1}",
+        "此影片之后由 8 之前的版本（0.4）或别的程序存储过：在那里加入的 {0} 个 DNG 按那里的方式冲洗，色调曲线从白色以上的光中去除：{1}",
+    ),
+    (
+        "somebody else saved this film since this version did (a version before 8, 0.4, or another program): {} photo(s) that were placed there keep the frame of their album for their perspective and effects, as there: {}",
+        "Somebody else saved this film since (a version before 8, 0.4, or another program): {0} photos placed there keep the frame of their album for perspective and effects, as there: {1}",
+        "此影片之后由 8 之前的版本（0.4）或别的程序存储过：在那里放入的 {0} 张照片的透视和效果沿用相册的画幅，与那里一致：{1}",
+    ),
+    (
+        "somebody else saved this film since this version did (a version before 8, 0.4, or another program): {} of its snapshots hold what was made there, and are restored as it looked there",
+        "Somebody else saved this film since (a version before 8, 0.4, or another program): {0} of its snapshots hold what was made there and are restored as it looked there",
+        "此影片之后由 8 之前的版本（0.4）或别的程序存储过：其中 {0} 个快照含有在那里加入的内容，恢复时与那里所见一致",
+    ),
+    (
+        "this film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made; {} DNG(s) that hold a tone curve are developed as this version develops them, those of them that were made in 0.4 had the curve taken out of the light above white there: {}",
+        "This film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made. {0} DNGs that hold a tone curve are developed as this version develops them; those made in 0.4 had the curve taken out of the light above white there: {1}",
+        "此影片没有写入它的版本所留的记号（复制时丢了附加属性，或由 8 之前的版本 0.4 用“另存为”“复制”、或由别的程序重新写出），在写它的地方加入的内容无法与本版本加入的区分。{0} 个含色调曲线的 DNG 按本版本的方式冲洗；其中在 0.4 加入的，在那里色调曲线是从白色以上的光中去除的：{1}",
+    ),
+    (
+        "this film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made; {} photo(s) of albums size their perspective and effects by the photo, as this version does, those of them that were placed in 0.4 went by the frame of their album there: {}",
+        "This film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made. {0} photos of albums size their perspective and effects by the photo, as this version does; those placed in 0.4 went by the frame of their album there: {1}",
+        "此影片没有写入它的版本所留的记号（复制时丢了附加属性，或由 8 之前的版本 0.4 用“另存为”“复制”、或由别的程序重新写出），在写它的地方加入的内容无法与本版本加入的区分。相册中 {0} 张照片的透视和效果按照片本身计算，与本版本一致；其中在 0.4 放入的，在那里沿用相册的画幅：{1}",
+    ),
+    (
+        "{} recording(s) that this version showed as fisheyes were given another projection by a version before 8 (0.4), which counts now: {}",
+        "{0} recordings that this version showed as fisheyes were given another projection by a version before 8 (0.4), which counts now: {1}",
+        "{0} 个本版本按鱼眼显示的素材，在 8 之前的版本（0.4）中被设为另一种投影，现以该投影为准：{1}",
+    ),
+    (
+        "{} of them follow a parameter that is said in another scale than their own and may give a little otherwise than in 0.4; look at them: {}",
+        "{0} of them follow a parameter in another scale and may give a little otherwise than in 0.4; look at them: {1}",
+        "其中 {0} 个跟随另一种数值的参数，结果可能与 0.4 略有不同，请检查：{1}",
     ),
     (
         "{} job(s) of the render queue had no range of their own and followed the marks, now each has the one that the marks give: {}",
@@ -381,6 +433,18 @@ const NOUNS: &[(&str, &str, &str)] = &[
     ("reel", "reel", "卷名"),
     ("evidence", "evidence", "识别依据"),
     ("metadata", "metadata", "元数据"),
+    // (what a job of photos writes)
+    ("format", "format", "格式"),
+    ("quality", "quality", "质量"),
+    ("sharpening", "sharpening", "锐化"),
+    ("sharpness", "sharpness", "锐化程度"),
+    ("artist", "artist", "作者"),
+    ("copyright", "copyright", "版权"),
+    ("watermark", "watermark", "水印"),
+    ("place of the watermark", "place of the watermark", "水印位置"),
+    ("size of the watermark", "size of the watermark", "水印大小"),
+    ("opacity of the watermark", "opacity of the watermark", "水印不透明度"),
+    ("names of files", "names of files", "文件名"),
     ("codec", "codec", "编码"),
     ("role of a track", "role of a track", "轨道用途"),
     ("display peak", "display peak", "显示峰值"),
@@ -405,6 +469,7 @@ const NOUNS: &[(&str, &str, &str)] = &[
     ("place of its transition", "place of its transition", "转场位置"),
     ("mix of its LUT", "mix of its LUT", "LUT 混合"),
     ("mix of its look", "mix of its look", "风格混合"),
+    ("HDR amount", "HDR amount", "HDR 强度"),
     ("place in the graph", "place in the graph", "在节点图中的位置"),
     ("rating", "rating", "评分"),
     ("exposure", "exposure", "曝光"),
@@ -952,7 +1017,16 @@ mod tests {
         assert_eq!(beside.len(), 2, "{beside:?}");
         let queue: Vec<String> = sentences(include_str!("../../../model/src/queue.rs")).into_iter().filter(|s| s.contains("job(s)")).collect();
         assert_eq!(queue.len(), 1, "{queue:?}");
-        for s in beside.into_iter().chain(queue) {
+        // and about expressions in the numbers of 0.4
+        let numbers: Vec<String> = sentences(include_str!("../../../model/src/older_numbers.rs")).into_iter().filter(|s| s.contains("expression(s)") || s.contains("of them follow")).collect();
+        assert_eq!(numbers.len(), 3, "{numbers:?}");
+        // and about what somebody else made in a film since this version saved it
+        let since: Vec<String> = sentences(include_str!("../../../model/src/older.rs")).into_iter().filter(|s| s.starts_with("somebody else saved this film") || s.starts_with("this film has no note")).collect();
+        assert_eq!(since.len(), 5, "{since:?}");
+        // and about a fisheye that a version before 8 gave another projection
+        let fish: Vec<String> = sentences(include_str!("../../../model/src/decode.rs")).into_iter().filter(|s| s.contains("fisheyes were given")).collect();
+        assert_eq!(fish.len(), 1, "{fish:?}");
+        for s in beside.into_iter().chain(queue).chain(numbers).chain(since).chain(fish) {
             if say(WHOLE, &s, None).is_none() {
                 missing.push(s);
             }
@@ -993,14 +1067,15 @@ mod tests {
             ["cut(", "clamp(", "clamp_time("].iter().any(|f| l.trim_start().trim_start_matches("for k in ").contains(f))
                 && l.trim_end().ends_with(");")
         }) {
-            let Some(name) = l.rsplit('"').nth(1).filter(|n| n.len() < 30 && !n.contains('{')) else { continue };
+            // (the name is the last argument; where that is a name of a list, the list is below)
+            let Some(name) = Some(l.trim_end().trim_end_matches(';').trim_end_matches(')')).filter(|x| x.ends_with('"')).and_then(|x| x.rsplit('"').nth(1)).filter(|n| n.len() < 30 && !n.contains('{')) else { continue };
             if NOUNS.iter().all(|n| n.0 != name) {
                 missing.push(name.to_string());
             }
         }
         // the lists of texts
         for name in
-            ["name", "album", "path", "generator", "note", "LUT", "effect", "proxy's path", "colour space", "notes", "container", "reel"]
+            ["name", "album", "path", "generator", "note", "LUT", "effect", "proxy's path", "colour space", "notes", "container", "reel", "format", "quality", "sharpening", "sharpness", "metadata", "artist", "copyright", "watermark", "place of the watermark", "size of the watermark", "opacity of the watermark", "names of files"]
         {
             assert!(load.contains(&format!("\"{name}\")")) && NOUNS.iter().any(|n| n.0 == name), "{name}");
         }

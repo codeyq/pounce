@@ -182,7 +182,7 @@ fn name(ui: &mut Ui, mut r: Rect, text: &str, label: &str, color: LabelColor, li
         });
     }
     if color != LabelColor::None {
-        let c = LABELS[(color as usize - 1) % LABELS.len()].chip;
+        let c = LABELS[(color as usize - 1) % LABELS.len()].chip(ui.theme);
         ui.draw.rect(rect(r.x, r.y, r.w, 3.0), c);
     }
     let (ink, dim) = if lit { (t.text_inv, t.text_inv) } else { (t.text_1, t.text_3) };

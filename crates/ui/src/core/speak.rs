@@ -162,7 +162,8 @@ pub fn elements(t: &Tree, win: WindowId) -> Vec<Element> {
                 Value::State(if n.flags.has(Flags::MIXED) { 2 } else { on as u8 })
             }
             _ => {
-                let mut v: Vec<&str> = vec![n.value.trim()];
+                let value = n.value_shown();
+                let mut v: Vec<&str> = vec![value.trim()];
                 v.extend(states(k, n));
                 v.retain(|x| !x.is_empty());
                 if v.is_empty() { Value::None } else { Value::Text(v.join(", ")) }

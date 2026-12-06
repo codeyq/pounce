@@ -75,9 +75,11 @@ impl Task {
         if s.0 == TaskState::Running { self.0.started.elapsed() } else { s.1 - self.0.started }
     }
 }
+/// What failed and is not said yet: its name, and why.
+type Untold = Arc<Mutex<Vec<(String, String)>>>;
 /// All background work of the session.
 #[derive(Clone, Default)]
-pub struct Tasks(Arc<Mutex<Vec<Task>>>);
+pub struct Tasks(Arc<Mutex<Vec<Task>>>, Untold);
 impl Tasks {
     pub fn start(&self, name: impl Into<String>, icon: &'static str, waker: Waker) -> Task {
         static N: AtomicU64 = AtomicU64::new(1);
@@ -113,6 +115,20 @@ impl Tasks {
             });
         });
         t
+    }
+    /// The same of what a person waits for and looks at: why it failed is said in a message too.
+    pub fn spawn_told(&self, name: impl Into<String>, icon: &'static str, waker: Waker, f: impl FnOnce(&Task) -> pn_base::Result<()> + Send + 'static) -> Task {
+        let (name, untold) = (name.into(), self.1.clone());
+        self.spawn(name.clone(), icon, waker, move |t| {
+            f(t).inspect_err(|e| {
+                if !t.cancelled() {
+                    untold.lock().push((name, format!("{e:#}")))
+                }
+            })
+        })
+    }
+    pub fn untold(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut *self.1.lock())
     }
     /// Newest first. Finished work stays until it is dismissed, failures longer than successes.
     pub fn list(&self) -> Vec<Task> {

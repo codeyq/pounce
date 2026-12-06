@@ -1,5 +1,5 @@
 {
-  "recipe": 1, "id": "check_before_delivery", "version": "1.1", "author": "Pounce",
+  "recipe": 2, "id": "check_before_delivery", "version": "1.1", "author": "Pounce",
   "name": {"en": "Check before delivery", "zh": "交付前检查"},
   "about": {"en": "Looks at every frame for black, flashes, what stands still, levels and sound, and at five pictures of every shot for clipped or tinted pictures and jumps, judges the cut, checks the project and measures the loudness. Changes nothing.", "zh": "逐帧检查黑场、闪帧、冻结、电平与声音，并在每个镜头的五帧上检查溢出、偏色与跳变，评判剪辑，验证工程，并测量响度；不改动任何内容。"},
   "params": [

@@ -53,7 +53,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             info
         }
         "map" => {
-            let trim = |s: &str| s.trim().trim_end_matches('/').to_string();
+            let trim = |s: &str| without_tilde(s.trim()).trim_end_matches('/').to_string();
             let (from, to) = (trim(a.need("from")?), trim(a.need("to")?));
             ensure!(from != to, "from and to are the same path: {from}");
             let mut r = Rules::clone(&rules());
@@ -64,7 +64,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             json!({"rules": r.map})
         }
         "unmap" => {
-            let from = a.need("from")?.trim().trim_end_matches('/').to_string();
+            let from = without_tilde(a.need("from")?.trim()).trim_end_matches('/').to_string();
             let mut r = Rules::clone(&rules());
             let n = r.map.len();
             r.forget(&from);
@@ -74,12 +74,13 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         "check" => {
             let (mut there, mut missing, mut mapped) = (0, vec![], vec![]);
-            for ((k, s), n) in pn_model::places::list(&p).into_iter().filter(|x| x.0.0.read()) {
+            for ((k, s), n) in pn_model::places::list(&p) {
                 if lies(k, &s) || k == Place::Media && p.media.values().any(|m| m.path == s && pn_engine::carry::files_exist(m)) {
-                    there += 1;
-                } else if let Some(t) = rules().map(&s).into_iter().find(|t| lies(k, &t.to_string_lossy())) {
+                    there += k.read() as usize;
+                } else if let Some(t) = rules().find(k, &s) {
                     mapped.push(json!({"what": k, "path": s, "to": t, "uses": n}));
-                } else {
+                } else if k.read() || pn_media::volume_root(Path::new(&s)).is_some_and(|v| !v.exists()) {
+                    // (where something is written is made when it is: a volume is not)
                     missing.push(json!({"what": k, "path": s, "uses": n}));
                 }
             }
@@ -88,9 +89,9 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         _ => {
             let r = rules();
             ensure!(!r.is_empty(), "there are no rules: media_location(op=map, from=…, to=…)");
-            let find = |k: Place, s: &str| (!lies(k, s)).then(|| r.map(s).into_iter().map(|t| t.to_string_lossy().into_owned()).find(|t| lies(k, t))).flatten();
+            let find = |k: Place, s: &str| (!lies(k, s)).then(|| r.find(k, s)).flatten();
             let (n, info) = app.mutate(a, "Map locations", |p| {
-                let n = rename(p, |k, s| if k.read() { find(k, s) } else { None });
+                let n = rename(p, find);
                 for m in p.media.values_mut().filter(|m| m.offline && Path::new(&m.path).exists()) {
                     Arc::make_mut(m).offline = false;
                 }

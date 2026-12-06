@@ -545,7 +545,8 @@ pub fn publish(p: &mut Project, comp: Id, node: Id, param: &str, name: &str) -> 
         let name = if name.is_empty() { format!("{} {}", n.title(), d.en) } else { name.to_string() };
         // the id says what it is, where the name has letters for one
         let word: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
-        let word = word.split('_').filter(|w| !w.is_empty()).collect::<Vec<_>>().join("_");
+        // (a colour is `color` in every address)
+        let word = word.split('_').filter(|w| !w.is_empty()).collect::<Vec<_>>().join("_").replace("colour", "color");
         let word = if word.starts_with(|c: char| c.is_ascii_alphabetic()) { word } else { "p".into() };
         let word: String = word.chars().take(40).collect();
         let free = |i: &String| g.published.iter().all(|x| x.id != *i);
@@ -954,6 +955,9 @@ fn comp_of_tracks(p: &mut Project, seq: Id, clips: &[Id], name: &str, force: boo
 #[derive(Serialize, Deserialize)]
 struct Nodes {
     pounce: String,
+    /// Of the format of the project that they were copied from (none: 0.4.x).
+    #[serde(default)]
+    minor: u32,
     project: String,
     comp: Id,
     nodes: Vec<CompNode>,
@@ -963,7 +967,9 @@ pub fn copy_comp_nodes(p: &Project, comp: Id, nodes: &[Id]) -> Result<Value> {
     ensure!(!nodes.is_empty(), "no nodes given");
     let list: Vec<CompNode> =
         nodes.iter().map(|n| c.find(*n).cloned().with_context(|| format!("there is no node {n}"))).collect::<Result<_>>()?;
-    Ok(serde_json::to_value(Nodes { pounce: "comp_nodes".into(), project: p.uuid.clone(), comp, nodes: list })?)
+    let load = Nodes { pounce: "comp_nodes".into(), minor: FORMAT_MINOR, project: p.uuid.clone(), comp, nodes: list };
+    // (what versions before 8 read of their expressions as this project names things)
+    Ok(crate::older_numbers::Apart::of(p).comp_nodes(comp, &load.nodes).write(|| serde_json::to_value(&load))?)
 }
 /// Copies of nodes with the wires among them; wires to others are kept where those are in the same graph.
 pub fn paste_comp_nodes(p: &mut Project, comp: Id, group: Id, payload: &Value, at: Option<[f32; 2]>) -> Result<Vec<Id>> {
@@ -973,6 +979,13 @@ pub fn paste_comp_nodes(p: &mut Project, comp: Id, group: Id, payload: &Value, a
     let home = load.project == p.uuid;
     mutate_comp(p, comp, |p, c| {
         let mut part = Comp { nodes: load.nodes, ..Default::default() };
+        // (copied by 0.4.x: its expressions said contrast and saturation otherwise, and named the composition that they were of)
+        // (also from a film of minor 8 that 0.4.x opened: every expression that came without the one of now)
+        {
+            let id = std::mem::replace(&mut part.id, load.comp);
+            crate::older_numbers::comp_of_04(&mut part, p);
+            part.id = id
+        }
         // loaders of another project show nothing here
         fn away(c: &mut Comp) {
             for n in &mut c.nodes {

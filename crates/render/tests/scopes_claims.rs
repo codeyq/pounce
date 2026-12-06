@@ -87,6 +87,11 @@ fn percent_is_the_signal_for_sdr_and_hlg() {
         // it is what comes by itself, except for PQ
         labels_stand_at_the_trace(id, Scale::Auto, &|n| n / 100.0, &[0.0, 50.0 * 0.0, 100.0]);
     }
+    // IRE: ten at a line, each with its number; black is 0 and white 100, of HDR signals too
+    let tens: Vec<f64> = (0..=10).map(|n| n as f64 * 10.0).collect();
+    for id in ["rec709", "hlg", "pq"] {
+        labels_stand_at_the_trace(id, Scale::Ire, &|n| n / 100.0, &tens);
+    }
     // codes of 10 bit video, for the same signals
     labels_stand_at_the_trace("rec709", Scale::Code10, &|n| (n - 64.0) / 876.0, &[64.0, 512.0, 940.0]);
     labels_stand_at_the_trace("hlg", Scale::Code10, &|n| (n - 64.0) / 876.0, &[64.0, 512.0, 940.0]);
@@ -364,7 +369,7 @@ fn histogram_channels_have_their_place_and_colour() {
 fn waveform_parade_and_histogram_share_their_scale() {
     let (w, h) = (700.0f32, 700.0f32);
     for id in ["rec709", "hlg", "pq"] {
-        for scale in [Scale::Auto, Scale::Percent, Scale::Code10, Scale::Code8, Scale::Full10, Scale::Nits, Scale::Stops] {
+        for scale in [Scale::Auto, Scale::Percent, Scale::Ire, Scale::Code10, Scale::Code8, Scale::Full10, Scale::Nits, Scale::Stops] {
             let st = ScopeStyle { scale, ..Default::default() };
             let side = |k: Scope| -> Vec<(String, i32)> {
                 let g = graticule(k, &st, space(id), &rendering(1000.0), w, h);

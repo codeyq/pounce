@@ -17,14 +17,55 @@ use pn_base::{rect, vec2};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// A class of PDFKit, which is read when something is printed.
+fn class_of(name: &std::ffi::CStr) -> Option<&'static objc2::runtime::AnyClass> {
+    objc2::runtime::AnyClass::get(name).or_else(|| {
+        let b = NSBundle::bundleWithPath(&NSString::from_str("/System/Library/Frameworks/PDFKit.framework"))?;
+        // SAFETY: a framework of the system.
+        unsafe { b.load() }.then_some(())?;
+        objc2::runtime::AnyClass::get(name)
+    })
+}
+/// The system's panel for printing, over the main window.
+pub(super) fn print(pdf: &Path) {
+    let Some(doc) = class_of(c"PDFDocument") else { return };
+    let u = NSURL::fileURLWithPath(&NSString::from_str(&pdf.to_string_lossy()));
+    // SAFETY: PDFKit's own methods, on the main thread: a document of a file (or none), its first page (or none) with the size of its paper (box 0), and the operation that prints
+    // it; scaling mode 0 keeps the size of its pages.
+    let op: Option<Retained<NSPrintOperation>> = unsafe {
+        let a: objc2::rc::Allocated<AnyObject> = msg_send![doc, alloc];
+        let d: Option<Retained<AnyObject>> = msg_send![a, initWithURL: &*u];
+        let Some(d) = d else { return };
+        // (the paper is that of its pages, which have their own margins)
+        let info: Retained<NSPrintInfo> = msg_send![&*NSPrintInfo::sharedPrintInfo(), copy];
+        let page: Option<Retained<AnyObject>> = msg_send![&*d, pageAtIndex: 0usize];
+        if let Some(p) = page {
+            let b: NSRect = msg_send![&*p, boundsForBox: 0isize];
+            info.setPaperSize(b.size)
+        }
+        info.setTopMargin(0.0);
+        info.setBottomMargin(0.0);
+        info.setLeftMargin(0.0);
+        info.setRightMargin(0.0);
+        msg_send![&*d, printOperationForPrintInfo: &*info, scalingMode: 0isize, autoRotate: true]
+    };
+    if let (Some(op), Some(w)) = (op, window::ns_window()) {
+        // SAFETY: nobody is told when it is done, so there is no selector and nothing for it.
+        unsafe { op.runOperationModalForWindow_delegate_didRunSelector_contextInfo(&w, None, None, std::ptr::null_mut()) }
+    }
+}
 pub(super) struct MacPlatform {
     mtm: MainThreadMarker,
     /// Dock progress bar, created when first used.
     dock: Option<Retained<NSProgressIndicator>>,
     title: (String, bool),
     system: (Instant, bool, bool),
+    /// What the system draws is dark on light.
+    light: bool,
     /// The running activity and whether it keeps the Mac awake.
     activity: Option<(Retained<ProtocolObject<dyn NSObjectProtocol>>, bool)>,
+    /// Displays stay on for as long as this is held.
+    lit: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     /// Window the calls are about, and the further windows.
     current: WindowId,
     windows: Vec<(String, WindowId, WindowOpts)>,
@@ -36,7 +77,9 @@ impl MacPlatform {
             dock: None,
             title: Default::default(),
             system: (Instant::now() - Duration::from_secs(60), false, false),
+            light: false,
             activity: None,
+            lit: None,
             current: WindowId::MAIN,
             windows: vec![],
         }
@@ -127,6 +170,9 @@ impl Platform for MacPlatform {
             None => p.beginWithCompletionHandler(&done),
         }
         t
+    }
+    fn pick_photos(&mut self) -> Ticket<crate::core::Picked> {
+        super::photos::pick(self.mtm, self.waker())
     }
     fn save_panel(&mut self, o: SavePanel) -> Ticket<Option<PathBuf>> {
         let t = Ticket::new();
@@ -240,9 +286,19 @@ impl Platform for MacPlatform {
             NSWorkspace::sharedWorkspace().openURL(&u);
         }
     }
+    fn open_text(&mut self, files: &[PathBuf]) {
+        let files = files.to_vec();
+        // (`open -t`: a file without an ending, as a licence is, has no program of its own)
+        pn_base::sys::spawn("pounce.open", pn_base::sys::Qos::Utility, move || {
+            drop(std::process::Command::new("/usr/bin/open").arg("-t").args(&files).stdin(std::process::Stdio::null()).status())
+        });
+    }
     fn reveal(&mut self, p: &Path) {
         let u = NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy()));
         NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_slice(&[&*u]));
+    }
+    fn print(&mut self, pdf: &Path) {
+        self.request(Request::Print(pdf.to_path_buf()));
     }
     fn beep(&mut self) {
         NSBeep();
@@ -269,6 +325,16 @@ impl Platform for MacPlatform {
     }
     fn increased_contrast(&self) -> bool {
         NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
+    }
+    fn light(&self) -> bool {
+        // (the application has an appearance of its own: what it is asked for would be that one)
+        objc2_foundation::NSUserDefaults::standardUserDefaults().stringForKey(&NSString::from_str("AppleInterfaceStyle")).is_none()
+    }
+    fn set_light(&mut self, on: bool) {
+        if self.light != on {
+            self.light = on;
+            app::appearance(self.mtm, on)
+        }
     }
     fn set_title(&mut self, t: &str, edited: bool) {
         // further windows have the title they were opened with
@@ -337,6 +403,9 @@ impl Platform for MacPlatform {
     fn displays(&self) -> Vec<Display> {
         window::displays(self.mtm)
     }
+    fn match_rate(&mut self, id: u32, rate: Option<f64>) {
+        super::rates::match_rate(id, rate)
+    }
     fn display_codes(&self, id: u32) -> Option<std::sync::Arc<pn_gpu::DisplayCodes>> {
         window::codes(self.mtm, id)
     }
@@ -356,6 +425,21 @@ impl Platform for MacPlatform {
             let o = if awake { NSActivityOptions::UserInitiated } else { NSActivityOptions::UserInitiatedAllowingIdleSystemSleep };
             self.activity = Some((info.beginActivityWithOptions_reason(o, &NSString::from_str("Pounce is working")), awake));
         }
+    }
+    fn stay_lit(&mut self, film: bool, recorded: bool) {
+        let on = recorded || film && super::frame::any_visible();
+        if on == self.lit.is_some() {
+            return;
+        }
+        let info = NSProcessInfo::processInfo();
+        self.lit = match self.lit.take() {
+            // SAFETY: the object came from beginActivity below.
+            Some(a) => unsafe {
+                info.endActivity(&a);
+                None
+            },
+            None => Some(info.beginActivityWithOptions_reason(NSActivityOptions::IdleDisplaySleepDisabled | NSActivityOptions::UserInitiated, &NSString::from_str("Pounce shows a film"))),
+        };
     }
     fn as_any(&mut self) -> &mut dyn std::any::Any {
         self

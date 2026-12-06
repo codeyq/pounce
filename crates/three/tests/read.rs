@@ -253,7 +253,9 @@ fn usd_is_the_same_in_all_of_its_forms() {
         // it looks along y (orient is written with its real part first)
         near(unit(a.places(0.0)[e].dir([0.0, 0.0, -1.0])), [-1.0, 0.0, 0.0], 1e-5);
         let sun = part(a, "Sun").1.light.clone().unwrap();
-        assert!(sun.kind == LampKind::Sun && sun.color == [2.0, 1.0, 0.5]);
+        // (radiance times the disc of its angle, 0.53° where none is written: UsdLuxLightAPI, UsdLuxDistantLight)
+        let disc = std::f64::consts::PI * (0.53f64.to_radians() * 0.5).sin().powi(2);
+        assert!(sun.kind == LampKind::Sun && sun.color.iter().zip([2.0, 1.0, 0.5]).all(|(a, b)| (a - b * disc).abs() < 1e-12), "{sun:?}");
         assert!((a.length - 2.0).abs() < 1e-9, "{}", a.length)
     }
     // what the system wrote

@@ -106,7 +106,7 @@ impl Mixer {
         r.cut_r(GUTTER);
         let width = width_of(width, q.audio.len() + q.buses.len(), r.w);
         let t = ui.theme;
-        ui.draw.rect(r, t.bg_well);
+        ui.draw.rect(r, t.bg_void);
         let order = audio::strips(s);
         let chosen: Vec<Obj> = s.sel.iter().filter(|o| strip_id(o).is_some()).cloned().collect();
         let mut st = std::mem::take(&mut s.audio);

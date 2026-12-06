@@ -241,6 +241,15 @@ impl Codec for Svt {
         }
     }
 }
+/// One AV1 picture by itself (planes of 4:2:0 as `Planes` has them, ten bits deep): what its file says of it (av1C), and its data.
+pub fn still(s: &WriterSettings, p: [Vec<u8>; 3]) -> Result<(Vec<u8>, Vec<u8>)> {
+    let (mut e, head) = Svt::new(s)?;
+    let says = pn_demux::av1_config(&head).context("the sequence header of the AV1 encoder is not understood")?;
+    e.send(Some(&Planes { p, w: s.width, c: s.width / 2 }), 0)?;
+    e.send(None, 0)?;
+    let (_, _, data) = e.unit(true)?.context("the AV1 encoder failed")?;
+    Ok((says, data))
+}
 /// Encoders that are ending, and how long one is waited for: it encodes what it has in hand first and cannot be told to stop. Then it goes on ending behind, and whoever
 /// rendered goes on as well; where several do, their memory is worth a longer wait.
 static ENDING: AtomicUsize = AtomicUsize::new(0);
@@ -282,6 +291,54 @@ impl Drop for Svt {
 }
 // ------------------------------------------------------------------ VP9
 /// (bytes of a sample)
+/// VP9 of this moment: every picture is coded before the next one comes, on the processor alone (the hardware encoder is not touched).
+pub struct Live {
+    e: Vpx,
+    planes: Planes,
+    size: (u32, u32),
+    /// Time of the picture before.
+    last: i64,
+}
+impl Live {
+    /// Times are milliseconds.
+    pub fn new(width: u32, height: u32, bits: u64) -> Result<Live> {
+        ensure!(width.is_multiple_of(2) && height.is_multiple_of(2) && width > 0 && height > 0, "{width} x {height} is odd");
+        let c = pn_vpx::Settings {
+            // (9 is the fastest)
+            speed: 8,
+            width: width as i32,
+            height: height as i32,
+            rate_num: 1000,
+            rate_den: 1,
+            bits: 8,
+            matrix: 1,
+            kilobits: (bits / 1000) as i32,
+            constant: 1,
+            // (it leaves most of the Mac to the picture that is worked on)
+            threads: 4,
+            live: 1,
+            ..Default::default()
+        };
+        let mut why = 0;
+        // SAFETY: as of `Vpx::new`.
+        let e = unsafe { pn_vpx::pn_vpx_open(&c, &mut why) };
+        ensure!(!e.is_null(), "the VP9 encoder of the stream does not take {width} x {height} (error {why})");
+        Ok(Live { e: Vpx(e, 1), planes: Planes::default(), size: (width, height), last: -1 })
+    }
+    /// A picture (4:2:0 of 8 bits): does it stand alone, and its bytes. None: the encoder has left it out to keep the rate. `n`: its time, which grows.
+    pub fn encode(&mut self, n: i64, pb: &PixelBuffer, key: bool) -> Result<Option<(bool, Vec<u8>)>> {
+        ensure!((pb.width(), pb.height()) == self.size && pb.planes() == 2 && n > self.last, "a picture of another size or form");
+        apart(pb, &mut self.planes)?;
+        let Planes { p, w, c } = &self.planes;
+        let lasts = (n - self.last).clamp(1, 1000) as i32;
+        let key = key || self.last < 0;
+        // SAFETY: valid encoder; planes of the size that it was opened with, which it copies.
+        let r = unsafe { pn_vpx::pn_vpx_live(self.e.0, p[0].as_ptr(), p[1].as_ptr(), p[2].as_ptr(), *w as i32, *c as i32, n, lasts, key as i32) };
+        ensure!(r == 0, "the VP9 encoder failed ({r})");
+        self.last = n;
+        Ok(self.e.unit(false)?.map(|(_, key, d)| (key, d)))
+    }
+}
 struct Vpx(*mut c_void, i32);
 // SAFETY: as of `Svt`.
 unsafe impl Send for Vpx {}
@@ -309,6 +366,7 @@ impl Vpx {
             constant: s.constant as i32,
             b_frames: s.b_frames as i32,
             threads: threads(),
+            live: 0,
         };
         let mut why = 0;
         // SAFETY: a plain structure of the form that `shim.c` has; null when it cannot be had.

@@ -7,7 +7,7 @@ pub const HIT: f32 = 22.0;
 /// Icon, ink, and what lies behind it under the pointer. `head` is the ground of the strip. Open is a filled diamond, so that it is told without colour;
 /// the accent where it is seen.
 pub fn look(t: &Theme, head: Color, open: bool, held: bool, lit: bool) -> (&'static str, Color, Option<Color>) {
-    let wash = lit.then(|| if held { Color::black(0.14) } else { Color::black(0.35) });
+    let wash = lit.then(|| if held { veil(0.14) } else { veil(0.35) });
     let ground = wash.map_or(head, |w| w.over(head));
     let seen = |c: Color| c.over(ground).contrast(ground) >= 3.0;
     let quiet = t.text_1.alpha(0.8);
@@ -36,7 +36,7 @@ mod tests {
         let heads = [CLIP_VIDEO, CLIP_AUDIO, CLIP_TITLE, CLIP_GENERATOR, CLIP_ADJUSTMENT, CLIP_COMPOUND, CLIP_MULTICAM, CLIP_SUBTITLE];
         let mut bad = vec![];
         for (neutral, contrast, inactive) in [(false, false, false), (true, false, false), (false, true, false), (true, true, false), (false, false, true), (true, true, true)] {
-            let t = Theme::get(ThemeOpts { neutral, contrast, inactive });
+            let t = Theme::get(ThemeOpts { neutral, contrast, inactive, light: false });
             let grounds: Vec<(String, Color, bool)> = heads.iter().enumerate().map(|(i, h)| (format!("head {i}"), h.head, false)).chain([("held".to_string(), t.sel_fill, true)]).collect();
             for (name, head, held) in grounds {
                 for open in [false, true] {

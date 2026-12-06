@@ -34,7 +34,7 @@ pub fn heavy(c: pn_model::plug::kernel::Cost, pixels: f64) -> f64 {
 }
 
 type Made = Result<Arc<Vec<ComputePso>>, String>;
-static KERNELS: OnceLock<Mutex<HashMap<u64, Made>>> = OnceLock::new();
+static KERNELS: pn_gpu::Kept<Mutex<HashMap<u64, Made>>> = pn_gpu::Kept::new();
 fn made() -> &'static Mutex<HashMap<u64, Made>> {
     KERNELS.get_or_init(Default::default)
 }

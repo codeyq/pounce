@@ -647,6 +647,81 @@ fn detail_comes_back_without_ringing() {
     println!("NOISE {:.2} protected {:.2}", noise(0.0), noise(100.0));
     assert!(noise(100.0) < 1.15 && noise(0.0) > 1.6, "{} {}", noise(0.0), noise(100.0));
 }
+/// fx-sharpen-ml: the network brings more detail back than the series, with no more rings than are allowed, of an edge and of a picture that a lens left soft or that was
+/// enlarged; half of it is in between; what is even stays.
+#[test]
+fn the_network_brings_back_more_than_the_series() {
+    let project = tried();
+    let run = |f: &FrameRef, v: serde_json::Value| {
+        let mut s = Setup::new(W, H);
+        s.clip.fx = vec![effect("detail_recovery", v)];
+        s.p.networks.extend(project.clone().map(|n| ("detail".to_string(), n)));
+        let (p, q) = s.build();
+        let f = f.clone();
+        render_at(&p, &q, Time::ZERO, &opts(W, H), &move |_: &Need| Some(f.clone()))
+    };
+    let edge = |s: f64| {
+        paint(move |x, _| {
+            let t = (x - 320.2) / (s * 2f64.sqrt());
+            let z = 1.0 / (1.0 + 0.3275911 * t.abs());
+            let erf = 1.0 - (((((1.061405429 * z - 1.453152027) * z) + 1.421413741) * z - 0.284496736) * z + 0.254829592) * z * (-t * t).exp();
+            grey(code(0.1 + 0.4 * (0.5 + 0.5 * erf * t.signum())))
+        })
+    };
+    for (mode, s, radius) in [("soft_focus", 1.2f64, 7.2), ("soft_focus", 2.0, 12.0), ("soft_focus", 3.0, 18.0), ("upscaled", 1.4, 10.0)] {
+        let f = edge(s);
+        let of = |v: serde_json::Value| { let mut w = json!({"mode": mode, "radius": radius, "amount": 100, "overshoot": 8, "noise_protect": 0}); w.as_object_mut().unwrap().extend(v.as_object().unwrap().clone()); mtf50(&run(&f, w)) };
+        let ((m0, _), (m1, r1), (m2, r2), (m3, _)) = (mtf50(&plain(&f)), of(json!({})), of(json!({"method": "network"})), of(json!({"method": "network", "amount": 50})));
+        println!("DETAIL {mode} {s}: MTF50 {m0:.4} -> {m1:.4} ({:.2}), the network {m2:.4} ({:.2}), half of it {m3:.4}; rings {r1:.3} and {r2:.3}", m1 / m0, m2 / m0);
+        assert!(m2 > 1.3 * m1 && m2 > 1.8 * m0 && r2 < 0.1, "{mode} {s}: {m0} {m1} {m2}, rings {r2}");
+        assert!(m3 > m0 * 1.08 && m3 < m2, "{mode} {s}: half of it {m3}");
+    }
+    // a picture: how near it comes to the sharp one
+    let sharp = scene(Scene::Vista, W as usize * 2, H as usize * 2).box_down(2);
+    for s in [0.8f32, 1.2, 1.8, 2.6] {
+        let r = (3.0 * s).ceil() as i64;
+        let k: Vec<f64> = (-r..=r).map(|i| (-((i * i) as f64) / (2.0 * (s * s) as f64)).exp()).collect();
+        let sum: f64 = k.iter().sum();
+        let pass = |p: &Pic, dx: i64, dy: i64| Pic::from_fn(p.w, p.h, |_, _, i, j| {
+            let mut a = [0.0f64; 3];
+            for (n, w) in k.iter().enumerate() {
+                let d = n as i64 - r;
+                let c = p.at((i as i64 + d * dx).clamp(0, p.w as i64 - 1) as usize, (j as i64 + d * dy).clamp(0, p.h as i64 - 1) as usize);
+                (0..3).for_each(|q| a[q] += c[q] as f64 * w / sum)
+            }
+            [a[0] as f32, a[1] as f32, a[2] as f32, 1.0]
+        });
+        let light = Pic { px: sharp.px.iter().map(|c| [0, 1, 2, 3].map(|k| if k < 3 { lin(c[k]) as f32 } else { 1.0 })).collect(), ..sharp.clone() };
+        let soft = pass(&pass(&light, 1, 0), 0, 1);
+        let soft = Pic { px: soft.px.iter().map(|c| [0, 1, 2, 3].map(|k| if k < 3 { code(c[k] as f64) as f32 } else { 1.0 })).collect(), ..soft };
+        let f = frame(&soft);
+        let d = |v: serde_json::Value| psnr(&run(&f, v).crop(20, 20, W as usize - 40, H as usize - 40), &sharp.crop(20, 20, W as usize - 40, H as usize - 40));
+        let of = |m: &str| d(json!({"radius": s * 6.0, "amount": 100, "overshoot": 8, "noise_protect": 0, "method": m}));
+        let (was, a, b) = (d(json!({"amount": 0})), of("series"), of("network"));
+        println!("PICTURE {s}: {was:.2} dB, the series {a:.2}, the network {b:.2}");
+        assert!(b > a + 0.4 && b > was + 2.0, "{s}: {was} {a} {b}");
+    }
+    // what is even stays what it is, and rings are no further than is allowed
+    let even = frame(&Pic::flat(W as usize, H as usize, [0.4, 0.5, 0.3, 1.0]));
+    let v = json!({"radius": 9, "amount": 100, "noise_protect": 0, "method": "network"});
+    assert!(max_diff(&run(&even, v.clone()), &plain(&even)) < 0.004, "{}", max_diff(&run(&even, v), &plain(&even)));
+    let f = edge(1.4);
+    let ring = |over: i64| mtf50(&run(&f, json!({"mode": "upscaled", "radius": 10, "amount": 100, "overshoot": over, "noise_protect": 0, "method": "network"}))).1;
+    assert!(ring(0) < 0.02 && ring(8) < 0.1, "{} {}", ring(0), ring(8));
+}
+/// A network that is being taught (`POUNCE_TRY_DETAIL`: its numbers as floats), in place of Pounce's own.
+fn tried() -> Option<Network> {
+    use pn_vision::nets::{self, For, Package};
+    let f = std::fs::read(std::env::var_os("POUNCE_TRY_DETAIL")?).ok()?;
+    let numbers: Vec<u8> = f.as_chunks::<4>().0.iter().flat_map(|b| half::f16::from_f32(f32::from_le_bytes(*b)).to_le_bytes()).collect();
+    let mut p = Package { numbers, ..nets::own(For::Detail) };
+    (p.manifest.id, p.manifest.sha256) = ("tried.detail".into(), nets::sha256(&p.numbers));
+    let file = std::env::temp_dir().join(format!("tried-detail-{}.{}", std::process::id(), nets::ENDING));
+    std::fs::write(&file, p.write().unwrap()).unwrap();
+    nets::install(&file, false).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    Some(Network { id: p.manifest.id, name: "tried".into(), sha256: p.manifest.sha256 })
+}
 /// What passes by while the shutter is open: nearer to the sharp picture than what was recorded.
 #[test]
 fn motion_blur_is_taken_back() {

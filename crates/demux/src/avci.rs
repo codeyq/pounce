@@ -162,7 +162,13 @@ pub fn config(v: &VideoDesc, nals: &[&[u8]], size: u32) -> Vec<u8> {
     if !kinds().any(|k| matches!(k, 1 | 5)) || kinds().any(|k| matches!(k, 7 | 8)) || size < 50_000 {
         return vec![];
     }
-    let Some(c) = CLASSES.iter().find(|c| (c.w, c.h) == (v.coded_w, if v.coded_h == 1088 { 1080 } else { v.coded_h }) && c.fields == (v.interlaced && c.h == 1080)) else { return vec![] };
+    // a picture has as many bytes as its class and its rate say (232,448 and 472,064 of class 50 and 100 at 29.97): some files say 1920 of both
+    let w = match v.coded_w {
+        1920 if size < 350_000 => 1440,
+        1280 if size < 160_000 => 960,
+        w => w,
+    };
+    let Some(c) = CLASSES.iter().find(|c| (c.w, c.h) == (w, if v.coded_h == 1088 { 1080 } else { v.coded_h }) && c.fields == (v.interlaced && c.h == 1080)) else { return vec![] };
     // class 200 has twice the bytes of 100 (417,083 for a picture at 29.97) and a higher level
     let most = c.w >= 1280 && size as f64 / (c.w * c.h) as f64 > 0.4 && c.h == 1080;
     codec::make_avcc(&[&c.sps(if most { 50 } else { c.level })], &[&c.pps()])
@@ -182,6 +188,8 @@ mod tests {
         let v = VideoDesc { coded_w: 1920, coded_h: 1080, ..Default::default() };
         let slice: &[u8] = &[0x65, 0x88, 0x80];
         assert!(config(&v, &[&[9, 16], slice], 560_000).len() > 60);
+        // half the bytes: class 50, whatever the file says of its width
+        assert_eq!(codec::avcc_nals(&config(&VideoDesc { interlaced: true, ..v.clone() }, &[slice], 232_448)).iter().find_map(|n| codec::avc_sps(n)).map(|s| (s.w, s.frame_mbs_only)), Some((1440, false)));
         // class 200 has another level, and is known by its size
         let level = |size: u32| config(&v, &[slice], size)[3];
         assert_eq!((level(400_000), level(560_000), level(1_100_000)), (41, 41, 50));

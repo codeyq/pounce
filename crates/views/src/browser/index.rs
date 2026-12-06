@@ -303,7 +303,7 @@ impl Index {
         let args = |how: &[bool; 3], find: &str, with: &str| json!({"op": "replace", "find": find, "with": with, "case": how[0], "whole": how[1], "regex": how[2]});
         let key = {
             let mut h = StableHasher::default();
-            (&self.search, &self.with, self.how, Arc::as_ptr(q) as usize).hash(&mut h);
+            (&self.search, &self.with, self.how, crate::number::number(q)).hash(&mut h);
             h.finish()
         };
         if self.count.as_ref().is_none_or(|c| c.0 != key) {
@@ -343,7 +343,7 @@ impl Index {
     }
     fn rows(&mut self, q: &SequenceRef, p: &ProjectRef, pace: (f32, f32)) -> Arc<Vec<Obj>> {
         let mut h = StableHasher::default();
-        (Arc::as_ptr(q) as usize, Arc::as_ptr(p) as usize, q.id, self.what, self.only, self.hue, &self.search, &self.sort, self.replacing.then_some(self.how), pace.0.to_bits(), pace.1.to_bits()).hash(&mut h);
+        (crate::number::number(q), crate::number::number(p), q.id, self.what, self.only, self.hue, &self.search, &self.sort, self.replacing.then_some(self.how), pace.0.to_bits(), pace.1.to_bits()).hash(&mut h);
         let key = h.finish();
         if let Some((k, v)) = &self.list {
             if *k == key {
@@ -545,7 +545,7 @@ fn cell(ui: &mut Ui, s: &Session, q: &SequenceRef, o: &Obj, i: usize, col: &str,
     match col {
         "name" => {
             let mut c = r;
-            if let Some(k) = super::card::label_color(label) {
+            if let Some(k) = super::card::label_color(ui.theme, label) {
                 let b = c.cut_l(6.0);
                 ui.draw.rrect(rect(b.x, b.cy() - 3.0, 6.0, 6.0), 1.0, k);
                 c.cut_l(4.0);

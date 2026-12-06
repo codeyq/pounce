@@ -13,6 +13,7 @@ use pn_gpu::DisplayCodes;
 use pn_ui::core::Display;
 use pn_ui::i18n::{Entry, pick, trf};
 use pn_ui::prelude::*;
+use pn_base::FrameRate;
 use std::sync::Arc;
 
 pub const STRINGS: &[Entry] = &[
@@ -21,6 +22,7 @@ pub const STRINGS: &[Entry] = &[
     ("displays.gone", "{name} is no longer connected", "{name} 已断开"),
     ("displays.full_screen", "Full screen", "全屏"),
     ("displays.levels", "Levels on {name}", "{name} 的信号范围"),
+    ("displays.match", "Refresh rate of {name} matches the timeline", "{name} 的刷新率匹配时间线"),
     ("displays.as_others", "Automatic ({what})", "自动（{what}）"),
 ];
 /// Panels of the second window. The main window may show the same ones at the same time: each has its own scroll positions and painters.
@@ -135,6 +137,7 @@ pub fn update(ui: &mut Ui, s: &mut Session) {
     if s.prefs.displays.len() != s.win.displays.len() || s.prefs.displays.iter().zip(&s.win.displays).any(|(a, d)| a.0 != d.name || a.1 != key(d)) {
         s.prefs.displays = s.win.displays.iter().map(|d| (d.name.clone(), key(d))).collect();
     }
+    match_rates(ui, s);
     let open = if s.open { Ok(()) } else { Err(tr("view.no_project").text) };
     ui.cmds.enable("window.second", open);
     ui.cmds.set_on("window.second", s.win.second.is_some());
@@ -144,6 +147,25 @@ pub fn update(ui: &mut Ui, s: &mut Session) {
     ui.cmds.enable("viewer.feed", if v.is_empty() { Err(tr("displays.one").text) } else { open });
     let on = v.iter().any(|d| feed_on(ui, d));
     ui.cmds.set_on("viewer.feed", on);
+}
+/// Displays with the picture whose menu says so go at a multiple of the timeline's rate, and as they were when it ends.
+fn match_rates(ui: &mut Ui, s: &mut Session) {
+    if s.win.rates.is_empty() && s.prefs.monitor_rate == 0 && s.prefs.monitor_rate_of.is_empty() {
+        return;
+    }
+    let rate = s.seq().filter(|_| s.open).map(|q| q.rate);
+    let on = |d: &Display| feed_on(ui, d) && s.prefs.matches_rate(&key(d));
+    let want: Vec<(u32, FrameRate)> = rate.map_or(vec![], |r| others(s).iter().filter(|d| on(d)).map(|d| (d.id, r)).collect());
+    if want == s.win.rates {
+        return;
+    }
+    for (id, _) in s.win.rates.iter().filter(|w| !want.iter().any(|x| x.0 == w.0)) {
+        ui.plat.match_rate(*id, None)
+    }
+    for (id, r) in want.iter().filter(|w| !s.win.rates.contains(w)) {
+        ui.plat.match_rate(*id, Some(r.fps()))
+    }
+    s.win.rates = want
 }
 /// Menu of the button in the top bar: the window, and the picture on each display.
 pub fn menu(ui: &mut Ui, s: &mut Session, o: &Response) {
@@ -162,6 +184,7 @@ pub fn menu(ui: &mut Ui, s: &mut Session, o: &Response) {
                 l = l.item(&format!("levels.{i}.{id}"), pick(en, zh)).checked(own as usize == k);
             }
             m = m.sub(trf("displays.levels", &[("name", &d.name)]), l);
+            m = m.item(&format!("rate.{i}"), trf("displays.match", &[("name", &d.name)])).checked(s.prefs.matches_rate(&key(d)));
         }
         if v.is_empty() {
             m = m.cmd("viewer.feed");
@@ -171,6 +194,13 @@ pub fn menu(ui: &mut Ui, s: &mut Session, o: &Response) {
     let Some(p) = chosen else { return };
     if let Some((d, on)) = p.strip_prefix("feed.").and_then(|i| i.parse::<usize>().ok()).and_then(|i| v.get(i)) {
         set_feed(ui, d, !on);
+    }
+    if let Some((d, _)) = p.strip_prefix("rate.").and_then(|i| i.parse::<usize>().ok()).and_then(|i| v.get(i)) {
+        let (mut p, to) = (s.prefs.clone(), if s.prefs.matches_rate(&key(d)) { "keep" } else { "match" });
+        match p.set("monitor_rate", &serde_json::json!({key(d): to})) {
+            Ok(()) => s.set_prefs(p),
+            Err(e) => s.refused(ui, "prefs", None, &e),
+        }
     }
     if let Some((i, l)) = p.strip_prefix("levels.").and_then(|p| p.split_once('.')) {
         let Some((d, _)) = i.parse::<usize>().ok().and_then(|i| v.get(i)) else { return };

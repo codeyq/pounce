@@ -125,6 +125,8 @@ pub struct SectionOut {
     /// Modified dot or `R`.
     pub reset: bool,
     pub more: bool,
+    /// Its tool was pressed.
+    pub tool: bool,
     pub resp: Response,
 }
 /// Section header of an inspector (C-25). A section is an object: click selects it as the subject, `D` and `R` act on it, dragging
@@ -140,6 +142,7 @@ pub struct Section<'a> {
     depth: u8,
     icon: &'a str,
     note: &'a str,
+    tool: Option<(&'a str, Caption<'a>, bool)>,
 }
 impl<'a> Section<'a> {
     pub fn new(cap: impl Into<Caption<'a>>) -> Self {
@@ -154,6 +157,7 @@ impl<'a> Section<'a> {
             depth: 0,
             icon: "",
             note: "",
+            tool: None,
         }
     }
     /// Key under which the open state is kept; default is the place of the section (which differs between pages).
@@ -173,6 +177,11 @@ impl<'a> Section<'a> {
     }
     pub fn icon(mut self, i: &'a str) -> Self {
         self.icon = i;
+        self
+    }
+    /// What the section has to work with in the picture, as a button beside its title: icon, name, whether it is in the hand.
+    pub fn tool(mut self, icon: &'a str, name: impl Into<Caption<'a>>, on: bool) -> Self {
+        self.tool = Some((icon, name.into(), on));
         self
     }
     /// Secondary text at the right.
@@ -218,7 +227,7 @@ impl<'a> Section<'a> {
             ui.subject_at(r);
             ui.draw.slit(vec2(r.x + 4.2, r.cy()), 2.5, 12.0, t.accent, None);
         }
-        let mut out = SectionOut { open, toggled: false, reset: false, more: false, resp: o };
+        let mut out = SectionOut { open, toggled: false, reset: false, more: false, tool: false, resp: o };
         if (o.pressed || o.right_clicked) && !self.addr.is_empty() {
             ui.choose_subject(self.addr);
         }
@@ -273,6 +282,11 @@ impl<'a> Section<'a> {
         if self.more {
             let b = rr.cut_r(20.0).centered(20.0, 20.0);
             out.more = IconButton::new("more", Caption::keyed("more", tr("ui.more").text)).small().at(b).show(ui).clicked;
+        }
+        if let Some((icon, name, on)) = self.tool {
+            let b = rr.cut_r(22.0).centered(22.0, 22.0);
+            out.tool = IconButton::new(icon, name).small().on(on).at(b).show(ui).clicked;
+            rr.cut_r(2.0);
         }
         if self.modified {
             let b = rr.cut_r(20.0);

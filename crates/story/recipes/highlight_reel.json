@@ -1,5 +1,5 @@
 {
-  "recipe": 1, "id": "highlight_reel", "version": "1.0", "author": "Pounce",
+  "recipe": 2, "id": "highlight_reel", "version": "1.0", "author": "Pounce",
   "name": {"en": "Highlights of long footage", "zh": "长素材精华"},
   "about": {"en": "Finds the moments of long footage that stand out in sound, movement, faces and words, and cuts them together in their order with a marker that says why.", "zh": "从长素材中找出声音、运动、人脸、台词上突出的时刻，按时间顺序剪成精华，并用标记说明理由。"},
   "params": [

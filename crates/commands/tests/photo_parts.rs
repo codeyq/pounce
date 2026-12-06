@@ -1,5 +1,8 @@
 //! Parts of a photo that are changed by themselves, alone and in a set, and what is repaired in it.
 mod cutting;
+#[path = "../../vision/tests/common/people.rs"]
+#[allow(dead_code)]
+mod people;
 use cutting::*;
 use pn_media::{Image, ImageFormat};
 use serde_json::{Value, json};
@@ -37,6 +40,8 @@ impl Desk {
     }
     fn out(&self) -> Vec<Image> {
         let o = self.photo(json!({"op": "export", "album": "A", "folder": self.f.dir.join("out"), "format": "png", "space": "srgb", "metadata": "none", "overwrite": true}));
+        // (it is a job of the render queue: it is taken out again, so that the project and its history are as they were)
+        self.f.undo();
         o["photos"].as_array().unwrap().iter().map(|p| pn_media::load_image(Path::new(p["path"].as_str().unwrap())).unwrap()).collect()
     }
 }
@@ -273,6 +278,120 @@ fn what_is_removed_goes_on_as_its_surroundings_do() {
         assert!(here > there * 0.6, "soft at {y}: {here} against {there}")
     }
 }
+/// A wall above, a lawn below: what stood before both is gone, and the edge between them goes on.
+fn yard(x: f32, y: f32) -> [f32; 3] {
+    let n = ((x * 300.0).sin() * (y * 220.0).cos() + (x * 117.0 + y * 91.0).sin()) * 0.5;
+    // (the ground rises a little, and the light falls off to one side)
+    let k = 1.0 - 0.15 * x;
+    if y < 0.55 { [0.62 * k, 0.54 * k, 0.46 * k].map(|v| v + if (y * 400.0) as i32 % 20 < 2 { -0.1 } else { 0.012 * n }) } else { [0.26 * k + 0.05 * n, 0.45 * k + 0.06 * n, 0.14 * k + 0.02 * n] }
+}
+#[test]
+fn the_edge_behind_a_thing_goes_on() {
+    let thing = |x: f32, y: f32| (0.42..0.58).contains(&x) && (0.42..0.68).contains(&y);
+    let d = desk("yard", 1, &move |_, x, y| if thing(x, y) { [0.85, 0.1, 0.12] } else { yard(x, y) });
+    d.photo(json!({"op": "repair", "ids": [d.clips[0]], "points": [[0.45, 0.46], [0.55, 0.46], [0.55, 0.55], [0.45, 0.55], [0.45, 0.64], [0.55, 0.64]], "radius": 0.075, "soft": 0.1}));
+    let now = d.out().swap_remove(0);
+    for x in [0.44, 0.5, 0.56] {
+        // the mean colour of what is above and below the edge, close to it: neither is tinted by the other, nor by what is gone
+        for (y, what) in [(0.46, "wall"), (0.525, "wall at the edge"), (0.575, "lawn at the edge"), (0.65, "lawn")] {
+            let (mut s, mut n) = ([0f32; 3], 0.0);
+            for j in -6..=6 {
+                for i in -14..=14 {
+                    let (u, v) = (x + i as f32 / 600.0, y + j as f32 / 400.0);
+                    let (a, b) = (at(&now, u, v), yard(u, v));
+                    (0..3).for_each(|k| s[k] += a[k] - b[k]);
+                    n += 1.0
+                }
+            }
+            let e = s.map(|v| (v / n).abs()).into_iter().fold(0.0, f32::max);
+            assert!(e < 0.05, "{what} at {x}: {e}")
+        }
+    }
+    // another result is made from elsewhere
+    let of = |d: &Desk| {
+        let p = d.f.app.project();
+        let id: u64 = d.clips[0].trim_start_matches("clip:").parse().unwrap();
+        let c = p.sequences.values().find_map(|s| s.clip(id).cloned()).unwrap();
+        let s = pn_commands::tools::photo_repair::of(&c).remove(0);
+        let (p, v) = (s.patches.clone().unwrap(), s.patches.unwrap().ways());
+        let far = |w: [i16; 2]| [0, 1].map(|k| w[k] as f32 / p.part.max(1) as f32 * (p.area[k + 2] - p.area[k]) / [p.w, p.h][k] as f32);
+        v.into_iter().map(|w| w.map(far)).collect::<Vec<_>>()
+    };
+    let was = of(&d);
+    d.photo(json!({"op": "repair", "ids": [d.clips[0]], "spot": 1, "again": true}));
+    let now = of(&d);
+    let moved = was.iter().zip(&now).filter(|(a, b)| a.zip(**b).is_some_and(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 0.03)).count() as f32 / was.iter().flatten().count() as f32;
+    assert!(moved > 0.7, "only {moved} of it comes from elsewhere");
+    // nothing stands out on a lawn
+    let e = d.f.no("photo", json!({"op": "repair", "ids": [d.clips[0]], "points": [[0.2, 0.8]], "radius": 0.03, "whole": true}));
+    assert!(e.contains("stands out"), "{e}");
+}
+/// A stroke over a good part of somebody takes all of them, unless it is said that only that part is meant.
+#[test]
+fn a_stroke_is_a_hint() {
+    let (w, h) = (1440u32, 1080u32);
+    let (head, size) = ([0.5, 0.36], 0.11);
+    let p = people::portrait(w, h, &[people::Place { who: people::Person::cast(1), head, size }], 1.0);
+    let d = desk("hint", 1, GREY);
+    let f = d.f.dir.join("somebody.png");
+    let px = p.bgra.chunks(4).map(|c| [c[2], c[1], c[0]].map(|v| v as f32 / 255.0)).map(|c| [c[0], c[1], c[2], 1.0]).collect();
+    pn_media::save_image(&f, &Image { w, h, px, color_space: "srgb".into() }, ImageFormat::Png8, 1.0).unwrap();
+    let m = d.f.call("media_import", json!({"paths": [f]}))["imported"][0]["id"].clone();
+    let c = d.photo(json!({"op": "album", "name": "B", "ids": [m]}))["added"][0]["clip"].clone();
+    let stroke = [[0.46, 0.40], [0.46, 0.66], [0.54, 0.66], [0.54, 0.40]];
+    let s = pn_vision::heal::Spot { points: stroke.map(|q| q.map(|v| v as f32)).to_vec(), radius: 0.09, ..Default::default() };
+    let pn_vision::heal::Thing { mask: who, under: covered, .. } = pn_vision::heal::thing(&p, &s, None).unwrap().expect("somebody");
+    println!("{covered} of them is under the stroke");
+    assert!((0.32..0.58).contains(&covered), "{covered}");
+    let out = || { let o = d.photo(json!({"op": "export", "ids": [c], "folder": d.f.dir.join("hint"), "format": "png", "space": "srgb", "metadata": "none", "overwrite": true})); d.f.undo(); pn_media::load_image(Path::new(o["photos"][0]["path"].as_str().unwrap())).unwrap() };
+    let was = out();
+    // what of them is well outside of the stroke
+    let line = |q: [f32; 2]| stroke.windows(2).map(|s| { let (a, b) = (s[0].map(|v| v as f32), s[1].map(|v| v as f32)); let k = (((q[0] - a[0]) * (b[0] - a[0]) * 1.78 + (q[1] - a[1]) * (b[1] - a[1])) / ((b[0] - a[0]).powi(2) * 1.78 + (b[1] - a[1]).powi(2)).max(1e-9)).clamp(0.0, 1.0); ((q[0] - a[0] - k * (b[0] - a[0])) * 1.333).hypot(q[1] - a[1] - k * (b[1] - a[1])) }).fold(f32::MAX, f32::min);
+    let rest: Vec<[f32; 2]> = (0..60 * 60).map(|i| [((i % 60) as f32 + 0.5) / 60.0, ((i / 60) as f32 + 0.5) / 60.0]).filter(|q| who.at(*q) > 0.95 && line(*q) > 0.15).collect();
+    assert!(rest.len() > 20, "{}", rest.len());
+    for (whole, all) in [(None, true), (Some(false), false)] {
+        let mut a = json!({"op": "repair", "ids": [c], "points": stroke, "radius": 0.09});
+        if let Some(v) = whole {
+            a["whole"] = json!(v)
+        }
+        d.photo(a);
+        let now = out();
+        let gone = rest.iter().filter(|q| { let (a, b) = (at(&was, q[0], q[1]), at(&now, q[0], q[1])); (0..3).any(|k| (a[k] - b[k]).abs() > 0.05) }).count() as f32 / rest.len() as f32;
+        println!("{whole:?}: {gone} of what is beside the stroke has changed");
+        assert!((gone > 0.8) == all && (gone < 0.2) != all, "{whole:?}: {gone}");
+        d.f.undo()
+    }
+}
+/// Twice as much is twice as far.
+#[test]
+fn a_mask_can_do_more_than_all_of_it() {
+    let d = desk("more", 1, GREY);
+    let (was, all) = ends(&d);
+    d.photo(json!({"op": "edit", "ids": [d.clips[0]], "alone": true, "values": {"exposure": 2.0 * UP}}));
+    let twice = d.out().swap_remove(0);
+    d.photo(json!({"op": "edit", "ids": [d.clips[0]], "alone": true, "values": {"exposure": 0}}));
+    let m = d.photo(json!({"op": "mask", "ids": [d.clips[0]], "part": "radial", "points": [[0.5, 0.5], [0.7, 0.8]], "soft": 0.05, "values": {"exposure": UP}, "amount": 200}));
+    let now = d.out().swap_remove(0);
+    let (a, b) = (at(&now, 0.5, 0.5)[1], at(&twice, 0.5, 0.5)[1]);
+    assert!(b > at(&all, 0.5, 0.5)[1] + 0.05 && (a - b).abs() < 0.03, "{a}, not {b}");
+    near(share(&was, &all, &now, 0.9, 0.5), 0.0, "beside it");
+    assert_eq!(d.photo(json!({"op": "get", "ids": [d.clips[0]]}))["photos"][0]["masks"][0]["amount"], 200.0, "{m}");
+    let e = d.f.no("photo", json!({"op": "mask", "ids": [d.clips[0]], "mask": m["mask"], "amount": 201}));
+    assert!(e.contains("0 to 200"), "{e}");
+}
+#[test]
+fn a_stroke_keeps_to_the_edge_of_what_it_is_over() {
+    let two = |x: f32| if x < 0.5 { [0.3, 0.42, 0.6] } else { [0.55, 0.45, 0.25] };
+    let d = desk("edges", 1, &move |_, x, _| two(x));
+    let was = d.out().swap_remove(0);
+    for edges in [false, true] {
+        let m = d.photo(json!({"op": "mask", "ids": [d.clips[0]], "part": "brush", "points": [[0.46, 0.3], [0.46, 0.7]], "radius": 0.1, "soft": 0, "to_edges": edges, "values": {"exposure": UP}}));
+        let now = d.out().swap_remove(0);
+        let moved = |x: f32| (at(&now, x, 0.5)[1] - at(&was, x, 0.5)[1]).abs() > 0.05;
+        assert_eq!([0.41, 0.48, 0.515, 0.6].map(moved), [true, true, !edges, false], "to_edges {edges}");
+        d.f.call("grade_node", json!({"op": "remove", "node": m["mask"], "timeline": "A"}));
+    }
+}
 #[test]
 fn a_red_eye_becomes_dark() {
     let d = desk("red", 1, &|_, x, y| if in_spot(x, y, [0.5, 0.5], 0.02) { [0.75, 0.12, 0.1] } else { [0.5, 0.45, 0.4] });
@@ -352,4 +471,48 @@ fn the_sky_of_a_set_is_found_in_each_photo() {
         assert!(moved(h - 0.06) > 0.1, "photo {i}, above its horizon: {}", moved(h - 0.06));
         assert!(moved(h + 0.06) < 0.03, "photo {i}, below it: {}", moved(h + 0.06));
     }
+}
+/// It is told in how many photos of a set a part was found, and which have none of it.
+#[test]
+fn a_set_says_where_a_part_was_not_found() {
+    let d = desk("told", 3, &|i, x, y| {
+        let n = ((x * 91.7).sin() * (y * 73.1).cos() + (x * 37.0 + y * 211.0).sin() * 0.6) * 0.08;
+        if y < 0.5 && i != 1 { [0.28 + 0.8 * y, 0.48 + 0.64 * y, 0.86 + 0.12 * y] } else { [0.2 + n, 0.27 + n, 0.1 + n * 0.5] }
+    });
+    d.set();
+    let m = d.photo(json!({"op": "mask", "ids": [d.clips[0]], "part": "sky", "values": {"exposure": -1.0}}));
+    let told = d.photo(json!({"op": "get", "ids": [d.clips[0]]}))["photos"][0]["masks"][0].clone();
+    assert_eq!((&told["found_in"], &told["not_in"]), (&json!(2), &json!([d.clips[1]])), "{told} {m}");
+    // of what is drawn nothing is told
+    d.photo(json!({"op": "mask", "ids": [d.clips[0]], "part": "radial"}));
+    let told = d.photo(json!({"op": "get", "ids": [d.clips[0]]}))["photos"][0]["masks"][1].clone();
+    assert!(told.get("found_in").is_none(), "{told}")
+}
+/// What a photo has as a whole a part can have by itself: in each photo of a set, and beside the part nothing changes.
+#[test]
+fn texture_and_the_like_stay_inside_of_a_part() {
+    let d = desk("inside", 2, &|i, x, y| {
+        let g = 0.38 + 0.06 * ((x * 500.0).sin() * (y * 330.0).sin()) + 0.1 * (x * 17.0 + i as f32).sin() + 0.05 * (y * 60.0).cos();
+        [g, g * 0.96, g * 0.9]
+    });
+    d.set();
+    let was = d.out();
+    let mut bad = vec![];
+    for (k, v) in [("texture", -90), ("clarity", 90), ("dehaze", 70), ("grain", 90), ("sharpening", 100), ("nr_luma", 100)] {
+        d.photo(json!({"op": "mask", "ids": [d.clips[0]], "part": "linear", "points": [[0.45, 0.5], [0.55, 0.5]], "values": {k: v}}));
+        for (i, (a, b)) in was.iter().zip(&d.out()).enumerate() {
+            // where the part is whole, and well behind its end
+            let most = |from: f32, to: f32| a.px.iter().zip(&b.px).enumerate().filter(|(n, _)| (from..to).contains(&((n % W) as f32 / W as f32))).map(|(_, (a, b))| (a[1] - b[1]).abs()).fold(0.0, f32::max);
+            let (within, beside) = (most(0.05, 0.4), most(0.62, 1.0));
+            println!("{k}, photo {i}: {within:.4} within, {beside:.4} beside");
+            if within < 0.012 || beside > 0.001 {
+                bad.push(format!("{k}, photo {i}: {within:.4} within, {beside:.4} beside"))
+            }
+        }
+        d.f.undo();
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+    // what is of the edges of a photo no part has
+    let e = d.f.app.call(&pn_commands::Ctx::none(), "photo", json!({"op": "mask", "ids": [d.clips[0]], "part": "linear", "values": {"vignette": 50}}));
+    assert!(format!("{:#}", e.err().unwrap()).contains("a mask has no 'vignette'"));
 }

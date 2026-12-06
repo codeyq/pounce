@@ -67,6 +67,10 @@ pub(super) fn level_text(v: f32, digits: usize) -> String {
 pub const METER: f32 = 46.0;
 /// Transfer graph, at most 1.6:1, with its gain-reduction meter in `r`; handles report through `p`.
 pub fn graph(ui: &mut Ui, r: Rect, u: Unit, p: &mut Params, on: bool, l: Option<&Levels>) {
+    // (signals are judged here)
+    ui.picture_well(r, |ui| graph_drawn(ui, r, u, p, on, l))
+}
+fn graph_drawn(ui: &mut Ui, r: Rect, u: Unit, p: &mut Params, on: bool, l: Option<&Levels>) {
     let t = ui.theme;
     let hair = ui.draw.hair();
     let g = rect(r.x, r.y, (r.w - METER).min(r.h * 1.6).floor(), r.h);
@@ -244,6 +248,10 @@ pub fn meter(ui: &mut Ui, r: Rect, gr: f32, held: f32) {
 }
 /// Gain of the last five seconds and the name of the source.
 pub fn ducking(ui: &mut Ui, r: Rect, l: Option<&Levels>, source: &str, p: &mut Params) {
+    // (signals are judged here)
+    ui.picture_well(r, |ui| ducking_drawn(ui, r, l, source, p))
+}
+fn ducking_drawn(ui: &mut Ui, r: Rect, l: Option<&Levels>, source: &str, p: &mut Params) {
     let t = ui.theme;
     let amount = p.v("duck_amount")[0];
     let g = rect(r.x, r.y, r.w - 30.0, r.h);

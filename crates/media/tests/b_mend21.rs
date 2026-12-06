@@ -30,7 +30,7 @@ fn coded(f: &Path) -> Vec<Vec<u8>> {
 }
 /// What another program sees, decoding strictly: a hash of every picture. None: it complains.
 fn seen(f: &Path) -> Option<Vec<String>> {
-    let o = Command::new("ffmpeg").args(["-v", "warning", "-threads", "1", "-xerror", "-err_detect", "explode", "-i"]).arg(f).args(["-map", "0:v:0", "-f", "framemd5", "-"]).output().unwrap();
+    let o = Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "warning", "-threads", "1", "-xerror", "-err_detect", "explode", "-i"]).arg(f).args(["-map", "0:v:0", "-f", "framemd5", "-"]).output().unwrap();
     let said = String::from_utf8_lossy(&o.stderr).to_string();
     if !o.status.success() || !said.trim().is_empty() {
         eprintln!("{}: {said}", f.display());

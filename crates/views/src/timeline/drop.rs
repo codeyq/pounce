@@ -591,7 +591,7 @@ impl Drops {
                             lanes.insert(tk.id);
                             if let Some(ln) = g.lane_of(tk.id) {
                                 ui.draw.push_clip(g.part(ln.kind));
-                                ui.draw.rect(g.span(ln.r, o.start.max(a), o.end().min(e)), Color::black(0.75));
+                                ui.draw.rect(g.span(ln.r, o.start.max(a), o.end().min(e)), veil(0.75));
                                 ui.draw.pop_clip();
                             }
                         }

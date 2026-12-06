@@ -102,6 +102,8 @@ pub struct Renderer {
     emoji: Option<(u32, Tex)>,
     dummy: Tex,
     gpu_us: Arc<AtomicU64>,
+    /// Of which the textures are (`lost::lives`).
+    life: u32,
 }
 /// The renderer of a window that is about to be made, with its pipelines for both formats of drawables.
 static AHEAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
@@ -126,7 +128,8 @@ impl Renderer {
     }
     fn made() -> Result<Renderer> {
         let lib = gpu().compile("ui", &format!("{PRELUDE}\n{UI}"))?;
-        Ok(Renderer { lib, mask: None, emoji: None, dummy: gpu().main.texture_from(1, 1, fmt::RGBA8, &[0; 4]), gpu_us: Arc::default() })
+        let life = pn_gpu::lost::lives();
+        Ok(Renderer { lib, mask: None, emoji: None, dummy: gpu().main.texture_from(1, 1, fmt::RGBA8, &[0; 4]), gpu_us: Arc::default(), life })
     }
     fn pso(&self, f: Fmt) -> Result<RenderPso> {
         gpu().render_pipeline(&self.lib, &PipelineDesc { vs: "ui_vs", fs: "ui_fs", color: &[f], blend: Blend::Premul, constants: &[] })
@@ -169,6 +172,11 @@ impl Renderer {
     /// Encode a finished painter frame into `target`.
     pub fn encode(&mut self, cmd: &mut Cmd, target: &Tex, p: &mut Painter, o: &FrameOpts) -> Result<()> {
         let f = target.format();
+        let life = pn_gpu::lost::lives();
+        if life != self.life {
+            // everything on the GPU was made anew: the letters are there as they were drawn
+            (self.life, self.mask, self.emoji, self.dummy) = (life, None, None, gpu().main.texture_from(1, 1, fmt::RGBA8, &[0; 4]));
+        }
         // indexed by the state below: anything, plain translucent, plain opaque
         let psos = [self.pso(f)?, self.flat_pso(f, false)?, self.flat_pso(f, true)?];
         let mask = Self::sync_atlas(&mut p.mask, &mut self.mask, fmt::R8);

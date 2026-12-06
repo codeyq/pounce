@@ -138,7 +138,7 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
         }
     }
     let area = ui.alloc_fill(264.0);
-    ui.draw.rect(area, t.bg_well);
+    ui.draw.rect(area, t.bg_void);
     VirtualList::new("list", list.len(), 24.0).show(ui, area, |ui, i, r| row(s, ui, list[i], r));
     ui.space(6.0);
     *ui.state::<String>(id) = find;

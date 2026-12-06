@@ -33,14 +33,14 @@ impl NodeGraph<'_> {
         } else if let (CardKind::Full { thumb: Some(tex), .. }, true) = (n.kind, (0.45..0.6).contains(&k)) {
             // Small cards are their picture, with the number as a plate and the name below.
             let p = r.inset(2.0);
-            let tint = Color::white(if dim { 0.4 } else { 1.0 });
+            let tint = strength(if dim { 0.4 } else { 1.0 });
             let fit = p.centered(p.w, p.w * 9.0 / 16.0);
             ui.draw.push_clip_rounded(r, radius);
             ui.draw.rect(p, t.bg_well);
             ui.draw.image(fit, tex, &ImageOpts { opaque: true, grey: dim, tint, ..Default::default() });
             ui.draw.pop_clip();
             let plate = rect(r.x + 2.0, r.y + 2.0, 16.0, 13.0);
-            ui.draw.rrect(plate, R2, if out.selected { t.sel_fill } else { Color::BLACK.fade(0.6) });
+            ui.draw.rrect(plate, R2, if out.selected { t.sel_fill } else { veil(0.6) });
             ui.draw.text_in(plate, n.number, N10, if out.selected { t.text_inv } else { ink }, Align::Center);
             if n.off {
                 ui.draw.line_butt(vec2(p.x, p.b()), vec2(p.r(), p.y), hair, t.text_4);
@@ -134,7 +134,7 @@ impl NodeGraph<'_> {
                             radius: R2,
                             opaque: true,
                             grey: dim,
-                            tint: Color::white(if dim { 0.4 } else { 1.0 }),
+                            tint: strength(if dim { 0.4 } else { 1.0 }),
                             ..Default::default()
                         },
                     ),

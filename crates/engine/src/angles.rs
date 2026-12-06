@@ -33,6 +33,46 @@ const UNSEEN: Duration = Duration::from_millis(600);
 /// Pictures kept: the one shown and those that are made ahead.
 const KEEP: usize = 3;
 
+/// Recordings that ran at the same time, as the angles of a timeline that is in no project (fast-synced-angles). Its time is that of the recording which lies on the
+/// programme: what that shows at a moment is where the others are looked at.
+pub struct Beside {
+    pub project: ProjectRef,
+    pub seq: Id,
+    /// The clip of the programme.
+    pub clip: Id,
+}
+impl PartialEq for Beside {
+    /// Made once for a moment: another one is another thing.
+    fn eq(&self, o: &Beside) -> bool {
+        Arc::ptr_eq(&self.project, &o.project) && (self.seq, self.clip) == (o.seq, o.clip)
+    }
+}
+impl std::fmt::Debug for Beside {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Beside({}, {})", self.seq, self.clip)
+    }
+}
+impl Beside {
+    /// `list`: recordings, and their own time when the clip shows `at` of its source.
+    pub fn of(p: &Project, c: &Clip, at: Time, list: &[(Id, Time)]) -> Beside {
+        let mut q = Project { next_id: p.next_id, color: p.color.clone(), camera_rules: p.camera_rules.clone(), default_rate: p.default_rate, ..Default::default() };
+        let mut video = vec![];
+        for (id, source) in list {
+            let Some(m) = p.media.get(id) else { continue };
+            q.media.insert(*id, m.clone());
+            // (where it begins in the time of the other, which may be before that)
+            let begins = at - *source;
+            let (start, src_in) = (begins.max(Time::ZERO), (Time::ZERO - begins).max(Time::ZERO));
+            let k = Clip { id: q.new_id(), media: *id, start, src_in, dur: m.info.duration - src_in, name: m.name.clone(), ..Default::default() };
+            let clips = if k.dur.0 > 0 { vec![Arc::new(k)] } else { vec![] };
+            video.push(Arc::new(Track { id: q.new_id(), kind: TrackKind::Video, clips, ..Default::default() }));
+        }
+        let v = p.media.get(&c.media).and_then(|m| m.info.video.first());
+        let (rate, w, h) = v.filter(|v| v.rate.num > 0).map_or((p.default_rate, p.default_w, p.default_h), |v| (v.rate, v.width, v.height));
+        let seq = q.add_sequence(Sequence { rate, width: w.max(16) & !1, height: h.max(16) & !1, video, ..Default::default() });
+        Beside { project: Arc::new(q), seq, clip: c.id }
+    }
+}
 /// What the grid shows and how large.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AngleView {
@@ -47,6 +87,8 @@ pub struct AngleView {
     pub h: u32,
     pub ungraded: bool,
     pub proxy: bool,
+    /// Recordings beside a clip of `track`, in place of a multicam clip (`multicam` is that clip then).
+    pub beside: Option<Arc<Beside>>,
 }
 /// One moment of the grid.
 pub struct AngleFrame {
@@ -160,6 +202,13 @@ struct At {
 }
 fn at(project: &ProjectRef, seq: &SequenceRef, v: &AngleView, frame: i64, dir: i32) -> Option<At> {
     let t = seq.rate.from_frame(frame.max(0));
+    if let Some(b) = &v.beside {
+        let c = seq.track(v.track)?.at(t).map(|x| x.1).filter(|c| c.id == b.clip)?;
+        let inner = b.project.seq(b.seq)?.clone();
+        let source = inner.rate.snap_down(c.source_time(t).max(Time::ZERO));
+        let dir = if c.speed_at(t) < 0.0 { -dir } else { dir };
+        return Some(At { project: b.project.clone(), t: source, inner, rate: seq.rate, dir, clip: c.id, angle: None });
+    }
     let c = seq.track(v.track)?.at(t).map(|x| x.1).filter(|c| c.is_nested() && c.sequence == v.multicam)?;
     let inner = project.seq(v.multicam)?.clone();
     let source = inner.rate.snap_down(c.source_time(t).max(Time::ZERO));
@@ -555,6 +604,36 @@ fn levels(f: &AngleFeed, a: &At, v: &AngleView) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// fast-synced-angles: recordings beside a clip are looked at where their clocks say, whatever the clip does, and not where they did not run.
+    #[test]
+    fn recordings_beside_a_clip_are_at_its_moment() {
+        let r = FrameRate::new(25, 1);
+        let f = |n: i64| r.from_frame(n);
+        let mut p = Project { next_id: 100, ..Default::default() };
+        let mut add = |n: &str, len: i64| {
+            let info = MediaInfo { duration: f(len), video: vec![VideoStream { rate: r, frames: len, duration: f(len), width: 64, height: 36, ..Default::default() }], ..Default::default() };
+            p.add_media(MediaItem { name: n.into(), path: format!("/nowhere/{n}"), info, offline: true, ..Default::default() })
+        };
+        let (a, b, c) = (add("a", 500), add("b", 500), add("c", 200));
+        // a shows from its 100th frame on, at double speed
+        let clip = Clip { id: p.new_id(), media: a, start: f(10), dur: f(100), src_in: f(100), speed: 2.0, ..Default::default() };
+        // b began 75 frames before it, c 150 after
+        let at_first = clip.source_time(f(10));
+        let beside = Arc::new(Beside::of(&p, &clip, at_first, &[(a, f(100)), (b, f(175)), (c, f(100 - 150))]));
+        let k = Track { id: p.new_id(), clips: vec![Arc::new(clip.clone())], ..Default::default() };
+        let track = k.id;
+        let s = p.add_sequence(Sequence { rate: r, video: vec![Arc::new(k)], ..Default::default() });
+        let (p, s) = (Arc::new(p.clone()), p.seq(s).unwrap().clone());
+        let v = AngleView { multicam: clip.id, track, first: 0, count: 3, w: 64, h: 36, ungraded: false, proxy: false, beside: Some(beside) };
+        let seen = |frame: i64| {
+            let x = at(&p, &s, &v, frame, 1)?;
+            Some([0, 1, 2].map(|i| shown_by(&x, i).map(|k| r.to_frame(k.source_time(x.t)))))
+        };
+        assert_eq!(seen(10), Some([Some(100), Some(175), None]));
+        assert_eq!(seen(35), Some([Some(150), Some(225), Some(0)]), "twice as fast, together");
+        assert_eq!(seen(60), Some([Some(200), Some(275), Some(50)]));
+        assert_eq!((seen(9), seen(110)), (None, None), "beside the clip there is nothing");
+    }
     #[test]
     fn it_begins_with_what_is_sure() {
         let begin = |n: f64, w: f64, h: f64, long: bool| {

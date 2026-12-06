@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// The window of the tests: as large as that of a 16-inch MacBook Pro.
+const WINDOW: (f32, f32) = (1728.0, 1117.0);
+
 struct Rig {
     sh: Shell,
     h: Headless,
@@ -163,7 +166,12 @@ fn settings_come_back_through_a_file() {
     let o = call_as(&app, "cli", "prefs", json!({"op": "reset", "keys": ["all"]}));
     let theirs = before.iter().filter(|d| d["consent"] == true).count();
     assert_eq!(o["changed"].as_object().unwrap().len() + before.iter().filter(|d| d["consent"] == true && other.contains_key(d["id"].as_str().unwrap())).count(), other.len());
-    assert!(get().iter().all(|d| d["consent"] == true || d["value"] == d["default"]) && theirs == 19);
+    let left: Vec<Value> = get().into_iter().filter(|d| d["consent"] != true && d["value"] != d["default"]).collect();
+    assert!(left.is_empty(), "{left:?}");
+    // (those that this version holds back behind its doors are not listed)
+    let names: Vec<&str> = before.iter().filter(|d| d["consent"] == true).filter_map(|d| d["id"].as_str()).collect();
+    let mine = ["cache_dir", "autosave", "point_minutes", "points_newest", "points_hours", "points_days", "points_weeks", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http", "agent_port", "control_surfaces", "osc", "osc_port", "links", "capture", "streams", "updates", "render_nodes", "render_folder"];
+    assert_eq!((theirs, names), (mine.len(), mine.to_vec()));
     call_as(&app, "cli", "prefs", json!({"op": "import", "path": f}));
     assert_eq!(get(), before, "export, reset, import is what it was");
     // what does not fit leaves everything as it is; a device that is not here is left out and named
@@ -489,7 +497,7 @@ impl Rig {
         app.engine.looks.library_now(&app.engine.doc.snapshot());
         pn_views::prefs::install(&app);
         *app.ui.write() = Some(sh.host.clone());
-        let mut r = Rig { sh, h: Headless::new(1728.0, 1117.0, 1.0), dir: std::env::temp_dir().join("pn-app-none"), home };
+        let mut r = Rig { sh, h: Headless::new(WINDOW.0, WINDOW.1, 1.0), dir: std::env::temp_dir().join("pn-app-none"), home };
         r.sh.s.page = Page::Edit;
         r.sh.s.begin_frame();
         r.sh.s.place_playhead(Time::SECOND * 2, false);
@@ -526,7 +534,19 @@ impl Rig {
         for s in top.iter().filter(|n| n.path.rsplit('/').next().unwrap_or("").starts_with("sub.")) {
             let before: BTreeSet<String> = items(self).iter().map(|n| n.path.clone()).collect();
             self.run(&format!("hover {}\nwait 0.2", s.path));
-            let new: Vec<UiNode> = items(self).into_iter().filter(|n| !before.contains(&n.path)).collect();
+            let mut new: Vec<UiNode> = items(self).into_iter().filter(|n| !before.contains(&n.path)).collect();
+            // a submenu as high as the window scrolls by the wheel (C-13): what it holds further down is seen so
+            for _ in 0..12 {
+                let Some(last) = new.iter().map(|n| n.rect).reduce(|a, b| if b.b() > a.b() { b } else { a }).filter(|r| r.b() > WINDOW.1 - 24.0 - 16.0 - 30.0) else { break };
+                self.h.event(Event::Scroll { pos: pn_base::vec2(last.x + 0.5 * last.w, last.y), delta: pn_base::vec2(0.0, -120.0), precise: true, phase: pn_ui::core::Phase::Changed });
+                self.step();
+                self.settle();
+                let more: Vec<UiNode> = items(self).into_iter().filter(|n| !before.contains(&n.path) && !new.iter().any(|x| x.path == n.path)).collect();
+                if more.is_empty() {
+                    break;
+                }
+                new.extend(more);
+            }
             if s.path.ends_with("sub.recent") {
                 recent = new.iter().map(|n| n.command.clone()).collect()
             } else {
@@ -750,6 +770,45 @@ fn every_menu_is_the_registrys() {
         faults.push(format!("not pressed: {:?}", all.difference(&seen).collect::<Vec<_>>()))
     }
     assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults.join("\n"));
+}
+/// UI: the same of clips on a timeline of both eyes, whose menus have one row more (Align eyes): a submenu that is as high as the window is
+/// scrolled to its last row (C-13), as a person scrolls it.
+#[test]
+fn every_menu_of_a_clip_is_the_registrys_with_both_eyes() {
+    let mut r = Rig::each();
+    let app = r.sh.s.app.clone();
+    call(&app, "timeline", json!({"op": "settings", "values": {"stereo": true}}));
+    r.settle();
+    let (mut faults, mut seen) = (vec![], BTreeSet::new());
+    for (page, id, place) in [(Page::Edit, 11, "timeline/tracks"), (Page::Edit, 12, "timeline/tracks"), (Page::Edit, 21, "timeline/tracks"), (Page::Edit, 15, "timeline/tracks"), (Page::Color, 12, "shots")] {
+        if r.sh.s.page != page {
+            r.cmd(&format!("page.{}", page.id()));
+            r.settle();
+        }
+        let p = r.path_of(&format!("clip:{id}"), place);
+        r.run(&format!("rclick {p}"));
+        r.check(&Obj::Clip(id), &mut faults, &mut seen);
+    }
+    assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults.join("\n"));
+}
+/// Align eyes stands in the menu of a clip where its timeline has both eyes (as agents see it too), and in no other: a timeline of one picture
+/// has no eyes to align.
+#[test]
+fn eyes_are_aligned_where_there_are_two() {
+    let mut r = Rig::each();
+    let offered = |r: &mut Rig| -> bool {
+        let o = r.called("ui_control", json!({"op": "menu", "objects": ["clip:11"]})).unwrap();
+        o["menus"][0]["commands"].as_array().unwrap().iter().any(|c| c["id"] == "clip.alignEyes")
+    };
+    assert!(!offered(&mut r));
+    let app = r.sh.s.app.clone();
+    call(&app, "timeline", json!({"op": "settings", "values": {"stereo": true}}));
+    r.settle();
+    assert!(offered(&mut r));
+    let p = r.path_of("clip:11", "timeline/tracks");
+    r.run(&format!("rclick {p}"));
+    let (v, _) = r.entries();
+    assert!(v.iter().any(|e| e.0 == "clip.alignEyes"), "{:?}", v.iter().map(|e| &e.0).collect::<Vec<_>>());
 }
 /// A menu that is open under a held button goes away with Escape, with what was opened from it, and letting go runs nothing (macOS, G-26); letting go
 /// without it runs what is under the pointer.

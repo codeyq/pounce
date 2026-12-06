@@ -1,5 +1,5 @@
 //! Still images and numbered image sequences as video sources.
-use super::cache::cache;
+use super::cache::{Photo, cache};
 use super::image::{self, Picture};
 use super::ident;
 use super::track::FileId;
@@ -327,6 +327,10 @@ pub(super) trait Pictures: Send + Sync {
     fn develops(&self) -> Option<u64> {
         None
     }
+    /// A photo of camera RAW, also as its camera showed it: of those some are kept, and not as many as there is memory for.
+    fn photo(&self) -> bool {
+        false
+    }
 }
 /// A picture of one plane in the middle of a larger one, which is empty around it.
 fn lie_in(pb: &PixelBuffer, (w, h): (u32, u32)) -> Result<PixelBuffer> {
@@ -385,7 +389,9 @@ impl Stills {
         if let Some(t) = animation(&f, d)? {
             return Ok(Stills::of(id, Box::new(animated::Moving::new(&f.list[0], t)?)));
         }
-        let x = of_first(&f, d)?.1;
+        // (a photo that is developed is opened once: the engine that says what it is develops it)
+        let develops = !f.sequence && d.raw.reduce < crate::STANDS_IN && raw::is_raw(&f.list[0]);
+        let x = if develops { raw::developed_next(|| of_first(&f, d)) } else { of_first(&f, d) }?.1;
         let (rate, shape) = common(d, how, &x);
         let duration = if f.sequence { rate.from_frame(f.list.len() as i64) } else { STILL };
         let info = stream(&f, &x, shape, rate, duration);
@@ -601,12 +607,12 @@ impl Inner {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pn_gpu::autorelease(|| self.decode(i))))
                 .unwrap_or_else(|_| Err(anyhow!("internal error")))
                 .map_err(MediaError::from_error);
-            let photo = turn.is_some();
+            let photo = self.pics.photo().then_some(if turn.is_some() { Photo::Developed } else { Photo::StandsIn });
             drop(turn);
-            match &r {
-                Ok(f) if photo => cache().insert_photo(self.id, i, f.clone()),
-                Ok(f) => cache().insert(self.id, i, f.clone()),
-                Err(_) => {}
+            match (&r, photo) {
+                (Ok(f), Some(k)) => cache().insert_photo(self.id, i, f.clone(), k),
+                (Ok(f), None) => cache().insert(self.id, i, f.clone()),
+                (Err(_), _) => {}
             }
             st = self.st.lock();
             st.flying.remove(&i);
@@ -641,8 +647,10 @@ impl Pictures for Run {
         &self.info
     }
     fn develops(&self) -> Option<u64> {
-        let p = &self.files[0];
-        (!self.sequence && self.decode.raw.reduce != crate::AS_SHOWN && raw::is_raw(p)).then(|| hash64(p.as_os_str().as_encoded_bytes(), 0))
+        (self.photo() && self.decode.raw.reduce < crate::STANDS_IN).then(|| hash64(self.files[0].as_os_str().as_encoded_bytes(), 0))
+    }
+    fn photo(&self) -> bool {
+        !self.sequence && raw::is_raw(&self.files[0])
     }
     fn count(&self) -> i64 {
         self.files.len() as i64
@@ -714,8 +722,11 @@ impl Run {
                 Ok(_) => e,
             });
         }
-        let made = if raw::is_raw(p) && self.decode.raw.reduce == crate::AS_SHOWN {
-            image::as_shown(p).and_then(|p| p.buffer()).and_then(framed)
+        let how = self.decode.raw.reduce;
+        let made = if raw::is_raw(p) && how >= crate::STANDS_IN {
+            let shown = if matches!(how, crate::AS_SHOWN | crate::AS_LIGHT) { image::as_shown(p, Some(shape).filter(|s| !self.sequence && s.0.min(s.1) > 0)) } else { image::as_shown_large(p) };
+            let light = matches!(how, crate::AS_LIGHT | crate::AS_LIGHT_LARGE);
+            shown.and_then(|p| if light { super::as_light::buffer(p) } else { p.buffer() }).and_then(framed)
         } else if raw::is_raw(p) {
             raw::with(p, &self.decode.raw, !self.sequence, |r| r.buffer(&self.decode.raw)).and_then(framed)
         } else if vector::is_vector(p) {

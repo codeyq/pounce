@@ -6,11 +6,11 @@ use pn_audio::analysis::group::align_group;
 use pn_audio::analysis::sync::{AssetSource, Features, MonoSource, SyncOpts, SyncResult, align as lay_beside, align_known, features_of};
 use pn_model::edit as ed;
 
-pub(super) const METHODS: &[&str] = &["auto", "timecode", "waveform", "in", "out", "marker", "start", "offset"];
+pub(super) const METHODS: &[&str] = &["auto", "timecode", "waveform", "clap", "in", "out", "marker", "start", "offset"];
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "media_sync", title: "Synchronise recordings", zh: "同步素材", core: false, ro: false, destr: false, idem: false, ops: &["find", "attach", "nudge", "detach", "list", "align", "angles"],
-            desc: "Puts recordings of one event on a common clock. method: auto (default: waveform where there is sound, else timecode), timecode (Broadcast Wave: to the sample of its time reference), waveform (same sound heard by different microphones; also finds how far the clocks drift apart), in / out (source marks), marker (that of the clips that show it, on any timeline; of align: of the clip itself; marker names one where there are several), start, offset (offsets in seconds). op=find(ids, method, reference?, max_offset=600) returns for every item its start, drift, confidence (above 0.5 is safe) and evidence, and what did not match; changes nothing ; attach(ids: pictures and sound files, or ids of pictures + sounds, mode=replace|append) keeps external sound with the pictures: wherever they are placed it is laid under them, in place of their own sound or beside it ; nudge(ids, sounds?, by: \"5ms\", \"-0.2\", \"3smp\" of the sound) moves it against the picture, positive = later ; detach(ids, sounds?) ; list(ids?) what is attached ; align(clips, reference?, method, mode=move|slip) brings clips on a timeline into sync with the reference clip; what does not match is left in place and named. distances: metres from each microphone to the event, for the time the sound takes (343 m/s). ; angles(at?): what was recorded at the time of what lies on the timeline there, by timecode, with its own time then and until when it runs (place mode=synced_angle lays one over it).",
+            desc: "Puts recordings of one event on a common clock. method: auto (default: waveform where there is sound, else timecode), timecode (Broadcast Wave: to the sample of its time reference), waveform (same sound heard by different microphones; also finds how far the clocks drift apart), clap (the sticks of a slate: the frame in which they close, and the sound of it; for cameras that heard nothing. Of a sound file with several claps the marks say which), in / out (source marks), marker (that of the clips that show it, on any timeline; of align: of the clip itself; marker names one where there are several), start, offset (offsets in seconds). op=find(ids, method, reference?, max_offset=600) returns for every item its start, drift, confidence (above 0.5 is safe) and evidence, and what did not match; changes nothing ; attach(ids: pictures and sound files, or ids of pictures + sounds, mode=replace|append) keeps external sound with the pictures: wherever they are placed it is laid under them, in place of their own sound or beside it ; nudge(ids, sounds?, by: \"5ms\", \"-0.2\", \"3smp\" of the sound) moves it against the picture, positive = later ; detach(ids, sounds?) ; list(ids?) what is attached ; align(clips, reference?, method, mode=move|slip) brings clips on a timeline into sync with the reference clip; what does not match is left in place and named. distances: metres from each microphone to the event, for the time the sound takes (343 m/s). ; angles(at?): what was recorded at the time of what lies on the timeline there, by timecode, with its own time then and until when it runs (place mode=synced_angle lays one over it).",
             schema: || obj(json!({"at": time_s(), "ids": strs("media ids"), "sounds": strs("media ids of sound files"), "clips": clips_s(), "method": en(METHODS, "How."), "reference": st("Media (for align: clip) whose clock counts; default: the longest recording, for align the first clip."), "max_offset": num("Largest offset searched, seconds (default 600)."), "offsets": nums("method=offset: second of the common clock at which each of ids begins."), "distances": nums("Metres from each microphone to the event, in the order of ids."), "marker": st("method=marker: the name of the marker that counts."), "least": num("Confidence below which nothing is matched (default 0.5)."), "mode": en(&["replace", "append", "move", "slip"], "attach: replace (default) or append; align: move (default) or slip."), "by": dur_s("Amount."), "timeline": tl_s()})), run }.into(),
     ]
 }
@@ -87,12 +87,20 @@ pub(super) struct Code {
     drop: bool,
     /// What its time reference says beyond the frame (sound that counts its samples from midnight).
     rest: Time,
+    /// How long it runs.
+    long: Time,
+}
+impl Code {
+    /// Its first frame: number, of which rate, drop frame.
+    pub fn shown(&self) -> (i64, FrameRate, bool) {
+        (self.frames, self.rate, self.drop)
+    }
 }
 pub(super) fn code(m: &MediaItem) -> Option<Code> {
     let rate = m.info.tc_rate.or(m.info.video.first().map(|v| v.rate)).filter(|r| r.num > 0 && r.den > 0)?;
     let frames = m.info.start_tc?;
     let samples = reference_samples(m).map(|(n, sr)| Time::from_scale(n, sr) - rate.from_frame(frames));
-    Some(Code { frames, rate, drop: m.info.drop_frame, rest: samples.filter(|r| r.abs() <= rate.frame_dur()).unwrap_or_default() })
+    Some(Code { frames, rate, drop: m.info.drop_frame, rest: samples.filter(|r| r.abs() <= rate.frame_dur()).unwrap_or_default(), long: length(m) })
 }
 /// The time reference of a Broadcast Wave file: samples since midnight, and how many are a second.
 fn reference_samples(m: &MediaItem) -> Option<(i64, i64)> {
@@ -100,21 +108,67 @@ fn reference_samples(m: &MediaItem) -> Option<(i64, i64)> {
     let sr = m.info.audio.first().filter(|_| !m.info.has_video())?.sample_rate;
     (sr > 0).then_some((n, sr as i64))
 }
-/// Times of the day of several items, comparable with each other, and whether their rates are the same.
-pub(super) fn clock_times(codes: &[&Code]) -> (Vec<Time>, bool) {
-    let real = |r: FrameRate| r.num as i64 * 1000 / r.den.max(1) as i64;
-    let Some(first) = codes.first() else { return (vec![], true) };
-    let same = codes.iter().all(|c| real(c.rate) == real(first.rate) || real(c.rate) % real(first.rate) == 0 || real(first.rate) % real(c.rate) == 0);
-    let mut v: Vec<Time> = codes
-        .iter()
-        .map(|c| c.rest + if same || c.drop { c.rate.from_frame(c.frames) } else { Time::from_secs(c.frames as f64 / c.rate.nominal().max(1) as f64) })
+/// Which of them are of the next day: timecode begins again at midnight. More than twelve hours from the first to the last may be a night or a long day: the day ends where nothing was recorded
+/// for the longest time.
+fn next_day(codes: &[&Code]) -> Vec<bool> {
+    const DAY: Time = Time(Time::SECOND.0 * 86400);
+    let begins = |i: usize| Time::from_scale(codes[i].frames, codes[i].rate.nominal().max(1));
+    let mut v: Vec<usize> = (0..codes.len()).collect();
+    v.sort_by_key(|i| begins(*i));
+    let mut next = vec![false; codes.len()];
+    let (Some(first), Some(last)) = (v.first(), v.last()) else { return next };
+    if begins(*last) - begins(*first) <= DAY / 2 {
+        return next;
+    }
+    // what each arrangement takes from its beginning to its end; the latest ends of those behind, and of those before, a day later
+    let mut behind: Vec<Time> = v.iter().map(|i| begins(*i) + codes[*i].long).collect();
+    let mut before = Time::ZERO;
+    let ends = behind.clone();
+    (1..v.len()).rev().for_each(|k| behind[k - 1] = behind[k - 1].max(behind[k]));
+    let takes: Vec<Time> = (0..v.len())
+        .map(|k| {
+            let t = behind[k].max(before) - begins(v[k]);
+            before = before.max(ends[k] + DAY);
+            t
+        })
         .collect();
-    // over midnight, where each begins again by its own frames
-    if let (Some(lo), Some(hi)) = (v.iter().min().copied(), v.iter().max().copied())
-        && hi - lo > Time::SECOND * 43200
-    {
-        let day = |c: &Code| if same || c.drop { ed::day_of_timecode(c.rate, c.drop) } else { Time::SECOND * 86400 };
-        v.iter_mut().zip(codes).filter(|(t, _)| **t < hi - Time::SECOND * 43200).for_each(|(t, c)| *t += day(c));
+    let k = (0..v.len()).min_by_key(|k| takes[*k]).unwrap_or(0);
+    v[..k].iter().for_each(|i| next[*i] = true);
+    next
+}
+/// Times of the day of several items, comparable with each other, and whether they count alike.
+pub(super) fn clock_times(codes: &[&Code]) -> (Vec<Time>, bool) {
+    on_clock(codes, &next_day(codes))
+}
+/// The same where it is known which of them are of the next day.
+fn on_clock(codes: &[&Code], next: &[bool]) -> (Vec<Time>, bool) {
+    let real = |r: FrameRate| r.num as i64 * 1000 / r.den.max(1) as i64;
+    let alike = |a: &Code, b: &Code| a.drop == b.drop && (real(a.rate) % real(b.rate) == 0 || real(b.rate) % real(a.rate) == 0);
+    let Some(first) = codes.first() else { return (vec![], true) };
+    let same = codes.iter().all(|c| alike(c, first));
+    // by their frames; over midnight each begins again by its own
+    let ran = |i: usize| codes[i].rest + codes[i].rate.from_frame(codes[i].frames) + if next[i] { ed::day_of_timecode(codes[i].rate, codes[i].drop) } else { Time::ZERO };
+    let mut v: Vec<Time> = (0..codes.len()).map(ran).collect();
+    if !same {
+        // clocks that count differently show the same time of the day (drop frame keeps with it): what they show counts, and from there their frames, as long as
+        // something that counts alike is running
+        let shown = |i: usize| Time::from_scale(codes[i].frames, codes[i].rate.nominal().max(1)) + Time::SECOND * if next[i] { 86400 } else { 0 };
+        let mut order: Vec<usize> = (0..codes.len()).filter(|i| !codes[*i].drop).collect();
+        order.sort_by_key(|i| shown(*i));
+        let mut runs: Vec<(usize, Time)> = vec![];
+        for i in order {
+            let end = shown(i) + codes[i].long;
+            match runs.iter_mut().find(|r| alike(codes[r.0], codes[i]) && shown(i) <= r.1 + Time::SECOND) {
+                Some(r) => {
+                    v[i] = shown(r.0) + codes[r.0].rest + (ran(i) - ran(r.0));
+                    r.1 = r.1.max(end)
+                }
+                None => {
+                    v[i] = shown(i) + codes[i].rest;
+                    runs.push((i, end))
+                }
+            }
+        }
     }
     (v, same)
 }
@@ -239,6 +293,7 @@ pub(super) fn place_all(app: &App, c: &Ctx, p: &Project, ids: &[Id], how: &How) 
     let mut out = match how.method.as_str() {
         "timecode" => by_timecode(&items),
         "waveform" => by_waveform(app, c, &items, how)?,
+        "clap" => by_clap(app, c, &items)?,
         "in" | "out" => by_mark(&items, how.method == "in"),
         "marker" => by_marker(p, &items, how.marker.as_deref()),
         "start" => Sync { found: items.iter().map(|m| plain(m, Time::ZERO, "start", 0.0, json!({}))).collect(), reference: ids[0], ..Default::default() },
@@ -274,7 +329,7 @@ fn by_timecode(items: &[std::sync::Arc<MediaItem>]) -> Sync {
             e["time_reference"] = json!(format!("{n} samples at {sr} Hz"));
         }
         if !same {
-            e["note"] = json!("timecode of different rates: compared by its label, good to a few frames");
+            e["note"] = json!("timecodes that count differently: compared by the time that they show, good to a few frames");
         }
         out.found.push(plain(m, *t - first, "timecode", if same { 0.9 } else { 0.6 }, e));
     }
@@ -291,6 +346,52 @@ fn by_mark(items: &[std::sync::Arc<MediaItem>], first: bool) -> Sync {
         }
     }
     out
+}
+/// The clap of a slate. What the picture shows is known to a frame; where the recording heard it too, to the sample of its sound.
+fn by_clap(app: &App, c: &Ctx, items: &[std::sync::Arc<MediaItem>]) -> Result<Sync> {
+    use pn_audio::analysis::clap::claps;
+    const HZ: i64 = 48_000;
+    let mut out = Sync { reference: items[0].id, ..Default::default() };
+    for (i, m) in items.iter().enumerate() {
+        ensure!(!(c.cancelled)(), "cancelled");
+        let (a, b) = (i as f64 / items.len() as f64, (i + 1) as f64 / items.len() as f64);
+        let progress = |x: f64| (c.progress)(a + (b - a) * 0.9 * x, &format!("slate of {}", m.name));
+        let film = m.info.has_video() && !m.info.is_still() && !m.offline;
+        let seen = if film { super::vision::clap_of(m, &progress, &|| (c.cancelled)())? } else { None };
+        let sound = sound_of(app, m);
+        // around the frame in which they close; else where the marks say, else all of it
+        let (from, to) = match &seen {
+            Some(s) => (s.at - s.frame * 3, s.at + s.frame * 2),
+            None => (m.mark_in.unwrap_or(Time::ZERO), m.mark_out.unwrap_or(length(m))),
+        };
+        let heard = sound.as_ref().map(|s| claps(s, HZ as u32, from.max(Time::ZERO).to_scale(HZ) - if seen.is_some() { HZ / 4 } else { 0 }, to.to_scale(HZ) + if seen.is_some() { HZ / 4 } else { 0 })).unwrap_or_default();
+        let near = |x: &&pn_audio::analysis::clap::Clap| seen.as_ref().is_none_or(|_| (from.to_scale(HZ)..=to.to_scale(HZ)).contains(&x.at));
+        let best = heard.iter().find(near);
+        let round = |t: Time| (t.secs() * 1e6).round() / 1e6;
+        match (seen, best) {
+            (Some(s), Some(h)) => {
+                let at = Time::from_scale(h.at, HZ);
+                let e = json!({"clap_s": round(at), "seen_s": round(s.at), "slate": s.slate, "heard": true});
+                out.found.push(plain(m, -at, "clap", s.sure.max(h.sure).max(0.6), e))
+            }
+            (Some(s), None) => out.found.push(plain(m, -s.at, "clap", s.sure, json!({"clap_s": round(s.at), "slate": s.slate, "heard": false, "note": "good to a frame"}))),
+            (None, Some(h)) => {
+                let others: Vec<f64> = heard.iter().filter(|x| x.at != h.at && x.sure >= 0.7 * h.sure).map(|x| round(Time::from_scale(x.at, HZ))).collect();
+                if others.is_empty() {
+                    let at = Time::from_scale(h.at, HZ);
+                    out.found.push(plain(m, -at, "clap", h.sure, json!({"clap_s": round(at), "heard": true})))
+                } else {
+                    let mut all = others;
+                    all.push(round(Time::from_scale(h.at, HZ)));
+                    all.sort_by(f64::total_cmp);
+                    let list: Vec<String> = all.iter().take(6).map(|t| format!("{t:.2} s")).collect();
+                    out.unmatched.push((m.id, format!("it has {} claps ({}): in and out around one say which", all.len(), list.join(", "))))
+                }
+            }
+            (None, None) => out.unmatched.push((m.id, if film { "no slate that claps is seen in it, and no clap is heard" } else { "no clap is heard in it" }.into())),
+        }
+    }
+    Ok(out)
 }
 /// Markers belong to what the clips show: the moment of the recording that one stands at.
 fn by_marker(p: &Project, items: &[std::sync::Arc<MediaItem>], name: Option<&str>) -> Sync {
@@ -381,12 +482,15 @@ fn by_anything(app: &App, c: &Ctx, items: &[std::sync::Arc<MediaItem>], how: &Ho
     let mut out = by_waveform(app, c, items, how)?;
     let placed: Vec<(Found, Code)> = out.found.iter().filter_map(|f| Some((f.clone(), code(items.iter().find(|m| m.id == f.media)?)?))).collect();
     let mut left = vec![];
+    // (two alone may be nearer over midnight than on the day of all of them)
+    let all: Vec<(Id, Code)> = items.iter().filter_map(|m| Some((m.id, code(m)?))).collect();
+    let next: std::collections::HashMap<Id, bool> = all.iter().map(|x| x.0).zip(next_day(&all.iter().map(|x| &x.1).collect::<Vec<_>>())).collect();
     for (id, why) in std::mem::take(&mut out.unmatched) {
         let m = items.iter().find(|m| m.id == id).and_then(|m| code(m).map(|k| (m, k)));
         let anchor = placed.first().filter(|_| !placed.is_empty());
         match (m, anchor) {
             (Some((m, k)), Some((f, a))) => {
-                let (t, same) = clock_times(&[a, &k]);
+                let (t, same) = on_clock(&[a, &k], &[next[&f.media], next[&id]]);
                 let e = json!({"timecode": k.rate.timecode(k.frames, k.drop), "with": mid(f.media), "sound": why});
                 out.found.push(plain(m, f.at + (t[1] - t[0]), "timecode", if same { 0.8 } else { 0.5 }, e));
             }

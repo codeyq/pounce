@@ -7,7 +7,7 @@ use pn_media::{Ask, FrameColor, FrameRef, Layout, Priority, Ticket, VideoFrame, 
 use pn_model::MediaItem;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Progress and cancellation of a long job. Both are called on the thread that started the job.
@@ -339,7 +339,7 @@ struct Shaders {
     rgba: ComputePso,
 }
 fn shaders() -> Result<&'static Shaders> {
-    static S: OnceLock<std::result::Result<Shaders, String>> = OnceLock::new();
+    static S: pn_gpu::Kept<std::result::Result<Shaders, String>> = pn_gpu::Kept::new();
     S.get_or_init(|| {
         (|| -> Result<Shaders> {
             let lib: Lib = gpu().compile("vision.frames", include_str!("shaders/frames.metal"))?;
@@ -383,7 +383,7 @@ pub fn fit_size(w: u32, h: u32, max: u32) -> (u32, u32) {
 }
 /// Camera code values -> sRGB as a table; cached per color space.
 fn view_table(s: ColorSpace) -> Tex {
-    static T: OnceLock<Mutex<HashMap<ColorSpace, Tex>>> = OnceLock::new();
+    static T: pn_gpu::Kept<Mutex<HashMap<ColorSpace, Tex>>> = pn_gpu::Kept::new();
     let mut g = T.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     g.entry(s)
         .or_insert_with(|| {

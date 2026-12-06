@@ -89,8 +89,8 @@ fn a_waiting_job_keeps_its_range() {
         ("no marks", "timeline", json!({"op": "clear_range"})),
         ("marks of a person", "timeline", json!({"op": "set_range", "in": "7"})),
         ("another job", "render", json!({"op": "add", "path": r.dir.join("z.mov"), "start": false, "from": "8s"})),
-        ("held", "render", json!({"op": "set", "job": marked, "held": true})),
-        ("released", "render", json!({"op": "set", "job": marked, "held": false})),
+        ("disabled", "render", json!({"op": "set", "job": marked, "enabled": false})),
+        ("enabled", "render", json!({"op": "set", "job": marked, "enabled": true})),
         ("a name", "render", json!({"op": "set", "job": marked, "name": "n"})),
         ("other values", "render", json!({"op": "set", "job": marked, "values": {"audio": "none"}})),
         ("a preset", "render", json!({"op": "set", "job": marked, "preset": "master_prores"})),
@@ -488,7 +488,7 @@ fn the_queue_against_an_oracle() {
             }
             9 => {
                 if let Some(j) = any(&mut rng, &told) {
-                    let more = [json!({"name": "x"}), json!({"held": true}), json!({"preset": "master_prores"}), json!({"values": {"audio": "none"}})][rng.below(4) as usize].clone();
+                    let more = [json!({"name": "x"}), json!({"enabled": false}), json!({"preset": "master_prores"}), json!({"values": {"audio": "none"}})][rng.below(4) as usize].clone();
                     let mut a = json!({"op": "set", "job": j});
                     more.as_object().unwrap().iter().for_each(|(k, v)| a[k] = v.clone());
                     ok(app, "render", a);

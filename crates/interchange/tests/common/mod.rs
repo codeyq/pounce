@@ -294,6 +294,7 @@ fn timeline(p: &mut Project, rng: &mut Rng, can: Can, rate: FrameRate, medias: &
     if can.markers {
         for i in 0..rng.range(0, 4) {
             s.markers.push(Marker {
+                comment: String::new(),
                 shapes: vec![],
                 id: p.new_id(),
                 t: rate.from_frame(i * 37),
@@ -382,6 +383,7 @@ fn clip(p: &mut Project, rng: &mut Rng, can: Can, rate: FrameRate, medias: &[Id]
     }
     if can.clip_markers && rng.chance(30) {
         c.markers.push(Marker {
+            comment: String::new(),
             shapes: vec![],
             id: p.new_id(),
             t: rate.from_frame(rng.range(0, 10)),

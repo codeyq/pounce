@@ -37,7 +37,7 @@ Where it lands: on the target tracks, which are the ones whose number in the hea
 
 By dragging from the Pool or the Finder: the upper third of a track inserts, below it overwrites, above all tracks a new one is made. Dropping on the picture offers the seven ways as plates.
 
-**By timecode.** Place at timecode (menu Clip, Place) lays the source over what was recorded at the same time, on the first free track above. With Paint over the timeline (menu View, Overlays) a drag in the source viewer lays over the timeline what it passes over. Synced angles (the same menu) shows, beside each other, every recording that was running at the moment of the playhead; a press lays that one over the timeline. They are stills of the moment and are not played.
+**By timecode.** Place at timecode (menu Clip, Place) lays the source over what was recorded at the same time, on the first free track above. With Paint over the timeline (menu View, Overlays) a drag in the source viewer lays over the timeline what it passes over. Synced angles (the same menu) shows, beside each other, every recording that was running at the moment of the playhead; a press lays that one over the timeline, and over a clip that is slower, faster or backwards it goes as that clip does. They play with it; where this Mac does not keep up they show fewer pictures a second, and say so.
 
 **Close-up** (menu Clip) lays the shot under the playhead once more above itself, closer and framed on the largest face, to the end of the shot. Without a face it is refused; a place in the picture can be given by command.
 
@@ -135,7 +135,7 @@ Jump cut leaves out frames at the markers of a clip, Rewind plays it back and on
 
 ## Aligning pictures
 
-Align (menu Clip, or the menu of a clip) puts pictures, titles and shapes at the left, right, upper or lower edge or in the middle, by what is seen of them. One goes to the frame, or to the safe area while the viewer shows it; of several, the one that was pressed last stays. Distribute across and Distribute up and down make equal gaps between three or more.
+Align (menu Clip, or the menu of a clip) puts pictures, titles and shapes at the left, right, upper or lower edge or in the middle, by what is seen of them, also behind Lens distortion and Corner pin. One goes to the frame, or to the safe area while the viewer shows it; of several, the one that was pressed last stays. Distribute across and Distribute up and down make equal gaps between three or more.
 
 ## Transitions and fades
 
@@ -161,7 +161,7 @@ A fade has the value of its curve at the middle of each frame: the first and the
 - **Shapes and callouts**: rectangle, ellipse, polygon, star, line and arrow, drawn arrows and circles, highlight box, counter and progress bar stand under Generators, the magnifier under Effects. Callouts come and leave by themselves, however long the clip is.
 - **Palette of the picture** takes the main colours at the playhead and puts them over the picture as a generator that can be changed.
 - **Attach to picture** (menu Clip, Titles and templates): the title goes with what lies under it at the playhead, turns and grows with it; Detach leaves it where it is.
-- **Templates**: Save as template (menu Clip, Titles and templates) keeps a title or a composition, with its effects, fades and grade, in the Browser under Titles; what cannot come along is said. Saving one that was made of a template makes its next version; Update to newest template brings other compositions made of it to it (titles, effects and transitions stay as they were made). Export and Import template for other Macs. Delete takes a chosen template out of the Browser, `⌘Z` brings it back. Publish parameter offers a parameter of a node of a [composition](compositions.md) in the Inspector of every clip of it. Places for media are filled in the Inspector under Media zones. Templates that are effects or transitions: [Compositions](compositions.md#templates).
+- **Templates**: Save as template (menu Clip, Titles and templates) keeps a title or a composition, with its effects, fades and grade, in the Browser under Titles; what cannot come along is said. Saving one that was made of a template makes its next version; Update to newest template brings other compositions made of it to it (titles, effects and transitions stay as they were made). Save template to a file and Import template for other Macs. Delete takes a chosen template out of the Browser, `⌘Z` brings it back. Publish parameter offers a parameter of a node of a [composition](compositions.md) in the Inspector of every clip of it. Places for media are filled in the Inspector under Media zones. Templates that are effects or transitions: [Compositions](compositions.md#templates).
 - **3D titles**: the section 3D of a title makes bodies of its letters: extrusion depth, bevel, a colour, a roughness and a share of metal for the front, the sides, the bevel and the back, rotation, a camera with a field of view and depth of field, a light with soft shadows, and a shadow on a wall behind. Units that are animated one by one can turn in space and go farther away. The shadow of flat letters works too; strokes, boxes, glow and gradients belong to flat letters and are not drawn then. The titles Solid and Solid Gold are made so; `title op=add type=text3d` makes one.
 - **Watermark and burn-ins**: Add watermark puts the picture that is chosen in the Pool, or a text, over the marked range or all of the timeline; Without the timeline's watermark in the settings of a render leaves it out. Burn-ins are texts with words in braces such as `{timecode}` or `{clip}` in the files of a render.
 
@@ -195,7 +195,7 @@ Expressions, effects, layer styles, animated letters, texts on a path, merged pa
 
 ## Subtitles and transcripts
 
-**Subtitles** lie on tracks of their own (S1). Add subtitle makes one at the playhead. Import subtitles reads SRT, VTT, ASS, TTML, iTT, SBV, LRC and EBU STL; the encoding of the text is found, and the Inspector says which one and how sure. Looks for a whole track: Plain, Highlighted words, Karaoke, Field behind words, Popping words, Word by word, Boxed. Split, merge, snap to cuts or to speech, two languages one above the other, Fix subtitles (too long, too fast, gaps) are commands. The Index finds and replaces, and checks the spelling.
+**Subtitles** lie on tracks of their own (S1). Add subtitle makes one at the playhead. Import subtitles reads SRT, VTT, ASS, TTML, DFXP, iTT, IMSC, EBU-TT, SBV, LRC, SCC and EBU STL; Save subtitles writes them, in the format of the name; the encoding of the text is found, and the Inspector says which one and how sure. Looks for a whole track: Plain, Highlighted words, Karaoke, Field behind words, Popping words, Word by word, Boxed. Split, merge, snap to cuts or to speech, two languages one above the other, Fix subtitles (too long, too fast, gaps) are commands. The Index finds and replaces, and checks the spelling.
 
 - Link subtitles to clips ties each to the clip that says it: it moves with it, loses what it says in time that closes, and takes another speed along. Linked subtitles limit no edit of pictures and sounds.
 - Subtitles to titles makes titles of them that look the same; Titles to subtitles the other way. A timeline that is placed on another one shows its subtitles.
@@ -325,7 +325,7 @@ A movie of a render in place is a picture of the output of the timeline: light a
 
 ## Macros
 
-Record macro (menu Pounce, Macros) keeps the commands that you use, Run macro 1 to 9 run them again and can be given keys. `macro` lists, edits, exports and imports them and gives them parameters. When nobody knows who made a macro (it is from an older version, or the agent that made it was removed) and it does more than edit, you are shown what it does and asked once whether it is yours.
+Record macro (menu Pounce, Macros) keeps the commands that you use, Run macro 1 to 9 run them again and can be given keys. `macro` lists, edits, saves to files and imports them and gives them parameters. When nobody knows who made a macro (it is from an older version, or the agent that made it was removed) and it does more than edit, you are shown what it does and asked once whether it is yours.
 
 ## Assembling by machine
 

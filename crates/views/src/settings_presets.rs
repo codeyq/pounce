@@ -26,7 +26,7 @@ pub const STRINGS: &[Entry] = &[
     ("presets.defaults", "Defaults", "默认设置"),
     ("presets.exported", "Settings saved to {name}", "设置已存储到 {name}"),
     ("presets.import", "Import", "导入"),
-    ("presets.export", "Export", "导出"),
+    ("presets.export", "Save to a file", "存储为文件"),
     ("presets.reset", "Reset all", "全部恢复默认"),
     ("presets.now", "In use", "使用中"),
     ("presets.differs", "{n} differ", "{n} 项不同"),

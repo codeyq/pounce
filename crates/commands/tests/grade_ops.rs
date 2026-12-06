@@ -75,7 +75,7 @@ fn chosen_settings_are_copied_with_their_keyframes() {
     let r = Rig::new();
     let s = Time::SECOND;
     // the source is the right half of a clip: its keyframes count from where the clip began
-    r.ok("param_set", json!({"target": "node:51/1", "values": {"exposure": 0.5, "saturation": 1.5, "contrast": 1.2}}));
+    r.ok("param_set", json!({"target": "node:51/1", "values": {"exposure": 0.5, "saturation": 50, "contrast": 20}}));
     r.ok("keyframe", json!({"op": "add", "target": "node:51/1", "param": "exposure", "at": "0.6", "value": 0.25}));
     r.ok("keyframe", json!({"op": "add", "target": "node:51/1", "param": "exposure", "at": "0.8", "value": 0.75}));
     let right = r.ok("edit", json!({"op": "split", "clips": ["clip:51"], "at": "0.4"}))["clips"][0].as_str().unwrap().to_string();
@@ -90,7 +90,7 @@ fn chosen_settings_are_copied_with_their_keyframes() {
         r.ok("param_set", json!({"target": "node:52/1", "values": v}));
     };
     // one parameter: 0.2 and 0.4 s behind the head of this clip
-    reset(json!({"saturation": 0.7}));
+    reset(json!({"saturation": -30}));
     r.ok("grade_node", json!({"op": "copy_to", "from": from, "targets": ["node:52/1"], "params": ["exposure"]}));
     assert_eq!((keys(52, "exposure"), value(52, "saturation"), value(52, "contrast")), (Some(vec![(20, 0.25), (40, 0.75)]), 0.7, 1.0), "that one alone");
     // the copied node, and a group of parameters
@@ -99,16 +99,16 @@ fn chosen_settings_are_copied_with_their_keyframes() {
     r.ok("grade_node", json!({"op": "copy_to", "targets": ["node:52/1"], "params": ["primary"]}));
     assert_eq!((keys(52, "exposure"), value(52, "saturation"), value(52, "contrast")), (Some(vec![(20, 0.25), (40, 0.75)]), 1.5, 1.2));
     // without keyframes: what it is at the head; keyframes alone: the rest stays
-    reset(json!({"saturation": 0.7}));
+    reset(json!({"saturation": -30}));
     r.ok("grade_node", json!({"op": "copy_to", "from": from, "targets": ["node:52/1"], "params": ["exposure", "saturation"], "keyframes": "without"}));
     assert_eq!((keys(52, "exposure"), value(52, "exposure"), value(52, "saturation")), (None, 0.25, 1.5));
-    reset(json!({"saturation": 0.7, "exposure": -1}));
+    reset(json!({"saturation": -30, "exposure": -1}));
     r.ok("grade_node", json!({"op": "copy_to", "from": from, "targets": ["node:52/1"], "keyframes": "only"}));
     assert_eq!((keys(52, "exposure"), value(52, "saturation"), value(52, "contrast")), (Some(vec![(20, 0.25), (40, 0.75)]), 0.7, 1.0));
     // curves, LUT and windows are parts that can be named; all of it without a name
     r.ok("grade", json!({"op": "set_curve", "targets": [from], "curve": "y", "points": [[0, 0.1], [1, 0.9]]}));
     r.ok("grade_node", json!({"op": "window_add", "node": from, "shape": "circle"}));
-    reset(json!({"saturation": 0.7}));
+    reset(json!({"saturation": -30}));
     r.ok("grade_node", json!({"op": "copy_to", "from": from, "targets": ["node:52/1"], "params": ["curves"]}));
     assert_eq!((n(52).curves == n(rid).curves, n(52).windows.len(), value(52, "saturation")), (true, 0, 0.7));
     r.ok("grade_node", json!({"op": "copy_to", "from": from, "targets": ["node:52/1"], "params": ["windows"]}));
@@ -140,7 +140,7 @@ fn nodes_are_taken_out_put_back_and_compared() {
         let a = r.grade(51).nodes[0].id;
         (a, r.ok("grade_node", json!({"op": "add", "clip": "clip:51"}))["node"].as_u64().unwrap())
     };
-    r.ok("param_set", json!({"target": format!("node:51/{b}"), "values": {"contrast": 1.4, "saturation": 0.4}}));
+    r.ok("param_set", json!({"target": format!("node:51/{b}"), "values": {"contrast": 40, "saturation": -60}}));
     let shot = || {
         let o = r.0.call(&Ctx::none(), "frame_get", json!({"op": "frame", "at": ["0.4"], "width": 160, "format": "png"})).unwrap();
         o.images[0].bytes.clone()

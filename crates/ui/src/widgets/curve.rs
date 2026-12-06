@@ -263,6 +263,15 @@ impl<'a> CurveEditor<'a> {
         sel: &mut Selection<K>,
         key_of: &dyn Fn(usize, usize) -> K,
     ) -> Vec<CurveAct> {
+        ui.picture_well(r, |ui| self.body(ui, r, sel, key_of))
+    }
+    fn body<K: Clone + Eq + Hash + 'static>(
+        self,
+        ui: &mut Ui,
+        r: Rect,
+        sel: &mut Selection<K>,
+        key_of: &dyn Fn(usize, usize) -> K,
+    ) -> Vec<CurveAct> {
         let t = ui.theme;
         let mut acts = vec![];
         let mut area = r;

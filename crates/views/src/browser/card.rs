@@ -261,8 +261,9 @@ pub fn media(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, m: &Arc<Media
         ui.draw.rect(b, t.bg_raised.alpha(0.6));
     }
     // marks over the picture
+    let on = t.picture();
     let (x0, y0, x1, y1) = (b.x + 4.0, b.y + 4.0, b.r() - 4.0, b.b() - 20.0);
-    let label = label_color(m.label);
+    let label = label_color(ui.theme, m.label);
     if let Some(c) = label {
         ui.draw.rect(rect(b.x, r.y, 3.0, r.h), c);
     }
@@ -272,33 +273,33 @@ pub fn media(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, m: &Arc<Media
     }
     let icon = type_icon(m);
     if icon != "film" && !offline {
-        x = mark(ui, x, y0, icon, "", t.text_1) + 2.0;
+        x = mark(ui, x, y0, icon, "", on.text_1) + 2.0;
     }
     if s.source.media == m.id {
         let text = tr("browser.source").text;
-        x = mark(ui, x, y0, "", text, t.text_1) + 2.0;
+        x = mark(ui, x, y0, "", text, on.text_1) + 2.0;
     }
     if m.proxy_gone || !m.proxy().is_empty() {
-        x = mark(ui, x, y0, "proxy", "", if m.proxy_gone { t.warn } else if s.toggles.proxy { t.accent } else { t.text_1 }) + 2.0;
+        x = mark(ui, x, y0, "proxy", "", if m.proxy_gone { on.warn } else if s.toggles.proxy { on.accent } else { on.text_1 }) + 2.0;
     }
     if crate::replaced::marked(m) || crate::replaced::grew(m) {
-        mark(ui, x, y0, "warning", "", t.warn);
+        mark(ui, x, y0, "warning", "", on.warn);
     }
     if m.rating != 0 {
         let (icon, text) = if rejected { ("reject", String::new()) } else { ("star_filled", m.rating.to_string()) };
         let w = mark_w(ui, icon, &text);
-        mark(ui, x1 - w, y0, icon, &text, if rejected { t.warn } else { t.text_1 });
+        mark(ui, x1 - w, y0, icon, &text, if rejected { on.warn } else { on.text_1 });
     }
     let used = cat.used(m.id);
     let skimming = skim_time(ui, s, b, m).is_some();
     if used > 0 && !skimming {
-        mark(ui, x0, y1, "", &format!("×{used}"), t.text_1);
+        mark(ui, x0, y1, "", &format!("×{used}"), on.text_1);
     }
     if foot < 30.0 && b.w > 90.0 && !skimming {
         let text = length(m);
         if !text.is_empty() {
             let w = mark_w(ui, "", &text);
-            mark(ui, x1 - w, y1, "", &text, t.text_1);
+            mark(ui, x1 - w, y1, "", &text, on.text_1);
         }
     }
     let strip = strip_on(ui, s, b, m, offline, it);
@@ -444,7 +445,7 @@ pub fn plain(ui: &mut Ui, r: Rect, icon: &str, name: &str, meta: &str, tex: Opti
     match tex {
         Some(x) => {
             picture(ui, b, Some(x));
-            mark(ui, b.x + 4.0, b.y + 4.0, icon, "", t.text_1);
+            mark(ui, b.x + 4.0, b.y + 4.0, icon, "", t.picture().text_1);
         }
         None => {
             ui.draw.rect(b, t.bg_well);
@@ -459,14 +460,18 @@ pub fn plain(ui: &mut Ui, r: Rect, icon: &str, name: &str, meta: &str, tex: Opti
     let line = if foot >= 30.0 { c.cut_t(17.0) } else { c };
     let typed = name_line(ui, line, name, rename, t.promote_if(t.text_1, pro), T11);
     if foot >= 30.0 {
-        ui.draw.text_elided(c.cut_t(14.0), meta, N10, t.promote_if(t.text_3, pro), Align::Left, Elide::End);
+        let l = c.cut_t(14.0);
+        ui.draw.text_elided(l, meta, N10, t.promote_if(t.text_3, pro), Align::Left, Elide::End);
+        if !meta.is_empty() {
+            ui.node(it.resp.id.child("facts"), "facts", l, Role::Text, meta, |_| {});
+        }
     }
     ui.draw.pop_clip();
     typed
 }
-pub fn label_color(l: LabelColor) -> Option<Color> {
+pub fn label_color(t: &Theme, l: LabelColor) -> Option<Color> {
     let id = label_id(l);
-    LABELS.iter().find(|x| x.id == id).map(|x| x.chip)
+    LABELS.iter().find(|x| x.id == id).map(|x| x.chip(t))
 }
 pub fn label_id(l: LabelColor) -> &'static str {
     use LabelColor::*;

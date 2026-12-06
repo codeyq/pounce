@@ -157,6 +157,10 @@ pub(super) fn cdl(p: &Project, c: &Clip) -> (Option<String>, pc::cdl::Cdl) {
         None => (None, Default::default()),
     }
 }
+/// All that grades a clip is one CDL.
+pub(super) fn is_cdl(p: &Project, c: &Clip) -> bool {
+    matches!(&parts(p, c)[..], [x] if whole(p, &x.grade).is_some())
+}
 /// The whole grade as a CDL, in the space that the project works in.
 pub(super) fn whole(p: &Project, g: &Grade) -> Option<cdl::Cdl> {
     let grey = pn_render::grade::pivot_auto(pc::space(&p.color.working)) as f64;
@@ -303,10 +307,28 @@ pub(super) fn of_cdl(p: &Project, s: &Sequence, clips: &[&ClipRef]) -> Leaves {
 }
 /// Grading controls that look at the place of a pixel, or at its neighbours in space or time.
 fn local(id: &str) -> bool {
-    matches!(id, "mid_detail" | "key_blur" | "qual_clean" | "qual_grow" | "qual_inout" | "qual_clip" | "position" | "zoom" | "rotation" | "pitch" | "yaw" | "flip_h" | "flip_v" | "key_moves" | "matte" | "matte_channel" | "matte_offset") || ["blur", "sharpen", "mist", "nr_"].iter().any(|x| id.starts_with(x))
+    matches!(id, "texture" | "clarity" | "dehaze" | "grain" | "mid_detail" | "key_blur" | "qual_clean" | "qual_grow" | "qual_inout" | "qual_clip" | "position" | "zoom" | "rotation" | "pitch" | "yaw" | "flip_h" | "flip_v" | "key_moves" | "matte" | "matte_channel" | "matte_offset") || ["blur", "sharpen", "mist", "nr_"].iter().any(|x| id.starts_with(x))
 }
 fn colour_alone(fx: &str) -> bool {
     schemas::video_fx(fx).is_some_and(|s| s.flags & PIXELWISE != 0 && s.flags & (TEMPORAL | GENERATIVE | ANIMATES) == 0)
+}
+/// What is seen over the grade of a clip where it lies, beside what `of_lut` has told: adjustments above it, and where its grade is a correction alone, its effects and the
+/// grade of the timeline. The grade of its group is in the file, as if it were the clip's.
+pub(super) fn over(p: &Project, s: &Sequence, c: &Clip, told: Option<Leaves>) -> Leaves {
+    let at = &place(c);
+    let mut out = told.unwrap_or_else(|| {
+        let mut out = Leaves::default();
+        out.dropped("video effects", c.fx.iter().filter(|f| f.enabled).count(), at);
+        out.dropped("the grade of the timeline", parts_do(s.grade.as_deref()) as usize, &s.name);
+        out
+    });
+    let above = s.video.iter().skip_while(|t| !t.clips.iter().any(|k| k.id == c.id)).skip(1).filter(|t| !t.muted).flat_map(|t| &t.clips);
+    if let Some(g) = p.groups.iter().find(|g| c.group != 0 && g.id == c.group && of_group(p, c).is_some()) {
+        out.add(Outcome::Approximated, "the grade of a group: written as the clip's own", 1, &g.name)
+    }
+    let works = |k: &&ClipRef| k.kind == ClipKind::Adjustment && k.enabled && k.start < c.end() && k.end() > c.start && (k.fx.iter().any(|f| f.enabled) || graded(p, k));
+    out.dropped("adjustment clips", above.filter(works).count(), at);
+    out
 }
 /// A clip with all that grades it, its own nodes and those of its group, without what a LUT cannot hold, and what that is.
 pub(super) fn of_lut(p: &Project, s: &Sequence, c: &Clip) -> (Clip, Leaves) {
@@ -321,7 +343,7 @@ pub(super) fn of_lut(p: &Project, s: &Sequence, c: &Clip) -> (Clip, Leaves) {
             let gone: Vec<String> = set(n).filter(|id| n.kind == NodeType::Corrector && local(id)).map(str::to_string).collect();
             for id in gone {
                 // (a radius without what it is the radius of does nothing)
-                if on && !matches!(&*id, "sharpen_radius" | "nr_radius" | "nr_mode" | "nr_blend" | "nr_motion" | "nr_frames") {
+                if on && !matches!(&*id, "sharpen_radius" | "nr_radius" | "nr_mode" | "nr_blend" | "nr_motion" | "nr_range" | "nr_frames") {
                     out.dropped(control(&id) + of, 1, at)
                 }
                 n.params.reset(&id)

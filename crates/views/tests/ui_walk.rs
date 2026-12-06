@@ -195,7 +195,7 @@ fn every_control_has_a_name() {
         let en = &all[Lang::En as usize];
         for l in Lang::ALL.into_iter().skip(1) {
             let latin = matches!(l, Lang::Es | Lang::Fr | Lang::De);
-            for x in all[l as usize].iter().filter(|x| en.contains(*x) && word(x) && (!latin || sentence(x)) && !["English", "Pounce", "Main", "Title", "Untitled", "Solid Color"].contains(&x.as_str())) {
+            for x in all[l as usize].iter().filter(|x| en.contains(*x) && word(x) && (!latin || sentence(x)) && !["English", "Pounce", "Main", "Title", "Untitled", "Solid Colour"].contains(&x.as_str())) {
                 bad.insert(format!("{path}: '{x}' in {} too", l.code()));
             }
         }

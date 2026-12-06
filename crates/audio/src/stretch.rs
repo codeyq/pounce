@@ -928,6 +928,14 @@ impl Stretcher {
             look,
         }
     }
+    /// As a voice (1) or as anything (2), see `pn_model::schemas::STRETCH`; 0: that was not looked at yet.
+    pub fn way(&self) -> i32 {
+        match self.mode {
+            Mode::Undecided => 0,
+            Mode::Grains => 1,
+            Mode::Voc => 2,
+        }
+    }
     /// Pitch ratio of the resampling stage at timeline sample n.
     fn ratio(id: &Identity, n: i64, rate: u32) -> f64 {
         let t = if id.pitch.animated() { Time::from_scale(n, rate as i64) - id.base } else { Time::ZERO };

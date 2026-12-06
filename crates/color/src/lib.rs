@@ -2,11 +2,14 @@
 //! f64 reference implementations here are mirrored by `color.metal`; GPU/CPU agreement is tested in pn-render.
 #![forbid(unsafe_code)]
 pub mod aces2;
+pub mod aces_ids;
 pub mod aces_outputs;
 pub mod cdl;
 pub mod chart;
+pub mod chart_shown;
 pub mod clf;
 pub mod curve;
+pub mod dcp;
 pub mod dither;
 pub mod drt;
 pub mod film;
@@ -18,6 +21,7 @@ pub mod lut_text;
 pub mod matrix;
 pub mod ocio;
 pub mod own;
+pub mod shown;
 pub mod space;
 pub mod transfer;
 pub mod unpublished;

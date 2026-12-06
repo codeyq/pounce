@@ -141,8 +141,8 @@ impl Heads {
         let Some(seq) = s.seq().cloned() else { return asks };
         self.streams = patch(s, &seq);
         crate::audio::frame(s, ui);
-        ui.draw.rect(g.video_head, t.bg_well);
-        ui.draw.rect(g.audio_head, t.bg_well);
+        ui.draw.rect(g.video_head, t.bg_void);
+        ui.draw.rect(g.audio_head, t.bg_void);
         for part in [g.video_head, g.audio_head] {
             ui.draw.push_clip(part);
             for l in &g.lanes {
@@ -189,7 +189,7 @@ impl Heads {
         ui.draw.rect(r, if selected { t.bg_sel } else { t.bg_panel });
         ui.draw.rect(rect(r.x, r.b(), r.w, super::geom::GAP), t.bg_app);
         if let Some(c) = super::clip::label(tk.label) {
-            ui.draw.rect(rect(r.x, r.y, 3.0, r.h), c.chip);
+            ui.draw.rect(rect(r.x, r.y, 3.0, r.h), c.chip(t));
         }
         let pro = |c: Color| if selected { t.promote(c) } else { c };
         // the header is the track object

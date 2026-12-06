@@ -39,6 +39,8 @@ pub struct MulticamSpec {
     pub bin: Id,
     /// Timecode at time 0.
     pub start_tc: Time,
+    /// What the recording that begins first shows there (frame of its timecode, at which rate, drop frame): the timeline shows the same. It counts before `start_tc`.
+    pub timecode: Option<(i64, FrameRate, bool)>,
 }
 /// What changes the angle.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -154,6 +156,13 @@ pub fn make_multicam_of(p: &mut Project, list: &[Angle], o: &MulticamSpec) -> Re
     let rate = o.rate.unwrap_or_else(|| first.map_or(p.default_rate, |f| if timeline_rate(f.2) && !f.3 { f.2 } else { standard_rate(f.2) }));
     check_rate(rate)?;
     let name = if o.name.is_empty() { unused_name(p, "Multicam") } else { o.name.clone() };
+    let drops = rate.is_ntsc() && rate.nominal() % 30 == 0;
+    let first_shows = o.timecode.and_then(|(n, of, dropped)| {
+        // (drop frame keeps with the clock, as whole frames a second do)
+        let drop = drops && (dropped || !of.is_ntsc());
+        Some((rate.from_frame(of.same_timecode(n, dropped, rate, drop)?), drop))
+    });
+    let (start_tc, drop_frame) = first_shows.unwrap_or((rate.snap_down(o.start_tc.max(Time::ZERO)), drops));
     all_or_nothing(p, |p| {
         let mut s = Sequence {
             id: p.new_id(),
@@ -167,8 +176,8 @@ pub fn make_multicam_of(p: &mut Project, list: &[Angle], o: &MulticamSpec) -> Re
             angle_sound: o.sound,
             sound_angle: o.sound_angle,
             bin: o.bin,
-            start_tc: rate.snap_down(o.start_tc.max(Time::ZERO)),
-            drop_frame: rate.is_ntsc() && rate.nominal() % 30 == 0,
+            start_tc: start_tc.max(Time::ZERO),
+            drop_frame,
             ..Default::default()
         };
         for (i, a) in list.iter().enumerate() {
@@ -858,6 +867,7 @@ fn merged(p: &Project, c: &Clip, x: &Clip, kind: TrackKind) -> Result<Clip> {
         angle_grade: AngleGrade::Over,
         grade_off: false,
         conform_lock: c.conform_lock || x.conform_lock,
+        by_ai: crate::by_ai::both(&c.by_ai, &x.by_ai),
         trims: if c.trims.is_empty() { x.trims.clone() } else { c.trims.clone() },
         takes: vec![],
         take: 0,

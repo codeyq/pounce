@@ -453,7 +453,7 @@ fn a_running_track_says_where_it_is() {
         let steps = std::sync::Mutex::new(vec![]);
         let progress = |_: f64, _: &str| {
             steps.lock().unwrap().push(std::time::Instant::now());
-            if let Some(l) = pn_commands::tools::tracking(&uuid, id) {
+            if let Some(l) = pn_commands::tools::tracking(&r.app, &uuid, id) {
                 let mut v = seen.lock().unwrap();
                 if v.last().is_none_or(|x: &pn_commands::tools::Live| *x != l) {
                     v.push(l)
@@ -496,7 +496,7 @@ fn a_running_track_says_where_it_is() {
         };
         let off = (x as f64 - RIPPLES[0] - k[0]).hypot(y as f64 - RIPPLES[1] - k[1]);
         assert!(off < 2e-3, "{model}: {off}");
-        assert!(pn_commands::tools::tracking(&uuid, id).is_none(), "the run is over");
+        assert!(pn_commands::tools::tracking(&r.app, &uuid, id).is_none(), "the run is over");
     }
 }
 #[test]

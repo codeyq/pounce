@@ -3,9 +3,13 @@
 
 pub mod bonjour;
 pub mod cf;
+pub mod cipher;
 pub mod hid;
 pub mod js;
+pub mod keys;
 pub mod lazy;
+pub mod net;
+pub mod sqlite;
 pub mod tls;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -339,8 +343,22 @@ pub fn local_time(unix: i64) -> String {
     unsafe { libc::localtime_r(&t, &mut tm) };
     format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
+/// Seconds that this Mac's clock is before that of UTC at a moment (of local time, to the hour that summer time jumps over).
+pub fn zone_offset(unix: i64) -> i64 {
+    // SAFETY: plain numbers, all of which localtime_r writes
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let t = unix as libc::time_t;
+    // SAFETY: both pointers are valid for the call
+    unsafe { libc::localtime_r(&t, &mut tm) };
+    tm.tm_gmtoff
+}
 /// Physical memory in bytes.
 pub fn physical_memory() -> u64 {
+    // (how it goes on a Mac with less of it is measured on one with more: POUNCE_MEMORY_GB)
+    static SAID: std::sync::LazyLock<Option<u64>> = std::sync::LazyLock::new(|| std::env::var("POUNCE_MEMORY_GB").ok()?.parse().ok().filter(|g| (1..=1024).contains(g)));
+    if let Some(g) = *SAID {
+        return g << 30;
+    }
     let (mut v, mut n) = (0u64, 8usize);
     let name = c"hw.memsize";
     unsafe { libc::sysctlbyname(name.as_ptr(), (&raw mut v).cast(), &mut n, std::ptr::null_mut(), 0) };
@@ -442,6 +460,39 @@ pub fn mounts() -> Vec<Mount> {
         })
         .collect()
 }
+/// The disk that something mounted (`Mount::from`) lies on, as the system numbers it: one for all volumes of it, also those of APFS, whose container is a disk of its own
+/// that lies on a part of the real one. None: no disk of this Mac (servers), or it does not say.
+pub fn disk_under(from: &str) -> Option<u64> {
+    use std::ffi::{CString, c_char, c_void};
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOBSDNameMatching(port: u32, options: u32, name: *const c_char) -> *mut c_void;
+        fn IOServiceGetMatchingService(port: u32, matching: *mut c_void) -> u32;
+        fn IORegistryEntryGetParentEntry(entry: u32, plane: *const c_char, parent: *mut u32) -> i32;
+        fn IORegistryEntryGetRegistryEntryID(entry: u32, id: *mut u64) -> i32;
+        fn IOObjectConformsTo(object: u32, class: *const c_char) -> i32;
+        fn IOObjectRelease(object: u32) -> i32;
+    }
+    let name = CString::new(from.strip_prefix("/dev/")?).ok()?;
+    let mut top = None;
+    // SAFETY: C strings that live as long as the calls; the dictionary of the first call belongs to the second, which takes it (and answers 0 for none); every entry is given
+    // back once, after it was asked for the one above it; the results are writable.
+    unsafe {
+        let mut e = IOServiceGetMatchingService(0, IOBSDNameMatching(0, 0, name.as_ptr()));
+        while e != 0 {
+            let (mut id, mut up) = (0, 0);
+            if IOObjectConformsTo(e, c"IOMedia".as_ptr()) != 0 && IORegistryEntryGetRegistryEntryID(e, &mut id) == 0 {
+                top = Some(id)
+            }
+            if IORegistryEntryGetParentEntry(e, c"IOService".as_ptr(), &mut up) != 0 {
+                up = 0
+            }
+            IOObjectRelease(e);
+            e = up
+        }
+    }
+    top
+}
 /// The volume that a file (or folder) lies on, by what it is called itself: its number in the system changes with the order in which disks are connected.
 /// None: files have no numbers there that stay theirs (FAT, servers), or it does not say.
 pub fn volume(path: &std::path::Path) -> Option<String> {
@@ -526,13 +577,40 @@ pub fn program_of(pid: i32) -> Option<std::path::PathBuf> {
     let n = unsafe { libc::proc_pidpath(pid, b.as_mut_ptr().cast(), b.len() as u32) };
     (pid > 0 && n > 0).then(|| std::ffi::OsString::from_vec(b[..n as usize].to_vec()).into())
 }
+/// The disk that holds a folder tells capitals from small letters. False where it does not say.
+pub fn letters_count(dir: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return false };
+    // SAFETY: a NUL-terminated string that outlives the call.
+    (unsafe { libc::pathconf(c.as_ptr(), libc::_PC_CASE_SENSITIVE) }) == 1
+}
+/// The data of a file by number (links followed): its other names have the same, and so have clones of it, as long as neither was changed. None: there is none, or it is empty.
+pub fn data_of(file: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+    let m = std::fs::metadata(file).ok().filter(|m| m.is_file() && m.len() > 0)?;
+    let c = std::ffi::CString::new(file.as_os_str().as_bytes()).ok()?;
+    let mut l = libc::attrlist { bitmapcount: libc::ATTR_BIT_MAP_COUNT, reserved: 0, commonattr: 0, volattr: 0, dirattr: 0, fileattr: 0, forkattr: libc::ATTR_CMNEXT_CLONEID };
+    // how long it is; the number, in two parts
+    let mut v = [0u32; 3];
+    // SAFETY: a NUL-terminated string that outlives the call; the answer is written into as many bytes as are said.
+    let r = unsafe { libc::getattrlist(c.as_ptr(), (&raw mut l).cast(), v.as_mut_ptr().cast(), size_of_val(&v), libc::FSOPT_ATTR_CMN_EXTENDED) };
+    let clone = u64::from(v[1]) | u64::from(v[2]) << 32;
+    let n = if r == 0 && v[0] as usize == size_of_val(&v) && clone != 0 { clone } else { m.ino() };
+    (n != 0).then(|| (m.dev(), n))
+}
 static PRETENDED: std::sync::Mutex<Vec<(std::path::PathBuf, Option<String>)>> = std::sync::Mutex::new(vec![]);
 /// Tests: this folder is another volume.
 #[doc(hidden)]
 pub fn pretend_volume(below: &std::path::Path, is: Option<&str>) {
     PRETENDED.lock().unwrap_or_else(|e| e.into_inner()).push((below.into(), is.map(String::from)))
 }
-fn pretended(path: &std::path::Path) -> Option<Option<String>> {
+/// Tests: the folders that stand in for disks.
+#[doc(hidden)]
+pub fn pretended_volumes() -> Vec<std::path::PathBuf> {
+    PRETENDED.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|x| x.1.is_some()).map(|x| x.0.clone()).collect()
+}
+#[doc(hidden)]
+pub fn pretended(path: &std::path::Path) -> Option<Option<String>> {
     PRETENDED.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().find(|x| path.starts_with(&x.0)).map(|x| x.1.clone())
 }
 /// Reads and writes of this file go past the system's cache (verifying copies). Both descriptors need it: a read is answered from memory when
@@ -581,6 +659,24 @@ pub fn copy_file(from: &std::path::Path, to: &std::path::Path, on: &dyn Fn() -> 
         return Ok(());
     }
     copy_bytes(&a, &b, on)
+}
+/// A file opened for reading through no link at all, not in a folder on the way either (`O_NOFOLLOW_ANY` of <sys/fcntl.h>, macOS 11), without waiting for
+/// a pipe.
+pub fn open_no_link(p: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW_ANY).open(p)
+}
+/// A clone of what an open file is (`fclonefileat(2)`), to a name that is free: what is put in the place of its name afterwards is not in it. An error
+/// where the storage cannot clone it there (another volume: `CrossesDevices`; not APFS: `Unsupported`).
+pub fn clone_opened(f: &std::fs::File, to: &std::path::Path) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let to = std::ffi::CString::new(to.as_os_str().as_bytes()).map_err(std::io::Error::from)?;
+    // SAFETY: a descriptor that is open as long as `f` is borrowed, and a path that ends in 0.
+    match unsafe { libc::fclonefileat(f.as_raw_fd(), libc::AT_FDCWD, to.as_ptr(), 0) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
 }
 fn copy_bytes(from: &std::ffi::CStr, to: &std::ffi::CStr, on: &dyn Fn() -> bool) -> std::io::Result<()> {
     use std::os::raw::{c_char, c_int, c_void};
@@ -770,8 +866,8 @@ pub fn wear(old: &std::path::Path, new: &std::fs::File) -> Vec<String> {
         left.push("its attributes".into())
     }
     for name in names.split(|b| *b == 0).filter(|n| !n.is_empty()) {
-        // what the system writes itself
-        if [&b"com.apple.provenance"[..], b"com.apple.macl", b"com.apple.system.Security"].contains(&name) {
+        // what the system writes itself, and what Pounce notes of the bytes that it wrote (which are others now)
+        if [&b"com.apple.provenance"[..], b"com.apple.macl", b"com.apple.system.Security", b"com.pounce.written"].contains(&name) {
             continue;
         }
         let Ok(c) = std::ffi::CString::new(name) else { continue };
@@ -1213,6 +1309,67 @@ impl Sha1 {
         o
     }
 }
+/// What SHA-1 makes of one block alone, without the length that a digest ends with: the function G of FIPS 186-2, 3.3, which makes keys of keys.
+pub fn sha1_block(b: &[u8; 64]) -> [u8; 20] {
+    let mut s = Sha1::default();
+    s.update(b);
+    let mut o = [0u8; 20];
+    o.chunks_exact_mut(4).zip(&s.0).for_each(|(o, w)| o.copy_from_slice(&w.to_be_bytes()));
+    o
+}
+/// HMAC-SHA-1 of several pieces (what a standard asks for).
+pub fn hmac_sha1(key: &[u8], pieces: &[&[u8]]) -> [u8; 20] {
+    unsafe extern "C" {
+        fn CCHmac(algorithm: u32, key: *const libc::c_void, key_n: usize, data: *const libc::c_void, n: usize, out: *mut libc::c_void);
+    }
+    let data = pieces.concat();
+    let mut m = [0u8; 20];
+    // SAFETY: every pointer comes with its length; 0 = SHA-1, which has 20 bytes
+    unsafe { CCHmac(0, key.as_ptr().cast(), key.len(), data.as_ptr().cast(), data.len(), m.as_mut_ptr().cast()) };
+    m
+}
+/// AES-128 of whole blocks of 16 bytes, chained, in place. False: there is a part of a block.
+pub fn aes128(encrypt: bool, key: &[u8; 16], iv: &[u8; 16], data: &mut [u8]) -> bool {
+    unsafe extern "C" {
+        fn CCCrypt(op: u32, algorithm: u32, options: u32, key: *const u8, key_n: usize, iv: *const u8, data: *const u8, n: usize, out: *mut u8, room: usize, moved: *mut usize) -> i32;
+    }
+    let (p, len, mut n) = (data.as_mut_ptr(), data.len(), 0);
+    // SAFETY: CommonCryptor.h allows the output to be where the input is; 0 = AES, no options: no padding
+    unsafe { CCCrypt(!encrypt as u32, 0, 0, key.as_ptr(), key.len(), iv.as_ptr(), p, len, p, len, &mut n) == 0 && n == len }
+}
+/// SHA-256 of what comes piece by piece, by the processor's own instructions.
+pub struct Sha256([u32; 26]);
+impl Default for Sha256 {
+    fn default() -> Sha256 {
+        unsafe extern "C" {
+            fn CC_SHA256_Init(state: *mut u32) -> i32;
+        }
+        let mut s = [0u32; 26];
+        // SAFETY: CC_SHA256_CTX is 26 words (CommonDigest.h: two of the length, eight of the digest, sixteen of a block)
+        unsafe { CC_SHA256_Init(s.as_mut_ptr()) };
+        Sha256(s)
+    }
+}
+impl Sha256 {
+    pub fn update(&mut self, data: &[u8]) {
+        unsafe extern "C" {
+            fn CC_SHA256_Update(state: *mut u32, data: *const libc::c_void, n: u32) -> i32;
+        }
+        for d in data.chunks(1 << 30) {
+            // SAFETY: the state of `default`, a pointer with its length
+            unsafe { CC_SHA256_Update(self.0.as_mut_ptr(), d.as_ptr().cast(), d.len() as u32) };
+        }
+    }
+    pub fn finish(mut self) -> [u8; 32] {
+        unsafe extern "C" {
+            fn CC_SHA256_Final(out: *mut u8, state: *mut u32) -> i32;
+        }
+        let mut o = [0u8; 32];
+        // SAFETY: a digest has 32 bytes
+        unsafe { CC_SHA256_Final(o.as_mut_ptr(), self.0.as_mut_ptr()) };
+        o
+    }
+}
 /// AES-256, chained blocks, PKCS#7. None: this was not written with that key.
 pub fn aes(encrypt: bool, key: &[u8; 32], iv: &[u8; 16], data: &[u8]) -> Option<Vec<u8>> {
     unsafe extern "C" {
@@ -1346,6 +1503,16 @@ mod sealing {
         let c = aes(true, &key, &iv, &hex("6bc1bee22e409f96e93d7e117393172a")).unwrap();
         assert_eq!((c.len(), c[..16].to_vec()), (32, hex("f58c4c04d6e5f1ba779eabfb5f7bfbd6")));
         assert_eq!(aes(false, &key, &iv, &c).unwrap(), hex("6bc1bee22e409f96e93d7e117393172a"));
+        // AES-128-CBC (NIST SP 800-38A, F.2.1), HMAC-SHA-1 (RFC 2202, 3), and the first number of FIPS 186-2, Appendix 5 (its x of XKEY)
+        let key: [u8; 16] = hex("2b7e151628aed2a6abf7158809cf4f3c").try_into().unwrap();
+        let mut b = hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51");
+        let plain = b.clone();
+        assert!(aes128(true, &key, &iv, &mut b) && b == hex("7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b2"));
+        assert!(aes128(false, &key, &iv, &mut b) && b == plain && !aes128(true, &key, &iv, &mut [0; 17]));
+        assert_eq!(hmac_sha1(b"Jefe", &[b"what do ya want ", b"for nothing?"]).to_vec(), hex("effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"));
+        let mut x = [0u8; 64];
+        x[..20].copy_from_slice(&hex("bd029bbe7f51960bcf9edb2b61f06f0feb5a38b6"));
+        assert_eq!(sha1_block(&x).to_vec(), hex("2070b3223dba372fde1c0ffc7b2e3b498b260614"));
         assert!(stretched("x", b"salt", 0).is_none());
         assert_ne!(unguessable::<16>(), unguessable::<16>());
     }

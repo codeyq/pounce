@@ -83,10 +83,12 @@ pub fn packing(pkl: &Element, v: &mut Vec<String>) {
     }
     says(pkl, "IssueDate", &moment, "a date and time", of, bare, v);
 }
-/// The type that a packing list has for a file (ST 429-8 6.7; Interop writes more behind it).
-pub fn kind(path: &str, a: &Element, v: &mut Vec<String>) {
+/// The type that a packing list has for a file (ST 429-8 6.7; Interop writes more behind it). Playlists are text/xml: by that they are found (ST 2067-2; Photon refuses a package in
+/// which nothing is).
+pub fn kind(path: &str, a: &Element, playlist: bool, v: &mut Vec<String>) {
     let want: &[&str] = match path.rsplit_once('.').map(|x| x.1) {
         Some("mxf") => &["application/mxf", "application/x-smpte-mxf"],
+        Some("xml") if playlist => &["text/xml"],
         Some("xml") => &["text/xml", "application/xml"],
         _ => return,
     };

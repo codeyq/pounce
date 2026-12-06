@@ -420,6 +420,17 @@ impl Voice {
         }
         self.reader.prefetch(horizon, ctx);
     }
+    /// How it is stretched, if it is (`Stretcher::way`).
+    pub fn way(&mut self, ctx: &Ctx) -> Option<i32> {
+        if !matches!(self.retime, Retime::Stretch(_)) {
+            return None;
+        }
+        self.prefetch(self.run.a, ctx);
+        match &self.retime {
+            Retime::Stretch(s) => Some(s.way()),
+            _ => None,
+        }
+    }
     pub fn update_project(&mut self, p: &Arc<pn_model::Project>, edge: f64) {
         let run = self.run.clone();
         self.reader.update(&run, p, edge);

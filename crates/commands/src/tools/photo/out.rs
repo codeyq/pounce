@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 pub(super) const SHARPEN: &[&str] = &["off", "screen", "paper"];
 /// What a preset of an export holds: arguments of `export`.
-const KEYS: &[&str] = &["format", "within", "quality", "space", "name", "metadata", "location", "artist", "copyright", "sharpen", "sharpness", "watermark", "watermark_position", "watermark_size", "watermark_opacity", "folder"];
+const KEYS: &[&str] = &["format", "within", "quality", "space", "name", "metadata", "location", "artist", "copyright", "sharpen", "sharpness", "watermark", "watermark_position", "watermark_size", "watermark_opacity", "folder", "hdr"];
 /// Presets that are always there.
 const BUILT_IN: [(&str, &str, &str, &str); 4] = [
     ("full", "Full size", "原尺寸", r#"{"format": "jpeg", "quality": 0.95, "space": "srgb"}"#),
@@ -37,12 +37,25 @@ fn sharper(i: &mut pn_media::Image, sigma: f32, amount: f32) {
     // (what is flat stays to the bit: the sum of the weights is not quite 1)
     i.px.par_iter_mut().zip(&y).zip(&b).filter(|((_, y), b)| (*y - *b).abs() > 1e-6).for_each(|((p, y), b)| (0..3).for_each(|c| p[c] += (y - b) * amount))
 }
-/// The marks of a render over a photo, as large against it as against a film.
-fn marked(app: &App, p: &ProjectRef, i: &mut pn_media::Image, album: &SequenceRef, c: &Clip, set: &ExportSettings) -> Result<()> {
-    let Some(marks) = Marks::of(set, p, album) else { return Ok(()) };
+/// What the marks of a render need can be read (the picture of a watermark).
+fn unread(p: &Project, album: &SequenceRef, c: &Clip, set: &ExportSettings) -> Result<Option<Marks>> {
+    let Some(marks) = Marks::of(set, p, album) else { return Ok(None) };
     let t = moment(album, c);
     let unread = marks.unread(album, (t, t + album.rate.frame_dur()));
     ensure!(unread.is_empty(), "{}", unread.join("; "));
+    Ok(Some(marks))
+}
+/// Asked of a photo before its job is queued: what would keep its marks from being drawn.
+pub(super) fn ready(p: &Project, album: &SequenceRef, c: &Clip, a: &Args) -> Result<()> {
+    match mark(a)? {
+        Some(set) => unread(p, album, c, &set).map(drop),
+        None => Ok(()),
+    }
+}
+/// The marks of a render over a photo, as large against it as against a film.
+fn marked(app: &App, p: &ProjectRef, i: &mut pn_media::Image, album: &SequenceRef, c: &Clip, set: &ExportSettings) -> Result<()> {
+    let Some(marks) = unread(p, album, c, set)? else { return Ok(()) };
+    let t = moment(album, c);
     let mut q = Project::clone(p);
     let first = q.next_id;
     let media = marks.media(first);
@@ -184,7 +197,7 @@ pub(super) fn several(app: &App, ctx: &Ctx, a: &Args) -> Result<Out> {
     let mut rows = vec![];
     for (k, (p, c)) in found.iter().zip(&calls).enumerate() {
         let part = |x: f64, what: &str| (ctx.progress)((k as f64 + x) / found.len() as f64, &if found.len() > 1 { format!("{}: {what}", p.name) } else { what.to_string() });
-        let mut o = super::export(app, &Ctx { progress: &part, cancelled: ctx.cancelled, actor: ctx.actor }, c).with_context(|| format!("preset '{}' ({k} of {} were written)", p.name, found.len()))?.json;
+        let mut o = super::queued::export(app, &Ctx { progress: &part, cancelled: ctx.cancelled, actor: ctx.actor }, c).with_context(|| format!("preset '{}' ({k} of {} were written)", p.name, found.len()))?.json;
         o["preset"] = json!(p.id);
         rows.push(o)
     }

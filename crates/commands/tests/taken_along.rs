@@ -315,7 +315,7 @@ fn a4_a_group_goes_along_into_another_project() {
     let (_, b) = f.still("b.png", 1.0);
     f.ok("grade_group", json!({"op": "add", "clips": [a, b], "name": "Look"}));
     let g = format!("group:{}", app.project().groups[0].id);
-    for (side, v) in [("before", json!({"exposure": 0.7})), ("after", json!({"saturation": 0.3}))] {
+    for (side, v) in [("before", json!({"exposure": 0.7})), ("after", json!({"saturation": -70}))] {
         f.ok("grade_group", json!({"op": "grade", "group": g, "side": side}));
         let p = app.project();
         let x = if side == "before" { &p.groups[0].pre } else { &p.groups[0].post };

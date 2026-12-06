@@ -26,12 +26,13 @@ pub struct Column {
     pub off: Time,
     pub keys: Vec<Keyframe>,
     pub around: Around,
-    pub k: f32,
+    /// Shown value of a kept one (G-52a).
+    pub k: crate::params::Factor,
     pub limits: (f32, f32),
 }
 impl Column {
     fn value(&self, t: Time, c: usize) -> f32 {
-        pn_model::eval_around(&self.keys, self.around, t - self.off, false)[c] * self.k
+        self.k.show(pn_model::eval_around(&self.keys, self.around, t - self.off, false)[c])
     }
     fn key(&self, t: Time) -> Option<&Keyframe> {
         self.keys.iter().find(|k| k.t + self.off == t)
@@ -55,9 +56,9 @@ impl Column {
         if v.len() != want {
             return None;
         }
-        let x: Vec<f32> = v.iter().map(|v| v.clamp(self.limits.0, self.limits.1) / self.k).collect();
+        let x: Vec<f32> = v.iter().map(|v| self.k.spoken(v.clamp(self.limits.0, self.limits.1))).collect();
         let all: Vec<f32> = match self.comp {
-            Some(c) if n > 1 => (0..n).map(|i| if i == c { x[0] } else { self.value(t, i) / self.k }).collect(),
+            Some(c) if n > 1 => (0..n).map(|i| if i == c { x[0] } else { self.k.spoken(self.value(t, i)) }).collect(),
             _ => x,
         };
         let value = if n == 1 { pn_model::params::num(all[0]) } else { Value::Array(all.iter().map(|v| pn_model::params::num(*v)).collect()) };
@@ -159,7 +160,7 @@ mod tests {
     #[test]
     fn a_cell_is_what_the_keyframes_make() {
         let key = |t: i64, v: f32| Keyframe { ..Keyframe::vec(Time::SECOND * t, [v, v * 2.0, 0.0, 0.0]) };
-        let c = Column { addr: "comp:1/2.center[1]".into(), target: "comp:1/2".into(), param: "center".into(), comp: Some(1), comps: 2, name: "y".into(), off: Time::SECOND, keys: vec![key(0, 1.0), key(2, 3.0)], around: Around::default(), k: 1.0, limits: (-10.0, 10.0) };
+        let c = Column { addr: "comp:1/2.center[1]".into(), target: "comp:1/2".into(), param: "center".into(), comp: Some(1), comps: 2, name: "y".into(), off: Time::SECOND, keys: vec![key(0, 1.0), key(2, 3.0)], around: Around::default(), k: crate::params::Factor::ONE, limits: (-10.0, 10.0) };
         assert_eq!(c.text(Time::SECOND), "2");
         assert_eq!(c.text(Time::SECOND * 2), "4");
         // a keyframe is edited, with its other number; where there is none one is made; what is out of range is brought into it

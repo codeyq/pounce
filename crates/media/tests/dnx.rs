@@ -52,7 +52,7 @@ fn fixture(x: &Kind) -> Option<PathBuf> {
 }
 /// Every frame as ffmpeg decodes it: luma, then the colours as pairs.
 fn reference(p: &Path, x: &Kind) -> Vec<Vec<u8>> {
-    let o = Command::new("ffmpeg")
+    let o = Command::new("ffmpeg").args(["-timelimit", "600"])
         .args(["-v", "error", "-idct", "simple", "-bitexact", "-i"])
         .arg(p)
         .args(["-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", x.pix, "-"])
@@ -163,7 +163,7 @@ fn rgb_is_exact() {
         }) else {
             return;
         };
-        let o = Command::new("ffmpeg").args(["-v", "error", "-idct", "simple", "-bitexact", "-i"]).arg(&p).args(["-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gbrp10le", "-"]).output().unwrap();
+        let o = Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "error", "-idct", "simple", "-bitexact", "-i"]).arg(&p).args(["-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gbrp10le", "-"]).output().unwrap();
         let want: Vec<u16> = o.stdout.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
         assert_eq!(want.len(), w * h * 3 * 5, "{name}");
         let m = probe(&p).unwrap();
@@ -231,7 +231,7 @@ fn twelve_bits_in_files() {
         assert_eq!((v.codec.as_str(), v.bit_depth, v.chroma, v.frames), ("dnxhd", 12, if full { 444 } else { 422 }, 4), "{name}");
         let v_full = v.tags.full_range;
         let s = open_video(&mov, 0, OpenOptions::default()).unwrap();
-        let o = Command::new("ffmpeg").args(["-v", "error", "-idct", "simple", "-bitexact", "-f", "dnxhd", "-i"]).arg(&raw).args(["-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", pix, "-"]).output().unwrap();
+        let o = Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "error", "-idct", "simple", "-bitexact", "-f", "dnxhd", "-i"]).arg(&raw).args(["-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", pix, "-"]).output().unwrap();
         let want: Vec<u16> = o.stdout.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
         let (n, cw) = (1280 * 720usize, if full { 1280 } else { 640 });
         let size = n + 2 * cw * 720;
@@ -322,7 +322,7 @@ fn alpha_behind_the_picture() {
             let raw = out.join(format!("{}-{name}-{k}.dnxhd", std::process::id()));
             std::fs::write(&raw, &d[k]).unwrap();
             let want = match pix { "yuv422p" => "yuv422p", x => x };
-            let o = Command::new("ffmpeg").args(["-v", "error", "-idct", "simple", "-bitexact", "-f", "dnxhd", "-i"]).arg(&raw).args(["-f", "rawvideo", "-pix_fmt", want, "-"]).output().unwrap().stdout;
+            let o = Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "error", "-idct", "simple", "-bitexact", "-f", "dnxhd", "-i"]).arg(&raw).args(["-f", "rawvideo", "-pix_fmt", want, "-"]).output().unwrap().stdout;
             std::fs::remove_file(&raw).unwrap();
             if pix == "yuv422p" { o.iter().map(|v| *v as u16).collect() } else { o.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect() }
         };
@@ -395,10 +395,10 @@ fn fields_and_alpha_are_said() {
     for f in [raw, mov] {
         let _ = std::fs::remove_file(f);
     }
-    // 4:2:0 is not read: it is said as that, not as damage
+    // a picture of 4:2:2 that says it is 4:2:0 (which is read: b_real.rs) has blocks that nobody asked for: damage
     let Some((raw, mov)) = changed("420", "yuv422p", &["-profile:v", "dnxhr_sq"], (640, 360), |f| f[0x2c] |= 0x20) else { return };
-    let e = open_video(&mov, 0, OpenOptions::default()).unwrap().get(1).err().expect("4:2:0 is not read");
-    assert!(MediaError::of(&e) == Some(Fault::Decoder) && format!("{e:#}").contains("4:2:0"), "{e:#}");
+    assert_eq!(probe(&mov).unwrap().video[0].chroma, 420);
+    assert!(open_video(&mov, 0, OpenOptions::default()).unwrap().get(1).unwrap().concealed);
     for f in [raw, mov] {
         let _ = std::fs::remove_file(f);
     }

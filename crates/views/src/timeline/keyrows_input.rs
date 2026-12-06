@@ -503,7 +503,8 @@ impl Timeline {
                             if values::line_at(keys, g, l, p).is_none() {
                                 if let Some((h, Some(x))) = values::beside(keys, g, l, p) {
                                     let d = keys.info(h.id).def();
-                                    args["value"] = pn_model::params::value_json(d, &values::with_value(d, seg.value(d, t), h.comp, x));
+                                    let v = pn_model::params::value_json(d, &values::with_value(d, seg.value(d, t), h.comp, x));
+                                    args["value"] = pn_model::spoken::show_json(pn_model::spoken::of_def(d), &v);
                                 }
                             }
                             let key = seg.obj(t - seg.zero());
@@ -532,7 +533,7 @@ impl Timeline {
             return;
         }
         // looked for when something changed, not in every frame
-        let of = (s.sub.rev(), Arc::as_ptr(seq) as usize, keys.rev());
+        let of = (s.sub.rev(), crate::number::number(seq), keys.rev());
         if keys.input.ends.as_ref().is_none_or(|e| e.of != of) {
             keys.input.ends = ends(s, seq, keys, of);
         }
@@ -652,7 +653,7 @@ impl Timeline {
         let area = g.tracks();
         ui.overlay(|ui| {
             ui.draw.push_clip(area);
-            ui.draw.rect(r, Color::white(0.06));
+            ui.draw.rect(r, t.lift(0.06));
             let h = ui.draw.hair();
             ui.draw.dashed_rect(r, h, t.sel_edge.alpha(0.8), 4.0, 3.0, 0.0);
             ui.draw.pop_clip();
@@ -947,7 +948,7 @@ impl KeyDrag {
                     }
                     // values of the row that is pulled, all of its selected keyframes by the same
                     if let Some((v, row)) = self.value.filter(|(_, row)| *row == k.row && self.dv != 0.0) {
-                        e["v"] = value_of(k.def, k.v, v.comp, self.dv, v.limits);
+                        e["v"] = pn_model::spoken::show_json(pn_model::spoken::of_def(k.def), &value_of(k.def, k.v, v.comp, self.dv, v.limits));
                         let _ = row;
                     }
                     e

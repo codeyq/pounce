@@ -22,6 +22,8 @@ pub enum Media {
     Subtitles { language: u16, vtt: bool },
     /// Chapter titles.
     Chapters,
+    /// Closed captions (CEA-608).
+    Captions,
 }
 #[derive(Copy, Clone, Debug)]
 struct Sample {
@@ -74,6 +76,22 @@ pub struct Track {
     chunks: Vec<Chunk>,
 }
 impl Track {
+    /// The last picture, or the sound of the last piece that lies beyond a place of the file, is none of the movie.
+    fn take_back(&mut self, beyond: u64) {
+        let Some(c) = self.chunks.last_mut() else { return };
+        let (n, bytes) = match self.fixed {
+            Some(size) => {
+                let n = c.end.saturating_sub(beyond).div_ceil(size as u64).clamp(1, c.count as u64);
+                self.fixed_count -= n;
+                (n as u32, n * size as u64)
+            }
+            None => (1, self.samples.pop().map_or(0, |s| s.size as u64)),
+        };
+        (c.count, c.end) = (c.count - n, c.end - bytes);
+        if c.count == 0 {
+            self.chunks.pop();
+        }
+    }
     pub fn new(media: Media, timescale: u32, unit: u32) -> Track {
         Track {
             media,
@@ -304,12 +322,12 @@ fn trak(t: &Track, id: u32, brand: Brand, movie: u32, link: (Option<u32>, Option
         Media::Audio => (0x100, 0, 0),
         // as wide as it is seen
         Media::Video { w, h } => (0, seen(t, w), h << 16),
-        Media::Timecode | Media::Subtitles { .. } | Media::Chapters => (0, 0, 0),
+        Media::Timecode | Media::Subtitles { .. } | Media::Chapters | Media::Captions => (0, 0, 0),
     };
     // of sounds and of subtitles players offer one
     let group = match t.media {
         Media::Audio => 1,
-        Media::Subtitles { .. } => 2,
+        Media::Subtitles { .. } | Media::Captions => 2,
         _ => 0,
     };
     let flags = match (t.media, brand) {
@@ -347,6 +365,7 @@ fn trak(t: &Track, id: u32, brand: Brand, movie: u32, link: (Option<u32>, Option
         Media::Subtitles { vtt: true, .. } => (b"text", "WebVTT"),
         Media::Subtitles { .. } => (b"sbtl", "Core Media Subtitle"),
         Media::Chapters => (b"text", "Core Media Text"),
+        Media::Captions => (b"clcp", "Core Media Closed Caption"),
     };
     let name = if t.name.is_empty() { name } else { &t.name };
     let language = if let Media::Subtitles { language, .. } = t.media { language } else { language(&t.language) };
@@ -358,6 +377,7 @@ fn trak(t: &Track, id: u32, brand: Brand, movie: u32, link: (Option<u32>, Option
         Media::Video { .. } => full(b"vmhd", 0, 1, [0; 8]),
         Media::Audio => full(b"smhd", 0, 0, [0; 4]),
         Media::Subtitles { .. } => full(b"nmhd", 0, 0, []),
+        Media::Captions => bx(b"gmhd", full(b"gmin", 0, 0, Out::default().u16(0x40).u16(0x8000).u16(0x8000).u16(0x8000).u32(0).0)),
         Media::Chapters => {
             let gmin = full(b"gmin", 0, 0, Out::default().u16(0x40).u16(0x8000).u16(0x8000).u16(0x8000).u32(0).0);
             bx(b"gmhd", [gmin, bx(b"text", matrix(Out::default()).0)].concat())
@@ -435,6 +455,8 @@ pub struct Muxer {
     open: Option<usize>,
     /// File offsets of content light levels that were written before the pictures were known.
     light: Vec<u64>,
+    /// Content credentials stand behind the header (C2PA, A.5.2): they are made when everything else is written.
+    pub credentials: Option<pn_demux::credentials::Maker>,
 }
 fn ftyp(b: Brand) -> Vec<u8> {
     match b {
@@ -465,11 +487,37 @@ impl Muxer {
             audio_only: false,
             open: None,
             light: vec![],
+            credentials: None,
         })
     }
     /// The name it was asked for.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+    /// It goes onto the disk from its beginning on.
+    pub fn at_once(&mut self) -> Result<()> {
+        self.spill()
+    }
+    /// Something went wrong, and what was written is to be a movie all the same (`at_once`): its list has what is there. `tracks`: how many there were before anything was
+    /// written behind them. `room`: the disk takes no more, and what came last makes room for that list.
+    pub fn keep(&mut self, tracks: usize, room: bool) -> Result<()> {
+        let there = self.pos;
+        self.tracks.truncate(tracks);
+        let to = there.saturating_sub(if room { self.moov(0).len() as u64 + 4096 } else { 0 });
+        let head = self.head;
+        let end = |t: &Track| t.chunks.last().map_or(head, |c| c.end);
+        for t in &mut self.tracks {
+            while end(t) > to && (end(t) > there || t.len() > 1) {
+                t.take_back(to)
+            }
+        }
+        // (pictures come in the order in which they are decoded: of the last ones some may not be there)
+        let t = &mut self.tracks[0];
+        while t.samples.len() > 1 && t.samples.iter().rev().take(32).any(|s| s.pts >= t.samples.len() as i64 * t.unit as i64) {
+            t.take_back(0)
+        }
+        (self.pos, self.open) = (self.tracks.iter().map(end).max().unwrap_or(head), None);
+        Ok(self.f.set_len(self.pos)?)
     }
     fn write(&mut self, d: &[u8]) -> Result<()> {
         if let Some(m) = &mut self.mem {
@@ -623,17 +671,21 @@ impl Muxer {
         }
         Ok(())
     }
-    /// Movie header whose chunk offsets account for its own size in front of the media data.
-    fn moov_in_front(&self, extra: u64) -> (Vec<u8>, u64) {
-        let mut delta = self.moov(0).len() as u64 + extra;
+    /// The movie header, and behind it the room for what is said of the whole file.
+    fn header(&self, delta: u64, room: &[u8]) -> Vec<u8> {
+        [&self.moov(delta), room].concat()
+    }
+    /// The same, with chunk offsets that account for its own size in front of the media data.
+    fn header_before(&self, room: &[u8]) -> Vec<u8> {
+        let mut delta = self.header(0, room).len() as u64;
         for _ in 0..4 {
-            let m = self.moov(delta);
-            if m.len() as u64 + extra == delta {
-                return (m, delta);
+            let m = self.header(delta, room);
+            if m.len() as u64 == delta {
+                return m;
             }
-            delta = m.len() as u64 + extra
+            delta = m.len() as u64
         }
-        (self.moov(delta), delta)
+        self.header(delta, room)
     }
     fn mdat_header(&self) -> [u8; MDAT as usize] {
         let n = self.pos - self.head;
@@ -652,7 +704,14 @@ impl Muxer {
     }
     /// Writes the header, flushes to disk and gives the file its final name. Returns its size and the name.
     pub fn finish(mut self) -> Result<(u64, PathBuf)> {
-        let size = self.finish_inner().with_context(|| format!("finishing {}", self.path.display()))?;
+        let size = self.close()?;
+        self.named(size)
+    }
+    /// The header alone.
+    pub fn close(&mut self) -> Result<u64> {
+        self.finish_inner().with_context(|| format!("finishing {}", self.path.display()))
+    }
+    pub fn named(self, size: u64) -> Result<(u64, PathBuf)> {
         Ok((size, self.f.commit()?))
     }
     fn finish_inner(&mut self) -> Result<u64> {
@@ -662,41 +721,45 @@ impl Muxer {
             // as long as the other one
             ft = bx(b"ftyp", Out::default().raw(b"M4A ").u32(0).raw(b"M4A mp42isom").0);
         }
+        let credentials = self.credentials.take();
+        let room = credentials.as_ref().map(|c| c.boxed(&[0; 32])).transpose()?.unwrap_or_default();
         let end = match self.mem.take() {
             Some(m) if self.faststart => {
-                let (moov, _) = self.moov_in_front(0);
-                let all = [ft, moov, self.mdat_header().to_vec(), m].concat();
+                let all = [ft, self.header_before(&room), self.mdat_header().to_vec(), m].concat();
                 self.f.write_all_at(&all, 0)?;
                 all.len() as u64
             }
             Some(m) => {
-                let all = [ft, self.mdat_header().to_vec(), m, self.moov(0)].concat();
+                let all = [ft, self.mdat_header().to_vec(), m, self.header(0, &room)].concat();
                 self.f.write_all_at(&all, 0)?;
                 all.len() as u64
             }
             None => {
                 self.f.write_all_at(&ft, 0)?;
-                let moov = self.moov(0);
                 if !self.faststart {
+                    let header = self.header(0, &room);
                     self.f.write_all_at(&self.mdat_header(), self.head - MDAT)?;
-                    self.f.write_all_at(&moov, self.pos)?;
-                    self.pos + moov.len() as u64
+                    self.f.write_all_at(&header, self.pos)?;
+                    self.pos + header.len() as u64
                 } else {
-                    self.header_in_front(&ft)?
+                    self.header_in_front(&ft, &room)?
                 }
             }
         };
         self.f.set_len(end)?;
+        if let Some(c) = credentials {
+            c.seal(&|b, at| self.f.read_exact_at(b, at), &|b, at| self.f.write_all_at(b, at), end).context("the content credentials could not be written")?
+        }
         Ok(end)
     }
     /// Header in the reserved room; when that is too small the media data moves towards the end of the file first.
-    fn header_in_front(&mut self, ft: &[u8]) -> Result<u64> {
+    fn header_in_front(&mut self, ft: &[u8], behind: &[u8]) -> Result<u64> {
         let fits = |m: &[u8], room: u64| m.len() as u64 == room || m.len() as u64 + 8 <= room;
         let mut by = 0;
-        let mut moov = self.moov(0);
+        let mut moov = self.header(0, behind);
         while !fits(&moov, self.reserve + by) {
             by = moov.len() as u64 + 8 - self.reserve;
-            moov = self.moov(by)
+            moov = self.header(by, behind)
         }
         if by > 0 {
             let mut buf = vec![0u8; 16 << 20];

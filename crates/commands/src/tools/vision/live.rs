@@ -17,11 +17,12 @@ pub struct Live {
     /// What it is followed by; false: lost here, or not part of the motion.
     pub points: Vec<([f32; 2], bool)>,
 }
-/// By project and window.
-static RUNS: LazyLock<Mutex<HashMap<(String, Id), Live>>> = LazyLock::new(Default::default);
-/// None: the window is not being tracked.
-pub fn tracking(project: &str, window: Id) -> Option<Live> {
-    RUNS.lock().get(&(project.to_string(), window)).cloned()
+/// By application (`App::session`: another one in the process, with a copy of the project perhaps, has windows of the same numbers and tracks
+/// nothing of these), project and window.
+static RUNS: LazyLock<Mutex<HashMap<(u64, String, Id), Live>>> = LazyLock::new(Default::default);
+/// None: the window is not being tracked by this application.
+pub fn tracking(app: &App, project: &str, window: Id) -> Option<Live> {
+    RUNS.lock().get(&(app.session, project.to_string(), window)).cloned()
 }
 
 /// More often nobody sees it.
@@ -29,7 +30,7 @@ const EVERY: Duration = Duration::from_millis(12);
 /// Reports one run; its end is reported by dropping it.
 pub(super) struct Report<'a> {
     s: &'a Shot,
-    key: (String, Id),
+    key: (u64, String, Id),
     /// Reference, and the region there.
     at: usize,
     outline: Vec<P2>,
@@ -38,12 +39,12 @@ pub(super) struct Report<'a> {
     told: Cell<Option<Instant>>,
 }
 impl<'a> Report<'a> {
-    pub fn new(project: &str, window: Id, s: &'a Shot, at: usize, region: &Region) -> Report<'a> {
+    pub fn new(app: &App, project: &str, window: Id, s: &'a Shot, at: usize, region: &Region) -> Report<'a> {
         let (w, h) = (s.seq.width.max(1) as f64, s.seq.height.max(1) as f64);
         let outline = region.outline_px(w, h).iter().map(|p| [p[0] / w, p[1] / h]).collect();
         // of several places that show one frame: the first
         let shown = s.shows.iter().enumerate().rev().map(|(i, x)| (x.2, i)).collect();
-        Report { s, key: (project.to_string(), window), at, outline, shown, told: Cell::new(None) }
+        Report { s, key: (app.session, project.to_string(), window), at, outline, shown, told: Cell::new(None) }
     }
     /// The shown frame, when it is time to say something about it.
     fn due(&self, frame: i64) -> Option<usize> {

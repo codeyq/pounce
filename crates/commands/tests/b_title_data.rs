@@ -284,3 +284,15 @@ fn rows_fill_templates() {
     let v: Vec<f32> = r.titles().iter().filter(|c| c.kind == ClipKind::Comp).map(|c| c.gen_params.float(p.comp(c.comp).unwrap().published_schema(), &pid, Time::ZERO)).collect();
     assert_eq!(v, [10.0, 99.0]);
 }
+/// A field is found by its name, however somebody spells colour.
+#[test]
+fn colour_is_color() {
+    let r = Rig::new("tints");
+    let f = r.file("tints.csv", "Name,Tint\nA,#ff0000\n");
+    for k in ["Background Color", "Background Colour"] {
+        r.ok(json!({"op": "from_csv", "path": f, "mapping": {"text": "Name", k: "Tint"}, "dur": 1}));
+    }
+    let s = schemas::title();
+    let red = |c: &ClipRef| c.gen_params.get(s, s.find("box_color").unwrap(), Time::ZERO)[0] > 0.9;
+    assert_eq!(r.titles().iter().filter(|c| red(c)).count(), 2);
+}

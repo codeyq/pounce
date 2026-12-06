@@ -43,6 +43,8 @@ impl Desk {
         let mut a = json!({"op": "export", "folder": d, "format": "png", "space": "srgb", "metadata": "none"});
         a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         let o = self.f.call("photo", a);
+        // (it is a job of the render queue: it is taken out again, so that the project and its history are as they were)
+        self.f.undo();
         (pn_media::load_image(Path::new(o["photos"][0]["path"].as_str().unwrap())).unwrap(), o)
     }
 }
@@ -98,13 +100,14 @@ fn forty_five_megapixels() {
     assert!(e < 0.006, "a stop more: {e}");
     // the same grade on a frame of film of that size
     d.f.call("grade_node", json!({"op": "add", "clip": clip, "kind": "corrector", "timeline": album}));
-    d.f.call("photo", json!({"op": "edit", "ids": [clip], "values": {"contrast": 1.2, "saturation": 0.7, "shadows": 20, "temp": 12}}));
+    d.f.call("photo", json!({"op": "edit", "ids": [clip], "values": {"contrast": 20, "saturation": -30, "shadows": 20, "temp": 12}}));
     let i = export("graded");
     d.f.call("timeline", json!({"op": "create", "name": "film", "rate": "25", "size": [8192, 5464]}));
     let film = d.f.call("place", json!({"source": {"media": m}, "mode": "append"}))["video"][0].as_str().unwrap().to_string();
     d.f.call("grade_node", json!({"op": "add", "clip": film, "kind": "corrector"}));
     let node = { let p = d.f.app.project(); let c = p.active().unwrap().clip(pn_commands::id_of(&json!(film)).unwrap()).unwrap().clone(); format!("{}/{}", film.replace("clip:", "node:"), c.grade.as_ref().unwrap().nodes[0].id) };
-    d.f.call("param_set", json!({"target": node, "values": {"exposure": 1.0, "contrast": 1.2, "saturation": 0.7, "shadows": 20, "temp": 12}}));
+    // (of photos, shadows leave black where it is)
+    d.f.call("param_set", json!({"target": node, "values": {"exposure": 1.0, "contrast": 20, "saturation": -30, "shadows": 20, "keep_ends": true, "temp": 12}}));
     let s = d.f.app.project().active().unwrap().clone();
     // (a timeline has 8192 pixels at the most: its frame is rendered at the size of the photo)
     let o = pn_render::RenderOpts { exact: true, output: Some("linear-rec709".into()), quality: pn_render::Quality::High, ..pn_render::RenderOpts::new(w, h) };
@@ -225,7 +228,7 @@ fn many_at_once_and_back() {
     let o = d.f.call("photo", json!({"op": "album", "name": "Trip", "ids": ids}));
     assert_eq!((o["photos"].as_i64(), o["size"].clone()), (Some(4), json!([300, 200])));
     let before = pn_model::serialize::project_bytes(&d.f.app.project(), None).unwrap();
-    d.f.call("photo", json!({"op": "edit", "album": "Trip", "values": {"exposure": 0.7, "saturation": 0.8, "aspect": "1:1", "straighten": 4}}));
+    d.f.call("photo", json!({"op": "edit", "album": "Trip", "values": {"exposure": 0.7, "saturation": -20, "aspect": "1:1", "straighten": 4}}));
     let album = d.f.app.project().sequences.values().find(|s| s.album).unwrap().clone();
     for c in &album.video[0].clips {
         let g = c.grade.as_ref().unwrap();

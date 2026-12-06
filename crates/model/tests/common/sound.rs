@@ -25,8 +25,10 @@ impl Check {
         if let (Some(a), Some(b)) = (a, b) { self.bad(b <= a, || format!("{what}: out {} is not after in {}", b.0, a.0)) }
     }
     fn pipeline(&mut self, p: &ColorPipeline, what: &str) {
-        self.within(p.lut_mix as f64, 0.0, 1.0, what);
-        self.within(p.look_mix as f64, 0.0, 1.0, what);
+        // (that of a recording may be done further than all of it)
+        let [lo, hi] = pn_model::limits::LOOKS.map(f64::from);
+        self.within(p.lut_mix as f64, lo, hi, what);
+        self.within(p.look_mix as f64, lo, hi, what);
         for s in [&p.lut, &p.lut_input, &p.lut_output, &p.look] { self.name(s, what) }
     }
     fn params(&mut self, p: &ParamSet, s: Option<&ParamSchema>, what: &str) {
@@ -165,6 +167,11 @@ impl Check {
         for (i, t) in m.transcripts.iter().enumerate() {
             self.bad(m.transcripts[..i].iter().any(|o| (o.stream, &o.language) == (t.stream, &t.language)), || format!("{what}: two transcripts in a language"));
             self.bad(t.words.iter().any(|w| w.start.0 < 0 || w.end <= w.start || w.text.trim().is_empty()) || t.words.windows(2).any(|w| w[1].start < w[0].end), || format!("{what}: words"));
+        }
+        for (i, t) in m.seen.iter().enumerate() {
+            self.bad(m.seen[..i].iter().any(|o| o.kind == t.kind), || format!("{what}: two lists of what is seen of a kind"));
+            let out = |p: &seen::Place| p.at.iter().any(|x| !(0.0..=1.0).contains(x)) || p.at[0] + p.at[2] > 1.001 || p.at[1] + p.at[3] > 1.001;
+            self.bad(t.sights.iter().any(|s| s.from.0 < 0 || s.to <= s.from || s.text.trim().is_empty() || s.places.is_empty() || s.places.iter().any(out)), || format!("{what}: sights"));
         }
         for s in [&m.name, &m.path, &m.proxy_path, &m.color_space_override, &m.info.container, &m.info.reel, &m.info.color_space] { self.name(s, &what) }
         m.keywords.iter().for_each(|s| self.name(s, &what));

@@ -20,6 +20,9 @@ pub(crate) struct Opened {
     pub presets: Vec<(i32, String)>,
     #[serde(default)]
     pub instrument: bool,
+    /// It has a second input.
+    #[serde(default)]
+    pub keyed: bool,
 }
 impl Opened {
     /// What a plug-in says of itself may be no number: such a parameter begins at its lowest value, one without a range is left out, a latency is none.
@@ -76,6 +79,8 @@ pub(crate) struct Link {
     control: Option<Arc<super::control::Control>>,
     /// The effect that it was too slow for.
     slow: Option<&'static str>,
+    /// It said that it is late by another number of frames now.
+    moves: bool,
 }
 /// Ends helpers away from the threads that make sound.
 fn reaper() -> &'static Sender<Going> {
@@ -147,7 +152,7 @@ impl Link {
         mine.set_read_timeout(Some(wait))?;
         mine.set_write_timeout(Some(wait))?;
         let control = second.map(|s| super::control::Control::start(effect, kind, s)).transpose()?;
-        Ok(Link { run: Some((mine, child)), out: Vec::with_capacity(8 * wire::HOP + 16 + 12 * wire::EVENTS), buf: Vec::with_capacity(8 * wire::HOP + 1024), wait: Some(wait), control, slow: None })
+        Ok(Link { run: Some((mine, child)), out: Vec::with_capacity(16 * wire::HOP + 16 + 12 * wire::EVENTS), buf: Vec::with_capacity(8 * wire::HOP + 1024), wait: Some(wait), control, slow: None, moves: false })
     }
     fn wait(&mut self, d: Duration) -> Result<()> {
         if self.wait != Some(d) {
@@ -223,28 +228,49 @@ impl Link {
         self.ask(wire::PRESET, &[&number.to_le_bytes()])?;
         Ok(self.buf.clone())
     }
+    /// It said while it played that it is late by another number of frames now (`late` takes that up).
+    pub fn moves(&self) -> bool {
+        self.moves
+    }
+    /// Takes up the latency that it says now: frames. What sounds in it is gone.
+    pub fn late(&mut self, wait: Duration) -> Result<usize, Trouble> {
+        self.moves = false;
+        self.wait(wait).map_err(Trouble::Other)?;
+        self.ask(wire::LATE, &[])?;
+        let n = self.buf.as_array::<4>().map(|b| u32::from_le_bytes(*b));
+        Ok(n.ok_or_else(|| Trouble::Other(pn_base::anyhow!("the helper's answer")))?.min(20 * 192_000) as usize)
+    }
     /// One block of at most `HOP` frames. No allocation once the buffers are there; one write and one read of a socket. What is no sound is an error, and
     /// the block is silent.
     pub fn process(&mut self, l: &[f32], r: &[f32], events: &[Event], ol: &mut [f32], or: &mut [f32], wait: Duration) -> Result<(), Trouble> {
-        let a = self.exchange(l, r, events, ol, or, wait);
+        self.process_keyed(l, r, None, events, ol, or, wait)
+    }
+    /// With what its second input hears.
+    #[allow(clippy::too_many_arguments)]
+    pub fn process_keyed(&mut self, l: &[f32], r: &[f32], key: wire::Key, events: &[Event], ol: &mut [f32], or: &mut [f32], wait: Duration) -> Result<(), Trouble> {
+        let a = self.exchange(l, r, key, events, ol, or, wait);
         if a.is_err() {
             ol.fill(0.0);
             or.fill(0.0);
         }
         a
     }
-    fn exchange(&mut self, l: &[f32], r: &[f32], events: &[Event], ol: &mut [f32], or: &mut [f32], wait: Duration) -> Result<(), Trouble> {
+    #[allow(clippy::too_many_arguments)]
+    fn exchange(&mut self, l: &[f32], r: &[f32], key: wire::Key, events: &[Event], ol: &mut [f32], or: &mut [f32], wait: Duration) -> Result<(), Trouble> {
         self.wait(wait).map_err(Trouble::Other)?;
         let mut out = std::mem::take(&mut self.out);
-        wire::pack(&mut out, l, r, events);
+        wire::pack(&mut out, l, r, key, events);
         let a = self.ask(wire::PROCESS, &[&out]);
         self.out = out;
         a?;
         let n = ol.len();
-        if self.buf.len() != n * 8 {
-            return Err(Trouble::Other(pn_base::anyhow!("the helper returned {} bytes", self.buf.len())));
-        }
         let w = self.buf.as_chunks::<4>().0;
+        // (four bytes more: it is late by another number of frames than before)
+        match self.buf.len() as i64 - n as i64 * 8 {
+            0 => {}
+            4 => self.moves = true,
+            _ => return Err(Trouble::Other(pn_base::anyhow!("the helper returned {} bytes", self.buf.len()))),
+        }
         for (v, b) in ol.iter_mut().chain(or.iter_mut()).zip(w) {
             *v = f32::from_le_bytes(*b);
         }

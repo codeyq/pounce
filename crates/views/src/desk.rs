@@ -31,7 +31,7 @@ pub mod zones;
 pub const STRINGS: &[Entry] = &[
     ("desk.wheels", "Wheels", "色轮"),
     ("desk.log", "Log", "对数"),
-    ("desk.hdr", "HDR", "HDR"),
+    ("desk.hdr", "Zones", "分区"),
     ("desk.bars", "Bars", "色条"),
     ("desk.mixer", "RGB mixer", "RGB 混合器"),
     ("desk.curves", "Curves", "曲线"),
@@ -41,7 +41,7 @@ pub const STRINGS: &[Entry] = &[
     ("desk.windows", "Windows", "窗口"),
     ("desk.tracker", "Tracker", "跟踪"),
     ("desk.detail", "Detail", "细节"),
-    ("desk.slice", "Color slice", "色彩切片"),
+    ("desk.slice", "Slice", "色彩切片"),
     ("desk.key", "Key", "键"),
     ("desk.sizing", "Sizing", "尺寸"),
     ("desk.warp", "Warper", "色彩扭曲"),
@@ -202,7 +202,7 @@ pub const STRINGS: &[Entry] = &[
     ("grade.ripple_skipped", "Clips that follow: {n}. Without that node or window: {m}", "{n} 个片段已跟随，{m} 个没有对应的节点或窗口"),
     ("grade.ripple_limit", "Clips that follow: {n}. Of them up to a limit: {m}", "{n} 个片段已跟随，其中 {m} 个到达上下限"),
     ("grade.no_windows_here", "Only correctors and effects have windows", "只有校正节点和特效节点有窗口"),
-    ("grade.takes_no_color", "Colours are picked on the Color page", "在调色页取色"),
+    ("grade.takes_no_color", "Colours are picked on the Colour page", "在调色页取色"),
     ("grade.tracking", "A window is being tracked", "正在跟踪窗口"),
     ("grade.not_tracking", "Nothing is being tracked", "没有正在进行的跟踪"),
     ("grade.no_stills", "There are no stills", "没有静帧"),
@@ -210,7 +210,7 @@ pub const STRINGS: &[Entry] = &[
     ("grade.stored", "Grade of {clip} is favourite {n}", "{clip} 的调色已存为收藏 {n}"),
     ("grade.not_a_look", "It is not a look", "不是风格"),
     ("grade.saved_to", "Saved {path}", "已存储 {path}"),
-    ("grade.chart_done", "Color chart matched · ΔE {d}", "色卡已匹配 · ΔE {d}"),
+    ("grade.chart_done", "Colour chart matched · ΔE {d}", "色卡已匹配 · ΔE {d}"),
     ("grade.look_saved", "Look saved: {name}", "已存为风格：{name}"),
     ("grade.grabbed", "Still · {name}", "静帧 · {name}"),
     ("grade.show_still", "Show", "显示"),
@@ -232,7 +232,7 @@ pub const STRINGS: &[Entry] = &[
     ("strip.shadows", "Shadows", "阴影恢复"),
     ("strip.highlights", "Highlights", "高光恢复"),
     ("strip.temp", "Temperature", "色温"),
-    ("strip.color_boost", "Color boost", "色彩增强"),
+    ("strip.color_boost", "Colour boost", "色彩增强"),
     ("short.exposure", "Exp", "曝光"),
     ("short.contrast", "Contr", "对比"),
     ("short.mid_detail", "Detail", "细节"),
@@ -647,7 +647,7 @@ impl Desk {
                 Taker::Qualifier => qualifier::take(ui, s, &nodes, phase),
                 Taker::Curve => curves::take(ui, s, &mut self.curves, n, &nodes, phase),
                 Taker::Hue => curves::take_hue(ui, s, &mut self.curves, n, &nodes, phase),
-                Taker::Warp | Taker::None => {}
+                Taker::Warp | Taker::Point | Taker::None => {}
             }
         } else if s.pick.phase == Some(EditPhase::Begin) {
             ui.set_hint(tr("desk.picture_coming").text);

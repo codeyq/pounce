@@ -171,7 +171,7 @@ pub(crate) fn custom_source(p: &pn_model::pixel_code::Program) -> String {
 /// The kernel of a checked program (`pixel_code`): made once for what it does, whatever its values are. Only what may be compiled here comes here
 /// (`code_here`, asked where the node is built).
 pub(crate) fn custom(p: &pn_model::pixel_code::Program) -> Result<ComputePso> {
-    static KEPT: OnceLock<Mutex<HashMap<u64, ComputePso>>> = OnceLock::new();
+    static KEPT: pn_gpu::Kept<Mutex<HashMap<u64, ComputePso>>> = pn_gpu::Kept::new();
     let body = p.msl();
     let key = hash64(body.as_bytes(), 0x6375_7374);
     let kept = KEPT.get_or_init(Default::default);
@@ -203,7 +203,7 @@ struct State {
     ready: HashMap<u64, Option<ComputePso>>,
     busy: HashSet<u64>,
 }
-static KERNELS: OnceLock<Mutex<State>> = OnceLock::new();
+static KERNELS: pn_gpu::Kept<Mutex<State>> = pn_gpu::Kept::new();
 fn kernels() -> &'static Mutex<State> {
     KERNELS.get_or_init(Default::default)
 }

@@ -68,6 +68,8 @@ enum Pcm {
     F64,
     MuLaw,
     ALaw,
+    /// Words of AES3 as IMX has them (ST 331): the channel in the four lowest bits, 24 of sound, four that say what they are.
+    Aes3,
 }
 #[derive(Copy, Clone, Debug)]
 struct PcmFormat {
@@ -84,6 +86,7 @@ fn pcm_format(codec: &str, a: &AudioDesc) -> Option<PcmFormat> {
     let kind = match codec {
         "mulaw" => Pcm::MuLaw,
         "alaw" => Pcm::ALaw,
+        "aes3_d10" => return (frame >= 4 * ch).then_some(PcmFormat { kind: Pcm::Aes3, be: false, bytes: 4, frame, channels: ch }),
         "pcm" => match (a.float, bytes, a.bits) {
             (true, 4, _) => Pcm::F32,
             (true, 8, _) => Pcm::F64,
@@ -143,6 +146,7 @@ fn unpack(f: PcmFormat, d: &[u8], out: &mut Vec<f32>) {
                     let b: [u8; 8] = s[..8].try_into().unwrap_or_default();
                     (if f.be { f64::from_be_bytes(b) } else { f64::from_le_bytes(b) }) as f32
                 }
+                Pcm::Aes3 => (i32of(4) << 4 >> 8) as f32 / 8_388_608.0,
                 Pcm::MuLaw => mulaw(s[0]),
                 Pcm::ALaw => alaw(s[0]),
             })
@@ -694,6 +698,8 @@ struct TrackSource {
     grow: Option<pn_demux::MpaFrames>,
     errors: usize,
     damage: Vec<(i64, i64)>,
+    /// Raw DV that the system reads: frames of a picture, through which a channel with a sample that DV marks as lost is silent (`lost_in_dv`).
+    dv: Option<i64>,
     scratch: Vec<f32>,
 }
 impl TrackSource {
@@ -740,6 +746,10 @@ impl TrackSource {
         ensure!((1.0..=1e7).contains(&rate), "bad audio sample rate {rate}");
         let rate = rate.round() as u32;
         let frames = (t.start + t.duration).to_scale(rate as i64).max(0);
+        let dv = (c.format == "dv" && matches!(&codec, Codec::Pcm(PcmFormat { kind: Pcm::I16, .. })))
+            .then(|| c.tracks.iter().find(|v| v.kind == Kind::Video).and_then(|v| v.samples.first().map(|s| s.dur as i64 * rate as i64 / v.timescale.max(1))))
+            .flatten()
+            .filter(|n| *n > 0);
         Ok(TrackSource {
             file: File::joined(paths)?,
             c,
@@ -759,6 +769,7 @@ impl TrackSource {
             grow: None,
             errors: 0,
             damage: vec![],
+            dv,
             scratch: vec![],
         })
     }
@@ -830,6 +841,9 @@ impl TrackSource {
         unpack(f, &d[..n.min(d.len())], &mut x);
         // runs are contiguous by construction: only real gaps move the write position
         let at = if (at - self.written).abs() <= self.tolerance() && self.written > 0 { self.written } else { at };
+        if let Some(per) = self.dv {
+            self.lost_in_dv(at, &mut x, f.channels, per);
+        }
         self.place(at, &x, out);
         self.scratch = x;
         Ok(())
@@ -853,6 +867,35 @@ impl TrackSource {
         ensure!(self.errors < 64 || self.errors * 2 < self.i, "audio cannot be decoded: {why}");
         self.silent(at, frames);
         Ok(())
+    }
+    /// DV marks a sample that it lost with a code of its own (IEC 61834-4, the audio error code: 8000h of 16 bits, 800h of 12 bits). The system's reader
+    /// gives them as -1 and as -32640/32768 (measured: the most negative value of samples.ffmpeg.org's small_test2.dv, 540 times in one channel, where
+    /// FFmpeg's sound is silent), and the samples around them in the same picture as noise: through that picture the channel is silent, and that is told.
+    fn lost_in_dv(&mut self, at: i64, x: &mut [f32], ch: usize, per: i64) {
+        const LOST: [f32; 2] = [-1.0, -32640.0 / 32768.0];
+        let frames = x.len() / ch.max(1);
+        for c in 0..ch {
+            let mut k = 0;
+            while k < frames {
+                let end = ((((at + k as i64).div_euclid(per) + 1) * per - at).max(k as i64 + 1) as usize).min(frames);
+                if (k..end).any(|i| LOST.contains(&x[i * ch + c])) {
+                    (k..end).for_each(|i| x[i * ch + c] = 0.);
+                    let (from, to) = (at + k as i64, at + end as i64);
+                    match self.damage.last_mut() {
+                        Some(d) if from <= d.1 => d.1 = d.1.max(to),
+                        _ => self.damage.push((from, to)),
+                    }
+                }
+                k = end;
+            }
+        }
+        // (of all channels: in order and apart)
+        self.damage.sort_unstable();
+        self.damage.dedup_by(|b, a| {
+            let joined = b.0 <= a.1;
+            a.1 = if joined { a.1.max(b.1) } else { a.1 };
+            joined
+        });
     }
     fn silent(&mut self, at: i64, frames: usize) {
         // packets decode into their neighbours

@@ -41,7 +41,8 @@ pub fn codec_type(id: &str, entry: [u8; 4]) -> u32 {
         "av1" => f(b"av01"),
         "vp9" => f(b"vp09"),
         "mpeg2" => f(b"mp2v"),
-        "mjpeg" if !matches!(&entry, b"mjpa" | b"mjpb" | b"dmb1") => f(b"jpeg"),
+        // (Motion JPEG A is JPEG with a segment of its own, which the decoder of JPEG passes over)
+        "mjpeg" if !matches!(&entry, b"mjpb" | b"dmb1") => f(b"jpeg"),
         _ => u32::from_be_bytes(entry),
     }
 }
@@ -278,6 +279,15 @@ pub fn is_full_range(format: u32) -> bool {
     )
 }
 /// Layout of a decoded buffer; None when the renderer cannot sample it.
+/// A picture of RGB (matrix 0) or of video as it is, as decoders give theirs: one frame, at the beginning.
+pub fn frame_of(pb: PixelBuffer, matrix: u16) -> Result<VideoFrame> {
+    let format = pb.format();
+    let layout = layout(format, 0).with_context(|| format!("no picture of the form '{}'", fourcc_str(format)))?;
+    let color = FrameColor { matrix: if layout == Layout::Rgba { 0 } else { matrix }, full_range: is_full_range(format), ..Default::default() };
+    let planes = planes(&pb)?;
+    let (w, h) = (pb.width() as f32, pb.height() as f32);
+    Ok(VideoFrame { pb, index: 0, pts: Time::ZERO, dur: Time::SECOND, crop: [0.0, 0.0, w, h], layout, color, planes, concealed: false })
+}
 pub fn layout(format: u32, bayer: u8) -> Option<Layout> {
     Some(match &format.to_be_bytes() {
         b"420v" | b"420f" => Layout::BiPlanar { chroma_w: 2, chroma_h: 2, bits: 8 },

@@ -3,6 +3,8 @@
 use crate::said::Line;
 
 pub(crate) const REFUSED: &[Line] = &[
+    // this Mac
+    ("the GPU draws nothing, also after everything on it was made anew{}", "The graphics processor draws nothing any more: save the project and restart the Mac", "显卡不再绘制画面，请存储项目并重新启动 Mac"),
     // the project
     ("{} is what a film held before something was saved over it: {}", "It is what a film held before something was saved over it: only who made it throws it away", "这是某影片被覆盖之前的内容，只有制作者可以丢弃"),
     ("{} is the work of {}: it is thrown away with their word only{}", "It is the work of {1}: only they throw it away", "这是 {1} 的工作，只有其本人可以丢弃"),
@@ -31,7 +33,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("the backup holds no timeline", "There is no timeline in the backup", "备份中没有时间线"),
     ("no snapshot '{}'{}", "There is no snapshot {0}", "没有快照 {0}"),
     ("no snapshot", "There is no such snapshot", "没有该快照"),
-    ("the Trash is not exported", "The Trash is not exported", "废纸篓不能导出"),
+    ("the Trash is not saved to a file", "The Trash is not saved to a file", "废纸篓不能存储为文件"),
     ("the bin cannot be written alone: {}", "The bin cannot be written alone", "该素材箱无法单独写出"),
     ("{} is no file of a bin: {}", "It is not the file of a bin", "这不是素材箱文件"),
     ("there is no bin in {}", "There is no bin in the file", "文件中没有素材箱"),
@@ -154,7 +156,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("there is nothing to play between {} and {}", "There is nothing to play there", "该范围内没有可播放的内容"),
     ("'{}' has no such markers", "{0} has no such markers", "{0} 没有此类标记"),
     ("{} lies behind the end of '{}' ({})", "That lies behind the end of {1}", "超出 {1} 的结尾"),
-    ("{} stills in one call; at most {}", "Too many stills at once: at most {1}", "一次导出的静帧过多，最多 {1} 张"),
+    ("{} stills in one call; at most {}", "Too many stills at once: at most {1}", "一次存储的静帧过多，最多 {1} 张"),
     ("{} of {} files exist in {}: {}", "Some of the files exist already", "部分文件已存在"),
     ("no still to write", "There is no still to write", "没有可写出的静帧"),
     ("the picture is missing{}", "The picture is missing", "缺少图片"),

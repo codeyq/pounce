@@ -1077,6 +1077,18 @@ impl Player {
         out.clear();
         out.extend((end - n..end).map(|i| self.sh.ring.get(i)));
     }
+    /// What the output has taken since frame `from` (u64::MAX: from now on), as `recent`, and when its first frame is heard (host time, ns). The next call goes on
+    /// where this one ended, which is what it answers. Nothing is taken from the output, and nobody waits.
+    pub fn taken(&self, from: u64, out: &mut Vec<[f32; 2]>) -> (u64, u64) {
+        let sh = &*self.sh;
+        out.clear();
+        let end = sh.ring.consumed();
+        // (what was thrown away was never heard; what lies far back may be written over while it is read)
+        let from = from.min(end).max(sh.discard.load(Acquire).min(end)).max(end.saturating_sub(sh.ring.capacity() / 4));
+        out.extend((from..end).map(|i| sh.ring.get(i)));
+        let [host, at, _] = sh.anchor.get();
+        (end, (host as i128 + (from as i128 - at as i128) * 1_000_000_000 / sh.rate as i128).max(0) as u64)
+    }
     /// A bus that only the listener hears instead of the main output (0: that). Of a timeline that has it.
     pub fn listen_at(&self, bus: Id) {
         self.heard_at.store(bus, Release);

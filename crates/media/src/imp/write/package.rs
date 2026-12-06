@@ -95,6 +95,9 @@ impl MovieWriter for Packaged {
     fn next_pass(&mut self) -> Result<Option<Vec<(i64, i64)>>> {
         self.w()?.next_pass()
     }
+    fn rest(&mut self) -> Result<()> {
+        self.w()?.rest()
+    }
     fn append_stream(&mut self, stream: usize, samples: &[f32]) -> Result<()> {
         self.w()?.append_stream(stream, samples)
     }

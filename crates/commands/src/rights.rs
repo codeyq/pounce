@@ -201,11 +201,15 @@ pub const TOUCHES: &[(&str, &[&str], Touch)] = &[
     // the list of libraries; the files stay
     ("project_manager", &["library_remove"], Touch::Own),
     ("lut", &["remove", "restore"], Touch::Own),
+    // a package of a network, kept aside
+    ("model", &["remove"], Touch::Own),
     ("grade", &["saved_remove"], Touch::Own),
     ("grade_node", &["preset_remove"], Touch::Own),
     ("sizing", &["preset_remove"], Touch::Own),
     ("sizing", &["reset"], Touch::Project),
     ("photo", &["reset"], Touch::Project),
+    // how photos were developed elsewhere, in place of what was done to them here; the files that say it stay
+    ("photo", &["take_over"], Touch::Project),
     // a preset of exports, kept aside
     ("photo", &["export_remove"], Touch::Own),
     ("library", &["reset", "remove", "restore"], Touch::Own),
@@ -348,6 +352,8 @@ fn of(app: &App, tool: &str, args: &Value, dry: bool) -> Vec<Need> {
             let at = doc.path().unwrap_or_default();
             vec![(Unlock, On::of(at.display().to_string(), What::Lock(at)))]
         }
+        // (keys of a film for whoever holds a certificate)
+        ("deliver", "kdm") => vec![(Unlock, On::of(tools::deliver::kdm_for(&a), What::Lock(abs_path(a["path"].as_str().unwrap_or("")))))].into_iter().chain(On::files(files::replaces(app, tool, &a)).into_iter().map(|on| (Replace, on))).chain(places_of(app, tool, &a)).collect(),
         ("media_release", _) if a["eject"] == true => {
             let v = a["volume"].as_str().unwrap_or("the disk");
             // (the disk that has this name at the moment)
@@ -375,6 +381,8 @@ fn of_the_person(app: &App, tool: &str, a: &Value) -> Option<Need> {
     let own = |by: &str| matches!(by, "person" | "cli" | "");
     let say = |r: Right, what: &'static str, name: String| Some((r, On::theirs(what, name)));
     match (tool, op) {
+        // (a package of the library, which is kept aside)
+        ("model", "install") if a["overwrite"] == true => tools::network_of_the_person(app, a).and_then(|n| say(Replace, "network", n)),
         _ if !named(tool) => None,
         ("macro", "set" | "rename" | "remove") => tools::macros::kept_by(&s("name")).filter(|b| own(b)).and_then(|_| say(if op == "set" { Replace } else { Move }, "macro", s("name"))),
         ("script", "save" | "remove") if op == "remove" || a["overwrite"] == true => scripts::load(&s("name")).ok().filter(|k| own(&k.by)).and_then(|_| say(if op == "save" { Replace } else { Move }, "script", s("name"))),
@@ -596,10 +604,18 @@ pub(crate) const TYPED: &str = "by the command line, which counts as the person 
 pub(crate) fn tell(app: &App, actor: &str, (tool, args): (&str, &Value), needs: &[Need], by: &str, out: &mut Value) -> Vec<String> {
     let queued = later(tool, args);
     let mut moved = went(out);
+    // photos are given their names when they are written: every picture of their kind that was there may have been one (`files::replaces`). What the
+    // job writes is in its answer, and only those of them were replaced
+    let needs: Vec<Need> = match written(tool, args, out) {
+        Some(w) => needs.iter().flat_map(|n| replaced_of(n, &w)).collect(),
+        None => needs.to_vec(),
+    };
+    let needs = &needs[..];
     let mut done = |(r, on): &Need| match r {
         Replace if queued => vec![format!("{on} is replaced when the job has rendered it: {by}")],
         Replace => vec![format!("{on} was replaced: {by}")],
         TakeOver => vec![format!("{} was taken over: {by}", on.replacen(" from ", ", open in ", 1))],
+        Unlock if tool == "deliver" => out["keys"].is_number().then(|| format!("keys were given: {on}: {by}")).into_iter().collect(),
         Unlock => (out["sealed"] == false).then(|| format!("the lock of {on} was taken off: {by}")).into_iter().collect(),
         // a disk that is in use stays
         Eject => out["ejected"].is_string().then(|| format!("{on} was ejected: {by}")).into_iter().collect(),
@@ -616,6 +632,27 @@ pub(crate) fn tell(app: &App, actor: &str, (tool, args): (&str, &Value), needs: 
         say(out, &said)
     }
     said
+}
+/// The files that a call of photos writes, as its answer says: `photo op=export` (written), a job of photos (`render op=add photos`: the names that it
+/// writes), a still. None: another call, whose needs are what it does.
+fn written(tool: &str, args: &Value, out: &Value) -> Option<std::collections::HashSet<PathBuf>> {
+    let op = args["op"].as_str().unwrap_or("");
+    let photos = (tool, op) == ("photo", "export") || (tool, op) == ("render", "add") && !args["photos"].is_null() || tool == "still_export" && op != "plan";
+    if !photos {
+        return None;
+    }
+    let rows = out["photos"].as_array().into_iter().flatten().filter_map(|r| r["path"].as_str());
+    let files = out["files"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    Some(rows.chain(files).chain(out["path"].as_str()).map(PathBuf::from).collect())
+}
+/// What of a need was written by the call: a file that it wrote, those pictures of a sequence that it wrote; nothing else.
+fn replaced_of(n: &Need, written: &std::collections::HashSet<PathBuf>) -> Vec<Need> {
+    match (&n.0, &n.1.what) {
+        (Replace, What::File(f)) => written.iter().any(|w| w == f).then(|| n.clone()).into_iter().collect(),
+        (Replace, What::Pictures(_, l)) if l.iter().all(|x| written.contains(&x.0)) => vec![n.clone()],
+        (Replace, What::Pictures(_, l)) => On::files(l.iter().map(|x| x.0.clone()).filter(|f| written.contains(f)).collect()).into_iter().map(|on| (Replace, on)).collect(),
+        _ => vec![n.clone()],
+    }
 }
 pub(crate) fn say(out: &mut Value, said: &[String]) {
     let Some(o) = out.as_object_mut().filter(|_| !said.is_empty()) else { return };
@@ -680,6 +717,31 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+    /// The note of an export of photos ("allowed: … was replaced") names what this job replaced: before it ran, every picture of its kind in the folder
+    /// might have been one of its names (`files::replaces`), also those that another export wrote there a moment before.
+    #[test]
+    fn a_note_of_photos_names_only_what_the_job_replaced() {
+        let _home = pn_base::Home::new();
+        let dir = std::env::temp_dir().join(format!("pn-rights-notes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let names = ["a.jpg", "b.jpg", "DSC_0001.jpg", "DSC_0002.jpg", "DSC_0003.jpg", "DSC_0004.jpg", "DSC_0005.jpg"];
+        let at: Vec<PathBuf> = names.iter().map(|n| dir.join(n)).collect();
+        at.iter().for_each(|f| std::fs::write(f, b"x").unwrap());
+        let needs: Vec<Need> = On::files(at.clone()).into_iter().map(|on| (Replace, on)).collect();
+        assert_eq!(needs.len(), 3, "two files and the pictures together");
+        let app = crate::App::new(pn_engine::Engine::new());
+        let said = |tool: &str, args: Value, mut out: Value| tell(&app, "agent:t", (tool, &args), &needs, "by the test", &mut out);
+        let path = |i: usize| json!(at[i]);
+        let export = said("photo", json!({"op": "export", "folder": dir, "overwrite": true}), json!({"photos": [{"path": path(0)}, {"path": path(3)}]}));
+        assert_eq!(export, [format!("{} was replaced: by the test", at[0].display()), format!("{} was replaced: by the test", at[3].display())]);
+        let queued = said("render", json!({"op": "add", "photos": "A", "path": dir, "overwrite": true}), json!({"files": [path(1)]}));
+        assert_eq!(queued, [format!("{} is replaced when the job has rendered it: by the test", at[1].display())]);
+        let all = said("photo", json!({"op": "export", "folder": dir, "overwrite": true}), json!({"photos": (2..7).map(path).map(|p| json!({"path": p})).collect::<Vec<_>>()}));
+        assert!(all.len() == 1 && all[0].contains("DSC_[0001-0005].jpg (5 pictures)"), "{all:?}");
+        drop(app);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
     fn the_documents_say_the_same() {

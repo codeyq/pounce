@@ -70,7 +70,7 @@ pub fn frame_bytes(c: VideoCodec, w: u32, h: u32) -> Option<usize> {
     c.is_vc3().then(|| pn_vc3::frame_bytes(class(c), w, h))
 }
 pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
-    if let Some(p) = problem("mxf", s) {
+    if let Some(p) = problem("mxf", s).or_else(|| s.captions.as_ref().and_then(|_| super::closed::problem("mxf", s))) {
         bail!("{p}");
     }
     if s.codec.is_j2k() {
@@ -97,7 +97,7 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     let files = files(path, s, base, picture, sound, streams, true)?;
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
     let format = VideoCodec::pixel_format(s.codec);
-    Ok(Box::new(Mxf::new(Coder::Vc3(enc), files, rate, sound, streams, (s.width, s.height), format, threads, s.op_atom)))
+    Ok(Box::new(Mxf { captions: s.captions.clone(), ..Mxf::new(Coder::Vc3(enc), files, rate, sound, streams, (s.width, s.height), format, threads, s.op_atom) }))
 }
 /// JPEG 2000 or HTJ2K of 4:2:2: the descriptor is made of the first codestream, so the file of pictures begins with it.
 fn create_j2k(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
@@ -131,7 +131,7 @@ fn create_j2k(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
     let form = j2c_enc::Form::Ycc422(bits);
     let coder = Coder::J2k(j2c_enc::Pictures::new(s.width, s.height, form, &settings(s))?, pictures);
-    Ok(Box::new(Mxf::new(coder, files, rate, sound, streams, (s.width, s.height), form.format(), threads, s.op_atom)))
+    Ok(Box::new(Mxf { captions: s.captions.clone(), ..Mxf::new(coder, files, rate, sound, streams, (s.width, s.height), form.format(), threads, s.op_atom) }))
 }
 /// What every frame of JPEG 2000 is coded with.
 pub fn settings(s: &WriterSettings) -> pn_j2k::Settings {
@@ -200,6 +200,7 @@ fn files(
     } else {
         let mut tracks = vec![picture];
         tracks.extend((0..streams).filter_map(|_| sound.map(Track::Sound)));
+        tracks.extend(s.captions.iter().map(|_| Track::Data(pn_mxf::ancillary())));
         vec![File::new(path, taken, Description { pattern: Pattern::Op1a, wrapping: Wrapping::Frame, tracks, ..base }, now)?]
     })
 }
@@ -272,7 +273,7 @@ fn description(s: &WriterSettings, path: &Path, rate: Rate) -> Description {
             audio_track_layout: meta("as11.audio_layout").and_then(|x| x.parse().ok()).unwrap_or(0),
             primary_audio_language: meta("as11.language")
                 .unwrap_or_else(|| s.streams.first().map(|x| x.language.clone()).unwrap_or_default()),
-            closed_captions_present: meta("as11.captions").is_some_and(|x| matches!(x.as_str(), "1" | "true" | "yes")),
+            closed_captions_present: s.captions.is_some() || meta("as11.captions").is_some_and(|x| matches!(x.as_str(), "1" | "true" | "yes")),
         }
     });
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
@@ -384,6 +385,8 @@ struct Mxf {
     format: u32,
     threads: usize,
     atom: bool,
+    /// Closed captions, as ancillary data of every frame.
+    captions: Option<std::sync::Arc<pn_cea::stream::Stream>>,
 }
 impl Mxf {
     #[allow(clippy::too_many_arguments)]
@@ -414,6 +417,7 @@ impl Mxf {
             format,
             threads,
             atom,
+            captions: None,
         }
     }
     /// A coded picture in its place: the next one is written (or waits for its sound), a later one waits for those before it.
@@ -466,8 +470,9 @@ impl Mxf {
                 v.resize(need, 0);
                 sounds.push(v);
             }
+            let said = self.captions.as_ref().map(|c| super::closed::ancillary(c, self.rate.den == 1001, self.written));
             let mut all: Vec<&[u8]> = vec![&pic];
-            all.extend(sounds.iter().map(Vec::as_slice));
+            all.extend(sounds.iter().chain(&said).map(Vec::as_slice));
             self.files[0].w()?.frame(&all)?;
             self.written += 1;
         }

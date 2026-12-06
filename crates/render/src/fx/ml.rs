@@ -127,7 +127,7 @@ fn upright(r: &Renderer, cmd: &mut Cmd, env: &Env, l: &Layer, f: &FrameRef, w: u
 }
 /// The same into a texture.
 pub(crate) fn still(r: &Renderer, cmd: &mut Cmd, env: &Env, l: &Layer, f: &FrameRef, out: &Tex) -> Result<()> {
-    static ZERO: OnceLock<Tex> = OnceLock::new();
+    static ZERO: pn_gpu::Kept<Tex> = pn_gpu::Kept::new();
     let zero = ZERO.get_or_init(|| gpu().main.texture_from(1, 1, Fmt::RG32Float, &[0; 8]));
     r.warp_frames(cmd, env, l, (f, f, 0.0), [zero, zero, zero], out)
 }

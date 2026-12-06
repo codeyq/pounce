@@ -205,18 +205,21 @@ fn a_photo_has_a_menu_of_its_own() {
     r.run(&format!("rclick {cell}"));
     let d = r.h.dump();
     let menu: Vec<&str> = d.lines().filter(|l| l.contains("menuitem")).collect();
-    for has in ["Reject", "Stars", "Label colour", "Back to the camera's picture", "Export photos…", "Show in Finder"] {
+    for has in ["Disable", "Rating", "Label colour", "Back to the camera's picture", "Render photos…", "Show in Finder"] {
         assert!(menu.iter().any(|l| l.contains(has)), "{has}\n{}", menu.join("\n"));
     }
-    for film in ["Disable", "Speed", "Transitions", "Collage", "Match frame", "and close"] {
+    for film in ["Speed", "Transitions", "Collage", "Match frame", "and close"] {
         assert!(!menu.iter().any(|l| l.contains(film)), "{film}\n{}", menu.join("\n"));
     }
     let back = path(&r, "\"Back to the camera's picture\"");
     r.run(&format!("click {back}"));
     assert_eq!(exposure(&r), 0.0);
     edit(&mut r);
-    r.run("key r");
-    assert_eq!(exposure(&r), 0.0, "R");
+    // (R is the crop tool: no single key takes the edit away)
+    r.run("key r\nkey r");
+    assert_eq!(exposure(&r), 1.5, "R");
+    r.run("key alt+cmd+r");
+    assert_eq!(exposure(&r), 0.0, "⌥⌘R");
     // what is removed leaves no hole, and the next photo is there
     r.sh.s.reach(r.c[5]);
     r.settle();
@@ -244,7 +247,7 @@ fn it_says_who_is_changed() {
     let n = changed(&r, &owners);
     let d = r.h.dump();
     assert!(d.contains("\"These 3\""), "{d}");
-    assert!(d.contains(&format!("\"Their sets, {n}\"")) && n == 11, "{n}\n{d}");
+    assert!(d.contains(&format!("\"Their groups, {n}\"")) && n == 11, "{n}\n{d}");
     let these = d.lines().find(|l| l.contains("\"These 3\"")).unwrap().split_whitespace().next().unwrap().to_string();
     r.run(&format!("click {these}"));
     assert_eq!(changed(&r, &pn_views::photo_parts::owners(&r.sh.s)), 3);
@@ -255,17 +258,17 @@ fn the_photo_that_is_looked_at_is_exported() {
     let mut r = Rig::new(12);
     r.select(&[r.c[5]]);
     let path = |r: &Rig, what: &str| r.h.dump().lines().find(|l| l.contains(what)).unwrap_or_else(|| panic!("{what}\n{}", r.h.dump())).split_whitespace().next().unwrap().to_string();
-    let button = path(&r, "button \"Export photos…\"");
+    let button = path(&r, "button \"Render photos…\"");
     r.run(&format!("click {button}"));
-    assert!(r.h.dump().contains("\"Export this photo…\""), "{}", r.h.dump());
+    assert!(r.h.dump().contains("\"Render this photo…\""), "{}", r.h.dump());
     let all = path(&r, "\"All 12\"");
     r.run(&format!("click {all}"));
-    assert!(r.h.dump().contains("\"Export 12 photos…\""));
+    assert!(r.h.dump().contains("\"Render 12 photos…\""));
     // the next time it is the photo again
     r.run("key escape");
     r.select(&[r.c[5], r.c[6]]);
     r.run(&format!("click {button}"));
-    assert!(r.h.dump().contains("\"Export 2 photos…\""), "{}", r.h.dump());
+    assert!(r.h.dump().contains("\"Render 2 photos…\""), "{}", r.h.dump());
 }
 /// Effects that are one number change every chosen photo, as its light does; a set once.
 #[test]
@@ -287,6 +290,26 @@ fn an_effect_is_of_all_that_are_chosen() {
     r.run("key cmd+z");
     let p = r.sh.s.app.engine.doc.snapshot();
     assert_eq!(pn_commands::tools::photo_effects::value(&p.active().unwrap().clip(r.c[11]).unwrap().fx, "clarity"), 0.0, "one step");
+}
+/// The sliders of all tabs stand under each other, at the smallest window as well, and are long enough to be set by hand.
+#[test]
+fn sliders_have_one_length_in_every_tab() {
+    for (w, h, least) in [(1728.0, 1117.0, 120.0), (1280.0, 800.0, 90.0)] {
+        let mut r = Rig::new(6);
+        r.h = Headless::new(w, h, 1.0);
+        r.h.platform().inset = 84.0;
+        r.select(&[r.c[0]]);
+        let mut seen = vec![];
+        for t in ["light", "colour", "detail", "frame", "repair"] {
+            r.run(&format!("click photo.tabs/photo.{t}"));
+            let v: Vec<Rect> = r.h.tree().nodes.iter().filter(|n| n.path.contains("inspector/photo") && n.path.ends_with("slider")).map(|n| n.rect).collect();
+            assert!(v.len() > 1, "{t}: {}\n{}", v.len(), r.h.dump());
+            seen.extend(v.iter().map(|b| (t, b.x, b.r())))
+        }
+        let (_, x, e) = seen[0];
+        assert!(seen.iter().all(|s| (s.1 - x).abs() < 1.5 && (s.2 - e).abs() < 1.5), "{w}: {seen:?}");
+        assert!(e - x >= least, "{w}: {} wide", e - x);
+    }
 }
 /// What was taken out of the albums waits for the button, which puts it back as it was developed; importing stays at hand.
 #[test]

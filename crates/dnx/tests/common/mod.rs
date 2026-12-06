@@ -54,6 +54,9 @@ pub fn encode(s: &Spec, frames: usize) -> Vec<Vec<u8>> {
 }
 pub fn native_format(i: &Info) -> &'static str {
     match (i.chroma, i.bits) {
+        (Chroma::C420, 8) => "yuv420p",
+        (Chroma::C420, 10) => "yuv420p10le",
+        (Chroma::C420, _) => "yuv420p12le",
         (Chroma::C422, 8) => "yuv422p",
         (Chroma::C422, 10) => "yuv422p10le",
         (Chroma::C422, _) => "yuv422p12le",
@@ -92,10 +95,10 @@ const PAD: usize = 10;
 impl Picture {
     pub fn new(info: Info) -> Self {
         let bytes = if info.bits == 8 { 1 } else { 2 };
-        let cw = if info.chroma == Chroma::C422 { info.width.div_ceil(2) } else { info.width } as usize;
+        let cw = if matches!(info.chroma, Chroma::C422 | Chroma::C420) { info.width.div_ceil(2) } else { info.width } as usize;
         let (luma_stride, chroma_stride) = (info.width as usize * bytes + PAD, cw * 2 * bytes + PAD);
         let h = info.height as usize;
-        Picture { info, luma: vec![GUARD; luma_stride * h], chroma: vec![GUARD; chroma_stride * h], luma_stride, chroma_stride }
+        Picture { info, luma: vec![GUARD; luma_stride * h], chroma: vec![GUARD; chroma_stride * if info.chroma == Chroma::C420 { h.div_ceil(2) } else { h }], luma_stride, chroma_stride }
     }
     pub fn planes(&mut self) -> Planes<'_> {
         Planes { luma: &mut self.luma, luma_stride: self.luma_stride, chroma: &mut self.chroma, chroma_stride: self.chroma_stride }

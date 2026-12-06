@@ -24,9 +24,9 @@ pub(super) fn removed(heard: &mut Smooth, dry: &Block, b: &mut Block, listen: bo
 }
 
 // ------------------------------------------------------------------ de-reverb
-/// Power of the reverberation against the direct sound that all of the amount takes it for. (Less than a room has: what is taken for noise is turned down by more than
+/// Power of the reverberation against the direct sound that it is taken for. (Less than a room has: what is taken for noise is turned down by more than
 /// its own level where there is nothing else.)
-const TAIL: f32 = 0.12;
+const TAIL: f32 = 0.24;
 /// Late reverberation: what a room of this decay still says of what was, is taken out of every part of the spectrum.
 pub(super) struct DeReverbFx {
     d: Denoiser,
@@ -73,8 +73,19 @@ impl Fx for DeReverbFx {
 // ------------------------------------------------------------------ de-plosive
 /// Lines of the spectrum that can be turned down: up to 700 Hz.
 const LINES: usize = 32;
-/// What one of them has against the voice before anybody spoke.
+/// What one of them has against the voice before anybody spoke, and what it is measured by (power of a voice).
 const SHARE: f32 = 0.003;
+const VOICE: f32 = 100.0;
+/// Power that a burst has at least in the first moments of a sound, when nothing is known of what is usual.
+const START: f32 = 400.0;
+/// Before so many seconds of a voice have been heard it is not known how deep it is. Then a burst has at least this much more below the voice than in the octave above that: the
+/// deepest voice has its second harmonic there, about as loud as the first (a burst of 28 to 73 Hz has 10 times as much and more, also where a voice begins under it).
+const HEARD: f32 = 0.15;
+const ALONE: f32 = 4.0;
+/// Seconds that one lasts at most: what goes on is no burst.
+const LASTS: f64 = 0.2;
+/// How much more than the most of any voice lately there has to be in a line.
+const MORE: f32 = 2.0;
 /// Bursts of air on the microphone: for a moment there is far more below the voice than in it. They are brought down to what the voice is.
 pub(super) struct DePlosiveFx {
     n: usize,
@@ -90,12 +101,19 @@ pub(super) struct DePlosiveFx {
     fill: usize,
     re: Vec<f32>,
     im: Vec<f32>,
-    /// What is usually below the voice, all of it and in every line, what every line has against the voice while somebody speaks, and its gain of the last frame.
+    /// What is usually below the voice, all of it and in every line, what every line has while somebody speaks and how loud that voice is (their ratio is its share),
+    /// the most that it had lately, and its gain of the last frame.
     usual: f32,
     calm: [f32; LINES],
-    share: [f32; LINES],
+    has: [f32; LINES],
+    voice: f32,
+    deep: [f32; LINES],
     g: [f32; LINES],
     inside: bool,
+    /// Frames that the burst has lasted.
+    lasts: u32,
+    /// Seconds that a voice was heard.
+    spoken: f32,
     frames: u32,
     heard: Smooth,
     reduction: f32,
@@ -121,9 +139,13 @@ impl DePlosiveFx {
             im: vec![0.0; n],
             usual: 0.0,
             calm: [0.0; LINES],
-            share: [SHARE; LINES],
+            has: [SHARE * VOICE; LINES],
+            voice: VOICE,
+            deep: [0.0; LINES],
             g: [1.0; LINES],
             inside: false,
+            lasts: 0,
+            spoken: 0.0,
             frames: 0,
             heard: Smooth::new(rate, 0.02),
             reduction: 0.0,
@@ -150,31 +172,43 @@ impl DePlosiveFx {
             *v = if frames <= 8 { if frames == 1 { x } else { v.min(x) } } else { *v + (x - *v) * if x > *v { up } else { down } }
         };
         let (up, down, learn) = (k(1.5), k(0.2), k(0.6));
-        if self.frames <= 8 {
+        let first = self.frames <= 8;
+        if first && !self.inside {
             follow(&mut self.usual, low, up, down, self.frames);
         }
         // 0 to 100 %: from twelve decibels above the voice to three below it
         let over = 10f32.powf((12.0 - 0.15 * sensitivity) / 10.0);
-        // a burst has begun, and goes on until there is no more than the voice and the room account for
-        let expected = self.share[1..at(0.8 * freq).min(LINES)].iter().sum::<f32>() * voice + self.usual;
-        let begins = low > (over * voice).max(4.0 * self.usual) && low > 1e-6;
-        self.inside = self.frames > 8 && (begins || self.inside && low > 1.2 * expected);
+        let end = at(0.8 * freq).min(LINES);
+        // what no voice had there lately: a deep one has as much below 120 Hz as a burst has, line by line it has not
+        let more: f32 = (1..end).map(|i| (power(i, i + 1, &self.re, &self.im) - MORE * self.deep[i]).max(0.0)).sum();
+        let least = if first { START * (n as f32 / 2048.0).powi(2) } else { (4.0 * self.usual).max(1e-6) };
+        let alone = self.spoken >= HEARD || low > ALONE * power(end, 2 * end, &self.re, &self.im);
+        let begins = alone && more > (over * voice).max(least);
+        // and it goes on until there is no more than the voice and the room account for
+        let expected = self.has[1..end].iter().sum::<f32>() / self.voice * voice + self.usual;
+        self.inside = begins || self.inside && low > 1.2 * expected;
+        self.lasts = if self.inside { self.lasts + 1 } else { 0 };
+        if self.lasts as f64 * per > LASTS {
+            (self.inside, self.usual) = (false, low)
+        }
         let burst = self.inside;
-        if !burst && self.frames > 8 {
+        if !burst && !first {
             follow(&mut self.usual, low, up, down, self.frames);
         }
-        let (a, b) = (at(freq) as f32, at(1.6 * freq).max(at(freq) + 1) as f32);
+        let fall = 1.0 - k(2.0);
+        // (the fundamental of a high voice lies right above)
+        let (a, b) = (at(0.8 * freq) as f32, at(1.2 * freq).max(at(0.8 * freq) + 1) as f32);
         let least = 10f32.powf(-amount / 20.0);
         let mut most = 1.0f32;
         for i in 1..LINES.min(half) {
             let p = self.re[i] * self.re[i] + self.im[i] * self.im[i] + self.re[n - i] * self.re[n - i] + self.im[n - i] * self.im[n - i];
-            if !burst && voice > 1e-3 {
-                self.share[i] += ((p / voice).min(1.0) - self.share[i]) * learn;
-            }
             // what there would be without it
-            let want = if burst { ((self.share[i] * voice + 0.5 * self.calm[i]) / p.max(1e-12)).min(1.0).sqrt().max(least) } else { 1.0 };
+            let share = (self.has[i] / self.voice).min(1.0);
+            let want = if burst { ((share * voice + 0.5 * self.calm[i]) / p.max(1e-12)).min(1.0).sqrt().max(least) } else { 1.0 };
             if !burst {
                 follow(&mut self.calm[i], p, up, down, self.frames);
+                self.has[i] += (p - self.has[i]) * learn;
+                self.deep[i] = p.max(self.deep[i] * fall)
             }
             // it goes at once and comes back over a few frames
             let g = &mut self.g[i];
@@ -189,6 +223,11 @@ impl DePlosiveFx {
                 self.re[n - i] *= g;
                 self.im[n - i] *= g;
             }
+        }
+        if !burst {
+            self.spoken += if voice > 0.1 * VOICE * (n as f32 / 2048.0).powi(2) { per as f32 } else { 0.0 };
+            self.voice += (voice - self.voice) * learn;
+            self.voice = self.voice.max(1e-6)
         }
         // (nothing of a voice is at the bottom)
         if burst {
@@ -220,8 +259,9 @@ impl Fx for DePlosiveFx {
         self.dry.fill(Block::ZERO);
         self.pos = 0;
         self.fill = (c.sample + self.n as i64).rem_euclid(self.hop as i64) as usize;
-        (self.usual, self.calm, self.share, self.g, self.frames, self.reduction) = (0.0, [0.0; LINES], [SHARE; LINES], [1.0; LINES], 0, 0.0);
-        self.inside = false;
+        (self.usual, self.calm, self.g, self.frames, self.reduction) = (0.0, [0.0; LINES], [1.0; LINES], 0, 0.0);
+        (self.has, self.voice, self.deep) = ([SHARE * VOICE; LINES], VOICE, [0.0; LINES]);
+        (self.inside, self.lasts, self.spoken) = (false, 0, 0.0);
         self.heard.reset();
     }
     fn process(&mut self, b: &mut Block, c: &FxCtx) {
@@ -264,11 +304,16 @@ pub(super) struct DeBreathFx {
     soft: [Biquad; 2],
     slow: [f32; PITCH],
     turn: u32,
+    alike: bool,
     pitched: bool,
     /// Level of vowels (power), how many quanta there was air, which of those that wait in `delay` are of a breath, how far it is down (0 to 1).
     voice: f64,
     air: usize,
     breath: Vec<bool>,
+    /// Somebody has spoken. Until then: the quietest that it has been (dB), and seconds of air that stood out from that.
+    spoken: bool,
+    quiet: f64,
+    stood: f64,
     down: f32,
     delay: Vec<Block>,
     pos: usize,
@@ -284,6 +329,12 @@ const ALIKE: f32 = 0.45;
 const AIR: f64 = 0.12;
 const AIR_DB: f64 = 8.0;
 const AIR_SECS: f64 = 0.09;
+/// Before anybody has spoken there are no vowels to measure air against: how loud they usually are (dB), how loud a pitch is at least that is a voice, and how many seconds of air stand out
+/// from the room at most. What is more than one breath is somebody who whispers.
+const USUAL_DB: f64 = -27.0;
+const SPEAKS_DB: f64 = -45.0;
+const STANDS_DB: f64 = 12.0;
+const ONE_BREATH: f64 = 0.8;
 /// Seconds that it sees ahead, in which it goes, and comes back.
 const AHEAD: f64 = 0.125;
 const GOES: f64 = 0.03;
@@ -299,10 +350,14 @@ impl DeBreathFx {
             soft: [Biquad::new(lowpass(rate, 1200.0, 0.541)), Biquad::new(lowpass(rate, 1200.0, 1.307))],
             slow: [0.0; PITCH],
             turn: 0,
+            alike: false,
             pitched: false,
             voice: 0.0,
             air: 0,
             breath: vec![false; ((AHEAD * rate) as usize).div_ceil(Q)],
+            spoken: false,
+            quiet: 0.0,
+            stood: 0.0,
             down: 0.0,
             delay: vec![Block::ZERO; ((AHEAD * rate) as usize).div_ceil(Q)],
             pos: 0,
@@ -313,6 +368,27 @@ impl DeBreathFx {
     }
 }
 impl DeBreathFx {
+    /// Somebody begins to speak. Air that ran into the voice without a stop was the beginning of that word ("sh", "f"): what has not come out yet of it stays.
+    fn speaks(&mut self) {
+        self.spoken = true;
+        let n = self.delay.len();
+        let power = |k: usize| self.delay[k].energy().iter().sum::<f64>();
+        let (mut sum, mut count) = (0.0, 0);
+        (0..n).filter(|k| self.breath[*k]).for_each(|k| (sum, count) = (sum + power(k), count + 1));
+        // back from now to a little way into the air
+        let (mut least, mut inside, mut after) = (f64::MAX, 0, f64::MAX);
+        for k in (1..n).map(|i| (self.pos + n - i) % n) {
+            let p = power(k);
+            (least, after) = (least.min(0.5 * (p + after)), p);
+            inside += self.breath[k] as usize;
+            if inside > n / 8 {
+                break;
+            }
+        }
+        if count > 0 && least > 0.1 * sum / count as f64 {
+            self.breath.fill(false)
+        }
+    }
     /// Is there a pitch between 70 and 400 Hz in the last 43 ms?
     fn pitch(&mut self, b: &Block) {
         let mut m = *b;
@@ -341,7 +417,10 @@ impl DeBreathFx {
                 best = best.max(crate::dsp::block::dot(x, y) / e.sqrt());
             }
         }
-        self.pitched = best > ALIKE;
+        // (noise is alike by chance now and then, hardly twice in a row)
+        let alike = best > ALIKE;
+        self.pitched = alike && self.alike;
+        self.alike = alike;
     }
 }
 impl Fx for DeBreathFx {
@@ -354,9 +433,10 @@ impl Fx for DeBreathFx {
     fn reset(&mut self, _: &FxCtx) {
         self.deep.reset();
         self.soft.iter_mut().for_each(Biquad::reset);
-        (self.slow, self.turn, self.pitched) = ([0.0; PITCH], 0, false);
+        (self.slow, self.turn, self.alike, self.pitched) = ([0.0; PITCH], 0, false, false);
         self.ring = [[0.0; 2]; AIR_Q];
         (self.at, self.voice, self.air, self.down) = (0, 0.0, 0, 0.0);
+        (self.spoken, self.quiet, self.stood) = (false, 0.0, 0.0);
         self.breath.fill(false);
         self.delay.fill(Block::ZERO);
         self.pos = 0;
@@ -380,7 +460,18 @@ impl Fx for DeBreathFx {
             self.voice += (all - self.voice) * k;
         }
         self.pitch(b);
-        let breath = there && airy && !self.pitched && self.voice > 0.0 && lv(all) < lv(self.voice) - AIR_DB;
+        let mut vowels = if self.voice > 0.0 { lv(self.voice) } else { f64::MIN };
+        if !self.spoken {
+            vowels = vowels.max(USUAL_DB);
+            self.quiet = self.quiet.min(lv(all));
+            if there && airy && lv(all) > self.quiet + STANDS_DB {
+                self.stood += 1.0 / qr
+            }
+            if there && !airy && self.pitched && lv(all) > SPEAKS_DB || self.stood > ONE_BREATH {
+                self.speaks()
+            }
+        }
+        let breath = there && airy && !self.pitched && lv(all) < vowels - AIR_DB;
         self.air = if breath { self.air + 1 } else { 0 };
         // the place of this quantum, and the oldest one, which comes out now
         let n = self.delay.len();

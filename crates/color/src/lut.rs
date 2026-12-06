@@ -171,6 +171,9 @@ impl Lut {
     }
     /// With what of it a table does not hold exactly.
     pub fn load_noted(path: &std::path::Path) -> Result<(Lut, Option<&'static str>)> {
+        if crate::dcp::is(&path.to_string_lossy()) {
+            return Ok((crate::dcp::table(path, crate::dcp::KELVIN)?, None));
+        }
         let raw = pn_base::bounded::read(path, MOST).with_context(|| format!("cannot open LUT {}", path.display()))?;
         let p = path.to_string_lossy();
         let (mut l, note) = Lut::parse_as(&file_ext(&p), &raw)?;
@@ -181,6 +184,9 @@ impl Lut {
     }
     /// The bytes of a file whose name ends so.
     pub fn parse_as(ext: &str, raw: &[u8]) -> Result<(Lut, Option<&'static str>)> {
+        if ext == "dcp" {
+            return Ok((crate::dcp::Profile::read(raw)?.lut(crate::dcp::KELVIN, false), None));
+        }
         let text = decode_text(raw);
         let mut note = None;
         let l = match ext {

@@ -21,6 +21,9 @@ const CODECS: [&str; 5] = ["prores422_lt", "prores422", "prores422_hq", "prores4
 const NEAR: (f32, f32) = (0.006, 0.03);
 #[derive(Clone)]
 struct Pending {
+    /// The application that started it (`App::session`): the list is of the process, and another application in it may have a copy of the
+    /// project, of the same uuid and ids.
+    app: u64,
     project: String,
     seq: Id,
     job: Id,
@@ -233,7 +236,7 @@ fn start(app: &App, _c: &Ctx, a: &Args, p: &ProjectRef) -> Result<Out> {
         jobs.push(json!({"clip": cid(k.id), "job": format!("job:{job}"), "path": path, "handles": [handles.0, handles.1]}));
         let of = pn_engine::reached::made_of(p, &k, TrackKind::Video);
         let pictures = made_of(p, &seq, k.id, want)?;
-        pending().push(Pending { project: p.uuid.clone(), seq: seq.id, job, path, head, alpha, clip: k, of, pictures, want });
+        pending().push(Pending { app: app.session, project: p.uuid.clone(), seq: seq.id, job, path, head, alpha, clip: k, of, pictures, want });
     }
     Ok(json!({"jobs": jobs, "note": "call render_in_place(op=status) when done to put them in place"}).into())
 }
@@ -347,7 +350,8 @@ fn off(a: &pn_media::Image, b: &pn_media::Image) -> (f32, f32) {
 type States<'a> = &'a dyn Fn(Id) -> Option<pn_engine::export::JobStatus>;
 fn status(app: &App, a: &Args, p: &ProjectRef, of: States) -> Result<Out> {
     let (mut failed, mut rendering, mut ready, mut over) = (vec![], vec![], vec![], vec![]);
-    let list: Vec<Pending> = pending().iter().filter(|x| x.project == p.uuid).cloned().collect();
+    let ours = |x: &Pending| x.app == app.session && x.project == p.uuid;
+    let list: Vec<Pending> = pending().iter().filter(|x| ours(x)).cloned().collect();
     for mut x in list {
         let st = of(x.job);
         if let Some(s) = st.as_ref().filter(|s| s.state == JobState::Done && !s.path.is_empty()) {
@@ -381,7 +385,7 @@ fn status(app: &App, a: &Args, p: &ProjectRef, of: States) -> Result<Out> {
         (done, out) = (ids, info);
     }
     if !dry {
-        pending().retain(|x| x.project != p.uuid || !over.contains(&x.job));
+        pending().retain(|x| !ours(x) || !over.contains(&x.job));
     }
     Ok(with(out, json!({"done": done, "failed": failed, "rendering": rendering})).into())
 }
@@ -442,7 +446,7 @@ fn original(p: &Project, seq: &Sequence, c: &Clip) -> Result<Clip> {
     (x.id, x.link, x.enabled, x.off_with, x.label, x.flags, x.note, x.role, x.name) = (c.id, c.link, c.enabled, c.off_with, c.label, c.flags.clone(), c.note.clone(), c.role.clone(), c.name.clone());
     (x.fade_in, x.fade_out, x.head, x.tail, x.markers) = (c.fade_in, c.fade_out, c.head.clone(), c.tail.clone(), c.markers.clone());
     (x.fade_in_part, x.fade_out_part) = (c.fade_in_part, c.fade_out_part);
-    (x.conform_lock, x.burn, x.keys_go, x.others) = (c.conform_lock, c.burn.clone(), c.keys_go, c.others.clone());
+    (x.conform_lock, x.burn, x.keys_go, x.others, x.by_ai) = (c.conform_lock, c.burn.clone(), c.keys_go, c.others.clone(), c.by_ai.clone());
     (x.takes, x.take, x.audio, x.afx) = (c.takes.clone(), c.take, c.audio.clone(), c.afx.clone());
     (x.channel_mode, x.channel_order, x.preserve_pitch) = (c.channel_mode, c.channel_order.clone(), c.preserve_pitch);
     for k in ON_THE_CLIP {

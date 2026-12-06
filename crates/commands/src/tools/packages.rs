@@ -210,6 +210,11 @@ fn come_home(app: &App, c: &Ctx, a: &Args) -> Result<Value> {
     let base = super::snapshots::state(&here, &snap.uid)?;
     // what never travels is as it was
     (theirs.queue, theirs.draft, theirs.lut_dirs, theirs.ui) = (base.queue.clone(), base.draft.clone(), base.lut_dirs.clone(), base.ui.clone());
+    for (id, c) in theirs.comps.iter_mut() {
+        if let Some(b) = base.comps.get(id) {
+            Arc::make_mut(c).write_as(b)
+        }
+    }
     for (id, m) in theirs.media.iter_mut() {
         if let Some(b) = base.media.get(id) {
             let m = Arc::make_mut(m);

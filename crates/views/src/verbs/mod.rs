@@ -63,6 +63,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     speech::update(s, ui);
     story::update(s, ui);
     range::update(s, ui);
+    crate::photo_crop::update(s, ui);
     crate::settle::update(s, ui);
     crate::trims::update(s, ui);
     ui.cmds.enable(pn_ui::widgets::typed::TYPE_AGAIN, if ui.refused_left().is_some() { Ok(()) } else { Err(tr("reason.nothing_left").text) });

@@ -302,7 +302,9 @@ fn a_copy_of_what_was_replaced() {
     let (other, src) = (movie2().unwrap(), PathBuf::from(&m.path));
     let came = while_it_is_made("part", &to, false, move || {
         std::fs::copy(&other, src.with_extension("new")).unwrap();
-        std::fs::rename(src.with_extension("new"), &src).unwrap()
+        std::fs::rename(src.with_extension("new"), &src).unwrap();
+        // (the render goes on after its files were looked at again, half a second later, as on a busy Mac: it reads the other recording, which is shorter)
+        std::thread::sleep(Duration::from_millis(700))
     });
     let set = ExportSettings { codec: serde_json::from_value(json!("av1")).unwrap(), audio: pn_media::AudioCodec::None, raw: true, ..Default::default() };
     let job = k.app.engine.exporter.add_snapshot(proj, seq, &to, set, true).unwrap();

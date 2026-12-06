@@ -105,6 +105,241 @@ fn fringes(p: &mut Project, minor: u32) {
         schemas::begin(&e.kind, &mut e.params)
     }
 }
+/// Perspective, vignettes and how large effects of photographs are (the radius of sharpening, grain, clarity) went by the frame of their album until minor version 7;
+/// they go by the photo now. A photo that is not of the shape of its album and has any of them keeps the frame (`Clip::by_frame`), in all of its albums: it looks as it did.
+const BY_PHOTO: u32 = 8;
+fn by_frame(p: &mut Project, minor: u32) {
+    if minor < BY_PHOTO {
+        framed(p, &|_| true);
+    }
+}
+/// The photos (clips) of albums that `made` says 0.4 made that need the frame of their album to look as they did: they keep it. Their clips.
+fn framed(p: &mut Project, made: &dyn Fn(Id) -> bool) -> Vec<Id> {
+    if !p.sequences.values().any(|q| q.album) {
+        return vec![];
+    }
+    let photo = |c: &Clip| c.kind == ClipKind::Media && made(c.id) && !c.by_frame && p.media.get(&c.media).is_some_and(|m| m.info.is_still());
+    let needs: std::collections::HashSet<Id> =
+        p.sequences.values().filter(|q| q.album).flat_map(|q| q.video.iter().flat_map(|t| &t.clips).filter(|c| photo(c) && frame_counts(p, c, q)).map(|c| c.media)).collect();
+    if needs.is_empty() {
+        return vec![];
+    }
+    let mut out = vec![];
+    let of = |c: &Clip| c.kind == ClipKind::Media && needs.contains(&c.media) && made(c.id);
+    for q in p.sequences.values_mut().filter(|q| q.album && q.video.iter().flat_map(|t| &t.clips).any(|c| of(c))) {
+        for t in Arc::make_mut(q).video.iter_mut().filter(|t| t.clips.iter().any(|c| of(c))) {
+            for c in Arc::make_mut(t).clips.iter_mut().filter(|c| of(c)) {
+                Arc::make_mut(c).by_frame = true;
+                out.push(c.id)
+            }
+        }
+    }
+    // (and as it is kept where it is in no album)
+    for m in p.media.values_mut().filter(|m| needs.contains(&m.id) && m.photo.as_ref().is_some_and(|c| made(c.id))) {
+        if let Some(c) = &mut Arc::make_mut(m).photo {
+            Arc::make_mut(c).by_frame = true
+        }
+    }
+    out
+}
+/// The photo of a clip looks otherwise by its own size than by the frame of its album: it is of another shape, and is turned in space, or has effects.
+fn frame_counts(p: &Project, c: &Clip, q: &Sequence) -> bool {
+    if crate::edit::filled(p, c, q).is_none_or(|k| k.iter().all(|k| (k - 1.0).abs() < 0.005)) {
+        return false;
+    }
+    let turned = !c.video.is_default("pitch") || !c.video.is_default("yaw");
+    let group = p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
+    let graphs = c.grade.iter().chain(&c.versions).chain(group.into_iter().flat_map(|g| g.graphs()));
+    // (effects as nodes, and what a corrector lays over the picture as a photograph has it)
+    const OVER: [&str; 4] = ["dehaze", "clarity", "texture", "grain"];
+    let node = |n: &Node| n.kind == NodeType::Fx && !n.fx.is_empty() || n.kind == NodeType::Corrector && OVER.iter().any(|k| !n.params.is_default(k));
+    turned || !c.fx.is_empty() || group.is_some_and(|g| !g.fx.is_empty()) || graphs.flat_map(|g| &g.nodes).any(node)
+}
+/// Camera RAW was developed with the tone curve that a DNG holds taken back out of its light above white until minor version 7: a DNG with one keeps that
+/// (`Develop::curve_out`), so that it looks as it did.
+const CURVE_KEPT: u32 = 8;
+static CURVED: std::sync::OnceLock<fn(&std::path::Path) -> bool> = std::sync::OnceLock::new();
+/// Who tells whether a DNG holds a tone curve (ProfileToneCurve).
+pub fn on_curve(f: fn(&std::path::Path) -> bool) {
+    let _ = CURVED.set(f);
+}
+fn curves(p: &mut Project, minor: u32) {
+    if minor < CURVE_KEPT {
+        curved_out(p, &|_| true);
+    }
+}
+/// The DNGs that hold a tone curve and that `made` says 0.4 made: they keep it taken out (`Develop::curve_out`). Their ids.
+fn curved_out(p: &mut Project, made: &dyn Fn(Id) -> bool) -> Vec<Id> {
+    let Some(curved) = CURVED.get() else { return vec![] };
+    let dng = |m: &MediaItem| made(m.id) && !m.decode.raw.curve_out && m.is_raw() && m.info.is_still() && m.path.rsplit_once('.').is_some_and(|(_, x)| x.eq_ignore_ascii_case("dng"));
+    let ids: Vec<Id> = p.media.values().filter(|m| dng(m) && curved(std::path::Path::new(&m.path))).map(|m| m.id).collect();
+    for id in &ids {
+        if let Ok(m) = p.media_mut(*id) {
+            m.decode.raw.curve_out = true
+        }
+    }
+    // (a clip that reads it its own way, its white balance set on the clip, read it so too)
+    let own: Vec<(Id, Id)> = p.sequences.values().flat_map(|s| s.video.iter().flat_map(|t| t.clips.iter()).filter(|c| ids.contains(&c.media) && c.input.raw.is_some_and(|r| !r.curve_out)).map(|c| (s.id, c.id)).collect::<Vec<_>>()).collect();
+    for (s, c) in own {
+        if let Some(r) = p.clip_mut(s, c).ok().and_then(|c| c.input.raw.as_mut()) {
+            r.curve_out = true
+        }
+    }
+    ids
+}
+
+// ------------------------------------------------------------------ saved by somebody else
+/// What this version notes on a film that it saved, beside its bytes (an extended attribute: it goes with the file, and 0.4.x keeps it when it saves over
+/// the film, as it keeps every attribute): the hash of the bytes that it wrote and the first id that it had not given then. 0.4.x writes nothing into a film
+/// or beside it that tells its version, and keeps the minor of 8 of a film of 0.5: a film whose bytes are not those of the note was saved since by somebody
+/// else (a version before 8, or another program), and what has an id from there on was made there.
+pub const WRITTEN: &str = "com.pounce.written";
+/// The note of a film that is written so.
+pub fn written(text: &[u8], next: Id) -> String {
+    format!("{:016x} {next}", pn_base::hash64(text, 0))
+}
+/// Notes beside a film that this version has just written (`text`, with `next` the first id that it had not given): every way in which it writes a film
+/// does (a save, the project manager, a snapshot or a template written as a film, an archive, the states that it keeps).
+pub fn note_written(file: &std::path::Path, text: &[u8], next: Id) {
+    let _ = pn_base::sys::note(file, WRITTEN, &written(text, next));
+}
+/// A copy of the bytes of a film takes its note along (states that go with a film, a library that is backed up): what it says of them is true of the copy.
+pub fn note_along(from: &std::path::Path, to: &std::path::Path) {
+    if let Some(n) = pn_base::sys::noted(from, WRITTEN) {
+        let _ = pn_base::sys::note(to, WRITTEN, &n);
+    }
+}
+/// What is known of who wrote a film last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Writer {
+    /// This version, as it noted.
+    This,
+    /// Somebody else, since this version saved it: what has an id from here on was made there.
+    Since(Id),
+    /// It carries no note (copied without its attributes, written anew by somebody else, of a version before).
+    Unknown,
+}
+/// Who wrote `file` last (a film of this or a later minor version, as `text` holds it).
+pub(crate) fn writer(file: &std::path::Path, text: &str) -> Writer {
+    let Some(note) = pn_base::sys::noted(file, WRITTEN) else { return Writer::Unknown };
+    let read = || -> Option<(u64, Id)> {
+        let (sum, next) = note.split_once(' ')?;
+        Some((u64::from_str_radix(sum, 16).ok()?, next.trim().parse().ok()?))
+    };
+    match read() {
+        Some((sum, _)) if sum == pn_base::hash64(text.as_bytes(), 0) => Writer::This,
+        Some((_, next)) => Writer::Since(next),
+        None => Writer::Unknown,
+    }
+}
+/// What somebody else made in a film of minor 8 that this version had saved (ids from `since` on) looks as it did there, where that may have been 0.4.x:
+/// DNGs that hold a tone curve keep it taken out, photos of albums keep the frame of their album where that makes a difference. What is said of it.
+pub(crate) fn made_since(p: &mut Project, since: Option<Id>) -> Vec<String> {
+    let Some(since) = since.filter(|s| *s < p.next_id) else { return vec![] };
+    let made = |id: Id| id >= since;
+    let dngs = curved_out(p, &made);
+    let photos = framed(p, &made);
+    let clips = |c: &[Id]| c.iter().take(8).map(|c| format!("clip:{c}")).collect::<Vec<_>>().join(", ") + &if c.len() > 8 { format!(" and {} more", c.len() - 8) } else { String::new() };
+    let mut out = vec![];
+    if !dngs.is_empty() {
+        out.push(format!(
+            "somebody else saved this film since this version did (a version before 8, 0.4, or another program): {} DNG(s) that were made there are developed as there, with their tone curve taken out of the light above white: {}",
+            dngs.len(),
+            named(&dngs)
+        ))
+    }
+    if !photos.is_empty() {
+        out.push(format!(
+            "somebody else saved this film since this version did (a version before 8, 0.4, or another program): {} photo(s) that were placed there keep the frame of their album for their perspective and effects, as there: {}",
+            photos.len(),
+            clips(&photos)
+        ))
+    }
+    out
+}
+/// The states of a film that were given a name (`Project::snapshots`) hold what was made where somebody else saved it (ids from `since` on) as it was
+/// there: restored, it looks as it did there (`made_since`). Those of them that change are written again, as this version writes a state. What is said of it.
+pub(crate) fn kept_since(p: &mut Project, since: Option<Id>) -> Option<String> {
+    let since = since?;
+    if p.snapshots.is_empty() {
+        return None;
+    }
+    let states = crate::named::readable(&p.snapshots);
+    // (what lies behind a state that cannot be read cannot be either: they stay as they are)
+    if states.len() < p.snapshots.len() {
+        return None;
+    }
+    let mut changed = 0;
+    let mut out = Vec::with_capacity(states.len());
+    for (s, v) in p.snapshots.iter().zip(states) {
+        let v = match state_since(&v, since) {
+            Some(w) => {
+                changed += 1;
+                w
+            }
+            None => v,
+        };
+        out.push((crate::Snapshot { hash: crate::named::hash(&v), ..s.clone() }, v));
+    }
+    if changed == 0 {
+        return None;
+    }
+    p.snapshots = crate::named::chain(out);
+    Some(format!("somebody else saved this film since this version did (a version before 8, 0.4, or another program): {changed} of its snapshots hold what was made there, and are restored as it looked there"))
+}
+/// A state of a snapshot in which what was made since `since` looks as it did there, as this version writes a state; None: nothing in it changes.
+fn state_since(v: &serde_json::Value, since: Id) -> Option<serde_json::Value> {
+    let mut v = v.clone();
+    v["format"] = serde_json::json!("pounce");
+    let mut q = crate::serialize::project_from_str(&v.to_string(), None).ok()?;
+    if made_since(&mut q, Some(since)).is_empty() {
+        return None;
+    }
+    let mut w = crate::serialize::project_value(&q).ok()?;
+    if let Some(o) = w.as_object_mut() {
+        for k in ["snapshots", "handoffs", "ui"] {
+            o.shift_remove(k);
+        }
+    }
+    Some(w)
+}
+/// A film without the note was copied without its attributes (zip, some services, git), or written anew by somebody else: a version before 8 (0.4.x
+/// writes a new file without it: Save As, Duplicate), or another program. Its content does not tell which (0.4.x writes a film of 0.5 that it read with
+/// its fields where 0.5 has them), so what was made where it was written last cannot be told from what this version made: it is shown as this version shows
+/// it, and the DNGs and photos that 0.4 showed otherwise are named. Of a film of a version before 8 they are brought up (`bring_up`), and none are left; work
+/// that is in no file (a journal) is this version's. What is said of it.
+pub(crate) fn unmarked(p: &Project, text: &str) -> Vec<String> {
+    if p.sealed.is_some() || !p.sequences.values().any(|q| q.album) && !p.media.values().any(|m| m.is_raw()) {
+        return vec![];
+    }
+    let mut q = p.clone();
+    let dngs = curved_out(&mut q, &|_| true);
+    let photos = framed(&mut q, &|_| true);
+    #[derive(serde::Deserialize)]
+    struct Head {
+        journal: Option<serde::de::IgnoredAny>,
+    }
+    if dngs.is_empty() && photos.is_empty() || serde_json::from_str::<Head>(text).is_ok_and(|h| h.journal.is_some()) {
+        return vec![];
+    }
+    let clips = |c: &[Id]| c.iter().take(8).map(|c| format!("clip:{c}")).collect::<Vec<_>>().join(", ") + &if c.len() > 8 { format!(" and {} more", c.len() - 8) } else { String::new() };
+    let mut out = vec![];
+    if !dngs.is_empty() {
+        out.push(format!(
+            "this film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made; {} DNG(s) that hold a tone curve are developed as this version develops them, those of them that were made in 0.4 had the curve taken out of the light above white there: {}",
+            dngs.len(),
+            named(&dngs)
+        ))
+    }
+    if !photos.is_empty() {
+        out.push(format!(
+            "this film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made; {} photo(s) of albums size their perspective and effects by the photo, as this version does, those of them that were placed in 0.4 went by the frame of their album there: {}",
+            photos.len(),
+            clips(&photos)
+        ))
+    }
+    out
+}
 /// The first of them, and how many more there are.
 fn named(media: &[Id]) -> String {
     let more = if media.len() > 8 { format!(" and {} more", media.len() - 8) } else { String::new() };
@@ -112,11 +347,16 @@ fn named(media: &[Id]) -> String {
 }
 /// Called with the minor version the file was written by. What is said of it.
 pub(crate) fn bring_up(p: &mut Project, minor: u32) -> Vec<String> {
+    let numbers = crate::older_numbers::bring_up(p, minor);
     looks(p, minor);
     fringes(p, minor);
+    by_frame(p, minor);
+    curves(p, minor);
     let photos = photos(p);
     let queue = if minor < OWN_RANGE { crate::queue::opened(p) } else { None };
-    queue.into_iter().chain(photos).chain(grey(p, minor)).chain(fields(p, minor)).collect()
+    let out = crate::edit::photos_rejected(p);
+    let out = (out > 0).then(|| format!("{out} photo(s) that were rejected in the pool are rejected in their albums as well"));
+    numbers.into_iter().chain(queue).chain(photos).chain(out).chain(grey(p, minor)).chain(fields(p, minor)).collect()
 }
 /// A photo was developed for each album by itself once (until 0.4.0; whoever has none of these finds nothing).
 fn photos(p: &mut Project) -> Option<String> {

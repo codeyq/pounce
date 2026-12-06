@@ -369,7 +369,7 @@ fn black_and_white_comes_back() {
     let f = d.dir.join("BW.dng");
     std::fs::write(&f, pn_media::dng(&pn_media::Light { w, h, px, full: 1.0, kelvin: 5500.0, tint: 0.0 }, &dng).unwrap()).unwrap();
     let m = d.f.call("media_import", json!({"paths": [f]}))["imported"][0]["id"].clone();
-    let o = call(&d, json!({"op": "album", "name": "A", "ids": [m]}));
+    let o = call(&d, json!({"op": "album", "plain": true, "name": "A", "ids": [m]}));
     let c = o["added"][0]["clip"].as_str().unwrap().to_string();
     let o = call(&d, json!({"op": "auto", "ids": [c]}));
     assert!(o["developed"][0]["note"].as_str().is_some_and(|n| n.contains("black and white")), "{o}");
@@ -398,19 +398,19 @@ fn a_look_leaves_how_a_photo_began() {
     std::fs::write(&f, pn_media::dng(&pn_media::Light { w, h, px: (0..w * h).map(|i| see(i).map(f16::from_f32)).collect(), full: 1.0, kelvin: 5500.0, tint: 0.0 }, &dng).unwrap()).unwrap();
     let raw = d.f.call("media_import", json!({"paths": [f]}))["imported"][0]["id"].clone();
     let jpeg = d.photo("DSC_1.jpg", Taken { at: 900, ..USUAL });
-    let o = call(&d, json!({"op": "album", "name": "A", "ids": [raw, jpeg]}));
+    let o = call(&d, json!({"op": "album", "plain": true, "name": "A", "ids": [raw, jpeg]}));
     let c: Vec<String> = o["added"].as_array().unwrap().iter().map(|c| c["clip"].as_str().unwrap().to_string()).collect();
     let bare = d.out("bare");
     call(&d, json!({"op": "auto", "ids": [c[0]]}));
     let was = d.out("was");
     assert!(was[0].1 > bare[0].1 * 1.3, "it is as bright as the camera had it: {} {}", was[0].1, bare[0].1);
-    edit(&d, &c[0], json!({"saturation": 0.5}));
+    edit(&d, &c[0], json!({"saturation": -50}));
     let want = d.out("want");
     call(&d, json!({"op": "mask", "ids": [c[0]], "part": "brush", "points": [[0.2, 0.3], [0.5, 0.3]], "radius": 0.1, "values": {"exposure": -2}}));
     let painted = d.out("painted");
     d.f.undo();
     d.f.undo();
-    edit(&d, &c[1], json!({"saturation": 0.5}));
+    edit(&d, &c[1], json!({"saturation": -50}));
     let g = d.f.call("grade", json!({"op": "apply", "from": c[1], "clips": [c[0]], "timeline": "A"}));
     println!("{g}");
     let off = apart(&d.out("now")[0].0, &want[0].0);
@@ -420,4 +420,65 @@ fn a_look_leaves_how_a_photo_began() {
     d.f.call("grade", json!({"op": "apply", "from": c[1], "clips": [c[0]], "timeline": "A"}));
     let off = apart(&d.out("over")[0].0, &painted[0].0);
     assert!(off < 0.004, "what was painted is gone: {off}");
+}
+/// A command has the numbers of the page: contrast and saturation from -100 to 700 (G-52a), for the whole photo and for a part of it. A number is what it says;
+/// one that looks like a factor of earlier versions is told. What is outside of a range is refused and nothing is changed.
+#[test]
+fn a_command_has_the_numbers_of_the_page() {
+    use pn_model::schemas;
+    let d = desk("set-numbers");
+    let c = d.album(&burst(1)).remove(0);
+    let id = pn_commands::id_of(&json!(c)).unwrap();
+    let node = |k: &str| {
+        let p = d.f.app.project();
+        let c = p.sequences.values().find_map(|s| s.clip(id)).unwrap().clone();
+        let n = c.grade.as_ref().unwrap().nodes.iter().find(|n| n.label.is_empty()).unwrap().clone();
+        n.params.f(schemas::node(), schemas::node().find(k).unwrap(), pn_base::Time::ZERO)
+    };
+    for (said, is) in [(60.0, 1.6), (-100.0, 0.0), (0.0, 1.0), (1.0, 1.01), (100.0, 2.0), (1.15, 1.0115), (0.8, 1.008), (700.0, 8.0)] {
+        let o = edit(&d, &c, json!({"contrast": said, "saturation": said}));
+        assert!((node("contrast") - is).abs() < 1e-4 && (node("saturation") - is).abs() < 1e-4, "{said}: {} {}", node("contrast"), node("saturation"));
+        assert_eq!(o.to_string().contains("a factor of"), said == 1.15 || said == 0.8, "{o}");
+    }
+    edit(&d, &c, json!({"contrast": null, "exposure": 0.4}));
+    assert_eq!((node("contrast"), node("exposure")), (1.0, 0.4f32));
+    for v in [json!({"contrast": 701}), json!({"saturation": -101}), json!({"highlights": 150}), json!({"exposure": 40}), json!({"sharpening": 300}), json!({"dehaze": -120}), json!({"grain": -1}), json!({"sharpening_radius": 40}), json!({"red_hue": 120}), json!({"offset": [9, 0, 0, 0]})] {
+        let mut all = v.clone();
+        all["exposure"] = v.get("exposure").cloned().unwrap_or(json!(2.0));
+        let e = d.f.no("photo", json!({"op": "edit", "ids": [c], "values": all}));
+        assert!(e.contains("is outside of"), "{v}: {e}");
+        assert_eq!(node("exposure"), 0.4f32, "{v}");
+    }
+    // a part of it
+    let o = call(&d, json!({"op": "mask", "ids": [c], "part": "linear", "points": [[0.5, 0.2], [0.5, 0.6]], "values": {"contrast": 40, "exposure": -1}}));
+    let n: pn_base::Id = o["mask"].as_str().unwrap().rsplit('/').next().unwrap().parse().unwrap();
+    let p = d.f.app.project();
+    let part = p.sequences.values().find_map(|s| s.clip(id)).unwrap().grade.as_ref().unwrap().nodes.iter().find(|x| x.id == n).unwrap().clone();
+    assert!((part.params.f(schemas::node(), schemas::np::CONTRAST, pn_base::Time::ZERO) - 1.4).abs() < 1e-4);
+    d.f.no("photo", json!({"op": "mask", "ids": [c], "part": "linear", "points": [[0.5, 0.2], [0.5, 0.6]], "values": {"contrast": 701}}));
+}
+/// An album that a command makes of camera RAW begins as the page has it: as bright as its camera showed it. `plain`: as it is in the file.
+#[test]
+fn an_album_made_by_a_command_begins_as_on_the_page() {
+    let d = desk("set-begins");
+    let f = d.dir.join("RAW.DNG");
+    dng::write(&f, 600, 400, "2026:05:04 10:00:00", |x, y| light(&USUAL, x as f32 / 600.0, y as f32 / 400.0).map(|v| v as f64));
+    let m = d.f.call("media_import", json!({"paths": [f]}))["imported"][0]["id"].clone();
+    let began = |o: &Value| {
+        let id = pn_commands::id_of(&o["added"][0]["clip"]).unwrap();
+        let p = d.f.app.project();
+        p.sequences.values().find_map(|s| s.clip(id)).unwrap().grade.iter().flat_map(|g| &g.nodes).any(|n| n.label == pn_engine::photos::CAMERA)
+    };
+    let o = call(&d, json!({"op": "album", "name": "P", "ids": [m], "plain": true}));
+    assert!(!began(&o) && o["developed"].is_null(), "{o}");
+    d.f.undo();
+    let o = call(&d, json!({"op": "album", "name": "B", "ids": [m], "dry_run": true}));
+    assert!(o["developed"].is_null(), "{o}");
+    let o = call(&d, json!({"op": "album", "name": "A", "ids": [m]}));
+    assert!(began(&o) && o["developed"].as_array().is_some_and(|v| v.len() == 1), "{o}");
+    // what is there already is as it was developed
+    edit(&d, o["added"][0]["clip"].as_str().unwrap(), json!({"exposure": 1}));
+    let n = d.f.app.engine.doc.history().len();
+    let o = call(&d, json!({"op": "album", "album": "A", "ids": [m]}));
+    assert!(o["developed"].is_null() && d.f.app.engine.doc.history().len() <= n + 1, "{o}");
 }

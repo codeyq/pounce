@@ -1,5 +1,6 @@
 //! Pictures of everything around, and of two eyes.
 use crate::model::*;
+use pn_base::{Id, Time};
 use serde::{Deserialize, Serialize};
 
 /// How both eyes of a spatial recording lie.
@@ -15,6 +16,15 @@ pub struct Stereo {
     /// The eye that a flat picture shows: 1 the left, 2 the right one, 0 = not said.
     pub hero: u8,
 }
+/// The recording of the right eye that goes with one of the left eye: two cameras of a rig, or two files of one camera.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RightEye {
+    pub media: Id,
+    /// Its picture of a moment of the left one lies so much later in it (earlier where it is less than nothing).
+    #[serde(skip_serializing_if = "crate::model::dflt")]
+    pub offset: Time,
+}
 /// What a picture shows of everything around.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +36,9 @@ pub enum Around {
     Flat,
     Equirect,
     HalfEquirect,
+    /// A circle of a lens that sees the same angle at every distance from its middle (equidistant), or two of them side by side when the picture is
+    /// twice as wide as high (VR180 cameras of two lenses: the left eye at the left).
+    Fisheye,
 }
 /// How the eyes of a picture of everything around lie in it, side by side or above each other.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -50,10 +63,12 @@ pub struct Sphere {
     /// How the picture is turned against the world: yaw counter-clockwise about the up vector, then pitch counter-clockwise about the right vector, then
     /// roll clockwise about the forward vector (`prhd` of V2), degrees.
     pub pose: [f64; 3],
+    /// Of a fisheye: degrees that its circle sees across, a circle as large as its picture (or its half) is high and wide.
+    pub lens: f64,
 }
 impl Default for Sphere {
     fn default() -> Self {
-        Sphere { kind: "equirect".into(), eyes: Eyes::One, cut: [0.0; 4], pose: [0.0; 3] }
+        Sphere { kind: "equirect".into(), eyes: Eyes::One, cut: [0.0; 4], pose: [0.0; 3], lens: 0.0 }
     }
 }
 const EYES: [(Eyes, &str); 4] = [(Eyes::TopBottom, "top_bottom"), (Eyes::BottomTop, "bottom_top"), (Eyes::LeftRight, "left_right"), (Eyes::RightLeft, "right_left")];
@@ -63,6 +78,7 @@ impl Sphere {
         let mut w = s.split_whitespace();
         let mut o = match w.next()? {
             "half_equirect" => Sphere { cut: [0.0, 0.0, 0.25, 0.25], ..Default::default() },
+            "fisheye" => Sphere { kind: "fisheye".into(), lens: 180.0, ..Default::default() },
             k => Sphere { kind: k.into(), ..Default::default() },
         };
         let nums = |v: &str| -> Vec<f64> { v.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).filter(|x| x.is_finite()).collect() };
@@ -77,6 +93,11 @@ impl Sphere {
                 Some(("pose", v)) => {
                     if let Ok(p) = <[f64; 3]>::try_from(nums(v)) {
                         o.pose = p
+                    }
+                }
+                Some(("fov", v)) if o.kind == "fisheye" => {
+                    if let Ok([f]) = <[f64; 1]>::try_from(nums(v)) {
+                        o.lens = f.clamp(60.0, 360.0)
                     }
                 }
                 _ => {}
@@ -103,14 +124,20 @@ impl Sphere {
         if self.pose != [0.0; 3] {
             s += &format!(" pose={}", self.pose.map(|x| format!("{:.4}", if x == 0.0 { 0.0 } else { x }).trim_end_matches('0').trim_end_matches('.').to_string()).join(","))
         }
+        if self.kind == "fisheye" && self.lens != 180.0 {
+            s += &format!(" fov={}", format!("{:.2}", self.lens).trim_end_matches('0').trim_end_matches('.'))
+        }
         s
     }
     /// Pounce draws it: an equirectangular picture of all of it or of a part, of one eye or of both, turned as it may be.
     pub fn drawn(&self) -> bool {
-        self.kind == "equirect" && self.cut[0] + self.cut[1] < 0.999 && self.cut[2] + self.cut[3] < 0.999
+        self.kind == "equirect" && self.cut[0] + self.cut[1] < 0.999 && self.cut[2] + self.cut[3] < 0.999 || self.kind == "fisheye" && self.lens > 0.0
     }
     /// Degrees from left to right.
     pub fn degrees(&self) -> f64 {
+        if self.kind == "fisheye" {
+            return self.lens.min(360.0);
+        }
         360.0 * (1.0 - self.cut[2] - self.cut[3])
     }
     /// In words, as far as it is more than one whole picture of one eye: "" for that.
@@ -140,7 +167,7 @@ pub const SEAM: &[&str] = &["zoom_blur", "watercolor", "chroma_key"];
 /// Streams of pictures from here on are the recorded depth: this plus the number of its track.
 pub const DEPTH: u32 = 1 << 16;
 impl Around {
-    pub const NAMES: &[&str] = &["auto", "flat", "equirect", "half_equirect"];
+    pub const NAMES: &[&str] = &["auto", "flat", "equirect", "half_equirect", "fisheye"];
 }
 impl MediaItem {
     /// How much of everything around its picture shows: degrees from left to right, 0 = it is a picture.
@@ -153,6 +180,12 @@ impl MediaItem {
             Around::Flat => None,
             Around::Equirect => Some(Sphere::default()),
             Around::HalfEquirect => Sphere::parse("half_equirect"),
+            Around::Fisheye => {
+                let v = self.info.video.get(stream as usize)?;
+                let two = v.width as f64 >= v.height as f64 * 1.8;
+                let fov = if self.decode.fisheye_fov == 0 { 180.0 } else { self.decode.fisheye_fov as f64 / 10.0 };
+                Some(Sphere { kind: "fisheye".into(), eyes: if two { Eyes::LeftRight } else { Eyes::One }, lens: fov, ..Default::default() })
+            }
             Around::Auto => Sphere::parse(&self.info.video.get(stream as usize)?.projection).filter(Sphere::drawn),
         }
     }
@@ -169,8 +202,12 @@ impl MediaItem {
     pub fn whole_around(&self) -> bool {
         self.sphere(0).is_some_and(|s| s.degrees() >= 359.9 && s.cut[0] + s.cut[1] < 1e-6)
     }
-    /// Both eyes can be had.
+    /// Both eyes can be had: of its file, or of it and the recording of the right eye that goes with it.
     pub fn both_eyes(&self, stream: u32) -> bool {
+        self.info.video.get(stream as usize).is_some_and(|v| v.spatial) || self.decode.right_eye.is_some() && self.info.has_video()
+    }
+    /// Its file has both eyes (MV-HEVC).
+    pub fn spatial(&self, stream: u32) -> bool {
         self.info.video.get(stream as usize).is_some_and(|v| v.spatial)
     }
 }
@@ -195,5 +232,8 @@ mod tests {
         assert_eq!(Sphere::parse("half_equirect").unwrap().degrees(), 180.0);
         assert!(!Sphere::parse("mesh").unwrap().drawn() && Sphere::parse("equirect").unwrap().told().is_empty());
         assert!(Sphere::parse("").is_none());
+        let f = Sphere::parse("fisheye eyes=left_right fov=190").unwrap();
+        assert!(f.drawn() && f.degrees() == 190.0 && f.eyes == Eyes::LeftRight && f.text() == "fisheye eyes=left_right fov=190");
+        assert_eq!(Sphere::parse("fisheye").unwrap().text(), "fisheye");
     }
 }

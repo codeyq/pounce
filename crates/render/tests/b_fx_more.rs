@@ -569,6 +569,26 @@ fn defringing_leaves_a_red_beam() {
     let purple = |c: V4| c[2].min(c[0] + 0.2) - c[1];
     assert!(purple(now) < 0.6 * purple(was) && (luma(now) - luma(was)).abs() < 0.05, "the rim: {now:?} of {was:?}");
 }
+/// Violet has little light: without its colour it would be a black line. The rim of a wall before the sky becomes as the wall is, a thin line of it no darker than it was.
+#[test]
+fn defringing_draws_no_black_lines() {
+    let (sky, wall) = ([0.80, 0.88, 0.95, 1.0], [0.42, 0.17, 0.14, 1.0]);
+    let f = paint(move |x, _| match x {
+        x if x < 300.0 => wall,
+        x if x < 302.0 => [0.25, 0.02, 0.48, 1.0],
+        x if (400.0..402.0).contains(&x) => [0.36, 0.08, 0.36, 1.0],
+        _ => sky,
+    });
+    let (a, p) = (plain(&f), run(&f, "chromatic_correction", json!({"method": "precise", "purple": 100, "green": 100})));
+    let luma = |c: V4| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    for x in [300usize, 301, 400, 401] {
+        let (was, now) = (a.at(x, 100), p.at(x, 100));
+        let apart = |c: V4| c[2] - c[1];
+        println!("{x}: {was:?} {now:?}");
+        assert!(luma(now) > if x < 400 { luma(wall) - 0.03 } else { luma(was) + 0.03 }, "{x} is a dark line: {now:?} of {was:?}");
+        assert!(apart(now) < 0.6 * apart(was), "{x} is still violet: {now:?} of {was:?}")
+    }
+}
 
 // ------------------------------------------------------------------ fx-deband
 /// Steps of a gradient lose at least 60 % of what makes them visible, edges at most 2 % of their detail, and the grain that is added is what it says.

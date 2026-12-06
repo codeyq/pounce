@@ -158,7 +158,8 @@ pub fn render_image(q: &Queue, plan: &Plan, frames: &dyn Frames) -> Result<(Imag
 /// The same in a target of this format. Half floats hold 11 bits: between 0.5 and 1 they are up to a quarter of a step of 10 bits off what was worked out,
 /// and 16 steps of 16 bits; with `RGBA32F` files of 16 bits have the codes that they should.
 pub fn render_image_in(q: &Queue, plan: &Plan, frames: &dyn Frames, format: Fmt) -> Result<(Image, RenderInfo)> {
-    render_part_in(q, plan, frames, format, [0, 0, plan.opts.w, plan.opts.h])
+    let (w, h) = plan.size();
+    render_part_in(q, plan, frames, format, [0, 0, w, h])
 }
 /// The same, and only a part of it is read (left, top, width, height).
 pub fn render_part_in(q: &Queue, plan: &Plan, frames: &dyn Frames, format: Fmt, part: [u32; 4]) -> Result<(Image, RenderInfo)> {
@@ -171,7 +172,8 @@ pub fn space_of(plan: &Plan) -> &str {
 }
 /// Draws a plan and waits for it: for who reads it (`read_part`) when the frames that it is made of are gone. `thrifty`: it is large, and made for a file.
 pub fn render_texture(q: &Queue, plan: &Plan, frames: &dyn Frames, format: Fmt, thrifty: bool) -> Result<(Tex, RenderInfo)> {
-    let t = q.texture(plan.opts.w, plan.opts.h, format);
+    let (w, h) = plan.size();
+    let t = q.texture(w, h, format);
     let mut cmd = q.cmd("render_image");
     if thrifty {
         cmd.thrifty(HELD)

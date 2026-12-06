@@ -79,8 +79,8 @@ article button { padding: 1px 8px; font-size: 12px }
 function start(D, sealed) {
   var T = D.comments.timeline, KEY = "pounce-review-%KEY%";
   var W = D.zh
-    ? { save: "导出批注", play: "播放", pause: "暂停", all: "全部", open: "未解决", done: "已解决", text: "在当前画面写批注…", who: "你的名字", add: "添加批注", none: "没有批注", reply: "回复", resolve: "解决", reopen: "重新打开", del: "删除", edit: "修改", pen: "画笔", arrow: "箭头", rectangle: "方框", ellipse: "椭圆", undo: "撤销图示", anon: "无名" }
-    : { save: "Export comments", play: "Play", pause: "Pause", all: "All", open: "Open", done: "Resolved", text: "Comment on this frame…", who: "Your name", add: "Add comment", none: "No comments", reply: "Reply", resolve: "Resolve", reopen: "Open again", del: "Remove", edit: "Change", pen: "Pen", arrow: "Arrow", rectangle: "Box", ellipse: "Circle", undo: "Undo drawing", anon: "Somebody" };
+    ? { save: "保存批注", play: "播放", pause: "暂停", all: "全部", open: "未解决", done: "已解决", text: "在当前画面写批注…", who: "你的名字", add: "添加批注", none: "没有批注", reply: "回复", resolve: "解决", reopen: "重新打开", del: "删除", edit: "修改", pen: "画笔", arrow: "箭头", rectangle: "方框", ellipse: "椭圆", undo: "撤销图示", anon: "无名" }
+    : { save: "Save comments", play: "Play", pause: "Pause", all: "All", open: "Open", done: "Resolved", text: "Comment on this frame…", who: "Your name", add: "Add comment", none: "No comments", reply: "Reply", resolve: "Resolve", reopen: "Open again", del: "Remove", edit: "Change", pen: "Pen", arrow: "Arrow", rectangle: "Box", ellipse: "Circle", undo: "Undo drawing", anon: "Somebody" };
   var $ = function (i) { return document.getElementById(i); };
   // what is behind a password is not left in the browser: it goes with its tab
   var store = sealed ? "sessionStorage" : "localStorage", saved = true;

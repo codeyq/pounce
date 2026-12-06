@@ -390,7 +390,7 @@ fn mxf_of_others() {
             ("jpeg2000", 4, 10, 422),
             "{name}"
         );
-        let o = std::process::Command::new("ffmpeg")
+        let o = std::process::Command::new("ffmpeg").args(["-timelimit", "600"])
             .args(["-v", "error", "-i"])
             .arg(&p)
             .args(["-f", "rawvideo", "-pix_fmt", "yuv422p10le", "-"])

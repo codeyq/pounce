@@ -40,17 +40,20 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &Clip, area: Rect) {
         v = s.clip_ref(c.id).cloned().into_iter().collect()
     }
     let media: Vec<Arc<MediaItem>> = v.iter().filter_map(|c| s.f.p.media.get(&c.media).cloned()).collect();
-    let Some(m) = media.first().cloned() else { return };
+    if media.is_empty() {
+        return;
+    }
     ScrollArea::vertical("info").pad(0.0).gap(0.0).show(ui, area, |ui| {
-        crate::photo_desk::own(ui, s, c);
+        crate::photo_desk::own(ui, s, c, dim::PAD);
         let objs: Vec<Obj> = media.iter().map(|m| Obj::Media(m.id)).collect();
         if let Some(mut p) = Params::own(s, &objs, |d| SAID.contains(&d.id)) {
             SAID.iter().for_each(|id| crate::photo_desk::row(ui, &mut p, id));
             p.apply(ui, s)
         }
         fields(ui, s, &v.iter().map(|c| format!("clip:{}", c.id)).collect::<Vec<_>>(), &media);
+        crate::photo_versions::ui(ui, s, c);
         if crate::photo_desk::head(ui, "info.camera") {
-            camera(ui, &m, media.len())
+            camera(ui, &media)
         }
     });
 }
@@ -80,15 +83,29 @@ fn fields(ui: &mut Ui, s: &mut Session, ids: &[String], media: &[Arc<MediaItem>]
     t.of = ids.to_vec();
     *ui.state::<Typed>(id) = t
 }
-/// What the file says, read only; a press finds the others that say the same.
-fn camera(ui: &mut Ui, m: &MediaItem, n: usize) {
+/// What the file says, read only; a press finds the others that say the same. Of several photos what all of them say (G-50).
+fn camera(ui: &mut Ui, media: &[Arc<MediaItem>]) {
+    let all: Vec<Vec<Said>> = media.iter().map(|m| said(m)).collect();
+    for (i, (k, v, q)) in all[0].iter().enumerate() {
+        let same = all.iter().all(|a| a[i].1 == *v);
+        // (a path is of one file)
+        if !same && *k == "info.file" || all.iter().all(|a| a[i].1.is_empty()) {
+            continue;
+        }
+        let (v, q) = if same { (v.as_str(), q.as_str()) } else { ("—", "") };
+        line(ui, k, v, q)
+    }
+}
+/// What a row is called, what it says, and the search that finds the same.
+type Said = (&'static str, String, String);
+fn said(m: &MediaItem) -> Vec<Said> {
     let says = |k: &str| m.info.meta.get(k).cloned().unwrap_or_default();
     let size = m.info.video.first().map_or(String::new(), |v| pn_ui::num!("{} × {} · {:.1} MP", v.width, v.height, v.width as f64 * v.height as f64 / 1e6));
     // (a file may say 6.300000190734863)
     let stop = says("aperture").trim_start_matches("f/").parse::<f64>().map_or(String::new(), |f| format!("f/{}", (f * 10.0).round() / 10.0));
     let (day, time) = says("date").split_once([' ', 'T']).map(|(d, t)| (d.replace(':', "-"), t.to_string())).unwrap_or((says("date").replace(':', "-"), String::new()));
     let find = |field: &str, v: &str| if v.is_empty() { String::new() } else { format!("{field}:{}", pn_engine::query::quoted(v)) };
-    let rows = [
+    vec![
         ("info.model", m.info.camera().to_string(), find("cam", m.info.camera())),
         ("info.lens", says("lens"), find("lens", &says("lens"))),
         ("info.shutter", says("shutter"), String::new()),
@@ -98,21 +115,21 @@ fn camera(ui: &mut Ui, m: &MediaItem, n: usize) {
         ("info.date", format!("{day} {time}").trim().to_string(), find("date", &day)),
         ("info.size", size, String::new()),
         ("info.file", m.path.clone(), String::new()),
-    ];
-    for (k, v, q) in rows.into_iter().filter(|r| !r.1.is_empty() && (n == 1 || r.0 != "info.file")) {
-        let (r, name) = (ui.alloc_fill(dim::ROW), tr(k).text);
-        let mut r = named(ui, r, name);
-        if !q.is_empty() {
-            let b = r.cut_r(22.0);
-            let what = trf("info.same", &[("what", &v)]);
-            if IconButton::new("search", Caption::keyed(k, &what)).small().at(b).show(ui).clicked {
-                photo_grid::view(ui).ask.text = q;
-                ui.relayout()
-            }
+    ]
+}
+fn line(ui: &mut Ui, k: &'static str, v: &str, q: &str) {
+    let (r, name) = (ui.alloc_fill(dim::ROW), tr(k).text);
+    let mut r = named(ui, r, name);
+    if !q.is_empty() {
+        let b = r.cut_r(22.0);
+        let what = trf("info.same", &[("what", v)]);
+        if IconButton::new("search", Caption::keyed(k, &what)).small().at(b).show(ui).clicked {
+            photo_grid::view(ui).ask.text = q.to_string();
+            ui.relayout()
         }
-        ui.draw.text_elided(r, &v, T11, ui.theme.text_1, Align::Left, Elide::Middle);
-        ui.node(Id::NONE, k, r, Role::Text, name, |n| {
-            n.value(v.clone());
-        });
     }
+    ui.draw.text_elided(r, v, T11, ui.theme.text_1, Align::Left, Elide::Middle);
+    ui.node(Id::NONE, k, r, Role::Text, name, |n| {
+        n.value(v.to_string());
+    });
 }

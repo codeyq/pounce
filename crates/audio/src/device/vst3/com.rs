@@ -354,6 +354,8 @@ pub struct ViewRect {
 pub const AUDIO: i32 = 0;
 pub const EVENTS: i32 = 1;
 pub const INPUT: i32 = 0;
+/// Kind of a bus that is a side chain.
+pub const AUX: i32 = 1;
 pub const OUTPUT: i32 = 1;
 pub const STEREO: u64 = 0x3;
 pub const MONO: u64 = 1 << 19;

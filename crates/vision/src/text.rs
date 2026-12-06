@@ -17,6 +17,46 @@ pub struct TextSpan {
     pub confidence: f32,
     /// Where it was when read best.
     pub bounds: Box2,
+    /// Where it is over time: one place for what stands still, the corners of its way for what moves.
+    #[serde(skip)]
+    pub places: Vec<(i64, Box2)>,
+}
+/// The fewest places from which every one that was seen is known: on the way from one to the next it lies on it (nine tenths of both together).
+pub fn corners(seen: &[(i64, Box2)]) -> Vec<(i64, Box2)> {
+    const LIKE: f32 = 0.9;
+    let (Some(first), Some(last)) = (seen.first(), seen.last()) else { return vec![] };
+    // what stands still trembles a little: the box in the middle of them all
+    let mid = |f: &dyn Fn(&Box2) -> f32| {
+        let mut v: Vec<f32> = seen.iter().map(|s| f(&s.1)).collect();
+        v.sort_by(f32::total_cmp);
+        v[v.len() / 2]
+    };
+    let still = Box2::new(mid(&|b| b.x), mid(&|b| b.y), mid(&|b| b.w), mid(&|b| b.h));
+    if seen.iter().all(|s| s.1.iou(&still) >= LIKE) {
+        return vec![(first.0, still)];
+    }
+    // the worst place between two corners becomes one (Ramer 1972, Douglas and Peucker 1973), until none is bad
+    let (mut keep, mut todo) = (vec![false; seen.len()], vec![(0, seen.len() - 1)]);
+    while let Some((a, b)) = todo.pop() {
+        let (p, q) = (seen[a], seen[b]);
+        // how far from it, where they have nothing in common any more
+        let off = |i: usize| {
+            let (x, y) = (p.1.lerp(&q.1, (seen[i].0 - p.0) as f32 / (q.0 - p.0).max(1) as f32), seen[i].1);
+            let (c, d) = (x.center(), y.center());
+            (x.iou(&y), (c[0] - d[0]).hypot(c[1] - d[1]))
+        };
+        let worst = (a + 1..b).map(|i| (off(i), i)).filter(|w| w.0.0 < LIKE).max_by(|x, y| (x.0.1 - x.0.0).total_cmp(&(y.0.1 - y.0.0)).then(y.1.cmp(&x.1)));
+        if let Some((_, i)) = worst {
+            keep[i] = true;
+            todo.extend([(a, i), (i, b)]);
+        }
+    }
+    let mut out = vec![*first];
+    out.extend(seen.iter().zip(&keep).filter(|k| *k.1).map(|k| *k.0));
+    if last.0 > first.0 {
+        out.push(*last)
+    }
+    out
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -33,6 +73,8 @@ pub struct Slate {
     pub fps: String,
     /// 0..1
     pub confidence: f32,
+    /// Where it is read in the picture.
+    pub bounds: Box2,
 }
 /// Languages for footage from China: Chinese first, then English.
 pub const LANGUAGES: [&str; 3] = ["zh-Hans", "zh-Hant", "en-US"];
@@ -58,14 +100,29 @@ pub fn likeness(a: &str, b: &str) -> f32 {
     let n = a.chars().count().max(b.chars().count());
     if n == 0 { 1.0 } else { 1.0 - distance(&a, &b) as f32 / n as f32 }
 }
+/// "Gate 12" is not "Gate 14": what differs in its numbers says something else.
+fn numbers(s: &str) -> impl Iterator<Item = char> {
+    s.chars().filter(|c| digit(*c))
+}
+/// The same but for its numbers.
+fn unnumbered(s: &str) -> String {
+    s.chars().map(|c| if digit(c) { '0' } else { c }).collect()
+}
+/// Texts of one look after each other that differ in their numbers alone, from how many on they are one that counts (a clock, a timecode).
+const COUNTS: usize = 4;
 /// Joins the lines of sampled frames into spans.
 #[derive(Default)]
 pub struct SpanBuilder {
     open: Vec<(TextSpan, Box2, u32)>,
     done: Vec<TextSpan>,
+    /// The frame before, and how far apart they are.
+    last: Option<i64>,
+    step: i64,
 }
 impl SpanBuilder {
     pub fn add(&mut self, frame: i64, lines: &[TextLine]) {
+        self.step = self.last.map_or(self.step, |l| self.step.max(frame - l));
+        self.last = Some(frame);
         let mut used = vec![false; self.open.len()];
         for l in lines.iter().filter(|l| !l.text.trim().is_empty()) {
             let best = (0..self.open.len())
@@ -75,7 +132,7 @@ impl SpanBuilder {
                     let (p, q) = (b.center(), l.bounds.center());
                     let near =
                         (p[0] - q[0]).abs() < b.w.max(l.bounds.w) * 0.6 + 0.05 && (p[1] - q[1]).abs() < b.h.max(l.bounds.h) * 1.5 + 0.02;
-                    (if near { likeness(&s.text, &l.text) } else { 0.0 }, i)
+                    (if near && numbers(&s.text).eq(numbers(&l.text)) { likeness(&s.text, &l.text) } else { 0.0 }, i)
                 })
                 .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
             match best.filter(|b| b.0 >= 0.7) {
@@ -83,13 +140,21 @@ impl SpanBuilder {
                     used[i] = true;
                     let (s, b, missing) = &mut self.open[i];
                     (s.last, *b, *missing) = (frame, l.bounds, 0);
+                    s.places.push((frame, l.bounds));
                     if l.confidence > s.confidence {
                         (s.text, s.confidence, s.bounds) = (l.text.trim().into(), l.confidence, l.bounds);
                     }
                 }
                 None => {
                     self.open.push((
-                        TextSpan { first: frame, last: frame, text: l.text.trim().into(), confidence: l.confidence, bounds: l.bounds },
+                        TextSpan {
+                            first: frame,
+                            last: frame,
+                            text: l.text.trim().into(),
+                            confidence: l.confidence,
+                            bounds: l.bounds,
+                            places: vec![(frame, l.bounds)],
+                        },
                         l.bounds,
                         0,
                     ));
@@ -108,9 +173,91 @@ impl SpanBuilder {
     }
     pub fn finish(mut self) -> Vec<TextSpan> {
         self.done.extend(self.open.into_iter().map(|o| o.0));
+        self.done.sort_by_key(|s| s.first);
+        self.done = counters(self.done, self.step);
+        self.done.iter_mut().for_each(|s| s.places = corners(&s.places));
         self.done.sort_by(|a, b| a.first.cmp(&b.first).then(a.bounds.y.total_cmp(&b.bounds.y)).then(a.bounds.x.total_cmp(&b.bounds.x)));
         self.done
     }
+}
+/// Lines of text with boxes that lie on the letters: those of the system stand up to half a line around them, as it happens.
+pub fn lines(p: &Picture, languages: &[&str]) -> Result<Vec<TextLine>> {
+    let mut v = apple::text(p, languages, true, None)?;
+    v.iter_mut().for_each(|l| l.bounds = tight(p, &l.bounds));
+    Ok(v)
+}
+/// The part of a box that is not its ground: what is seen along its edge. Where that is not one colour (a wall, leaves) the box stays as it is.
+fn tight(p: &Picture, b: &Box2) -> Box2 {
+    let (w, h) = (p.w as usize, p.h as usize);
+    let c = b.clamped();
+    let (x0, y0) = ((c.x * w as f32) as usize, (c.y * h as f32) as usize);
+    let (x1, y1) = (((c.r() * w as f32).ceil() as usize).min(w), ((c.b() * h as f32).ceil() as usize).min(h));
+    if x1 < x0 + 8 || y1 < y0 + 8 {
+        return *b;
+    }
+    let px = |x: usize, y: usize| [0, 1, 2].map(|k| p.bgra[(y * w + x) * 4 + k] as i32);
+    let edge = || (x0..x1).flat_map(|x| [(x, y0), (x, y1 - 1)]).chain((y0..y1).flat_map(|y| [(x0, y), (x1 - 1, y)]));
+    let ground = [0, 1, 2].map(|k| {
+        let mut v: Vec<i32> = edge().map(|(x, y)| px(x, y)[k]).collect();
+        v.sort_unstable();
+        v[v.len() / 2]
+    });
+    let far = |x: usize, y: usize| {
+        let q = px(x, y);
+        (0..3).map(|k| (q[k] - ground[k]).abs()).max().unwrap_or(0)
+    };
+    let mut off: Vec<i32> = edge().map(|(x, y)| far(x, y)).collect();
+    off.sort_unstable();
+    // (letters may touch the edge here and there)
+    let noise = off[off.len() * 3 / 4];
+    if noise > 24 {
+        return *b;
+    }
+    let ink = 2 * noise + 24;
+    let (mut a, mut z) = ((x1, y1), (x0, y0));
+    for y in y0..y1 {
+        for x in (x0..x1).filter(|x| far(*x, y) > ink) {
+            (a, z) = ((a.0.min(x), a.1.min(y)), (z.0.max(x + 1), z.1.max(y + 1)))
+        }
+    }
+    if z.0 <= a.0 || z.1 <= a.1 {
+        return *b;
+    }
+    let t = Box2::new(a.0 as f32 / w as f32, a.1 as f32 / h as f32, (z.0 - a.0) as f32 / w as f32, (z.1 - a.1) as f32 / h as f32);
+    // what is much less than the line is a part of it: the rest is too faint
+    if t.w > 0.8 * b.w && t.h > 0.4 * b.h { t } else { *b }
+}
+/// What counts is one text: with every number by itself a timecode would be thousands.
+fn counters(all: Vec<TextSpan>, step: i64) -> Vec<TextSpan> {
+    let mut chains: Vec<Vec<TextSpan>> = vec![];
+    for s in all {
+        let goes_on = |c: &Vec<TextSpan>| {
+            let l = &c[c.len() - 1];
+            let (p, q) = (l.bounds.center(), s.bounds.center());
+            let near = (p[0] - q[0]).abs() < s.bounds.w * 0.6 + 0.05 && (p[1] - q[1]).abs() < s.bounds.h + 0.02;
+            l.places.len() == 1 && l.last < s.first && s.first - l.last <= 2 * step && near && likeness(&unnumbered(&l.text), &unnumbered(&s.text)) >= 0.8
+        };
+        match chains.iter_mut().rev().find(|c| s.places.len() == 1 && numbers(&s.text).next().is_some() && goes_on(c)) {
+            Some(c) => c.push(s),
+            None => chains.push(vec![s]),
+        }
+    }
+    let mut out = vec![];
+    for c in chains {
+        if c.len() < COUNTS {
+            out.extend(c);
+            continue;
+        }
+        let mut it = c.into_iter();
+        let Some(mut one) = it.next() else { continue };
+        for s in it {
+            one.last = s.last;
+            one.places.extend(s.places);
+            one.confidence = one.confidence.max(s.confidence);
+        }
+        out.push(one)
+    }
+    out
 }
 /// Everything readable in frames `from..=to`, looking at every `step`-th frame. `view` must be a display view.
 pub fn read_screen(
@@ -125,7 +272,7 @@ pub fn read_screen(
     let mut b = SpanBuilder::default();
     read(src, Order::new(from, to).every(step), &Want::picture(1920, view), ctl, |f| {
         let p = f.picture.context("no picture")?;
-        b.add(f.index, &apple::text(&p, languages, true, None)?);
+        b.add(f.index, &lines(&p, languages)?);
         Ok(true)
     })?;
     Ok(b.finish())
@@ -271,32 +418,67 @@ fn labelled(line: &str) -> Vec<(&'static str, String)> {
     }
     out
 }
+/// The value of a label that stands alone: the nearest text without one to the right on the same row, or right below.
+fn beside<'a>(l: &TextLine, lines: &'a [TextLine]) -> Option<&'a TextLine> {
+    let (c, h) = (l.bounds.center(), l.bounds.h);
+    lines
+        .iter()
+        .filter(|o| !std::ptr::eq(*o, l) && labelled(&o.text).is_empty())
+        .filter_map(|o| {
+            let q = o.bounds.center();
+            let right = (q[1] - c[1]).abs() < (h + o.bounds.h) * 0.35 && o.bounds.x >= l.bounds.x + l.bounds.w * 0.5;
+            let below = o.bounds.y > c[1] && o.bounds.y - l.bounds.b() < (h + o.bounds.h) * 0.9 && (q[0] - c[0]).abs() < (l.bounds.w + o.bounds.w) * 0.6;
+            let d = if right { o.bounds.x - l.bounds.r() } else { (o.bounds.y - l.bounds.b()) + (q[0] - c[0]).abs() * 0.3 };
+            (right || below).then_some((d, o))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|o| o.1)
+}
+/// What the slate of a picture says. The recogniser that reads best passes over a digit that stands alone ("take 9"): beside a label without a value the other one,
+/// which looks at letters by themselves, reads again.
+pub fn slate_in(frame: i64, p: &Picture, languages: &[&str]) -> Result<Option<Slate>> {
+    let mut lines = apple::text(p, languages, true, None)?;
+    if slate(frame, &lines).is_none() && lines.iter().filter(|l| !labelled(&l.text).is_empty()).count() < 2 {
+        return Ok(None);
+    }
+    let alone: Vec<Box2> = lines
+        .iter()
+        .filter(|l| matches!(labelled(&l.text).as_slice(), [(f, v)] if v.is_empty() && matches!(*f, "take" | "scene" | "shot" | "roll")) && beside(l, &lines).is_none())
+        .map(|l| l.bounds)
+        .collect();
+    for b in alone {
+        let below = Box2::new(b.x - b.w, b.b() + 0.1 * b.h, 3.0 * b.w, 4.0 * b.h);
+        let right = Box2::new(b.r() + 0.02, b.y - b.h, 4.0 * b.w, 3.0 * b.h);
+        for part in [below, right].map(|r| r.clamped()).into_iter().filter(|r| r.w > 0.01 && r.h > 0.01) {
+            let v: Vec<TextLine> = apple::text(p, &["en-US"], false, Some(&part))?.into_iter().filter(|l| l.text.trim().chars().any(numeral) && labelled(&l.text).is_empty()).collect();
+            if !v.is_empty() {
+                lines.extend(v);
+                break;
+            }
+        }
+    }
+    Ok(slate(frame, &lines))
+}
+/// A number as it is read: a nought is taken for an O beside other digits ("BO71"), and in a take every letter that looks like a digit.
+fn digits(field: &str, v: &str) -> String {
+    let c: Vec<char> = v.chars().collect();
+    let by = |i: usize| c.get(i + 1).is_some_and(|x| digit(*x)) && i > 0 || i > 0 && digit(c[i - 1]);
+    (0..c.len()).map(|i| if matches!(c[i], 'O' | 'o') && matches!(field, "roll" | "take" | "scene") && by(i) { '0' } else { c[i] }).collect()
+}
 /// What a slate says, when the lines of one picture look like one: at least a scene or a take, and two fields in all. A label and its value may be
 /// one line, side by side, or the value below the label.
 pub fn slate(frame: i64, lines: &[TextLine]) -> Option<Slate> {
     let mut s = Slate { frame, ..Default::default() };
     let mut found: Vec<(&str, String, f32)> = vec![];
+    let mut of: Vec<Box2> = vec![];
     for l in lines {
-        for (field, value) in labelled(&l.text) {
+        let all = labelled(&l.text);
+        if !all.is_empty() {
+            of.push(l.bounds)
+        }
+        for (field, value) in all {
             let value = if value.is_empty() {
-                // nearest unlabelled text to the right on the same row, or right below
-                let (c, h) = (l.bounds.center(), l.bounds.h);
-                lines
-                    .iter()
-                    .filter(|o| !std::ptr::eq(*o, l) && labelled(&o.text).is_empty())
-                    .filter_map(|o| {
-                        let q = o.bounds.center();
-                        let right = (q[1] - c[1]).abs() < (h + o.bounds.h) * 0.35 && o.bounds.x >= l.bounds.x + l.bounds.w * 0.5;
-                        let below = o.bounds.y > c[1]
-                            && o.bounds.y - l.bounds.b() < (h + o.bounds.h) * 0.9
-                            && (q[0] - c[0]).abs() < (l.bounds.w + o.bounds.w) * 0.6;
-                        let d = if right { o.bounds.x - l.bounds.r() } else { (o.bounds.y - l.bounds.b()) + (q[0] - c[0]).abs() * 0.3 };
-                        (right || below).then_some((d, o))
-                    })
-                    .min_by(|a, b| a.0.total_cmp(&b.0))
-                    .map(|o| o.1.text.trim().to_string())
-                    .filter(|v| fits(field, v))
-                    .unwrap_or_default()
+                beside(l, lines).map(|o| o.text.trim().to_string()).filter(|v| fits(field, v)).unwrap_or_default()
             } else {
                 value
             };
@@ -317,7 +499,7 @@ pub fn slate(frame: i64, lines: &[TextLine]) -> Option<Slate> {
             "date" => &mut s.date,
             _ => &mut s.fps,
         };
-        *slot = value.clone();
+        *slot = digits(field, value);
     }
     let number = |v: &str| v.chars().any(numeral);
     if found.len() < 2 || !(number(&s.scene) || number(&s.take)) {
@@ -325,6 +507,9 @@ pub fn slate(frame: i64, lines: &[TextLine]) -> Option<Slate> {
     }
     let mean = found.iter().map(|f| f.2).sum::<f32>() / found.len() as f32;
     s.confidence = (mean * (0.4 + 0.15 * found.len() as f32)).min(1.0);
+    // (the labels, and what stands beside and below them)
+    of.extend(lines.iter().filter(|l| found.iter().any(|f| f.1 == l.text.trim())).map(|l| l.bounds));
+    s.bounds = of.into_iter().reduce(|a, b| a.union(&b)).unwrap_or_default();
     Some(s)
 }
 /// The clearest slate in frames `from..=to` (slates are at the head or the tail of a take). `view` must be a display view.
@@ -340,7 +525,7 @@ pub fn find_slate(
     let mut best: Option<Slate> = None;
     read(src, Order::new(from, to).every(step), &Want::picture(1920, view), ctl, |f| {
         let p = f.picture.context("no picture")?;
-        if let Some(s) = slate(f.index, &apple::text(&p, languages, true, None)?) {
+        if let Some(s) = slate_in(f.index, &p, languages)? {
             if best.as_ref().is_none_or(|b| s.confidence > b.confidence) {
                 best = Some(s);
             }
@@ -408,6 +593,29 @@ mod tests {
         // ordinary text is no slate
         assert!(slate(0, &[line("WELCOME TO THE SCENE", 0.1, 0.1), line("OBSCENE TAKEAWAY 24", 0.1, 0.3)]).is_none());
         assert!(slate(0, &[line("EXIT", 0.1, 0.1)]).is_none() && slate(0, &[]).is_none());
+    }
+    /// A sign that changes its number is another one; a clock is one text, however often it was read.
+    #[test]
+    fn numbers_are_what_a_text_says() {
+        let mut b = SpanBuilder::default();
+        for i in 0..24i64 {
+            b.add(i * 12, &[line(if i < 12 { "Platform 9" } else { "Platform 7" }, 0.1, 0.2), line(&format!("10:00:{:02}:00", i), 0.6, 0.9)]);
+        }
+        let s = b.finish();
+        assert_eq!(s.iter().map(|s| (s.text.as_str(), s.first, s.last)).collect::<Vec<_>>(), [("Platform 9", 0, 132), ("10:00:00:00", 0, 276), ("Platform 7", 144, 276)]);
+    }
+    #[test]
+    fn what_moves_has_the_corners_of_its_way() {
+        let b = |x: f32| Box2::new(x, 0.5, 0.1, 0.1);
+        // still, but for a trembling
+        let still: Vec<_> = (0..9).map(|i| (i, b(0.3 + 0.001 * (i % 3) as f32))).collect();
+        assert_eq!(corners(&still), [(0, b(0.301))]);
+        // there and back: three corners, and it lies on what was seen everywhere
+        let way: Vec<_> = (0..21i64).map(|i| (i * 10, b(0.1 + 0.03 * (10 - (i - 10).abs()) as f32))).collect();
+        let c = corners(&way);
+        assert_eq!(c.iter().map(|c| c.0).collect::<Vec<_>>(), [0, 100, 200]);
+        assert_eq!(corners(&way[..1]), [(0, b(0.1))]);
+        assert!(corners(&[]).is_empty());
     }
     #[test]
     fn spans_join_readings_over_time() {

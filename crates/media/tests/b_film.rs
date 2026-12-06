@@ -39,7 +39,7 @@ fn ffmpeg_codes(p: &Path, bits: u32) -> Option<Vec<[u16; 3]>> {
         12 => "gbrp12le",
         _ => "rgb48le",
     };
-    let o = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(p).args(["-f", "rawvideo", "-pix_fmt", pix, "-"]).output().unwrap();
+    let o = Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "error", "-i"]).arg(p).args(["-f", "rawvideo", "-pix_fmt", pix, "-"]).output().unwrap();
     assert!(o.status.success(), "{}: {}", p.display(), String::from_utf8_lossy(&o.stderr));
     let d = o.stdout;
     let v: Vec<u16> = if bits == 8 { d.iter().map(|b| *b as u16).collect() } else { d.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect() };

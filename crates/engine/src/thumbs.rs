@@ -76,6 +76,13 @@ struct Asked {
     prio: Prio,
     at: Instant,
     live: Arc<AtomicU8>,
+    /// How often in a row it could not be made.
+    failed: u32,
+}
+impl Asked {
+    fn rests(&self) -> Duration {
+        (RETRY * (1 << self.failed.min(8))).min(RARELY)
+    }
 }
 /// Freed when nothing is locked: projects, pictures.
 #[derive(Default)]
@@ -112,10 +119,30 @@ struct State {
 const STALE: Duration = Duration::from_millis(600);
 /// The same picture is asked for again so often, however often the interface looks for it.
 const AGAIN: Duration = Duration::from_millis(150);
-const RETRY: Duration = Duration::from_secs(10);
-const WORKERS: usize = 4;
+/// What could not be made is tried again after this long, then after twice as long each time.
+const RETRY: Duration = Duration::from_millis(500);
+const RARELY: Duration = Duration::from_secs(10);
+/// One of them is for sound; photos are developed four at a time.
+const WORKERS: usize = 5;
+/// Of photos as they are there before they are developed.
+const SOON: u64 = 0x736f_6f6e;
 /// Of the places that move.
 const MOVING: u64 = 0x6d6f_7669_6e67;
+/// Pictures of photos are made in the class of who waits for them: nothing plays meanwhile. In a low class one that was begun stands still beside an export, and nobody else
+/// may make it; and the engine that develops has locks of its own, which the viewer would wait for.
+struct Up(sys::Qos);
+impl Up {
+    fn new() -> Up {
+        let was = sys::thread_qos();
+        sys::set_thread_qos(sys::Qos::UserInitiated);
+        Up(was)
+    }
+}
+impl Drop for Up {
+    fn drop(&mut self) {
+        sys::set_thread_qos(self.0)
+    }
+}
 type Wake = Box<dyn Fn() + Send + Sync>;
 pub struct Thumbs {
     ready: ArcSwap<Ready>,
@@ -235,9 +262,29 @@ impl Thumbs {
         let (w, h) = fit16(seq.width, seq.height, h);
         let (p, seq) = (p.clone(), seq.clone());
         self.ask(key, prio, false, key, 0, move |small| {
+            let _up = seq.album.then(Up::new);
             let q = turned(&p);
             let seq = q.seq(seq.id).cloned().unwrap_or(seq);
             frames_of(small, &p, &q, &seq, t, only, w, h).map(Made::Picture)
+        });
+        None
+    }
+    /// A photo of an album as `timeline` makes it, but for its light: what its camera stored of it, with everything that was done to it since. There in no time, as long as it is
+    /// not developed. `key` as there.
+    #[allow(clippy::too_many_arguments)]
+    pub fn photo_soon(self: &Arc<Self>, key: u64, p: &ProjectRef, seq: &SequenceRef, t: Time, (clip, media): (Id, Id), h: u32, prio: Prio) -> Option<Tex> {
+        let key = mix(mix(key, SOON), mix(t.0 as u64, h as u64 ^ clip << 16));
+        if let Some(x) = self.have(key) {
+            return Some(x);
+        }
+        let (w, h) = fit16(seq.width, seq.height, h);
+        let (p, seq) = (p.clone(), seq.clone());
+        self.ask(key, prio, false, key, 0, move |small| {
+            let _up = Up::new();
+            let (p, seq) = crate::photos::stand_in(&p, &seq, &[(clip, media, None)], false).context("the photo is gone")?;
+            let q = turned(&p);
+            let seq = q.seq(seq.id).cloned().unwrap_or(seq);
+            frames_of(small, &p, &q, &seq, t, Some(clip), w, h).map(Made::Picture)
         });
         None
     }
@@ -336,7 +383,8 @@ impl Thumbs {
         let side = h as f64 * (v.width as f64 / v.height.max(1) as f64).max(1.0);
         let path = m.path.clone();
         self.ask(key, prio, false, key, 0, move |_| {
-            let i = pn_media::preview(Path::new(&path), side.ceil() as u32)?;
+            let _up = Up::new();
+            let i = pn_media::small_preview(Path::new(&path), side.ceil() as u32)?;
             let bgra: Vec<u8> = i.px.iter().flat_map(|p| [p[2], p[1], p[0], p[3]].map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)).collect();
             Ok(Made::Picture(gpu().background.texture_from(i.w, i.h, fmt::BGRA8, &bgra)))
         });
@@ -384,13 +432,14 @@ impl Thumbs {
                 (x.prio, x.at) = (prio, now);
                 Ask::Again(key, prio, now)
             }
-            Some(x) if x.live.load(Acquire) == FAILED && now - x.at < RETRY => return,
-            _ => {
+            Some(x) if x.live.load(Acquire) == FAILED && now - x.at < x.rests() => return,
+            x => {
+                let failed = x.filter(|x| x.live.load(Acquire) == FAILED).map_or(0, |x| x.failed + 1);
                 if l.len() > 4096 {
                     l.retain(|_, x| x.live.load(Acquire) != GONE)
                 }
                 let live = Arc::new(AtomicU8::new(LIVE));
-                l.insert(key, Asked { prio, at: now, live: live.clone() });
+                l.insert(key, Asked { prio, at: now, live: live.clone(), failed });
                 self.open.fetch_add(1, AcqRel);
                 Ask::Job(key, Job { prio, asked: now, sound, ident, at, make: Box::new(make), live: Live(live, self.open.clone()) })
             }
@@ -931,6 +980,37 @@ mod tests {
         let mut q = Project::default();
         q.camera_rules.push(CameraRule { matches: "nlog".into(), pipeline: ColorPipeline { mode: PipelineMode::Bypass, ..Default::default() } });
         assert_ne!(look_hash(&p, &m, None), look_hash(&q, &m, None));
+    }
+    /// Whatever goes wrong once (a GPU that was busy for too long, a file that was being written) is made a moment later; what never works is not tried all the time.
+    #[test]
+    fn what_failed_is_tried_again_soon() {
+        let t = Arc::new(Thumbs::default());
+        let tries = Arc::new(AtomicU64::new(0));
+        let ask = |fails: u64| {
+            let n = tries.clone();
+            t.ask(5, Prio::Visible, false, 5, 0, move |_| if n.fetch_add(1, AcqRel) < fails { bail!("not now") } else { wave() })
+        };
+        let began = Instant::now();
+        while t.entry(5).is_none() {
+            assert!(began.elapsed() < Duration::from_secs(6), "{} tries", tries.load(Acquire));
+            ask(2);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // after a half and after a whole second
+        assert!(tries.load(Acquire) == 3 && began.elapsed() > Duration::from_millis(1400), "{:?}", began.elapsed());
+        let a = |failed| Asked { prio: Prio::Visible, at: Instant::now(), live: Arc::default(), failed }.rests();
+        assert_eq!([a(0), a(1), a(40)], [RETRY, RETRY * 2, RARELY]);
+    }
+    /// Pictures of an album are made in the class of who waits for them; the thread goes back to its own.
+    #[test]
+    fn photos_are_made_in_the_class_of_who_waits() {
+        std::thread::spawn(|| {
+            sys::set_thread_qos(sys::Qos::Utility);
+            let up = Up::new();
+            assert_eq!(sys::thread_qos() as u8, sys::Qos::UserInitiated as u8);
+            drop(up);
+            assert_eq!(sys::thread_qos() as u8, sys::Qos::Utility as u8)
+        }).join().unwrap()
     }
     #[test]
     fn stale_work_is_dropped_and_the_budget_holds() {

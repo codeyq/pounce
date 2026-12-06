@@ -1295,7 +1295,6 @@ fn a_stretcher_of_a_clip_at_another_speed() {
 }
 /// A clip that does not begin where its own time does (its head is trimmed, or it uses a later part of a recording) has the same beginning and end.
 #[test]
-#[ignore = "red: the time of the composition is counted from its own zero, the length is that of the clip"]
 fn a_stretcher_begins_where_its_clip_does() {
     let mut bad = vec![];
     for (effect, trim) in [(false, 10i64), (true, 10), (true, 48)] {

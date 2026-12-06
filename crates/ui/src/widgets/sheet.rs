@@ -33,11 +33,18 @@ pub struct Question<'a> {
     safe: Caption<'a>,
     proceed: Caption<'a>,
     cancel: Option<Caption<'a>>,
+    secret: &'a str,
 }
 impl<'a> Question<'a> {
     /// `title` is the question as a sentence with the object's name, `body` says what will be lost.
     pub fn new(key: &'a str, title: &'a str, body: &'a str, safe: impl Into<Caption<'a>>, proceed: impl Into<Caption<'a>>) -> Self {
-        Question { key, title, body, safe: safe.into(), proceed: proceed.into(), cancel: None }
+        Question { key, title, body, safe: safe.into(), proceed: proceed.into(), cancel: None, secret: "" }
+    }
+    /// The part of the body that is for the eyes of the person alone (`Node::secret`): masked wherever the window is read from outside, and the question
+    /// is answered by the person's hand alone (an agent that closed it would take the only sight of it away).
+    pub fn secret(mut self, s: &'a str) -> Self {
+        self.secret = s;
+        self
     }
     pub fn show(self, ui: &mut Ui) -> Answer {
         match self.put(ui) {
@@ -65,6 +72,7 @@ impl<'a> Question<'a> {
         let y = dim::TOP + ((s.h - dim::TOP - dim::BOTTOM - h) * 0.35).round().max(0.0);
         let r = rect(((s.w - w) * 0.5).round(), y, w, h);
         let mut out = None;
+        let theirs = !self.secret.trim().is_empty() && ui.done_for() != 0;
         ui.layer(Z_MODAL, s, true, Id::NONE, |ui| {
             ui.push_scope_id(id, self.key);
             ui.draw.rect(s, t.scrim);
@@ -105,7 +113,7 @@ impl<'a> Question<'a> {
                 }
             });
             ui.node(id, "", r, Role::Dialog, self.title, |n| {
-                n.value(self.body).flag(Flags::MODAL, true);
+                n.value(self.body).secret(self.secret).flag(Flags::MODAL, true);
             });
             ui.pop_scope();
             if ui.input.take(Mods::NONE, Key::Enter) {
@@ -113,6 +121,9 @@ impl<'a> Question<'a> {
             }
             if ui.input.take(Mods::NONE, Key::Escape) || ui.input.take(Mods::CMD, Key::Char('.')) {
                 out = Some(if self.cancel.is_some() { Reply::Cancel } else { Reply::Safe });
+            }
+            if theirs && out.take().is_some() {
+                ui.held_back(format!("\"{}\" shows what is for the eyes of the person alone: they answer it", self.title));
             }
         });
         out

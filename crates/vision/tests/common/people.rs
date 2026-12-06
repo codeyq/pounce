@@ -63,6 +63,8 @@ pub struct Person {
     /// Radians.
     pub yaw: f32,
     pub pitch: f32,
+    /// Where the eyes look to against the head: -1 to 1, to the right of the picture.
+    pub look: f32,
 }
 impl Default for Person {
     fn default() -> Self {
@@ -82,6 +84,7 @@ impl Default for Person {
             open: 0.0,
             yaw: 0.0,
             pitch: 0.0,
+            look: 0.0,
         }
     }
 }
@@ -233,7 +236,7 @@ impl Person {
                 let (cy, sy, cp, sp) = (self.yaw.cos(), self.yaw.sin(), self.pitch.cos(), self.pitch.sin());
                 let q = [cy * p[0] - sy * p[2], p[1], sy * p[0] + cy * p[2]];
                 let q = [q[0], (cp * q[1] - sp * q[2]) / self.long, sp * q[1] + cp * q[2]];
-                let r = (q[0].abs() - 0.31 * self.eyes).hypot(q[1] - 0.10);
+                let r = (q[0] - (0.31 * self.eyes).copysign(q[0]) - 0.07 * self.look).hypot(q[1] - 0.10);
                 if r < 0.030 {
                     [0.02; 3]
                 } else if r < 0.072 {

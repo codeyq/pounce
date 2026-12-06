@@ -71,6 +71,8 @@ pub struct Voice {
     /// Text being typed, of this timeline.
     text: Option<(Id, String)>,
     was: Phase,
+    /// The person has ended it: what went wrong is the answer to that.
+    ended: bool,
     level: [Ballistics; 2],
 }
 const COUNTS: [u32; 4] = [0, 2, 3, 4];
@@ -147,6 +149,7 @@ pub fn record_cue(s: &mut Session, ui: &mut Ui) {
 pub fn toggle(s: &mut Session, ui: &mut Ui) {
     if busy(s) {
         // the take is read and laid in the background
+        s.audio.voice.ended = true;
         let label = tr("voice.stop").text.to_string();
         crate::verbs::media::background(s, ui, &label, "record", "audio_record", json!({"op": "stop"}));
         return;
@@ -208,10 +211,12 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
     if st.phase != Phase::Idle {
         ui.repaint();
     }
-    if v.was != Phase::Idle && st.phase == Phase::Idle && !st.error.is_empty() {
-        ui.set_hint(&st.error);
-    }
+    // (one that ended by itself)
+    let news = v.was != Phase::Idle && st.phase == Phase::Idle && !std::mem::take(&mut v.ended) && !st.error.is_empty();
     v.was = st.phase;
+    if news {
+        s.refused(ui, "audio_record", None, &st.error)
+    }
 }
 /// Section of an armed track's strip.
 pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {

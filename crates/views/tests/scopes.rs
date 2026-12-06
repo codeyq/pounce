@@ -266,6 +266,59 @@ fn the_brightest_light_is_marked_and_what_is_above_white_is_told() {
     r.ready();
     assert!(!r.h.tree().nodes.iter().any(|n| n.path.contains("scopes/") && (n.path.ends_with("/peak") || n.path.ends_with("/above_white"))));
 }
+/// scope-waveform, full resolution: the scopes measure every pixel of the timeline, however small the viewer is. One line of a single pixel in a picture of UHD
+/// has its trace with it and not without; a level is told in IRE where that is the scale. By the menu, and as agents do it.
+#[test]
+fn every_pixel_of_the_timeline_is_measured_when_that_is_chosen() {
+    let dir = std::env::temp_dir().join(format!("pounce-full-scopes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (w, h) = (3840u32, 2160u32);
+    let px = (0..h).flat_map(|_| (0..w).map(|x| if x == 2001 { [0.9, 0.9, 0.9, 1.0] } else { [0.3, 0.3, 0.3, 1.0] })).collect();
+    let file = dir.join("line.png");
+    pn_media::save_image(&file, &pn_media::Image { w, h, px, color_space: "srgb".into() }, pn_media::ImageFormat::Png8, 1.0).unwrap();
+    let mut p = Project::default();
+    (p.color.working, p.color.output, p.color.drt) = ("rec709-g24".into(), "rec709-g24".into(), "none".into());
+    let mut r = Rig::with(1728.0, 1117.0, Persist::default(), p);
+    let app = r.sh.s.app.clone();
+    let ok = |tool: &str, a: Value| app.call(&Ctx::none(), tool, a.clone()).unwrap_or_else(|e| panic!("{tool} {a}: {e:#}")).json;
+    ok("media_import", json!({"paths": [file]}));
+    ok("timeline", json!({"op": "create", "name": "T", "rate": "25", "size": [w, h]}));
+    ok("place", json!({"source": {"media": "media:1", "duration": "4"}, "mode": "append"}));
+    r.sh.s.page = Page::Color;
+    r.set(json!({"count": 1, "kinds": ["waveform"], "graticule": "none", "intensity": 8, "scale": "ire"}));
+    r.ready();
+    // places of the plot between 85 and 95 that are lit
+    let lit = |r: &mut Rig| -> usize {
+        let a = r.plots("color/")[0].1;
+        let m = sc::margins(sc::Scope::Waveform);
+        let (y0, ph) = (a.y + m[1], a.h - m[1] - m[3]);
+        let at = |v: f64| (y0 + sc::waveform_y(&ScopeStyle::default(), v) * ph) as u32;
+        let (px, full) = (r.h.pixels().unwrap(), r.h.pixel_size().0);
+        let on = |x: u32, y: u32| px[((y * full + x) * 4) as usize] > 60;
+        ((a.x + m[0]) as u32 + 2..(a.r() - m[2]) as u32 - 2).filter(|x| (at(0.95)..at(0.85)).any(|y| on(*x, y))).count()
+    };
+    let size = |r: &Rig| r.sh.s.app.engine.playback.view().w;
+    assert!(size(&r) < w / 2 && lit(&mut r) == 0, "the viewer is {} wide, {} columns show the line", size(&r), lit(&mut r));
+    // by the menu of the panel
+    r.run("click scopes/tools/scopes.options\nwait 0.3");
+    let item = r.h.tree().nodes.iter().find(|n| n.label == "Full resolution").map(|n| n.path.clone()).unwrap_or_else(|| panic!("{}", r.h.dump()));
+    r.run(&format!("click {item}\nwait 0.3"));
+    r.until("the whole picture", |r| size(r) == w);
+    r.ready();
+    r.until("its trace", |r| (1..=3).contains(&lit(r)));
+    assert_eq!(r.set(json!({}))["full"], true);
+    // and away: the viewer needs no more than it shows
+    r.set(json!({"full": false}));
+    r.until("the smaller picture", |r| size(r) < w / 2);
+    r.ready();
+    r.until("no trace", |r| lit(r) == 0);
+    // what stands at nine tenths of the signal is 90 IRE
+    r.set(json!({"lines": [0.9]}));
+    let line = r.h.tree().nodes.iter().find(|n| n.path.contains("scopes/") && n.label == "Reference lines").map(|n| n.value.clone());
+    assert_eq!(line.as_deref(), Some("90.0 IRE"));
+    std::fs::remove_file(&file).unwrap();
+    std::fs::remove_dir(&dir).unwrap();
+}
 #[test]
 fn what_is_chosen_is_there_after_a_restart() {
     let mut r = Rig::new(1728.0, 1117.0);
@@ -273,13 +326,13 @@ fn what_is_chosen_is_there_after_a_restart() {
     // by the menu of the panel
     r.run("click scopes/tools/scopes.options\nwait 0.3");
     let d = r.h.dump();
-    for name in ["Number of scopes", "Scale", "Graticule", "Colour traces", "Low-pass", "Qualifier focus", "Reference lines"] {
+    for name in ["Number of scopes", "Scale", "Graticule", "Colour traces", "Low-pass", "Full resolution", "Qualifier focus", "Reference lines"] {
         assert!(d.contains(name), "{name}\n{d}");
     }
     r.run("key escape");
     r.set(json!({
         "count": 4, "kinds": ["histogram", "waveform", "vectorscope_hls", "cie1976"], "intensity": 2.5, "scale": "code10", "graticule": "main",
-        "low_pass": true, "focus": false, "colorize": false, "lines": [0.1, 0.9], "place": "window",
+        "low_pass": true, "full": true, "focus": false, "colorize": false, "lines": [0.1, 0.9], "place": "window",
     }));
     r.ready();
     // zoom: a pinch over the waveform, then the vectorscope
@@ -337,7 +390,7 @@ fn agents_are_told_what_the_scopes_take() {
         (json!({"kinds": ["waveform", "radar"]}), "radar"),
         (json!({"kinds": []}), "1 to 9"),
         (json!({"intensity": 9}), "0.1 to 8"),
-        (json!({"scale": "ire"}), "percent"),
+        (json!({"scale": "volts"}), "ire"),
         (json!({"low_pass": "a bit"}), "true or false"),
         (json!({"lines": [3]}), "lines"),
         (json!({"place": "ceiling"}), "docked"),

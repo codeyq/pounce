@@ -152,6 +152,10 @@ fn plain_fx(e: &mut Effect) {
     let mut p = Project { next_id: 1, ..Default::default() };
     fresh_fx(&mut p, e);
     e.id = 0;
+    // (which track of its timeline it listens to has another id in each)
+    if duck::fx_key(e).is_some() {
+        duck::set_named(&mut e.params, duck::FX_KEY, None)
+    }
 }
 /// What a timeline has besides tracks, clips, markers and its mixer; not its name, its place among the others, what is said of it.
 fn rest(s: &Sequence) -> Sequence {

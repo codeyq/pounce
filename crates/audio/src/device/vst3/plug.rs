@@ -279,6 +279,9 @@ pub struct Plugin {
     programs: Vec<String>,
     program_param: Option<u32>,
     instrument: bool,
+    /// Its second input of sound, and whether it is switched on.
+    aux: Option<i32>,
+    listens: bool,
     ins: Side,
     outs: Side,
     changes: Own<Changes>,
@@ -339,6 +342,8 @@ impl Plugin {
             programs: vec![],
             program_param: None,
             instrument: false,
+            aux: None,
+            listens: false,
             ins: Side::new(&[], 0),
             outs: Side::new(&[], 0),
             changes: host::changes(16),
@@ -460,6 +465,8 @@ impl Plugin {
             if self.instrument {
                 (vt.activate_bus)(p, EVENTS, INPUT, 0, 1);
             }
+            // (the first input beside the main one: a side chain)
+            self.aux = (1..ni).find(|i| ci[*i as usize] > 0 && info(INPUT, *i).is_some_and(|b| b.kind == AUX));
             self.ins = Side::new(&ci, self.max);
             self.outs = Side::new(&co, self.max);
         }
@@ -578,6 +585,34 @@ impl Plugin {
     pub fn instrument(&self) -> bool {
         self.instrument
     }
+    /// It has an input for the sound of another track.
+    pub fn keyed(&self) -> bool {
+        self.aux.is_some()
+    }
+    /// Switches that input on: buses are switched while the plug-in rests.
+    fn listen(&mut self) {
+        let Some(i) = self.aux.filter(|_| !self.listens) else { return };
+        self.rest();
+        // SAFETY: the plug-in's own methods, in the order that the SDK prescribes.
+        unsafe {
+            (self.component.vt().activate_bus)(self.component.p, AUDIO, INPUT, i, 1);
+            (self.component.vt().set_active)(self.component.p, 1);
+        }
+        (self.active, self.listens) = (true, true);
+    }
+    fn rest(&mut self) {
+        // SAFETY: as above.
+        unsafe {
+            if self.processing {
+                (self.processor.vt().set_processing)(self.processor.p, 0);
+                self.processing = false;
+            }
+            if self.active {
+                (self.component.vt().set_active)(self.component.p, 0);
+                self.active = false;
+            }
+        }
+    }
     /// Frames by which its output is late.
     pub fn latency(&self) -> u32 {
         // SAFETY: the processor's own method.
@@ -622,8 +657,15 @@ impl Plugin {
     }
     /// Processes one block in place, with changes of parameters (frame, id, plain value) and notes (frame, channel, pitch, velocity; 0 is off).
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32], changes: &[(u32, u32, f32)], notes: &[(u32, u8, u8, f32)]) -> Result<()> {
+        self.process_keyed(l, r, None, changes, notes)
+    }
+    /// With what its second input hears.
+    pub fn process_keyed(&mut self, l: &mut [f32], r: &mut [f32], key: crate::au::wire::Key, changes: &[(u32, u32, f32)], notes: &[(u32, u8, u8, f32)]) -> Result<()> {
         let n = l.len();
-        ensure!(n == r.len() && n <= self.max, "bad block size {n}");
+        ensure!(n == r.len() && n <= self.max && key.is_none_or(|k| k.iter().all(|k| k.len() == n)), "bad block size {n}");
+        if key.is_some() {
+            self.listen()
+        }
         if !self.processing {
             // SAFETY: the processor's own method.
             unsafe { (self.processor.vt().set_processing)(self.processor.p, 1) };
@@ -660,8 +702,16 @@ impl Plugin {
                 }
             }
         }
-        for b in self.ins.data.iter_mut().skip(1) {
-            b.iter_mut().for_each(|c| c[..n].fill(0.0));
+        for (i, b) in self.ins.data.iter_mut().enumerate().skip(1) {
+            match (key.filter(|_| self.aux == Some(i as i32)), &mut b[..]) {
+                (Some([x, y]), [one]) => one[..n].iter_mut().zip(x.iter().zip(y)).for_each(|(d, (a, b))| *d = (a + b) * 0.5),
+                (Some([x, y]), [a, b, rest @ ..]) => {
+                    a[..n].copy_from_slice(x);
+                    b[..n].copy_from_slice(y);
+                    rest.iter_mut().for_each(|c| c[..n].fill(0.0));
+                }
+                _ => b.iter_mut().for_each(|c| c[..n].fill(0.0)),
+            }
         }
         let ctx = &mut *self.context;
         ctx.state = PLAYING | TEMPO_VALID | TIME_SIG_VALID | CONT_TIME_VALID | PROJECT_MUSIC_VALID;
@@ -725,17 +775,9 @@ impl Plugin {
     }
     /// Forgets what it heard.
     pub fn reset(&mut self) {
+        self.rest();
         // SAFETY: the plug-in's own methods, in the order that the SDK prescribes.
-        unsafe {
-            if self.processing {
-                (self.processor.vt().set_processing)(self.processor.p, 0);
-                self.processing = false;
-            }
-            if self.active {
-                (self.component.vt().set_active)(self.component.p, 0);
-            }
-            (self.component.vt().set_active)(self.component.p, 1);
-        }
+        unsafe { (self.component.vt().set_active)(self.component.p, 1) };
         self.active = true;
         self.time = 0;
     }

@@ -337,7 +337,7 @@ impl Timeline {
             let wide = o.hovered || o.held;
             let w = if wide { 8.0 } else { 6.0 };
             if wide {
-                ui.draw.rrect(track, 4.0, Color::black(0.2));
+                ui.draw.rrect(track, 4.0, t.shade(0.2));
             }
             let c = if o.held {
                 t.fill_rest

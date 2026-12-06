@@ -17,6 +17,9 @@
 //! | A surface that bends | [`surface::track`] |
 //! | Points of faces | [`landmarks::analyze`] |
 //! | A photograph without its noise | [`clean::clean`] |
+//! | Film without its noise | [`film_noise::clean`] |
+//! | Detail of soft pictures | [`detail::sharper`] |
+//! | Networks, own and given | [`nets::get`], [`nets::install`] |
 //! | One photograph of many | [`merge::stack`] |
 //! | Reframe to another aspect | [`reframe::sight`], [`reframe::ReframePath::plan`], [`reframe::ReframePath::keys`] |
 //! | What a reframing holds | [`framed::held`], [`framed::only`] |
@@ -40,10 +43,13 @@
 pub mod alike;
 pub mod apple;
 pub mod camera;
+pub mod clap;
 pub mod clean;
 pub mod cloud;
 pub mod defects;
 pub mod depth;
+pub mod detail;
+pub mod enlarge;
 pub mod faces;
 pub mod features;
 mod fit;
@@ -54,6 +60,7 @@ pub mod gyro;
 pub mod heal;
 pub mod image;
 pub mod keys;
+pub mod film_noise;
 pub mod fringes;
 pub mod lens;
 pub mod lips;
@@ -61,6 +68,8 @@ mod klt;
 pub mod landmarks;
 pub mod mask;
 pub mod merge;
+pub mod nets;
+mod net;
 pub mod object;
 pub mod palette;
 pub mod screens;
@@ -75,9 +84,12 @@ pub mod shot;
 pub mod sky;
 pub mod stabilize;
 pub mod stats;
+pub mod stereo;
 pub mod surface;
 #[doc(hidden)]
 pub mod synth;
 pub mod text;
 pub mod track;
+pub mod unet;
+pub mod words;
 pub mod writing;

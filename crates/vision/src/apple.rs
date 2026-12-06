@@ -27,6 +27,19 @@ pub struct RawMask {
     pub h: u32,
     pub v: Vec<f32>,
 }
+impl RawMask {
+    /// The box around what is at least so much of it.
+    pub fn bounds(&self, least: f32) -> Option<Box2> {
+        let (w, h) = (self.w.max(1) as usize, self.h.max(1) as usize);
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+        for (y, row) in self.v.chunks(w).enumerate() {
+            let Some(a) = row.iter().position(|v| *v >= least) else { continue };
+            let b = row.iter().rposition(|v| *v >= least).unwrap_or(a);
+            (x0, y0, x1, y1) = (x0.min(a), y0.min(y), x1.max(b + 1), y + 1);
+        }
+        (x1 > x0).then(|| Box2::new(x0 as f32 / w as f32, y0 as f32 / h as f32, (x1 - x0) as f32 / w as f32, (y1 - y0) as f32 / h as f32))
+    }
+}
 /// Outline points of a face, normalized to the picture.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Landmarks {
@@ -237,6 +250,45 @@ pub fn people(p: &Picture, upper_body: bool) -> Result<Vec<(Box2, f32)>> {
             .unwrap_or_default())
     })
 }
+/// Joints of a body, in the order of `JOINTS`: where each is, and how sure it is (0: not seen).
+pub type Body = [[f32; 3]; 19];
+/// Joints of a body in `Body`: from where a limb goes, and to where.
+pub const LIMBS: [(usize, usize); 16] = [(0, 7), (7, 5), (7, 6), (5, 8), (8, 10), (6, 9), (9, 11), (7, 14), (14, 12), (14, 13), (12, 15), (15, 17), (13, 16), (16, 18), (5, 12), (6, 13)];
+/// How everybody in a picture stands.
+pub fn bodies(p: &Picture) -> Result<Vec<Body>> {
+    autorelease(|| {
+        let r = fresh(VNDetectHumanBodyPoseRequest::alloc(), VNDetectHumanBodyPoseRequest::init);
+        perform("body poses", &p.buffer()?, &r)?;
+        // SAFETY: constants of the framework.
+        let names = unsafe {
+            [
+                VNHumanBodyPoseObservationJointNameNose,
+                VNHumanBodyPoseObservationJointNameLeftEye,
+                VNHumanBodyPoseObservationJointNameRightEye,
+                VNHumanBodyPoseObservationJointNameLeftEar,
+                VNHumanBodyPoseObservationJointNameRightEar,
+                VNHumanBodyPoseObservationJointNameLeftShoulder,
+                VNHumanBodyPoseObservationJointNameRightShoulder,
+                VNHumanBodyPoseObservationJointNameNeck,
+                VNHumanBodyPoseObservationJointNameLeftElbow,
+                VNHumanBodyPoseObservationJointNameRightElbow,
+                VNHumanBodyPoseObservationJointNameLeftWrist,
+                VNHumanBodyPoseObservationJointNameRightWrist,
+                VNHumanBodyPoseObservationJointNameLeftHip,
+                VNHumanBodyPoseObservationJointNameRightHip,
+                VNHumanBodyPoseObservationJointNameRoot,
+                VNHumanBodyPoseObservationJointNameLeftKnee,
+                VNHumanBodyPoseObservationJointNameRightKnee,
+                VNHumanBodyPoseObservationJointNameLeftAnkle,
+                VNHumanBodyPoseObservationJointNameRightAnkle,
+            ]
+        };
+        // SAFETY: results of a performed request; a joint that is not there is an error, plain property reads otherwise.
+        let of = |o: &VNHumanBodyPoseObservation| names.map(|n| unsafe { o.recognizedPointForJointName_error(n).ok().map(|q| (q.location(), q.confidence())) }.filter(|q| q.1 > 0.0).map_or([0.0; 3], |(q, c)| { let q = point(q); [q[0], q[1], c] }));
+        // SAFETY: as above.
+        Ok(unsafe { r.results() }.map(|v| v.iter().map(|o| of(&o)).collect()).unwrap_or_default())
+    })
+}
 
 /// Flat things with four corners (a sheet, a picture frame, a screen), from any side: corners in reading order, and how sure it is.
 pub fn rectangles(p: &Picture, smallest: f32) -> Result<Vec<([[f32; 2]; 4], f32)>> {
@@ -363,8 +415,18 @@ pub fn feature_print(p: &Picture) -> Result<Vec<f32>> {
 }
 /// Content labels with confidence, best first, at least `min` confident.
 pub fn labels(p: &Picture, min: f32) -> Result<Vec<(String, f32)>> {
+    labels_in(p, min, &Box2::FULL)
+}
+/// The same of a part of the picture.
+pub fn labels_in(p: &Picture, min: f32, part: &Box2) -> Result<Vec<(String, f32)>> {
     autorelease(|| {
         let r = fresh(VNClassifyImageRequest::alloc(), VNClassifyImageRequest::init);
+        let b = part.clamped();
+        ensure!(b.w > 0.0 && b.h > 0.0, "the part of the picture is empty");
+        if b != Box2::FULL {
+            // SAFETY: a normalized rectangle inside the picture, as documented.
+            unsafe { r.setRegionOfInterest(unflip(&b)) };
+        }
         perform("classification", &p.buffer()?, &r)?;
         // SAFETY: results of a performed request; plain property reads.
         let mut v: Vec<(String, f32)> = unsafe { r.results() }

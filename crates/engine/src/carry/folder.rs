@@ -51,6 +51,8 @@ pub fn archive(p: &Project, to: &Path, o: &Options, w: &Watch) -> Result<Written
     let text = package::project_text(&pre.project, o.keep_private)?;
     let file = inside(&stage.dir, &pre.manifest.project)?;
     write_output(&file, text.as_bytes(), Taken::Fail)?;
+    // (as every film that Pounce writes: `pn_model::older::writer`)
+    pn_model::older::note_written(&file, text.as_bytes(), pre.project.next_id);
     let mut files = vec![Item { path: pre.manifest.project.clone(), kind: Kind::Project, size: text.len() as u64, xxh64: package::sum_of(text.as_bytes()), ..Default::default() }];
     let passes = if o.verify { 2 } else { 1 };
     let mut done = 0u64;
@@ -291,6 +293,10 @@ pub fn restore(dir: &Path, to: &Path, anyway: &[String], w: &Watch) -> Result<Re
             (w.progress)(done as f64 / (total * 2).max(1) as f64, file_name(&f.path))
         })
         .with_context(|| format!("cannot restore {}", f.path))?;
+        if f.kind == Kind::Project {
+            // (what Pounce noted of the bytes of the film goes with them: `pn_model::older::writer`)
+            pn_model::older::note_along(&from, &at)
+        }
         done = start + f.size * 2;
         match unlike(f, x.len(), &sum) {
             Some(why) => accept(&f.path, &why)?,

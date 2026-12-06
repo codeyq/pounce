@@ -25,7 +25,8 @@ struct OpU { uint4 a; };  // x: type | node<<8, y: src regs (8 bit each), z: dst
 enum { F_BALANCE = 1u, F_LGG = 2u, F_OFFSET = 4u, F_LOG = 8u, F_HDR = 16u, F_CONTRAST = 32u, F_SAT = 64u, F_HUE = 128u, F_BOOST = 256u, F_RECOV = 512u, F_MIXER = 1024u,
        F_CURVE_Y = 2048u, F_CURVE_RGB = 4096u, F_HUECURVES = 8192u, F_LUT = 16384u, F_QUAL = 32768u, F_WIN = 65536u, F_SOFTCLIP = 131072u, F_LUMMIX = 262144u, F_KEYIN = 524288u,
        F_EXTQ = 1048576u /* qualifier comes from a register */, F_EXTK = 2097152u /* finished key comes from a register */, F_RAWQ = 4194304u /* key-only op: unclean qualifier, nothing else */, F_KEYSRC = 8388608u /* qualifier reads its own input */,
-       F_TONE = 16777216u /* the node space is a log of its own: limits of tone are codes of `tone_code` */, F_GAMMA = 33554432u /* with F_LGG: a gamma that is not 1 */, F_WARP = 67108864u /* colours taken to others: n.spare */, F_SLICE = 134217728u /* vectors of hue: n.mixer[3].x */ };
+       F_TONE = 16777216u /* the node space is a log of its own: limits of tone are codes of `tone_code` */, F_GAMMA = 33554432u /* with F_LGG: a gamma that is not 1 */, F_WARP = 67108864u /* colours taken to others: n.spare */, F_SLICE = 134217728u /* vectors of hue: n.mixer[3].x */,
+       F_PICTURE = 268435456u /* of a picture that was made for a display: n.mixer[3].w */, F_SKIN = 536870912u /* with F_BOOST: less of skin */ };
 
 // What a node has, as a program knows it that is compiled for its nodes (grade::shape): what it has not is left out of the code. S_ASK: the node is asked
 // (the interpreter). Curves of hue, channels, tables of zones; from S_KEY the kind of the key (2 bits), from S_JOIN how keys become one (3), from S_WINS what
@@ -59,7 +60,7 @@ struct LayerU {
     float3x3 lutToOut;        // linear LUT output gamut -> linear output gamut (inverse rendering: linear display gamut)
     float3x3 fromDisplay;     // inverse rendering: linear display gamut -> linear output gamut
     float3x3 lookIn, lookOut; // looks on HDR outputs: light of the output (1 = 203 nits) <-> linear Rec.709, 1 = paper white
-    float4 stay, staySoft;    // a crop that stays in the frame: l, t, r, b in output pixels; width of its soft edge in x; y: pixels of the picture per pixel of the frame that it is sized in (0: it is not)
+    float4 stay, staySoft;    // a crop that stays in the frame: l, t, r, b in output pixels; width of its soft edge in x; y: pixels of the picture per pixel of the frame that it is sized in (0: it is not); zw: where the part of the frame begins that is drawn
     float3x3 apToNode;        // with FC_BITS & 131072: linear AP1 -> linear node gamut (srcToNode goes to AP1)
 };
 enum { SRC_YUV = 0, SRC_YUVA = 1, SRC_RGBA = 2, SRC_BAYER = 3, SRC_DST = 4, SRC_NODE = 5, SRC_SNAP = 6 /* processed copy of the target */, SRC_MOVED = 7 /* the same, moved: t1 is what was moved, t2 how much of every point it covers */ };
@@ -233,13 +234,53 @@ inline float3 color_slice(float3 l, constant float* m) {
     float3 d = -log2(max(l, 1e-6f)); float least = min3(d.x, d.y, d.z);
     return exp2(-(least + v.x + (d - least) * (1.0f + v.y)));
 }
+// the same, told by `look`: what has less of its colour beside an edge than around it (a lens and a camera take some of it) changes as much as what is around it
+inline float3 color_slice_even(float3 l, float3 look, constant float* m) {
+    float3 q = float3(dot(float3(m[0], m[1], m[2]), look), dot(float3(m[3], m[4], m[5]), look), dot(float3(m[6], m[7], m[8]), look)); q = sign(q) * pow(abs(q), 1.0f / 3.0f);
+    float QL = dot(q, float3(0.2104542553f, 0.7936177850f, -0.0040720468f)); if (QL <= 1e-3f) return l;
+    float2 qab = float2(dot(q, float3(1.9779984951f, -2.4285922050f, 0.4505937099f)), dot(q, float3(0.0259040371f, 0.7827717662f, -0.8086757660f)));
+    float g = smoothstep(0.02f, 0.12f, length(qab) / (0.8f * QL)); if (g <= 0.0f) return l;
+    float h = atan2(qab.y, qab.x) * (180.0f / M_PI_F); if (h < 0) h += 360.0f; h = min(h, 359.999f); int i = int(h); constant float* t = m + 18 + i * 3; float f = h - float(i);
+    float3 v = mix(float3(t[0], t[1], t[2]), float3(t[3], t[4], t[5]), f) * g;
+    if (v.z != 0) {
+        float3 c = float3(dot(float3(m[0], m[1], m[2]), l), dot(float3(m[3], m[4], m[5]), l), dot(float3(m[6], m[7], m[8]), l)); c = sign(c) * pow(abs(c), 1.0f / 3.0f);
+        float L = dot(c, float3(0.2104542553f, 0.7936177850f, -0.0040720468f)); float2 ab = float2(dot(c, float3(1.9779984951f, -2.4285922050f, 0.4505937099f)), dot(c, float3(0.0259040371f, 0.7827717662f, -0.8086757660f)));
+        float a = v.z * (M_PI_F / 180.0f), cs = cos(a), sn = sin(a); ab = float2(ab.x * cs - ab.y * sn, ab.x * sn + ab.y * cs);
+        c = float3(L + 0.3963377774f * ab.x + 0.2158037573f * ab.y, L - 0.1055613458f * ab.x - 0.0638541728f * ab.y, L - 0.0894841775f * ab.x - 1.2914855480f * ab.y); c = c * c * c;
+        l = float3(dot(float3(m[9], m[10], m[11]), c), dot(float3(m[12], m[13], m[14]), c), dot(float3(m[15], m[16], m[17]), c));
+    }
+    float3 d = -log2(max(l, 1e-6f)); float least = min3(d.x, d.y, d.z);
+    return exp2(-(least + v.x + (d - least) * (1.0f + v.y)));
+}
+// hue and saturation as skin has them, whatever its tone
+inline float like_skin(float3 hsv) { const float h = hsv.x < 0.5f ? hsv.x : hsv.x - 1.0f; return sm(-0.045f, 0.02f, h) * (1.0f - sm(0.10f, 0.17f, h)) * sm(0.02f, 0.11f, hsv.y) * (1.0f - 0.6f * sm(0.65f, 0.9f, hsv.y)); }
+// pictures.rs: exposure and contrast of a picture that was made for a display; `l`: light of the node
+inline float3 rows3(constant float* m, float3 v) { return float3(dot(float3(m[0], m[1], m[2]), v), dot(float3(m[3], m[4], m[5]), v), dot(float3(m[6], m[7], m[8]), v)); }
+inline float3 picture_gain(constant float* t, float3 x) {
+    const float3 p = clamp((log2(max(x, 1e-7f) / 0.18f) + 14.0f) * t[256], 0.0f, 254.999f), f = fract(p); const int3 i = int3(p);
+    return exp2(float3(mix(t[i.x], t[i.x + 1], f.x), mix(t[i.y], t[i.y + 1], f.y), mix(t[i.z], t[i.z + 1], f.z)));
+}
+// what is brighter than white, or has less than nothing of a colour, gets paler until it has not (not more than it had when it came)
+inline float3 picture_fit(float3 v, float lo, float hi) {
+    const float y = clamp(dot(v, LUMA), 0.0f, hi), a = max3(v.r, v.g, v.b), b = min3(v.r, v.g, v.b); float k = 1.0f;
+    if (a > hi) k = (hi - y) / max(a - y, 1e-6f);
+    if (b < lo) k = min(k, (y - lo) / max(y - b, 1e-6f));
+    return k < 1.0f ? y + (v - y) * max(k, 0.0f) : v;
+}
+inline float3 picture_tone(float3 l, constant float* m) {
+    const float3 v = rows3(m + 1, l); const float hi = max3(v.r, v.g, v.b), lo = min3(v.r, v.g, v.b), y = max(dot(v, LUMA), 0.0f);
+    const float3 g = picture_gain(m + 19, float3(abs(hi), abs(lo), y)); const float3 b = picture_fit(v * g.z, min(lo, 0.0f), max(hi, m[276]));
+    const float th = hi * g.x, tl = lo * g.y; const float3 a = hi - lo > 1e-6f ? tl + (th - tl) * (v - lo) / (hi - lo) : v * g.x;
+    return rows3(m + 10, mix(b, a, m[0]));
+}
 // one corrector node: `in` is graded, the result is mixed over `orig` by the key (qualifier looks at `ks`)
 inline float4 corrector(float4 in, float4 orig, float4 ks, float ext, float keyMul, float2 uv, constant LayerU& u, constant NodeU& n, uint F, uint S, uint tfk, constant WinU* wins, constant float2* pts, constant float* cv, array<texture3d<float>, 8> luts IMG_PARAM) {
     float3 c = in.rgb, kc = float3(0), hsv = float3(0);
     if (F & (F_QUAL | F_HUECURVES | F_BOOST)) { kc = key_color(u, c, tfk); hsv = key_hsv(kc); }
-    if (F & (F_BALANCE | F_HDR | F_RECOV)) {
+    if (F & (F_BALANCE | F_HDR | F_RECOV | F_PICTURE)) {
         float3 l = tf_decode(tfk, u.nodeTf.k, c);
         if (F & F_BALANCE) l = (n.bal * float4(l, 0)).rgb;
+        if (F & F_PICTURE) l = picture_tone(l, cv + int(n.mixer[3].w));
         if (F & (F_HDR | F_RECOV)) {
             float Y = max(dot(l, LUMA), 1e-7f), st = log2(Y / 0.18f);
             float3 g = float3(0); float s = 1;
@@ -253,6 +294,11 @@ inline float4 corrector(float4 in, float4 orig, float4 ks, float ext, float keyM
                 }
             }
             if (F & F_RECOV) g += n.recov.y * sm(0.3f, 4.2f, st) + n.recov.x * (1 - sm(-4.5f, -0.3f, st));
+            if ((F & F_RECOV) && n.mixer[3].z > 0) { // by how bright it is around a place, up to its edges: what is in there keeps its contrast
+                constant packed_float4* z = reinterpret_cast<constant packed_float4*>(cv + int(n.mixer[3].z) - 1);
+                const float2 b = log2(max(float2(dot(tf_decode(tfk, u.nodeTf.k, float3(dot(ks.rgb, LUMA))), LUMA), dot(tf_decode(tfk, u.nodeTf.k, float3(dot(orig.rgb, LUMA))), LUMA)), 1e-7f));
+                const float p = clamp((st + b.x - b.y + 21.0f) * (1023.0f / 40.0f), 0.0f, 1023.0f); const int i = min(int(p), 1022); g += mix(float4(z[i]), float4(z[i + 1]), p - float(i)).rgb;
+            }
             l *= exp2(g); float Y2 = dot(l, LUMA); l = Y2 + (l - Y2) * s;
         }
         c = tf_encode(tfk, u.nodeTf.k, l);
@@ -282,14 +328,23 @@ inline float4 corrector(float4 in, float4 orig, float4 ks, float ext, float keyM
         float y = dot(c, LUMA); c = y + (c - y) * ks + dl;
     }
     if (F & F_WARP) c = tf_encode(tfk, u.nodeTf.k, color_warp(tf_decode(tfk, u.nodeTf.k, c), n, cv));
-    if (F & F_SLICE) c = tf_encode(tfk, u.nodeTf.k, color_slice(tf_decode(tfk, u.nodeTf.k, c), cv + int(n.mixer[3].x)));
-    if (F & (F_SAT | F_BOOST)) { float y = dot(c, LUMA), k = (F & F_SAT) ? n.tone.z : 1.0f; if (F & F_BOOST) k *= 1.0f + n.tone.w * (1.0f - sm(0.05f, 0.65f, hsv.y)); c = y + (c - y) * k; }
+    if (F & F_SLICE) {
+        const float3 l = tf_decode(tfk, u.nodeTf.k, c); constant float* m = cv + int(n.mixer[3].x);
+        c = tf_encode(tfk, u.nodeTf.k, n.mixer[3].y > 0 ? color_slice_even(l, tf_decode(tfk, u.nodeTf.k, c + (ks.rgb - dot(ks.rgb, LUMA)) - (orig.rgb - dot(orig.rgb, LUMA))), m) : color_slice(l, m));
+    }
+    if (F & (F_SAT | F_BOOST)) { float y = dot(c, LUMA), k = (F & F_SAT) ? n.tone.z : 1.0f; if (F & F_SKIN) k *= 1.0f + n.tone.w * (0.8f - 0.5f * sm(0.05f, 0.95f, hsv.y)) * (1.0f - 0.72f * like_skin(hsv));
+        else if (F & F_BOOST) k *= 1.0f + n.tone.w * (1.0f - sm(0.05f, 0.65f, hsv.y)); c = y + (c - y) * k; }
     if (F & F_HUE) c = hue_rotate(c, n.hueRot.x, n.hueRot.y);
     if (F & F_SOFTCLIP) {
         float hi = n.recov.z, lo = n.hueRot.w; float3 v = (F & F_TONE) ? tone_code(tf_decode(tfk, u.nodeTf.k, c)) : c, was = v;
         if (hi > 0) { float t = 1.0f - hi * 0.5f, r = 1.0f - t; v = select(v, t + r * (1.0f - exp(-(v - t) / r)), v > t); }
         if (lo > 0) { float t = lo * 0.25f; v = select(v, t * exp((v - t) / t), v < t); }
         c = (F & F_TONE) ? select(c, tf_encode(tfk, u.nodeTf.k, tone_light(v)), v != was) : v;
+    }
+    if (F & F_PICTURE) {
+        constant float* m = cv + int(n.mixer[3].w); const float3 was = rows3(m + 1, tf_decode(tfk, u.nodeTf.k, in.rgb)), l = rows3(m + 1, tf_decode(tfk, u.nodeTf.k, c));
+        const float lo = min(min3(was.r, was.g, was.b), 0.0f), hi = max(max3(was.r, was.g, was.b), 1.0f);
+        if (max3(l.r, l.g, l.b) > hi || min3(l.r, l.g, l.b) < lo) c = tf_encode(tfk, u.nodeTf.k, rows3(m + 10, picture_fit(l, lo, hi)));
     }
     if ((F & F_QUAL) && key_kind(S, n) == 3 && n.qualLum.w > 0) { float y = dot(c, LUMA); c -= n.qualLum.xyz * (max(dot(c - y, n.qualLum.xyz), 0.0f) * n.qualLum.w); }   // despill: what lies in the direction of the key's colour goes
     if (F & F_LUT) c = mix(c, lut3(luts[uint(n.lutInfo.x)], c), n.lutInfo.y);
@@ -530,11 +585,18 @@ inline float2 lens_point(float3 d, float4 k) {
 inline float2 around_uv(float2 uv, constant float3x3* rows, uint from, uint kind) {
     float3 d; float3x3 l = rows[1];
     if (kind == 1) { float3 h = rows[0] * float3(uv, 1); d = float3(h.xy, 1); }
-    else { float lon = (uv.x - 0.5f) * 2 * M_PI_F, lat = (uv.y - 0.5f) * M_PI_F, c = cos(lat); d = float3(sin(lon) * c, sin(lat), cos(lon) * c); }
+    // (rows[0][0].x: radians across the picture of the timeline, all around or the half in front)
+    else { float lon = (uv.x - 0.5f) * rows[0][0].x, lat = (uv.y - 0.5f) * M_PI_F, c = cos(lat); d = float3(sin(lon) * c, sin(lat), cos(lon) * c); }
     d = rows[2 + from] * d;
     if (kind == 3) return d.z > 1e-4f ? 0.5f + l[1].yz * d.xy / d.z : float2(-9);
-    // of all of it, then of the part that the picture holds (l[0].xz how much, l[0].y and l[1].x where it begins), then of the eye (l[2].x: 1 left, 2 right, 3 top, 4 bottom half)
-    float2 f = (float2(atan2(d.x, d.z) / (2 * M_PI_F) + 0.5f, atan2(d.y, length(d.xz)) / M_PI_F + 0.5f) - float2(l[0].y, l[1].x)) / l[0].xz;
+    // of all of it, then of the part that the picture holds (l[0].xz how much, l[0].y and l[1].x where it begins), then of the eye (l[2].x: 1 left, 2 right, 3 top, 4 bottom half);
+    // of a fisheye (l[2].y: half of its angle) the angle from its middle, out to its rim (l[0].xz) from its middle (l[0].y, l[1].x)
+    float2 f;
+    if (l[2].y > 0) {
+        float s = length(d.xy), a = atan2(s, d.z);
+        if (a > l[2].y) return float2(-9);
+        f = float2(l[0].y, l[1].x) + (s > 1e-9f ? d.xy / s : float2(0)) * (a / l[2].y) * l[0].xz;
+    } else f = (float2(atan2(d.x, d.z) / (2 * M_PI_F) + 0.5f, atan2(d.y, length(d.xz)) / M_PI_F + 0.5f) - float2(l[0].y, l[1].x)) / l[0].xz;
     uint part = uint(l[2].x);
     if (part == 0) return f;
     if (any(f < 0) || any(f > 1)) return float2(-9);
@@ -630,18 +692,20 @@ fragment FOut layer_fs(VOut in [[stage_in]], float4 dst [[color(0)]], constant L
                        , Imgs imgs [[texture(16)]], Mattes mattes [[texture(32)]]
 #endif
 ) {
-    float2 fuv = in.pos.xy * u.outSize.zw; float a = 1; float4 c;
+    // (a part of the frame may be drawn alone: places are those of the frame, pixels of other pictures those of the part)
+    const float2 at = in.pos.xy + u.staySoft.zw;
+    float2 fuv = at * u.outSize.zw; float a = 1; float4 c;
     if (FC_KIND == SRC_MOVED) {
-        uint2 at = uint2(in.pos.xy); float4 s = t0.read(at); a = saturate(s.a + t2.read(at).a - t1.read(at).a); if (a <= 0) discard_fragment();
+        uint2 g = uint2(in.pos.xy); float4 s = t0.read(g); a = saturate(s.a + t2.read(g).a - t1.read(g).a); if (a <= 0) discard_fragment();
         c = s.a > 1e-5f ? float4(s.rgb / s.a, saturate(s.a / a)) : float4(0);
     }
     else if (FC_KIND == SRC_DST || FC_KIND == SRC_SNAP) {
         float4 s = FC_KIND == SRC_DST ? dst : t0.read(uint2(in.pos.xy)); c = s.a > 1e-5f ? float4(s.rgb / s.a, s.a) : float4(0);
-        if (!(FC_BITS & 8)) { float3 uv = layer_uv(in.pos.xy, u.dst2src, u); a = layer_cover(uv, fwidth(uv.xy), u, steady); if (a <= 0) discard_fragment(); }
+        if (!(FC_BITS & 8)) { float3 uv = layer_uv(at, u.dst2src, u); a = layer_cover(uv, fwidth(uv.xy), u, steady); if (a <= 0) discard_fragment(); }
     }
-    else if (FC_BITS & 128) { c = source_blurred(in.pos.xy, u, path, steady, reduce, t0, t1, t2, t3, t4, t5); a = c.a; if (a <= 0) { if (FC_BLEND >= 23) return FOut{float4(0)}; discard_fragment(); } }
+    else if (FC_BITS & 128) { c = source_blurred(at, u, path, steady, reduce, t0, t1, t2, t3, t4, t5); a = c.a; if (a <= 0) { if (FC_BLEND >= 23) return FOut{float4(0)}; discard_fragment(); } }
     else {
-        float3 uv = layer_uv(in.pos.xy, u.dst2src, u);
+        float3 uv = layer_uv(at, u.dst2src, u);
         float2 dx = dfdx(uv.xy), dy = dfdy(uv.xy);
         // a stencil keeps nothing where it is not
         if (!(FC_BITS & (8 | 512))) { a = layer_cover(uv, fwidth(uv.xy), u, steady); if (a <= 0) { if (FC_BLEND >= 23) return FOut{float4(0)}; discard_fragment(); } }
@@ -665,7 +729,7 @@ fragment FOut layer_fs(VOut in [[stage_in]], float4 dst [[color(0)]], constant L
     else if (FC_OUT == OUT_LUT) {
         float3 o = lut3(camLut, v);
         if (FC_BITS & 32) { o = u.lutToOut * tf_decode(u.outTf.kind, u.outTf.k, o); if (FC_BITS & 4096) o = unrendered(u, aces, o); else if (u.outTf.kind == TF_HLG) o = hlg_light(o, u.drt.luma.xyz); o = display_code(u.drt, o); }
-        if (u.misc.w < 1.0f) { // less of the LUT is more of the managed picture
+        if (u.misc.w != 1.0f) { // less of the LUT is more of the managed picture, and more of it less
             float3 l = tf_decode(FC_NODE_TF, u.nodeTf.k, v);
             bool inverse = (FC_BITS & 4096) && u.drt.light == LIGHT_DISPLAY;
             o = mix(inverse ? tf_encode(u.drt.outTf.kind, u.drt.outTf.k, unrendered(u, aces, u.drt.toDisplay * l)) : rendered(u, aces, l), o, u.misc.w);
@@ -677,7 +741,7 @@ fragment FOut layer_fs(VOut in [[stage_in]], float4 dst [[color(0)]], constant L
         v = FC_BITS & 4096 ? tf_encode(u.drt.outTf.kind, u.drt.outTf.k, unrendered(u, aces, u.drt.toDisplay * l)) : drt_convert(u.drt, l);
     }
     if (FC_BITS & 2) v = FC_BITS & 8192 ? look_hdr(v, u, lookLut) : mix(v, lut3(lookLut, v), u.layerSize.w);
-    if (FC_BITS & 32768) { const float s = max(u.staySoft.x, 1.0f); const float2 lo = (in.pos.xy - u.stay.xy) / s + 0.5f, hi = (u.stay.zw - in.pos.xy) / s + 0.5f; a *= saturate(lo.x) * saturate(lo.y) * saturate(hi.x) * saturate(hi.y); }
+    if (FC_BITS & 32768) { const float s = max(u.staySoft.x, 1.0f); const float2 lo = (at - u.stay.xy) / s + 0.5f, hi = (u.stay.zw - at) / s + 0.5f; a *= saturate(lo.x) * saturate(lo.y) * saturate(hi.x) * saturate(hi.y); }
     a *= u.misc.y;
     if (FC_KIND == SRC_DST || FC_KIND == SRC_SNAP || FC_KIND == SRC_MOVED) {
         if (FC_BLEND != 0) v = blend_rgb(FC_BLEND, dst.a > 1e-5f ? dst.rgb / dst.a : float3(0), v);
@@ -690,7 +754,7 @@ fragment FOut layer_fs(VOut in [[stage_in]], float4 dst [[color(0)]], constant L
 kernel void stage_cs(constant LayerU& u [[buffer(0)]], constant NodeU* nodes [[buffer(1)]], constant WinU* wins [[buffer(2)]], constant float2* pts [[buffer(3)]], constant float* cv [[buffer(4)]], constant OpU* ops [[buffer(5)]], constant float3x3* path [[buffer(6)]], constant float3x3* steady [[buffer(7)]], constant float2* reduce [[buffer(8)]],
                      texture2d<float> t0 [[texture(0)]], texture2d<float> t1 [[texture(1)]], texture2d<float> t2 [[texture(2)]], texture2d<float> t3 [[texture(5)]], texture2d<float> t4 [[texture(6)]], texture2d<float> t5 [[texture(7)]],
                      array<texture3d<float>, 8> luts [[texture(8)]], Imgs imgs [[texture(16)]], Mattes mattes [[texture(32)]], array<texture2d<float, access::write>, 7> outs [[texture(24)]], uint2 px [[thread_position_in_grid]]) {
-    float2 p = float2(px) + 0.5f, fuv = p * u.outSize.zw; float4 c = float4(0, 0, 0, 1);
+    float2 p = float2(px) + 0.5f + u.staySoft.zw, fuv = p * u.outSize.zw; float4 c = float4(0, 0, 0, 1);
     if (FC_KIND != SRC_NODE) {
         if (FC_BITS & 128) c = source_blurred(p, u, path, steady, reduce, t0, t1, t2, t3, t4, t5);
         else { // the picture is continued past its edges so that neighbourhood operations never see a border; coverage is applied when compositing

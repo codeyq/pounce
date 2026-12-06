@@ -1,0 +1,156 @@
+//! `model`: the networks that Pounce has, those that people give it, and which of them a project uses (ai-models).
+use super::*;
+use pn_vision::nets::{self, For, Given, Package};
+
+/// What files of packages are called.
+pub const ENDING: &str = nets::ENDING;
+pub(super) fn tools() -> Vec<ToolDef> {
+    vec![D {
+        name: "model", title: "Networks", zh: "模型管理", core: false, ro: false, destr: false, idem: false, ops: &["list", "check", "install", "use", "remove", "write"],
+        desc: "Networks on this Mac, and which the project uses. op=list: those that come with Pounce and those that people gave: what each is for, whose it is, size, SHA-256, licence, whether it runs on this Mac and is used, and those that the project asks for and that are not here ; check(id?) reads the numbers again and says whether they are what they were, with the text of the licence ; install(path, overwrite?) puts a package (.pouncenet, one file; how one is made: write) into the library: one that was changed, has no licence or is for something else is refused; another one of its id stays, with overwrite=true it is kept aside ; use(id) the project uses it, undoable (that of Pounce: its id) ; remove(id) keeps a package aside, Pounce's own stands in for it ; write(id, path) one as a package, for another Mac. Nothing is downloaded: there is no place that networks are loaded from.",
+        schema: || obj(json!({"id": st("Id of a network (op=list)."), "path": st("Package to install, or to write."), "overwrite": boolean("Replace an existing file.")})),
+        run,
+    }.into()]
+}
+fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
+    let dry = a.bool("dry_run") == Some(true);
+    Ok(match a.op() {
+        "install" => {
+            let path = abs_path(a.need("path")?);
+            if dry {
+                return Ok(json!({"dry_run": true, "done": false, "undoable": false, "would": "the package comes into the library", "network": facts(app, &nets::look(&path)?, None)}).into());
+            }
+            let p = nets::install(&path, a.bool("overwrite") == Some(true))?;
+            app.engine.playback.invalidate();
+            json!({"installed": facts(app, &p, None), "note": format!("model(op=use, id={}) uses it in this project", p.manifest.id)})
+        }
+        "use" => {
+            let id = a.need("id")?;
+            let (own, f) = match nets::FOR.into_iter().find(|f| nets::own_id(*f) == id) {
+                Some(f) => (None, f),
+                None => {
+                    let p = found(id)?;
+                    let (f, m) = (p.is_for, p.manifest);
+                    if let Some(why) = nets::unfit(&m.needs) {
+                        bail!("{id} does not run here: {why}")
+                    }
+                    (Some(Network { id: m.id, name: m.name.en, sha256: m.sha256 }), f)
+                }
+            };
+            let (_, info) = app.mutate(a, "Choose a network", |p| {
+                match own {
+                    Some(n) => _ = p.networks.insert(f.id().into(), n),
+                    None => _ = p.networks.remove(f.id()),
+                }
+                Ok(())
+            })?;
+            with(info, json!({"uses": id, "for": f.id()}))
+        }
+        "remove" => {
+            let id = a.need("id")?;
+            let used = app.project().networks.values().any(|n| n.id == id);
+            if dry {
+                ensure!(nets::given().iter().any(|g| name_of(g) == id), "there is no package {id} on this Mac");
+                return Ok(json!({"dry_run": true, "done": false, "undoable": false, "used_here": used, "would": format!("{id} is kept aside")}).into());
+            }
+            let aside = nets::remove(id)?;
+            app.engine.playback.invalidate();
+            json!({"removed": id, "kept_aside": aside, "used_here": used, "note": if used { "the project asks for it: Pounce's own stands in for it" } else { "" }})
+        }
+        "write" => {
+            let id = a.need("id")?;
+            let (p, file) = match nets::FOR.into_iter().find(|f| nets::own_id(*f) == id) {
+                Some(f) => (nets::own(f), nets::own(f).write()?),
+                None => (found(id)?, nets::file_of(id)?),
+            };
+            let to = crate::files::target(a, &[nets::ENDING])?;
+            crate::files::put(app, a, &to, &file)?;
+            json!({"path": to, "network": facts(app, &p, None)})
+        }
+        "check" => {
+            let one = a.str("id");
+            let mut v: Vec<Value> = vec![];
+            for f in nets::FOR {
+                if one.is_none_or(|i| i == nets::own_id(f)) {
+                    let p = nets::own(f);
+                    // (as it would be read from a file)
+                    let r = p.write().and_then(|b| Package::read(&b)).map(|_| ()).map_err(|e| format!("{e:#}"));
+                    v.push(judged(&p.manifest.id, r, Some(&p.licence)))
+                }
+            }
+            for g in nets::given().into_iter().filter(|g| one.is_none_or(|i| i == name_of(g))) {
+                v.push(judged(&name_of(&g), g.package.as_ref().map(|_| ()).map_err(Clone::clone), g.package.as_ref().ok().map(|p| &*p.licence)))
+            }
+            ensure!(!v.is_empty(), "there is no network {} on this Mac; model(op=list) tells which there are", one.unwrap_or_default());
+            json!({"checked": v})
+        }
+        _ => list(app),
+    }
+    .into())
+}
+fn judged(id: &str, r: Result<(), String>, licence: Option<&str>) -> Value {
+    let mut o = json!({"id": id, "sound": r.is_ok()});
+    if let Err(e) = r {
+        o["why"] = json!(e)
+    }
+    if let Some(l) = licence {
+        o["licence_text"] = json!(l.trim())
+    }
+    o
+}
+/// A package of the person whose place this one would take.
+pub(crate) fn replaces(app: &App, a: &Value) -> Option<String> {
+    let f = nets::other(&nets::look(&abs_path(a["path"].as_str()?)).ok()?)?;
+    (!pn_base::output::is_agents(&f, app.session)).then(|| f.file_stem().map_or(String::new(), |s| s.to_string_lossy().into_owned()))
+}
+/// Its file is called by its id.
+fn name_of(g: &Given) -> String {
+    g.file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+fn found(id: &str) -> Result<Package> {
+    let g = nets::given().into_iter().find(|g| name_of(g) == id).with_context(|| format!("there is no network {id} on this Mac; model(op=list) tells which there are, model(op=install, path) brings one"))?;
+    g.package.map_err(|e| anyhow!("{id} cannot be used: {e}"))
+}
+/// What somebody asks before they use it.
+fn facts(app: &App, p: &Package, from: Option<&str>) -> Value {
+    let (m, q) = (&p.manifest, app.project());
+    let used = match q.networks.get(p.is_for.id()) {
+        Some(n) => n.sha256.eq_ignore_ascii_case(&m.sha256),
+        None => nets::own_id(p.is_for) == m.id,
+    };
+    let mut o = json!({"id": m.id, "name": m.name.en, "name_zh": m.name.zh, "for": p.is_for.id(), "what": what(p.is_for), "version": m.version, "by": m.by, "made_of": m.made_of, "licence": m.licence, "bytes": m.bytes, "sha256": m.sha256, "used": used, "runs_here": nets::unfit(&m.needs).is_none()});
+    if let Some(w) = nets::unfit(&m.needs) {
+        o["why"] = json!(w)
+    }
+    if let Some(f) = from {
+        o["from"] = json!(f)
+    }
+    o
+}
+fn what(f: For) -> &'static str {
+    match f {
+        For::FilmNoise => "nr_net of a node (Neural NR)",
+        For::Detail => "the effect detail_recovery, method=network",
+    }
+}
+fn list(app: &App) -> Value {
+    let mut v: Vec<Value> = nets::FOR.into_iter().map(|f| facts(app, &nets::own(f), Some("comes with Pounce"))).collect();
+    v.extend(nets::FIXED.iter().map(|f| json!({"id": f.id, "name": f.en, "name_zh": f.zh, "bytes": f.bytes, "sha256": f.sha256, "licence": "MIT with the Commons Clause", "by": "Pounce", "from": "comes with Pounce", "used": true, "runs_here": true, "replaceable": false})));
+    for g in nets::given() {
+        v.push(match &g.package {
+            Ok(p) => facts(app, p, Some("installed")),
+            Err(e) => json!({"id": name_of(&g), "from": "installed", "used": false, "damaged": e}),
+        })
+    }
+    let q = app.project();
+    let missing: Vec<Value> = q
+        .networks
+        .iter()
+        .filter_map(|(f, n)| {
+            let f = For::find(f)?;
+            let why = nets::get(f, Some(&n.sha256)).map_or_else(|e| Some(format!("{e:#}")), |c| c.instead)?;
+            Some(json!({"id": n.id, "name": n.name, "for": f.id(), "sha256": n.sha256, "why": why, "instead": nets::own_id(f), "help": "model(op=install, path=its package), or model(op=use, id) with another one"}))
+        })
+        .collect();
+    json!({"networks": v, "missing": missing, "download": "none: there is no place that networks are loaded from"})
+}

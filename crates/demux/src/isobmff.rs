@@ -398,6 +398,14 @@ fn video_entry(b: Bx, t: &Trak, mmat: &[f64; 4]) -> Desc {
     o.codec = codec::video_codec(&o.fourcc, &o.atoms, &name);
     o.framing = codec::framing_for(&o.codec, &o.atoms);
     codec::describe_video(&mut v, &o.fourcc, &o.codec, &o.atoms, depth);
+    // H.264 whose parameters say no cropping codes whole macroblocks: a sample entry that is smaller by less than one says what is shown, from the top left
+    // (its width and height are "the maximum visual width and height", ISO/IEC 14496-12, 12.1.3, the visual sample entry; Canon's cameras write 1920 by 1080 over 1088 coded lines)
+    if o.codec == "h264" && v.clap.is_none() && w > 0 && h > 0 && (v.coded_w, v.coded_h) != (w, h) {
+        let less = |a: u32, b: u32| a <= b && b - a < 16 && b % 16 == 0;
+        if less(w, v.coded_w) && less(h, v.coded_h) {
+            v.clap = Some([0., 0., w as f64, h as f64]);
+        }
+    }
     o.video = Some(v);
     o
 }
@@ -934,6 +942,12 @@ fn apply_edits(t: &mut Trak, mts: i64, kind: Kind, open_gop: Option<u32>) -> (Ti
     if t.fragmented {
         // written before the fragments existed: only the media time means something
         len = i64::MAX / 4;
+    }
+    // XDCAM EX: an edit from 0 on, as long as all pictures together, of which the first is shown a picture later (they come out of order). It means all of them, with
+    // the sound from the first one on
+    let first = t.samples.iter().map(|s| s.pts).min().unwrap_or(0);
+    if kind == Kind::Video && mt == 0 && first > 0 && segs.len() == 1 && t.descs.iter().all(|d| d.codec == "mpeg2") && (len - t.samples.iter().map(|s| s.dur as i64).sum::<i64>()).abs() <= tol {
+        mt = first;
     }
     // an edit that shows nothing is bogus: ignore it
     if !t.samples.is_empty() && !t.samples.iter().any(|s| s.pts + s.dur as i64 > mt && s.pts < mt.saturating_add(len)) {

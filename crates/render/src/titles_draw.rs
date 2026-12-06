@@ -90,7 +90,7 @@ fn soft_psos() -> Result<[ComputePso; 2]> {
     Ok([gpu().compute_pipeline(&l, "title_down", &[])?, gpu().compute_pipeline(&l, "title_blur", &[])?])
 }
 fn blank() -> Tex {
-    static T: OnceLock<Tex> = OnceLock::new();
+    static T: pn_gpu::Kept<Tex> = pn_gpu::Kept::new();
     T.get_or_init(|| gpu().main.texture_from(1, 1, fmt::RGBA8, &[0; 4])).clone()
 }
 const COV: Fmt = Fmt::RG16Float;
@@ -538,7 +538,7 @@ fn draw(
                 m: Gamut::Rec709.to(enc.space.gamut).msl(),
                 src: Transfer::Srgb.into(),
                 dst: enc.space.tf.into(),
-                k: [enc.pixel_scale(), fade * if st.color[3] > 0.0 { st.color[3] } else { 1.0 }, 0.0, 0.0],
+                k: [enc.pixel_scale(), fade * if st.color[3] > 0.0 { st.color[3] } else { 1.0 }, enc.expands.map_or(0.0, |x| x.sdr as f32), enc.expands.map_or(0.0, |x| x.hdr as f32)],
                 hlg: enc.hlg(),
             };
             e.pipeline(p);

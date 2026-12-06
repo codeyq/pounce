@@ -684,7 +684,7 @@ fn attributes_by_hand() {
     t.press_on("popup/keyframes/without");
     assert_eq!(said(&t, 16), (false, false, false), "values without keyframes");
     assert_eq!(t.steps().len(), n, "all of it is one step");
-    t.go("key escape");
+    t.go("key enter");
     t.frames(3);
     // onto many at once
     t.sh.s.sel.set(vec![Obj::Clip(14), Obj::Clip(20)]);
@@ -693,6 +693,11 @@ fn attributes_by_hand() {
     t.go("key alt+cmd+v");
     t.frames(4);
     t.go("key escape");
+    t.frames(3);
+    assert_eq!((said(&t, 14), said(&t, 20)), ((true, true, false), (true, true, false)), "Esc takes it back");
+    t.go("key alt+cmd+v");
+    t.frames(4);
+    t.go("key enter");
     t.frames(3);
     assert_eq!((said(&t, 14), said(&t, 20)), ((false, false, true), (false, false, true)), "many clips");
     // removed: what is chosen, the rest stays

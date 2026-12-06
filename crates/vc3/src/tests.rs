@@ -237,6 +237,24 @@ fn every_class_comes_back() {
         }
     }
 }
+/// 4:2:0 of DNxHR (7.2.5: SSC 01b; table 4): every code of luma and of the colours is the one that was coded or the next one.
+#[test]
+fn colours_of_half_the_lines() {
+    for (class, w, h) in [(Class::Hqx, 336usize, 176usize), (Class::Hq, 256, 250), (Class::Lb, 1280, 720)] {
+        let e = Encoder::new(class, w as u32, h as u32, Volume::Bt709).unwrap().quarter();
+        let (bits, words) = (e.bits() as u32, e.bits() > 8);
+        let (y, _) = soft(w, h, false, bits);
+        let (cw, ch) = (w / 2, h / 2);
+        let c: Vec<u16> = (0..cw * 2 * ch).map(|k| ((90 + k % 2 * 30 + (k / 2 % cw) * 40 / cw + (k / 2 / cw) * 60 / ch) << (bits - 8)) as u16).collect();
+        let (yb, cb) = (bytes(&y, bits), bytes(&c, bits));
+        let f = e.encode(&picture(&yb, &cb, w, false, words), 4).unwrap();
+        let (info, dy, dc) = decode(&f, w, h, false, words);
+        assert_eq!((info.chroma, info.width, info.height, info.bits as u32), (pn_dnx::Chroma::C420, w as u32, h as u32, bits));
+        assert!(off(&y, &dy) <= 1 << (bits - 8) && off(&c, &dc[..c.len()]) <= 1 << (bits - 8), "{w}x{h}: {} {}", off(&y, &dy), off(&c, &dc[..c.len()]));
+        // and nothing is written below the colours
+        assert!(dc[c.len()..].iter().all(|v| *v == 0));
+    }
+}
 /// The size of a frame is that of Table C.1, or of equation 7.1.
 #[test]
 fn frames_have_their_size() {

@@ -14,6 +14,8 @@ typedef struct {
     // 0: constant quality (`quantizer`, 0 to 63); else kilobits a second on average; `constant`: at no moment more
     int32_t kilobits, quantizer, constant, b_frames;
     int32_t threads;
+    // pictures of this moment: each is ready before the next one comes, and a key frame comes when it is asked for
+    int32_t live;
 } PnSettings;
 typedef struct {
     vpx_codec_ctx_t c;
@@ -46,6 +48,17 @@ PnEncoder *pn_vpx_open(const PnSettings *s, int32_t *why) {
         c.rc_end_usage = VPX_Q;
         c.rc_target_bitrate = 0;
     }
+    if (s->live) {
+        c.g_lag_in_frames = 0;
+        c.kf_mode = VPX_KF_DISABLED;
+        c.rc_end_usage = VPX_CBR;
+        c.rc_min_quantizer = 2;
+        c.rc_max_quantizer = 56;
+        c.rc_undershoot_pct = c.rc_overshoot_pct = 50;
+        c.rc_buf_initial_sz = 300;
+        c.rc_buf_optimal_sz = 400;
+        c.rc_buf_sz = 600;
+    }
     if (r == VPX_CODEC_OK) r = vpx_codec_enc_init(&e->c, vp9, &c, s->bits > 8 ? VPX_CODEC_USE_HIGHBITDEPTH : 0);
     if (r != VPX_CODEC_OK) {
         *why = (int32_t)r;
@@ -62,6 +75,11 @@ PnEncoder *pn_vpx_open(const PnSettings *s, int32_t *why) {
     vpx_codec_control(&e->c, VP9E_SET_TILE_COLUMNS, tiles);
     vpx_codec_control(&e->c, VP9E_SET_FRAME_PARALLEL_DECODING, 1);
     vpx_codec_control(&e->c, VP8E_SET_ENABLEAUTOALTREF, c.g_lag_in_frames > 0);
+    if (s->live) {
+        vpx_codec_control(&e->c, VP9E_SET_AQ_MODE, 3);
+        // a key frame has up to nine times what a picture has
+        vpx_codec_control(&e->c, VP8E_SET_MAX_INTRA_BITRATE_PCT, 900);
+    }
     if (s->kilobits <= 0) vpx_codec_control(&e->c, VP8E_SET_CQ_LEVEL, (unsigned)s->quantizer);
     // color_space of the header: 1 = BT.601, 2 = BT.709, 5 = BT.2020, 0 = not said
     const int space = s->matrix == 1 ? VPX_CS_BT_709 : s->matrix == 9 ? VPX_CS_BT_2020 : s->matrix == 6 || s->matrix == 5 ? VPX_CS_BT_601 : VPX_CS_UNKNOWN;
@@ -88,6 +106,18 @@ int32_t pn_vpx_send(PnEncoder *e, const uint8_t *y, const uint8_t *u, const uint
         r = vpx_codec_encode(&e->c, &i, pts, 1, 0, VPX_DL_GOOD_QUALITY);
     }
     return r == VPX_CODEC_OK ? 0 : -(int32_t)r;
+}
+// The same of this moment: it lasts as many frames as went by since the one before it.
+int32_t pn_vpx_live(PnEncoder *e, const uint8_t *y, const uint8_t *u, const uint8_t *v, int32_t y_stride, int32_t c_stride, int64_t pts, int32_t lasts, int32_t key) {
+    vpx_image_t i;
+    memset(&i, 0, sizeof(i));
+    e->iter = NULL;
+    vpx_img_wrap(&i, VPX_IMG_FMT_I420, (unsigned)e->width, (unsigned)e->height, 1, (unsigned char *)y);
+    i.planes[1] = (unsigned char *)u;
+    i.planes[2] = (unsigned char *)v;
+    i.stride[0] = y_stride;
+    i.stride[1] = i.stride[2] = c_stride;
+    return -(int32_t)vpx_codec_encode(&e->c, &i, pts, (unsigned long)lasts, key ? VPX_EFLAG_FORCE_KF : 0, VPX_DL_REALTIME);
 }
 // 0: a unit, until the next `send`. 1: none is there.
 int32_t pn_vpx_unit(PnEncoder *e, const uint8_t **data, size_t *n, int64_t *pts, int32_t *key) {

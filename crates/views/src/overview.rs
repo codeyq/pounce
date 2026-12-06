@@ -175,7 +175,7 @@ impl Overview {
             .iter()
             .filter(|m| !m.off)
             .map(|m| {
-                let c = serde_json::to_value(m.color).ok().and_then(|v| LABELS.iter().find(|l| v == l.id)).map_or(t.text_2, |l| l.chip);
+                let c = serde_json::to_value(m.color).ok().and_then(|v| LABELS.iter().find(|l| v == l.id)).map_or(t.text_2, |l| l.chip(t));
                 (q.rate.to_frame(m.t), c)
             })
             .collect();

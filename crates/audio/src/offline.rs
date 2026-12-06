@@ -242,6 +242,48 @@ pub fn bounce_wav(
     let (_, path) = w.finish()?;
     Ok(BounceReport { path, frames: range.1 - range.0, loudness, true_peak: crate::dsp::math::db(tp), peak: crate::dsp::math::db(peak), clipped })
 }
+/// A sound in two parts that add up to it: what is left of it with an effect (`with`: the same timeline with that effect), and all the rest. Both are float
+/// files, and the first is written in steps of 24 bits: so is the second then, where the sound is, and they add up to it without any rounding.
+pub fn split_wavs(
+    [(a, ta), (b, tb)]: [(&Path, Taken); 2],
+    [whole, with]: [&(Arc<Project>, Arc<Sequence>); 2],
+    rate: u32,
+    range: (i64, i64),
+    assets: &dyn Assets,
+    progress: &mut dyn FnMut(f64) -> bool,
+) -> Result<[PathBuf; 2]> {
+    ensure!(range.1 > range.0, "empty range");
+    let mut w = [WavWriter::create(a, rate, 2, 32, ta)?, WavWriter::create(b, rate, 2, 32, tb)?];
+    let mut m = [Mixer::new(rate), Mixer::new(rate)];
+    let o = RenderOpts { meters: false, ..RenderOpts::offline() };
+    let mut buf = [vec![0.0f32; rate as usize * 2], vec![0.0f32; rate as usize * 2]];
+    let mut at = range.0;
+    while at < range.1 {
+        let n = 2 * ((range.1 - at) as usize).min(rate as usize);
+        let [x, y] = &mut buf;
+        for ((m, (p, s)), out) in m.iter_mut().zip([whole, with]).zip([&mut x[..n], &mut y[..n]]) {
+            m.render(p, s, at, out, assets, &o);
+            check(m)?;
+        }
+        for (x, y) in x.iter_mut().zip(y.iter_mut()).take(n) {
+            *y = (*y * 8388608.0).round() / 8388608.0;
+            *x -= *y;
+        }
+        at += n as i64 / 2;
+        ensure!(progress((at - range.0) as f64 / (range.1 - range.0) as f64), "cancelled");
+        w[0].write(&y[..n])?;
+        w[1].write(&x[..n])?;
+    }
+    let [a, b] = w;
+    let a = a.finish()?.1;
+    match b.finish() {
+        Ok(b) => Ok([a, b.1]),
+        Err(e) => {
+            pn_base::output::unmake(&a);
+            Err(e)
+        }
+    }
+}
 /// Post-fader stems of every track in one pass: (track id, interleaved stereo). With a neutral master bus their sum is the mix.
 pub fn render_stems(
     p: &Arc<Project>,

@@ -47,7 +47,7 @@ fn texts_have_their_contrast() {
 #[test]
 fn every_level_on_every_surface() {
     for k in 0..4 {
-        let o = ThemeOpts { neutral: k & 1 != 0, contrast: k & 2 != 0, inactive: false };
+        let o = ThemeOpts { neutral: k & 1 != 0, contrast: k & 2 != 0, inactive: false, light: false };
         let t = Theme::get(o);
         let plain = [t.bg_scope, t.bg_app, t.bg_well, t.bg_pressed, t.bg_lane, t.bg_panel, t.bg_stripe, t.bg_header, t.bg_popover, t.bg_raised];
         // (on these each is drawn one level brighter)

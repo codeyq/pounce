@@ -19,6 +19,8 @@ struct Look {
     painted: Vec<Node>,
     /// The look that lies over all of it.
     over: ColorPipeline,
+    /// What it begins by, and how much of that.
+    profile: Option<(profile::Profile, f32)>,
     fx: Vec<Effect>,
     /// What was repaired: of the photo, also in a set.
     repaired: Vec<Effect>,
@@ -43,7 +45,6 @@ fn is_painted(n: &Node) -> bool {
 fn is_repair(e: &Effect) -> bool {
     settings::of_effect(&e.kind) == Some("repair")
 }
-const EDGES: [&str; 2] = ["aberration_red", "aberration_blue"];
 impl Look {
     fn of(s: &Sequence, c: &Clip, m: &MediaItem, set: Option<&GradeGroup>) -> Look {
         let (g, fx) = set.map_or((&c.grade, &c.fx), |g| (&g.post, &g.fx));
@@ -63,7 +64,7 @@ impl Look {
         // what its lens left at edges is of this photo
         let mut fx: Vec<Effect> = fx.iter().filter(|e| !is_repair(e)).cloned().collect();
         if set.is_none() && sets::has(c, sets::START).is_some() {
-            let _ = edges(&mut fx, &[], [0.0; 2]);
+            let _ = effects::put_lens(&mut fx, &[], &Default::default());
         }
         Look {
             node,
@@ -71,6 +72,7 @@ impl Look {
             then,
             painted,
             over: c.grade.as_ref().map(|g| g.pipeline.clone()).unwrap_or_default(),
+            profile: m.is_raw_photo().then(|| profile::now(c)),
             fx,
             repaired: c.fx.iter().filter(|e| is_repair(e)).cloned().collect(),
             crop: Some(l.crop),
@@ -89,7 +91,13 @@ impl Look {
     fn copied(app: &App, alone: bool) -> Result<Look> {
         let v = app.clipboard();
         let one = v["clips"].as_array().and_then(|c| c.first()).filter(|_| v["pounce"] == "clips").context("no photo was copied: edit(op=copy, clips), or name the one to take settings from")?;
-        let c: Clip = serde_json::from_value(one["clip"].clone())?;
+        let mut c: Clip = serde_json::from_value(one["clip"].clone())?;
+        crate::value::pasted(&v);
+        // (copied by 0.4.x: its expressions said contrast and saturation otherwise)
+        // (also from a film of minor 8 that 0.4.x opened: what came without the expression of now)
+        if let Some(g) = c.grade.as_mut() {
+            pn_model::older_numbers::nodes_of_04(std::sync::Arc::make_mut(g).nodes.iter_mut(), &app.project(), Some(c.id));
+        }
         let all = |k: &str| v[k].as_array().cloned().unwrap_or_default();
         let m = all("media").into_iter().find(|m| m["id"] == json!(c.media)).context("what was copied is no photo")?;
         let m: MediaItem = serde_json::from_value(m)?;
@@ -106,15 +114,6 @@ fn parts(a: &Args, usual: &'static [&'static str]) -> Result<Vec<&'static str>> 
         bail!("what: '{x}' is none of {}, all", PARTS.join(", "))
     }
     Ok(if w.is_empty() { usual.to_vec() } else { PARTS.iter().copied().filter(|p| w.iter().any(|x| x == p || x == "all")).collect() })
-}
-/// Red and blue edges of a lens, as values of an effect.
-fn edges(fx: &mut Vec<Effect>, ids: &[Id], v: [f32; 2]) -> Result<()> {
-    if v == [0.0; 2] && !fx.iter().any(|e| e.kind == "chromatic_correction") {
-        return Ok(());
-    }
-    let names = EDGES.map(str::to_string);
-    let v = v.map(|x| json!(x));
-    effects::set(fx, ids, &names.iter().zip(&v).collect::<Vec<_>>())
 }
 /// How the file of a photo is developed, as far as these groups say.
 fn put_raw(p: &mut Project, c: &Clip, look: &Look, parts: &[&str]) -> Result<()> {
@@ -173,7 +172,7 @@ fn put_fx(p: &mut Project, album: Id, clip: Id, set: Id, look: &Look, parts: &[&
     ed::fresh_ids(p, &mut t);
     let own = p.seq(album).and_then(|s| s.clip(clip)).cloned();
     let there = own.as_ref().is_some_and(|c| c.fx.iter().any(of));
-    let lens = own.filter(|c| set == 0 && parts.contains(&"lens") && sets::has(c, sets::START).is_some()).map(|c| EDGES.map(|k| effects::value(&c.fx, k)));
+    let lens = own.filter(|c| set == 0 && parts.contains(&"lens") && sets::has(c, sets::START).is_some()).map(|c| effects::lens(&c.fx));
     let (ids, more) = ([p.new_id(), p.new_id()], [p.new_id()]);
     let alike = |c: &Clip| if set == 0 { c.id == clip } else { c.group == set };
     let grey = look.came_in && parts.contains(&"color") && p.seq(album).is_some_and(|s| of_album(p, s).iter().any(|c| alike(c) && settings::grey(p, c)));
@@ -189,7 +188,7 @@ fn put_fx(p: &mut Project, album: Id, clip: Id, set: Id, look: &Look, parts: &[&
         effects::set(fx, &more, &[(&"black_and_white".to_string(), &json!(100))])?
     }
     // what its lens does is of each photo: it goes nowhere and is not taken away
-    lens.map_or(Ok(()), |v| edges(fx, &ids, v))
+    lens.map_or(Ok(()), |v| effects::put_lens(fx, &ids, &v))
 }
 /// What was repaired in a photo is repaired in another one, and nothing else.
 fn put_repairs(p: &mut Project, album: Id, clip: Id, look: &Look) -> Result<()> {
@@ -296,13 +295,20 @@ fn put_painted(p: &mut Project, album: Id, clip: &Clip, look: &Look) -> Result<(
     let v: Vec<Node> = look.painted.iter().map(|n| repainted(n, look.media, &[clip.media])).collect();
     chain(p, album, clip.id, GraphOf::Node(last), last, &v)
 }
-/// The look that lies over photos.
-fn put_over(p: &mut Project, album: Id, clip: Id, look: &Look) -> Result<()> {
+/// The look that lies over photos, and what they begin by.
+fn put_over(p: &mut Project, album: Id, clip: Id, look: &Look, parts: &[&str]) -> Result<()> {
+    let (color, light) = (parts.contains(&"color"), parts.contains(&"light"));
+    if color && (look.came_in || look.profile.is_some()) {
+        profile::take(p, album, clip, look.profile.as_ref())?
+    }
     let now = p.seq(album).and_then(|s| s.clip(clip)).and_then(|c| c.grade.as_ref()).map(|g| g.pipeline.clone()).unwrap_or_default();
-    if now == look.over {
+    // (a profile is of a camera, the look is not)
+    let over = if profile::of(&now).or(profile::of(&look.over)).is_some() { ColorPipeline { look: look.over.look.clone(), look_mix: look.over.look_mix, ..now.clone() } } else { look.over.clone() };
+    let over = ColorPipeline { hdr: if light { look.over.hdr } else { now.hdr }, ..if color { over } else { now.clone() } };
+    if now == over {
         return Ok(());
     }
-    ed::mutate_grade(p, album, clip, |g| { g.pipeline = look.over.clone(); Ok(()) })
+    ed::mutate_grade(p, album, clip, |g| { g.pipeline = over; Ok(()) })
 }
 /// A photo that was made of another one gets what was done to that by itself, how it began included; the frame of each stays. `same`: it shows the same view, so that what lies
 /// at a place of the one is at that place of the other.
@@ -318,8 +324,11 @@ pub(super) fn like(p: &mut Project, album: Id, from: Id, to: Id, same: bool) -> 
         look.painted.clear();
         look.repaired.clear()
     }
-    if let Some(v) = sets::has(&c, sets::START) {
-        sets::labelled(p, album, to, sets::START, |n| sets::same(n, &v))?
+    for (label, v) in [sets::START, profile::NEUTRAL].into_iter().filter_map(|l| Some((l, sets::has(&c, l)?))) {
+        sets::labelled(p, album, to, label, |n| {
+            n.enabled = v.enabled;
+            sets::same(n, &v)
+        })?
     }
     let new = p.seq(album).and_then(|s| s.clip(to)).with_context(|| format!("clip:{to}"))?.clone();
     put_raw(p, &new, &look, &PARTS[..USUAL])?;
@@ -327,11 +336,59 @@ pub(super) fn like(p: &mut Project, album: Id, from: Id, to: Id, same: bool) -> 
     // what the lens left at edges is there as well
     if same && sets::has(&c, sets::START).is_some() {
         let ids = [p.new_id(), p.new_id()];
-        edges(&mut p.clip_mut(album, to)?.fx, &ids, EDGES.map(|k| effects::value(&c.fx, k)))?
+        effects::put_lens(&mut p.clip_mut(album, to)?.fx, &ids, &effects::lens(&c.fx))?
     }
     put_nodes(p, album, to, 0, &look, &PARTS[..USUAL], &[new.media])?;
     put_repairs(p, album, to, &look)?;
-    put_over(p, album, to, &look)
+    ed::mutate_grade(p, album, to, |g| { g.pipeline = look.over.clone(); Ok(()) })
+}
+/// A photo looks otherwise than its set does: light, colour or detail of its own. (How it began, what evened it, its frame, what was painted or repaired in it are no difference.)
+pub fn differs(p: &Project, c: &Clip) -> bool {
+    let look = |g: &&'static str| !["masks", "frame", "repair"].contains(g);
+    let node = |n: &Node| n.enabled && crate::strip::does(n) && settings::of_this(n).iter().any(|g| look(&g)) || parts::is_mask(n) && n.enabled && !is_painted(n);
+    let effect = |e: &Effect| e.enabled && !sets::began(c, e) && settings::of_effect(&e.kind).is_some_and(|g| look(&g));
+    c.group != 0 && p.groups.iter().any(|g| g.id == c.group) && (c.grade.iter().flat_map(|g| &g.nodes).any(node) || c.fx.iter().any(effect))
+}
+/// A photo that comes into a set looks as the set does: light, colour and effects of its own go, and its file is developed as that of `like`. What is of one photo stays (its
+/// frame, what was painted and repaired in it). The first photo of a new set (`like` itself) gives the set what it has.
+pub(super) fn as_the_set(p: &mut Project, album: Id, clip: Id, like: Id, set: Id) -> Result<()> {
+    let s = p.seq(album).cloned().context("album")?;
+    let of = |id: Id| -> Result<(ClipRef, Look)> {
+        let c = s.clip(id).with_context(|| format!("clip:{id}"))?.clone();
+        let m = p.media.get(&c.media).with_context(|| format!("media:{}", c.media))?;
+        Ok((c.clone(), Look::of(&s, &c, m, None)))
+    };
+    let (usual, (c, own), (_, like_)) = (&PARTS[..USUAL], of(clip)?, of(like)?);
+    if clip == like {
+        put_fx(p, album, clip, set, &own, usual)?;
+        put_nodes(p, album, clip, set, &own, usual, &[c.media])?
+    } else {
+        put_raw(p, &c, &like_, usual)?;
+        put_over(p, album, clip, &like_, usual)?
+    }
+    put_fx(p, album, clip, 0, &Look::default(), usual)?;
+    put_nodes(p, album, clip, 0, &Look::default(), usual, &[c.media])?;
+    put_painted(p, album, &c, &own)
+}
+/// What another program did to a photo.
+pub(super) struct Took<'a> {
+    pub node: Node,
+    pub masks: Vec<Node>,
+    pub fx: Vec<Effect>,
+    pub crop: [f64; 4],
+    pub turn: f64,
+    pub raw: &'a [(&'static str, Value)],
+}
+/// It takes the place of what was done to the photo by itself here; what was repaired stays, and how the photo began.
+pub(super) fn took(p: &mut Project, album: Id, c: &Clip, t: Took) -> Result<()> {
+    let mut lies = ParamSet::default();
+    lies.set_f(schemas::clip_video(), "rotation", t.turn as f32)?;
+    let look = Look { node: Some(t.node), then: t.masks, fx: t.fx, crop: Some(t.crop), turn: t.turn, lies, raw: t.raw.iter().cloned().collect(), media: c.media, ..Default::default() };
+    let parts: Vec<&str> = PARTS.iter().copied().filter(|k| *k != "repair").collect();
+    put_raw(p, c, &look, &parts)?;
+    put_lies(p, album, c.id, &look, &parts)?;
+    put_fx(p, album, c.id, 0, &look, &parts)?;
+    put_nodes(p, album, c.id, 0, &look, &parts, &[c.media])
 }
 /// What was painted over the masks of a set in one photo is there in one that was made of it.
 pub(super) fn paint_too(p: &mut Project, set: Id, from: Id, to: Id) {
@@ -348,7 +405,7 @@ fn onto(app: &App, c: &Ctx, a: &Args, label: &str, look: &Look, parts: &[&'stati
     let mates = if alone || parts.iter().all(|k| matches!(*k, "frame" | "repair")) { vec![] } else { sets::mates(&p0, &list) };
     let (_, info) = app.mutate(a, label, |p| {
         if look.came_in && has("frame") {
-            on_its_side(p, &list, 0)?;
+            on_its_side(p, &list, values::By::ZERO)?;
         }
         let mut done = HashSet::new();
         for (s, c) in &list {
@@ -367,8 +424,8 @@ fn onto(app: &App, c: &Ctx, a: &Args, label: &str, look: &Look, parts: &[&'stati
                 put_painted(p, s.id, c, look)?
             }
         }
-        for (s, c) in list.iter().chain(&mates).filter(|_| has("color")) {
-            put_over(p, s.id, c.id, look)?
+        for (s, c) in list.iter().chain(&mates).filter(|_| has("color") || has("light")) {
+            put_over(p, s.id, c.id, look, parts)?
         }
         // how camera RAW is developed is said in each of its files
         mates.iter().try_for_each(|x| put_raw(p, &x.1, look, parts))
@@ -420,6 +477,15 @@ pub(in crate::tools) fn dress(p: &mut Project, seq: Id, clips: &[Id], g: &Grade,
         let last = now(p).map_or(0, |g| g.output);
         chain(p, seq, c.id, GraphOf::Node(last), last, &rest.into_iter().filter(is_painted).collect::<Vec<_>>())?
     }
+    Ok(())
+}
+/// Effects that a saved grade brings along, in place of those of their kind.
+pub(in crate::tools) fn dress_effects(p: &mut Project, seq: Id, clip: Id, fx: &[Effect]) -> Result<()> {
+    let mut t = Clip { fx: fx.to_vec(), ..Default::default() };
+    ed::fresh_ids(p, &mut t);
+    let c = p.clip_mut(seq, clip)?;
+    c.fx.retain(|e| !fx.iter().any(|x| x.kind == e.kind));
+    c.fx.extend(t.fx);
     Ok(())
 }
 /// The project with a photo and its set as they came in, the frame of the photo as it is now: what "before" means.

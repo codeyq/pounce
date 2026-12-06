@@ -288,7 +288,11 @@ pub struct Recorded {
     pub host: u64,
     pub lost: u64,
     pub clipped: u64,
+    /// Why nothing more could be written (the disk is full, or gone), empty: it was ended. What is in the file is whole.
+    pub broke: String,
 }
+/// What the thread that writes has done: frames that the file tells of, where it lies (its folder may be elsewhere by now), and what went wrong.
+type Wrote = (u64, Option<PathBuf>, Option<pn_base::AnyError>);
 enum Dev {
     Core(Input),
     Fake(Arc<Fake>),
@@ -300,7 +304,7 @@ pub struct Recorder {
     pub name: String,
     pub channels: u32,
     pub rate: f64,
-    file: Option<(PathBuf, std::thread::JoinHandle<Result<u64>>, Arc<AtomicBool>)>,
+    file: Option<(PathBuf, std::thread::JoinHandle<Wrote>, Arc<AtomicBool>)>,
     /// The file goes by the host's clock (`Follow`), not by the device's.
     pub by_host: bool,
 }
@@ -364,6 +368,10 @@ impl Recorder {
             clipped: sh.clipped.load(Relaxed),
         }
     }
+    /// Nothing is written any more, though nobody has ended it: `stop` says why.
+    pub fn broke(&self) -> bool {
+        self.file.as_ref().is_some_and(|f| f.1.is_finished())
+    }
     /// Host time up to which the file has sound.
     pub fn reached(&self) -> u64 {
         self.sh.newest.load(Relaxed)
@@ -383,10 +391,10 @@ impl Recorder {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let mut follow = self.by_host.then(|| Follow::new(self.channels as usize, self.rate.round()));
-        let t = std::thread::Builder::new().name("audio-record".into()).spawn(move || -> Result<u64> {
+        let t = std::thread::Builder::new().name("audio-record".into()).spawn(move || -> Wrote {
             let (mut buf, mut made) = (vec![], vec![]);
             let mut round = 0u32;
-            loop {
+            let mut turn = |w: &mut SafeWav| -> Result<bool> {
                 let last = flag.load(Acquire);
                 buf.clear();
                 sh.fifo.drain(&mut buf);
@@ -405,9 +413,19 @@ impl Recorder {
                 }
                 if last && buf.is_empty() {
                     w.settle()?;
-                    return Ok(w.frames());
                 }
-                std::thread::sleep(Duration::from_millis(20));
+                Ok(last && buf.is_empty())
+            };
+            loop {
+                let (frames, broke) = match turn(&mut w) {
+                    Ok(true) => (w.frames(), None),
+                    Ok(false) => {
+                        std::thread::sleep(Duration::from_millis(20));
+                        continue;
+                    }
+                    Err(e) => (w.give_up(), Some(e)),
+                };
+                return (frames, pn_base::sys::path_of(&w.f), broke);
             }
         })?;
         self.file = Some((path.to_path_buf(), t, stop));
@@ -419,13 +437,19 @@ impl Recorder {
         self.sh.armed.store(false, Release);
         let (path, t, stop) = self.file.take().context("nothing is being recorded")?;
         stop.store(true, Release);
-        let frames = t.join().map_err(|_| pn_base::anyhow!("the recorder failed"))?.with_context(|| format!("cannot write {}", path.display()))?;
+        let (frames, at, broke) = t.join().map_err(|_| pn_base::anyhow!("the recorder failed"))?;
+        // (nothing of it is in the file)
+        let broke = match broke {
+            Some(e) if frames == 0 => return Err(e.context(format!("cannot write {}", path.display()))),
+            b => b.map_or(String::new(), |e| format!("cannot write {}: {e:#}", path.display())),
+        };
+        let path = if path.exists() { path } else { at.unwrap_or(path) };
         let sh = &self.sh;
         let lost = sh.lost.load(Relaxed);
         if lost > 0 {
             logw!("audio", "{lost} frames of the recording were lost");
         }
-        Ok(Recorded { path, frames, rate: self.rate.round() as u32, channels: self.channels, host: sh.first.load(Relaxed), lost, clipped: sh.clipped.load(Relaxed) })
+        Ok(Recorded { path, frames, rate: self.rate.round() as u32, channels: self.channels, host: sh.first.load(Relaxed), lost, clipped: sh.clipped.load(Relaxed), broke })
     }
     pub fn now() -> u64 {
         host_time_ns()
@@ -449,6 +473,8 @@ pub struct SafeWav {
     rate: u32,
     channels: u32,
     bytes: u64,
+    /// What the header in the file tells of.
+    told: u64,
     out: Vec<u8>,
 }
 impl Drop for SafeWav {
@@ -462,7 +488,7 @@ const HEAD: u64 = 80;
 impl SafeWav {
     pub fn create(path: &Path, rate: u32, channels: u32) -> Result<SafeWav> {
         let f = File::options().write(true).create_new(true).open(path).with_context(|| format!("cannot make {}", path.display()))?;
-        let mut w = SafeWav { f, path: path.into(), rate, channels, bytes: 0, out: vec![] };
+        let mut w = SafeWav { f, path: path.into(), rate, channels, bytes: 0, told: 0, out: vec![] };
         w.header()?;
         Ok(w)
     }
@@ -493,6 +519,7 @@ impl SafeWav {
         debug_assert_eq!(h.len() as u64, HEAD);
         self.f.seek(SeekFrom::Start(0))?;
         self.f.write_all(&h)?;
+        self.told = self.bytes;
         self.f.seek(SeekFrom::Start(HEAD + self.bytes))?;
         Ok(())
     }
@@ -514,6 +541,19 @@ impl SafeWav {
     }
     pub fn frames(&self) -> u64 {
         self.bytes / (self.channels as u64 * 4)
+    }
+    /// The disk takes no more: the file ends behind the last frame that got there, and its header tells of it, or of what it told before. Frames that it has now.
+    fn give_up(&mut self) -> u64 {
+        let align = self.channels as u64 * 4;
+        if let Ok(m) = self.f.metadata() {
+            // (a piece that did not go got there in part)
+            self.bytes = m.len().saturating_sub(HEAD).clamp(self.bytes, self.bytes + self.out.len() as u64) / align * align
+        }
+        let _ = self.f.set_len(HEAD + self.bytes);
+        if let Err(e) = self.settle() {
+            logw!("audio", "{}: {e:#}", self.path.display())
+        }
+        self.told / align
     }
 }
 #[cfg(test)]
@@ -608,6 +648,20 @@ mod tests {
         // the program is gone here: the header tells of the first thousand, the rest is behind it
         std::mem::forget(w);
         assert_eq!(read(&p), (1, 44100, vec![0.25; 1000]));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// The disk takes not even the header any more: what it told before is what there is.
+    #[test]
+    fn what_the_header_does_not_tell_is_not_there() {
+        let d = dir("told");
+        let p = d.join("a.wav");
+        let mut w = SafeWav::create(&p, 48000, 1).unwrap();
+        w.write(&[0.25; 1000]).unwrap();
+        w.settle().unwrap();
+        w.write(&[0.5; 500]).unwrap();
+        w.f = File::open(&p).unwrap();
+        assert!(w.write(&[0.5; 10]).is_err());
+        assert_eq!((w.give_up(), read(&p)), (1000, (1, 48000, vec![0.25; 1000])));
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]

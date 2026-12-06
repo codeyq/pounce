@@ -183,6 +183,13 @@ pub struct State {
     #[serde(skip)]
     pub tiles: Tiles,
     pub with: pn_commands::tiles::With,
+    /// Photos of an album that are beside each other, in their order.
+    #[serde(skip)]
+    pub beside: Vec<Id>,
+    /// A photo is looked at as it will be elsewhere, and where that is: a colour space, or the file of a printer's profile.
+    #[serde(skip)]
+    pub proofed: bool,
+    pub proof: String,
     /// Parts of one picture instead of a grid.
     pub parts: bool,
     /// Which frame of a clip the lightbox shows: first, middle, last.
@@ -213,6 +220,9 @@ pub struct State {
     /// The picture is not final (G-79).
     #[serde(skip)]
     pub draft: bool,
+    /// Passes for which the picture has every pixel of the timeline, however small it is shown (the scopes measure them).
+    #[serde(skip)]
+    pub fine: u32,
     /// Why playback has fewer pixels: what it came to at full size.
     #[serde(skip)]
     pub reached: Option<pn_engine::adaptive::Reached>,
@@ -297,6 +307,7 @@ impl From<WipeGeom> for WipeLine {
 impl Default for State {
     fn default() -> Self {
         State {
+            fine: 0,
             annotate: None,
             synced: false,
             guide: None,
@@ -308,6 +319,9 @@ impl Default for State {
             nodes: Default::default(),
             tiles: Tiles::default(),
             with: Default::default(),
+            beside: vec![],
+            proofed: false,
+            proof: "srgb".into(),
             parts: false,
             lightbox_at: 1,
             channel: Channel::default(),

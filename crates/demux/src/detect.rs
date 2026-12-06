@@ -443,7 +443,22 @@ pub fn detect(c: &Container, path: &Path) -> Detected {
     if o.id == "dlogm" {
         o.reason += "; D-Log M is an approximation: DJI publishes no formula"
     }
-    range(&mut o, best.range, t, &v, prores);
+    // AVC-Intra in MXF (SMPTE RP 2027, by its label): the 13 recordings of it that were measured (Panasonic's P2 cameras, Sony, Avid, Matrox, Omneon, Premiere,
+    // Building4Media) all flag full range in their parameter sets; where their codes say anything it is video range: blacks at 64 (Avid), whites clipped at 940
+    // (Avid, Matrox, Premiere, Building4Media); of the others the lowest thousandth lies at 57 to 125 . What the descriptor says of the
+    // levels is the statement (FFmpeg writes 0 and 1023 for full range, 64 and 940 for video range); where it says none, video range. In a movie the stream
+    // is followed as elsewhere: the recordings of Panasonic and Avid in movies carry no parameter sets, and those that Pounce writes for them say video range
+    match (t.codec == "h264").then(|| t.atom("rp2027")).flatten() {
+        Some(l) if best.range < 0 && l != [1] && v.tags.full_range && v.chroma != 0 => {
+            o.range_hint = 0;
+            if l.is_empty() {
+                o.reason += "; AVC-Intra in MXF without its levels: video range, although its stream is flagged full range (as P2 cameras, Avid and Premiere write it)";
+            } else {
+                o.reason += "; the MXF descriptor says the levels of video range, the stream full range";
+            }
+        }
+        _ => range(&mut o, best.range, t, &v, prores),
+    }
     o.confidence = (o.confidence * 1000.).round() / 1000.;
     o
 }

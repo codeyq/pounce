@@ -1751,7 +1751,7 @@ impl Serialize for KeysSer<'_> {
 impl Serialize for ParamSet {
     fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         let mut alone = vec![];
-        self.links_without_values(|id, l| alone.push((id.to_string(), l.text.clone())));
+        self.links_without_values(|id, _| alone.push(id.to_string()));
         // (a writer believes the number: none closes the object at once)
         let mut m = s.serialize_map(Some(self.vals.len() + alone.len()))?;
         for p in &self.vals {
@@ -1760,12 +1760,16 @@ impl Serialize for ParamSet {
                 struct Linked<'a> {
                     link: &'a str,
                     #[serde(skip_serializing_if = "Option::is_none")]
+                    now: Option<&'a str>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
                     v: Option<ValueSer<'a>>,
                     #[serde(skip_serializing_if = "Option::is_none")]
                     off: Option<ValueSer<'a>>,
                 }
                 let off = self.is_off(&p.id);
-                m.serialize_entry(&*p.id, &Linked { link: &l.text, v: (!off).then_some(ValueSer(p)), off: off.then_some(ValueSer(p)) })?
+                // (what versions before 8 read in `link`, and the expression of now beside it: `older_numbers`)
+                let (link, now) = crate::older_numbers::file_form(self, &p.id, l);
+                m.serialize_entry(&*p.id, &Linked { link: &link, now, v: (!off).then_some(ValueSer(p)), off: off.then_some(ValueSer(p)) })?
             } else if self.is_off(&p.id) {
                 #[derive(Serialize)]
                 struct Off<'a> {
@@ -1776,8 +1780,12 @@ impl Serialize for ParamSet {
                 m.serialize_entry(&*p.id, &ValueSer(p))?
             }
         }
-        for (id, l) in &alone {
-            m.serialize_entry(id, &json!({"link": &**l}))?
+        for id in &alone {
+            let Some(l) = self.link(id) else { continue };
+            match crate::older_numbers::file_form(self, id, l) {
+                (link, Some(now)) => m.serialize_entry(id, &json!({"link": &*link, "now": now}))?,
+                (link, None) => m.serialize_entry(id, &json!({"link": &*link}))?,
+            }
         }
         m.end()
     }
@@ -1962,11 +1970,11 @@ impl<'de> Deserialize<'de> for ParamSet {
                     let (mut raw, mut off) = (m.next_value::<Raw>()?, false);
                     // a link, with the own value beside it
                     let link = match &raw {
-                        Raw::Other(v) => v.get("link").and_then(Value::as_str).map(|l| (l.to_string(), v.get("v").map(Raw::of), v.get("off").is_some())),
+                        Raw::Other(v) => v.get("link").and_then(Value::as_str).map(|l| (l.to_string(), v.get("now").and_then(Value::as_str).map(str::to_string), v.get("v").map(Raw::of), v.get("off").is_some())),
                         _ => None,
                     };
-                    if let Some((text, own, disabled)) = link {
-                        s.keep_link(&id, &text);
+                    if let Some((text, now, own, disabled)) = link {
+                        s.keep_said(&id, crate::older_numbers::read_form(&id, &text, now.as_deref()));
                         match own {
                             Some(x) => raw = x,
                             None if disabled => {}

@@ -1,0 +1,1 @@
+acesMetadataFile.xsd, the .amf files, show_cdls.ccc and showLook.clf are of github.com/aces-aswf/aces-amf (read 2026-12-05), as they are there: schema, examples and valid samples of its tests. Apache License 2.0 (`LICENSE`), Copyright Contributors to the ACES Project. The three other schemas are written for these tests.

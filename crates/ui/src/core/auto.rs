@@ -13,6 +13,9 @@
 //! fling P dx dy                   scroll gesture that rolls out (momentum) by as much again
 //! swipe P left|right|up|down      three fingers
 //! force P                         press harder than a click, release
+//! touch P tap|double|hold         a finger on a display that feels it
+//! touch P drag dx dy              one finger; touch P scroll dx dy, touch P pinch 0.2: two; touch P swipe left|right: three
+//! touch P pen dx dy [from to]     a pen, and how hard it is pressed at the beginning and at the end (0 to 1)
 //! type some text                  text input to the focused editor
 //! set P value                     focus a field, replace its text, Return
 //! key cmd+shift+z
@@ -193,6 +196,71 @@ pub fn steps(ui: &Ui, line: &str) -> Result<Vec<Step>> {
                 ev(Event::Pressure { stage: 0, pressure: 0.0 }),
                 ev(Event::MouseUp { pos: p, button: MouseButton::Left }),
             ]
+        }
+        "touch" => {
+            let kinds = ["tap", "double", "hold", "drag", "scroll", "pinch", "swipe", "pen"];
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            let Some(i) = words.iter().rposition(|w| kinds.contains(w)).filter(|i| *i > 0) else { bail!("touch needs a path and one of {}", kinds.join(", ")) };
+            let (p, kind) = (at(&words[..i].join(" "))?, words[i]);
+            let left = words.get(i + 1).copied().unwrap_or("");
+            let n = if kind == "swipe" { vec![] } else { nums(&words[i + 1..].join(" "))? };
+            let least = match kind {
+                "drag" | "scroll" | "pen" => 2,
+                "pinch" => 1,
+                _ => 0,
+            };
+            ensure!(n.len() >= least && !(least > 0 && n[..least].iter().all(|x| *x == 0.0)), "'{line}': {kind} needs {least} numbers that are not 0");
+            let touch = |id: u64, pos: Vec2, phase: TouchPhase, pressure: Option<f32>| Event::Touch { id, pos, phase, pressure };
+            let one = |e: Vec<Event>, dt: f32| Step { events: e, dt, focus: None, on: None };
+            const N: usize = 8;
+            // fingers from places, moved to others together
+            let go = |from: &[Vec2], to: &dyn Fn(usize, f32) -> Vec2| {
+                let all = |phase: TouchPhase, k: f32| from.iter().enumerate().map(|(i, _)| touch(i as u64 + 1, to(i, k), phase, None)).collect::<Vec<_>>();
+                let mut v = vec![one(all(TouchPhase::Began, 0.0), 1.0 / 60.0)];
+                v.extend((1..=N).map(|i| one(all(TouchPhase::Moved, i as f32 / N as f32), 1.0 / 60.0)));
+                // (it stands still before it goes up: nothing rolls on)
+                v.push(one(vec![], 0.1));
+                v.push(one(all(TouchPhase::Moved, 1.0), 0.1));
+                v.push(one(all(TouchPhase::Ended, 1.0), 1.0 / 60.0));
+                v
+            };
+            let tap = |held: f32| vec![one(vec![touch(1, p, TouchPhase::Began, None)], held), one(vec![touch(1, p, TouchPhase::Ended, None)], 1.0 / 60.0)];
+            match kind {
+                "tap" => tap(0.05),
+                "double" => [tap(0.05), tap(0.05)].concat(),
+                "hold" => {
+                    let mut v = tap(0.05);
+                    v.insert(1, one(vec![], super::touch::HOLD as f32 + 0.05));
+                    v
+                }
+                "drag" => go(&[p], &|_, k| p + vec2(n[0], n[1]) * k),
+                "scroll" => {
+                    let side = [vec2(-20.0, 0.0), vec2(20.0, 0.0)];
+                    go(&side, &|i, k| p + side[i] + vec2(n[0], n[1]) * k)
+                }
+                "pinch" => {
+                    let side = [vec2(-40.0, 0.0), vec2(40.0, 0.0)];
+                    go(&side, &|i, k| p + side[i] * (1.0 + n[0] * k))
+                }
+                "swipe" => {
+                    let d = match left {
+                        "left" => -120.0,
+                        "right" => 120.0,
+                        _ => bail!("swipe left or right, not '{left}'"),
+                    };
+                    let side = [vec2(-30.0, 0.0), vec2(0.0, 0.0), vec2(30.0, 0.0)];
+                    go(&side, &|i, k| p + side[i] + vec2(d, 0.0) * k)
+                }
+                _ => {
+                    let (a, b) = (n.get(2).copied().unwrap_or(1.0), n.get(3).or(n.get(2)).copied().unwrap_or(1.0));
+                    ensure!([a, b].iter().all(|x| (0.0..=1.0).contains(x)), "'{line}': a pen is pressed with 0 to 1");
+                    let pen = |phase, k: f32| one(vec![touch(1, p + vec2(n[0], n[1]) * k, phase, Some(a + (b - a) * k))], 1.0 / 60.0);
+                    let mut v = vec![pen(TouchPhase::Began, 0.0)];
+                    v.extend((1..=2 * N).map(|i| pen(TouchPhase::Moved, i as f32 / (2 * N) as f32)));
+                    v.push(pen(TouchPhase::Ended, 1.0));
+                    v
+                }
+            }
         }
         "type" => vec![ev(Event::Text(rest.into()))],
         "set" => {

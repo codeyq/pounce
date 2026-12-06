@@ -1,6 +1,7 @@
 //! De-esser, de-hum, de-click, de-clip.
 use super::{Fx, FxCtx, Par};
 use crate::dsp::biquad::{Biquad, bell, cascade, rbj};
+use crate::dsp::declip::Declip;
 use crate::dsp::math::{db_fast, lin_fast, one_pole};
 use crate::dsp::{Block, CH, Q};
 use crate::live::LiveSet;
@@ -303,6 +304,10 @@ const ORDER: usize = 24;
 /// Frames per hop and context on either side at 48 kHz.
 const HOP: usize = 2048;
 const PAD: usize = 1024;
+/// For what is as long as a half wave of a voice, and passes over it: prediction out of what was restored before (Janssen, Veldhuis, Vries, IEEE Trans.
+/// ASSP-34, 1986).
+const DEEP: usize = 40;
+const PASSES: usize = 4;
 /// Linear prediction of windowed samples: `K` is `N` + 1 coefficients, the first one is 1. None: there is nothing to predict.
 fn predictor<const N: usize, const K: usize>(x: &[f32]) -> Option<[f64; K]> {
     let n = x.len();
@@ -607,26 +612,16 @@ impl Fx for DeClickFx {
 }
 
 // ------------------------------------------------------------------ de-clip
-/// More than for clicks: what is missing is as long as a half wave of a voice.
-const DEEP: usize = 40;
-/// Passes over a window: prediction out of what was restored before (Janssen, Veldhuis, Vries, IEEE Trans. ASSP-34, 1986).
-const PASSES: usize = 4;
-/// Rows of the interpolation at 48 kHz: the longest run that is restored.
-const LONGEST: usize = 512;
-/// Runs of samples that stand at the limit of the recording are made anew: the predictor fills them between what is around them, never below the limit that they hit.
+/// Runs of samples that stand at the limit of the recording are made anew (`dsp::declip`), never below the limit that they hit.
 pub(super) struct DeClipFx {
     hop: usize,
     pad: usize,
-    win: usize,
     x: [Vec<f32>; CH],
     out: [Vec<f32>; CH],
     fill: usize,
-    window: Vec<f32>,
-    scratch: Vec<f32>,
-    work: Vec<f32>,
-    runs: Vec<(usize, usize)>,
-    band: Vec<[f64; DEEP + 1]>,
-    rhs: Vec<f64>,
+    work: Declip,
+    /// What belongs to the last run of a hop and lies behind its end: a run is made by one window.
+    rest: [Vec<f32>; CH],
     p: [Par; 3],
     restored: f32,
 }
@@ -634,71 +629,37 @@ impl DeClipFx {
     pub fn create(rate: f64, s: &'static ParamSchema, _: &ParamSet) -> Box<dyn Fx> {
         let p = |id: &str, d: f32| Par::new(s, id, d);
         let scale = ((rate / 50000.0).ceil() as usize).next_power_of_two();
-        let (hop, pad) = (HOP * scale, PAD * scale);
+        let (hop, pad) = (HOP / 2 * scale, PAD / 2 * scale);
         let win = hop + 2 * pad;
         Box::new(DeClipFx {
             hop,
             pad,
-            win,
             x: [vec![0.0; win], vec![0.0; win]],
             out: [vec![0.0; hop], vec![0.0; hop]],
             fill: 0,
-            window: (0..win).map(|i| crate::dsp::math::hann(i, win) as f32).collect(),
-            scratch: vec![0.0; win],
-            work: vec![0.0; win],
-            runs: Vec::with_capacity(win / 2),
-            band: vec![[0.0; DEEP + 1]; LONGEST * scale],
-            rhs: vec![0.0; LONGEST * scale],
+            work: Declip::new(win),
+            rest: [Vec::with_capacity(pad), Vec::with_capacity(pad)],
             p: [p("threshold", -0.5), p("amount", 100.0), p("listen", 0.0)],
             restored: 0.0,
         })
     }
-    /// Restores channel `c` into `work`; the number of samples.
+    /// The hop of channel `c` into `work`; the number of samples that were made anew.
     fn restore(&mut self, c: usize, limit: f32) -> usize {
-        let n = self.win;
-        let x = &self.x[c];
-        self.work.copy_from_slice(x);
-        self.runs.clear();
-        let mut i = DEEP;
-        while i < n - DEEP {
-            if x[i].abs() < limit {
-                i += 1;
-                continue;
-            }
-            let (s, up) = (i, x[i] > 0.0);
-            while i < n - DEEP && x[i].abs() >= limit && (x[i] > 0.0) == up {
-                i += 1;
-            }
-            if i - s <= self.band.len() {
-                self.runs.push((s, i));
-            }
+        let (x, pad, end) = (&self.x[c], self.pad, self.pad + self.hop);
+        let cut = |v: f32| v.abs() >= limit;
+        let y = &mut self.work.y;
+        y.copy_from_slice(x);
+        let before = self.rest[c].len();
+        let n = if x[pad + before..end].iter().any(|v| cut(*v)) { self.work.restore(x, limit) } else { 0 };
+        let y = &mut self.work.y;
+        y[pad..pad + before].copy_from_slice(&self.rest[c]);
+        self.rest[c].clear();
+        if cut(x[end - 1]) && before < self.hop {
+            let up = x[end - 1] > 0.0;
+            let n = x[end..].iter().take_while(|v| cut(**v) && (**v > 0.0) == up).count();
+            self.rest[c].extend_from_slice(&y[end..end + n]);
         }
-        if self.runs.is_empty() {
-            return 0;
-        }
-        let mut done = 0;
-        for pass in 0..PASSES {
-            for (v, (w, x)) in self.scratch.iter_mut().zip(self.window.iter().zip(&self.work)) {
-                *v = w * x;
-            }
-            let Some(a) = predictor::<DEEP, { DEEP + 1 }>(&self.scratch) else { return 0 };
-            let bc = normal(&a);
-            for (s, t) in &self.runs {
-                if !interpolate::<DEEP, { DEEP + 1 }>(&self.work, *s, *t, &bc, &mut self.band, &mut self.rhs) {
-                    continue;
-                }
-                for r in 0..t - s {
-                    let was = x[s + r];
-                    // (it went at least as far as the limit, to the same side)
-                    let v = (self.rhs[r] as f32 * was.signum()).clamp(was.abs(), 8.0 * was.abs());
-                    self.work[s + r] = v * was.signum();
-                }
-                if pass == 0 {
-                    done += t - s;
-                }
-            }
-        }
-        done
+        n
     }
 }
 impl Fx for DeClipFx {
@@ -706,10 +667,11 @@ impl Fx for DeClipFx {
         self.hop + self.pad
     }
     fn settle(&self, _: &LiveSet) -> usize {
-        2 * self.win
+        3 * self.work.y.len()
     }
     fn reset(&mut self, c: &FxCtx) {
         self.x.iter_mut().chain(&mut self.out).for_each(|v| v.fill(0.0));
+        self.rest.iter_mut().for_each(Vec::clear);
         self.fill = (c.sample + self.latency() as i64).rem_euclid(self.hop as i64) as usize;
         self.restored = 0.0;
     }
@@ -728,11 +690,18 @@ impl Fx for DeClipFx {
         let [threshold, amount, listen] = &self.p;
         let (limit, amount, listen) = (crate::dsp::math::lin(threshold.get(c.p)), amount.frac(c.p), listen.on(c.p));
         let mut n = 0;
+        // (a voice is the same on both channels as a rule: it is restored once)
+        let alike = self.x[0] == self.x[1] && self.rest[0] == self.rest[1];
         for ch in 0..CH {
-            n += self.restore(ch, limit);
+            if ch == 0 || !alike {
+                n += self.restore(ch, limit);
+            } else {
+                let [a, b] = &mut self.rest;
+                b.clone_from(a);
+            }
             for j in 0..hop {
                 let was = self.x[ch][pad + j];
-                let new = was + (self.work[pad + j] - was) * amount;
+                let new = was + (self.work.y[pad + j] - was) * amount;
                 self.out[ch][j] = if listen { was - new } else { new };
             }
             self.x[ch].copy_within(hop.., 0);

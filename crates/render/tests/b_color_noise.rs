@@ -204,3 +204,61 @@ fn at_rest_six_decibels_and_no_ghosts_of_bars() {
         assert!(psnr(&got, &truth) > psnr(&plain, &truth));
     }
 }
+/// color-nr-ml, the same bars: the network drags nothing along either, and is nearer to them than both of the others by one strength.
+#[test]
+fn the_network_leaves_no_ghosts_of_bars() {
+    for step in [3i64, 9, 14] {
+        let bars = |i: i64| Pic::from_fn(W, H, |_, _, x, y| {
+            let v = if y < 40 || y > 320 { 0.35 } else if (x as i64 - i * step).rem_euclid(48) < 24 { 0.7 } else { 0.15 };
+            [v, v, v, 1.0]
+        });
+        let run: Vec<FrameRef> = (0..7).map(|i| frame_idx(&noisy(&bars(i), 60 + i as u32, 0.03), i)).collect();
+        let truth = bars(3);
+        let columns = |p: &Pic| -> Vec<f64> { (0..W).map(|x| (60..300).map(|y| p.at(x, y)[1] as f64).sum::<f64>() / 240.0).collect() };
+        let (plain, both, net) = (reduced(&run, &json!({}), 3), reduced(&run, &json!({"nr_ml": 100}), 3), reduced(&run, &json!({"nr_net": 100}), 3));
+        let (a, b, w) = (columns(&plain), columns(&net), columns(&truth));
+        let worst = (80..W - 80).map(|x| (b[x] - w[x]).abs() - (a[x] - w[x]).abs()).fold(0.0, f64::max);
+        println!("{step} px a frame: {worst:.4} beside the bars; {:.2} dB, both {:.2}, the network {:.2}", psnr(&plain, &truth), psnr(&both, &truth), psnr(&net, &truth));
+        assert!(worst < 0.02, "{step}: {worst} is dragged along");
+        assert!(psnr(&net, &truth) > psnr(&both, &truth) - 0.3);
+    }
+}
+/// color-nr-temporal, motion range: a thing that goes far from frame to frame is cleaned as far as motion is looked for, and the farther the larger the range; what
+/// nobody has set is the middle one, bit for bit.
+#[test]
+fn a_larger_range_cleans_what_goes_farther() {
+    const SIDE: f32 = 36.0;
+    let at = |step: f32, i: i64| 250.0 + step * (i as f32 - 3.0);
+    let pic = |step: f32, i: i64| {
+        Pic::from_fn(W, H, |_, _, x, y| {
+            let (u, v) = (x as f32 + 0.5 - at(step, i), y as f32 + 0.5 - 180.0);
+            let m = ((SIDE / 2.0 - u.abs()) + 0.5).clamp(0.0, 1.0) * ((SIDE / 2.0 - v.abs()) + 0.5).clamp(0.0, 1.0);
+            let t = 0.15 + 0.6 * ((u * 0.5).sin() * (v * 0.37).cos() * 0.5 + 0.5);
+            let g = 0.3 + 0.25 * fbm(x as f32 * 0.02, y as f32 * 0.02, 4, 5);
+            let c = mix3([g, g * 0.95, g * 0.9], [t, 0.2 + 0.4 * t, 0.1], m);
+            [c[0], c[1], c[2], 1.0]
+        })
+    };
+    let part = |p: &Pic, step: f32| p.crop((at(step, 3) - SIDE / 2.0) as usize + 4, 166, SIDE as usize - 8, 28);
+    let gain = |step: f32, range: Option<&str>| -> f64 {
+        let shot: Vec<FrameRef> = (0..7).map(|i| frame_idx(&noisy(&pic(step, i), 90 + i as u32, 0.03), i)).collect();
+        let mut v = json!({"nr_frames": 2, "nr_t_luma": 70, "nr_t_chroma": 70});
+        let (was, truth) = (reduced(&shot, &json!({}), 3), pic(step, 3));
+        if let Some(r) = range {
+            v["nr_range"] = json!(r)
+        }
+        psnr(&part(&reduced(&shot, &v, 3), step), &part(&truth, step)) - psnr(&part(&was, step), &part(&truth, step))
+    };
+    // (pixels a frame, of a picture 640 wide)
+    let of = |r| { let g = [6.0f32, 36.0, 48.0].map(|s| gain(s, Some(r))); println!("{r}: {g:.1?} dB"); g };
+    let (s, m, l) = (of("small"), of("medium"), of("large"));
+    assert!(s[0] > 5.0 && m[0] > 5.0 && l[0] > 5.0, "what goes slowly: {s:?} {m:?} {l:?}");
+    assert!(s[1] < 1.5 && m[1] > 3.0 && l[1] > 3.0, "small looks near by alone: {s:?} {m:?} {l:?}");
+    assert!(m[2] < 2.0 && l[2] > 4.0, "large looks the farthest: {m:?} {l:?}");
+    // what projects have: the middle one
+    let shot: Vec<FrameRef> = (0..7).map(|i| frame_idx(&noisy(&pic(24.0, i), 90 + i as u32, 0.03), i)).collect();
+    let v = json!({"nr_frames": 2, "nr_t_luma": 70, "nr_t_chroma": 70});
+    let mut w = v.clone();
+    w["nr_range"] = json!("medium");
+    assert_eq!(max_diff(&reduced(&shot, &v, 3), &reduced(&shot, &w, 3)), 0.0);
+}

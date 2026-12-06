@@ -73,7 +73,7 @@ impl Win {
         self.files.events()
     }
     fn open(&self, f: &Path) -> Vec<Work> {
-        self.go(Then::Open { path: f.into(), any_version: false }).into_iter().find_map(|e| if let FileEvent::Unsaved(v) = e { Some(v) } else { None }).unwrap_or_default()
+        self.go(Then::Open { path: f.into(), any_version: false, recovery: None }).into_iter().find_map(|e| if let FileEvent::Unsaved(v) = e { Some(v) } else { None }).unwrap_or_default()
     }
     /// And until it is in the journal.
     fn edit(&mut self, text: &str) -> PathBuf {
@@ -344,7 +344,7 @@ fn what_is_left_is_kept_to_its_last_edit() {
         w.go(Then::New("untitled".into()));
         let text = format!("untitled {n}");
         edit(w.doc(), "person", &text);
-        w.go(Then::Open { path: f.clone(), any_version: false });
+        w.go(Then::Open { path: f.clone(), any_version: false, recovery: None });
         assert!(texts(&unsaved::all()).contains_key(&text), "{text}");
         let there = unsaved::all().len();
         // not wanted: gone to the place of what is thrown away, also when it was not in the journal yet
@@ -354,7 +354,7 @@ fn what_is_left_is_kept_to_its_last_edit() {
         if n % 2 == 0 {
             w.kept(&text);
         }
-        w.files.leave(Then::Open { path: f.clone(), any_version: false }, false, true);
+        w.files.leave(Then::Open { path: f.clone(), any_version: false, recovery: None }, false, true);
         assert!(w.files.flush(LIMIT));
         assert!(!texts(&unsaved::all()).contains_key(&text), "{text}");
         assert!(std::fs::read_dir(support_dir().join("Removed")).unwrap().flatten().any(|e| note(&e.path()) == text), "{text}: to its last edit");
@@ -414,7 +414,7 @@ fn what_is_kept_is_a_copy() {
     let backup = saves_of(&f).join("1.pounce");
     let bytes = std::fs::read(&backup).unwrap();
     assert_eq!(note(&backup), "saved 2");
-    let e = w.go(Then::Open { path: backup.clone(), any_version: false });
+    let e = w.go(Then::Open { path: backup.clone(), any_version: false, recovery: None });
     assert!(e.iter().any(|e| matches!(e, FileEvent::Copied(n) if n == "film.pounce")), "{e:?}");
     assert!(w.doc().path().is_none() && w.doc().snapshot().notes == "saved 2" && files::left_behind().is_empty());
     w.save();
@@ -552,7 +552,7 @@ fn a_window_and_agents_at_random() {
                 ("open" | "new", Some(w), _) => {
                     let t = now(w.doc());
                     let opened = w.doc().opened();
-                    w.go(if op == "open" { Then::Open { path: f, any_version: false } } else { Then::New("untitled".into()) });
+                    w.go(if op == "open" { Then::Open { path: f, any_version: false, recovery: None } } else { Then::New("untitled".into()) });
                     if w.doc().opened() > opened {
                         out.extend(t);
                     }
@@ -564,7 +564,7 @@ fn a_window_and_agents_at_random() {
                 }
                 ("thrown away", Some(w), _) => {
                     let (t, opened) = (now(w.doc()), w.doc().opened());
-                    w.files.leave(Then::Open { path: f, any_version: false }, false, true);
+                    w.files.leave(Then::Open { path: f, any_version: false, recovery: None }, false, true);
                     assert!(w.files.flush(LIMIT));
                     if w.doc().opened() > opened {
                         words.extend(t);

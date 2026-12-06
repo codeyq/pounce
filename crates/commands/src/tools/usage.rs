@@ -41,7 +41,27 @@ pub(super) fn duplicates(p: &Project) -> Vec<Vec<Id>> {
         let key = if m.info.fingerprint != 0 { format!("{:x}-{}", m.info.fingerprint, m.info.file_size) } else { m.path.clone() };
         by.entry(key).or_default().push(m.id);
     }
-    let mut v: Vec<Vec<Id>> = by.into_values().filter(|v| v.len() > 1).collect();
+    // (a photo that is developed otherwise is a second copy: it was made to be another one)
+    let looks = pn_model::edit::PhotoLooks::new(p);
+    let mut v: Vec<Vec<Id>> = vec![];
+    for g in by.into_values().filter(|v| v.len() > 1) {
+        let mut parts: Vec<(Option<pn_model::edit::PhotoLook>, Vec<Id>)> = vec![];
+        let mut plain = vec![];
+        for i in g {
+            match looks.get(i) {
+                None => plain.push(i),
+                Some(l) => match parts.iter_mut().find(|x| x.0.as_ref().is_some_and(|o| o.is(&l))) {
+                    Some(x) => x.1.push(i),
+                    None => parts.push((Some(l), vec![i])),
+                },
+            }
+        }
+        match parts.first_mut() {
+            Some(x) => x.1.extend(plain),
+            None => parts.push((None, plain)),
+        }
+        v.extend(parts.into_iter().map(|x| x.1).filter(|x| x.len() > 1))
+    }
     for g in &mut v {
         g.sort_by_key(|i| (std::cmp::Reverse(used.get(i).map_or(0, |u| u.clips)), *i));
     }
@@ -110,12 +130,14 @@ fn usage(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let ids = ids_or_all(&p, a)?;
             ensure!(ids.len() > 1, "'ids' needs two items or more; the first one stays");
             let first = p.media[&ids[0]].clone();
+            let looks = pn_model::edit::PhotoLooks::new(&p);
             for i in &ids[1..] {
                 let m = &p.media[i];
                 let same = if m.info.fingerprint != 0 { (m.info.fingerprint, m.info.file_size) == (first.info.fingerprint, first.info.file_size) } else { m.path == first.path };
                 ensure!(same, "{} and {} are not the same recording", m.name, first.name);
                 let alike = (m.limit, m.range_override, m.exposure, (m.channel_mode, &m.channel_order), &m.color_space_override, &m.pipeline, &m.decode) == (first.limit, first.range_override, first.exposure, (first.channel_mode, &first.channel_order), &first.color_space_override, &first.pipeline, &first.decode);
                 ensure!(alike, "{} and {} are used differently (colour, range, channels); make them alike first", m.name, first.name);
+                ensure!(looks.get(m.id).zip(looks.get(first.id)).is_none_or(|(a, b)| a.is(&b)), "{} and {} are developed differently: they are copies of one photo", m.name, first.name);
             }
             let n = p.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).filter(|c| media_of(&p, c).iter().any(|m| ids[1..].contains(m))).count();
             let (_, info) = app.mutate(a, "Unite media", |p| {

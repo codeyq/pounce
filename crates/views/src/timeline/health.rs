@@ -15,7 +15,7 @@ pub struct Health {
 impl Health {
     /// Once per painting.
     pub fn begin(&mut self, e: &Engine, p: &ProjectRef, now: f64) {
-        let key = (e.health_rev(), Arc::as_ptr(p) as usize);
+        let key = (e.health_rev(), crate::number::number(p));
         if (self.rev, self.project) != key || now - self.made > 2.0 {
             self.map.clear();
             (self.rev, self.project, self.made) = (key.0, key.1, now);
@@ -26,7 +26,7 @@ impl Health {
         if c.kind != ClipKind::Media {
             return None;
         }
-        let key = Arc::as_ptr(c) as usize;
+        let key = crate::number::number(c);
         match self.map.get(&c.id) {
             Some((at, h)) if *at == key => h.clone(),
             _ => {

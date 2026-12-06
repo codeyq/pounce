@@ -168,6 +168,58 @@ pub struct FrameStats {
     pub frames: u64,
 }
 
+/// What somebody picked of the photo library of the system: copies of it in a folder of their own, gone with the last of these.
+#[derive(Clone, Debug, Default)]
+pub struct Picked {
+    pub files: Vec<PathBuf>,
+    /// What could not be read, and why.
+    pub failed: Vec<String>,
+    folder: Option<std::sync::Arc<Folder>>,
+}
+#[derive(Debug)]
+struct Folder {
+    path: PathBuf,
+    inside: PathBuf,
+    files: parking_lot::Mutex<Vec<PathBuf>>,
+}
+impl Drop for Folder {
+    /// What was copied into it, and the folders when there is nothing else in them.
+    fn drop(&mut self) {
+        self.files.get_mut().iter().for_each(|f| drop(std::fs::remove_file(f)));
+        for d in [&self.inside, &self.path] {
+            let _ = std::fs::remove_dir(d);
+        }
+    }
+}
+impl Picked {
+    /// With a new folder for what comes.
+    pub fn new() -> pn_base::Result<Picked> {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let path = std::env::temp_dir().join(format!("pounce-photos-{}-{t:x}-{n}", std::process::id()));
+        std::fs::create_dir(&path)?;
+        // (copies lie in a folder that is called as this one is, and whoever looks for them reads its name)
+        let inside = path.join(crate::i18n::pick("Photo library", "照片图库"));
+        pn_base::ground::folder(&inside)?;
+        Ok(Picked { folder: Some(std::sync::Arc::new(Folder { path, inside, files: Default::default() })), ..Default::default() })
+    }
+    /// Takes a file along under a name of its own: the one that it is called by, with a number where there is one already.
+    pub fn take(&mut self, from: &Path, name: &str) -> pn_base::Result<()> {
+        let f = self.folder.clone().ok_or_else(|| pn_base::anyhow!("no folder"))?;
+        let name: String = name.chars().map(|c| if matches!(c, '/' | ':' | '\0') { '-' } else { c }).collect();
+        let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
+        let dot = if ext.is_empty() { "" } else { "." };
+        let to = (1..).map(|i| f.inside.join(if i == 1 { format!("{stem}{dot}{ext}") } else { format!("{stem} {i}{dot}{ext}") })).find(|p| !p.exists()).unwrap_or_default();
+        // (what the system gives is gone when it is not taken now; on the same disk that is a rename)
+        if std::fs::rename(from, &to).is_err() {
+            std::fs::copy(from, &to)?;
+        }
+        f.files.lock().push(to.clone());
+        self.files.push(to);
+        Ok(())
+    }
+}
 pub trait Platform {
     fn clipboard_text(&mut self) -> Option<String>;
     fn set_clipboard_text(&mut self, s: &str);
@@ -180,6 +232,10 @@ pub trait Platform {
     }
     fn open_panel(&mut self, o: OpenPanel) -> Ticket<Vec<PathBuf>>;
     fn save_panel(&mut self, o: SavePanel) -> Ticket<Option<PathBuf>>;
+    /// The picker of the photo library of the system: the person sees it, and Pounce only what they choose.
+    fn pick_photos(&mut self) -> Ticket<Picked> {
+        Ticket::ready(Picked::default())
+    }
     /// Index of the chosen button.
     fn alert(&mut self, a: Alert) -> Ticket<usize>;
     /// Eyedropper anywhere on screen (sRGB).
@@ -191,7 +247,11 @@ pub trait Platform {
     fn dock_progress(&mut self, _p: Option<f32>) {}
     fn dock_badge(&mut self, _s: &str) {}
     fn open_url(&mut self, _url: &str) {}
+    /// Files of text, in the editor of text of this Mac, whatever their names end with.
+    fn open_text(&mut self, _files: &[PathBuf]) {}
     fn reveal(&mut self, _p: &Path) {}
+    /// The system's print panel for a PDF. (Only a person's press opens it.)
+    fn print(&mut self, _pdf: &Path) {}
     fn beep(&mut self) {}
     /// Start dragging files out of the app (during a mouse drag).
     fn drag_files(&mut self, _paths: &[PathBuf]) {}
@@ -211,6 +271,12 @@ pub trait Platform {
     fn increased_contrast(&self) -> bool {
         false
     }
+    /// The system is dark on light.
+    fn light(&self) -> bool {
+        false
+    }
+    /// What the system draws itself (menus, questions, the buttons of the window) is dark on light.
+    fn set_light(&mut self, _on: bool) {}
     fn set_title(&mut self, _t: &str, _edited: bool) {}
     fn set_edr(&mut self, _on: bool) {}
     /// Current EDR headroom of the display (1 = SDR).
@@ -244,6 +310,8 @@ pub trait Platform {
     fn displays(&self) -> Vec<super::Display> {
         vec![]
     }
+    /// A display goes at a multiple of this rate for as long as this program runs; None: as it was before.
+    fn match_rate(&mut self, _id: u32, _rate: Option<f64>) {}
     /// What a display makes of its codes, by its profile. None: it is not known.
     fn display_codes(&self, _id: u32) -> Option<std::sync::Arc<pn_gpu::DisplayCodes>> {
         None
@@ -251,6 +319,8 @@ pub trait Platform {
     fn quit(&mut self) {}
     /// Work goes on although nothing is being shown: the system keeps the process (and with `awake` the Mac) going.
     fn busy(&mut self, _on: bool, _awake: bool) {}
+    /// Displays stay on although nobody touches the Mac: for a `film` that is watched (while a window can be seen), and for a screen that is recorded.
+    fn stay_lit(&mut self, _film: bool, _recorded: bool) {}
     fn as_any(&mut self) -> &mut dyn std::any::Any;
 }
 
@@ -263,6 +333,8 @@ pub struct HeadlessPlatform {
     /// The check boxes of open panels; where there is no answer they stay as they were.
     pub choice_answers: VecDeque<bool>,
     pub save_answers: VecDeque<Option<PathBuf>>,
+    /// Stand-ins for what is picked of the photo library.
+    pub photo_answers: VecDeque<Picked>,
     pub alert_answers: VecDeque<usize>,
     pub color_answers: VecDeque<Option<Color>>,
     /// Log of everything requested.
@@ -270,6 +342,9 @@ pub struct HeadlessPlatform {
     pub full_keyboard: bool,
     pub reduced_motion: bool,
     pub contrast: bool,
+    /// The system is dark on light; what it draws itself is.
+    pub light: bool,
+    pub drawn_light: bool,
     pub inset: f32,
     pub displays: Vec<super::Display>,
     /// Displays whose profile is known, by their number.
@@ -278,6 +353,8 @@ pub struct HeadlessPlatform {
     pub windows: Vec<HeadlessWindow>,
     /// Windows that asked for extended range.
     pub edr: BTreeSet<super::WindowId>,
+    /// What displays stay on for: a film that is watched, a screen that is recorded.
+    pub lit: (bool, bool),
     current: super::WindowId,
     opened: u8,
 }
@@ -317,9 +394,16 @@ impl Platform for HeadlessPlatform {
         }
         Ticket::ready(self.open_answers.pop_front().unwrap_or_default())
     }
+    fn print(&mut self, pdf: &Path) {
+        self.log.push(format!("print {}", pn_base::file_name(&pdf.to_string_lossy())))
+    }
     fn save_panel(&mut self, o: SavePanel) -> Ticket<Option<PathBuf>> {
         self.log.push(format!("save_panel {}", o.name));
         Ticket::ready(self.save_answers.pop_front().flatten())
+    }
+    fn pick_photos(&mut self) -> Ticket<Picked> {
+        self.log.push("pick_photos".into());
+        Ticket::ready(self.photo_answers.pop_front().unwrap_or_default())
     }
     fn alert(&mut self, a: Alert) -> Ticket<usize> {
         self.log.push(format!("alert {}", a.title));
@@ -336,6 +420,9 @@ impl Platform for HeadlessPlatform {
     }
     fn open_url(&mut self, u: &str) {
         self.log.push(format!("open_url {u}"))
+    }
+    fn open_text(&mut self, files: &[PathBuf]) {
+        self.log.push(format!("open_text {}", files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(" ")))
     }
     fn reveal(&mut self, p: &Path) {
         self.log.push(format!("reveal {}", p.display()))
@@ -354,6 +441,12 @@ impl Platform for HeadlessPlatform {
     }
     fn increased_contrast(&self) -> bool {
         self.contrast
+    }
+    fn light(&self) -> bool {
+        self.light
+    }
+    fn set_light(&mut self, on: bool) {
+        self.drawn_light = on
     }
     fn titlebar_inset(&self) -> f32 {
         self.inset
@@ -398,8 +491,17 @@ impl Platform for HeadlessPlatform {
     fn displays(&self) -> Vec<super::Display> {
         self.displays.clone()
     }
+    fn match_rate(&mut self, id: u32, rate: Option<f64>) {
+        self.log.push(match rate {
+            Some(r) => format!("rate {id} {}", (r * 1000.0).round() as i64),
+            None => format!("rate {id} as it was"),
+        })
+    }
     fn display_codes(&self, id: u32) -> Option<std::sync::Arc<pn_gpu::DisplayCodes>> {
         self.codes.get(&id).cloned()
+    }
+    fn stay_lit(&mut self, film: bool, recorded: bool) {
+        self.lit = (film, recorded)
     }
     fn set_edr(&mut self, on: bool) {
         if on {

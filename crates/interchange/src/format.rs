@@ -26,6 +26,12 @@ pub enum Format {
     ClipCsv,
     ShotCsv,
     Ale,
+    Imsc,
+    #[serde(rename = "ebutt")]
+    EbuTt,
+    #[serde(rename = "ebuttd")]
+    EbuTtD,
+    Scc,
 }
 /// What a document is about.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
@@ -60,7 +66,7 @@ const fn info(
     FormatInfo { format, id, en, zh, exts, class, import, export }
 }
 use Class::*;
-pub const FORMATS: [FormatInfo; 21] = [
+pub const FORMATS: [FormatInfo; 25] = [
     info(Format::Otio, "otio", "OpenTimelineIO", "OpenTimelineIO", &["otio"], Timeline, true, true),
     info(Format::Otioz, "otioz", "OpenTimelineIO bundle (zip)", "OpenTimelineIO 打包文件", &["otioz"], Timeline, true, true),
     info(Format::Otiod, "otiod", "OpenTimelineIO bundle (folder)", "OpenTimelineIO 文件夹", &["otiod"], Timeline, true, true),
@@ -74,9 +80,13 @@ pub const FORMATS: [FormatInfo; 21] = [
     info(Format::Ass, "ass", "Advanced SubStation Alpha", "ASS 字幕", &["ass", "ssa"], Subtitles, true, true),
     info(Format::Ttml, "ttml", "TTML", "TTML 字幕", &["ttml", "dfxp"], Subtitles, true, true),
     info(Format::Itt, "itt", "iTunes Timed Text", "iTT 字幕", &["itt"], Subtitles, true, true),
+    info(Format::Imsc, "imsc", "IMSC 1.1", "IMSC 1.1 字幕", &["ttml", "imsc"], Subtitles, true, true),
+    info(Format::EbuTt, "ebutt", "EBU-TT", "EBU-TT 字幕", &["xml", "ebutt"], Subtitles, true, true),
+    info(Format::EbuTtD, "ebuttd", "EBU-TT-D", "EBU-TT-D 字幕", &["xml", "ebuttd"], Subtitles, true, true),
+    info(Format::Scc, "scc", "Scenarist closed captions", "SCC 隐藏字幕", &["scc"], Subtitles, true, true),
     info(Format::Sbv, "sbv", "SubViewer (YouTube)", "SBV 字幕", &["sbv"], Subtitles, true, true),
     info(Format::Lrc, "lrc", "LRC lyrics", "LRC 歌词", &["lrc"], Subtitles, true, true),
-    info(Format::Stl, "stl", "EBU STL", "EBU STL 字幕", &["stl"], Subtitles, true, false),
+    info(Format::Stl, "stl", "EBU STL", "EBU STL 字幕", &["stl"], Subtitles, true, true),
     info(Format::Text, "text", "Plain text", "纯文本", &["txt"], Subtitles, false, true),
     info(Format::MarkerCsv, "marker_csv", "Marker list", "标记列表", &["csv", "tsv"], Markers, true, true),
     info(Format::ClipCsv, "clip_csv", "Clip list", "片段列表", &["csv", "tsv"], Timeline, true, true),
@@ -134,6 +144,9 @@ fn sniff(bytes: &[u8]) -> Option<Format> {
             "tt" => Some(Format::Ttml),
             _ => None,
         };
+    }
+    if head.starts_with("Scenarist_SCC") {
+        return Some(Format::Scc);
     }
     if head.starts_with("WEBVTT") {
         return Some(Format::Vtt);

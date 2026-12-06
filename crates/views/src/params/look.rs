@@ -84,9 +84,45 @@ pub enum Pick {
 #[derive(Clone, Debug)]
 pub struct Look {
     pub desc: ParamDesc<'static>,
-    /// Shown value = stored value × k.
+    /// Shown value = spoken value × k (percent, frames): the unit says it.
     pub k: f32,
+    /// The number of commands of a kept one (G-52a): what the file keeps may be another.
+    pub said: pn_model::spoken::Spoken,
     pub pick: Pick,
+}
+impl Look {
+    pub fn factor(&self) -> Factor {
+        Factor { k: self.k, said: self.said }
+    }
+}
+/// How a kept number is shown: as it is spoken (`pn_model::spoken`, the number of commands and MCP), times a factor that its unit says (percent,
+/// frames). One number for a person and an agent (G-52a): what a row shows, divided by `k`, is what a command takes.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Factor {
+    pub k: f32,
+    pub said: pn_model::spoken::Spoken,
+}
+impl Factor {
+    pub const ONE: Factor = Factor { k: 1.0, said: pn_model::spoken::Spoken::SAME };
+    pub fn of(k: f32) -> Factor {
+        Factor { k, said: pn_model::spoken::Spoken::SAME }
+    }
+    /// The shown number of a kept one.
+    pub fn show(self, x: f32) -> f32 {
+        self.said.show32(x) * self.k
+    }
+    /// The number that commands take, of a shown one.
+    pub fn spoken(self, x: f32) -> f32 {
+        x / self.k
+    }
+    /// The kept number of a shown one.
+    pub fn kept(self, x: f32) -> f32 {
+        self.said.keep32(x / self.k)
+    }
+    /// A step of a kept number (a handle of a key), shown.
+    pub fn step(self, d: f32) -> f32 {
+        self.said.step_shown(d as f64) as f32 * self.k
+    }
 }
 /// Presentations of all parameters of a schema, in schema order.
 pub fn looks(schema: &'static ParamSchema) -> Rc<Vec<Look>> {
@@ -143,12 +179,15 @@ fn make(schema: &'static ParamSchema, d: &'static ParamDef) -> Look {
     let own = schema.category == "object";
     // the size of a window is stored as half of what it covers
     let k = if (schema.id, d.id) == ("window", "size") { 200.0 } else { factor(schema.id, d) };
+    // (its range and default as they are spoken)
+    let said = pn_model::spoken::of(schema.id, d.id);
+    let r = pn_model::spoken::def(schema.id, d);
     let mut p = ParamDesc::new(d.id, param_name(d), kind);
-    p.def = d.def.map(|x| x * k);
-    p.min = d.min * k;
-    p.max = d.max * k;
-    p.smin = d.smin * k;
-    p.smax = d.smax * k;
+    p.def = r.def.map(|x| x * k);
+    p.min = r.min * k;
+    p.max = r.max * k;
+    p.smin = r.smin * k;
+    p.smax = r.smax * k;
     p.unit = if k >= 100.0 { "%" } else { unit(d.unit) };
     p.auto = match (schema.id, d.id) {
         ("track", "height") | ("node", "pivot") => Some(0.0),
@@ -173,7 +212,7 @@ fn make(schema: &'static ParamSchema, d: &'static ParamDef) -> Look {
         _ if d.ty == ParamType::Vec4 && matches!(d.group, "wheels" | "log" | "hdr" | "qualifier") => Some(3),
         _ => None,
     };
-    Look { desc: p, k, pick }
+    Look { desc: p, k, said, pick }
 }
 /// Fractions of one are shown in percent.
 fn factor(schema: &str, d: &ParamDef) -> f32 {
@@ -296,6 +335,7 @@ fn pick_of(schema: &str, d: &ParamDef) -> Pick {
         ("project" | "timeline", "rate") => Pick::Rates,
         ("track_audio", "duck_source") => Pick::Tracks,
         ("track_audio", "gate_key" | "comp_key") => Pick::Keys,
+        (k, pn_model::duck::FX_KEY) if pn_model::plugins::hosted(k) => Pick::Keys,
         ("matte_wipe", "media") | ("node", "matte") => Pick::Pictures,
         (k, pn_model::plugins::SECOND) if k.starts_with(pn_model::plugins::OFX) => Pick::Pictures,
         ("convolution", "ir") => Pick::Responses,
@@ -500,6 +540,7 @@ const OF_PARAM: &[(&str, &str, &str, &str)] = &[
     ("gamut_limit", "p3", "P3", "P3"),
     ("gamut_limit", "rec709", "Rec.709", "Rec.709"),
     ("dynamic_hdr", "file", "Of a file", "来自文件"),
+    ("dynamic_hdr", "dv84", "Dolby Vision 8.4", "杜比视界 8.4"),
     ("broadcast_safe", "none", "Off", "关"),
     ("broadcast_safe", "nominal", "Nominal (0 to 100 %)", "标称（0 至 100%）"),
     ("broadcast_safe", "preferred", "Preferred (-5 to 105 %)", "建议（-5% 至 105%）"),
@@ -878,6 +919,7 @@ pub fn pick_at(schema: &'static ParamSchema, id: &str) -> Pick {
 }
 fn file_name_of(p: &str) -> String {
     match p.strip_prefix("builtin:") {
+        Some(b) if pn_color::looks::is_chart(b) => tr("colour.chart").text.into(),
         Some(b) => b.replace('_', " "),
         None => pn_base::file_stem(p).to_string(),
     }

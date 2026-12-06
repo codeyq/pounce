@@ -47,12 +47,20 @@ pub fn input(id: &str) -> Option<&'static str> {
     if let Some(sp) = id.strip_suffix("_to_rec709") {
         return find_space(sp).filter(|s| s.space.scene_referred()).map(|s| s.id);
     }
+    if is_chart(id) {
+        return Some("rec709");
+    }
     LOOKS.iter().find(|l| l.id == id).map(|l| if l.group == "film" { crate::film::INPUT } else { "rec709" })
+}
+/// What a colour chart has left of a clip: a table whose points are its name (`chart_shown::Table`).
+pub fn is_chart(id: &str) -> bool {
+    id.starts_with(crate::chart_shown::LOOK)
 }
 /// Is there a built-in LUT of this name? (Making one takes a while; asking does not.)
 pub fn exists(id: &str) -> bool {
     match id.strip_suffix("_to_rec709") {
         Some(sp) => find_space(sp).is_some_and(|s| s.space.scene_referred()),
+        None if is_chart(id) => crate::chart_shown::Table::read(id).is_some(),
         None => LOOKS.iter().any(|l| l.id == id),
     }
 }
@@ -65,6 +73,9 @@ pub fn builtin(id: &str) -> Option<Lut> {
         }
         let d = DrtParams::new(Drt::Pounce, s.gamut, space("rec709"), 100.0).clip(s.tf.sensor_clip());
         return Some(Lut::from_fn(65, &format!("{sp} to Rec.709"), |v| d.apply(v.map(|x| s.tf.decode(x as f64))).map(|x| x as f32)));
+    }
+    if is_chart(id) {
+        return crate::chart_shown::Table::read(id).map(|t| t.lut());
     }
     let def = LOOKS.iter().find(|l| l.id == id)?;
     if let Some(f) = crate::film::Film::of(id) {

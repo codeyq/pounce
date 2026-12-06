@@ -10,8 +10,8 @@ use std::sync::Arc;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "comp", title: "Compositions", zh: "合成", core: false, ro: false, destr: true, idem: false,
-            ops: &["kinds", "list", "get", "create", "effect", "unique", "reset", "delete", "add", "write", "remove", "connect", "disconnect", "insert", "set", "move", "group", "ungroup", "publish", "unpublish", "copy", "paste", "duplicate", "shape_add", "shape_set", "shape_remove", "curve", "macro_save", "macro_list", "macro_add", "publish_set", "annotate", "instance", "independent", "version_add", "version_choose", "version_remove", "cache", "check", "script_save", "script_list", "passes", "crypto", "pick", "calibrate", "template_save", "import_3d", "export_camera", "review"],
-            desc: "Node compositions: graphs of loaders, merges, keys, masks, colour, text and shapes that make one picture, used as clips (create) or as effects of clips (effect). Parameters of a node: param_set/param_get/keyframe target comp:<comp>/<node>; links between parameters: param_set values {\"opacity\": {\"link\": \"@comp/7.amount * 2\"}} (link op=help). op=kinds(category?, kind?) what nodes there are with ports and parameters ; list ; get(comp) the graph ; create(clips? name? bin? force?) a composition of clips that looks as they do (one clip of footage keeps everything that is set on it; what cannot be the same picture is refused with the reason, force=true makes it all the same), or an empty one, which place(source={comp}) puts on a timeline as a generator ; effect(clip, comp? | name?) adds a composition as effect of a clip: its node 'input' is the picture ; unique(clip, fx?) gives a user a copy of its own ; reset(comp) the graph as it was made of its clips, or empty ; delete(comp) when nobody uses it ; add(comp, kind, after? node whose place in the wires it takes | to + port a wire it is put into, group?, media? | path? a file, taken into the pool with its loader, timeline?, values?, label?, pos?) ; write(comp, node? a saver, at?) the pictures of its savers (kind saver: path with #### for the number, format, first number, colour space) of every frame of the clip that shows it, or of the moment at alone ; remove(comp, nodes) ; connect(comp, from, to, port) port by name or number, to 0 = the output; from a control node to a parameter (port = its name) a data wire, out = which value of the control ; disconnect(comp, to, port) ; insert(comp, node, to, port) puts a node into a wire ; set(comp, node?, values: {label, enabled, lut, lut_mix, media, timeline, stream, runs, drop_zone} of a node or {name, light: auto|scene|display} of the composition) ; move(comp, positions: {node: [x, y]}) ; group(comp, nodes, name?) ; ungroup(comp, node) ; publish(comp, node, param, name?) offers a parameter to users ; unpublish(comp, id, group?) ; copy(comp, nodes) then paste(comp, group?, pos?) ; duplicate(comp, nodes) ; shape_add(comp, node, shape=ellipse|rectangle|path, points? [[x,y],...] or [{p, in, out, feather}], smooth?, open?, op?) outlines of mask.path and shape nodes, strokes of paint and mask.paint (op_with=subtract erases; open, pressure), 0..1 of the frame ; shape_set(comp, node, shape id, points?, at? with key=true a keyed state, op?, invert?, opacity?, feather? [inside, outside] px@1080 of all points, name?, enabled?) ; shape_remove(comp, node, shape id) ; curve(comp, node, curve, points) of a grade node ; macro_save(comp, node? a group, name) ; macro_list ; macro_add(comp, name | path, group?) ; publish_set(comp, id, group?, name?, page?, range? [from, to] of its slider, [0, 0] as the parameter, place? in the list from 0) ; annotate(comp, group?, note=note|underlay|bookmark with text, rect [x, y, w, h] of the graph, color? | mark of one that is there: what is given changes, remove=true) ; instance(comp, node, pos?) the same node once more: what is set at one is set at all ; independent(comp, nodes) instances that go on alone ; version_add(comp, node, name?), version_choose(comp, node, number from 1), version_remove(comp, node, number) what else a node is set to ; cache(comp, node | nodes, on=true|false) keeps their pictures on disk, without on: what is kept ; check(code) a program of a custom node: what is wrong (kind syntax|name|type|arguments|limit, line, column), its values, its work; without code the language ; script_save(comp, node, name?) a custom node for the library, script_list ; add kind=custom script=<name> | values {code} ; passes(comp, media, group?) a loader for every layer of an OpenEXR file ; crypto(comp, node) what a Cryptomatte node can pick, pick(comp, node, at_xy [x, y] 0..1 of the frame | names, add=true|false) ; calibrate(comp, node, lines: [[[x, y], ...], ...] places of lines that are straight in the world, 0..1 of the frame) sets k1 and k2 of a lens node  ; review(comp, node, values? {code: what was read}) the person at this Mac has read the program of a custom node that came from elsewhere: until then it is not compiled and the node hands its first picture on; at the review it is compiled apart first (15 s, 1 GB), what is written into a node here is its writer's own ; template_save(comp, kind: title | generator | effect | transition, name? | path, dur?, intro?, outro?) a template: an effect has one input, a transition two (nodes of kind input; the second with set values {\"stream\": 1}), loaders that are drop zones are asked for where it is used, intro and outro stay as they are when it is stretched; title op=template_apply, fx(op=add, type=\"template:<name>\"), transition(op=set, type=custom, template) use it ; import_3d(comp, path of an FBX, OBJ, PLY, glTF, USD or Alembic file, group?, values? of the node, label?) things of a file with their materials, animation, cameras and lights as a node, wired to what draws the scene ; export_camera(comp, node of a camera or of what draws, path .usda or .gltf, at?, dur?) its way, frame by frame.",
+            ops: &["kinds", "list", "get", "create", "effect", "unique", "reset", "delete", "add", "write", "remove", "connect", "disconnect", "insert", "set", "move", "group", "ungroup", "publish", "unpublish", "copy", "paste", "duplicate", "shape_add", "shape_set", "shape_remove", "curve", "macro_save", "macro_list", "macro_add", "publish_set", "annotate", "instance", "independent", "version_add", "version_choose", "version_remove", "cache", "check", "script_save", "script_list", "passes", "crypto", "pick", "calibrate", "template_save", "import_3d", "export_camera", "variants", "export_3d", "review"],
+            desc: "Node compositions: graphs of loaders, merges, keys, masks, colour, text and shapes that make one picture, used as clips (create) or as effects of clips (effect). Parameters of a node: param_set/param_get/keyframe target comp:<comp>/<node>; links between parameters: param_set values {\"opacity\": {\"link\": \"@comp/7.amount * 2\"}} (link op=help). op=kinds(category?, kind?) what nodes there are with ports and parameters ; list ; get(comp) the graph ; create(clips? name? bin? force?) a composition of clips that looks as they do (one clip of footage keeps everything that is set on it; what cannot be the same picture is refused with the reason, force=true makes it all the same), or an empty one, which place(source={comp}) puts on a timeline as a generator ; effect(clip, comp? | name?) adds a composition as effect of a clip: its node 'input' is the picture ; unique(clip, fx?) gives a user a copy of its own ; reset(comp) the graph as it was made of its clips, or empty ; delete(comp) when nobody uses it ; add(comp, kind, after? node whose place in the wires it takes | to + port a wire it is put into, group?, media? | path? a file, taken into the pool with its loader, timeline?, values?, label?, pos?) ; write(comp, node? a saver, at?) the pictures of its savers (kind saver: path with #### for the number, format, first number, colour space) of every frame of the clip that shows it, or of the moment at alone ; remove(comp, nodes) ; connect(comp, from, to, port) port by name or number, to 0 = the output; from a control node to a parameter (port = its name) a data wire, out = which value of the control ; disconnect(comp, to, port) ; insert(comp, node, to, port) puts a node into a wire ; set(comp, node?, values: {label, enabled, lut, lut_mix, media, timeline, stream, runs, drop_zone} of a node or {name, light: auto|scene|display} of the composition) ; move(comp, positions: {node: [x, y]}) ; group(comp, nodes, name?) ; ungroup(comp, node) ; publish(comp, node, param, name?) offers a parameter to users ; unpublish(comp, id, group?) ; copy(comp, nodes) then paste(comp, group?, pos?) ; duplicate(comp, nodes) ; shape_add(comp, node, shape=ellipse|rectangle|path, points? [[x,y],...] or [{p, in, out, feather}], smooth?, open?, op?) outlines of mask.path and shape nodes, strokes of paint and mask.paint (op_with=subtract erases; open, pressure), 0..1 of the frame ; shape_set(comp, node, shape id, points?, at? with key=true a keyed state, op?, invert?, opacity?, feather? [inside, outside] px@1080 of all points, name?, enabled?) ; shape_remove(comp, node, shape id) ; curve(comp, node, curve, points) of a grade node ; macro_save(comp, node? a group, name) ; macro_list ; macro_add(comp, name | path, group?) ; publish_set(comp, id, group?, name?, page?, range? [from, to] of its slider, [0, 0] as the parameter, place? in the list from 0) ; annotate(comp, group?, note=note|underlay|bookmark with text, rect [x, y, w, h] of the graph, color? | mark of one that is there: what is given changes, remove=true) ; instance(comp, node, pos?) the same node once more: what is set at one is set at all ; independent(comp, nodes) instances that go on alone ; version_add(comp, node, name?), version_choose(comp, node, number from 1), version_remove(comp, node, number) what else a node is set to ; cache(comp, node | nodes, on=true|false) keeps their pictures on disk, without on: what is kept ; check(code) a program of a custom node: what is wrong (kind syntax|name|type|arguments|limit, line, column), its values, its work; without code the language ; script_save(comp, node, name?) a custom node for the library, script_list ; add kind=custom script=<name> | values {code} ; passes(comp, media, group?) a loader for every layer of an OpenEXR file ; crypto(comp, node) what a Cryptomatte node can pick, pick(comp, node, at_xy [x, y] 0..1 of the frame | names, add=true|false) ; calibrate(comp, node, lines: [[[x, y], ...], ...] places of lines that are straight in the world, 0..1 of the frame) sets k1 and k2 of a lens node  ; review(comp, node, values? {code: what was read}) the person at this Mac has read the program of a custom node that came from elsewhere: until then it is not compiled and the node hands its first picture on; at the review it is compiled apart first (15 s, 1 GB), what is written into a node here is its writer's own ; template_save(comp, kind: title | generator | effect | transition, name? | path, dur?, intro?, outro?) a template: an effect has one input, a transition two (nodes of kind input; the second with set values {\"stream\": 1}), loaders that are drop zones are asked for where it is used, intro and outro stay as they are when it is stretched; title op=template_apply, fx(op=add, type=\"template:<name>\"), transition(op=set, type=custom, template) use it ; import_3d(comp, path of an FBX, OBJ, PLY, glTF, USD or Alembic file, group?, values? of the node, label?) things of a file with their materials, animation, cameras and lights as a node, wired to what draws the scene ; export_camera(comp, node of a camera or of what draws, path .usda or .gltf, at?, dur?) its way, frame by frame ; variants(comp, node of a model of a USD file, set?, choice?, prim?) its sets of variants with their choices and what is chosen; with set and choice that variant is drawn, with set alone the file's own ; export_3d(comp, node of things or of what draws, path .usda, at?, dur?) the scene as a USD file: meshes with their materials, lights, the camera, what moves frame by frame.",
             schema: || obj(with(super::comp_more::schema(), json!({
                 "comp": st("Composition: id, comp:5, its name, or a clip that uses it."), "clips": clips_s(), "clip": st("Clip."), "fx": st("Effect id fx:88 (a composition that is an effect)."), "name": st("Name."),
                 "kind": st("Kind of node, e.g. merge, transform, key.screen, fx.gaussian_blur (op=kinds lists them)."), "category": st("Filter for kinds."),
@@ -237,13 +237,20 @@ fn graph_json(c: &Comp, id: Id, whole: &Comp) -> Value {
 fn macros() -> std::path::PathBuf {
     support_dir().join("Macros")
 }
-/// The graph in a macro file.
-fn read_macro(path: &std::path::Path) -> Result<Comp> {
+/// The graph in a macro file, for `into`.
+fn read_macro(path: &std::path::Path, into: &Project) -> Result<Comp> {
     let text = pn_base::bounded::text(path, 32 << 20).with_context(|| format!("cannot open {}", path.display()))?;
     let v: Value = serde_json::from_str(&text).with_context(|| format!("{} is not a macro", path.display()))?;
     ensure!(v["pounce"] == "macro", "{} is not a macro", path.display());
-    serde_json::from_value(v["graph"].clone()).with_context(|| format!("{} is damaged", path.display()))
+    let mut g: Comp = serde_json::from_value(v["graph"].clone()).with_context(|| format!("{} is damaged", path.display()))?;
+    // (one of 0.4.x said contrast and saturation of a grade node otherwise in its expressions, and so does one of now that 0.4.x saved again: every
+    // expression that came without the one of now)
+    pn_model::older_numbers::comp_of_04(&mut g, into);
+    Ok(g)
 }
+/// The version of a macro of a composition since which its expressions say contrast and saturation of a node as they are said now (G-52a), in `now` beside
+/// `link`, which says them for 0.4.x (it shares the library and reads every version alike).
+const MACRO_NUMBERS: u64 = 2;
 fn point(v: &Value) -> Result<VPoint> {
     let pair = |v: &Value| -> Result<[f32; 2]> {
         let a = v.as_array().filter(|a| a.len() == 2).context("a point is [x, y]")?;
@@ -332,7 +339,7 @@ fn comp(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             for f in std::fs::read_dir(macros()).into_iter().flatten().flatten() {
                 let path = f.path();
                 if path.extension().is_some_and(|e| e == "pouncemacro") {
-                    let m = read_macro(&path);
+                    let m = read_macro(&path, &p);
                     v.push(json!({"name": file_stem(&path.to_string_lossy()), "path": path, "parameters": m.as_ref().map(|m| m.published.iter().map(|x| x.name.clone()).collect::<Vec<_>>()).unwrap_or_default(), "problem": m.err().map(|e| format!("{e:#}"))}))
                 }
             }
@@ -351,6 +358,8 @@ fn comp(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         "template_save" => return super::title_templates::comp_save(app, a),
         "check" | "script_list" | "script_save" | "crypto" => return super::comp_more::read(app, a),
         "export_camera" => return super::comp_space::export(app, a),
+        "export_3d" => return super::comp_space::export_scene(app, a),
+        "variants" => return super::comp_space::variants(app, a),
         "review" => return super::comp_code::review(app, _c, a),
         "cache" if a.get("on").is_none() => return super::comp_more::read(app, a),
         _ => {}
@@ -462,7 +471,7 @@ fn comp(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             Some(p) => abs_path(p),
             None => macros().join(format!("{}.pouncemacro", a.need("name")?)),
         };
-        Some(read_macro(&path)?)
+        Some(read_macro(&path, &app.project())?)
     } else {
         None
     };
@@ -481,6 +490,7 @@ fn comp(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         _ => None,
     };
     let clipboard = if op == "paste" { app.clipboard() } else { Value::Null };
+    crate::value::pasted(&clipboard);
     let more = super::comp_more::ready(app, a, &c, op)?;
     let (r, info) = app.mutate(a, label, |p| {
         if let Some(m) = &more {
@@ -739,18 +749,24 @@ fn shape(p: &mut Project, id: Id, a: &Args, at: Time) -> Result<Value> {
         Ok(json!({"shape": sid}))
     })
 }
-/// How hard every point of a stroke was pressed, 0..1: one number for each, or as many as there are, spread evenly.
-fn pressed(mut v: Vec<VPoint>, a: &Args) -> Result<Vec<VPoint>> {
+/// How hard each of `n` points of a stroke was pressed, 0..1: one number for each, or as many as there are, spread evenly. Empty: nothing is said of it.
+pub(super) fn pressure(a: &Args, n: usize) -> Result<Vec<f32>> {
     let l: Vec<f64> = a.list("pressure").iter().filter_map(Value::as_f64).collect();
-    if l.is_empty() {
-        return Ok(v);
-    }
     ensure!(l.len() == a.list("pressure").len() && l.iter().all(|p| (0.0..=1.0).contains(p)), "pressure is numbers 0..1");
-    let n = v.len();
-    for (i, p) in v.iter_mut().enumerate() {
+    if l.is_empty() {
+        return Ok(vec![]);
+    }
+    let at = |i: usize| {
         let x = if n < 2 { 0.0 } else { i as f64 / (n - 1) as f64 * (l.len() - 1) as f64 };
         let (a, b) = (l[x.floor() as usize], l[(x.ceil() as usize).min(l.len() - 1)]);
-        p.feather = [(1.0 - (a + (b - a) * x.fract())) as f32, 0.0]
+        (a + (b - a) * x.fract()) as f32
+    };
+    Ok((0..n).map(at).collect())
+}
+fn pressed(mut v: Vec<VPoint>, a: &Args) -> Result<Vec<VPoint>> {
+    let l = pressure(a, v.len())?;
+    for (p, k) in v.iter_mut().zip(l) {
+        p.feather = [1.0 - k, 0.0]
     }
     Ok(v)
 }
@@ -810,7 +826,8 @@ fn macro_save(app: &App, a: &Args) -> Result<Out> {
         None => Comp::clone(c),
     };
     (g.id, g.bin, g.name) = (0, 0, name.into());
-    let v = serde_json::to_string_pretty(&json!({"pounce": "macro", "version": 1, "graph": g}))?;
+    let graph = pn_model::older_numbers::Apart::of(&p).comps([&g]).write(|| serde_json::to_value(&g))?;
+    let v = serde_json::to_string_pretty(&json!({"pounce": "macro", "version": MACRO_NUMBERS, "graph": graph}))?;
     let path = if a.get("path").is_some() {
         let path = crate::files::target(a, crate::files::MACRO)?;
         crate::files::put(app, a, &path, v.as_bytes())?;

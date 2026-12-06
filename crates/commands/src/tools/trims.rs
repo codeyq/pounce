@@ -122,7 +122,7 @@ pub(super) fn run(app: &App, a: &Args) -> Result<Out> {
                             continue;
                         }
                         hit.push(k);
-                        if v.is_null() { ps.reset(base) } else { crate::value::set(ps, sc, k, v, None, Some(s))? }
+                        if v.is_null() { ps.reset(base) } else { crate::value::set(ps, sc, k, &crate::value::kept_of(sc, k, v), None, Some(s))? }
                     }
                     Ok(())
                 })?;

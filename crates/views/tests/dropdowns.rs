@@ -309,7 +309,7 @@ fn what_is_passed_over_is_not_kept() {
                         let mut check = |r: &Rig, what: &str, open: bool| {
                             let now = r.kept();
                             // (what is seen at once is shown, not kept)
-                            let shown = open && ["surround", "neutral_accent", "contrast"].iter().any(|x| d.path.contains(x));
+                            let shown = open && ["theme", "surround", "neutral_accent", "contrast"].iter().any(|x| d.path.contains(x));
                             for (k, same) in [
                                 ("the project", now.doc == was.doc),
                                 ("the settings", shown || now.prefs == was.prefs),
@@ -364,7 +364,7 @@ fn a_setting_under_the_pointer_is_not_set() {
             r.frames(2);
             seen |= r.sh.s.prefs != base;
         }
-        assert_eq!(seen, ["surround", "neutral_accent", "contrast"].contains(&id.as_str()), "{id}");
+        assert_eq!(seen, ["theme", "surround", "neutral_accent", "contrast"].contains(&id.as_str()), "{id}");
         r.key(Key::Escape);
         r.frames(2);
         assert!(r.sh.s.prefs == base, "{id}");

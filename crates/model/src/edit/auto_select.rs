@@ -13,7 +13,7 @@ pub fn selected_tracks(s: &Sequence) -> Vec<&TrackRef> {
 /// Where copied clips land while nobody names a track: on the tracks they come from as far as those have auto-select, else on the next one above
 /// that has it, else on the first. Tracks keep their order; a track that does not exist yet is made as before.
 pub fn onto_selected_tracks(p: &Project, seq: Id, payload: &Value) -> Result<Value> {
-    let load = Payload::parse(payload)?;
+    let load = Payload::parse(payload, p)?;
     let s = p.seq(seq).with_context(|| format!("no timeline with id {seq}"))?;
     let mut to: HashMap<(&str, usize), usize> = HashMap::new();
     for (kind, word) in [(TrackKind::Video, "video"), (TrackKind::Audio, "audio"), (TrackKind::Subtitle, "subtitle")] {

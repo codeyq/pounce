@@ -1,10 +1,12 @@
 // Detail that a soft lens, a small original or a moving camera took, as far as it is still there.
 constant int FC_MODE [[function_constant(0)]];
+constant int FC_NET [[function_constant(1)]];      // b3 is what a network makes of it
+constant bool NET = is_function_constant_defined(FC_NET) && FC_NET == 1;
 // ---- softness: what a Gaussian took is put back by the first terms of the series of its inverse, 4 - 6 G + 4 G^2 - G^3 (G^n: n times as blurred)
 struct RecU { float4 a; /* amount, noise, overshoot, texture only */ float4 b; /* reach of the neighbourhood px */ };
 kernel void rc_luma(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant EncU& e [[buffer(1)]], uint2 g [[thread_position_in_grid]]) { const float4 c = to_linear(e, t.read(g)); o.write(float4(sqrt(max(dot(c.rgb, e.luma.rgb), 0.0f))), g); }
 kernel void rc_soft(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], texture2d<float> l [[texture(5)]], texture2d<float> b1 [[texture(6)]], texture2d<float> b2 [[texture(7)]], texture2d<float> b3 [[texture(8)]], constant RecU& u [[buffer(0)]], constant EncU& e [[buffer(1)]], uint2 g [[thread_position_in_grid]]) {
-    const float y = l.read(g).r, g1 = b1.read(g).r, g2 = b2.read(g).r, g3 = b3.read(g).r; float d = 3 * y - 6 * g1 + 4 * g2 - g3;
+    const float y = l.read(g).r, g1 = b1.read(g).r, g2 = b2.read(g).r, g3 = b3.read(g).r; float d = NET ? g3 - y : 3 * y - 6 * g1 + 4 * g2 - g3;
     // where the picture is even what stands out is noise
     const float lo0 = abs(y - g1) + abs(g1 - g2); d *= mix(1.0f, sstep(0.25f, 1.0f, lo0 / max(u.a.y, 1e-5f)), u.a.y > 0 ? 1.0f : 0.0f);
     float v = y + d * u.a.x;

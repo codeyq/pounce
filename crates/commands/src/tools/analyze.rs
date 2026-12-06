@@ -3,9 +3,9 @@ use pn_engine::{analysis, export::ExportSettings};
 use pn_model::edit as ed;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "media_analyze", title: "Analyse media", zh: "素材分析", core: false, ro: false, destr: false, idem: true, ops: &["scene_cuts", "shots", "split_at_cuts", "subclips", "quality", "best_frames", "shot_type", "faces", "ocr", "slate", "objects", "reframe", "palette", "sound", "ltc"],
-            desc: "Analysis of pictures and sound. op=scene_cuts(ids, sensitivity 0..1) hard cuts and dissolves in source seconds (kind; of a dissolve its middle, from, to, frames) ; shots(ids, sensitivity) splits into shots and rates exposure, sharpness, motion, clipping and an overall keeper score (rough-cut material) ; split_at_cuts(clips, sensitivity, handles=open|freeze, cuts?) blades timeline clips at detected cuts, or at those of them that cuts names (source seconds, as scene_cuts gave them: the list that was looked through); freeze: every piece is a subclip of its scene, so that trims stop there and transitions hold its first and last frame in place of the next scene ; subclips(ids, sensitivity, cuts?, bin?) every scene a subclip of its own, in a bin named after the recording. These look at what is in the picture and take ids (with from, to in source seconds) or clips, and step (every n-th frame): quality per shot: sharpness, exposure, shake in px of a 1080-line picture, closed eyes, flaws, keeper 0..1, best frame ; best_frames(count) that differ from each other ; shot_type per shot: size (extreme_wide .. extreme_close), people, camera moves (pan, tilt, zoom, push, truck, handheld), colors (up to five dominant ones with their share of its pictures) ; faces(names?: {\"1\": \"Anna\"}) followed and grouped by person across all the footage; names, by the numbers that it gave for the same ids, are kept with the media and found by person:Anna, and bin_auto makes bins of them ; ocr(languages) text on screen with its time ; slate(languages, window seconds at head and tail) scene, take, roll ; objects(count) labels with their times ; reframe(aspect: [\"9:16\", \"1:1\", \"4:5\"], margin, max_zoom, pan, tilt) position and zoom keyframes that keep the subject in frames of other shapes. palette(at? = playhead, count = 5, add?, dur?) the colours that stand for the frame of the timeline, with their share; add=true lays them over it as a palette. sound(ids or clips, from, to, write) what is heard: speech, music, crowd (people who say nothing: applause, laughter, a hall), effects, silence, by parts with how sure it is and what it is like, the share of each, and what it is in the main; write=true keeps that with the media (metadata sound.*), for searches and smart bins: sound:speech. ltc(ids, channel?, from, to, write) the time code (SMPTE LTC) that a channel of the sound carries, at 23.976 to 60 frames (above 30 a word is a pair), drop frame too: its rate and what decided it, the start timecode of the recording, where it could not be read (dropouts) and where it jumps; channel counts the channels of all streams from 1, none: the one with code; write=true makes it the start timecode of the media.",
-            schema: || obj(json!({"ids": strs("media ids"), "clips": clips_s(), "sensitivity": num("0 strict .. 1 sensitive, default 0.5"), "names": free("faces: {number: name}."), "cuts": nums("split_at_cuts, subclips: seconds of the source; only there."), "bin": st("subclips: bin."), "handles": en(&["open", "freeze"], "split_at_cuts: what lies beyond a piece (default open: the next scene)."), "from": dur_s("Start in the source."), "to": dur_s("End in the source."), "step": int("Every n-th frame."), "write": boolean("quality, best_frames, shot_type, slate, sound of ids: keep the result with the media (metadata quality.*, shot.*, slate.*, sound.*)."), "count": int("How many."), "languages": strs("zh-Hans, zh-Hant, en-US (default all three), ..."), "window": num("slate: seconds at head and tail, default 15."), "aspect": strs("Shapes, width:height."), "margin": num("reframe: space around the subject, 0..0.45."), "max_zoom": num("reframe: how close it may go, default 1."), "pan": boolean("reframe: may move sideways."), "tilt": boolean("reframe: may move up and down."), "timeline": tl_s(), "at": time_s(), "add": boolean("palette: place it on the timeline."), "channel": int("ltc: channel of the sound, from 1 over all streams; none: the one with code."), "dur": dur_s("palette: how long it stands, default 5 s.")})), run: analyze }.into(),
+        D { name: "media_analyze", title: "Analyse media", zh: "素材分析", core: false, ro: false, destr: false, idem: true, ops: &["scene_cuts", "shots", "split_at_cuts", "subclips", "quality", "best_frames", "shot_type", "faces", "ocr", "slate", "objects", "look", "takes", "reframe", "palette", "sound", "ltc"],
+            desc: "Analysis of pictures and sound. op=scene_cuts(ids, sensitivity 0..1) hard cuts and dissolves in source seconds (kind; of a dissolve its middle, from, to, frames) ; shots(ids, sensitivity) splits into shots and rates exposure, sharpness, motion, clipping and an overall keeper score (rough-cut material) ; split_at_cuts(clips, sensitivity, handles=open|freeze, cuts?) blades timeline clips at detected cuts, or at those of them that cuts names (source seconds, as scene_cuts gave them: the list that was looked through); freeze: every piece is a subclip of its scene, so that trims stop there and transitions hold its first and last frame in place of the next scene ; subclips(ids, sensitivity, cuts?, bin?) every scene a subclip of its own, in a bin named after the recording. These look at what is in the picture and take ids (with from, to in source seconds) or clips, and step (every n-th frame): quality per shot: sharpness, exposure, shake in px of a 1080-line picture, closed eyes, flaws, keeper 0..1, best frame ; best_frames(count) that differ from each other ; shot_type per shot: size (extreme_wide .. extreme_close), people, camera moves (pan, tilt, zoom, push, truck, handheld), colors (up to five dominant ones with their share of its pictures) ; faces(names?: {\"1\": \"Anna\"}) followed and grouped by person across all the footage; names, by the numbers that it gave for the same ids, are kept with the media and found by person:Anna, and bin_auto makes bins of them ; ocr(languages, write) text on screen with its time and place ; slate(languages, window seconds at head and tail) scene, take, roll ; objects(count, write) things with their times and places, and what the pictures are of ; look is both in one ; takes(ids?, lines?) ranks the readings of every line that is said more than once (or of lines), by how it is said (words, begun again, fillers), focus, where they look and sound, each with its reasons and with what could not be judged; needs transcripts ; write=true of ocr, objects and look keeps them with the media: media_search(mode=seen), the search of the pool and smart bins (seen:exit) find them ; reframe(aspect: [\"9:16\", \"1:1\", \"4:5\"], margin, max_zoom, pan, tilt) position and zoom keyframes that keep the subject in frames of other shapes. palette(at? = playhead, count = 5, add?, dur?) the colours that stand for the frame of the timeline, with their share; add=true lays them over it as a palette. sound(ids or clips, from, to, write) what is heard: speech, music, crowd (people who say nothing: applause, laughter, a hall), effects, silence, by parts with how sure it is and what it is like, the share of each, and what it is in the main; write=true keeps that with the media (metadata sound.*), for searches and smart bins: sound:speech. ltc(ids, channel?, from, to, write) the time code (SMPTE LTC) that a channel of the sound carries, at 23.976 to 60 frames (above 30 a word is a pair), drop frame too: its rate and what decided it, the start timecode of the recording, where it could not be read (dropouts) and where it jumps; channel counts the channels of all streams from 1, none: the one with code; write=true makes it the start timecode of the media.",
+            schema: || obj(json!({"ids": strs("media ids"), "clips": clips_s(), "sensitivity": num("0 strict .. 1 sensitive, default 0.5"), "names": free("faces: {number: name}."), "cuts": nums("split_at_cuts, subclips: seconds of the source; only there."), "bin": st("subclips: bin."), "handles": en(&["open", "freeze"], "split_at_cuts: what lies beyond a piece (default open: the next scene)."), "from": dur_s("Start in the source."), "to": dur_s("End in the source."), "step": int("Every n-th frame."), "write": boolean("quality, best_frames, shot_type, slate, sound of ids: keep the result with the media (metadata quality.*, shot.*, slate.*, sound.*); ocr, objects, look: keep what is seen."), "count": int("How many."), "lines": strs("takes: lines that are looked for; none: what is said again."), "languages": strs("zh-Hans, zh-Hant, en-US (default all three), ..."), "window": num("slate: seconds at head and tail, default 15."), "aspect": strs("Shapes, width:height."), "margin": num("reframe: space around the subject, 0..0.45."), "max_zoom": num("reframe: how close it may go, default 1."), "pan": boolean("reframe: may move sideways."), "tilt": boolean("reframe: may move up and down."), "timeline": tl_s(), "at": time_s(), "add": boolean("palette: place it on the timeline."), "channel": int("ltc: channel of the sound, from 1 over all streams; none: the one with code."), "dur": dur_s("palette: how long it stands, default 5 s.")})), run: analyze }.into(),
         D { name: "media_proxy", title: "Proxies", zh: "代理", core: false, ro: false, destr: false, idem: true, ops: super::proxies::OPS,
             desc: super::proxies::DESC, schema: super::proxies::schema, run: super::proxies::run }.into(),
         D { name: "media_transcode", title: "Transcode media", zh: "转码", core: false, ro: false, destr: false, idem: false, ops: &["start", "status"],
@@ -15,6 +15,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
 }
 /// Transcodes that are being rendered: what each becomes when it is done.
 struct Pending {
+    /// The application that started it (`App::session`): the list is of the process, and another application in it, with a copy of the project
+    /// perhaps, has nothing to do with it.
+    app: u64,
     /// The project whose media it is (`Document::opened`, and its name): numbers of media mean nothing in another one, also not in a copy of
     /// it, or in the same file opened again.
     opened: u64,
@@ -47,7 +50,12 @@ fn transcode(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         return Ok(json!({"jobs": jobs, "note": "call media_transcode(op=status) when done to add the files"}).into());
     }
     let (mut added, mut failed, mut rendering, mut elsewhere) = (vec![], vec![], vec![], vec![]);
-    let mut list = std::mem::take(&mut *PENDING.lock().unwrap());
+    let mut list: Vec<Pending> = {
+        let mut all = PENDING.lock().unwrap();
+        let (mine, others) = std::mem::take(&mut *all).into_iter().partition(|x: &Pending| x.app == app.session);
+        *all = others;
+        mine
+    };
     list.retain_mut(|x| {
         let st = app.engine.exporter.status(x.job);
         // of another project: nothing is done here, and it is said where its file is
@@ -120,7 +128,7 @@ fn copies(app: &App, a: &Args, p: &ProjectRef, codec: &str, folder: &str, fx: Op
             o["left_out"] = json!(left)
         }
         jobs.push(o);
-        PENDING.lock().unwrap().push(Pending { opened: bound::opened().unwrap_or_default(), uuid: p.uuid.clone(), project: p.name.clone(), job, media: id, path, replace: a.bool("replace") == Some(true), left });
+        PENDING.lock().unwrap().push(Pending { app: app.session, opened: bound::opened().unwrap_or_default(), uuid: p.uuid.clone(), project: p.name.clone(), job, media: id, path, replace: a.bool("replace") == Some(true), left });
     }
     Ok(jobs)
 }
@@ -361,7 +369,7 @@ mod tests {
     #[test]
     fn transcodes_belong_to_their_project() {
         let app = App::new(pn_engine::Engine::new());
-        let here = |x: u64| Pending { opened: x, uuid: app.project().uuid.clone(), project: format!("film {}", std::process::id()), job: 6, media: 1, path: "/no/such.mov".into(), replace: true, left: vec![] };
+        let here = |x: u64| Pending { app: app.session, opened: x, uuid: app.project().uuid.clone(), project: format!("film {}", std::process::id()), job: 6, media: 1, path: "/no/such.mov".into(), replace: true, left: vec![] };
         let ours = |r: &Value| r["not_applied"].as_array().map_or(0, |v| v.iter().filter(|x| x["project"] == format!("film {}", std::process::id())).count());
         PENDING.lock().unwrap().push(here(app.engine.doc.opened()));
         // the same project, and the same file, opened again
@@ -376,5 +384,20 @@ mod tests {
         PENDING.lock().unwrap().push(here(app.engine.doc.opened()));
         let r = app.call(&Ctx::none(), "media_transcode", json!({"op": "status"})).map(|o| o.json).unwrap();
         assert!(r["failed"].as_array().unwrap().len() == 1 && ours(&r) == 0, "{r}");
+    }
+    /// Two applications in one process with copies of one project (the same uuid, ids and opening): the status of the one says nothing of what the
+    /// other started, and leaves it for that one.
+    #[test]
+    fn a_transcode_is_of_the_application_that_started_it() {
+        let _home = Home::new();
+        let p = Project { uuid: new_uuid(), ..Default::default() };
+        let (one, other) = (App::new(pn_engine::Engine::with(Document::new(p.clone()))), App::new(pn_engine::Engine::with(Document::new(p))));
+        let path = format!("/no/such/{}-{}.mov", one.session, std::process::id());
+        PENDING.lock().unwrap().push(Pending { app: one.session, opened: one.engine.doc.opened(), uuid: one.project().uuid.clone(), project: "copy".into(), job: 6, media: 1, path: path.clone().into(), replace: true, left: vec![] });
+        let status = |a: &App| a.call(&Ctx::none(), "media_transcode", json!({"op": "status"})).map(|o| o.json).unwrap().to_string();
+        let said = status(&other);
+        assert!(!said.contains(&path), "the other application took it: {said}");
+        let said = status(&one);
+        assert!(said.contains(&path) && said.contains("failed"), "{said}");
     }
 }

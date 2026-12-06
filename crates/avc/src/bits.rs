@@ -45,6 +45,11 @@ impl<'a> Bits<'a> {
     pub fn more(&self) -> bool {
         self.pos < self.end
     }
+    /// The bit that closes a unit, and the zeros to the next byte, are next (rbsp_trailing_bits, 7.3.2.11).
+    pub fn stops(&self) -> bool {
+        let left = 8 - self.pos as u32 % 8;
+        !self.over() && self.peek32() >> (32 - left) == 1 << (left - 1)
+    }
     #[inline(always)]
     pub fn peek32(&self) -> u32 {
         let at = self.pos >> 3;
@@ -232,5 +237,8 @@ mod tests {
         b.ue();
         assert!(b.over());
         assert!(!Bits::closed(&[0, 0]).more() && Bits::closed(&[0x40, 0]).more());
+        let stops = |pos, d: &[u8]| { let mut b = Bits::new(d); b.pos = pos; b.stops() };
+        assert!(stops(0, &[0x80, 7]) && stops(5, &[0xfc, 7]) && stops(7, &[0xff, 7]));
+        assert!(!stops(0, &[0x81, 7]) && !stops(0, &[0x40]) && !stops(7, &[0xfe, 0xff]) && !stops(9, &[0x80]));
     }
 }

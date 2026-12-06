@@ -1,8 +1,10 @@
 //! Implementation behind the contract in lib.rs.
 mod animated;
+mod as_light;
 mod audio;
 mod avf;
 mod avi;
+mod avif;
 mod cache;
 mod cadence;
 mod cdng;
@@ -20,7 +22,9 @@ mod exr;
 mod crypto;
 mod exr_read;
 mod format;
+mod gain;
 mod icc;
+mod inks;
 pub mod ident;
 mod image;
 mod intra;
@@ -34,7 +38,11 @@ mod light;
 pub(crate) mod layers;
 mod movie;
 mod nal;
+mod pages;
+pub use pages::Pages;
+pub use avi::UNREAD;
 mod plain;
+mod quick;
 pub mod power;
 mod raw;
 mod runs;
@@ -50,6 +58,11 @@ mod vt;
 mod wait;
 mod ways;
 mod write;
+pub mod live {
+    pub use super::write::live::{Aac, Avc, OnUnit, annex_b};
+    pub use super::format::frame_of;
+    pub use super::write::soft_enc::Live as Vp9;
+}
 pub mod eye;
 
 use crate::*;
@@ -172,7 +185,7 @@ fn open_stills(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<dyn Video
 }
 pub use audio::{conforming, forget as forget_audio};
 pub use image::focal;
-pub use light::{Dng, Light, MERGED, at_a_glance, dng, light};
+pub use light::{Dng, Light, MERGED, at_a_glance, dng, dng_to, light};
 pub use lottie::is_lottie;
 pub use vector::is_vector;
 pub use crypto::{CryptoLayer, Cryptomatte, cryptomatte};
@@ -204,6 +217,7 @@ pub use write::animation::{Animation, animation_size};
 pub use write::dcp::{notes as dcp_notes, problem as dcp_problem};
 pub use j2c::write as encode_j2c;
 pub use write::mxf::{atom as atom_sound, frame_bytes as vc3_frame_bytes};
+pub use write::closed::problem as captions_problem;
 pub use write::imf::{findings as package_findings, problem as imf_problem};
 pub use write::package::{Whole as WholeHls, problem as container_problem};
 pub use write::sound as write_sound;
@@ -270,9 +284,12 @@ pub fn load_image(p: &Path) -> Result<Image> {
 pub fn save_image(p: &Path, img: &Image, f: ImageFormat, quality: f32) -> Result<()> {
     image::save(p, img, f, quality)
 }
-pub fn encode_said(img: Image, f: ImageFormat, quality: f32, said: Option<&Said>) -> Result<Vec<u8>> {
-    image::encode_said(img, f, quality, said)
+pub fn encode_said(img: Image, f: ImageFormat, quality: f32, said: Option<&Said>, gain: Option<&Gain>) -> Result<Vec<u8>> {
+    image::encode_said(img, f, quality, said, gain)
 }
+pub use avif::encode as encode_avif;
+pub use gain::Gain;
+pub use inks::{darkest, from_profile, paler, to_profile};
 pub use image::Rows;
 pub fn forget_engines() {
     raw::forget_all()
@@ -280,8 +297,20 @@ pub fn forget_engines() {
 pub fn preview(path: &Path, max: u32) -> Result<Image> {
     image::preview(path, max)
 }
+pub fn taken(path: &Path) -> Option<String> {
+    image::taken(path)
+}
+pub fn is_raw_photo(path: &Path) -> bool {
+    raw::is_raw(path)
+}
+pub fn small_preview(path: &Path, max: u32) -> Result<Image> {
+    image::small_preview(path, max)
+}
 pub fn xmp(path: &Path) -> Result<Vec<u8>> {
     image::xmp(path)
+}
+pub fn orientation(path: &Path) -> Result<u8> {
+    Ok(image::Source::open(path)?.orientation() as u8)
 }
 pub fn says(path: &Path) -> Result<std::collections::BTreeMap<String, String>> {
     image::says(path)
@@ -314,6 +343,10 @@ pub fn write_wav(p: &Path, rate: u32, channels: u32, bits: u32, samples: &[f32])
 }
 pub fn cache_budget(bytes: u64) {
     cache::cache().set_budget(bytes)
+}
+/// The system has less memory left, or more.
+pub fn cache_pressure(level: u8) {
+    cache::cache().set_pressure(level)
 }
 pub fn cache_clear() {
     cache::cache().clear();

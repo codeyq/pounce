@@ -125,7 +125,7 @@ fn disc(i: i64, x: f64, y: f64) -> bool {
 fn kept(f: &Film, first: i64, last: i64) -> std::path::PathBuf {
     let p = f.app.project();
     let m = p.media.get(&f.clip().media).unwrap().clone();
-    let o = Outline { of: OutlineOf::Objects, at: None, frame: 0, first, last, size: 640, quad: None };
+    let o = Outline { of: OutlineOf::Objects, at: None, frame: 0, first, last, size: 640, quad: None, ..Default::default() };
     let mut t = MaskTrack::new(m.pictured(), 0, Subject::Objects, 1, first, W as u32, H as u32);
     (first..=last).for_each(|i| t.push(&Mask { w: W as u32, h: H as u32, v: (0..W * H).map(|k| if disc(i, (k % W) as f64 + 0.5, (k / W) as f64 + 0.5) { 255 } else { 0 }).collect() }));
     t.keep(&o).unwrap();

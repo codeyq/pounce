@@ -75,6 +75,8 @@ impl Full {
         let word = |a: i64, t: &str| Word { start: f(a), end: f(a + 5), text: t.into(), ..Default::default() };
         let m = p.media_mut(g.m).unwrap();
         m.transcripts = vec![Arc::new(Transcript { language: "en".into(), words: vec![word(0, "one"), word(6, "two")], ..Default::default() })];
+        let sign = seen::Sight { from: f(0), to: f(9), text: "EXIT".into(), sure: 0.5, places: vec![seen::Place { t: f(0), at: [0.1, 0.2, 0.3, 0.4] }] };
+        m.seen = vec![Arc::new(seen::Seen { sights: vec![sign], ..Default::default() })];
         let x = p.clip_mut(s, b.0).unwrap();
         x.takes = vec![Take { media: g.m, dur: x.dur, src_in: x.src_in, name: "a".into(), ..Default::default() }; 2];
         x.video.set_link(schemas::clip_video(), "opacity", "@clip.rotation").unwrap();
@@ -176,7 +178,8 @@ fn cases() -> Vec<(&'static str, &'static str, Change, Holds)> {
     case!("project.defaults", "sample rate of new timelines", |v, x| v["default_sample_rate"] = json!(1), |p, _x| p.default_sample_rate == 48000);
     case!("project.color", "reference white was 0, it is 203", |v, _x| v["color"]["paper_white"] = json!(0), |p, _x| p.color.paper_white == 203.0);
     case!("project.color", "display peak was -3", |v, x| v["color"]["peak_nits"] = json!(-3.0), |p, _x| p.color.peak_nits == 100.0);
-    case!("project.color", "mix of its LUT was 7", |v, x| v["camera_rules"][0]["pipeline"]["lut_mix"] = json!(7.0), |p, _x| p.camera_rules[0].pipeline.lut_mix == 1.0);
+    // (the LUT of a recording may be done further than all of it, up to twice: limits::LOOKS)
+    case!("project.color", "mix of its LUT was 7", |v, x| v["camera_rules"][0]["pipeline"]["lut_mix"] = json!(7.0), |p, _x| p.camera_rules[0].pipeline.lut_mix == 2.0);
     case!("color.id", "the project: its output colour space 'foo' is unknown, Rec.709 Gamma 2.4 stands in for it", |v, _x| v["color"]["output"] = json!("foo"), |p, _x| p.color.output == "foo" && p.foreign.repaired() == 0);
     case!("color.id", "the project: its working colour space 'bar' is unknown, DaVinci Intermediate stands in for it", |v, _x| v["color"]["working"] = json!("bar"), |p, _x| p.color.working == "bar");
     case!("color.id", "the project: its display transform 'ACES 9' is unknown, Pounce stands in for it", |v, _x| v["color"]["drt"] = json!("ACES 9"), |p, _x| p.color.drt == "ACES 9");
@@ -220,6 +223,9 @@ fn cases() -> Vec<(&'static str, &'static str, Change, Holds)> {
     case!("media.transcript", "1 of its transcripts", |v, x| v["media"]["1"]["transcripts"][0]["speakers"] = json!([{"n": 1, "name": "A"}, {"n": 1, "name": "B"}]), |p, x| p.media[&x.m].transcripts[0].speakers.len() == 1);
     case!("media.measured", "beats that do not follow each other", |v, _x| v["media"]["1"]["measured"] = json!([{"levels": "AAAA", "beats": [[900, 0], [100, 1]]}]), |p, x| p.media[&x.m].measured.is_empty());
     case!("media.measured", "measured twice", |v, _x| v["media"]["1"]["measured"] = json!([{"levels": "AAAA"}, {"levels": "BBBB"}]), |p, x| p.media[&x.m].measured.len() == 1 && p.media[&x.m].measured[0].levels == [0, 0, 0]);
+    case!("media.eye", "its right eye, media 99999, is not in the project", |v, _x| v["media"]["1"]["right_eye"] = json!({"media": 99999, "offset": 0}), |p, x| p.media[&x.m].decode.right_eye.is_none());
+    case!("media.seen", "a kind that was there twice", |v, _x| v["media"]["1"]["seen"] = json!([{"sights": [[0, 9, "EXIT", 0.5, "1 1 9 9"]]}, {"sights": []}]), |p, x| p.media[&x.m].seen.len() == 1 && p.media[&x.m].seen[0].sights.len() == 1);
+    case!("media.seen", "places or times that cannot be", |v, _x| v["media"]["1"]["seen"] = json!([{"kind": "things", "sights": [[0, 9, "dog", 0.5, "1 1 9 9"], [5, 5, "cat", 0.5, "1 1 9 9"], [0, 9, "fox", 0.5, "1 1 0 0"]]}]), |p, x| p.media[&x.m].seen[0].sights.len() == 1);
     case!("project.writing", "stood there twice", |v, _x| v["writing"] = json!({"words": ["Pounce", "pounce", " "], "fonts": ["Menlo", "menlo"]}), |p, _x| p.writing.words == ["Pounce"] && p.writing.fonts == ["Menlo"]);
     case!("project.scores", "notes that cannot be", |v, _x| v["scores"] = json!([{"id": 7001, "name": "s", "notes": [[0, 5, 200, 60, 100], [0, 5, 1, 60, 100]], "controls": [[-5, 0, 1, 1]]}]), |p, _x| p.scores.len() == 1 && p.scores[0].notes.len() == 1 && p.scores[0].controls.is_empty());
     case!("media.marks", "in and out points were impossible", |v, x| v["media"]["1"]["mark_out"] = json!(5), |p, x| p.media[&x.m].mark_in.is_none() && p.media[&x.m].mark_out.is_none());

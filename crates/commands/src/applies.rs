@@ -98,6 +98,10 @@ pub(crate) fn idle(p: &Project, seq: &Sequence, t: &Target, id: &str) -> Option<
                 }
                 "aperture" | "point" if !p.media.get(&k.media).is_some_and(|m| k.kind == ClipKind::Media && m.depth_track().is_some()) => Some(format!("{id} is of footage that was recorded with depth, and {} has none (the effect focus guesses it)", name(*c))),
                 "convergence" | "swap_eyes" if !p.media.get(&k.media).is_some_and(|m| k.kind == ClipKind::Media && m.both_eyes(k.stream)) => Some(format!("{id} is of footage of both eyes, and {} has one picture", name(*c))),
+                // (the right eye brought onto the left one, and floating windows: a flat timeline shows one picture)
+                "align_vertical" | "align_roll" | "align_zoom" | "window_left" | "window_right" if !seq.stereo => {
+                    Some(format!("{id} is of a timeline of both eyes, and '{}' has one picture: timeline(op=settings, values: {{stereo: true}})", seq.name))
+                }
                 "retime" | "flow_range" | "flow_quality" if s != Sort::Footage => Some(format!("{id} is of the frames of media that moves, and {} is {}", name(*c), if s == Sort::Still { "a still" } else { what })),
                 id if id.starts_with("upscale") && !matches!(s, Sort::Footage | Sort::Still) => Some(format!("{id} makes more pixels than were recorded, and {} is {what}: it is drawn as large as it is shown", name(*c))),
                 id if id.starts_with("input_") && s == Sort::Adjustment => Some(format!("{id} is of the picture inside of its own frame, and {} has none of its own: position and zoom move what is below it", name(*c))),

@@ -116,7 +116,7 @@ pounce call recipe '{"op":"run","id":"balance_and_match","params":{},"dry_run":t
 自己写一个：
 
 ```json
-{"recipe": 1, "id": "name_and_mark", "version": "1",
+{"recipe": 2, "id": "name_and_mark", "version": "1",
  "name": {"en": "Name and mark", "zh": "命名与标记"},
  "about": {"en": "Puts a title and a marker at the beginning.", "zh": "在开头放标题和标记。"},
  "params": [{"id": "text", "kind": "text", "about": "Title.", "default": "Film"}],
@@ -129,6 +129,8 @@ pounce call recipe '{"op":"run","id":"balance_and_match","params":{},"dry_run":t
 pounce call recipe '{"op":"import","path":"recipe.json","to":"project"}' -p film.pounce
 pounce call recipe '{"op":"run","id":"name_and_mark","params":{"text":"Lake"},"dry_run":true}' -p film.pounce
 ```
+
+`"recipe": 2` 表示其中的数字与窗口中的相同：节点的对比度和饱和度不改时为 0，完全没有时为 −100。`"recipe": 1` 的工作流，以及 Pounce 0.4 保存的宏和脚本，按当时的数字运行（对比度和饱和度是倍数，不改时为 1），所以效果与当时一样。
 
 **审核。** 来自项目、文件或智能体的工作流，要有人在这台 Mac 上读过才能运行。窗口开着时，智能体运行它会问你，写出它的名称和步骤；同意只对这台 Mac 上的这份原文有效，改一个字就算新的。没有窗口时拒绝；`dry_run` 总是可以。在命令行：
 

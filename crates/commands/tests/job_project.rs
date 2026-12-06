@@ -407,7 +407,7 @@ fn commands_do_not_edit_past_the_binding() {
         }
         bound += code.matches(".edit_in(").count();
     }
-    assert_eq!(bound, 12, "mutate (and of what a measured effect sees), batch, import; edits of several editors, taking back, takes, what the sampler played, recordings of screens, proxies, the rest of a file of a watched folder, the pictures that a sequence of a watched folder grows by");
+    assert_eq!(bound, 13, "mutate (and of what a measured effect sees), batch, import; edits of several editors, taking back, takes, what the sampler played, recordings of screens, proxies, the rest of a file of a watched folder, the pictures that a sequence of a watched folder grows by, a photo that its program wrote again into a followed folder");
 }
 /// A bin that is deleted while its files are read; one that never was there; one of two of the same name.
 #[test]

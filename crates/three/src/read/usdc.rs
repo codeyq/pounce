@@ -1,7 +1,7 @@
 //! The binary form of USD (OpenUSD's "crate" files, versions 0.4 to 0.12; layout as pxr/usd/sdf/crateFile of OpenUSD writes it, Tomorrow Open Source Technology License
 //! 1.0): tokens, fields and paths packed with LZ4 and differences of integers.
 use super::bytes::{Bytes, lz4};
-use super::usd::{Prim, Prop, Stage, Val};
+use super::usd::{self, Prim, Prop, Stage, Val};
 use super::*;
 use std::collections::HashMap;
 
@@ -521,20 +521,60 @@ pub fn read(b: &[u8]) -> Result<Stage> {
             s.prims[0].meta.insert("subLayers.times".into(), f.value(*r, 0)?);
         }
     }
-    // prims in the order of their parents, with the variants that are chosen of them (their specs lie at paths of their own: what is said there is said of the prim)
+    // prims in the order of their parents, and every variant of them as a prim that is held beside them (`usd::HELD`): their specs lie at paths of their own,
+    // `/Prim{set=choice}`, and the one that is chosen is said of the prim when the stage is composed
     let mut todo: Vec<String> = vec!["/".into()];
-    let chosen = |m: &HashMap<String, u64>| -> Vec<String> { m.get("variantSelection").and_then(|r| f.value(*r, 0).ok()).map(|v| v.texts()).unwrap_or_default() };
-    let mut variants: HashMap<String, usize> = HashMap::new();
+    let mut of_prim: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (path, _, _) in &specs {
+        if let Some((up, sc)) = path.strip_suffix('}').and_then(|p| p.rsplit_once('{'))
+            && sc.split_once('=').is_some_and(|x| !x.0.is_empty() && !x.1.is_empty())
+        {
+            of_prim.entry(up).or_default().push(path)
+        }
+    }
+    let arcs = |m: &HashMap<String, u64>, meta: &mut HashMap<String, Val>| {
+        for (k, to) in [("references", "references"), ("payload", "payload"), ("inheritPaths", "inherits"), ("specializes", "specializes")] {
+            let Some(v) = m.get(k).and_then(|r| f.value(*r, 0).ok()) else { continue };
+            // (classes are prims of this file)
+            let v = if matches!(k, "inheritPaths" | "specializes") { Val::Texts(v.texts().into_iter().flat_map(|p| [String::new(), p]).collect()) } else { v };
+            // (of references and payloads: a file, a prim, an offset, a scale)
+            let v = if matches!(k, "references" | "payload") {
+                let t = v.texts();
+                let num = |x: &String| x.parse::<f64>().ok().filter(|v| v.is_finite());
+                let times: Vec<f64> = t.chunks_exact(4).flat_map(|c| [num(&c[2]).unwrap_or(0.0), num(&c[3]).unwrap_or(1.0)]).collect();
+                meta.insert(format!("{to}.times"), Val::Nums(times));
+                Val::Texts(t.chunks_exact(4).flat_map(|c| [c[0].clone(), c[1].clone()]).collect())
+            } else {
+                v
+            };
+            meta.insert(to.into(), v);
+        }
+        if let Some(v) = m.get("variantSelection").and_then(|r| f.value(*r, 0).ok()) {
+            meta.insert("variants".into(), Val::Texts(v.texts()));
+        }
+    };
     while let Some(up) = todo.pop() {
         let Some(i) = by.get(up.as_str()) else { continue };
-        let base = prims.get(&up).or(variants.get(&up)).copied().unwrap_or(0);
-        for c in chosen(&specs[*i].2).chunks_exact(2) {
-            let v = format!("{up}{{{}={}}}", c[0], c[1]);
-            if by.contains_key(v.as_str()) && !variants.contains_key(&v) {
-                ensure!(variants.len() < PARTS, "too many variants");
-                variants.insert(v.clone(), base);
-                todo.push(v)
+        let base = prims.get(&up).copied().unwrap_or(0);
+        // (in the order of the sets of the prim and of the variants of each set, as they are named)
+        let names = |at: &str, k: &str| -> Vec<String> { by.get(at).and_then(|i| specs[*i].2.get(k)).and_then(|r| f.value(*r, 0).ok()).map(|v| v.texts()).unwrap_or_default() };
+        let sets = names(&up, "variantSetNames");
+        let mut held: Vec<&str> = of_prim.get(up.as_str()).cloned().unwrap_or_default();
+        held.sort_by_cached_key(|v| {
+            let (set, choice) = v[up.len()..].trim_matches(['{', '}']).split_once('=').unwrap_or(("", ""));
+            let order = names(&format!("{up}{{{set}=}}"), "variantChildren");
+            (sets.iter().position(|x| x == set).unwrap_or(usize::MAX), set.to_string(), order.iter().position(|x| x == choice).unwrap_or(usize::MAX), choice.to_string())
+        });
+        for v in &held {
+            if prims.contains_key(*v) {
+                continue;
             }
+            let Some(k) = by.get(v) else { continue };
+            let mut meta = HashMap::new();
+            arcs(&specs[*k].2, &mut meta);
+            let held = s.add(base, Prim { name: v[up.len()..].to_string(), spec: usd::HELD, meta, ..Default::default() })?;
+            prims.insert(v.to_string(), held);
+            todo.push(v.to_string())
         }
         let Some(rep) = specs[*i].2.get("primChildren") else { continue };
         let names = f.value(*rep, 0)?.texts();
@@ -547,38 +587,17 @@ pub fn read(b: &[u8]) -> Result<Stage> {
             }
             let m = &specs[*k].2;
             let spec = m.get("specifier").and_then(|r| f.value(*r, 0).ok()).and_then(|v| v.num()).unwrap_or(0.0) as u8;
-            // (in a variant: one of that name is the same prim)
-            let same = s.prims[base].children.iter().copied().find(|c| s.prims[*c].name == *n);
-            let i = match same {
-                Some(c) => c,
-                None => s.add(base, Prim { name: n.clone(), ty: text(m, "typeName"), spec, ..Default::default() })?,
-            };
-            if s.prims[i].ty.is_empty() {
-                s.prims[i].ty = text(m, "typeName")
-            }
-            for (k, to) in [("references", "references"), ("payload", "payload"), ("inheritPaths", "inherits"), ("specializes", "specializes")] {
-                let Some(v) = m.get(k).and_then(|r| f.value(*r, 0).ok()) else { continue };
-                // (classes are prims of this file)
-                let v = if matches!(k, "inheritPaths" | "specializes") { Val::Texts(v.texts().into_iter().flat_map(|p| [String::new(), p]).collect()) } else { v };
-                // (of references and payloads: a file, a prim, an offset, a scale)
-                let v = if matches!(k, "references" | "payload") {
-                    let t = v.texts();
-                    let num = |x: &String| x.parse::<f64>().ok().filter(|v| v.is_finite());
-                    let times: Vec<f64> = t.chunks_exact(4).flat_map(|c| [num(&c[2]).unwrap_or(0.0), num(&c[3]).unwrap_or(1.0)]).collect();
-                    s.prims[i].meta.insert(format!("{to}.times"), Val::Nums(times));
-                    Val::Texts(t.chunks_exact(4).flat_map(|c| [c[0].clone(), c[1].clone()]).collect())
-                } else {
-                    v
-                };
-                s.prims[i].meta.insert(to.into(), v);
-            }
+            let i = s.add(base, Prim { name: n.clone(), ty: text(m, "typeName"), spec: spec.min(2), ..Default::default() })?;
+            let mut meta = std::mem::take(&mut s.prims[i].meta);
+            arcs(m, &mut meta);
+            s.prims[i].meta = meta;
             prims.insert(path.clone(), i);
             todo.push(path)
         }
     }
     for (path, ty, m) in &specs {
         let Some((up, name)) = path.rsplit_once('.').filter(|_| *ty == 1 || *ty == 8) else { continue };
-        let Some(p) = prims.get(up).or(variants.get(up)) else { continue };
+        let Some(p) = prims.get(up) else { continue };
         let num = |k: &str| m.get(k).and_then(|r| f.value(*r, 0).ok()).and_then(|v| v.num());
         let mut x = Prop { ty: text(m, "typeName"), interp: text(m, "interpolation"), size: num("elementSize").map_or(0, |v| v.clamp(1.0, 64.0) as usize), weight: num("weight"), ..Default::default() };
         if let Some(r) = m.get("default") {
@@ -592,12 +611,7 @@ pub fn read(b: &[u8]) -> Result<Stage> {
                 x.targets = f.value(*r, 0)?.texts()
             }
         }
-        // (what a variant says is weaker than what the prim says)
-        if variants.contains_key(up) {
-            s.prims[*p].props.entry(name.to_string()).or_insert(x);
-        } else {
-            s.prims[*p].props.insert(name.to_string(), x);
-        }
+        s.prims[*p].props.insert(name.to_string(), x);
     }
     Ok(s)
 }

@@ -187,6 +187,10 @@ enum E {
 pub struct Expr {
     pub text: Arc<str>,
     tree: std::result::Result<Tree, String>,
+    /// What versions before minor 8 read of it (`link` of a file, `older_numbers`): the same in the numbers of 0.4, where that is another text, as
+    /// long as this one is not changed. The text itself: a file said it so without the expression of now, and it is in the numbers of 0.4 until its
+    /// project brings it up (`older_numbers::bring_up`).
+    pub older: Option<Arc<str>>,
 }
 #[derive(Clone, Debug, PartialEq)]
 struct Tree {
@@ -414,7 +418,15 @@ impl Expr {
     /// Also of a text that cannot be read: it is kept, and `error` says what is wrong with it.
     pub fn new(text: &str) -> Expr {
         let tree = Parser::read(text).map_err(|e| format!("{e:#}"));
-        Expr { text: text.into(), tree }
+        Expr { text: text.into(), tree, older: None }
+    }
+    /// The same, with what versions before 8 read of it.
+    pub fn said(text: &str, older: Option<&str>) -> Expr {
+        Expr { older: older.map(Into::into), ..Expr::new(text) }
+    }
+    /// It is in the numbers of 0.4 still (a file said it without the expression of now).
+    pub fn unread(&self) -> bool {
+        self.older.as_deref() == Some(&*self.text)
     }
     pub fn error(&self) -> Option<&str> {
         self.tree.as_ref().err().map(String::as_str)
@@ -433,9 +445,15 @@ impl Expr {
             w => w,
         })
     }
-    /// The same with other objects.
+    /// The same with other objects (also in what versions before 8 read of it).
     pub fn mapped(&self, to: &dyn Fn(Who) -> Who) -> Expr {
-        let (mut out, mut rest) = (String::new(), &*self.text);
+        let older = self.older.as_ref().map(|o| if *o == self.text { None } else { Some(Self::mapped_text(o, to)) });
+        let text = Self::mapped_text(&self.text, to);
+        let older = older.map(|o| o.unwrap_or_else(|| text.clone()));
+        Expr::said(&text, older.as_deref())
+    }
+    fn mapped_text(text: &str, to: &dyn Fn(Who) -> Who) -> String {
+        let (mut out, mut rest) = (String::new(), text);
         while let Some(i) = rest.find('@') {
             let (head, tail) = rest.split_at(i);
             out.push_str(head);
@@ -448,7 +466,7 @@ impl Expr {
             rest = &tail[n..];
         }
         out.push_str(rest);
-        Expr::new(&out)
+        out
     }
     pub fn eval(&self, env: &dyn Env) -> std::result::Result<Val, String> {
         let t = self.tree.as_ref().map_err(Clone::clone)?;

@@ -525,7 +525,7 @@ impl Timeline {
         let area = g.tracks();
         ui.overlay(|ui| {
             ui.draw.push_clip(area);
-            ui.draw.rect(r, Color::white(0.06));
+            ui.draw.rect(r, t.lift(0.06));
             let h = ui.draw.hair();
             ui.draw.dashed_rect(r, h, t.sel_edge.alpha(0.8), 4.0, 3.0, 0.0);
             ui.draw.pop_clip();

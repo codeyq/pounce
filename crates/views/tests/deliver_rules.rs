@@ -259,7 +259,7 @@ fn a_job_answers_every_key() {
     r.run("command object.enable");
     assert!(r.p().queue[0].held);
     assert!(r.steps().last().unwrap().starts_with("Disable · "), "{:?}", r.steps());
-    assert!(r.h.dump().contains("Held"));
+    assert!(r.h.dump().contains("Disabled"));
     r.run("command object.enable");
     // copy and paste: a job behind the others, with its settings and a name of its own
     r.run("command object.copy\ncommand object.paste");
@@ -589,8 +589,8 @@ fn a_row_says_what_there_is() {
     call(&r.sh.s.app, "param_set", json!({"target": format!("job:{id}"), "values": {"kind": "movie"}}));
     r.settle();
     assert_eq!(file(&r), "");
-    // held: Render all leaves it
-    call(&r.sh.s.app, "render", json!({"op": "set", "job": format!("job:{id}"), "held": true}));
+    // disabled: Render all leaves it
+    call(&r.sh.s.app, "render", json!({"op": "set", "job": format!("job:{id}"), "enabled": false}));
     r.settle();
     assert!(pn_views::queue::to_render(&r.sh.s).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
@@ -652,11 +652,11 @@ fn damage_is_counted_offered_and_listed() {
     assert!(t.contains("Done with damage") && t.contains("3 frames concealed in 1 places, the first at 00:00:02:00"), "{t}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
-/// One word for a job that waits for its owner.
+/// One word for a job that D has disabled (Render all skips it): that of D, as of a parameter (G-47); `held` is what a job waits for (playing, recording).
 #[test]
 fn one_word_for_held() {
     let held = pn_views::queue::STRINGS.iter().find(|e| e.0 == "queue.held").unwrap();
-    assert_eq!((held.1, held.2), ("Held", "搁置"));
+    assert_eq!((held.1, held.2), ("Disabled", "停用"));
     assert!(pn_views::queue::STRINGS.iter().all(|e| !e.2.contains("已保留") && e.2 != "保留"));
 }
 /// Which subtitles are burnt in, by hand (sub-deliver): all that show or one track of the timeline that is rendered, behind whether there are any; without

@@ -51,6 +51,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("mask", "radius", 0.0005, 1.0),
     ("grade", "range", 0.02, 2.0),
     ("mask", "soft", 0.0, 1.0),
+    ("mask", "pressure", 0.0, 1.0),
     ("motion_track", "fov", 1.0, 175.0),
     ("motion_track", "factor", 0.05, 20.0),
     ("motion_track", "angle", -3600.0, 3600.0),
@@ -113,12 +114,18 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("immersive", "fov", 5.0, 170.0),
     ("immersive", "width", 64.0, 4096.0),
     ("immersive", "convergence", -10.0, 10.0),
+    ("immersive", "up", -10.0, 10.0),
+    ("immersive", "size", -10.0, 10.0),
+    ("immersive", "offset", -1e7, 1e7),
+    ("immersive", "window_left", 0.0, 20.0),
+    ("immersive", "window_right", 0.0, 20.0),
     ("photo", "rating", -1.0, 5.0),
     ("photo", "quality", 0.0, 1.0),
     ("photo", "alike", 0.0, 1.0),
     ("photo", "radius", 0.0005, 1.0),
     ("photo", "soft", 0.0, 1.0),
-    ("photo", "amount", 0.0, 100.0),
+    ("photo", "pressure", 0.0, 1.0),
+    ("photo", "amount", 0.0, 200.0),
     ("photo", "sensitivity", 0.0, 1.0),
     ("photo", "spot", 1.0, 1e9),
     ("photo", "source", -1.0, 2.0),
@@ -132,6 +139,11 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("photo", "watermark_size", 1.0, 100.0),
     ("photo", "watermark_opacity", 0.0, 100.0),
     ("photo", "size", 16.0, 16384.0),
+    ("photo", "limit", 1.0, 100_000.0),
+    ("photo", "margin", 0.0, 100.0),
+    ("photo", "columns", 1.0, 20.0),
+    ("photo", "rows", 1.0, 30.0),
+    ("photo", "dpi", 72.0, 1200.0),
     ("stabilize", "step", 1.0, 1e4),
     ("mask", "point", 0.0, 1.0),
     ("transition", "align", 0.0, 1.0),
@@ -164,6 +176,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     // a day at 60 frames a second, either way
     ("device", "offset", -5_184_000.0, 5_184_000.0),
     ("device", "freewheel", 0.0, 250.0),
+    ("device", "height", 720.0, 1080.0),
     ("audio_record", "note", 0.0, 127.0),
     ("audio_record", "group", 0.0, 16.0),
     ("audio_record", "velocity", 1.0, 127.0),
@@ -304,7 +317,12 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
 /// How many numbers a list of them has.
 const LENGTHS: &[(&str, &str, u64, u64)] = &[
     ("comp", "pressure", 1, 4096),
+    ("mask", "pressure", 1, 4096),
+    ("photo", "pressure", 1, 4096),
     ("comp", "at_xy", 2, 2),
+    // (a floating window: top and bottom)
+    ("immersive", "window_left", 2, 2),
+    ("immersive", "window_right", 2, 2),
     ("comp", "range", 2, 2),
     ("comp", "rect", 4, 4),
     ("audio_process", "samples", 1, 4800), ("audio_record", "inputs", 1, 64), ("audio_monitor", "channels", 2, 2), ("audio_monitor", "trim", 2, 2), ("audio_monitor", "delay", 2, 2), ("audio_monitor", "head", 3, 3),
@@ -501,6 +519,8 @@ fn value(sc: &Value, v: &mut Value, path: &str, out: &mut Vec<String>) {
         _ => {}
     }
 }
+/// What a client that still says `held` of a job is told (it is `enabled` since, the other way round; `held` is what a job waits for).
+pub const HELD: &str = "held is now enabled (held=true is enabled=false)";
 fn object(sc: &Value, m: &mut Map<String, Value>, path: &str, out: &mut Vec<String>) {
     let none = Map::new();
     let props = sc["properties"].as_object().unwrap_or(&none);
@@ -510,6 +530,8 @@ fn object(sc: &Value, m: &mut Map<String, Value>, path: &str, out: &mut Vec<Stri
     for (k, v) in m.iter_mut() {
         match props.get(k) {
             Some(p) => value(p, v, &at(k), out),
+            // (a word of before that means the other way round: said, not guessed)
+            None if k == "held" && props.contains_key("enabled") => out.push(format!("unknown argument '{}': {HELD}", at(k))),
             None if sc["additionalProperties"] == false => out.push(format!(
                 "unknown argument '{}'. Did you mean {}? Valid: {}",
                 at(k),

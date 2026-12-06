@@ -123,7 +123,7 @@ pub fn only(p: &Project, s: &Sequence, roles: &[String]) -> Sequence {
     let heard = |t: &Track| !t.muted && (!s.audio.iter().any(|x| x.solo) || t.solo);
     let listened = |id: Id| {
         let hears = |p: &crate::ParamSet| crate::duck::LISTENS.iter().any(|(k, _)| crate::duck::named(p, k) == Some(id));
-        s.audio.iter().any(|t| hears(&t.audio)) || s.buses.iter().any(|b| hears(&b.audio)) || hears(&s.master)
+        s.audio.iter().any(|t| hears(&t.audio) || crate::duck::fx_hears(&t.afx, id)) || s.buses.iter().any(|b| hears(&b.audio) || crate::duck::fx_hears(&b.afx, id)) || hears(&s.master)
     };
     let mut audio = vec![];
     for t in &s.audio {

@@ -91,6 +91,14 @@ pub(crate) fn square_to_quad(q: [[f64; 2]; 4]) -> Option<Mat3> {
     let (g, h) = ((sx * dy2 - dx2 * sy) / det, (dx1 * sy - sx * dy1) / det);
     Some(Mat3([b[0] - a[0] + g * b[0], d[0] - a[0] + h * d[0], a[0], b[1] - a[1] + g * b[1], d[1] - a[1] + h * d[1], a[1], g, h, 1.0]))
 }
+/// Where a Corner Pin puts the places of the frame (parts of it). None: nothing of it is seen.
+pub fn pinned(f: &Effect, lt: Time) -> Option<Mat3> {
+    let s = schemas::video_fx("corner_pin")?;
+    square_to_quad(["top_left", "top_right", "bottom_left", "bottom_right"].map(|k| {
+        let v = f.params.value(s, k, lt);
+        [v[0] as f64, v[1] as f64]
+    }))
+}
 pub(crate) fn corner_pin(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     let (w, h) = (t.width() as f64, t.height() as f64);
     let quad = |p: &P| {

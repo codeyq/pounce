@@ -368,7 +368,7 @@ impl KeyRows {
             self.seq = None;
             self.rev += 1;
         }
-        if self.seq.as_ref().is_some_and(|s| Arc::ptr_eq(s, q)) && self.tracks.len() == q.tracks().count() && q.tracks().all(|t| self.tracks.get(&t.id).is_some_and(|r| r.key == (Arc::as_ptr(t) as usize, self.rev))) {
+        if self.seq.as_ref().is_some_and(|s| Arc::ptr_eq(s, q)) && self.tracks.len() == q.tracks().count() && q.tracks().all(|t| self.tracks.get(&t.id).is_some_and(|r| r.key == (crate::number::number(t), self.rev))) {
             self.fit(q);
             self.give(q, tv);
             return;
@@ -376,7 +376,7 @@ impl KeyRows {
         self.adopt(q);
         self.tracks.retain(|id, _| q.track(*id).is_some());
         for t in q.tracks() {
-            let key = (Arc::as_ptr(t) as usize, self.rev);
+            let key = (crate::number::number(t), self.rev);
             if self.tracks.get(&t.id).is_none_or(|r| r.key != key) {
                 let r = self.make(q, t, key);
                 self.tracks.insert(t.id, r);
@@ -496,7 +496,7 @@ impl KeyRows {
     }
     /// Animated parameters of a clip, kept as long as the clip is the same object.
     fn anims(&mut self, c: &ClipRef, k: TrackKind) -> Option<Rc<[Anim]>> {
-        let key = Arc::as_ptr(c) as usize;
+        let key = crate::number::number(c);
         if let Some((at, v)) = self.clips.get(&c.id) {
             if *at == key {
                 return v.clone();
@@ -638,7 +638,7 @@ impl KeyRows {
     /// The clip has keyframes, and its rows are open.
     pub fn badge(&self, c: &ClipRef, track: Id) -> Option<bool> {
         let (at, v) = self.clips.get(&c.id)?;
-        if *at != Arc::as_ptr(c) as usize || v.is_none() {
+        if *at != crate::number::number(c) || v.is_none() {
             return None;
         }
         Some(self.open.tracks.contains(&track) || self.open.clips.contains(&c.id))

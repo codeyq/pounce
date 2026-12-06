@@ -65,7 +65,7 @@ pub fn moving(ui: &mut Ui, cx: &Cx, d: &Drag, film: &mut Film, w: &mut Waves, b:
             if let Some(l) = g.lane_of(track) {
                 let r = g.span(l.r, a, e);
                 ui.draw.push_clip(g.part(l.kind));
-                ui.draw.rect(r, Color::black(0.75));
+                ui.draw.rect(r, veil(0.75));
                 ui.draw.pop_clip();
             }
         }
@@ -158,7 +158,7 @@ pub fn trimming(ui: &mut Ui, cx: &Cx, d: &Drag, vis: &[Vis], b: &mut Batch) {
     let t = ui.theme;
     let g = cx.g;
     let find = |id: Id| vis.iter().find(|v| v.c.id == id);
-    let white = Color::white(0.10);
+    let white = t.lift(0.10);
     let px = |n: i64| (n as f64 * g.ax.ppf) as f32;
     match &d.what {
         What::Trim { clip, edge, ripple } => {
@@ -262,7 +262,7 @@ pub fn handles(ui: &mut Ui, cx: &Cx, vis: &[Vis], quiet: bool) {
         for (r, icon) in super::hit::grips(cx, l, &v.c, v.r, v.parts.body).into_iter().zip(["slide", "slip"]) {
             let Some(r) = r else { continue };
             let over = r.contains(ui.input.mouse) && cx.hover == Some(v.c.id);
-            ui.draw.rrect(r.inset2(2.0, 1.0), R2, Color::black(if over { 0.75 } else { 0.45 }));
+            ui.draw.rrect(r.inset2(2.0, 1.0), R2, veil(if over { 0.75 } else { 0.45 }));
             ui.draw.icon(r, icon, 10.0, if over { t.text_1 } else { t.text_2 });
         }
         if v.r.w < 24.0 && v.selected {

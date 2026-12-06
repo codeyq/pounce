@@ -22,6 +22,8 @@ use std::sync::Mutex;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Chroma {
+    /// Half the lines of the colours (DNxHR).
+    C420,
     C422,
     C444,
     /// Green in the luma plane, blue and red where Cb and Cr would be (H.273 matrix 0).
@@ -87,7 +89,7 @@ pub struct Planes<'a> {
     pub luma: &'a mut [u8],
     /// Bytes from line to line; what lies between the picture and the stride is not touched.
     pub luma_stride: usize,
-    /// Cb Cr pairs, `(width + 1) / 2` of them per line in 4:2:2.
+    /// Cb Cr pairs, `(width + 1) / 2` of them per line in 4:2:2 and 4:2:0, which has half the lines.
     pub chroma: &'a mut [u8],
     pub chroma_stride: usize,
 }
@@ -175,13 +177,16 @@ fn decode_units<D: Depth>(h: &Header, units: &[Option<Unit>; 2], out: &mut Plane
     let p = Params::new(h);
     let height = h.height as usize;
     let (luma_line, chroma_line) = p.line_bytes();
-    let fits = |data: &[u8], stride: usize, line: usize| {
-        stride >= line && stride.checked_mul(height - 1).and_then(|n| n.checked_add(line)).is_some_and(|n| data.len() >= n)
+    let fits_lines = |data: &[u8], stride: usize, line: usize, lines: usize| {
+        stride >= line && stride.checked_mul(lines - 1).and_then(|n| n.checked_add(line)).is_some_and(|n| data.len() >= n)
     };
+    let fits = |data: &[u8], stride: usize, line: usize| fits_lines(data, stride, line, height);
+    // lines of luma to one of colour
+    let sub = if h.is_420 { 2 } else { 1 };
     if !fits(out.luma, out.luma_stride, luma_line) {
         return Err(Error::Planes("luma plane too small"));
     }
-    if !fits(out.chroma, out.chroma_stride, chroma_line) {
+    if !fits_lines(out.chroma, out.chroma_stride, chroma_line, height.div_ceil(sub)) {
         return Err(Error::Planes("chroma plane too small"));
     }
     let (none, alpha_line) = (&mut [][..], p.width * 2);
@@ -194,7 +199,7 @@ fn decode_units<D: Depth>(h: &Header, units: &[Option<Unit>; 2], out: &mut Plane
     let luma = out.luma.chunks_mut(luma_stride.saturating_mul(16 * fields));
     let bands = height.div_ceil(16 * fields);
     let mut alphas = alpha.chunks_mut(alpha_stride.saturating_mul(16 * fields).max(1));
-    let each = luma.zip(out.chroma.chunks_mut(chroma_stride.saturating_mul(16 * fields))).take(bands);
+    let each = luma.zip(out.chroma.chunks_mut(chroma_stride.saturating_mul(16 / sub * fields))).take(bands);
     let each: Vec<(&mut [u8], &mut [u8], &mut [u8])> = each.map(|(l, c)| (l, c, alphas.next().unwrap_or(&mut []))).collect();
     let queue = Mutex::new(each.into_iter().enumerate());
     let work = || {
@@ -240,7 +245,8 @@ fn decode_units<D: Depth>(h: &Header, units: &[Option<Unit>; 2], out: &mut Plane
         }
         let grey: &[u8] = if h.bits == 8 { &[0x80] } else { &[0, 0x80] };
         conceal(out.luma, luma_stride, luma_line, &good, grey);
-        conceal(out.chroma, chroma_stride, chroma_line, &good, grey);
+        let good_colour: Vec<bool> = good.iter().copied().step_by(sub).collect();
+        conceal(out.chroma, chroma_stride, chroma_line, &good_colour, grey);
         if alpha_stride > 0 {
             conceal(alpha, alpha_stride, alpha_line, &good, &[0xff, 0xff]);
         }

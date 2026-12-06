@@ -112,3 +112,16 @@ kernel void nr_temporal(texture2d<float, access::write> o [[texture(0)]], textur
     float3 d = float3(acc.x / wy * u.s.z, acc.yz / wc * u.s.w);
     o.write(shown(float4(c0.rgb + opp2rgb(d), c0.a)), g);
 }
+
+// ---- noise as frames that follow each other have it: how far blocks of them are apart where their motion is taken out, in standard deviations of one. Of two frames
+// beside it the nearer one counts (something may have come before the other). What is blotchy, or comes and goes with a codec, is seen here and not from pixel to pixel
+kernel void nr_apart(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], texture2d<float> a [[texture(5)]], texture2d<float> b [[texture(6)]], texture2d<float> fa [[texture(7)]], texture2d<float> fb [[texture(8)]], constant float4& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    float2 is = 1.0f / tsize(t); float2 s = float2(0), r = float2(0);
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+        float2 p = min(float2(int2(g) * int(u.x) + int2(i, j) * 4) + 0.5f, tsize(t) - 0.5f); float3 c = rgb2opp(t.sample(sLin, p * is, level(0)).rgb);
+        float3 d = abs(rgb2opp(nb_smooth(a, p + fa.sample(sLin, p * is, level(0)).rg * u.yz, is)) - c), e = abs(rgb2opp(nb_smooth(b, p + fb.sample(sLin, p * is, level(0)).rg * u.yz, is)) - c);
+        s += float2(d.x, length(d.yz) * 0.7071f); r += float2(e.x, length(e.yz) * 0.7071f);
+    }
+    o.write(float4((s.x + s.y < r.x + r.y ? s : r) * (1.2533f * 0.7071f / 16), 0, 0), g);
+}
+kernel void nr_most(texture2d<float, access::write> o [[texture(0)]], texture2d<float> a [[texture(4)]], texture2d<float> b [[texture(5)]], uint2 g [[thread_position_in_grid]]) { o.write(max(a.read(g), b.read(g)), g); }

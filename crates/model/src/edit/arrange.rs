@@ -335,6 +335,8 @@ fn content(c: &Clip) -> Clip {
         afx: fx(&c.afx),
         grade: c.grade.as_ref().map(strip),
         versions: c.versions.iter().map(strip).collect(),
+        // (what an AI did to a part is no setting of it: the clip that they make again has what was done to either)
+        by_ai: Default::default(),
         ..c.clone()
     }
 }
@@ -469,6 +471,7 @@ impl Ed<'_> {
         };
         l.tail = r.tail.or(l.tail.take());
         l.markers.extend(r.markers);
+        l.by_ai = crate::by_ai::both(&l.by_ai, &r.by_ai);
         super::primitives::refresh_src_in(l);
     }
 }

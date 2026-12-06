@@ -3,7 +3,7 @@
 pub mod look;
 pub mod pins;
 
-pub use look::{Look, LookCtx, choice_name, choice_of, group_name, group_title, of_photos, param_name};
+pub use look::{Factor, Look, LookCtx, choice_name, choice_of, group_name, group_title, of_photos, param_name};
 
 use crate::objects::*;
 use crate::session::Session;
@@ -29,6 +29,7 @@ pub const STRINGS: &[Entry] = &[
     ("param.media_channels", "For every clip of this media item that does not choose for itself", "用于此媒体中未自行选择的所有片段"),
     ("param.field_azimuth", "0° is ahead, 90° to the left, 180° behind", "0° 为正前方，90° 为左侧，180° 为后方"),
     ("param.field_pan", "In a sound field its direction says where it is", "在声场中由方向决定位置"),
+    ("param.fx_key", "Only plug-ins of tracks and buses can listen to another track", "只有轨道和总线上的插件可以听另一条轨道"),
     ("param.field_spread", "0° is a point; for a stereo clip it is the angle between left and right", "0° 为一个点；立体声片段为左右声道之间的夹角"),
     ("param.clip_channels", "Stereo follows the media item", "立体声时跟随媒体的设置"),
     ("param.native", "Native", "原样"),
@@ -439,7 +440,8 @@ impl Owner {
 struct Row {
     def: &'static ParamDef,
     desc: ParamDesc<'static>,
-    k: f32,
+    /// Shown value of a kept one (G-52a).
+    k: Factor,
     pick: bool,
     /// Shown values.
     v: [f32; 4],
@@ -682,7 +684,8 @@ impl Params {
                 _ => KeyState::Mixed,
             };
             let mut desc = l.desc;
-            let mut v = first.v.map(|x| x * l.k);
+            let f = l.factor();
+            let mut v = first.v.map(|x| f.show(x));
             let pick = l.pick != look::Pick::None;
             if l.pick == look::Pick::Named {
                 let (c, at) = look::named(d, first.text.as_deref().unwrap_or(""));
@@ -700,7 +703,7 @@ impl Params {
                 ParamType::Str => first.text.as_deref().is_some_and(|t| !t.is_empty()),
                 _ => first.v[..n] != d.def[..n],
             };
-            rows.push(Row { def: d, desc, k: l.k, pick, v, exact: first.exact.map(|x| x * l.k as f64), text: first.text, mixed, lo: lo * l.k, hi: hi * l.k, key, prev, next, off, auto: first.auto, modified, outside, def_text: None, reason: None, note: None, link: None, broken: None, addr: OnceCell::new(), why: OnceCell::new() });
+            rows.push(Row { def: d, desc, k: f, pick, v, exact: first.exact.map(|x| f.said.show(x) * f.k as f64), text: first.text, mixed, lo: f.show(lo), hi: f.show(hi), key, prev, next, off, auto: first.auto, modified, outside, def_text: None, reason: None, note: None, link: None, broken: None, addr: OnceCell::new(), why: OnceCell::new() });
         }
         let mut p = Params { schema, owners: Rc::new(owners), table, name: name.into(), rows, acts: vec![], reason: None, enables: vec![], ratio: true, moving: false };
         p.find_enables();
@@ -776,7 +779,7 @@ impl Params {
                 if r.def.ty == ParamType::Str {
                     r.modified = r.text.as_deref().unwrap_or("") != d.text(r.def.id);
                 } else {
-                    r.desc.def = d.value(schemas::job(), r.def.id, Time::ZERO).map(|x| x * r.k);
+                    r.desc.def = d.value(schemas::job(), r.def.id, Time::ZERO).map(|x| r.k.show(x));
                     r.modified = r.v[..r.def.ty.comps()] != r.desc.def[..r.def.ty.comps()];
                 }
                 of_job.show(r, &d, s);
@@ -830,12 +833,12 @@ impl Params {
             let a = found[0];
             let same = found.iter().all(|b| (a.value - b.value).abs() < 1e-3 * a.value.max(1e-3));
             // reset goes back to what is found
-            r.desc.def[0] = a.value * r.k;
+            r.desc.def[0] = r.k.show(a.value);
             r.modified = set > 0;
             if set == 0 {
                 r.auto = true;
                 r.mixed |= !same;
-                (r.v[0], r.lo, r.hi) = (a.value * r.k, a.value * r.k, a.value * r.k);
+                (r.v[0], r.lo, r.hi) = (r.k.show(a.value), r.k.show(a.value), r.k.show(a.value));
                 r.note = (same && a.measured).then(|| trf(if a.stale { "param.of_light_before" } else { "param.of_light" }, &[("n", &pn_ui::num!("{:.2}", a.value / pn_model::found_light::SHARE))])).or_else(|| (same && a.headroom > 1.0).then(|| {
                     let one = |x: f32| pn_ui::prelude::NumFmt { decimals: 1, unit: "", signed: false }.full(x);
                     trf("param.of_headroom", &[("n", &one(a.headroom)), ("d", &pn_ui::num!("{:.2}", r.def.def[0]))])
@@ -877,7 +880,7 @@ impl Params {
         let Some(r) = self.rows.iter_mut().find(|r| r.def.id == "position" && r.key == KeyState::None && !r.off) else { return };
         let Some((q, c)) = s.seq().and_then(|q| Some((q, q.clip(*i)?))).filter(|x| x.1.kind == pn_model::ClipKind::Title) else { return };
         let m = crate::viewer::controls::measured(q, c, s.f.t).moved;
-        let by = [m.x / q.width.max(1) as f32 * r.k, m.y / q.height.max(1) as f32 * r.k];
+        let by = [r.k.show(m.x / q.width.max(1) as f32), r.k.show(m.y / q.height.max(1) as f32)];
         if by.iter().all(|x| x.abs() < 0.05) {
             return;
         }
@@ -919,7 +922,7 @@ impl Params {
             match made {
                 Ok(expr::Val::Num(v, n)) => {
                     let m = x.def.ty.comps();
-                    x.v = std::array::from_fn(|c| if c < m { v[if n == 1 { 0 } else { c }] as f32 * x.k } else { x.v[c] });
+                    x.v = std::array::from_fn(|c| if c < m { x.k.show(v[if n == 1 { 0 } else { c }] as f32) } else { x.v[c] });
                     (x.lo, x.hi, x.modified) = (x.v[0], x.v[0], true)
                 }
                 Ok(expr::Val::Text(t)) => (x.text, x.modified) = (Some(t.as_str().into()), true),
@@ -1019,7 +1022,7 @@ impl Params {
             // of a fade that a cut fell into: how long all of it is
             if let [Found::Clip(c)] = &found[..] {
                 let (part, all) = if r.def.id == "fade_in" { (c.fade_in_part, c.fade_in_run().1) } else { (c.fade_out_part, c.fade_out_run().1) };
-                r.note = (part != Default::default()).then(|| trf("param.part_of", &[("t", &r.desc.fmt().full(all.secs() as f32 * r.k))]));
+                r.note = (part != Default::default()).then(|| trf("param.part_of", &[("t", &r.desc.fmt().full(r.k.show(all.secs() as f32)))]));
             }
         }
         for r in &mut p.rows {
@@ -1075,7 +1078,7 @@ impl Params {
                 }
                 _ => {
                     if let Ok(x) = pn_model::params::parse_value(r.def, &def) {
-                        r.desc.def = x.map(|x| x * r.k);
+                        r.desc.def = x.map(|x| r.k.show(x));
                     }
                 }
             }
@@ -1120,6 +1123,14 @@ impl Params {
         if self.schema.id == "clip_audio" && self.owners.iter().any(placed) {
             self.without_effect(&["pan"], tr("param.field_pan").text);
         }
+        // (what listens to another track has to be there behind that one)
+        let on_strip = |o: &Owner| match (&o.obj, seq) {
+            (Some(Obj::Fx(_, id)), Some(q)) => q.audio.iter().map(|t| &t.afx).chain(q.buses.iter().map(|b| &b.afx)).flatten().any(|e| e.id == *id),
+            _ => true,
+        };
+        if pn_model::plugins::hosted(self.schema.id) && !self.owners.iter().all(on_strip) {
+            self.without_effect(&[pn_model::duck::FX_KEY], tr("param.fx_key").text);
+        }
         let keyless = |o: &Owner| matches!(&o.obj, Some(Obj::Node(k, n)) if s.node(*k, *n).is_some_and(|x| x.kind == NodeType::Corrector && x.key_in == 0));
         if self.owners.iter().any(keyless) {
             self.without_effect(&["key_combine"], tr("nodes.no_key_in").text);
@@ -1143,8 +1154,8 @@ impl Params {
     pub fn objects(&self) -> usize {
         self.owners.len()
     }
-    /// Shown value = stored value × factor.
-    pub fn factor(&self, i: usize) -> f32 {
+    /// Shown value of a stored one (G-52a).
+    pub fn factor(&self, i: usize) -> Factor {
         self.rows[i].k
     }
     /// Parameters can be taken out of the result with `D` (G-47); names and settings cannot.
@@ -1158,7 +1169,7 @@ impl Params {
     pub fn index(&self, id: &str) -> Option<usize> {
         self.rows.iter().position(|r| r.def.id == id)
     }
-    /// A value of the model in the words of the interface.
+    /// A value as commands speak it (`pn_model::spoken`) in the words of the interface.
     pub fn text_value(&self, i: usize, v: &Value) -> String {
         let r = &self.rows[i];
         let key = match (r.pick, v) {
@@ -1173,7 +1184,7 @@ impl Params {
             (ParamType::Str, v) => v.as_str().unwrap_or("").to_string(),
             (_, Value::Null) => String::new(),
             _ => match pn_model::params::parse_value(r.def, v) {
-                Ok(x) => r.desc.text_of(&ParamVal::new(x.map(|x| x * r.k))),
+                Ok(x) => r.desc.text_of(&ParamVal::new(x.map(|x| x * r.k.k))),
                 Err(_) => v.to_string(),
             },
         }
@@ -1187,7 +1198,7 @@ impl Params {
     }
     fn stored(&self, i: usize) -> [f32; 4] {
         let r = &self.rows[i];
-        r.v.map(|x| x / r.k)
+        r.v.map(|x| r.k.kept(x))
     }
     /// Text of a text parameter ("" = nothing).
     pub fn text(&self, id: &str) -> &str {
@@ -1315,8 +1326,8 @@ impl Params {
                         let total: Vec<Value> = (0..n)
                             .map(|c| match (comps & (1 << c) != 0, phase) {
                                 (false, _) => json!(0),
-                                (_, EditPhase::Once) => num(step[c] / r.k),
-                                _ => num((v[c] - from[c]) / r.k),
+                                (_, EditPhase::Once) => num(r.k.spoken(step[c])),
+                                _ => num(r.k.spoken(v[c] - from[c])),
                             })
                             .collect();
                         json!({"add": if n == 1 { total[0].clone() } else { Value::Array(total) }})
@@ -1346,7 +1357,7 @@ impl Params {
                 }
                 s.toast(ui, Toast::new(ToastKind::Warn, tr("said.needs_name").text));
             }
-            ParamAct::Exact(x) => self.commit(ui, s, EditPhase::Once, &label, i, json!(x / r.k as f64)),
+            ParamAct::Exact(x) => self.commit(ui, s, EditPhase::Once, &label, i, json!(x / r.k.k as f64)),
             ParamAct::Reset => {
                 let l = verb(ui, "object.reset");
                 // an animated automatic value goes back to what is found, at the playhead
@@ -1454,7 +1465,7 @@ impl Params {
     fn value_args(&self, i: usize, v: &[f32; 4], comps: u8) -> Value {
         let r = &self.rows[i];
         let n = r.def.ty.comps();
-        let x = v.map(|x| x / r.k);
+        let x = v.map(|x| r.k.spoken(x));
         if n > 1 && r.def.ty != ParamType::Color && comps & ((1 << n) - 1) != (1 << n) - 1 {
             return Value::Array((0..n).map(|c| if comps & (1 << c) != 0 { num(x[c]) } else { Value::Null }).collect());
         }
@@ -1463,7 +1474,7 @@ impl Params {
     /// Default as a value: an animated parameter gets it at the playhead (G-31).
     fn reset_value(&self, i: usize) -> Value {
         let r = &self.rows[i];
-        if r.key == KeyState::None || r.def.ty == ParamType::Str { Value::Null } else { value_json(r.def, &r.def.def) }
+        if r.key == KeyState::None || r.def.ty == ParamType::Str { Value::Null } else { value_json(r.def, &r.def.def.map(|x| r.k.said.show32(x))) }
     }
     fn set_args(&self, i: usize, v: Value) -> Value {
         let mut vals = Map::new();
@@ -1495,23 +1506,22 @@ impl Params {
         let r = &self.rows[i];
         let Some(o) = self.owners.first() else { return };
         let Some(k) = o.obj.as_ref().and_then(|x| s.table_ref(x, self.table)).and_then(|t| t.set.keys(r.def.id).cloned()).filter(|k| !k.is_empty()) else { return };
-        let list = |k: &[Keyframe], n: usize| -> Vec<Value> {
-            let one = |k: &Keyframe| {
-                let of = |v: &[f32; 4]| v[..n].iter().map(|x| num(x * r.k)).collect::<Vec<Value>>();
-                let mut x = json!({"t": (k.t - o.origin).secs(), "v": of(&k.v), "interp": k.interp, "ease": k.ease, "enabled": !k.off});
-                if k.interp.is_free() {
-                    x["handles"] = json!(k.h.each_ref().map(of))
-                }
-                x
-            };
-            k.iter().map(one).collect()
-        };
-        let mut all = json!({"pounce": "keyframes", "param": self.addr(i), "unit": r.desc.unit, "keys": list(&k, r.def.ty.comps())});
+        // (0.4.x reads the numbers as it showed them, the kept ones times the factor of their unit; the numbers of now are beside them, in `now`)
+        let then = !r.k.said.same();
+        let show = |x: f32, old: bool| if old { x * r.k.k } else { r.k.show(x) };
+        let list = |k: &[Keyframe], n: usize, old: bool| key_list(k, n, r.k, o.origin, old);
+        let mut all = json!({"pounce": "keyframes", "minor": pn_model::FORMAT_MINOR, "param": self.addr(i), "unit": r.desc.unit, "keys": list(&k, r.def.ty.comps(), then)});
         // axes that have keyframes of their own, each with its own, or the number at which it stands
-        if let Some(p) = o.obj.as_ref().and_then(|x| s.table_ref(x, self.table)).and_then(|t| t.set.find(r.def.id).cloned())
-            && let Some(a) = &p.axes
-        {
-            all["axes"] = a.iter().enumerate().map(|(c, l)| if l.is_empty() { num(p.v[c] * r.k) } else { json!(list(l, 1)) }).collect()
+        let p = o.obj.as_ref().and_then(|x| s.table_ref(x, self.table)).and_then(|t| t.set.find(r.def.id).cloned());
+        let axes = |old: bool| p.as_ref().and_then(|p| Some(p.axes.as_ref()?.iter().enumerate().map(|(c, l)| if l.is_empty() { num(show(p.v[c], old)) } else { json!(list(l, 1, old)) }).collect::<Value>()));
+        if let Some(a) = axes(then) {
+            all["axes"] = a
+        }
+        if then {
+            all["now"] = json!({"keys": list(&k, r.def.ty.comps(), false)});
+            if let Some(a) = axes(false) {
+                all["now"]["axes"] = a
+            }
         }
         let text = all.to_string();
         let raw = r.v[..r.def.ty.comps().max(1)].iter().map(f32::to_string).collect::<Vec<_>>().join(" ");
@@ -1521,6 +1531,7 @@ impl Params {
         let r = &self.rows[i];
         let n = r.def.ty.comps();
         let v: Value = serde_json::from_str(text).unwrap_or_default();
+        let v = keys_to_paste(v, r.k);
         let keys = v["keys"].as_array().cloned().unwrap_or_default();
         let fits = !keys.is_empty() && keys.iter().all(|k| k["v"].as_array().is_some_and(|c| c.len() == n && c.iter().all(|x| x.as_f64().is_some_and(|x| x as f32 >= r.desc.min && x as f32 <= r.desc.max))));
         if !fits || !r.desc.animatable {
@@ -1531,7 +1542,7 @@ impl Params {
             .owners
             .iter()
             .map(|o| {
-                let of = |v: &Value| -> Vec<Value> { v.as_array().into_iter().flatten().map(|x| num(x.as_f64().unwrap_or(0.0) as f32 / r.k)).collect() };
+                let of = |v: &Value| -> Vec<Value> { v.as_array().into_iter().flatten().map(|x| num(r.k.spoken(x.as_f64().unwrap_or(0.0) as f32))).collect() };
                 let list = |keys: &[Value], n: usize| -> Vec<Value> {
                     let one = |k: &Value| {
                         let x = of(&k["v"]);
@@ -1554,7 +1565,7 @@ impl Params {
                 };
                 let axes = v["axes"].as_array().filter(|a| n > 1 && a.len() == n).map(|a| a.iter().map(|x| match x.as_array() {
                     Some(l) => json!({"keys": list(l, 1)}),
-                    None => num(x.as_f64().unwrap_or(0.0) as f32 / r.k),
+                    None => num(r.k.spoken(x.as_f64().unwrap_or(0.0) as f32)),
                 }).collect::<Vec<Value>>());
                 let value = match axes {
                     Some(a) => json!({"axes": a}),
@@ -1566,6 +1577,58 @@ impl Params {
         let label = format!("{} · {label}", ui.cmds.label("object.paste"));
         s.run(ui, "batch", json!({"ops": ops, "label": label}));
     }
+}
+/// Keyframes as they are copied, from `origin` on: shown as now, or (`old`) as 0.4.x showed them, the kept numbers times the factor of their unit.
+fn key_list(k: &[Keyframe], n: usize, f: Factor, origin: Time, old: bool) -> Vec<Value> {
+    let show = |x: f32| if old { x * f.k } else { f.show(x) };
+    let shift = |d: f32| if old { d * f.k } else { f.step(d) };
+    let one = |k: &Keyframe| {
+        let of = |v: &[f32; 4]| v[..n].iter().map(|x| num(show(*x))).collect::<Vec<Value>>();
+        let step = |v: &[f32; 4]| v[..n].iter().map(|x| num(shift(*x))).collect::<Vec<Value>>();
+        let mut x = json!({"t": (k.t - origin).secs(), "v": of(&k.v), "interp": k.interp, "ease": k.ease, "enabled": !k.off});
+        if k.interp.is_free() {
+            x["handles"] = json!(k.h.each_ref().map(step))
+        }
+        x
+    };
+    k.iter().map(one).collect()
+}
+/// What is pasted of copied keyframes: with the numbers of now beside those of 0.4 (`now`), those; without a version, those of 0.4.x.
+fn keys_to_paste(v: Value, k: Factor) -> Value {
+    match v["now"].as_object() {
+        Some(now) => {
+            let mut w = v.clone();
+            w["keys"] = now.get("keys").cloned().unwrap_or_default();
+            w.as_object_mut().map(|o| o.shift_remove("axes"));
+            if let Some(a) = now.get("axes") {
+                w["axes"] = a.clone()
+            }
+            w
+        }
+        None if v["minor"].is_null() && !k.said.same() => keys_of_04(v, k),
+        None => v,
+    }
+}
+/// Keyframes that 0.4.x copied (they have no `minor`) show the number that the file keeps (G-52a): as they are shown now.
+fn keys_of_04(mut v: Value, k: Factor) -> Value {
+    let now = |x: &Value, f: &dyn Fn(f32) -> f32| x.as_f64().map_or(x.clone(), |x| num(f(x as f32 / k.k)));
+    let all = |x: &Value, f: &dyn Fn(f32) -> f32| match x.as_array() {
+        Some(a) => Value::Array(a.iter().map(|x| now(x, f)).collect()),
+        None => now(x, f),
+    };
+    let keys = |l: &mut Value| {
+        for key in l.as_array_mut().into_iter().flatten() {
+            key["v"] = all(&key["v"], &|x| k.show(x));
+            if let Some(h) = key.get_mut("handles").and_then(Value::as_array_mut) {
+                h.iter_mut().for_each(|h| *h = all(h, &|d| k.step(d)))
+            }
+        }
+    };
+    keys(&mut v["keys"]);
+    for a in v["axes"].as_array_mut().into_iter().flatten() {
+        if a.is_array() { keys(a) } else { *a = now(a, &|x| k.show(x)) }
+    }
+    v
 }
 impl Row {
     fn touched(&self) -> bool {

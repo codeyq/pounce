@@ -4,7 +4,7 @@ use super::*;
 pub(super) static M: Module = Module::new("fx.fringe", &[include_str!("fringe.metal")]);
 
 pub(crate) fn chromatic_correction(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
-    let (w, h) = (t.width() as f32, t.height() as f32);
+    let (from, [w, h]) = c.env.plan.place_of(t);
     let mut cur = t.clone();
     let far = w.hypot(h) * 0.5;
     // (what does not say how looks as it did before there was another way)
@@ -13,7 +13,7 @@ pub(crate) fn chromatic_correction(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     if red != 0.0 || blue != 0.0 {
         // a channel that is `red` pixels too large at the corner of the frame is read that much further out
         let q = p.v("center");
-        let u = [[q[0] * w, q[1] * h, 1.0 + red / far, 1.0 + blue / far], [0.0; 4]];
+        let u = [[q[0] * w - from[0], q[1] * h - from[1], 1.0 + red / far, 1.0 + blue / far], [0.0; 4]];
         cur = c.pass(&M, if classic { "fr_scale_classic" } else { "fr_scale" }).ins(&[&cur]).u(&u).like(t)?
     }
     let (purple, green) = (p.pct("purple"), p.pct("green"));

@@ -105,6 +105,50 @@ pub fn put(p: &mut Project, seq: Id, media: Id, list: &[Piece], sound: bool) -> 
     }
     Ok(made)
 }
+/// The same over a clip that is slower, faster, backwards, along a curve or still: it goes as that does, so that every picture is of the time of the one below.
+fn along(p: &mut Project, seq: Id, media: Id, c: &Clip, x: &Piece) -> Result<Vec<Id>> {
+    // (there is room for it at any speed: how it goes is said below)
+    let src = ed::SourceSpec { media, speed: ed::SPEED_MIN, want_audio: false, ..Default::default() };
+    let made = ed::place(p, seq, &src, ed::PlaceMode::PlaceOnTop, x.from, None, None, Some(x.len))?.video;
+    let by = x.source - c.source_time(x.from);
+    let fd = p.seq(seq).map_or(Time::SECOND, |s| s.rate.frame_dur());
+    for id in &made {
+        let k = p.clip_mut(seq, *id)?;
+        (k.speed, k.reverse, k.freeze, k.retime, k.flow) = (c.speed, c.reverse, c.freeze, c.retime, c.flow);
+        let point = |r: RemapPoint| RemapPoint { src: (r.src + by).max(Time::ZERO), ..r };
+        (k.remap, k.key_origin) = (shown(c, x.from, x.from + x.len, fd).into_iter().map(point).collect(), c.local_time(x.from));
+        k.src_in = Time::ZERO;
+        // (as it stands where it begins)
+        k.src_in = if k.remap.len() > 1 { k.source_range().0 } else { x.source - k.source_time(x.from) }.max(Time::ZERO)
+    }
+    Ok(made)
+}
+/// The points of a clip's curve between two times of the timeline: what lies outside may be of a time when another recording did not run yet.
+fn shown(c: &Clip, from: Time, to: Time, frame: Time) -> Vec<RemapPoint> {
+    let (a, b) = (c.local_time(from), c.local_time(to));
+    let at = |t: Time| c.source_time(t - c.key_origin + c.start);
+    let mut out: Vec<RemapPoint> = vec![];
+    for w in c.remap.windows(2).filter(|w| w[0].t < b && w[1].t > a) {
+        let (x, y) = (w[0].t.max(a), w[1].t.min(b));
+        if (x, y) == (w[0].t, w[1].t) {
+            out.push(w[0])
+        } else if matches!(w[0].interp, Interp::Linear | Interp::Hold) {
+            out.push(RemapPoint { t: x, src: at(x), ..w[0] })
+        } else {
+            // (a part of a curve: where it is with every frame)
+            out.extend((0..).map(|i| x + frame * i).take_while(|t| *t < y).map(|t| RemapPoint::new(t, at(t))))
+        }
+        // (a curve ends where the next one begins)
+        if w[1].t >= b || c.remap.last().is_some_and(|l| l.t == w[1].t) {
+            out.push(if y == w[1].t { w[1] } else { RemapPoint::new(y, at(y)) })
+        }
+    }
+    match (out.len(), c.remap.first(), c.remap.last()) {
+        // before its first point and behind its last one it goes on as it was recorded
+        (0, Some(_), Some(_)) => vec![RemapPoint::new(a, at(a)), RemapPoint::new(b, at(b))],
+        _ => out,
+    }
+}
 /// A recording that was running at a moment of a timeline.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Angle {
@@ -116,26 +160,59 @@ pub struct Angle {
     /// It is what is shown there already.
     pub here: bool,
 }
+/// The recordings of a moment, what lies there, and how long that stays so.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Moment {
+    pub angles: Vec<Angle>,
+    /// The clip whose time it is, and its track.
+    pub clip: Id,
+    pub track: Id,
+    /// Times of the timeline from which on, and up to which, the same ones run.
+    pub from: Time,
+    pub to: Time,
+}
 /// What was recorded at the time of what lies lowest at `t`: every picture with a timecode that covers it, by name.
 pub fn angles(p: &Project, s: &Sequence, t: Time) -> Vec<Angle> {
-    let under = s.video.iter().filter(|k| !k.muted).filter_map(|k| k.at(t)).map(|x| x.1).find(|c| c.enabled && plain(c) && p.media_item(c.media).is_some_and(|m| code(m).is_some()));
-    let Some(c) = under else { return vec![] };
+    moment(p, s, t).map(|m| m.angles).unwrap_or_default()
+}
+pub fn moment(p: &Project, s: &Sequence, t: Time) -> Option<Moment> {
+    let coded = |c: &Clip| c.enabled && c.kind == ClipKind::Media && p.media_item(c.media).is_some_and(|m| code(m).is_some());
+    let (track, c) = s.video.iter().filter(|k| !k.muted).filter_map(|k| Some((k.id, k.at(t)?.1))).find(|x| coded(x.1))?;
     let trash = p.trashed_bins();
     let there: Vec<(&std::sync::Arc<MediaItem>, super::sync::Code)> = p.media.values().filter(|m| m.info.has_video() && !m.info.is_still() && !trash.contains(&m.bin)).filter_map(|m| Some((m, code(m)?))).collect();
-    let Some(mine) = p.media_item(c.media).and_then(|m| code(m)) else { return vec![] };
+    let mine = p.media_item(c.media).and_then(|m| code(m))?;
     let codes: Vec<&super::sync::Code> = std::iter::once(&mine).chain(there.iter().map(|x| &x.1)).collect();
     let (at, _) = clock_times(&codes);
     let now = at[0] + c.source_time(t);
     let shown = s.video.iter().rev().filter(|k| !k.muted).filter_map(|k| k.at(t)).map(|x| x.1).find(|c| c.enabled).map(|c| c.media);
-    let mut out: Vec<Angle> = there
-        .iter()
-        .zip(&at[1..])
-        .map(|((m, _), from)| (m, now - *from))
-        .filter(|(m, src)| src.0 >= 0 && *src < m.info.duration)
-        .map(|(m, source)| Angle { media: m.id, source, until: t + m.info.duration - source, here: shown == Some(m.id) })
-        .collect();
+    // as long as the same clips lie there on every track
+    let (mut from, mut to) = (Time::ZERO, Time(i64::MAX / 4));
+    for k in s.video.iter().filter(|k| !k.muted) {
+        let i = k.clips.partition_point(|c| c.start <= t);
+        for edge in k.clips[i.saturating_sub(1)..(i + 1).min(k.clips.len())].iter().flat_map(|c| [c.start, c.end()]) {
+            if edge <= t { from = from.max(edge) } else { to = to.min(edge) }
+        }
+    }
+    let mut out: Vec<Angle> = vec![];
+    for ((m, _), begun) in there.iter().zip(&at[1..]) {
+        let source = now - *begun;
+        // (and the same recordings run: they begin and end when what lies there passes that time, as fast as it is shown and whichever way)
+        let edges = if plain(c) {
+            vec![t - source, t - source + m.info.duration]
+        } else {
+            let zero = c.source_time(t) - source;
+            [zero, zero + m.info.duration].into_iter().flat_map(|x| c.moments(x)).collect()
+        };
+        let mut until = if plain(c) { Time::MAX } else { c.end() };
+        for edge in edges {
+            if edge <= t { from = from.max(edge) } else { (to, until) = (to.min(edge), until.min(edge)) }
+        }
+        if source.0 >= 0 && source < m.info.duration {
+            out.push(Angle { media: m.id, source, until, here: shown == Some(m.id) })
+        }
+    }
     out.sort_by_key(|x| (p.media.get(&x.media).map(|m| m.name.to_lowercase()).unwrap_or_default(), x.media));
-    out
+    Some(Moment { angles: out, clip: c.id, track, from, to })
 }
 /// `place mode=synced_angle`: one of them over what is there, from a moment on.
 pub(super) fn angle(app: &App, a: &Args) -> Result<Out> {
@@ -145,16 +222,21 @@ pub(super) fn angle(app: &App, a: &Args) -> Result<Out> {
     let media = a.id("angle")?;
     let p = app.project();
     let m = p.media_item(media).with_context(|| format!("no media:{media}"))?;
-    let all = angles(&p, &seq, t);
+    let now = moment(&p, &seq, t);
+    let below = now.as_ref().and_then(|m| seq.clip(m.clip));
+    let all = now.as_ref().map_or(&[][..], |m| &m.angles);
     let names: Vec<String> = all.iter().filter_map(|x| p.media.get(&x.media).map(|m| format!("{} '{}'", mid(m.id), m.name))).collect();
     let names = if names.is_empty() { "none".into() } else { names.join(", ") };
     let x = all.iter().find(|x| x.media == media).with_context(|| format!("'{}' was not recorded at the time of {}. There were: {names}", m.name, tc(&seq, t)))?;
     // as long as what lies there shows on, and as it runs itself
-    let there = seq.video.iter().filter(|k| !k.muted).filter_map(|k| k.at(t)).map(|x| x.1).find(|c| c.enabled && plain(c)).map_or(x.until, |c| c.end());
+    let there = below.map_or(x.until, |c| c.end());
     let end = a.dur("duration", seq.rate)?.map_or(there, |d| (t + d).min(there)).min(seq.rate.snap_down(x.until));
     ensure!(end > t, "nothing of '{}' is left behind {}", m.name, tc(&seq, t));
     let piece = Piece { from: t, len: end - t, source: x.source, over: vec![] };
-    let (made, info) = app.mutate(a, "Synced angle", |p| put(p, seq.id, media, std::slice::from_ref(&piece), false))?;
+    let (made, info) = app.mutate(a, "Synced angle", |p| match below {
+        Some(c) if !plain(c) => along(p, seq.id, media, c, &piece),
+        _ => put(p, seq.id, media, std::slice::from_ref(&piece), false),
+    })?;
     let now = app.project();
     let q = now.seq(seq.id).cloned().unwrap_or_else(|| seq.clone());
     let on = made.first().and_then(|c| q.find(*c)).map(|f| q.track_label(f.0.id));

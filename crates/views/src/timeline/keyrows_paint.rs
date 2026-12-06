@@ -84,10 +84,10 @@ pub fn paint(ui: &mut Ui, cx: &Cx, keys: &KeyRows, part: Rect, audio: bool, drag
         if let Some((a, b)) = marks {
             let (xa, xb) = (g.ax.x(a), g.ax.x(b));
             if xa > area.x {
-                ui.draw.rect(rect(area.x, area.y, xa - area.x, area.h), Color::black(0.25));
+                ui.draw.rect(rect(area.x, area.y, xa - area.x, area.h), t.shade(0.25));
             }
             if xb < area.r() {
-                ui.draw.rect(rect(xb, area.y, area.r() - xb, area.h), Color::black(0.25));
+                ui.draw.rect(rect(xb, area.y, area.r() - xb, area.h), t.shade(0.25));
             }
         }
         for row in rows {
@@ -611,7 +611,7 @@ fn text_of(l: &crate::params::Look, d: &ParamDef, v: [f32; 4]) -> String {
         return tr(if v[0] > 0.5 { "keyrows.on" } else { "keyrows.off" }).text.into();
     }
     let f = l.desc.fmt();
-    let one = |c: usize| f.number(v[c] * l.k).replace('-', "−");
+    let one = |c: usize| f.number(l.factor().show(v[c])).replace('-', "−");
     // equal components are one number
     let n = written(d, &v);
     if (1..n).all(|c| v[c] == v[0]) { one(0) } else { (0..n).map(one).collect::<Vec<_>>().join(" ") }
@@ -703,7 +703,7 @@ pub fn texts_of(l: &crate::params::Look, d: &ParamDef, v: [f32; 4], which: usize
     let digits = |s: &str| s.split_once('.').map_or(0, |x| x.1.len());
     let write = |c: usize, n: usize| {
         let m = 10f32.powi(n as i32);
-        let x = (v[c] * l.k * m).round() / m;
+        let x = (l.factor().show(v[c]) * m).round() / m;
         // (no minus zero)
         let s = format!("{:.*}", n, if x == 0.0 { 0.0 } else { x });
         if s.contains('.') { trim(&s) } else { s }.replace('-', "\u{2212}")
@@ -713,7 +713,7 @@ pub fn texts_of(l: &crate::params::Look, d: &ParamDef, v: [f32; 4], which: usize
     // with one decimal less at a time, as long as a value does not become a zero that it is not
     let most = full.split(' ').map(digits).max().unwrap_or(0);
     for left in (0..most).rev() {
-        if parts.iter().any(|c| (v[*c] * l.k) != 0.0 && write(*c, left).trim_start_matches('\u{2212}').parse() == Ok(0.0f32)) {
+        if parts.iter().any(|c| l.factor().show(v[*c]) != 0.0 && write(*c, left).trim_start_matches('\u{2212}').parse() == Ok(0.0f32)) {
             break;
         }
         add(parts.iter().map(|c| write(*c, left)).collect::<Vec<_>>().join(" "));
@@ -772,7 +772,7 @@ pub fn heads(ui: &mut Ui, s: &mut Session, g: &Geom, seq: &Sequence, keys: &mut 
             continue;
         }
         ui.draw.push_clip(area);
-        ui.draw.rect(area, t.bg_well);
+        ui.draw.rect(area, t.bg_void);
         ui.push_scope(format!("{}.rows", l.label()));
         let mut asks: Vec<Ask> = vec![];
         let end = flush(l, part);

@@ -47,7 +47,7 @@ pub fn target(s: &Session) -> Option<ClipRef> {
     })
 }
 /// Columns for `n` angles.
-fn columns(n: usize) -> usize {
+pub(super) fn columns(n: usize) -> usize {
     match n {
         0..=1 => 1,
         2..=4 => 2,
@@ -79,7 +79,7 @@ impl Grid {
     }
 }
 /// What the grid says about itself while it plays; nothing when it shows every picture.
-fn badge(x: &AngleStats) -> Option<String> {
+pub(super) fn badge(x: &AngleStats) -> Option<String> {
     let slow = x.angles > 0 && x.fps > 0.5 && (x.step > 1 || x.fps < x.rate * 0.9);
     slow.then(|| trf("angles.rate", &[("fps", &format!("{:.0}", x.fps)), ("rate", &format!("{:.0}", x.rate))]))
 }
@@ -132,6 +132,7 @@ impl Angles {
                 h: (h * k) as u32,
                 ungraded: s.toggles.bypass,
                 proxy: s.toggles.proxy,
+                beside: None,
             });
             live = feed.current(tl.rate.to_frame(s.f.t), s.playback().state().speed);
         }

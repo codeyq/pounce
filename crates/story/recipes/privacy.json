@@ -1,5 +1,5 @@
 {
-  "recipe": 1, "id": "privacy", "version": "1.0", "author": "Pounce",
+  "recipe": 2, "id": "privacy", "version": "1.0", "author": "Pounce",
   "name": {"en": "Cover for privacy", "zh": "隐私打码"},
   "about": {"en": "Finds faces, number plates and screens, follows them, covers all but the entries that stay visible, and checks every finished picture.", "zh": "查找并跟踪人脸、车牌与屏幕，除指定保留的以外全部打码，再逐帧检查成片。"},
   "params": [

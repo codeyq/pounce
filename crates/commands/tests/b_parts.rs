@@ -125,7 +125,7 @@ fn a_part_is_kept_and_what_comes_after_it_is_changed() {
     k.ok("param_set", json!({"target": format!("clip:{b}"), "values": {"zoom": [0.5, 0.5], "rotation": 12, "opacity": 80}}));
     k.ok("param_set", json!({"target": format!("clip:{a}"), "values": {"rotation": 5, "zoom": [1.2, 1.2]}}));
     let n1 = k.node(a, json!({"nr_luma": 30, "nr_chroma": 30}));
-    let n2 = k.node(a, json!({"exposure": 0.3, "saturation": 1.3}));
+    let n2 = k.node(a, json!({"exposure": 0.3, "saturation": 30}));
     let f1 = k.fx(a, "gaussian_blur", json!({"radius": 4}));
     let f2 = k.fx(a, "vignette", json!({}));
     let f3 = k.fx(a, "film_grain", json!({}));
@@ -372,7 +372,7 @@ fn parts_of_a_log_recording() {
     let a = k.clip(0).id;
     let ids: Vec<String> = k.a.project().media.keys().map(|m| format!("media:{m}")).collect();
     k.ok("color_manage", json!({"op": "input", "ids": ids, "space": "slog3-sgamut3cine"}));
-    let n = k.node(a, json!({"exposure": 0.3, "saturation": 1.2}));
+    let n = k.node(a, json!({"exposure": 0.3, "saturation": 20}));
     k.node(a, json!({"exposure": -0.2}));
     let fx: Vec<Id> = ["gaussian_blur", "tint", "vignette"].into_iter().map(|f| k.fx(a, f, json!({}))).collect();
     k.ok("param_set", json!({"target": format!("fx:{}", fx[1]), "values": {"amount": 50}}));

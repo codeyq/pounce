@@ -1,6 +1,7 @@
 //! Finding pictures: by example, duplicates, and by what they show.
 use crate::apple;
 use crate::frames::*;
+use crate::geom::Box2;
 use crate::image::Gray;
 use pn_base::*;
 use pn_media::VideoSource;
@@ -68,6 +69,103 @@ pub fn index(
         Ok(true)
     })?;
     Ok(out)
+}
+/// A thing that is seen over some time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThingSpan {
+    pub first: i64,
+    pub last: i64,
+    /// What it is, the likeliest first: "dog", "animal".
+    pub labels: Vec<String>,
+    pub confidence: f32,
+    /// Where it is over time (`text::corners`); the whole picture where what is seen is all of it ("outdoor").
+    pub places: Vec<(i64, Box2)>,
+}
+/// Words for one thing, and how sure the first one has to be.
+const WORDS: usize = 3;
+const SURE: f32 = 0.3;
+/// What stands out of a picture: where it is, and what it is.
+pub fn things(p: &Picture) -> Result<Vec<(Box2, Vec<(String, f32)>)>> {
+    let mut out: Vec<(Box2, Vec<(String, f32)>)> = apple::people(p, false)?.into_iter().map(|(b, k)| (b.clamped(), vec![("people".to_string(), k)])).collect();
+    for m in apple::instance_masks(p, apple::Instances::Foreground)? {
+        let Some(b) = m.bounds(0.5).filter(|b| b.area() > 0.001) else { continue };
+        // (a little of what is around it: things are known by it, and the classifier was not taught on tight pictures)
+        let mut l = apple::labels_in(p, SURE, &b.scaled(1.15).clamped())?;
+        l.truncate(WORDS);
+        if l.is_empty() || out.iter().any(|o| o.0.iou(&b) > 0.6 && l.iter().any(|x| x.0 == o.1[0].0)) {
+            continue;
+        }
+        out.push((b, l))
+    }
+    Ok(out)
+}
+/// What is seen in every `step`-th frame of `from..=to`: what the whole picture is of (frame, labels), and the things in it. `view` must be a display view.
+pub fn look(src: &Arc<dyn VideoSource>, from: i64, to: i64, step: u32, view: View, ctl: &Ctl) -> Result<(Vec<(i64, Vec<(String, f32)>)>, Vec<ThingSpan>)> {
+    let (mut all, mut b) = (vec![], ThingBuilder::default());
+    read(src, Order::new(from, to).every(step), &Want::picture(1024, view), ctl, |f| {
+        let p = f.picture.context("no picture")?;
+        all.push((f.index, apple::labels(&p, 0.25)?));
+        b.add(f.index, &things(&p)?);
+        Ok(true)
+    })?;
+    Ok((all, b.finish()))
+}
+/// Joins the things of pictures that follow each other: what is at about the same place and is called the same is the same.
+#[derive(Default)]
+pub struct ThingBuilder {
+    open: Vec<(ThingSpan, std::collections::BTreeMap<String, f32>, u32)>,
+    done: Vec<ThingSpan>,
+}
+impl ThingBuilder {
+    pub fn add(&mut self, frame: i64, things: &[(Box2, Vec<(String, f32)>)]) {
+        let mut used = vec![false; self.open.len()];
+        for (b, l) in things.iter().filter(|t| !t.1.is_empty()) {
+            let best = (0..used.len())
+                .filter(|i| !used[*i] && l.iter().any(|x| self.open[*i].1.contains_key(&x.0)))
+                .map(|i| {
+                    let was = self.open[i].0.places.last().map_or(*b, |p| p.1);
+                    let (p, q) = (was.center(), b.center());
+                    let near = (p[0] - q[0]).abs() < was.w.max(b.w) && (p[1] - q[1]).abs() < was.h.max(b.h);
+                    (if near { was.iou(b) + 0.01 } else { 0.0 }, i)
+                })
+                .filter(|x| x.0 > 0.0)
+                .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+            let i = match best {
+                Some((_, i)) => i,
+                None => {
+                    self.open.push((ThingSpan { first: frame, last: frame, labels: vec![], confidence: 0.0, places: vec![] }, Default::default(), 0));
+                    used.push(false);
+                    used.len() - 1
+                }
+            };
+            used[i] = true;
+            let (s, words, missing) = &mut self.open[i];
+            (s.last, *missing) = (frame, 0);
+            s.confidence = s.confidence.max(l[0].1);
+            s.places.push((frame, *b));
+            for (w, k) in l {
+                *words.entry(w.clone()).or_default() += k
+            }
+        }
+        for (i, u) in used.iter().enumerate() {
+            self.open[i].2 += !u as u32
+        }
+        let (gone, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut self.open).into_iter().partition(|o| o.2 > 1);
+        self.open = stay;
+        self.done.extend(gone.into_iter().map(closed));
+    }
+    pub fn finish(mut self) -> Vec<ThingSpan> {
+        self.done.extend(self.open.into_iter().map(closed));
+        self.done.sort_by(|a, b| a.first.cmp(&b.first).then(b.confidence.total_cmp(&a.confidence)).then_with(|| a.labels.cmp(&b.labels)));
+        self.done
+    }
+}
+fn closed((mut s, words, _): (ThingSpan, std::collections::BTreeMap<String, f32>, u32)) -> ThingSpan {
+    let mut w: Vec<(String, f32)> = words.into_iter().collect();
+    w.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    s.labels = w.into_iter().take(WORDS).map(|w| w.0).collect();
+    s.places = crate::text::corners(&s.places);
+    s
 }
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut s = [0f32; 8];

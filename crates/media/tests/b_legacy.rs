@@ -86,7 +86,7 @@ fn fixture(c: &Case) -> Option<PathBuf> {
 }
 /// Planes as ffmpeg decodes them, of 8 bits or as codes of 10, one after the other.
 fn theirs(p: &Path, pix: &str) -> Vec<u8> {
-    let o = Command::new("ffmpeg").args(["-v", "error", "-idct", "simple", "-i"]).arg(p).args(["-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", pix, "-"]).output().unwrap();
+    let o = Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "error", "-idct", "simple", "-i"]).arg(p).args(["-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", pix, "-"]).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     o.stdout
 }
@@ -389,7 +389,7 @@ fn motion_jpeg_of_fields() {
     // (upper, lower)
     let fields = [read("a"), read("b")];
     let rgb = |name: &str| -> Vec<u8> {
-        let o = Command::new("ffmpeg").args(["-v", "error", "-i", &at(&format!("{name}%02d.jpg")), "-f", "rawvideo", "-pix_fmt", "bgra", "-"]).output().unwrap();
+        let o = Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "error", "-i", &at(&format!("{name}%02d.jpg")), "-f", "rawvideo", "-pix_fmt", "bgra", "-"]).output().unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         o.stdout
     };
@@ -457,6 +457,16 @@ fn motion_jpeg_of_fields() {
     std::fs::write(&p, avi(w as u32, h as u32 / 2, &chunks)).unwrap();
     let s = open_video(&p, 0, OpenOptions::default()).unwrap();
     assert!(!s.info().interlaced && (0..n as i64).all(|k| s.get(k).is_ok_and(|f| (f.pb.width(), f.pb.height()) == (w as u32, h as u32 / 2))));
+    // ... and in a movie as Motion JPEG A, one a sample: the decoder of JPEG takes them
+    let pictures: Vec<Vec<u8>> = fields[0].iter().map(|d| made(d, &[0xff, 0xe1, 0, 6, b'm', b'j', b'p', b'g'], true)).collect();
+    let sizes: Vec<u32> = pictures.iter().map(|p| p.len() as u32).collect();
+    let t = bmff::T { uniform: 0, sizes, ..bmff::video(bmff::visual(b"mjpa", w as u16, h as u16 / 2, &[]), 25, 1, n as u32, 64, w as u32, h as u32 / 2) };
+    let head = bmff::ftyp(b"qt  ");
+    let data = [vec![0; 64 - 8 - head.len()], pictures.concat()].concat();
+    let p = out.join("whole.mov");
+    std::fs::write(&p, [head, bmff::bx(b"mdat", &[&data]), bmff::moov(25, n as u32, &[t], &[])].concat()).unwrap();
+    let s = open_video(&p, 0, OpenOptions::default()).unwrap();
+    assert!((0..n as i64).all(|k| s.get(k).is_ok_and(|f| !f.concealed && (f.pb.width(), f.pb.height()) == (w as u32, h as u32 / 2))), "Motion JPEG A");
     // one field in a chunk: said when it is opened
     let p = out.join("single.avi");
     std::fs::write(&p, avi(w as u32, h as u32, &fields[0])).unwrap();

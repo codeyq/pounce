@@ -5,7 +5,6 @@
 use super::j2c::Kind;
 use crate::*;
 use pn_gpu::{Buf, ComputePso, Fmt, gpu};
-use std::sync::OnceLock;
 
 const MSL: &str = r#"
 #include <metal_stdlib>
@@ -203,7 +202,7 @@ struct Out {
 /// The kernels of floats (9/7) and of integers (5/3): lift, order, finish.
 type Kernels = [(ComputePso, ComputePso, ComputePso); 2];
 fn pipelines() -> Result<&'static Kernels> {
-    static P: OnceLock<Kernels> = OnceLock::new();
+    static P: pn_gpu::Kept<Kernels> = pn_gpu::Kept::new();
     if let Some(p) = P.get() {
         return Ok(p);
     }

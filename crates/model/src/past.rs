@@ -287,6 +287,7 @@ struct NearMedia {
     at: u32,
     light: u32,
     words: Vec<(u32, Arc<crate::Transcript>)>,
+    seen: Vec<(u32, Arc<crate::seen::Seen>)>,
 }
 #[derive(Clone)]
 struct NearSeq {
@@ -355,8 +356,8 @@ fn moved(a: &Clip, b: &Clip) -> bool {
             $(*$f == b.$f &&)* grades && versions.len() == b.versions.len() && versions.iter().zip(&b.versions).all(|(x, y)| one(x, y))
         }};
     }
-    same!(id dur src_in link role kind media sequence comp runs stream conform_lock input burn others angle connected angle_grade grade_off takes take name enabled off_with label flags note speed reverse
-        freeze preserve_pitch retime flow remap key_origin video fx shared group trims gen_params generator stabilization audio afx channel_mode channel_order fade_in
+    same!(by_ai id dur src_in link role kind media sequence comp runs stream conform_lock input burn others angle connected angle_grade grade_off takes take name enabled off_with label flags note speed reverse
+        freeze preserve_pitch retime flow remap key_origin video fx shared group by_frame trims gen_params generator stabilization audio afx channel_mode channel_order fade_in
         fade_out fade_in_part fade_out_part life head tail keys_go keys_from markers data words)
 }
 fn stand_by(l: &mut VecDeque<Near>, n: Near) {
@@ -626,16 +627,26 @@ impl Store {
                         };
                         words.push((at, t.clone()))
                     }
+                    let word = |x: &&Near, t| x.media.get(id).and_then(|o| o.seen.iter().find(|w| Arc::ptr_eq(&w.1, t))).map(|w| w.0);
+                    let mut seen = vec![];
+                    for s in &m.seen {
+                        let at = match near.iter().find_map(|x| word(x, s)) {
+                            Some(at) => at,
+                            None => self.keep(&mut n, shared, crate::seen::Seen::clone(s))?,
+                        };
+                        seen.push((at, s.clone()))
+                    }
                     // (what this session found of its file is put in when the state is shown)
-                    let light = MediaItem { transcripts: vec![], info: m.imported().clone(), replaced: None, offline: false, proxy_gone: false, ..MediaItem::clone(m) };
+                    let light = MediaItem { transcripts: vec![], seen: vec![], info: m.imported().clone(), replaced: None, offline: false, proxy_gone: false, ..MediaItem::clone(m) };
                     let light = self.keep(&mut n, shared, light)?;
                     let mut v = vec![];
                     put(&mut v, light as u64);
                     put_ids(&mut v, &words.iter().map(|w| w.0).collect::<Vec<_>>());
-                    NearMedia { at: self.bytes_in(&mut n, shared, &v)?, light, words }
+                    put_ids(&mut v, &seen.iter().map(|w| w.0).collect::<Vec<_>>());
+                    NearMedia { at: self.bytes_in(&mut n, shared, &v)?, light, words, seen }
                 }
             };
-            for id in [of.at, of.light].into_iter().chain(of.words.iter().map(|w| w.0)) {
+            for id in [of.at, of.light].into_iter().chain(of.words.iter().map(|w| w.0)).chain(of.seen.iter().map(|w| w.0)) {
                 self.needs(&mut n, id)?
             }
             media.insert(*id, of);
@@ -782,7 +793,14 @@ impl Store {
                         words.push((t, w.clone()));
                         m.transcripts.push(w)
                     }
-                    (Arc::new(m), NearMedia { at: *at, light, words })
+                    let mut seen = vec![];
+                    for s in r.ids()? {
+                        let known = near.iter().find_map(|x| x.media.get(id)?.seen.iter().find(|w| w.0 == s).map(|w| w.1.clone()));
+                        let w = known.map_or_else(|| self.get::<crate::seen::Seen>(s).map(Arc::new), Ok)?;
+                        seen.push((s, w.clone()));
+                        m.seen.push(w)
+                    }
+                    (Arc::new(m), NearMedia { at: *at, light, words, seen })
                 }
             };
             p.media.insert(*id, m);

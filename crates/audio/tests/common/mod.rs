@@ -222,3 +222,18 @@ pub fn dominant(x: &[f32]) -> (f64, f64) {
     let d = 0.5 * (a - c) / (a - 2.0 * b + c);
     ((k as f64 + d) * SR as f64 / n as f64, (b - 0.25 * (a - c) * d).exp() * 4.0 / n as f64)
 }
+
+/// Words spoken by a synthesiser of the system into a file (48 kHz mono), never to a loudspeaker; the voice is the usual one where it is not there. None: no synthesiser.
+pub fn say(voice: &str, words: &str) -> Option<Vec<f32>> {
+    // (two tests may let the same voice speak at once)
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let f = std::env::temp_dir().join(format!("pn-say-{voice}-{}-{n}.wav", std::process::id()));
+    let run = |more: &[&str]| std::process::Command::new("/usr/bin/say").args(more).args(["--data-format=LEF32@48000", "-o"]).arg(&f).arg(words).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+    let ok = run(&["-v", voice]) || run(&[]);
+    let b = std::fs::read(&f).ok().filter(|_| ok);
+    let _ = std::fs::remove_file(&f);
+    let b = b?;
+    let d = b.windows(4).position(|w| w == b"data")? + 8;
+    Some(b[d..].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect())
+}

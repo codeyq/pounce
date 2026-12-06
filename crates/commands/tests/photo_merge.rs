@@ -104,7 +104,7 @@ fn it_looks_like_the_one_it_is_laid_on() {
     let d = desk("merge-look");
     let t = Texture::new(3);
     let clips = album(&d, &brackets(&d, &t));
-    d.f.call("photo", json!({"op": "edit", "ids": [clips[0]], "values": {"exposure": 1.0, "saturation": 0.5}}));
+    d.f.call("photo", json!({"op": "edit", "ids": [clips[0]], "values": {"exposure": 1.0, "saturation": -50}}));
     let o = d.f.call("photo", json!({"op": "merge", "ids": clips[..3], "kind": "hdr"}));
     let clip = o["merged"][0]["clip"].as_str().unwrap();
     let see = |c: &str, name: &str| {
@@ -222,4 +222,133 @@ fn noise_is_taken_out_of_camera_raw() {
     assert_eq!(order(&d), [m["clip"].as_str().unwrap(), &c[0], &c[1]]);
     assert!(d.f.no("photo", json!({"op": "denoise", "ids": [c[1]]})).contains("is no camera RAW"));
     assert!(d.f.no("photo", json!({"op": "denoise", "ids": [m["clip"]]})).contains("made of others already"));
+}
+/// Twice as wide and high, before the one that it was made of, as light and of the same colours; of camera RAW and of a picture that a camera made.
+#[test]
+fn photos_are_enlarged() {
+    let d = desk("enlarge");
+    let t = Texture::new(3);
+    let see = |x: f64, y: f64| room(&t, x, y).map(|v| v * 0.5);
+    let ids = vec![raw(&d, "N.dng", 0, 0, [0.0; 2], &see), d.photo("C.jpg", Taken { light: 8.0, ..USUAL })];
+    let c = album(&d, &ids);
+    let o = d.f.call("photo", json!({"op": "enlarge", "ids": [c[0]]}));
+    let m = &o["merged"][0];
+    println!("{m:#}");
+    assert_eq!((m["kind"].as_str(), PathBuf::from(m["path"].as_str().unwrap()), &m["size"]), (Some("enlarge"), d.dir.join("N-2x.dng"), &json!([W * 2, H * 2])));
+    assert_eq!(order(&d), [m["clip"].as_str().unwrap(), &c[0], &c[1]]);
+    let jpeg = d.f.call("photo", json!({"op": "enlarge", "ids": [c[1]]}))["merged"][0].clone();
+    assert_eq!(PathBuf::from(jpeg["path"].as_str().unwrap()), d.dir.join("C-2x.tif"), "a picture stays one");
+    // both as they are seen: parts of 1 / 24 of the width
+    let see = |clip: &str, n: &str| -> Vec<[f32; 3]> {
+        let o = d.f.call("photo", json!({"op": "export", "ids": [clip], "folder": d.dir.join("out"), "name": n, "format": "png", "space": "srgb", "metadata": "none", "overwrite": true}));
+        let i = pn_media::load_image(std::path::Path::new(o["photos"][0]["path"].as_str().unwrap())).unwrap();
+        let k = i.w / 24;
+        (0..24 * 14).map(|b| { let mut s = [0f32; 3]; (0..k * k).for_each(|j| { let p = i.px[((b / 24 * k + j / k) * i.w + b % 24 * k + j % k) as usize]; (0..3).for_each(|c| s[c] += p[c] / (k * k) as f32) }); s }).collect()
+    };
+    for (big, small, most) in [(m, &c[0], 0.02), (&jpeg, &c[1], 0.012)] {
+        let (a, b) = (see(big["clip"].as_str().unwrap(), "big"), see(small, "small"));
+        let mut off: Vec<f32> = a.iter().zip(&b).map(|(a, b)| (0..3).map(|c| (a[c] - b[c]).abs()).fold(0.0, f32::max)).collect();
+        off.sort_by(f32::total_cmp);
+        println!("{small}: off {:.4}, most {:.4}", off[off.len() / 2], off[off.len() * 9 / 10]);
+        assert!(off[off.len() * 9 / 10] < most, "{small}: it looks as before");
+        // what is white there is white again
+        let (light, was) = [&a, &b].map(|v| v.iter().map(|p| p[1]).fold(0.0, f32::max)).into();
+        println!("{was} {light}");
+        assert!((light - was).abs() < 0.015, "{small}: white {was} became {light}")
+    }
+}
+/// It is as sharp as the photo is seen (developed without any sharpness, as it was, it is softer than the same scaled up).
+#[test]
+#[ignore = "needs media/photos"]
+fn an_enlarged_photo_is_as_sharp_as_its_own() {
+    let d = desk("enlarge-sharp");
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media/photos/6404.cr3");
+    let id = d.f.call("media_import", json!({"paths": [p]}))["imported"][0]["id"].as_str().unwrap().to_string();
+    let c = album(&d, &[id]);
+    d.f.call("photo", json!({"op": "auto", "ids": c}));
+    let o = d.f.call("photo", json!({"op": "enlarge", "ids": [c[0]], "folder": d.dir}));
+    // how steep it is from one pixel of the photo to the next
+    let steep = |clip: &str, n: &str, k: u32| -> f32 {
+        let o = d.f.call("photo", json!({"op": "export", "ids": [clip], "folder": d.dir.join("out"), "name": n, "format": "png", "space": "srgb", "metadata": "none", "overwrite": true}));
+        let i = pn_media::load_image(std::path::Path::new(o["photos"][0]["path"].as_str().unwrap())).unwrap();
+        let at = |x: u32, y: u32| (0..k * k).map(|j| i.px[((y * k + j / k) * i.w + x * k + j % k) as usize][1]).sum::<f32>() / (k * k) as f32;
+        let (w, h) = (i.w / k, i.h / k);
+        (0..w * h).filter(|i| i % w + 1 < w).map(|i| (at(i % w + 1, i / w) - at(i % w, i / w)).abs()).sum::<f32>() / (w * h) as f32
+    };
+    let (small, big) = (steep(&c[0], "small", 1), steep(o["merged"][0]["clip"].as_str().unwrap(), "big", 2));
+    println!("{small:.5} {big:.5}");
+    assert!(big > 0.95 * small, "{small} {big}");
+}
+/// For a person who looks, and for the numbers of  photographs that were never learned from (POUNCE_PAIRS, made by tools/enlarge/pairs.swift), enlarged
+/// by a cubic, by the best filter that clips have, and by the network; how far each is from the one that had the pixels, and strips of them in POUNCE_OUT.
+#[test]
+#[ignore = "needs pairs of photographs: POUNCE_PAIRS=file POUNCE_OUT=folder"]
+fn enlarged_photos_beside_the_best_filter() {
+    let var = |k: &str| PathBuf::from(std::env::var(k).expect(k));
+    let raw = std::fs::read(var("POUNCE_PAIRS")).unwrap();
+    let n = |i: usize| i32::from_le_bytes(raw[i * 4..i * 4 + 4].try_into().unwrap()) as usize;
+    let (count, w, h) = (n(0), n(1), n(2));
+    let (sw, sh, each) = (w / 2, h / 2, (w * h + w * h / 4) * 6);
+    let out = var("POUNCE_OUT");
+    std::fs::create_dir_all(&out).unwrap();
+    let srgb = |v: f32| pn_color::Transfer::Srgb.encode(v.clamp(0.0, 1.0) as f64) as f32;
+    let back = |c: f32| ((c * 33f32.ln()).exp() - 1.0) / 32.0;
+    let mut sums = [[0f64; 3]; 2];
+    for i in 0..count {
+        let at = |k: usize| f16::from_le_bytes(raw[12 + i * each + k * 2..][..2].try_into().unwrap()).to_f32();
+        let px = |from: usize, n: usize| -> Vec<[f32; 3]> { (0..n).map(|k| [0, 1, 2].map(|c| back(at(from + k * 3 + c)))).collect() };
+        let (small, truth) = (px(0, sw * sh), px(sw * sh * 3, w * h));
+        // (as it is shown: light of 0.8 is white)
+        let codes = |v: &[[f32; 3]]| -> Vec<[f32; 3]> { v.iter().map(|p| p.map(|v| srgb(v * 1.25))).collect() };
+        let (cs, ct) = (codes(&small), codes(&truth));
+        let f = cutting::picture_film(&format!("big-{i}"), 1, (sw, sh), (w as u32, h as u32), |_, x, y| cs[y as usize * sw + x as usize]);
+        let filter = |v: Value| { f.call("param_set", json!({"target": f.clip, "values": v})); f.picture(0).iter().map(|p| [p[0], p[1], p[2]]).collect::<Vec<[f32; 3]>>() };
+        let cubic = filter(json!({"filter": "bicubic"}));
+        let own = filter(json!({"upscale": "2x", "upscale_by": "own"}));
+        let l = Light { w: sw, h: sh, px: small.iter().map(|p| p.map(f16::from_f32)).collect(), full: 1.0, kelvin: 5500.0, tint: 0.0 };
+        let net: Vec<[f32; 3]> = codes(&pn_vision::enlarge::enlarge(&l, &|_| true).unwrap().px.iter().map(|p| p.map(f16::to_f32)).collect::<Vec<_>>());
+        let grey = |p: &[f32; 3]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+        let mut row = vec![];
+        for (k, a) in [&cubic, &own, &net].into_iter().enumerate() {
+            // how far it is, and how much of the steps between neighbours is there
+            let (mut e, mut d, mut g, mut m) = (0f64, 0f64, 0f64, 0f64);
+            for y in 8..h - 8 {
+                for x in 8..w - 8 {
+                    let j = y * w + x;
+                    e += (0..3).map(|c| (a[j][c] - ct[j][c]).powi(2) as f64).sum::<f64>() / 3.0;
+                    let (u, v) = (grey(&a[j + 1]) - grey(&a[j]), grey(&ct[j + 1]) - grey(&ct[j]));
+                    d += ((u - v) * (u - v)) as f64;
+                    g += (v * v) as f64;
+                    m += 1.0
+                }
+            }
+            let (db, steps) = (-10.0 * (e / m).log10(), 1.0 - (d / g).sqrt());
+            sums[0][k] += db / count as f64;
+            sums[1][k] += steps / count as f64;
+            row.push(format!("{db:.2} dB {steps:.3}"))
+        }
+        println!("{i:2}: cubic {}, filter {}, network {}", row[0], row[1], row[2]);
+        // a part of each, beside each other
+        let (pw, ph, x0, y0) = (330, 330, w / 2 - 165, h / 2 - 165);
+        let all = [&cubic, &own, &net, &ct];
+        let img = (0..ph * pw * 4).map(|k| { let (x, y) = (k % (pw * 4), k / (pw * 4)); let p = all[x / pw][(y + y0) * w + x % pw + x0]; [p[0], p[1], p[2], 1.0] }).collect();
+        pn_media::save_image(&out.join(format!("{i:02}.png")), &pn_media::Image { w: pw as u32 * 4, h: ph as u32, px: img, color_space: "srgb".into() }, pn_media::ImageFormat::Png8, 1.0).unwrap()
+    }
+    println!("all: cubic {:.2} dB {:.3}, filter {:.2} dB {:.3}, network {:.2} dB {:.3}", sums[0][0], sums[1][0], sums[0][1], sums[1][1], sums[0][2], sums[1][2]);
+}
+/// How much memory one enlargement takes: what `photo op=enlarge` does to a photo (POUNCE_PHOTO), one by itself, also one that is too large for the command. Run by
+/// `/usr/bin/time -l cargo test ...` where nothing has to be built.
+#[test]
+#[ignore = "needs a photo: POUNCE_PHOTO=file"]
+fn one_enlargement() {
+    let p = PathBuf::from(std::env::var("POUNCE_PHOTO").expect("POUNCE_PHOTO"));
+    let t = std::time::Instant::now();
+    let l = pn_media::light(&p, &pn_model::Develop { sharpness: Some(0), ..Default::default() }).unwrap();
+    let (w, h) = (l.w, l.h);
+    let big = pn_vision::enlarge::enlarge(&l, &|_| true).unwrap();
+    drop(l);
+    let after = t.elapsed().as_secs_f32();
+    let mut n = 0;
+    pn_media::dng_to(&big, &Dng::default(), &mut |b| { n += b.len(); Ok(()) }).unwrap();
+    println!("{w}x{h} -> {}x{}: {after:.1} s, as a DNG of {} MB {:.1} s", big.w, big.h, n >> 20, t.elapsed().as_secs_f32());
 }

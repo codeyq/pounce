@@ -24,6 +24,7 @@ pub mod overlay;
 pub mod pan;
 pub mod picture;
 pub mod rulers;
+pub mod seen;
 pub mod synced;
 pub mod readout;
 pub mod renders;
@@ -54,7 +55,7 @@ const THUMB: u32 = 8;
 
 #[derive(Default)]
 pub struct Viewer {
-    synced: synced::Synced,
+    pub synced: synced::Synced,
     sides: [Side; 2],
     renders: Option<Renders>,
     compare: Compare,
@@ -147,6 +148,9 @@ fn look(ui: &Ui, s: &Session, axis: Axis) -> ViewerParams {
     if o.guides_on(axis) {
         p.mask = v.guides.aspect.filter(|_| v.guides.mask > 0.0).map(|a| (a, v.guides.mask));
     }
+    if axis == Axis::Timeline {
+        crate::photo_proof::look(ui, s, &mut p)
+    }
     p
 }
 /// Run something of the renderer on the interface thread. A panic in it is an error like any other (E-10): said once, nothing is drawn.
@@ -194,6 +198,10 @@ pub fn shown_node(s: &Session) -> Option<(pn_base::Id, pn_base::Id)> {
     s.target_node().filter(|n| n.1 != 0 && s.grade_with(n.0, n.1).is_some())
 }
 impl Viewer {
+    /// The picture of the timeline, where it was shown last.
+    pub fn shown(&self) -> Option<&Pic> {
+        self.last[Axis::Timeline as usize].as_ref()
+    }
     pub fn ui(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {
         self.renders.get_or_insert_with(|| Renders::new(s.app.engine.clone(), ui.waker()));
         self.commands(ui, s);
@@ -396,6 +404,8 @@ impl Viewer {
     fn zoom(&mut self, ui: &mut Ui, s: &Session, a: Ask, axis: Axis, area: Rect) {
         let at = ui.over(area).then_some(ui.input.mouse);
         let side = &mut self.sides[axis as usize];
+        // (the frame of an album begins above its photo)
+        let area = side.area();
         match a {
             Ask::Fit => side.set_fit(),
             Ask::Zoom(z) => side.set_zoom(ui, area, z, None),
@@ -584,9 +594,24 @@ impl Viewer {
         // (of an album the photo is the picture, not the frame that it lies in)
         // (and what it has of pixels are those of its file)
         let px = if timeline && job.is_none() { crate::photo_desk::pixels(s, &q) } else { None }.unwrap_or(size);
-        let photo = if timeline { crate::photo_desk::framed(s, &q, p.area.inset(p.pad), px) } else { None };
+        // photos beside each other are looked at together: where the pointer is in one of them it is in all
+        let survey = timeline && job.is_none() && crate::photo_survey::shown(s);
+        let place = if survey { self.tiles.survey.lay(ui, s, &q, p.area) } else { None };
+        let photo = if timeline { crate::photo_desk::framed(s, &q, place.unwrap_or(p.area.inset(p.pad)), px) } else { None };
+        let z = photo.is_some() && self.sides[i].fitted() && s.viewer.tiles != Tiles::Lightbox && matches!(ui.peek_command(), Some(("view.fit", CmdPhase::Press | CmdPhase::Tap)));
+        if z {
+            ui.command_phase("view.fit");
+        }
+        if let Some(x) = photo {
+            self.sides[i].keep_middle(x.0)
+        }
         let (r, zoom) = self.sides[i].layout(ui, p.key, photo.map_or(p.area, |x| x.0), px, if photo.is_some() { 0.0 } else { p.pad });
-        let seen = photo.map_or(p.area, |x| crate::photo_desk::covered(crate::photo_desk::on(r, x.1), ui.draw.scale).intersect(&p.area));
+        // a photo that is seen whole: every pixel of it, where the pointer is; and back
+        if z || std::mem::take(&mut self.tiles.survey.zoom) {
+            let ask = if self.sides[i].fitted() { Ask::Actual } else { Ask::Fit };
+            self.zoom(ui, s, ask, p.axis, place.unwrap_or(p.area))
+        }
+        let seen = place.unwrap_or_else(|| photo.map_or(p.area, |x| crate::photo_desk::covered(crate::photo_desk::on(r, x.1), ui.draw.scale).intersect(&p.area)));
         let id = ui.make_id((p.key, "picture"));
         // a pull that finds nothing is not a click
         let mut body = ui.interact(p.area, id, Sense::CLICK | Sense::DRAG);
@@ -597,6 +622,9 @@ impl Viewer {
         let alone = key.filter(|_| s.viewer.key == KeyStyle::BlackWhite);
         // what this node gives on: for the whole picture, also while it plays
         let upto = (timeline && s.viewer.node && key.is_none() && job.is_none()).then(|| shown_node(s)).flatten();
+        // (of a photo that is larger than the window what is on the screen comes first, where nothing else is made of it: those beside each other are drawn from whole ones)
+        let (on, plain) = (r.intersect(&seen), !survey && key.is_none() && upto.is_none() && job.is_none() && !s.toggles.compare && !s.split && !s.viewer.nodes.on);
+        pb.set_seen((timeline && q.album && plain && !on.is_empty()).then(|| [(on.x - r.x) / r.w, (on.y - r.y) / r.h, on.w / r.w, on.h / r.h]));
         let (frame, late, draft) = self.sides[i].update(ui, s, &pb, r, px, alone, upto, job.clone());
         let frame = frame.filter(|f| fits(f, r));
         // what lies in the picture goes where the output sizing takes it (handles, masks, picks)
@@ -618,13 +646,32 @@ impl Viewer {
         if let Some(r) = self.renders.as_ref().filter(|_| timeline) {
             self.nodes.forget(r);
         }
-        if timeline && s.viewer.synced && key.is_none() && job.is_none() {
+        if let Some(r) = self.renders.as_ref().filter(|_| timeline) {
+            if s.viewer.synced && key.is_none() && job.is_none() {
+                ui.draw.rect(p.area, surround(t, s.viewer.surround));
+                self.synced.show(ui, s, r, &q, p.area, &base);
+                ui.draw.pop_clip();
+                return Some(pic);
+            }
+            self.synced.forget(r);
+        }
+        if survey {
             ui.draw.rect(p.area, surround(t, s.viewer.surround));
-            self.synced.show(ui, s, &q, p.area);
+            squares(ui, s, p.area);
+            let (place, shown) = (place.unwrap_or(p.area), photo.map_or(r, |x| crate::photo_desk::on(r, x.1)));
+            let at = vec2((place.cx() - shown.x) / shown.w.max(1.0), (place.cy() - shown.y) / shown.h.max(1.0));
+            let look = crate::photo_survey::Look { zoom: (!self.sides[i].fitted()).then_some(zoom), at };
+            if let Some(r) = &self.renders {
+                self.tiles.survey.show(ui, s, r, &q, pic.frame.as_ref(), p.area, &base, look)
+            }
             ui.draw.pop_clip();
             return Some(pic);
         }
-        if timeline && (s.viewer.tiles != Tiles::Off || crate::photo_grid::rejected(s).is_some()) && !s.toggles.compare && key.is_none() && job.is_none() {
+        if let Some(r) = self.renders.as_ref().filter(|_| timeline) {
+            self.tiles.survey.forget(r);
+            s.viewer.beside.clear()
+        }
+        if timeline && s.viewer.tiles != Tiles::Off && !s.toggles.compare && key.is_none() && job.is_none() {
             if q.album && s.viewer.tiles == Tiles::Lightbox {
                 ui.draw.rect(p.area, surround(t, s.viewer.surround));
                 self.tiles.album(ui, s, &q, p.area);
@@ -650,6 +697,8 @@ impl Viewer {
                 (shown, other) = (pair.frame, pair.other);
                 base.compare = match s.viewer.key {
                     KeyStyle::Split => Mode::Wipe { at: [0.5, 0.5], angle: 180.0, soft: 0.0 },
+                    // (a colour is judged by itself: what it becomes is seen in what is meant)
+                    _ if q.album && crate::photo_point::of(s, k) => Mode::Matte { outside: 0.2 },
                     // (of a photo what is around it is judged with it)
                     _ if q.album => Mode::Film { amount: 0.6 },
                     _ => Mode::Matte { outside: 0.25 },
@@ -675,6 +724,10 @@ impl Viewer {
             }
             let shot = shot_of(&shown, &s.f.p.color);
             self.sides[i].painter.draw(ui, &shot, other.as_ref(), &base, pic.rect, vis);
+            if let (Some(d), None) = (&shown.detail, &other) {
+                let on = |[x, y, w, h]: [f32; 4]| rect(pic.rect.x + x * pic.rect.w, pic.rect.y + y * pic.rect.h, w * pic.rect.w, h * pic.rect.h);
+                self.sides[i].detail.draw(ui, &pn_render::scopes::Source { tex: d.tex.clone(), ..shot.clone() }, None, &base, on(d.at), on(d.seen).intersect(&vis))
+            }
             if other.is_none() {
                 sides = sides.map(|s| (s.0, String::new()));
             }
@@ -732,9 +785,13 @@ impl Viewer {
         }
         let whole = photo.is_some() && pic.fit;
         if let Some(at) = (!whole).then(|| overlay::navigator(ui, s, &self.navigators[i], &pic)).flatten() {
-            self.sides[i].center(ui, p.area, vec2(at.x * px.x / size.x, at.y * px.y / size.y));
+            let area = self.sides[i].area();
+            self.sides[i].center(ui, area, vec2(at.x * px.x / size.x, at.y * px.y / size.y));
         }
         overlay::waiting(ui, &pic);
+        if timeline && crate::photo_grid::rejected(s) {
+            ui.plate(vis.x + 6.0, vis.b() - 24.0, tr("grid.rejected").text, T10);
+        }
         if timeline {
             crate::audio::voice::prompter(ui, s, p.area);
         }
@@ -750,6 +807,7 @@ impl Viewer {
         if s.overlays.annotations && p.axis == Axis::Timeline {
             annotate::paint(ui, q, pb.peeked().unwrap_or(pb.position()), pic);
         }
+        seen::paint(ui, s, p.axis, pb.peeked().unwrap_or(pb.position()), pic);
         if s.overlays.guides_on(p.axis) {
             overlay::guides(ui, s, pic);
         }
@@ -1135,6 +1193,7 @@ pub const STRINGS: &[Entry] = &[
     ("viewer.limits", "Limits", "限值"),
     ("viewer.lut", "LUT {name}", "LUT {name}"),
     ("viewer.lut_gone", "LUT is missing: {name}", "缺少 LUT：{name}"),
+    ("viewer.network", "Network is missing: {name}", "缺少模型：{name}"),
     ("viewer.illegal", "Illegal", "非法值"),
     ("viewer.crushed", "Crushed", "死黑"),
     ("viewer.clipped", "Clipped", "过曝"),

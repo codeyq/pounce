@@ -142,7 +142,7 @@ A clip is at least a frame long	클립은 최소 한 프레임입니다
 A clip keeps at least one frame	클립은 최소 한 프레임을 유지합니다
 A closing brace is missing in {0}	{0}에 닫는 중괄호가 없습니다
 A collage takes two pictures or more	콜라주에는 이미지가 두 개 이상 필요합니다
-A color chart is matched on footage	컬러 차트는 촬영 영상에서만 맞출 수 있습니다
+A colour chart is matched on footage	컬러 차트는 촬영 영상에서만 맞출 수 있습니다
 A colour is #RGB, #RRGGBB or #RRGGBBAA	색상은 #RGB, #RRGGBB 또는 #RRGGBBAA 형식입니다
 A colour space has a name of up to 80 characters	색 공간 이름은 최대 80자입니다
 A colour space has either a curve or LUTs	색 공간에는 커브 또는 LUT 중 하나만 있습니다
@@ -162,6 +162,7 @@ A configuration of version {0} cannot be read	버전 {0}의 구성은 읽을 수
 A control cannot run {0}	컨트롤로 {0}을(를) 실행할 수 없습니다
 A copy of what is kept of {name} is open: saving asks for a place	{name}의 보관된 사본이 열려 있습니다: 저장할 때 위치를 묻습니다
 A corner of the crop lies beside the photo, which is turned by {2}°	사진이 {2}° 회전되어 자르기 영역의 모서리가 사진 밖에 있습니다
+A correction of the file has no {0}	파일의 보정에 {0}이(가) 없습니다
 A crop or a shape, not both	자르기 또는 모양 중 하나만 사용할 수 있습니다
 A crossfade is 0 to 1 second	크로스페이드는 0~1초입니다
 A crossfade is of whole frames	크로스페이드는 프레임 단위입니다
@@ -195,6 +196,7 @@ A field has letters, digits and _, a letter first	필드는 문자, 숫자, _로
 A file in the bundle is larger than 4 GB	번들 안의 파일이 4 GB보다 큽니다
 A file is replaced by relinking it	파일은 재연결로 교체합니다
 A file says everything by itself	파일 자체에 모든 정보가 있습니다
+A file to write or one to read, not both	쓸 파일 또는 읽을 파일 중 하나만
 A film package is called like its film's number: {0}	영화 패키지 이름은 영화 번호와 같습니다: {0}
 A film package takes 1920 × 1080, 3840 × 2160 and 4096 × 2160, not {0} × {1}: render such a master	영화 패키지에는 1920 × 1080, 3840 × 2160, 4096 × 2160을 쓰며 {0} × {1}은(는) 쓸 수 없습니다: 맞는 마스터를 렌더하세요
 A film package takes ProRes 422 HQ, 4444 and 4444 XQ, not {0}: render such a master	영화 패키지에는 ProRes 422 HQ, 4444, 4444 XQ를 쓰며 {0}은(는) 쓸 수 없습니다: 맞는 마스터를 렌더하세요
@@ -276,6 +278,7 @@ A number is needed	숫자가 필요합니다
 A number is needed, not a text	텍스트가 아니라 숫자가 필요합니다
 A number is needed, not {0}: use one of its components (.x)	{0}이(가) 아니라 숫자가 필요합니다: 성분 하나(.x)를 사용하세요
 A number of the curve is none	커브의 숫자 중 유효하지 않은 값이 있습니다
+A number of {0} of a correction is out of range	보정의 {0}에 범위를 벗어난 숫자가 있습니다
 A package has one track of sound	패키지의 사운드 트랙은 하나입니다
 A package holds whole files: archive into a folder to cut media to what is used	패키지에는 전체 파일이 들어갑니다. 사용된 부분만 남기려면 폴더로 보관하세요
 A parallel mixer joins its inputs; composite modes are of layer mixers	병렬 믹서는 입력을 합칩니다. 합성 모드는 레이어 믹서용입니다
@@ -436,6 +439,7 @@ ASS event '{}'	ASS 이벤트 ‘{}’
 ASS style field '{0}'	ASS 스타일 필드 ‘{0}’
 ASS style field '{}'	ASS 스타일 필드 ‘{}’
 AV1 10 bit	AV1 10 bit
+AVC-Intra in MXF without its levels: video range, although its stream is flagged full range (as P2 cameras, Avid and Premiere write it)	MXF 안의 AVC-Intra에 레벨이 없음: 스트림이 전체 범위로 표시되어 있지만 비디오 범위로 읽습니다(P2 카메라, Avid, Premiere가 이렇게 기록함)
 About	정보
 About Pounce	Pounce에 관하여
 About and capabilities	정보 및 기능
@@ -446,7 +450,7 @@ Above white {n} %	화이트 초과 {n} %
 Absolute level	절대 레벨
 Abstraction	추상화
 Accent Line	강조선
-Accent Line Color	강조선 색상
+Accent Line Colour	강조선 색상
 Accent Line Width	강조선 두께
 Actual size	실제 크기
 Adaptive	적응형
@@ -835,7 +839,7 @@ B-roll role	B롤 역할
 B-spline	B-스플라인
 BT.2111 HDR Bars	BT.2111 HDR 컬러 바
 Back	뒤로
-Back Color	뒷면 색상
+Back Colour	뒷면 색상
 Back a tenth of a frame	1/10 프레임 뒤로
 Back and forth	왕복
 Back by timecode	타임코드만큼 뒤로
@@ -847,11 +851,11 @@ Background	배경
 Background Around	배경 범위
 Background Blur	배경 블러
 Background Box	배경 상자
-Background Color	배경 색상
+Background Colour	배경 색상
 Background Fill	배경 채우기
 Background Gain	배경 게인
 Background Outline	배경 윤곽선
-Background Outline Color	배경 윤곽선 색상
+Background Outline Colour	배경 윤곽선 색상
 Background Padding	배경 여백
 Background Radius	배경 모서리 반경
 Background from	배경 임계값
@@ -898,6 +902,7 @@ Batch	일괄 처리
 Beat	비트
 Beauty	뷰티
 Becomes smaller	자동 축소
+Beds and objects are written into a WAV file	베드와 오브젝트는 WAV 파일에 기록됨
 Beeps	비프음
 Before	접두사
 Before the fader	페이더 앞
@@ -929,7 +934,7 @@ Between Frames	프레임 사이 혼합
 Between its neighbours	앞뒤 프레임 사이
 Between points	포인트 사이
 Bevel	베벨
-Bevel Color	베벨 색상
+Bevel Colour	베벨 색상
 Bevel Light	베벨 조명 각도
 Bevel Shape	베벨 모양
 Bevel Size	베벨 크기
@@ -1006,7 +1011,7 @@ Bookmark	책갈피
 Boolean	불리언
 Boost	부스트
 Border	테두리
-Border Color	테두리 색상
+Border Colour	테두리 색상
 Both	양쪽
 Both are the same folder	둘 다 같은 폴더입니다
 Both changed the same things. Which hold?	양쪽이 같은 것을 바꿨습니다. 어느 쪽을 유지할까요?
@@ -1039,7 +1044,7 @@ Breath Control	숨소리 조절
 Breathe	호흡
 Breaths	숨소리
 Bright	밝음
-Bright Color	밝은 부분 색상
+Bright Colour	밝은 부분 색상
 Brighten	밝게
 Brighten Eyes	눈 밝게
 Brightest Light in Rough Reflections (0 = any)	거친 반사의 최대 밝기 (0 = 제한 없음)
@@ -1094,6 +1099,7 @@ By flag	플래그별
 By hand	수동
 By label	레이블별
 By page	페이지 단위
+By rating	등급순
 By size	크기별
 By time	시간 기준
 Bypass	바이패스
@@ -1227,8 +1233,8 @@ Checkers	체커보드
 Checking the damage	손상 확인 중
 Checks	검사
 Checksum	체크섬
-Cheek Color	블러셔 색상
-Cheek Color Amount	블러셔 강도
+Cheek Colour	블러셔 색상
+Cheek Colour Amount	블러셔 강도
 Cheeks	볼
 Chinese	중국어
 Chinese (Simplified)	중국어(간체)
@@ -1341,7 +1347,7 @@ Cinema	시네마
 Cinema viewer	시네마 뷰어
 Cinematic	시네마틱
 Cineon files hold film log	Cineon 파일은 필름 로그를 담고 있습니다
-Cineon files hold film log: choose the color space Cineon Film Log for them, or DPX, which says its space	Cineon 파일에는 필름 로그가 담겨 있습니다. 색 공간으로 Cineon Film Log를 선택하거나, 색 공간을 명시하는 DPX를 사용하세요
+Cineon files hold film log: choose the colour space Cineon Film Log for them, or DPX, which says its space	Cineon 파일에는 필름 로그가 담겨 있습니다. 색 공간으로 Cineon Film Log를 선택하거나, 색 공간을 명시하는 DPX를 사용하세요
 Cineon files of {0} channels are not supported	{0}채널 Cineon 파일은 지원되지 않습니다
 Cineon files whose channels differ, or have no 10 bits, are not supported	채널이 서로 다르거나 10비트가 아닌 Cineon 파일은 지원되지 않습니다
 Circle	원
@@ -1426,65 +1432,68 @@ Close the source timeline	소스 타임라인 닫기
 Close viewer	뷰어 닫기
 Close-up	클로즈업
 Closed	닫힘
+Closed captions (CEA-608, CEA-708)	폐쇄 자막(CEA-608, CEA-708)
+Closed captions have Latin letters only	폐쇄 자막에는 라틴 문자만 쓸 수 있습니다
 Closed: thin lanes	닫힘: 얇은 레인
 Cloud Speed	구름 속도
 Cloudless, hazy, wide corona	구름 없음, 연무, 넓은 햇무리
 Clouds	구름
-Coarse Color	거친 색상
+Coarse Colour	거친 색상
 Code	코드
 Code that the device shows	장치에 표시된 코드
 Codec	코덱
 Codec padding	코덱 패딩
 Collage	콜라주
 Collapse group	그룹을 클립에 합치기
-Color	색상
-Color 1	색상 1
-Color 2	색상 2
-Color 3	색상 3
-Color 4	색상 4
-Color 5	색상 5
-Color 6	색상 6
-Color 7	색상 7
-Color 8	색상 8
-Color A	색상 A
-Color Amount	컬러 정도
-Color B	색상 B
-Color Bleed	색 번짐
-Color C	색상 C
-Color Checker	컬러 체커
-Color Codes	색상 코드
-Color Compression	색상 압축
-Color Cycle	색상 주기
-Color D	색상 D
-Color Density	색 농도
-Color Palette	색상 팔레트
-Color Shift	색상 이동
-Color Space Transform	색 공간 변환
-Color Spread	색 번짐
-Color Too	색상도 안정화
-Color at the end	끝 색상
 Color boost	컬러 부스트
-Color chart matched · ΔE {d}	컬러 차트 일치 · ΔE {d}
-Color management	색 관리
-Color of shadows	그림자 색상
 Color page	컬러 페이지
-Color slice	컬러 슬라이스
-Colors	색상 수
-Colors of the picture	화면 색상 사용
+Colour	纯色	단색
+Colour	调色	컬러
 Colour	색상
+Colour 1	색상 1
+Colour 2	색상 2
+Colour 3	색상 3
+Colour 4	색상 4
+Colour 5	색상 5
+Colour 6	색상 6
+Colour 7	색상 7
+Colour 8	색상 8
+Colour A	색상 A
+Colour Amount	컬러 정도
+Colour B	색상 B
+Colour Bleed	색 번짐
+Colour C	색상 C
+Colour Checker	컬러 체커
+Colour Codes	색상 코드
+Colour Compression	색상 압축
+Colour Cycle	색상 주기
+Colour D	색상 D
+Colour Density	색 농도
+Colour Palette	색상 팔레트
+Colour Shift	색상 이동
 Colour Space	색 공간
+Colour Space Transform	색 공간 변환
 Colour Spread	색 분산
+Colour Too	색상도 안정화
+Colour at the end	끝 색상
+Colour boost	컬러 부스트
 Colour burn	색상 번
 Colour by label	레이블별 색상
 Colour by role	역할별 색상
 Colour certainty	색상 신뢰도
+Colour chart	컬러 차트
+Colour chart matched · ΔE {d}	컬러 차트 일치 · ΔE {d}
 Colour clips by label	레이블별 클립 색상
 Colour clips by role	역할별 클립 색상
 Colour dodge	색상 닷지
 Colour luma	컬러 루마
+Colour management	색 관리
+Colour of shadows	그림자 색상
 Colour of the drawing	그림 색상
 Colour output	색 출력
+Colour page	컬러 페이지
 Colour pipeline	색상 파이프라인
+Colour slice	컬러 슬라이스
 Colour space	색 공간
 Colour space in the library: {name}	라이브러리에 색 공간 보관됨: {name}
 Colour space transform	색 공간 변환
@@ -1492,8 +1501,9 @@ Colour tags	색상 태그
 Colour traces	컬러 트레이스
 Coloured diagram	컬러 다이어그램
 Colours	색상 수
-Colours are picked on the Color page	색상은 컬러 페이지에서 추출합니다
+Colours are picked on the Colour page	색상은 컬러 페이지에서 추출합니다
 Colours are warped by correctors	색상 워프는 코렉터에서만 할 수 있습니다
+Colours of the picture	화면 색상 사용
 Columns	열
 Columns: {list}	열: {list}
 Combine	결합
@@ -1726,7 +1736,7 @@ Damaged pictures	손상된 화면
 Damaged sound in {k} places, the first at {t}: {names}	손상된 사운드 {k}곳, 첫 위치 {t}: {names}
 Damping	댐핑
 Dark	다크
-Dark Color	어두운 색상
+Dark Colour	어두운 색상
 Dark Edges	어두운 가장자리
 Dark greys	어두운 회색
 Dark or bright	어둡거나 밝음
@@ -1857,7 +1867,7 @@ Digits are for a counter: {counter:4}	자릿수는 카운터에만 사용합니�
 Dim	어둡게
 Dim is 0 to −100 dB	딤은 0에서 −100 dB까지입니다
 Dim monitoring by 20 dB	모니터링 20 dB 낮추기
-Dip to Color	색상으로 딥
+Dip to Colour	색상으로 딥
 Direction	방향
 Directional	방향광
 Directional Blur	방향 블러
@@ -1907,7 +1917,10 @@ Do not use	사용 안 함
 Does not apply to	적용되지 않는 대상
 Does not apply to a parameter	파라미터에는 적용되지 않음
 Does not fit into its text frame	텍스트 프레임에 들어가지 않음
-Dominant colors	주요 색상
+Dolby Vision 8.4	돌비 비전 8.4
+Dolby Vision 8.4 needs the codec H.265 10-bit	Dolby Vision 8.4에는 H.265 10비트 코덱이 필요합니다
+Dolby Vision 8.4 needs the output Rec.2100 HLG	Dolby Vision 8.4에는 Rec.2100 HLG 출력이 필요합니다
+Dominant colours	주요 색상
 Don't save	저장 안 함
 Done	완료
 Done with damage	완료, 손상 있음
@@ -1920,6 +1933,7 @@ Down	아래로
 Draft	초안
 Drag	항력
 Drag clips here, or press ,	클립을 여기로 드래그하거나 , 키를 누르세요
+Drag from full to nothing · Esc cancels	최대에서 없어지는 곳까지 드래그 · Esc로 취소
 Drag in the source: what is passed over is placed at its timecode	소스에서 드래그하세요: 지나간 부분이 해당 타임코드에 배치됩니다
 Drag media here	여기로 미디어를 드래그하세요
 Drag out a guide	안내선 끌어내기
@@ -1980,6 +1994,8 @@ EBU +18 scale	EBU +18 스케일
 EBU +9 scale	EBU +9 스케일
 EBU Bars	EBU 컬러 바
 EBU STL	EBU STL
+EBU-TT	EBU-TT
+EBU-TT-D	EBU-TT-D
 EXR sequence (ACEScg)	EXR 시퀀스(ACEScg)
 EXR with alpha (ACEScg)	EXR, 알파 포함(ACEScg)
 Earlier by 1 ms	1 ms 앞당기기
@@ -2105,11 +2121,21 @@ Expected {0} at character {1}	{1}번째 문자에 {0}이(가) 와야 합니다
 Expected {0} at character {1}, not {2}	{1}번째 문자에 {2}이(가) 아니라 {0}이(가) 와야 합니다
 Expects {space}	{space} 입력
 Exponential	지수
+Save to a file	파일로 저장
+Save as file…	파일로 저장…
+Save camera…	카메라 저장…
+Save metadata	메타데이터 저장
+Render photos…	사진 렌더…
+Save render preset to a file…	렌더 프리셋을 파일로 저장…
+Save settings to a file	설정을 파일로 저장
+Save stills	스틸 저장
+Save template to a file	템플릿을 파일로 저장
 Export	내보내기
 Export as file…	파일로 내보내기…
 Export camera…	카메라 내보내기…
 Export metadata	메타데이터 내보내기
 Export photos…	사진 내보내기…
+Save scene…	장면 저장…
 Export render preset…	렌더 프리셋 내보내기…
 Export settings	설정 내보내기
 Export stills	스틸 내보내기
@@ -2196,7 +2222,7 @@ Files	파일
 Files .{0} cannot be read as a LUT	.{0} 파일은 LUT로 읽을 수 없습니다
 Files of the kind .{0} are not read	.{0} 파일은 읽지 않습니다
 Fill	채우기
-Fill Color	채우기 색상
+Fill Colour	채우기 색상
 Fill From	채울 소스
 Fill Opacity	채우기 불투명도
 Fill Type	채우기 유형
@@ -2230,6 +2256,7 @@ Find best frames	최적의 프레임 찾기
 Find dead pixels	데드 픽셀 찾기
 Find footage	영상 찾기
 Find in timeline	타임라인에서 찾기
+Find people in the background	배경의 사람 찾기
 Find source	소스 찾기
 Find the faces	얼굴 찾기
 Find the sky	하늘 찾기
@@ -2258,6 +2285,8 @@ Five frames earlier	5프레임 앞당기기
 Five frames later	5프레임 늦추기
 Fix subtitles	자막 수정
 Flag	플래그
+Flags are the colours of labels: orange, apricot, yellow, lime, olive, green, teal, navy, blue, purple, violet, pink, tan, beige, brown, chocolate. A red label of Lightroom comes in as orange	플래그는 레이블의 색입니다: 주황, 살구, 노랑, 라임, 올리브, 초록, 청록, 남색, 파랑, 보라, 바이올렛, 분홍, 황갈색, 베이지, 갈색, 초콜릿. Lightroom의 빨간 레이블은 주황으로 가져옵니다
+A label has no colour or one of orange, apricot, yellow, lime, olive, green, teal, navy, blue, purple, violet, pink, tan, beige, brown, chocolate. A red label of Lightroom comes in as orange	레이블은 색이 없거나 주황, 살구, 노랑, 라임, 올리브, 초록, 청록, 남색, 파랑, 보라, 바이올렛, 분홍, 황갈색, 베이지, 갈색, 초콜릿 중 하나입니다. Lightroom의 빨간 레이블은 주황으로 가져옵니다
 Flag apricot	플래그 · 살구색
 Flag beige	플래그 · 베이지
 Flag blue	플래그 · 파랑
@@ -2309,7 +2338,7 @@ Focus Point	초점 위치
 Focus Width	초점 폭
 Focus peaking	포커스 피킹
 Fog	안개
-Fog Color	안개 색상
+Fog Colour	안개 색상
 Fog begins at	안개 시작 깊이
 Foldback	폴드백
 Folder	폴더
@@ -2428,6 +2457,7 @@ Full	전체
 Full (0–255)	전체(0–255)
 Full intensity at	최대 강도 거리
 Full range	전체 범위
+Full resolution	전체 해상도
 Full screen	전체 화면
 Full waveform	전체 파형
 Fullness	입술 볼륨
@@ -2471,7 +2501,7 @@ Glare	글레어
 Glitch	글리치
 Global	전체
 Glow	발광
-Glow Color	발광 색상
+Glow Colour	발광 색상
 Glow Radius	발광 반경
 Glow Strength	발광 강도
 Go	이동
@@ -2541,7 +2571,7 @@ Grid	격자
 Grid Warp	격자 왜곡
 Grid {fps} of {rate} fps	그리드 {fps} / {rate} fps
 Grit	거칠기
-Ground Color	지면 색상
+Ground Colour	지면 색상
 Group	그룹
 Group fader	그룹 페이더
 Group heard	그룹 들림
@@ -2650,7 +2680,7 @@ Highest in 5 s	5 s 최고
 Highest quality	최고 품질
 Highlight	하이라이트
 Highlight Boost	하이라이트 부스트
-Highlight Color	하이라이트 색상
+Highlight Colour	하이라이트 색상
 Highlight Recovery	하이라이트 복구
 Highlight Threshold	하이라이트 임계값
 Highlight Tone	하이라이트 톤
@@ -2679,7 +2709,7 @@ Hooks are off: switch them on in Settings, Connections	훅이 꺼져 있습니�
 Hooks were switched off	훅이 꺼졌습니다
 Hop	글자별 점프
 Horizon	지평선
-Horizon Color	지평선 색상
+Horizon Colour	지평선 색상
 Horizontal	수평
 Horizontal by	수평 기준
 Horizontal wipe	가로 와이프
@@ -2699,6 +2729,7 @@ Hysteresis	히스테리시스
 IMF master (a folder)	IMF 마스터(폴더)
 IMF master, JPEG 2000 lossless	IMF 마스터, JPEG 2000 무손실
 IMF master, ProRes 422 HQ	IMF 마스터, ProRes 422 HQ
+IMSC 1.1	IMSC 1.1
 ISO is a number or a range, such as 800 or 800-3200	ISO는 800 또는 800-3200처럼 숫자나 범위로 입력합니다
 Icon	아이콘
 Identifier	식별자
@@ -2724,6 +2755,7 @@ Images have no sound	이미지에는 사운드가 없습니다
 Immersive video	몰입형 비디오
 Impact	임팩트
 Import	가져오기
+Import AMF	AMF 가져오기
 Import CDL	CDL 가져오기
 Import LUT	LUT 가져오기
 Import as one clip	하나의 클립으로 가져오기
@@ -2776,11 +2808,11 @@ Information	정보
 Ingest presets	인제스트 프리셋
 Inherit	상속
 Ink	잉크
-Ink Color	잉크 색상
+Ink Colour	잉크 색상
 Inner Radius	안쪽 반경
 Inner Shadow	내부 그림자
 Inner Shadow Blur	내부 그림자 블러
-Inner Shadow Color	내부 그림자 색상
+Inner Shadow Colour	내부 그림자 색상
 Inner Shadow Offset	내부 그림자 오프셋
 Inner shadow	내부 그림자
 Input	입력
@@ -2973,6 +3005,7 @@ It is neither a table of Discreet nor of Houdini	Discreet 테이블도 Houdini �
 It is neither a title nor a generator	타이틀도 생성기도 아닙니다
 It is no .cube LUT: it does not say its size	.cube LUT가 아닙니다. 크기가 표시되어 있지 않습니다
 It is no AAF	AAF가 아닙니다
+It is no ACES Metadata File	ACES 메타데이터 파일이 아닙니다
 It is no Audio Unit	Audio Unit이 아닙니다
 It is no Audio Unit or VST3 plug-in	Audio Unit이나 VST3 플러그인이 아닙니다
 It is no CLF file: it has no list of processes	CLF 파일이 아닙니다. 프로세스 목록이 없습니다
@@ -2982,6 +3015,7 @@ It is no ICC profile	ICC 프로파일이 아닙니다
 It is no Nuke vector field (.vf)	Nuke 벡터 필드(.vf)가 아닙니다
 It is no OpenColorIO configuration	OpenColorIO 구성이 아닙니다
 It is no OpenFX bundle: OfxGetNumberOfPlugins or OfxGetPlugin is missing	OpenFX 번들이 아닙니다: OfxGetNumberOfPlugins 또는 OfxGetPlugin이 없습니다
+It is no SCC file	SCC 파일이 아닙니다
 It is no Truelight cube (.cub)	Truelight 큐브(.cub)가 아닙니다
 It is no VST3 preset	VST3 프리셋이 아닙니다
 It is no animation with texts or colours of its own	자체 텍스트나 색상을 가진 애니메이션이 아닙니다
@@ -3219,6 +3253,7 @@ Its white ({0}) does not lie above its black ({1})	화이트 레벨({0})이 블�
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	{1}:{2} 픽셀의 {0}열이 폭과 맞지 않았습니다: 지금은 {3}열입니다
 JPEG 2000 (J2C)	JPEG 2000(J2C)
 JPEG 2000 depth	JPEG 2000 비트 심도
+Stop if something is missing	누락된 항목이 있으면 중지
 JPEG 2000 is written in 8, 10, 12 or 16 bits, not {0}	JPEG 2000은 8, 10, 12, 16비트로 기록되며 {0}비트는 지원되지 않습니다
 JPEG Damage	JPEG 손상
 Japanese	일본어
@@ -3229,6 +3264,7 @@ Job	작업
 Jobs	작업
 Jog	조그
 Join	모서리 연결
+Join the group	그룹에 넣기
 Join through edit	스루 편집 합치기
 Joins	결합
 Judge quality	화질 평가
@@ -3241,7 +3277,7 @@ Kai Script	해서체
 Kaleidoscope	만화경
 Karaoke	가라오케
 Keep Brightness	밝기 유지
-Keep HDR zones as preset	HDR 영역을 프리셋으로 보관
+Keep zones as preset	존을 프리셋으로 보관
 Keep Its Brightness	전경 밝기 유지
 Keep Shadows	그림자 유지
 Keep Texture	질감 유지
@@ -3268,7 +3304,7 @@ Kept beside it	함께 유지
 Kept for {name}	{name}용으로 유지됨
 Kept from others	다른 사용자에게 잠김
 Key	키
-Key Color	키 색상
+Key Colour	키 색상
 Key blur	키 블러
 Key combine	키 결합
 Key gain	키 게인
@@ -3321,6 +3357,7 @@ LUT folders	LUT 폴더
 LUT input	LUT 입력
 LUT intensity	LUT 강도
 LUT is missing: {name}	LUT 없음: {name}
+Network is missing: {name}	네트워크 없음: {name}
 LUT mix	LUT 믹스
 LUT of the viewer	뷰어 LUT
 LUT output	LUT 출력
@@ -3413,7 +3450,9 @@ Light 1	조명 1
 Light 2	조명 2
 Light 3	조명 3
 Light Angle	빛 각도
-Light Color	조명 색상
+Light Colour	亮部颜色	밝은 부분 색상
+Light Colour	光线颜色	빛 색상
+Light Colour	조명 색상
 Light From	빛 기준
 Light From Everywhere	환경광
 Light From: Right, Above	빛 방향: 오른쪽, 위
@@ -3449,7 +3488,7 @@ Line	선
 Line Balance	줄 길이 균형
 Line Breaking	줄 바꿈
 Line Caption	줄 배경 캡션
-Line Color	선 색상
+Line Colour	선 색상
 Line Jitter	라인 지터
 Line Spacing	행간
 Line Width	선 두께
@@ -3516,8 +3555,8 @@ Linked with	링크 대상
 Links and AppleScript	링크 및 AppleScript
 Links are off	링크가 꺼져 있습니다
 Links go in a circle: {0}	링크가 순환합니다: {0}
-Lip Color	입술 색상
-Lip Color Amount	입술 색상 강도
+Lip Colour	입술 색상
+Lip Colour Amount	입술 색상 강도
 List	목록
 Listen	검출 신호 듣기
 Listen from here	여기서부터 듣기
@@ -3719,7 +3758,8 @@ Match	매치
 Match EQ	매치 EQ
 Match Loudness	라우드니스 맞추기
 Match Surroundings	주변에 맞추기
-Match color chart	컬러 차트에 맞추기
+Match colour chart	컬러 차트에 맞추기
+Match colour chart as shown	표시되는 대로 컬러 차트에 맞추기
 Match frame	매치 프레임
 Match grade	그레이드 매치
 Match reference	참조에 맞추기
@@ -3945,6 +3985,55 @@ Neither sound nor picture could be measured	사운드와 영상 모두 측정할
 Neon	네온
 Neon Night	네온 나이트
 Network	네트워크
+Networks	네트워크
+SCC	SCC
+Scenarist closed captions	Scenarist 폐쇄 자막
+Subtitles of the file	파일 안의 자막 가져오기
+The pictures cannot take closed captions	이 화면에는 폐쇄 자막을 넣을 수 없습니다
+The recording holds no subtitles	원본에 자막이 없습니다
+The subtitle at {0} is too long for STL	{0}의 자막이 STL에는 너무 깁니다
+There are no subtitles to write	기록할 자막이 없습니다
+There are too many subtitles for STL	자막이 너무 많아 STL에 담을 수 없습니다
+The ACES Metadata File says nothing of a picture	ACES 메타데이터 파일에 화면에 대한 내용이 없습니다
+The clip shows no recording: an ACES Metadata File is of one	클립에 녹화본이 없습니다. ACES 메타데이터 파일은 녹화본에 대한 것입니다
+The saturation of a correction has to be a number of at least 0	보정의 채도는 0 이상의 숫자여야 합니다
+This table is no look of ACES	이 테이블은 ACES 룩이 아닙니다
+Where the sky is	하늘의 위치
+Noise of photos	사진 노이즈
+Noise of film	영상 노이즈
+It is not on this Mac	이 Mac에 없습니다
+captions that come later: there is no time to send them before	늦게 나타나는 자막: 미리 보낼 시간이 없습니다
+captions too short to be sent	너무 짧아 보낼 수 없는 자막
+codes that are none	유효하지 않은 코드
+iTT	iTT
+letters that closed captions do not have	폐쇄 자막에 없는 글자
+letters that the STL table does not have	STL 문자표에 없는 글자
+lines of a caption from the fifth on	자막의 다섯째 줄부터
+lines of more than 32 letters: broken	32자를 넘는 줄: 줄바꿈
+lines of more than 36 letters: teletext cuts them	36자를 넘는 줄: 문자 방송에서 잘립니다
+lines without a time code	타임코드가 없는 줄
+subtitle tracks from the third on (closed captions hold two)	셋째 자막 트랙부터(폐쇄 자막은 둘까지)
+time codes are those of the timeline	타임코드는 타임라인의 것으로 읽음
+times: written in 25 frames a second	시간: 초당 25프레임으로 기록
+{0} comes with Pounce	{0}은(는) Pounce에 포함되어 있습니다
+{0} does not run on this Mac	{0}은(는) 이 Mac에서 실행되지 않습니다
+The package is damaged	패키지가 손상되었습니다
+The package has no licence	패키지에 라이선스가 없습니다
+The package was changed after it was made: get it again	패키지가 만들어진 뒤 변경되었습니다. 다시 받으세요
+The package is for something that this version does not have	이 버전에 없는 용도의 패키지입니다
+The package has no proper name	패키지에 올바른 이름이 없습니다
+This version does not read the package	이 버전에서는 패키지를 읽을 수 없습니다
+This is no package of a network	네트워크 패키지가 아닙니다
+Damaged	손상됨
+Neural	AI
+Nothing is downloaded: a network comes as a file	아무것도 다운로드하지 않습니다. 네트워크는 파일로 추가됩니다
+Pounce's own stands in for it	Pounce의 것이 대신합니다
+{0} of a correction has to be three numbers	보정의 {0}은(는) 숫자 세 개여야 합니다
+{name} is in the library	{name}을(를) 라이브러리에 추가함
+Install a network…	네트워크 설치…
+Use {name} in this project	이 프로젝트에서 {name} 사용
+Not on this Mac	이 Mac에 없음
+Does not run here	여기서 실행되지 않음
 Neutral	중립
 Neutral accent	중립 강조 색상
 Neutral print	중립 프린트
@@ -4045,7 +4134,7 @@ No clip with camera footage here	여기에 카메라 영상이 있는 클립이 
 No clips on the video tracks	비디오 트랙에 클립이 없습니다
 No code	타임코드 없음
 No codestream	코드스트림이 없습니다
-No color chart is found in the picture: go to a frame that shows it large	화면에서 컬러 차트를 찾을 수 없습니다. 차트가 크게 보이는 프레임으로 이동하세요
+No colour chart is found in the picture: go to a frame that shows it large	화면에서 컬러 차트를 찾을 수 없습니다. 차트가 크게 보이는 프레임으로 이동하세요
 No comments · write one below	코멘트 없음 · 아래에 작성하세요
 No cue of ADR at the playhead or after it	재생헤드 위치나 그 뒤에 ADR 큐가 없습니다
 No cuts were given	지정된 컷이 없습니다
@@ -4539,7 +4628,7 @@ On opening	열 때
 On other tracks: {n}	다른 트랙에: {n}
 On paper	종이 바탕
 On straight colour	스트레이트 색상에 적용
-On the Color page	컬러 페이지에서
+On the Colour page	컬러 페이지에서
 On what looks away too	뒷면에도 드리우기
 On · exact up to ×{m}	켬 · ×{m}까지 정확
 On-screen controls	화면 컨트롤
@@ -4614,12 +4703,13 @@ Only in {name}	{name}에만 있음
 Only marked ranges	표시된 범위만
 Only media that moves has a speed	움직이는 미디어만 속도가 있습니다
 Only media that moves has frames to retime	움직이는 미디어만 리타이밍할 프레임이 있습니다
-Only on the Color page	컬러 페이지에서만
+Only on the Colour page	컬러 페이지에서만
 Only one display is connected	디스플레이가 하나만 연결되어 있습니다
 Only one project is open	프로젝트가 하나만 열려 있습니다
 Only outlines are painted over	윤곽선에만 칠할 수 있습니다
 Only pictures are kept on disk	디스크에는 이미지만 보관합니다
-Only presets of your own can be exported	직접 만든 프리셋만 내보낼 수 있습니다
+Only plug-ins of tracks and buses can listen to another track	트랙과 버스의 플러그인만 다른 트랙을 들을 수 있음
+Only presets of your own can be saved to a file	파일로 저장할 수 있는 것은 직접 만든 프리셋뿐입니다
 Only recorded pictures are upscaled: this is drawn as large as it is shown	촬영된 영상만 업스케일합니다: 이 항목은 표시되는 크기로 그려집니다
 Only roles	역할만
 Only the application can record	앱에서만 녹음할 수 있습니다
@@ -4631,6 +4721,7 @@ Only the person at this Mac begins a recording	이 Mac의 사용자만 녹화를
 Only the person at this Mac connects assistants	이 Mac의 사용자만 어시스턴트를 연결할 수 있습니다
 Only the person at this Mac pairs and removes remote agents	이 Mac의 사용자만 원격 에이전트를 페어링하고 제거할 수 있습니다
 Only the person at this Mac reviews hooks	이 Mac의 사용자만 훅을 검토할 수 있습니다
+Only the person at this Mac tries a hook	이 Mac의 사용자만 훅을 시험할 수 있습니다
 Only the person at this Mac reviews plug-ins	플러그인은 이 Mac 앞에 있는 사람만 검토할 수 있습니다
 Only the person at this Mac reviews programs from elsewhere	외부에서 온 프로그램은 이 Mac 앞에 있는 사람만 검토할 수 있습니다
 Only the person at this Mac reviews recipes	이 Mac의 사용자만 레시피를 검토합니다
@@ -4679,6 +4770,7 @@ Open a timeline to render it	렌더하려면 타임라인을 여세요
 Open again	다시 열기
 Open all sections	모든 섹션 펼치기
 Open angles	앵글 열기
+Open bed and objects (ADM)	베드와 오브젝트 열기(ADM)
 Open beside	나란히 열기
 Open bin in window	빈을 창에서 열기
 Open comment again	코멘트 다시 열기
@@ -4686,7 +4778,7 @@ Open here as well	함께 연 사용자
 Open in source viewer	소스 뷰어에서 열기
 Open it	잠금 해제
 Open on several computers	여러 컴퓨터에서 열림
-Open on the Color page	컬러 페이지에서 열기
+Open on the Colour page	컬러 페이지에서 열기
 Open project	프로젝트 열기
 Open projects	열린 프로젝트
 Open read-only	읽기 전용으로 열기
@@ -4817,6 +4909,7 @@ Pages in this bar	이 막대의 페이지
 Paint	페인트 마스크
 Paint over mask	마스크 칠하기
 Paint over the timeline	타임라인에 칠해서 배치
+Paint · hold D: erase · [ ] size · Esc ends	칠하기 · D를 누른 채 지우기 · [ ] 크기 · Esc로 종료
 Pair subtitles	자막 짝짓기
 Palette	팔레트
 Palette of the picture	화면의 색상 팔레트
@@ -4836,7 +4929,7 @@ Panels	패널
 Panels of this dock	이 도크의 패널
 Panned	팬 적용
 Paper	종이
-Paper Color	종이 색상
+Paper Colour	종이 색상
 Parade	퍼레이드
 Paragraph	단락
 Paragraph Spacing	단락 간격
@@ -4887,7 +4980,7 @@ Peak {n} nits	피크 {n} nits
 Peaking	피킹
 Peaking colour	피킹 색상
 Pencil	연필
-Pencil Color	연필 색상
+Pencil Colour	연필 색상
 Pentagon	오각형
 People	사람
 Percent	퍼센트
@@ -4907,14 +5000,15 @@ Phase correlation {v}	위상 상관 {v}
 Phaser	페이저
 Phong Material	Phong 재질
 Photo	사진
+Photo library	사진 보관함
 Photo page	사진 페이지
 Photos	사진
 Photos have no timeline and no sound	사진에는 타임라인과 소리가 없습니다
 Physical Material	물리 재질
 Pick a place in the picture	이미지에서 위치를 선택하세요
 Pick black	검정 지정
-Pick color from screen	화면에서 색상 선택
 Pick colour	색상 추출
+Pick colour from screen	화면에서 색상 선택
 Pick grey	회색 지정
 Pick subject	피사체 선택
 Pick what is there	여기 있는 항목 선택
@@ -4934,6 +5028,7 @@ Picture that cannot be decoded	디코딩할 수 없는 영상
 Picture {0} of {1} cannot be read	{1}의 {0}번 이미지를 읽을 수 없습니다
 Pictures	이미지
 Pictures and edit points move by whole frames	이미지와 편집점은 프레임 단위로 움직입니다
+Pictures not read	읽지 않는 영상
 Pictures of the timeline in their places	타임라인 영상이 제 위치에 있음
 Pictures of {0}	{0} 이미지
 Pictures of {name} are missing, replaced, or cannot be read	{name}의 일부 화면이 없거나, 교체되었거나, 읽을 수 없습니다
@@ -5099,6 +5194,7 @@ Presets saved to {name}	프리셋이 {name}에 저장됨
 Press	누르기
 Press G to grab a still	G를 눌러 스틸 캡처
 Press a row to leave it visible	행을 누르면 보이게 둡니다
+Press or paint · [ ] size · Esc ends	클릭하거나 칠하기 · [ ] 크기 · Esc로 종료
 Press the new shortcut · ⌫ removes it · Esc cancels	새 단축키를 누르세요 · ⌫ 제거 · Esc 취소
 Press to go to this step · press the step you came from to return	눌러서 이 단계로 이동 · 원래 단계를 누르면 돌아갑니다
 Press to place the playhead, drag to scrub	눌러서 재생헤드 배치, 드래그하여 스크럽
@@ -5204,7 +5300,6 @@ Qualifier	퀄리파이어
 Qualifier focus	퀄리파이어 포커스
 Quality	품질
 Quality check	품질 검사
-Quality is of JPEG and HEIC	품질은 JPEG와 HEIC에만 적용됩니다
 Quarter	1/4
 Question	검색어
 Queue	대기열
@@ -5541,7 +5636,7 @@ Right half	오른쪽 절반
 Right to both	오른쪽을 양쪽으로
 Right to left	오른쪽에서 왼쪽으로
 Ring	링
-Ring Color	테두리 색상
+Ring Colour	테두리 색상
 Ring Width	테두리 두께
 Ripple	물결
 Ripple change	변경 사항 리플
@@ -5644,6 +5739,7 @@ Sat-sat	채도-채도
 Saturation	채도
 Saturation and brightness	채도와 밝기
 Save	저장
+Save AMF	AMF 저장
 Save CDL	CDL 저장
 Save a copy	사본 저장
 Save all as preset	모두 프리셋으로 저장
@@ -5703,6 +5799,7 @@ Scanlines	주사선
 Scatter	흩어짐
 Scene	장면
 Scene Light Levels	장면 광량 기준
+Scene written to {name}	장면을 {name}에 기록함
 Scenes	장면
 Scope	스코프
 Scope options	스코프 옵션
@@ -5735,13 +5832,13 @@ Search commands and keys	명령 및 키 검색
 Search projects	프로젝트 검색
 Search the manual	설명서 검색
 Searching files	파일 검색 중
-Second Color	두 번째 색상
+Second Colour	두 번째 색상
 Second Line Opacity	둘째 줄 불투명도
 Second Line Size	둘째 줄 크기
 Second Line Weight (0 = auto)	둘째 줄 굵기 (0 = 자동)
 Second Picture	두 번째 영상
 Second Stroke	두 번째 선
-Second Stroke Color	두 번째 선 색상
+Second Stroke Colour	두 번째 선 색상
 Second display	보조 디스플레이
 Second display window	보조 디스플레이 창
 Second field	두 번째 필드
@@ -5822,6 +5919,7 @@ Sending to {device}	{device}(으)로 전송 중
 Sends only	센드만
 Sensitivity	감도
 Separate axes	축 분리
+Separate dialogue from the rest	대사와 나머지 분리
 Sepia	세피아
 Serif Chapter	세리프 챕터
 Serif Name	세리프 이름 자막
@@ -5833,7 +5931,7 @@ Set for all {space} clips	모든 {space} 클립에 설정됨
 Set in and out first	먼저 인과 아웃을 설정하세요
 Set in and out first: the marked range is played again and again	먼저 인과 아웃을 설정하세요: 표시된 범위가 반복 재생됩니다
 Set keyframe	키프레임 설정
-Set of {n}	{n}장 세트
+Group of {n}	{n}장 그룹
 Set parameters	파라미터 설정
 Set still	스틸 설정
 Set up the new job and add it to the queue	새 작업을 설정하고 대기열에 추가하세요
@@ -5855,7 +5953,7 @@ Shading	음영
 Shadow	그림자
 Shadow Blur	그림자 블러
 Shadow Catcher	섀도 캐처
-Shadow Color	그림자 색상
+Shadow Colour	그림자 색상
 Shadow Offset	그림자 오프셋
 Shadow Only	그림자만
 Shadow Recovery	섀도 복구
@@ -5963,7 +6061,7 @@ Shuttle	셔틀
 Shuttle back	뒤로 셔틀
 Shuttle forward	앞으로 셔틀
 Side	위치
-Side Color	옆면 색상
+Side Colour	옆면 색상
 Side by side	나란히
 Sidechain	사이드체인
 Sides	옆면
@@ -6005,7 +6103,7 @@ Skin slice	피부 슬라이스
 Skin softness	피부 부드러움
 Skip	건너뛰기
 Sky	하늘
-Sky Color	하늘 색상
+Sky Colour	하늘 색상
 Sky Gradient	하늘 그라디언트
 Sky Replacement	하늘 교체
 Sky picture	하늘 이미지
@@ -6018,6 +6116,7 @@ Slate: roll	슬레이트: 롤
 Slate: scene	슬레이트: 씬
 Slate: shot	슬레이트: 샷
 Slate: take	슬레이트: 테이크
+Slice	슬라이스
 Slide	슬라이드 필름
 Slide down	아래로 슬라이드
 Slide left	왼쪽으로 슬라이드
@@ -6083,7 +6182,7 @@ Softness of the Picture	화면 부드러움
 Softness of the cone	원뿔 가장자리 부드러움
 Softness outside	바깥쪽 부드러움
 Solid	입체
-Solid Color	단색
+Solid Colour	단색
 Solid Gold	입체 금색
 Solid from	불투명 임계값
 Solo	솔로
@@ -6329,9 +6428,9 @@ Stripes	줄무늬
 Strips	필름 스트립
 Strobe	스트로브
 Stroke	선
-Stroke Color	선 색상
+Stroke Colour	선 색상
 Stroke Fill	선 채우기
-Stroke Second Color	선 두 번째 색상
+Stroke Second Colour	선 두 번째 색상
 Stroke Width	선 두께
 Structure	구조
 Style	스타일
@@ -6363,7 +6462,7 @@ Subtitles to titles	자막을 타이틀로
 Subtract	빼기
 Sum of changes	변경 합계
 Sun	태양
-Sun Color	태양 색상
+Sun Colour	태양 색상
 Sun Direction	태양 방위
 Sun Elevation	태양 고도
 Sun Size	태양 크기
@@ -6447,7 +6546,7 @@ Tangential 1	접선 1
 Tangential 2	접선 2
 Tape	테이프
 Target	납품 대상
-Target Color	목표 색상
+Target Colour	목표 색상
 Target Loudness	목표 라우드니스
 Target Space	대상 색 공간
 Target track	대상 트랙
@@ -6489,6 +6588,8 @@ Temporal NR chroma	시간 NR 크로마
 Temporal NR frames	시간 NR 프레임 수
 Temporal NR luma	시간 NR 루마
 Temporal NR motion	시간 NR 움직임
+Temporal NR range	시간 NR 범위
+Neural NR	AI 노이즈 감소
 Test	테스트
 Test Tone	테스트 톤
 Test patterns	테스트 패턴
@@ -6496,7 +6597,7 @@ Test signal	테스트 신호
 Tetrahedral	사면체
 Text	텍스트
 Text 3D	3D 텍스트
-Text Color	텍스트 색상
+Text Colour	텍스트 색상
 Text Direction	텍스트 방향
 Text Position	텍스트 위치
 Text Shape	텍스트 셰이프
@@ -6636,7 +6737,7 @@ The RAW data cannot be decoded	RAW 데이터를 디코딩할 수 없습니다
 The RAW picture has another size than it says	RAW 이미지 크기가 표시된 크기와 다릅니다
 The Trash cannot be removed	휴지통은 제거할 수 없습니다
 The Trash is always left out of searches	검색에서 휴지통은 항상 제외됩니다
-The Trash is not exported	휴지통은 내보내지 않습니다
+The Trash is not saved to a file	휴지통은 파일로 저장하지 않습니다
 The Trash shows what was put into it	휴지통에는 넣은 항목만 표시됩니다
 The Trash stays at the end	휴지통은 항상 마지막에 있습니다
 The Trash stays where it is	휴지통 위치는 바꿀 수 없습니다
@@ -6674,6 +6775,8 @@ The audio output {0} is not available	오디오 출력 {0}을(를) 사용할 수
 The axes have one list of keyframes: Separate axes gives each its own	축들이 키프레임 목록 하나를 공유합니다: “축 분리”를 사용하면 축마다 따로 가집니다
 The axis {0} is neither across nor up and down	축 {0}은(는) 가로도 세로도 아닙니다
 The base is above 1	밑은 1보다 커야 합니다
+The beds and objects cannot be written	베드와 오브젝트를 쓸 수 없음
+The beds and objects of {0} cannot be read	{0}의 베드와 오브젝트를 읽을 수 없음
 The beginning and the end are longer than the template	시작과 끝 부분이 템플릿보다 깁니다
 The beginning and the end are parts of a length	시작과 끝은 길이의 일부입니다
 The bin cannot be written alone	이 빈은 단독으로 쓸 수 없습니다
@@ -7239,7 +7342,7 @@ The picture could not be analysed	이미지를 분석할 수 없습니다
 The picture could not be encoded	이미지를 인코딩할 수 없습니다
 The picture could not be made	이미지를 만들 수 없습니다
 The picture does not reach there	이미지가 이 위치까지 닿지 않습니다
-The picture has another size	이미지 크기가 다릅니다
+The picture has another size	그림의 크기가 다릅니다
 The picture has no two fields	이미지에 필드가 두 개 없습니다
 The picture has the shape of the timeline: nothing to choose	이미지가 타임라인과 같은 비율입니다: 선택할 것이 없습니다
 The picture has {0} pixels for {1} × {2}	{1} × {2} 이미지에 픽셀이 {0}개 있습니다
@@ -7479,6 +7582,7 @@ The sound is damaged	사운드가 손상되었습니다
 The sound is longer than a day	사운드가 하루보다 깁니다
 The sound is not whole frames	사운드가 완전한 샘플 프레임이 아닙니다
 The sound is too long	사운드가 너무 깁니다
+The sound isolation of macOS is not there: dialogue cannot be separated	macOS의 소리 분리 기능이 없어 대사를 분리할 수 없음
 The sound of another file cannot be written	다른 파일의 사운드는 기록할 수 없습니다
 The sound of key {0} cannot be read	건반 {0}의 소리를 읽을 수 없습니다
 The sound of the system cannot be recorded	시스템 사운드를 녹음할 수 없습니다
@@ -7590,8 +7694,6 @@ The timeline has {a} and this job {b} frames a second: one of a thousand frames 
 The timeline has {n} chapters, the file will not have them: turn Chapters on	타임라인에 챕터가 {n}개 있지만 파일에는 포함되지 않습니다. “챕터”를 켜세요
 The timeline is empty	타임라인이 비어 있습니다
 The timeline is gone	타임라인이 없어졌습니다
-The timeline is gone: the recording is kept as a file	타임라인이 없어져 녹음을 파일로 보관했습니다
-The timeline is gone; the recording is kept as files	타임라인이 더 이상 없습니다. 녹화는 파일로 보관되었습니다
 The timeline is no 360 video	타임라인이 360 비디오가 아닙니다
 The timeline is no album of photos	타임라인이 사진 앨범이 아닙니다
 The timeline is not in that state of the project	프로젝트의 그 상태에는 이 타임라인이 없습니다
@@ -7602,6 +7704,7 @@ The timeline of the job does not exist any more	작업의 타임라인이 더 �
 The timeline of the job is not there any more	작업의 타임라인이 더 이상 없습니다
 The timeline of {a} is delivered at {b}: every frame once, picture and sound 0.1 % faster	{a} fps 타임라인을 {b} fps로 출력합니다: 모든 프레임을 한 번씩, 영상과 사운드는 0.1 % 빠르게
 The timeline of {a} is delivered at {b}: every frame once, picture and sound 0.1 % slower	{a} fps 타임라인을 {b} fps로 출력합니다: 모든 프레임을 한 번씩, 영상과 사운드는 0.1 % 느리게
+The timeline or the track is gone; the recording is in the media pool	타임라인 또는 트랙이 더 이상 없습니다. 녹화는 미디어 풀에 있습니다
 The timelines are nested too deep	타임라인 중첩이 너무 깊습니다
 The timelines are nested too deeply	타임라인이 너무 깊이 중첩되어 있습니다
 The title preset is damaged	타이틀 프리셋이 손상되었습니다
@@ -7984,7 +8087,7 @@ These clips are of several sources	이 클립들은 여러 소스에서 왔습�
 These clips end at different times: extend them one by one	이 클립들은 끝나는 시간이 서로 다릅니다: 하나씩 확장하세요
 These clips touch no other clip	이 클립들은 다른 클립과 맞닿아 있지 않습니다
 These edits are at different times: extend them one by one, or without a ripple	이 편집점들은 시간이 서로 다릅니다: 하나씩 확장하거나 리플 없이 확장하세요
-These export settings do not go together	이 내보내기 설정들은 함께 사용할 수 없습니다
+These render settings do not go together	이 렌더 설정들은 함께 쓸 수 없습니다
 These hosts are opened in your browser, and only when you press a button that says so (official LUTs of camera makers):	다음 호스트는 해당 버튼을 누를 때만 브라우저에서 열립니다(카메라 제조사의 공식 LUT):
 These photos are in no album yet	이 사진들은 아직 앨범에 없습니다
 These pictures have no alpha channel	이 이미지에는 알파 채널이 없습니다
@@ -7997,6 +8100,7 @@ They are on different tracks	서로 다른 트랙에 있습니다
 They are on several tracks: one is translated at a time	여러 트랙에 있습니다: 한 번에 한 트랙만 번역합니다
 They are one timeline	같은 타임라인입니다
 They are used differently: make them alike first	사용 방식이 서로 다릅니다: 먼저 같게 맞추세요
+They are developed differently: both stay	보정이 서로 달라 둘 다 그대로 둡니다
 They cannot be merged: {0}	병합할 수 없습니다: {0}
 They show {0} timelines: one name is not enough	타임라인 {0}개를 표시합니다: 이름 하나로는 부족합니다
 They take too much memory	메모리를 너무 많이 차지합니다
@@ -8004,7 +8108,7 @@ Thickness	두께
 Thickness of the tube	튜브 두께
 Things	물체
 Third Stroke	세 번째 선
-Third Stroke Color	세 번째 선 색상
+Third Stroke Colour	세 번째 선 색상
 Thirds	3분할
 This	이 작업
 This CDL has no inverse	이 CDL은 역변환이 없습니다
@@ -8020,6 +8124,7 @@ This Mac has no encoder for {0}	이 Mac에는 {0} 인코더가 없습니다
 This bin is empty	이 빈은 비어 있습니다
 This clip	이 클립
 This clip has no takes	이 클립에는 테이크가 없습니다
+This clip is not shown by the rendering of Pounce: use Match colour chart	이 클립은 Pounce의 렌더링으로 표시되지 않습니다: ‘컬러 차트에 맞추기’를 사용하세요
 This control was not set by the person at this Mac	이 Mac의 사용자가 설정한 컨트롤이 아닙니다
 This does not pass the frame	화면을 지나가지 않습니다
 This edit is not possible here	여기서는 이 편집을 할 수 없습니다
@@ -8152,7 +8257,7 @@ Timelines lie too deep in each other	타임라인이 너무 깊게 중첩되어 
 Timer	타이머
 Times used	사용 횟수
 Tint	틴트
-Tint Color	틴트 색상
+Tint Colour	틴트 색상
 Title	타이틀
 Title and the like	타이틀 등
 Title style	타이틀 스타일
@@ -8191,7 +8296,7 @@ Tools of the timeline	타임라인 도구
 Top	위
 Top 1	위 1
 Top 2	위 2
-Top Color	위쪽 색상
+Top Colour	위쪽 색상
 Top Left	왼쪽 위
 Top Right	오른쪽 위
 Top bar	상단 막대
@@ -8642,7 +8747,7 @@ Without this node	이 노드 제외
 Without {name}	{name} 제외
 Without {n} kinds of things (missing media, LUT files, pictures of stills, fonts)	{n}종류의 항목 제외(누락된 미디어, LUT 파일, 스틸 이미지, 서체)
 Word	단어별
-Word Color	단어 색상
+Word Colour	단어 색상
 Word by word	단어별 표시
 Word impact	단어별 임팩트
 Word pop	단어별 팝
@@ -8672,6 +8777,7 @@ Write On	쓰기 범위
 Write a script first	먼저 스크립트를 작성하세요
 Write a title	타이틀을 작성하세요
 Write automation	오토메이션 쓰기
+Write bed and objects (ADM)…	베드와 오브젝트 쓰기(ADM)…
 Write files	파일 쓰기
 Write sound fields as AmbiX…	음장을 AmbiX로 쓰기…
 Write sound fields for 5.1.4…	음장을 5.1.4용으로 쓰기…
@@ -8798,6 +8904,7 @@ animations of letters	글자 애니메이션
 another track is soloed	다른 트랙이 솔로됨
 app_info says what this Mac can do.	app_info에서 이 Mac이 할 수 있는 일을 알려 줍니다.
 apply	적용
+artist	제작자
 as far as the controls reach	컨트롤 한계까지
 as the parameter	파라미터와 동일
 ascending	오름차순
@@ -8945,6 +9052,7 @@ container says video range	컨테이너에 비디오 범위로 표시됨
 container says {0} range, the stream {1} range (stream used)	컨테이너는 {0} 범위, 스트림은 {1} 범위로 표시됨(스트림 사용)
 contains	포함
 copy	복사
+copyright	저작권
 counter of identities	식별자 카운터
 covers {n} · {t}	{n} 덮음 · {t}
 create	생성
@@ -9072,6 +9180,7 @@ first timecode	첫 타임코드
 flips	뒤집기
 following	따라가는 중
 follows {path}	{path}에 연결됨
+format	포맷
 frame header	프레임 헤더
 frame rate	프레임 레이트
 frame size is odd: the even size below it is used	프레임 크기가 홀수: 그보다 작은 짝수 크기를 사용함
@@ -9314,6 +9423,7 @@ music	음악
 muted tracks	음소거된 트랙
 name	이름
 names of audio tracks	오디오 트랙 이름
+names of files	파일 이름
 names of subtitle tracks	자막 트랙 이름
 nested timelines: only their place is in the list	중첩된 타임라인: 목록에는 위치만 있음
 neutral surfaces {n} %	중성 표면 {n} %
@@ -9355,6 +9465,7 @@ on	켬
 one edit	변경 1개
 opacity	불투명도
 opacity keyframes	불투명도 키프레임
+opacity of the watermark	워터마크 불투명도
 open or close projects	프로젝트 열기 또는 닫기
 open timeline	열린 타임라인
 opening	오프닝
@@ -9404,6 +9515,7 @@ place in the graph	그래프 내 위치
 place of a node	노드 위치
 place of its transition	트랜지션 위치
 place of the caption style: moved to where margins can put it	자막 스타일의 위치: 여백으로 놓을 수 있는 곳으로 옮김
+place of the watermark	워터마크 위치
 placement of transitions on the cut	컷 위 트랜지션의 배치
 plays the animation before it at another speed, from a moment on	앞선 애니메이션을 지정한 시점부터 다른 속도로 재생합니다
 points of a curve were impossible	커브의 포인트가 불가능했습니다
@@ -9418,6 +9530,7 @@ prompter text	프롬프터 텍스트
 proxy's path	프록시 경로
 published parameter	공개된 파라미터
 px/frame	px/프레임
+quality	품질
 range	범위
 rating	등급
 reached to {0}, it ends at the limit of a timeline	{0}까지 이어졌으며, 타임라인 한계에서 끝납니다
@@ -9427,7 +9540,7 @@ record the microphone	마이크 녹음
 recorded tracks of multicam clips: the first one is written	멀티캠 클립의 녹음된 트랙: 첫 번째만 씀
 reel	릴
 reference white	기준 화이트
-regions not measured in percent	퍼센트로 측정하지 않은 영역
+regions not measured in percent, cells or pixels	퍼센트, 셀, 픽셀로 측정하지 않은 영역
 remove	제거
 removed	제거됨
 rename	이름 변경
@@ -9481,6 +9594,8 @@ shaky	흔들림
 shape of pixels	픽셀 모양
 shapes of an unknown kind	알 수 없는 종류의 도형
 shapes that cannot be drawn were left out	그릴 수 없는 도형은 제외했습니다
+sharpening	샤프닝
+sharpness	선명도
 short shot	짧은 샷
 showed angle {0}, the last one is {1}	앵글 {0}을(를) 보여줬지만 마지막 앵글은 {1}입니다
 showed take {0} of {1}, it shows the first	테이크 {1}개 중 {0}번째를 보여줬으며, 지금은 첫 번째를 보여줍니다
@@ -9489,11 +9604,13 @@ shown twice	중복 화면
 silence	무음
 silenced	음소거됨
 size	크기
+size of the watermark	워터마크 크기
 slide	슬라이드
 slip	슬립
 smoothed speed changes: read as straight pieces	부드럽게 바뀌는 속도 변경: 직선 구간으로 읽음
 soloed	솔로
 soloed tracks	솔로된 트랙
+some files are no second copy: they are the original or the other copy under another name	일부 파일은 두 번째 사본이 아니라 이름만 다른 원본 또는 다른 사본입니다
 sound	사운드
 sound alone was asked for	사운드만 요청됨
 sound clips of nested timelines that have no sound	사운드가 없는 중첩 타임라인의 사운드 클립
@@ -9551,10 +9668,12 @@ text encoding	텍스트 인코딩
 text on a path	패스 위 텍스트
 text with several styles: the first one is used for all of it	여러 스타일의 텍스트: 첫 스타일을 전체에 사용함
 the GP-Log grey point depends on the firmware	GP-Log의 회색점은 펌웨어에 따라 다릅니다
+the MXF descriptor says the levels of video range, the stream full range	MXF 디스크립터에는 비디오 범위 레벨이, 스트림에는 전체 범위가 표시됨
 the caches are on it	캐시가 그 안에 있음
 the clip holds light up to {n} × white: {d} of what is bright in it	클립의 밝기는 최대 화이트의 {n}배: 밝은 부분의 {d}
 the clip is disabled	클립이 비활성화됨
 the colour space of its JP2 header ({0})	JP2 헤더의 색 공간({0})
+the copies lie on the disk that they were made from and are gone when it is erased	사본이 원본과 같은 디스크에 있어 디스크를 지우면 함께 사라집니다
 the disk does not answer	디스크가 응답하지 않음
 the disk is full	디스크가 가득 참
 the disk is read-only	디스크가 읽기 전용임
@@ -9573,6 +9692,7 @@ the frame processors of macOS do not answer	macOS 프레임 프로세서가 응�
 the frame processors of macOS ended	macOS 프레임 프로세서가 종료되었습니다
 the frame rate of new timelines was {0}, it is {1}	새 타임라인의 프레임 레이트가 {0}이었으며, 지금은 {1}입니다
 the gamut is not Cinema Gamut, check the input	색역이 Cinema Gamut이 아닙니다. 입력을 확인하세요
+the grade of a group: written as the clip's own	그룹의 그레이드: 클립 자신의 그레이드로 씀
 the grade of its group is used elsewhere	그룹 그레이드가 다른 곳에도 쓰임
 the grade of the timeline	타임라인의 그레이드
 the identity of the project was damaged: it has a new one, so the steps and versions kept under the old one are not found	프로젝트의 식별자가 손상되어 새 식별자를 부여했습니다. 따라서 이전 식별자로 보관된 단계와 버전을 찾을 수 없습니다
@@ -9715,10 +9835,12 @@ wanders around the value in waves of several sizes	크기가 다른 여러 물�
 was linked to another timeline, it is linked here only	다른 타임라인에 링크되어 있었으며, 지금은 이 타임라인에서만 링크됩니다
 was turned by {0} degrees by hand, and is as its file says	수동으로 {0}도 회전되어 있었으며, 지금은 파일에 기록된 대로입니다
 was turned by {0} degrees, it is not turned	{0}도 회전되어 있었으며, 지금은 회전되지 않습니다
+watermark	워터마크
 waveform	파형
 what a gate or compressor listens to	게이트나 컴프레서가 듣는 대상
 what a track ducks under	트랙이 더킹되는 기준
 what it follows was impossible	따라가는 대상이 불가능했습니다
+what its photos are no larger than had sizes that there are not; they went	사진 크기 상한에 없는 크기가 있어 제거했습니다
 what keyframes do with trims	트림 시 키프레임 동작
 what was measured of its sound was none, it is measured again	사운드 측정 결과가 비어 있어 다시 측정합니다
 when playback stops	재생이 멈추면
@@ -9758,6 +9880,7 @@ zoom	줌
 {0} and {1} are both sound of the same pictures: an angle has one track of sound; unlink one first	{0}과(와) {1}은(는) 모두 같은 영상의 사운드입니다: 앵글 하나의 사운드 트랙은 하나입니다. 먼저 하나의 링크를 해제하세요
 {0} and {1} are linked to each other	{0}과(와) {1}은(는) 서로 링크되어 있습니다
 {0} and {1} are locked: unlock one of them	{0}과(와) {1}이(가) 잠겨 있습니다: 둘 중 하나의 잠금을 해제하세요
+{0} and {1} are on one disk: both copies are gone when it fails	{0}와(과) {1}은(는) 같은 디스크에 있습니다. 디스크가 고장 나면 두 사본을 모두 잃습니다
 {0} and {1} are one place: a second copy needs a folder of its own	{0}와(과) {1}은(는) 같은 위치입니다. 두 번째 사본에는 별도 폴더가 필요합니다
 {0} and {1} do not go together	{0}과(와) {1}은(는) 함께 계산할 수 없습니다
 {0} and {1} were recorded at the same time: they need angles of their own	{0}과(와) {1}은(는) 같은 시간에 녹화되었습니다: 각각 별도의 앵글이 필요합니다
@@ -9804,6 +9927,15 @@ zoom	줌
 {0} cannot be run	{0}을(를) 실행할 수 없습니다
 {0} cannot be set here	{0}은(는) 여기서 설정할 수 없습니다
 {0} cannot be started	{0}을(를) 시작할 수 없습니다
+{0} cannot be taken apart	{0}을(를) 분리할 수 없음
+{0} is not on the timeline any more	{0}이(가) 더 이상 타임라인에 없음
+The clips are not on the timeline any more	클립이 더 이상 타임라인에 없음
+The timeline was deleted meanwhile	타임라인이 그동안 삭제됨
+Not on the timeline any more, and not separated: {0}	더 이상 타임라인에 없어 분리하지 않음: {0}
+The clips kept changing and were not separated: try again when they stay as they are	클립이 계속 바뀌어 분리하지 않음: 변경이 끝난 뒤 다시 시도하세요
+The fade at the beginning of {0} is too long for one side: separate the clips on both sides together	{0} 시작 부분의 페이드가 한쪽에는 너무 긺: 양쪽 클립을 함께 분리하세요
+Two clips fade into the short one between them: separate all three together	두 클립이 사이의 짧은 클립으로 페이드됨: 셋을 함께 분리하세요
+{0} was changed meanwhile and was not bounced: bounce it again	{0}이(가) 그동안 변경되어 바운스하지 않음: 다시 바운스하세요
 {0} cannot be the name of a bus	{0}은(는) 버스 이름으로 쓸 수 없습니다
 {0} cannot be the name of a field: letters, digits and _ only, a letter first	{0}은(는) 필드 이름으로 쓸 수 없습니다. 문자, 숫자, _만 쓸 수 있으며 문자로 시작해야 합니다
 {0} cannot be the name of a file	{0}은(는) 파일 이름이 될 수 없습니다
@@ -9876,6 +10008,7 @@ zoom	줌
 {0} has no angle {1}	{0}에 앵글 {1}이(가) 없습니다
 {0} has no array	{0}에 배열이 없습니다
 {0} has no audio stream {1}	{0}에 오디오 스트림 {1}이(가) 없습니다
+{0} has no beds and objects	{0}에 베드와 오브젝트가 없음
 {0} has no camera	{0}에 카메라가 없습니다
 {0} has no channels that make a picture	{0}에 이미지를 이루는 채널이 없습니다
 {0} has no chapters	{0}에는 챕터가 없습니다
@@ -10230,6 +10363,9 @@ zoom	줌
 {0} is the unsaved work of {1}: it is given up with their word only	{0}은(는) {1} 님이 저장하지 않은 작업입니다. 그 사람이 동의해야만 버릴 수 있습니다
 {0} is there already	{0}이(가) 이미 있습니다
 {0} is too large	{0}이(가) 너무 큽니다
+{0} is a project of {1}: export its timeline there ({2}), and import that	{0}은(는) {1} 프로젝트입니다: 해당 프로그램에서 타임라인을 내보낸 뒤({2}) 그 파일을 가져오세요
+{0} is a document of Affinity: export it there as PSD (with its layers) or PDF, and import that	{0}은(는) Affinity 문서입니다: 해당 프로그램에서 PSD(레이어 포함) 또는 PDF로 내보낸 뒤 그 파일을 가져오세요
+{0} is DTS sound, which is not decoded: make WAV or FLAC of it, and import that	{0}은(는) DTS 사운드이며 디코딩할 수 없습니다: WAV 또는 FLAC으로 변환한 뒤 가져오세요
 {0} is too long	{0}이(가) 너무 깁니다
 {0} is too short to be matched to	{0}은(는) 너무 짧아 일치 기준으로 쓸 수 없습니다
 {0} is unknown	{0}을(를) 알 수 없음
@@ -10249,6 +10385,7 @@ zoom	줌
 {0} lies on {1}, which is locked	{0}은(는) 잠긴 {1}에 있습니다
 {0} lies outside of the folder of the configuration	{0}이(가) 구성 폴더 밖에 있습니다
 {0} lies under a part of it and {1} over another	{0}은(는) 일부의 아래에, {1}은(는) 다른 부분의 위에 있습니다
+{0} listens to {1} already	{0}이(가) 이미 {1}을(를) 듣고 있음
 {0} lists no file	{0}에 나열된 파일이 없습니다
 {0} looks of its characters were impossible, they are gone	문자 모양 {0}개가 불가능하여 제거했습니다
 {0} more of the same kind	같은 종류 {0}개 더
@@ -10380,6 +10517,9 @@ zoom	줌
 {1} has the project open	{1}이(가) 프로젝트를 열고 있습니다
 {1} has the project open since {3}	{1}이(가) {3}부터 프로젝트를 열고 있습니다
 {1} is a 360 picture itself	{1}은(는) 그 자체로 360 영상입니다
+{1}: its lens distortion draws it out without an end, so it has no edge to align. Use less of it	{1}: 렌즈 왜곡이 화면을 끝없이 늘려 정렬할 가장자리가 없습니다. 왜곡을 줄이세요
+{1}: its corner pin shows nothing of it, so there is nothing to align	{1}: 코너 핀으로 아무것도 보이지 않아 정렬할 것이 없습니다
+The corner pin of {0} has keyframes: put the playhead inside of it, where it gets one	{0}의 코너 핀에 키프레임이 있습니다: 재생 헤드를 클립 안에 두면 그곳에 추가됩니다
 {1} is cropped away: nothing of it is seen to align	{1}은(는) 모두 잘려 있습니다: 정렬할 대상이 보이지 않습니다
 {1}: its position follows an expression and cannot be moved there: change the expression first	{1}: 위치가 표현식을 따르므로 그곳으로 옮길 수 없습니다. 먼저 표현식을 변경하세요
 {1} is moved out of its own frame: nothing of it is seen to align	{1}이(가) 자체 프레임 밖으로 옮겨져 정렬할 내용이 보이지 않습니다
@@ -10576,6 +10716,8 @@ zoom	줌
 {n} more	{n}개 더
 {n} multicam clips made, {m} items by themselves	멀티캠 클립 {n}개 생성, 단독 항목 {m}개
 {n} new pictures lie beside a sequence: {names}	시퀀스 옆에 새 이미지 {n}개가 있습니다: {names}
+{n} effects are made with Pounce's own network, the chosen one is not on this Mac: {names}	선택한 네트워크가 이 Mac에 없어 효과 {n}개를 Pounce의 네트워크로 만듭니다: {names}
+{n} effects are not known to this version of Pounce and are left out: {names}	이 버전의 Pounce가 모르는 효과 {n}개가 빠집니다: {names}
 {n} nodes	노드 {n}개
 {n} numbered stills from {name} on came one by one	{name}부터 번호가 붙은 이미지 {n}개를 하나씩 가져왔습니다
 {n} of 100	{n}/100
@@ -10714,21 +10856,20 @@ At least {n} stars	별 {n}개 이상
 By ISO	ISO순
 By lens	렌즈순
 By name	이름순
-By stars	별점순
 Camera only	카메라 정보만
 Delete	삭제
 Edited	조정됨
 Edited photo	조정한 사진
-Export photos once: then this writes them again	사진을 한 번 내보내면 이 명령으로 다시 내보낼 수 있습니다
-Export {n} photos…	사진 {n}장 내보내기…
+Render photos once: then this writes them again	사진을 한 번 렌더하면 이 명령으로 다시 쓸 수 있습니다
+Render {n} photos…	사진 {n}장 렌더…
 Find the same: {what}	같은 항목 찾기: {what}
-Fold sets	세트 접기
+Fold groups	그룹 접기
 For printing, 16 bit	인쇄용, 16비트
 For the web, 2048 px	웹용, 2048 px
 From the camera	카메라 정보
 Full size	원본 크기
-In a set	세트에 있음
-In no set	세트에 없음
+In a group	그룹 안
+In no group	그룹 밖
 Long side {n}	긴 변 {n}
 Masks	마스크
 Name of the preset	프리셋 이름
@@ -10740,17 +10881,16 @@ No photos in this album	이 앨범에 사진이 없습니다
 Not edited	조정 안 됨
 Not rejected	제외되지 않음
 Own settings	직접 설정
-Photos in its set	세트의 사진 수
+Photos in its group	그룹 안의 사진 수
 Read sidecar files	사이드카 파일 읽기
 Sharpen for	선명하게 할 대상
 Small, 1200 px	작게, 1200 px
 Smart album {n}	스마트 앨범 {n}
-Stars	별점
 Taken	촬영 시간
 That of the project	프로젝트와 같음
 The other way round	반대로
-There is no photo before this one	앞에 사진이 없습니다
-Unfold sets	세트 펼치기
+There is no photo before it	앞에 사진이 없습니다
+Unfold groups	그룹 펼치기
 Write sidecar files	사이드카 파일 쓰기
 {n} photos	사진 {n}장
 {n} photos in {folder}	{folder}에 사진 {n}장
@@ -10769,7 +10909,7 @@ No sidecar file lies beside these photos	이 사진들 옆에 사이드카 파�
 A preset is called {0} already	이름이 {0}인 프리셋이 이미 있습니다
 Import photos	사진 가져오기
 Add mask	마스크 추가
-Amount of the look	룩 강도
+Look amount	룩 강도
 Aqua	청록
 Blue and yellow edges	파랑·노랑 가장자리
 Cloudy	흐림
@@ -10792,11 +10932,17 @@ Subject	피사체
 Tungsten	백열등
 Upright	수직 보정
 What is changed	조정할 내용
+What was recorded is kept, but the input device has stopped	녹음된 내용은 보관되었지만 입력 장치가 멈추었습니다
+What was recorded is kept, but the recording has ended	기록된 내용은 보관되었지만 도중에 종료되었습니다
 Whole photo	사진 전체
 Whites	흰색 계열
 Blacks	검정 계열
 Purple slice	보라 슬라이스
 Purple softness	보라 부드러움
+Keep white and black	흰색과 검정 유지
+Even slices	고른 슬라이스
+Keep hue	색조 유지
+Spare skin	피부색 보호
 As in the camera	카메라 그대로
 A composition is kept as a template	合成请存为模板	컴포지션은 템플릿으로 저장하세요
 Add	相加	더하기
@@ -10872,8 +11018,6 @@ Clip	片段名	클립 이름
 Clips	片段数	클립 수
 Close tab	关闭标签	탭 닫기
 Clouds	云雾	구름
-Color	纯色	단색
-Color	调色	컬러
 Colour	彩色	컬러
 Colour	色彩	색상
 Colours	颜色平面	색상 평면
@@ -10900,6 +11044,7 @@ Cover faces, plates and screens	人脸、车牌、屏幕打码	얼굴, 번호판
 Custom	自定	사용자 지정
 Cut	硬切	컷
 Damage	损伤	손상
+Dark	深色	다크
 Dead Pixels	坏点修复	불량 화소 보정
 Defocus	散焦	디포커스
 Deliver	交付	딜리버
@@ -11011,6 +11156,7 @@ Last	末帧	마지막 프레임
 Layer mixer	层混合	레이어 믹서
 Layers	图层	레이어
 Layout	版式	레이아웃
+Leave	나가기
 Left out	未导入	가져오지 않음
 Length	原长	원래 길이
 Length	时长	길이
@@ -11023,8 +11169,6 @@ Light	光	빛
 Light	光线	빛
 Light	打光对象	조명 대상
 Light	灯光强度	조명 강도
-Light Color	亮部颜色	밝은 부분 색상
-Light Color	光线颜色	빛 색상
 Line	直线	직선
 Line	线条	선
 Line	逐行	줄별
@@ -11295,6 +11439,7 @@ Warp	变形	워프
 Warp	颜色扭曲	색상 워프
 What	字段	항목
 What	类型	유형
+What is new	새로운 내용
 Window	窗口本身	윈도우 자체
 Wipe	划像	와이프
 Word	变量	변수
@@ -11334,8 +11479,7 @@ Choose the photo that the stroke is in	획이 있는 사진을 선택하세요
 Colour range	색상 범위
 Distortion goes from -100 to 100	왜곡은 -100에서 100까지입니다
 Drag from the middle to a corner · Esc cancels	가운데에서 모서리로 드래그 · Esc로 취소
-Drag from where it is full to where it ends · Esc cancels	가장 강한 곳에서 끝나는 곳으로 드래그 · Esc로 취소
-Every photo of the set	세트의 모든 사진
+Every photo of the group	그룹의 모든 사진
 Eyebrows	눈썹
 Facial skin	얼굴 피부
 Find dust	먼지 찾기
@@ -11350,11 +11494,8 @@ Nothing was repaired yet	아직 복구한 것이 없습니다
 One person	한 사람
 Only where both are	둘 다 있는 곳만
 Paint over it	칠해서 지정
-Paint over what belongs to it · [ ] size · Esc ends	포함할 부분을 칠하기 · [ ] 크기 · Esc로 종료
-People in the background	배경의 사람
 Perspective goes to 45°	원근은 45°까지입니다
 Press a colour in the photo · Esc cancels	사진의 색을 클릭 · Esc로 취소
-Press a spot or paint over it · [ ] size · Esc ends	점을 클릭하거나 칠하기 · [ ] 크기 · Esc로 종료
 Press the person · Esc cancels	사람을 클릭 · Esc로 취소
 Red eye	적목
 Retouch	리터치
@@ -11365,7 +11506,7 @@ The photo is damaged	사진이 손상되었습니다
 {n} more masks	마스크 {n}개 더
 {n} repaired	{n}곳 복구됨
 AI noise reduction	AI 노이즈 제거
-It takes two photos or a set	사진 두 장 또는 세트가 필요합니다
+It takes two photos or a group	사진 두 장이나 그룹이 필요합니다
 Merge focus	초점 합성
 Merge photos	사진 병합
 Merge to HDR	HDR로 병합
@@ -11376,18 +11517,16 @@ Only camera RAW has noise that can be told apart	카메라 RAW에서만 노이�
 {n} exposures	노출 {n}장
 {n} exposures of one picture: merge them to HDR	한 장면의 노출 {n}장: HDR로 병합
 {n} merged: {name}	{n}장 병합됨: {name}
-Do not reject	제외 취소
-No stars	별점 없음
 Back to the camera's picture	카메라 이미지로 되돌리기
 Reset some settings…	일부 설정 재설정…
 Settings of the photo before	이전 사진의 설정
 Paste settings…	설정 붙여넣기…
-Make one set	한 묶음으로 만들기
-Take out of the set	묶음에서 빼기
-Out of the set, as it looks now	지금 모습 그대로 묶음에서 빼기
-Their sets, {n}	묶음 {n}장
+Make one group	한 그룹으로 만들기
+Take out of the group	그룹에서 빼기
+Out of the group, as it looks now	지금 모습 그대로 그룹에서 빼기
+Their groups, {n}	그룹의 {n}장
 These {n}	이 {n}장만
-Export this photo…	이 사진 내보내기…
+Render this photo…	이 사진 렌더…
 Which photos	내보낼 사진
 {n} chosen	선택한 {n}장
 All {n}	전체 {n}장
@@ -11398,12 +11537,12 @@ Shadows clipped: {n} %	섀도 클리핑: {n} %
 Highlights clipped: {n} %	하이라이트 클리핑: {n} %
 Luminance noise	휘도 노이즈
 Colour noise	색상 노이즈
-Red, cyan edges	빨강·청록 가장자리
-Blue, yellow edges	파랑·노랑 가장자리
+Red, cyan	빨강·청록
+Blue, yellow	파랑·노랑
 Vibrance	활기
 Turn left	왼쪽으로 회전
 Turn right	오른쪽으로 회전
-Corner: keeps the shape · side: changes it · beside it: turns the photo	모서리: 비율 유지 · 변: 비율 변경 · 바깥쪽: 사진 회전
+Corner: same shape · beside: turn	모서리: 비율 유지 · 바깥쪽: 회전
 A photo does not show the same thing	같은 장면이 아닌 사진이 있습니다
 AI noise reduction is damaged: install Pounce again	AI 노이즈 감소가 손상되었습니다. Pounce를 다시 설치하세요
 No two of these photos overlap	서로 겹치는 사진이 없습니다
@@ -11413,9 +11552,31 @@ These photos were not taken from one place	같은 자리에서 찍은 사진이 
 {0} × {1} is larger than a DNG may be	{0} × {1}은(는) DNG 최대 크기를 넘습니다
 {0} × {1} is more than 4 GB, which a DNG cannot hold	{0} × {1}은(는) 4GB를 넘어 DNG에 담을 수 없습니다
 {0} × {1}° is too wide for perspective: choose cylindrical or spherical	{0} × {1}°은(는) 원근 투영에 너무 넓습니다. 원통 또는 구면을 선택하세요
+Profile amount	프로파일 강도
+Draw along what stands or lies, two to four lines · drag an end to move it · ⌫ removes · Esc ends	수직이나 수평인 가장자리를 따라 선을 2~4개 그리기 · 끝을 드래그하여 조정 · ⌫ 삭제 · Esc 종료
+Draw lines	선 그리기
+Enlarge to twice the size	두 배로 확대
+Import…	가져오기…
+Pick a colour in the photo	사진에서 색상 선택
+Point colour	포인트 색상
+There are four lines already: move one, or remove one with ⌫	선이 이미 4개입니다. 하나를 옮기거나 ⌫로 삭제하세요
+This is no camera profile	카메라 프로파일이 아닙니다
+The file holds no camera profile	파일에 카메라 프로파일이 없습니다
+Hair	머리카락
+Clothes	옷
+Keep to edges	가장자리에 맞추기
+Not found in	찾지 못한 사진
+Remove all of it	전체 제거
+Nothing stands out there as one thing: paint over all of it	그곳에는 하나의 물체로 구분되는 것이 없습니다. 전체를 칠하세요
+There is not enough around it to fill it: use a smaller brush	주변에 채울 내용이 부족합니다. 더 작은 브러시를 사용하세요
+No sky was found in it	하늘을 찾지 못했습니다
+Nobody was recognised in it	인물을 찾지 못했습니다
+Nobody was recognised there	그 위치에서 인물을 찾지 못했습니다
+Nothing stands out from the background in it	배경에서 두드러지는 것이 없습니다
+No face was found in it that is large enough	충분히 큰 얼굴을 찾지 못했습니다
 RAW and JPEG are two photos	RAW와 JPEG를 따로 표시
 Second copies have no sidecar of their own	두 번째 사본에는 자체 사이드카 파일이 없습니다
-{1} was rejected and is not exported	{1}은(는) 거부되어 내보내지 않습니다
+{1} was rejected and is not rendered	{1}은(는) 거부되어 렌더되지 않습니다
 Every photo of it was rejected	모든 사진이 거부되었습니다
 {0} is the sidecar file of another photo: choose another folder	{0}은(는) 다른 사진의 사이드카 파일입니다. 다른 폴더를 선택하세요
 OpenFX plug-ins are programs of other makers. Pounce runs those in the folder of this Mac and in folders that you add. Add only folders you trust: whatever is in them may run, also what comes there later	OpenFX 플러그인은 다른 제작사의 프로그램입니다. Pounce는 이 Mac의 폴더와 추가한 폴더에 있는 것을 실행합니다. 신뢰하는 폴더만 추가하세요. 나중에 들어오는 것을 포함해 안에 있는 것은 실행될 수 있습니다
@@ -11464,6 +11625,9 @@ script	스크립트
 workflow	워크플로
 hook	후크
 control	컨트롤
+network	네트워크
+New versions	새 버전
+Next step	다음 단계
 Opens {path} in the place of this project	이 프로젝트 대신 {path}을(를) 엽니다
 Starts a new project in the place of this one	이 프로젝트 대신 새 프로젝트를 시작합니다
 Closes this project	이 프로젝트를 닫습니다
@@ -11491,6 +11655,56 @@ Files run by themselves where {0} would lie: choose another place	{0}의 위치�
 Agents have not been given {0}	{0}은(는) 에이전트에게 허용되지 않았습니다
 The folder of {0} has not been given to agents	{0}의 폴더는 에이전트에게 허용되지 않았습니다
 Take the folder away in Settings, Plug-ins	설정의 플러그인에서 폴더를 제거하세요
+1 photo	사진 1장
+As its group	그룹과 같게
+Back to the album	앨범으로 돌아가기
+All photos are here already or left out	모든 사진이 이미 있거나 제외되었습니다
+Choose a folder…	폴더 선택…
+Choose several photos, or one of a group	사진 여러 장이나 그룹의 한 장을 고르세요
+Choose where the photos go first	먼저 사진을 복사할 곳을 선택하세요
+Contact sheet	밀착 인화지
+Copy photos	사진 복사
+Copy {n}	{n} 복사
+Here already	이미 있음
+In all albums	모든 앨범에서
+Into the group of {n}	{n}장 그룹에 넣기
+It differs from its group. Press: as the group	그룹과 다릅니다. 누르면 그룹과 같아집니다
+It is not there any more	더 이상 없습니다
+Looking for photos…	사진을 찾는 중…
+Margin	여백
+Mark colours that are lost	사라지는 색 표시
+None: the printer does it	없음: 프린터가 처리
+Of these {of} the sharpest: at the eyes {n} % sharper than the middle one	이 {of}장 중 가장 선명함: 눈 부분이 중간 사진보다 {n}% 선명
+Of these {of} the sharpest: {n} % sharper than the middle one	이 {of}장 중 가장 선명함: 중간 사진보다 {n}% 선명
+On a page	한 페이지에
+One photo	사진 한 장
+One group with {name}	{name}와 한 그룹으로
+Print photos…	사진 인쇄…
+Printer profile	프린터 프로파일
+Printers	프린터
+Print…	인쇄…
+Save PDF…	PDF 저장…
+Second copy	두 번째 사본
+Sharpest	가장 선명함
+Show spots	얼룩 강조
+Soft proof	소프트 프루핑
+The photos stay on the card. Each copy is read back and compared.	사진은 카드에 그대로 남습니다. 각 사본을 다시 읽어 비교합니다.
+There are no photos on it	사진이 없습니다
+the person at this Mac prints, not an agent's gestures: photo(op=print) writes a PDF	인쇄는 에이전트의 동작이 아니라 이 Mac의 사용자가 직접 합니다: photo(op=print)로 PDF를 만들 수 있습니다
+{name} · {n} photos, {new} of them new	{name} · 사진 {n}장, 새 사진 {new}장
+{n} here already	{n}장은 이미 있음
+{n} left out	{n}장 제외
+{n} · one page	{n} · 1페이지
+{n} · {p} pages	{n} · {p}페이지
+It takes another photo to make a group	그룹을 만들려면 사진이 한 장 더 필요합니다
+There is no other photo in the group	그룹에 다른 사진이 없습니다
+The photos and the group are in different albums	사진과 그룹이 서로 다른 앨범에 있습니다
+There is no photo in it, or every one is rejected	사진이 없거나 모두 제외되었습니다
+The margins leave nothing of the paper	여백이 커서 종이에 남는 자리가 없습니다
+The printer profile {0} is not there	프린터 프로파일 {0}이(가) 없습니다
+This colour profile cannot be used	이 색상 프로파일은 사용할 수 없습니다
+A profile of {0} inks cannot be used here	잉크 {0}개의 프로파일은 여기서 사용할 수 없습니다
+There is no colour profile of {0}	{0}의 색상 프로파일이 없습니다
 write into a folder that agents have not been given	에이전트에게 주어지지 않은 폴더에 쓰기
 Not in this version	이 버전에는 없음
 {name}: what you have is kept, and not run	{name}: 이미 있는 것은 보관되고 실행되지 않음
@@ -11516,3 +11730,417 @@ Goes back to the file: what you have not saved since is given up	파일 상태�
 Puts a practice project in the place of this one	이 프로젝트를 연습 프로젝트로 바꿈
 {0} was {1} and is {2} now: not done	{0}은(는) {1}이었으나 지금은 {2}: 실행하지 않음
 {0}: not in this version	{0}: 이 버전에는 없음
+HDR amount	HDR 강도
+The profile or the look ends at white: there is no light above it	프로파일 또는 룩이 흰색에서 끝납니다. 그보다 밝은 빛이 없습니다
+Lens blur	렌즈 흐림
+In the photo	사진 속 위치
+Press what is to be sharp · Esc ends	선명하게 할 곳을 클릭 · Esc로 종료
+{n} blades	조리개 날 {n}개
+Finding what is near and far	가깝고 먼 것을 찾는 중
+Quality is of JPEG, HEIC and AVIF	품질은 JPEG, HEIC, AVIF에만 적용됩니다
+HDR needs more than eight bits: choose HEIC, AVIF, PNG or TIFF	HDR에는 8비트보다 많은 비트가 필요합니다. HEIC, AVIF, PNG, TIFF 중에서 선택하세요
+AVIF has no name for {0}: choose sRGB, Display P3, PQ or HLG	AVIF에는 {0}의 이름이 없습니다. sRGB, Display P3, PQ, HLG 중에서 선택하세요
+HDR goes from 0 to 200 %	HDR은 0~200%입니다
+Lens blur goes from 0 to 100	렌즈 흐림은 0~100입니다
+The aperture is round or has 5 to 9 blades	조리개는 원형이거나 날이 5~9개입니다
+Press a place of the photo	사진의 한 곳을 클릭하세요
+There is no lens blur yet	아직 렌즈 흐림이 없습니다
+Choose their folder…	폴더 선택…
+Import from Lightroom…	Lightroom에서 가져오기…
+Lightroom is writing {0}: close it and try again	Lightroom이 {0}에 쓰는 중입니다: 종료한 뒤 다시 시도하세요
+Make an album with a photo first: the curve of the preset goes by it	먼저 사진이 있는 앨범을 만드세요: 프리셋의 커브는 사진을 기준으로 합니다
+No Lightroom edits stand beside these photos. In Lightroom, choose Metadata > Save Metadata to Files	이 사진들 옆에 Lightroom 편집 내용이 없습니다. Lightroom에서 ‘메타데이터 > 파일에 메타데이터 저장’을 선택하세요
+No catalog is open whose photos are elsewhere	사진이 다른 곳에 있는 카탈로그가 열려 있지 않습니다
+Not taken over: {what}	가져오지 못한 항목: {what}
+Nothing of this preset is a setting here	이 프리셋에 해당하는 설정이 여기에는 없습니다
+Photos from Lightroom: {n}, with edits: {m}	Lightroom에서 가져온 사진: {n}장, 편집 포함: {m}장
+Photos that are not where the catalog says: {n}	카탈로그에 기록된 위치에 없는 사진: {n}장
+Photos with their edits from Lightroom: {n}	Lightroom 편집을 가져온 사진: {n}장
+Presets among the saved looks: {n}	저장된 룩에 추가된 프리셋: {n}
+Smart collections come without their rules: {what}	스마트 컬렉션의 규칙은 가져오지 않습니다: {what}
+Take over Lightroom edits	Lightroom 편집 가져오기
+Shoot into an album…	앨범으로 촬영…
+Photos written into {name} come into the album as they are taken	{name}에 기록되는 사진이 촬영하는 대로 앨범에 들어갑니다
+No more photos come from {name}	{name}에서 더 이상 사진을 가져오지 않습니다
+The photos of {1} are not where the catalog says	{1}의 사진이 카탈로그에 기록된 위치에 없습니다
+There are no photos in {0}	{0}에 사진이 없습니다
+There are no presets in {0}	{0}에 프리셋이 없습니다
+Where the photos of the catalog are…	카탈로그 사진의 위치…
+camera profile or look	카메라 프로필 또는 룩
+perspective	원근 보정
+lens corrections by hand	수동 렌즈 보정
+healed and cloned places	복구 및 복제한 부분
+red eyes	적목 보정
+point colors	포인트 색상
+camera calibration	카메라 보정
+lens blur	렌즈 흐림
+fine settings of sharpening, noise, grain or grading	선명도, 노이즈, 그레인, 그레이딩의 세부 설정
+less sharpening than usual	기본값보다 약한 선명도
+masks of a kind that Pounce does not read	읽을 수 없는 종류의 마스크
+some settings within masks	마스크 내 일부 설정
+that it is mirrored	좌우 반전
+editing for HDR displays	HDR 디스플레이용 편집
+white balance and crop of a preset	프리셋의 화이트 밸런스와 자르기
+{0} cannot be read: open it in Lightroom, which repairs it	{0}을(를) 읽을 수 없습니다: Lightroom에서 열면 복구됩니다
+{0} has more than 20,000 presets	{0}의 프리셋이 20,000개를 넘습니다
+{0} is no Lightroom catalog	{0}은(는) Lightroom 카탈로그가 아닙니다
+{0} is no preset of photos	{0}은(는) 사진 프리셋이 아닙니다
+{what} ({n})	{what}({n}장)
+The edits of this photo cannot be read	이 사진의 편집 내용을 읽을 수 없습니다
+As the display is set	디스플레이 설정 그대로
+Clear unused cache	사용하지 않는 캐시 지우기
+Everything works	모두 정상입니다
+Little memory is left, fewer pictures are kept	메모리가 부족하여 보관하는 화면 수를 줄였습니다
+Match the timeline	타임라인에 맞춤
+Pause background work	백그라운드 작업 일시 정지
+Pounce does not look for new versions	Pounce는 새 버전을 확인하지 않습니다
+Pounce {v} is there	Pounce {v}이(가) 나왔습니다
+Projects open in older versions too. Settings and presets as they were before {v}:	프로젝트는 이전 버전에서도 열립니다. {v} 이전의 설정과 프리셋:
+Refresh rate of other displays	다른 디스플레이의 주사율
+Refresh rate of {name} matches the timeline	{name}의 주사율을 타임라인에 맞춤
+The graphics processor draws nothing any more. Your work is kept	그래픽 프로세서가 더 이상 그리지 않습니다. 작업은 보관됩니다
+The graphics processor draws nothing any more: save the project and restart the Mac	그래픽 프로세서가 더 이상 그리지 않습니다: 프로젝트를 저장하고 Mac을 다시 시작하세요
+The output device	출력 장치
+This Mac	이 Mac
+Unsaved changes cannot be kept: {why}	저장되지 않은 변경 사항을 보관할 수 없습니다: {why}
+Use the system's output	시스템 출력 사용
+{what} does not answer, playing without sound	{what}이(가) 응답하지 않아 소리 없이 재생합니다
+{what} is disconnected	{what} 연결이 끊겼습니다
+{what} is full	{what}이(가) 가득 찼습니다
+{what} waits for a decoder	{what}이(가) 디코더를 기다리고 있습니다
+Seen in its pictures	화면에 보이는 것
+Seen in the pictures	화면 내용
+No text and nothing known in its pictures	화면에 글자나 알려진 사물이 없습니다
+Text and things in the source	소스의 글자와 사물
+Import from photo library…	사진 보관함에서 가져오기…
+Find text and things	글자와 사물 찾기
+The photo library is the person's: they pick from it themselves	사진 보관함은 사용자 본인의 것이므로 본인만 고를 수 있습니다
+{n} could not be read from the photo library	사진 보관함에서 {n}개를 읽을 수 없습니다
+{n} texts and things found	글자와 사물 {n}개 찾음
+Clap of the slate	슬레이트 소리
+Takes of a line	같은 대사의 테이크
+Nothing is said twice in them	두 번 말한 내용이 없습니다
+said as the line is	대사 그대로
+{x} words differ	단어 {x}개가 다름
+stops before the end	끝까지 말하지 않음
+begins again: {x}	다시 시작: {x}
+says {x}	“{x}”라고 함
+stops for {x} s	{x}초 멈춤
+eyes closed, {x} %	눈 감음 {x} %
+less sharp, {x} %	덜 선명함 {x} %
+Light	浅色	라이트
+Look for new versions	새 버전 확인
+Looked on {date}. At most once a week	{date}에 확인했습니다. 일주일에 한 번까지만 확인합니다
+looks elsewhere, {x} %	다른 곳을 봄 {x} %
+Looks for the first time when Pounce starts	다음에 Pounce를 시작할 때 처음 확인합니다
+room {x} dB below the voice	주변 소리가 목소리보다 {x} dB만 낮음
+recorded too loud	녹음이 너무 큼
+Release page	릴리스 페이지
+Release page opens github.com in your browser. With Look for new versions switched on, the list of releases at api.github.com is read, once a week at most.	‘릴리스 페이지’는 브라우저에서 github.com을 엽니다. ‘새 버전 확인’을 켜면 api.github.com의 릴리스 목록을 일주일에 한 번까지 읽습니다.
+not judged: no picture	평가 안 함: 화면 없음
+not judged: focus	평가 안 함: 초점
+not judged: eye line	평가 안 함: 시선
+not judged: sound	평가 안 함: 소리
+Transcribe them first: takes are compared by what is said	먼저 전사하세요. 테이크는 말한 내용으로 비교합니다
+Compare takes	테이크 비교
+{0} takes are more than are compared at once: choose fewer recordings	{0}개 테이크는 한 번에 비교할 수 있는 수를 넘습니다. 소재를 줄이세요
+{v} is the newest version	{v}이(가) 최신 버전입니다
+Say what to look for	찾을 내용을 입력하세요
+Skip this version	이 버전 건너뛰기
+The part of the picture is empty	화면 영역이 비어 있습니다
+When this is on, the public list of releases is read. Nothing about you or this Mac is sent.	켜면 공개된 릴리스 목록만 읽습니다. 사용자나 이 Mac에 관한 정보는 보내지 않습니다.
+Theme	테마
+There is no newer version that is known	알려진 새 버전이 없습니다
+There was no answer on {date}	{date}에 응답이 없었습니다
+some of what is seen in its pictures was impossible, that is gone	화면 내용에 잘못된 항목이 있어 제거했습니다
+All skin	모든 피부
+No red eye was found: choose Red eye and press on one	적목을 찾지 못했습니다. 적목을 선택하고 눈을 누르세요
+Nothing was found in {n} of the photos	사진 {n}장에서는 아무것도 찾지 못했습니다
+There is no red pupil in {1}	{1}의 이 위치에는 붉은 동공이 없습니다
+{1} is out of the frame, or its effects show nothing of it: there is nothing to align	{1}이(가) 프레임 밖에 있거나 효과 때문에 아무것도 보이지 않습니다: 정렬할 것이 없습니다
+{n}% of the photo is replaced: so much mostly leaves traces	사진의 {n}%를 바꿨습니다. 이렇게 넓으면 대개 흔적이 남습니다
+Step before	이전 단계
+Step {n} of {of}	{of}단계 중 {n}단계
+Settings and presets as they were before {v} could not be kept	{v} 이전의 설정과 프리셋을 보존하지 못했습니다
+Settings and presets as they were before {v} could not be kept: {why}	{v} 이전의 설정과 프리셋을 보존하지 못했습니다: {why}
+Pounce does not look: it cannot write down when it looked ({why})	Pounce는 확인하지 않습니다: 확인한 시각을 기록할 수 없습니다({why})
+Put photos into an album	사진을 앨범에 넣으세요
+Develop a photo on the Photo page	사진 페이지에서 사진을 현상하세요
+Bring over a Lightroom catalogue: its albums, stars and edits	Lightroom 카탈로그를 가져오세요: 앨범, 별점, 보정
+Licences	라이선스
+The licence of Pounce and those of the parts it is made of, in the text editor	Pounce와 그 구성 요소의 라이선스를 텍스트 편집기에서 엽니다
+The files of the licences are not beside this program	라이선스 파일이 이 프로그램 옆에 없습니다
+Crop by hand	직접 자르기
+These photos are not parts of one picture. The menu Merge says what they are to become	이 사진들은 한 장면의 일부가 아닙니다. 무엇으로 만들지 ‘병합’ 메뉴에서 선택하세요
+There is no picture to judge	판단할 화면이 없습니다
+Select a job that is rendered	렌더링이 끝난 작업을 선택하십시오
+Select one job of the queue	대기열에서 작업 하나를 선택하십시오
+Select a rendered package that is encrypted	암호화된 완료 패키지를 선택하십시오
+Cinemas, platforms, other Macs	극장, 플랫폼, 다른 Mac
+Platform	플랫폼
+Copy title	제목 복사
+Copy text and chapters	설명과 챕터 복사
+Pounce sends nothing. Sign in on the page and choose the movie there.	Pounce는 아무것도 보내지 않습니다. 페이지에서 로그인하고 영상을 선택하십시오.
+Open {host}	{host} 열기
+pages of the web are opened by the person's own hand	웹 페이지는 본인만 열 수 있습니다
+keys of films are given by the person's own hand	영화 키는 본인만 줄 수 있습니다
+Until	종료
+Certificate: {name}	인증서: {name}
+Save key…	키 저장…
+Key for {name} saved	{name}의 키를 저장했습니다
+{name} waits for other Macs	{name}: 다른 Mac을 기다리는 중
+Only for movies in one file	단일 파일 영상만 해당
+Turn Content credentials on	콘텐츠 자격 증명을 켜십시오
+Content credentials	콘텐츠 자격 증명
+Name in the credentials	자격 증명의 이름
+Encrypted	암호화
+Upload to a platform…	플랫폼에 업로드…
+Key for a cinema…	극장용 키…
+Render on other Macs…	다른 Mac에서 렌더링…
+Rendering for other Macs	다른 Mac을 위한 렌더링
+Shared folder that it renders for	대상 공유 폴더
+The keychain does not give out who signs the package	키체인에서 패키지 서명자를 가져올 수 없습니다
+{0} is no folder that can be read	{0}은(는) 읽을 수 있는 폴더가 아닙니다
+{0} is no package for cinemas	{0}은(는) 극장용 패키지가 아닙니다
+The keys of this film are on the Mac that rendered it	이 영화의 키는 렌더링한 Mac에 있습니다
+The keys of the package cannot be read	패키지의 키를 읽을 수 없습니다
+The keys could not be kept, so the package was not made	키를 보관하지 못해 패키지를 만들지 않았습니다
+{0} is not encrypted: every cinema can play it	{0}은(는) 암호화되지 않아 모든 극장에서 상영할 수 있습니다
+The file has no certificate	파일에 인증서가 없습니다
+{0} is no certificate	{0}은(는) 인증서가 아닙니다
+The certificate is of no device of a cinema	인증서가 극장 장비의 것이 아닙니다
+The certificate is good from {0} to {1}: choose days in between	인증서 유효 기간은 {0}~{1}입니다. 그 사이의 날짜를 선택하십시오
+The end comes before the beginning	종료가 시작보다 앞섭니다
+The package is not encrypted	패키지가 암호화되지 않았습니다
+An encrypted DCP is of SMPTE: choose that standard	암호화된 DCP는 SMPTE입니다. 해당 표준을 선택하십시오
+Content credentials are written into whole MOV and MP4 movies	콘텐츠 자격 증명은 전체 렌더링한 MOV 및 MP4에 기록됩니다
+The content credentials are damaged	콘텐츠 자격 증명이 손상되었습니다
+The content credentials could not be written	콘텐츠 자격 증명을 기록하지 못했습니다
+The shared folder cannot be written	공유 폴더에 쓸 수 없습니다
+Another Mac renders one file: render this one here	다른 Mac은 파일 하나만 렌더링합니다. 이 Mac에서 렌더링하십시오
+A movie is patched on this Mac: render it here	영상 교체는 이 Mac에서 렌더링하십시오
+An encrypted package is rendered on this Mac	암호화된 패키지는 이 Mac에서 렌더링합니다
+{0} files are outside of the shared folder: {2}	파일 {0}개가 공유 폴더 밖에 있습니다: {2}
+Give the file another name	파일 이름을 다르게 지정하십시오
+It is rendered already	이미 렌더링되었습니다
+The job is no longer in the folder	작업이 더 이상 폴더에 없습니다
+The project of the job cannot be read	작업의 프로젝트를 읽을 수 없습니다
+Files are outside of the shared folder	공유 폴더 밖에 파일이 있습니다
+The job is of Pounce {0}, this Mac has {1}	작업은 Pounce {0}, 이 Mac은 {1}입니다
+The film cannot be put into the shared folder	영상을 공유 폴더에 둘 수 없습니다
+{0} is no time	{0}은(는) 시간이 아닙니다
+Say from when until when	시작과 종료를 지정하십시오
+Choose the certificates and the private key	인증서와 개인 키를 선택하십시오
+The job is not rendered yet	작업이 아직 렌더링되지 않았습니다
+Choose a movie	영상을 선택하십시오
+Pounce has to be open to render for other Macs	다른 Mac을 위해 렌더링하려면 Pounce가 열려 있어야 합니다
+Only the person at this Mac switches this on	이 Mac의 사용자만 켤 수 있습니다
+Sign in to {0} again	{0}에 다시 로그인하십시오
+{0} does not answer: {2}	{0}이(가) 응답하지 않습니다: {2}
+Choose one movie	영상 하나를 선택하십시오
+The comments in the folder cannot be read	폴더의 댓글을 읽을 수 없습니다
+Remote monitoring and SRT	원격 모니터링 및 SRT
+Switch on remote monitoring and SRT to show the viewer to others	뷰어를 다른 사람에게 보여 주려면 원격 모니터링 및 SRT를 켜세요
+Show in a browser	브라우저에서 보기
+Send as SRT	SRT로 보내기
+Devices of the local network may look	로컬 네트워크의 기기가 볼 수 있음
+720 lines (less of the network)	720줄 (네트워크 사용 감소)
+Too many wrong codes: nobody comes in until there is a new one	잘못된 코드가 너무 많습니다: 새 코드가 생길 때까지 아무도 들어올 수 없습니다
+New code	새 코드
+{n} watching: {who}	{n}명 시청 중: {who}
+Nobody watches	시청자 없음
+Waits while a render has the encoder	렌더링이 인코더를 사용하는 동안 대기
+{n} pictures left out	{n}개 화면 생략
+Only cameras and capture sticks have a size to choose	크기를 고를 수 있는 것은 카메라와 캡처 스틱뿐입니다
+The time code of the first frame is within a day	첫 프레임의 타임코드는 하루 안이어야 합니다
+Give the size as 1920x1080	크기는 1920x1080 형식으로 입력하세요
+{0} does not give {1} x {2} at {3}	{0}은(는) {3}에서 {1}×{2}를 제공하지 않습니다
+Give the time code as 01:00:00:00	타임코드는 01:00:00:00 형식으로 입력하세요
+The device does not give {0} x {1} at {2}	이 기기는 {2}에서 {0}×{1}를 제공하지 않습니다
+The device cannot be set	기기를 설정할 수 없습니다
+NDI is not in Pounce: use SRT	Pounce에는 NDI가 없습니다: SRT를 사용하세요
+Only SRT can be sent	SRT만 보낼 수 있습니다
+Only the person at this Mac shows the viewer to others	뷰어를 다른 사람에게 보여 줄 수 있는 것은 이 Mac의 사용자뿐입니다
+The picture has {0} lines	화면은 {0}줄입니다
+Only the person at this Mac ends it	종료할 수 있는 것은 이 Mac의 사용자뿐입니다
+Only the person at this Mac makes a new code	새 코드를 만들 수 있는 것은 이 Mac의 사용자뿐입니다
+Start, stop, state or new code	시작, 종료, 상태 또는 새 코드
+It is on already	이미 켜져 있습니다
+Nothing is shown to browsers	브라우저에 보여 주는 것이 없습니다
+This Mac is in no local network	이 Mac은 어떤 로컬 네트워크에도 없습니다
+Only the local network is listened to	로컬 네트워크만 수신합니다
+The port cannot be opened	포트를 열 수 없습니다
+No certificate could be made	인증서를 만들 수 없습니다
+Only the person at this Mac opens a camera	카메라를 열 수 있는 것은 이 Mac의 사용자뿐입니다
+Choose a camera or a capture stick	카메라나 캡처 스틱을 선택하세요
+The input could not be placed	입력을 배치할 수 없습니다
+No live input is graded	그레이딩 중인 라이브 입력이 없습니다
+The clip of the live input is gone	라이브 입력의 클립이 없습니다
+The timeline of the live input is gone	라이브 입력의 타임라인이 없습니다
+The snapshot could not be placed	스냅숏을 배치할 수 없습니다
+Only the person at this Mac opens an input	입력을 열 수 있는 것은 이 Mac의 사용자뿐입니다
+Start, freeze, snapshot, LUT, hear, stop or state	시작, 정지 화면, 스냅숏, LUT, 듣기, 종료 또는 상태
+A live input is graded already	이미 라이브 입력을 그레이딩 중입니다
+No picture of the input yet	아직 입력 화면이 없습니다
+The input gives pictures of another kind	입력 화면 형식이 지원되지 않습니다
+There is no sound output	소리 출력이 없습니다
+The picture for others could not be drawn	다른 사람에게 보여 줄 화면을 그릴 수 없습니다
+The picture for others cannot be coded	다른 사람에게 보여 줄 화면을 인코딩할 수 없습니다
+The picture has a form that is not taken	지원되지 않는 화면 형식입니다
+The coded picture is damaged	인코딩된 화면이 손상되었습니다
+The picture for others cannot be coded at this size	이 크기로는 다른 사람에게 보여 줄 화면을 인코딩할 수 없습니다
+Right Eye Up	오른쪽 눈 위로
+Right Eye Roll	오른쪽 눈 회전
+Right Eye Size	오른쪽 눈 크기
+Floating Window Left	플로팅 윈도 왼쪽
+Floating Window Right	플로팅 윈도 오른쪽
+Both eyes side by side	양쪽 눈 나란히
+Both eyes above each other	양쪽 눈 위아래로
+Anaglyph	애너글리프
+The eye that is shown	표시된 눈
+Align eyes	양쪽 눈 맞추기
+Pair as both eyes	양쪽 눈으로 짝짓기
+Choose two recordings with pictures: the first is the left eye	영상이 있는 소스 두 개를 고르세요. 먼저 고른 것이 왼쪽 눈입니다
+The target is no clip of a timeline of both eyes	대상이 양쪽 눈 타임라인의 클립이 아닙니다
+The viewer shows an eye, or both: side by side, above each other, as an anaglyph	뷰어는 한쪽 눈 또는 양쪽 눈을 나란히, 위아래로, 애너글리프로 보여 줍니다
+{1}: both eyes are pictures of the same size, at least 64 pixels	{1}: 양쪽 눈은 64픽셀 이상의 같은 크기 영상이어야 합니다
+{1} has too little in both eyes that can be followed	{1}에는 양쪽 눈에서 추적할 수 있는 것이 너무 적습니다
+{1}: too few places agree on how the eyes lie	{1}: 양쪽 눈의 어긋남에 일치하는 지점이 너무 적습니다
+The eyes lie too far apart to be brought together: are they of one moment?	양쪽 눈이 너무 어긋나 맞출 수 없습니다. 같은 순간의 것입니까?
+{0} has both eyes in its file already	{0}은(는) 파일에 이미 양쪽 눈이 있습니다
+{0} is the left eye of another pair	{0}은(는) 다른 쌍의 왼쪽 눈입니다
+{0} is the right eye of {1} already	{0}은(는) 이미 {1}의 오른쪽 눈입니다
+A recording is the right eye of another one, not of itself	소스는 자기 자신이 아닌 다른 소스의 오른쪽 눈만 될 수 있습니다
+{0} is paired with no recording of the right eye	{0}에는 짝지은 오른쪽 눈 소스가 없습니다
+A picture of VR180 is as wide as high: set the size of {0} first	VR180 화면은 너비와 높이가 같습니다. 먼저 {0}의 크기를 설정하세요
+{0} is no 360 timeline: there is nothing around to cover	{0}은(는) 360 타임라인이 아닙니다. 덮을 주변이 없습니다
+{1} is not turned into this 360 timeline	{1}은(는) 이 360 타임라인으로 돌려 넣어져 있지 않습니다
+VR180: the half in front	VR180: 앞쪽 절반
+Fisheye field of view	어안 화각
+Both eyes are pictures of the same size, at least 64 pixels	양쪽 눈은 64픽셀 이상의 같은 크기 영상이어야 합니다
+Too little in both eyes can be followed	양쪽 눈에서 추적할 수 있는 것이 너무 적습니다
+Too few places agree on how the eyes lie	양쪽 눈의 어긋남에 일치하는 지점이 너무 적습니다
+The places that were found lie on one line	찾은 지점이 한 줄 위에 있습니다
+{0} is no model of a file: only those have variants	{0}은(는) 파일의 모델이 아닙니다. 변형은 그런 노드에만 있습니다
+{0} has no scene	{0}에는 장면이 없습니다
+{0} holds nothing that can be written	{0}에는 내보낼 수 있는 것이 없습니다
+{0} has no such set of variants	{0}에는 그런 변형 세트가 없습니다
+{0} is a set of variants of several parts: choose the part	{0}은(는) 여러 부분의 변형 세트입니다. 부분을 고르세요
+{0} shows no scene at {1}	{0}은(는) {1}에서 장면을 보여 주지 않습니다
+{1} cannot be aligned	{1}을(를) 맞출 수 없습니다
+Every photo of the album	앨범의 모든 사진
+Photo {n} of {t}	사진 {n} / {t}
+Colour space of the project	프로젝트의 색 공간
+{n} photos are in the render queue	사진 {n}장이 렌더 대기열에 있습니다
+Photos are not written with {0}	사진 렌더에는 {0} 항목이 없습니다
+These settings of photos are not possible	이 사진 설정은 사용할 수 없습니다
+Choose photos or an album	사진이나 앨범을 선택하세요
+This is no job of photos	사진 작업이 아닙니다
+Pounce is quitting	Pounce를 종료하는 중입니다
+Settings are of films: photos take their own values	이 설정은 영상용입니다. 사진에는 사진 설정이 있습니다
+Photos are rendered from an album	사진은 앨범에서 렌더합니다
+{name} is not there: its photos come again when it is back	{name}이(가) 없습니다. 돌아오면 사진이 다시 들어옵니다
+This project is open to be looked at: nothing that is photographed can come into it. A copy of it can be changed	이 프로젝트는 보기 전용으로 열려 있어 촬영한 사진이 들어올 수 없습니다. 사본은 바꿀 수 있습니다
+{0} is followed for the project {1}, which is open beside this one	{0}은(는) 옆에 열린 프로젝트 {1}을(를) 위해 따라가고 있습니다
+Sharpening comes first	먼저 선명하게의 양을 설정하세요
+As shot: nothing is surely grey	촬영한 대로: 확실한 회색이 없습니다
+As shot: hardly anything is grey	촬영한 대로: 회색이 거의 없습니다
+Nothing is sent as SRT	SRT로 보내는 것이 없습니다
+Name the input that is heard	모니터링할 입력을 지정하세요
+recording	녹화 중
+live grade	라이브 그레이딩
+Live grade	라이브 그레이딩
+Cover: {name}	표지: {name}
+Cover: {name} (a picture of the movie)	표지: {name} (영상의 한 장면)
+Show cover in Finder	Finder에서 표지 보기
+No name for the film is free in the shared folder	공유 폴더에 영상에 쓸 수 있는 이름이 없습니다
+An encrypted package is rendered on the Mac that makes it	암호화된 패키지는 그것을 만드는 Mac에서 렌더링됩니다
+{0} is a link: other Macs follow none	{0}은(는) 링크입니다: 다른 Mac은 링크를 따라가지 않습니다
+Footage for other Macs lies in a folder of the shared folder	다른 Mac이 읽을 소스는 공유 폴더 안의 폴더에 둡니다
+{0} was changed while the film was made: it is not put into the folder	영상을 만드는 동안 {0}이(가) 바뀌었습니다: 폴더에 넣지 않습니다
+The job reads too many files for other Macs	이 작업은 다른 Mac에 맡기기에는 읽는 파일이 너무 많습니다
+The time of the key is over: choose days that end later	키의 기간이 지났습니다: 더 늦게 끝나는 날짜를 고르십시오
+The movie has no pictures for a cover	영상에 표지로 쓸 장면이 없습니다
+{0} expressions said contrast or saturation of a node as the factor of 0.4; they are written in the numbers of now and give what they gave: {1}	식 {0}개가 노드의 대비 또는 채도를 0.4의 배수로 나타냈습니다. 현재의 숫자로 다시 쓰였으며 결과는 같습니다: {1}
+A version before 8 (0.4) saved this film: {0} expressions on contrast or saturation of a node are in its numbers there and are written in the numbers of now again: {1}	8 이전 버전(0.4)이 이 필름을 저장했습니다: 노드의 대비 또는 채도에 관한 식 {0}개가 그 버전의 숫자로 되어 있어 현재의 숫자로 다시 썼습니다: {1}
+{0} of them follow a parameter in another scale and may give a little otherwise than in 0.4; look at them: {1}	그중 {0}개는 다른 척도의 매개변수를 따르므로 0.4와 약간 다를 수 있습니다. 확인하세요: {1}
+{0} has more than one name (a hard link): the person at the Mac that renders may allow it for this job	{0}에 이름이 둘 이상 있습니다(하드 링크): 렌더링하는 Mac 앞의 사람이 이 작업에 한해 허용할 수 있습니다
+{0} cannot be read on this Mac	이 Mac에서 {0}을(를) 읽을 수 없습니다
+Only the person at this Mac allows files of more than one name for a job	이름이 둘 이상인 파일을 작업에 허용할 수 있는 사람은 이 Mac 앞의 사람뿐입니다
+{0} is no time code at {1}	{0}은(는) {1}에서 유효한 타임코드가 아닙니다
+Tick one camera or capture stick above	위에서 카메라 또는 캡처 장치를 하나 선택하세요
+Heard input	모니터링할 입력
+Live grade: {name} · {time}	라이브 그레이딩: {name} · {time}
+What lies on the way to the footage changes all the time: the film is not put into the folder	소스로 가는 경로의 폴더가 계속 바뀝니다: 영상을 폴더에 넣지 않습니다
+A file without a folder	폴더가 없는 파일
+Somebody else saved this film since (a version before 8, 0.4, or another program): {0} DNGs made there are developed as there, their tone curve taken out of the light above white: {1}	이 필름은 그 뒤 다른 것(8 이전 버전 0.4 또는 다른 프로그램)이 저장했습니다: 그곳에서 추가된 DNG {0}개는 그곳에서처럼 현상되며 톤 커브는 흰색 위의 빛에서 빠집니다: {1}
+Somebody else saved this film since (a version before 8, 0.4, or another program): {0} photos placed there keep the frame of their album for perspective and effects, as there: {1}	이 필름은 그 뒤 다른 것(8 이전 버전 0.4 또는 다른 프로그램)이 저장했습니다: 그곳에서 놓인 사진 {0}장은 원근과 효과에 앨범의 프레임을 그대로 씁니다(그곳과 같음): {1}
+The movie has another frame rate than the timeline	동영상의 프레임 레이트가 타임라인과 다릅니다
+The movie has another size than the timeline	동영상의 크기가 타임라인과 다릅니다
+Proxies are used	프록시를 사용합니다
+The timeline has both eyes	타임라인에 양안 영상이 있습니다
+A matte is written	매트를 기록합니다
+Texts or a watermark are written over the pictures	영상 위에 텍스트나 워터마크를 기록합니다
+The timeline has a grade	타임라인에 그레이드가 있습니다
+The timeline has effects or a sizing of its own	타임라인에 자체 효과나 크기 조정이 있습니다
+The movie is tagged with other colours than it is made in	동영상에 제작 색과 다른 색이 태그되어 있습니다
+A setting of the movie may change its pictures	동영상 설정이 영상을 바꿀 수 있습니다
+Nowhere is one recording seen alone and untouched	단독으로 변경 없이 보이는 녹화 영상이 없습니다
+{0}: its pictures are turned, cropped, interlaced or of two eyes	{0}: 영상이 회전·자르기되었거나 인터레이스 또는 양안 영상입니다
+{0}: its coding changes inside of it	{0}: 중간에 인코딩이 바뀝니다
+{0}: its pictures are stored otherwise than in a MOV or MP4	{0}: 영상 저장 방식이 MOV나 MP4와 다릅니다
+{0}: it has alpha	{0}: 알파가 있습니다
+{0}: its pictures come at irregular times	{0}: 프레임 간격이 불규칙합니다
+{0}: it has no picture	{0}: 영상이 없습니다
+{0}: {1} of {2} bits {3} is not written by Pounce	{0}: {2}비트 {3}의 {1}은 Pounce가 기록하지 않습니다
+{0}: its codec is another than that of the movie	{0}: 코덱이 동영상과 다릅니다
+{0}: its size is another than that of the movie	{0}: 크기가 동영상과 다릅니다
+{0}: its frame rate is another than that of the movie	{0}: 프레임 레이트가 동영상과 다릅니다
+{0}: its pixels have another shape than those of the movie	{0}: 픽셀 모양이 동영상과 다릅니다
+{0}: its colours are tagged {1}/{2}/{3}, those of the movie {4}/{5}/{6}	{0}: 색 태그는 {1}/{2}/{3}, 동영상은 {4}/{5}/{6}입니다
+{0}: its range is another than that of the movie	{0}: 범위가 동영상과 다릅니다
+{0}: it has no metadata of Dolby Vision 8.4	{0}: Dolby Vision 8.4 메타데이터가 없습니다
+{0}: its pictures are not those of the timeline one by one	{0}: 영상이 타임라인과 프레임 단위로 대응하지 않습니다
+{0}: a picture of it is damaged (frame {1})	{0}: 프레임이 손상되었습니다(프레임 {1})
+{0}: a picture of it cannot be decoded (frame {2})	{0}: 프레임을 디코딩할 수 없습니다(프레임 {2})
+{0}: a picture of it cannot be decoded (frame {1})	{0}: 프레임을 디코딩할 수 없습니다(프레임 {1})
+{0}: it holds light beyond the video range, which the movie cuts off; Keep sub-black and super-white keeps it (frame {1})	{0}: 비디오 범위를 벗어난 밝기가 있어 동영상에서 잘립니다. 서브 블랙과 슈퍼 화이트 유지로 남길 수 있습니다(프레임 {1})
+{0}: its pictures are stored in a way that cannot be compared (frame {1})	{0}: 영상 저장 방식을 비교할 수 없습니다(프레임 {1})
+{0}: a picture of it cannot be rendered as it is (frame {1})	{0}: 프레임을 그대로 렌더링할 수 없습니다(프레임 {1})
+{0}: what is seen at frame {1} is not what it holds	{0}: 프레임 {1}에 보이는 것은 원래 내용이 아닙니다
+{0}: no group of its pictures that begins anew lies whole inside the cut at frame {1}: its groups are open, and H.264 begins only with an IDR	{0}: 프레임 {1}의 컷 안에 새로 시작하는 완전한 GOP가 없습니다. GOP가 열려 있고 H.264는 IDR로만 시작합니다
+{0}: no group of its pictures that begins anew lies whole inside the cut at frame {1}: its first picture is an I picture that is no IDR, and H.264 begins only with an IDR	{0}: 프레임 {1}의 컷 안에 새로 시작하는 완전한 GOP가 없습니다. 첫 프레임이 IDR이 아닌 I 프레임이고 H.264는 IDR로만 시작합니다
+{0}: no group of its pictures that begins anew lies whole inside the cut at frame {1}	{0}: 프레임 {1}의 컷 안에 새로 시작하는 완전한 GOP가 없습니다
+Frame {0}: its group of pictures does not begin anew, and pictures of the same coding lie right before it	프레임 {0}: GOP가 새로 시작하지 않고 바로 앞에 같은 인코딩의 프레임이 있습니다
+{0}: frames {1} to {2} begin with an I picture that is no IDR, and H.264 begins only with an IDR	{0}: 프레임 {1}~{2}는 IDR이 아닌 I 프레임으로 시작하며 H.264는 IDR로만 시작합니다
+goes on while somebody plays or records	재생이나 녹음 중에도 계속
+before it was started	시작 전
+Not copied: {why}	복사 안 됨: {why}
+Disable job	작업 비활성화
+Enable job	작업 활성화
+It is disabled	비활성화되어 있습니다
+Copied in Pounce 0.4: it has nothing of what 0.4 does not know; what was copied there keeps it	Pounce 0.4에서 복사됨: 0.4가 모르는 내용은 들어 있지 않습니다. 복사한 원본에는 남아 있습니다
+Switch on Rendering for other Macs and choose its shared folder to see its jobs	‘다른 Mac을 위한 렌더링’을 켜고 공유 폴더를 선택하면 작업이 표시됩니다
+No jobs in the shared folder	공유 폴더에 작업이 없습니다
+Waiting	대기 중
+{by}: {n} %	{by}: {n}%
+A file of it has more than one name (a hard link): its other name may be a file of this Mac	그 안의 파일 하나가 이름이 둘 이상입니다(하드 링크): 다른 이름이 이 Mac의 파일일 수 있습니다
+This Mac reads its files of more than one name for this job, and tries it again	이 Mac이 이 작업을 위해 이름이 여럿인 파일을 읽고 다시 시도합니다
+{0} · {1} frames in {2} s ({3} fps) · {4}	{0} · {1}프레임, {2}초({3}fps) · {4}
+{0} · {1} of {2} in {3} s · {4}	{0} · {1}/{2}, {3}초 · {4}
+After {0} of {1} frames	{1}프레임 중 {0}프레임 후
+After {0} of {1}	{1} 중 {0} 후
+Frame {0}: waits for a decoder for {1}	프레임 {0}: {1}의 디코더를 기다리는 중
+There is no such job in the queue	대기열에 그런 작업이 없습니다
+The timeline of the job is gone	작업의 타임라인이 더 이상 없습니다
+{1} has one picture: switch on both eyes in its settings	{1}에는 영상이 하나뿐입니다: 설정에서 양안을 켜세요
+This job is not in a shared folder that this Mac renders for: nothing was allowed	이 작업은 이 Mac이 렌더링하는 공유 폴더에 없습니다: 아무것도 허용되지 않았습니다
+The job was made again while this Mac read it: nothing was allowed	이 Mac이 읽는 동안 작업이 다시 만들어졌습니다: 아무것도 허용되지 않았습니다
+The job was made again while this Mac read it: it is not rendered	이 Mac이 읽는 동안 작업이 다시 만들어졌습니다: 렌더링하지 않습니다
+Its key is not in the keychain of this Mac. Type the recovery code that was shown when it was locked: it opens the project, and the key is kept in this keychain	이 Mac의 키체인에 키가 없습니다. 잠글 때 표시된 복구 코드를 입력하세요: 프로젝트가 열리고 키는 이 키체인에 보관됩니다
+Recovery code	복구 코드
+Somebody else saved this film since (a version before 8, 0.4, or another program): {0} of its snapshots hold what was made there and are restored as it looked there	이 필름은 그 뒤 다른 것(8 이전 버전 0.4 또는 다른 프로그램)이 저장했습니다: 스냅숏 {0}개에 그곳에서 추가된 것이 들어 있으며 그곳에서 보이던 대로 복원됩니다
+This film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made. {0} DNGs that hold a tone curve are developed as this version develops them; those made in 0.4 had the curve taken out of the light above white there: {1}	이 필름에는 그것을 쓴 버전의 표시가 없습니다(속성 없이 복사되었거나, 8 이전 버전 0.4의 다른 이름으로 저장이나 복제, 또는 다른 프로그램이 새로 썼습니다). 그것이 쓰인 곳에서 추가된 것은 이 버전이 추가한 것과 구별할 수 없습니다. 톤 커브가 든 DNG {0}개는 이 버전의 방식으로 현상됩니다. 0.4에서 추가된 것은 그곳에서 커브가 흰색 위의 빛에서 빠져 있었습니다: {1}
+This film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made. {0} photos of albums size their perspective and effects by the photo, as this version does; those placed in 0.4 went by the frame of their album there: {1}	이 필름에는 그것을 쓴 버전의 표시가 없습니다(속성 없이 복사되었거나, 8 이전 버전 0.4의 다른 이름으로 저장이나 복제, 또는 다른 프로그램이 새로 썼습니다). 그것이 쓰인 곳에서 추가된 것은 이 버전이 추가한 것과 구별할 수 없습니다. 앨범의 사진 {0}장은 이 버전처럼 원근과 효과를 사진에 맞춥니다. 0.4에서 놓인 것은 그곳에서 앨범의 프레임을 따랐습니다: {1}
+{0} recordings that this version showed as fisheyes were given another projection by a version before 8 (0.4), which counts now: {1}	이 버전이 어안으로 보여 주던 소스 {0}개에 8 이전 버전(0.4)에서 다른 투영이 설정되었고, 이제 그것이 적용됩니다: {1}
+its right eye, media {0}, is not in the project (a version before 8, 0.4, does not know pairs and may have removed it there): this recording is shown in both eyes	오른쪽 눈 소스 {0}이(가) 프로젝트에 없습니다(8 이전 버전 0.4는 쌍을 모르며 그곳에서 지웠을 수 있습니다): 이 소스를 두 눈 모두에 보여 줍니다

@@ -8,7 +8,7 @@ use pn_model::schemas::{ca, cv};
 use pn_model::*;
 use pn_ui::i18n::Entry;
 use pn_ui::prelude::{
-    Align, Button, Caption, Checkbox, Choice, CmdPhase, Elide, Flags, Id as WId, LABELS, Menu, PopupOpts, R3, RectExt, Role, Segmented, Sense, Side, T11, TextField, Timecode, TimeBase, Toast, ToastKind, Toggle, Ui, tr, trf,
+    Align, Button, Caption, Checkbox, Choice, CmdPhase, Elide, Flags, Id as WId, Key, LABELS, Menu, Mods, PopupOpts, R3, RectExt, Role, Segmented, Sense, Side, T11, TextField, Timecode, TimeBase, Toast, ToastKind, Toggle, Ui, dim, tr, trf,
 };
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -140,6 +140,7 @@ enum Pop {
     Four { cmd: String, args: Value, source: i64, range: i64 },
     /// A render preset: None, the settings become a new one.
     Preset { id: Option<String>, name: String, icon: String },
+    Hand(crate::hand_over::Hand),
     Number(super::numbers::Number),
     Why { title: String, lines: Vec<(String, String)> },
     /// What a list of metadata would change.
@@ -169,6 +170,10 @@ fn open(ui: &mut Ui, p: Pop) {
 pub fn open_preset(ui: &mut Ui, id: Option<String>, name: String, icon: String) {
     open(ui, Pop::Preset { id, name, icon })
 }
+/// A film that leaves.
+pub fn open_hand(ui: &mut Ui, h: crate::hand_over::Hand) {
+    open(ui, Pop::Hand(h))
+}
 fn pops(s: &mut Session, ui: &mut Ui) {
     let id = pop_id();
     if ui.popup_open(label_id()) {
@@ -178,8 +183,9 @@ fn pops(s: &mut Session, ui: &mut Ui) {
         }
     }
     if !ui.popup_open(id) {
-        if ui.state::<Pops>(id).pop.is_some() {
-            ui.state::<Pops>(id).pop = None;
+        let gone = ui.state::<Pops>(id).pop.take();
+        if let Some(Pop::Onto(c)) = gone.filter(|_| ui.escaped(id)) {
+            take_back(s, &c)
         }
         return;
     }
@@ -190,7 +196,7 @@ fn pops(s: &mut Session, ui: &mut Ui) {
         let w = match p {
             Pop::Why { .. } => 320.0,
             Pop::Metadata { .. } => 420.0,
-            Pop::Four { .. } | Pop::Preset { .. } => 300.0,
+            Pop::Four { .. } | Pop::Preset { .. } | Pop::Hand(_) => 300.0,
             Pop::Marker { .. } | Pop::Number(_) => 280.0,
             _ => 240.0,
         };
@@ -199,7 +205,7 @@ fn pops(s: &mut Session, ui: &mut Ui) {
             Pop::Text { objs, key, text, title } => close = text_pop(s, ui, objs, key, text, title, fresh),
             Pop::Marker { id, name, note, words, frames, who } => marker_pop(s, ui, *id, (name, note, words, frames, who), fresh),
             Pop::Time { o, frame } => close = time_pop(s, ui, o, frame, fresh),
-            Pop::Onto(c) => onto_pop(s, ui, c),
+            Pop::Onto(c) => close = onto_pop(s, ui, c),
             Pop::Four { cmd, args, source, range } => close = four_pop(s, ui, cmd, args, *source, *range),
             Pop::Number(n) => {
                 let label = step(s, ui, "clip.byNumber", &n.objs);
@@ -207,6 +213,7 @@ fn pops(s: &mut Session, ui: &mut Ui) {
             }
             Pop::Why { title, lines } => why_pop(ui, title, lines),
             Pop::Metadata { path, rows, more, note } => close = metadata_pop(s, ui, path, rows, *more, note),
+            Pop::Hand(h) => close = crate::hand_over::pop(s, ui, h, fresh),
             Pop::Preset { id, name, icon } => close = crate::render_presets::pop(s, ui, id, name, icon, fresh),
         });
     }
@@ -273,6 +280,7 @@ fn head(ui: &mut Ui, text: &str) {
     let t = ui.theme;
     let r = ui.alloc_fill(16.0);
     ui.draw.text_elided(r, text, T11.weight(600), t.text_2, Align::Left, Elide::Middle);
+    ui.node(WId::NONE, "title", r, Role::Text, text, |_| {});
 }
 fn text_pop(s: &mut Session, ui: &mut Ui, objs: &[Obj], key: &'static str, text: &mut String, title: &str, fresh: bool) -> bool {
     head(ui, title);
@@ -345,7 +353,7 @@ fn marker_pop(s: &mut Session, ui: &mut Ui, id: Id, (name, note, words, frames, 
         let wid = ui.make_id(l.id);
         let o2 = ui.press_row("labels", r, wid);
         let c = r.centered(w.min(12.0), 12.0);
-        ui.draw.rrect(c, R3, l.chip);
+        ui.draw.rrect(c, R3, l.chip(ui.theme));
         let on = m.color as usize == i + 1;
         if on || o2.hovered {
             let h = if on { 1.5 } else { ui.draw.hair() };
@@ -392,8 +400,24 @@ fn time_pop(s: &mut Session, ui: &mut Ui, o: &Obj, frame: &mut i64, fresh: bool)
     }
     false
 }
-fn onto_pop(s: &mut Session, ui: &mut Ui, c: &mut Chosen) {
-    head(ui, tr(if c.remove { "obj.remove_attributes" } else { "obj.paste_onto" }).text);
+/// The step that the boxes made.
+fn take_back(s: &mut Session, c: &Chosen) {
+    let doc = s.app.engine.doc.clone();
+    if c.serial.is_some_and(|x| x == doc.position().1) {
+        doc.undo();
+        let p = doc.snapshot();
+        (s.f.seq, s.f.p) = (p.active().cloned(), p);
+    }
+}
+/// True: it is done.
+fn onto_pop(s: &mut Session, ui: &mut Ui, c: &mut Chosen) -> bool {
+    let title = match (c.photo, c.remove) {
+        (true, true) => "shot.some",
+        (true, false) => "shot.paste",
+        (false, true) => "obj.remove_attributes",
+        (false, false) => "obj.paste_onto",
+    };
+    head(ui, tr(title).text.trim_end_matches('…'));
     ui.space(4.0);
     let mut changed = c.serial.is_none() && !c.remove;
     let attrs: &[(&str, &'static str, bool)] = if c.photo { &crate::photo_copy::PARTS } else { &ATTRS };
@@ -407,28 +431,35 @@ fn onto_pop(s: &mut Session, ui: &mut Ui, c: &mut Chosen) {
         let r = ui.alloc_fill(22.0);
         changed |= Segmented::new(Caption::keyed("keyframes", tr("obj.keyframes").text), &items).at(r).show(ui, &mut c.keys).changed;
     }
+    // (the boxes are followed at once: this says that it is good so)
+    ui.space(6.0);
+    let verb = match (c.remove, c.photo) {
+        (false, _) => "object.paste",
+        (true, true) => "object.reset",
+        (true, false) => "object.remove",
+    };
+    let name = ui.cmds.get(verb).map_or("", |d| d.name());
+    let r = ui.alloc_fill(dim::CTL);
+    let done = Button::new(Caption::keyed("done", name)).primary().at(r).show(ui).clicked || ui.input.take(Mods::NONE, Key::Enter);
     if !changed {
-        return;
+        return done;
     }
     // the same step again with the other boxes
+    take_back(s, c);
     let doc = s.app.engine.doc.clone();
-    if c.serial.is_some_and(|x| x == doc.position().1) {
-        doc.undo();
-        let p = doc.snapshot();
-        (s.f.seq, s.f.p) = (p.active().cloned(), p);
-    }
     let what: Vec<&str> = attrs.iter().zip(c.on.iter()).filter(|x| *x.1).map(|x| x.0.0).collect();
     c.serial = Some(0);
     let op = if c.remove { "remove_attributes" } else { "paste_attributes" };
     let before = doc.position().1;
     let (tool, args) = match c.photo {
-        true => ("photo", crate::photo_copy::call(&c.clips, &what, c.remove, &c.label)),
+        true => ("photo", crate::photo_copy::call(&c.clips, &what, c.remove, crate::photo_desk::alone(s), &c.label)),
         false => ("edit", json!({"op": op, "clips": c.clips, "what": what, "keyframes": KEYS[c.keys].0, "label": c.label})),
     };
     if !what.is_empty() && s.run(ui, tool, args).is_some() {
         // where nothing had to be changed there is no step that another choice could take back
         c.serial = Some(doc.position().1).filter(|now| *now != before).or(Some(0));
     }
+    done
 }
 /// Four points that do not agree were found: what is left out is chosen here, then it is placed.
 pub fn four(ui: &mut Ui, cmd: &str, args: Value, source: i64, range: i64) {
@@ -663,10 +694,8 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         Some(Obj::Bus(_)) => Some(true),
         _ => None,
     };
-    let photo = matches!(v.first(), Some(Obj::Clip(i)) if s.photo_of(*i).is_some());
+    // (a photo in an album is a clip: `D` is the same gesture, and what it leaves is called rejected)
     let l = tr(match (sound, on || v.is_empty()) {
-        (None, true) if photo => "shot.reject",
-        (None, false) if photo => "shot.keep",
         (None, true) => "obj.disable",
         (None, false) => "obj.enable",
         (Some(true), true) => "tl.mute",
@@ -731,6 +760,11 @@ fn run_verb(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     }
     if let Some(r) = selection(s, ui, id) {
         return r;
+    }
+    // a photo that is cropped by hand: Enter and R end it, and the crop stays (GT-3)
+    if matches!(id, "object.edit" | "object.reset") && crate::photo_crop::cropping(s).is_some() {
+        crate::photo_crop::end(ui, s);
+        return true;
     }
     let v = s.subjects();
     match id {
@@ -912,7 +946,10 @@ fn remove_attributes(s: &mut Session, ui: &mut Ui) {
         ids = pn_model::edit::expand_linked(&q, &ids);
     }
     let objs: Vec<Obj> = ids.iter().map(|i| Obj::Clip(*i)).collect();
-    let label = step(s, ui, "clip.removeAttributes", &objs[..1]);
+    let mut label = step(s, ui, "clip.removeAttributes", &objs[..1]);
+    if q.album {
+        label = format!("{} · {}", tr("shot.some").text.trim_end_matches('…'), s.name(&objs[0]))
+    }
     let clips = ids.iter().map(|i| format!("clip:{i}")).collect();
     open(ui, Pop::Onto(Chosen { clips, on: [false; 14], keys: 0, serial: None, label, remove: true, photo: s.seq().is_some_and(|q| q.album) }));
 }
@@ -1225,6 +1262,11 @@ fn selection(s: &mut Session, ui: &mut Ui, id: &str) -> Option<bool> {
             s.held = false;
         }
         "selection.up" => {
+            // (a value that was changed last is no level of its own there)
+            if crate::photo_survey::shown(s) && s.sub.iter().all(|o| o.kind() == Kind::Param) {
+                crate::photo_survey::one(s);
+                return Some(true);
+            }
             if !s.up() {
                 return Some(false);
             }
@@ -1374,13 +1416,9 @@ fn clip_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj], label: String) {
         }
         "object.enable" => {
             let on = enabled(s, v);
-            let set = json!({"op": if on { "disable" } else { "enable" }, "clips": a, "linked": false, "label": label});
-            // photos: what was said of the file, here or by another program, is taken back as well
-            let files: Vec<String> = ids.iter().filter(|_| !on && q.album).filter_map(|i| s.f.p.media.get(&q.clip(*i)?.media)).filter(|m| m.rating < 0).map(|m| format!("media:{}", m.id)).collect();
-            if files.is_empty() {
-                s.run(ui, "edit", set);
-            } else {
-                many(s, ui, label, vec![("edit", set), ("photo", json!({"op": "tag", "ids": files, "rating": 0}))]);
+            s.run(ui, "edit", json!({"op": if on { "disable" } else { "enable" }, "clips": a, "linked": false, "label": label}));
+            if q.album && on && ids.len() == 1 {
+                crate::photo_survey::decided(s, ui, true)
             }
         }
         "object.solo" => {
@@ -1391,9 +1429,12 @@ fn clip_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj], label: String) {
                 s.solo.extend(v.iter().cloned());
             }
         }
+        // R of a photo is its crop tool, of the one in the viewer; what is changed of photos goes back with photo.camera (no single key takes an edit away)
         "object.reset" if q.album => {
-            let v: Vec<ClipRef> = ids.iter().filter_map(|i| q.clip(*i).cloned()).collect();
-            crate::photo_menu::reset(s, ui, &v, &ui.cmds.label(id))
+            let c = s.clip_under_playhead().filter(|c| ids.contains(&c.id)).or_else(|| ids.first().and_then(|i| q.clip(*i).cloned()));
+            if let Some(c) = c {
+                crate::photo_crop::toggle(ui, s, &c)
+            }
         }
         "object.reset" => {
             let mut calls = vec![];

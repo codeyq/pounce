@@ -27,8 +27,8 @@ objc2-app-kit = { workspace = true, features = [
     "NSAccessibilityConstants", "NSAccessibilityElement", "NSAccessibilityProtocols", "NSAlert", "NSAppearance", "NSApplication", "NSBitmapImageRep",
     "NSButton", "NSCell", "NSColor", "NSColorSampler", "NSColorSpace", "NSControl", "NSCursor", "NSDockTile", "NSDragging", "NSDraggingItem",
     "NSDraggingSession", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSImageView", "NSMenu",
-    "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSProgressIndicator", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen",
-    "NSTextInputClient", "NSTextInputContext", "NSToolbar", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace",
+    "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSPrintInfo", "NSPrintOperation", "NSProgressIndicator", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen",
+    "NSTextInputClient", "NSTextInputContext", "NSToolbar", "NSTouch", "NSTrackingArea", "NSView", "NSViewController", "NSWindow", "NSWorkspace",
 ] }
 objc2-uniform-type-identifiers.workspace = true
 [dev-dependencies]

@@ -734,3 +734,38 @@ fn nine_angles_of_1080p60() {
     assert_eq!((a.dropped, b.angles, b.step), (0, 9, 1));
     assert!(b.fps >= 59.0, "{b:?}");
 }
+/// The same of synced angles (fast-synced-angles): nine recordings with one timecode beside each other are not slower than nine angles.
+/// POUNCE_CLIP = the same file, with a timecode.
+#[test]
+#[ignore]
+fn nine_synced_angles_of_1080p60() {
+    let Ok(file) = std::env::var("POUNCE_CLIP") else { panic!("POUNCE_CLIP = a 1080p 60 fps file with a timecode") };
+    let app = App::new(Engine::new());
+    let call = |t: &str, a: serde_json::Value| app.call(&pn_commands::Ctx::none(), t, a.clone()).unwrap_or_else(|e| panic!("{t} {a}: {e:#}")).json;
+    let dir = std::env::temp_dir().join(format!("pn-nine-synced-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let copy = |k: i32| {
+        let to = dir.join(format!("cam{}.mov", k + 1));
+        std::fs::copy(&file, &to).unwrap();
+        to.to_string_lossy().into_owned()
+    };
+    let ids: Vec<serde_json::Value> = (0..9).map(|k| call("media_import", json!({"paths": [copy(k)]}))["imported"][0]["id"].clone()).collect();
+    call("timeline", json!({"op": "create", "name": "T", "rate": "60", "size": [1920, 1080]}));
+    call("place", json!({"source": {"media": ids[0]}}));
+    let mut s = Session::new(app);
+    s.page = Page::Edit;
+    s.viewer.synced = true;
+    let mut r = Rig { s, v: Viewer::default(), i: Inspector::default(), h: Headless::new(1728.0, 1000.0, 2.0) };
+    r.watch(1.0);
+    let pb = r.s.app.engine.playback.clone();
+    pb.play(1.0);
+    r.watch(2.0);
+    pb.reset_stats();
+    r.watch(8.0);
+    let (a, b) = (pb.stats(), r.v.synced.stats().expect("the grid plays"));
+    pb.pause();
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("programme: {} dropped; grid: {} angles, {:.1} of {:.0} fps, every {}. frame, {} shown, {} late", a.dropped, b.angles, b.fps, b.rate, b.step, b.shown, b.late);
+    assert_eq!((a.dropped, b.angles, b.step), (0, 9, 1));
+    assert!(b.fps >= 59.0, "{b:?}");
+}

@@ -13,13 +13,17 @@ pub enum Door {
     Hooks,
     Capture,
     Remote,
+    /// Renders for other Macs, over a shared folder.
+    Nodes,
+    /// The picture and the sound of the viewer for people elsewhere.
+    Streams,
 }
 use Door::*;
-pub const ALL: [Door; 7] = [Surfaces, Osc, Scripts, Links, Hooks, Capture, Remote];
+pub const ALL: [Door; 9] = [Surfaces, Osc, Scripts, Links, Hooks, Capture, Remote, Nodes, Streams];
 impl Door {
     /// The setting (Settings › Connections).
     pub fn id(self) -> &'static str {
-        ["control_surfaces", "osc", "scripts", "links", "hooks", "capture", "mcp_remote"][self as usize]
+        ["control_surfaces", "osc", "scripts", "links", "hooks", "capture", "mcp_remote", "render_nodes", "streams"][self as usize]
     }
     pub fn of(setting: &str) -> Option<Door> {
         // (every name that a setting answers to: mcp.remote, control.surfaces)
@@ -28,10 +32,10 @@ impl Door {
         ALL.into_iter().find(|d| d.id() == s)
     }
     pub fn name(self) -> &'static str {
-        ["Control surfaces", "OSC", "Scripts", "Links and AppleScript", "Hooks", "Screen and camera recording", "Remote agents"][self as usize]
+        ["Control surfaces", "OSC", "Scripts", "Links and AppleScript", "Hooks", "Screen and camera recording", "Remote agents", "Rendering for other Macs", "Remote monitoring and SRT"][self as usize]
     }
     pub fn name_zh(self) -> &'static str {
-        ["控制设备", "OSC", "脚本", "链接与 AppleScript", "触发动作", "录屏与摄像头录制", "远程智能体"][self as usize]
+        ["控制设备", "OSC", "脚本", "链接与 AppleScript", "触发动作", "录屏与摄像头录制", "远程智能体", "为其他 Mac 渲染", "远程监看与 SRT"][self as usize]
     }
     fn bit(self) -> u32 {
         1 << self as u32
@@ -207,13 +211,18 @@ pub(crate) fn from_file(app: &App, actor: &str) -> bool {
     actor.strip_prefix("agent:").is_some_and(|a| a.starts_with(IMPORTED)) || app.activity.behind(actor).iter().any(|a| a.starts_with(IMPORTED))
 }
 /// Something that goes on at this moment (a recording, a run) is ended by whoever has begun it (`by`: as `maker` says it, or the name of an agent; empty: the person), and by
-/// the person: no agent takes away what others are making.
+/// the person: no agent takes away what others are making, and no page whose link was opened.
 pub(crate) fn ends(app: &App, c: &Ctx, what: &str, by: &str) -> Result<()> {
     let who = maker(app, c);
     let names = |w: &str| activity::each(w.strip_prefix("agent:").unwrap_or(w)).map(str::to_string).collect::<Vec<_>>();
     let theirs = by.is_empty() || makers::own(by);
-    ensure!(makers::own(&who) || !theirs && names(&who).iter().any(|n| names(by).contains(n)), "{what} was begun by {}: it is theirs to end. Nothing was done", if theirs { "the person at this Mac".into() } else { names(by).join(" and ") });
+    let own = makers::own(&who) && app.activity.way().as_deref() != Some("link");
+    ensure!(own || !theirs && names(&who).iter().any(|n| names(by).contains(n)), "{what} was begun by {}: it is theirs to end. Nothing was done", if theirs { "the person at this Mac".into() } else { names(by).join(" and ") });
     Ok(())
+}
+/// The same of a recording of a voice, a screen or a camera, which is kept: it ends also by the person's hand, whoever has said what that does (a key of a desk).
+pub(crate) fn ends_recording(app: &App, c: &Ctx, by: &str) -> Result<()> {
+    if activity::Activity::hand() { Ok(()) } else { ends(app, c, "this recording", by) }
 }
 /// Who sets something up by this call, for `in_name`.
 pub(crate) fn maker(app: &App, c: &Ctx) -> String {
@@ -270,6 +279,10 @@ fn turns_on(v: &Value) -> bool {
 pub(crate) fn only_the_person<'a>(app: &App, c: &Ctx, changes: impl Iterator<Item = (&'a String, &'a Value)>) -> Result<()> {
     for (k, v) in changes {
         let Some(d) = Door::of(k) else { continue };
+        // (what is recorded ends with it)
+        if d == Capture && !turns_on(v) && app.engine.capture.busy() {
+            ends(app, c, "this recording", "")?
+        }
         if !turns_on(v) || app.doors.open(d) || person(app, c) {
             continue;
         }
@@ -288,7 +301,7 @@ pub fn consent(d: Door) -> String {
 }
 /// Settings that say who may come in, or what agents may do: from the command line with the person's word, as the switches themselves (a question at the terminal,
 /// or --allow connections).
-pub const LETS_IN: [&str; 7] = ["osc_hosts", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http"];
+pub const LETS_IN: [&str; 8] = ["render_folder", "osc_hosts", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http"];
 /// What a change of such a setting is called where a person says yes to it. None: it is another setting, or lets nobody in.
 pub fn lets_in(setting: &str, v: &Value) -> Option<String> {
     let s = setting.strip_prefix("app.").unwrap_or(setting).replace('.', "_");

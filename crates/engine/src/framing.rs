@@ -28,6 +28,12 @@ impl Framing {
     /// `w`, `h`: size of the written picture.
     pub fn new(p: &ProjectRef, s: &SequenceRef, set: &ExportSettings, w: u32, h: u32) -> Framing {
         let shape = |w: u32, h: u32| w as f64 / h.max(1) as f64;
+        // both eyes in one picture: each in its half
+        let (w, h) = match set.eyes {
+            crate::export::Eyes::SideBySide if s.stereo => ((w / 2).max(1), h),
+            crate::export::Eyes::TopBottom if s.stereo => (w, (h / 2).max(1)),
+            _ => (w, h),
+        };
         // as wide as it is seen: the frame that is written holds that in pixels of their own width
         let (pw, ph) = set.par_of(s);
         let w = if pw == ph { w } else { ((w as f64 * pw as f64 / ph as f64).round() as u32).max(1) };
@@ -70,6 +76,7 @@ impl Framing {
             sample_rate: s.sample_rate,
             start_tc: s.start_tc,
             drop_frame: s.drop_frame,
+            stereo: s.stereo,
             video: std::iter::once(Track { id: t1, clips: vec![Arc::new(c)], ..Default::default() })
                 .chain(over.iter().map(|t| Track { id: *t, ..Default::default() }))
                 .map(Arc::new)

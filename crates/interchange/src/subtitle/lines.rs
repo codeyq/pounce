@@ -28,6 +28,7 @@ pub(super) fn read_sbv(s: &str, list: &mut CueList, notes: &mut Notes) {
 }
 pub(super) fn write_sbv(list: &CueList, notes: &mut Notes) -> String {
     report_style(list, &[], notes);
+    super::parts::report_runs(list, &[], notes);
     report_speakers(list, notes);
     let clock = |t: Time| {
         let ms = t.to_scale(1000).max(0);
@@ -116,6 +117,7 @@ fn without_word_times(s: &str) -> (String, bool) {
 }
 pub(super) fn write_lrc(list: &CueList, notes: &mut Notes) -> String {
     report_style(list, &[], notes);
+    super::parts::report_runs(list, &[], notes);
     report_speakers(list, notes);
     let mut out = String::new();
     if !list.title.is_empty() {
@@ -143,6 +145,7 @@ pub(super) fn write_lrc(list: &CueList, notes: &mut Notes) -> String {
 }
 pub(super) fn write_text(list: &CueList, notes: &mut Notes) -> String {
     report_style(list, &[], notes);
+    super::parts::report_runs(list, &[], notes);
     notes.dropped("caption times", "");
     list.cues.iter().map(|c| if c.speaker.is_empty() { format!("{}\n", c.text) } else { format!("{}: {}\n", c.speaker, c.text) }).collect()
 }

@@ -1,6 +1,6 @@
 //! How the file of a media item is read: what a person chooses before its data become pictures. Whole numbers, so that equal settings are one
 //! key of every cache, and so that a project file says exactly what was decoded.
-use crate::model::{MediaItem, Pictures, dflt};
+use crate::model::{Grade, MediaItem, Pictures, dflt};
 use pn_base::*;
 use serde::{Deserialize, Serialize};
 
@@ -166,7 +166,7 @@ pub enum Demosaic {
     Fine,
 }
 /// Development of camera RAW. Everything here happens in linear scene light, before it is encoded.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Develop {
     #[serde(skip_serializing_if = "dflt")]
@@ -202,6 +202,20 @@ pub struct Develop {
     pub reduce: u8,
     #[serde(skip_serializing_if = "dflt")]
     pub demosaic: Demosaic,
+    /// As until 0.4: the tone curve that a DNG holds (ProfileToneCurve) is taken back out of its light above white, which was never put through it. A DNG of an album
+    /// that 0.4 saved keeps it (`older`), so that it looks as it did; nothing else has it.
+    #[serde(skip_serializing_if = "dflt")]
+    pub curve_out: bool,
+}
+impl std::hash::Hash for Develop {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        let Develop { space, gamut, exposure, iso, kelvin, tint, clip_highlights, noise, sharpness, lens, reduce, demosaic, curve_out } = self;
+        (space, gamut, exposure, iso, kelvin, tint, clip_highlights, noise, sharpness, lens, reduce, demosaic).hash(h);
+        // (what was kept of pictures before it was there is found under the same key)
+        if *curve_out {
+            curve_out.hash(h)
+        }
+    }
 }
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
@@ -250,12 +264,21 @@ pub struct Decode {
     /// Which eye of a spatial recording: 0 = the one that a flat picture shows, 1 the left, 2 the right one. Of what is drawn, it is no setting.
     #[serde(skip)]
     pub eye: u8,
+    /// With the light above white that its file has a gain map of. Of what is drawn, it is no setting.
+    #[serde(skip)]
+    pub gain: bool,
     /// What the picture shows of everything around, in place of what the file says.
     #[serde(skip_serializing_if = "dflt")]
     pub around: crate::around::Around,
     /// What its sound is, in place of what the file says: a sound field of one of three conventions.
     #[serde(skip_serializing_if = "dflt")]
     pub field: SoundField,
+    /// Of a fisheye (`around`): tenths of a degree that its circle sees across; 0 = 180 degrees.
+    #[serde(skip_serializing_if = "dflt")]
+    pub fisheye_fov: u16,
+    /// Of a recording of the left eye: the one of the right eye that goes with it (`immersive op=pair`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right_eye: Option<crate::around::RightEye>,
 }
 /// What stands in the place of texts and colours that a file holds (Lottie: `lottie.slots`). The same object for the same words, so that how something is decoded can
 /// be compared and kept as ever; it is of clips (`Reading::over`).
@@ -290,14 +313,21 @@ impl std::fmt::Debug for Over {
 impl Decode {
     /// Settings that decide what the decoder hands out. The others (alpha, pixel aspect, how it is turned, when it was recorded) are not its business.
     pub fn source(&self) -> Decode {
-        Decode { alpha: AlphaMode::Auto, par: 0, turn: 0, start_tc: None, conform: None, deinterlace: Deinterlace::Adaptive, field_order: FieldOrder::Auto, pulldown: 0, around: Default::default(), field: SoundField::Auto, ..*self }
+        Decode { alpha: AlphaMode::Auto, par: 0, turn: 0, start_tc: None, conform: None, deinterlace: Deinterlace::Adaptive, field_order: FieldOrder::Auto, pulldown: 0, around: Default::default(), field: SoundField::Auto, right_eye: None, fisheye_fov: 0, ..*self }
     }
     /// Pixel aspect, when it was set.
     pub fn aspect(&self) -> Option<f64> {
         (self.par > 0).then(|| self.par as f64 / 1e4)
     }
 }
+/// What is known of a picture whose file has a map of its light above white.
+pub const GAIN_MAP: &str = "hdr.gain_map";
 impl MediaItem {
+    /// How much of the light above white of a photograph an HDR display gets (`ColorPipeline::hdr`): as it is developed, else as its file has it.
+    pub fn above_white(&self, g: Option<&Grade>) -> f32 {
+        let own = if self.info.meta.contains_key(GAIN_MAP) { 1.0 } else { 0.0 };
+        g.and_then(|g| g.pipeline.hdr).unwrap_or(own).clamp(0.0, 2.0)
+    }
     /// The layout of a stream of its sound as it is heard: what its file says ("stereo", "ambisonic 1", ...), or the sound field that was chosen
     /// (`Decode::field`) where the stream has as many channels as one of order 1 to 3 ("ambisonic 2 b-format").
     pub fn sound_layout(&self, stream: u32) -> std::borrow::Cow<'_, str> {
@@ -552,5 +582,62 @@ mod tests {
         let v = serde_json::to_value(d).unwrap();
         assert_eq!(v, serde_json::json!({"numbered": "run", "rate": "25", "raw": {"exposure": 100, "lens": false}}));
         assert_eq!(serde_json::from_value::<Decode>(v).unwrap(), d);
+    }
+}
+
+/// What `decode` holds that versions before 8 (0.4.x) do not know is written beside it, as fields of the media item: they write `decode` from what they know
+/// and leave it out where that is all as by default (and with it what they did not know there), but keep what they do not know of the item itself
+/// (measured with the release builds of 0.4.0 and 0.4.1; `crates/v041/model/tests` holds it). A fisheye says `around` "flat" in `decode`: so it is shown there.
+pub mod beside {
+    use super::*;
+    use crate::around::Around;
+    pub(crate) fn has(d: &Decode) -> bool {
+        d.right_eye.is_some() || d.around == Around::Fisheye || d.raw.curve_out || d.fisheye_fov != 0
+    }
+    /// As it is written.
+    pub(crate) fn out(m: &mut MediaItem) {
+        let d = &mut m.decode;
+        m.eye_beside = d.right_eye.take();
+        m.curve_beside = std::mem::take(&mut d.raw.curve_out);
+        m.fov_beside = std::mem::take(&mut d.fisheye_fov);
+        // (and `hdr` of its pipeline, which 0.4.x leaves out with the pipeline where that says nothing else, as of a grade)
+        m.hdr_beside = m.pipeline.hdr;
+        if d.around == Around::Fisheye {
+            (d.around, m.fisheye_beside) = (Around::Flat, true);
+        }
+    }
+    /// As it is read: what stands beside `decode` is its, also what a file of before said inside it.
+    pub(crate) fn back(m: &mut MediaItem) {
+        let d = &mut m.decode;
+        if let Some(e) = m.eye_beside.take() {
+            d.right_eye = Some(e)
+        }
+        d.raw.curve_out |= std::mem::take(&mut m.curve_beside);
+        if let Some(h) = m.hdr_beside.take() {
+            m.pipeline.hdr = Some(h)
+        }
+        if std::mem::take(&mut m.fisheye_beside) {
+            // (this version writes `around` "flat" beside it: another one was set by a version before 8, which wrote `decode` anew, and counts)
+            if d.around == Around::Flat {
+                d.around = Around::Fisheye
+            } else {
+                (m.fisheye_set_aside, m.fov_beside) = (true, 0)
+            }
+        }
+        match std::mem::take(&mut m.fov_beside) {
+            0 => {}
+            fov => d.fisheye_fov = fov,
+        }
+    }
+    /// What a version before 8 set in the place of a fisheye counts: said once, when the film is opened.
+    pub(crate) fn set_aside(p: &mut crate::model::Project) -> Option<String> {
+        let ids: Vec<Id> = p.media.values().filter(|m| m.fisheye_set_aside).map(|m| m.id).collect();
+        for id in &ids {
+            if let Ok(m) = p.media_mut(*id) {
+                m.fisheye_set_aside = false
+            }
+        }
+        let named = ids.iter().take(8).map(|m| format!("media:{m}")).collect::<Vec<_>>().join(", ") + &if ids.len() > 8 { format!(" and {} more", ids.len() - 8) } else { String::new() };
+        (!ids.is_empty()).then(|| format!("{} recording(s) that this version showed as fisheyes were given another projection by a version before 8 (0.4), which counts now: {named}", ids.len()))
     }
 }

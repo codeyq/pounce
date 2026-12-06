@@ -89,7 +89,7 @@ fn a_change_in_one_is_a_change_in_all() {
     r.valid();
     // a value, nodes, a window, a curve, a switch, a LUT: in all of them, one step each, in every timeline
     let n = r.steps();
-    r.set(52, json!({"contrast": 1.3}));
+    r.set(52, json!({"contrast": 30}));
     assert!(r.steps() == n + 1 && [51, 52, 61].iter().all(|c| r.f(*c, "contrast") == 1.3 && r.f(*c, "exposure") == 0.5));
     let m = r.ok("grade_node", json!({"op": "add", "clip": "clip:51"}))["node"].as_u64().unwrap();
     r.ok("param_set", json!({"target": format!("node:51/{m}"), "values": {"tint": 7.0}}));
@@ -104,7 +104,7 @@ fn a_change_in_one_is_a_change_in_all() {
     // the other recording is not touched, nor the nodes of the clip that was changed
     assert!(r.clip(53).grade.is_none() && r.clip(51).grade.as_ref().unwrap().nodes[1].id == m);
     // a whole grade, a reset, off and on
-    r.set(53, json!({"saturation": 0.2}));
+    r.set(53, json!({"saturation": -80}));
     r.ok("grade", json!({"op": "apply", "from": "clip:53", "clips": ["clip:52"]}));
     assert!([51, 52, 61].iter().all(|c| r.f(*c, "saturation") == 0.2 && r.clip(*c).shared == "Day"));
     r.ok("grade", json!({"op": "reset", "clips": ["clip:51"]}));

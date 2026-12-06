@@ -2,7 +2,7 @@
 
 [中文](zh-CN/pages.md) · [Contents](index.md)
 
-The window has six pages, one for each kind of work: Media (`⌘1`), Edit (`⌘2`), Color (`⌘3`), Audio (`⌘4`), Deliver (`⌘5`) and Photo (`⌘6`). They show the same project, the same selection and the same playhead. `⌘0` goes back to the last page.
+The window has six pages, one for each kind of work: Media (`⌘1`), Edit (`⌘2`), Colour (`⌘3`), Audio (`⌘4`), Deliver (`⌘5`) and Photo (`⌘6`). They show the same project, the same selection and the same playhead. `⌘0` goes back to the last page.
 
 The footage in the pictures of this manual is generated; no camera recorded it. The names of cameras in it are those that a file of such a camera would have.
 
@@ -70,15 +70,15 @@ A card that Pounce has ejected may be taken out; if it is in use Pounce says wha
 
 In a track header: the track's number (bright on a target track, where placed material lands), lock, sync lock (the track follows ripples), the eye or M (shown, heard), S (solo), auto-select (the track takes part in pasting, marks and navigation), on audio tracks the button that arms recording.
 
-## Color
+## Colour
 
-![The Color page](images/color.jpg)
+![The Colour page](images/color.jpg)
 
 - **Shots**, at the left: one picture for every clip of the visible video tracks. Glyphs say what a shot has: a grade, a window, a tracker, a LUT, keyframes.
 - **Viewer** with the overview below it.
 - **Nodes**: the graph of the clip; the tabs are Clip, Timeline, Group and Composition.
 - **Scopes**: choose the kind above each. The arrow shows them in a window of their own.
-- **Inspector**, below, in two parts: Wheels, Log, HDR, Bars and RGB mixer at the left; Curves, Hue, Qualifier, Windows, Tracker, Detail, Key, Looks, Sizing, Warper and Color slice in the middle.
+- **Inspector**, below, in two parts: Wheels, Log, Zones, Bars and RGB mixer at the left; Curves, Hue, Qualifier, Windows, Tracker, Detail, Key, Looks, Sizing, Warper and Colour slice in the middle.
 - **Keyframes** at the right.
 
 [Colour](color.md) has the rest, [Compositions](compositions.md) what the tab Composition is.
@@ -111,7 +111,7 @@ Photos are developed here, without a timeline and without sound. The page opens 
 
 - **Albums**, at the left: those of the project, smart albums and the cards of cameras. The tab Looks is beside it.
 - **Viewer**: the photo alone; `⌥⇧C` shows all photos of the album.
-- **Inspector**: the histogram, what a change is for (the set or this photo), masks, and the tabs Light, Colour, Detail, Frame, Repair and Info.
+- **Inspector**: the histogram, what a change is for (the group or this photo), masks, and the tabs Light, Colour, Detail, Frame, Repair and Info.
 - **Photos**, below: all photos of the album. Those of a set stand on one ground.
 
 [Photos](photos.md) has the rest.
@@ -127,6 +127,6 @@ Photos are developed here, without a timeline and without sound. The page opens 
 
 ## A second display
 
-The button in the top bar, or `⌃⌘2`, opens a second window. Its layouts are Reference, Scopes, Grade, Media and Mixer. `⇧⌘F` is the cinema viewer: the picture alone, over the whole screen. Picture on another display (in the palette) shows a clean picture on a display of your choice.
+The button in the top bar, or `⌃⌘2`, opens a second window. Its layouts are Reference, Scopes, Grade, Media and Mixer. `⇧⌘F` is the cinema viewer: the picture alone, over the whole screen. Picture on another display (in the palette) shows a clean picture on a display of your choice. The menu of the same button can match that display's refresh rate to the timeline while the picture is there. Displays stay on while something plays.
 
 Next: [Media](media.md).

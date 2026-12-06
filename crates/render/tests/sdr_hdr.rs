@@ -11,8 +11,15 @@ type C = [f64; 3];
 type M = [C; 3];
 /// What the GPU shows of codes in `source`; one colour per patch of 8 x 8.
 fn shown(source: &str, px: &[C], set: impl FnOnce(&mut ColorSettings)) -> Vec<C> {
+    shown_of(source, (0.0, 0.0), px, set)
+}
+/// The same of a recording whose file says its MaxCLL and the peak of the display it was mastered on (0: nothing).
+fn shown_of(source: &str, (cll, master): (f32, f32), px: &[C], set: impl FnOnce(&mut ColorSettings)) -> Vec<C> {
     let (w, h) = (128usize, px.len().div_ceil(16) * 8);
     let mut s = Setup::space(w as u32, h as u32, source);
+    let m = s.clip.media;
+    let tags = &mut s.p.media_mut(m).unwrap().info.video[0].tags;
+    (tags.max_cll, tags.master_max) = (cll, master);
     set(&mut s.p.color);
     let (p, q) = s.build();
     let mut pic = Pic::new(w, h);
@@ -160,6 +167,61 @@ fn hdr_goes_into_sdr_by_the_published_mapping() {
     // what there was before there was a choice
     let was = shown("pq", &[[pq_inv(203.0); 3]], |c| c.output = "rec709-g24".into())[0];
     assert!((was[1] - got[0][1]).abs() > 5e-3, "{was:?}");
+}
+/// PQ is rolled off from what its file says it was made for: the brightest of it, no more than its mastering display had; 1000 nits where it says neither. HLG has no such.
+#[test]
+fn pq_is_mapped_by_what_its_file_says() {
+    let nits = [5.0, 50.0, 150.0, 203.0, 300.0, 550.0, 900.0, 1500.0, 3900.0];
+    let px: Vec<C> = nits.iter().map(|n| [pq_inv(*n); 3]).collect();
+    let set = |c: &mut ColorSettings| (c.output, c.paper_white, c.hdr_to_sdr) = ("rec2020".into(), 203.0, "bt2408".into());
+    let k = 100.0 / 203.0;
+    let mut all = vec![];
+    for (said, made) in [((0.0, 0.0), 1000.0), ((0.0, 4000.0), 4000.0), ((600.0, 0.0), 600.0), ((600.0, 4000.0), 600.0), ((4000.0, 1000.0), 1000.0), ((2500.0, 4000.0), 2500.0), ((180.0, 1000.0), 180.0)] {
+        let got = shown_of("pq", said, &px, set);
+        for (i, n) in nits.iter().enumerate() {
+            let want = if made * k <= 100.0 { (n * k / 100.0).min(1.0) } else { eetf(n * k, made * k, 100.0) / 100.0 }.powf(1.0 / 2.4);
+            assert!((got[i][1] - want).abs() < 2e-3, "{said:?} {n}: {} want {want}", got[i][1]);
+        }
+        all.push(got[5][1])
+    }
+    // (they differ where it counts)
+    assert!(all[2] - all[0] > 0.004 && all[0] - all[1] > 0.02, "{all:?}");
+    let hlg = |said| shown_of("hlg", said, &[[0.9; 3]], set)[0][1];
+    assert_eq!(hlg((0.0, 0.0)), hlg((600.0, 4000.0)));
+}
+/// Emoji and pictures in a title are SDR as its other colours are: where SDR is expanded they are too, by the same curve.
+#[test]
+fn emoji_are_expanded_as_graphics_white_is() {
+    let mut set = ParamSet::default();
+    for (k, v) in [("text", serde_json::json!("\u{1F600}\u{1F34E}\u{1F535}")), ("size", serde_json::json!(160)), ("color", serde_json::json!([1, 1, 1, 1]))] {
+        set.set_json(schemas::title(), k, &v, None).unwrap();
+    }
+    for (out, peak) in [("pq", 1000.0f64), ("hlg", 1000.0)] {
+        for white in [203.0f64, 600.0] {
+            let of = |expands: Option<pn_color::Expansion>| {
+                let enc = titles::Encoding { expands, ..titles::Encoding::new(pn_color::space(out), white as f32, peak as f32) };
+                let r = titles::Request { params: &set, t: Time::SECOND, tau: 1.0, dur: 4.0, w: 640, h: 360, enc };
+                pn_render::read_image(&gpu().main, &titles::render_title(&gpu().main, &r).unwrap(), out).unwrap()
+            };
+            let (plain, wide) = (of(None), of(Some(pn_color::Expansion::new(white))));
+            let nits = |p: &[f32; 4]| {
+                let c = [p[0], p[1], p[2]].map(|v| v as f64);
+                if out == "pq" { c.map(pq) } else { hlg(c, peak) }
+            };
+            let (mut n, mut moved) = (0, 0.0f64);
+            for (a, b) in plain.px.iter().zip(&wide.px).filter(|(a, _)| a[3] > 0.999) {
+                let (a, b) = (nits(a), nits(b));
+                let top = a[0].max(a[1]).max(a[2]);
+                if top < 2.0 {
+                    continue;
+                }
+                let want = white * method_a((top / white).min(1.0), white) / top;
+                assert!((0..3).all(|i| (b[i] - a[i] * want).abs() < 0.03 * top * want + 0.3), "{out} {white}: {a:?} {b:?}, not {want}");
+                (n, moved) = (n + 1, moved.max((1.0 - want).abs()));
+            }
+            assert!(n > 5000 && moved > if white > 300.0 { 0.4 } else { 0.1 }, "{out} {white}: {n} {moved}");
+        }
+    }
 }
 
 // ------------------------------------------------------------------ the ends of a picture

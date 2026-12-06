@@ -72,6 +72,10 @@ pub trait Machine: Send + Sync {
         bail!("this encoder takes one picture a frame: frame {frame} has two")
     }
     fn complete(&self) -> Result<()>;
+    /// Nothing of it is in the hardware when this returns, and it goes on afterwards. (What is encoded by this program simply stands still.)
+    fn rest(&self) -> Result<()> {
+        Ok(())
+    }
     /// Of two passes: one begins; one is over, and these frames (from, until) come again.
     fn begin_pass(&self, _last: bool) -> Result<()> {
         bail!("this encoder has one pass")
@@ -92,6 +96,9 @@ impl Machine for Encoder {
         pn_gpu::autorelease(|| Encoder::encode_eyes(self, frame, left, right, cmtime(pts, scale as i32), cmtime(unit, scale as i32)))
     }
     fn complete(&self) -> Result<()> {
+        Encoder::complete(self)
+    }
+    fn rest(&self) -> Result<()> {
         Encoder::complete(self)
     }
     fn begin_pass(&self, last: bool) -> Result<()> {
@@ -156,6 +163,8 @@ enum Msg {
     /// Of two passes: the first one is over and these frames come again; or none do.
     Pass(Option<Vec<(i64, i64)>>),
     Finish(Vec<Summary>),
+    /// Nothing of it is wanted.
+    Cancel,
 }
 #[derive(Default)]
 struct Flow {
@@ -276,7 +285,7 @@ fn video_entry(s: &WriterSettings, brand: Brand, atoms: &[(String, Vec<u8>)]) ->
     o = o.u8(n as u8).raw(&name.as_bytes()[..n]).zeros(31 - n).u16(if s.alpha.is_some() { 32 } else { 24 }).u16(0xffff);
     for (k, v) in atoms {
         if let Ok(t) = <[u8; 4]>::try_from(k.as_bytes()) {
-            if matches!(&t, b"avcC" | b"hvcC" | b"lhvC" | b"av1C" | b"vpcC") {
+            if matches!(&t, b"avcC" | b"hvcC" | b"lhvC" | b"av1C" | b"vpcC" | b"dvcC" | b"dvvC") {
                 o = o.raw(bx(&t, v))
             }
         }
@@ -294,8 +303,8 @@ fn video_entry(s: &WriterSettings, brand: Brand, atoms: &[(String, Vec<u8>)]) ->
     if s.par.0 != s.par.1 {
         o = o.raw(bx(b"pasp", Out::default().u32(s.par.0).u32(s.par.1).0));
     }
-    if s.sphere {
-        o = o.raw(pn_demux::around::equirect())
+    if s.sphere || s.half {
+        o = o.raw(pn_demux::around::equirect(s.half, s.layout))
     }
     if let Some(e) = &s.eyes {
         o = o.raw(pn_demux::around::eyes(e))
@@ -320,8 +329,10 @@ fn cuvv(runs: &[pn_model::dynamic_hdr::Run]) -> Vec<u8> {
     let map = versions.fold(0u16, |m, c| m | 1 << (c - 5));
     bx(b"cuvv", Out::default().u16(map).u16(4).u16(5 + 15 - map.leading_zeros() as u16).zeros(16).0)
 }
-/// The coded picture with the dynamic metadata of its frame in front of it (HEVC; the encoder writes lengths of 4 bytes).
+/// The coded picture with the closed captions of its frame, and with the dynamic metadata of it in front (HEVC; the encoder writes lengths of 4 bytes).
 fn with_dynamic<R>(s: &WriterSettings, frame: i64, d: &[u8], f: impl FnOnce(&[u8]) -> R) -> Result<R> {
+    let said = super::closed::in_picture(s, frame, d)?;
+    let d = said.as_deref().unwrap_or(d);
     let p = pn_model::dynamic_hdr::at(&s.dynamic, frame);
     if p.is_empty() || !matches!(s.codec, VideoCodec::Hevc | VideoCodec::Hevc10 | VideoCodec::Hevc42210) {
         return Ok(f(d));
@@ -363,7 +374,7 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
         "imf" => return super::dcp::create_imf(path, s),
         e => bail!("unknown movie extension '.{e}': use .mov, .mp4, .webm, .mkv, .m3u8 or .mxf"),
     };
-    if let Some(p) = super::mxf::problem(&ext, s) {
+    if let Some(p) = super::mxf::problem(&ext, s).or_else(|| s.captions.as_ref().and_then(|_| super::closed::problem(&ext, s))) {
         bail!("{p}");
     }
     ensure!(!(brand == Brand::Mp4 && s.codec.is_prores()), "ProRes needs a .mov file");
@@ -374,6 +385,11 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     let (scale, unit) = timebase(s.rate);
     let mut m = Muxer::create(path, brand, s.faststart, if s.codec.is_prores() { 8 << 20 } else { 256 << 10 }, taken(s))?;
     m.metadata = s.metadata.clone();
+    m.credentials = s.credentials.clone().map(pn_demux::credentials::Maker::new).transpose().context("content credentials")?;
+    if s.keeps {
+        debug_assert!(!matches!(s.audio, AudioCodec::Aac | AudioCodec::Alac | AudioCodec::Opus) && !s.faststart && s.split.is_none() && !s.two_passes);
+        m.at_once()?
+    }
     m.tracks.push(Track::new(Media::Video { w: s.width, h: s.height }, scale, unit));
     m.tracks[0].par = s.par;
     if s.sphere {
@@ -504,6 +520,10 @@ impl MovieWriter for Writer {
         self.admit()?;
         self.send(Msg::Video(Unit::Copied(p)))
     }
+    fn rest(&mut self) -> Result<()> {
+        self.sh.check()?;
+        self.enc.iter().flat_map(|e| &e.open).try_for_each(|l| l.1.rest())
+    }
     fn next_pass(&mut self) -> Result<Option<Vec<(i64, i64)>>> {
         self.sh.check()?;
         if !(1..=2).contains(&self.pass) {
@@ -544,6 +564,17 @@ impl MovieWriter for Writer {
     }
     fn finish_named(mut self: Box<Self>) -> Result<(u64, PathBuf)> {
         self.finish_inner()
+    }
+    fn finish_kept(mut self: Box<Self>) -> Result<(PathBuf, Option<AnyError>)> {
+        let mut r = self.finish_inner();
+        if let (Err(_), Some((th, result))) = (&r, self.mux.take()) {
+            // no picture comes any more: what is there is ended as it is
+            self.enc = None;
+            let _ = self.sh.tx.send(Msg::Finish(vec![]));
+            let _ = th.join();
+            r = result.recv().unwrap_or_else(|_| Err(anyhow!("internal error while writing the movie")))
+        }
+        Ok((r?.1, self.sh.check().err()))
     }
     fn cancel(self: Box<Self>) {
         // dropping removes the unfinished file
@@ -613,7 +644,7 @@ impl Drop for Writer {
         self.enc = None;
         if let Some((th, _)) = self.mux.take() {
             self.sh.fail("cancelled".into());
-            let _ = self.sh.tx.send(Msg::Finish(vec![]));
+            let _ = self.sh.tx.send(Msg::Cancel);
             let _ = th.join();
         }
     }
@@ -627,6 +658,34 @@ struct Pending {
     bytes: usize,
 }
 fn mux_thread(mut m: Muxer, rx: Receiver<Msg>, sh: &Shared, s: &WriterSettings, brand: Brand) -> Result<(u64, PathBuf)> {
+    let (tracks, mut over) = (m.tracks.len(), false);
+    let mut r = match written(&mut m, &rx, sh, s, brand, &mut over) {
+        Ok(Some(light)) => closed(&mut m, s, light),
+        Ok(None) => bail!("cancelled"),
+        // (who has said that it ends waits for this thread, and says nothing more)
+        Err(e) if s.keeps && !over => {
+            // who appends hears of it, and says whether what is there is wanted
+            sh.fail_with(&e);
+            loop {
+                match rx.recv() {
+                    Ok(Msg::Finish(_)) => break Err(e),
+                    Ok(Msg::Cancel) | Err(_) => return Err(e),
+                    Ok(_) => {}
+                }
+            }
+        }
+        Err(e) => Err(e),
+    };
+    for room in [false, true] {
+        if let (true, Err(e)) = (s.keeps, &r) {
+            sh.fail_with(e);
+            r = m.keep(tracks, room).and_then(|_| closed(&mut m, s, None))
+        }
+    }
+    m.named(r?)
+}
+/// Everything that comes, until it ends (`over`); the light of it, where it was measured. None: nothing of it is wanted.
+fn written(m: &mut Muxer, rx: &Receiver<Msg>, sh: &Shared, s: &WriterSettings, brand: Brand, over: &mut bool) -> Result<Option<Option<[u8; 4]>>> {
     let (_, unit) = timebase(s.rate);
     let scale = m.tracks[0].timescale as f64;
     let mut video = 0f64;
@@ -717,7 +776,7 @@ fn mux_thread(mut m: Muxer, rx: Receiver<Msg>, sh: &Shared, s: &WriterSettings, 
                     }
                     let pts = e.frame() * unit as i64;
                     let t = pts as f64 / scale;
-                    flush(&mut m, &mut queue, &mut waiting, t)?;
+                    flush(m, &mut queue, &mut waiting, t)?;
                     e.with_bytes(|d| {
                         with_dynamic(s, e.frame(), d, |d| {
                             if hdr && s.codec.is_av1() {
@@ -746,50 +805,58 @@ fn mux_thread(mut m: Muxer, rx: Receiver<Msg>, sh: &Shared, s: &WriterSettings, 
                 // what two passes left is written as far as there is sound
                 if let Some(k) = &mut kept {
                     let until = audio_time.iter().copied().fold(f64::INFINITY, f64::min);
-                    video = video.max(write_kept(k, &mut m, s, brand, hdr, unit as i64, until, &mut |m, t| flush(m, &mut queue, &mut waiting, t))?);
+                    video = video.max(write_kept(k, m, s, brand, hdr, unit as i64, until, &mut |m, t| flush(m, &mut queue, &mut waiting, t))?);
                 }
                 // audio that is behind the picture is written at once
-                flush(&mut m, &mut queue, &mut waiting, video)?
+                flush(m, &mut queue, &mut waiting, video)?
             }
             Msg::Finish(summary) => {
-                if sh.st.lock().error.is_some() {
+                *over = true;
+                if sh.st.lock().error.is_some() && !s.keeps {
                     bail!("cancelled")
                 }
                 if let Some(k) = &mut kept {
                     ensure!(k.closed(), "a pass of the encoder is not over");
-                    write_kept(k, &mut m, s, brand, hdr, unit as i64, f64::INFINITY, &mut |m, t| flush(m, &mut queue, &mut waiting, t))?;
+                    write_kept(k, m, s, brand, hdr, unit as i64, f64::INFINITY, &mut |m, t| flush(m, &mut queue, &mut waiting, t))?;
                 }
-                flush(&mut m, &mut queue, &mut waiting, f64::INFINITY)?;
+                flush(m, &mut queue, &mut waiting, f64::INFINITY)?;
                 if matches!(s.audio, AudioCodec::Aac | AudioCodec::Alac | AudioCodec::Opus) {
                     for (k, x) in summary.iter().enumerate() {
                         m.tracks[1 + k].edit = Some((x.leading as i64, x.frames))
                     }
                 }
-                let (n, last) = m.progress(0);
-                ensure!(n > 0, "no video frames were written");
-                if let Some(x) = stitch.take() {
+                if let Some(x) = stitch.take().filter(|_| m.progress(0).0 > 0) {
                     let frames = sh.st.lock().written as i64;
                     x.end(frames).map_err(|e| anyhow!(e))?;
                 }
-                if let Some(tc) = s.start_timecode {
-                    // one sample covering the whole movie
-                    let mut t = Track::new(Media::Timecode, m.tracks[0].timescale, (last + unit as i64).min(u32::MAX as i64) as u32);
-                    t.entry = timecode_entry(s);
-                    m.tracks.push(t);
-                    let k = m.tracks.len() - 1;
-                    m.sample(k, &(tc as i32).to_be_bytes(), 0, true)?
-                }
-                let length = Time::from_scale(last + unit as i64, m.tracks[0].timescale as i64);
-                super::text::add(&mut m, &s.subtitles, length, s.webvtt)?;
-                if let Some(v) = light {
-                    m.set_light(v)?
-                }
-                m.write_chapters(last + unit as i64)?;
-                return m.finish();
+                return Ok(Some(light));
             }
+            Msg::Cancel => break,
         }
     }
-    bail!("cancelled")
+    Ok(None)
+}
+/// What stands behind the pictures, and the header. Its size.
+fn closed(m: &mut Muxer, s: &WriterSettings, light: Option<[u8; 4]>) -> Result<u64> {
+    let (_, unit) = timebase(s.rate);
+    let (n, last) = m.progress(0);
+    ensure!(n > 0, "no video frames were written");
+    if let Some(tc) = s.start_timecode {
+        // one sample covering the whole movie
+        let mut t = Track::new(Media::Timecode, m.tracks[0].timescale, (last + unit as i64).min(u32::MAX as i64) as u32);
+        t.entry = timecode_entry(s);
+        m.tracks.push(t);
+        let k = m.tracks.len() - 1;
+        m.sample(k, &(tc as i32).to_be_bytes(), 0, true)?
+    }
+    let length = Time::from_scale(last + unit as i64, m.tracks[0].timescale as i64);
+    super::text::add(m, &s.subtitles, length, s.webvtt)?;
+    super::closed::add(m, s)?;
+    if let Some(v) = light {
+        m.set_light(v)?
+    }
+    m.write_chapters(last + unit as i64)?;
+    m.close()
 }
 
 /// Writes what two passes left, up to a time; `before` every frame comes the sound that is due. The time of the last frame that was written.
@@ -883,6 +950,114 @@ mod tests {
     fn pictures(f: &Path) -> Vec<String> {
         let o = ffmpeg(&["-v", "error", "-xerror", "-i", f.to_str().unwrap(), "-map", "0:v", "-f", "framemd5", "-"]).unwrap_or_else(|| panic!("{} cannot be decoded", f.display()));
         String::from_utf8_lossy(&o).lines().filter(|l| !l.starts_with('#')).map(|l| l.rsplit(',').next().unwrap().trim().to_string()).collect()
+    }
+    /// A recording that something ends (the disk is full, also for its header alone; the encoder gives up) is a movie of what was written, and says what it was. Cancelled
+    /// nothing is left.
+    #[test]
+    fn a_recording_that_breaks_is_a_movie() {
+        let dir = std::env::temp_dir().join(format!("pn-writer-keeps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("all.mp4");
+        if ffmpeg(&["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25,trim=end_frame=200", "-c:v", "libx264", "-preset", "ultrafast", "-bf", "2", "-g", "25", "-pix_fmt", "yuv420p", "-threads", "4", src.to_str().unwrap()]).is_none() {
+            return pn_base::skips::missing("ffmpeg");
+        }
+        let all = pictures(&src);
+        let c = pn_demux::open(&src).unwrap();
+        let t = c.tracks.iter().find(|t| t.kind == pn_demux::Kind::Video).unwrap();
+        let first = t.samples.iter().map(|s| s.pts).min().unwrap();
+        let units: Vec<Made> = t.samples.iter().map(|s| Made { frame: (s.pts - first) / s.dur as i64, sync: s.sync, data: c.read_sample(t, s).unwrap(), atoms: t.atoms.clone() }).collect();
+        let total: u64 = units.iter().map(|u| u.data.len() as u64).sum();
+        let s = WriterSettings { codec: VideoCodec::H264, width: 320, height: 180, rate: FrameRate::new(25, 1), primaries: 1, transfer: 1, matrix: 1, audio: AudioCodec::None, faststart: false, start_timecode: Some(90_000), keeps: true, ..Default::default() };
+        // a hang is red
+        fn within<R: Send + 'static>(what: &str, f: impl FnOnce() -> R + Send + 'static) -> R {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tx.send(f()));
+            rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("{what}: it does not end"))
+        }
+        // (bytes that the disk takes, the encoder gives up, cancelled; at least so many pictures)
+        let mut cases = vec![("whole", None, false, false, 200), ("half", Some(total / 2), false, false, 60), ("its header", Some(total + 60), false, false, 150), ("encoder", None, true, false, 90), ("cancelled", Some(total / 2), false, true, 0)];
+        // (behind each of the pictures of a group: they come in another order than they are shown in)
+        let end = |n: usize| units[..n].iter().map(|u| u.data.len() as u64).sum::<u64>();
+        cases.extend([("a", 101), ("b", 102), ("c", 103), ("d", 104)].map(|(what, n)| (what, Some(end(n) + units[n].data.len() as u64 - 1), false, false, 60)));
+        for (what, full, gives_up, cancelled, least) in cases {
+            let d = dir.join(what);
+            std::fs::create_dir_all(&d).unwrap();
+            pn_base::output::simulate_full(&d, full);
+            let mut m = Muxer::create(&d.join("a.mov"), Brand::Mov, false, 0, Taken::Number).unwrap();
+            m.at_once().unwrap();
+            let (scale, unit) = timebase(s.rate);
+            m.tracks.push(Track::new(Media::Video { w: 320, h: 180 }, scale, unit));
+            let (tx, rx) = crossbeam_channel::bounded(256);
+            let sh = Arc::new(Shared { st: Mutex::new(Flow { limit: 16, ..Default::default() }), cv: Condvar::new(), tx });
+            let (sh2, u) = (sh.clone(), units.clone());
+            let lanes = Lanes { split: None, make: Box::new(move |_| Ok(Box::new(Fake::new(sh2.clone(), u.clone(), 0)))), open: vec![] };
+            let mut w = Box::new(Writer::new(&s, m, rx, sh.clone(), lanes, vec![], Brand::Mov, (scale, unit)));
+            let mut r = Ok(());
+            for n in 0..200 {
+                if n == 100 && gives_up {
+                    std::thread::sleep(Duration::from_millis(100));
+                    sh.fail("the encoder gave up".into())
+                }
+                r = w.append_video(n, PixelBuffer::new(16, 16, pn_gpu::fourcc(b"420v")).unwrap().freeze());
+                if r.is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_micros(300));
+            }
+            if full.is_some() {
+                // whoever still gives something is not held up by a thread that writes nothing any more
+                let tx = sh.tx.clone();
+                within(what, move || (0..600).for_each(|_| _ = tx.send(Msg::Light([0; 4]))))
+            }
+            if cancelled {
+                within(what, move || (w as Box<dyn MovieWriter>).cancel());
+                assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0, "{what}: something is left");
+                continue;
+            }
+            let (at, why) = within(what, move || w.finish_kept()).unwrap_or_else(|e| panic!("{what}: {e:#}"));
+            assert_eq!(why.is_some(), full.is_some() || gives_up, "{what}: {why:?}");
+            assert!(r.is_ok() || why.is_some(), "{what}");
+            let is = pictures(&at);
+            println!("{what}: {} pictures, {why:?}", is.len());
+            assert!(is.len() >= least && is[..] == all[..is.len()], "{what}: {} pictures", is.len());
+            assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "{what}");
+            pn_base::output::simulate_full(&d, None);
+        }
+        // the disk is full with the last of the sound, which waits for pictures until it is said that none come any more: nobody says anything after that
+        let s = WriterSettings { audio: AudioCodec::Pcm16, audio_rate: 48_000, audio_channels: 2, ..s };
+        let (secs, bytes) = (8, 48_000 * 4u64);
+        for (what, room) in [("sound", total + (secs + 2) * bytes), ("sound and header", total + secs * bytes + 100)] {
+            let d = dir.join(what);
+            std::fs::create_dir_all(&d).unwrap();
+            pn_base::output::simulate_full(&d, Some(room));
+            let mut m = Muxer::create(&d.join("a.mov"), Brand::Mov, false, 0, Taken::Number).unwrap();
+            m.at_once().unwrap();
+            let (scale, unit) = timebase(s.rate);
+            m.tracks.push(Track::new(Media::Video { w: 320, h: 180 }, scale, unit));
+            let a = audio_enc::Encoder::new(&s).unwrap().unwrap();
+            let mut t = Track::new(Media::Audio, 48_000, 1);
+            (t.entry, t.fixed) = (audio_enc::entry(&s, &a, Brand::Mov, None), Some(4));
+            m.tracks.push(t);
+            let (tx, rx) = crossbeam_channel::bounded(256);
+            let sh = Arc::new(Shared { st: Mutex::new(Flow { limit: 16, ..Default::default() }), cv: Condvar::new(), tx });
+            let (sh2, u) = (sh.clone(), units.clone());
+            let lanes = Lanes { split: None, make: Box::new(move |_| Ok(Box::new(Fake::new(sh2.clone(), u.clone(), 0)))), open: vec![] };
+            let mut w = Box::new(Writer::new(&s, m, rx, sh.clone(), lanes, vec![Stream { enc: a, pending: vec![], channels: 2 }], Brand::Mov, (scale, unit)));
+            for n in 0..200 {
+                w.append_video(n, PixelBuffer::new(16, 16, pn_gpu::fourcc(b"420v")).unwrap().freeze()).unwrap_or_else(|e| panic!("{what}: {n}: {e:#}"))
+            }
+            // (four seconds more than there are pictures)
+            (0..secs + 4).for_each(|_| w.append_audio(&[0.25; 96_000]).unwrap());
+            let (at, why) = within(what, move || w.finish_kept()).unwrap_or_else(|e| panic!("{what}: {e:#}"));
+            let why = format!("{:#}", why.expect("it says that the disk is full"));
+            assert!(why.contains("disk full"), "{what}: {why}");
+            let heard = ffmpeg(&["-v", "error", "-xerror", "-i", at.to_str().unwrap(), "-map", "0:a", "-f", "s16le", "-"]).expect("its sound can be read");
+            let is = pictures(&at);
+            println!("{what}: {} pictures, {} s of sound, {why}", is.len(), heard.len() as f64 / bytes as f64);
+            assert!(is.len() >= 190 && is[..] == all[..is.len()] && heard.len() as u64 >= (secs - 1) * bytes && heard.chunks(2).all(|v| v == &heard[..2]), "{what}: {} pictures, {} bytes of sound", is.len(), heard.len());
+            pn_base::output::simulate_full(&d, None);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     /// Segments that another program encoded, each by itself, put together by the writer as it would do with several encoders: the file is one stream,
     /// every picture is there once and in its place, with the sound; also where encoders say different configurations.

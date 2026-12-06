@@ -3,7 +3,6 @@ use super::Mask;
 use crate::frames::Picture;
 use pn_base::*;
 use pn_gpu::{ComputePso, Fmt, Samp, Tex, TexDesc, autorelease, fmt, gpu};
-use std::sync::OnceLock;
 
 struct Shaders {
     first: ComputePso,
@@ -17,7 +16,7 @@ struct Shaders {
     apply: ComputePso,
 }
 fn shaders() -> Result<&'static Shaders> {
-    static S: OnceLock<std::result::Result<Shaders, String>> = OnceLock::new();
+    static S: pn_gpu::Kept<std::result::Result<Shaders, String>> = pn_gpu::Kept::new();
     S.get_or_init(|| {
         (|| -> Result<Shaders> {
             let lib = gpu().compile("vision.mask", include_str!("../shaders/mask.metal"))?;

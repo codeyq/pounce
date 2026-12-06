@@ -84,6 +84,8 @@ impl Desk {
     /// Every photo of the album as it is exported in sRGB, and its mean light.
     pub fn out(&self, name: &str) -> Vec<(Image, f32)> {
         let o = self.f.call("photo", json!({"op": "export", "album": "A", "folder": self.dir.join(name), "format": "png", "space": "srgb", "metadata": "none"}));
+        // (it is a job of the render queue: it is taken out again, so that the project and its history are as they were)
+        self.f.undo();
         o["photos"].as_array().unwrap().iter().map(|p| {
             let i = pn_media::load_image(Path::new(p["path"].as_str().unwrap())).unwrap();
             let mean = i.px.iter().map(|p| pn_color::Transfer::Srgb.decode(p[1] as f64)).sum::<f64>() / i.px.len() as f64;

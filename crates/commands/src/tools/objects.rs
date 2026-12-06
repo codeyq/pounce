@@ -109,9 +109,9 @@ static MEDIA: [ParamDef; 50] = [
     txt("lut", "LUT", "LUT", "color"),
     txt("lut_input", "LUT input", "LUT 输入", "color"),
     txt("lut_output", "LUT output", "LUT 输出", "color"),
-    f("lut_mix", "LUT mix", "LUT 混合", 1., limits::MIX, U, "", "color"),
+    f("lut_mix", "LUT mix", "LUT 混合", 1., limits::LOOKS, U, "", "color"),
     txt("look", "Look", "风格", "color"),
-    f("look_mix", "Look mix", "风格混合", 1., limits::MIX, U, "", "color"),
+    f("look_mix", "Look mix", "风格混合", 1., limits::LOOKS, U, "", "color"),
     ch("channel_mode", "Channels", "声道", CHANNELS, 0, "audio"),
     txt("channel_order", "Channel order", "声道顺序", "audio"),
     txt("proxy", "Proxy", "代理", "files"),
@@ -198,9 +198,9 @@ static PROJECT: [ParamDef; 43] = [
     txt("lut", "LUT", "LUT", "pipeline"),
     txt("lut_input", "LUT input", "LUT 输入", "pipeline"),
     txt("lut_output", "LUT output", "LUT 输出", "pipeline"),
-    f("lut_mix", "LUT mix", "LUT 混合", 1., limits::MIX, U, "", "pipeline"),
+    f("lut_mix", "LUT mix", "LUT 混合", 1., limits::LOOKS, U, "", "pipeline"),
     txt("look", "Look", "风格", "pipeline"),
-    f("look_mix", "Look mix", "风格混合", 1., limits::MIX, U, "", "pipeline"),
+    f("look_mix", "Look mix", "风格混合", 1., limits::LOOKS, U, "", "pipeline"),
     txt("lut_dirs", "LUT folders", "LUT 文件夹", "files"),
     decode::SPACE,
     decode::GAMUT,
@@ -215,7 +215,7 @@ static PROJECT: [ParamDef; 43] = [
     decode::SIZE,
     decode::DEMOSAIC,
 ];
-static TIMELINE: [ParamDef; 22] = [
+static TIMELINE: [ParamDef; 23] = [
     txt("name", "Name", "名称", "general"),
     v2("size", "Size", "尺寸", [3840., 2160.], SIDE, [16., 8192.], "px", "format"),
     ParamDef { group: "format", ..ASPECT },
@@ -231,6 +231,7 @@ static TIMELINE: [ParamDef; 22] = [
     f("true_peak", "True peak limit", "真峰值上限", -1., TRUE, [-6., 0.], "dBTP", "audio"),
     on("sphere", "360 video", "360 视频", false, "format"),
     on("stereo", "Both eyes", "双眼立体", false, "format"),
+    on("vr180", "VR180: the half in front", "VR180：前方半球", false, "format"),
     on("album", "Album of photos", "照片相册", false, "general"),
     on("enabled", "Enabled", "启用", true, "general"),
     on("decompose", "Placed as its clips", "放入时拆成片段", false, "general"),
@@ -242,7 +243,7 @@ static TIMELINE: [ParamDef; 22] = [
 /// How a timeline is edited: tracks side by side, or a primary storyline without gaps with connected clips (`pn_model::edit::gapless`).
 pub const MODES: &[&str] = &["tracks", "gapless"];
 /// What a timeline can have of its own (`timeline op=settings`), in the order in which it is told.
-pub const OF_TIMELINE: [&str; 15] = ["rate", "size", "pixel_aspect", "scaling", "sphere", "stereo", "output", "peak_nits", "sample_rate", "loudness_lufs", "true_peak", "start_timecode", "drop_frame", "mode", "note"];
+pub const OF_TIMELINE: [&str; 16] = ["rate", "size", "pixel_aspect", "scaling", "vr180", "sphere", "stereo", "output", "peak_nits", "sample_rate", "loudness_lufs", "true_peak", "start_timecode", "drop_frame", "mode", "note"];
 /// What the meters of a timeline can aim at.
 const AIM: [f32; 2] = [-60., 0.];
 const TRUE: [f32; 2] = [-24., 0.];
@@ -540,6 +541,7 @@ pub fn get(p: &Project, seq: Option<&Sequence>, t: &Target, id: &str) -> Option<
                 "enabled" => json!(!s.off),
                 "decompose" => json!(s.decompose),
                 "sphere" => json!(s.sphere),
+                "vr180" => json!(s.vr180),
                 "stereo" => json!(s.stereo),
                 "album" => json!(s.album),
                 "position_lock" => json!(s.position_lock),
@@ -1059,8 +1061,13 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                 "enabled" => s.off = !b,
                 "decompose" => s.decompose = b,
                 "sphere" => {
-                    ensure!(!b || (s.width as f64 / s.height.max(1) as f64 - 2.0).abs() < 0.02, "a 360 picture is twice as wide as high: set the size of '{}' first ({}x{} is not)", s.name, s.width, s.height);
-                    s.sphere = b
+                    ensure!(!b || s.vr180 || (s.width as f64 / s.height.max(1) as f64 - 2.0).abs() < 0.02, "a 360 picture is twice as wide as high: set the size of '{}' first ({}x{} is not)", s.name, s.width, s.height);
+                    s.sphere = b;
+                    s.vr180 &= b
+                }
+                "vr180" => {
+                    ensure!(!b || s.width == s.height, "a picture of VR180 is as wide as high: set the size of '{}' first ({}x{} is not)", s.name, s.width, s.height);
+                    (s.vr180, s.sphere) = (b, b || s.sphere && (s.width as f64 / s.height.max(1) as f64 - 2.0).abs() < 0.02)
                 }
                 "stereo" => s.stereo = b,
                 "album" => s.album = b,

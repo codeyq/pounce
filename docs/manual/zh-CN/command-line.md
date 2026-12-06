@@ -83,6 +83,7 @@ pounce render -p film.pounce --queue --json
 ```sh
 pounce shot color.png -p film.pounce --page color --lang en --size 1728x1117
 pounce shot pages -p film.pounce --lang zh --size 1440x900
+pounce shot edit.png -p film.pounce --page edit --theme light
 ```
 
 第二种写法给文件夹，每个页面一张。`--scale` 设每点的像素数，`--script FILE` 先执行一些步骤，每行一个：`click 路径`、`drag 路径 dx dy`、`key cmd+right`、`type 文字`、`wait 2`。不会存进项目。

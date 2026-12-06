@@ -181,6 +181,10 @@ pub(super) fn warned(mut o: Value, mut w: Vec<String>) -> Value {
     }
     o
 }
+/// A value of a node as it is spoken (G-52a), to a tenth.
+fn said(id: &str, v: f32) -> Value {
+    json!((pn_model::spoken::of("node", id).show(v as f64) * 10.0).round() / 10.0 + 0.0)
+}
 fn r3(v: f32) -> Value {
     json!(((v as f64) * 1e4).round() / 1e4)
 }
@@ -356,6 +360,10 @@ fn render_codes(app: &App, seq: &SequenceRef, c: &Clip, codes: &[[f32; 3]], outp
     m2.info.video = vec![VideoStream { width: w, height: h, rate: seq.rate, ..Default::default() }];
     m2.offline = false;
     proj.media.insert(m.id, std::sync::Arc::new(m2));
+    // (light of a space of work is in it already, and is no camera's)
+    if pc::find_space(&c.input.space).is_some_and(|s| s.cat == pc::Category::Working) {
+        proj.color.gamut_compress = false
+    }
     let mut c2 = c.clone();
     c2.start = Time::ZERO;
     c2.video = ParamSet::default();
@@ -416,7 +424,7 @@ pub(crate) fn auto_grade(app: &App, ctx: &Ctx, a: &Args, seq: &SequenceRef) -> R
         let v = [(v[0] * 100.0).round() / 100.0, (v[1] * 2.0).round() / 2.0, (v[2] * 2.0).round() / 2.0, ct];
         let more = unproven(&b, k, v[0]);
         sets.push((*id, v, more));
-        let mut r = json!({"clip": cid(*id), "exposure": r3(v[0]), "temp": r3(v[1]), "tint": r3(v[2]), "contrast": r3(v[3]), "evidence": {"range_stops": r3(b.high - b.low), "key_stops": r3(b.key), "low_stops": r3(b.low), "high_stops": r3(b.high), "upper_stops": r3(b.upper), "tones": r3(b.tones), "weight": r3(b.weight), "chart": r3(b.chart), "burnt": r3(b.burnt), "hues": r3(b.hues), "low_key": b.low_key, "unsure": b.unsure, "neutral_share": r3(b.neutral_share), "confidence": r3(b.confidence), "tone_span_stops": r3(b.span), "rival": r3(b.rival), "grain_percent": r3(b.grain), "cast_mired": r3(b.cast[0]), "cast_tint": r3(b.cast[1])}});
+        let mut r = json!({"clip": cid(*id), "exposure": r3(v[0]), "temp": r3(v[1]), "tint": r3(v[2]), "contrast": said("contrast", v[3]), "evidence": {"range_stops": r3(b.high - b.low), "key_stops": r3(b.key), "low_stops": r3(b.low), "high_stops": r3(b.high), "upper_stops": r3(b.upper), "tones": r3(b.tones), "weight": r3(b.weight), "chart": r3(b.chart), "burnt": r3(b.burnt), "hues": r3(b.hues), "low_key": b.low_key, "unsure": b.unsure, "neutral_share": r3(b.neutral_share), "confidence": r3(b.confidence), "tone_span_stops": r3(b.span), "rival": r3(b.rival), "grain_percent": r3(b.grain), "cast_mired": r3(b.cast[0]), "cast_tint": r3(b.cast[1])}});
         // why it is left as it is; what would look usual, where that is suggested
         if more.is_some() {
             r["evidence"]["wanted_stops"] = json!(r3(b.wanted));
@@ -535,7 +543,7 @@ pub(crate) fn match_grade(app: &App, ctx: &Ctx, a: &Args, seq: &SequenceRef) -> 
         let c = seq.clip(*id).unwrap();
         if let (Some(want), Some(img)) = (&numbers, &reference) {
             let (v, before, after) = match_look::solve(app, seq, c, &space, want, k, by_palette)?;
-            let mut o = json!({"clip": cid(*id), "distance_before": r3(before.apart(want) as f32), "distance_after": r3(after.apart(want) as f32), "exposure": r3(v[0]), "temp": r3(v[1]), "tint": r3(v[2]), "contrast": r3(v[3]), "saturation": r3(v[4])});
+            let mut o = json!({"clip": cid(*id), "distance_before": r3(before.apart(want) as f32), "distance_after": r3(after.apart(want) as f32), "exposure": r3(v[0]), "temp": r3(v[1]), "tint": r3(v[2]), "contrast": said("contrast", v[3]), "saturation": said("saturation", v[4])});
             let curves = if by_palette {
                 let (q, bands, was, is) = match_look::palette(app, seq, c, &space, &v, img, k)?;
                 o["palette"] = json!({"families": bands, "distance_before": r3(was as f32), "distance_after": r3(is as f32), "hue_hue": q.hue_hue, "hue_sat": q.hue_sat, "hue_lum": q.hue_lum});
@@ -557,7 +565,7 @@ pub(crate) fn match_grade(app: &App, ctx: &Ctx, a: &Args, seq: &SequenceRef) -> 
                 + (a.saturation_mean - b.saturation_mean).powi(2) * 0.25)
                 .sqrt()
         };
-        report.push(json!({"clip": cid(*id), "distance_before": r3(d(&before)), "distance_after": r3(d(&after)), "exposure": r3(v[0]), "temp": r3(v[1]), "tint": r3(v[2]), "contrast": r3(v[3]), "saturation": r3(v[4])}));
+        report.push(json!({"clip": cid(*id), "distance_before": r3(d(&before)), "distance_after": r3(d(&after)), "exposure": r3(v[0]), "temp": r3(v[1]), "tint": r3(v[2]), "contrast": said("contrast", v[3]), "saturation": said("saturation", v[4])}));
     }
     super::leaves::without_luts(&app.begun(), seq.clip(rid).into_iter().chain(sets.iter().filter_map(|s| seq.clip(s.0))), "was matched");
     let mut left = bound::Left::default();

@@ -1,5 +1,5 @@
 {
-  "recipe": 1, "id": "beat_montage", "version": "1.0", "author": "Pounce",
+  "recipe": 2, "id": "beat_montage", "version": "1.0", "author": "Pounce",
   "name": {"en": "Montage to music", "zh": "音乐卡点混剪"},
   "about": {"en": "Cuts the footage to the beats of a piece of music, balances every shot and judges the result.", "zh": "按音乐节拍把素材剪成片，逐镜头平衡曝光与白平衡，并按可测指标评判。"},
   "params": [

@@ -60,6 +60,26 @@ pub const STRINGS: &[Entry] = &[
     ("capture.none", "Choose what is recorded", "请选择录制内容"),
     ("capture.done", "Recorded: {n} files in Recordings", "已录制：Recordings 中有 {n} 个文件"),
     ("capture.lost", "Not recorded: {why}", "未录制：{why}"),
+    ("capture.timecode", "Timecode", "时间码"),
+    ("capture.clock", "Clock", "实际时间"),
+    ("livegrade.one", "Tick one camera or capture stick above", "请在上方勾选一个摄像头或采集卡"),
+    ("livegrade.heard", "Heard input", "监听输入"),
+    ("livegrade.none", "None", "无"),
+    ("livegrade.on", "Live grade: {name} · {time}", "实时调色：{name} · {time}"),
+    ("livegrade.freeze", "Freeze", "定格"),
+    ("livegrade.snapshot", "Snapshot", "快照"),
+    ("livegrade.end", "End", "结束"),
+    ("farm.title", "Rendering for other Macs", "为其他 Mac 渲染"),
+    ("farm.off", "Switch on Rendering for other Macs and choose its shared folder to see its jobs", "开启“为其他 Mac 渲染”并选择共享文件夹后即可查看其任务"),
+    ("farm.none", "No jobs in the shared folder", "共享文件夹中没有任务"),
+    ("farm.waiting", "Waiting", "等待中"),
+    ("farm.rendering", "{by}: {n} %", "{by}：{n}%"),
+    ("farm.done", "Done", "已完成"),
+    ("farm.failed", "Failed", "失败"),
+    ("farm.cancelled", "Cancelled", "已取消"),
+    ("farm.many", "A file of it has more than one name (a hard link): its other name may be a file of this Mac", "其中有文件具有多个名称（硬链接）：另一个名称可能指向这台 Mac 上的文件"),
+    ("farm.allow", "Allow", "允许"),
+    ("farm.allow_why", "This Mac reads its files of more than one name for this job, and tries it again", "这台 Mac 将为此任务读取具有多个名称的文件，并重试该任务"),
     ("link.long", "A link asked for {name}, which is too long to be shown here: run it yourself", "链接请求运行 {name}，内容过长，无法在此显示：请自行运行"),
     ("link.title", "A link asks Pounce to do this", "一个链接要求 Pounce 执行此操作"),
     ("link.do", "Allow", "允许"),
@@ -101,27 +121,35 @@ pub struct Outside {
     told: Vec<String>,
     /// When links were refused.
     link_no: Vec<Instant>,
+    /// The time code of the first frame of a recording as it is typed, and as the command took it; empty: the clock.
+    timecode: String,
+    timecode_ok: String,
+    /// The input that a live grade hears (an identifier of `capture op=devices` microphones); empty: none.
+    heard: String,
     /// What the person had typed and chosen here before an agent operated the window.
     before: Option<Drafts>,
+    /// Jobs of the shared folder that this Mac renders for (`deliver op=nodes`), and when they were asked for.
+    farm: Value,
+    farm_seen: Option<Instant>,
 }
 /// How long no link is asked about after two were refused.
 const LINK_REST: std::time::Duration = std::time::Duration::from_secs(60);
 /// What is typed and chosen here, and becomes something by the person's next press: a script in the console, the code and the rights of a device, what is recorded.
-type Drafts = (String, bool, bool, usize, String, String, std::collections::BTreeSet<String>, bool);
+type Drafts = ((String, bool, bool, usize, String, String, std::collections::BTreeSet<String>, bool), (String, String));
 impl Outside {
     fn drafts(&self) -> Drafts {
-        (self.code.clone(), self.edit, self.more, self.lang, self.text.clone(), self.name.clone(), self.chosen.clone(), self.onto)
+        ((self.code.clone(), self.edit, self.more, self.lang, self.text.clone(), self.name.clone(), self.chosen.clone(), self.onto), (self.timecode.clone(), self.heard.clone()))
     }
     /// What an agent has put here is gone with the person's next key or press (`Ui::hand_ends`), also what it has taken over itself.
     pub fn by_hand(&mut self, hand: bool, ends: bool) {
         match self.before.take_if(|_| ends) {
-            Some(d) => (self.code, self.edit, self.more, self.lang, self.text, self.name, self.chosen, self.onto) = d,
+            Some(d) => ((self.code, self.edit, self.more, self.lang, self.text, self.name, self.chosen, self.onto), (self.timecode, self.heard)) = d,
             None if hand && self.before.is_none() => self.before = Some(self.drafts()),
             None => {}
         }
     }
 }
-fn ask(s: &Session, ui: &Ui, tool: &'static str, args: Value) {
+pub(crate) fn ask(s: &Session, ui: &Ui, tool: &'static str, args: Value) {
     let (app, here, wake, done) = (s.app.clone(), s.app.here(), ui.waker(), s.win.outside.done.clone());
     let lines = s.win.outside.lines.clone();
     sys::spawn("pounce.outside", sys::Qos::UserInitiated, move || {
@@ -165,6 +193,7 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
         s.win.outside.log_seen = log.last().map_or(seen, |l| l.n)
     }
     ui.cmds.set_on("capture.record", recording(s));
+    ui.cmds.set_on(LIVE, live_grading(s));
     // a device that waits to be paired is not overlooked
     if s.win.outside.stale.swap(false, std::sync::atomic::Ordering::AcqRel) {
         if s.app.doors.open(Door::Remote) {
@@ -199,7 +228,9 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
                 if s.win.outside.capture != o {
                     let was = s.win.outside.capture["phase"].as_str().unwrap_or("idle").to_string();
                     if was != "idle" && o["phase"] == "idle" {
-                        if let Some(e) = o["error"].as_str().filter(|e| !e.is_empty()) {
+                        // (what is kept is said with what there is of it)
+                        let none = o["made"].as_array().is_none_or(Vec::is_empty);
+                        if let Some(e) = o["error"].as_str().filter(|e| !e.is_empty() && none) {
                             s.refused(ui, "capture", None, e)
                         }
                     }
@@ -210,6 +241,12 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
                     ui.relayout()
                 }
             }
+            // the input that the person named is heard as soon as the camera is
+            ("capture", "live_grade", Ok(_)) if a["action"] == "start" && !s.win.outside.heard.is_empty() => {
+                ask(s, ui, "capture", json!({"op": "live_grade", "action": "hear", "device": s.win.outside.heard}));
+                ui.relayout()
+            }
+            ("capture", "live_grade", Ok(_)) => ui.relayout(),
             ("capture", "stop", Ok(o)) => {
                 recorded(s, ui, &o);
                 s.win.outside.capture_seen = None;
@@ -235,7 +272,19 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
                 drop(l);
                 ui.relayout()
             }
-            (tool, _, Err(e)) if op == "state" || op == "list" => logw!("outside", "{tool}: {e}"),
+            ("deliver", "nodes" | "retry", Ok(o)) => {
+                if s.win.outside.farm != o {
+                    s.win.outside.farm = o;
+                    ui.relayout()
+                }
+            }
+            // (allowed: it is tried again at once)
+            ("deliver", "node_add", Ok(_)) => {
+                if let Some(id) = a["allow"][0].as_str() {
+                    ask(s, ui, "deliver", json!({"op": "retry", "id": id, "folder": s.prefs.render_folder}))
+                }
+            }
+            (tool, _, Err(e)) if op == "state" || op == "list" || op == "nodes" => logw!("outside", "{tool}: {e}"),
             (tool, _, Err(e)) => s.refused(ui, tool, None, &e),
             (_, "approve", Ok(o)) => {
                 s.win.outside.code.clear();
@@ -304,6 +353,7 @@ pub fn link(s: &mut Session, ui: &mut Ui, url: &str) {
     }
     s.win.ask.push_back(Ask {
         key: "link",
+        secret: String::new(),
         title: tr("link.title").text.into(),
         body,
         safe: tr("ui.cancel").text.into(),
@@ -319,13 +369,65 @@ pub fn link(s: &mut Session, ui: &mut Ui, url: &str) {
     });
     ui.relayout()
 }
-fn line(ui: &mut Ui, key: &str, text: &str, c: Color) {
+pub(crate) fn line(ui: &mut Ui, key: &str, text: &str, c: Color) {
     let w = ui.avail().w - 20.0;
     let h = ui.draw.text.wrap(text, T11, w).height;
     let r = ui.alloc_fill(h + 6.0);
     let r = rect(r.x + 10.0, r.y + 3.0, w, h);
     Label::new(text).wrap(0).color(c).at(r).show(ui);
     ui.node(pn_ui::prelude::Id::NONE, key, r, Role::Text, text, |_| {});
+}
+/// Jobs of the shared folder that this Mac renders for, with their state; one that a file of more than one name stopped has Allow beside it, which only
+/// the person's hand presses (as `deliver op=node_add allow` is the person's alone).
+fn farm(ui: &mut Ui, s: &mut Session) {
+    let t = ui.theme;
+    if !Section::new(tr("farm.title")).addr("app/farm").persist("app/farm").closed(true).show(ui).open {
+        s.win.outside.farm_seen = None;
+        return;
+    }
+    let dir = s.prefs.render_folder.clone();
+    if !s.prefs.render_nodes || dir.is_empty() {
+        line(ui, "farm.off", tr("farm.off").text, t.text_3);
+        return ui.space(6.0);
+    }
+    if due(&mut s.win.outside.farm_seen) {
+        ask(s, ui, "deliver", json!({"op": "nodes", "folder": dir}))
+    }
+    let jobs: Vec<Value> = s.win.outside.farm["jobs"].as_array().cloned().unwrap_or_default();
+    if jobs.is_empty() {
+        line(ui, "farm.none", tr("farm.none").text, t.text_3)
+    }
+    for j in &jobs {
+        let (id, name) = (j["id"].as_str().unwrap_or("").to_string(), j["name"].as_str().unwrap_or("").to_string());
+        let state = match j["state"].as_str().unwrap_or("") {
+            "waiting" => tr("farm.waiting").text.to_string(),
+            "rendering" => trf("farm.rendering", &[("by", j["by"].as_str().unwrap_or("")), ("n", &format!("{:.0}", j["progress"].as_f64().unwrap_or(0.0) * 100.0))]),
+            "done" => tr("farm.done").text.to_string(),
+            "failed" => tr("farm.failed").text.to_string(),
+            _ => tr("farm.cancelled").text.to_string(),
+        };
+        ui.scope(("farm", &*id), |ui| {
+            let r = ui.alloc_fill(26.0);
+            let mut b = rect(r.x + 10.0, r.y, r.w - 16.0, r.h);
+            if j["allow"] == true {
+                let x = b.cut_r(80.0);
+                let o = Button::new(Caption::keyed("allow", tr("farm.allow").text)).small().at(rect(x.x, x.y + 3.0, x.w, 20.0)).show(ui);
+                ui.tooltip(&o, tr("farm.allow").text, None, Some(tr("farm.allow_why").text));
+                if o.clicked && !s.driven {
+                    ask(s, ui, "deliver", json!({"op": "node_add", "allow": [id]}))
+                }
+            }
+            let ink = if j["state"] == "failed" { t.warn } else { t.text_1 };
+            ui.draw.text_elided(b, &format!("{name} · {state}"), T11, ink, Align::Left, Elide::Middle);
+            ui.node(pn_ui::prelude::Id::NONE, "row", r, Role::Row, &name, |n| {
+                n.value(state.clone());
+            });
+            if j["allow"] == true {
+                line(ui, "why", tr("farm.many").text, t.text_2)
+            }
+        });
+    }
+    ui.space(6.0);
 }
 fn due(t: &mut Option<Instant>) -> bool {
     let go = t.is_none_or(|t| t.elapsed().as_secs_f32() > 2.0);
@@ -347,6 +449,7 @@ pub fn sections(ui: &mut Ui, s: &mut Session) {
     if !held(Door::Scripts) {
         scripts(ui, s)
     }
+    farm(ui, s);
     // what somebody has switched on before is not gone without a word
     let set: Vec<Door> = s.prefs.doors().into_iter().filter(|d| HELD.contains(d) && held(*d)).collect();
     if !set.is_empty() && Section::new(tr("held.title")).addr("app/held").persist("app/held").show(ui).open {
@@ -368,6 +471,9 @@ fn recorded(s: &mut Session, ui: &mut Ui, o: &Value) {
         return;
     }
     s.toast(ui, Toast::new(ToastKind::Ok, trf("capture.done", &[("n", &made.len().to_string())])));
+    if let Some(e) = o["error"].as_str().filter(|e| !e.is_empty()) {
+        s.refused(ui, "capture", None, e)
+    }
     for l in o["lost"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         let why = crate::said::error(l).unwrap_or_else(|| l.to_string());
         s.toast(ui, Toast::new(ToastKind::Warn, trf("capture.lost", &[("why", &why)])))
@@ -377,8 +483,44 @@ fn recorded(s: &mut Session, ui: &mut Ui, o: &Value) {
 fn sources(o: &Outside) -> Vec<String> {
     o.chosen.iter().cloned().collect()
 }
+/// The command of a live grade: a camera or a capture stick is graded as a clip while it goes on (`capture op=live_grade`).
+pub const LIVE: &str = "capture.liveGrade";
+/// A camera is graded live at this moment.
+pub fn live_grading(s: &Session) -> bool {
+    s.app.engine.live_in.status().is_some()
+}
+/// The camera or the capture stick that is ticked, when it is one.
+fn one_camera(o: &Outside) -> Option<String> {
+    let mut v = o.chosen.iter().filter(|x| x.starts_with("camera:"));
+    match (v.next(), v.next()) {
+        (Some(c), None) => Some(c.clone()),
+        _ => None,
+    }
+}
+/// Begins a live grade of the camera that is ticked, or ends the one that goes on. (The person's hand alone.)
+fn live_grade(s: &mut Session, ui: &mut Ui) {
+    if s.driven {
+        return ui.held_back("only the person at this Mac grades a camera live, in the window");
+    }
+    if live_grading(s) {
+        return ask(s, ui, "capture", json!({"op": "live_grade", "action": "stop"}));
+    }
+    match one_camera(&s.win.outside).filter(|_| s.app.doors.open(Door::Capture)) {
+        Some(c) => ask(s, ui, "capture", json!({"op": "live_grade", "action": "start", "source": c})),
+        None => {
+            ui.persist.set_bool("section/app/capture", true);
+            crate::bars::show_setting(s, ui, "capture");
+            let key = if s.app.doors.open(Door::Capture) { "livegrade.one" } else { "capture.off" };
+            s.toast(ui, Toast::new(ToastKind::Info, tr(key).text));
+        }
+    }
+}
 /// The command: begins with what is chosen, or ends. (The person's hand alone.)
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
+    if id == LIVE {
+        live_grade(s, ui);
+        return true;
+    }
     if id != "capture.record" {
         return false;
     }
@@ -400,12 +542,22 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
     begin(s, ui);
     true
 }
+/// The rate of a recording: that of the timeline where a camera has it.
+fn rate(s: &Session) -> f64 {
+    s.seq().map(|q| q.rate).filter(|r| pn_engine::capture::RATES.iter().any(|x| pn_base::FrameRate::new(x.0, x.1) == *r)).map_or(30.0, |r| r.fps())
+}
 fn begin(s: &mut Session, ui: &mut Ui) {
-    let o = &s.win.outside;
-    let rate = s.seq().map(|q| q.rate).filter(|r| pn_engine::capture::RATES.iter().any(|x| pn_base::FrameRate::new(x.0, x.1) == *r)).map_or(30.0, |r| r.fps());
-    let a = json!({"op": "record", "sources": sources(o), "to": if o.onto { "timeline" } else { "bin" }, "rate": rate});
+    let a = record_args(&s.win.outside, rate(s));
     s.win.outside.capture_seen = None;
     ask(s, ui, "capture", a)
+}
+/// What a recording is begun with: what is ticked, where it goes, the rate, and the time code of its first frame that the command took when it was typed.
+fn record_args(o: &Outside, rate: f64) -> Value {
+    let mut a = json!({"op": "record", "sources": sources(o), "to": if o.onto { "timeline" } else { "bin" }, "rate": rate});
+    if !o.timecode_ok.is_empty() {
+        a["timecode"] = json!(o.timecode_ok)
+    }
+    a
 }
 fn capture(ui: &mut Ui, s: &mut Session) {
     let t = ui.theme;
@@ -416,6 +568,9 @@ fn capture(ui: &mut Ui, s: &mut Session) {
     if !s.app.doors.open(Door::Capture) {
         line(ui, "capture.off", tr("capture.off").text, t.text_3);
         return ui.space(6.0);
+    }
+    if live_grading(s) {
+        live_on(ui, s)
     }
     if recording(s) {
         if due(&mut s.win.outside.capture_seen) {
@@ -465,6 +620,7 @@ fn capture(ui: &mut Ui, s: &mut Session) {
         ui.space(10.0);
         Checkbox::new(tr("capture.to")).show(ui, &mut s.win.outside.onto);
     });
+    timecode(ui, s);
     for (what, state, key) in [("screen", d["allowed"]["screen"] == true, "capture.ask_screen"), ("camera", d["allowed"]["camera"] == "granted", "capture.ask_camera")] {
         if !state {
             ui.row(26.0, |ui| {
@@ -483,7 +639,89 @@ fn capture(ui: &mut Ui, s: &mut Session) {
             begin(s, ui)
         }
     });
+    if !live_grading(s) {
+        live_off(ui, s)
+    }
     ui.space(6.0);
+}
+/// A name and what goes beside it, in a row of the section.
+fn beside(ui: &mut Ui, name: &str) -> pn_base::Rect {
+    let t = ui.theme;
+    let r = ui.alloc_fill(28.0);
+    ui.draw.text_elided(rect(r.x + 10.0, r.y, 104.0, r.h), name, T11, t.text_2, Align::Left, Elide::End);
+    rect(r.x + 118.0, r.y + 3.0, (r.w - 128.0).max(60.0), 22.0)
+}
+/// The time code of the first frame of what is recorded; empty is the clock. The command says what it takes, when it is typed (a time code that this rate
+/// does not have is refused there, with why), and the field keeps what it took.
+fn timecode(ui: &mut Ui, s: &mut Session) {
+    let at = beside(ui, tr("capture.timecode").text);
+    let mut tc = std::mem::take(&mut s.win.outside.timecode);
+    let f = TextField::new(Caption::keyed("timecode", tr("capture.timecode").text)).placeholder(tr("capture.clock").text).held().at(at).show(ui, &mut tc);
+    s.win.outside.timecode = tc;
+    let typed = s.win.outside.timecode.trim().to_string();
+    if f.cancelled {
+        s.win.outside.timecode = s.win.outside.timecode_ok.clone()
+    } else if f.ended && typed.is_empty() {
+        s.win.outside.timecode_ok.clear()
+    } else if f.ended && typed != s.win.outside.timecode_ok {
+        let a = json!({"op": "record", "dry_run": true, "rate": rate(s), "timecode": typed});
+        if s.run(ui, "capture", a).is_some() {
+            s.win.outside.timecode_ok = typed
+        }
+    }
+}
+/// The heard input and the button that begins a live grade of the camera that is ticked.
+fn live_off(ui: &mut Ui, s: &mut Session) {
+    heard(ui, s, None);
+    let why = one_camera(&s.win.outside).is_none().then(|| tr("livegrade.one").text);
+    let name = ui.cmds.label(LIVE);
+    ui.row(28.0, |ui| {
+        ui.space(10.0);
+        if Button::new(Caption::keyed("live_grade", &name)).icon("wheel").unavailable(why).show(ui).clicked && !s.driven {
+            live_grade(s, ui)
+        }
+    });
+}
+/// Which input a live grade hears: one that the person names, or none. While it goes on (`on`: whether an input is heard), a choice is heard at once, and
+/// what is shown is what is heard.
+fn heard(ui: &mut Ui, s: &mut Session, on: Option<bool>) {
+    let d = &s.win.outside.devices;
+    let mut items = vec![Choice::new("", tr("livegrade.none").text)];
+    let mics: Vec<(String, String)> = d["microphones"].as_array().into_iter().flatten().map(|m| (m["uid"].as_str().unwrap_or("").to_string(), m["name"].as_str().unwrap_or("").to_string())).filter(|m| !m.0.is_empty()).collect();
+    items.extend(mics.iter().map(|m| Choice::new(&m.0, &m.1)));
+    let mut i = items.iter().position(|c| c.key == s.win.outside.heard).filter(|_| on != Some(false)).unwrap_or(0);
+    let at = beside(ui, tr("livegrade.heard").text);
+    if Dropdown::new(Caption::keyed("live_grade.heard", tr("livegrade.heard").text), &items).at(at).show(ui, &mut i).changed {
+        s.win.outside.heard = items[i].key.to_string();
+        if on.is_some() && !s.driven {
+            let a = if s.win.outside.heard.is_empty() { json!({"op": "live_grade", "action": "hear", "on": false}) } else { json!({"op": "live_grade", "action": "hear", "device": s.win.outside.heard}) };
+            ask(s, ui, "capture", a)
+        }
+    }
+}
+/// A live grade that goes on: what it shows, freeze, a snapshot, what it hears, and its end. Its clip is graded on the timeline Live grade like any.
+fn live_on(ui: &mut Ui, s: &mut Session) {
+    let t = ui.theme;
+    let Some(st) = s.app.engine.live_in.status() else { return };
+    let cams = s.win.outside.devices["cameras"].clone();
+    let name = cams.as_array().into_iter().flatten().find(|c| c["id"] == st.source.as_str()).and_then(|c| c["name"].as_str()).unwrap_or(&st.source).to_string();
+    let time = format!("{:02}:{:02}", st.seconds / 60, st.seconds % 60);
+    line(ui, "livegrade.on", &trf("livegrade.on", &[("name", &name), ("time", &time)]), t.accent);
+    ui.row(28.0, |ui| {
+        ui.space(10.0);
+        let mut frozen = st.frozen;
+        if Checkbox::new(Caption::keyed("live_grade.freeze", tr("livegrade.freeze").text)).show(ui, &mut frozen).clicked {
+            ask(s, ui, "capture", json!({"op": "live_grade", "action": "freeze", "on": frozen}))
+        }
+        if Button::new(Caption::keyed("live_grade.snapshot", tr("livegrade.snapshot").text)).ghost().show(ui).clicked {
+            ask(s, ui, "capture", json!({"op": "live_grade", "action": "snapshot"}))
+        }
+        if Button::new(Caption::keyed("live_grade.end", tr("livegrade.end").text)).show(ui).clicked && !s.driven {
+            ask(s, ui, "capture", json!({"op": "live_grade", "action": "stop"}))
+        }
+    });
+    heard(ui, s, Some(st.heard));
+    ui.repaint_after(1.0);
 }
 fn away(ui: &mut Ui, s: &mut Session) {
     let t = ui.theme;
@@ -522,7 +760,8 @@ fn away(ui: &mut Ui, s: &mut Session) {
         let field = ui.alloc_fill(32.0);
         let enter = ui.input.peek_key().is_some_and(|k| k.key == Key::Enter);
         let mut code = std::mem::take(&mut s.win.outside.code);
-        let f = TextField::new(Caption::keyed("pair-code", tr("away.code").text)).placeholder(tr("away.code").text).at(field.inset2(10.0, 5.0)).show(ui, &mut code);
+        // (the code that a device shows pairs it with the person's rights: typed by them, read by nobody else)
+        let f = TextField::new(Caption::keyed("pair-code", tr("away.code").text)).placeholder(tr("away.code").text).secret().at(field.inset2(10.0, 5.0)).show(ui, &mut code);
         let go = f.ended && enter && !code.trim().is_empty();
         s.win.outside.code = code;
         for (key, more) in [("away.edit", false), ("away.more", true)] {
@@ -712,4 +951,19 @@ fn scripts(ui: &mut Ui, s: &mut Session) {
         });
     }
     ui.space(6.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The time code that the field took goes to the recording; what is still typed and was refused does not, nor anything while the field is empty.
+    #[test]
+    fn the_time_code_that_was_taken_goes_to_the_recording() {
+        let mut o = Outside::default();
+        o.chosen.insert("camera:stick".into());
+        assert!(record_args(&o, 25.0).get("timecode").is_none(), "empty: the clock, as the command has it");
+        (o.timecode, o.timecode_ok) = ("01:00:00;00".into(), "01:00:00:00".into());
+        let a = record_args(&o, 25.0);
+        assert_eq!((a["timecode"].as_str(), a["rate"].as_f64(), a["sources"][0].as_str()), (Some("01:00:00:00"), Some(25.0), Some("camera:stick")), "{a}");
+    }
 }

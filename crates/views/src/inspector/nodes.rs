@@ -16,7 +16,7 @@ pub const STRINGS: &[Entry] = &[
     ("nodes.curves", "Curves", "曲线"),
     ("nodes.one_window", "1 window", "1 个窗口"),
     ("nodes.n_windows", "{n} windows", "{n} 个窗口"),
-    ("nodes.open", "Open on the Color page", "在调色页打开"),
+    ("nodes.open", "Open on the Colour page", "在调色页打开"),
     ("nodes.kind.corrector", "Corrector", "校正"),
     ("nodes.kind.parallel", "Parallel mixer", "并行混合"),
     ("nodes.kind.layer", "Layer mixer", "层混合"),

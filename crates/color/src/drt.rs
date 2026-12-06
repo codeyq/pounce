@@ -163,6 +163,11 @@ impl Tonescale {
                 return s.from * d.exp2();
             }
         }
+        self.plain_inv(nits)
+    }
+    /// The inverse of `plain`.
+    pub fn plain_inv(&self, nits: f64) -> f64 {
+        let h = nits.clamp(0.0, self.n * 0.999_999) / 100.0;
         let h = h / (1.0 - self.k * h * h).sqrt();
         let f = 0.5 * (h + (h * (h + 4.0 * self.t1)).sqrt());
         let r = (f / self.m2).powf(1.0 / self.g);
@@ -262,6 +267,33 @@ pub struct DrtParams {
     pub contrast: f64,
     /// ACES 2.0: `to_display` goes to AP1.
     pub aces: Option<Arc<Aces2>>,
+    /// Light above white of a photograph.
+    pub above: Option<Above>,
+}
+/// A photograph on an HDR display is the one that an SDR display shows, to the last colour, up to half of its white. From there on its highlights keep the contrast
+/// that they have at that place instead of being pressed into white: in display code over stops a straight line. So what is nearly white stays at white, and what the
+/// SDR picture has at its white (a lamp, the sun on water, clouds) lies above it. Film (`Tonescale::hdr`) is graded for its display; a photograph is developed for
+/// white, and by that curve a white wall of it would have four times its light.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Above {
+    /// Scene light where it begins, with its display code (gamma 2.4, 1 = white) and what a stop more adds to it.
+    pub from: f64,
+    pub code: f64,
+    pub slope: f64,
+    /// How much of it there is: 0 none, 1 all of it, 2 twice as many stops.
+    pub share: f64,
+}
+/// Times white that a photograph is at most: it is made for a display of 1000 nits.
+pub const ABOVE_MOST: f64 = HLG_PEAK / HDR_WHITE_NITS;
+impl Above {
+    /// How many times as much light there is of scene light `x` as in SDR, where it has `sdr` (1 = white).
+    pub fn gain(&self, x: f64, sdr: f64) -> f64 {
+        if x <= self.from || sdr <= 0.0 {
+            return 1.0;
+        }
+        let l = (self.code + self.slope * (x / self.from).log2()).powf(2.4);
+        (l / sdr).max(1.0).powf(self.share).min(ABOVE_MOST / sdr)
+    }
 }
 /// Where hue is told from: OKLab (B. Ottosson, 2020), of linear light through three cones.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -363,7 +395,7 @@ impl DrtParams {
         let aces = (drt == Drt::Aces2).then(|| Aces2::of(peak, out.gamut));
         let to_display = if aces.is_some() { from.to(Gamut::Ap1) } else { to_display };
         let scale = if hdr { HDR_WHITE_NITS } else { 100.0 };
-        let p = DrtParams { drt, to_display, rgc_scale, ch, green, ts, peak, scale, out, hue, contrast: 1.0, aces };
+        let p = DrtParams { drt, to_display, rgc_scale, ch, green, ts, peak, scale, out, hue, contrast: 1.0, aces, above: None };
         p.white(HDR_WHITE_NITS)
     }
     /// Colours stay in `limit`, which the gamut of the output holds (ACES 2.0 alone: its output transforms are made for one).
@@ -401,6 +433,15 @@ impl DrtParams {
         if let (Some(x), false, true) = (light, is_hdr(self.out), self.ch.adapts) {
             self.ts = self.ts.clip(x);
         }
+        self
+    }
+    /// The rendering of SDR on a PQ display: white at `white` nits, and `share` of the light above it. (`self` is of an SDR output with the gamut of `out`.)
+    pub fn above(mut self, out: ColorSpace, white: f64, share: f64) -> DrtParams {
+        let code = |x: f64| (self.ts.plain(x) / self.ts.n).powf(1.0 / 2.4);
+        let from = self.ts.plain_inv(0.5 * self.ts.n);
+        let slope = (code(from * 1.001) - code(from / 1.001)) / (2.0 * 1.001f64.log2());
+        self.above = Some(Above { from, code: code(from), slope, share });
+        (self.out, self.scale) = (out, white);
         self
     }
     /// linear node RGB -> display linear 0..1 (1 = peak).
@@ -442,12 +483,24 @@ impl DrtParams {
             None => o,
         }
     }
+    /// linear node RGB -> light of the display.
+    pub fn nits(&self, v: [f64; 3]) -> [f64; 3] {
+        let o = self.render(v);
+        let Some(u) = &self.above else { return o.map(|x| x * self.peak) };
+        let d = self.to_display.apply(v);
+        let k = self.scale * u.gain(d[0].max(d[1]).max(d[2]), self.top(d));
+        o.map(|x| x * k)
+    }
+    /// What the brightest channel of display RGB becomes (1 = peak).
+    fn top(&self, d: [f64; 3]) -> f64 {
+        (self.ts.fwd(d[0].max(d[1]).max(d[2])) / self.peak).min(1.0)
+    }
     /// linear node-space RGB -> encoded display RGB.
     pub fn apply(&self, v: [f64; 3]) -> [f64; 3] {
         if self.drt == Drt::None {
             return self.to_display.apply(v).map(|x| self.out.tf.encode(x));
         }
-        let nits = self.render(v).map(|x| x * self.peak);
+        let nits = self.nits(v);
         match self.out.tf {
             Transfer::Pq => nits.map(nits_to_pq),
             Transfer::Hlg => {
@@ -520,6 +573,52 @@ impl Expansion {
         (((self.hdr.ln() * p).exp() - 1.0) / (self.hdr - 1.0)).powf(2.4)
     }
 }
+/// What light means that is shown without being rendered: that of pictures which were made for a display.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Meant {
+    /// Light of a display: 1 is so many nits.
+    Nits(f64),
+    /// SDR whose highlights are stretched to a white of HDR.
+    Stretched(Expansion),
+    /// Light of an HLG signal (1 = its reference white), on this display as the signal says; on one of PQ as on the nominal display.
+    Hlg,
+    /// HDR that SDR shows by BT.2408: made for so many nits, its reference white at that of SDR where `white` nits are it; of HLG or not.
+    InSdr { made: f64, white: f64, hlg: bool },
+}
+/// The reference of `drt_convert` (color.metal), as far as what it shows.
+#[derive(Copy, Clone, Debug)]
+pub struct Converted {
+    pub to_display: Mat3,
+    pub out: ColorSpace,
+    /// Nits of its white (SDR: 100).
+    pub peak: f64,
+    pub light: Meant,
+}
+impl Converted {
+    /// linear RGB -> display linear 0..1 (1 = peak).
+    pub fn render(&self, v: [f64; 3]) -> [f64; 3] {
+        let (l, luma) = (self.to_display.apply(v), self.out.gamut.luma());
+        let nits = match self.light {
+            Meant::Nits(n) => l.map(|x| x * n),
+            Meant::Stretched(x) => {
+                let m = l[0].max(l[1]).max(l[2]);
+                l.map(|c| c * x.white * if m > 0.0 { x.at(m) / m } else { 1.0 })
+            }
+            Meant::Hlg if self.out.tf == Transfer::Hlg => {
+                let e = l.map(|x| x * HLG_WHITE);
+                let y = (e[0] * luma[0] + e[1] * luma[1] + e[2] * luma[2]).max(1e-7);
+                e.map(|x| x * self.peak * y.powf(hlg_gamma(self.peak) - 1.0))
+            }
+            Meant::Hlg => eetf(hlg_light(l, luma), HLG_PEAK, self.peak),
+            Meant::InSdr { made, white, hlg } => {
+                let k = 100.0 / white;
+                let n = if hlg { hlg_light(l, luma) } else { l.map(|x| x * HDR_WHITE_NITS) };
+                eetf(n.map(|x| x.max(0.0) * k), made * k, 100.0)
+            }
+        };
+        nits.map(|n| (n / self.peak).clamp(0.0, 1.0))
+    }
+}
 /// Display nits -> HLG scene light (0..1) through the luminance-based inverse OOTF of BT.2100.
 pub fn hlg_scene(nits: [f64; 3], peak: f64, luma: [f64; 3]) -> [f64; 3] {
     let e = nits.map(|n| n.max(0.0) / peak);
@@ -548,6 +647,36 @@ mod tests {
             }
         }
         assert!((Tonescale::new(1000.0).fwd(0.18) - 14.5).abs() < 0.6);
+    }
+    /// A photograph in HDR is the one of SDR up to half of its white, white paper stays white, what SDR has at its white lies above it, and nothing turns around.
+    #[test]
+    fn photographs_above_white() {
+        let hdr = space("p3d65-pq");
+        for clip in [None, Some(12.5)] {
+            let sdr = DrtParams::new(Drt::Pounce, Gamut::DavinciWide, ColorSpace { tf: Transfer::Gamma24, ..hdr }, 100.0).clip(clip);
+            let (none, all) = (sdr.clone().above(hdr, 203.0, 0.0), sdr.clone().above(hdr, 203.0, 1.0));
+            let of = |p: &DrtParams, v: [f64; 3]| p.apply(v).map(|c| pq_to_nits(c) / 203.0);
+            let (mut last, mut seen) = (0.0, [0.0; 2]);
+            for i in 0..140 {
+                let x = 0.002 * 1.07f64.powi(i);
+                for v in [[x; 3], [x, 0.6 * x, 0.4 * x], [0.3 * x, 0.5 * x, x]] {
+                    let (a, n, h) = (sdr.render(v), of(&none, v), of(&all, v));
+                    let top = a.iter().fold(0.0, |m: f64, c| m.max(*c));
+                    assert!((0..3).all(|c| (a[c] - n[c]).abs() < 1e-4), "{v:?}: {a:?} {n:?}");
+                    assert!(top > 0.5 || (0..3).all(|c| (a[c] - h[c]).abs() < 1e-4), "{v:?}: {a:?} {h:?}");
+                }
+                let (a, h) = (sdr.render([x; 3])[1], of(&all, [x; 3])[1]);
+                assert!(h >= last && h >= a - 1e-6, "{x}: {h} after {last}");
+                last = h;
+                for (s, at) in seen.iter_mut().zip([0.85, 0.99]) {
+                    if a < at {
+                        *s = h
+                    }
+                }
+            }
+            println!("clips at {clip:?}: what SDR has at 0.85 and 0.99 of white is at {:.2} and {:.2}, the most {last:.2}", seen[0], seen[1]);
+            assert!(seen[0] < 1.1 && seen[1] > 1.2 && last > 1.5, "{seen:?} {last}");
+        }
     }
     #[test]
     fn neutral_and_monotone() {

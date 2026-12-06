@@ -374,7 +374,7 @@ impl Intra {
     fn plain(&self, kind: &plain::Kind, i: i64, sample: u32, d: &[u8]) -> Result<(VideoFrame, Option<Fault>)> {
         let run = &self.t.runs[self.t.run_of(sample)];
         let (w, h) = run.proto.coded;
-        let pb = kind.picture(d, w, h).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {}: {e:#}", self.t.path.display()))))?;
+        let pb = kind.picture(d, w, h, self.t.desc.tags.full_range).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("frame {i} of {}: {e:#}", self.t.path.display()))))?;
         let mut f = run.proto.frame(pb.freeze(), i, self.t.pts(i), self.t.dur(i))?;
         if kind.format() != b"BGRA" {
             f.color.full_range = self.t.desc.tags.full_range;
@@ -430,6 +430,8 @@ impl Pictures for Intra {
         let wrong = |e: pn_dnx::Error| anyhow!(MediaError::new(fault(&e), format!("frame {i} of {}: {e}", self.t.path.display())));
         let x = pn_dnx::info(d.bytes()).map_err(wrong)?;
         let code: &[u8; 4] = match (x.chroma, x.bits) {
+            (pn_dnx::Chroma::C420, 8) => b"420v",
+            (pn_dnx::Chroma::C420, _) => b"x420",
             (pn_dnx::Chroma::C422, 8) => b"422v",
             (pn_dnx::Chroma::C422, _) => b"sv22",
             (_, 8) => b"444v",

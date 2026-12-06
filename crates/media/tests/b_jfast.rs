@@ -17,7 +17,7 @@ fn cpu() -> f64 {
 }
 /// Pictures of a clip at a size, as 16-bit Y'CbCr 4:4:4 of full range.
 fn pictures(clip: &Path, w: u32, h: u32, n: usize) -> Vec<PixelBuffer> {
-    let o = std::process::Command::new("ffmpeg")
+    let o = std::process::Command::new("ffmpeg").args(["-timelimit", "600"])
         .args(["-v", "error", "-i"])
         .arg(clip)
         .args([

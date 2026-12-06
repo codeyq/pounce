@@ -56,7 +56,7 @@ impl Kit {
     /// waiting, held, queued, running, paused, done, failed, cancelled, gone.
     fn state(&self, j: &str) -> String {
         match self.call("job", json!({"op": "get", "job": j})) {
-            Ok(o) if o["held"] == true && o["state"] == "waiting" => "held".into(),
+            Ok(o) if o["enabled"] == false && o["state"] == "waiting" => "held".into(),
             Ok(o) if o["paused"] == true && matches!(o["state"].as_str(), Some("running" | "queued")) => "paused".into(),
             Ok(o) => o["state"].as_str().unwrap().into(),
             Err(_) => "gone".into(),
@@ -108,7 +108,7 @@ fn jobs_run_in_the_order_of_the_queue() {
     assert!(["a", "b", "c", "d", "e"].iter().all(|n| k.state(&of(n)) == "queued"));
     // e to the front of all, b held, d away
     k.run("render", json!({"op": "move", "job": of("e"), "index": 0}));
-    k.run("render", json!({"op": "set", "job": of("b"), "held": true}));
+    k.run("render", json!({"op": "set", "job": of("b"), "enabled": false}));
     k.run("render", json!({"op": "cancel", "job": of("d")}));
     assert_eq!((k.index(&of("e")), k.state(&of("d")).as_str()), (0, "cancelled"));
     assert!(k.order(&["a", "b", "c", "d", "e"]).is_empty(), "nothing has begun");
@@ -117,7 +117,7 @@ fn jobs_run_in_the_order_of_the_queue() {
     assert_eq!(k.order(&["a", "b", "c", "d", "e"]), ["e", "a", "c"]);
     assert_eq!((k.began("b"), k.began("d")), (None, None));
     // not held any more, it runs without being started again
-    k.run("render", json!({"op": "set", "job": of("b"), "held": false}));
+    k.run("render", json!({"op": "set", "job": of("b"), "enabled": true}));
     k.until("the held one", || k.state(&of("b")) == "done");
     // again: what was cancelled, and what is done when it may replace its files
     k.run("render", json!({"op": "start", "job": of("d")}));
@@ -144,7 +144,7 @@ fn in_state(k: &Kit, state: &str) -> String {
         "waiting" => k.job("it", "Short", false),
         "held" => {
             let j = k.job("it", "Short", false);
-            k.run("render", json!({"op": "set", "job": j, "held": true}));
+            k.run("render", json!({"op": "set", "job": j, "enabled": false}));
             j
         }
         "queued" => {
@@ -197,7 +197,7 @@ fn every_operation_in_every_state() {
     const TABLE: [(&str, [&str; 8]); 8] = [
         // it begins at once; "hold" of a held one releases it; nothing is left of one that is removed before it was started
         ("waiting", ["running", NOT, NOT, NOT, "held", "waiting", "waiting", "gone"]),
-        ("held", ["!it is held", NOT, NOT, NOT, "waiting", "held", "held", "gone"]),
+        ("held", ["!it is disabled", NOT, NOT, NOT, "waiting", "held", "held", "gone"]),
         ("queued", ["!waits in the queue already", "paused", "queued", "cancelled", "queued", "queued", "queued", "cancelled"]),
         ("running", ["!is being rendered already", "paused", "running", "cancelled", "!cancel it to change it", "running", "running", "cancelled"]),
         ("paused", ["!is being rendered already", "paused", "running", "cancelled", "!cancel it to change it", "paused", "paused", "cancelled"]),
@@ -215,7 +215,7 @@ fn every_operation_in_every_state() {
             let other = k.job("other", "Short", false);
             let n = k.app.project().queue.len() as i64;
             let r = k.call("render", match *op {
-                "hold" => json!({"op": "set", "job": j, "held": state != "held"}),
+                "hold" => json!({"op": "set", "job": j, "enabled": state == "held"}),
                 "move" => json!({"op": "move", "job": other, "index": 0}),
                 "remove" => json!({"op": "remove", "jobs": [j]}),
                 op => json!({"op": op, "job": j}),

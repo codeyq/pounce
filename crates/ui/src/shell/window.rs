@@ -538,6 +538,7 @@ pub(super) fn perform(r: Request) {
         Request::DragFiles(f) => {
             with_view(g(|s| s.pointer_win.get()), |v| v.start_file_drag(&f));
         }
+        Request::Print(f) => super::plat::print(&f),
         Request::FullScreen(id) => {
             if let Some(w) = ns_window_of(id) {
                 w.toggleFullScreen(None);

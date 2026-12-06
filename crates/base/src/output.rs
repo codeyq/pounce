@@ -163,6 +163,13 @@ impl Output {
         }
     }
     pub fn write_all_at(&self, d: &[u8], at: u64) -> io::Result<()> {
+        self.put(d, at).inspect_err(|e| {
+            if matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded) {
+                tell_full(self.path())
+            }
+        })
+    }
+    fn put(&self, d: &[u8], at: u64) -> io::Result<()> {
         self.room(d.len())?;
         self.settled.store(false, Relaxed);
         if fault::any() {
@@ -180,6 +187,10 @@ impl Output {
     }
     pub fn set_len(&self, n: u64) -> io::Result<()> {
         self.settled.store(false, Relaxed);
+        if let Some(left) = &self.full {
+            // (what is cut off is room again)
+            left.fetch_add(self.f.metadata()?.len().saturating_sub(n), AcqRel);
+        }
         self.f.set_len(n)
     }
     /// Flush to disk and take the name. Returns the name that was taken: what is complete is hours of work and is kept under another name
@@ -588,6 +599,21 @@ fn sweep(dir: &Path) {
             }
         }
     }
+}
+type Told = Box<dyn Fn(&Path) -> bool + Send>;
+static TOLD: Mutex<Vec<Told>> = Mutex::new(vec![]);
+/// `f` is told, by whoever writes, of a file for which there was no room, until it answers no.
+pub fn on_full(f: impl Fn(&Path) -> bool + Send + 'static) {
+    TOLD.lock().unwrap_or_else(|e| e.into_inner()).push(Box::new(f))
+}
+#[cold]
+fn tell_full(p: &Path) {
+    TOLD.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| f(p))
+}
+/// Bytes that can be written where `p` is, or is to be.
+pub fn room(p: &Path) -> Option<u64> {
+    let left = full_for(p).map(|l| l.load(Acquire));
+    [left, sys::free_space(p)].into_iter().flatten().min()
 }
 type Full = Mutex<Vec<(PathBuf, Arc<AtomicU64>)>>;
 fn fulls() -> &'static Full {

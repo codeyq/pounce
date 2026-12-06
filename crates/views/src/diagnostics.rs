@@ -215,7 +215,7 @@ fn part(ui: &mut Ui, r: Rect, what: Shown, read: &Read, off: &mut HashSet<&'stat
             let mut c = r;
             let check = c.cut_l(26.0);
             let o = ui.press_row("diagnostics", c, id);
-            ui.row_fill(c, on, o.hovered, false);
+            let lit = ui.row_fill(c, on, o.hovered, false);
             let mut wanted = !off.contains(x.id);
             let name = tr(NAMES[i]).text;
             if Toggle::new(Caption::keyed(&format!("in.{}", x.id), name))
@@ -232,8 +232,8 @@ fn part(ui: &mut Ui, r: Rect, what: Shown, read: &Read, off: &mut HashSet<&'stat
             }
             let n = x.items.to_string();
             let w = ui.draw.text.width(&n, N10).ceil();
-            ui.draw.text_in(rect(c.r() - w - 6.0, c.y, w, c.h), &n, N10, t.text_3, Align::Right);
-            let ink = if wanted { t.text_1 } else { t.text_3 };
+            ui.draw.text_in(rect(c.r() - w - 6.0, c.y, w, c.h), &n, N10, t.promote_if(t.text_3, lit), Align::Right);
+            let ink = t.promote_if(if wanted { t.text_1 } else { t.text_3 }, lit);
             ui.draw.text_elided(rect(c.x + 6.0, c.y, c.w - w - 18.0, c.h), name, T11.weight(600), ink, Align::Left, Elide::End);
             ui.node(id, x.id, c, Role::Row, name, |nd| {
                 nd.value(n.clone()).flag(Flags::SELECTED, on);

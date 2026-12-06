@@ -6,7 +6,6 @@ use pn_base::sys;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
 
 #[derive(Default)]
 struct Mix(u64);
@@ -36,15 +35,29 @@ struct Node {
     key: Key,
     frame: FrameRef,
     bytes: u64,
-    /// Camera RAW, developed.
-    photo: bool,
+    /// Of camera RAW.
+    photo: Option<Photo>,
     prev: u32,
     next: u32,
 }
-/// Developed photos have this part of the budget: some hundreds that were looked at are no reason to hold them all.
-const PHOTOS: u64 = 4;
+/// Developed photos have this part of the budget (about seventeen of 60 megapixels at the size of a viewer, where there are 48 GB: 0.86 GB of 12; with 16 GB
+/// 0.29 GB): going back to those that were looked at a moment ago costs nothing, and some hundreds that were looked at are no reason to hold them all.
+const PHOTOS: u64 = 14;
+/// One developed larger than a viewer ever shows a photo whole (a 5K display at twice its points is 118 MB), or than a third of that part, is one of these many
+/// that are kept beside it: those seen at 100 % would push out all of those at the size of a viewer.
+const WHOLE: usize = 2;
+const LARGER: u64 = 128 << 20;
+/// So many of those that stand in for one are kept: nobody needs them when it is developed, and they are there again in no time.
+const STAND_INS: usize = 6;
 /// So many are kept, however large they are: the one that is looked at, and those beside it.
 const FEW: usize = 4;
+/// A picture of camera RAW.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Photo {
+    Developed,
+    /// What its camera made of it, until it is developed.
+    StandsIn,
+}
 struct Window {
     src: u32,
     stream: u64,
@@ -62,8 +75,8 @@ struct Inner {
     budget: u64,
     /// What decoders keep for themselves (`lines`): it is of the same budget.
     beside: u64,
+    /// `pressure::level`: the budget is halved so often.
     pressure: u8,
-    checked: Option<Instant>,
     windows: Vec<Window>,
     stats: Stats,
 }
@@ -74,23 +87,6 @@ pub fn cache() -> &'static Cache {
 }
 pub fn default_budget() -> u64 {
     (sys::physical_memory() / 4).min(12 << 30)
-}
-/// 0 normal, 1 warning, 2 critical.
-fn memory_pressure() -> u8 {
-    let (mut v, mut n) = (0i32, 4usize);
-    // SAFETY: integer sysctl read into a 4-byte buffer.
-    let r = unsafe {
-        libc::sysctlbyname(c"kern.memorystatus_vm_pressure_level".as_ptr(), (&raw mut v).cast(), &mut n, std::ptr::null_mut(), 0)
-    };
-    if r != 0 {
-        0
-    } else if v >= 4 {
-        2
-    } else if v >= 2 {
-        1
-    } else {
-        0
-    }
 }
 impl Inner {
     fn unlink(&mut self, i: u32) {
@@ -154,13 +150,6 @@ impl Inner {
             self.stats.evicted += 1;
         }
     }
-    fn poll_pressure(&mut self) {
-        if self.checked.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
-            return;
-        }
-        self.checked = Some(Instant::now());
-        self.pressure = memory_pressure();
-    }
 }
 impl Cache {
     fn new() -> Cache {
@@ -173,8 +162,7 @@ impl Cache {
             bytes: 0,
             budget: default_budget(),
             beside: 0,
-            pressure: 0,
-            checked: None,
+            pressure: crate::pressure::level(),
             windows: vec![],
             stats: Stats::default(),
         }))
@@ -232,7 +220,6 @@ impl Cache {
         {
             let mut g = self.0.lock();
             g.stats.decoded += 1;
-            g.poll_pressure();
             if let Some(i) = g.map.get(&(src, idx)).copied() {
                 out.push(g.remove(i))
             }
@@ -240,7 +227,7 @@ impl Cache {
                 g.nodes.push(None);
                 g.nodes.len() as u32 - 1
             });
-            g.nodes[i as usize] = Some(Node { key: (src, idx), frame, bytes, photo: false, prev: NIL, next: NIL });
+            g.nodes[i as usize] = Some(Node { key: (src, idx), frame, bytes, photo: None, prev: NIL, next: NIL });
             g.map.insert((src, idx), i);
             g.bytes += bytes;
             g.push_front(i);
@@ -248,24 +235,30 @@ impl Cache {
         }
         drop(out);
     }
-    /// A developed photo; those that nobody looked at for longest go.
-    pub fn insert_photo(&self, src: u32, idx: i64, frame: FrameRef) {
+    /// A picture of camera RAW; those that nobody looked at for longest go.
+    pub fn insert_photo(&self, src: u32, idx: i64, frame: FrameRef, kind: Photo) {
         self.insert(src, idx, frame);
         let mut out = vec![];
         {
             let mut g = self.0.lock();
             if let Some(i) = g.map.get(&(src, idx)).copied() {
-                g.nodes[i as usize].as_mut().unwrap().photo = true
+                g.nodes[i as usize].as_mut().unwrap().photo = Some(kind)
             }
             let most = g.limit() / PHOTOS;
-            let (mut at, mut bytes, mut n) = (g.head, 0, 0);
+            let (mut at, mut bytes, mut n, mut whole) = (g.head, 0, 0, 0);
             while at != NIL {
                 let x = g.nodes[at as usize].as_ref().unwrap();
                 let (i, next) = (at, x.next);
-                if x.photo {
-                    bytes += x.bytes;
-                    n += 1;
-                    if bytes > most && n > FEW {
+                if x.photo == Some(kind) {
+                    let gone = if kind == Photo::Developed && x.bytes > (most / 3).min(LARGER) {
+                        whole += 1;
+                        whole > WHOLE
+                    } else {
+                        bytes += x.bytes;
+                        n += 1;
+                        if kind == Photo::StandsIn { n > STAND_INS } else { bytes > most && n > FEW }
+                    };
+                    if gone {
                         out.push(g.remove(i))
                     }
                 }
@@ -335,7 +328,6 @@ impl Cache {
     /// How much decoders may keep for themselves, all together: a quarter of the budget.
     pub fn room_beside(&self) -> u64 {
         let mut g = self.0.lock();
-        g.poll_pressure();
         (g.budget >> g.pressure) / 4
     }
     /// What decoders keep for themselves now.
@@ -358,6 +350,15 @@ impl Cache {
         }
         drop(out);
     }
+    pub fn set_pressure(&self, level: u8) {
+        let mut out = vec![];
+        {
+            let mut g = self.0.lock();
+            g.pressure = level;
+            g.shrink(&mut out)
+        }
+        drop(out);
+    }
     pub fn stats(&self) -> Stats {
         let g = self.0.lock();
         Stats { bytes: g.bytes + g.beside, budget: g.budget, frames: g.map.len() as u64, ..g.stats }
@@ -368,7 +369,8 @@ impl Cache {
 mod tests {
     use super::*;
     use crate::*;
-    /// Photos that were looked at have a quarter of the budget, those used last; what else is there stays, and so do the four last ones however large they are.
+    /// Photos that were looked at have a fourteenth of the budget, those used last; what else is there stays, and so do the four last ones. Of those that are each more than a
+    /// third of it (seen at 100 %) the last two are kept beside them, and push none of them out. What stood in for photos goes by itself, and takes none of them away.
     #[test]
     fn photos_have_a_part_of_it() {
         let frame = |side: u32| {
@@ -377,20 +379,28 @@ mod tests {
         };
         let c = Cache::new();
         // (how much memory others on this Mac leave is none of it)
-        c.0.lock().checked = Some(Instant::now() + Duration::from_secs(3600));
+        c.set_pressure(0);
         c.set_budget(32 << 20);
         // half a megabyte each
         (0..20).for_each(|i| c.insert(1, i, frame(256)));
         for i in 0..40 {
-            c.insert_photo(2, i, frame(256));
+            c.insert_photo(2, i, frame(256), Photo::Developed);
             // (one that is looked at again and again)
             assert!(c.get(2, 0).is_some())
         }
         let there = |src: u32, n: i64| (0..n).filter(|i| c.contains(src, *i)).collect::<Vec<_>>();
-        assert_eq!(there(2, 40), std::iter::once(0).chain(25..40).collect::<Vec<_>>());
+        // (32 MB: a fourteenth is 2.3 MB, four of half a megabyte)
+        assert_eq!(there(2, 40), std::iter::once(0).chain(37..40).collect::<Vec<_>>());
         assert_eq!(there(1, 20).len(), 20);
+        (0..9).for_each(|i| c.insert_photo(4, i, frame(256), Photo::StandsIn));
+        assert_eq!((there(4, 9), there(2, 40).len(), there(1, 20).len()), ((3..9).collect(), 4, 20));
+        // seen at 100 % in between (5.8 MB each): the last two of those, and all of the others still
+        for i in 0..6 {
+            c.insert_photo(5, i, frame(850), Photo::Developed);
+        }
+        assert_eq!((there(5, 6), there(2, 40).len()), (vec![4, 5], 4));
         c.clear();
-        (0..6).for_each(|i| c.insert_photo(3, i, frame(850)));
-        assert_eq!(there(3, 6), [2, 3, 4, 5]);
+        (0..6).for_each(|i| c.insert_photo(3, i, frame(850), Photo::Developed));
+        assert_eq!(there(3, 6), [4, 5]);
     }
 }

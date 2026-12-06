@@ -44,6 +44,20 @@ pub(crate) fn importable(p: &Path) -> bool {
     let e = file_ext(&p.to_string_lossy());
     (VIDEO_EXT.contains(&e.as_str()) && e != "lrf") || AUDIO_EXT.contains(&e.as_str()) || IMAGE_EXT.contains(&e.as_str()) || e == "json" && pn_media::is_lottie(p)
 }
+/// What nothing but the program reads that wrote it, and what to bring instead of it.
+pub fn way_round(f: &Path) -> Option<String> {
+    let name = f.file_name()?.to_string_lossy();
+    let project = match file_ext(&name).as_str() {
+        "prproj" => ("Premiere Pro", "XML, AAF, EDL"),
+        "drp" | "drt" | "dra" => ("DaVinci Resolve", "FCPXML, AAF, OpenTimelineIO, EDL"),
+        "fcpbundle" => ("Final Cut Pro", "FCPXML"),
+        "avb" | "avp" => ("Media Composer", "AAF, EDL"),
+        "af" | "afphoto" | "afdesign" | "afpub" => return Some(format!("{name} is a document that only Affinity reads: export it there as PSD, which keeps its layers, or as PDF, and import that file")),
+        "dts" | "dtshd" => return Some(format!("{name} is sound in DTS, for which there is no decoder: make WAV or FLAC of it, and import that file")),
+        _ => return None,
+    };
+    Some(format!("{name} is a project that only {} reads: export its timeline there ({}), and import that file", project.0, project.1))
+}
 /// What a folder inside of others is that holds no recordings of people. (One that is named itself is looked into.)
 fn aside(p: &Path) -> Option<&'static str> {
     let name = file_name(&p.to_string_lossy()).to_lowercase();
@@ -169,11 +183,14 @@ pub struct Watch<'a> {
     pub then: Option<&'a Then<'a>>,
     /// Files that lie where another one lay that is gone: one that is another recording than the item of its path is a new one.
     pub anew: &'a [PathBuf],
+    /// Many photos of camera RAW come in parts, the first after a second: they can be looked at and changed while the rest is read. One step of the history, as long as nothing
+    /// else is done.
+    pub soon: bool,
 }
 pub type Then<'a> = dyn Fn(&mut Project, &[Id]) -> Result<()> + 'a;
 impl Watch<'_> {
     pub fn none() -> Watch<'static> {
-        Watch { progress: &|_, _, _| {}, cancelled: &|| false, dry: false, opened: None, then: None, anew: &[] }
+        Watch { progress: &|_, _, _| {}, cancelled: &|| false, dry: false, opened: None, then: None, anew: &[], soon: false }
     }
 }
 /// Items by the path they are known under (of a sequence that of its first picture), whether they are sequences, and which part of the file they are.
@@ -302,120 +319,189 @@ pub fn import_numbers(doc: &Document, paths: &[String], bin: Id, roots: &[PathBu
             }
         }
     }
-    let undecoded = parking_lot::Mutex::new(Vec::new());
-    let results: Vec<(PathBuf, Decode, Result<MediaItem>)> = {
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let out = parking_lot::Mutex::new(Vec::new());
-        std::thread::scope(|s| {
-            for _ in 0..todo.len().clamp(1, 8) {
-                s.spawn(|| {
-                    loop {
-                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some((f, asked, d)) = todo.get(i) else { break };
-                        if (w.cancelled)() {
-                            break;
+    let all = todo.len();
+    let parts = in_parts(&mut todo, how, w);
+    static PASS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // (parts are one step of the history)
+    let pass = if parts.len() > 1 { format!("pass:import {}", PASS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) } else { String::new() };
+    let (mut begun, mut came, count) = (0, None, parts.len());
+    for (k, n) in parts.into_iter().enumerate() {
+        let (todo, last) = (&todo[begun..begun + n], k + 1 == count);
+        let undecoded = parking_lot::Mutex::new(Vec::new());
+        let results: Vec<(PathBuf, Decode, Result<MediaItem>)> = {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let out = parking_lot::Mutex::new(Vec::new());
+            std::thread::scope(|s| {
+                for _ in 0..todo.len().clamp(1, 8) {
+                    s.spawn(|| {
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some((f, asked, d)) = todo.get(i) else { break };
+                            if (w.cancelled)() {
+                                break;
+                            }
+                            let r = item_as(f, *d);
+                            if let Some(e) = r.as_ref().ok().and_then(|m| pn_gpu::autorelease(|| pn_media::undecoded(f, &m.info, m.source()))) {
+                                undecoded.lock().push((f.to_string_lossy().into_owned(), e))
+                            }
+                            let mut o = out.lock();
+                            o.push((i, f.clone(), *asked, r));
+                            (w.progress)(begun + o.len(), all, file_name(&f.to_string_lossy()));
                         }
-                        let r = item_as(f, *d);
-                        if let Some(e) = r.as_ref().ok().and_then(|m| pn_gpu::autorelease(|| pn_media::undecoded(f, &m.info, m.source()))) {
-                            undecoded.lock().push((f.to_string_lossy().into_owned(), e))
-                        }
-                        let mut o = out.lock();
-                        o.push((i, f.clone(), *asked, r));
-                        (w.progress)(o.len(), todo.len(), file_name(&f.to_string_lossy()));
-                    }
-                });
+                    });
+                }
+            });
+            let mut v = out.into_inner();
+            v.sort_by_key(|x| x.0);
+            v.into_iter().map(|(_, f, asked, r)| (f, asked, r)).collect()
+        };
+        if (w.cancelled)() {
+            // (what came before goes again, where nothing was done since)
+            let back = came.is_none_or(|rev| doc.step_if(Some(rev), -1).is_ok_and(|n| n > 0));
+            ensure!(back, "cancelled; {} photos had come before and are there: something else was done since", rep.imported.len());
+            bail!("cancelled; nothing was imported")
+        }
+        rep.undecoded.extend(undecoded.into_inner());
+        rep.undecoded.sort();
+        begun += n;
+        let mut items = vec![];
+        for (f, asked, r) in results {
+            match r {
+                Ok(m) => items.push((f, asked, MediaItem { bin, ..m })),
+                Err(e) => rep.failed.push((f.to_string_lossy().into_owned(), way_round(&f).filter(|_| f.is_file()).unwrap_or_else(|| format!("{e:#}")))),
             }
-        });
-        let mut v = out.into_inner();
-        v.sort_by_key(|x| x.0);
-        v.into_iter().map(|(_, f, asked, r)| (f, asked, r)).collect()
-    };
-    ensure!(!(w.cancelled)(), "cancelled; nothing was imported");
-    rep.undecoded = undecoded.into_inner();
-    rep.undecoded.sort();
-    let mut items = vec![];
-    for (f, asked, r) in results {
-        match r {
-            Ok(m) => items.push((f, asked, MediaItem { bin, ..m })),
-            Err(e) => rep.failed.push((f.to_string_lossy().into_owned(), format!("{e:#}"))),
         }
-    }
-    if items.is_empty() {
-        ensure!(
-            !rep.existing.is_empty(),
-            "could not import: {}",
-            rep.failed.iter().map(|f| format!("{}: {}", f.0, f.1)).collect::<Vec<_>>().join("; ")
-        );
-        return Ok(rep);
-    }
-    rep.lapses = crate::lapse::lapses(&items.iter().map(|x| x.2.clone()).collect::<Vec<_>>());
-    if how.runs == Numbered::Auto {
-        // their intervals say what they are: one clip, at the place of the first of them
-        for l in &mut rep.lapses {
-            let t = crate::numbers::gather(l.files.clone(), &HashSet::new(), Numbered::Run);
-            let [x] = &t.take[..] else { continue };
-            let asked = Decode { pictures: x.pictures, numbered: Numbered::Run, rate: how.rate, ..Default::default() };
-            let rate = asked.rate.or(Some(snap.active().map_or(snap.default_rate, |s| s.rate)));
-            let Ok(m) = item_as(&x.path, Decode { rate, ..asked }) else { continue };
-            let its = |i: &(PathBuf, Decode, MediaItem)| l.files.contains(&PathBuf::from(&i.2.path));
-            let Some(at) = items.iter().position(its) else { continue };
-            let mut k = 0;
-            items.retain(|i| !its(i) || { k += 1; false });
-            items.insert(at, (x.path.clone(), asked, MediaItem { bin, ..m }));
-            l.one_clip = k > 0;
+        if items.is_empty() {
+            ensure!(
+                !rep.existing.is_empty() || !rep.imported.is_empty() || !last,
+                "could not import: {}",
+                rep.failed.iter().map(|f| format!("{}: {}", f.0, f.1)).collect::<Vec<_>>().join("; ")
+            );
+            continue;
         }
-    }
-    items.retain(|(f, asked, m)| match member(f, asked).filter(|x| x.1).map(|x| x.0).or_else(|| known.find(Path::new(&m.path), asked)) {
-        Some(id) => {
-            if !rep.existing.contains(&id) {
-                rep.existing.push(id)
+        let mut lapses = crate::lapse::lapses(&items.iter().map(|x| x.2.clone()).collect::<Vec<_>>());
+        if how.runs == Numbered::Auto {
+            // their intervals say what they are: one clip, at the place of the first of them
+            for l in &mut lapses {
+                let t = crate::numbers::gather(l.files.clone(), &HashSet::new(), Numbered::Run);
+                let [x] = &t.take[..] else { continue };
+                let asked = Decode { pictures: x.pictures, numbered: Numbered::Run, rate: how.rate, ..Default::default() };
+                let rate = asked.rate.or(Some(snap.active().map_or(snap.default_rate, |s| s.rate)));
+                let Ok(m) = item_as(&x.path, Decode { rate, ..asked }) else { continue };
+                let its = |i: &(PathBuf, Decode, MediaItem)| l.files.contains(&PathBuf::from(&i.2.path));
+                let Some(at) = items.iter().position(its) else { continue };
+                let mut k = 0;
+                items.retain(|i| !its(i) || { k += 1; false });
+                items.insert(at, (x.path.clone(), asked, MediaItem { bin, ..m }));
+                l.one_clip = k > 0;
             }
-            false
         }
-        None => true,
-    });
-    if items.is_empty() {
-        return Ok(rep);
-    }
-    // the maker's own LUT, where it is there (folders are looked through only for it)
-    let library = items.iter().any(|x| pn_color::closed(x.2.color_space()).is_some()).then(|| crate::looks::scan(&crate::looks::roots(&snap)));
-    let mut closed = vec![];
-    let label = if label.is_empty() { format!("Import {} item(s)", items.len()) } else { label.replace("{n}", &items.len().to_string()) };
-    let mut existing = vec![];
-    let mut change = None;
-    let mut homeless = false;
-    let mut bring = |p: &mut Project| {
-        let before = Arc::new(p.clone());
-        homeless = bin != 0 && !p.bins.iter().any(|b| b.id == bin);
-        if homeless {
-            items.iter_mut().for_each(|x| x.2.bin = 0)
-        }
-        // another import may have brought some of them while these were probed
-        let known = Known::of(p, w.anew);
-        items.retain(|(_, asked, m)| match known.find(Path::new(&m.path), asked) {
+        rep.lapses.extend(lapses);
+        items.retain(|(f, asked, m)| match member(f, asked).filter(|x| x.1).map(|x| x.0).or_else(|| known.find(Path::new(&m.path), asked)) {
             Some(id) => {
-                existing.push(id);
+                if !rep.existing.contains(&id) {
+                    rep.existing.push(id)
+                }
                 false
             }
             None => true,
         });
-        let ids = add(p, std::mem::take(&mut items).into_iter().map(|(f, _, m)| (f, m)).collect(), &levels);
-        if let Some(lib) = &library {
-            closed = ids.iter().filter_map(|id| through_lut(p, lib, *id)).collect()
+        if items.is_empty() {
+            continue;
         }
-        if let Some(then) = w.then {
-            then(p, &ids)?
-        }
-        change = Some((before, Arc::new(p.clone())));
-        Ok(ids)
-    };
-    rep.imported = if w.dry { bring(&mut Project::clone(&*doc.snapshot_in(w.opened)?))? } else { doc.edit_in(w.opened, None, &label, "", bring)?.0 };
-    rep.change = change;
-    rep.closed = closed;
-    rep.homeless = homeless;
-    rep.existing.extend(existing);
+        // the maker's own LUT, where it is there (folders are looked through only for it)
+        let library = items.iter().any(|x| pn_color::closed(x.2.color_space()).is_some()).then(|| crate::looks::scan(&crate::looks::roots(&snap)));
+        let mut closed = vec![];
+        let n = rep.imported.len() + items.len();
+        let label = if label.is_empty() { format!("Import {n} item(s)") } else { label.replace("{n}", &n.to_string()) };
+        let mut existing = vec![];
+        let mut change = None;
+        let mut homeless = false;
+        let mut bring = |p: &mut Project| {
+            let before = Arc::new(p.clone());
+            homeless = bin != 0 && !p.bins.iter().any(|b| b.id == bin);
+            if homeless {
+                items.iter_mut().for_each(|x| x.2.bin = 0)
+            }
+            // another import may have brought some of them while these were probed
+            let known = Known::of(p, w.anew);
+            items.retain(|(_, asked, m)| match known.find(Path::new(&m.path), asked) {
+                Some(id) => {
+                    existing.push(id);
+                    false
+                }
+                None => true,
+            });
+            let ids = add(p, std::mem::take(&mut items).into_iter().map(|(f, _, m)| (f, m)).collect(), &levels);
+            if let Some(lib) = &library {
+                closed = ids.iter().filter_map(|id| through_lut(p, lib, *id)).collect()
+            }
+            if let Some(then) = w.then {
+                then(p, &ids)?
+            }
+            change = Some((before, Arc::new(p.clone())));
+            Ok(ids)
+        };
+        let ids = if w.dry {
+            bring(&mut Project::clone(&*doc.snapshot_in(w.opened)?))?
+        } else {
+            let (ids, rev) = doc.edit_in(w.opened, None, &label, &pass, bring)?;
+            came = Some(rev);
+            ids
+        };
+        rep.imported.extend(ids);
+        rep.change = match (rep.change.take(), change) {
+            (Some((before, _)), Some((_, after))) => Some((before, after)),
+            (a, b) => b.or(a),
+        };
+        rep.closed.extend(closed);
+        rep.homeless |= homeless;
+        rep.existing.extend(existing);
+    }
     Ok(rep)
 }
+/// How many of the files come at a time, in this order. One part, unless there are many photos of camera RAW: the system takes 50 ms of the processor to open one.
+fn in_parts(todo: &mut Vec<(PathBuf, Decode, Decode)>, how: crate::lapse::Numbers, w: &Watch) -> Vec<usize> {
+    let raw = |x: &(PathBuf, Decode, Decode)| pn_media::is_raw_photo(&x.0) && !matches!(x.1.pictures, Pictures::Run { .. });
+    let all = todo.len();
+    if !w.soon || w.dry || w.then.is_some() || todo.iter().filter(|x| raw(x)).count() < 2 * FIRST || todo.iter().any(|x| pn_media::is_film(&x.0)) {
+        return vec![all];
+    }
+    // photos that were taken at equal intervals are looked at together: what they say of their time is read in no time
+    let together: HashSet<PathBuf> = match how.runs {
+        Numbered::Auto => {
+            let said = |f: &PathBuf| {
+                let info = MediaInfo { video: vec![VideoStream { codec: "image".into(), frames: 1, ..Default::default() }], meta: pn_gpu::autorelease(|| pn_media::taken(f)).map(|t| ("date".to_string(), t)).into_iter().collect(), ..Default::default() };
+                MediaItem { path: f.to_string_lossy().into_owned(), info, ..Default::default() }
+            };
+            let files: Vec<&PathBuf> = todo.iter().filter(|x| raw(x)).map(|x| &x.0).collect();
+            let items = std::thread::scope(|s| {
+                let each: Vec<_> = files.chunks(files.len().div_ceil(8)).map(|f| s.spawn(move || f.iter().map(|f| said(f)).collect::<Vec<_>>())).collect();
+                each.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect::<Vec<_>>()
+            });
+            crate::lapse::lapses(&items).into_iter().flat_map(|l| l.files).collect()
+        }
+        _ => HashSet::new(),
+    };
+    // (the order of each stays what it was)
+    let (soon, rest): (Vec<_>, Vec<_>) = std::mem::take(todo).into_iter().partition(|x| raw(x) && !together.contains(&x.0));
+    let mut left = soon.len();
+    todo.extend(soon);
+    todo.extend(rest);
+    let (mut out, mut n) = (vec![], FIRST);
+    while left > 0 {
+        // (what is left over is no part of its own)
+        let k = if left < 2 * n { left } else { n };
+        out.push(k);
+        left -= k;
+        n *= 2
+    }
+    let rest = all - out.iter().sum::<usize>();
+    out.extend((rest > 0).then_some(rest));
+    out
+}
+/// Photos of the first part; each one after it has twice as many.
+const FIRST: usize = 32;
 /// A recording of a curve without a formula goes through the LUT of its maker, unless something was said for its camera; which one that is.
 fn through_lut(p: &mut Project, lib: &crate::looks::Library, id: Id) -> Option<(Id, String)> {
     let m = p.media.get(&id)?;

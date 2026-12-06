@@ -45,6 +45,19 @@ pub struct Step {
     pub args: Value,
 }
 const FORMAT: &str = "pounce-macro";
+/// The version since which a macro says contrast and saturation of a node as they are said now (G-52a). One of before says the factor that the
+/// file keeps, and runs so (`pn_model::spoken::as_of_04`). Written only where the macro speaks of them (`speaks`): every other one is 1, which 0.4.x reads,
+/// and does the same in both (as the controls of surfaces, `control::map`).
+const NUMBERS: u32 = 2;
+/// A macro whose steps or parameters name a contrast or a saturation (any of those names: which object an address means is known only when it runs).
+fn speaks(m: &Macro) -> bool {
+    let text = json!([m.params, m.steps]).to_string();
+    text.contains("contrast") || text.contains("saturation")
+}
+/// The version that it is written in: 1 where the numbers of 0.4 and of now are the same for it.
+fn version_of(m: &Macro) -> u32 {
+    if m.version >= NUMBERS && !speaks(m) { 1 } else { m.version.max(1) }
+}
 const MAX_STEPS: usize = 500;
 // ------------------------------------------------------------------ recording
 struct Seen {
@@ -165,13 +178,16 @@ fn recorded(app: &App, mut seen: Vec<Seen>) -> Vec<Step> {
 fn folder() -> PathBuf {
     support_dir().join("Macros")
 }
+/// What `get` says of a macro of 0.4.x.
+const OF_04: &str = "of 0.4: its steps say contrast and saturation of a node as the factor that the project file keeps (1 = as it is, 0 = none, 1.2 = a fifth more), and run so; steps that are set anew are read in the numbers of now (0 = as it is, -100 = none, 20 = a fifth more)";
 fn file(name: &str) -> PathBuf {
     folder().join(format!("{}.json", pn_engine::carry::clean(name)))
 }
 impl Macro {
     /// The mark of what it does.
     pub fn hash(&self) -> String {
-        crate::makers::hash(&json!([self.params, self.steps]).to_string())
+        // (the same steps in the numbers of 0.4.x do something else)
+        if self.version < NUMBERS { crate::makers::hash(&json!([self.params, self.steps]).to_string()) } else { crate::makers::hash(&json!([self.params, self.steps, self.version]).to_string()) }
     }
     /// As it is made now: what its steps name is what that is now.
     fn meaning(self, app: &App) -> Macro {
@@ -227,7 +243,7 @@ fn load(name: &str) -> Result<Macro> {
 fn parse(b: &[u8]) -> Result<Macro> {
     let m: Macro = serde_json::from_slice(b)?;
     ensure!(m.format == FORMAT, "it is no macro");
-    ensure!(m.version <= 1, "it was made by a newer Pounce");
+    ensure!(m.version <= NUMBERS, "it was made by a newer Pounce");
     checked(m)
 }
 /// The commands that a call of `macro op=run` consists of, with the values that it gives; nothing when there is no such macro. What a step takes
@@ -256,7 +272,7 @@ fn checked(m: Macro) -> Result<Macro> {
 }
 fn save(m: &Macro, new: bool) -> Result<()> {
     std::fs::create_dir_all(folder())?;
-    let m = Macro { format: FORMAT.into(), version: 1, ..m.clone() };
+    let m = Macro { format: FORMAT.into(), version: version_of(m), ..m.clone() };
     write_own(&file(&m.name), serde_json::to_string_pretty(&m)?.as_bytes(), if new { Taken::Fail } else { Taken::Replace })
         .map(drop)
         .map_err(|e| if new && file(&m.name).exists() { anyhow!("there is a macro '{}' already", m.name) } else { e })
@@ -299,6 +315,9 @@ fn run_one(app: &App, c: &Ctx, a: &Args, m: &Macro) -> Result<Out> {
     })
 }
 fn run_steps(app: &App, c: &Ctx, a: &Args, m: &Macro, steps: &[(String, Value)]) -> Result<Out> {
+    pn_model::spoken::as_of_04(m.version < NUMBERS, || run_in(app, c, a, m, steps))
+}
+fn run_in(app: &App, c: &Ctx, a: &Args, m: &Macro, steps: &[(String, Value)]) -> Result<Out> {
     let undoable = |t: &str, v: &Value| Args::new(v.clone()).is_ok_and(|a| reach(t, &a).1);
     if steps.iter().all(|(t, v)| undoable(t, v)) {
         let ops: Vec<Value> = steps.iter().map(|(t, v)| json!({"tool": t, "args": v})).collect();
@@ -371,7 +390,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             ensure!(!seen.is_empty(), "nothing was recorded");
             // (an agent's step is in it: it is the agent's)
             let by = seen.iter().filter(|s| s.by.starts_with("agent:")).fold(crate::doors::maker(app, c), |by, s| crate::doors::both(&by, &s.by));
-            let m = checked(Macro { name: n.clone(), note: a.str("note").unwrap_or("").into(), by, steps: recorded(app, seen), ..Default::default() })?.meaning(app);
+            let m = checked(Macro { name: n.clone(), version: NUMBERS, note: a.str("note").unwrap_or("").into(), by, steps: recorded(app, seen), ..Default::default() })?.meaning(app);
             save(&m, true)?;
             json!({"name": n, "steps": m.steps})
         }
@@ -410,13 +429,16 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let mut o = json!(m);
             o["by"] = json!(m.by_known());
             o["hash"] = json!(m.hash());
+            if m.version < NUMBERS && speaks(&m) {
+                o["numbers"] = json!(OF_04);
+            }
             o.as_object_mut().map(|o| o.shift_remove("means"));
             o
         }
         "set" => {
             let n = name()?;
             let new = !file(&n).exists();
-            let mut m = if new { Macro { name: n.clone(), ..Default::default() } } else { load(&n)? };
+            let mut m = if new { Macro { name: n.clone(), version: NUMBERS, ..Default::default() } } else { load(&n)? };
             // (a file of a newer version may have more; what is said here may not)
             for (k, known) in [("steps", &["tool", "args"][..]), ("params", &["name", "default", "about"])] {
                 for v in a.list(k) {
@@ -427,6 +449,8 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
             if let Some(v) = a.get("steps") {
                 m.steps = serde_json::from_value(v.clone()).context("steps must be [{tool, args}]")?;
+                // (said now: in the numbers of now)
+                m.version = NUMBERS;
             }
             if let Some(v) = a.get("params") {
                 m.params = serde_json::from_value(v.clone()).context("params must be [{name, default, about}]")?;
@@ -474,7 +498,8 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             json!({"removed": n, "kept": to})
         }
         "export" => {
-            let m = Macro { by: String::new(), means: Default::default(), ..load(&name()?)? };
+            let m = load(&name()?)?;
+            let m = Macro { by: String::new(), means: Default::default(), version: version_of(&m), ..m };
             let to = crate::files::target(a, crate::files::JSON)?;
             crate::files::put(app, a, &to, serde_json::to_string_pretty(&m)?.as_bytes())?;
             json!({"exported": to})

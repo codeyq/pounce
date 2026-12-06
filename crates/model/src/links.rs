@@ -32,7 +32,9 @@ impl ParamSet {
     pub fn set_link(&mut self, s: &ParamSchema, id: &str, text: &str) -> Result<()> {
         let d = s.def(id).with_context(|| format!("unknown parameter '{id}' in {}", s.id))?;
         ensure!(!text.trim().is_empty(), "{}: the expression is empty; null removes a link", d.id);
-        let e = Expr::new(text.trim());
+        // (one that a macro, a recipe or a script of 0.4.x gives speaks the numbers of then: versions before 8 read it so)
+        let (text, older) = if crate::spoken::of_04() { (crate::older_numbers::link_of_04(s.id, d.id, text.trim()), Some(text.trim())) } else { (text.trim().to_string(), None) };
+        let e = Expr::said(&text, older.filter(|o| *o != text));
         if let Some(why) = e.error() {
             bail!("{}: {why}", d.id)
         }
@@ -42,6 +44,10 @@ impl ParamSet {
     /// As a file says it, also when it cannot be read.
     pub(crate) fn keep_link(&mut self, id: &str, text: &str) {
         self.keep(id, Expr::new(text))
+    }
+    /// The same with what versions before 8 read of it (`Expr::older`).
+    pub(crate) fn keep_said(&mut self, id: &str, e: Expr) {
+        self.keep(id, e)
     }
     fn keep(&mut self, id: &str, e: Expr) {
         Arc::make_mut(self.links.get_or_insert_with(Default::default)).insert(id.into(), Arc::new(e));
@@ -405,7 +411,7 @@ impl<'a> Eval<'a> {
         let Some(e) = s.set.link(id).filter(|_| !s.set.is_off(id)) else { return Ok(own()) };
         let env = Scope { e: self, o, id, at, own: &own };
         let deep = self.inside.get();
-        let v = e.eval(&env).and_then(|v| typed(d, v));
+        let v = e.eval(&env).and_then(|v| typed(d, v)).map(|v| spoken(crate::spoken::table(s.schema.id, id), v, true));
         // (an error leaves it where it was found)
         self.inside.set(deep);
         Ok(match v {
@@ -415,6 +421,14 @@ impl<'a> Eval<'a> {
                 own()
             }
         })
+    }
+    /// How a parameter is spoken (G-52a).
+    fn spoken(&self, o: Owner, id: &str) -> crate::spoken::Spoken {
+        self.set(o).map_or(crate::spoken::Spoken::SAME, |s| crate::spoken::table(s.schema.id, id))
+    }
+    /// A value of a parameter (`value`) as it is spoken.
+    pub fn shown(&self, o: Owner, id: &str, v: Val) -> Val {
+        spoken(self.spoken(o, id), v, false)
     }
     fn def(&self, o: Owner, id: &str) -> std::result::Result<(Set<'a>, &'static ParamDef), String> {
         let s = self.set(o).ok_or_else(|| format!("{} is not there (any more)", o.address()))?;
@@ -544,6 +558,14 @@ impl<'a> Eval<'a> {
         Some(self.baked(o, &n.params, s, &ids, m))
     }
 }
+/// An expression speaks the numbers that people and commands speak (G-52a): what it reads of a parameter is the spoken number, and what it gives
+/// one is that parameter's spoken number (`keep`: made the kept one again).
+fn spoken(s: crate::spoken::Spoken, v: Val, keep: bool) -> Val {
+    match v {
+        Val::Num(x, n) if !s.same() => Val::Num(x.map(|x| if keep { s.keep(x) } else { s.show(x) }), n),
+        v => v,
+    }
+}
 /// What fits into a parameter: as many numbers as it has, one for all, or a text.
 fn typed(d: &ParamDef, v: Val) -> Rv {
     match (d.ty, v) {
@@ -590,7 +612,7 @@ impl Env for Scope<'_, '_> {
         let t = self.e.time(self.o, self.at);
         let rate = self.e.seq.rate;
         Ok(match v {
-            Var::Value => return Ok((self.own)()),
+            Var::Value => return Ok(spoken(self.e.spoken(self.o, self.id), (self.own)(), false)),
             Var::Time => Val::num(t.secs()),
             Var::Frame => Val::num(rate.to_frame_round(t) as f64),
             Var::Fps => Val::num(rate.fps()),
@@ -609,7 +631,7 @@ impl Env for Scope<'_, '_> {
             });
         }
         let o = self.e.resolve(self.o, r)?;
-        self.e.get(o, &r.param, self.at)
+        Ok(spoken(self.e.spoken(o, &r.param), self.e.get(o, &r.param, self.at)?, false))
     }
     fn later(&self, secs: f64, f: &mut dyn FnMut(&dyn Env) -> Rv) -> Rv {
         let by = Time::from_secs(secs);

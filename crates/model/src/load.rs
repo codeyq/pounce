@@ -55,6 +55,8 @@ pub const RULES: &[(&str, Outcome, &str)] = &[
     ("media.limit", Repaired, "a subclip has a range that is not empty"),
     ("media.transcript", Repaired, "words of a transcript have text and length and follow each other; one per stream and language"),
     ("media.measured", Repaired, "beats follow each other; levels of one stream are there once"),
+    ("media.seen", Repaired, "what is seen in pictures has a text, a time and a place in them; at most 20,000 of a kind"),
+    ("media.eye", Repaired, "the right eye of a recording of both eyes is a recording of the project"),
     ("project.writing", Repaired, "words and fonts that a project knows stand there once"),
     ("project.scores", Repaired, "notes and controllers are possible ones, in order"),
     ("groups.count", Refused, "at most 2,000 grade groups"),
@@ -1847,7 +1849,7 @@ impl<'n> Load<'n> {
             w.shapes.truncate(crate::shapes::MOST)
         }
         let bad = |s: &Arc<MaskStroke>| {
-            !(0.0..=4.0).contains(&s.radius) || !(0.0..=1.0).contains(&s.soft) || s.points.len() > MaskStroke::POINTS || s.points.iter().flatten().any(|x| !POINTS.contains(x)) || s.first > s.last || !(0..=COUNT).contains(&s.frame) || !(0..=COUNT).contains(&s.first) || !(0..=COUNT).contains(&s.last)
+            !(0.0..=4.0).contains(&s.radius) || !(0.0..=1.0).contains(&s.soft) || s.points.len() > MaskStroke::POINTS || s.points.iter().flatten().any(|x| !POINTS.contains(x)) || !(s.press.is_empty() || s.press.len() == s.points.len()) || s.press.iter().any(|x| !(0.0..=1.0).contains(x)) || s.first > s.last || !(0..=COUNT).contains(&s.frame) || !(0..=COUNT).contains(&s.first) || !(0..=COUNT).contains(&s.last)
         };
         if (w.paint.len() > MaskStroke::MOST || w.paint.iter().any(bad)) && self.n.fix("grade.values", || format!("{}: strokes over its mask were impossible", me())) {
             w.paint.retain(|s| !bad(s));
@@ -1859,11 +1861,12 @@ impl<'n> Load<'n> {
                 || !(o.first - 1..=COUNT).contains(&o.last)
                 || !(0..=COUNT).contains(&o.frame)
                 || o.size > 16384
-                || o.at.is_some_and(|a| a.iter().any(|x| !(-10.0..=10.0).contains(x)));
+                || o.at.iter().chain(o.who.iter().map(|w| &w.1)).flatten().any(|x| !(-10.0..=10.0).contains(x));
             if odd && self.n.fix("grade.values", || format!("{}: what it follows was impossible", me())) {
                 (o.first, o.frame, o.size) = (o.first.clamp(0, COUNT), o.frame.clamp(0, COUNT), o.size.min(16384));
                 o.last = o.last.clamp(o.first - 1, COUNT);
                 o.at = o.at.filter(|a| a.iter().all(|x| (-10.0..=10.0).contains(x)));
+                o.who.retain(|w| w.1.iter().all(|x| (-10.0..=10.0).contains(x)));
             }
         }
         self.params(&mut w.params, Some(schemas::window()), &me);
@@ -1963,6 +1966,17 @@ impl<'n> Load<'n> {
                 p.sequences.insert(id, Arc::new(Sequence { id, ..s }));
             }
         }
+        // (a version before 8 does not know pairs: the right recording is one that nothing uses there, and may be removed)
+        let eyes: Vec<(Id, Id)> = p.media.values().filter_map(|m| m.decode.right_eye.filter(|e| !p.media.contains_key(&e.media)).map(|e| (m.id, e.media))).collect();
+        for (left, right) in eyes {
+            let Some(m) = p.media.get_mut(&left) else { continue };
+            let name = short(&m.name);
+            if self.n.fix("media.eye", || {
+                format!("media {left} '{name}': its right eye, media {right}, is not in the project (a version before 8, 0.4, does not know pairs and may have removed it there): this recording is shown in both eyes")
+            }) {
+                Arc::make_mut(m).decode.right_eye = None
+            }
+        }
     }
     /// The recordings whose samples were made anew got another id.
     fn repaired(&self, c: &mut Clip) {
@@ -1997,10 +2011,11 @@ impl<'n> Load<'n> {
                 }
             }
         }
-        for m in p.media.values_mut().filter(|m| m.original.is_some() || m.photo.is_some() || !m.synced.is_empty() || !m.mattes.is_empty()) {
+        for m in p.media.values_mut().filter(|m| m.original.is_some() || m.photo.is_some() || !m.synced.is_empty() || !m.mattes.is_empty() || m.decode.right_eye.is_some()) {
             let m = Arc::make_mut(m);
             m.synced.iter_mut().for_each(|s| to(&self.media, &mut s.media));
             m.mattes.iter_mut().for_each(|s| to(&self.media, &mut s.media));
+            m.decode.right_eye.iter_mut().for_each(|e| to(&self.media, &mut e.media));
             for c in m.original.iter_mut().chain(&mut m.photo) {
                 let c = Arc::make_mut(c);
                 to(&self.media, &mut c.media);
@@ -2304,8 +2319,11 @@ fn unknown_name(what: &str, id: &str) -> String {
 }
 fn pipeline(n: &mut Notes, p: &mut ColorPipeline, who: &dyn Fn() -> String) {
     crate::colour_ids::pipeline(p, &mut |what, id, _| name_known(n, what, id));
-    clamp(n, "project.color", &mut p.lut_mix, limits::MIX.into(), who, "mix of its LUT");
-    clamp(n, "project.color", &mut p.look_mix, limits::MIX.into(), who, "mix of its look");
+    clamp(n, "project.color", &mut p.lut_mix, limits::LOOKS.into(), who, "mix of its LUT");
+    clamp(n, "project.color", &mut p.look_mix, limits::LOOKS.into(), who, "mix of its look");
+    if let Some(h) = &mut p.hdr {
+        clamp(n, "project.color", h, limits::LOOKS.into(), who, "HDR amount");
+    }
     for s in [&mut p.lut, &mut p.lut_input, &mut p.lut_output, &mut p.look] {
         cut(n, s, NAME, who, "LUT");
     }
@@ -2318,6 +2336,29 @@ fn job(n: &mut Notes, j: &mut RenderJob, known: bool) {
     }
     marks(n, "timeline.marks", &mut j.mark_in, &mut j.mark_out, &who);
     settle_params(n, &mut j.params, known.then(schemas::job), &who);
+    if let Some(x) = &mut j.photos {
+        photo_job(n, x, &who)
+    }
+}
+/// What a job of photos writes: names of things are names, numbers lie where `photo op=export` takes them.
+fn photo_job(n: &mut Notes, x: &mut PhotoJob, who: &dyn Fn() -> String) {
+    for (s, what) in [(&mut x.format, "format"), (&mut x.space, "colour space"), (&mut x.sharpen, "sharpening"), (&mut x.metadata, "metadata"), (&mut x.artist, "artist"), (&mut x.copyright, "copyright"), (&mut x.watermark, "watermark"), (&mut x.watermark_position, "place of the watermark"), (&mut x.name, "names of files")] {
+        cut(n, s, NAME, who, what);
+    }
+    for (v, (lo, hi), what) in [(&mut x.quality, (0.0, 1.0), "quality"), (&mut x.sharpness, (0.0, 100.0), "sharpness"), (&mut x.watermark_size, (0.0, 100.0), "size of the watermark"), (&mut x.watermark_opacity, (0.0, 100.0), "opacity of the watermark")] {
+        if let Some(v) = v {
+            clamp(n, "param.value", v, (lo, hi), who, what);
+        }
+    }
+    let fits = |k: &str, v: f64| matches!(k, "long" | "short" | "width" | "height" | "percent" | "megapixels") && v.is_finite() && v > 0.0;
+    if x.within.iter().all(|(k, v)| fits(k, *v)) {
+        return;
+    }
+    if n.judge.is_some() {
+        n.refuse("param.value", "a job of photos is no larger than long, short, width, height, percent or megapixels, each more than 0".into());
+    } else if n.fix("param.value", || format!("{}: what its photos are no larger than had sizes that there are not; they went", who())) {
+        x.within.retain(|k, v| fits(k, *v))
+    }
 }
 fn media_values(n: &mut Notes, m: &mut MediaItem, who: &dyn Fn() -> String) {
     for (s, max, what) in [
@@ -2358,6 +2399,10 @@ fn media_values(n: &mut Notes, m: &mut MediaItem, who: &dyn Fn() -> String) {
     if let Some(why) = crate::heard::wrong(m).filter(|w| n.fix("media.measured", || format!("{}: what was measured of its sound had {w}, that is gone", who()))) {
         let _ = why;
         crate::heard::mend(m)
+    }
+    if let Some(why) = crate::seen::wrong(m).filter(|w| n.fix("media.seen", || format!("{}: what is seen in its pictures had {w}, that is gone", who()))) {
+        let _ = why;
+        crate::seen::mend(m)
     }
     crate::colour_ids::media(m, &mut |what, id, _| name_known(n, what, id));
     let i = &mut m.info;

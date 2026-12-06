@@ -134,6 +134,31 @@ fn check_outlines(g: &Grade, before: &HashMap<Id, usize>) -> Result<()> {
     }
     Ok(())
 }
+/// What of a node is another kind of photographs, and what it is of: highlights and shadows leave white and black where they are, the colour mixer leaves no hem,
+/// exposure and contrast turn no hue, vibrance spares skin.
+const OF_PHOTOS: [(&str, &[&str]); 4] = [
+    ("keep_ends", &["highlights", "shadows"]),
+    ("slice_even", &["slice_red", "slice_skin", "slice_yellow", "slice_green", "slice_cyan", "slice_blue", "slice_magenta", "slice_purple"]),
+    ("keep_hue", &["exposure", "contrast"]),
+    ("spare_skin", &["color_boost"]),
+];
+fn uses(n: &Node, of: &[&str]) -> bool {
+    of.iter().any(|k| !n.params.is_default(k))
+}
+/// What a node had before (`had`: its number, and the place in `OF_PHOTOS`) looks as it did.
+fn of_photos(g: &mut Grade, had: &[(Id, usize)]) -> Result<()> {
+    for n in g.nodes.iter_mut().filter(|n| n.kind == NodeType::Corrector) {
+        for (i, (kind, of)) in OF_PHOTOS.iter().enumerate() {
+            match (had.contains(&(n.id, i)), uses(n, of)) {
+                (false, true) => n.params.set_f(crate::schemas::node(), kind, 1.0)?,
+                // (nothing is left of it)
+                (true, false) => n.params.reset(kind),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
 /// `mutate_grade` on the graph of `owner` that contains a node (a group has two), or that is meant otherwise.
 pub fn mutate_graph<R>(p: &mut Project, seq: Id, owner: Id, of: impl Into<GraphOf>, f: impl FnOnce(&mut Grade) -> Result<R>) -> Result<R> {
     let at = slot(p, seq, owner, of.into())?;
@@ -161,7 +186,12 @@ pub fn mutate_graph<R>(p: &mut Project, seq: Id, owner: Id, of: impl Into<GraphO
         },
     };
     let points: HashMap<Id, usize> = g.nodes.iter().flat_map(|n| &n.windows).map(|w| (w.id, w.points.len())).collect();
+    let album = p.seq(seq).is_some_and(|s| s.album);
+    let had: Vec<(Id, usize)> = g.nodes.iter().filter(|_| album).flat_map(|n| (0..OF_PHOTOS.len()).filter(|i| uses(n, OF_PHOTOS[*i].1)).map(|i| (n.id, i))).collect();
     let r = f(&mut g).and_then(|r| check_outlines(&g, &points).map(|_| r)).inspect_err(|_| p.next_id = next_id)?;
+    if album {
+        of_photos(&mut g, &had)?
+    }
     let g = Some(Arc::new(g));
     match at {
         Slot::Clip => {
@@ -366,7 +396,7 @@ pub fn split_groups(p: &mut Project, seq: Id, clips: &[Id], name: &str) -> Resul
             let versions = old.versions.iter().map(|v| GroupVersion { name: v.name.clone(), pre: copy(p, &v.pre), post: copy(p, &v.post) }).collect();
             let mut fx = old.fx.clone();
             fx.iter_mut().for_each(|e| super::primitives::fresh_fx(p, e));
-            p.groups.push(GradeGroup { id, name, pre, post, versions, version: old.version.clone(), fx, white: old.white });
+            p.groups.push(GradeGroup { id, name, pre, post, versions, version: old.version.clone(), fx, white: old.white, by_ai: old.by_ai.clone() });
             for c in &own {
                 p.clip_mut(seq, *c)?.group = id
             }

@@ -753,3 +753,29 @@ fn parts_say_what_they_are_parts_of() {
     assert_eq!(n(&mut r, 13, "anim_out").as_deref(), Some(tr("param.after_cut").text));
     assert_eq!(n(&mut r, t2, "anim_in").as_deref(), Some(tr("param.before_cut").text));
 }
+/// Keyframes of contrast and saturation that 0.4.x put on the clipboard of the Mac (no `minor`) said the factor; pasted, they are what they were:
+/// values as the number of now, handles as steps of it. Those of now and of other parameters stay as they are.
+#[test]
+fn keys_that_041_copied_are_what_they_were() {
+    let more = Factor { k: 1.0, said: pn_model::spoken::Spoken::MORE };
+    let then = json!({"pounce": "keyframes", "keys": [{"t": 0.0, "v": [1.2], "handles": [[0.1], [-0.05]]}, {"t": 1.0, "v": [0.5]}], "axes": [1.5, [{"t": 0.0, "v": [0.0]}]]});
+    let now = keys_of_04(then, more);
+    assert_eq!(now["keys"], json!([{"t": 0.0, "v": [20], "handles": [[10], [-5]]}, {"t": 1.0, "v": [-50]}]), "{now}");
+    assert_eq!(now["axes"], json!([50, [{"t": 0.0, "v": [-100]}]]), "{now}");
+}
+/// Keyframes of contrast that 0.5 copies say the numbers of 0.4 in `keys` (what 0.4.x pastes: the kept factor) and those of now beside them: 0.4.x reads them as
+/// they are, 0.5 pastes those of now, and what 0.4.x copies again (no `now`, no version) is brought up to the same.
+#[test]
+fn keys_that_05_copies_are_read_by_041_as_they_are() {
+    let more = Factor { k: 1.0, said: pn_model::spoken::Spoken::MORE };
+    let k = vec![pn_model::Keyframe::new(pn_base::Time::ZERO, 1.2), pn_model::Keyframe::new(pn_base::Time::from_secs(1.0), 0.5)];
+    let then = key_list(&k, 1, more, pn_base::Time::ZERO, true);
+    let now = key_list(&k, 1, more, pn_base::Time::ZERO, false);
+    assert_eq!((then[0]["v"].clone(), then[1]["v"].clone(), now[0]["v"].clone(), now[1]["v"].clone()), (json!([1.2]), json!([0.5]), json!([20]), json!([-50])));
+    let copied = json!({"pounce": "keyframes", "minor": 8, "keys": then, "now": {"keys": now}});
+    assert_eq!(keys_to_paste(copied.clone(), more)["keys"], json!(now));
+    // 0.4.x pastes `keys` and copies them again without a version
+    let again = json!({"pounce": "keyframes", "keys": copied["keys"]});
+    assert_eq!(keys_to_paste(again, more)["keys"][1]["v"], json!([-50]));
+}
+

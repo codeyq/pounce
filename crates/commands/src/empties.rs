@@ -23,6 +23,7 @@ pub const VALUES: &[(&str, &str, &str, &str)] = &[
     ("macro", "set", "params", "a macro without parameters"),
     ("assemble", "apply", "swap", "nothing is exchanged in the plan"),
     ("privacy", "apply", "exclude", "nobody is left out"),
+    ("photo", "tag", "flags", "a photo without flags"),
 ];
 pub(crate) fn means_something(tool: &str, op: &str, list: &str) -> bool {
     VALUES.iter().any(|v| (v.0, v.1, v.2) == (tool, op, list))

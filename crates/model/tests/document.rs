@@ -244,7 +244,7 @@ fn unknown_windows_are_kept() {
     let v = serde_json::to_value(Window { id: 9, name: String::new(), disabled: true, ..w.clone() }).unwrap();
     assert!(v["id"] == 9 && v.get("name").is_none() && v["disabled"] == true && v["depth"]["near"] == 0.5 && v["type"] == "hologram", "{v}");
     // through a whole project file
-    let outline = Outline { of: OutlineOf::Objects, at: Some([0.25, 0.5]), frame: 12, first: 3, last: 40, size: 960, quad: None };
+    let outline = Outline { of: OutlineOf::Objects, at: Some([0.25, 0.5]), frame: 12, first: 3, last: 40, size: 960, quad: None, ..Default::default() };
     let mut p = Project::default();
     let ids: Vec<Id> = (0..4).map(|_| p.new_id()).collect();
     let g = Grade { nodes: vec![Node { id: ids[0], windows: vec![Window { id: ids[1], ..w }, Window { id: ids[2], kind: WindowType::Matte, outline: Some(outline.clone()), ..Default::default() }], ..Default::default() }], output: ids[0], ..Default::default() };

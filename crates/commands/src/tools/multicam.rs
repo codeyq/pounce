@@ -149,12 +149,12 @@ fn listed_media(a: &Args) -> Result<Vec<Id>> {
     ids.retain(|i| seen.insert(*i));
     Ok(ids)
 }
-fn start_tc(p: &Project, s: &Sync) -> Time {
-    // the timecode of what begins first
-    s.found.iter().min_by_key(|f| f.at).and_then(|f| p.media_item(f.media)).and_then(|m| code(m).map(|c| clock_times(&[&c]).0[0])).unwrap_or_default()
+/// The timecode of what begins first.
+fn first_code(p: &Project, s: &Sync) -> Option<(i64, FrameRate, bool)> {
+    code(p.media_item(s.found.iter().min_by_key(|f| f.at)?.media)?).map(|c| c.shown())
 }
 fn spec(a: &Args, p: &Project, s: &Sync, name: String) -> MulticamSpec {
-    MulticamSpec { name, sound: sound_mode(a.str("sound")), start_tc: start_tc(p, s), ..Default::default() }
+    MulticamSpec { name, sound: sound_mode(a.str("sound")), timecode: first_code(p, s), ..Default::default() }
 }
 /// Pulls every recording to 0 or later (the timeline begins with the earliest).
 fn describe(p: &Project, s: &Sequence) -> Value {

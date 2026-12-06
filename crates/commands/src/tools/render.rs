@@ -6,10 +6,10 @@ use pn_engine::job as jobs;
 use std::path::{Path, PathBuf};
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "render", title: "Render / export", zh: "渲染导出", core: true, ro: false, destr: true, idem: false,
+        D { name: "render", title: "Render", zh: "渲染", core: true, ro: false, destr: true, idem: false,
             ops: &["add", "patch", "set", "start", "pause", "resume", "cancel", "remove", "move", "duplicate", "check", "presets", "validate", "clear"],
-            desc: "The render queue. op=add(path?, preset? and/or settings?, values?, from?, to?, timeline?, start=true) queues a job and renders it at once (start=false leaves it waiting); without preset and settings it is the timeline as it is: its size and rate, H.265 10 bit, the mix without loudness normalisation; delivery in the answer says what it will be. The draft (job:0, what the interface shows as the new job) gives place, name, timeline and range; duplicate(job=job:0) queues it with its settings; returns job:<id>, follow with job(op=wait). Default range: timeline in/out or everything. settings: {kind: movie|image_sequence|audio_only|still|animation, mode: single|individual (a file for every clip, named after its source; handles in frames, source_size), animation: gif|apng|webp|heics (codec=gif says both) with loops, colors, dither, rate, width, alpha: none|straight|premultiplied (ProRes 4444, HEVC 8 bit in .mov, PNG, TIFF, EXR, animations), codec: h264|hevc|hevc10|hevc42210|prores422_proxy|prores422_lt|prores422|prores422_hq|prores4444|prores4444_xq|dnxhr_lb|dnxhr_sq|dnxhr_hq|dnxhr_hqx|dnxhr_444 (VC-3 in .mxf with PCM; mxf_pattern: op1a|op_atom, a file for each track), width, height, fit: fit|fill|stretch|inside, rate, bitrate_mbps or quality 0..1, all_intra, color_space (output id such as rec709, pq, hlg, display-p3, acescg), full_range, excursions (video range keeps sub-black and super-white), audio: none|aac|pcm16|pcm24|pcm32f|alac, audio_bitrate_kbps, audio_channels 1|2, audio_file: wav|aiff|m4a (aac, alac)|flac|mp3 and audio_of: main, one track or one bus (audio_only; the kind of file is that of the path; title, metadata and cover are its tags), image_format: png8|png16|jpeg|heic|tiff8|tiff16|exr|dpx10, embed_subtitles (a track of the file per language, as embed_as: timed_text|webvtt, .mp4), sidecar: none|srt|vtt|ttml|ass (files beside it), burn_subtitles (all that show, or with burn_track one, hidden or not), burn_timecode, burn_top_left, burn_top, burn_top_right, burn_bottom_left, burn_bottom, burn_bottom_right (texts with {timecode} {frame} {timeline} {project} {clip} {file} {source_timecode} {camera} {lens} {iso} {shutter} {aperture} {shot_date} {note} {date} {time}), burn_size, watermark (a text or the path of a picture) with watermark_position, watermark_size, watermark_opacity, audio_tracks: main|tracks|main_and_tracks (streams of a movie, WAV files), chapters (from markers), cover (picture file), max_cll, max_fall, master_max, master_min (HDR10; 0 = measured), master_display: p3_d65|bt2020|bt709, bypass_grades, loudness_lufs, true_peak, peak_nits, metadata:[[k,v]], damaged: fail (default) | conceal (media that cannot be decoded: another picture or silence stands in, every place is listed; what cannot be read always fails)}; values are the same as parameters of the job (param_get target=job:0 all=true). Container from the extension (.mov/.mp4/.mxf). file_name takes words in braces ({timeline} {project} {size} {counter} {camera} {in} {out} ...) and / for folders; collision: ask|number|replace|skip says what is done when the name is taken. set(job, preset?, values?, name?, held?, timeline?, from?, to?) changes a waiting job (job:0 = draft) ; start(job | jobs, none = all that wait, overwrite? | keep_both?, force=true renders although check finds errors) ; pause(job) ; resume(job) ; cancel(job) ; remove(job | jobs) ; move(job, index) ; duplicate(job) ; check(job, deep?) lists offline media, gaps, settings that cannot work, disk space, existing file and with deep=true gamut, loudness and true peak ; presets lists presets ; validate checks settings without queueing, or the DCP or IMF folder that path names (settings.base_package: the one it supplements) ; clear removes finished jobs ; patch(path, from, to, overwrite=true, picture?, settings?) puts the pictures of the range into the movie that is there, in the place of those that its timecode (or picture, the first one of them) says: the movie keeps every other picture, its sound and everything else byte for byte; only of movies whose pictures stand alone (ProRes, all intra). settings.passthrough copies pictures that nothing has changed from recordings of the same codec, size, rate and colours as they are coded (copied_frames says how many) and encodes the others. A name that is not given is made unique (Trip 2.mp4; renamed says what was taken). Existing files are only replaced with overwrite=true, a place another job writes to never. A job that failed with can_conceal=true can be delivered with values={damaged: conceal} and start; its damage lists the places (damage_partial: at least these); outcome=done_with_damage: the same list for what was delivered, also in damage_report beside the file. A job that is done may have warnings (a loudness target that was not met, another name because a file appeared).",
-            schema: || obj(json!({"path": st("Output file."), "preset": st("Preset id."), "settings": free("Export settings."), "values": free("Job parameters: {\"codec\": \"prores422_hq\", \"size\": [1920,1080], \"file_name\": \"{timeline} {size}\", ...}."), "from": time_s(), "to": time_s(), "job": st("job:<id>, job:0 = draft; cancel: also job_... of a long tool"), "jobs": strs("Several jobs."), "index": int("New position, 0 = first."), "picture": int("patch: which picture of the movie the range begins with."), "name": st("Name of the job."), "held": boolean("Skipped when everything is started."), "start": boolean("Render at once (default true)."), "deep": boolean("Also look at pictures and listen to the mix (slow)."), "overwrite": boolean("Replace an existing file."), "keep_both": boolean("Add a number when the file exists."), "force": boolean("Render although the check finds errors (offline media, disk space)."), "hash": st("start: the mark of the files that are replaced, as they were named; other ones are not."), "timeline": tl_s()})), run: render }.into(),
+            desc: "The render queue, of films and photos. op=add(path?, preset? and/or settings?, values?, from?, to?, timeline?, start=true) queues a job and renders it at once (start=false leaves it waiting); add(photos: ids of photos or an album, path: the folder, preset?: a preset of photos (full, web, small, print, or one's own of photo op=export_presets), values?: what photo op=export takes) queues a job of photos, set(job, preset?, values?: with folder, name?, enabled?) changes one; without preset and settings it is the timeline as it is: its size and rate, H.265 10 bit, the mix without loudness normalisation; delivery in the answer says what it will be. The draft (job:0, what the interface shows as the new job) gives place, name, timeline and range; duplicate(job=job:0) queues it with its settings; returns job:<id>, follow with job(op=wait). Default range: timeline in/out or everything. settings: {kind: movie|image_sequence|audio_only|still|animation, mode: single|individual (a file for every clip, named after its source; handles in frames, source_size), animation: gif|apng|webp|heics (codec=gif says both) with loops, colors, dither, rate, width, alpha: none|straight|premultiplied (ProRes 4444, HEVC 8 bit in .mov, PNG, TIFF, EXR, animations), codec: h264|hevc|hevc10|hevc42210|prores422_proxy|prores422_lt|prores422|prores422_hq|prores4444|prores4444_xq|dnxhr_lb|dnxhr_sq|dnxhr_hq|dnxhr_hqx|dnxhr_444 (VC-3 in .mxf with PCM; mxf_pattern: op1a|op_atom, a file for each track), width, height, fit: fit|fill|stretch|inside, rate, bitrate_mbps or quality 0..1, all_intra, color_space (output id such as rec709, pq, hlg, display-p3, acescg), full_range, excursions (video range keeps sub-black and super-white), audio: none|aac|pcm16|pcm24|pcm32f|alac, audio_bitrate_kbps, audio_channels 1|2, audio_file: wav|aiff|m4a (aac, alac)|flac|mp3 and audio_of: main, one track or one bus (audio_only; the kind of file is that of the path; title, metadata and cover are its tags), image_format: png8|png16|jpeg|heic|tiff8|tiff16|exr|dpx10, embed_subtitles (a track of the file per language, as embed_as: timed_text|webvtt, .mp4, or closed_captions: CEA-608 and 708 of the first two), sidecar: none|srt|vtt|ttml|ass|scc|stl|imsc|ebutt|ebuttd|itt (files beside it), burn_subtitles (all that show, or with burn_track one, hidden or not), burn_timecode, burn_top_left, burn_top, burn_top_right, burn_bottom_left, burn_bottom, burn_bottom_right (texts with {timecode} {frame} {timeline} {project} {clip} {file} {source_timecode} {camera} {lens} {iso} {shutter} {aperture} {shot_date} {note} {date} {time}), burn_size, watermark (a text or the path of a picture) with watermark_position, watermark_size, watermark_opacity, audio_tracks: main|tracks|main_and_tracks (streams of a movie, WAV files), chapters (from markers), cover (picture file), max_cll, max_fall, master_max, master_min (HDR10; 0 = measured), master_display: p3_d65|bt2020|bt709, bypass_grades, loudness_lufs, true_peak, peak_nits, metadata:[[k,v]], damaged: fail (default) | conceal (media that cannot be decoded: another picture or silence stands in, every place is listed; what cannot be read always fails)}; values are the same as parameters of the job (param_get target=job:0 all=true). Container from the extension (.mov/.mp4/.mxf). file_name takes words in braces ({timeline} {project} {size} {counter} {camera} {in} {out} ...) and / for folders; collision: ask|number|replace|skip says what is done when the name is taken. set(job, preset?, values?, name?, enabled? (false: Render all skips it), timeline?, from?, to?) changes a waiting job (job:0 = draft) ; start(job | jobs, none = all that wait, overwrite? | keep_both?, force=true renders although check finds errors) ; pause(job) ; resume(job), also one that waits while somebody plays or records (held) ; cancel(job) ; remove(job | jobs) ; move(job, index) ; duplicate(job) ; check(job, deep?) lists offline media, gaps, settings that cannot work, disk space, existing file and with deep=true gamut, loudness and true peak ; presets lists presets ; validate checks settings without queueing, or the DCP or IMF folder that path names (settings.base_package: the one it supplements) ; clear removes finished jobs ; patch(path, from, to, overwrite=true, picture?, settings?) puts the pictures of the range into the movie that is there, in the place of those that its timecode (or picture, the first one of them) says: the movie keeps every other picture, its sound and everything else byte for byte; only of movies whose pictures stand alone (ProRes, all intra). settings.passthrough copies pictures that nothing has changed from recordings of the same codec, size, rate and colours as they are coded (copied_frames says how many) and encodes the others. A name that is not given is made unique (Trip 2.mp4; renamed says what was taken). Existing files are only replaced with overwrite=true, a place another job writes to never. A job that failed with can_conceal=true can be delivered with values={damaged: conceal} and start; its damage lists the places (damage_partial: at least these); outcome=done_with_damage: the same list for what was delivered, also in damage_report beside the file. A job that is done may have warnings (a loudness target that was not met, another name because a file appeared).",
+            schema: || obj(json!({"path": st("Output file."), "preset": st("Preset id."), "settings": free("Render settings."), "values": free("Job parameters: {\"codec\": \"prores422_hq\", \"size\": [1920,1080], \"file_name\": \"{timeline} {size}\", ...}."), "from": time_s(), "to": time_s(), "job": st("job:<id>, job:0 = draft; cancel: also job_... of a long tool"), "jobs": strs("Several jobs."), "index": int("New position, 0 = first."), "picture": int("patch: which picture of the movie the range begins with."), "name": st("Name of the job."), "enabled": boolean("false: skipped when everything is started (D in the window)."), "start": boolean("Render at once (default true)."), "deep": boolean("Also look at pictures and listen to the mix (slow)."), "overwrite": boolean("Replace an existing file."), "keep_both": boolean("Add a number when the file exists."), "force": boolean("Render although the check finds errors (offline media, disk space)."), "hash": st("start: the mark of the files that are replaced, as they were named; other ones are not."), "timeline": tl_s(), "photos": json!({"description": "add: ids of photos (clip:12, media:7), or an album (its name, timeline:<id>): a job of photos. set of job:0: true makes the new job one of photos of its album, false one of a film.", "anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}, {"type": "boolean"}]})})), run: render }.into(),
         D { name: "job", title: "Jobs", zh: "任务", core: true, ro: true, destr: false, idem: true, ops: &["list", "get", "wait", "log"],
             desc: "Jobs: renders (job:<id>) and long tools such as analysis (job_...), with the same words for both. op=list all, the queue in order ; get(job) one with its settings ; wait(job, timeout seconds ≤ 25) returns when finished or with progress, the time left and the results so far: call again until state is done/failed/cancelled ; log(job:<id>) what happened to it, oldest first, all tries, earlier sessions too. render(op=cancel, job) stops either kind. A long tool changes the project it was started for and no other (a copy of it, or the same file opened again, is another one): it ends with 'not applied' and where its result is. not_applied in a result names the clips that were deleted or changed meanwhile.",
             schema: || obj(json!({"job": st("job:<id> or job_..."), "timeout": num("Seconds to wait (max 25).")})), run: job }.into(),
@@ -37,7 +37,7 @@ fn settings(a: &Args) -> Result<ExportSettings> {
             }
             ensure!(
                 v.get(k).is_some(),
-                "unknown export setting '{k}'. Did you mean {}?",
+                "unknown render setting '{k}'. Did you mean {}?",
                 nearest(k, v.as_object().unwrap().keys().map(|s| s.as_str())).join(", ")
             );
             // names between commas, or a list of them
@@ -62,7 +62,7 @@ fn settings(a: &Args) -> Result<ExportSettings> {
     if a.get("settings").is_some_and(|s| s["image_format"] == "j2c" && s["codec"] == "htj2k") {
         v["image_format"] = json!("htj2k")
     }
-    let s: ExportSettings = serde_json::from_value(v).map_err(|e| anyhow!("invalid export settings: {e}"))?;
+    let s: ExportSettings = serde_json::from_value(v).map_err(|e| anyhow!("invalid render settings: {e}"))?;
     ensure!(s.color_space.is_empty() || pn_color::find_space(&s.color_space).is_some(), "unknown color_space '{}'", s.color_space);
     // what a job can hold is the schema's business (E-1)
     s.to_params("mov")?;
@@ -156,7 +156,7 @@ pub(crate) fn of_draft(was: &RenderJob, now: &RenderJob) {
         value::warn("render(op=add) takes place, name, timeline and range of the draft (job:0), not its settings: render(op=duplicate, job=job:0) queues it with them, or give preset, settings or values to add".into())
     }
 }
-/// preset, values, name, held, timeline, from, to. What is said of its range, where that came from.
+/// preset, values, name, enabled, timeline, from, to. What is said of its range, where that came from.
 fn apply(app: &App, a: &Args, j: &mut RenderJob, seq: &SequenceRef, p: &Project) -> Result<Option<(Of, Of)>> {
     match a.str("preset") {
         // (the window's: a job that an agent queued with values of its own has none)
@@ -175,8 +175,8 @@ fn apply(app: &App, a: &Args, j: &mut RenderJob, seq: &SequenceRef, p: &Project)
     if let Some(n) = a.str("name") {
         j.name = n.into()
     }
-    if let Some(h) = a.bool("held") {
-        j.held = h
+    if let Some(e) = a.bool("enabled") {
+        j.held = !e
     }
     if a.get("timeline").is_some() {
         j.sequence = seq.id
@@ -300,7 +300,7 @@ fn theirs(app: &App, p: &Project, j: &RenderJob) -> bool {
 /// The project was saved: what is known of its jobs is known of this file.
 pub(crate) fn saved(app: &App) {
     let p = app.project();
-    for j in p.queue.iter().chain([&p.draft]).filter(|j| Collision::of(j) == Collision::Replace) {
+    for j in p.queue.iter().chain([&p.draft]).filter(|j| Collision::of(j) == Collision::Replace || names_hooks(j)) {
         let [now, kept] = marks(&p, j);
         let by = app.jobs_by.lock().get(&now).cloned();
         if let Some(Err(e)) = by.map(|by| crate::makers::put(&kept, &by)) {
@@ -311,21 +311,29 @@ pub(crate) fn saved(app: &App) {
 fn replacing(j: &RenderJob) -> bool {
     !j.params.is_default("collision") && Collision::of(j) == Collision::Replace
 }
+/// It names hooks that run around it (`hooks`): of the person, who alone names them for a job, as they alone say that it replaces (`theirs`).
+fn names_hooks(j: &RenderJob) -> bool {
+    !j.params.text("hooks").trim().is_empty()
+}
+/// What a job says that is the person's word, or nobody's: that it replaces what lies there, which hooks run around it.
+fn vouched(j: &RenderJob) -> bool {
+    replacing(j) || names_hooks(j)
+}
 pub(crate) fn any_replaces(p: &Project) -> bool {
-    p.queue.iter().chain([&p.draft]).any(replacing)
+    p.queue.iter().chain([&p.draft]).any(vouched)
 }
 /// Who has made a job what it is, where it replaces what lies there. (Asked after every command that could have changed one; `before`: None when no job did so then.)
 pub(crate) fn written(app: &App, c: &Ctx, before: Option<&Project>, after: &Project) {
     if before.is_some_and(|b| b.uuid != after.uuid || std::ptr::eq(b, after)) {
         return;
     }
-    for j in after.queue.iter().chain([&after.draft]).filter(|j| replacing(j)) {
+    for j in after.queue.iter().chain([&after.draft]).filter(|j| vouched(j)) {
         let was = before.and_then(|b| Some((b, if std::ptr::eq(j, &after.draft) { &b.draft } else { b.queue.iter().find(|x| x.id == j.id)? })));
         if was.is_some_and(|(b, w)| marks(b, w)[0] == marks(after, j)[0]) {
             continue;
         }
         // (the person's hand in it takes nothing from what somebody else has made)
-        let old = was.filter(|o| replacing(o.1)).map(|(b, o)| maker(app, b, o).unwrap_or_else(|| crate::makers::unknown("a job", "")));
+        let old = was.filter(|o| vouched(o.1)).map(|(b, o)| maker(app, b, o).unwrap_or_else(|| crate::makers::unknown("a job", "")));
         let by = crate::doors::both(&old.unwrap_or_default(), &crate::doors::maker(app, c));
         let [now, kept] = marks(after, j);
         app.jobs_by.lock().insert(now, by.clone());
@@ -334,6 +342,12 @@ pub(crate) fn written(app: &App, c: &Ctx, before: Option<&Project>, after: &Proj
             logw!("render", "who has made job:{}: {e:#}", j.id)
         }
     }
+}
+/// Every file that a job takes the place of which a call adds (`path` is said): of an OP-Atom the sound beside the pictures, and subtitles. None: it adds none.
+pub(crate) fn of_new_job(app: &App, a: &Value) -> Option<Vec<PathBuf>> {
+    let (p, a) = (app.project(), Args::new(a.clone()).ok()?);
+    let Plan { seq, j, path, .. } = value::quietly(|| plan(app, &a, &p, false)).ok()?;
+    Some(jobs::replaces(&path?, &j, &p, &seq).into_iter().map(|f| f.0).collect())
 }
 /// Every file that these jobs take the place of as they are now, and the mark of all of it: whoever is asked about them is told of each, and `start` with that mark (hash)
 /// replaces these and nothing else.
@@ -354,6 +368,8 @@ fn render(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "presets" => {
             let mut all: Vec<Value> = PRESETS.iter().map(|p| json!({"id": p.id, "name": p.en, "name_zh": p.zh, "group": p.group, "extension": p.ext, "settings": serde_json::from_str::<Value>(p.json).unwrap_or_default()})).collect();
             all.extend(presets::listed());
+            // (presets of photos are those of photo op=export, and render op=add photos=… takes them)
+            all.extend(super::photo::out::presets().iter().map(|p| json!({"id": p.id, "name": p.names.map_or(p.name.as_str(), |n| n.0), "name_zh": p.names.map(|n| n.1), "group": "photos", "own": p.own, "values": p.values})));
             return Ok(json!({"presets": all, "size_families": ["1280x720", "1920x1080", "3840x2160", "4096x2160", "7680x4320", "1080x1920", "2160x3840", "1080x1350", "1080x1080"]}).into());
         }
         "cancel" => {
@@ -366,9 +382,10 @@ fn render(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             ensure!(ex.pause(id, a.op() == "pause"), "job:{id} is not being rendered");
             return Ok(json!({"job": addr(id), "paused": a.op() == "pause"}).into());
         }
-        "validate" => return validate(app, a),
+        "validate" => return validate(app, c, a),
         "check" => return check(app, c, a),
         "start" => return start(app, a),
+        "add" if a.get("photos").is_some() => return super::photo::queued::add(app, a),
         "add" => return add(app, a),
         "patch" => return super::patch_movie::run(app, a),
         _ => {}
@@ -376,7 +393,7 @@ fn render(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let seq = app.seq(a);
     let p0 = app.project();
     let label = match a.op() {
-        "set" if a.bool("held").is_some() => if a.bool("held") == Some(true) { "Hold job" } else { "Release job" },
+        "set" if a.bool("enabled").is_some() => if a.bool("enabled") == Some(false) { "Disable job" } else { "Enable job" },
         "set" => "Render job",
         "remove" | "clear" => "Remove from queue",
         "move" => "Queue order",
@@ -395,7 +412,21 @@ fn render(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             // another preset is another step
             let preset = a.str("preset").unwrap_or_default();
             app.mutate_key(a, label, &format!("job:{id}:{preset}:{keys}"), |p| {
+                let album = app.seq(a).ok().filter(|_| a.get("timeline").is_some());
                 let j = find_job(p, id)?;
+                // (the new job becomes one of photos, or of a film again)
+                let photos = if id == 0 { super::photo::queued::of_photos(a)? } else { None };
+                if photos == Some(true) {
+                    super::photo::queued::draft(a, &p0, album.as_ref(), j)?;
+                    return Ok(json!({"job": addr(id), "photos": true}));
+                }
+                if photos == Some(false) && j.photos.take().is_some() && a.get("preset").is_none() {
+                    jobs::apply_preset(j, jobs::FIRST_PRESET)?
+                }
+                if j.photos.is_some() {
+                    super::photo::queued::set(a, j)?;
+                    return Ok(json!({"job": addr(id)}));
+                }
                 let was = j.clone();
                 let of = apply(app, a, j, &s, &p0)?;
                 let j = j.clone();
@@ -458,12 +489,16 @@ fn render(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let r = app.mutate(a, label, |p| {
                 let mut j = jobs::job(p, id).with_context(|| format!("no job:{id} in the queue"))?;
                 ensure!(id != 0 || j.sequence == 0 || jobs::sequence(p, &j).is_some(), "{}", no_timeline(j.sequence));
+                // (a job of photos is of its album, whichever timeline is open later)
+                if j.photos.is_some() && j.sequence == 0 {
+                    j.sequence = p.active_sequence
+                }
                 let at = p.queue.iter().position(|x| x.id == id).map_or(p.queue.len(), |i| i + 1);
                 j.id = p.new_id();
                 let n = j.id;
                 jobs::make_unique(p, &mut j);
                 let mut o = json!({"job": addr(n), "index": at});
-                if let Some(s) = jobs::sequence(p, &j) {
+                if let Some(s) = jobs::sequence(p, &j).filter(|_| j.photos.is_none()) {
                     o["range"] = range_json(&j, s, None);
                     o["delivery"] = delivery(&j, s)
                 }
@@ -620,12 +655,17 @@ fn delivery(j: &RenderJob, seq: &Sequence) -> Value {
     }
     out
 }
-fn validate(app: &App, a: &Args) -> Result<Out> {
+fn validate(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let p = app.project();
     let there = pn_base::abs_path(a.need("path")?);
     // a package that is there is looked at itself
     let others: Vec<PathBuf> = a.get("settings").and_then(|s| s["base_package"].as_str()).map(|b| pn_base::abs_path(b)).into_iter().collect();
-    if let Some((kind, found)) = pn_media::package_findings(&there, &others) {
+    let mut on = |done: u64, all: u64| {
+        (c.progress)(done as f64 / all as f64, &format!("{:.1} of {:.1} GB", done as f64 / 1e9, all as f64 / 1e9));
+        !(c.cancelled)()
+    };
+    if let Some((kind, found)) = pn_media::package_findings(&there, &others, &mut on) {
+        ensure!(!(c.cancelled)(), "cancelled: not all of the package was looked at");
         return Ok(json!({"ok": found.is_empty(), "package": kind, "findings": found, "path": there}).into());
     }
     let Plan { seq, j, path, .. } = plan(app, a, &p, false)?;
@@ -666,6 +706,11 @@ pub(super) fn add(app: &App, a: &Args) -> Result<Out> {
     let p = app.project();
     let said = a.get("preset").is_some() || a.get("settings").is_some();
     let person = pn_model::actor() == "person";
+    // the window's new job, where it is one of photos of the album that is open
+    if person && !said && p.draft.photos.is_some() {
+        let album = of_new(app, a, &p)?;
+        return super::photo::queued::add_draft(app, a, &p.draft, &album);
+    }
     let Plan { seq, mut j, path, of } = plan(app, a, &p, person && !said)?;
     // what somebody chose for the next job of the window is not taken, and that is said
     let d = jobs::draft(&p);
@@ -707,6 +752,12 @@ pub(super) fn add(app: &App, a: &Args) -> Result<Out> {
         p.queue.push(j.clone());
         Ok(id)
     })?;
+    // who has made it is known before it begins (else when the call has ended, `written`)
+    if names_hooks(&j) && a.bool("dry_run") != Some(true) {
+        let p = app.project();
+        let by = crate::doors::maker_of(app, &pn_model::actor());
+        p.queue.iter().find(|x| x.id == id).map(|q| app.jobs_by.lock().insert(marks(&p, q)[0].clone(), by));
+    }
     let gone = if go { begin(app, over, id, &out, &j, &seq)? } else { vec![] };
     // a rehearsal says what the render will be, too
     if info["cost"].is_object()
@@ -749,6 +800,10 @@ fn sound(a: &Args, p: &Project, j: &RenderJob) -> Result<()> {
 /// Begins a job. What it may replace are the files that are there now under the names that it writes, and which nobody else has to say yes to: every other one stays.
 fn begin(app: &App, over: bool, id: Id, out: &Path, j: &RenderJob, s: &SequenceRef) -> Result<Vec<PathBuf>> {
     let ex = &app.engine.exporter;
+    // the hooks that it names run when the person has made it what it is (judged-eb44a8e0e-j 6)
+    let p = app.project();
+    let q = p.queue.iter().find(|x| x.id == id).unwrap_or(j);
+    app.hooks.vouch(&p.uuid, id, !names_hooks(q) || theirs(app, &p, q));
     if !over {
         ex.start(id, out, false)?;
         return Ok(vec![]);
@@ -781,7 +836,11 @@ fn start(app: &App, a: &Args) -> Result<Out> {
                 Some(_) => bail!("it is being rendered already"),
                 None => {}
             }
-            ensure!(!j.held, "it is held; render(op=set, held=false) releases it");
+            ensure!(!j.held, "it is disabled; render(op=set, enabled=true) enables it");
+            if j.photos.is_some() {
+                super::photo::queued::begin(app, id, None, a.bool("overwrite") == Some(true))?;
+                return Ok((PathBuf::from(j.params.text("location")), vec![]));
+            }
             let s = jobs::sequence(&p, j).context("its timeline is gone; choose another one")?;
             sound(a, &p, j)?;
             if Collision::of(j) == Collision::Skip {
@@ -796,7 +855,7 @@ fn start(app: &App, a: &Args) -> Result<Out> {
         })();
         match r {
             Ok((f, gone)) => {
-                let j = p.queue.iter().find(|j| j.id == id);
+                let j = p.queue.iter().find(|j| j.id == id).filter(|j| j.photos.is_none());
                 let range = j.and_then(|j| Some(range_json(j, jobs::sequence(&p, j)?, None)));
                 let mut o = json!({"job": addr(id), "path": f, "range": range});
                 if !gone.is_empty() {
@@ -838,6 +897,12 @@ fn check(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let p = app.project();
     let id = if a.get("job").is_some() { one(a)? } else { 0 };
     let mut j = jobs::job(&p, id).with_context(|| format!("no job:{id}"))?;
+    // (of photos: what would keep them from being written, as when it was added)
+    if let Some(args) = super::photo::queued::args_with_own(app, &j) {
+        let r = super::photo::write(app, &Ctx::none(), &Args::new(args)?, true);
+        let found: Vec<jobs::Finding> = r.as_ref().err().map(|e| jobs::Finding::new("photos", jobs::Level::Error, format!("{e:#}"))).into_iter().collect();
+        return Ok(json!({"job": addr(id), "ok": r.is_ok(), "photos": r.ok().map(|o| o.json["photos"].clone()), "findings": found}).into());
+    }
     if a.get("timeline").is_some() {
         let s = app.seq(a)?.id;
         ensure!(id == 0 || jobs::sequence(&p, &j).is_some_and(|q| q.id == s), "job:{id} is of another timeline than timeline:{s}");
@@ -895,7 +960,12 @@ fn show(p: &Project, j: &RenderJob, s: Option<JobStatus>, full: bool) -> Value {
     }
     o["job"] = json!(addr(j.id));
     o["name"] = json!(name_of(j, p));
-    o["held"] = json!(j.held);
+    // (`held` is what it waits for at this moment: playing, recording)
+    o["enabled"] = json!(!j.held);
+    if j.photos.is_some() {
+        super::photo::queued::show(p, j, &mut o);
+        return o;
+    }
     if let Some(n) = jobs::renamed(p, j) {
         o["renamed"] = json!(format!("{n} exists already"));
     }
@@ -1018,9 +1088,9 @@ mod tests {
         // order, copies, hold
         let two = call(&a, "render", json!({"op": "duplicate", "job": id}))["job"].as_str().unwrap().to_string();
         call(&a, "render", json!({"op": "move", "job": two, "index": 0}));
-        call(&a, "render", json!({"op": "set", "job": two, "held": true, "name": "B"}));
+        call(&a, "render", json!({"op": "set", "job": two, "enabled": false, "name": "B"}));
         let l = call(&a, "job", json!({"op": "list"}));
-        assert_eq!((l["jobs"][0]["name"].as_str(), l["jobs"][0]["held"].as_bool(), l["jobs"][1]["state"].as_str()), (Some("B"), Some(true), Some("waiting")));
+        assert_eq!((l["jobs"][0]["name"].as_str(), l["jobs"][0]["enabled"].as_bool(), l["jobs"][1]["state"].as_str()), (Some("B"), Some(false), Some("waiting")));
         call(&a, "render", json!({"op": "remove", "jobs": [two]}));
         assert_eq!(a.engine.doc.snapshot().queue.len(), 1);
         a.engine.doc.undo();

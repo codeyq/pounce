@@ -10,16 +10,28 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub mod figure;
 mod finish;
+mod hair;
+mod kept;
 mod named;
 mod parts;
 mod photo;
 mod segment;
+pub(crate) mod skin;
+pub mod who;
 pub use finish::{Plate, finish};
+pub use kept::{Kept, keep};
 pub use named::{Named, asked, named};
 pub use segment::{Follower, SegmentOptions, pick, segment, subject_at};
-pub(crate) use segment::{covered as covers, witnesses as seen_people};
+pub(crate) use segment::covered as covers;
 
+/// Where between `a` and `b` a place is, 0..1.
+pub fn along(q: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let l = d[0] * d[0] + d[1] * d[1];
+    if l <= 0.0 { 0.0 } else { (((q[0] - a[0]) * d[0] + (q[1] - a[1]) * d[1]) / l).clamp(0.0, 1.0) }
+}
 /// From a place to a piece of a line.
 pub fn away(q: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     let (d, e) = ([b[0] - a[0], b[1] - a[1]], [q[0] - a[0], q[1] - a[1]]);
@@ -134,10 +146,14 @@ pub enum Subject {
     Brows,
     Lips,
     Teeth,
+    /// Of somebody whose face is seen, one mask per face (`hair`).
+    Hair,
+    Clothes,
+    Skin,
 }
 impl Subject {
     pub fn of_face(self) -> bool {
-        matches!(self, Subject::FaceSkin | Subject::Eyes | Subject::Brows | Subject::Lips | Subject::Teeth)
+        matches!(self, Subject::FaceSkin | Subject::Eyes | Subject::Brows | Subject::Lips | Subject::Teeth | Subject::Hair | Subject::Clothes | Subject::Skin)
     }
 }
 impl From<pn_model::OutlineOf> for Subject {
@@ -155,6 +171,9 @@ impl From<pn_model::OutlineOf> for Subject {
             pn_model::OutlineOf::Brows => Subject::Brows,
             pn_model::OutlineOf::Lips => Subject::Lips,
             pn_model::OutlineOf::Teeth => Subject::Teeth,
+            pn_model::OutlineOf::Hair => Subject::Hair,
+            pn_model::OutlineOf::Clothes => Subject::Clothes,
+            pn_model::OutlineOf::Skin => Subject::Skin,
         }
     }
 }
@@ -164,7 +183,9 @@ pub fn file(fingerprint: u64, stream: u32, o: &pn_model::Outline) -> PathBuf {
 }
 fn name(fingerprint: u64, stream: u32, o: &pn_model::Outline) -> String {
     let key = serde_json::to_vec(o).unwrap_or_default();
-    format!("{fingerprint:016x}-{stream}-{:016x}.pnmask", hash64(&key, 3))
+    // (how a depth is guessed has changed twice: what was kept before is not taken for it)
+    let how = if o.of == pn_model::OutlineOf::Depth { 5 } else { 3 };
+    format!("{fingerprint:016x}-{stream}-{:016x}.pnmask", hash64(&key, how))
 }
 impl MaskTrack {
     /// Writes the mask to its place in the cache.
@@ -245,7 +266,10 @@ pub fn follow((from, old): (u64, &pn_model::Outline), (to, new): (u64, &pn_model
 pub fn make_piece(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: View, o: &pn_model::Outline, ctl: &Ctl) -> Result<MaskTrack> {
     let end = src.frame_count() - 1;
     ensure!(o.first <= o.last && o.first <= end, "frames {} to {} are not in the media", o.first, o.last);
-    let s = SegmentOptions { subject: o.of.into(), size: o.size.clamp(128, 3840), ..Default::default() };
+    let subject: Subject = o.of.into();
+    // (of a photo a place says whose face it is: it need not lie on the part itself)
+    let at = o.at.filter(|_| subject.of_face() && o.size >= PHOTO && src.frame_count() == 1);
+    let s = SegmentOptions { subject, size: o.size.clamp(128, 3840), at, ..Default::default() };
     if matches!(s.subject, Subject::GuessedDepth | Subject::Faces | Subject::Surface) {
         let t = match s.subject {
             Subject::Faces => crate::landmarks::analyze(src, media, stream, o.first, o.last.min(end), view, ctl)?,
@@ -259,7 +283,7 @@ pub fn make_piece(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: Vie
     // the neighbours steady its ends, so that nothing jumps from one piece to the next
     let (a, b) = ((o.first - segment::REACH).max(0), (o.last + segment::REACH).min(end));
     let tracks = segment(src, media, stream, a, b, view, &s, ctl)?;
-    let t = match chosen(tracks, o) {
+    let t = match chosen(tracks, &pn_model::Outline { at: o.at.filter(|_| at.is_none()), ..o.clone() }) {
         Some(t) => t.within(o.first, o.last.min(end)),
         None => MaskTrack::new(media, stream, s.subject, 1, o.first, 8, 8),
     };
@@ -542,7 +566,7 @@ mod tests {
             t
         };
         let tracks = vec![one(1, 0, [4.0, 4.0]), one(2, 1, [12.0, 12.0])];
-        let mut o = pn_model::Outline { of: pn_model::OutlineOf::Objects, at: None, frame: 1, first: 0, last: 3, size: 128, quad: None };
+        let mut o = pn_model::Outline { of: pn_model::OutlineOf::Objects, at: None, frame: 1, first: 0, last: 3, size: 128, quad: None, ..Default::default() };
         let all = chosen(tracks.clone(), &o).unwrap();
         let there = |i: i64, x: f32, y: f32| all.get(i).unwrap().at([x / 16.0, y / 16.0]) > 0.5;
         assert!(

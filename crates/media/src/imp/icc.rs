@@ -133,13 +133,35 @@ pub fn undated(mut file: Vec<u8>, id: &str) -> Vec<u8> {
         }
         return file;
     }
-    // elsewhere the profile lies open: class, colour space and connection space, the date, the signature
-    for i in 0..file.len().saturating_sub(28) {
-        if &file[i..i + 12] == b"mntrRGB XYZ " && &file[i + 24..i + 28] == b"acsp" {
+    // elsewhere the profile lies open: class, colour space and connection space, the date, the signature. Of a TIFF it is where its tag says
+    // (a file of 16 bits can be some hundred MB, and its pixels are none of it)
+    let (from, to) = tiff_profile(&file).unwrap_or((0, file.len()));
+    let mut i = from;
+    while i + 28 <= to {
+        if file[i] == b'm' && &file[i..i + 12] == b"mntrRGB XYZ " && &file[i + 24..i + 28] == b"acsp" {
             file[i + 12..i + 24].copy_from_slice(&date)
         }
+        i += 1
     }
     file
+}
+/// Where the profile of a TIFF lies (its tag 34675 in the first directory), if it is one.
+fn tiff_profile(f: &[u8]) -> Option<(usize, usize)> {
+    let big = match f.get(0..4)? {
+        b"II*\0" => false,
+        b"MM\0*" => true,
+        _ => return None,
+    };
+    let u16_at = |o: usize| f.get(o..o + 2).map(|b| if big { u16::from_be_bytes([b[0], b[1]]) } else { u16::from_le_bytes([b[0], b[1]]) });
+    let u32_at = |o: usize| f.get(o..o + 4).map(|b| if big { u32::from_be_bytes([b[0], b[1], b[2], b[3]]) } else { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) });
+    let ifd = u32_at(4)? as usize;
+    (0..u16_at(ifd)? as usize).find_map(|k| {
+        let e = ifd + 2 + 12 * k;
+        (u16_at(e)? == 34675).then(|| {
+            let (n, at) = (u32_at(e + 4)? as usize, u32_at(e + 8)? as usize);
+            (n > 4 && at.checked_add(n)? <= f.len()).then_some((at, at + n))
+        })?
+    })
 }
 fn crc32(d: &[u8]) -> u32 {
     !d.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| if c & 1 == 1 { 0xedb8_8320 ^ c >> 1 } else { c >> 1 }))
@@ -168,6 +190,34 @@ pub fn chromaticities(id: &str) -> Option<[f32; 8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Of a TIFF the date is put back in its profile and nowhere else: pixels that happen to look like a profile stay, and a file of
+    /// hundreds of MB is not read through.
+    #[test]
+    fn a_tiff_is_undated_in_its_profile_alone() {
+        let p = profile("p3d65-g26").unwrap();
+        let mut stamped = p.clone();
+        stamped[24..36].copy_from_slice(&[0x07, 0xea, 0, 12, 0, 6, 0, 3, 0, 4, 0, 5]);
+        // header, one directory of one entry (the profile), the profile, then "pixels" that hold the same bytes
+        let mut f = b"II*\0".to_vec();
+        f.extend(8u32.to_le_bytes());
+        f.extend(1u16.to_le_bytes());
+        let at = 8 + 2 + 12 + 4;
+        f.extend(34675u16.to_le_bytes());
+        f.extend(7u16.to_le_bytes());
+        f.extend((stamped.len() as u32).to_le_bytes());
+        f.extend((at as u32).to_le_bytes());
+        f.extend(0u32.to_le_bytes());
+        f.extend(&stamped);
+        let pixels = f.len();
+        f.extend(&stamped);
+        f.resize(f.len() + (300 << 20), 0x5a);
+        let t = std::time::Instant::now();
+        let out = undated(f.clone(), "p3d65-g26");
+        println!("{} MB in {:.1} ms", out.len() >> 20, t.elapsed().as_secs_f64() * 1e3);
+        assert_eq!(&out[at + 24..at + 36], &p[24..36], "the profile's date");
+        assert_eq!(&out[pixels..pixels + stamped.len()], &stamped[..], "pixels");
+        assert_eq!(out.len(), f.len());
+    }
     #[test]
     fn profiles() {
         for id in ["rec709", "rec709-g22", "p3d65-g26", "rec2020", "linear-rec2020"] {

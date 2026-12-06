@@ -1,8 +1,8 @@
 //! What is to be repaired, found: dust of the sensor, red eyes, people behind those that a photo is of.
-use crate::apple::{self, Instances, Level, PersonSegmenter};
 use crate::frames::Picture;
 use crate::landmarks as lm;
-use crate::mask::{Mask, seen_people};
+use crate::mask::Mask;
+use crate::mask::figure::Figure;
 use pn_base::*;
 use rayon::prelude::*;
 
@@ -125,72 +125,174 @@ fn luma_part(p: &Picture, d: &Dust) -> (Vec<f32>, usize, usize) {
         .collect();
     (v, n, n)
 }
-/// Eyes whose pupils are red from a flash: place and size of each.
-pub fn red_eyes(p: &Picture) -> Result<Vec<([f32; 2], f32)>> {
-    let mut out = vec![];
-    for f in lm::look(p)? {
-        for (eye, pupil) in [(&lm::LEFT_EYE, &lm::LEFT_PUPIL), (&lm::RIGHT_EYE, &lm::RIGHT_PUPIL)] {
-            let v = &f[eye.0..eye.0 + eye.1];
-            let wide = v.iter().map(|q| q[0]).fold(0.0, f32::max) - v.iter().map(|q| q[0]).fold(1.0, f32::min);
-            let r = (wide * p.w as f32 * 0.32).max(2.0);
-            let c = [f[pupil.0][0] * p.w as f32, f[pupil.0][1] * p.h as f32];
-            let (mut red, mut n) = (0, 0);
-            for j in -(r as i32)..=r as i32 {
-                for i in -(r as i32)..=r as i32 {
-                    let (x, y) = (c[0] as i32 + i, c[1] as i32 + j);
-                    if (i as f32).hypot(j as f32) > r || x < 0 || y < 0 || x >= p.w as i32 || y >= p.h as i32 {
-                        continue;
-                    }
-                    let q = ((y as u32 * p.w + x as u32) * 4) as usize;
-                    let (b, g, v) = (p.bgra[q] as f32, p.bgra[q + 1] as f32, p.bgra[q + 2] as f32);
-                    n += 1;
-                    red += (v > 70.0 && v > 1.6 * b.max(g)) as i32
-                }
-            }
-            if n > 0 && red as f32 / n as f32 > 0.12 {
-                out.push(([c[0] / p.w as f32, c[1] / p.h as f32], r * 1.25 / p.h as f32))
-            }
-        }
-    }
-    Ok(out)
+/// How red a pixel is: its red light over the stronger of the two others. Skin and brown eyes are below 2.2, a pupil that a flash lit from behind is above.
+fn redness(p: &Picture, x: i32, y: i32) -> f32 {
+    let q = ((y.clamp(0, p.h as i32 - 1) as u32 * p.w + x.clamp(0, p.w as i32 - 1) as u32) * 4) as usize;
+    let l = |v: u8| ((v as f32 / 255.0 + 0.055) / 1.055).powf(2.4);
+    let [b, g, r] = [0, 1, 2].map(|k| l(p.bgra[q + k]));
+    if r < 0.02 { 0.0 } else { r / b.max(g).max(0.004) }
 }
-/// Places of a mask that hang together, the largest first.
-fn islands(m: &Mask) -> Vec<Mask> {
-    let (w, h) = (m.w as usize, m.h as usize);
-    let mut seen = vec![false; w * h];
+const RED: f32 = 2.5;
+/// A spot is soft to within: so much larger it is whole up to the rim of the pupil. (What is not red beside it stays as it is.)
+const RIM: f32 = 1.45;
+/// Something red and round.
+struct Round {
+    at: [f32; 2],
+    r: f32,
+    /// How much of the circle around it is red, and how red that is.
+    full: f32,
+    red: f32,
+}
+/// What is red and round in a part of a picture (pixels: middle, half its side). `k`: pixels that are one place.
+fn rounds(p: &Picture, c: [f32; 2], half: f32, k: f32, least: f32) -> Vec<Round> {
+    let n = (2.0 * half / k).ceil().clamp(3.0, 4096.0) as i32;
+    let at = |i: i32| [c[0] - half + ((i % n) as f32 + 0.5) * k, c[1] - half + ((i / n) as f32 + 0.5) * k];
+    let red: Vec<f32> = (0..n * n)
+        .into_par_iter()
+        .map(|i| {
+            let q = at(i);
+            if q[0] < 0.0 || q[1] < 0.0 || q[0] >= p.w as f32 || q[1] >= p.h as f32 { 0.0 } else { redness(p, q[0] as i32, q[1] as i32) }
+        })
+        .collect();
+    let mut seen = vec![false; red.len()];
     let mut out = vec![];
-    for i in 0..w * h {
-        if seen[i] || m.v[i] < 128 {
+    for i in 0..n * n {
+        if seen[i as usize] || red[i as usize] < least {
             continue;
         }
-        let (mut one, mut todo) = (Mask::empty(m.w, m.h), vec![i]);
-        seen[i] = true;
-        while let Some(k) = todo.pop() {
-            one.v[k] = m.v[k];
-            let (x, y) = (k % w, k / w);
-            for (ok, q) in [(x > 0, k.wrapping_sub(1)), (x + 1 < w, k + 1), (y > 0, k.wrapping_sub(w)), (y + 1 < h, k + w)] {
-                if ok && !seen[q] && m.v[q] >= 64 {
-                    seen[q] = true;
+        let (mut todo, mut all) = (vec![i], vec![]);
+        seen[i as usize] = true;
+        while let Some(j) = todo.pop() {
+            all.push(j);
+            for (a, b) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (x, y) = (j % n + a, j / n + b);
+                let q = y * n + x;
+                if x >= 0 && y >= 0 && x < n && y < n && !seen[q as usize] && red[q as usize] >= least {
+                    seen[q as usize] = true;
                     todo.push(q)
                 }
             }
         }
-        out.push(one)
+        let m = all.len() as f32;
+        let mean = [0, 1].map(|d| all.iter().map(|j| at(*j)[d]).sum::<f32>() / m);
+        // (the light of the flash in it is a hole: it counts as far as it goes)
+        let mut far: Vec<f32> = all.iter().map(|j| { let q = at(*j); (q[0] - mean[0]).hypot(q[1] - mean[1]) }).collect();
+        far.sort_by(f32::total_cmp);
+        let r = far[((far.len() - 1) as f32 * 0.96) as usize] + k * 0.5;
+        out.push(Round { at: mean, r, full: m * k * k / (std::f32::consts::PI * r * r), red: all.iter().map(|j| red[*j as usize].min(12.0)).sum::<f32>() / m })
     }
-    out.sort_by(|a, b| b.area().total_cmp(&a.area()));
     out
 }
-/// People behind those whom a photo is of: who is much smaller than the largest. Each with what covers them.
-pub fn people_behind(p: &Picture) -> Result<Vec<Mask>> {
-    let each: Vec<Mask> = apple::instance_masks(p, Instances::Person)?.iter().map(|m| Mask::of(m, p.w, p.h)).filter(|m| m.area() > 2e-5).collect();
-    let mut all = Mask::of(&PersonSegmenter::new(Level::Accurate).next(p)?, p.w, p.h);
-    let most = each.iter().map(|m| m.area()).fold(0.0, f32::max);
-    // (an area: somebody three times as far away has a ninth of it)
-    let (main, small): (Vec<Mask>, Vec<Mask>) = each.into_iter().partition(|m| m.area() > most * 0.3);
-    for m in main.iter().chain(&small) {
-        all.v.iter_mut().zip(&m.v).for_each(|(a, b)| *a = a.saturating_sub(if *b > 20 { 255 } else { 0 }))
+/// The red pupil near a place: its middle and its size, as shares of the photo and in heights of it. `most`: how large it can be, and how far from there (heights).
+pub fn pupil(p: &Picture, at: [f32; 2], most: f32) -> Option<([f32; 2], f32)> {
+    let h = p.h as f32;
+    let (c, half) = ([at[0] * p.w as f32, at[1] * h], (most * h * 2.0).max(4.0));
+    let k = (half / 120.0).max(1.0);
+    let best = rounds(p, c, half, k, RED).into_iter().filter_map(|b| {
+        let d = (b.at[0] - c[0]).hypot(b.at[1] - c[1]);
+        (b.r >= 0.9 && b.r <= most * h && d <= most * h && b.full > 0.3).then(|| (b.red.sqrt() * b.full.sqrt() * b.r / (1.0 + (d / (most * h)).powi(2) * 4.0), b))
+    });
+    let b = best.max_by(|a, b| a.0.total_cmp(&b.0))?.1;
+    Some(([b.at[0] / p.w as f32, b.at[1] / h], (b.r * RIM + 1.0) / h))
+}
+/// Eyes whose pupils are red from a flash: place and size of each.
+pub fn red_eyes(p: &Picture) -> Result<Vec<([f32; 2], f32)>> {
+    let mut out = vec![];
+    let faces = lm::look(p)?;
+    for f in &faces {
+        for eye in [&lm::LEFT_EYE, &lm::RIGHT_EYE] {
+            let v = &f[eye.0..eye.0 + eye.1];
+            let e = |k: usize, m: fn(f32, f32) -> f32| v.iter().map(|q| q[k]).fold(v[0][k], m);
+            let (l, r, t, b) = (e(0, f32::min), e(0, f32::max), e(1, f32::min), e(1, f32::max));
+            let wide = (r - l) * p.w as f32 / p.h as f32;
+            out.extend(pupil(p, [(l + r) * 0.5, (t + b) * 0.5], wide * 0.36))
+        }
     }
-    let seen = seen_people(p)?;
-    let rest = islands(&all).into_iter().take(12).filter(|m| (4e-5..most * 0.3).contains(&m.area())).filter(|m| seen.iter().any(|b| crate::mask::covers(m, b) > 0.2));
-    Ok(small.into_iter().chain(rest).collect())
+    if faces.is_empty() {
+        out = close(p)
+    }
+    Ok(out)
+}
+/// Two eyes that fill a photo, where no face is to be seen: as large as one another, level, and of a red that nothing else of a face has.
+fn close(p: &Picture) -> Vec<([f32; 2], f32)> {
+    let (w, h) = (p.w as f32, p.h as f32);
+    let k = (w.max(h) / 900.0).max(1.0);
+    let v: Vec<Round> = rounds(p, [w * 0.5, h * 0.5], w.max(h) * 0.5, k, 4.5).into_iter().filter(|b| b.r > 0.012 * h && b.r < 0.15 * h && b.full > 0.6).collect();
+    // what is around it is no longer red
+    let alone = |b: &Round| (0..16).map(|i| i as f32 * std::f32::consts::TAU / 16.0).filter(|a| redness(p, (b.at[0] + a.cos() * b.r * 1.6) as i32, (b.at[1] + a.sin() * b.r * 1.6) as i32) > RED).count() < 4;
+    let v: Vec<Round> = v.into_iter().filter(alone).collect();
+    let mut best: Option<(f32, usize, usize)> = None;
+    for i in 0..v.len() {
+        for j in i + 1..v.len() {
+            let (a, b) = (&v[i], &v[j]);
+            let (d, r) = ([(a.at[0] - b.at[0]).abs(), (a.at[1] - b.at[1]).abs()], (a.r + b.r) * 0.5);
+            let unlike = (a.r / b.r).ln().abs();
+            if unlike < 0.4 && d[1] < d[0] * 0.35 && d[0] > r * 4.0 && d[0] < r * 30.0 && best.is_none_or(|x| unlike < x.0) {
+                best = Some((unlike, i, j))
+            }
+        }
+    }
+    best.map_or(vec![], |(_, i, j)| [i, j].map(|i| ([v[i].at[0] / w, v[i].at[1] / h], (v[i].r * RIM + 1.0) / h)).to_vec())
+}
+/// People in the background of a photo, and those whom it is of.
+pub struct Behind {
+    pub away: Vec<Mask>,
+    /// They stay as they are, to the last hair; and how they stand, so that a hand stays too.
+    pub stay: Mask,
+    pub stand: Vec<Figure>,
+    /// Everybody: nothing is copied from there.
+    pub all: Mask,
+}
+/// People behind those whom a photo is of: who stands much further away than the nearest, and is smaller.
+pub fn people_behind(p: &Picture) -> Result<Behind> {
+    let each = crate::mask::figure::each(p)?;
+    let (near, large) = each.iter().fold((0f32, 0f32), |a, (f, m)| (a.0.max(f.unit), a.1.max(m.area())));
+    let (mut o, mut stay) = (Behind { away: vec![], stay: Mask::empty(p.w, p.h), stand: vec![], all: Mask::empty(p.w, p.h) }, 0);
+    let add = |a: &mut Mask, m: &Mask| a.v.iter_mut().zip(&m.v).for_each(|(a, b)| *a = (*a).max(*b));
+    for (f, m) in each {
+        add(&mut o.all, &m);
+        // (twice as far away somebody is half as tall, and has a quarter of the place)
+        // (what is not clearly further away stays: a member of the group is worse gone than a stranger left)
+        if f.unit < near * 0.52 && m.area() < large * 0.35 {
+            o.away.push(m)
+        } else {
+            add(&mut o.stay, &m);
+            o.stand.push(f);
+            stay += 1
+        }
+    }
+    Ok(if stay == 0 { Behind { away: vec![], ..o } } else { o })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Skin, and eyes in it: places and radii of their pupils; a brown iris around each.
+    fn eyes(w: u32, h: u32, v: &[([f32; 2], f32)], red: [f32; 3]) -> Picture {
+        let rgb: Vec<u8> = (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = ((i % w) as f32, (i / w) as f32);
+                let near = v.iter().map(|(c, r)| ((x - c[0]).hypot(y - c[1]) / r, (x - c[0] - r * 0.3).hypot(y - c[1] + r * 0.3) / r)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((9.0, 9.0));
+                let c = if near.1 < 0.2 { [250.0; 3] } else if near.0 < 1.0 { red } else if near.0 < 2.1 { [96.0, 68.0, 52.0] } else if near.0 < 3.4 { [214.0, 205.0, 200.0] } else { [204.0, 152.0, 124.0] };
+                c.map(|v| v as u8)
+            })
+            .collect();
+        Picture::from_rgb(w, h, &rgb)
+    }
+    /// A press beside a red pupil takes the pupil, as large as it is and not the brown of the eye; where none is, nothing.
+    #[test]
+    fn a_pupil_is_found_as_large_as_it_is() {
+        let p = eyes(600, 400, &[([210.0, 180.0], 11.0)], [190.0, 36.0, 30.0]);
+        let (q, r) = pupil(&p, [222.0 / 600.0, 188.0 / 400.0], 0.06).expect("a red pupil");
+        assert!((q[0] * 600.0 - 210.0).abs() < 2.0 && (q[1] * 400.0 - 180.0).abs() < 2.0 && (11.0..18.5).contains(&(r * 400.0)), "{q:?} {}", r * 400.0);
+        assert!(pupil(&p, [0.8, 0.8], 0.06).is_none(), "skin is none");
+        assert!(pupil(&eyes(600, 400, &[([210.0, 180.0], 11.0)], [70.0, 46.0, 36.0]), [0.35, 0.45], 0.06).is_none(), "a brown eye is none")
+    }
+    /// Two eyes that fill a photo are found without a face; two red things that are no pair are not.
+    #[test]
+    fn eyes_that_fill_a_photo_are_found() {
+        let two = |a: f32, b: f32, y: f32| eyes(900, 500, &[([230.0, 250.0], a), ([660.0, y], b)], [230.0, 12.0, 20.0]);
+        assert_eq!(close(&two(32.0, 34.0, 256.0)).len(), 2);
+        assert_eq!(close(&two(32.0, 12.0, 256.0)).len(), 0, "of two sizes");
+        assert_eq!(close(&two(20.0, 20.0, 470.0)).len(), 0, "not level")
+    }
 }

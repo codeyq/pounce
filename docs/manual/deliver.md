@@ -8,7 +8,9 @@ The card New job is what would be rendered now. Press it to see all settings in 
 
 Render all (`⇧⌘↩`) renders what waits, in order. Pause, Resume, Cancel, Duplicate and the order are in the menu of a job. `D` holds a job: Render all skips it. A job can go on rendering while you work.
 
-Before a job is rendered its checks say what is wrong: media that are missing, too little space on the disk, loudness, subtitles. Look at pictures and listen looks deeper and takes longer.
+Before a job is rendered its checks say what is wrong: media that are missing, too little space on the disk, loudness, subtitles. Look at pictures and listen looks deeper and takes longer. Missing LUTs, fonts and networks, and effects that only a newer version of Pounce knows, are warnings: Stop if something is missing (Advanced) makes them stop the render.
+
+**Photos.** Photos are rendered through the same queue: **Render n photos…** on the Photo page adds a job of photos (see [Photos](photos.md#rendering)). Its card says how many photos it writes, the format, the size and the folder; its Inspector shows the format, size, quality, colour space, sharpening, metadata, watermark and names, and these can be changed while it waits. Render all renders it in its turn, `D` holds it, and its menu cancels, duplicates and removes it as any job. A photo is developed as it is when its job begins. Where the open timeline is an album, the Preset of New job lists the presets of photos too: with one of them, Add to queue adds a job of every photo of the album that is not rejected, into its Location.
 
 **Names.** The file name takes words in braces: `{timeline}`, `{project}`, `{size}`, `{counter}`, `{date}` and others; a `/` makes a folder. When the name is taken: ask, number, replace or skip.
 
@@ -24,7 +26,7 @@ Before a job is rendered its checks say what is wrong: media that are missing, t
 | Audio | WAV 24 bit and 32 bit float, AIFF, M4A (AAC), Apple Lossless, FLAC, stems |
 | Images | PNG, TIFF, DPX and EXR sequences, with alpha as PNG or EXR, GIF, animated WebP, animated PNG |
 
-A preset is a start: every setting can be changed. Save as render preset keeps your own for all projects; they can be exported, imported, renamed and brought back after they were removed. Names of services are used to say what the preset is for; check the service's own rules.
+A preset is a start: every setting can be changed. Save as render preset keeps your own for all projects; they can be saved to files, imported, renamed and brought back after they were removed. Names of services are used to say what the preset is for; check the service's own rules.
 
 ## What can be written
 
@@ -45,7 +47,7 @@ A preset is a start: every setting can be changed. Save as render preset keeps y
 | Sizes | 16 to 16,384 pixels a side, even numbers; the encoder of the Mac may take less |
 | Rates | 5 to 120 frames a second, the usual fractions included |
 
-Not written: VC-3 as RGB, of 12 bits or interlaced; encrypted DCPs (and their KDMs). Frames are never sent to a service; there is no upload.
+Not written: VC-3 as RGB, of 12 bits or interlaced. Frames are never sent to a service.
 
 **Rate.** Set a bit rate, or 0 and a quality. Rate control is variable or constant. Known: H.264 with a constant rate does not reach the rate in very flat pictures, because MP4 allows no filling, and at a very low rate may go over it; the job says so. Two passes are of H.264 and H.265, and need an average bit rate and no alpha; where the encoder of a Mac refuses them, the job says why. AV1 and VP9 take many times as long as H.264 and H.265. Several encoders at once and two passes are off unless you ask for them; several encoders were tried on a Mac with one only.
 
@@ -57,7 +59,30 @@ Not written: VC-3 as RGB, of 12 bits or interlaced; encrypted DCPs (and their KD
 pounce call render '{"op":"patch","path":"master.mov","from":"00:01:10:00","to":"00:01:12:00","overwrite":true}' -p film.pounce
 ```
 
-**Files.** One file, or one for every clip, with handles, in the size and rate of its source if you like. Burn in subtitles, timecode, texts at six places and a watermark. Subtitles can be tracks in the file (MP4, MOV, MKV) or files beside it (SRT, VTT, TTML, ASS). Chapters come from the markers. Burn in annotations draws what was drawn on markers; Only roles renders the clips of some [roles](editing.md#tracks-in-order); Matte of a node writes the key of a node instead of the picture.
+**Files.** One file, or one for every clip, with handles, in the size and rate of its source if you like. Burn in subtitles, timecode, texts at six places and a watermark. Subtitles can be tracks in the file (MP4, MOV, MKV), [closed captions](#closed-captions), or files beside it (SRT, VTT, TTML, ASS, SCC, EBU STL, IMSC 1.1, EBU-TT, EBU-TT-D, iTT). Chapters come from the markers. Burn in annotations draws what was drawn on markers; Only roles renders the clips of some [roles](editing.md#tracks-in-order); Matte of a node writes the key of a node instead of the picture.
+
+### Closed captions
+
+Switch on Subtitle tracks in the file and choose **Closed captions (CEA-608, CEA-708)**: the captions of broadcasters, which viewers switch on and off.
+
+| File | Where they are |
+| --- | --- |
+| H.264 and H.265 in MOV, MP4, MKV and HLS | in the pictures |
+| ProRes in MOV | in a caption track (CEA-608) |
+| MXF (OP1a) | in the ancillary data |
+
+- They are made of the first two subtitle tracks that show: CC1 and service 1, CC3 and service 2.
+- A caption has up to four lines of 32 letters. Longer lines are broken. There are Latin letters only; what cannot be written is named in the job.
+- A caption is sent before it is seen. One that follows another too fast comes late, or is left out, and the job says so.
+- The movie has 23.976 to 60 frames a second.
+
+**SCC** files (Save subtitles, or Subtitle files of a job) count in 29.97 frames. They have the time code that the timeline shows, also of a part of it, and the same as the movie beside them: drop frame where the timeline has it, or has 24, 25, 30, 50 or 60 whole frames a second. On the command line `drop_frame` says it for a film of 23.976:
+
+```sh
+pounce call interchange '{"op":"export","path":"film.scc","drop_frame":true}' -p film.pounce
+```
+
+**EBU STL** has the same time code, 25 or 30 frames a second, italics and underlines, or the colours of teletext. **EBU-TT**, **EBU-TT-D** and **IMSC 1.1** keep places, sizes, colours, backgrounds and fonts; IMSC 1.1 also the readings of words.
 
 ## Packages for cinemas and stores
 
@@ -69,7 +94,7 @@ pounce call render '{"op":"validate","path":"Film.dcp"}' -p film.pounce
 
 ### DCP
 
-A folder `.dcp` for cinemas, SMPTE or Interop (DCP standard), with pictures of JPEG 2000 in X'Y'Z'. Nothing is encrypted.
+A folder `.dcp` for cinemas, SMPTE or Interop (DCP standard), with pictures of JPEG 2000 in X'Y'Z'.
 
 - **Picture** (DCP picture): 2K or 4K, flat 1.85, scope 2.39 or full 1.90. The timeline is fitted into it, with black around. 24, 25, 30, 48, 50 or 60 frames a second, in 4K up to 30.
 - **Sound**: 24 bit at 48 kHz, with the channels of the main output (Channels: As the timeline): 5.1, 7.1, or stereo in L and R of a 5.1.
@@ -77,6 +102,22 @@ A folder `.dcp` for cinemas, SMPTE or Interop (DCP standard), with pictures of J
 - **A timeline of 23.976** is delivered at 24 with At another rate: Every frame once makes picture and sound 0.1 % faster, Same length shows one of a thousand frames twice.
 - **Supplement to**: choose the folder of another DCP, and the new one uses its pictures and holds only its own sound and subtitles. Both have to be of the same rate, standard and picture.
 - Reel length and content kind are settings too.
+
+### A cinema's key
+
+With **Encrypted** a DCP (SMPTE) plays only where a key opens it. Its keys are kept in the keychain of the Mac that rendered it.
+
+1. Ask the cinema for the certificate of its server (a `.pem` or `.crt` file).
+2. Select the finished job and choose **Key for a cinema…**, then the certificate.
+3. Say from when until when the film may play there, and save the key. Send the file to the cinema.
+
+A key opens one film on one server, in its days. Pounce signs it with a certificate of this Mac; a certificate of your own can be named by command:
+
+```sh
+pounce call deliver '{"op":"kdm","path":"Film.dcp","cert":"room1.pem","window":["2027-03-01T10:00","2027-03-08T02:00"],"signer":["chain.pem","key.pem"]}'
+```
+
+Keys were opened with other software for cinemas, not yet on a server in a cinema.
 
 ### IMF master
 
@@ -100,11 +141,48 @@ DCPs and masters were checked with open validators and readers, not in a cinema 
 
 ## HDR and tags
 
-Choose Rec.2100 PQ or HLG as Output and 10 bits. Peak luminance, mastering display and MaxCLL / MaxFALL are settings of the job; 0 means measured while rendering. The tags for primaries, transfer and matrix follow the output and can be set by hand, full or video range too. Dynamic HDR metadata writes that of the recordings that are seen (SMPTE ST 2094-40, HDR Vivid), or a file of it, into a movie of H.265; where several pictures are seen it is that of the one which takes most of the frame. Dolby Vision metadata is not written. Versions for SDR and HDR from one timeline: [Colour](color.md#sdr-and-hdr-from-one-timeline); Target, under Colour, says which one is rendered.
+Choose Rec.2100 PQ or HLG as Output and 10 bits. Peak luminance, mastering display and MaxCLL / MaxFALL are settings of the job; 0 means measured while rendering. The tags for primaries, transfer and matrix follow the output and can be set by hand, full or video range too. Dynamic HDR metadata writes that of the recordings that are seen (SMPTE ST 2094-40, HDR Vivid), or a file of it, into a movie of H.265; where several pictures are seen it is that of the one which takes most of the frame. **Dolby Vision 8.4** there has the system make the metadata of that profile for every picture of an HLG movie in H.265 10-bit; pictures of a phone that are copied untouched keep theirs. Other profiles are not written. Versions for SDR and HDR from one timeline: [Colour](color.md#sdr-and-hdr-from-one-timeline); Target, under Colour, says which one is rendered.
 
 ## Metadata
 
 Title, other metadata as pairs, a cover picture and a timecode track are settings of the job. A package leaves out places, serial numbers, owners and paths of your Mac unless you ask for them (below).
+
+### Content credentials
+
+With **Content credentials** (Advanced; MP4 and MOV) the movie says what an AI did to it: agents that edited clips, and networks that worked on picture, sound or text, with the times. The statement (C2PA) is bound to the movie, so a checker sees whether the movie was changed afterwards.
+
+- It is off unless you switch it on.
+- It names no person, place, file or Mac. A name is in it only if you write one under Name in the credentials.
+- It is signed with a key that Pounce makes for this one movie. Checkers therefore call the signer unknown.
+
+`deliver` shows what would be said of a timeline, and what a file says:
+
+```sh
+pounce call deliver '{"op":"credentials"}' -p film.pounce
+pounce call deliver '{"op":"credentials","path":"film.mp4"}'
+```
+
+## A platform
+
+Select a finished job and choose **Upload to a platform…**: title, text with chapters, and the movie are in hand to copy. Open takes you to the page of YouTube, Bilibili, Vimeo or TikTok, where you sign in and choose the movie. Pounce sends nothing.
+
+## Comments of others
+
+`review` with `sync` keeps comments, answers and what is settled in step with people who see a shared folder, and puts the newest version there. Hosted review services are not connected.
+
+```sh
+pounce call review '{"op":"sync","folder":"/Volumes/Film/Review","movie":["cut 3.mp4"]}' -p film.pounce
+```
+
+## Other Macs
+
+Other Macs can render jobs over a folder that all of them see. Nothing else connects them.
+
+1. On each Mac that helps: Settings, Connections, **Rendering for other Macs**, and the shared folder under it.
+2. Put the footage into that folder; other Macs read nothing outside of it.
+3. Select a job and choose **Render on other Macs…**, then the folder. The film comes there.
+
+A Mac that goes away leaves its job to another one. A job that fails is tried three times. All Macs need the same version of Pounce. `deliver` with `nodes` shows who is there and how far the jobs are. Sequences of pictures, clips by themselves and encrypted packages are rendered on your own Mac.
 
 ## Checking a file
 

@@ -137,7 +137,7 @@ fn cases() -> Vec<Of> {
         ]),
         of("grade_node", "values", json!({"op": "set", "clip": "clip:10", "node": "30", "dry_run": true}), json!({}), vec![
             ("label", Text("x")), ("enabled", Switch), ("lut", Other(json!(""), vec![json!("no such look"), json!(5), json!(true), json!(["a"])])), ("lut_mix", Num(0.0, 1.0)), ("pos", Other(json!([1, 2]), vec![json!(true), json!(1), json!([1]), json!([1, 2, 3]), json!(["a", 1]), json!({})])),
-            ("exposure", Num(-20.0, 20.0)), ("saturation", Num(0.0, 8.0)),
+            ("exposure", Num(-20.0, 20.0)), ("saturation", Num(-100.0, 700.0)),
         ]),
         of("grade_node", "positions", json!({"op": "move", "clip": "clip:10", "dry_run": true}), json!({}), vec![("30", Other(json!([1, 2]), vec![json!(true), json!(1), json!([1]), json!([1, 2, 3]), json!(["a", 1]), json!("x"), json!({})]))]),
         of("place", "source", json!({"mode": "append", "dry_run": true}), json!({"media": "media:1"}), vec![
@@ -245,6 +245,8 @@ const EXEMPT: &[(&str, &str)] = &[
     ("media_analyze", "names"),
     // parameters of nodes, and words of its own (b_photo: values_are_checked)
     ("photo", "values"),
+    // the paths that are copied, and no others (photo_choose: a_card_is_copied_with_its_stars)
+    ("photo", "ratings"),
 ];
 fn free(p: &Value) -> bool {
     let open = |v: &Value| v["type"] == "object" && v["properties"].is_null();
@@ -511,10 +513,11 @@ fn arguments_of_several_types_take_those() {
             }
         }
     }
-    // a new one needs its values here (motion_track needs footage: a_plane_is_followed_behind_what_covers_it, in comp_track.rs)
+    // a new one needs its values here (motion_track needs footage: a_plane_is_followed_behind_what_covers_it, in comp_track.rs; render.photos needs photos:
+    // photos_are_a_job_of_the_queue and the_new_job_of_an_album_is_one_of_photos, in photo_queue.rs)
     let (shape, merge) = prepared(&app);
     let mine = several(shape, merge);
-    let known: BTreeSet<String> = mine.iter().map(|x| format!("{}.{}", x.0, x.1)).chain(["keyframe.value", "place.source", "place.sources", "motion_track.occluder"].map(String::from)).collect();
+    let known: BTreeSet<String> = mine.iter().map(|x| format!("{}.{}", x.0, x.1)).chain(["keyframe.value", "place.source", "place.sources", "motion_track.occluder", "render.photos"].map(String::from)).collect();
     assert_eq!(met, known);
     let mut bad = vec![];
     for (tool, arg, base, good, wrong) in &mine {

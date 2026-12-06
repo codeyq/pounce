@@ -51,6 +51,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let mut p = a.strings("paths");
             p.extend(a.str("path").map(String::from));
             ensure!(!p.is_empty(), "paths is required");
+            p.iter_mut().for_each(|p| *p = without_tilde(p));
             let (add, remove) = (a.strings("add"), a.strings("remove"));
             if let Some(t) = add.iter().find(|t| remove.contains(t)) {
                 bail!("'{t}' stands in add and in remove")
@@ -58,7 +59,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let n = sounds::tag(&p, &add, &remove, a.bool("favourite"))?;
             Ok(json!({"tagged": n}).into())
         }
-        "forget" => Ok(json!({"removed": sounds::forget(a.need("path")?)?}).into()),
+        "forget" => Ok(json!({"removed": sounds::forget(&without_tilde(a.need("path")?))?}).into()),
         "stop" => {
             app.engine.source.pause();
             Ok(json!({"playing": false}).into())

@@ -17,6 +17,7 @@ CoreVideo               pixel buffers (gpu, media, vision)
 Foundation              everywhere
 ImageIO                 still pictures (media)
 IOKit                   whether the Mac runs on its battery (base sys)
+MediaToolbox            readers of professional formats and of media extensions, for files that Pounce does not read (media imp/avf)
 Metal                   the GPU
 QuartzCore              CAMetalLayer, display link
 Security                the keys of locked projects in the person's keychain (base sys)

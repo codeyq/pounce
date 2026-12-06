@@ -102,7 +102,7 @@ impl Ui {
     }
     /// Dark plate behind text over pictures; returns the rect.
     pub fn plate(&mut self, x: f32, y: f32, text: &str, f: Font) -> Rect {
-        let t = self.theme;
+        let t = self.theme.picture();
         let w = (self.draw.text.width(text, f) + 12.0).ceil();
         let r = rect(x, y, w, 18.0);
         self.draw.rrect(r, R2, t.plate);
@@ -135,7 +135,7 @@ impl Ui {
     }
     /// The words alone, inside the window.
     pub fn words_plate(&mut self, at: pn_base::Vec2, text: &str, warn: bool) {
-        let t = self.theme;
+        let t = self.theme.picture();
         let w = (self.draw.text.width(text, N11) + 12.0).ceil();
         let (p, s) = (self.input.mouse, self.screen());
         let x = if at.x + w > s.r() { (p.x - 12.0 - w).max(s.x) } else { at.x };
@@ -243,12 +243,20 @@ pub struct EmptyState<'a> {
 impl EmptyState<'_> {
     pub fn show(&self, ui: &mut Ui, r: Rect) {
         let t = ui.theme;
+        let width = |id: &&str| {
+            let ic = ui.cmds.get(id).is_some_and(|d| !d.icon.is_empty());
+            (ui.draw.text.width(&ui.cmds.label(id), T11.weight(500)).ceil() + 20.0 + if ic { 20.0 } else { 0.0 }).max(56.0)
+        };
+        let w: Vec<f32> = self.cmds.iter().map(width).collect();
+        let total: f32 = w.iter().sum::<f32>() + 8.0 * w.len().saturating_sub(1) as f32;
+        // (buttons that have no room beside each other stand below each other)
+        let below = w.len() > 1 && total > r.w - 16.0;
         let mut h = 32.0 + 12.0 + 16.0;
         if !self.hint.is_empty() {
             h += 16.0;
         }
         if !self.cmds.is_empty() {
-            h += 12.0 + 22.0;
+            h += 12.0 + if below { 28.0 * w.len() as f32 - 6.0 } else { 22.0 };
         }
         let mut c = rect(r.x + 8.0, (r.cy() - h * 0.5 - 24.0).max(r.y + 8.0).round(), r.w - 16.0, h);
         let i = c.cut_t(32.0);
@@ -264,20 +272,11 @@ impl EmptyState<'_> {
         if !self.cmds.is_empty() {
             c.cut_t(12.0);
             let row = c.cut_t(22.0);
-            let w: Vec<f32> = self
-                .cmds
-                .iter()
-                .map(|id| {
-                    let l = ui.cmds.label(id);
-                    let ic = ui.cmds.get(id).is_some_and(|d| !d.icon.is_empty());
-                    (ui.draw.text.width(&l, T11.weight(500)).ceil() + 20.0 + if ic { 20.0 } else { 0.0 }).max(56.0)
-                })
-                .collect();
-            let total: f32 = w.iter().sum::<f32>() + 8.0 * (w.len() - 1) as f32;
-            let mut x = (row.cx() - total * 0.5).round();
+            let (mut x, mut y) = ((row.cx() - total * 0.5).round(), row.y);
             for (id, w) in self.cmds.iter().zip(w) {
-                Button::cmd(id).at(rect(x, row.y, w, 22.0)).show(ui);
-                x += w + 8.0;
+                let at = if below { rect((row.cx() - w * 0.5).round(), y, w, 22.0) } else { rect(x, y, w, 22.0) };
+                Button::cmd(id).at(at).show(ui);
+                if below { y += 28.0 } else { x += w + 8.0 }
             }
         }
     }

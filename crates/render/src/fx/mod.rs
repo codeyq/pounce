@@ -29,8 +29,11 @@ pub use optics::reflections_of;
 mod matte;
 pub mod ml;
 pub(crate) mod nr;
+#[doc(hidden)]
+pub use nr::film_pair;
 mod ofx;
 pub(crate) mod paint;
+pub(crate) mod photo;
 pub mod plug;
 mod recover;
 mod relief;
@@ -56,6 +59,7 @@ pub(crate) use develop::developed;
 pub(crate) use fields::progressive;
 pub(crate) use generators::generator;
 pub(crate) use color::unrendered;
+pub use distort::pinned;
 pub(crate) use distort::square_to_quad;
 pub(crate) use matte::filled;
 pub use generators::{bars_space, COLOR_CHECKER, color_checker_patches, lab_to_rgb, timer_text};
@@ -92,6 +96,7 @@ pub(crate) fn warm() -> Result<()> {
         &motion::M,
         &nr::M,
         &paint::M,
+        &photo::M,
         &recover::M,
         &relief::M,
         &relight::M,
@@ -114,23 +119,23 @@ pub(crate) fn warm() -> Result<()> {
 }
 /// Opaque grey 1×1 for unbound 2D slots.
 pub fn dummy2() -> Tex {
-    static T: OnceLock<Tex> = OnceLock::new();
+    static T: pn_gpu::Kept<Tex> = pn_gpu::Kept::new();
     T.get_or_init(|| gpu().main.texture_from(1, 1, fmt::RGBA8, &[128, 128, 128, 255])).clone()
 }
 /// What a frame is cleared to, one pixel of it: no need to draw and copy a frame of nothing.
 pub(crate) fn plain(c: [f64; 4]) -> Tex {
-    static T: OnceLock<[Tex; 2]> = OnceLock::new();
+    static T: pn_gpu::Kept<[Tex; 2]> = pn_gpu::Kept::new();
     let of = |a: f32| gpu().main.texture_from(1, 1, fmt::RGBA16F, bytemuck::cast_slice(&[0.0, 0.0, 0.0, a].map(half::f16::from_f32)));
     debug_assert!(c[..3] == [0.0; 3] && (c[3] == 0.0 || c[3] == 1.0));
     T.get_or_init(|| [of(0.0), of(1.0)])[(c[3] > 0.5) as usize].clone()
 }
 /// Unbound writable slots.
 pub(crate) fn dummy_write() -> Tex {
-    static T: OnceLock<Tex> = OnceLock::new();
+    static T: pn_gpu::Kept<Tex> = pn_gpu::Kept::new();
     T.get_or_init(|| gpu().main.texture(1, 1, fmt::RGBA16F)).clone()
 }
 pub fn offline(_q: &Queue) -> Tex {
-    static T: OnceLock<Tex> = OnceLock::new();
+    static T: pn_gpu::Kept<Tex> = pn_gpu::Kept::new();
     T.get_or_init(|| gpu().main.texture_from(1, 1, fmt::RGBA8, &[120, 24, 24, 255])).clone()
 }
 
@@ -180,6 +185,7 @@ pub(crate) fn found_in(kind: &str, p: &P) -> Vec<Outline> {
         "remove" => who(p.i("what")).into_iter().collect(),
         "relight" => std::iter::once(mask::depth()).chain(who(if p.i("what") == 0 { 2 } else { p.i("what") })).collect(),
         "surface" => surface::followed(p).into_iter().collect(),
+        _ if depth::on_subject(kind, p) => vec![mask::depth(), depth::subject(false)],
         _ if depth::wanted(kind, p) => vec![mask::depth()],
         _ => vec![],
     }
@@ -452,6 +458,17 @@ fn unlimited(
         },
         false => None,
     };
+    let who = match depth::on_subject(&f.kind, &p) {
+        true => {
+            let o = depth::in_photo(depth::subject(false), l.media.as_deref());
+            let exact = o == depth::subject(true);
+            match r.laid(cmd, env, l, o, "focus", info)? {
+                Some(m) => Some((m, exact)),
+                None => return Ok(input.clone()),
+            }
+        }
+        false => None,
+    };
     if time::KINDS.contains(&f.kind.as_str()) {
         if node {
             info.warn("fx", format!("{}: other moments are for an effect of the clip; a node has none", f.kind));
@@ -584,6 +601,9 @@ fn unlimited(
         "border" => matte::border(c, &p, t)?,
         "background_fill" => fill::background(c, l, &p, t)?,
         "deband" => restore::deband(c, &p, t)?,
+        // (what keeps to the edges of things: `method`, photographs)
+        "dehaze" if p.i("method") == 1 => photo::dehaze(c, &p, t)?,
+        "clarity" if p.i("method") == 1 => photo::clarity(c, &p, t)?,
         "dehaze" => restore::dehaze(c, &p, t)?,
         "noise_reduction" => c.overlap(|c| restore::noise_reduction(c, &p, t, &near))?,
         "vector_blur" => c.overlap(|c| motion::vector_blur(c, &p, t, &near))?,
@@ -614,7 +634,7 @@ fn unlimited(
         "matte_tools" => relief::matte_tools(c, &p, t)?,
         "chromatic_correction" => fringe::chromatic_correction(c, &p, t)?,
         "depth" => depth::depth(c, &p, t, depth.as_ref().context("depth")?)?,
-        "focus" => depth::focus(c, &p, t, depth.as_ref().context("depth")?)?,
+        "focus" => depth::focus(c, &p, t, depth.as_ref().context("depth")?, who.as_ref().map(|w| (&w.0, w.1)))?,
         "haze" => depth::haze(c, &p, t, depth.as_ref().context("depth")?)?,
         "emboss" => art::emboss(c, &p, t)?,
         "prism" => art::prism(c, &p, t)?,
@@ -625,7 +645,10 @@ fn unlimited(
         "dither" => art::dither(c, &p, t)?,
         "pin_warp" => bend::pin_warp(c, &p, t)?,
         "curve_warp" => bend::curve_warp(c, &p, t)?,
-        "detail_recovery" => recover::detail(c, &p, t)?,
+        "detail_recovery" => {
+            networks::told(&env.plan.project, [networks::by_effect(&f.kind, &f.params)], info);
+            recover::detail(c, &p, t)?
+        }
         "dead_pixels" => repair::dead_pixels(c, l, &p, t)?,
         "patch" => repair::patch(c, l, f, &p, t, info)?,
         "retouch" => retouch::run(c, l, &p, t)?,

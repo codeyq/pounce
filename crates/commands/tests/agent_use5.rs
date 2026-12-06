@@ -451,7 +451,8 @@ fn w6_a_unit_is_the_parameters_or_refused() {
         bad.no(&f.app, "param_set", json!({"target": t, "values": {k: v}}), &[k, "unit"]);
     }
     // where it has a meaning it is that, and said
-    for (t, k, v, want) in [(f.v.as_str(), "opacity", "50%", json!(50)), (&f.v, "zoom", "150%", json!([1.5, 1.5])), (&node, "contrast", "120 %", json!(1.2)), ("track:A1", "volume", "-6 dB", json!(-6)), (&f.v, "rotation", "45°", json!(45)), (&f.v, "fade_in", "12f", json!(0.48))] {
+    // (120 % of the contrast is a fifth more of it: 20 in the number that is spoken, G-52a)
+    for (t, k, v, want) in [(f.v.as_str(), "opacity", "50%", json!(50)), (&f.v, "zoom", "150%", json!([1.5, 1.5])), (&node, "contrast", "120 %", json!(20)), ("track:A1", "volume", "-6 dB", json!(-6)), (&f.v, "rotation", "45°", json!(45)), (&f.v, "fade_in", "12f", json!(0.48))] {
         let o = ok(&f.app, "param_set", json!({"target": t, "values": {k: v}}));
         let g = ok(&f.app, "param_get", json!({"target": format!("{t}.{k}")}));
         let now = g.pointer("/params/0/value").or(g.pointer("/own/params/0/value")).or(g.pointer("/sets/0/params/0/value")).cloned().unwrap_or(Value::Null);

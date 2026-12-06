@@ -432,16 +432,20 @@ pub(crate) fn connect(e: &Arc<crate::Engine>) {
     });
 }
 /// Proxies that were asked for an item by something that does not wait for them (a watched folder): attached to it when they are made, while it is what
-/// they were made of. (job, item, file)
-static ASKED: Mutex<Vec<(Id, Id, PathBuf)>> = Mutex::new(vec![]);
-pub(crate) fn attach_when_made(job: Id, media: Id, path: PathBuf) {
-    ASKED.lock().push((job, media, path))
+/// they were made of. (exporter, job, item, file: numbers of jobs and items are of one engine, and other engines of the process may have a copy of the
+/// project, with the same ids)
+static ASKED: Mutex<Vec<(std::sync::Weak<Exporter>, Id, Id, PathBuf)>> = Mutex::new(vec![]);
+pub(crate) fn attach_when_made(ex: &Arc<Exporter>, job: Id, media: Id, path: PathBuf) {
+    ASKED.lock().push((Arc::downgrade(ex), job, media, path))
 }
 fn attach_asked(doc: &Document, ex: &Exporter) -> Result<()> {
     let ready: Vec<(Id, PathBuf)> = {
         let mut l = ASKED.lock();
         let mut out = vec![];
-        l.retain(|(job, m, f)| match ex.status(*job) {
+        l.retain(|(of, job, m, f)| match ex.status(*job) {
+            // (another engine's; of one that is gone, nobody's)
+            _ if of.strong_count() == 0 => false,
+            _ if !std::ptr::eq(of.as_ptr(), ex) => true,
             Some(s) if s.live() => true,
             Some(s) if s.state == JobState::Done => {
                 out.push((*m, f.clone()));
@@ -565,5 +569,20 @@ mod tests {
         }
         // (a folder of no disc has no such neighbours)
         assert!(!names("/x/y/C0001.MXF").iter().any(|n| n.contains("S01.MXF") || n.contains("PROXY/C0001.MP4") && n.contains("/x/PROXY")));
+    }
+    /// Two engines in one process with copies of one project: a proxy that a watched folder of the one asked for is not taken (nor dropped) by the other,
+    /// whose job of that number is another one or none.
+    #[test]
+    fn a_proxy_asked_for_is_of_the_engine_that_asked() {
+        let _home = Home::new();
+        let (one, other) = (crate::Engine::new(), crate::Engine::new());
+        let f = PathBuf::from(format!("/no/such/asked-{}-{:p}.mov", std::process::id(), Arc::as_ptr(&one.exporter)));
+        let there = || ASKED.lock().iter().any(|x| x.3 == f);
+        attach_when_made(&one.exporter, 6, 1, f.clone());
+        attach_asked(&other.doc, &other.exporter).unwrap();
+        assert!(there(), "the other engine dropped it");
+        // (its own engine has no job 6: it goes)
+        attach_asked(&one.doc, &one.exporter).unwrap();
+        assert!(!there());
     }
 }

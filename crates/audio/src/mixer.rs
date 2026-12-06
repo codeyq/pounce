@@ -112,6 +112,23 @@ impl Mixer {
             ears: !o.offline,
         }
     }
+    /// How clips of a track are stretched, those that are: as a voice (1) or as anything (2), as the choices of `stretch` go. Where a clip says nothing of it that is found
+    /// out of all that is heard as one with it, so that a part of it, or more of it, may be stretched otherwise.
+    pub fn stretched(&self, p: &Arc<Project>, track: &pn_model::Track, clips: &[pn_base::Id], assets: &dyn Assets) -> Vec<(pn_base::Id, i32)> {
+        let ctx = self.ctx(p, assets, &self.fault, &RenderOpts::offline());
+        let mut out = vec![];
+        for r in crate::plan::compile(p, track, self.rate, ctx.edge, 0.0) {
+            let within = |c: &&Arc<pn_model::Clip>| {
+                let end = pn_base::mul_div_ceil(c.end().0, self.rate as i64, pn_base::FLICKS);
+                clips.contains(&c.id) && r.members.iter().any(|m| m.end == end && m.base == c.start - c.key_origin)
+            };
+            let here: Vec<pn_base::Id> = track.clips.iter().filter(within).map(|c| c.id).collect();
+            if let Some(way) = (!here.is_empty()).then(|| crate::voice::Voice::new(&r, &ctx).way(&ctx)).flatten() {
+                out.extend(here.into_iter().map(|id| (id, way)))
+            }
+        }
+        out
+    }
     /// Adopts an edited snapshot without disturbing what is playing: parameters glide, changed clips crossfade, untouched DSP state survives.
     /// `render` does this by itself when it sees a new snapshot; call it ahead of time to keep the (allocating) diff out of the render call.
     pub fn set_project(&mut self, p: &Arc<Project>, s: &Arc<Sequence>, o: &RenderOpts) {

@@ -249,6 +249,8 @@ impl LinePull {
                 Value::Array(list) => Value::Array(list.into_iter().enumerate().map(|(c, x)| if x.is_null() { pn_model::params::num(self.v0[c]) } else { x }).collect()),
                 x => x,
             };
+            // (in the number that commands speak, G-52a)
+            let v = pn_model::spoken::show_json(pn_model::spoken::of_def(self.def), &v);
             let args = json!({"op": "add", "target": self.target, "param": self.param, "at": t.secs(), "value": v});
             if self.sent.as_ref() != Some(&args) {
                 let label = format!("{} · {}", tr("keys.pull"), self.name);

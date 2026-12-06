@@ -75,7 +75,7 @@ impl Page {
             if self.open.contains(&k) {
                 for (j, n) in kids.iter().enumerate() {
                     let mut r = TreeRow::new(Obj::Media(2000 + k * 10 + j as u32), 1, if k == 2 { "music" } else { "film" }, n.as_str());
-                    r.chip = (j % 2 == 0).then(|| LABELS[(k as usize * 3 + j) % 16].chip);
+                    r.chip = (j % 2 == 0).then(|| LABELS[(k as usize * 3 + j) % 16].chip(ui.theme));
                     r.dim = j == 3;
                     rows.push(r);
                 }

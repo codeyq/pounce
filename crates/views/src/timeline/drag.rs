@@ -166,7 +166,7 @@ fn frames(n: i64) -> Value {
 }
 /// Keyframes as the parameter commands take them.
 fn keys_json(k: &Line, keys: &[Keyframe]) -> Value {
-    pn_model::params::keys_view(k.def, keys, k.set.around(k.def.id))
+    pn_model::spoken::show_json(k.said(), &pn_model::params::keys_view(k.def, keys, k.set.around(k.def.id)))
 }
 /// The dragged edges first: what they do is what is asked for.
 fn together(op: &str, own: &[(Id, Edge)], with: &[(Id, Edge)], df: i64, linked: bool) -> Value {
@@ -781,9 +781,9 @@ impl Drag {
                     self.rest(s);
                 } else if all.len() > 1 {
                     let t: Vec<String> = all.iter().map(|i| clip_addr(*i)).collect();
-                    self.send(s, "param_set", json!({"targets": t, "values": {id: {"add": v - v0}}}));
+                    self.send(s, "param_set", json!({"targets": t, "values": {id: {"add": k.said().step_shown((v - v0) as f64)}}}));
                 } else {
-                    self.send(s, "param_set", json!({"targets": [k.target], "values": {id: pn_model::params::num(v)}}));
+                    self.send(s, "param_set", json!({"targets": [k.target], "values": {id: pn_model::spoken::show_json(k.said(), &pn_model::params::num(v))}}));
                 }
                 self.plate = format!("{}  {}", crate::params::param_name(k.def), k.text(v));
             }

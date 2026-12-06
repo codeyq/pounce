@@ -108,7 +108,7 @@ fn everything_tied_to_frames_goes_with_a_cut() {
     let id = num(&c);
     let (of, frame) = (k.p().media[&num(&m)].pictured(), |i: i64| ((i * 9) % 200) as u32 + 40);
     // the mask of a thing that moves, as if it had been found, in a window of the keying node
-    let o = Outline { of: OutlineOf::Objects, at: None, frame: 64, first: 58, last: 84, size: 640, quad: None };
+    let o = Outline { of: OutlineOf::Objects, at: None, frame: 64, first: 58, last: 84, size: 640, quad: None, who: vec![] };
     let mut t = pn_vision::mask::MaskTrack::new(of, 0, pn_vision::mask::Subject::Objects, 1, o.first, 320, 180);
     (o.first..=o.last).for_each(|i| t.push(&pn_vision::mask::Mask { w: 320, h: 180, v: (0..320 * 180u32).map(|q| if (q % 320).abs_diff(frame(i)) < 30 { 255 } else { 0 }).collect() }));
     t.keep(&o).unwrap();

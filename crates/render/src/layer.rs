@@ -119,12 +119,16 @@ impl Prepared {
     }
     /// A picture of the whole frame.
     pub fn picture(plan: &Plan, tex: Tex) -> Prepared {
+        if let Some(c) = plan.opts.cut.filter(|c| (tex.width(), tex.height()) == (c[2], c[3])) {
+            return Prepared::part(plan, tex, [c[0], c[1]]);
+        }
         Prepared::rgba(tex, true, false, plan.seq.width as f64, plan.seq.height as f64)
     }
     /// A part of a picture of the whole frame, which begins at this pixel; around it there is nothing.
     pub fn part(plan: &Plan, tex: Tex, at: [u32; 2]) -> Prepared {
         let of = Some([-(at[0] as i32), -(at[1] as i32), plan.opts.w as i32, plan.opts.h as i32]);
-        Prepared { src: Src::Rgba { tex: tex.clone(), premul: true, opaque: false, of }, ..Prepared::picture(plan, tex) }
+        let (sw, sh) = (plan.seq.width as f64, plan.seq.height as f64);
+        Prepared { src: Src::Rgba { tex: tex.clone(), premul: true, opaque: false, of }, ..Prepared::rgba(tex, true, false, sw, sh) }
     }
     /// Stored pixels per display pixel (below 1: proxies, pictures rendered at preview size).
     fn density(&self) -> f64 {
@@ -194,6 +198,17 @@ impl Setup {
     /// A layer that covers nothing of the frame.
     pub fn nowhere(ow: u32, oh: u32) -> Setup {
         Setup { kind: kind::RGBA, tex: vec![fx::dummy2()], ..Setup::new(ow, oh) }
+    }
+    /// Drawn into a picture of this part of the frame. None: it does not lie in it.
+    fn within(mut self, [x, y, w, h]: [u32; 4]) -> Option<Setup> {
+        let s = self.scissor;
+        let (x0, y0, x1, y1) = (s[0].max(x), s[1].max(y), (s[0] + s[2]).min(x + w), (s[1] + s[3]).min(y + h));
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        self.scissor = [x0 - x, y0 - y, x1 - x0, y1 - y0];
+        (self.u.stay_soft[2], self.u.stay_soft[3]) = (x as f32, y as f32);
+        Some(self)
     }
     /// Stops before the output stage: the picture stays in node space.
     pub fn unshown(&mut self) {
@@ -362,7 +377,11 @@ impl Setup {
             u.ap_to_node = Gamut::Ap1.to(if st.convert { st.node.gamut } else { l.src_space.gamut }).msl()
         }
         u.node_to_out = st.node.gamut.to(Gamut::Rec709).msl(); // reference of hue/sat/lum keys
-        u.drt = plan.converted(l.src_space, st.node.gamut);
+        u.drt = plan.converted(l, st.node.gamut);
+        if let Some(a) = plan.above(l) {
+            // (light of a photograph that is not rendered: what its file has above white, or a person lifted there)
+            (u.drt.power[1], u.drt.hlg_inv_gamma) = (1.0, a)
+        }
         let mut aces = None;
         let mut rendering = || {
             let p = plan.rendering_of(l, st.node.gamut);
@@ -393,7 +412,7 @@ impl Setup {
                 }
                 1
             }
-            OutStage::Lut { out } => match luts::LutStore::global().texture(&l.pipeline.lut) {
+            OutStage::Lut { out } => match luts::LutStore::global().texture(&luts::for_light(&l.pipeline.lut, l.media.as_deref())) {
                 Ok(t) => {
                     self.cam = Some(t);
                     u.out_tf = out.tf.into();
@@ -555,6 +574,12 @@ impl Planes {
                     Layout::BiPlanar { chroma_w, chroma_h, bits } | Layout::BiPlanarAlpha { chroma_w, chroma_h, bits } => {
                         let alpha = matches!(f.layout, Layout::BiPlanarAlpha { .. });
                         s.kind = if alpha { kind::YUVA } else { kind::YUV };
+                        // codes that the decoder laid out as video range at the top of 16 bits and that are read as full range, because somebody
+                        // said so, are codes of the stream's own depth (a decoder of full range lays its largest code at the largest of 16 bits)
+                        let bits = match l.media.as_ref().and_then(|m| m.info.video.first()) {
+                            Some(v) if full && !f.color.full_range && bits == 16 && (9..16).contains(&v.bit_depth) => v.bit_depth,
+                            _ => bits,
+                        };
                         let (m, off, scale) = yuv_matrix(f.color.matrix, full, bits);
                         s.yuv = m.msl();
                         s.yuv_off = [off[0] as f32, off[1] as f32, off[2] as f32, scale as f32];
@@ -704,7 +729,10 @@ impl Renderer {
         }
         s.bind(l, p);
         s.color(plan, l, p);
-        Some(s)
+        match plan.opts.cut.filter(|_| (ow, oh) == (plan.opts.w, plan.opts.h)) {
+            Some(c) => s.within(c),
+            None => Some(s),
+        }
     }
     pub(crate) fn drawable(
         &self,

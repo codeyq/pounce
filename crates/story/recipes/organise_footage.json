@@ -1,5 +1,5 @@
 {
-  "recipe": 1, "id": "organise_footage", "version": "1.0", "author": "Pounce",
+  "recipe": 2, "id": "organise_footage", "version": "1.0", "author": "Pounce",
   "name": {"en": "Organise footage", "zh": "整理素材"},
   "about": {"en": "Measures every shot, writes quality into the media items and makes smart bins per camera, day, colour space, frame rate, what is seen, and what is not used.", "zh": "分析每个镜头，把质量写入素材，并按相机、日期、色彩空间、帧率、内容、未使用自动建立智能素材箱。"},
   "params": [

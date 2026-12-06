@@ -3,6 +3,7 @@
 use crate::dsp::{Block, Q};
 use crate::live::LiveSet;
 use pn_base::{Id, Time};
+use pn_model::duck::{self, Ear};
 use pn_model::{Effect, ParamSchema, ParamSet, schemas};
 
 pub struct FxCtx<'a> {
@@ -14,6 +15,8 @@ pub struct FxCtx<'a> {
     pub clock: i64,
     /// The same in the time that keyframes count (of a clip its own content, of a track the timeline).
     pub local: i64,
+    /// What another track sounds like where the effect is fed, for the second input of a plug-in.
+    pub key: Option<&'a Block>,
 }
 pub trait Fx: Send {
     /// Constant latency in frames, a multiple of the quantum.
@@ -38,6 +41,11 @@ pub trait Fx: Send {
     }
     /// The effect of the project that it is (a plug-in has a window of its own).
     fn belongs(&mut self, _effect: Id) {}
+    /// It needs more latency than it has (a plug-in that is later than it was): `grow` takes it, and the mixer places what it plays anew.
+    fn outgrown(&self) -> bool {
+        false
+    }
+    fn grow(&mut self) {}
     /// Why its output is not what it should be (a plug-in that crashed).
     fn fault(&self) -> Option<&str> {
         None
@@ -185,6 +193,9 @@ struct Slot {
     made: String,
     /// Latency of the effects after this one.
     after: usize,
+    /// The track that it listens to, and that track's next quantum.
+    ear: Ear,
+    key: Block,
 }
 /// A learned noise profile, the state of a plug-in, a method: another one needs another processor.
 fn made(e: &Effect) -> String {
@@ -196,7 +207,7 @@ fn made(e: &Effect) -> String {
         // (the notes of an instrument by their length and sum: the text may be long)
         k if pn_model::plugins::hosted(k) => {
             let n = e.params.text("notes");
-            format!("{}#{}:{}", e.params.text("state"), n.len(), n.bytes().fold(0u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)))
+            format!("{}{}#{}:{}", if duck::fx_key(e).is_some() { "keyed " } else { "" }, e.params.text("state"), n.len(), n.bytes().fold(0u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)))
         }
         _ => e.params.text("profile").into(),
     }
@@ -214,19 +225,31 @@ fn active(fx: &[Effect]) -> impl Iterator<Item = &Effect> {
 }
 impl FxChain {
     pub fn new(fx: &[Effect], rate: f64) -> FxChain {
-        let mut slots: Vec<Slot> = active(fx)
+        let slots: Vec<Slot> = active(fx)
             .filter_map(|e| {
                 let (mut f, s) = create(&e.kind, rate, &e.params)?;
                 f.belongs(e.id);
-                Some(Slot { id: e.id, kind: s.id, live: LiveSet::new(s, &e.params, rate), fx: f, made: made(e), after: 0 })
+                Some(Slot { id: e.id, kind: s.id, live: LiveSet::new(s, &e.params, rate), fx: f, made: made(e), after: 0, ear: Ear::Own, key: Block::ZERO })
             })
             .collect();
-        let mut latency = 0;
-        for s in slots.iter_mut().rev() {
-            s.after = latency;
-            latency += s.fx.latency();
+        let mut c = FxChain { rate, slots, latency: 0, origin: 0 };
+        c.measure();
+        c
+    }
+    fn measure(&mut self) {
+        self.latency = 0;
+        for s in self.slots.iter_mut().rev() {
+            s.after = self.latency;
+            self.latency += s.fx.latency();
         }
-        FxChain { rate, slots, latency, origin: 0 }
+    }
+    /// An effect needs more latency than it has. Not in the render path: `grow`.
+    pub fn outgrown(&self) -> bool {
+        self.slots.iter().any(|s| s.fx.outgrown())
+    }
+    pub fn grow(&mut self) {
+        self.slots.iter_mut().for_each(|s| s.fx.grow());
+        self.measure()
     }
     /// The same effects for another pair of channels: nobody sees their windows.
     pub fn beside(fx: &[Effect], rate: f64) -> FxChain {
@@ -238,6 +261,39 @@ impl FxChain {
     }
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
+    }
+    /// The effects, which are those of `own`, listen to what they name. (A track that would hear itself over others is heard by nobody.)
+    pub fn listen(&mut self, s: &pn_model::Sequence, own: Id, fx: &[Effect]) {
+        for (x, e) in self.slots.iter_mut().zip(active(fx)) {
+            x.ear = match duck::fx_key(e).filter(|of| *of != own) {
+                None => Ear::Own,
+                Some(of) => s.audio.iter().position(|t| t.id == of).filter(|_| !duck::in_a_circle(s, own, of)).map_or(Ear::Gone(of), Ear::Track),
+            };
+            x.key = Block::ZERO;
+        }
+    }
+    /// Effects that listen to a track: which one, the place of the track, the frames by which what they are fed is ahead of what comes out of the chain.
+    pub fn ears(&self) -> impl Iterator<Item = (usize, usize, usize)> {
+        (0..self.slots.len()).filter_map(|i| self.ear(i).map(|(t, ahead)| (i, t, ahead)))
+    }
+    /// The same of one.
+    pub fn ear(&self, at: usize) -> Option<(usize, usize)> {
+        let s = &self.slots[at];
+        if let Ear::Track(t) = s.ear { Some((t, s.after + s.fx.latency())) } else { None }
+    }
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+    pub fn listens_to(&self, track: usize) -> bool {
+        self.slots.iter().any(|s| s.ear == Ear::Track(track))
+    }
+    /// What the effect `at` of these hears in the next quantum.
+    pub fn give(&mut self, at: usize, key: &Block) {
+        self.slots[at].key = *key
+    }
+    /// Nobody is heard in the next quantum.
+    pub fn hush(&mut self) {
+        self.slots.iter_mut().filter(|s| s.ear != Ear::Own).for_each(|s| s.key = Block::ZERO)
     }
     /// Frames; always a multiple of the quantum.
     pub fn latency(&self) -> usize {
@@ -269,7 +325,7 @@ impl FxChain {
         for s in &mut self.slots {
             let at = sample + s.after as i64;
             s.live.reset(Time::from_scale(at + s.fx.ahead() as i64, self.rate as i64) - base);
-            s.fx.reset(&FxCtx { p: &s.live, rate: self.rate, sample: at, clock: at + self.origin, local: at - base.to_scale(self.rate as i64) });
+            s.fx.reset(&FxCtx { p: &s.live, rate: self.rate, sample: at, clock: at + self.origin, local: at - base.to_scale(self.rate as i64), key: None });
         }
     }
     pub fn process(&mut self, b: &mut Block, sample: i64, base: Time) {
@@ -280,7 +336,8 @@ impl FxChain {
             if s.live.moving() {
                 s.live.tick(Time::from_scale(at + (s.fx.ahead() + Q) as i64, self.rate as i64) - zero);
             }
-            s.fx.process(b, &FxCtx { p: &s.live, rate: self.rate, sample: at, clock: at + self.origin, local: at - base });
+            let key = (s.ear != Ear::Own).then_some(&s.key);
+            s.fx.process(b, &FxCtx { p: &s.live, rate: self.rate, sample: at, clock: at + self.origin, local: at - base, key });
         }
     }
     /// The first effect that does not do what it should, and why.

@@ -237,7 +237,7 @@ pub fn probe(id: &str, again: bool) -> Result<Arc<Known>> {
     {
         let mut b = book().lock();
         b.load();
-        if let Some(k) = b.known.get(&c).filter(|k| !again && k.stamp == st) {
+        if let Some(k) = b.known.get(&c).filter(|k| !again && k.stamp == st && k.known.complete()) {
             return Ok(k.known.clone());
         }
     }
@@ -253,20 +253,11 @@ pub fn probe(id: &str, again: bool) -> Result<Arc<Known>> {
 fn look(c: &Class) -> Known {
     let component =
         Component { id: c.cid.clone(), name: c.name.clone(), maker: c.vendor.clone(), version: 0, v3: false, sandbox_safe: false };
-    let mut k = Known {
-        component,
-        problem: String::new(),
-        params: vec![],
-        presets: vec![],
-        latency: 0.0,
-        tail: 0.0,
-        bundle: c.bundle.display().to_string(),
-        instrument: false,
-    };
+    let mut k = Known::of(component, c.bundle.display().to_string(), false);
     let mut go = || -> Result<()> {
         let mut l = Link::start_of(OPEN, plugins::VST3)?;
         let o = l.open(&format!("{}@{}", c.cid, c.bundle.display()), 48000, None)?;
-        (k.params, k.presets, k.latency, k.tail, k.instrument) = (o.params, o.presets, o.latency, o.tail, o.instrument);
+        (k.params, k.presets, k.latency, k.tail, k.instrument, k.keyed) = (o.params, o.presets, o.latency, o.tail, o.instrument, o.keyed);
         crate::au::listen(&mut l, k.instrument)?;
         // what it remembers it takes back
         let s = l.state()?;
@@ -293,16 +284,7 @@ pub fn block(id: &str, problem: &str) {
                 Component { id: c.clone(), name: x.name.clone(), maker: x.vendor.clone(), version: 0, v3: false, sandbox_safe: false };
             Looked {
                 stamp: st,
-                known: Arc::new(Known {
-                    component,
-                    problem: String::new(),
-                    params: vec![],
-                    presets: vec![],
-                    latency: 0.0,
-                    tail: 0.0,
-                    bundle: x.bundle.display().to_string(),
-                    instrument: x.instrument(),
-                }),
+                known: Arc::new(Known::of(component, x.bundle.display().to_string(), x.instrument())),
             }
         }
     };

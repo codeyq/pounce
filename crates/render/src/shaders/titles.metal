@@ -88,11 +88,13 @@ fragment TRich title_rich_fs(TGOut in [[stage_in]], TRich dst, constant TFill& f
     o.spaint = m.g > dst.cov.g || dst.spaint.a < 0 ? s : dst.spaint;
     return o;
 }
-struct TEmoji { float3x3 m; TF src; TF dst; float4 k; float4 hlg; };   // k: linear scale (HLG: nits / peak), opacity; hlg: luminance weights, 1 / system gamma - 1
+struct TEmoji { float3x3 m; TF src; TF dst; float4 k; float4 hlg; };   // k: linear scale (HLG: nits / peak), opacity, the scales of BT.2446 A where SDR is expanded (else 0); hlg: luminance weights, 1 / system gamma - 1
 fragment float4 title_emoji_fs(TGOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], constant TEmoji& u [[buffer(0)]]) {
     float4 c = title_sample(atlas, in.uv, in.cell, in.p, in.foot);
     float a = c.a; if (a <= 1e-5f) return float4(0);
-    float3 l = u.m * tf_decode(u.src.kind, u.src.k, saturate(c.rgb / a)) * u.k.x;
+    float3 l = u.m * tf_decode(u.src.kind, u.src.k, saturate(c.rgb / a));
+    if (u.k.z > 0) l = expanded(l, float3(u.k.zw, 1));
+    l *= u.k.x;
     a *= in.p.x * title_wipe(in.px, in.wipe) * title_clip(in.px, in.clip) * u.k.y;
     if (u.dst.kind == TF_HLG) { l = max(l, 0.0f); return float4(hlg_oetf(l * pow(max(dot(l, u.hlg.xyz), 1e-7f), u.hlg.w)) * a, a); }
     return float4(tf_encode(u.dst.kind, u.dst.k, l) * a, a);

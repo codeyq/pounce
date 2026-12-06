@@ -2,7 +2,7 @@
 //! references; depth, element and attribute counts are limited. Prefixes are dropped (`tts:color` reads as `color`).
 mod read;
 mod write;
-pub(crate) use read::parse;
+pub(crate) use read::{parse, parse_xmp};
 pub(crate) use write::write;
 
 #[derive(Clone, Debug, PartialEq)]

@@ -71,7 +71,7 @@ Echo shows earlier frames together (average, lighten, darken, behind), Smear dra
 
 ## Detail
 
-- **Detail Recovery** brings back detail of a soft lens, of an enlarged picture or of texture alone, with a limit for rings and for noise. It is a filter and invents nothing.
+- **Detail Recovery** brings back detail of a soft lens, of an enlarged picture or of texture alone, with a limit for rings and for noise. Method Classic is a filter; Neural is a small network that has seen what lenses and enlarging do to sharp pictures.
 - **Motion Deblur** takes back blur along the movement. It is slow; a copy of the recording that has it is made by command and lies in `Deblurred`:
 
 ```sh
@@ -138,6 +138,14 @@ Image effects in the OpenFX format (versions 1.4 and 1.5) from `/Library/OFX/Plu
 pounce call openfx '{"op":"list"}'
 pounce call fx '{"op":"add","target":"clip:8","type":"ofx:com.example.blur"}' -p film.pounce
 ```
+
+## Networks
+
+Neural NR of a node and Detail Recovery use small networks that come with Pounce and run on this Mac. Settings, Networks lists them, with what each is for, its licence and its size.
+
+- **Install a network** takes a package (`.pouncenet`) that somebody gives you. One that was changed, or has no licence, is refused. The check mark uses it in the project that is open.
+- A project that asks for a network this Mac does not have is shown with Pounce's own; the viewer and the render say so. A job with Stop if something is missing (Advanced) is not rendered then.
+- Nothing is downloaded. To carry one to another Mac: `pounce call model '{"op": "write", "id": "…", "path": "…"}'`.
 
 ## Known
 

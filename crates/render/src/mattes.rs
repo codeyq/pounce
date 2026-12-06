@@ -4,7 +4,7 @@ use crate::grade::Compiled;
 use crate::layer::{Prepared, Src};
 use crate::*;
 pub use pn_vision::mask::{depth, piece};
-use pn_vision::mask::{Mask, MaskTrack, away, is_open};
+use pn_vision::mask::{Mask, MaskTrack, along, away, is_open};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
@@ -65,7 +65,7 @@ fn store() -> parking_lot::MutexGuard<'static, Store> {
 
 /// Where the mask of an outline is (of the piece with the first frame, when it has no end).
 pub fn place(o: &Outline, m: &MediaItem, stream: u32) -> std::path::PathBuf {
-    pn_vision::mask::file(m.pictured(), stream, &piece(o, 0))
+    pn_vision::mask::file(m.pictured(), stream, &piece(o.in_photo(m.id).as_deref().unwrap_or(o), 0))
 }
 /// What the effects of a clip go by and that is found in its recording (how near things are, the sky, faces, a surface, who or what is there): of its effects,
 /// and of effects that are nodes (of its own grade or its group's). Whatever the moment. Depth that was recorded has not to be found.
@@ -76,7 +76,7 @@ pub fn wanted(p: &Project, c: &Clip) -> Vec<Outline> {
         let Some(s) = schemas::video_fx(kind) else { return };
         let keyed = ["focus", "what"].into_iter().filter_map(|k| set.keys(k)).flat_map(|k| k.iter().map(|k| k.t).collect::<Vec<_>>());
         for t in std::iter::once(Time::ZERO).chain(keyed) {
-            for o in fx::found_in(kind, &fx::P::new(s, set, t)) {
+            for o in fx::found_in(kind, &fx::P::new(s, set, t)).into_iter().map(|o| fx::depth::in_photo(o, p.media.get(&c.media).map(|m| &**m))) {
                 if !v.contains(&o) && !(recorded && o.of == OutlineOf::Depth) {
                     v.push(o)
                 }
@@ -84,7 +84,7 @@ pub fn wanted(p: &Project, c: &Clip) -> Vec<Outline> {
         }
     };
     let group = p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
-    c.fx.iter().for_each(|f| add(&f.kind, &f.params));
+    c.fx.iter().chain(group.iter().flat_map(|g| &g.fx)).for_each(|f| add(&f.kind, &f.params));
     for g in c.grade.iter().chain(group.iter().flat_map(|g| g.pre.iter().chain(&g.post))) {
         g.nodes.iter().filter(|n| n.kind == NodeType::Fx).for_each(|n| add(&n.fx, &n.params))
     }
@@ -258,17 +258,26 @@ fn painted(t: Option<&Arc<Track>>, m: &Arc<Mask>, i: i64, strokes: &[&Arc<MaskSt
         far.clear();
         far.resize(wide * (y1 - y0), f32::MAX);
         let one = [p[0], p[0]];
-        for s in p.windows(2).chain((p.len() == 1).then_some(&one[..])) {
+        // (where it was pressed less it is as if it were farther away)
+        let less = |i: usize| s.press.get(i).map_or(0.0, |k| r * (1.0 - k));
+        // (it stopped at the edges of the picture that it was painted in)
+        let kept = pn_vision::mask::Kept::read(&s.kept).filter(|_| s.frame == i);
+        let pressed = !s.press.is_empty();
+        for (n, s) in p.windows(2).chain((p.len() == 1).then_some(&one[..])).enumerate() {
             let ((a, b), (c, d)) = (span(s, 0, out.w), span(s, 1, out.h));
+            let (l0, l1) = if pressed { (less(n), less((n + 1).min(p.len() - 1))) } else { (0.0, 0.0) };
             for y in c..d {
                 for x in a..b {
                     let v = &mut far[(y - y0) * wide + x - x0];
-                    *v = v.min(away([x as f32 + 0.5, y as f32 + 0.5], s[0], s[1]))
+                    let q = [x as f32 + 0.5, y as f32 + 0.5];
+                    let d = away(q, s[0], s[1]);
+                    *v = v.min(if pressed { d + l0 + (l1 - l0) * along(q, s[0], s[1]) } else { d })
                 }
             }
         }
         for (n, d) in far.iter().enumerate().filter(|d| *d.1 < r + 1.0) {
             let c = ((r - d) / rim + if rim <= 1.0 { 0.5 } else { 0.0 }).clamp(0.0, 1.0);
+            let c = c * kept.as_ref().map_or(1.0, |k| k.at([(x0 + n % wide) as f32 / w + 0.5 / w, (y0 + n / wide) as f32 / h + 0.5 / h]));
             let v = &mut out.v[(y0 + n / wide) * out.w as usize + x0 + n % wide];
             let was = *v as f32;
             *v = (was + (if s.erase { 0.0 } else { 255.0 } - was) * c).round() as u8
@@ -390,7 +399,9 @@ impl Renderer {
     fn over_frame(&self, cmd: &mut Cmd, env: &Env, l: &Layer, p: &Prepared, tex: &Tex) -> Result<Tex> {
         let o = &env.plan.opts;
         let out = env.q.texture(o.w, o.h, fmt::R16F);
-        let set = self.setup(env.plan, l, p, o.w, o.h).context("not visible")?;
+        let mut set = self.setup(env.plan, l, p, o.w, o.h).context("not visible")?;
+        // (a program reads them by places of the frame: all of it, also where a part is drawn)
+        (set.u.stay_soft[2], set.u.stay_soft[3]) = (0.0, 0.0);
         let pso = self.matte_pso(set.bits)?;
         cmd.compute("matte", |e| {
             e.pipeline(&pso);
@@ -440,8 +451,11 @@ impl Renderer {
         let m = l.media.as_ref().context("a mask belongs to the picture of a clip; there is none here")?;
         let i = shown(p).context("a mask belongs to the picture of a clip; there is none here")?;
         let paint: Vec<&Arc<MaskStroke>> = r.paint.iter().filter(|s| (s.first..=s.last).contains(&i) && (s.media == 0 || s.media == m.id)).collect();
-        let (t, mut mask) = match &r.outline {
-            Some(whole) => {
+        // who is meant is not in this photo: nothing is there, and nothing is missing
+        let whole = r.outline.as_ref().map(|o| o.in_photo(m.id));
+        let (t, mut mask) = match whole.as_ref().map(Option::as_deref) {
+            Some(None) => (None, Arc::new(Mask::empty(8, 8))),
+            Some(Some(whole)) => {
                 let o = &piece(whole, i);
                 let t = track(o, m.pictured(), l.clip.stream)?;
                 if is_open(whole) && o.last - i < 2 * AHEAD {
@@ -467,6 +481,7 @@ impl Renderer {
             let size = m.info.video.get(l.clip.stream as usize).or(m.info.video.first()).map_or((1920, 1080), |v| (v.width.max(1), v.height.max(1)));
             let mut key = hash64(&[t.as_ref().map_or(0, |t| t.id), m.id, i as u64, size.0 as u64, size.1 as u64].map(u64::to_le_bytes).concat(), 7);
             for s in &paint {
+                key = hash64(s.kept.as_bytes(), hash64(bytemuck::cast_slice(&s.press), key));
                 key = hash64(bytemuck::cast_slice(&s.points), hash64(&[s.erase as u64, s.radius.to_bits() as u64, s.soft.to_bits() as u64, s.frame as u64].map(u64::to_le_bytes).concat(), key))
             }
             mask = painted_once(key, || painted(t.as_ref(), &mask, i, &paint, size))
@@ -483,5 +498,28 @@ impl Renderer {
         // most of a gaussian step is as wide as the edge
         let sigma = r.soft * 0.25 * env.plan.opts.h as f32;
         fx::blur::gaussian(&mut fx::Ctx::new(cmd, env, l.local_t, env.plan.stages(l).node), &out, sigma, sigma)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A stroke is as wide at each place as it was pressed there (ui-touch); where nothing is said of it, all of it everywhere.
+    #[test]
+    fn a_stroke_is_as_wide_as_it_was_pressed() {
+        let none = Arc::new(Mask::empty(8, 8));
+        let line = |press: Vec<f32>| {
+            let s = Arc::new(MaskStroke { radius: 0.1, soft: 0.0, points: vec![[0.2, 0.5], [0.5, 0.5], [0.8, 0.5]], press, last: 9, ..Default::default() });
+            let m = painted(None, &none, 0, &[&s], (400, 200));
+            // how many rows are covered at a share of the width
+            move |x: f32| (0..m.h).filter(|y| m.v[(y * m.w + (x * m.w as f32) as u32) as usize] >= 128).count() as f32 / m.h as f32
+        };
+        let (full, pressed, dot) = (line(vec![]), line(vec![0.25, 0.5, 1.0]), line(vec![1.0, 1.0, 1.0]));
+        for x in [0.2, 0.35, 0.5, 0.8] {
+            assert!((full(x) - 0.2).abs() < 0.02 && (dot(x) - full(x)).abs() < 1e-6, "{x}: {} {}", full(x), dot(x));
+        }
+        for (x, w) in [(0.2, 0.05), (0.35, 0.075), (0.5, 0.1), (0.65, 0.15), (0.8, 0.2)] {
+            assert!((pressed(x) - w).abs() < 0.021, "{x}: {} and not {w}", pressed(x));
+        }
     }
 }

@@ -170,7 +170,7 @@ fn kit(name: &str) -> Kit {
     key(&k, node(1), "gain", "30f", json!([1.2, 1.0, 1.0, 1.0]), "linear");
     key(&k, node(1), "gain", "80f", json!([1.0, 1.0, 1.1, 1.0]), "linear");
     k.call("grade_version", json!({"op": "add", "clips": [c(av)], "name": "Warm"}));
-    k.call("param_set", json!({"target": node(0), "values": {"contrast": 1.2}}));
+    k.call("param_set", json!({"target": node(0), "values": {"contrast": 20}}));
     // the sound
     k.call("param_set", json!({"target": c(aa), "values": {"volume": -6, "pan": 20}}));
     key(&k, c(aa), "volume", "10f", json!(-12), "linear");

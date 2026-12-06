@@ -82,6 +82,9 @@ impl Renderer {
     /// Render into `target` (RGBA16F/RGBA32F/BGR10A2, display-encoded output space, premultiplied). Target is cleared first.
     pub fn render(&self, cmd: &mut Cmd, plan: &Plan, frames: &dyn Frames, target: &Tex, q: &Queue) -> Result<RenderInfo> {
         let _p = perf::scope("render.encode");
+        if let Some(two) = &plan.pair {
+            return crate::eyes::render(self, cmd, plan, two, frames, target, q);
+        }
         // (a legal range that reaches beyond black and white is in the codes that are written)
         target.set_beyond(plan.reaches_beyond());
         let env = Env { plan, frames, q, below: None };
@@ -182,6 +185,10 @@ impl Renderer {
         }
         if plan.ends.is_some() {
             ends::draw(cmd, plan, target)?;
+            info.passes += 1
+        }
+        if let Some(w) = plan.window {
+            crate::eyes::window(cmd, plan, target, q, w)?;
             info.passes += 1
         }
         for n in &plan.needs {
@@ -494,7 +501,8 @@ impl Renderer {
         }
         let plan = env.plan;
         cmd.room();
-        let tex = env.q.drawn(plan.opts.w, plan.opts.h, fmt::RGBA16F);
+        let (w, h) = plan.size();
+        let tex = env.q.drawn(w, h, fmt::RGBA16F);
         let d = self.layer_draw(plan, &rest, &Prepared::picture(plan, pic.tex), Program::none(), &tex, (1.0, 0), info)?;
         cmd.render("output stage", &[Target::clear(&tex, [0.0; 4])], |e| d.iter().for_each(|d| d.encode(e)));
         info.passes += 1;
@@ -526,8 +534,9 @@ impl Renderer {
         let plan = env.plan;
         let program = self.program(cmd, env, l, &p, info)?;
         cmd.room();
-        let tex = env.q.drawn(plan.opts.w, plan.opts.h, fmt::RGBA16F);
-        let d = match self.setup(plan, l, &p, tex.width(), tex.height()) {
+        let (w, h) = plan.size();
+        let tex = env.q.drawn(w, h, fmt::RGBA16F);
+        let d = match self.setup(plan, l, &p, plan.opts.w, plan.opts.h) {
             Some(mut set) => {
                 if !shown {
                     set.unshown()
@@ -714,7 +723,7 @@ impl Renderer {
         look: (f32, u32),
         info: &mut RenderInfo,
     ) -> Result<Option<LayerDraw>> {
-        let (w, h) = (target.width(), target.height());
+        let (w, h) = plan.frame_of(target);
         let set = match self.setup(plan, l, p, w, h) {
             // a stencil cuts everywhere, also where (and when) there is nothing of it
             Some(set) if look.1 >= STENCIL => Some(Setup { scissor: [0, 0, w, h], ..set }),
@@ -731,7 +740,7 @@ impl Renderer {
         let aspect = plan.seq.width as f32 / plan.seq.height.max(1) as f32;
         let key = plan.opts.key.filter(|k| k.0 == l.clip.id || k.0 == l.graded.0).map(|k| k.1);
         let keep = l.kept_node.as_ref().map(|k| k.0);
-        let env = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key, keep, picture: plan.under(l) };
+        let env = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key, keep, white: plan.white_of(l), above: plan.above(l).is_some_and(|a| a > 0.0), picture: plan.under(l) };
         let mut c = crate::grade_cache::GradeCache::global().compile(g, l.graded.1, &env, luts::LutStore::global());
         info.warnings.append(&mut c.warnings);
         c

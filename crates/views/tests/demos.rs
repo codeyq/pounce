@@ -113,11 +113,13 @@ fn every_demonstration_is_what_its_command_does() {
     let id: Id = m["imported"][0]["id"].as_str().and_then(|s| s.trim_start_matches("media:").parse().ok()).unwrap_or_else(|| panic!("{m}"));
     let media = (**imported.app.engine.doc.snapshot().media.get(&id).unwrap()).clone();
     drop(imported);
-    assert!(demos::ALL.len() >= 16);
+    assert!(demos::ALL.len() >= 38, "{}", demos::ALL.len());
     for (cmd, d) in demos::ALL {
-        let mut r = Rig::new(Some(before(d, &media, &Project::default())));
+        // of a picture: it lies in its frame as the clip says then
+        let plain = &demos::ALL.iter().find(|x| x.0 == "transition.add").unwrap().1;
+        let mut r = Rig::new(Some(before(if d.picture.is_some() { plain } else { d }, &media, &Project::default())));
         assert!(r.h.ui.cmds.get(cmd).is_some(), "{cmd} is a command");
-        let head = d.head.unwrap() as i64;
+        let head = d.head.unwrap_or(45.0) as i64;
         r.app.engine.playback.seek(R.from_frame(head), false);
         r.settle();
         let q = r.app.engine.doc.snapshot().active().cloned().unwrap();
@@ -137,19 +139,44 @@ fn every_demonstration_is_what_its_command_does() {
             }
             "place.onTop" => _ = r.call("place", mode("on_top")),
             "place.nearest" => _ = r.call("place", mode("nearest_insert")),
+            "place.replace" => _ = r.call("place", mode("replace")),
+            "place.rippleOverwrite" => _ = r.call("place", mode("ripple_overwrite")),
+            "object.remove" | "object.removeClose" => {
+                let b = of("B").trim_start_matches("clip:").parse().unwrap();
+                r.sh.s.click(Obj::Clip(b), None);
+                r.settle();
+                r.run(&format!("command {cmd}"))
+            }
+            "range.remove" | "range.removeClose" => {
+                let m = d.range.unwrap();
+                for (at, c) in [(m[0], "mark.in"), (m[1] - 1.0, "mark.out")] {
+                    r.app.engine.playback.seek(R.from_frame(at as i64), false);
+                    r.settle();
+                    r.run(&format!("command {c}"))
+                }
+                r.run(&format!("command {cmd}"))
+            }
             c => r.run(&format!("command {c}")),
         }
         let after = r.app.engine.doc.snapshot().active().cloned().unwrap();
+        if let Some([a, b]) = d.picture {
+            let c = after.video[0].clips.iter().find(|c| &*c.name == "B").unwrap();
+            let is = |k: &str| c.video.float(schemas::clip_video(), k, Time::ZERO) > 0.5;
+            assert_eq!((a, b.size), (pn_ui::core::DemoPicture::WHOLE, [if is("flip_h") { -1.0 } else { 1.0 }, if is("flip_v") { -1.0 } else { 1.0 }]), "{cmd}");
+            assert!(is("flip_h") != is("flip_v"), "{cmd}");
+            continue;
+        }
         let rows = d.rows as usize;
         let mut got: Vec<(String, usize, [i64; 2])> = vec![];
         for (i, t) in after.video.iter().enumerate() {
             for c in &t.clips {
-                let name = if ["A", "B", "C"].contains(&&*c.name) { c.name.to_string() } else { "S".into() };
+                let new = d.boxes.iter().find(|b| b.kind == DemoKind::Source).map_or("?", |b| b.name);
+                let name = if ["A", "B", "C"].contains(&&*c.name) { c.name.to_string() } else { new.into() };
                 got.push((name, rows.saturating_sub(1 + i), [R.to_frame_round(c.start), R.to_frame_round(c.end())]));
             }
         }
         let mut want: Vec<(String, usize, [i64; 2])> =
-            d.boxes.iter().filter(|b| b.kind != DemoKind::Transition && b.after[1] > b.after[0]).map(|b| (b.name.to_string(), b.row as usize, b.after.map(|x| x as i64))).collect();
+            d.boxes.iter().filter(|b| matches!(b.kind, DemoKind::Clip | DemoKind::Source) && b.after[1] > b.after[0]).map(|b| (b.name.to_string(), b.row as usize, b.after.map(|x| x as i64))).collect();
         got.sort();
         want.sort();
         assert_eq!(got, want, "{cmd}");
@@ -161,13 +188,20 @@ fn every_demonstration_is_what_its_command_does() {
         }
         // a transition lies on the cut that it is drawn on, as long as it is
         for b in d.boxes.iter().filter(|b| b.kind == DemoKind::Transition) {
-            let c = after.video[0].clips.iter().find(|c| &*c.name == "C").unwrap();
+            let mid = (b.after[0] + b.after[1]) as i64 / 2;
+            let c = after.video[0].clips.iter().find(|c| R.to_frame_round(c.start) == mid).unwrap_or_else(|| panic!("{cmd}: no cut at {mid}"));
             let t = c.head.as_ref().unwrap_or_else(|| panic!("{cmd}: no transition"));
             assert_eq!(R.to_frame_round(t.dur), (b.after[1] - b.after[0]) as i64, "{cmd}: how long");
-            assert_eq!((b.after[0] + b.after[1]) as i64 / 2, R.to_frame_round(c.start), "{cmd}: where");
+        }
+        // a fade is as long as it is drawn, at that end of its clip
+        for b in d.boxes.iter().filter(|b| b.kind == DemoKind::Fade) {
+            let c = after.video[0].clips.iter().find(|c| &*c.name == "B").unwrap();
+            let [a, e] = b.after.map(|x| x as i64);
+            let (head, tail) = (R.to_frame_round(c.fade_in), R.to_frame_round(c.fade_out));
+            assert_eq!((head, tail), if a == R.to_frame_round(c.start) { (e - a, 0) } else { (0, e - a) }, "{cmd}");
         }
         // and the first picture is not the second one
-        assert!(d.boxes.iter().any(|b| b.before != b.after || b.shows.is_some()) || *cmd == "cut.split", "{cmd}");
+        assert!(d.boxes.iter().any(|b| b.before != b.after || b.shows.is_some()) || cmd.starts_with("cut.split"), "{cmd}");
     }
 }
 /// The pointer rests on a button: its tooltip shows the demonstration, it moves and comes again; where no motion is wanted the two pictures stand above each other and
@@ -216,7 +250,7 @@ fn first_steps_are_marked_by_the_project() {
     assert!(done(&r).is_empty());
     r.run("command app.guide");
     let rows = |r: &Rig| r.h.tree().nodes.iter().filter(|n| n.path.contains("guide") && n.role == Role::Text).map(|n| (n.label.clone(), n.value.clone())).collect::<Vec<_>>();
-    assert_eq!(rows(&r).len(), 7, "{}", r.h.dump());
+    assert_eq!(rows(&r).len(), 10, "{}", r.h.dump());
     assert!(rows(&r).iter().all(|x| x.1.is_empty() && !x.0.is_empty()));
     assert_eq!(r.sh.s.sub.len() + r.sh.s.sel.len(), 1, "the application is what the Inspector shows: {:?}", r.sh.s.sel.to_vec());
     let Some(f) = movie() else { return };
@@ -238,6 +272,14 @@ fn first_steps_are_marked_by_the_project() {
     assert_eq!(rows(&r).iter().filter(|x| x.1 == "Done").count(), done(&r).len(), "{:?}", rows(&r));
     // a button of it is the command
     let b = r.h.tree().nodes.iter().find(|n| n.path.contains("guide") && n.command == "page.deliver" || n.command == "page.deliver" && n.role == Role::Button).map(|n| n.path.clone()).unwrap();
+    // (the list is longer than the Inspector is high)
+    for _ in 0..40 {
+        let n = r.h.tree().nodes.iter().find(|n| n.path == b).cloned().unwrap();
+        if n.visible.h > n.rect.h - 1.0 {
+            break;
+        }
+        r.run("scroll edit/inspector/body/scroll 0 -120");
+    }
     r.run(&format!("click {b}"));
     assert_eq!(r.sh.s.page, Page::Deliver);
     // the demo project

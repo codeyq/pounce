@@ -10,7 +10,8 @@ use pn_ui::prelude::*;
 use serde_json::{Value, json};
 
 pub const STRINGS: &[Entry] = &[
-    ("crop.hint", "Corner: keeps the shape · side: changes it · beside it: turns the photo", "拖动角：保持比例 · 拖动边：改变比例 · 在外侧拖动：旋转照片"),
+    ("crop.tool", "Crop by hand", "手动裁切"),
+    ("crop.hint", "Corner: same shape · beside: turn", "角：比例不变 · 外侧：旋转"),
     ("crop.turn_left", "Turn left", "向左旋转"),
     ("crop.turn_right", "Turn right", "向右旋转"),
     ("crop.mirror", "Mirror", "水平翻转"),
@@ -30,6 +31,69 @@ pub fn editing(s: &Session) -> Option<pn_base::Id> {
         _ => None,
     }
 }
+/// The title of the section, with the tool beside it: the handles in the photo, as a press on the title has them. A second press of either: they go.
+pub fn head(ui: &mut Ui, s: &mut Session, c: &Clip) -> bool {
+    enter(ui, s);
+    let (own, on) = (addr(c), editing(s).is_some());
+    let note = if c.group != 0 { crate::photo_parts::these(s) } else { String::new() };
+    let o = Section::new(crate::desk::cap("photo.crop")).persist("photo.crop").addr(&own).note(&note).tool("crop", crate::desk::cap("crop.tool"), on).show(ui);
+    // (`R` of the crop that is the subject comes to its title first: it ends the crop by hand too, and takes nothing away)
+    if on && (o.tool || o.resp.pressed || o.reset) {
+        end(ui, s)
+    } else if o.tool || o.resp.pressed {
+        open(ui, s, c)
+    }
+    o.open
+}
+/// The crop by hand of a photo begins: its handles in the photo (not in one of several), on the tab Frame. Compare has no handles: it ends.
+pub fn open(ui: &mut Ui, s: &mut Session, c: &Clip) {
+    crate::photo_survey::one(s);
+    s.toggles.compare = false;
+    crate::photo_desk::show_tab(ui, "photo.frame");
+    ui.choose_subject(&addr(c))
+}
+/// It begins, or it ends: `R` of a photo (GT-3).
+pub fn toggle(ui: &mut Ui, s: &mut Session, c: &Clip) {
+    if cropping(s) == Some(c.id) {
+        end(ui, s)
+    } else {
+        open(ui, s, c);
+        // what the handles do is the answer of the key (the subject changes in the next pass: nothing would be said otherwise)
+        ui.say(tr("crop.hint").text)
+    }
+}
+/// It ends, and the crop stays: what was asked to make it the subject in this pass is not done either.
+pub fn end(ui: &mut Ui, s: &mut Session) {
+    let Some(c) = cropping(s) else { return };
+    let own = format!("clip:{c}.crop");
+    let other: Vec<Subject> = ui.drain::<Subject>().into_iter().filter(|m| m.0 != own).collect();
+    other.into_iter().for_each(|m| ui.post(m));
+    s.sub.clear();
+    ui.relayout()
+}
+/// The photo whose crop is the subject on the Photo page, whatever the viewer shows meanwhile.
+pub fn cropping(s: &Session) -> Option<pn_base::Id> {
+    if s.page != Page::Photo || !s.seq().is_some_and(|q| q.album) {
+        return None;
+    }
+    match subject(s) {
+        What::Crop(c) => Some(c),
+        _ => None,
+    }
+}
+/// Enter keeps the crop and ends the crop by hand: before the verbs, which would edit the value of the crop and find nothing to do.
+fn enter(ui: &mut Ui, s: &mut Session) {
+    if cropping(s).is_some() && ui.command("object.edit") {
+        end(ui, s)
+    }
+}
+/// While a photo is cropped by hand, Enter and `R` end it (they mean nothing else for the crop then).
+pub fn update(s: &Session, ui: &mut Ui) {
+    if cropping(s).is_some() {
+        ui.cmds.enable("object.edit", Ok(()));
+        ui.cmds.enable("object.reset", Ok(()))
+    }
+}
 /// The same photo with what was cut off.
 pub fn whole(c: &Clip) -> Clip {
     let mut c = c.clone();
@@ -41,14 +105,28 @@ struct State {
     /// The crop and the angle when the pull began, and where the pointer was.
     from: Option<([f64; 4], f64, Vec2)>,
 }
-fn change(ui: &mut Ui, s: &mut Session, c: &Clip, phase: EditPhase, name: &str, values: Value) {
-    let a = json!({"op": "edit", "ids": [format!("clip:{}", c.id)], "alone": true, "values": values});
-    if let Err(e) = s.drag(phase, &format!("{name} · {}", c.name), "photo", a) {
+/// `by`: how much that is, for the other photos that are chosen.
+fn change(ui: &mut Ui, s: &mut Session, c: &Clip, phase: EditPhase, name: &str, values: Value, by: Value) {
+    let ids = crate::photo_desk::ids(s, c);
+    let of = |ids: &[String], v: Value| json!({"op": "edit", "ids": ids, "alone": true, "values": v});
+    let (tool, a) = match &ids[1..] {
+        [] => ("photo", of(&ids, values)),
+        others => ("batch", json!({"ops": [{"tool": "photo", "args": of(&ids[..1], values)}, {"tool": "photo", "args": of(others, by)}]})),
+    };
+    if let Err(e) = s.drag(phase, &crate::photo_desk::step(s, c, true, name), tool, a) {
         ui.set_hint(&e)
     }
 }
+/// How much of a crop was changed.
+fn more(from: [f64; 4], to: &Value) -> Value {
+    json!({"crop": {"add": (0..4).map(|k| to["crop"][k].as_f64().unwrap_or(from[k]) - from[k]).collect::<Vec<_>>()}})
+}
 /// What is cut off is dark, the crop has its handles. True: the picture has nothing else to press while it is cropped.
 pub fn handles(ui: &mut Ui, s: &mut Session, q: &Sequence, g: &Gizmos, pic: &Pic, id: pn_base::Id) -> bool {
+    enter(ui, s);
+    if cropping(s).is_none() {
+        return false;
+    }
     let Some(c) = q.clip(id).cloned() else { return false };
     let Some(m) = s.f.p.media.get(&c.media).cloned() else { return false };
     let room = photo_room(q, &c, &m);
@@ -127,7 +205,11 @@ pub fn handles(ui: &mut Ui, s: &mut Session, q: &Sequence, g: &Gizmos, pic: &Pic
             }
         };
         let what = if e.part == OscPart::Rotate { tr("photo.straighten").text } else { name };
-        change(ui, s, &c, e.phase, what, values);
+        let by = match values["straighten"].as_f64() {
+            Some(to) => json!({"straighten": {"add": to - was}}),
+            None => more(from, &values),
+        };
+        change(ui, s, &c, e.phase, what, values, by);
         if e.phase.finishes() || e.phase == EditPhase::Cancel {
             ui.state::<State>(key).from = None
         }
@@ -142,7 +224,7 @@ pub fn handles(ui: &mut Ui, s: &mut Session, q: &Sequence, g: &Gizmos, pic: &Pic
             let d = (u.x * v.y - u.y * v.x).atan2(u.x * v.x + u.y * v.y).to_degrees() as f64;
             let to = angle(was + if ui.input.mods.shift() { d * 0.2 } else { d });
             let phase = if turn.released { EditPhase::End } else { EditPhase::Change };
-            change(ui, s, &c, phase, tr("photo.straighten").text, json!({"straighten": to, "crop": round(room.turned(from, to))}));
+            change(ui, s, &c, phase, tr("photo.straighten").text, json!({"straighten": to, "crop": round(room.turned(from, to))}), json!({"straighten": {"add": to - was}}));
         }
         if turn.released {
             ui.state::<State>(key).from = None
@@ -155,12 +237,9 @@ pub fn handles(ui: &mut Ui, s: &mut Session, q: &Sequence, g: &Gizmos, pic: &Pic
 }
 /// Turned by a quarter, mirrored: one row below the shapes.
 pub fn quarters(ui: &mut Ui, s: &mut Session, c: &Clip) {
-    let Some(m) = s.f.p.media.get(&c.media).cloned() else { return };
     let mut r = ui.alloc_fill(dim::CTL_S + 4.0).inset2(dim::PAD, 2.0);
     let on = |k: &str| c.video.float(pn_model::schemas::clip_video(), k, c.key_origin) > 0.5;
-    // (the file is turned below its mirror: there right is left)
-    let d = if on("flip_h") != on("flip_v") { -1 } else { 1 };
-    let turn = |k: i32| json!({"turn": (m.decode.turn as i32 + d * k).rem_euclid(360)});
+    let turn = |k: i32| json!({"turn": {"add": k}});
     let all = [
         ("crop.turn_left", "rotate_left", turn(-90), false),
         ("crop.turn_right", "rotate", turn(90), false),
@@ -172,7 +251,7 @@ pub fn quarters(ui: &mut Ui, s: &mut Session, c: &Clip) {
         let b = r.cut_l(w);
         let b = rect((b.cx() - 13.0).round(), b.y, 26.0, b.h);
         if IconButton::new(icon, tr(k)).small().on(lit).at(b).show(ui).clicked {
-            let a = json!({"op": "edit", "ids": [format!("clip:{}", c.id)], "alone": true, "values": v, "label": format!("{} · {}", tr(k).text, c.name)});
+            let a = json!({"op": "edit", "ids": crate::photo_desk::ids(s, c), "alone": true, "values": v, "label": crate::photo_desk::step(s, c, true, tr(k).text)});
             s.run(ui, "photo", a);
         }
     }

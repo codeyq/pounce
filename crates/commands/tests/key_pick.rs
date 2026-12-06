@@ -267,7 +267,7 @@ fn what_is_picked_is_what_reaches_the_node() {
     let hue = |o: &Value| o["set"]["qual_hue"][0].as_f64().unwrap();
     let at_first = hue(&o);
     // itself and what follows
-    r.call("param_set", json!({"target": r.addr(0), "values": {"hue": 60, "saturation": 1.8}}));
+    r.call("param_set", json!({"target": r.addr(0), "values": {"hue": 60, "saturation": 80}}));
     r.call("grade_node", json!({"op": "add", "node": r.addr(0), "kind": "corrector"}));
     assert!((hue(&r.pick(json!({"node": r.addr(0), "xy": place(13)}))) - at_first).abs() < 1e-6);
     // the one behind it sees what it makes
@@ -293,7 +293,7 @@ fn what_is_picked_is_what_reaches_the_node() {
     }
     let one = source(&r, 0.4);
     assert!(!Arc::ptr_eq(&one, &source(&r, 1.2)) && one.px != source(&r, 1.2).px);
-    r.call("param_set", json!({"target": r.addr(0), "values": {"saturation": 0.2}}));
+    r.call("param_set", json!({"target": r.addr(0), "values": {"saturation": -80}}));
     assert!(!Arc::ptr_eq(&one, &source(&r, 0.4)));
     r.call("history", json!({"op": "undo"}));
     // a key that moves gets a keyframe there

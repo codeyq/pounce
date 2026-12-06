@@ -9,26 +9,36 @@ kernel void fr_scale(texture2d<float, access::write> o [[texture(0)]], texture2d
     const float3 v = float3(r.a > 0.02f ? (e.to709 * enc_decode(e, r.rgb / r.a)).r : own.r, own.g, b.a > 0.02f ? (e.to709 * enc_decode(e, b.rgb / b.a)).b : own.b);
     o.write(float4(enc_encode(e, e.from709 * v) * c.a, c.a), g);
 }
-// A fringe has a colour that neither side of its edge has. Across the steepest of four ways what lies beyond it on both sides is looked at, and the pixel gets no more
-// colour than they have; it keeps its light. So a thing of that colour stays, and nothing is changed further from an edge than a fringe is wide.
+// A fringe has a colour that neither side of its edge has. Across it, what lies beyond it on both sides is looked at, and the pixel gets no more colour than they have. So a
+// thing of that colour stays, and nothing is changed further from an edge than a fringe is wide. All ways across count, the steepest most: neighbours decide alike.
 kernel void fr_defringe(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant FringeU& u [[buffer(0)]], constant EncU& e [[buffer(1)]], uint2 g [[thread_position_in_grid]]) {
     const float4 s = t.read(g); if (s.a <= 1e-4f) { o.write(s, g); return; }
     const float3 W = float3(0.2126f, 0.7152f, 0.0722f); const int2 last = int2(t.get_width(), t.get_height()) - 1;
     // (colour as a share of the brightness: the dark side of an edge has as much of it as the light one)
     const float3 v = pow(max(e.to709 * enc_decode(e, s.rgb / s.a), 0.0f), 1 / 2.4f); const float y = dot(v, W), r = u.b.z; const float3 c = (v - y) / (y + 0.04f);
-    const float2 ways[4] = { float2(1, 0), float2(0, 1), float2(0.7071f, 0.7071f), float2(0.7071f, -0.7071f) };
-    float steep = -1; float3 ca = c, cb = c;
-    for (int i = 0; i < 4; i++) {
-        const int2 d = int2(round(ways[i] * r)); const float4 p = t.read(uint2(clamp(int2(g) + d, int2(0), last))), q = t.read(uint2(clamp(int2(g) - d, int2(0), last)));
-        if (p.a <= 1e-4f || q.a <= 1e-4f) continue;
-        const float3 a = pow(max(e.to709 * enc_decode(e, p.rgb / p.a), 0.0f), 1 / 2.4f), b = pow(max(e.to709 * enc_decode(e, q.rgb / q.a), 0.0f), 1 / 2.4f); const float ya = dot(a, W), yb = dot(b, W);
-        const float k = max3(y, ya, yb) - min3(y, ya, yb); if (k > steep) { steep = k; ca = (a - ya) / (ya + 0.04f); cb = (b - yb) / (yb + 0.04f); }
+    float3 to = float3(0); float steep = 0, all = 1e-6f;
+    for (int i = 0; i < 8; i++) {
+        float2 d; float a = float(i) * (M_PI_F / 8.0f); d.x = cos(a); d.y = sin(a);
+        float3 m[2]; bool none = false;
+        for (int k = 0; k < 2; k++) {
+            // (two places: one alone may lie on something else)
+            const float2 q = d * (k == 0 ? r : -r); const float4 p0 = t.read(uint2(clamp(int2(g) + int2(round(q)), int2(0), last))), p1 = t.read(uint2(clamp(int2(g) + int2(round(q * 1.5f)), int2(0), last))); none = none || p0.a <= 1e-3f || p1.a <= 1e-3f;
+            m[k] = 0.5f * (pow(max(e.to709 * enc_decode(e, p0.rgb / max(p0.a, 1e-3f)), 0.0f), 1 / 2.4f) + pow(max(e.to709 * enc_decode(e, p1.rgb / max(p1.a, 1e-3f)), 0.0f), 1 / 2.4f));
+        }
+        if (none) continue;
+        const float ya = dot(m[0], W), yb = dot(m[1], W), k = max3(y, ya, yb) - min3(y, ya, yb), w = k * k * k * k + 1e-9f; const float3 ca = (m[0] - ya) / (ya + 0.04f), cb = (m[1] - yb) / (yb + 0.04f);
+        to += w * clamp(c, min(ca, cb), max(ca, cb)); steep += w * k; all += w;
     }
+    to /= all; steep /= all;
     // how far its colour lies beyond those of both sides, and which way: violet to magenta, or green
-    const float3 to = clamp(c, min(ca, cb), max(ca, cb)), d = c - to;
-    const float purple = sstep(0.03f, 0.12f, d.b) * sstep(-0.40f, -0.10f, d.r / max(d.b, 1e-4f)) * sstep(0.0f, 0.02f, -d.g + 0.1f * d.b), green = sstep(0.02f, 0.08f, d.g) * (1 - sstep(0.1f, 0.5f, max(d.r, d.b) / max(d.g, 1e-4f)));
+    const float3 d = c - to;
+    const float purple = sstep(0.03f, 0.16f, d.b) * sstep(-0.40f, -0.10f, d.r / max(d.b, 1e-4f)) * sstep(0.0f, 0.03f, -d.g + 0.1f * d.b), green = sstep(0.02f, 0.10f, d.g) * (1 - sstep(0.1f, 0.5f, max(d.r, d.b) / max(d.g, 1e-4f)));
     const float w = sstep(0.04f, 0.14f, steep) * saturate(purple * u.b.x + green * u.b.y); if (w <= 0) { o.write(s, g); return; }
-    const float3 l = pow(max(y + mix(c, to, w) * (y + 0.04f), 0.0f), 2.4f); o.write(float4(enc_encode(e, e.from709 * l) * s.a, s.a), g);
+    // (what is violet or pink on both sides of a thin thing is its fringe as well)
+    to *= 1.0f - 0.85f * sstep(0.0f, 0.25f, min(to.r, to.b) - to.g * 0.5f);
+    // violet has little light for what it has of red and blue: as grey it would be nearly black. It gets that of its channels
+    const float z = mix(y, max(y, 0.85f * (v.r + v.g + v.b) / 3.0f), saturate(purple * u.b.x) * w);
+    const float3 l = pow(max(z + mix(c * (y + 0.04f), to * (z + 0.04f), w), 0.0f), 2.4f); o.write(float4(enc_encode(e, e.from709 * l) * s.a, s.a), g);
 }
 
 // ---- `method` classic: as films have it that do not say how. Nothing here is changed: they would look otherwise.

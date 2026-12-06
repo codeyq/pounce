@@ -86,7 +86,7 @@ pub(crate) fn noise_reduction(c: &mut Ctx, p: &P, t: &Tex, near: &[(i32, Tex)]) 
     let (tl, tc) = (p.pct("t_luma"), p.pct("t_chroma"));
     let (l, ch) = (p.pct("luma"), p.pct("chroma"));
     if !near.is_empty() && (tl > 0.0 || tc > 0.0) {
-        cur = nr::temporal(c, &cur, near, tl, tc, p.pct("motion"), l <= 0.0 && ch <= 0.0)?
+        cur = nr::temporal(c, &cur, near, nr::Temporal { luma: tl, chroma: tc, motion: p.pct("motion"), range: Default::default() }, l <= 0.0 && ch <= 0.0)?
     }
     if l > 0.0 || ch > 0.0 {
         let s = nr::Spatial { luma: l, chroma: ch, radius: p.i("radius"), mode: p.i("mode"), blend: 1.0, alpha: true };

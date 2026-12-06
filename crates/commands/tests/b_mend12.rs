@@ -202,10 +202,11 @@ fn who_reads_without_a_bound() {
         ("commands/src/audit.rs", 1, OWN),
         ("commands/src/control/map.rs", 1, OWN),
         ("commands/src/diagnostics.rs", 1, "reports of the system, which are looked at before (a file, 16 MB)"),
-        ("commands/src/files.rs", 1, OWN),
         ("commands/src/foreign_facts.rs", 1, OWN),
         ("commands/src/hooks.rs", 1, OWN),
         ("commands/src/makers.rs", 1, OWN),
+        // (where each project of this Mac lies; and the folder of that list, opened to mark that it changed: nothing of it is read)
+        ("commands/src/others.rs", 2, OWN),
         ("commands/src/recent.rs", 3, OWN),
         // (the scripts of the library, by names that it made, and which of them were reviewed)
         ("commands/src/scripts/mod.rs", 2, OWN),
@@ -226,6 +227,7 @@ fn who_reads_without_a_bound() {
         ("commands/src/tools/story/reviews.rs", 1, OWN),
         ("commands/src/tools/templates.rs", 1, OWN),
         ("commands/src/tools/usage.rs", 2, OWN),
+        ("commands/src/updates.rs", 3, OWN),
         ("commands/src/versions.rs", 6, OWN),
         ("engine/src/cache/owners.rs", 3, OWN),
         ("engine/src/cache/settings.rs", 2, OWN),
@@ -234,6 +236,7 @@ fn who_reads_without_a_bound() {
         ("engine/src/chosen.rs", 1, OWN),
         ("engine/src/code.rs", 2, OWN),
         ("engine/src/export.rs", 1, OWN),
+        ("engine/src/farm.rs", 1, "the film that it rendered, copied in pieces to the folder that all Macs see"),
         ("engine/src/ingest.rs", 3, MADE),
         ("engine/src/ingest_presets.rs", 1, OWN),
         ("engine/src/job_log.rs", 1, OWN),
@@ -254,6 +257,8 @@ fn who_reads_without_a_bound() {
         ("model/src/unsaved.rs", 5, OWN),
         ("speech/src/store.rs", 1, OWN),
         ("story/src/facts.rs", 1, OWN),
+        // (a package of the library under its id, which is kept aside before another one takes its place)
+        ("vision/src/nets.rs", 1, OWN),
     ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut seen: Vec<(String, usize)> = vec![];

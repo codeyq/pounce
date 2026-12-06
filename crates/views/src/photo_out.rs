@@ -29,21 +29,22 @@ pub const STRINGS: &[Entry] = &[
     ("out.m.none", "None", "不写入"),
     ("out.save", "Save as preset", "存为预设"),
     ("out.name", "Name of the preset", "预设名称"),
-    ("out.go", "Export {n} photos…", "导出 {n} 张照片…"),
-    ("out.go_one", "Export this photo…", "导出这张照片…"),
-    ("out.which", "Which photos", "导出哪些"),
+    ("out.go", "Render {n} photos…", "渲染 {n} 张照片…"),
+    ("out.go_one", "Render this photo…", "渲染这张照片…"),
+    ("out.which", "Which photos", "渲染哪些"),
     ("out.chosen", "{n} chosen", "选中的 {n} 张"),
     ("out.every", "All {n}", "全部 {n} 张"),
     ("out.shown", "{n} shown", "筛选出的 {n} 张"),
     ("out.same_name", "As the photo", "与照片同名"),
     ("out.no_mark", "None", "无"),
-    ("out.done", "{n} photos in {folder}", "已导出 {n} 张到 {folder}"),
-    ("out.first", "Export photos once: then this writes them again", "先导出一次照片，之后可用此命令再次导出"),
+    ("out.queued", "{n} photos are in the render queue", "{n} 张照片已加入渲染队列"),
+    ("out.first", "Render photos once: then this writes them again", "先渲染一次照片，之后可用此命令再次渲染"),
 ];
 const KEPT: &str = "photo.out";
 const SIZES: [u32; 5] = [0, 4096, 2560, 2048, 1200];
-const FORMATS: [(&str, &str); 6] = [("jpeg", "JPEG"), ("heic", "HEIC"), ("png", "PNG"), ("tiff", "TIFF 16"), ("tiff8", "TIFF 8"), ("exr", "OpenEXR")];
-const SPACES: [(&str, &str); 4] = [("", "out.sp.own"), ("srgb", "sRGB"), ("display-p3", "Display P3"), ("adobe-rgb", "Adobe RGB")];
+const FORMATS: [(&str, &str); 7] = [("jpeg", "JPEG"), ("heic", "HEIC"), ("avif", "AVIF"), ("png", "PNG"), ("tiff", "TIFF 16"), ("tiff8", "TIFF 8"), ("exr", "OpenEXR")];
+/// The last two are HDR: a file of eight bits has no room for them.
+const SPACES: [(&str, &str); 6] = [("", "out.sp.own"), ("srgb", "sRGB"), ("display-p3", "Display P3"), ("adobe-rgb", "Adobe RGB"), ("pq", "HDR PQ"), ("hlg", "HDR HLG")];
 const SHARPEN: [(&str, &str); 3] = [("off", "out.sh.off"), ("screen", "out.sh.screen"), ("paper", "out.sh.paper")];
 const SAYS: [(&str, &str); 3] = [("all", "out.m.all"), ("camera", "out.m.camera"), ("none", "out.m.none")];
 
@@ -85,10 +86,10 @@ fn put(ui: &mut Ui, x: Settings) {
     *ui.state::<Settings>(Id::new("photo.out")) = x
 }
 /// Photos that an export can take: the ones that are chosen, or the one that is looked at; and all that the search shows and nobody rejected.
-fn meant(ui: &mut Ui, s: &Session, album: Num) -> [Vec<String>; 2] {
+pub(crate) fn meant(ui: &mut Ui, s: &Session, album: Num) -> [Vec<String>; 2] {
     let Some(q) = s.f.p.seq(album) else { return Default::default() };
     let still = |c: &pn_model::Clip| s.f.p.media.get(&c.media).is_some_and(|m| m.info.is_still());
-    let chosen = crate::photo_grid::meant(s).iter().filter(|c| q.clip(c.id).is_some() && still(c)).map(|c| format!("clip:{}", c.id)).collect();
+    let chosen = crate::photo_grid::meant(s).iter().filter(|c| still(c)).map(|c| format!("clip:{}", c.id)).collect();
     let v = crate::photo_grid::View { folded: Default::default(), ..crate::photo_grid::view(ui).clone() };
     let all = crate::photo_grid::list(&s.f.p, q, &v).0.into_iter().filter_map(|f| f.clip).filter(|c| c.enabled && still(c)).map(|c| format!("clip:{}", c.id)).collect();
     [chosen, all]
@@ -97,6 +98,9 @@ fn meant(ui: &mut Ui, s: &Session, album: Num) -> [Vec<String>; 2] {
 pub fn button(ui: &mut Ui, s: &mut Session, album: Num) {
     let o = IconButton::new("export_frame", Caption::keyed("export", ui.cmds.label("photo.export").as_str())).show(ui);
     let id = o.id.child("pop");
+    if std::mem::take(ui.state::<bool>(asked())) {
+        ui.open_popup(id, o.id)
+    }
     if o.clicked {
         // (what is looked at is what is meant, until it is said otherwise)
         let x = take(ui);
@@ -106,14 +110,15 @@ pub fn button(ui: &mut Ui, s: &mut Session, album: Num) {
     if ui.popup_open(id) {
         ui.popup(id, &PopupOpts::new(o.rect, 320.0).side(Side::Above).align(1.0).pad(12.0), |ui| body(ui, s, album));
     }
+    crate::photo_print::ui(ui, s, album, o.id, o.rect)
 }
-fn line(ui: &mut Ui, name: &str) -> Rect {
+pub(crate) fn line(ui: &mut Ui, name: &str) -> Rect {
     let mut r = ui.alloc_fill(26.0);
     let l = r.cut_l(96.0);
     ui.draw.text_in(l.inset2(0.0, 0.0), name, T11, ui.theme.text_2, Align::Left);
     r.mid_strip(22.0)
 }
-fn choice(ui: &mut Ui, key: &str, name: &'static str, all: &[(&str, &str)], now: &str) -> Option<String> {
+pub(crate) fn choice(ui: &mut Ui, key: &str, name: &'static str, all: &[(&str, &str)], now: &str) -> Option<String> {
     let r = line(ui, tr(name).text);
     let names: Vec<String> = all.iter().map(|x| if x.1.starts_with("out.") { tr(STRINGS.iter().find(|s| s.0 == x.1).map_or("", |s| s.0)).to_string() } else { x.1.to_string() }).collect();
     let items: Vec<Choice> = all.iter().zip(&names).map(|(x, n)| Choice::new(x.0, n)).collect();
@@ -122,19 +127,25 @@ fn choice(ui: &mut Ui, key: &str, name: &'static str, all: &[(&str, &str)], now:
     Dropdown::new(Caption::keyed(key, tr(name).text), &items).at(r).show(ui, &mut i);
     (i != was).then(|| all[i].0.to_string())
 }
+fn count(k: &'static str, n: usize) -> String {
+    trf(k, &[("n", &n.to_string())])
+}
+/// Which photos are meant: so many that are chosen, or all that are shown. Returns their number.
+pub(crate) fn which(ui: &mut Ui, all: &mut bool, chosen: usize, every: usize) -> usize {
+    let searched = !crate::photo_grid::view(ui).ask.text.trim().is_empty();
+    let these = if chosen == 1 { tr("part.alone").to_string() } else { count("out.chosen", chosen) };
+    let all_of = count(if searched { "out.shown" } else { "out.every" }, every);
+    let mut at = (*all || chosen == 0) as usize;
+    let r = ui.alloc_fill(26.0);
+    Segmented::new(crate::desk::cap("out.which"), &[Choice::new("chosen", &these), Choice::new("all", &all_of)]).at(r.mid_strip(22.0)).show(ui, &mut at);
+    *all = at == 1 || chosen == 0;
+    if *all { every } else { chosen }
+}
 fn body(ui: &mut Ui, s: &mut Session, album: Num) {
     let mut x = take(ui);
     let before = x.clone();
     let [chosen, every] = meant(ui, s, album);
-    x.all |= chosen.is_empty();
-    let count = |k: &'static str, n: usize| trf(k, &[("n", &n.to_string())]);
-    let searched = !crate::photo_grid::view(ui).ask.text.trim().is_empty();
-    let these = if chosen.len() == 1 { tr("part.alone").to_string() } else { count("out.chosen", chosen.len()) };
-    let all_of = count(if searched { "out.shown" } else { "out.every" }, every.len());
-    let mut at = x.all as usize;
-    let r = ui.alloc_fill(26.0);
-    Segmented::new(crate::desk::cap("out.which"), &[Choice::new("chosen", &these), Choice::new("all", &all_of)]).at(r.mid_strip(22.0)).show(ui, &mut at);
-    x.all = at == 1 || chosen.is_empty();
+    let n = which(ui, &mut x.all, chosen.len(), every.len());
     ui.space(6.0);
     let all = presets::presets();
     let mut named: Vec<(&str, &str)> = all.iter().map(|p| (p.id.as_str(), p.names.map_or(p.name.as_str(), |n| pick(n.0, n.1)))).collect();
@@ -146,17 +157,54 @@ fn body(ui: &mut Ui, s: &mut Session, album: Num) {
         x.preset = p
     }
     ui.space(6.0);
-    let text = |v: &Map<String, Value>, k: &str, d: &str| v.get(k).and_then(Value::as_str).unwrap_or(d).to_string();
     let mut own = x.values.clone();
-    for (key, name, of, d) in [("format", "out.format", &FORMATS[..], "jpeg"), ("space", "out.space", &SPACES[..], ""), ("sharpen", "out.sharpen", &SHARPEN[..], "off"), ("metadata", "out.says", &SAYS[..], "all")] {
+    rows(ui, &mut own, &x.preset);
+    if own != x.values {
+        (x.values, x.preset) = (own, String::new())
+    }
+    ui.space(6.0);
+    if x.preset.is_empty() {
+        let mut r = ui.alloc_fill(26.0);
+        let b = r.cut_r(120.0);
+        TextField::new(Caption::keyed("save-name", tr("out.name").text)).placeholder(tr("out.name").text).at(r.inset2(0.0, 2.0)).show(ui, &mut x.name);
+        let none = x.name.trim().is_empty().then(|| tr("out.name").text);
+        if Button::new(Caption::keyed("save", tr("out.save").text)).unavailable(none).at(b.inset2(4.0, 2.0)).show(ui).clicked && s.run(ui, "photo", json!({"op": "export_save", "preset": x.name.trim(), "values": x.values})).is_some() {
+            x.preset = x.name.trim().to_string()
+        }
+        ui.space(6.0)
+    }
+    let r = ui.alloc_fill(28.0);
+    let text = if x.all || n != 1 { count("out.go", n) } else { tr("out.go_one").to_string() };
+    let go = Button::new(Caption::keyed("go", &text)).primary().at(r).show(ui).clicked;
+    x.here |= go;
+    if x != before {
+        store(ui, &x);
+        ui.relayout()
+    }
+    put(ui, x);
+    if go {
+        ui.close_popups();
+        ui.run("photo.export")
+    }
+}
+/// What photos are written as: format, colour space, sharpening, metadata, size, quality, watermark, names. Of the popover, and of a job in the Inspector.
+pub(crate) fn rows(ui: &mut Ui, out: &mut Map<String, Value>, preset: &str) {
+    let text = |v: &Map<String, Value>, k: &str, d: &str| v.get(k).and_then(Value::as_str).unwrap_or(d).to_string();
+    let mut own = out.clone();
+    let deep = |v: &Map<String, Value>| !matches!(text(v, "format", "jpeg").as_str(), "jpeg" | "png8" | "tiff8");
+    let spaces = if deep(&own) { &SPACES[..] } else { &SPACES[..4] };
+    for (key, name, of, d) in [("format", "out.format", &FORMATS[..], "jpeg"), ("space", "out.space", spaces, ""), ("sharpen", "out.sharpen", &SHARPEN[..], "off"), ("metadata", "out.says", &SAYS[..], "all")] {
         if let Some(v) = choice(ui, key, name, of, &text(&own, key, d)) {
             if v.is_empty() { drop(own.remove(key)) } else { drop(own.insert(key.into(), json!(v))) }
-            if key == "format" && !matches!(text(&own, "format", "jpeg").as_str(), "jpeg" | "heic") {
+            if key == "format" && !matches!(text(&own, "format", "jpeg").as_str(), "jpeg" | "heic" | "avif") {
                 own.remove("quality");
+            }
+            if !deep(&own) && matches!(text(&own, "space", "").as_str(), "pq" | "hlg") {
+                own.remove("space");
             }
         }
     }
-    let long = own.get("within").and_then(|w| w["long"].as_u64()).unwrap_or(0) as u32;
+    let long = own.get("within").and_then(|w| w["long"].as_f64()).unwrap_or(0.0) as u32;
     let sizes: Vec<(String, String)> = SIZES.iter().copied().chain((!SIZES.contains(&long)).then_some(long)).map(|n| (n.to_string(), if n == 0 { tr("out.s.full").to_string() } else { trf("out.s.long", &[("n", &n.to_string())]) })).collect();
     let sizes: Vec<(&str, &str)> = sizes.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
     if let Some(v) = choice(ui, "within", "out.size", &sizes, &long.to_string()) {
@@ -165,10 +213,10 @@ fn body(ui: &mut Ui, s: &mut Session, album: Num) {
             _ => drop(own.remove("within")),
         }
     }
-    if matches!(text(&own, "format", "jpeg").as_str(), "jpeg" | "heic") {
+    if matches!(text(&own, "format", "jpeg").as_str(), "jpeg" | "heic" | "avif") {
         let r = line(ui, tr("out.quality").text);
         let now = own.get("quality").and_then(Value::as_f64).unwrap_or(0.92) as f32 * 100.0;
-        let usual = values_of(&x.preset).get("quality").and_then(Value::as_f64).map_or(92.0, |q| (q * 100.0).round() as f32);
+        let usual = values_of(preset).get("quality").and_then(Value::as_f64).map_or(92.0, |q| (q * 100.0).round() as f32);
         let d = ParamDesc::float("quality", "").range(10.0, 100.0).def(usual).decimals(0);
         for a in ui.param_at(r, &d, &ParamVal::scalar(now), ParamLook::Inline) {
             let v = match a {
@@ -187,67 +235,48 @@ fn body(ui: &mut Ui, s: &mut Session, album: Num) {
             if t.trim().is_empty() { drop(own.remove(key)) } else { drop(own.insert(key.into(), json!(t))) }
         }
     }
-    if own != x.values {
-        (x.values, x.preset) = (own, String::new())
-    }
-    ui.space(6.0);
-    if x.preset.is_empty() {
-        let mut r = ui.alloc_fill(26.0);
-        let b = r.cut_r(120.0);
-        TextField::new(Caption::keyed("save-name", tr("out.name").text)).placeholder(tr("out.name").text).at(r.inset2(0.0, 2.0)).show(ui, &mut x.name);
-        let none = x.name.trim().is_empty().then(|| tr("out.name").text);
-        if Button::new(Caption::keyed("save", tr("out.save").text)).unavailable(none).at(b.inset2(4.0, 2.0)).show(ui).clicked && s.run(ui, "photo", json!({"op": "export_save", "preset": x.name.trim(), "values": x.values})).is_some() {
-            x.preset = x.name.trim().to_string()
-        }
-        ui.space(6.0)
-    }
-    let n = if x.all { every.len() } else { chosen.len() };
-    let r = ui.alloc_fill(28.0);
-    let text = if x.all || n != 1 { count("out.go", n) } else { tr("out.go_one").to_string() };
-    let go = Button::new(Caption::keyed("go", &text)).primary().at(r).show(ui).clicked;
-    x.here |= go;
-    if x != before {
-        store(ui, &x);
+    *out = own
+}
+fn asked() -> Id {
+    Id::new("photo.out.asked")
+}
+/// `photo.export`, from wherever it comes: how they are written is seen first. True: that was seen, and the folder is what is asked for.
+pub fn begin(ui: &mut Ui) -> bool {
+    let x = take(ui);
+    let go = x.here;
+    // (from a menu or a key the photos that are chosen are meant)
+    put(ui, Settings { all: x.all && x.here, here: false, ..x });
+    if !go {
+        *ui.state::<bool>(asked()) = true;
         ui.relayout()
     }
-    put(ui, x);
-    if go {
-        ui.close_popups();
-        ui.run("photo.export")
-    }
+    go
 }
-/// The folder is asked for. From a menu or a key the photos that are chosen are meant.
-pub fn begin(ui: &mut Ui) {
-    let x = take(ui);
-    put(ui, Settings { all: x.all && x.here, here: false, ..x })
-}
-/// Writes the photos into a folder, in the background.
+/// Puts a job of these photos into the render queue, which renders it in its turn; a toast says so, with the way to the Deliver page.
 pub fn to(s: &mut Session, ui: &mut Ui, dir: &Path, album: Num, again: bool) {
     let mut x = take(ui);
     x.folder = dir.to_string_lossy().into_owned();
     x.last = if again { x.last } else { x.all };
     store(ui, &x);
     let [chosen, every] = meant(ui, s, album);
-    let mut a = x.values.clone();
+    let mut values = x.values.clone();
     let ids = if x.last || chosen.is_empty() { every } else { chosen };
+    let preset = x.preset.clone();
     put(ui, x);
-    a.insert("op".into(), json!("export"));
-    a.insert("folder".into(), json!(dir));
-    a.insert("ids".into(), json!(ids));
+    values.remove("folder");
     if again {
         // (what was made of these photos the last time, and nothing else)
-        a.insert("again".into(), json!(true));
+        values.insert("again".into(), json!(true));
     }
-    let name = ui.cmds.label("photo.export").trim_end_matches('…').to_string();
-    let (app, here, folder) = (s.app.clone(), s.app.here(), pn_base::file_name(&dir.to_string_lossy()).to_string());
-    s.tasks.spawn(&name, "export_frame", ui.waker(), move |t| {
-        let told = |f: f64, what: &str| t.progress(f as f32, what);
-        let ctx = pn_commands::Ctx { progress: &told, cancelled: &|| t.cancelled(), actor: "person" };
-        let o = app.for_project(&here, || app.call(&ctx, "photo", Value::Object(a)))?;
-        let n = o.json["photos"].as_array().map_or(0, Vec::len);
-        t.progress(1.0, &trf("out.done", &[("n", &n.to_string()), ("folder", &folder)]));
-        Ok(())
-    });
+    let mut a = json!({"op": "add", "photos": ids, "values": values, "path": dir, "label": ui.cmds.label("photo.export").trim_end_matches('…')});
+    if !preset.is_empty() {
+        a["preset"] = json!(preset)
+    }
+    if let Some(o) = s.run(ui, "render", a) {
+        let n = o.json["photos"].as_u64().unwrap_or(0);
+        let t = Toast::new(ToastKind::Ok, trf("out.queued", &[("n", &n.to_string())])).action(ui.cmds.label("page.deliver"), "page.deliver");
+        s.toast(ui, t)
+    }
 }
 /// The same export once more.
 pub fn again(s: &mut Session, ui: &mut Ui) -> bool {

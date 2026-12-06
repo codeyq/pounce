@@ -39,7 +39,7 @@ pub(crate) fn unrendered(c: &mut Ctx, l: &Layer, t: &Tex) -> Result<Tex> {
         return pass(t, Some(shows(&plan.rendering_of(l, node.gamut), 2.0)));
     }
     // the reverse of `Plan::converted`
-    let d = plan.converted(l.src_space, node.gamut);
+    let d = plan.converted(l, node.gamut);
     if d.light == uniforms::light::TO_SDR {
         return pass(t, Some((XformU { m: plan.out.gamut.to(node.gamut).msl(), drt: d, mode: [3.0, 0.0, 3.0, 0.0], ..grade::xform_to(plan.out, node, r) }, None)));
     }

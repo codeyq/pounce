@@ -131,7 +131,7 @@ fn a_change_in_one_clip_is_a_change_in_all() {
     // (the hand-made one: its first node is one that does nothing, as in the others)
     f.ok("grade_node", json!({"op": "add", "clip": cid(hand)}));
     let plain = f.pixel(hand, 0);
-    for (i, v) in [json!({"exposure": 0.7}), json!({"contrast": 1.3, "temp": 25.0}), json!({"gamma": [0.1, -0.05, 0.02, 0.03]})].into_iter().enumerate() {
+    for (i, v) in [json!({"exposure": 0.7}), json!({"contrast": 30, "temp": 25.0}), json!({"gamma": [0.1, -0.05, 0.02, 0.03]})].into_iter().enumerate() {
         let before = f.steps();
         f.set(all[i % 4], v.clone());
         assert_eq!(f.steps(), before + 1, "one step");
@@ -227,7 +227,7 @@ fn a_locked_node_is_not_changed() {
 fn an_unlinked_node_stays_as_it_is() {
     let f = Film::new();
     f.shared();
-    f.set(f.c[0], json!({"exposure": 0.6, "saturation": 1.4}));
+    f.set(f.c[0], json!({"exposure": 0.6, "saturation": 40}));
     f.ok("grade_node", json!({"op": "window_add", "node": f.addr(f.c[0]), "shape": "circle", "values": {"size": [0.9, 0.9]}}));
     f.ok("grade_node", json!({"op": "lock", "node": f.addr(f.c[0])}));
     let was = f.pixel(f.c[1], 5);

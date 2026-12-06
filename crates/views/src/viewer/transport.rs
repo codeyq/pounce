@@ -362,7 +362,7 @@ impl Bar {
             ui.draw.rect(rect(x(m1), line.y + hair, (line.r() - x(m1)).max(0.0), line.h - hair), t.bg_app);
         }
         for m in q.markers.iter().filter(|m| !m.off) {
-            let c = LABELS.iter().find(|l| serde_json::to_value(m.color).is_ok_and(|v| v == l.id)).map_or(t.text_2, |l| l.chip);
+            let c = LABELS.iter().find(|l| serde_json::to_value(m.color).is_ok_and(|v| v == l.id)).map_or(t.text_2, |l| l.chip(t));
             ui.draw.rect(rect(x(frames(m.t)), line.y + 1.0, 1.0, 4.0), c);
         }
         if let Some(m) = range {

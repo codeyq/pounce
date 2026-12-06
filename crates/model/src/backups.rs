@@ -297,6 +297,11 @@ impl Backup {
         fault::step("backup");
         std::io::Write::write_all(&mut f, rest)?;
         sys::wear(path, &f);
+        // (what this version noted of these bytes goes with them: a state that somebody else wrote is known as such when it is restored or opened,
+        // `older::writer`)
+        if let Some(n) = sys::noted(path, crate::older::WRITTEN) {
+            let _ = sys::note(&part, crate::older::WRITTEN, &n);
+        }
         // its age is that of the state
         if let Ok(t) = m.modified() {
             let _ = f.set_modified(t);
@@ -465,6 +470,7 @@ pub(crate) fn keep_before(p: &Project, path: &Path) -> Result<()> {
     if let Ok(new) = std::fs::File::open(&f) {
         sys::wear(&real, &new);
     }
+    crate::older::note_written(&f, text.as_bytes(), p.next_id);
     if let Ok(m) = std::fs::metadata(&real) {
         saves::shut(&dir, &m)
     }

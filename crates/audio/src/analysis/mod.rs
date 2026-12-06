@@ -1,6 +1,7 @@
 //! Audio analysis: measurement and normalization, silence / speech / class ranges, onsets and beats, sync between recordings, spectra.
 //! Everything works on plain sample buffers; helpers read assets and sequence ranges.
 pub mod activity;
+pub mod clap;
 pub mod group;
 pub mod measure;
 pub mod retime;

@@ -63,6 +63,7 @@ fn watch(app: &App, a: &Args) -> Result<Out> {
     };
     if a.bool("stop") == Some(true) {
         let n = app.engine.watched.end(Some(&path));
+        super::photo_follow::ended(app, &path);
         ensure!(n > 0, "{} is not watched", path.display());
         return Ok(told(app).into());
     }
@@ -87,7 +88,7 @@ fn import(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let bin = a.get("bin").map_or(Ok(0), |v| place_of(&app.project(), v))?;
     (c.progress)(0.0, "probing");
     let dry = a.bool("dry_run") == Some(true);
-    let w = Watch { progress: &|n, all, name| (c.progress)(n as f64 / all.max(1) as f64, name), cancelled: c.cancelled, dry, opened: bound::opened(), ..Watch::none() };
+    let w = Watch { progress: &|n, all, name| (c.progress)(n as f64 / all.max(1) as f64, name), cancelled: c.cancelled, dry, opened: bound::opened(), soon: c.actor == "person", ..Watch::none() };
     let rate = a.get("rate").map(|v| crate::reasons::frame_rate(&v.as_str().map_or_else(|| v.to_string(), str::to_string), "rate")).transpose()?;
     if let Some(r) = rate.filter(|r| !(0.1..=1000.0).contains(&r.fps())) {
         bail!("rate: {r} pictures a second are not possible; use 24, 23.976 or 60000/1001")
@@ -268,6 +269,10 @@ pub(crate) fn basic(m: &MediaItem) -> Value {
     }
     if let Some([a, b]) = m.limit {
         o["subclip_s"] = json!([a.secs(), b.secs()])
+    }
+    // what an AI did to it, by whom (ai-provenance)
+    if !m.by_ai.is_empty() {
+        o["by_ai"] = json!(m.by_ai)
     }
     if let Some(t) = pn_engine::reached::replaced(m) {
         o["replaced"] = json!(its(m, &t))
@@ -716,8 +721,16 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 // a transition that shows it goes on without it
                 let drives = |c: &Clip| pn_model::transition::pictures(c).any(|i| ids.contains(&i));
                 used.extend(p.sequences.values().flat_map(|s| s.tracks().flat_map(|t| t.clips.iter()).filter(|c| drives(c)).map(|c| format!("a transition or a matte of clip:{} in {}", c.id, s.name)).collect::<Vec<_>>()));
+                // the recording of a right eye is the pair's (`immersive op=pair`): with force the pair is parted, the left one shows itself in both eyes
+                let pairs: Vec<Id> = p.media.values().filter(|m| !ids.contains(&m.id) && m.decode.right_eye.is_some_and(|r| ids.contains(&r.media))).map(|m| m.id).collect();
+                used.extend(pairs.iter().map(|l| format!("the pair of media:{l} {} as its right eye", p.media[l].name)));
                 if a.bool("force") != Some(true) {
-                    ensure!(used.is_empty(), "still used by {}; pass force=true to delete those clips and empty those loaders too, or use op=trash", used.iter().take(8).cloned().collect::<Vec<_>>().join(", "))
+                    ensure!(used.is_empty(), "still used by {}; pass force=true to delete those clips, empty those loaders and part those pairs too, or use op=trash", used.iter().take(8).cloned().collect::<Vec<_>>().join(", "))
+                }
+                for l in &pairs {
+                    let m = p.media_mut(*l)?;
+                    m.decode.right_eye = None;
+                    crate::value::warn(format!("the pair of media:{l} {} is parted: it shows itself in both eyes", m.name));
                 }
                 pn_model::merge::unload_media(p, &ids);
                 let sids: Vec<Id> = p.sequences.keys().copied().collect();
@@ -896,7 +909,10 @@ fn empty_trash(p: &mut Project) -> Result<Value> {
     let sounds = p.media.values().flat_map(|m| m.synced.iter().map(|s| s.media).chain(m.mattes.iter().map(|a| a.media)));
     let clips = p.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| t.clips.iter());
     let loaded = p.comps.values().filter(|g| !bins.contains(&g.bin)).flat_map(|g| g.sources().0);
-    let used: HashSet<Id> = clips.flat_map(|c| media_of(p, c)).chain(pn_engine::carry::needs::uses(p, &[]).into_keys()).chain(sounds).chain(loaded).collect();
+    let mut used: HashSet<Id> = clips.flat_map(|c| media_of(p, c)).chain(pn_engine::carry::needs::uses(p, &[]).into_keys()).chain(sounds).chain(loaded).collect();
+    // the recording of a right eye, while the recording of its left eye stays (`immersive op=pair`)
+    let eyes: Vec<Id> = p.media.values().filter(|m| !bins.contains(&m.bin) || used.contains(&m.id)).filter_map(|m| m.decode.right_eye.map(|r| r.media)).collect();
+    used.extend(eyes);
     let (in_use, gone): (Vec<Id>, Vec<Id>) = p.media.values().filter(|m| bins.contains(&m.bin)).map(|m| m.id).partition(|i| used.contains(i));
     for i in &gone {
         p.media.remove(i);
@@ -1527,11 +1543,15 @@ pub(super) fn ingest_as(app: &App, c: &Ctx, a: &Args, how: &How) -> Result<Out> 
     let plan = &plans[0];
     let told = |m: &[(String, String)]| json!(m.iter().map(|f| json!({"path": f.0, "error": f.1})).collect::<Vec<_>>());
     let into = plans.iter().map(|p| p.folder.display().to_string()).collect::<Vec<_>>();
+    let one_disk = pn_engine::second::on_one_disk(&plans);
     if a.bool("dry_run") == Some(true) || DRY.get() {
         let would = format!("copies {} files ({}) into {}{}", plan.items.len(), copy::size(plan.bytes), into.join(" and "), if import { " and imports what can be used from there" } else { "" });
         let mut o = json!({"dry_run": true, "done": false, "undoable": false, "would": would, "folder": plan.folder, "files": plan.items.len(), "bytes": plan.bytes, "failed": told(&plan.missed)});
         if plans.len() > 1 {
             o["folders"] = json!(into)
+        }
+        if !one_disk.is_empty() {
+            o["one_disk"] = json!(one_disk)
         }
         if !how.rename.is_empty() {
             o["names"] = json!(plan.items.iter().take(50).map(|i| json!({"from": i.from, "to": i.to})).collect::<Vec<_>>());
@@ -1588,12 +1608,16 @@ pub(super) fn ingest_as(app: &App, c: &Ctx, a: &Args, how: &How) -> Result<Out> 
     };
     if let Some(f) = &report {
         let k = pn_interchange::report::Kind::of(&file_ext(&f.to_string_lossy())).context("report")?;
-        crate::files::put(app, a, f, &copies(&done, verify).write(k, false, Default::default())?)?;
+        crate::files::put(app, a, f, &copies(&done, verify, &one_disk).write(k, false, Default::default())?)?;
     }
-    let facts = |r: &copy::Report| json!({"copied": r.copied.len(), "already_there": r.existing.len(), "verified": r.verified, "complete": r.failed.is_empty(), "proven": r.proven(), "failed": told(&r.failed), "bytes": r.bytes, "seconds": (r.seconds * 10.0).round() / 10.0, "checksums": r.list});
+    let facts = |r: &copy::Report| {
+        let o = json!({"copied": r.copied.len(), "already_there": r.existing.len(), "verified": r.verified, "complete": r.failed.is_empty(), "proven": r.proven(), "failed": told(&r.failed), "bytes": r.bytes, "seconds": (r.seconds * 10.0).round() / 10.0, "checksums": r.list});
+        if r.note.is_empty() { o } else { with(o, json!({"note": r.note})) }
+    };
     let mut o = with(facts(rep), json!({"folder": folder}));
-    if !rep.note.is_empty() {
-        o["note"] = json!(rep.note)
+    // (of any place: proven is of all of them)
+    if let Some(r) = done.iter().filter_map(|d| d.report.as_ref().ok()).find(|r| !r.note.is_empty()) {
+        o["note"] = json!(r.note)
     }
     if n > 1 {
         o["places"] = json!(done.iter().map(|d| match &d.report {
@@ -1602,6 +1626,9 @@ pub(super) fn ingest_as(app: &App, c: &Ctx, a: &Args, how: &How) -> Result<Out> 
         }).collect::<Vec<_>>());
         // all of it, everywhere
         (o["proven"], o["complete"]) = (json!(done.iter().all(clones::Place::proven)), json!(done.iter().all(|d| d.report.as_ref().is_ok_and(|r| r.failed.is_empty()))));
+    }
+    if !one_disk.is_empty() {
+        o["one_disk"] = json!(one_disk)
     }
     if let Some(f) = &report {
         o["report"] = json!(f)
@@ -1638,7 +1665,7 @@ pub(super) fn ingest_as(app: &App, c: &Ctx, a: &Args, how: &How) -> Result<Out> 
     Ok(o.into())
 }
 /// The list of a copy for people: every file in every place, with its checksum and whether it was read back.
-fn copies(done: &[clones::Place], verify: Verify) -> pn_interchange::report::Table {
+fn copies(done: &[clones::Place], verify: Verify, about: &[String]) -> pn_interchange::report::Table {
     use pn_interchange::report::{Table, col, num};
     let name = done.first().and_then(|d| d.folder.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut t = Table { title: format!("{name} · {}", sys::local_time(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64))), ..Default::default() };
@@ -1648,6 +1675,9 @@ fn copies(done: &[clones::Place], verify: Verify) -> pn_interchange::report::Tab
             Err(e) => t.about.push(format!("{}: {} · {e}", k + 1, d.folder.display())),
             Ok(r) => {
                 t.about.push(format!("{}: {} · {} files · {} · {} · {}", k + 1, d.folder.display(), r.copied.len() + r.existing.len(), copy::size(r.files.iter().filter(|f| f.why.is_empty()).map(|f| f.size).sum()), if verify == Verify::Off { "not verified" } else { verify.name() }, if r.proven() { "proven" } else { "NOT proven" }));
+                if !r.note.is_empty() {
+                    t.about.push(format!("{}: {}", k + 1, r.note))
+                }
                 for f in &r.files {
                     let rel = if f.why.is_empty() { f.to.strip_prefix(&d.folder).unwrap_or(&f.to).to_string_lossy().into_owned() } else { f.from.to_string_lossy().into_owned() };
                     let state = if !f.why.is_empty() { f.why.clone() } else if f.existing { "already there".into() } else { "copied".into() };
@@ -1659,6 +1689,7 @@ fn copies(done: &[clones::Place], verify: Verify) -> pn_interchange::report::Tab
             }
         }
     }
+    t.about.extend_from_slice(about);
     t
 }
 /// `media_manage op=verify`: a checksum list, or the lists of a folder, held against what lies there.

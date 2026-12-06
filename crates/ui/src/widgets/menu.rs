@@ -51,7 +51,7 @@ pub struct MenuItem {
     pub local: bool,
     pub sub: Option<Box<Menu>>,
     pub kind: MenuKind,
-    pub swatch: Option<Color>,
+    pub swatch: Option<&'static LabelColor>,
     pub role: Option<MenuRole>,
     /// Second text (address of an object title).
     pub note: String,
@@ -167,7 +167,7 @@ impl Menu {
     pub fn destructive(self) -> Menu {
         self.last(|i| i.destructive = true)
     }
-    pub fn swatch(self, c: Color) -> Menu {
+    pub fn swatch(self, c: &'static LabelColor) -> Menu {
         self.last(|i| i.swatch = Some(c))
     }
     /// Choice list as a menu with the current entry checked; ids are the choice keys.
@@ -569,6 +569,8 @@ impl Ui {
             }
             if st.open_sub.is_some_and(|s| !ui.popup_open(id.child(s))) {
                 st.open_sub = None;
+                // Esc or ← closed it: it stays closed under a pointer that rests, and the next Esc closes this one (C-13)
+                st.keyboard = true;
             }
             if let Some(r) = st.hi.filter(|_| deepest && st.touched).map(|i| &rows[i].item).filter(|r| r.sub.is_none() && r.reason.is_none()) {
                 ui.m.lit = (ui.frame_no(), r.id.clone());
@@ -636,8 +638,8 @@ impl Ui {
                 let ic = rect(rr.x + 4.0, rr.y, 14.0, rr.h);
                 if it.checked == Some(true) {
                     ui.draw.icon(ic, "check", 12.0, if dis { t.text_4 } else { t.promote_if(t.accent, pro) });
-                } else if let Some(c) = it.swatch {
-                    ui.draw.rrect(rect(ic.cx() - 5.0, ic.cy() - 5.0, 10.0, 10.0), R2, c);
+                } else if let Some(l) = it.swatch {
+                    ui.draw.rrect(rect(ic.cx() - 5.0, ic.cy() - 5.0, 10.0, 10.0), R2, l.chip(t));
                 } else if !it.icon.is_empty() {
                     ui.draw.icon(
                         ic,
@@ -746,7 +748,7 @@ fn label_grid(ui: &mut Ui, r: Rect, release: bool) -> Option<String> {
     for (i, l) in LABELS.iter().enumerate() {
         let c = rect(r.x + 8.0 + (i % 4) as f32 * 24.0, r.y + 2.0 + (i / 4) as f32 * 24.0, 20.0, 20.0);
         let over = ui.over(c);
-        ui.draw.rrect(c, R3, l.chip);
+        ui.draw.rrect(c, R3, l.chip(t));
         if over {
             ui.draw.stroke(c.inset(-2.0), R3 + 2.0, 1.0, t.line_strong);
             let mut f = Response::new(Id::new(("lab", i)), c);

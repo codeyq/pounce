@@ -79,9 +79,14 @@ impl Line<'_> {
         let y = if self.scalar() { self.y(k.v[0]) } else { self.body.cy() };
         vec2(ax.xf(ax.frames(self.zero + k.t)), y)
     }
+    /// In the number that commands speak (G-52a).
+    pub fn said(&self) -> pn_model::spoken::Spoken {
+        pn_model::spoken::of(self.schema.id, self.def.id)
+    }
     pub fn text(&self, v: f32) -> String {
-        let d = NumFmt { decimals: if self.def.unit == "dB" { 1 } else { pn_ui::core::value::decimals_for(self.def.smin, self.def.smax) }, unit: self.def.unit, signed: self.def.unit == "dB" };
-        if self.law == Law::Fader && v <= -70.0 { "−∞ dB".into() } else { d.full(v) }
+        let (said, r) = (self.said(), pn_model::spoken::def(self.schema.id, self.def));
+        let d = NumFmt { decimals: if self.def.unit == "dB" { 1 } else { pn_ui::core::value::decimals_for(r.smin, r.smax) }, unit: self.def.unit, signed: self.def.unit == "dB" };
+        if self.law == Law::Fader && v <= -70.0 { "−∞ dB".into() } else { d.full(said.show32(v)) }
     }
 }
 fn law(d: &ParamDef) -> Law {
@@ -374,7 +379,7 @@ pub fn fades(ui: &mut Ui, cx: &Cx, vis: &[Vis], live: Option<(Id, bool)>, over: 
                 let x0 = if out { v.r.r() + ui.draw.hair() - w } else { v.r.x };
                 let curve: Vec<(f32, f32)> = (0..=n).map(|i| i as f32 / n as f32).map(|u| (body.y, body.b() - fade_gain(&v.c, audio, out, if out { 1.0 - u } else { u }) * body.h)).collect();
                 ui.draw.push_clip(body);
-                ui.draw.area(x0, w / n as f32, &curve, Color::black(0.45));
+                ui.draw.area(x0, w / n as f32, &curve, veil(0.45));
                 let pts: Vec<Vec2> = curve.iter().enumerate().map(|(i, p)| vec2(x0 + w * i as f32 / n as f32, p.1)).collect();
                 // as the line of a value: 2 pt under the pointer, in the hand in accent
                 let (held, over) = (live == Some((v.c.id, out)), over == Some((v.c.id, out)));

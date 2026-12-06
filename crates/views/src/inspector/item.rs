@@ -20,6 +20,7 @@ pub const STRINGS: &[Entry] = &[
     ("item.needs_lut", "Only with the pipeline LUT", "仅在管线为 LUT 时有效"),
     ("item.created", "Created", "创建时间"),
     ("item.firmware", "Firmware", "固件"),
+    ("item.unread", "Pictures not read", "未读取的画面"),
     ("item.profile", "Picture profile", "图片配置"),
     ("item.recording", "Recording format", "录制格式"),
     ("item.picture", "Picture", "画面"),
@@ -104,7 +105,7 @@ pub const STRINGS: &[Entry] = &[
     ("item.q_best", "Best frames", "最佳帧"),
     ("item.shot_size", "Shot size", "景别"),
     ("item.shot_people", "People", "人数"),
-    ("item.shot_colors", "Dominant colors", "主色"),
+    ("item.shot_colors", "Dominant colours", "主色"),
     ("size.extreme_wide", "extreme wide", "大远景"),
     ("size.wide", "wide", "全景"),
     ("size.medium_wide", "medium wide", "中全景"),
@@ -213,10 +214,14 @@ fn media(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
         if first {
             quality(g, ui, s, &m);
         }
+        sights(g, ui, s, &m);
         facts(g, ui, &m, false);
     }
     if objs.len() == 1 && video {
         crate::scenes::section(g, ui, s, &m);
+    }
+    if g.on(Tab::Metadata) || g.on(Tab::Video) {
+        crate::best_takes::section(g, ui, s, &m);
     }
     if objs.len() == 1 && g.on(Tab::Metadata) {
         usage(g, ui, s, &m);
@@ -317,6 +322,8 @@ const META: &[(&str, &str)] = &[
     ("picture_profile", "item.profile"),
     ("firmware", "item.firmware"),
     ("creation_time", "item.created"),
+    // (pn_media::UNREAD: a file whose pictures are not read, and why)
+    ("picture.unread", "item.unread"),
 ];
 /// What was found by looking at the picture (`media_analyze`).
 const QUALITY: &[(&str, &str)] = &[
@@ -459,6 +466,42 @@ fn quality(g: &mut Grid, ui: &mut Ui, s: &mut Session, m: &MediaItem) {
     let used = ui.avail().y - top;
     ui.space((room - used).max(0.0) + 6.0);
     ui.pop_scope();
+}
+/// Text and things in the pictures, in the order of time; a press goes there in the source viewer. While something is looked for in the pool: where that is.
+fn sights(g: &mut Grid, ui: &mut Ui, s: &mut Session, m: &MediaItem) {
+    const MOST: usize = 60;
+    if !g.on(Tab::Metadata) && !g.on(Tab::Video) || m.seen.is_empty() || !g.head(ui, &Head { title: tr("seen.title").text, ..Head::new("media/seen") }, false).open {
+        return;
+    }
+    let sought = &s.media.sought;
+    let any = !sought.is_empty() && m.sights().any(|(k, x)| sought.of(k, x) > 0);
+    let mut v: Vec<(Time, String)> = m.sights().filter(|(k, x)| if any { sought.of(*k, x) > 0 } else { !x.everywhere() }).map(|(_, x)| (x.from, x.text.clone())).collect();
+    v.sort();
+    let t = ui.theme;
+    if v.is_empty() {
+        return g.hint(ui, tr("seen.none").text, t.text_2);
+    }
+    let rate = m.info.video.first().map_or(FrameRate::default(), |v| v.rate);
+    let mut go = None;
+    ui.push_scope("media/seen");
+    for (n, (at, text)) in v.iter().take(MOST).enumerate() {
+        let mut r = ui.alloc_fill(dim::ROW).inset2(dim::PAD, 0.0);
+        let tc = rate.timecode(rate.to_frame_round(*at) + m.info.start_tc.unwrap_or(0), m.info.drop_frame);
+        let w = ui.draw.text.width(&tc, T11.weight(500)).ceil() + 14.0;
+        if Button::new(format!("{tc}##seen{n}").as_str()).small().at(r.cut_l(w).mid_strip(18.0)).show(ui).clicked {
+            go = Some(*at)
+        }
+        r.cut_l(6.0);
+        ui.draw.text_elided(r, text, T11, t.text_1, Align::Left, Elide::End);
+    }
+    ui.pop_scope();
+    if v.len() > MOST {
+        g.hint(ui, &trf("seen.more", &[("n", &(v.len() - MOST).to_string())]), t.text_2);
+    }
+    if let Some(at) = go {
+        s.show_source(m.id);
+        s.app.engine.source.seek(at, false);
+    }
 }
 /// Of no use to people.
 const HIDDEN: &[&str] = &["ftyp", "video_level", "major_brand", "compatible_brands", "sound.kind", "sound.heard", "sound.unheard", "sound.priming", "video.dynamic_hdr"];
@@ -1130,7 +1173,7 @@ fn job(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
             // (a DCP's own rows where the package is one; the rows that it decides where it is)
             let package = if kind == 0 { p.v("package")[0] as usize } else { 0 };
             if package != 1 {
-                v.extend(["dcp_standard", "dcp_format", "reel_minutes", "subtitle_font"]);
+                v.extend(["dcp_standard", "dcp_format", "reel_minutes", "subtitle_font", "encrypt"]);
             }
             if !matches!(package, 1 | 2) {
                 v.extend(["content_kind", "base_package"]);
@@ -1140,6 +1183,11 @@ fn job(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
             }
             if kind != 0 {
                 v.push("package");
+            }
+            if kind != 0 || package != 0 {
+                v.extend(["credentials", "credentials_name"]);
+            } else if p.v("credentials")[0] == 0.0 {
+                v.push("credentials_name");
             }
             if kind == 0 && coded >= 4 {
                 v.extend(["bitrate_mbps", "quality", "all_intra", "gop_secs", "b_frames", "rate_control", "best_quality", "two_passes"]);

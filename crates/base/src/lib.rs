@@ -329,6 +329,10 @@ pub fn support_path() -> std::path::PathBuf {
 pub fn with_tilde(p: &str) -> String {
     tilde_for(&home_dir().to_string_lossy(), p)
 }
+/// A path that begins with "~" from the home folder on; any other as it is written (it may be one of another computer).
+pub fn without_tilde(p: &str) -> String {
+    if p == "~" || p.starts_with("~/") { abs_path(p).to_string_lossy().into_owned() } else { p.to_string() }
+}
 fn tilde_for(home: &str, p: &str) -> String {
     match p.strip_prefix(home) {
         Some(r) if home.len() > 1 && (r.is_empty() || r.starts_with('/')) => format!("~{r}"),

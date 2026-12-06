@@ -5,8 +5,10 @@
 pub mod abc;
 pub mod bytes;
 pub mod curve;
+pub mod dual;
 pub mod fbx;
 pub mod gltf;
+pub mod mtlx;
 pub mod obj;
 pub mod ply;
 pub mod usd;
@@ -212,6 +214,32 @@ pub struct Part {
     pub hidden: bool,
     /// What it takes of the scales above it, where that is not all of them.
     pub scales: Option<Box<Scales>>,
+    /// Of a light, what a file says beyond `light`.
+    pub reach: Option<Box<Reach>>,
+}
+/// How a light of a file falls off, whether it casts shadows, and the picture of what is around (USD's UsdLux).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reach {
+    /// Units from it at which it is as strong as its colour says; beyond that it falls with the square of the distance. 0: it does not fall off.
+    pub unit: f64,
+    pub shadows: bool,
+    /// Of what is around: one of `pictures`, latitude and longitude, its top along +y of its part, its middle along +z.
+    pub picture: Option<usize>,
+    /// The colour of a light of so many kelvin, by which its colour is multiplied (that of 6500 K is white); 0: none.
+    pub kelvin: f64,
+}
+impl Default for Reach {
+    fn default() -> Reach {
+        Reach { unit: 0.0, shadows: true, picture: None, kelvin: 0.0 }
+    }
+}
+/// A set of variants of a prim of a USD file: what it may be, and what is chosen (None: nothing, the set adds nothing).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Variants {
+    pub prim: String,
+    pub set: String,
+    pub choices: Vec<String>,
+    pub chosen: Option<String>,
 }
 impl Part {
     fn goes_on(&self) -> bool {
@@ -353,13 +381,15 @@ pub struct Geometry {
     pub moved: Vec<(f64, Vec<[f32; 3]>)>,
     /// How much of which bones a place is of, four each.
     pub weights: Vec<[(u16, f32); 4]>,
+    /// How much of that a place takes as dual quaternions (`dual`), one each; none: as matrices.
+    pub dq: Vec<f32>,
     /// Where nothing says what is smooth: faces that turn by less than so much (degrees) are.
     pub crease: f64,
     pub shapes: Vec<Shape>,
 }
 impl Geometry {
     pub fn bytes(&self) -> usize {
-        self.places.len() * 12 + self.corners.len() * size_of::<Corner>() + self.mats.len() * 4 + self.moved.iter().map(|m| m.1.len() * 12).sum::<usize>() + self.weights.len() * 32 + self.shapes.iter().map(|s| (s.places.len() + s.normals.len()) * 16).sum::<usize>()
+        self.places.len() * 12 + self.corners.len() * size_of::<Corner>() + self.mats.len() * 4 + self.moved.iter().map(|m| m.1.len() * 12).sum::<usize>() + self.weights.len() * 32 + self.dq.len() * 4 + self.shapes.iter().map(|s| (s.places.len() + s.normals.len()) * 16).sum::<usize>()
     }
 }
 #[derive(Copy, Clone, Debug)]
@@ -461,6 +491,8 @@ pub struct Asset {
     pub notes: Vec<String>,
     /// Other files that it was read of, without its pictures.
     pub beside: Vec<PathBuf>,
+    /// Sets of variants that it has, in the order of its prims.
+    pub variants: Vec<Variants>,
 }
 impl Default for M34 {
     fn default() -> M34 {
@@ -479,25 +511,36 @@ pub fn reads(path: &Path) -> bool {
 }
 /// What is in a file.
 pub fn load(path: &Path) -> Result<Asset> {
+    load_chosen(path, &[])
+}
+/// The same with variants that are chosen (of USD files; others have none).
+pub fn load_chosen(path: &Path, pick: &[usd::Choice]) -> Result<Asset> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     ensure!(ENDINGS.contains(&ext.as_str()), "'{}' is not a file of things in space ({})", path.display(), ENDINGS.join(", "));
     let len = std::fs::metadata(path).with_context(|| format!("{}", path.display()))?.len();
     ensure!(len <= BYTES, "{} is larger than {} MB", path.display(), BYTES >> 20);
     let b = pn_base::bounded::read(path, BYTES).with_context(|| format!("{}", path.display()))?;
     let dir = path.parent().unwrap_or(Path::new("."));
-    parse(&b, &ext, Some(dir)).with_context(|| format!("{}", path.display()))
+    parse_chosen(&b, &ext, Some(dir), pick).with_context(|| format!("{}", path.display()))
 }
 /// The same of bytes. `dir`: where files that it names lie; None: they are not looked for.
 pub fn parse(b: &[u8], ext: &str, dir: Option<&Path>) -> Result<Asset> {
+    parse_chosen(b, ext, dir, &[])
+}
+pub fn parse_chosen(b: &[u8], ext: &str, dir: Option<&Path>, pick: &[usd::Choice]) -> Result<Asset> {
+    let usd = matches!(ext, "usd" | "usda" | "usdc" | "usdz");
     let mut a = match ext {
         "obj" => obj::read(b, dir),
         "ply" => ply::read(b),
         "gltf" | "glb" => gltf::read(b, dir),
         "fbx" => fbx::read(b, dir),
-        "usd" | "usda" | "usdc" | "usdz" => usd::read(b, dir),
+        _ if usd => usd::read_chosen(b, dir, pick),
         "abc" => abc::read(b),
         _ => bail!("'{ext}' is not a file of things in space"),
     }?;
+    if !usd && !pick.is_empty() {
+        a.note("variants are of USD files: what is chosen is not used")
+    }
     a.finish();
     Ok(a)
 }
@@ -679,7 +722,8 @@ impl Asset {
                     (Some(m), None) => places.get(part).copied().unwrap_or(M34::ID).mul(m),
                     _ => M34::ID,
                 };
-                for (p, w) in at.iter_mut().zip(&g.weights) {
+                let apart: Vec<dual::Apart> = if g.dq.is_empty() { vec![] } else { bones.iter().map(dual::apart).collect() };
+                for (n, (p, w)) in at.iter_mut().zip(&g.weights).enumerate() {
                     let sum: f64 = w.iter().map(|x| x.1.max(0.0) as f64).sum();
                     if !(sum > 1e-9) {
                         *p = rest.point(*p);
@@ -695,6 +739,12 @@ impl Asset {
                                 }
                             }
                         }
+                    }
+                    let share = g.dq.get(n).map_or(0.0, |v| (*v as f64).clamp(0.0, 1.0));
+                    if share > 0.0
+                        && let Some(d) = dual::blend(&apart, w, sum)
+                    {
+                        m = dual::mixed(&m, &d, share)
                     }
                     *p = m.point(*p);
                     all.push(m)

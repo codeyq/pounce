@@ -67,6 +67,10 @@ fn write(o: Of, f: &Path) {
     // (a volume that keeps no notes: `Names::earlier`)
     let _ = pn_base::sys::note(f, NOTE, &format!("{} {} {} {:x} {:x}", o.project, o.media, o.clip, o.file, pn_media::fingerprint(f).unwrap_or(0)));
 }
+/// A file says that it was made of a photo, and is as it was made.
+pub(super) fn made(f: &Path) -> bool {
+    Of::read(f).is_some_and(|o| o.still(f))
+}
 /// A file says that it was made of another photo, or of this one and was changed since.
 pub(super) fn of_another(p: &Project, x: &Photo, f: &Path) -> bool {
     Of::read(f).is_some_and(|o| !o.is(p, x) || !o.still(f))

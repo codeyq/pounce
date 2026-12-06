@@ -194,6 +194,8 @@ fn bars_are_identical_on_all_pages() {
             // photos have ways of their own to look at them, and nothing of film; what is there on both is at one place
             if p == Page::Photo {
                 let both = ["viewer.compare", "viewer.bypass", "viewer.key"];
+                // (what of film is not there leaves its place free)
+                d.retain(|x| !["bottom/dropped ", "top/pipeline ", "top/resolution "].iter().any(|k| x.starts_with(k)) || now.contains(*x));
                 d.retain(|x| !["toggle.", "play.", "object.", "viewer."].iter().any(|k| x.starts_with(&format!("bottom/{k}"))) || both.iter().any(|k| x.starts_with(&format!("bottom/{k} "))));
             }
             assert!(d.is_empty(), "{w}x{h} {}: {d:#?}", p.id());
@@ -608,7 +610,8 @@ fn idle_is_still() {
 #[test]
 fn toggles_are_one_truth() {
     let mut r = Rig::new(1728.0, 1117.0);
-    for id in CLUSTER.iter().chain(&OVERLAYS).filter(|i| **i != "object.solo") {
+    // (a soft proof is of photos alone)
+    for id in CLUSTER.iter().chain(&OVERLAYS).filter(|i| !matches!(**i, "object.solo" | "viewer.proof")) {
         let on = r.h.ui.cmds.is_on(id);
         let rev = r.sh.s.f.rev;
         r.cmd(id);

@@ -38,7 +38,7 @@ static CONVOLVE: [ParamDef; 6] = [
 ];
 static RANK: [ParamDef; 4] = [
     pct("rank", "Rank", "排名", 50., "rank"),
-    px("radius", "Radius", "半径", 2., 8., 8., "rank"),
+    px("radius", "Radius", "半径", 2., 24., 8., "rank"),
     ch("window", "Window", "窗口", &["square", "disc"], 0, "rank"),
     EDGES,
 ];
@@ -67,19 +67,19 @@ static GRAIN: [ParamDef; 8] = [
 const MIXES: &[&str] = &["light", "seen"];
 static BACKGROUND: [ParamDef; 6] = [
     ch("type", "Type", "类型", &["solid", "horizontal", "vertical", "corners"], 0, "gradient"),
-    col("color_a", "Color A", "颜色 A", BLACK, "gradient"),
-    col("color_b", "Color B", "颜色 B", WHITE, "gradient"),
-    col("color_c", "Color C", "颜色 C", BLACK, "gradient"),
-    col("color_d", "Color D", "颜色 D", WHITE, "gradient"),
+    col("color_a", "Colour A", "颜色 A", BLACK, "gradient"),
+    col("color_b", "Colour B", "颜色 B", WHITE, "gradient"),
+    col("color_c", "Colour C", "颜色 C", BLACK, "gradient"),
+    col("color_d", "Colour D", "颜色 D", WHITE, "gradient"),
     ch("mix_in", "Mix in", "混合空间", MIXES, 0, "gradient"),
 ];
 static PLASMA: [ParamDef; 7] = [
     f("scale", "Scale", "缩放", 300., [1., 8000.], [20., 1000.], "px@1080", "noise"),
     f("speed", "Speed", "速度", 0.25, [0., 60.], [0., 4.], "Hz", "noise"),
     f("phase", "Phase", "相位", 0., [-1000., 1000.], [0., 1.], "", "noise"),
-    col("color_a", "Color A", "颜色 A", [0.08, 0.1, 0.5, 1.], "noise"),
-    col("color_b", "Color B", "颜色 B", [0.9, 0.2, 0.4, 1.], "noise"),
-    col("color_c", "Color C", "颜色 C", [1., 0.85, 0.3, 1.], "noise"),
+    col("color_a", "Colour A", "颜色 A", [0.08, 0.1, 0.5, 1.], "noise"),
+    col("color_b", "Colour B", "颜色 B", [0.9, 0.2, 0.4, 1.], "noise"),
+    col("color_c", "Colour C", "颜色 C", [1., 0.85, 0.3, 1.], "noise"),
     SEED,
 ];
 static FRACTAL: [ParamDef; 10] = [
@@ -89,9 +89,9 @@ static FRACTAL: [ParamDef; 10] = [
     ang("rotation", "Rotation", "旋转", 0., "fractal"),
     v2("constant", "Constant", "常数", [-0.8, 0.156], [-4., 4.], [-1., 1.], "", "fractal"),
     int("iterations", "Iterations", "迭代次数", 100., [4., 512.], "fractal"),
-    f("cycle", "Color Cycle", "颜色周期", 32., [1., 1024.], [4., 128.], "", "fractal"),
-    col("color_a", "Color A", "颜色 A", [0.02, 0.03, 0.2, 1.], "fractal"),
-    col("color_b", "Color B", "颜色 B", [1., 0.9, 0.6, 1.], "fractal"),
+    f("cycle", "Colour Cycle", "颜色周期", 32., [1., 1024.], [4., 128.], "", "fractal"),
+    col("color_a", "Colour A", "颜色 A", [0.02, 0.03, 0.2, 1.], "fractal"),
+    col("color_b", "Colour B", "颜色 B", [1., 0.9, 0.6, 1.], "fractal"),
     col("inside", "Inside", "内部颜色", BLACK, "fractal"),
 ];
 /// The types of CIE S 011/E:2003 (ISO 15469), in its order.
@@ -106,12 +106,12 @@ static SKY: [ParamDef; 13] = [
     un("horizon", "Horizon", "地平线", 0.75, "view"),
     f("fov", "Field of View", "视角", 70., [5., 150.], [20., 120.], "°", "view"),
     f("exposure", "Exposure", "曝光", -3., [-16., 16.], [-6., 2.], "stops", "sky"),
-    col("zenith", "Sky Color", "天空颜色", [0.25, 0.47, 0.9, 1.], "color"),
-    col("haze", "Horizon Color", "地平线颜色", [0.86, 0.9, 0.95, 1.], "color"),
-    col("ground", "Ground Color", "地面颜色", [0.25, 0.23, 0.2, 1.], "color"),
+    col("zenith", "Sky Colour", "天空颜色", [0.25, 0.47, 0.9, 1.], "color"),
+    col("haze", "Horizon Colour", "地平线颜色", [0.86, 0.9, 0.95, 1.], "color"),
+    col("ground", "Ground Colour", "地面颜色", [0.25, 0.23, 0.2, 1.], "color"),
     on("sun", "Sun", "太阳", true, "sun"),
     f("sun_size", "Sun Size", "太阳大小", 1., [0.1, 30.], [0.5, 10.], "°", "sun"),
-    col("sun_color", "Sun Color", "太阳颜色", [1., 0.97, 0.9, 1.], "sun"),
+    col("sun_color", "Sun Colour", "太阳颜色", [1., 0.97, 0.9, 1.], "sun"),
 ];
 static PATTERN: [ParamDef; 8] = [
     ch("type", "Type", "类型", &["checker", "stripes", "dots", "hexagons", "triangles", "waves"], 0, "pattern"),
@@ -120,8 +120,8 @@ static PATTERN: [ParamDef; 8] = [
     ang("rotation", "Rotation", "旋转", 0., "pattern"),
     v2("offset", "Offset", "偏移", [0., 0.], [-32768., 32768.], [-500., 500.], "px@1080", "pattern"),
     px("softness", "Softness", "柔化", 0., 400., 40., "pattern"),
-    col("color_a", "Color A", "颜色 A", WHITE, "pattern"),
-    col("color_b", "Color B", "颜色 B", BLACK, "pattern"),
+    col("color_a", "Colour A", "颜色 A", WHITE, "pattern"),
+    col("color_b", "Colour B", "颜色 B", BLACK, "pattern"),
 ];
 static HALFTONE: [ParamDef; 8] = [
     ch("dot", "Dot", "网点", &["round", "square", "line"], 0, "halftone"),
@@ -129,7 +129,7 @@ static HALFTONE: [ParamDef; 8] = [
     ang("rotation", "Rotation", "旋转", 45., "halftone"),
     SOURCE,
     on("paper", "On paper", "纸面底色", true, "halftone"),
-    on("own", "Colors of the picture", "用画面颜色", false, "halftone"),
+    on("own", "Colours of the picture", "用画面颜色", false, "halftone"),
     col("ink", "Ink", "油墨", BLACK, "halftone"),
     col("white", "Paper", "纸张", WHITE, "halftone"),
 ];
@@ -215,8 +215,8 @@ static S_CONNECT: [ParamDef; 3] = [
 ];
 static S_RENDER: [ParamDef; 8] = [
     ch("fill_type", "Fill Type", "填充类型", FILL, 0, "fill"),
-    col("fill_color", "Fill Color", "填充颜色", WHITE, "fill"),
-    col("fill_color_b", "Second Color", "第二颜色", BLACK, "fill"),
+    col("fill_color", "Fill Colour", "填充颜色", WHITE, "fill"),
+    col("fill_color_b", "Second Colour", "第二颜色", BLACK, "fill"),
     pt("fill_from", "From", "起点", [0.5, 0.], "fill"),
     pt("fill_to", "To", "终点", [0.5, 1.], "fill"),
     pct("opacity", "Opacity", "不透明度", 100., "fill"),
@@ -302,7 +302,7 @@ static C_DEPTH: [ParamDef; 6] = [
 static C_RELIGHT: [ParamDef; 8] = [
     ang("angle", "Light Angle", "光线角度", -45., "light"),
     f("elevation", "Elevation", "高度角", 45., [0., 90.], [0., 90.], "°", "light"),
-    col("color", "Light Color", "光线颜色", WHITE, "light"),
+    col("color", "Light Colour", "光线颜色", WHITE, "light"),
     f("strength", "Strength", "强度", 1., [0., 100.], [0., 4.], "", "light"),
     f("ambient", "Ambient", "环境光", 0., [0., 100.], [0., 2.], "", "light"),
     ch("stored", "Normals", "法线存储", &["signed", "halved"], 0, "normals"),
@@ -314,7 +314,7 @@ static C_CRYPTO: [ParamDef; 4] = [txt("layer", "Layer", "图层", "matte"), txt(
 static PAINT_P: [PortDef; 3] = [img("below", "Below", "下层"), img("source", "Source", "来源"), MASK];
 static PAINT: [ParamDef; 15] = [
     ch("mode", "Mode", "模式", &["color", "clone", "reveal", "erase"], 0, "paint"),
-    col("color", "Color", "颜色", WHITE, "paint"),
+    col("color", "Colour", "颜色", WHITE, "paint"),
     pct("opacity", "Opacity", "不透明度", 100., "paint"),
     v2("offset", "Clone Offset", "克隆偏移", [100., 0.], [-32768., 32768.], [-960., 960.], "px@1080", "paint"),
     px("width", "Brush Width", "笔刷宽度", 40., 4000., 300., "brush"),

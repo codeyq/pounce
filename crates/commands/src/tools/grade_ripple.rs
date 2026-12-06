@@ -187,8 +187,8 @@ fn of_node(clip: Id, n: &ed::NodeChange) -> Value {
     let s = n.new.schema();
     let show = |p: &ParamSet, s: &ParamSchema, id: &str| match (p.find(id), s.def(id)) {
         (Some(v), Some(_)) if v.keys.is_some() => json!("keyframes"),
-        (Some(v), Some(d)) => pn_model::params::value_json(d, &v.v),
-        (None, Some(d)) => pn_model::params::value_json(d, &d.def),
+        (Some(v), Some(d)) => pn_model::spoken::show_value(s.id, d, &pn_model::params::value_json(d, &v.v)),
+        (None, Some(d)) => pn_model::spoken::show_value(s.id, d, &pn_model::params::value_json(d, &d.def)),
         _ => Value::Null,
     };
     let mut o = json!({"node": format!("node:{clip}/{}", n.new.id)});

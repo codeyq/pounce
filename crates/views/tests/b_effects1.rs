@@ -129,7 +129,7 @@ fn what_passes_wipes_the_selected_edit() {
     let p = t.sh.s.app.engine.doc.snapshot();
     let k = p.active().unwrap().clip(c).unwrap().clone();
     let m = p.media.get(&k.media).unwrap().clone();
-    let o = Outline { of: OutlineOf::Objects, at: None, frame: 0, first: 6, last: 15, size: 640, quad: None };
+    let o = Outline { of: OutlineOf::Objects, at: None, frame: 0, first: 6, last: 15, size: 640, quad: None, ..Default::default() };
     let file = pn_vision::mask::file(m.pictured(), k.stream, &o);
     let mut track = pn_vision::mask::MaskTrack::new(m.pictured(), k.stream, pn_vision::mask::Subject::Objects, 1, 6, W, H);
     (6..16).for_each(|i| track.push(&pn_vision::mask::Mask { w: W, h: H, v: (0..W * H).map(|k| if (((k % W) as f32) - 185.0 + 3.0 * i as f32).abs() < 50.0 { 255 } else { 0 }).collect() }));

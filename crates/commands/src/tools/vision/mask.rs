@@ -64,7 +64,8 @@ fn at_home(f: &Footage, o: &Outline) -> PathBuf {
 /// Masks of an outline that a clip needs and this Mac has not.
 fn missing(s: &Shot, o: &Outline) -> Vec<Outline> {
     let (first, last) = s.used();
-    pieces(o, first, last).into_iter().filter(|o| !at_home(&s.f, o).is_file()).collect()
+    let Some(o) = o.in_photo(s.f.media.id) else { return vec![] };
+    pieces(&o, first, last).into_iter().filter(|o| !at_home(&s.f, o).is_file()).collect()
 }
 /// Makes masks of clips.
 fn produce(c: &Ctx, todo: &[(Shot, Outline)]) -> Result<()> {
@@ -90,8 +91,11 @@ pub(in crate::tools) fn in_photos(app: &App, c: &Ctx, seq: &SequenceRef, clips: 
     let shots: Vec<Shot> = clips.iter().map(|id| Shot::seen(app, seq, *id)).collect::<Result<_>>()?;
     let todo: Vec<(Shot, Outline)> = shots.iter().flat_map(|s| missing(s, o).into_iter().map(|o| (s.clone(), o))).collect();
     produce(c, &todo)?;
-    let covers = |s: &Shot| MaskTrack::load(&at_home(&s.f, &mask::piece(o, s.shows[0].2)), s.f.media.pictured()).ok().and_then(|t| t.get(s.shows[0].2)).map_or(0.0, |m| m.area());
-    Ok(shots.iter().map(covers).collect())
+    let covers = |s: &Shot| {
+        let o = o.in_photo(s.f.media.id)?;
+        MaskTrack::load(&at_home(&s.f, &mask::piece(&o, s.shows[0].2)), s.f.media.pictured()).ok()?.get(s.shows[0].2).map(|m| m.area())
+    };
+    Ok(shots.iter().map(|s| covers(s).unwrap_or(0.0)).collect())
 }
 /// The group that a target names, and the node (0: the first one of the grade before the clips' own, made when there is none).
 fn group_of(app: &App, seq: &Sequence, a: &Args) -> Result<Option<(Id, Id)>> {
@@ -320,7 +324,7 @@ fn object(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         first: lo,
         last: hi,
         size: a.u32("size").unwrap_or(960),
-        quad: None,
+        ..Default::default()
     };
     let dry = a.bool("dry_run") == Some(true);
     let one = of == OutlineOf::People || point.is_some();
@@ -437,7 +441,7 @@ fn by_name(app: &App, c: &Ctx, a: &Args, s: &Shot, node: Option<Id>, text: &str,
         let list: Vec<Outline> = hits
             .iter()
             .filter(|n| n.subject == *subject)
-            .filter_map(|n| Some(Outline { of: *of, at: Some(inner(&n.mask, all.iter().filter(|x| !std::ptr::eq(*x, *n)).map(|x| &x.mask))?), frame: here, first: lo, last: hi, size, quad: None }))
+            .filter_map(|n| Some(Outline { of: *of, at: Some(inner(&n.mask, all.iter().filter(|x| !std::ptr::eq(*x, *n)).map(|x| &x.mask))?), frame: here, first: lo, last: hi, size, quad: None, ..Default::default() }))
             .collect();
         let part = Part { c, what: "segmenting".into(), from: i as f64 / todo.len() as f64, to: (i + 1) as f64 / todo.len() as f64 };
         let set = SegmentOptions { subject: *subject, size, ..Default::default() };
@@ -519,6 +523,16 @@ fn paint(app: &App, a: &Args) -> Result<Out> {
         }
         false => (here, here),
     };
+    let line: Vec<[f32; 2]> = p.iter().map(|p| geom::apply(&m, *p).map(|v| v as f32)).collect();
+    // (of a photo the picture is kept: strokes come one after the other)
+    let kept = match a.bool("to_edges") {
+        Some(true) if s.f.src.frame_count() == 1 => mask::keep(&*crate::tools::photo_repair::picture(&s.f.media)?, &line, radius),
+        Some(true) => {
+            let f = pn_vision::frames::grab(&s.f.src, here, &pn_vision::frames::Want::picture(1280, s.f.view()))?;
+            mask::keep(&f.picture.context("no picture")?, &line, radius)
+        }
+        _ => String::new(),
+    };
     let stroke = Arc::new(MaskStroke {
         erase: a.bool("erase").unwrap_or(false),
         radius,
@@ -527,7 +541,9 @@ fn paint(app: &App, a: &Args) -> Result<Out> {
         first,
         last,
         media: if clip == owner { 0 } else { s.clip.media },
-        points: p.iter().map(|p| geom::apply(&m, *p).map(|v| v as f32)).collect(),
+        press: crate::tools::comp::pressure(a, line.len())?,
+        points: line,
+        kept,
     });
     let (_, info) = app.mutate(a, "Paint over mask", |p| {
         bound::same(p, seq.id, &s.clip, bound::Same::Part)?;

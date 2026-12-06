@@ -227,12 +227,12 @@ impl Transcripts {
         let key = hash(|h| {
             (self.what, media, p.active_sequence).hash(h);
             if media == 0 {
-                s.seq().map(|q| Arc::as_ptr(q) as usize).hash(h);
+                s.seq().map(|q| crate::number::number(q)).hash(h);
                 // transcripts and the timelines inside
-                p.media.values().flat_map(|m| m.heard()).for_each(|t| (Arc::as_ptr(t) as usize).hash(h));
-                p.sequences.values().for_each(|q| (Arc::as_ptr(q) as usize).hash(h));
+                p.media.values().flat_map(|m| m.heard()).for_each(|t| (crate::number::number(t)).hash(h));
+                p.sequences.values().for_each(|q| (crate::number::number(q)).hash(h));
             } else {
-                p.media.get(&media).into_iter().flat_map(|m| m.heard()).for_each(|t| (Arc::as_ptr(t) as usize).hash(h));
+                p.media.get(&media).into_iter().flat_map(|m| m.heard()).for_each(|t| (crate::number::number(t)).hash(h));
             }
         });
         if self.text.as_ref().is_none_or(|t| t.key != key) {
@@ -411,7 +411,7 @@ impl Transcripts {
         ui.tooltip(&o, &text, None, None);
     }
     fn found(&mut self, words: &Arc<Vec<Said>>) -> Arc<Vec<Range<usize>>> {
-        let key = hash(|h| (Arc::as_ptr(words) as usize, &self.search).hash(h));
+        let key = hash(|h| (crate::number::number(words), &self.search).hash(h));
         if let Some((_, v, _)) = self.hits.as_ref().filter(|h| h.0 == key) {
             return v.clone();
         }
@@ -426,7 +426,7 @@ impl Transcripts {
     }
     fn filler_bar(&mut self, ui: &mut Ui, s: &mut Session, words: &Arc<Vec<Said>>, r: &mut Rect) {
         let Some((key, phrases, found)) = &mut self.fillers else { return };
-        let now = hash(|h| (Arc::as_ptr(words) as usize, *phrases).hash(h));
+        let now = hash(|h| (crate::number::number(words), *phrases).hash(h));
         if *key != now {
             *key = now;
             *found = Arc::new(filler::find(words, &filler::tongues(&s.f.p), *phrases, false, &[]).into_iter().map(|f| f.from..f.to).collect())

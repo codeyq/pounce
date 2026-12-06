@@ -252,7 +252,7 @@ fn fields_that_need_others() {
     let (w, h) = c.size;
     let src = format!("{},tinterlace=mode=interleave_top,setfield=tff,{TAGS}", source(w, h, "50", 48));
     let Some(p) = encode(&c, "numbers", &src) else { return };
-    let o = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&p).args(["-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv422p10le", "-"]).output().unwrap();
+    let o = Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "error", "-i"]).arg(&p).args(["-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv422p10le", "-"]).output().unwrap();
     let (n, size) = ((w * h) as usize, (w * h * 2) as usize);
     let want: Vec<u16> = o.stdout.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
     assert_eq!(want.len(), size * 24);

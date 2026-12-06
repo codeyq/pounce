@@ -30,7 +30,7 @@ pub enum Ask {
 }
 impl RulerState {
     fn targets(&mut self, s: &Session, seq: &SequenceRef) -> Vec<i64> {
-        let key = Arc::as_ptr(seq) as usize;
+        let key = crate::number::number(seq);
         if self.targets.0 != key {
             let mut v: Vec<i64> = pn_model::edit::edit_points(seq).into_iter().map(|t| seq.rate.to_frame_round(t)).collect();
             v.extend([seq.mark_in, seq.mark_out].into_iter().flatten().map(|t| seq.rate.to_frame_round(t)));
@@ -89,7 +89,7 @@ impl RulerState {
             if end.max(x) < r.x - 8.0 || x > r.r() + 8.0 {
                 continue;
             }
-            let chip = super::clip::label(m.color).map_or(t.text_3, |l| l.chip);
+            let chip = super::clip::label(m.color).map_or(t.text_3, |l| l.chip(t));
             let o = Obj::Marker(m.id);
             let selected = s.sel.contains(&o);
             if m.dur.0 > 0 && end > x && !m.off {

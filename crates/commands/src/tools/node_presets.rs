@@ -74,7 +74,12 @@ fn called(name: &str) -> Result<NodePreset> {
 pub(super) fn run(app: &App, a: &Args) -> Result<Out> {
     match a.op() {
         "presets" => {
-            let one = |p: &NodePreset| json!({"name": p.name, "params": p.params, "delivered": p.delivered.is_some(), "windows": p.node.windows.len(), "values": p.node.params.to_view(p.node.schema(), None)});
+            let one = |p: &NodePreset| {
+                // (what the file keeps, in the numbers that are spoken)
+                let mut v = p.node.params.to_view(p.node.schema(), None);
+                pn_model::spoken::show_view(p.node.schema().id, &mut v);
+                json!({"name": p.name, "params": p.params, "delivered": p.delivered.is_some(), "windows": p.node.windows.len(), "values": v})
+            };
             return Ok(json!({"presets": own()?.iter().chain(&delivered()).map(one).collect::<Vec<_>>()}).into());
         }
         "preset_remove" => {

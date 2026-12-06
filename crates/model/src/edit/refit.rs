@@ -95,6 +95,8 @@ struct Frames {
     whole: f64,
     /// How pictures are scaled whose clips do not say it (`Sequence::scaling`).
     usual: i32,
+    /// Of an album: how large an effect is goes by its photo, whatever the frame.
+    photos: bool,
 }
 /// What fills a frame: how large it is says how large everything is that lies over it.
 #[derive(Copy, Clone)]
@@ -107,7 +109,7 @@ enum Main {
     Frame,
 }
 impl Frames {
-    fn new(from: (u32, u32), to: (u32, u32), main: Main, usual: u8) -> Option<Frames> {
+    fn new(from: (u32, u32), to: (u32, u32), main: Main, usual: u8, photos: bool) -> Option<Frames> {
         let (a, b) = ([from.0 as f64, from.1 as f64], [to.0 as f64, to.1 as f64]);
         let whole = match main {
             Main::Picture(src) => {
@@ -117,7 +119,7 @@ impl Frames {
             Main::Titles => b[0].min(b[1]) / a[0].min(a[1]),
             Main::Frame => (b[0] / a[0]).min(b[1] / a[1]),
         };
-        (from != to && a.iter().chain(&b).all(|x| *x > 0.0)).then_some(Frames { from: a, to: b, whole, usual: usual as i32 })
+        (from != to && a.iter().chain(&b).all(|x| *x > 0.0)).then_some(Frames { from: a, to: b, whole, usual: usual as i32, photos })
     }
     /// Of the frame, per axis.
     fn by(&self) -> V2 {
@@ -282,7 +284,9 @@ impl Work<'_> {
         let o = onto(at);
         for d in s.defs {
             if d.unit.starts_with("px@1080") {
-                self.map(set, s, d.id, at, &mul(o.lines()))
+                if !o.f.photos {
+                    self.map(set, s, d.id, at, &mul(o.lines()))
+                }
             } else if let Some(x) = SHARES.iter().find(|x| **x == (kind, d.id)) {
                 let _ = x;
                 if d.ty == ParamType::Vec2 { self.map(set, s, d.id, at, &mul2(o.share())) } else { self.map(set, s, d.id, at, &mul(o.lines())) }
@@ -438,6 +442,8 @@ fn through(m: &M3, p: V2) -> Option<V2> {
 // ------------------------------------------------------------------ a clip
 /// A clip of a picture track or of subtitles in another frame. `src`: the size of its picture before and after (none: that of the frame).
 fn clip(c: &mut Clip, f: Frames, src: Option<(V2, V2)>, left: &mut BTreeSet<Left>) {
+    // (a photo whose effects go by the frame of its album has them as large in another one as they were carried over until 0.4)
+    let f = Frames { photos: f.photos && !c.by_frame, ..f };
     let was = c.clone();
     let (s, alike, by) = (schemas::clip_video(), f.alike(), f.by());
     let (from, to) = src.unwrap_or((f.from, f.to));
@@ -543,20 +549,21 @@ pub(super) struct Met {
     to: (u32, u32),
     main: Main,
     usual: u8,
+    photos: bool,
     clips: Vec<Id>,
     left: Vec<(Id, Left)>,
 }
 impl Met {
     /// `to`: the timeline that they come into.
     pub fn new<'a>(p: &Project, from: (u32, u32), to: &Sequence, clips: impl Iterator<Item = &'a Clip>) -> Met {
-        Met { from, to: (to.width, to.height), main: main_of(p, clips), usual: to.scaling, clips: vec![], left: vec![] }
+        Met { from, to: (to.width, to.height), main: main_of(p, clips), usual: to.scaling, photos: to.album, clips: vec![], left: vec![] }
     }
     /// The same shape of frame, or the same frame.
     pub fn alike(&self) -> bool {
-        Frames::new(self.from, self.to, self.main, self.usual).is_none_or(|f| f.alike())
+        Frames::new(self.from, self.to, self.main, self.usual, self.photos).is_none_or(|f| f.alike())
     }
     pub fn clip(&mut self, p: &Project, c: &mut Clip) {
-        let Some(f) = Frames::new(self.from, self.to, self.main, self.usual) else { return };
+        let Some(f) = Frames::new(self.from, self.to, self.main, self.usual, self.photos) else { return };
         let (was, mut mine) = (c.clone(), BTreeSet::new());
         clip(c, f, picture(p, c).map(|s| (s, s)), &mut mine);
         // the grade of its group is that of the others in it
@@ -588,9 +595,118 @@ pub fn clip_into(p: &Project, c: &Clip, from: (u32, u32), to: &Sequence) -> Clip
     Met::new(p, from, to, std::iter::once(c)).clip(p, &mut n);
     n
 }
+/// A photo that is cropped, in the frame of a film: what is left of it fills the frame as a photo of that shape would (as the Scaling of the clip says), and
+/// what lies over it on the frame goes with it. Its anchor is the middle of what is left, so that this lies where the clip is placed (its position is the
+/// film's, and 0 is the middle of the frame). A photo that is not turned has its crop on the picture then, so that it goes where the film puts it; one that is
+/// turned keeps it on the frame, as in its album. A crop that moves, or one that is of the picture and turned with it, stays as it is. False: nothing was changed.
+pub(super) fn crop_fills(p: &Project, c: &mut Clip, to: &Sequence) -> bool {
+    let (s, t) = (schemas::clip_video(), c.key_origin);
+    if ["crop", "zoom", "position", "anchor", "rotation", "pitch", "yaw", "fit"].iter().any(|i| c.video.animated(i)) {
+        return false;
+    }
+    let Some(src) = picture(p, c) else { return false };
+    let (frame, usual) = ([to.width.max(1) as f64, to.height.max(1) as f64], to.scaling as i32);
+    let fit = fit_of(c, t, usual);
+    let held = layer(fit, src, frame);
+    let crop = c.video.value(s, "crop", t).map(|v| v as f64);
+    if crop.iter().all(|v| v.abs() < 1e-3) {
+        return false;
+    }
+    let stays = c.video.value(s, "crop_stays", t)[0] != 0.0;
+    let turned = ["rotation", "pitch", "yaw"].iter().any(|i| c.video.value(s, i, t)[0] != 0.0);
+    // what is left, from the middle of the frame where the picture is not moved: one that stays lies on the frame, another one on the picture before it is
+    // mirrored and zoomed
+    let r = [crop[0] - held[0] * 0.5, crop[2] - held[1] * 0.5, held[0] * 0.5 - crop[1], held[1] * 0.5 - crop[3]];
+    let q = pose(c, t, src, frame, usual);
+    let on_frame = |v: V2| each(|i| q.off[i] + q.turn[i][0] * v[0] + q.turn[i][1] * v[1]);
+    let det = q.turn[0][0] * q.turn[1][1] - q.turn[0][1] * q.turn[1][0];
+    if det.abs() < 1e-9 {
+        return false;
+    }
+    // the place of the picture that lies at a place of the frame
+    let back = |f: V2| {
+        let d = [f[0] - q.off[0], f[1] - q.off[1]];
+        [(q.turn[1][1] * d[0] - q.turn[0][1] * d[1]) / det, (q.turn[0][0] * d[1] - q.turn[1][0] * d[0]) / det]
+    };
+    let sorted = |[a, b]: [V2; 2]| [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])];
+    let rect = match (stays, turned) {
+        (true, _) => r,
+        (false, false) => sorted([[r[0], r[1]], [r[2], r[3]]].map(on_frame)),
+        (false, true) => return false,
+    };
+    let size = [rect[2] - rect[0], rect[3] - rect[1]];
+    if size.iter().any(|v| *v < 1.0) {
+        return false;
+    }
+    let mid = [(rect[0] + rect[2]) * 0.5, (rect[1] + rect[3]) * 0.5];
+    let k: V2 = match fit {
+        1 => [(frame[0] / size[0]).max(frame[1] / size[1]); 2],
+        2 => each(|i| frame[i] / size[i]),
+        3 => [1.0; 2],
+        _ => [(frame[0] / size[0]).min(frame[1] / size[1]); 2],
+    };
+    if k.iter().all(|k| (k - 1.0).abs() < 1e-4) && mid.iter().all(|v| v.abs() < 0.5) {
+        return false;
+    }
+    let anchor = back(mid);
+    let mut left = BTreeSet::new();
+    let mut w = Work { left: &mut left, places: false };
+    let mut by = [1.0; 2];
+    if stays && !turned {
+        // the same part of the picture, as a crop of it: it goes with the picture wherever the film puts it
+        let a = sorted([[rect[0], rect[1]], [rect[2], rect[3]]].map(back));
+        let cut = [a[0] + held[0] * 0.5, held[0] * 0.5 - a[2], a[1] + held[1] * 0.5, held[1] * 0.5 - a[3]].map(|x| if x < 1e-3 { 0.0 } else { x as f32 });
+        let _ = c.video.set(s, "crop", cut, None);
+        c.video.reset("crop_stays");
+    } else if stays {
+        // one that stays on the frame is counted from the edges of the picture as it is fitted: where that is narrower than what is left will be, or no wider (a
+        // crop of nothing is none, and the larger picture would be seen all over), the picture fills the frame, with that much less zoom
+        let half = frame.map(|x| x * 0.5);
+        let now = [(k[0] * (rect[0] - mid[0])).max(-half[0]), (k[1] * (rect[1] - mid[1])).max(-half[1]), (k[0] * (rect[2] - mid[0])).min(half[0]), (k[1] * (rect[3] - mid[1])).min(half[1])];
+        let cut_of = |held: V2| [now[0] + held[0] * 0.5, held[0] * 0.5 - now[2], now[1] + held[1] * 0.5, held[1] * 0.5 - now[3]];
+        let fits = |c: [f64; 4]| c.iter().all(|x| *x > -0.5) && c.iter().any(|x| *x > 0.5);
+        let held2 = if fits(cut_of(held)) { held } else { layer(1, src, frame) };
+        by = each(|i| held2[i] / held[i]);
+        if held2 != held {
+            c.video.reset("fit");
+            let _ = c.video.set_f(s, "fit", 1.0);
+        }
+        let _ = c.video.set(s, "crop", cut_of(held2).map(|x| if x < 1e-3 { 0.0 } else { x as f32 }), None);
+        w.map(&mut c.video, s, "input_position", t, &mul2(by));
+    }
+    let _ = c.video.set(s, "anchor", [(anchor[0] * by[0]) as f32, (anchor[1] * by[1]) as f32, 0.0, 0.0], None);
+    w.map(&mut c.video, s, "zoom", t, &mul2(each(|i| k[i] / by[i])));
+    w.map(&mut c.video, s, "crop_soft", t, &mul((k[0] * k[1]).sqrt()));
+    // what lies on the frame over it
+    let f = Frames { from: frame, to: frame, whole: (k[0] * k[1]).sqrt(), usual, photos: false };
+    let o = Onto { f, along: true, from: mid, to: [0.0; 2], k };
+    w.effects(&mut c.fx, t, true, &|_| o);
+    for g in c.grade.iter_mut().chain(&mut c.versions) {
+        let mut n = Grade::clone(g);
+        w.grade(&mut n, o.size(), false, t, &|_| o);
+        if n != **g {
+            *g = Arc::new(n)
+        }
+    }
+    true
+}
+/// The same as it was until 0.4.1: how large effects of photos are went by the frame of their album.
+pub(super) fn clip_into_by_frame(p: &Project, c: &Clip, from: (u32, u32), to: &Sequence) -> Clip {
+    let mut n = c.clone();
+    let mut m = Met::new(p, from, to, std::iter::once(c));
+    m.photos = false;
+    m.clip(p, &mut n);
+    n
+}
+/// How much of a frame the picture of a clip fills, across and down (as `pn_render::fitted` has it).
+pub(crate) fn filled(p: &Project, c: &Clip, q: &Sequence) -> Option<[f64; 2]> {
+    let frame = [q.width as f64, q.height as f64];
+    let l = layer(fit_of(c, Time::ZERO, q.scaling as i32), picture(p, c)?, frame);
+    Some(each(|i| l[i] / frame[i])).filter(|k| k.iter().all(|k| k.is_finite() && *k > 0.0))
+}
 /// A grade that comes from a clip of a timeline of another size.
 pub fn grade_into(g: &Grade, from: (u32, u32), to: (u32, u32)) -> Grade {
-    Frames::new(from, to, Main::Frame, 0).map_or_else(|| g.clone(), |f| grade_by(g, f))
+    Frames::new(from, to, Main::Frame, 0, false).map_or_else(|| g.clone(), |f| grade_by(g, f))
 }
 /// Effects that lie over the whole frame (of a track, of a timeline), as those of adjustment clips.
 fn effects_by(l: &mut [Effect], f: Frames) {
@@ -626,7 +742,8 @@ pub fn resize(p: &mut Project, seq: Id, w: u32, h: u32) -> Result<()> {
         let from = p.seq(seq).map(|s| (s.width, s.height)).with_context(|| format!("no timeline with id {seq}"))?;
         let main = main_of(p, p.seq(seq).into_iter().flat_map(|s| &s.video).flat_map(|t| &t.clips).map(|c| &**c));
         let usual = p.seq(seq).map_or(0, |s| s.scaling);
-        let Some(f) = Frames::new(from, (w, h), main, usual) else {
+        let photos = p.seq(seq).is_some_and(|s| s.album);
+        let Some(f) = Frames::new(from, (w, h), main, usual, photos) else {
             let s = p.seq_mut(seq)?;
             (s.width, s.height, s.pixels) = (w, h, s.pixels.filter(|_| s.width == w));
             return Ok(());

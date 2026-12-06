@@ -79,11 +79,11 @@ pub fn matrix(s: &WriterSettings) -> (f64, f64) {
     }
 }
 /// `pn_media::package_findings`.
-pub fn findings(dir: &Path, others: &[std::path::PathBuf]) -> Option<(&'static str, Vec<String>)> {
+pub fn findings(dir: &Path, others: &[std::path::PathBuf], on: &mut dyn FnMut(u64, u64) -> bool) -> Option<(&'static str, Vec<String>)> {
     if !["ASSETMAP.xml", "ASSETMAP"].iter().any(|n| dir.join(n).is_file()) {
         return None;
     }
-    let mut v = pn_dcp::check::package(dir, !others.is_empty());
+    let mut v = pn_dcp::check::watched(dir, !others.is_empty(), on);
     // (a composition of IMF has segments, one of a DCP reels)
     let imf = pn_dcp::imf::is_one(dir);
     if imf {

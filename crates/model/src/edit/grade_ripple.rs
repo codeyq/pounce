@@ -263,6 +263,9 @@ impl GradeChange {
                     *x = share(*x, a, b, by)
                 }
             }
+            if a.hdr != b.hdr {
+                p.hdr = b.hdr
+            }
         }
         Ok((touched, beyond))
     }

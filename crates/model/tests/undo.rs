@@ -17,6 +17,8 @@ fn film(n: usize) -> (Project, Id) {
         let t = Transcript { language: "en".into(), words: (0..200).map(|i| Word { start: Time::from_secs(i as f64 * 0.1), end: Time::from_secs(i as f64 * 0.1 + 0.09), text: format!("{label} {i}"), ..Default::default() }).collect(), ..Default::default() };
         let i = Arc::make_mut(g.p.media.get_mut(&id).unwrap());
         i.transcripts = vec![Arc::new(t)];
+        let sight = |k: i64| seen::Sight { from: f(k * 3), to: f(k * 3 + 2), text: format!("{label} {k}"), sure: 0.5, places: vec![seen::Place { t: f(k * 3), at: [0.25, 0.5, 0.125, 0.0625] }] };
+        i.seen = vec![Arc::new(seen::Seen { sights: (0..100).map(sight).collect(), ..Default::default() })];
     }
     let medias = [g.m, m];
     let s = g.s;

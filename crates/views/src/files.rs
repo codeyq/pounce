@@ -81,6 +81,8 @@ pub enum Then {
     Open {
         path: PathBuf,
         any_version: bool,
+        /// The code of a locked project whose key is not in this keychain (`project op=open recovery`).
+        recovery: Option<String>,
     },
     /// An older state of a file, in its place.
     Version {
@@ -174,6 +176,7 @@ impl Files {
                             push(&s, FileEvent::Locked(h.to_string()));
                             waker.lock().clone().wake();
                         }
+                        a.engine.health.film(&a.engine.doc);
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -187,6 +190,7 @@ impl Files {
                 if r.is_err() {
                     loge!("files", "internal error");
                 }
+                a.engine.health.film(&a.engine.doc);
                 s.lock().busy = false;
                 let wake = waker.lock().clone();
                 wake.wake();
@@ -544,8 +548,11 @@ fn run(app: &Arc<App>, s: &Mutex<State>, w: &mut Worker, job: Job) {
                         Err(e) => return stayed(version, format!("{e:#}")),
                     }
                 }
-                Then::Open { path, any_version } => {
-                    let args = json!({"op": "open", "path": path.to_string_lossy(), "discard": keep});
+                Then::Open { path, any_version, recovery } => {
+                    let mut args = json!({"op": "open", "path": path.to_string_lossy(), "discard": keep});
+                    if let Some(c) = recovery {
+                        args["recovery"] = json!(c)
+                    }
                     let r =
                         if any_version { load_newer(&path).map(|p| from_here(doc, pn_model::Ready::new(p))) } else { app.call(&person, "project", args).map(drop) };
                     match r {
@@ -1012,9 +1019,9 @@ mod tests {
         let (p, j) = (app.engine.doc.snapshot(), journal_of(&app.engine.doc.snapshot()).unwrap());
         assert!(j.exists());
         for then in [
-            Then::Open { path: d.join("missing.pounce"), any_version: false },
-            Then::Open { path: d.join("bad.pounce"), any_version: false },
-            Then::Open { path: d.join("bad.pounce"), any_version: true },
+            Then::Open { path: d.join("missing.pounce"), any_version: false, recovery: None },
+            Then::Open { path: d.join("bad.pounce"), any_version: false, recovery: None },
+            Then::Open { path: d.join("bad.pounce"), any_version: true, recovery: None },
             Then::Journal(d.join("bad.pounce")),
         ] {
             f.leave(then, false, true);

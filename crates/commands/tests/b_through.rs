@@ -274,7 +274,7 @@ fn a_range_of_a_master_is_made_again() {
         let (was, before, heard) = (coded(&out), seen(&out), sound(&out));
         // the cut is mended: another picture from 40 to 52
         let n = k.ok("grade_node", json!({"op": "add", "clip": c}))["node"].as_u64().unwrap();
-        k.ok("param_set", json!({"target": format!("node:{}/{n}", &c[5..]), "values": {"exposure": 1.0, "saturation": 0.2}}));
+        k.ok("param_set", json!({"target": format!("node:{}/{n}", &c[5..]), "values": {"exposure": 1.0, "saturation": -80}}));
         // (agreed to by name; the place by the timecode of the master, or said)
         let mut a = json!({"op": "patch", "path": out, "from": "40f", "to": "52f", "overwrite": true});
         if !more.as_object().unwrap().is_empty() {

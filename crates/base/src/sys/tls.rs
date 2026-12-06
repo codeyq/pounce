@@ -139,7 +139,7 @@ fn seq(parts: &[Vec<u8>]) -> Vec<u8> {
     tlv(0x30, &parts.concat())
 }
 /// A Unix time: YYMMDDHHMMSSZ up to 2049 (RFC 5280, 4.1.2.5.1), from then on with the century (4.1.2.5.2).
-fn time(unix: i64) -> Vec<u8> {
+pub(super) fn time(unix: i64) -> Vec<u8> {
     let (days, s) = (unix.div_euclid(86400), unix.rem_euclid(86400));
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -153,9 +153,9 @@ fn time(unix: i64) -> Vec<u8> {
     if (1950..2050).contains(&year) { tlv(0x17, format!("{:02}{t}", year % 100).as_bytes()) } else { tlv(0x18, format!("{year:04}{t}").as_bytes()) }
 }
 /// 1.2.840.10045.4.3.2: ECDSA with SHA-256 (RFC 5758, 3.2).
-const ECDSA_SHA256: [u8; 10] = [0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
+pub(super) const ECDSA_SHA256: [u8; 10] = [0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
 /// 1.2.840.10045.2.1 and 1.2.840.10045.3.1.7: a key on P-256 (RFC 5480, 2.1.1).
-const EC_P256: [u8; 19] = [0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+pub(super) const EC_P256: [u8; 19] = [0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
 /// What is signed (RFC 5280, 4.1), of a certificate that signs itself.
 fn to_sign(public: &[u8], names: &[String], now: i64, days: i64) -> Vec<u8> {
     let name = seq(&[tlv(0x31, &seq(&[vec![0x06, 0x03, 0x55, 0x04, 0x03], tlv(0x0c, b"Pounce")]))]);

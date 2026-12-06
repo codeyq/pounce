@@ -1,5 +1,5 @@
 {
-  "recipe": 1, "id": "balance_and_match", "version": "1.0", "author": "Pounce",
+  "recipe": 2, "id": "balance_and_match", "version": "1.0", "author": "Pounce",
   "name": {"en": "Balance and match", "zh": "平衡与匹配"},
   "about": {"en": "Balances exposure, white and contrast of the clips, matches them to a hero clip when there is one, and looks for faults.", "zh": "先平衡曝光、白平衡与反差，再按基准镜头匹配，最后做视觉自检。"},
   "params": [

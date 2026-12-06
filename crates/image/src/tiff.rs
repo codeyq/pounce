@@ -15,46 +15,52 @@ const MOST_PIECES: u64 = 1 << 20;
 /// Reads file bytes; false when they are not there.
 pub type Read<'a> = dyn FnMut(u64, &mut [u8]) -> bool + 'a;
 
-struct File<'a> {
-    len: u64,
-    read: &'a mut Read<'a>,
-    big: bool,
+pub(crate) struct File<'a> {
+    pub len: u64,
+    pub read: &'a mut Read<'a>,
+    pub big: bool,
+    /// Where its places are counted from.
+    pub base: u64,
 }
 impl File<'_> {
-    fn bytes<const N: usize>(&mut self, at: u64) -> Option<[u8; N]> {
+    pub fn bytes<const N: usize>(&mut self, at: u64) -> Option<[u8; N]> {
         let mut b = [0; N];
         (at.checked_add(N as u64)? <= self.len && (self.read)(at, &mut b)).then_some(b)
     }
-    fn u16(&mut self, at: u64) -> Option<u16> {
+    pub fn u16(&mut self, at: u64) -> Option<u16> {
         let b = self.bytes::<2>(at)?;
         Some(if self.big { u16::from_be_bytes(b) } else { u16::from_le_bytes(b) })
     }
-    fn u32(&mut self, at: u64) -> Option<u32> {
+    pub fn u32(&mut self, at: u64) -> Option<u32> {
         let b = self.bytes::<4>(at)?;
         Some(if self.big { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) })
     }
+    /// Eight bytes, the highest first.
+    pub fn long(&mut self, at: u64) -> Option<u64> {
+        self.bytes::<8>(at).map(u64::from_be_bytes)
+    }
     /// The i-th number of an entry.
-    fn number(&mut self, e: &Entry, i: u64) -> Option<u64> {
+    pub fn number(&mut self, e: &Entry, i: u64) -> Option<u64> {
         let size = match e.kind {
             3 => 2,
             4 | 13 => 4,
             _ => return None,
         };
-        let at = if e.count.checked_mul(size)? <= 4 { e.at } else { self.u32(e.at)? as u64 };
+        let at = if e.count.checked_mul(size)? <= 4 { e.at } else { self.base.checked_add(self.u32(e.at)? as u64)? };
         let at = at.checked_add(i.checked_mul(size)?)?;
         if size == 2 { self.u16(at).map(u64::from) } else { self.u32(at).map(u64::from) }
     }
 }
 /// `at`: where the value, or the place of the values, is.
-struct Entry {
-    tag: u16,
-    kind: u16,
-    count: u64,
-    at: u64,
+pub(crate) struct Entry {
+    pub tag: u16,
+    pub kind: u16,
+    pub count: u64,
+    pub at: u64,
 }
 /// An error in words when the file is not whole, or no such file at all. Formats that keep their picture outside of strips and tiles pass.
 pub fn intact(len: u64, read: &mut Read) -> Result<(), String> {
-    let mut f = File { len, read, big: false };
+    let mut f = File { len, read, big: false, base: 0 };
     let head = f.bytes::<4>(0).ok_or("the file ends in its header")?;
     f.big = match &head {
         b"II\x2a\0" | b"IIU\0" | b"IIRO" | b"IIRS" => false,

@@ -2,9 +2,10 @@
 //! picture, or pictures lie at even distances. What is measured is what is seen of a clip at one moment: its picture moved, sized, turned and
 //! cropped as the renderer does it (`pn_render::geometry`), of a title the letters and their box, of a shape or another composition what it draws. What is turned is
 //! measured by its outline, not by the corners of the box around it. A picture that is smaller, moved or turned inside of its own frame (input sizing) is measured as far as
-//! that frame shows it; values that follow a formula count as what comes out of it.
-//! Only the position changes; with keyframes it
-//! gets one at that moment.
+//! that frame shows it; values that follow a formula count as what comes out of it. Lens Distortion (Inspector) and Corner Pin count as well, and what other effects bend
+//! (Lens Distortion, Warp, Pin Warp, Curve Warp, Camera Shake) is drawn and looked at.
+//! Only the position changes; with keyframes it gets one at that moment. Of a picture that Corner Pin has put somewhere its four corners move: where it
+//! was before says nothing about where it is seen.
 use super::*;
 use pn_model::schemas::cv;
 use pn_render::titles;
@@ -20,6 +21,14 @@ pub(crate) fn seen(app: &App, p: &Project, seq: &Sequence, c: &Clip, t: Time) ->
     let lt = c.local_time(t);
     ensure!(!c.video.b(s, cv::CROP_STAYS, lt), "{} '{}': its crop stays in the frame (crop stays=true), so what is seen of it does not move with its position: set stays=false first", cid(c.id), c.name);
     let (w, h) = (seq.width.max(1), seq.height.max(1));
+    if warped(c) {
+        let mut alone = Clip { grade: None, head: None, tail: None, fade_in: Time::ZERO, fade_out: Time::ZERO, enabled: true, link: 0, ..c.clone() };
+        alone.fx.retain(|f| f.enabled && bends(f));
+        ["opacity", "blend"].into_iter().for_each(|k| alone.video.reset(k));
+        GLOWS.into_iter().for_each(|id| alone.gen_params.reset(id));
+        let (i, k) = by_itself(app, seq, alone, t, true)?;
+        return bulk(&i, k as f64).with_context(|| format!("{} '{}' is out of the frame, or its effects show nothing of it: there is nothing to align", cid(c.id), c.name));
+    }
     if c.kind == ClipKind::Title {
         let b = titles::measure(seq, c, t, w, h);
         ensure!(b.ink.w > 0.0 && b.ink.h > 0.0, "{} '{}' has no text: nothing is drawn to align", cid(c.id), c.name);
@@ -34,11 +43,11 @@ pub(crate) fn seen(app: &App, p: &Project, seq: &Sequence, c: &Clip, t: Time) ->
         // (letters that reach beyond the frame are drawn as far as it)
         if (!upright(&m) || sized.as_ref().is_some_and(|x| !upright(x))) && uv[0] >= 0.0 && uv[1] >= 0.0 && uv[2] <= 1.0 && uv[3] <= 1.0 {
             let mut still = c.clone();
-            ["shadow", "glow", "anim_in", "anim_out", "anim_hold", "roll", "stroke_width", "stroke2_width", "stroke3_width"].into_iter().for_each(|id| still.gen_params.reset(id));
+            GLOWS.into_iter().for_each(|id| still.gen_params.reset(id));
             let edge = drawn(app, seq, &still, t, WHOLE, true)?;
-            return Ok(through(&m, &framed(sized.as_ref(), edge, WHOLE, c)?));
+            return around(seq, c, lt, through(&m, &bent(c, lt, seq, (w as f64, h as f64), framed(sized.as_ref(), edge, WHOLE, c)?, sized.is_some())?));
         }
-        return Ok(through(&m, &framed(sized.as_ref(), corners(uv), WHOLE, c)?));
+        return around(seq, c, lt, through(&m, &bent(c, lt, seq, (w as f64, h as f64), framed(sized.as_ref(), corners(uv), WHOLE, c)?, true)?));
     }
     let (sw, sh) = match c.kind {
         ClipKind::Media => {
@@ -65,7 +74,72 @@ pub(crate) fn seen(app: &App, p: &Project, seq: &Sequence, c: &Clip, t: Time) ->
         _ => corners(all),
     };
     ensure!(!edge.is_empty(), "{} '{}' is cropped away: nothing of it is seen to align", cid(c.id), c.name);
-    Ok(through(&m, &framed(sized.as_ref(), edge, part, c)?))
+    let straight = sized.is_some() || c.kind != ClipKind::Comp;
+    around(seq, c, lt, through(&m, &bent(c, lt, seq, (sw, sh), framed(sized.as_ref(), edge, part, c)?, straight)?))
+}
+/// What a title has around its letters and what moves them: none of it is the letters.
+const GLOWS: [&str; 9] = ["shadow", "glow", "anim_in", "anim_out", "anim_hold", "roll", "stroke_width", "stroke2_width", "stroke3_width"];
+/// An effect that puts parts of a picture elsewhere.
+fn bends(f: &Effect) -> bool {
+    schemas::video_fx(&f.kind).is_some_and(|s| s.category == "distort")
+}
+/// One that no straight lines describe, as they do Corner Pin.
+fn warped(c: &Clip) -> bool {
+    c.fx.iter().any(|f| f.enabled && f.kind != "corner_pin" && bends(f))
+}
+/// Places of a picture where Lens Distortion (Inspector) shows them. `straight`: they are the corners of an outline, whose sides are bent.
+fn bent(c: &Clip, lt: Time, seq: &Sequence, of: (f64, f64), edge: Vec<[f64; 2]>, straight: bool) -> Result<Vec<[f64; 2]>> {
+    let k = c.video.f(schemas::clip_video(), cv::DISTORT, lt) as f64;
+    if k == 0.0 {
+        return Ok(edge);
+    }
+    // (as `layer.metal` has it: a place shows what lies at its own distance from the middle over 1 - k r²; half a diagonal is 1)
+    let k = if k > 0.0 { k * 0.5 } else { k };
+    let g = pn_render::geometry(c, lt, of.0, of.1, seq, seq.width.max(1), seq.height.max(1));
+    let x = g.size.0 / g.size.1;
+    let half = (x * x + 1.0).sqrt() / 2.0;
+    const STEPS: usize = 64;
+    let n = edge.len();
+    let along = |i: usize, j: usize| {
+        let (a, b, f) = (edge[i], edge[(i + 1) % n], j as f64 / STEPS as f64);
+        [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
+    };
+    let all: Vec<[f64; 2]> = if straight { (0..n).flat_map(|i| (0..STEPS).map(move |j| (i, j))).map(|(i, j)| along(i, j)).collect() } else { edge.clone() };
+    all.into_iter()
+        .map(|p| {
+            let s = ((p[0] - 0.5) * x).hypot(p[1] - 0.5) / half;
+            // r = s (1 - k r²): the place that is nearer to the middle
+            let d = 1.0 + 4.0 * k * s * s;
+            ensure!(d >= 0.0, "{} '{}': its Lens Distortion draws it out without an end, so it has no edge to align: take less of it", cid(c.id), c.name);
+            let by = if s < 1e-9 { 1.0 } else { 2.0 / (1.0 + d.sqrt()) };
+            Ok([0.5 + (p[0] - 0.5) * by, 0.5 + (p[1] - 0.5) * by])
+        })
+        .collect()
+}
+const CORNERS: [&str; 4] = ["top_left", "top_right", "bottom_left", "bottom_right"];
+/// The last Corner Pin of a clip that puts it somewhere else.
+fn pin(c: &Clip, lt: Time) -> Option<usize> {
+    c.fx.iter().rposition(|f| f.enabled && f.kind == "corner_pin" && pn_render::fx::pinned(f, lt).is_none_or(|m| m.0.iter().zip(pn_color::Mat3::diag(1.0, 1.0, 1.0).0).any(|(a, b)| (a - b).abs() > 1e-9)))
+}
+/// The box in the frame around places of it, with what Corner Pin does to the frame.
+fn around(seq: &Sequence, c: &Clip, lt: Time, mut at: Vec<[f64; 2]>) -> Result<[f64; 4]> {
+    if pin(c, lt).is_some() {
+        let (w, h) = (seq.width.max(1) as f64, seq.height.max(1) as f64);
+        let mut v = hull(at.iter().map(|p| [p[0] / w, p[1] / h]).collect());
+        for f in c.fx.iter().filter(|f| f.enabled && f.kind == "corner_pin") {
+            // (it takes what the frame shows)
+            v = cut(v, WHOLE);
+            let m = pn_render::fx::pinned(f, lt);
+            ensure!(!v.is_empty() && m.is_some(), "{} '{}': its Corner Pin shows nothing of it, so there is nothing to align", cid(c.id), c.name);
+            let m = m.unwrap_or(pn_color::Mat3::diag(1.0, 1.0, 1.0));
+            v.iter_mut().for_each(|p| {
+                let q = m.apply([p[0], p[1], 1.0]);
+                *p = [q[0] / q[2], q[1] / q[2]]
+            })
+        }
+        at = v.iter().map(|p| [p[0] * w, p[1] * h]).collect()
+    }
+    Ok(at.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]))
 }
 const WHOLE: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
 /// Places of a picture where its input sizing takes them in its frame, as far as `part` of that frame shows them.
@@ -133,12 +207,7 @@ fn corners(uv: [f64; 4]) -> Vec<[f64; 2]> {
 fn drawn(app: &App, seq: &Sequence, c: &Clip, t: Time, part: [f64; 4], fine: bool) -> Result<Vec<[f64; 2]>> {
     // the clip by itself, as it comes out of its composition
     let alone = Clip { video: Default::default(), fx: vec![], grade: None, stabilization: None, head: None, tail: None, fade_in: Time::ZERO, fade_out: Time::ZERO, enabled: true, link: 0, ..c.clone() };
-    let mut q = Sequence { video: vec![], audio: vec![], subs: vec![], grade: None, sizing: Default::default(), fx: vec![], ..seq.clone() };
-    q.video.push(Arc::new(Track { id: 1, clips: vec![Arc::new(alone)], ..Default::default() }));
-    let (w, h) = (seq.width.max(1), seq.height.max(1));
-    let k = if fine { (4096 / w.max(h)).clamp(1, 4) } else { 1 };
-    let o = pn_render::RenderOpts { raw: true, transparent: true, unfinished: true, hide_subtitles: true, only: Some(c.id), ..pn_render::RenderOpts::new(w * k, h * k) };
-    let i = pn_gpu::autorelease(|| app.engine.render_frame(&Arc::new(q), t, &o))?;
+    let (i, _) = by_itself(app, seq, alone, t, fine)?;
     let (w, h) = (i.w as usize, i.h as usize);
     let most = i.px.iter().take(w * h).fold(0f32, |m, c| m.max(c[3]));
     ensure!(most > 1e-3, "nothing is seen of {} '{}' at {}: its composition draws nothing there", cid(c.id), c.name, tc(seq, t));
@@ -164,13 +233,46 @@ fn drawn(app: &App, seq: &Sequence, c: &Clip, t: Time, part: [f64; 4], fine: boo
     }
     Ok(out)
 }
-/// The box in the frame around places of a layer.
-fn through(m: &pn_color::Mat3, at: &[[f64; 2]]) -> [f64; 4] {
-    at.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| {
+/// A clip with nothing beside it, drawn with what it covers, and how many times as large as the frame.
+fn by_itself(app: &App, seq: &Sequence, c: Clip, t: Time, fine: bool) -> Result<(pn_media::Image, u32)> {
+    let id = c.id;
+    let mut q = Sequence { video: vec![], audio: vec![], subs: vec![], grade: None, sizing: Default::default(), fx: vec![], ..seq.clone() };
+    q.video.push(Arc::new(Track { id: 1, clips: vec![Arc::new(c)], ..Default::default() }));
+    let (w, h) = (seq.width.max(1), seq.height.max(1));
+    let k = if fine { (4096 / w.max(h)).clamp(1, 4) } else { 1 };
+    let o = pn_render::RenderOpts { raw: true, transparent: true, unfinished: true, hide_subtitles: true, only: Some(id), ..pn_render::RenderOpts::new(w * k, h * k) };
+    Ok((pn_gpu::autorelease(|| app.engine.render_frame(&Arc::new(q), t, &o))?, k))
+}
+/// Where most of a picture lies that effects have bent, in pixels of the frame: specks and threads that lie beside it (a surface that is folded over) are none of it.
+fn bulk(i: &pn_media::Image, k: f64) -> Option<[f64; 4]> {
+    const N: usize = 5;
+    let (w, h) = (i.w as usize, i.h as usize);
+    // how many of a square are covered: sums over all that is above and to the left
+    let mut sum = vec![0u32; (w + 1) * (h + 1)];
+    for y in 0..h {
+        let mut row = 0;
+        for x in 0..w {
+            row += (i.px[y * w + x][3] > 0.5) as u32;
+            sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row
+        }
+    }
+    let full = |x: usize, y: usize| sum[(y + N) * (w + 1) + x + N] + sum[y * (w + 1) + x] - sum[(y + N) * (w + 1) + x] - sum[y * (w + 1) + x + N] == (N * N) as u32;
+    let mut b: Option<[usize; 4]> = None;
+    for y in 0..(h + 1).saturating_sub(N) {
+        for x in (0..(w + 1).saturating_sub(N)).filter(|x| full(*x, y)) {
+            let c = b.get_or_insert([x, y, x + N, y + N]);
+            *c = [c[0].min(x), c[1].min(y), c[2].max(x + N), c[3].max(y + N)]
+        }
+    }
+    b.map(|b| b.map(|v| v as f64 / k))
+}
+/// Places of a layer in the frame, in pixels of it.
+fn through(m: &pn_color::Mat3, at: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let to = |p: &[f64; 2]| {
         let q = m.apply([p[0], p[1], 1.0]);
-        let (x, y) = (q[0] / q[2], q[1] / q[2]);
-        [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
-    })
+        [q[0] / q[2], q[1] / q[2]]
+    };
+    at.iter().map(to).collect()
 }
 /// Where an anchor lies on a box, and on which axis.
 fn on(b: &[f64; 4], anchor: &str) -> (usize, f64) {
@@ -214,6 +316,52 @@ fn by_formula(app: &App, p: &mut Project, seq: Id, id: Id, t: Time, boxes: &[(Id
     let name = p.seq(seq).and_then(|s| s.clip(id)).map(|c| c.name.clone()).unwrap_or_default();
     bail!("{} '{name}': its position follows a formula that does not let it be moved there: change the formula, or take it away first", cid(id))
 }
+/// How near an edge has to come, in pixels, and what is tried for it.
+const NEAR: f64 = 0.3;
+const TRIES: usize = 12;
+/// A picture that is bent where it lies is another one when it is moved: it is moved until what is seen of it is where it should be. What does not come there (a lens that
+/// draws the edge of the frame inwards leaves nothing beyond it) goes as near as it can, and it is said.
+#[allow(clippy::too_many_arguments)]
+fn by_look(app: &App, p: &mut Project, seq: Id, id: Id, t: Time, (anchor, goal): (&str, f64), d: [f64; 2], put: &mut dyn FnMut(&mut Project, [f64; 2]) -> Result<()>) -> Result<([f64; 2], [f64; 4])> {
+    let axis = matches!(anchor, "top" | "middle" | "bottom") as usize;
+    let moved = |by: f64| if axis == 0 { [by, 0.0] } else { [0.0, by] };
+    // where it is seen when it is moved by so much; an error: nowhere
+    let mut lies = |p: &mut Project, by: f64| -> Result<[f64; 4]> {
+        put(p, moved(by))?;
+        let s = p.seq(seq).context("timeline")?.clone();
+        let c = s.clip(id).context("clip")?;
+        seen(app, p, &s, c, t.clamp(c.start, (c.end() - Time(1)).max(c.start)))
+    };
+    let off = |b: [f64; 4]| goal - on(&b, anchor).1;
+    let first = off(lies(p, 0.0)?);
+    // the best so far: (moved by, how far it is from where it should be)
+    let (mut best, mut speed, mut step) = ((0.0, first), 1.0, d[axis]);
+    for _ in 0..TRIES {
+        if best.1.abs() < NEAR {
+            break;
+        }
+        let by = best.0 + step;
+        match lies(p, by).map(off) {
+            Ok(rest) if rest.abs() < best.1.abs() - 0.05 => {
+                // (how far what is seen goes with the picture)
+                speed = ((best.1 - rest) / step).clamp(0.2, 4.0);
+                best = (by, rest);
+                step = rest / speed
+            }
+            // too far, or it comes no nearer
+            _ => step /= 2.0,
+        }
+        if step.abs() < 0.05 {
+            break;
+        }
+    }
+    let b = lies(p, best.0)?;
+    if best.1.abs() > 1.0 {
+        let name = p.seq(seq).and_then(|s| s.clip(id)).map(|c| c.name.clone()).unwrap_or_default();
+        crate::value::warn(format!("{} '{name}': its effects bend it where it lies, and it comes no nearer than {:.0} pixels", cid(id), best.1.abs()))
+    }
+    Ok((moved(best.0), b))
+}
 pub(super) fn run(app: &App, a: &Args, seq: &Sequence) -> Result<Out> {
     let op = a.op();
     let p = app.project();
@@ -233,6 +381,9 @@ pub(super) fn run(app: &App, a: &Args, seq: &Sequence) -> Result<Out> {
         ensure!(tr.kind == TrackKind::Video, "{} '{}' is sound: only pictures lie in the frame", cid(*id), c.name);
         if c.video.animated("position") {
             ensure!(c.contains(t), "the position of {} has keyframes: give at, a time inside of it ({} to {}), where it gets one", cid(*id), tc(seq, c.start), tc(seq, c.end()));
+        }
+        if let Some(i) = pin(c, c.local_time(when(c))).filter(|i| CORNERS.iter().any(|k| c.fx[*i].params.animated(k))) {
+            ensure!(c.contains(t), "the Corner Pin of {} (fx:{}) has keyframes: give at, a time inside of it ({} to {}), where it gets one", cid(*id), c.fx[i].id, tc(seq, c.start), tc(seq, c.end()));
         }
         boxes.push((*id, seen(app, &p, seq, c, when(c))?));
     }
@@ -259,6 +410,7 @@ pub(super) fn run(app: &App, a: &Args, seq: &Sequence) -> Result<Out> {
     };
     // how far each moves
     let mut by: Vec<(Id, [f64; 2])> = vec![];
+    let mut goals: std::collections::HashMap<Id, (&str, f64)> = Default::default();
     if op == "align_frame" {
         let anchor = a.need("anchor")?;
         ensure!(ANCHORS.contains(&anchor), "anchor: {anchor} is none of {}", ANCHORS.join(", "));
@@ -269,6 +421,7 @@ pub(super) fn run(app: &App, a: &Args, seq: &Sequence) -> Result<Out> {
             }
             let mut d = [0.0; 2];
             d[axis] = goal - on(b, anchor).1;
+            goals.insert(*id, (anchor, goal));
             by.push((*id, d));
         }
     } else {
@@ -309,11 +462,13 @@ pub(super) fn run(app: &App, a: &Args, seq: &Sequence) -> Result<Out> {
         for (k, i) in order.iter().enumerate() {
             let mut d = [0.0; 2];
             d[axis] = starts[k] - boxes[*i].1[axis];
+            goals.insert(boxes[*i].0, (["left", "top"][axis], starts[k]));
             by.push((boxes[*i].0, d));
         }
     }
     let label = if op == "align_frame" { "Align in the frame" } else { "Distribute in the frame" };
     let sc = schemas::clip_video();
+    let mut landed: std::collections::HashMap<Id, ([f64; 2], [f64; 4])> = Default::default();
     let (_, info) = app.mutate(a, label, |p| {
         for (id, d) in &by {
             if d[0].abs() < 1e-9 && d[1].abs() < 1e-9 {
@@ -323,11 +478,25 @@ pub(super) fn run(app: &App, a: &Args, seq: &Sequence) -> Result<Out> {
             let key = c.video.animated("position").then(|| c.local_time(t));
             let lt = key.unwrap_or(c.local_time(when(c)));
             let v = c.video.get(sc, cv::POSITION, lt);
-            let linked = pn_model::links::linked(c);
+            let (linked, bent) = (pn_model::links::linked(c), warped(c));
+            let pinned = pin(c, c.local_time(when(c))).map(|i| (i, c.local_time(when(c)), c.fx[i].params.clone()));
             let mut put = |p: &mut Project, by: [f64; 2]| {
+                if let Some((i, at, was)) = &pinned {
+                    let s = schemas::video_fx("corner_pin").context("corner_pin")?;
+                    let now = &mut p.clip_mut(seq.id, *id)?.fx[*i].params;
+                    for k in CORNERS {
+                        let v = was.value(s, k, *at);
+                        now.set(s, k, [v[0] + (by[0] / fw) as f32, v[1] + (by[1] / fh) as f32, v[2], v[3]], was.animated(k).then_some(*at)).with_context(|| format!("{}: {k} of its Corner Pin", cid(*id)))?
+                    }
+                    return Ok(());
+                }
                 let x = [(v[0] as f64 + by[0]) as f32, (v[1] as f64 + by[1]) as f32, v[2], v[3]];
                 p.clip_mut(seq.id, *id)?.video.set(sc, "position", x, key).with_context(|| format!("{}: the position {:.1}, {:.1} px", cid(*id), x[0], x[1]))
             };
+            if bent {
+                landed.insert(*id, by_look(app, p, seq.id, *id, t, goals[id], *d, &mut put)?);
+                continue;
+            }
             put(p, *d)?;
             if linked {
                 by_formula(app, p, seq.id, *id, t, &boxes, *d, &mut put)?
@@ -339,7 +508,8 @@ pub(super) fn run(app: &App, a: &Args, seq: &Sequence) -> Result<Out> {
         .iter()
         .map(|(id, d)| {
             let b = boxes.iter().find(|x| x.0 == *id).map_or([0.0; 4], |x| x.1);
-            json!({"clip": cid(*id), "before": round(b), "box": round([b[0] + d[0], b[1] + d[1], b[2] + d[0], b[3] + d[1]]), "moved_px": [r3(d[0]), r3(d[1])]})
+            let (d, now) = landed.get(id).copied().unwrap_or((*d, [b[0] + d[0], b[1] + d[1], b[2] + d[0], b[3] + d[1]]));
+            json!({"clip": cid(*id), "before": round(b), "box": round(now), "moved_px": [r3(d[0]), r3(d[1])]})
         })
         .collect();
     let mut o = json!({"clips": rows, "reference": other.map_or(reference.clone(), cid), "area": round(area), "at": tc(seq, t)});

@@ -1232,6 +1232,7 @@ const NAMES: &[&str] = &[
 ];
 /// (tool, argument, why it is in no call here). "*": every argument of the tool.
 const ELSEWHERE: &[(&str, &str, &str)] = &[
+    ("model", "id", "a network of this Mac: b_models.rs a_package_is_installed_used_and_missed"),
     ("openfx", "id", "a plug-in of OpenFX, built by the tests of its own: b_ofx.rs what_cannot_be_is_said"),
     ("openfx", "fx", "an effect of a plug-in of OpenFX, built by the tests of its own: b_ofx.rs what_cannot_be_is_said"),
     ("media_sync", "at", "a moment where nothing lies has no angles: b_edit what_was_recorded_at_a_moment_is_an_angle"),
@@ -1251,6 +1252,8 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
     ("audio_monitor", "reference", "a level"),
     ("audio_monitor", "to", "a choice of sides"),
     ("audio_monitor", "source", "a bus of the open timeline: room.rs in pn-views"),
+    ("audio_bus", "media", "of a file with beds and objects: b_mix.rs"),
+    ("audio_bus", "from", "a range of a programme: b_mix.rs"),
     ("audio_record", "from", "a range of a layer, which has to be one: b_sound_layers.rs"),
     ("audio_record", "to", "a range of a layer, which has to be one: b_sound_layers.rs"),
     ("grade_node", "fx", "a kind of effect"),
@@ -1288,9 +1291,16 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
     ("transition", "media", "of the loaders of a template: b_comp_template.rs"),
     ("capture", "to", "a choice"),
     ("capture", "at", "recording is off in a test until the person begins it: b_capture.rs"),
+    ("capture", "source", "a camera that is not there: live_grading.rs `a_snapshot_is_the_live_grade`"),
     ("audio_record", "group", "a choke group of the sampler, a number: b_midi.rs"),
     ("device", "source", "a choice"),
     ("photo", "from", "a photo of an album: photo_library.rs"),
+    ("photo", "to", "a photo or a set, which has to be one; a folder: photo_choose.rs"),
+    ("photo", "node", "a colour of a photo: photo_develop.rs"),
+    ("deliver", "job", "a job that is rendered: b_masters.rs a_platform_gets_nothing_and_the_person_has_everything_in_hand"),
+    ("deliver", "id", "a job that waits for other Macs: b_masters.rs what_another_mac_does_not_do"),
+    ("deliver", "to", "the file that is written: b_masters.rs"),
+    ("deliver", "window", "the days of a key: b_masters.rs"),
 ];
 /// Of commands that were made beside the sweep: not in it yet, with the branch that they are from. This list only gets shorter.
 const NOT_YET: &[(&str, &str, &str)] = &[
@@ -1345,12 +1355,12 @@ fn changes(s: &Stage) -> Vec<(&'static str, Value)> {
 /// answered; each has tests of its own with it.
 const WITH_FOOTAGE: &[&str] = &[
     "assemble", "conform", "diff", "interchange", "lens", "media_analyze", "media_location", "media_manage", "media_proxy", "media_relink", "media_sync", "media_text", "motion_track", "privacy", "project_check", "project_package", "vfx",
-    "immersive", "recipe", "render_in_place", "shared_bin", "stabilize", "timeline_backup", "transcribe", "variant", "macro", "audio_units", "openfx", "audio_monitor", "media_release", "still_export", "bin_file", "audio_record",
+    "immersive", "recipe", "render_in_place", "shared_bin", "stabilize", "timeline_backup", "transcribe", "variant", "macro", "audio_units", "openfx", "model", "audio_monitor", "media_release", "still_export", "bin_file", "audio_record",
 ];
 /// Tools that change no project, or work outside of the history.
 const NO_STEP: &[&str] = &[
     "assistants", "cache", "collab", "diagnostics", "frame_save", "help", "history", "library", "light_report", "media_import", "media_ingest", "media_transcode", "playback", "prefs", "project", "project_manager",
-    "project_template", "report", "tasks", "ui_control", "device", "hook", "script", "remote", "capture",
+    "project_template", "report", "tasks", "ui_control", "device", "hook", "script", "remote", "capture", "deliver",
 ];
 /// What a call writes goes into a folder that is empty.
 fn apart(s: &Stage, a: &Value) -> Value {

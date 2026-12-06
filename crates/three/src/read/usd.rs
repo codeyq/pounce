@@ -49,11 +49,55 @@ pub struct Prop {
     /// Of an in-between shape: where it is whole.
     pub weight: Option<f64>,
 }
+/// A variant, held beside the prim that it is of until the stage is composed; its name is `{set=choice}`, as OpenUSD writes the path of one.
+pub const HELD: u8 = 3;
+pub fn held_name(set: &str, choice: &str) -> String {
+    format!("{{{set}={choice}}}")
+}
+/// The set and the choice of a variant that is held.
+fn of_held(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix('{')?.strip_suffix('}')?.split_once('=')
+}
+/// A variant that is chosen by whoever draws a file: of the set of a prim (its path; empty: of every prim that has such a set).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Choice {
+    pub prim: String,
+    pub set: String,
+    pub choice: String,
+}
+impl Choice {
+    /// Choices as they are written: `/Chair{color=red}`, or `{color=red}` of every prim, apart by spaces, commas or lines.
+    pub fn list(text: &str) -> Result<Vec<Choice>> {
+        let mut out: Vec<Choice> = vec![];
+        let mut rest = text.trim_start_matches(|c: char| c.is_whitespace() || c == ',' || c == ';');
+        while !rest.is_empty() {
+            ensure!(out.len() < 256, "more than 256 variants are chosen");
+            let open = rest.find('{').with_context(|| format!("'{rest}' is no choice of a variant: /Prim{{set=choice}} or {{set=choice}}"))?;
+            let close = rest[open..].find('}').map(|k| k + open).with_context(|| format!("'{rest}' does not end with }}"))?;
+            let prim = rest[..open].trim().to_string();
+            ensure!(prim.is_empty() || (prim.starts_with('/') && !prim.contains(char::is_whitespace)), "'{prim}' is no path of a prim: it begins with /");
+            let (set, choice) = rest[open + 1..close].split_once('=').with_context(|| format!("'{}' has no '=': {{set=choice}}", &rest[open..=close]))?;
+            let (set, choice) = (set.trim(), choice.trim());
+            ensure!(!set.is_empty(), "a choice of a variant without its set");
+            let c = Choice { prim: prim.trim_end_matches('/').to_string(), set: set.into(), choice: choice.into() };
+            // (the last of the same set of the same prim counts; none: the file's own)
+            out.retain(|x| x.prim != c.prim || x.set != c.set);
+            if !c.choice.is_empty() {
+                out.push(c)
+            }
+            rest = rest[close + 1..].trim_start_matches(|c: char| c.is_whitespace() || c == ',' || c == ';');
+        }
+        Ok(out)
+    }
+    pub fn text(list: &[Choice]) -> String {
+        list.iter().map(|c| format!("{}{}", c.prim, held_name(&c.set, &c.choice))).collect::<Vec<_>>().join(" ")
+    }
+}
 #[derive(Clone, Debug, Default)]
 pub struct Prim {
     pub name: String,
     pub ty: String,
-    /// 0: defined, 1: over, 2: class.
+    /// 0: defined, 1: over, 2: class, `HELD`: a variant.
     pub spec: u8,
     pub parent: Option<usize>,
     pub props: HashMap<String, Prop>,
@@ -69,6 +113,8 @@ pub struct Stage {
     pub count: usize,
     /// Other files that it was composed of.
     pub files: Vec<PathBuf>,
+    /// Sets of variants of the prims of the scene, once it is composed.
+    pub sets: Vec<Variants>,
 }
 impl Stage {
     pub fn new() -> Stage {
@@ -377,28 +423,19 @@ impl Text<'_> {
             }
             "variantSet" => {
                 let set = self.string()?;
-                // what is chosen of it
-                let chosen = self.s.prims[prim].meta.get("variants").map(Val::texts).unwrap_or_default();
-                let chosen = chosen.chunks_exact(2).find(|c| c[0] == set).map(|c| c[1].clone());
-                if chosen.is_none() {
-                    self.note("a set of variants of which none is chosen is left out")
-                }
                 self.need(b'=')?;
-                // each with a body of its own: the one that is chosen as what is said weaker than the prim itself, the others into nothing
+                // each with a body of its own, kept beside the prim: which one is said when the stage is composed (`choose`)
                 self.need(b'{')?;
                 while !self.eat(b'}') {
                     ensure!(self.at < self.b.len(), "variants do not end");
                     let name = self.string()?;
-                    self.meta()?;
-                    let keep = (self.s.prims.len(), self.s.prims[0].children.len());
-                    let hid = self.s.add(0, Prim { spec: 2, ..Default::default() })?;
-                    self.body(hid)?;
-                    let own = (chosen.as_deref() == Some(name.as_str())).then(|| subtree(&self.s, hid));
-                    self.s.prims.truncate(keep.0);
-                    self.s.prims[0].children.truncate(keep.1);
-                    if let Some(v) = own {
-                        graft(&mut self.s, &v, 0, prim, 0)?
-                    }
+                    let meta = self.meta()?;
+                    let n = held_name(&set, &name);
+                    let held = match self.s.prims[prim].children.iter().copied().find(|c| self.s.prims[*c].name == n) {
+                        Some(h) => h,
+                        None => self.s.add(prim, Prim { name: n, spec: HELD, meta, ..Default::default() })?,
+                    };
+                    self.body(held)?;
                 }
                 return Ok(());
             }
@@ -484,11 +521,6 @@ impl Text<'_> {
         }
         Ok(())
     }
-    fn note(&mut self, s: &str) {
-        if !self.s.notes.iter().any(|n| n == s) {
-            self.s.notes.push(s.into())
-        }
-    }
 }
 /// A copy of a prim and what lies in it, as the root of a stage of its own.
 fn subtree(s: &Stage, i: usize) -> Stage {
@@ -511,7 +543,41 @@ fn graft(s: &mut Stage, src: &Stage, from: usize, to: usize, deep: usize) -> Res
         s.prims[to].props.entry(k.clone()).or_insert_with(|| v.clone());
     }
     for (k, v) in &x.meta {
-        s.prims[to].meta.entry(k.clone()).or_insert_with(|| v.clone());
+        if k.ends_with(".times") {
+            continue;
+        }
+        let times = format!("{k}.times");
+        let mut theirs = x.meta.get(&times).map_or(vec![], |v| v.nums().to_vec());
+        let here = &mut s.prims[to].meta;
+        match (k.as_str(), here.get(k).cloned()) {
+            (_, None) => {
+                here.insert(k.clone(), v.clone());
+                if !theirs.is_empty() {
+                    here.insert(times, Val::Nums(theirs));
+                }
+            }
+            // the choices of sets that the stronger one does not choose
+            ("variants", Some(own)) => {
+                let mut t = own.texts();
+                for c in v.texts().chunks_exact(2) {
+                    if !t.chunks_exact(2).any(|o| o[0] == c[0]) {
+                        t.extend([c[0].clone(), c[1].clone()])
+                    }
+                }
+                here.insert(k.clone(), Val::Texts(t));
+            }
+            // arcs after its own, and their times (a pair of each; nothing is no offset and no scale)
+            ("references" | "payload" | "inherits" | "specializes", Some(own)) => {
+                let (mine, other) = (own.texts(), v.texts());
+                let mut m = here.get(&times).map_or(vec![], |v| v.nums().to_vec());
+                m.resize(mine.len(), 0.0);
+                theirs.resize(other.len(), 0.0);
+                m.extend(theirs);
+                here.insert(k.clone(), Val::Texts(mine.into_iter().chain(other).collect()));
+                here.insert(times, Val::Nums(m));
+            }
+            _ => {}
+        }
     }
     if s.prims[to].ty.is_empty() {
         s.prims[to].ty = x.ty.clone()
@@ -562,6 +628,10 @@ fn stored(b: &[u8]) -> Result<Vec<(String, std::ops::Range<usize>)>> {
     Ok(out)
 }
 pub fn read(b: &[u8], dir: Option<&Path>) -> Result<Asset> {
+    read_chosen(b, dir, &[])
+}
+/// The same with variants that whoever draws it chose.
+pub fn read_chosen(b: &[u8], dir: Option<&Path>, pick: &[Choice]) -> Result<Asset> {
     if b.starts_with(b"PK\x03\x04") {
         let files = stored(b)?;
         let first = files.iter().find(|f| [".usda", ".usdc", ".usd"].iter().any(|e| f.0.to_ascii_lowercase().ends_with(e))).context("there is no USD file in it")?;
@@ -571,7 +641,7 @@ pub fn read(b: &[u8], dir: Option<&Path>) -> Result<Asset> {
             let last = n.rsplit('/').next().unwrap_or("").to_string();
             files.iter().find(|f| f.0 == n).or_else(|| files.iter().find(|f| f.0.rsplit('/').next() == Some(&last))).map(|f| b[f.1.clone()].to_vec())
         };
-        compose(&mut s, &|n| get(n).map(|b| (b, None)), 0, &mut HashMap::new())?;
+        compose(&mut s, &|n| get(n).map(|b| (b, None)), 0, &mut HashMap::new(), Some(pick))?;
         return build(s, &|n| get(n).map(|b| Source::Bytes(Arc::new(b))));
     }
     let mut s = stage(b)?;
@@ -579,7 +649,7 @@ pub fn read(b: &[u8], dir: Option<&Path>) -> Result<Asset> {
         let p = beside(dir, n.trim_start_matches("./"))?;
         Some((pn_base::bounded::read(&p, BYTES).ok()?, Some(p)))
     };
-    compose(&mut s, &open, 0, &mut HashMap::new())?;
+    compose(&mut s, &open, 0, &mut HashMap::new(), Some(pick))?;
     build(s, &|n| beside(dir, n.trim_start_matches("./")).map(Source::File))
 }
 /// Where the files of layers are, by the names that others give them: their bytes and their place.
@@ -587,7 +657,8 @@ type Open<'a> = &'a dyn Fn(&str) -> Option<(Vec<u8>, Option<PathBuf>)>;
 /// Files of layers that one is composed of.
 const LAYERS: usize = 64;
 /// Layers below a stage, and the arcs of its prims, as weaker opinions.
-fn compose(s: &mut Stage, open: Open, deep: usize, kept: &mut HashMap<String, Option<Arc<Stage>>>) -> Result<()> {
+/// `pick`: of the stage that is drawn, the variants that whoever draws it chose; None: a layer, whose variants are held until then.
+fn compose(s: &mut Stage, open: Open, deep: usize, kept: &mut HashMap<String, Option<Arc<Stage>>>, pick: Option<&[Choice]>) -> Result<()> {
     ensure!(deep < 16, "layers lie in one another too deep");
     fn load(name: &str, open: Open, deep: usize, kept: &mut HashMap<String, Option<Arc<Stage>>>) -> Result<Option<Arc<Stage>>> {
         if let Some(x) = kept.get(name) {
@@ -597,7 +668,7 @@ fn compose(s: &mut Stage, open: Open, deep: usize, kept: &mut HashMap<String, Op
         kept.insert(name.into(), None);
         let Some((b, path)) = open(name) else { return Ok(None) };
         let mut l = stage(&b).with_context(|| name.to_string())?;
-        compose(&mut l, open, deep + 1, kept)?;
+        compose(&mut l, open, deep + 1, kept, None)?;
         l.files.extend(path);
         let l = Some(Arc::new(l));
         kept.insert(name.into(), l.clone());
@@ -632,9 +703,26 @@ fn compose(s: &mut Stage, open: Open, deep: usize, kept: &mut HashMap<String, Op
             None => s.notes.push(format!("the layer '{name}' is not there")),
         }
     }
-    // (what an arc brings may have arcs of its own: they come later in the list)
+    // (what an arc brings may have arcs of its own: they come later in the list; what lies in a variant is composed when it is chosen, in the stage that is drawn)
     let mut i = 1;
+    let mut held = vec![false];
+    let mut done: std::collections::HashSet<usize> = Default::default();
+    let mut rounds = 0;
     while i < s.prims.len() {
+        while held.len() <= i {
+            let k = held.len();
+            let up = s.prims[k].parent.unwrap_or(0).min(k - 1);
+            held.push(s.prims[k].spec == HELD || held[up])
+        }
+        if held[i] {
+            i += 1;
+            continue;
+        }
+        let mut more = false;
+        if let Some(pick) = pick {
+            more = choose(s, i, pick, &mut done)?
+        }
+        let arcs = ["references", "payload", "inherits", "specializes"].iter().any(|k| s.prims[i].meta.contains_key(*k));
         for kind in ["references", "payload", "inherits", "specializes"] {
             let arcs = s.prims[i].meta.remove(kind).map(|v| v.texts()).unwrap_or_default();
             let of_times: HashMap<String, Val> = s.prims[i].meta.remove(&format!("{kind}.times")).map(|v| [(format!("{kind}.times"), v)].into()).unwrap_or_default();
@@ -658,7 +746,9 @@ fn compose(s: &mut Stage, open: Open, deep: usize, kept: &mut HashMap<String, Op
                 // the prim that is named, or the default one
                 let from = if at.is_empty() {
                     let d = of.prims[0].meta.get("defaultPrim").map(|v| v.text().to_string()).unwrap_or_default();
-                    of.prims[0].children.iter().copied().find(|k| of.prims[*k].name == d).or(of.prims[0].children.first().copied())
+                    // (a path, as a layer of MaterialX names its first material)
+                    let deep = || (1..of.prims.len()).find(|k| d.contains('/') && of.path(*k) == format!("/{d}"));
+                    of.prims[0].children.iter().copied().find(|k| of.prims[*k].name == d).or_else(deep).or(of.prims[0].children.first().copied())
                 } else {
                     (1..of.prims.len()).find(|k| of.path(*k) == *at)
                 };
@@ -666,7 +756,9 @@ fn compose(s: &mut Stage, open: Open, deep: usize, kept: &mut HashMap<String, Op
                     s.notes.push(format!("'{at}' of '{file}' is not there"));
                     continue;
                 };
-                let part = subtree(of, from);
+                let mut part = subtree(of, from);
+                // (what it says of its own prims it says of those that it is brought to)
+                mapped(&mut part, &of.path(from), &s.path(i));
                 let name = if file.is_empty() { at.clone() } else { file.clone() };
                 match moved(&part, times(&of_times, kind, j), &name) {
                     Some((part, note)) => {
@@ -677,10 +769,131 @@ fn compose(s: &mut Stage, open: Open, deep: usize, kept: &mut HashMap<String, Op
                 }
             }
         }
+        // a variant or an arc may bring the other: once more, as long as they do
+        if (more || arcs) && rounds < 64 {
+            rounds += 1;
+            continue;
+        }
+        rounds = 0;
         i += 1
+    }
+    if pick.is_some() {
+        s.sets = sets(s, &held_or_class(s));
     }
     s.notes.dedup();
     Ok(())
+}
+/// Prims that are not in the scene: in a variant that is held, or in a class.
+fn held_or_class(s: &Stage) -> Vec<bool> {
+    let mut out = vec![false; s.prims.len()];
+    for k in 1..s.prims.len() {
+        let up = s.prims[k].parent.unwrap_or(0);
+        out[k] = matches!(s.prims[k].spec, 2 | HELD) || (up < k && out[up])
+    }
+    out
+}
+/// Targets of relationships and connections of a part of a layer, from where it lies there to where it is brought.
+fn mapped(s: &mut Stage, from: &str, to: &str) {
+    if from == to || from == "/" {
+        return;
+    }
+    let map = |t: &mut String| {
+        if let Some(rest) = t.strip_prefix(from).filter(|r| r.is_empty() || r.starts_with(['/', '.', '{'])) {
+            *t = format!("{to}{rest}")
+        }
+    };
+    for p in &mut s.prims {
+        for x in p.props.values_mut() {
+            x.targets.iter_mut().for_each(map)
+        }
+    }
+}
+/// The variants of a prim that are chosen, as what is said weaker than the prim itself: by whoever draws it, else by the file. True: something came.
+fn choose(s: &mut Stage, i: usize, pick: &[Choice], done: &mut std::collections::HashSet<usize>) -> Result<bool> {
+    let new: Vec<usize> = s.prims[i].children.iter().copied().filter(|c| s.prims[*c].spec == HELD && !done.contains(c)).collect();
+    if new.is_empty() {
+        return Ok(false);
+    }
+    let path = s.path(i);
+    let own = s.prims[i].meta.get("variants").map(Val::texts).unwrap_or_default();
+    let mut sets: Vec<String> = vec![];
+    for c in &new {
+        if let Some((set, _)) = of_held(&s.prims[*c].name)
+            && !sets.iter().any(|x| x == set)
+        {
+            sets.push(set.into())
+        }
+    }
+    let mut todo = vec![];
+    let mut sel = own.clone();
+    for set in sets {
+        let of_set: Vec<(usize, String)> = s.prims[i].children.iter().filter_map(|c| of_held(&s.prims[*c].name).filter(|x| x.0 == set).map(|x| (*c, x.1.to_string()))).collect();
+        let find = |c: &str| of_set.iter().find(|x| x.1 == c).map(|x| x.0);
+        let file = own.chunks_exact(2).find(|c| c[0] == set).map(|c| c[1].clone());
+        let mut chosen = file.clone();
+        if let Some(c) = pick.iter().rev().find(|c| c.set == set && (c.prim == path || c.prim.is_empty())) {
+            match find(&c.choice) {
+                Some(_) => chosen = Some(c.choice.clone()),
+                None => say(s, format!("{path} has no variant '{}' of '{set}' that was chosen: the file's own is drawn", c.choice)),
+            }
+        }
+        match chosen {
+            Some(c) => match find(&c) {
+                Some(k) if !done.contains(&k) => {
+                    todo.push(k);
+                    // (what is chosen is said of the prim)
+                    if file.as_deref() != Some(c.as_str()) {
+                        sel.chunks_exact_mut(2).filter(|x| x[0] == set).for_each(|x| x[1] = c.clone());
+                        if !sel.chunks_exact(2).any(|x| x[0] == set) {
+                            sel.extend([set.clone(), c.clone()])
+                        }
+                    }
+                }
+                Some(_) => {}
+                None => say(s, format!("{path}: the variant '{c}' of '{set}' that the file chooses is not there")),
+            },
+            None => say(s, "a set of variants of which none is chosen is left out".into()),
+        }
+        done.extend(of_set.iter().map(|x| x.0));
+    }
+    if sel != own {
+        s.prims[i].meta.insert("variants".into(), Val::Texts(sel));
+    }
+    for k in &todo {
+        let v = subtree(s, *k);
+        graft(s, &v, 0, i, 0)?
+    }
+    Ok(!todo.is_empty())
+}
+fn say(s: &mut Stage, n: String) {
+    if s.notes.len() < 64 && !s.notes.contains(&n) {
+        s.notes.push(n)
+    }
+}
+/// Sets of variants of the prims of the scene, and what is chosen of each.
+fn sets(s: &Stage, out_of: &[bool]) -> Vec<Variants> {
+    let mut out: Vec<Variants> = vec![];
+    for i in 0..s.prims.len() {
+        if out_of.get(i).copied().unwrap_or(true) || s.prims[i].spec == HELD {
+            continue;
+        }
+        let own = s.prims[i].meta.get("variants").map(Val::texts).unwrap_or_default();
+        for c in &s.prims[i].children {
+            let Some((set, choice)) = of_held(&s.prims[*c].name).filter(|_| s.prims[*c].spec == HELD) else { continue };
+            let path = s.path(i);
+            match out.iter_mut().find(|v| v.prim == path && v.set == set) {
+                Some(v) => v.choices.push(choice.into()),
+                None => out.push(Variants { prim: path, set: set.into(), choices: vec![choice.into()], chosen: own.chunks_exact(2).find(|c| c[0] == set).map(|c| c[1].clone()) }),
+            }
+            if out.len() >= 1024 {
+                break;
+            }
+        }
+    }
+    for v in &mut out {
+        v.chosen = v.chosen.take().filter(|c| v.choices.contains(c))
+    }
+    out
 }
 /// A layer or what an arc brings, in the time of who takes it: a time code `t` of it is `offset + scale * t` there (OpenUSD, SdfLayerOffset); None: the
 /// same time. With what is said of it.
@@ -700,7 +913,14 @@ fn moved(l: &Stage, (offset, scale): (f64, f64), name: &str) -> Option<(Stage, S
     Some((out, format!("the times of '{name}' are moved by {offset} and scaled by {scale}, as its layer offset says")))
 }
 fn stage(b: &[u8]) -> Result<Stage> {
-    if b.starts_with(b"PXR-USDC") { usdc::read(b) } else { text(b) }
+    let lead = b.iter().position(|c| !c.is_ascii_whitespace() && !matches!(c, 0xef | 0xbb | 0xbf)).unwrap_or(0);
+    if b.starts_with(b"PXR-USDC") {
+        usdc::read(b)
+    } else if b[lead..].starts_with(b"<") {
+        mtlx::read(b)
+    } else {
+        text(b)
+    }
 }
 // ------------------------------------------------------------------ what it means
 struct Made<'a> {
@@ -738,6 +958,111 @@ fn three(p: &Prim, n: &str, def: V) -> V {
     let v = nums(p, n);
     if v.len() >= 3 { v3(v) } else { def }
 }
+/// What a surface of a file is, by the node that makes it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Model {
+    Preview,
+    Standard,
+    OpenPbr,
+    Gltf,
+}
+impl Model {
+    fn of(id: &str) -> Option<Model> {
+        Some(match id {
+            "UsdPreviewSurface" | "ND_UsdPreviewSurface_surfaceshader" => Model::Preview,
+            _ if id.starts_with("ND_standard_surface_surfaceshader") => Model::Standard,
+            _ if id.starts_with("ND_open_pbr_surface_surfaceshader") => Model::OpenPbr,
+            _ if id.starts_with("ND_gltf_pbr_surfaceshader") => Model::Gltf,
+            _ => return None,
+        })
+    }
+}
+/// What an input of a node is.
+enum In {
+    None,
+    Value(Vec<f64>),
+    /// With what it is multiplied (of normals: their strength).
+    Picture(Tex, f64),
+    /// A node that is not read, by its id.
+    Other(String),
+}
+fn id_of(p: &Prim) -> String {
+    now(p, "info:id").map_or(String::new(), |v| v.text().to_string())
+}
+/// Inputs of a surface (names and defaults of the nodedefs of MaterialX's library, libraries/bxdf): its colour as a weight and a colour, metal, roughness,
+/// index of refraction and the weight of the reflection, glow as a weight and a colour, coverage (true: three numbers), normals, and what is not drawn
+/// when it is other than its default.
+struct Names {
+    weight: (&'static str, f64),
+    color: (&'static str, [f64; 3]),
+    metal: (&'static str, f64),
+    rough: (&'static str, f64),
+    ior: (&'static str, f64),
+    spec: (&'static str, ()),
+    glow: (&'static str, f64),
+    glow_color: (&'static str, [f64; 3]),
+    cover: (&'static str, bool),
+    normal: &'static str,
+    not: &'static [(&'static str, f64)],
+}
+/// standard_surface.mtlx, ND_standard_surface_surfaceshader (version 1.0.1)
+const STANDARD: Names = Names {
+    weight: ("base", 1.0),
+    color: ("base_color", [0.8; 3]),
+    metal: ("metalness", 0.0),
+    rough: ("specular_roughness", 0.2),
+    ior: ("specular_IOR", 1.5),
+    spec: ("specular", ()),
+    glow: ("emission", 0.0),
+    glow_color: ("emission_color", [1.0; 3]),
+    cover: ("opacity", true),
+    normal: "normal",
+    not: &[("transmission", 0.0), ("subsurface", 0.0), ("sheen", 0.0), ("coat", 0.0), ("thin_film_thickness", 0.0)],
+};
+/// The same, ND_standard_surface_surfaceshader_100 (version 1.0.0)
+const STANDARD_100: Names = Names { weight: ("base", 0.8), color: ("base_color", [1.0; 3]), ..STANDARD };
+/// open_pbr_surface.mtlx, ND_open_pbr_surface_surfaceshader
+const OPEN_PBR: Names = Names {
+    weight: ("base_weight", 1.0),
+    color: ("base_color", [0.8; 3]),
+    metal: ("base_metalness", 0.0),
+    rough: ("specular_roughness", 0.3),
+    ior: ("specular_ior", 1.5),
+    spec: ("specular_weight", ()),
+    glow: ("emission_luminance", 0.0),
+    glow_color: ("emission_color", [1.0; 3]),
+    cover: ("geometry_opacity", false),
+    normal: "geometry_normal",
+    not: &[("transmission_weight", 0.0), ("subsurface_weight", 0.0), ("fuzz_weight", 0.0), ("coat_weight", 0.0), ("thin_film_weight", 0.0)],
+};
+/// gltf_pbr.mtlx, ND_gltf_pbr_surfaceshader
+const GLTF: Names = Names {
+    weight: ("", 1.0),
+    color: ("base_color", [1.0; 3]),
+    metal: ("metallic", 1.0),
+    rough: ("roughness", 1.0),
+    ior: ("ior", 1.5),
+    spec: ("specular", ()),
+    glow: ("emissive_strength", 1.0),
+    glow_color: ("emissive", [0.0; 3]),
+    cover: ("alpha", false),
+    normal: "normal",
+    not: &[("transmission", 0.0), ("clearcoat", 0.0), ("iridescence", 0.0)],
+};
+/// usd_preview_surface.mtlx, ND_UsdPreviewSurface_surfaceshader
+const PREVIEW: Names = Names {
+    weight: ("", 1.0),
+    color: ("diffuseColor", [0.18; 3]),
+    metal: ("metallic", 0.0),
+    rough: ("roughness", 0.5),
+    ior: ("ior", 1.5),
+    spec: ("", ()),
+    glow: ("", 1.0),
+    glow_color: ("emissiveColor", [0.0; 3]),
+    cover: ("opacity", false),
+    normal: "normal",
+    not: &[("clearcoat", 0.0), ("useSpecularWorkflow", 0.0)],
+};
 fn build(s: Stage, find: &dyn Fn(&str) -> Option<Source>) -> Result<Asset> {
     let root = &s.prims[0].meta;
     let z = root.get("upAxis").is_some_and(|v| v.text() == "Z");
@@ -745,14 +1070,14 @@ fn build(s: Stage, find: &dyn Fn(&str) -> Option<Source>) -> Result<Asset> {
     // (what is first in it is first in the picture)
     let start = root.get("startTimeCode").and_then(Val::num).filter(|v| v.is_finite() && v.abs() < 1e9).unwrap_or(0.0);
     let metres = root.get("metersPerUnit").and_then(Val::num).filter(|v| *v > 1e-9 && *v < 1e9).unwrap_or(0.01);
-    let a = Asset { turn: if z { Z_UP } else { Y_UP }, metres, notes: s.notes.clone(), beside: s.files.clone(), surfaces: vec![Surface::default()], ..Default::default() };
+    let a = Asset { turn: if z { Z_UP } else { Y_UP }, metres, notes: s.notes.clone(), beside: s.files.clone(), surfaces: vec![Surface::default()], variants: s.sets.clone(), ..Default::default() };
     let by_path = (0..s.prims.len()).map(|i| (s.path(i), i)).collect();
     let mut m = Made { s, a, by_path, surfaces: HashMap::new(), pictures: HashMap::new(), find, rate, start, corners: 0, work: EARS, sets: vec![], sets_of: HashMap::new() };
     // prims stand behind what they hang on
     let mut part_of: HashMap<usize, usize> = HashMap::new();
     for i in 1..m.s.prims.len() {
         let up = m.s.prims[i].parent.unwrap_or(0);
-        if m.s.prims[i].spec == 2 || (up != 0 && !part_of.contains_key(&up)) {
+        if m.s.prims[i].spec >= 2 || (up != 0 && !part_of.contains_key(&up)) {
             continue;
         }
         let p = m.part(i, part_of.get(&up).copied())?;
@@ -1144,24 +1469,81 @@ impl Made<'_> {
                 }
                 part.camera = Some(lens)
             }
-            "DistantLight" | "SphereLight" | "DiskLight" | "RectLight" | "DomeLight" => {
-                let c = three(&p, "inputs:color", three(&p, "color", [1.0; 3]));
-                let k = one(&p, "inputs:intensity", one(&p, "intensity", 1.0)) * 2f64.powf(one(&p, "inputs:exposure", one(&p, "exposure", 0.0)).clamp(-32.0, 32.0));
-                let cone = one(&p, "inputs:shaping:cone:angle", 90.0);
-                let kind = match p.ty.as_str() {
-                    "DistantLight" => LampKind::Sun,
-                    "DomeLight" => LampKind::Around,
-                    _ if cone < 90.0 => LampKind::Spot,
-                    _ => LampKind::Point,
-                };
-                let r = one(&p, "inputs:radius", one(&p, "radius", 0.5));
-                part.light = Some(Lamp { kind, color: scaled(c, k), cone: cone * 2.0, soft: one(&p, "inputs:shaping:cone:softness", 0.0).clamp(0.0, 1.0), size: if kind == LampKind::Sun { 0.0 } else { r * 2.0 } })
-            }
+            "DistantLight" | "SphereLight" | "DiskLight" | "RectLight" | "DomeLight" | "CylinderLight" => self.lamp(&p, &mut part),
+            "GeometryLight" | "PortalLight" | "PluginLight" | "MeshLight" | "VolumeLight" => self.a.note(format!("lights of the kind {} are not drawn", p.ty)),
             "PointInstancer" | "Skeleton" | "SkelRoot" | "SkelAnimation" => {}
             "BasisCurves" | "NurbsCurves" | "NurbsPatch" => self.a.note("curves and patches are not drawn"),
             _ => {}
         }
         Ok(part)
+    }
+    /// UsdLux (OpenUSD's documentation of UsdLuxLightAPI, UsdLuxShapingAPI, UsdLuxShadowAPI and of each light): what it gives is colour times
+    /// intensity times 2 to the exposure, divided by its size where it is normalised (the area; of a distant light the disc of its angle); the colour of a
+    /// colour temperature multiplies it. Here a light's colour is what it gives at one unit of distance to a surface that faces it: a source of so much radiance
+    /// and of area `A` gives `L A / d²` (of a ball and a disc the area of a disc of its radius, of a cylinder its length times its width), a distant one
+    /// `L π sin²(angle / 2)`, the surroundings `L`. Lights with a primary axis shine along -z of their part; discs and rectangles to that side alone.
+    fn lamp(&mut self, p: &Prim, part: &mut Part) {
+        use std::f64::consts::PI;
+        let get = |n: &str, def: f64| one(p, &format!("inputs:{n}"), one(p, n, def));
+        let c = three(p, "inputs:color", three(p, "color", [1.0; 3]));
+        let k = get("intensity", 1.0) * 2f64.powf(get("exposure", 0.0).clamp(-32.0, 32.0));
+        let normal = get("normalize", 0.0) != 0.0;
+        // (degrees off the axis, as ShapingAPI has it)
+        let cone = get("shaping:cone:angle", 90.0).clamp(0.0, 180.0);
+        let soft = get("shaping:cone:softness", 0.0).clamp(0.0, 1.0);
+        let r = get("radius", 0.5).abs();
+        let point = get("treatAsPoint", 0.0) != 0.0 || get("treatAsLine", 0.0) != 0.0;
+        let shaped = cone < 90.0;
+        // kind, size, what it gives at a unit to what it gives, the area by which it is normalised, the cone and its softness
+        let (kind, size, area, by, cone, soft) = match p.ty.as_str() {
+            "DistantLight" => {
+                let a = get("angle", 0.53).clamp(0.0, 360.0);
+                let s = (a.to_radians() * 0.5).min(PI * 0.5).sin();
+                let disc = if a > 0.0 { PI * s * s } else { 1.0 };
+                (LampKind::Sun, a, disc, disc, 180.0, 0.0)
+            }
+            "DomeLight" => (LampKind::Around, 0.0, 1.0, 1.0, 180.0, 0.0),
+            "SphereLight" => (if shaped { LampKind::Spot } else { LampKind::Point }, if point { 0.0 } else { r * 2.0 }, PI * r * r, 4.0 * PI * r * r, cone * 2.0, soft),
+            "DiskLight" => (LampKind::Spot, r * 2.0, PI * r * r, PI * r * r, cone.min(90.0) * 2.0, if shaped { soft } else { 1.0 }),
+            "RectLight" => {
+                let (w, h) = (get("width", 1.0).abs(), get("height", 1.0).abs());
+                (LampKind::Spot, (w * h).sqrt(), w * h, w * h, cone.min(90.0) * 2.0, if shaped { soft } else { 1.0 })
+            }
+            _ => {
+                let long = get("length", 1.0).abs();
+                (if shaped { LampKind::Spot } else { LampKind::Point }, if point { 0.0 } else { r * 2.0 }, 2.0 * r * long, 2.0 * PI * r * long, cone * 2.0, soft)
+            }
+        };
+        let gives = k * area / if normal { by.max(1e-12) } else { 1.0 };
+        let mut reach = Reach { unit: if matches!(kind, LampKind::Sun | LampKind::Around) { 0.0 } else { 1.0 }, shadows: get("shadow:enable", 1.0) != 0.0, ..Default::default() };
+        if get("enableColorTemperature", 0.0) != 0.0 {
+            reach.kelvin = get("colorTemperature", 6500.0).clamp(1000.0, 10000.0)
+        }
+        if kind == LampKind::Around
+            && let Some(file) = now(p, "inputs:texture:file").or(now(p, "texture:file")).map(|v| v.text().to_string()).filter(|f| !f.is_empty())
+        {
+            match (self.find)(&file) {
+                Some(src) => {
+                    self.a.pictures.push(src);
+                    reach.picture = Some(self.a.pictures.len() - 1);
+                    if !matches!(now(p, "inputs:texture:format").map_or("automatic", |v| v.text()), "automatic" | "latlong") {
+                        self.a.note("pictures of surroundings are read as latitude and longitude, whatever form they say they have")
+                    }
+                }
+                None => self.a.note(format!("the picture '{file}' is not there")),
+            }
+        }
+        if get("shaping:focus", 0.0) > 0.0 {
+            self.a.note("the focus of lights is not drawn")
+        }
+        if three(p, "inputs:shadow:color", [0.0; 3]) != [0.0; 3] {
+            self.a.note("shadows of a colour are drawn black")
+        }
+        if get("diffuse", 1.0) != 1.0 || get("specular", 1.0) != 1.0 {
+            self.a.note("what lights give to the diffuse or the mirrored light alone is not drawn")
+        }
+        part.light = Some(Lamp { kind, color: scaled(c, gives), cone, soft, size });
+        part.reach = Some(Box::new(reach))
     }
     fn body(&mut self, g: Geometry, mats: Vec<Option<usize>>) -> Body {
         self.a.meshes.push(g);
@@ -1194,21 +1576,28 @@ impl Made<'_> {
         if let Some(i) = self.surfaces.get(&m) {
             return *i;
         }
-        // its surface: the shader it is connected to, or the one that lies in it
+        // its surface: MaterialX's, else the universal one (UsdShade: an output for each context of rendering), else the preview surface that lies in it
         let mut shader = None;
-        for k in ["outputs:surface", "outputs:universal:surface", "outputs:glslfx:surface"] {
-            if let Some(t) = prop(&self.s.prims[m], k).and_then(|p| p.targets.first()) {
-                shader = self.by_path.get(t.rsplit_once('.').map_or(t.as_str(), |x| x.0)).copied();
-                if shader.is_some() {
-                    break;
-                }
+        for k in ["outputs:mtlx:surface", "outputs:surface", "outputs:universal:surface", "outputs:glslfx:surface"] {
+            if let Some(t) = prop(&self.s.prims[m], k).and_then(|p| p.targets.first()).cloned()
+                && let Some(x) = self.node_of(&t, 0).filter(|x| Model::of(&id_of(&self.s.prims[*x])).is_some())
+            {
+                shader = Some(x);
+                break;
             }
         }
         let preview = |p: &Prim| now(p, "info:id").is_some_and(|v| v.text() == "UsdPreviewSurface");
-        let shader = shader.filter(|i| preview(&self.s.prims[*i])).or_else(|| self.s.prims[m].children.iter().copied().find(|c| preview(&self.s.prims[*c])));
         let mut s = Surface { name: self.s.prims[m].name.clone(), color: [0.18, 0.18, 0.18, 1.0], ..Default::default() };
         self.sets.clear();
+        let model = shader.and_then(|k| Model::of(&id_of(&self.s.prims[k])));
+        if let (Some(k), Some(model)) = (shader, model.filter(|m| *m != Model::Preview)) {
+            self.shaded(k, model, &mut s);
+            return self.keep(m, s);
+        }
+        let shader = shader.filter(|_| model == Some(Model::Preview)).or_else(|| self.s.prims[m].children.iter().copied().find(|c| preview(&self.s.prims[*c])));
+        let other = (0..self.s.prims.len()).find(|k| self.s.prims[*k].parent == Some(m) && id_of(&self.s.prims[*k]).ends_with("surfaceshader"));
         match shader {
+            Some(k) if id_of(&self.s.prims[k]) != "UsdPreviewSurface" => self.shaded(k, Model::Preview, &mut s),
             Some(k) => {
                 let p = self.s.prims[k].clone();
                 let c = three(&p, "inputs:diffuseColor", [0.18; 3]);
@@ -1224,30 +1613,237 @@ impl Made<'_> {
                 for (input, slot) in [("diffuseColor", COLOR), ("roughness", ROUGH), ("metallic", METAL), ("normal", NORMAL), ("emissiveColor", GLOW), ("opacity", COVER)] {
                     let Some(t) = prop(&p, &format!("inputs:{input}")).and_then(|x| x.targets.first()).cloned() else { continue };
                     let Some(mut x) = self.texture(&t) else { continue };
+                    // (what the picture is multiplied with: its scale, UsdUVTexture of the UsdPreviewSurface Specification)
+                    let k = t.rsplit_once('.').and_then(|x| self.by_path.get(x.0)).map(|i| nums(&self.s.prims[*i], "inputs:scale")).filter(|v| v.len() == 4).map_or([1.0; 4], |v| [v[0], v[1], v[2], v[3]]);
+                    let ch = (x.channel as usize).saturating_sub(1).min(3);
                     match slot {
                         COLOR => {
-                            s.color[..3].copy_from_slice(&[1.0; 3]);
+                            s.color[..3].copy_from_slice(&k[..3]);
                             x.channel = 0
                         }
-                        ROUGH => s.rough = 1.0,
-                        METAL => s.metal = 1.0,
+                        ROUGH => s.rough = k[ch],
+                        METAL => s.metal = k[ch],
                         GLOW => {
-                            s.glow = [1.0; 3];
+                            s.glow = [k[0], k[1], k[2]];
                             x.channel = 0
                         }
                         NORMAL => x.channel = 0,
-                        _ => s.color[3] = 1.0,
+                        _ => s.color[3] = k[ch],
                     }
                     s.pictures[slot] = Some(x)
                 }
             }
-            None => self.a.note("a material is none of UsdPreviewSurface: it is grey"),
+            None => match other.map(|k| id_of(&self.s.prims[k])) {
+                Some(id) => self.a.note(format!("a material of MaterialX's '{id}' is not read: it is grey")),
+                None => self.a.note("a material is none of UsdPreviewSurface or of MaterialX: it is grey"),
+            },
         }
+        self.keep(m, s)
+    }
+    fn keep(&mut self, m: usize, s: Surface) -> usize {
         self.a.surfaces.push(s);
         let i = self.a.surfaces.len() - 1;
         self.surfaces.insert(m, i);
         self.sets_of.insert(i, std::mem::take(&mut self.sets));
         i
+    }
+    /// The node that an output names, through the outputs of node graphs that lie between.
+    fn node_of(&self, out: &str, deep: usize) -> Option<usize> {
+        let (path, name) = out.rsplit_once('.').unwrap_or((out, ""));
+        let k = *self.by_path.get(path)?;
+        let p = &self.s.prims[k];
+        if matches!(p.ty.as_str(), "NodeGraph" | "Material") && deep < 16 {
+            let t = prop(p, name)?.targets.first()?;
+            return self.node_of(t, deep + 1);
+        }
+        Some(k)
+    }
+    /// What an input of a node is: its value, or the picture that it is connected to (through node graphs, their inputs, nodes that take a channel and
+    /// those of normal maps), or a node that is not read.
+    fn input(&mut self, node: usize, name: &str, deep: usize) -> In {
+        let key = format!("inputs:{name}");
+        let Some(x) = prop(&self.s.prims[node], &key) else { return In::None };
+        match x.targets.first().cloned() {
+            Some(t) if deep < 16 => self.connected(&t, deep + 1),
+            Some(_) => In::None,
+            None => now(&self.s.prims[node], &key).map(|v| v.nums().to_vec()).filter(|v| !v.is_empty()).map_or(In::None, In::Value),
+        }
+    }
+    fn connected(&mut self, out: &str, deep: usize) -> In {
+        let Some((path, name)) = out.rsplit_once('.') else { return In::None };
+        let Some(k) = self.by_path.get(path).copied() else { return In::None };
+        let ty = self.s.prims[k].ty.clone();
+        if matches!(ty.as_str(), "NodeGraph" | "Material") {
+            // an output of the graph, or an input of it that its nodes are connected to
+            if let Some(n) = name.strip_prefix("inputs:") {
+                return self.input(k, n, deep);
+            }
+            let Some(x) = prop(&self.s.prims[k], name) else { return In::None };
+            return match x.targets.first().cloned() {
+                Some(t) if deep < 16 => self.connected(&t, deep + 1),
+                _ => now(&self.s.prims[k], name).map(|v| v.nums().to_vec()).filter(|v| !v.is_empty()).map_or(In::None, In::Value),
+            };
+        }
+        let id = id_of(&self.s.prims[k]);
+        match id.as_str() {
+            "UsdUVTexture" => self.texture(out).map_or(In::None, |t| In::Picture(t, 1.0)),
+            _ if ["ND_image_", "ND_tiledimage_", "ND_gltf_image_", "ND_gltf_colorimage"].iter().any(|p| id.starts_with(p)) => self.mtlx_texture(k, &id).map_or(In::None, |t| In::Picture(t, 1.0)),
+            _ if id.starts_with("ND_normalmap") || id.starts_with("ND_gltf_normalmap") => {
+                let scale = match self.input(k, "scale", deep) {
+                    In::Value(v) => v.first().copied().unwrap_or(1.0),
+                    _ => 1.0,
+                };
+                match self.input(k, if id.starts_with("ND_gltf") { "file" } else { "in" }, deep) {
+                    In::Picture(t, _) => In::Picture(t, scale),
+                    _ if id.starts_with("ND_gltf") => self.mtlx_texture(k, &id).map_or(In::None, |t| In::Picture(t, scale)),
+                    x => x,
+                }
+            }
+            _ if id.starts_with("ND_extract_") => {
+                let i = match self.input(k, "index", deep) {
+                    In::Value(v) => v.first().copied().unwrap_or(0.0).clamp(0.0, 3.0) as u8,
+                    _ => 0,
+                };
+                match self.input(k, "in", deep) {
+                    In::Picture(mut t, f) => {
+                        t.channel = i + 1;
+                        In::Picture(t, f)
+                    }
+                    In::Value(v) => In::Value(v.get(i as usize).map_or(vec![], |x| vec![*x])),
+                    x => x,
+                }
+            }
+            _ if id.starts_with("ND_constant_") || id.starts_with("ND_dot_") => self.input(k, if id.starts_with("ND_dot_") { "in" } else { "value" }, deep),
+            _ => In::Other(id),
+        }
+    }
+    /// A picture of an image node of MaterialX (MaterialX Specification 1.38, "Texture Nodes": image, tiledimage; and the glTF nodes of its library).
+    fn mtlx_texture(&mut self, k: usize, id: &str) -> Option<Tex> {
+        let p = self.s.prims[k].clone();
+        let file = now(&p, "inputs:file")?.text().to_string();
+        let i = match self.pictures.get(&file) {
+            Some(i) => *i,
+            None => {
+                let Some(src) = (self.find)(&file) else {
+                    self.a.note(format!("the picture '{file}' is not there"));
+                    return None;
+                };
+                self.a.pictures.push(src);
+                self.pictures.insert(file, self.a.pictures.len() - 1);
+                self.a.pictures.len() - 1
+            }
+        };
+        let mut t = Tex::of(i);
+        // (of one number: the first channel)
+        t.channel = if id.contains("_float") { 1 } else { 0 };
+        let wrap = |k: &str| match now(&p, k).map_or("", |v| v.text()) {
+            "clamp" | "constant" => 2,
+            "mirror" => 1,
+            _ => 0,
+        };
+        t.wrap = [wrap("inputs:uaddressmode"), wrap("inputs:vaddressmode")];
+        // the set of texture places: by number, or by the name of a primvar
+        if let Some(q) = prop(&p, "inputs:texcoord").and_then(|x| x.targets.first()).and_then(|x| self.node_of(x, 0)).map(|i| self.s.prims[i].clone()) {
+            let qid = id_of(&q);
+            if qid.starts_with("ND_texcoord") {
+                t.second = one(&q, "inputs:index", 0.0) == 1.0
+            } else if let Some(name) = now(&q, "inputs:geomprop").or(now(&q, "inputs:varname")).map(|v| v.text().to_string()).filter(|n| !n.is_empty()) {
+                if !self.sets.contains(&name) {
+                    self.sets.push(name.clone())
+                }
+                t.second = self.sets.iter().position(|n| *n == name) == Some(1)
+            }
+        }
+        // how often it is repeated (of tiledimage; and the scale of a glTF picture)
+        let two = |n: &str| {
+            let v = nums(&p, n);
+            (v.len() >= 2).then(|| [v[0], v[1]])
+        };
+        if let Some(k) = two("inputs:uvtiling").or(two("inputs:scale").filter(|_| id.starts_with("ND_gltf"))).filter(|k| *k != [1.0; 2]) {
+            t.map = [[k[0], 0.0, 0.0], [0.0, k[1], 1.0 - k[1]]]
+        }
+        if two("inputs:uvoffset").or(two("inputs:offset")).is_some_and(|o| o != [0.0; 2]) || one(&p, "inputs:rotate", 0.0) != 0.0 {
+            self.a.note("offsets and turns of MaterialX's pictures are not read: they lie as they are repeated")
+        }
+        Some(t)
+    }
+    /// An input of a surface: its value, or what stands for it where a picture is connected to it (the picture is multiplied with it).
+    fn take(&mut self, k: usize, name: &str, def: &[f64], slot: Option<usize>, s: &mut Surface, not: &mut Vec<String>) -> Vec<f64> {
+        if name.is_empty() {
+            return def.to_vec();
+        }
+        match self.input(k, name, 0) {
+            In::Value(v) if v.len() >= def.len() => v[..def.len()].to_vec(),
+            In::Picture(t, f) => match slot {
+                Some(i) => {
+                    if i == NORMAL {
+                        s.normals = f
+                    }
+                    s.pictures[i] = Some(Tex { channel: if matches!(i, COLOR | GLOW | NORMAL) { 0 } else { t.channel.max(1) }, ..t });
+                    vec![if i == NORMAL { 1.0 } else { f }; def.len()]
+                }
+                None => {
+                    not.push(format!("a picture on {name}"));
+                    def.to_vec()
+                }
+            },
+            In::Other(o) => {
+                not.push(format!("{name} of '{o}'"));
+                def.to_vec()
+            }
+            _ => def.to_vec(),
+        }
+    }
+    /// A surface of MaterialX (or MaterialX's UsdPreviewSurface), input by input. Defaults as the nodedefs of MaterialX's library have them
+    /// (libraries/bxdf: standard_surface.mtlx, open_pbr_surface.mtlx, gltf_pbr.mtlx, usd_preview_surface.mtlx).
+    fn shaded(&mut self, k: usize, model: Model, s: &mut Surface) {
+        let id = id_of(&self.s.prims[k]);
+        // (name of the weight, of the colour, their defaults; metal, roughness, ior, its weight; glow and its colour; coverage; normals; what is not drawn)
+        let n: Names = match model {
+            Model::Standard if id.ends_with("_100") => STANDARD_100,
+            Model::Standard => STANDARD,
+            Model::OpenPbr => OPEN_PBR,
+            Model::Gltf => GLTF,
+            Model::Preview => PREVIEW,
+        };
+        let mut not = vec![];
+        let w = self.take(k, n.weight.0, &[n.weight.1], None, s, &mut not)[0];
+        let c = self.take(k, n.color.0, &n.color.1, Some(COLOR), s, &mut not);
+        s.color = [w * c[0], w * c[1], w * c[2], 1.0];
+        s.metal = self.take(k, n.metal.0, &[n.metal.1], Some(METAL), s, &mut not)[0].clamp(0.0, 1.0);
+        s.rough = self.take(k, n.rough.0, &[n.rough.1], Some(ROUGH), s, &mut not)[0].clamp(0.0, 1.0);
+        let ior = self.take(k, n.ior.0, &[n.ior.1], None, s, &mut not)[0].clamp(1.0, 4.0);
+        let spec = self.take(k, n.spec.0, &[1.0], None, s, &mut not)[0].clamp(0.0, 1.0);
+        // (a weight of the reflection from straight above: as much less of it, as another index of refraction would have)
+        let f = ((ior - 1.0) / (ior + 1.0)).powi(2) * spec;
+        s.ior = ((1.0 + f.sqrt()) / (1.0 - f.sqrt()).max(1e-6)).clamp(1.0, 4.0);
+        let gw = self.take(k, n.glow.0, &[n.glow.1], None, s, &mut not)[0];
+        let g = self.take(k, n.glow_color.0, &n.glow_color.1, Some(GLOW), s, &mut not);
+        s.glow = [gw * g[0], gw * g[1], gw * g[2]];
+        let o = self.take(k, n.cover.0, if n.cover.1 { &[1.0, 1.0, 1.0] } else { &[1.0] }, Some(COVER), s, &mut not);
+        s.color[3] = (o.iter().sum::<f64>() / o.len() as f64).clamp(0.0, 1.0);
+        self.take(k, n.normal, &[0.0, 0.0, 1.0], Some(NORMAL), s, &mut not);
+        match model {
+            Model::Preview => {
+                let cut = self.take(k, "opacityThreshold", &[0.0], None, s, &mut not)[0];
+                if cut > 0.0 {
+                    s.cut = Some(cut)
+                }
+            }
+            Model::Gltf if self.take(k, "alpha_mode", &[0.0], None, s, &mut not)[0] == 1.0 => s.cut = Some(self.take(k, "alpha_cutoff", &[0.5], None, s, &mut not)[0]),
+            _ => {}
+        }
+        for (name, off) in n.not {
+            let v = self.take(k, name, &[*off], None, s, &mut not);
+            if v[0] != *off {
+                not.push((*name).into())
+            }
+        }
+        if !not.is_empty() {
+            not.sort();
+            not.dedup();
+            self.a.note(format!("of {id}: {} not drawn", not.join(", ")))
+        }
     }
     /// A picture by the output that something is connected to.
     fn texture(&mut self, out: &str) -> Option<Tex> {

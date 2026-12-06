@@ -513,7 +513,7 @@ pub(super) fn copy_lut(path: &str, folder: Option<&str>) -> Result<PathBuf> {
     let from = if path.starts_with("builtin:") { PathBuf::from(path) } else { abs_path(path) };
     let dir = match folder {
         Some(d) => {
-            let d = if d.is_empty() { root.clone() } else if Path::new(d).is_absolute() { PathBuf::from(d) } else { root.join(d) };
+            let d = if d.is_empty() { root.clone() } else if d.starts_with(['/', '~']) { abs_path(d) } else { root.join(d) };
             ensure!(d.starts_with(&root) && !d.starts_with(root.join(".Removed")) && !d.components().any(|c| c == std::path::Component::ParentDir), "{} is not in Pounce's library ({})", d.display(), root.display());
             d
         }

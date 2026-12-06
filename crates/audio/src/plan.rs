@@ -382,6 +382,10 @@ pub fn recorded_field(p: &Project, c: &Clip) -> bool {
     let m = p.media_item(c.media).filter(|m| c.kind == ClipKind::Media && c.channel_mode == 0 && m.channel_mode == 0);
     m.is_some_and(|m| crate::sound_field::field_of(m, c.stream).is_some())
 }
+/// What is put into the field is one channel (a point), not two.
+pub(crate) fn is_one(p: &Project, c: &Arc<Clip>, format: ChannelFormat, rate: u32) -> bool {
+    piece(p, c, format, 0, rate, 0.0).is_some_and(|i| i.one)
+}
 fn piece(p: &Project, c: &Arc<Clip>, format: ChannelFormat, pair: u8, rate: u32, rest: f64) -> Option<Identity> {
     if !c.enabled || c.dur.0 <= 0 {
         return None;

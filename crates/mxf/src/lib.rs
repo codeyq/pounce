@@ -93,13 +93,17 @@ pub struct Rgba {
     /// (component code, bits) of every component in order (ST 377-1:2019 G.2.40; `j2k::RGB`, `j2k::XYZ`).
     pub layout: Vec<(u8, u8)>,
 }
-/// A data track, clip wrapped (ST 429-5: the XML of timed text).
+/// A data track: clip wrapped (ST 429-5: the XML of timed text), or a piece for every frame beside others (ST 436).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Data {
     /// The key of its descriptor set, the essence container label and the key of its element.
     pub descriptor: Ul,
     pub container: Ul,
     pub element: Ul,
+}
+/// Ancillary data of every frame (ST 436), in content packages beside pictures and sound.
+pub fn ancillary() -> Data {
+    Data { descriptor: labels::ANC_DESCRIPTOR, container: labels::ANC_CONTAINER, element: labels::element(labels::DATA_ITEM, 1, labels::ANC_FRAME, 1) }
 }
 /// A sub-descriptor set (ST 377-1 G.1 SubDescriptors): its key and properties, each under a dynamic tag.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,11 +178,21 @@ pub struct Description {
     pub interop: bool,
     pub layout: Layout,
 }
+/// How the essence of a file is sealed: AES-128 with chained blocks, HMAC-SHA-1 over each element (the cryptographic framework of ST 429-6). No key is in it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Crypt {
+    /// What every element names.
+    pub context: [u8; 16],
+    /// The name of the key.
+    pub key_id: [u8; 16],
+}
 
 /// One edit unit at a time (OP1a), or the bytes of the one track (OP-Atom); `finish` writes footer, index and the header again.
 pub struct Writer<W: Write + Seek = File> {
     f: io::BufWriter<W>,
     d: Description,
+    /// Every element is an encrypted triplet (ST 429-6): what comes is sealed already, and this says how.
+    crypt: Option<Crypt>,
     meta: sets::Ids,
     /// Bytes written; where the header partition pack, the body partition and the essence begin.
     at: u64,
@@ -207,6 +221,10 @@ impl Writer<File> {
 }
 impl<W: Write + Seek> Writer<W> {
     pub fn new(out: W, d: Description) -> io::Result<Writer<W>> {
+        Writer::sealed(out, d, None)
+    }
+    /// The same of essence that comes sealed.
+    pub fn sealed(out: W, d: Description, crypt: Option<Crypt>) -> io::Result<Writer<W>> {
         if d.tracks.is_empty() || (d.pattern == Pattern::Atom || d.wrapping == Wrapping::Clip) && d.tracks.len() != 1 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "OP-Atom and clip wrapping hold one track, OP1a at least one"));
         }
@@ -218,6 +236,7 @@ impl<W: Write + Seek> Writer<W> {
         let mut w = Writer {
             f,
             d,
+            crypt,
             meta,
             at: 0,
             header_len: 0,
@@ -238,8 +257,7 @@ impl<W: Write + Seek> Writer<W> {
         w.body_at = w.at;
         w.begin_part(&Pack { body_sid: 1, ..Pack::of(labels::BODY) }, &[])?;
         if w.d.wrapping == Wrapping::Clip {
-            let key = w.element_key(0);
-            let mut k = key.to_vec();
+            let mut k = w.written_key(0).to_vec();
             k.push(0x87);
             w.put(&k)?;
             w.clip_len_at = w.at;
@@ -263,7 +281,7 @@ impl<W: Write + Seek> Writer<W> {
             if variable {
                 slices.push(o as u32);
             }
-            let mut klv = self.element_key(k).to_vec();
+            let mut klv = self.written_key(k).to_vec();
             // (four bytes of length are the form of most mappings; a picture of 16 MB and more, and ProRes: RDD 44 6.2.2, has five)
             if e.len() >= 1 << 24 || matches!(self.d.layout, Layout::ProRes { .. }) {
                 klv.push(0x84);
@@ -359,7 +377,7 @@ impl<W: Write + Seek> Writer<W> {
         }
         self.close_clip()?;
         self.begin_part(&Pack { status: labels::GENERIC_STREAM, body_sid: sid, ..Pack::of(labels::BODY) }, &[])?;
-        let mut klv = labels::GENERIC_STREAM_DATA.to_vec();
+        let mut klv = if self.crypt.is_some() { labels::CRYPT_ESSENCE } else { labels::GENERIC_STREAM_DATA }.to_vec();
         klv.extend(ber8(bytes.len() as u64));
         self.put(&klv)?;
         self.put(bytes)?;
@@ -424,8 +442,8 @@ impl<W: Write + Seek> Writer<W> {
     fn element_key(&self, k: usize) -> Ul {
         let clip = self.clip();
         let pictures = self.d.tracks.iter().filter(|t| matches!(t, Track::Picture(_))).count() as u8;
-        let sounds = self.d.tracks.len() as u8 - pictures;
-        let before = |pic: bool| self.d.tracks[..k].iter().filter(|t| matches!(t, Track::Picture(_)) == pic).count() as u8;
+        let sounds = self.d.tracks.iter().filter(|t| matches!(t, Track::Sound(_))).count() as u8;
+        let before = |pic: bool| self.d.tracks[..k].iter().filter(|t| if pic { matches!(t, Track::Picture(_)) } else { matches!(t, Track::Sound(_)) }).count() as u8;
         match &self.d.tracks[k] {
             Track::Picture(p) => {
                 labels::element(labels::PICTURE_ITEM, pictures, if clip { p.element.1 } else { p.element.0 }, before(true) + 1)
@@ -435,6 +453,13 @@ impl<W: Write + Seek> Writer<W> {
             }
             Track::Data(d) => d.element,
         }
+    }
+    /// The key that an element of track k has where nothing is sealed (a sealed one names it inside).
+    pub fn source_key(&self, k: usize) -> Ul {
+        self.element_key(k)
+    }
+    fn written_key(&self, k: usize) -> Ul {
+        if self.crypt.is_some() { labels::CRYPT_ESSENCE } else { self.element_key(k) }
     }
     fn header(&self, done: bool) -> Vec<u8> {
         self.header_at(done, 0)
@@ -488,6 +513,9 @@ impl<W: Write + Seek> Writer<W> {
     }
     /// Essence container labels of the tracks (ST 377-1 7.1, EssenceContainers).
     fn containers(&self) -> Vec<Ul> {
+        if self.crypt.is_some() {
+            return vec![labels::CRYPT_CONTAINER];
+        }
         let mut v: Vec<Ul> = self.d.tracks.iter().map(|t| self.container(t)).collect();
         v.dedup();
         v

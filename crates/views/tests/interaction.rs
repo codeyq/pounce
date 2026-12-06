@@ -774,3 +774,48 @@ fn conditions_are_said_once() {
     assert!(sh.s.notices.last().unwrap().text.contains("显存不足"));
     assert_eq!(sh.s.viewer.resolution, pn_views::viewer::state::Resolution::Half);
 }
+/// What is wrong with this Mac (plat-resilience): said once, in the bottom bar as long as it is there, with one click that helps; what is over by itself in a moment is no
+/// message. Agents read the same list.
+#[test]
+fn what_is_wrong_with_this_mac_is_seen_and_helped() {
+    use pn_engine::health::Fault;
+    let mut r = Rig::new();
+    let h = r.sh.s.app.engine.health.clone();
+    let sign = |r: &Rig| r.h.tree().nodes.iter().find(|n| n.path.ends_with("bottom/health")).map(|n| n.value.clone());
+    assert_eq!(sign(&r), None, "nothing is shown while nothing is wrong");
+    let n = r.sh.s.notices.len();
+    // passing
+    h.tell(Fault::Decoder, "A001.mov", "busy");
+    r.settle();
+    assert_eq!((r.sh.s.notices.len(), sign(&r).unwrap().as_str()), (n, "A001.mov 正在等待解码器"));
+    h.over(Fault::Decoder, None);
+    r.settle();
+    assert_eq!((r.sh.s.notices.len(), sign(&r)), (n, None));
+    // one that stays
+    h.tell(Fault::Gpu, "", "x");
+    r.settle();
+    // (the list changes while the first one is still in it)
+    h.tell(Fault::Volume, "/Volumes/NO SUCH CARD", "x");
+    for _ in 0..3 {
+        r.settle();
+    }
+    let said: Vec<String> = r.sh.s.notices[n..].iter().map(|t| t.text.clone()).collect();
+    assert_eq!(said, ["显卡不再绘制画面，你的工作已保留", "NO SUCH CARD 已断开"], "each once");
+    let o = call(&r.sh.s.app, "app_info", json!({"topic": "health"}));
+    assert_eq!(o["now"].as_array().unwrap().iter().map(|l| l["fault"].as_str().unwrap()).collect::<Vec<_>>(), ["gpu", "volume"], "{o}");
+    h.over(Fault::Gpu, None);
+    h.over(Fault::Volume, None);
+    // the click that helps
+    h.tell(Fault::GpuMemory, "", "x");
+    r.run("command health.show");
+    r.settle();
+    let b = r.h.tree().nodes.iter().find(|n| n.label == "暂停后台任务").map(|n| n.path.clone()).unwrap_or_else(|| panic!("{}", r.h.dump()));
+    assert!(!r.sh.s.app.engine.background.all_paused());
+    r.run(&format!("click {b}"));
+    r.settle();
+    assert!(r.sh.s.app.engine.background.all_paused());
+    h.over(Fault::GpuMemory, None);
+    r.key("escape");
+    r.settle();
+    assert_eq!(sign(&r), None);
+}

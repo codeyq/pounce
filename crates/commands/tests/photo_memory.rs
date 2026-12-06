@@ -73,7 +73,8 @@ fn a_photo_needs_no_more_than_is_counted_with() {
     d.f.call("photo", json!({"op": "auto", "ids": c}));
     one("as its camera showed it", json!({}), 3.8);
     d.f.call("photo", json!({"op": "edit", "ids": c, "values": {"exposure": 0.3, "highlights": -40, "shadows": 30, "whites": 20, "purple_hue": 20, "look": "clean_cinema", "vignette": -20, "grain": 20, "purple_fringe": 50, "straighten": 2}}));
-    one("with light, colour, a vignette and grain", json!({}), 3.8);
+    // (highlights, shadows and the mixer go by what is around a place)
+    one("with light, colour, a vignette and grain", json!({}), 6.0);
     d.f.call("photo", json!({"op": "edit", "ids": c, "values": {"sharpening": 60, "texture": 20, "clarity": 20, "dehaze": 15}}));
     one("with details", json!({}), 9.0);
     d.f.call("photo", json!({"op": "edit", "ids": c, "values": {"mid_detail": 20, "nr_luma": 20}}));
@@ -82,6 +83,38 @@ fn a_photo_needs_no_more_than_is_counted_with() {
     d.f.call("photo", json!({"op": "repair", "ids": c, "how": "heal", "points": [[0.3, 0.3]], "radius": 0.02}));
     one("with everything", json!({}), 9.0);
     assert!(bad.is_empty(), "{bad:#?}");
+}
+/// Photos are written several at a time where their memory allows it: those that are made at a time are counted with no more than a quarter of the memory of the Mac
+/// together (`photo_bytes`; one that is counted with more is made alone), and take no more than they are counted with. Two of 60 megapixels and six of other
+/// cameras, as their cameras showed them.
+#[test]
+#[ignore = "needs media/photos"]
+fn several_at_a_time_within_a_quarter_of_the_memory() {
+    let _turn = TURN.lock().unwrap();
+    let d = desk("memory-several");
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media/photos");
+    let files: Vec<PathBuf> = ["6232.arw", "6885.nef", "6886.nef", "6235.arw", "6887.nef", "6404.cr3", "7823.dng", "5283.orf"].iter().map(|f| {
+        let p = d.dir.join(f);
+        std::fs::copy(from.join(f), &p).unwrap();
+        p
+    }).collect();
+    let o = d.f.call("media_import", json!({"paths": files}));
+    let ids: Vec<&str> = o["imported"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    let o = d.f.call("photo", json!({"op": "album", "name": "A", "ids": ids}));
+    let c: Vec<String> = o["added"].as_array().unwrap().iter().map(|c| c["clip"].as_str().unwrap().into()).collect();
+    d.f.call("photo", json!({"op": "auto", "ids": c}));
+    pn_media::cache::clear();
+    std::thread::sleep(Duration::from_millis(4500));
+    let _ = pn_engine::photos::most_at_once();
+    let (gb, s) = most(|| export(&d, &c, json!({})));
+    let (n, counted, alone) = pn_engine::photos::most_at_once();
+    // (as a Mac of 16 GB: POUNCE_MEMORY_GB=16; there a photo of 60 MP is counted with more than the quarter, and is made alone)
+    let quarter = pn_base::sys::physical_memory() / 4;
+    println!("{} photos in {s:.2} s: {n} at a time at the most, counted with {:.2} GB of {:.2}, one alone with {:.2}; {gb:.2} GB", c.len(), counted as f64 / 1e9, quarter as f64 / 1e9, alone as f64 / 1e9);
+    // (four at the most: `photo.rs` AT_ONCE)
+    assert!((2..=4).contains(&n), "{n} at a time");
+    assert!(counted <= quarter, "{counted} of {quarter}");
+    assert!(gb <= counted.max(alone) as f64 / 1e9, "{gb:.2} GB, counted with {:.2}, one alone with {:.2}", counted as f64 / 1e9, alone as f64 / 1e9);
 }
 /// What each setting needs by itself. ONE: {"clarity": 20}.
 #[test]

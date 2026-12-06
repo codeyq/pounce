@@ -42,7 +42,7 @@ pub(super) fn cuts(seq: &Sequence, range: (i64, i64)) -> Vec<i64> {
 }
 /// The thread beside it.
 pub(super) fn run(frames: &Arc<FrameServer>, p: &ProjectRef, seq: &SequenceRef, range: (i64, i64), s: &ExportSettings, place: &Place) {
-    sys::set_thread_qos(sys::Qos::UserInitiated);
+    sys::set_thread_qos(sys::Qos::Utility);
     let o = Exporter::opts(p, seq, s);
     let Ok(frame) = Framing::new(p, seq, s, o.w, o.h).whole(range) else { return };
     let over = || place.over.load(Acquire);

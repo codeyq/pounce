@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written for the tests of Pounce: what acesMetadataFile.xsd takes from the schema of the ASC CDL 1.01, and no more of it. -->
+<schema targetNamespace="urn:ASC:CDL:v1.01" xmlns="http://www.w3.org/2001/XMLSchema" xmlns:cdl="urn:ASC:CDL:v1.01" elementFormDefault="qualified">
+  <simpleType name="three"><restriction><simpleType><list itemType="decimal"/></simpleType><length value="3"/></restriction></simpleType>
+  <complexType name="sop"><sequence>
+    <element name="Description" type="string" minOccurs="0" maxOccurs="unbounded"/>
+    <element name="Slope" type="cdl:three"/><element name="Offset" type="cdl:three"/><element name="Power" type="cdl:three"/>
+  </sequence></complexType>
+  <complexType name="sat"><sequence><element name="Description" type="string" minOccurs="0" maxOccurs="unbounded"/><element name="Saturation" type="decimal"/></sequence></complexType>
+  <element name="SOPNode" type="cdl:sop"/><element name="ASC_SOP" type="cdl:sop" substitutionGroup="cdl:SOPNode"/>
+  <element name="SatNode" type="cdl:sat"/><element name="ASC_SAT" type="cdl:sat" substitutionGroup="cdl:SatNode"/>
+  <element name="ColorCorrectionRef"><complexType><attribute name="ref" type="anyURI" use="required"/></complexType></element>
+</schema>

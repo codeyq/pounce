@@ -162,7 +162,7 @@ fn what_is_missing_is_found() {
     c.stabilization = Some(Stabilize { first: 0, last: 100, ..Default::default() });
     let mut g = (**c.grade.as_ref().unwrap()).clone();
     g.nodes[0].lut = "/nowhere/look.cube".into();
-    g.nodes[0].windows.push(Window { id: w, kind: WindowType::Matte, outline: Some(Outline { of: OutlineOf::People, at: None, frame: 0, first: 0, last: 100, size: 960, quad: None }), ..Default::default() });
+    g.nodes[0].windows.push(Window { id: w, kind: WindowType::Matte, outline: Some(Outline { of: OutlineOf::People, at: None, frame: 0, first: 0, last: 100, size: 960, quad: None, ..Default::default() }), ..Default::default() });
     c.grade = Some(Arc::new(g));
     // effects as an older version let them in, and an animation that never shows
     c.afx.push(Effect::new(f1, "compressor"));

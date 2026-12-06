@@ -143,13 +143,17 @@ fn full(t: &[u8; 4], d: &[u8]) -> Vec<u8> {
     boxed(t, &[&[0; 4][..], d].concat())
 }
 /// What a file that shows everything around says of it: extensions of the sample entry (both of the ways above).
-pub fn equirect() -> Vec<u8> {
+/// `half`: the half in front (VR180), of which a quarter is taken away at the left and at the right (`equi` bounds of V2, 0.32 fixed point; `hequ` of Apple's
+/// projection). `layout`: `st3d` stereo mode, 0 one picture, 1 the left eye above, 2 the left eye at the left.
+pub fn equirect(half: bool, layout: u8) -> Vec<u8> {
     let svhd = full(b"svhd", b"Pounce\0");
     let prhd = full(b"prhd", &[0; 12]);
-    let equi = full(b"equi", &[0; 16]);
+    let side: u32 = if half { 1 << 30 } else { 0 };
+    let equi = full(b"equi", &[[0u8; 8].as_slice(), &side.to_be_bytes(), &side.to_be_bytes()].concat());
     let sv3d = boxed(b"sv3d", &[svhd, boxed(b"proj", &[prhd, equi].concat())].concat());
-    let vexu = boxed(b"vexu", &boxed(b"proj", &full(b"prji", b"equi")));
-    [full(b"st3d", &[0]), sv3d, vexu].concat()
+    // (Apple's projection is of one picture an eye)
+    let vexu = if layout == 0 { boxed(b"vexu", &boxed(b"proj", &full(b"prji", if half { b"hequ" } else { b"equi" }))) } else { vec![] };
+    [full(b"st3d", &[layout.min(2)]), sv3d, vexu].concat()
 }
 /// And as a box of the track, for readers of the first version.
 pub fn equirect_uuid() -> Vec<u8> {
@@ -179,7 +183,7 @@ mod tests {
     #[test]
     fn what_is_written_is_read() {
         let mut v = VideoDesc::default();
-        Boxes(&equirect()).for_each(|b| entry(&b.t, b.d, &mut v));
+        Boxes(&equirect(false, 0)).for_each(|b| entry(&b.t, b.d, &mut v));
         assert_eq!(v.projection, "equirect");
         let mut p = String::new();
         track(&equirect_uuid(), &mut p);

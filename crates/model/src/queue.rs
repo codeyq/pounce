@@ -28,9 +28,9 @@ fn say(j: &mut RenderJob, all: bool) {
         let _ = j.params.set_f(s, "range", i as f32);
     }
 }
-/// Both ends stand in the job.
+/// Both ends stand in the job. (A job of photos has none: it is of photos, not of a time.)
 pub fn stored(j: &RenderJob) -> bool {
-    j.mark_in.is_some() && j.mark_out.is_some()
+    j.mark_in.is_some() && j.mark_out.is_some() || j.photos.is_some()
 }
 /// It was the whole of its timeline when it got its range.
 pub fn whole(j: &RenderJob) -> bool {

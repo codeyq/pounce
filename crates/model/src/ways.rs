@@ -123,6 +123,10 @@ pub fn join_as(base: &Project, ours: &Project, theirs: &Project, decide: &dyn Fn
     p.next_id = c.next;
     let Ctx { out: open, settled, told, .. } = c;
     let mut mended = told;
+    // (a photo that one of them put into another album while the other one developed it has one edit there too)
+    if open.is_empty() {
+        crate::edit::spread_photos(ours, &mut p)
+    }
     if open.is_empty() && !crate::validate::validate(&p).is_empty() {
         mended.extend(crate::load::settle(&mut p, true)?);
         let bad = crate::validate::validate(&p);
@@ -215,7 +219,7 @@ fn missing(p: &mut Project, ours: &Project, theirs: &Project, c: &mut Ctx) {
                     "bin" => p.bins.extend(of.bins.iter().find(|b| b.id == id).cloned()),
                     _ => p.groups.extend(of.groups.iter().find(|g| g.id == id).cloned()),
                 },
-                false => without(p, id, what),
+                false => without(p, id, what, if here { theirs } else { ours }, c),
             }
         }
     }
@@ -232,8 +236,8 @@ fn missing(p: &mut Project, ours: &Project, theirs: &Project, c: &mut Ctx) {
         Arc::make_mut(&mut p.story).variants.retain(|k, _| there.contains(k))
     }
 }
-/// What uses a thing that stays deleted goes as well.
-fn without(p: &mut Project, id: Id, what: &str) {
+/// What uses a thing that stays deleted goes as well; a clip of a gapless timeline is what it is for `other`, who has deleted that, where they have it.
+fn without(p: &mut Project, id: Id, what: &str, other: &Project, c: &mut Ctx) {
     if what == "bin" {
         // (what lies in it is in no bin)
         p.media.values_mut().filter(|m| m.bin == id).for_each(|m| Arc::make_mut(m).bin = 0);
@@ -255,12 +259,23 @@ fn without(p: &mut Project, id: Id, what: &str) {
         if !s.tracks().any(|t| t.clips.iter().any(uses)) {
             continue;
         }
+        let (gapless, theirs) = (s.gapless, other.seq(s.id).filter(|_| what != "group"));
         for t in Arc::make_mut(s).tracks_mut().filter(|t| t.clips.iter().any(uses)) {
             let t = Arc::make_mut(t);
             if what == "group" {
                 t.clips.iter_mut().filter(|k| k.group == id).for_each(|k| Arc::make_mut(k).group = 0);
             }
+            for k in t.clips.iter_mut().filter(|k| gapless && uses(k)) {
+                if let Some(x) = theirs.and_then(|q| q.clip(k.id)).filter(|x| !uses(x)) {
+                    *k = Arc::new(Clip { start: k.start, ..(**x).clone() })
+                }
+            }
             t.clips.retain(|k| !uses(k))
+        }
+        let mut end = Time::ZERO;
+        let apart = s.video.first().is_some_and(|t| !t.locked && t.clips.iter().any(|k| std::mem::replace(&mut end, k.end()) != k.start));
+        if gapless && apart {
+            *s = Arc::new(merge3::gapless::moved_up(s, c))
         }
     }
     for k in p.comps.values_mut() {

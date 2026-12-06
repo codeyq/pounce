@@ -378,7 +378,8 @@ impl<'a, 'b> Decoder<'a, 'b> {
         let (mut field, mut run, mut waits): (bool, Option<u32>, bool) = (false, None, false);
         loop {
             if addr >= self.band.mbs.len() {
-                return false;
+                // (what some encoders fill a picture of fixed size with is not zeros: the slice ends where it says so behind its last macroblock)
+                return matches!(&r, Read::Vlc(b) if run.is_none_or(|n| n == 0) && b.stops());
             }
             (self.mx, self.my) = if mixed { (addr / 2 % w, addr / 2 / w * 2 + addr % 2) } else { (addr % w, addr / w) };
             let idx = self.my * w + self.mx;

@@ -26,11 +26,10 @@ impl Klv {
     fn track(&self) -> u32 { be32(&self.key, 12) }
 }
 /// Parses a KLV header from bytes at file position `at`.
-fn klv(b: &[u8], at: u64) -> Option<Klv> {
+fn klv(b: &[u8], at: u64) -> Option<Klv> { klv_any(b, at).filter(|k| k.key[..4] == [6, 14, 0x2b, 0x34]) }
+/// The same with a key that is no label of SMPTE (those of Avid's object directory, which lie among the header metadata).
+fn klv_any(b: &[u8], at: u64) -> Option<Klv> {
     let key: Ul = *b.first_chunk::<16>()?;
-    if key[..4] != [6, 14, 0x2b, 0x34] {
-        return None;
-    }
     let l = *b.get(16)?;
     let (len, n) = if l < 0x80 { (l as u64, 1) } else {
         let k = (l & 0x7f) as usize;
@@ -66,7 +65,9 @@ impl<'a> Walk<'a> {
             self.win = self.r.read_some(self.pos, 1 << 16);
             self.win_at = self.pos;
         }
-        let k = klv(&self.win[(self.pos - self.win_at) as usize..], self.pos)?;
+        // what nobody but its maker knows is passed over (ST 377-1, 6.4: dark metadata), as long as it can be one: it has a length, and ends
+        let b = &self.win[(self.pos - self.win_at) as usize..];
+        let k = klv(b, self.pos).or_else(|| klv_any(b, self.pos).filter(|k| k.key[0] != 0 && b[16] >= 0x80 && k.len > 0 && k.end() <= self.end))?;
         self.pos = k.end().max(self.pos + 17);
         Some(k)
     }
@@ -219,6 +220,11 @@ impl Meta {
                     }
                     _ => {}
                 }
+            }
+            // Avid's index of pictures of two fields has an entry for each of them, and one for the end
+            if s.dur > 1 && s.n as i64 == s.dur.saturating_mul(2).saturating_add(1) {
+                s.entries = s.entries.chunks_exact(s.entry_len).step_by(2).flat_map(|e| [&[(e[0] as i8 / 2) as u8], &e[1..]].concat()).collect();
+                s.n = s.dur as usize + 1;
             }
             if s.start >= 0 && (s.n > 0 || s.unit_bytes > 0) {
                 self.segments.push(s);
@@ -583,6 +589,38 @@ fn video_codec(coding: &Ul, container: &Ul) -> String {
     }
     .into()
 }
+/// The packings of the components of a DNxUncompressed picture of `n` bytes at `o`, in their order: a 'pack' of boxes of a 32-bit little-endian size
+/// and a fourcc (SMPTE RDD 50:2019 5, 5.1), a component an 'icmp' of a 'sinf' and an 'sdat' or, if it is the only one, the two alone (5.3, 5.3.3); the
+/// 'sinf' holds width, height, then the packing (5.3.1). Only the heads of the boxes are read.
+fn dnxuc_kinds(r: &Reader, o: u64, n: u64) -> Vec<[u8; 4]> {
+    let head = |at: u64, len: usize| -> Option<(u64, Vec<u8>)> {
+        let h = r.read_some(o + at, 8 + len);
+        let size = u32::from_le_bytes(h.get(..4)?.try_into().ok()?) as u64;
+        (size >= 8).then_some((size, h))
+    };
+    let sinf = |h: &[u8]| -> Option<[u8; 4]> { h.get(4..8).filter(|k| *k == b"sinf")?; h.get(16..20)?.try_into().ok() };
+    let mut out = vec![];
+    let Some((size, _)) = head(0, 0).filter(|(_, h)| h.get(4..8) == Some(b"pack")) else { return out };
+    let end = size.min(n);
+    let mut at = 8;
+    while let Some((size, h)) = head(at, 20).filter(|(s, _)| at + s <= end) {
+        if h.get(4..8) == Some(b"icmp") {
+            // its first box that is a 'sinf'
+            let mut inner = at + 8;
+            while let Some((s, h2)) = head(inner, 12).filter(|(s, _)| inner + s <= at + size) {
+                if let Some(k) = sinf(&h2) {
+                    out.push(k);
+                    break;
+                }
+                inner += s;
+            }
+        } else if let Some(k) = sinf(&h) {
+            out.push(k);
+        }
+        at += size;
+    }
+    out
+}
 /// Looks at the first frame when the labels do not tell.
 fn sniff(h: &[u8]) -> &'static str {
     if h.get(4..8) == Some(b"icpf") {
@@ -650,7 +688,8 @@ pub fn open(r: Reader) -> Result<Container> {
     let source = |umid: &[u8]| m.sets.values().find(|s| s.kind == 0x37 && s.get(0x4401) == umid && !umid.is_empty());
     let tracks_of = |p: &Set| -> Vec<&Set> { p.refs(0x4403).iter().filter_map(get).filter(|t| matches!(t.kind, 0x39..=0x3b)).collect() };
     let comps = |t: &Set| -> Vec<&Set> { get(&t.ul(0x4803)).map(|s| if s.kind == 0x0f { s.refs(0x1001).iter().filter_map(get).collect() } else { vec![s] }).unwrap_or_default() };
-    let datadef = |t: &Set| -> u8 { get(&t.ul(0x4803)).map(|s| s.tail(0x0201)).map_or(0, |s| if s.starts_with("01030202010") || s.starts_with("0103020201") { 1 } else if s.starts_with("0103020202") { 2 } else if s.starts_with("0103020203") { 3 } else if s.starts_with("01030201") { 4 } else { 0 }) };
+    // (the two that Avid writes are those of AAF before it had labels: DataDef_LegacyPicture, DataDef_LegacySound)
+    let datadef = |t: &Set| -> u8 { get(&t.ul(0x4803)).map(|s| s.tail(0x0201)).map_or(0, |s| if s == "6f3c8ce16cef11d2" { 1 } else if s == "78e1ebe16cef11d2" { 2 } else if s.starts_with("01030202010") || s.starts_with("0103020201") { 1 } else if s.starts_with("0103020202") { 2 } else if s.starts_with("0103020203") { 3 } else if s.starts_with("01030201") { 4 } else { 0 }) };
     let mut elem_cache: HashMap<u32, (HashMap<u32, Vec<(u64, u32)>>, Units, bool)> = HashMap::new();
     let mut tc: Option<(i64, FrameRate, bool)> = None;
     let timecode = |t: &Set| -> Option<(i64, FrameRate, bool)> {
@@ -688,10 +727,21 @@ pub fn open(r: Reader) -> Result<Container> {
             }
         }
     }
+    // the package that a file's package is taken from (its source clip names it: ST 377-1, the source package; Avid writes one of the tape, with the time code):
+    // its time code, from where in it the file begins (StartPosition of the clip, in edit units of the track that holds it) and where the material begins in
+    // the file. (The four files of Avid and issue 2160 that FFmpeg reads 01:00:00:00, 02:09:36:04 and 00:02:55;10 of have it so)
+    let taken_from = |st: &Set, start_pos: i64, mat_rate: Option<(i64, i64)>| -> Option<(i64, FrameRate, bool)> {
+        let sc = *comps(st).iter().find(|s| s.kind == 0x11)?;
+        let tape = source(sc.get(0x1101))?;
+        let (n, rate, drop) = tracks_of(tape).into_iter().find_map(|t| timecode(t))?;
+        let frames = |at: i64, (en, ed): (i64, i64)| if en <= 0 || ed <= 0 { 0 } else { (at.clamp(0, 1 << 40) as f64 * rate.num as f64 * ed as f64 / (rate.den as f64 * en as f64)).round() as i64 };
+        let own = st.ratio(0x4b01)?;
+        Some((n + frames(sc.i64(0x1201), own) + frames(start_pos, mat_rate.unwrap_or(own)), rate, drop))
+    };
     let mut next_id = 1;
     for (sp, st, start_pos, clip_dur, mat_rate) in entries {
         if tc.is_none() {
-            tc = timecode(st);
+            tc = timecode(st).or_else(|| taken_from(st, start_pos, mat_rate));
         }
         let dd = datadef(st);
         if !(1..=3).contains(&dd) || c.tracks.len() >= 128 {
@@ -715,7 +765,9 @@ pub fn open(r: Reader) -> Result<Container> {
             let segs: Vec<Segment> = m.segments.iter().filter(|s| (index == 0 || s.sid == index || s.sid == 0) && (s.body_sid == body || s.body_sid == 0)).cloned().collect();
             let k0 = body_parts.first().and_then(|p| p.essence);
             // one KLV that covers several edit units is clip wrapping, whatever the label says
-            let several = k0.filter(|k| k.is_essence()).is_some_and(|k| segs.iter().any(|s| s.unit_bytes > 0 && k.len >= s.unit_bytes as u64 * 2 || s.n > 1 && be64(&s.entries, s.entry_len + 3).checked_sub(be64(&s.entries, 3)).is_some_and(|d| d > 0 && k.len >= d.saturating_mul(2))));
+            // (where the index begins: the pictures of later segments say nothing about the first one)
+            let from = body_parts.first().map_or(0, |p| p.body_offset);
+            let several = k0.filter(|k| k.is_essence()).is_some_and(|k| segs.iter().any(|s| s.unit_bytes > 0 && k.len >= s.unit_bytes as u64 * 2 || s.n > 1 && (from.saturating_add(1)..from.saturating_add(k.len)).contains(&be64(&s.entries, s.entry_len + 3)) && be64(&s.entries, 3) == from));
             let clip = several || label_clip && k0.is_some_and(|k| k.is_essence());
             let stream = Stream { parts: { let mut v: Vec<(u64, u64, u64)> = body_parts.iter().filter_map(|p| p.essence.map(|k| if clip { (p.body_offset, k.val, k.len.min(r.len.saturating_sub(k.val))) } else { (p.body_offset, k.start, p.end.saturating_sub(k.start)) })).collect(); v.sort(); v } };
             let total: u64 = stream.parts.iter().map(|p| p.2).sum();
@@ -772,6 +824,9 @@ pub fn open(r: Reader) -> Result<Container> {
             video_track(&r, &mut t, desc, &container, &list, uts, rd, origin, clip_dur);
             color_ids(desc, &m, &mut c.meta, &mut t);
         } else {
+            // (ST 379-1: what an element is says the first byte of its number; some give sound the number of the picture)
+            let picture = |k: u32| matches!(k >> 24, 0x05 | 0x15);
+            let number = if picture(number) { table.keys().copied().filter(|k| matches!(k >> 24, 0x06 | 0x16)).min().unwrap_or(number) } else { number };
             let list = if *wrapped { table.get(&0xffff_ffff).cloned().unwrap_or_default() } else { table.get(&number).cloned().unwrap_or_default() };
             audio_track(&r, &mut t, desc, &container, &list, *wrapped, (rn, rd), origin, clip_dur);
         }
@@ -819,25 +874,38 @@ fn video_track(r: &Reader, t: &mut Track, d: &Set, container: &Ul, list: &[(u64,
     h273(&mut v, d);
     t.codec = video_codec(&d.ul(0x3201), container);
     let valid: Vec<(usize, (u64, u32))> = list.iter().copied().enumerate().filter(|x| x.1.1 > 0).collect();
-    let keys: Vec<Option<bool>> = { let pred = u.flags.iter().any(|f| f & 0x30 != 0); let ra = u.flags.iter().any(|f| f & 0x80 != 0); (0..list.len()).map(|i| u.flags.get(i).and_then(|f| if pred { Some(f & 0x30 == 0) } else if ra { Some(f & 0x80 != 0) } else { None })).collect() };
+    let mut keys: Vec<Option<bool>> = { let pred = u.flags.iter().any(|f| f & 0x30 != 0); let ra = u.flags.iter().any(|f| f & 0x80 != 0); (0..list.len()).map(|i| u.flags.get(i).and_then(|f| if pred { Some(f & 0x30 == 0) } else if ra { Some(f & 0x80 != 0) } else { None })).collect() };
     let first = valid.iter().find(|x| keys[x.0].unwrap_or(true)).or(valid.first()).map(|x| x.1);
     let head = first.map(|(o, n)| r.read_some(o, n.min(1 << 18) as usize)).unwrap_or_default();
     let s = sniff(&head);
     if !s.is_empty() && (t.codec.is_empty() || !t.codec.starts_with(&s[..s.len().min(4)])) {
         t.codec = s.into();
     }
+    let mut alpha = None;
     if t.codec == "dnxuc" {
-        // the packing of the first picture (RDD 50 5.3.1: the 'sinf' box holds width, height, then the packing)
-        if let Some(k) = head.windows(4).position(|w| w == b"sinf").and_then(|p| head.get(p + 12..p + 16)) {
+        // the packing of the first component of the first picture that is not alpha, and whether one is (RDD 50 Tables 1 and 2)
+        let kinds = first.map(|(o, n)| dnxuc_kinds(r, o, n as u64)).unwrap_or_default();
+        let is_alpha = |k: &[u8; 4]| matches!(k, b" a08" | b" a16" | b"rl08" | b"rl16");
+        if let Some(k) = kinds.iter().find(|k| !is_alpha(k)) {
             let (bits, chroma) = match k {
                 b"y208" => (8, 422),
                 b"y408" | b"rg08" => (8, 444),
-                b"y210" => (10, 422),
-                b"y410" | b"rg10" => (10, 444),
+                b"y210" | b"y2p6" => (10, 422),
+                b"y410" | b"rg10" | b"y4p6" | b"rgp6" => (10, 444),
+                b"y212" | b"y2p4" => (12, 422),
+                b"y412" | b"rg12" | b"y4p4" | b"rgp4" => (12, 444),
+                b"y216" | b"y2S1" | b" y2h" => (16, 422),
+                b"y416" | b"rg16" | b"y4S1" | b"rgS1" | b" y4h" | b" rgh" => (16, 444),
+                b" y2f" => (32, 422),
+                b" y4f" | b" rgf" => (32, 444),
                 _ => (v.bit_depth, v.chroma),
             };
             (v.bit_depth, v.chroma) = (bits, chroma);
-            t.atoms.push(("plain".into(), k.to_vec()));
+            alpha = Some(kinds.iter().any(is_alpha));
+            // (the packing of the picture, then that of its alpha)
+            let mut said = k.to_vec();
+            said.extend(kinds.iter().find(|k| is_alpha(k)).into_iter().flatten());
+            t.atoms.push(("plain".into(), said));
         }
     }
     if t.codec == "prores_422" && head.get(4..8) == Some(b"icpf") && head.get(20).is_some_and(|b| b >> 6 == 3) {
@@ -849,9 +917,23 @@ fn video_track(r: &Reader, t: &mut Track, d: &Set, container: &Ul, list: &[(u64,
     let (bits, chroma, tags) = (v.bit_depth, v.chroma, v.tags.clone());
     codec::describe_video(&mut v, &t.fourcc, &t.codec, &[], 24);
     (v.bit_depth, v.chroma, v.tags) = (bits, chroma, tags);
+    if let Some(a) = alpha {
+        v.alpha = a;
+    }
     if t.codec == "mpeg2" {
         // stored height is the macroblock-aligned one; the decoder outputs the sequence header size
         (v.coded_w, v.coded_h) = (0, 0);
+    }
+    // AVC-Intra (SMPTE RP 2027) by its label, with what the descriptor says of its levels (BlackRefLevel, WhiteRefLevel of the CDCI descriptor, ST 377-1
+    // Annex G): [1] those of full range, [0] others, nothing where it says none
+    if matches!(d.ul(0x3201)[8..15], [4, 1, 2, 2, 1, 0x32, 0x21 | 0x31 | 0x32]) {
+        let (b, w) = (d.u32(0x3304), d.u32(0x3305));
+        let levels = (d.kind != 0x29 && d.has(0x3304)).then(|| (b == 0 && w + 1 >= 1 << bits) as u8);
+        t.atoms.push(("rp2027".into(), levels.into_iter().collect()));
+    }
+    // AVC-Intra of class 50 (its label: 04.01.02.02.01.32.21) has three quarters of the width, whatever the descriptor says; its pictures may not say it
+    if d.ul(0x3201)[8..15] == [4, 1, 2, 2, 1, 0x32, 0x21] {
+        v.coded_w = match v.coded_w { 1920 => 1440, 1280 => 960, w => w };
     }
     codec::peek_video(&mut v, &mut t.codec, &mut t.atoms, &mut t.framing, &head, first.map_or(0, |f| f.1));
     // what kind of DV it is the pictures say; which field comes first they do where nothing else does
@@ -859,7 +941,8 @@ fn video_track(r: &Reader, t: &mut Track, d: &Set, container: &Ul, list: &[(u64,
         t.fourcc = x.fourcc;
         (v.coded_w, v.coded_h) = (x.w, x.h);
         v.interlaced = x.fields.is_some();
-        v.top_field_first = if d.u8(0x3212) == 0 { x.fields == Some(true) } else { v.top_field_first && v.interlaced };
+        // (FieldDominance counts fields and not lines: the first field of DV of 525 and 625 lines has the lower ones; ST 377-1, G.2.12 and G.2.19)
+        v.top_field_first = v.interlaced && (x.fields == Some(true)) == (d.u8(0x3212) != 2);
     }
     if let Some(full) = rgb.filter(|_| t.codec == "dnxhd") {
         v.tags.full_range = full
@@ -870,7 +953,9 @@ fn video_track(r: &Reader, t: &mut Track, d: &Set, container: &Ul, list: &[(u64,
     if v.clap.is_some_and(|c| c[0] + c[2] > v.coded_w as f64 || c[1] + c[3] > v.coded_h as f64 || (c[2], c[3]) == (v.coded_w as f64, v.coded_h as f64)) {
         v.clap = None;
     }
-    if let Some((a, b)) = d.ratio(0x320e).filter(|_| v.par == (1, 1) && v.coded_w > 0 && v.coded_h > 0) {
+    // AspectRatio is of what is shown (G.2.4), without the lines above it that IMX has; cameras write wrong shapes into their AVC. One that comes to square samples
+    // may be the size alone, and gives way to what the pictures say
+    if let Some((a, b)) = d.ratio(0x320e).filter(|_| v.coded_w > 0 && v.coded_h > 0) {
         let (w, h) = v.clap.map_or((v.coded_w as u64, v.coded_h as u64), |c| (c[2] as u64, c[3] as u64));
         let (n, q) = (a as u64 * h, b as u64 * w);
         let g = codec::gcd(n, q).max(1);
@@ -888,6 +973,20 @@ fn video_track(r: &Reader, t: &mut Track, d: &Set, container: &Ul, list: &[(u64,
                 pts[c as usize] = p as i64;
             }
         }
+        // a group that is cut (FFmpeg's ticket 5152: it ends I2 B0 B1 P5 B3, B4 is not there): the place of the picture that is not there points behind the
+        // end, and P5 is shown at no place. Pictures that no place names take the places that are left over, in their order, where they are near: they are
+        // decoded, and what refers to them is whole (FFmpeg shows P5 behind B3 so)
+        let mut named = vec![false; n];
+        pts.iter().filter(|p| (0..n as i64).contains(*p)).for_each(|p| named[*p as usize] = true);
+        let left: Vec<i64> = (0..n).filter(|p| !named[*p]).map(|p| p as i64).collect();
+        let unnamed: Vec<usize> = (0..n).filter(|i| pts[*i] < 0 && list[*i].1 > 0).collect();
+        if !left.is_empty() && left.len() == unnamed.len() && left.iter().zip(&unnamed).all(|(p, i)| (p - *i as i64).abs() < 16) {
+            left.iter().zip(unnamed).for_each(|(p, i)| pts[i] = *p);
+        }
+    } else if let Some((o, alone)) = (t.codec == "mpeg2" && valid.last().is_some_and(|v| v.0 + 1 == valid.len()) && !keys.contains(&Some(true))).then(|| crate::order::mpeg2(valid.len(), |i, k| r.read_some(list[i].0, k.min(list[i].1 as usize)))).flatten() {
+        // without an index (and some have empty elements behind the last picture)
+        pts[..o.len()].copy_from_slice(&o);
+        keys = (0..n).map(|i| Some(alone.get(i) == Some(&true))).collect();
     } else {
         pts.iter_mut().enumerate().for_each(|(i, p)| *p = i as i64);
         // the index says nothing about an order of its own: the pictures may
@@ -962,8 +1061,10 @@ fn audio_track(r: &Reader, t: &mut Track, d: &Set, container: &Ul, list: &[(u64,
     }
     let d10 = container[8..14] == [0x0d, 1, 3, 1, 2, 1];
     t.codec = match d.tail(0x3d06).as_str() {
-        s if s.starts_with("0402020203") && !s.ends_with("7f000000") && s.get(10..12) == Some("01") => "aac".into(),
-        s if s.starts_with("040202020302030100") => "ac3".into(),
+        // (SMPTE register of labels: A-law, MPEG-2 AAC, A/52)
+        "0402020203010100" => "alaw".into(),
+        "0402020203030100" => "aac".into(),
+        "0402020203020100" => "ac3".into(),
         _ if d10 => "aes3_d10".into(),
         _ if container[8..14] == [0x0d, 1, 3, 1, 2, 4] => "mp2".into(),
         _ => "pcm".into(),
@@ -972,8 +1073,8 @@ fn audio_track(r: &Reader, t: &mut Track, d: &Set, container: &Ul, list: &[(u64,
     t.timescale = rate.round().max(1.) as i64;
     a.layout_tag = match a.channels { 1 => 100 << 16 | 1, 2 => 101 << 16 | 2, _ => 0 };
     if d10 {
-        // SMPTE 331M: 4-byte header, then eight 32-bit AES3 words per frame
-        (a.channels, a.bits, a.bytes_per_frame) = (8, 32, 32);
+        // ST 331: a header of 4 bytes, then words of 32 bits, eight a frame, of which those beyond the channels are empty
+        (a.channels, a.bytes_per_frame) = (a.channels.min(8), 32);
     }
     let bpf = a.bytes_per_frame.max(1) as u64;
     let mut out: Vec<Sample> = vec![];

@@ -5,14 +5,17 @@
 //! (`imf`: SMPTE ST 2067).
 #![forbid(unsafe_code)]
 pub mod check;
+pub mod crypt;
 pub mod dcp;
 pub mod font;
 pub mod imf;
 pub mod imf_check;
+pub mod kdm;
 mod lists;
 mod place;
 pub mod regxml;
 pub mod sha1;
+pub mod sign;
 pub mod store;
 pub mod subtitle;
 pub mod track;

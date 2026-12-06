@@ -8,8 +8,12 @@ use std::path::{Path, PathBuf};
 
 /// The project as it is written, with what a newer version put into its file.
 pub fn project_value(p: &Project) -> Result<serde_json::Value> {
-    let mut v = serde_json::to_value(p)?;
-    crate::foreign::restore(&mut v, &p.foreign);
+    value_in(p, p)
+}
+/// The same of a part of a project (`whole`): what versions before 8 read of its expressions (`older_numbers`) is said of what they name there.
+fn value_in(part: &Project, whole: &Project) -> Result<serde_json::Value> {
+    let mut v = crate::older_numbers::writing_in(whole, part, || serde_json::to_value(part))?;
+    crate::foreign::restore(&mut v, &part.foreign);
     Ok(v)
 }
 /// Canonical bytes, sealed where the project is. With `base`, every media item also carries "rel", its path relative to that directory.
@@ -28,7 +32,7 @@ pub fn plain_bytes(p: &Project, base: Option<&Path>) -> Result<String> {
             let mut out = Vec::with_capacity(rest.len() + p.sequences.values().map(|s| s.tracks().map(|t| t.clips.len()).sum::<usize>()).sum::<usize>() * 1024);
             out.extend_from_slice(head.as_bytes());
             out.extend_from_slice(&HOLE.as_bytes()[..HOLE.len() - 2]);
-            serde::Serialize::serialize(&p.sequences, &mut serde_json::Serializer::with_formatter(&mut out, Within::new()))?;
+            crate::older_numbers::writing(p, || serde::Serialize::serialize(&p.sequences, &mut serde_json::Serializer::with_formatter(&mut out, Within::new())))?;
             out.extend_from_slice(tail.as_bytes());
             let out = String::from_utf8(out)?;
             debug_assert!(out == tree_bytes(p, base)?, "a project is not written as its tree of values");
@@ -50,7 +54,7 @@ fn plain_journal(about: &serde_json::Value, p: &Project) -> Result<Vec<u8>> {
     out.extend_from_slice(b"{\"journal\":");
     serde_json::to_writer(&mut out, about)?;
     let at = out.len();
-    serde::Serialize::serialize(p, &mut serde_json::Serializer::with_formatter(&mut out, Short(serde_json::ser::CompactFormatter)))?;
+    crate::older_numbers::writing(p, || serde::Serialize::serialize(p, &mut serde_json::Serializer::with_formatter(&mut out, Short(serde_json::ser::CompactFormatter))))?;
     // (what is written of a project begins and ends as an object, and is never empty)
     ensure!(out.get(at) == Some(&b'{') && out.len() > at + 2, "a project is not written as an object");
     out[at] = b',';
@@ -96,7 +100,7 @@ impl serde_json::ser::Formatter for Short {
 }
 /// A project as values. `p`: what it is a part of.
 fn tree(part: &Project, p: &Project, base: Option<&Path>) -> Result<serde_json::Value> {
-    let mut v = project_value(part)?;
+    let mut v = value_in(part, p)?;
     if let (Some(base), Some(m)) = (base, v.get_mut("media").and_then(|m| m.as_object_mut())) {
         for item in m.values_mut() {
             let rel = item.get("path").and_then(|p| p.as_str()).and_then(|p| crate::places::relative(base, Path::new(p)));
@@ -131,6 +135,8 @@ pub struct Prepared {
     names: Option<crate::fence::Written>,
     /// Whatever has the name is replaced.
     over: bool,
+    /// The first id that is not given (`older::written`).
+    next: pn_base::Id,
 }
 /// Writes everything but the name. `taken`: what happens to a file that has it.
 pub fn prepare(p: &Project, path: &Path, taken: Taken) -> Result<Prepared> {
@@ -142,7 +148,7 @@ pub(crate) fn prepare_at(p: &Project, path: &Path, taken: Taken, at: Option<Path
     let real = crate::guard::real(path)?;
     let path = real.as_path();
     let dir = path.parent().unwrap_or(Path::new("/"));
-    let mut it = Prepared { path: path.into(), out: None, text: String::new(), uuid: p.uuid.clone(), made: vec![], names: Some(crate::fence::written(p, path)), over: taken == Taken::Replace };
+    let mut it = Prepared { path: path.into(), out: None, text: String::new(), uuid: p.uuid.clone(), made: vec![], names: Some(crate::fence::written(p, path)), over: taken == Taken::Replace, next: p.next_id };
     let missing: Vec<&Path> = dir.ancestors().take_while(|d| !d.exists()).collect();
     let there = dir.ancestors().nth(missing.len()).unwrap_or(Path::new("/"));
     ensure!(there.is_dir(), "cannot write {}: {} is not a folder", path.display(), there.display());
@@ -248,6 +254,8 @@ impl Prepared {
             false => drop(out.commit_exactly()?),
         }
         self.made.clear();
+        // (what this version wrote, for when somebody else saves over it: `older::writer`)
+        crate::older::note_written(&self.path, self.text.as_bytes(), self.next);
         if let Some(f) = SAVED.get() {
             f(&self.path, self.text.as_bytes())
         }
@@ -295,7 +303,8 @@ pub fn project_from_str(s: &str, base: Option<&Path>) -> Result<Project> {
     // (what it carries is known before it is asked what is not)
     let mut colour = crate::own_spaces::taken(&p);
     colour.extend(crate::load::colour_notes(&p));
-    let beside = crate::beside::notes(&p);
+    let mut beside = crate::beside::notes(&p);
+    beside.extend(crate::decode::beside::set_aside(&mut p));
     if !repairs.is_empty() || deep.is_some() || !colour.is_empty() || !beside.is_empty() {
         let f = std::sync::Arc::make_mut(&mut p.foreign);
         f.add_repairs(repairs);
@@ -395,13 +404,35 @@ pub fn load_as(file: &Path, path: &Path) -> Result<Project> {
     crate::load::check_bytes(std::fs::metadata(file).with_context(cannot)?.len()).with_context(cannot)?;
     let s = pn_base::bounded::text(file, crate::load::MAX_FILE as u64).with_context(cannot)?;
     let mut p = project_from_str(&s, path.parent())?;
+    // (what somebody else made since this version saved it: `older::writer`)
+    made_since(&mut p, file, &s, true);
     p.path = path.to_string_lossy().into_owned();
     crate::fence::admit(&p, file, path)?;
     Ok(p)
 }
+/// What somebody else made in the film `file` since this version saved it, as it was there, also in its snapshots; and, of a film that is opened (`opened`),
+/// what cannot be told of one without the note. Said in its notes.
+fn made_since(p: &mut Project, file: &Path, text: &str, opened: bool) {
+    use crate::older::{self, Writer};
+    let n = match older::writer(file, text) {
+        Writer::This => vec![],
+        Writer::Since(since) => {
+            let mut n = older::made_since(p, Some(since));
+            n.extend(older::kept_since(p, Some(since)));
+            n
+        }
+        Writer::Unknown if opened => older::unmarked(p, text),
+        Writer::Unknown => vec![],
+    };
+    if !n.is_empty() {
+        std::sync::Arc::make_mut(&mut p.foreign).notes.extend(n)
+    }
+}
 /// What was read of the file of a project that is open.
 pub(crate) fn project_of(text: &str, path: &Path) -> Result<Project> {
     let mut p = project_from_str(text, path.parent())?;
+    // (states of a film that several computers share, which this version wrote: `doc::shared`)
+    made_since(&mut p, path, text, false);
     p.path = path.to_string_lossy().into_owned();
     crate::fence::admit(&p, path, path)?;
     Ok(p)

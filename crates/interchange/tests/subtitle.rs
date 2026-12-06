@@ -5,7 +5,7 @@ use pn_interchange::subtitle::{self, Cue, CueList};
 use pn_interchange::*;
 use pn_model::*;
 
-const WRITTEN: [Format; 7] = [Format::Srt, Format::Vtt, Format::Ass, Format::Ttml, Format::Itt, Format::Sbv, Format::Lrc];
+const WRITTEN: [Format; 10] = [Format::Srt, Format::Vtt, Format::Ass, Format::Ttml, Format::Itt, Format::Imsc, Format::EbuTt, Format::EbuTtD, Format::Sbv, Format::Lrc];
 fn ms(t: i64) -> Time {
     Time::from_scale(t, 1000)
 }
@@ -87,7 +87,7 @@ fn back(p: &mut Project, bytes: &[u8], f: Format, ids: &[&str]) -> Vec<(i64, i64
 fn every_format_keeps_frames_text_and_style() {
     for f in WRITTEN {
         let ids: &[&str] = match f {
-            Format::Srt | Format::Vtt | Format::Ass | Format::Ttml | Format::Itt => &["italic", "weight", "color"],
+            Format::Srt | Format::Vtt | Format::Ass | Format::Ttml | Format::Itt | Format::Imsc | Format::EbuTt | Format::EbuTtD => &["italic", "weight", "color"],
             _ => &[],
         };
         for seed in seeds(80) {
@@ -153,7 +153,7 @@ fn subrip_as_found() {
     );
     assert_eq!((float(&l.cues[0].style, "italic"), float(&l.cues[2].style, "valign")), (1.0, 0.0));
     assert!(l.cues[1].style.is_default("color"), "only a part is red");
-    for what in ["coordinates", "parts of a caption", "not times", "end before", "without text"] {
+    for what in ["coordinates", "not times", "end before", "without text"] {
         assert!(has(&w, what), "{what}: {w:?}");
     }
     // no numbers, no empty lines, old Mac line ends
@@ -304,7 +304,10 @@ fn ttml_as_found() {
     let top = &l.cues[2].style;
     assert_eq!((float(top, "weight"), float(top, "valign"), shown(top, "position")[..2].to_vec()), (700.0, 0.0, vec![0.5, 0.05]));
     assert_eq!((float(&l.cues[3].style, "align"), float(&l.cues[3].style, "box")), (0.0, 1.0));
-    for what in ["not times", "without an end", "parts of a caption"] {
+    // what a part of it has is a part's
+    let red = &l.cues[3].runs;
+    assert_eq!((red.len(), red[0].from, red[0].to, red[0].color), (1, 6, 9, Some([1.0, 0.0, 0.0, 1.0])));
+    for what in ["not times", "without an end"] {
         assert!(has(&w, what), "{what}: {w:?}");
     }
     let itt = r##"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" ttp:timeBase="smpte" ttp:frameRate="30" ttp:frameRateMultiplier="1000 1001" ttp:dropMode="dropNTSC"><body><div><p begin="00:01:00;02" end="00:01:01;00">x</p></div></body></tt>"##;
@@ -373,7 +376,8 @@ fn ebu_stl() {
         (color(&l.cues[1].style), float(&l.cues[1].style, "align"), float(&l.cues[1].style, "valign")),
         ([1.0, 1.0, 0.0, 1.0], 0.0, 0.0)
     );
-    assert!(has(&w, "do not exist") && has(&w, "end before") && has(&w, "parts of a caption"), "{w:?}");
+    assert!(has(&w, "do not exist") && has(&w, "end before"), "{w:?}");
+    assert_eq!(l.cues[0].runs.iter().map(|r| (r.from, r.to, r.italic)).collect::<Vec<_>>(), [(0, 5, Some(true))]);
     let (mut p, id) = timeline(FrameRate::new(25, 1));
     let r = import(&mut p, &b, "", &ImportOptions::default()).unwrap();
     check(&p);
@@ -423,7 +427,7 @@ fn style_of_the_track() {
     style.set(s, "color", [1.0, 1.0, 0.0, 1.0], None).unwrap();
     style.set_f(s, "valign", 0.0).unwrap();
     style.set(s, "position", [0.5, 0.07, 0.0, 0.0], None).unwrap();
-    for f in [Format::Srt, Format::Vtt, Format::Ass, Format::Ttml, Format::Itt] {
+    for f in [Format::Srt, Format::Vtt, Format::Ass, Format::Ttml, Format::Itt, Format::Imsc, Format::EbuTt, Format::EbuTtD] {
         let cue = Cue { start: ms(1000), end: ms(2000), text: "top".into(), ..Default::default() };
         let list = CueList { cues: vec![cue], style: style.clone(), ..Default::default() };
         let (bytes, _) = subtitle::write(&list, f, &ExportOptions::default()).unwrap();

@@ -656,7 +656,7 @@ impl<'a> Build<'a, '_> {
         if path.is_empty() {
             return;
         }
-        let l = match three::assets::load(std::path::Path::new(path)) {
+        let l = match three::assets::load_chosen(std::path::Path::new(path), set.text("variants")) {
             Ok(l) => l,
             Err(e) => return self.warn(format!("{}: {e:#}", n.title())),
         };
@@ -748,28 +748,87 @@ impl<'a> Build<'a, '_> {
             self.warn(format!("{}: {s}", n.title()))
         }
         if p.on("lights") {
-            // the brightest of a file is a light of 1: what units they are in is said by few
-            let top = a.parts.iter().filter_map(|p| p.light.as_ref()).map(|l| l.color.iter().fold(0.0f64, |a, b| a.max(*b))).fold(0.0, f64::max);
-            for (i, x) in a.parts.iter().enumerate().filter(|x| shown[x.0]) {
-                let Some(x) = x.light.as_ref().filter(|_| top > 0.0) else { continue };
-                use pn_three::read::LampKind;
-                let m = base.mul(&places[i]);
-                let (at, d) = (m.col(3), unit(m.col(2)).map(|v| -v as f32));
-                let c = light(x.color.map(|v| (v / top) as f32)).map(|v| v * gain);
-                let outer = (x.cone * 0.5).to_radians();
-                let ty = match x.kind {
-                    LampKind::Sun => 0.0,
-                    LampKind::Point => 1.0,
-                    LampKind::Spot => 2.0,
-                    LampKind::Around => 3.0,
-                };
-                got.lights.push(Light {
-                    pos: [at[0] as f32, at[1] as f32, at[2] as f32, ty],
-                    dir: [d[0], d[1], d[2], outer.cos() as f32],
-                    color: [c[0], c[1], c[2], (outer * (1.0 - x.soft)).cos() as f32],
-                    more: [(x.size * 0.5 * size) as f32, 0.0, 1.0, 1.0],
-                })
+            self.lamps(&l, &base, &places, &shown, t, size, gain, &light, got, made)
+        }
+    }
+    /// Lights of a file as it has them: what each gives at a unit of distance, falling off with the square of the distance where the file says so, of its
+    /// size, shadows, colour temperature; surroundings with their picture. Few files say what their units are worth: the light that gives most where the
+    /// things are (the middle of what is seen) is a light of 1 there, the others as much more or less as the file says.
+    #[allow(clippy::too_many_arguments)]
+    fn lamps(&mut self, l: &three::assets::Loaded, base: &M34, places: &[M34], shown: &[bool], t: f64, size: f64, gain: f32, light: &dyn Fn([f32; 3]) -> [f32; 3], got: &mut Got, made: &mut Made) {
+        use pn_three::read::LampKind;
+        let a = &l.asset;
+        // (where the things are: of files with lights that fall off alone, as the box of all that is seen costs as much as its places)
+        let local = a.parts.iter().enumerate().any(|(i, p)| shown[i] && p.light.is_some() && p.reach.as_ref().is_some_and(|r| r.unit > 0.0));
+        let mid = if local { a.bounds(t).map(|[lo, hi]| a.turn.inverse().unwrap_or(M34::ID).point([0, 1, 2].map(|k| (lo[k] + hi[k]) * 0.5))) } else { None };
+        let kelvin = |k: f64| -> [f64; 3] {
+            if k <= 0.0 {
+                return [1.0; 3];
             }
+            let rgb = |k: f64| {
+                let (x, y) = pn_color::matrix::cct_xy(k);
+                Gamut::Rec709.to_xyz().inverse().apply([x / y, 1.0, (1.0 - x - y) / y])
+            };
+            let (c, w) = (rgb(k), rgb(6500.0));
+            [0, 1, 2].map(|i| (c[i] / w[i].max(1e-9)).max(0.0))
+        };
+        // what each gives where the things are
+        let lit: Vec<(usize, f64)> = a
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|x| shown[x.0])
+            .filter_map(|(i, x)| {
+                let lamp = x.light.as_ref()?;
+                let k = kelvin(x.reach.as_ref().map_or(0.0, |r| r.kelvin));
+                let top = (0..3).map(|j| lamp.color[j] * k[j]).fold(0.0, f64::max);
+                let unit = x.reach.as_ref().map_or(0.0, |r| r.unit);
+                let far = match (unit > 0.0, mid) {
+                    (true, Some(m)) => pn_three::math::len(sub(places[i].col(3), m)).max(unit * 1e-3),
+                    _ => unit,
+                };
+                Some((i, if unit > 0.0 { top * (unit / far).powi(2) } else { top }))
+            })
+            .collect();
+        let top = lit.iter().map(|x| x.1).fold(0.0, f64::max);
+        if top <= 0.0 {
+            return;
+        }
+        for (i, _) in lit {
+            let x = &a.parts[i];
+            let Some(lamp) = x.light.as_ref() else { continue };
+            let reach = x.reach.as_deref().cloned().unwrap_or_default();
+            let k = kelvin(reach.kelvin);
+            let m = base.mul(&places[i]);
+            let (at, d) = (m.col(3), unit(m.col(2)).map(|v| -v as f32));
+            let c = light(std::array::from_fn(|j| (lamp.color[j] * k[j] / top) as f32)).map(|v| v * gain);
+            if let (LampKind::Around, Some(pic)) = (lamp.kind, reach.picture) {
+                let linear = matches!(&a.pictures[pic], pn_three::read::Source::File(f) if f.extension().is_some_and(|e| matches!(e.to_ascii_lowercase().to_str(), Some("exr" | "hdr"))));
+                if let Some(img) = l.picture(pic, !linear).filter(|_| got.sky.is_none()) {
+                    let img = if light([1.0, 0.0, 0.0]) == [1.0, 0.0, 0.0] { img.clone() } else { three::assets::in_light(img, light) };
+                    let key = hash64(format!("sky {pic} {linear} {:?}", light([0.2, 0.3, 0.4]).map(f32::to_bits)).as_bytes(), l.stamp);
+                    let n = put(&mut made.pictures, Picture { from: From_::File(img, key), part: [0.0, 0.0, 1.0, 1.0], premultiplied: false });
+                    // (its middle along +z of its part, its top along +y: as the picture of surroundings has them, half a turn about the vertical)
+                    let back = M34::scaled([-1.0, -1.0, 1.0]).mul(&rigid(&m).inverse().unwrap_or(M34::ID));
+                    got.sky = Some((Sky { color: c, picture: n, seen: true, lights: true }, back));
+                    continue;
+                }
+            }
+            let ty = match lamp.kind {
+                LampKind::Sun => 0.0,
+                LampKind::Point => 1.0,
+                LampKind::Spot => 2.0,
+                LampKind::Around => 3.0,
+            };
+            let outer = (lamp.cone * 0.5).min(180.0).to_radians();
+            // (of the sun its size is the angle across it, as a way: the radius of what it is at the distance of one)
+            let radius = if lamp.kind == LampKind::Sun { (lamp.size.clamp(0.0, 179.0) * 0.5).to_radians().tan() } else { lamp.size * 0.5 * size };
+            got.lights.push(Light {
+                pos: [at[0] as f32, at[1] as f32, at[2] as f32, ty],
+                dir: [d[0], d[1], d[2], outer.cos() as f32],
+                color: [c[0], c[1], c[2], (outer * (1.0 - lamp.soft)).cos() as f32],
+                more: [radius as f32, if reach.unit > 0.0 { 2.0 } else { 0.0 }, (reach.unit.max(1e-9) * size) as f32, reach.shadows as u8 as f32],
+            })
         }
     }
     /// `3d.render`, or a thing or a material that is looked at alone (`n`: the node whose wire it is).
@@ -791,6 +850,95 @@ impl<'a> Build<'a, '_> {
             }
         }
         None
+    }
+    /// What a node of things, or what draws them, is at a moment: things with their surfaces, lights, the camera (of what draws: its own, or the one from home).
+    pub(super) fn scene_of(&mut self, scope: usize, id: Id, t: Time) -> Option<three::Seen> {
+        let n = self.scopes[scope].graph.node(id)?;
+        let drawn = n.kind == "3d.render";
+        let (things, eye) = if drawn { (n.input(0), n.input(1)) } else { (id, 0) };
+        let mut made = Made::default();
+        let mut got = Got::default();
+        if things != 0 {
+            self.gather(scope, things, t, t, &M34::ID, &mut got, &mut made, 0);
+        }
+        if eye != 0 {
+            let mut seen = Got::default();
+            self.gather(scope, eye, t, t, &M34::ID, &mut seen, &mut made, 0);
+            got.cam = seen.cam.or(got.cam)
+        }
+        if drawn && got.cam.is_none() {
+            got.cam = Some(Camera::default())
+        }
+        // material by material, named by the node that makes it
+        let gain = self.white().max(1e-6);
+        let mut notes = vec![];
+        let names: HashMap<u32, String> = made.by_node.iter().filter_map(|((s, node), m)| Some((*m, self.scopes.get(*s)?.graph.node(*node)?.title().to_string()))).collect();
+        let surfaces = made
+            .mats
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let k = m.kind();
+                let f = m.a[2].clamp(0.0, 0.99) as f64;
+                let mut s = pn_three::read::Surface {
+                    name: names.get(&(i as u32)).cloned().unwrap_or_else(|| format!("Surface{}", i + 1)),
+                    color: [m.color[0] as f64, m.color[1] as f64, m.color[2] as f64, m.color[3] as f64],
+                    rough: m.a[0].clamp(0.0, 1.0) as f64,
+                    metal: m.a[1].clamp(0.0, 1.0) as f64,
+                    ior: (1.0 + f.sqrt()) / (1.0 - f.sqrt()),
+                    glow: [0, 1, 2].map(|j| (m.emit[j] / gain) as f64),
+                    cut: (m.c[3] > 0.0).then_some(m.c[3] as f64),
+                    ..Default::default()
+                };
+                if k == kind::PLAIN {
+                    s.unlit = true;
+                    s.color[..3].iter_mut().for_each(|v| *v *= (m.a[0] / gain) as f64)
+                } else if k == kind::BLINN || k == kind::PHONG {
+                    // (a highlight of that sharpness as a roughness: Blinn's exponent of GGX's width, 2 / a² - 2)
+                    s.rough = (2.0 / (m.spec[3].max(1.0) as f64 + 2.0)).sqrt().sqrt();
+                    s.ior = 1.5;
+                    notes.push("Blinn and Phong materials are written as physical ones of their highlight".to_string())
+                } else if k != kind::PBR {
+                    notes.push("shadow catchers and projections are written as grey surfaces".to_string());
+                    s.color = [0.5, 0.5, 0.5, 1.0]
+                }
+                if m.t0.iter().chain(&m.t1).any(|t| *t >= 0) {
+                    notes.push("pictures on surfaces are not written: their surfaces are as their numbers say".to_string())
+                }
+                s
+            })
+            .collect();
+        let things = got
+            .things
+            .iter()
+            .zip(got.names.iter().chain(std::iter::repeat(&String::new())))
+            .map(|(t, name)| three::SeenThing { name: if name.is_empty() { format!("Thing{}", t.object) } else { name.clone() }, object: t.object, mesh: t.mesh.clone(), place: t.place, surfaces: t.mats.iter().map(|m| *m as usize).collect(), seen: t.seen })
+            .collect();
+        let lights = got
+            .lights
+            .iter()
+            .map(|l| three::SeenLight {
+                kind: l.pos[3] as u8,
+                at: [0, 1, 2].map(|k| l.pos[k] as f64),
+                dir: [0, 1, 2].map(|k| l.dir[k] as f64),
+                color: [0, 1, 2].map(|k| (l.color[k] / gain) as f64),
+                cone: (l.dir[3].clamp(-1.0, 1.0) as f64).acos().to_degrees() * 2.0,
+                soft: {
+                    let (outer, inner) = ((l.dir[3].clamp(-1.0, 1.0) as f64).acos(), (l.color[3].clamp(-1.0, 1.0) as f64).acos());
+                    if outer > 0.0 { (1.0 - inner / outer).clamp(0.0, 1.0) } else { 0.0 }
+                },
+                radius: l.more[0] as f64,
+                falloff: l.more[1] as u8,
+                reach: l.more[2] as f64,
+                shadows: l.more[3] as f64,
+            })
+            .collect();
+        if let Some((sky, _)) = got.sky {
+            notes.push(if sky.picture >= 0 { "the picture of what is around is not written: its light is light from everywhere" } else { "what is around is written as light from everywhere" }.to_string())
+        }
+        notes.sort();
+        notes.dedup();
+        Some(three::Seen { things, lights, camera: got.cam, surfaces, sky: got.sky.map(|s| [0, 1, 2].map(|k| (s.0.color[k] / gain) as f64)), notes })
     }
     /// What is looked at alone: a thing, a light, a camera, a material.
     pub(super) fn looked_at_alone(&mut self, scope: usize, id: Id, t: Time) -> Option<Vid> {

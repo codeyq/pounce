@@ -59,6 +59,7 @@ pub const STRINGS: &[Entry] = &[
     ("agent.k_workflow", "workflow", "工作流"),
     ("agent.k_hook", "hook", "触发动作"),
     ("agent.k_control", "control", "控件"),
+    ("agent.k_network", "network", "模型"),
     ("agent.p_open", "Opens {path} in the place of this project", "用 {path} 取代当前项目"),
     ("agent.p_new", "Starts a new project in the place of this one", "新建项目取代当前项目"),
     ("agent.p_close", "Closes this project", "关闭当前项目"),
@@ -505,8 +506,8 @@ fn will(n: &pn_commands::rights::Need) -> Option<String> {
         What::Goes(f, Fate::Trash) => trf("agent.f_trash", &[("path", &path(f))]),
         What::Goes(f, Fate::Back) => trf("agent.f_back", &[("path", &path(f))]),
         What::Theirs(kind, name) => {
-            let k = ["macro", "script", "workflow", "hook", "control"].iter().position(|k| k == kind).unwrap_or(0);
-            let kind = tr(["agent.k_macro", "agent.k_script", "agent.k_workflow", "agent.k_hook", "agent.k_control"][k]).text;
+            let k = ["macro", "script", "workflow", "hook", "control", "network"].iter().position(|k| k == kind).unwrap_or(0);
+            let kind = tr(["agent.k_macro", "agent.k_script", "agent.k_workflow", "agent.k_hook", "agent.k_control", "agent.k_network"][k]).text;
             trf(if n.0 == Right::Replace { "agent.n_change" } else { "agent.n_go" }, &[("kind", kind), ("name", &pn_base::plain::shown(name))])
         }
         What::Lock(f) => trf("agent.unlocks", &[("name", &path(f))]),
@@ -621,7 +622,7 @@ pub fn hand(s: &Session, ui: &mut Ui) -> bool {
 }
 /// The record button, by its command.
 fn presses_record(tool: &str, a: &Value) -> bool {
-    (tool == "command_run" || tool == "ui_control" && a["op"] == "command") && a["id"].as_str().is_some_and(|i| i != "capture.record" && crate::keymap::LISTEN.contains(&i))
+    (tool == "command_run" || tool == "ui_control" && a["op"] == "command") && a["id"].as_str().is_some_and(|i| !["capture.record", crate::outside::LIVE].contains(&i) && crate::keymap::LISTEN.contains(&i))
 }
 /// Ejecting through the interface is ejecting: its command, its button, a script that presses it. Clearing the cache is removing files.
 fn on_disks(tool: &str, a: &Value) -> bool {
@@ -1310,6 +1311,8 @@ fn connect(ui: &mut Ui, v: &mut View, http: Option<(String, String)>) {
             format!("[mcp_servers.pounce]\ncommand = {}\nargs = [\"mcp\"]", Value::String(exe)),
         ),
     ];
+    // (the token is the person's to give: no agent reads it in the window)
+    let secret = http.as_ref().map(|h| h.1.clone()).unwrap_or_default();
     if let Some((url, token)) = http {
         how.push(("http", "HTTP", tr("agent.how_http").text.into(), format!("{url}\nAuthorization: Bearer {token}")));
     }
@@ -1338,7 +1341,7 @@ fn connect(ui: &mut Ui, v: &mut View, http: Option<(String, String)>) {
         }
     });
     ui.node(Id::NONE, "how", r, Role::Text, words, |n| {
-        n.value(text.clone());
+        n.value(text.clone()).secret(secret);
     });
     ui.row(22.0, |ui| {
         let now = ui.time();
@@ -1350,7 +1353,10 @@ fn connect(ui: &mut Ui, v: &mut View, http: Option<(String, String)>) {
             .clicked
         {
             ui.plat.set_clipboard_text(text);
-            v.copied = Some((v.how, now));
+            // (the token goes onto the pasteboard by the person's hand alone: what an agent pressed copied nothing)
+            if !ui.plat.refused() {
+                v.copied = Some((v.how, now));
+            }
         }
         if fresh {
             ui.repaint_after(2.0);

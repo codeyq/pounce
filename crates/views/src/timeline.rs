@@ -161,6 +161,7 @@ pub const STRINGS: &[Entry] = &[
     ("tl.unreadable", "Media cannot be read", "媒体无法读取"),
     ("tl.behind", "Reaches {s} s behind the end of its media", "超出素材结尾 {s} 秒"),
     ("tl.damaged", "Damaged in {n} places", "{n} 处数据损坏"),
+    ("edit.of_04", "Copied in Pounce 0.4: it has nothing of what 0.4 does not know; what was copied there keeps it", "复制自 Pounce 0.4：其中不含 0.4 不认识的内容；被复制的原件仍保留这些内容"),
     ("edit.left_black", "“{name}” shows this timeline: {n} of {all} frames are black there now", "“{name}”用到了这个时间线：现在那里有 {n} / {all} 帧是黑场"),
     ("edit.left_silent", "“{name}” uses this timeline: it is silent there now", "“{name}”用到了这个时间线：现在那里没有声音"),
     ("tl.split_before", "Begins {n} frames before its {what}", "比{what}早 {n} 帧开始"),
@@ -416,7 +417,7 @@ impl Timeline {
     }
     fn panel(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {
         let t = ui.theme;
-        ui.draw.rect(area, t.bg_well);
+        ui.draw.rect(area, t.bg_void);
         if std::mem::take(&mut self.skimming) {
             s.skim = None;
         }
@@ -444,9 +445,9 @@ impl Timeline {
         self.views.cap = if s.page == crate::session::Page::Deliver { (room / n - geom::GAP).clamp(geom::H_MIN, geom::H_MAX).floor() } else { 0.0 };
         self.links.sync(&seq);
         let clips: Vec<Id> = s.solo.iter().filter_map(|o| if let Obj::Clip(i) = o { Some(*i) } else { None }).collect();
-        if (self.solo_key.0, &self.solo_key.1) != (Arc::as_ptr(&seq) as usize, &s.solo) {
+        if (self.solo_key.0, &self.solo_key.1) != (crate::number::number(&seq), &s.solo) {
             self.soloed = if clips.is_empty() { Soloed::default() } else { Soloed::new(&seq, &clips) };
-            self.solo_key = (Arc::as_ptr(&seq) as usize, s.solo.clone());
+            self.solo_key = (crate::number::number(&seq), s.solo.clone());
         }
         self.film.begin(ui, &s.f.p);
         let assets = s.app.engine.sound.assets.clone();
@@ -735,20 +736,24 @@ impl Timeline {
             let (a, b) = vis.split_at(mid);
             let list = if audio { b } else { a };
             let bl: Vec<(Rect, Color)> = blocks.iter().filter(|x| part.overlaps(&x.0)).copied().collect();
-            clip::bodies(ui, &cx, list, &bl, batch);
-            clip::pictures(ui, &cx, list, film);
-            clip::waves(ui, &cx, list, waves, batch);
+            // (clips look the same in every theme: their pictures and colours are judged)
+            ui.beside_pictures(|ui| {
+                clip::bodies(ui, &cx, list, &bl, batch);
+                clip::pictures(ui, &cx, list, film);
+                clip::waves(ui, &cx, list, waves, batch);
+            });
             batch.flush(&mut ui.draw, part, waves.buffer());
             // outside of in and out: over lanes and bodies, under every text
             if let Some((a, b)) = marks_of(seq) {
                 let (xa, xb) = (g.ax.x(a), g.ax.x(b));
                 if xa > part.x {
-                    ui.draw.rect(rect(part.x, part.y, xa - part.x, part.h), Color::black(0.25));
+                    ui.draw.rect(rect(part.x, part.y, xa - part.x, part.h), t.shade(0.25));
                 }
                 if xb < part.r() {
-                    ui.draw.rect(rect(xb, part.y, part.r() - xb, part.h), Color::black(0.25));
+                    ui.draw.rect(rect(xb, part.y, part.r() - xb, part.h), t.shade(0.25));
                 }
             }
+            let window = ui.picture_look();
             clip::strips(ui, &cx, list);
             // transitions
             for (li, l) in g.lanes.iter().enumerate().filter(|(_, l)| (l.kind == TrackKind::Audio) == audio) {
@@ -791,6 +796,7 @@ impl Timeline {
                 clip::warps(ui, &cx, list);
                 clip::markers(ui, &cx, list);
             }
+            ui.put_look(window);
             // automation lanes
             for l in g.lanes.iter().filter(|l| (l.kind == TrackKind::Audio) == audio) {
                 for (param, r) in &l.auto {
@@ -798,12 +804,14 @@ impl Timeline {
                 }
             }
             keyrows_paint::paint(ui, &cx, keyrows, part, audio, drag.as_ref(), marks_of(seq));
-            health::paint(ui, g, list);
-            if !pace.is_empty() && !audio {
-                pace.paint(ui, list);
-            }
-            clip::outlines(ui, &cx, list, batch);
-            ghost::handles(ui, &cx, list, drag.is_some());
+            ui.beside_pictures(|ui| {
+                health::paint(ui, g, list);
+                if !pace.is_empty() && !audio {
+                    pace.paint(ui, list);
+                }
+                clip::outlines(ui, &cx, list, batch);
+                ghost::handles(ui, &cx, list, drag.is_some());
+            });
             batch.flush(&mut ui.draw, part, None);
             ui.draw.pop_clip();
         }
@@ -982,7 +990,7 @@ impl Timeline {
     }
     fn overview(&mut self, ui: &mut Ui, s: &mut Session, seq: &SequenceRef, g: &Geom) {
         let t = ui.theme;
-        let key = (Arc::as_ptr(seq) as usize, (g.overview.w * ui.draw.scale) as i32);
+        let key = (crate::number::number(seq), (g.overview.w * ui.draw.scale) as i32);
         let rate = seq.rate;
         let f = |x: Time| rate.to_frame_round(x);
         let len = f(seq.duration()).max(1);
@@ -1004,7 +1012,7 @@ impl Timeline {
                 OverviewRow { blocks }
             };
             self.strip.rows = seq.video[..n_video].iter().rev().map(|t| row(TrackKind::Video, t)).chain(seq.audio[..n_audio].iter().map(|t| row(TrackKind::Audio, t))).collect();
-            self.strip.markers = seq.markers.iter().filter(|m| !m.off).map(|m| (f(m.t), clip::label(m.color).map_or(t.text_3, |l| l.chip))).collect();
+            self.strip.markers = seq.markers.iter().filter(|m| !m.off).map(|m| (f(m.t), clip::label(m.color).map_or(t.text_3, |l| l.chip(t)))).collect();
             self.strip.key = key;
         }
         let base = g.ax.base(seq);

@@ -5,12 +5,18 @@ use crate::grade::Spatial;
 
 pub(super) static M: Module = Module::new("fx.spatial", &[include_str!("spatial.metal")]);
 
-/// Over time, then in the frame. `near`: the frames beside it that are looked at. What one strength of both asks for stands where the node sets neither itself.
+/// What the network finds; over time, then in the frame. `near`: the frames beside it that are looked at. What one strength of both asks for stands where the node
+/// sets neither itself. The player does not wait for the network: while it plays, both of them by its strength stand there.
 pub(crate) fn denoise(c: &mut Ctx, s: &Spatial, input: &Tex, near: &[(i32, Tex)]) -> Result<Tex> {
-    let (mut t, k) = (input.clone(), s.nr_both / 100.0);
+    let (net, hurried) = (s.nr_net > 0.0, c.env.plan.hurried());
+    if net && !hurried {
+        let t = nr::film(c, input, near, s.nr_range, s.nr_net / 100.0)?;
+        return denoise(c, &Spatial { nr_net: 0.0, nr_both: 0.0, nr_frames: 0, ..*s }, &t, &[]);
+    }
+    let (mut t, k) = (input.clone(), s.nr_both.max(s.nr_net) / 100.0);
     let time = if s.own_temporal() { [s.nr_t_luma, s.nr_t_chroma, s.nr_motion].map(|v| v / 100.0) } else { [0.65 * k, 0.65 * k, 0.5] };
     if s.temporal() && !near.is_empty() {
-        t = nr::temporal(c, &t, near, time[0], time[1], time[2], false)?
+        t = nr::temporal(c, &t, near, nr::Temporal { luma: time[0], chroma: time[1], motion: time[2], range: s.nr_range }, false)?
     }
     let frame = if s.spatial_nr() {
         nr::Spatial { luma: s.nr_luma / 100.0, chroma: s.nr_chroma / 100.0, radius: s.nr_radius, mode: s.nr_mode, blend: s.nr_blend / 100.0, alpha: false }
@@ -32,7 +38,9 @@ pub(crate) fn reach(s: &Spatial, k: f32, h: u32) -> f32 {
     let mist = if s.mist > 0.0 { 0.33 * h } else { 0.0 };
     let mid = if s.mid_detail != 0.0 { 0.06 * h } else { 0.0 };
     let nr = if s.spatial_nr() { 4.0 * s.nr_radius.max(1) as f32 * k } else { 0.0 };
-    16.0 + blur.max(sharp).max(mist).max(mid).max(nr)
+    // (what the network sees of a place, and the slow changes around it)
+    let net = if s.nr_net > 0.0 { 96.0 } else { 0.0 };
+    16.0 + blur.max(sharp).max(mist).max(mid).max(nr).max(net)
 }
 pub(crate) fn detail(c: &mut Ctx, s: &Spatial, input: &Tex, weights: Option<&Tex>) -> Result<Tex> {
     let mut t = if weights.is_some() { premultiply(c, input, weights)? } else { input.clone() };

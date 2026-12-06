@@ -6,6 +6,7 @@ pub mod alpha;
 pub mod comp;
 pub mod automatic;
 mod compose;
+mod eyes;
 pub mod ends;
 pub mod fx;
 pub mod grade;
@@ -19,14 +20,17 @@ pub mod identity;
 mod jit;
 mod layer;
 pub mod luts;
+pub mod networks;
 pub mod mattes;
 pub mod optimised;
 pub mod output;
+pub mod pictures;
 pub mod parts;
 pub mod plan;
 pub mod recorded;
 mod resample;
 pub mod scopes;
+mod seen;
 mod shape;
 pub mod sizing;
 pub mod slice;
@@ -43,6 +47,16 @@ pub mod viewer;
 pub mod zones;
 
 pub use compose::Renderer;
+/// Lets go of every picture that was drawn and kept to be used again: the system has no memory left, or the GPU was made anew.
+pub fn forget_pictures() {
+    titles::purge();
+    grade_cache::GradeCache::global().purge();
+    Renderer::forget_nodes();
+    comp::purge();
+    fx::ml::forget();
+    three::forget();
+    luts::LutStore::global().renew()
+}
 /// Files with the masks of an outline over source frames `first..=last` of a media item.
 pub fn mask_files(media: u64, stream: u32, o: &Outline, first: i64, last: i64) -> Vec<std::path::PathBuf> {
     pn_vision::mask::pieces(o, first, last).iter().map(|o| pn_vision::mask::file(media, stream, o)).collect()

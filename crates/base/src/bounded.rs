@@ -31,6 +31,23 @@ pub fn open(p: &Path) -> Result<(File, u64)> {
         None => Ok((f, m.len())),
     }
 }
+/// The whole of a file that is reached through no link at all, not in a folder on the way either (macOS 11, `O_NOFOLLOW_ANY` of <sys/fcntl.h>): of a folder where
+/// anybody writes. Nothing of it is read when it has more than `most` bytes.
+pub fn read_through_no_link(p: &Path, most: u64) -> Result<Vec<u8>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    const NOFOLLOW_ANY: i32 = 0x2000_0000;
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | NOFOLLOW_ANY).open(p)?;
+    let m = f.metadata()?;
+    if let Some(e) = no_file(&m) {
+        return Err(e);
+    }
+    if m.len() > most {
+        return Err(too_large(most));
+    }
+    let mut v = Vec::with_capacity(m.len() as usize);
+    f.take(most.saturating_add(1)).read_to_end(&mut v)?;
+    if v.len() as u64 > most { Err(too_large(most)) } else { Ok(v) }
+}
 fn too_large(most: u64) -> Error {
     let (n, unit) = if most >= 1 << 30 { (most >> 30, "GB") } else if most >= 1 << 20 { (most >> 20, "MB") } else { (most >> 10, "KB") };
     Error::new(ErrorKind::FileTooLarge, format!("it is larger than {n} {unit}"))
@@ -96,5 +113,25 @@ mod tests {
         std::fs::write(f("latin"), [0xe9, 0x20]).unwrap();
         assert_eq!(text(&f("latin"), 100).unwrap_err().kind(), ErrorKind::InvalidData);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// Of a folder where anybody writes: a link is followed nowhere on the way, not as the file, not as a folder of it.
+    #[test]
+    fn through_no_link() {
+        let d = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("pn-bounded-links-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("in")).unwrap();
+        std::fs::write(d.join("in/a"), b"mine").unwrap();
+        std::os::unix::fs::symlink(d.join("in/a"), d.join("to-a")).unwrap();
+        std::os::unix::fs::symlink(d.join("in"), d.join("to-in")).unwrap();
+        assert_eq!(read_through_no_link(&d.join("in/a"), 10).unwrap(), b"mine");
+        for p in [d.join("to-a"), d.join("to-in/a")] {
+            assert!(read_through_no_link(&p, 10).is_err(), "{}", p.display());
+            assert_eq!(read(&p, 10).unwrap(), b"mine", "(read follows them)");
+        }
+        assert_eq!(read_through_no_link(&d.join("in/a"), 3).unwrap_err().kind(), ErrorKind::FileTooLarge);
+        for f in ["to-a", "to-in", "in/a"] {
+            std::fs::remove_file(d.join(f)).unwrap();
+        }
+        std::fs::remove_dir(d.join("in")).unwrap();
+        std::fs::remove_dir(&d).unwrap();
     }
 }

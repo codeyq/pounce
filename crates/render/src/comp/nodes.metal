@@ -63,22 +63,26 @@ kernel void kn_convolve(KN1) { // u3: columns, rows, 1 / divisor, offset; u4: st
 }
 inline int4 order_of(half4 v) { int4 b = int4(as_type<ushort4>(v)); return select(b, 0x8000 - b, b >= 0x8000); } // halves in order as whole numbers
 // a tile of pixels that lie `step` apart looks at the same places: they are read once; the value in its place is found by halving what it lies between
-[[max_total_threads_per_threadgroup(256)]] kernel void kn_rank(texture2d<float, access::write> o [[texture(0)]], texture2d<float> a [[texture(4)]], constant float4* u [[buffer(0)]], constant int* l [[buffer(2)]], uint2 tile [[threadgroup_position_in_grid]], uint2 at [[thread_position_in_threadgroup]]) { // u3: radius px, rank 0..1, step px, disc
-    constexpr int T = 16, MOST = 8, WIDE = T + 2 * MOST; threadgroup short4 v[WIDE * WIDE];
-    int r = min(int(u[3].x), MOST), st = max(int(u[3].z), 1), w = T + 2 * r; int2 first = int2(tile / uint(st)) * T * st + int2(tile % uint(st)), q = first + int2(at) * st, home = int2(u[0].xy) + first;
-    for (int k = int(at.y) * T + int(at.x); k < w * w; k += T * T) v[k] = short4(order_of(half4(kn_at(a, u + 1, home + (int2(k % w, k / w) - r) * st, l[0]))));
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (any(q >= int2(o.get_width(), o.get_height()))) return;
-    short reach[2 * MOST + 1]; int n = 0; for (int y = -r; y <= r; y++) { int h = u[3].w > 0.5f ? int(floor(sqrt(float(r * r - y * y)) + 1e-3f)) : r; reach[y + r] = short(h); n += 2 * h + 1; }
-    int c = (int(at.y) + r) * w + int(at.x) + r, k = clamp(int(floor(u[3].y * float(n - 1) + 0.5f)), 0, n - 1); short4 lo = v[c], hi = v[c];
-    for (int y = -r; y <= r; y++) { int h = reach[y + r], b = c + y * w; for (int x = b - h; x <= b + h; x++) { short4 s = v[x]; lo = min(lo, s); hi = max(hi, s); } }
-    short4 place = short4(short(k));
-    while (any(lo < hi)) {
-        short4 mid = short4((int4(lo) + int4(hi)) >> 1), below = short4(0); for (int y = -r; y <= r; y++) { int h = reach[y + r], b = c + y * w; for (int x = b - h; x <= b + h; x++) below += select(short4(0), short4(1), v[x] <= mid); }
-        bool4 up = below <= place; lo = select(lo, min(mid + short4(1), hi), up && lo < hi); hi = select(mid, hi, up);
-    }
-    int4 b = int4(lo); b = select(b, 0x8000 - b, b < 0); o.write(float4(as_type<half4>(ushort4(b))), uint2(q));
+// u3: radius px, rank 0..1, step px, disc; a tile of 64 threads has room for a window of 49 pixels, one of 256 for 17
+#define RANK(NAME, TILE, FAR) \
+[[max_total_threads_per_threadgroup(256)]] kernel void NAME(texture2d<float, access::write> o [[texture(0)]], texture2d<float> a [[texture(4)]], constant float4* u [[buffer(0)]], constant int* l [[buffer(2)]], uint2 tile [[threadgroup_position_in_grid]], uint2 at [[thread_position_in_threadgroup]]) { \
+    constexpr int T = TILE, MOST = FAR, WIDE = T + 2 * MOST; threadgroup short4 v[WIDE * WIDE]; \
+    int r = min(int(u[3].x), MOST), st = max(int(u[3].z), 1), w = T + 2 * r; int2 first = int2(tile / uint(st)) * T * st + int2(tile % uint(st)), q = first + int2(at) * st, home = int2(u[0].xy) + first; \
+    for (int k = int(at.y) * T + int(at.x); k < w * w; k += T * T) v[k] = short4(order_of(half4(kn_at(a, u + 1, home + (int2(k % w, k / w) - r) * st, l[0])))); \
+    threadgroup_barrier(mem_flags::mem_threadgroup); \
+    if (any(q >= int2(o.get_width(), o.get_height()))) return; \
+    short reach[2 * MOST + 1]; int n = 0; for (int y = -r; y <= r; y++) { int h = u[3].w > 0.5f ? int(floor(sqrt(float(r * r - y * y)) + 1e-3f)) : r; reach[y + r] = short(h); n += 2 * h + 1; } \
+    int c = (int(at.y) + r) * w + int(at.x) + r, k = clamp(int(floor(u[3].y * float(n - 1) + 0.5f)), 0, n - 1); short4 lo = v[c], hi = v[c]; \
+    for (int y = -r; y <= r; y++) { int h = reach[y + r], b = c + y * w; for (int x = b - h; x <= b + h; x++) { short4 s = v[x]; lo = min(lo, s); hi = max(hi, s); } } \
+    short4 place = short4(short(k)); \
+    while (any(lo < hi)) { \
+        short4 mid = short4((int4(lo) + int4(hi)) >> 1), below = short4(0); for (int y = -r; y <= r; y++) { int h = reach[y + r], b = c + y * w; for (int x = b - h; x <= b + h; x++) below += select(short4(0), short4(1), v[x] <= mid); } \
+        bool4 up = below <= place; lo = select(lo, min(mid + short4(1), hi), up && lo < hi); hi = select(mid, hi, up); \
+    } \
+    int4 b = int4(lo); b = select(b, 0x8000 - b, b < 0); o.write(float4(as_type<half4>(ushort4(b))), uint2(q)); \
 }
+RANK(kn_rank, 16, 8)
+RANK(kn_rank_wide, 8, 24)
 kernel void kn_bump(KN1) { // u3: height px, step px, ambient; u4: direction of the light; u5: luma; l: edge, channel, normals
     int2 c = int2(floor(float2(g) + 0.5f + u[0].xy)); int s = max(int(u[3].y), 1); float h[9];
     for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) h[y * 3 + x] = chan(kn_at(a, u + 1, c + int2(x - 1, y - 1) * s, l[0]), u[5].xyz, l[1]);

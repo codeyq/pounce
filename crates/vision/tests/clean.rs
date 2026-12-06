@@ -61,6 +61,31 @@ fn noise_goes_and_detail_stays() {
     let (c, d) = (off(&noisy, &truth, stones.0, stones.1), off(&l, &truth, stones.0, stones.1));
     println!("{n:?} {:?}\nwall {a:.5} -> {b:.5}, stones {c:.5} -> {d:.5}", t0.elapsed());
     assert!(b < a * 0.3 && d < c * 0.4, "{b} of {a}, {d} of {c}");
+    // thin red things keep their colour
+    let threads = |x: u32, _: u32| if x % 40 < 3 { [0.22, 0.07, 0.06] } else { [0.16, 0.15, 0.14] };
+    let (red, some) = (shoot("e.dng", 0.0, &threads), shoot("f.dng", 8e-4, &threads));
+    let k = Noise::of(&some);
+    let thin = clean(&some, k.shot, k.read, 1.0, &|_| true).unwrap();
+    let colour = |l: &Light| (40..l.h - 40).flat_map(|y| (1..27).map(move |i| (i * 40 + 1, y))).map(|(x, y)| { let p = l.at(x, y); (p[0] - p[1]) as f64 }).sum::<f64>();
+    println!("red threads {:.3}, noisy {:.3}", colour(&thin) / colour(&red), colour(&some) / colour(&red));
+    assert!(colour(&thin) > 0.55 * colour(&red), "{}", colour(&thin) / colour(&red));
+    // no spots of colour are left on the wall: red and blue against green, over squares of 6 and of 24 pixels, and from one pixel to the next
+    let spots = |l: &Light, n: usize| {
+        let (mut s, mut k) = (0.0, 0.0);
+        for y in (24..l.h - 24 - n).step_by(n) {
+            for x in (wall.0..wall.1 - n).step_by(n) {
+                let mut m = [0f64; 2];
+                (0..n * n).for_each(|i| { let (p, q) = (l.at(x + i % n, y + i / n), truth.at(x + i % n, y + i / n)); m[0] += ((p[0] - p[1]) - (q[0] - q[1])) as f64; m[1] += ((p[2] - p[1]) - (q[2] - q[1])) as f64 });
+                s += (m[0] / (n * n) as f64).powi(2) + (m[1] / (n * n) as f64).powi(2);
+                k += 2.0
+            }
+        }
+        f64::sqrt(s / k)
+    };
+    for (n, most) in [(1, 0.06), (6, 0.2), (24, 0.5)] {
+        println!("spots of {n}: {:.6} -> {:.6}", spots(&noisy, n), spots(&l, n));
+        assert!(spots(&l, n) < spots(&noisy, n) * most, "spots of {n}: {} of {}", spots(&l, n), spots(&noisy, n))
+    }
     // its light is as bright as it was
     let mean = |l: &Light| { let mut s = 0.0; for y in 20..l.h - 20 { for x in wall.0..wall.1 { s += l.at(x, y)[1] as f64 } } s / ((l.h - 40) * (wall.1 - wall.0)) as f64 };
     assert!((mean(&l) / mean(&noisy) - 1.0).abs() < 0.004, "{} {}", mean(&l), mean(&noisy));

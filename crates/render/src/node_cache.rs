@@ -136,6 +136,7 @@ impl Memo {
             l.media.as_ref().map(|m| (m.id, m.exposure.to_bits())),
         );
         b.extend(text.bytes());
+        networks::versions(&plan.project).iter().for_each(|n| b.extend(n.to_le_bytes()));
         let mut h = std::hash::DefaultHasher::new();
         (Arc::as_ptr(frame) as usize, &b).hash(&mut h);
         let texs: Vec<Tex> = set.cam.iter().cloned().collect();
@@ -204,7 +205,7 @@ impl Memo {
 fn kept(w: &Work) -> bool {
     match w {
         Work::Denoise(sp) => !sp.temporal(),
-        Work::Detail(_) | Work::Matte(_) | Work::KeyBlur(_) | Work::Size(..) | Work::Keep => true,
+        Work::Detail(_) | Work::Matte(_) | Work::KeyBlur(_) | Work::Around(..) | Work::Size(..) | Work::Keep => true,
         // a picture of its own
         Work::External(..) => false,
         // effects of files, of compositions, of plug-ins (which may be others by then) and of neighbouring frames are made every time

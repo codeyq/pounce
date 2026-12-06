@@ -237,7 +237,7 @@ fn an_eye_is_looked_at() {
         std::fs::write(&p, &o.images[0].bytes).unwrap();
         pn_media::load_image(&p).unwrap()
     };
-    let (l, r, both, ana, diff) = (pic("left"), pic("right"), pic("both"), pic("anaglyph"), pic("difference"));
+    let (l, r, both, ana, diff) = (pic("left"), pic("right"), pic("side_by_side"), pic("anaglyph"), pic("difference"));
     let col = |i: &pn_media::Image, x: usize, y: usize, k: usize| i.px[y * i.w as usize + x][k];
     let first = |i: &pn_media::Image, x0: usize, k: usize| (x0..i.w as usize).find(|x| col(i, *x, i.h as usize / 2, k) > 0.7).unwrap() as i64;
     let s = l.w as f64 / W as f64;

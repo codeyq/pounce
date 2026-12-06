@@ -17,7 +17,7 @@ pub const STRINGS: &[Entry] = &[
     ("marks.text", "Text", "文字"),
     ("marks.edit", "Edit text", "编辑文字"),
     ("marks.remove", "Remove note", "移除便签"),
-    ("marks.color", "Color", "颜色"),
+    ("marks.color", "Colour", "颜色"),
     ("marks.go", "Go to bookmark", "前往书签"),
 ];
 pub fn key(kind: &str) -> &'static str {
@@ -54,7 +54,7 @@ pub enum Act {
     Go([f32; 4]),
 }
 fn color(ui: &Ui, m: &GraphNote) -> Color {
-    LABELS.iter().find(|l| l.id == m.color).map_or(if m.kind == GraphNoteKind::Underlay { ui.theme.line_strong } else { ui.theme.accent }, |l| l.chip)
+    LABELS.iter().find(|l| l.id == m.color).map_or(if m.kind == GraphNoteKind::Underlay { ui.theme.line_strong } else { ui.theme.accent }, |l| l.chip(ui.theme))
 }
 pub fn draw(ui: &mut Ui, area: Rect, v: &View, g: &Comp, at: &dyn Fn(Id) -> Vec2, st: &mut Marks, acts: &mut Vec<Act>) {
     let k = v.zx as f32;

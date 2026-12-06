@@ -20,8 +20,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering::*};
 use std::time::{Duration, Instant};
 
+mod seen;
+pub use seen::Detail;
+
 pub struct ViewerFrame {
     pub tex: Tex,
+    /// What is on the screen, in full, where `tex` is smaller than what is looked at.
+    pub detail: Option<Detail>,
     pub seq: Id,
     pub frame: i64,
     pub t: Time,
@@ -36,9 +41,15 @@ pub struct ViewerFrame {
     pub kept: Option<crate::cache::From>,
     /// How its drawing ended; shared with those that show the same texture.
     state: Arc<AtomicU8>,
+    /// When it was shown first (host time, ns; 0: not yet).
+    pub shown: AtomicU64,
     /// Pictures of before are forgotten when another project is opened.
     epoch: u64,
 }
+/// Longer side of a window in which the small picture of a camera is seen to be small.
+const LARGE: u32 = 1800;
+/// Textures that nothing is drawn in stay for the next picture, of photos no more than so many bytes of them.
+const IDLE: u64 = 192 << 20;
 /// The GPU has not finished it; it has; it, or what it is made of, went wrong.
 const DRAWING: u8 = 0;
 const GOOD: u8 = 1;
@@ -86,6 +97,8 @@ pub struct ViewSettings {
     /// The output of this node of a grade (of a clip, a group or the timeline): as if the grade ended there.
     pub upto: Option<(Id, Id)>,
     pub fmt: Fmt,
+    /// The picture as it is written in this colour space, instead of the project's.
+    pub output: Option<String>,
     /// The picture as this job writes it: shape, bars, colour, burn-in.
     pub job: Option<Arc<ExportSettings>>,
     /// While playing pictures are decoded smaller by this much where the codec can (1, 2, 4).
@@ -96,7 +109,7 @@ pub struct ViewSettings {
 impl ViewSettings {
     /// Something of the timeline is left out or laid otherwise: not the picture that is kept of it.
     pub(crate) fn altered(&self) -> bool {
-        self.bypass || self.no_grades || self.no_fx || self.no_comps || self.look.is_some() || self.eye > 0 || self.whole.is_some() || self.without.is_some() || self.upto.is_some()
+        self.bypass || self.no_grades || self.no_fx || self.no_comps || self.look.is_some() || self.eye > 0 || self.whole.is_some() || self.without.is_some() || self.upto.is_some() || self.output.is_some()
     }
 }
 /// The timeline with a clip as it lies before it is moved and scaled; a photo of an album with what was cut off.
@@ -163,6 +176,7 @@ impl Default for ViewSettings {
             without: None,
             upto: None,
             fmt: fmt::RGBA16F,
+            output: None,
             job: None,
             decode: 1,
             fewer: 1,
@@ -397,6 +411,8 @@ pub struct Playback {
     framing: Ranked<{ rank::FRAMING }, Option<Framed>>,
     /// The timeline whose grade ends at a node, as long as both are the same.
     ended: Mutex<Option<Ended>>,
+    /// What is on the screen of the frame (`set_seen`).
+    seen: Mutex<Option<[f32; 4]>>,
     /// When the last still picture was made.
     still: Ranked<{ rank::WINDOW }, Option<Instant>>,
     /// Counts what was forgotten (`forget`).
@@ -549,6 +565,7 @@ impl Playback {
             head: Mutex::new(None),
             framing: Ranked::new(None),
             ended: Mutex::default(),
+            seen: Mutex::default(),
             still: Ranked::default(),
             epoch: 0.into(),
             trouble: Ranked::default(),
@@ -710,6 +727,7 @@ impl Playback {
             || g.view.whole != v.whole
             || g.view.without != v.without
             || g.view.upto != v.upto
+            || g.view.output != v.output
             || g.view.fmt != v.fmt
             || (g.view.decode, g.view.fewer) != (v.decode, v.fewer)
             || g.view.job.as_ref().map(Arc::as_ptr) != v.job.as_ref().map(Arc::as_ptr)
@@ -1212,6 +1230,7 @@ impl Playback {
                 self.cur.compare_and_swap(&Some(v.clone()), None);
                 return false;
             }
+            let _ = v.shown.compare_exchange(0, pn_audio::device::host_time_ns(), AcqRel, Relaxed);
             return true;
         }
     }
@@ -1221,6 +1240,12 @@ impl Playback {
             self.stills.fetch_add(1, Relaxed);
             *self.still.lock() = Some(Instant::now());
         }
+    }
+    /// Everything on the GPU was made anew: what was drawn before is nothing to go by, and the frame where it stands or plays is drawn now, in its size.
+    pub(crate) fn gpu_is_back(&self) {
+        *self.trouble.lock() = Trouble::default();
+        self.queue.lock().clear();
+        self.invalidate()
     }
     /// The GPU has finished a picture, or could not. `still`: it is shown now; others wait in the queue for their time.
     fn drawn(&self, v: &Arc<ViewerFrame>, g: GpuTiming, still: bool) {
@@ -1258,6 +1283,10 @@ impl Playback {
             self.hurt.store(true, Release);
             self.cannot(format!("internal error: {}", panicked(&*e)));
         }
+    }
+    /// The frame that was shown last: for those who look at what others see. Nothing is asked for, and nothing counted.
+    pub fn on_screen(&self) -> Option<Arc<ViewerFrame>> {
+        self.cur.load_full()
     }
     /// Frame to show right now. Call once per display refresh.
     pub fn current(&self) -> Option<Arc<ViewerFrame>> {
@@ -1371,6 +1400,7 @@ impl Playback {
             proxy: v.proxy,
             only: v.only,
             key: v.key,
+            output: v.output.clone(),
             ..RenderOpts::new(v.w, v.h)
         }
     }
@@ -1452,18 +1482,21 @@ impl Playback {
         let less = ViewSettings { w: (view.w >> d).max(16), h: (view.h >> d).max(16), ..view.clone() };
         let view = if d > 0 { &less } else { view };
         let (plan, o) = self.plan(p, seq, t, view, if playing { Quality::Draft } else { view.quality });
+        let peak = plan.peak;
         let cache = self.cache.load_full();
         if let Some((found, cmd)) = cache.as_ref().and_then(|c| c.find(&plan, view, &gpu().main)) {
             let v = Arc::new(ViewerFrame {
                 state: Arc::new(DRAWING.into()),
+                shown: AtomicU64::new(0),
                 epoch,
                 tex: found.tex,
+                detail: None,
                 seq: seq.id,
                 frame,
                 t,
                 complete: whole,
                 faults: vec![],
-                peak: o.peak_nits.unwrap_or(p.color_of(&seq).peak_nits),
+                peak,
                 out_space: p.color_of(&seq).output.clone(),
                 rev,
                 serial: self.serial.fetch_add(1, Relaxed),
@@ -1489,8 +1522,10 @@ impl Playback {
             if let Some(v) = self.held(seq.id, view, playing) {
                 return Some(Made::Held(Arc::new(ViewerFrame {
                     state: v.state.clone(),
+                    shown: AtomicU64::new(0),
                     epoch,
                     tex: v.tex.clone(),
+                    detail: None,
                     seq: seq.id,
                     frame,
                     t,
@@ -1519,14 +1554,16 @@ impl Playback {
         };
         let v = Arc::new(ViewerFrame {
             state: Arc::new(DRAWING.into()),
+            shown: AtomicU64::new(0),
             epoch,
             tex,
+            detail: None,
             seq: seq.id,
             frame,
             t,
             complete: info.complete && whole,
             faults: set.faults.clone(),
-            peak: o.peak_nits.unwrap_or(p.color_of(&seq).peak_nits),
+            peak,
             out_space: o.output.unwrap_or_else(|| p.color_of(&seq).output.clone()),
             rev,
             serial: self.serial.fetch_add(1, Relaxed),
@@ -1762,12 +1799,18 @@ impl Playback {
             let (began, shown) = (Instant::now(), *self.still.lock());
             let stale = || self.over.load(Acquire) || superseded(self.dirty.load(Acquire) != dirty, shown.map(|t| t.elapsed()), began.elapsed());
             let stood = if seq.album { self.stand_in(&p, &seq, f, &view, rev, &stale) } else { None };
-            if stood == Some(true) && !self.still_after(dirty, photos::STAYS) {
+            if stood.is_some_and(|ms| ms > 0 && !self.still_after(dirty, ms)) {
                 return true;
             }
             let stood = stood.is_some();
+            if stood {
+                self.stand_in_large(&p, &seq, f, &view, rev, &stale)
+            }
             // (what a photo shows is seen already: nobody who goes on waits until it is sharp)
             let stale = || stale() || stood && self.dirty.load(Acquire) != dirty;
+            if seq.album && self.seen_first(&p, &seq, f, &view, rev, &stale).is_some() && !self.still_after(dirty, seen::WHOLE) {
+                return true;
+            }
             let made = self.render(&p, &seq, f, &view, false, rev, &stale);
             if seq.album && made.is_some() && peek.is_none() {
                 self.read_beside(&p, &seq, f, &view)
@@ -1801,25 +1844,47 @@ impl Playback {
             true
         }
     }
-    /// A photo that has to be developed first is seen at once, as it is there. Some: something of it is drawn, and whether somebody only goes past it.
-    fn stand_in(self: &Arc<Self>, p: &ProjectRef, seq: &SequenceRef, f: i64, view: &ViewSettings, rev: u64, stale: &dyn Fn() -> bool) -> Option<bool> {
+    /// A photo that has to be developed first is seen at once, as it is there. Some: something of it is drawn, and for so many milliseconds nothing else happens before it is
+    /// developed: somebody may only go past it, or drag its light.
+    fn stand_in(self: &Arc<Self>, p: &ProjectRef, seq: &SequenceRef, f: i64, view: &ViewSettings, rev: u64, stale: &dyn Fn() -> bool) -> Option<u64> {
         let t = seq.rate.from_frame(f);
         let plan = self.plan(p, seq, t, view, view.quality).0;
         let missing = photos::missing(&self.beside.fs, &plan);
         if missing.is_empty() || self.cache.load().as_ref().is_some_and(|c| c.will_show(&plan, view)) {
             return None;
         }
-        let past = self.beside.past(t);
+        let wait = if self.beside.past(t) { photos::STAYS } else if photos::relit(p, &missing) { photos::DRAGS } else { 0 };
         // (it is developed when it is seen: both at once take as long as one after the other, and what is seen comes later)
         self.beside.leave();
-        let (p, seq) = photos::stand_in(p, seq, &missing)?;
+        // what its camera stored as large as the window is read meanwhile: that takes one core
+        if wait == 0 && view.w.max(view.h) >= LARGE && view.quality > Quality::Draft {
+            if let Some((q, s)) = photos::stand_in(p, seq, &missing, true) {
+                self.beside.want(vec![self.plan(&q, &s, t, view, view.quality).0])
+            }
+        }
+        let (p, seq) = photos::stand_in(p, seq, &missing, false)?;
         self.render_as(&p, &seq, f, view, false, rev, stale, false)?;
-        Some(past)
+        Some(wait)
+    }
+    /// What a photo shows as large as the window, as long as it is being developed. What its camera stored in that size takes longer to read than the small one that is seen
+    /// first, and half as long as it takes to develop it, which goes on meanwhile.
+    fn stand_in_large(self: &Arc<Self>, p: &ProjectRef, seq: &SequenceRef, f: i64, view: &ViewSettings, rev: u64, stale: &dyn Fn() -> bool) {
+        if view.w.max(view.h) < LARGE || view.quality == Quality::Draft || stale() {
+            return;
+        }
+        let plan = self.plan(p, seq, seq.rate.from_frame(f), view, view.quality).0;
+        let missing = photos::missing(&self.beside.fs, &plan);
+        let Some((q, s)) = photos::stand_in(p, seq, &missing, true) else { return };
+        self.beside.want(vec![plan]);
+        self.render_as(&q, &s, f, view, false, rev, stale, false);
     }
     /// The photos beside this one are developed, at the size that it is seen at.
     fn read_beside(&self, p: &ProjectRef, seq: &SequenceRef, f: i64, view: &ViewSettings) {
         let t = seq.rate.from_frame(f);
         let Some(forward) = self.beside.went(seq.id, t, (view.w, view.h)) else { return };
+        // (photos of other sizes are drawn in other textures: those of the last ones would lie idle for seconds)
+        gpu().main.shrink_pool(IDLE);
+        gpu().flush_surfaces();
         let on = self.reader.resting().is_some();
         // (whole photos, to see whether they are sharp, take long and much memory: only the next one)
         let n = if view.w.max(view.h) > 4096 { 1 } else { usize::MAX };

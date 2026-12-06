@@ -12,7 +12,7 @@ fn f(n: i64) -> Time {
 }
 // ------------------------------------------------------------------ markers
 fn full_marker(t: i64) -> Marker {
-    Marker { id: 0, t: f(t), dur: f(5), name: "Anna laughs".into(), note: "use this".into(), color: LabelColor::Pink, off: false, shapes: vec![], keywords: vec!["laugh".into(), "anna".into()], chapter: None, cue: None, others: None }
+    Marker { id: 0, t: f(t), dur: f(5), name: "Anna laughs".into(), note: "use this".into(), color: LabelColor::Pink, off: false, shapes: vec![], keywords: vec!["laugh".into(), "anna".into()], chapter: None, cue: None, comment: String::new(), others: None }
 }
 /// The picture of the source under a marker: what "it follows its clip" means.
 fn under(g: &Rig, id: Id) -> i64 {

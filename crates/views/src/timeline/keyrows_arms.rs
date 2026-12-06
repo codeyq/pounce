@@ -26,6 +26,8 @@ struct Segment {
     per: f32,
     arms: Arms,
     node: String,
+    /// Handles are steps of the number that commands speak (G-52a).
+    said: pn_model::spoken::Spoken,
 }
 impl Segment {
     fn place(&self, s: usize) -> Vec2 {
@@ -42,7 +44,8 @@ impl Segment {
         let num = pn_model::params::num;
         let mut e = json!({"target": self.target, "param": self.param, "at": self.at.secs(), "ease": a.ease.map(num)});
         if self.free {
-            e["handles"] = json!({"out": num(a.h[0]), "in": num(a.h[1])})
+            let step = |h: f32| num(self.said.step_shown(h as f64) as f32);
+            e["handles"] = json!({"out": step(a.h[0]), "in": step(a.h[1])})
         }
         json!({"op": "edit", "edits": [e]})
     }
@@ -97,6 +100,7 @@ impl Timeline {
                             per,
                             arms: Arms { ease: k.ease, h: [k.h[0][0], k.h[1][0]] },
                             node: format!("keyrows.{}@{}", a.addr, g.ax.rate.to_frame_round(sg.zero() + k.t)),
+                            said: pn_model::spoken::of_def(d),
                         })
                     }
                 }

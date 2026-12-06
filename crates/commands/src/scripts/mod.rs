@@ -361,6 +361,8 @@ pub struct Kept {
     pub by: String,
 }
 const FORMAT: &str = "pounce-script";
+/// The version since which a script speaks contrast and saturation of a node as they are said now (G-52a); one of before runs in the numbers of 0.4.x.
+pub const NUMBERS: u32 = 2;
 pub fn folder() -> PathBuf {
     support_dir().join("Scripts")
 }
@@ -370,7 +372,7 @@ fn file(name: &str) -> PathBuf {
 pub fn load(name: &str) -> Result<Kept> {
     let b = std::fs::read(file(name)).map_err(|_| anyhow!("there is no script '{name}'; script(op=list) shows them"))?;
     let k: Kept = serde_json::from_slice(&b).with_context(|| format!("the script '{name}' is damaged"))?;
-    ensure!(k.format == FORMAT && k.version <= 1, "the script '{name}' was made by a newer Pounce");
+    ensure!(k.format == FORMAT && k.version <= NUMBERS, "the script '{name}' was made by a newer Pounce");
     Lang::parse(&k.lang)?;
     Ok(k)
 }
@@ -378,7 +380,8 @@ pub fn store(k: &Kept, overwrite: bool) -> Result<()> {
     ensure!(!k.name.trim().is_empty() && k.name.chars().count() <= 60, "name: up to 60 letters");
     ensure!(!k.code.trim().is_empty() && k.code.len() <= MOST, "code: a script of up to {} kB", MOST >> 10);
     std::fs::create_dir_all(folder())?;
-    let x = Kept { format: FORMAT.into(), version: 1, ..k.clone() };
+    // (one that is kept again keeps its numbers; a new text is of now)
+    let x = Kept { format: FORMAT.into(), version: if k.version == 0 { NUMBERS } else { k.version }, ..k.clone() };
     write_own(&file(&k.name), &serde_json::to_vec_pretty(&x)?, if overwrite { Taken::Replace } else { Taken::Fail })
         .map(drop)
         .map_err(|e| if !overwrite && file(&k.name).exists() { anyhow!("there is a script '{}' already (overwrite=true replaces it)", k.name) } else { e })

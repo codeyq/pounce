@@ -438,3 +438,27 @@ fn an_abandoned_package_takes_only_its_own() {
     assert!(!dir.exists(), "nothing is left");
     common::clean(&root);
 }
+
+/// A check of a film takes as long as its digests do: it says how far it is, up to all of it, and ends when it is told to.
+#[test]
+fn a_check_says_how_far_it_is_and_can_be_stopped() {
+    let dir = common::scratch("watched");
+    write(&dir, settings(Standard::Smpte, (1998, 1080), vec![24], None), &common::frames(1998, 1080, 1));
+    let mut seen = vec![];
+    let said = pn_dcp::check::watched(&dir, false, &mut |done, all| {
+        seen.push((done, all));
+        true
+    });
+    let bytes: u64 = std::fs::read_dir(&dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|x| x == "mxf")).map(|f| f.metadata().unwrap().len()).sum();
+    assert!(said.is_empty() && seen.len() > 1 && seen.windows(2).all(|w| w[0].0 <= w[1].0), "{said:?} {seen:?}");
+    let (done, all) = *seen.last().unwrap();
+    assert!(done >= bytes && done <= all && all < bytes * 2, "{done} of {all}, the track files have {bytes}");
+    let mut n = 0;
+    let said = pn_dcp::check::watched(&dir, false, &mut |_, _| {
+        n += 1;
+        false
+    });
+    assert!(said.iter().any(|s| s.contains("cancelled")), "{said:?}");
+    assert!(n <= 4, "one look for each file at the most: {n}");
+    common::clean(&dir);
+}

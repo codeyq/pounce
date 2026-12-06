@@ -65,8 +65,8 @@ struct DrtU {
     float4 luma;              // luminance weights of the display gamut, lead of green on the way of blues to white
     float4 ts;                // g, t1, s2, m2
     float4 clip;              // shoulder of a camera that clips: display code at `from`, slope per stop, bend, stops
-    float peak; float scale; uint light; /* what `drt_convert` is given: LIGHT_… */ uint mode; /* 0 none, 1 rendering, 2 one that keeps the hue, 3 ACES 2.0 (`toDisplay` goes to AP1) */ float hlgInvGamma; float shoulder; float from; /* light where the shoulder of a camera begins, 0: none */ float clipped; /* light at which it clips */ TF outTf;
-    float4 power;             // x: power of the light before the curve (1: none), what it is about is in ts.z (mode 3: about 0.18)
+    float peak; float scale; uint light; /* what `drt_convert` is given: LIGHT_… */ uint mode; /* 0 none, 1 rendering, 2 one that keeps the hue, 3 ACES 2.0 (`toDisplay` goes to AP1) */ float hlgInvGamma; /* with `power.y`: its share */ float shoulder; float from; /* light where the shoulder of a camera begins, 0: none */ float clipped; /* light at which it clips */ TF outTf;
+    float4 power;             // x: power of the light before the curve (1: none), what it is about is in ts.z (mode 3: about 0.18); yzw: a photograph in HDR (pn_color::Above): light where it begins (0: none), display code there, slope per stop
     float3x3 hueOf, shown;    // mode 2: linear node RGB and linear display RGB -> cones of OKLab; mode 3: linear RGB of the output -> of the gamut it is limited to, and back
 };
 enum { LIGHT_CODED = 0 /* whatever the encoding means by 1 */, LIGHT_DISPLAY = 1 /* 1 = 203 nits on the display */, LIGHT_HLG = 2 /* HLG scene light, 1 = its reference white */, LIGHT_EXPANDED = 3 /* SDR, ts: the scales of BT.2446 A, reference white */, LIGHT_TO_SDR = 4 /* HDR for SDR, ts: peak, reference white, HLG */ };
@@ -160,13 +160,20 @@ inline float3 drt_convert(constant DrtU& d, float3 lin) {
     float3 l = d.toDisplay * lin;
     if (d.light == LIGHT_HLG) l = eetf(hlg_light(l, d.luma.xyz) * 203.0f, 1000.0f, d.peak) / 203.0f;
     if (d.light == LIGHT_EXPANDED) l = expanded(l, d.ts.xyz);
+    if (d.light == LIGHT_DISPLAY && d.power.y > 0.0f) { float m = max3(l.x, l.y, l.z); if (m > 1.0f) l *= min(pow(m, d.hlgInvGamma), 1000.0f / 203.0f) / m; } // a photograph: its share of what lies above white
     if (d.light == LIGHT_TO_SDR) return tf_encode(d.outTf.kind, d.outTf.k, to_sdr(l, d));
     return d.light == LIGHT_CODED ? tf_encode(d.outTf.kind, d.outTf.k, l) : display_code(d, l);
+}
+// how many times as much light a photograph has on an HDR display as on one of SDR (pn_color::Above::gain)
+inline float above_white(constant DrtU& u, float3 lin) {
+    float3 d = u.toDisplay * lin; float a = max3(d.x, d.y, d.z); if (a <= u.power.y) return 1.0f;
+    float sdr = u.from > 0.0f && a > u.from ? camera_shoulder(u, a) : min(tonescale(u, float4(a)).x / u.peak, 1.0f);
+    return min(pow(max(pow(u.power.z + u.power.w * log2(a / u.power.y), 2.4f) / sdr, 1.0f), u.hlgInvGamma), 1000.0f / 203.0f / sdr);
 }
 // linear node-space RGB -> encoded display RGB
 inline float3 drt_apply(constant DrtU& d, float3 lin) {
     if (d.mode == 0) return drt_convert(d, lin);
-    float3 nits = drt_render(d, lin); if (d.mode == 2) nits = hue_kept(d, lin, nits); nits *= d.peak;
+    float3 nits = drt_render(d, lin); if (d.mode == 2) nits = hue_kept(d, lin, nits); nits *= d.power.y > 0.0f ? d.scale * above_white(d, lin) : d.peak;
     if (d.outTf.kind == TF_PQ) return nits_to_pq(nits);
     if (d.outTf.kind == TF_HLG) { float3 e = hlg_scene(d, nits); return hlg_oetf(e / max(max3(e.x, e.y, e.z), 1.0f)); } // saturated light reaches less than white
     return tf_encode(d.outTf.kind, d.outTf.k, nits / d.scale);

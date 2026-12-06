@@ -356,7 +356,7 @@ fn window(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
     };
     let stop = Stop { c, stopped: Default::default() };
-    let live = Report::new(&p.uuid, id, &s, r.at, &region);
+    let live = Report::new(app, &p.uuid, id, &s, r.at, &region);
     let measured = match &what {
         What::Points(p) if p.len() == 2 => {
             // both at once, then as one pose

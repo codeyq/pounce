@@ -56,7 +56,7 @@ pub const STRINGS: &[Entry] = &[
     ("nodes.presets", "Node presets", "节点预设"),
     ("nodes.matte", "External matte", "外部遮罩"),
     ("nodes.keep_windows", "Keep windows as preset", "将窗口存为预设"),
-    ("nodes.keep_zones", "Keep HDR zones as preset", "将 HDR 分区存为预设"),
+    ("nodes.keep_zones", "Keep zones as preset", "将分区存为预设"),
     ("nodes.drop_preset", "Remove preset", "移除预设"),
     ("nodes.no_windows", "The node has no windows", "节点没有窗口"),
     ("nodes.windows", "Windows", "窗口"),
@@ -470,9 +470,9 @@ fn fx_menu() -> Menu {
     m
 }
 /// The colour that a node is marked with.
-fn chip(c: pn_model::LabelColor) -> Option<Color> {
+fn chip(t: &Theme, c: pn_model::LabelColor) -> Option<Color> {
     let id = serde_json::to_value(c).ok()?;
-    LABELS.iter().find(|l| id == l.id).map(|l| l.chip)
+    LABELS.iter().find(|l| id == l.id).map(|l| l.chip(t))
 }
 /// Marks the chosen nodes with a colour; the one they all have takes it off.
 fn mark(s: &mut Session, ui: &mut Ui, color: &str) {
@@ -838,7 +838,7 @@ impl Nodes {
                     Some(n) if !n.label.is_empty() => &n.label,
                     _ => &c.text,
                 };
-                x.color = c.node.as_ref().and_then(|n| chip(n.color));
+                x.color = c.node.as_ref().and_then(|n| chip(ui.theme, n.color));
                 x.off = c.node.as_ref().is_some_and(|n| !n.enabled);
                 x.solo = solos.contains(&&c.key);
                 x.silenced = !solos.is_empty() && !x.solo && c.node.is_some();

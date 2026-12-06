@@ -33,6 +33,9 @@ pub const J2K_BITS: &[&str] = &["auto", "8", "10", "12", "16"];
 pub const PACKAGES: &[&str] = &["none", "dcp", "imf", "film5", "mmc"];
 /// The DCP of SMPTE (ST 429-2) or of Interop, the package that came before it.
 pub const DCP_STANDARDS: &[&str] = &["smpte", "interop"];
+/// What a timeline of both eyes writes into a file of one picture a frame (`pn_render::EYES`): the eye that a flat picture shows (of HEVC both, as MV-HEVC),
+/// one of them, or both in one picture.
+pub const EYES: &[&str] = &["shown", "left", "right", "side_by_side", "top_bottom", "anaglyph"];
 /// The containers of ST 429-2 Table 1: 2K or 4K, flat 1.85, scope 2.39, full 1.90.
 pub const DCP_FORMATS: &[&str] = &["2k_flat", "2k_scope", "2k_full", "4k_flat", "4k_scope", "4k_full"];
 /// ContentKind of ST 429-7 Table 2 (the common ones).
@@ -52,16 +55,17 @@ pub const COLLISIONS: &[&str] = &["ask", "number", "replace", "skip"];
 pub const PLACES: &[&str] = &["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"];
 
 /// Files with the subtitles beside the movie, one per language.
-pub const EMBEDS: &[&str] = &["timed_text", "webvtt"];
-pub const SIDECARS: &[&str] = &["none", "srt", "vtt", "ttml", "ass"];
+pub const EMBEDS: &[&str] = &["timed_text", "webvtt", "closed_captions"];
+/// (the last ones are those of broadcasters and platforms, by the names of the subtitle formats)
+pub const SIDECARS: &[&str] = &["none", "srt", "vtt", "ttml", "ass", "scc", "stl", "imsc", "ebutt", "ebuttd", "itt"];
 
 /// Where the dynamic HDR metadata of a movie comes from (`pn_engine::dynamic_hdr::Carry`).
-pub const DYNAMIC: &[&str] = &["none", "source", "file"];
+pub const DYNAMIC: &[&str] = &["none", "source", "file", "dv84"];
 
 /// Files with sound alone.
 pub const SOUND_FILES: &[&str] = &["wav", "aiff", "m4a", "flac", "mp3"];
 
-pub(crate) static JOB: [ParamDef; 110] = [
+pub(crate) static JOB: [ParamDef; 115] = [
     txt("file_name", "File name", "文件名", "file"),
     txt("location", "Location", "存储位置", "file"),
     ch("range", "Render range", "渲染范围", RANGES, 0, "file"),
@@ -196,4 +200,13 @@ pub(crate) static JOB: [ParamDef; 110] = [
     on("store_textless", "No burnt-in text", "画面无烧录文字", true, "file"),
     // JPEG 2000 and HTJ2K, as a film in MXF or as pictures
     ch("j2k_bits", "JPEG 2000 depth", "JPEG 2000 位深", J2K_BITS, 0, "advanced"),
+    // LUTs, fonts, colour spaces, OpenColorIO configurations and networks that are not on this Mac: something else stands in for them and that is said, or nothing is rendered
+    on("refuse_missing", "Stop if something is missing", "缺少内容时停止", false, "advanced"),
+    // the movie says what an AI did to it (C2PA); the name that the person wants in it, or none
+    on("credentials", "Content credentials", "内容凭证", false, "advanced"),
+    txt("credentials_name", "Name in the credentials", "凭证中的署名", "advanced"),
+    // a DCP that opens with a key delivery message alone
+    on("encrypt", "Encrypted", "加密", false, "file"),
+    // of a timeline of both eyes; side by side and above each other: each eye in half of the frame
+    ch("eyes", "Both eyes", "双眼画面", EYES, 0, "video"),
 ];

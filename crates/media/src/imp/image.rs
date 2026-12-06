@@ -1,5 +1,6 @@
 //! Still images through ImageIO, with pixel data read in its native precision; DPX and EXR writing is our own.
 use super::cf::*;
+use super::gain::Gain;
 use super::{cineon, dpx, exr, icc};
 use crate::*;
 use half::f16;
@@ -24,17 +25,17 @@ unsafe extern "C-unwind" {
 /// "pounce.color_space=<id>" in the image description keeps ids that no color profile can express.
 const TAG: &str = "pounce.color_space=";
 pub const MAX_PIXELS: usize = 1 << 29;
-const FLOAT: u32 = CGImageComponentInfo::Float.0;
+pub(super) const FLOAT: u32 = CGImageComponentInfo::Float.0;
 const LE16: u32 = CGImageByteOrderInfo::Order16Little.0;
 const BE16: u32 = CGImageByteOrderInfo::Order16Big.0;
-const LE32: u32 = CGImageByteOrderInfo::Order32Little.0;
+pub(super) const LE32: u32 = CGImageByteOrderInfo::Order32Little.0;
 const BE32: u32 = CGImageByteOrderInfo::Order32Big.0;
 
 fn named(name: &CFString) -> Option<CFRetained<CGColorSpace>> {
     CGColorSpace::with_name(Some(name))
 }
 /// Color space to embed for a registry id; None = leave untagged (camera log and other spaces without a profile).
-fn color_space_for(id: &str) -> Option<CFRetained<CGColorSpace>> {
+pub(super) fn color_space_for(id: &str) -> Option<CFRetained<CGColorSpace>> {
     system_space(id).or_else(|| {
         let p = cfdata(&icc::profile(pn_color::find_space(id).map_or(id, |d| d.id))?);
         // SAFETY: the data outlives the call.
@@ -128,6 +129,17 @@ impl Source {
         let props = props.with_context(|| format!("{} is not a readable image", path.display()))?;
         // SAFETY: ImageIO property dictionaries hold CFString keys.
         Ok(Source { s, props: unsafe { CFRetained::cast_unchecked(props) } })
+    }
+    pub(super) fn source(&self) -> &CGImageSource {
+        &self.s
+    }
+    /// The space of the values of a picture of it, by its id and as the system has it. One that the registry does not know is converted to sRGB.
+    pub(super) fn space_of(&self, i: &CGImage) -> (String, Option<CFRetained<CGColorSpace>>) {
+        let cs = CGImage::color_space(Some(i));
+        let id = self.tagged_space().or_else(|| cs.as_ref().and_then(|s| identify(s)).map(str::to_string)).or_else(|| self.profile_name().as_deref().and_then(by_profile_name).map(str::to_string));
+        let id = id.unwrap_or_else(|| "srgb".into());
+        let own = color_space_for(&id);
+        (id, own)
     }
     /// Stored size (before orientation).
     pub fn size(&self) -> (u32, u32) {
@@ -227,6 +239,14 @@ enum Pix {
     Raw(Raw),
     Rgba(Vec<[f32; 4]>),
 }
+impl Pix {
+    /// Where red, green and blue are in a pixel of so many bytes, where each is one byte and nothing is transparent.
+    fn plain(&self) -> Option<[usize; 3]> {
+        let Pix::Raw(r) = self else { return None };
+        let at = |j: usize| { let k = r.color_at + if r.gray { 0 } else { j }; if r.swap32 { 3 - k } else { k } };
+        (r.size == 1 && !r.float && r.alpha_at.is_none()).then(|| [0, 1, 2].map(at))
+    }
+}
 /// One decoded picture, upright, straight alpha, in its own color space.
 pub struct Picture {
     pub w: u32,
@@ -272,6 +292,9 @@ impl Picture {
             return Ok(Picture::of(i, Depth::U16));
         }
         let s = Source::open(path)?;
+        if d.gain && s.has_gain() {
+            return s.with_gain();
+        }
         let space = s.tagged_space();
         if super::layers::is_layered(path) {
             if let Some((f, depth, srgb)) = super::layers::flat(path)? {
@@ -303,6 +326,11 @@ impl Picture {
         };
         let (uw, uh) = if o >= 5 { (h, w) } else { (w, h) };
         Ok(Picture { w: uw, h: uh, space: id.into(), depth, sw: w as usize, sh: h as usize, orientation: o, pix: Pix::Rgba(f.px) })
+    }
+    /// A picture as it lies in its file.
+    pub(super) fn stored(w: usize, h: usize, orientation: u32, space: String, depth: Depth, px: Vec<[f32; 4]>) -> Picture {
+        let (uw, uh) = if orientation >= 5 { (h, w) } else { (w, h) };
+        Picture { w: uw as u32, h: uh as u32, space, depth, sw: w, sh: h, orientation, pix: Pix::Rgba(px) }
     }
     pub fn of(i: Image, depth: Depth) -> Picture {
         Picture { w: i.w, h: i.h, space: i.color_space, depth, sw: i.w as usize, sh: i.h as usize, orientation: 1, pix: Pix::Rgba(i.px) }
@@ -337,10 +365,10 @@ impl Picture {
         let px = draw(i, w, h, &*named(unsafe { kCGColorSpaceExtendedSRGB }).context("no color space")?)?;
         Ok(made(Pix::Rgba(px), "srgb", if wide { Depth::Float } else { Depth::U16 }))
     }
-    /// Upright pixel.
-    fn px(&self, x: usize, y: usize) -> [f32; 4] {
+    /// Where an upright pixel is stored.
+    fn stored_at(&self, x: usize, y: usize) -> (usize, usize) {
         let (w, h) = (self.sw, self.sh);
-        let (sx, sy) = match self.orientation {
+        match self.orientation {
             2 => (w - 1 - x, y),
             3 => (w - 1 - x, h - 1 - y),
             4 => (x, h - 1 - y),
@@ -349,7 +377,11 @@ impl Picture {
             7 => (w - 1 - y, h - 1 - x),
             8 => (w - 1 - y, x),
             _ => (x, y),
-        };
+        }
+    }
+    /// Upright pixel.
+    fn px(&self, x: usize, y: usize) -> [f32; 4] {
+        let (w, (sx, sy)) = (self.sw, self.stored_at(x, y));
         match &self.pix {
             Pix::Raw(r) => r.px(sx, sy),
             Pix::Rgba(v) => v[sy * w + sx],
@@ -369,6 +401,38 @@ impl Picture {
             }
         });
         Image { w: self.w, h: self.h, px, color_space: self.space }
+    }
+    /// A picture of eight bits without transparency is written into a buffer of its size, each of its colours as `f` makes it. False: it is of another kind.
+    fn plain<const N: usize>(&self, pb: &mut pn_gpu::NewPixelBuffer, f: &(impl Fn(&mut [u8; N], [u8; 3]) + Sync)) -> Result<bool> {
+        let (Pix::Raw(r), Some(at)) = (&self.pix, self.pix.plain()) else { return Ok(false) };
+        let w = self.w as usize;
+        pb.map_write(0, |d, bpr| {
+            // SAFETY: the CFData is immutable for the life of self; `Raw::new` made sure that it holds all rows.
+            let from = unsafe { r.data.as_bytes_unchecked() };
+            bands(d, bpr, |y0, b| {
+                for (y, row) in b.chunks_mut(bpr).enumerate().filter(|(y, row)| row.len() >= w * N && y0 + y < self.h as usize) {
+                    // (one step to the right is the same step everywhere in it)
+                    let place = |x: usize| { let (sx, sy) = self.stored_at(x, y0 + y); sy * r.bpr + sx * r.n };
+                    let (mut p, step) = (place(0) as isize, if w > 1 { place(1) as isize - place(0) as isize } else { 0 });
+                    for o in row[..w * N].as_chunks_mut::<N>().0 {
+                        let q = &from[p as usize..][..r.n];
+                        f(o, at.map(|i| q[i]));
+                        p += step
+                    }
+                }
+            })
+        })?;
+        Ok(true)
+    }
+    /// The same, sixteen bits deep.
+    pub fn deep(&self, f: &(impl Fn([u8; 3]) -> [u16; 3] + Sync)) -> Result<Option<PixelBuffer>> {
+        ensure!(self.w <= 16384 && self.h <= 16384, "{}x{} is larger than the 16384 pixels per side the GPU supports", self.w, self.h);
+        let mut pb = PixelBuffer::new(self.w, self.h, pn_gpu::fourcc(b"l64r"))?;
+        let there = self.plain(&mut pb, &|o: &mut [u8; 8], c| {
+            let [r, g, b] = f(c).map(u16::to_le_bytes);
+            *o = [r[0], r[1], g[0], g[1], b[0], b[1], 255, 255]
+        })?;
+        Ok(there.then(|| pb.freeze()))
     }
     /// GPU buffer in the smallest format that keeps the precision: BGRA8, RGBA16 or RGBA half float.
     pub fn buffer(&self) -> Result<PixelBuffer> {
@@ -399,6 +463,10 @@ impl Picture {
             Depth::Float => (b"RGhA", 8),
         };
         let mut pb = PixelBuffer::new(ow, oh, pn_gpu::fourcc(fmt))?;
+        // (eight bits without transparency, as a camera stores its pictures, are what they are)
+        if (ow, oh) == (self.w, self.h) && (w, h) == (ow, oh) && self.plain(&mut pb, &|o: &mut [u8; 4], [r, g, b]| *o = [b, g, r, 255])? {
+            return Ok(pb.freeze());
+        }
         let w = ow as usize;
         pb.map_write(0, |d, bpr| {
             bands(d, bpr, |y0, b| {
@@ -461,7 +529,7 @@ fn because(n: &str, cs: &CGColorSpace) -> String {
     format!("color profile {n}{more}")
 }
 /// Draw into a float bitmap in the given color space.
-fn draw(i: &CGImage, w: usize, h: usize, cs: &CGColorSpace) -> Result<Vec<[f32; 4]>> {
+pub(super) fn draw(i: &CGImage, w: usize, h: usize, cs: &CGColorSpace) -> Result<Vec<[f32; 4]>> {
     let mut px = vec![[0f32; 4]; w * h];
     let info = CGImageAlphaInfo::PremultipliedLast.0 | FLOAT | LE32;
     // SAFETY: px holds exactly w*h RGBA float pixels and outlives the context.
@@ -613,9 +681,15 @@ impl Raw {
         p
     }
 }
+/// Bytes of a picture that one thread makes.
+const SMALL: usize = 2 << 20;
 /// Run f over bands of rows on several threads: f(first row, band).
 pub fn bands<T: Send>(v: &mut [T], row: usize, f: impl Fn(usize, &mut [T]) + Sync) {
     let h = v.len() / row.max(1);
+    // (a small one is done before eight threads have begun; on a full processor each of them may come late)
+    if size_of_val(v) <= SMALL {
+        return f(0, v);
+    }
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8).min(h.max(1));
     let each = h.div_ceil(threads).max(1);
     std::thread::scope(|s| {
@@ -627,6 +701,7 @@ pub fn bands<T: Send>(v: &mut [T], row: usize, f: impl Fn(usize, &mut [T]) + Syn
 }
 /// A JPEG picture in memory as BGRA8, values as stored.
 pub fn jpeg(data: &[u8]) -> Result<PixelBuffer> {
+    let data = &*super::jpegs::whole(data);
     // SAFETY: ImageIO copies what it needs while the data object lives.
     let image = unsafe { CGImageSource::with_data(&cfdata(data), None).and_then(|s| s.image_at_index(0, None)) };
     Picture::decode(&*image.context("damaged JPEG picture")?, Some("srgb"), None, false, 1)?.buffer()
@@ -860,7 +935,11 @@ fn plain_facts(path: &Path, part: u16) -> Result<Facts> {
         k => k.rsplit('.').next().unwrap_or(k),
     }
     .to_string();
-    Ok(Facts { w, h, bits: s.depth(), alpha: s.has_alpha(), kind, space, reason, rate: None, meta: s.camera(), raw: false })
+    let mut meta = s.camera();
+    if matches!(kind.as_str(), "JPEG" | "HEIC") && s.has_gain() {
+        meta.insert(pn_model::decode::GAIN_MAP.into(), "yes".into());
+    }
+    Ok(Facts { w, h, bits: s.depth(), alpha: s.has_alpha(), kind, space, reason, rate: None, meta, raw: false })
 }
 impl Source {
     /// What a person wrote into it, beside what its camera did.
@@ -909,13 +988,14 @@ impl Source {
             if let Some(e) = sub(&self.props, kCGImagePropertyExifDictionary) {
                 put("date", get_str(&e, kCGImagePropertyExifDateTimeOriginal));
                 put("lens", get_str(&e, kCGImagePropertyExifLensModel));
+                put("camera.serial", get_str(&e, kCGImagePropertyExifBodySerialNumber));
                 put("iso", e.get(kCGImagePropertyExifISOSpeedRatings).and_then(|v| numbers(&v).first().map(|n| format!("{n}"))));
                 put(
                     "shutter",
                     get_f64(&e, kCGImagePropertyExifExposureTime)
                         .map(|t| if t < 1. && t > 0. { format!("1/{:.0}", 1. / t) } else { format!("{t}") }),
                 );
-                put("aperture", get_f64(&e, kCGImagePropertyExifFNumber).map(|n| format!("f/{n}")));
+                put("aperture", get_f64(&e, kCGImagePropertyExifFNumber).map(|n| format!("f/{}", n as f32)));
                 put("focal_length", get_f64(&e, kCGImagePropertyExifFocalLength).map(|n| format!("{n} mm")));
             }
         }
@@ -928,19 +1008,96 @@ pub fn preview(path: &Path, max: u32) -> Result<Image> {
     // of a JPEG it is small and may have other borders; its picture itself is read at a fraction of its size
     Ok(Picture::decode(&*s.small(max, super::raw::is_raw(path))?, None, None, false, 1)?.into_image())
 }
-/// The picture that a camera made of its RAW data and stored, in sRGB (`AS_SHOWN`). A file whose preview is none of it (small, or of another shape) has none.
-pub fn as_shown(path: &Path) -> Result<Picture> {
-    // (a JPEG is read at a half, a quarter: the larger one takes as long again)
-    let s = Source::open(path)?;
-    let i = s.small(1400, true)?;
-    let p = Picture::decode(&i, None, None, false, 1)?;
-    // (what the file says of its size is there at once; the engine takes 50 ms to say it)
-    let (w, h) = match s.size() {
-        (w, h) if w.max(h) > p.w.max(p.h) => if s.orientation() >= 5 { (h, w) } else { (w, h) },
-        _ => { let k = super::raw::known(path)?; (k.w, k.h) }
+/// The same for a small picture among many, where nothing is measured: from a smaller one of those that the camera stored, in a third of the time.
+pub fn small_preview(path: &Path, max: u32) -> Result<Image> {
+    match beside(path, max) {
+        Some(p) => Ok(p.into_image()),
+        None => preview(path, max),
+    }
+}
+/// When a photo was taken: of camera RAW in a twentieth of the time that the system takes to say all there is to say of it.
+pub fn taken(path: &Path) -> Option<String> {
+    let f = super::track::File::open(path).ok().filter(|_| super::raw::is_raw(path));
+    f.and_then(|f| pn_image::stored::pictures(f.len, &mut |at, b| f.read_into(at, b).is_ok())?.taken).or_else(|| says(path).ok()?.remove("date"))
+}
+/// The smallest JPEG beside the RAW data that is as large as `max`, reduced to it, and how it is to be turned. The directories of the file say where it is: the system looks at
+/// all of the file first, and takes the largest one. None: there is none.
+fn stored_beside(path: &Path, max: u32) -> Option<(CFRetained<CGImage>, u32)> {
+    if !super::raw::is_raw(path) {
+        return None;
+    }
+    let f = super::track::File::open(path).ok()?;
+    let p = pn_image::stored::pictures(f.len, &mut |at, b| f.read_into(at, b).is_ok())?;
+    let j = p.for_side(max)?;
+    let d = f.read(j.at, j.len as usize).ok()?;
+    // SAFETY: constant keys; ImageIO copies what it needs while the data object lives; index 0 exists where there is a picture.
+    let i = unsafe {
+        let s = CGImageSource::with_data(&cfdata(d.bytes()), Some(untyped(&dict(&[(kCGImageSourceShouldCache, cfbool(false))]))))?;
+        let n = cfnum32(max.max(1) as i32);
+        let o = dict(&[
+            (kCGImageSourceCreateThumbnailFromImageAlways, cfbool(true)),
+            (kCGImageSourceCreateThumbnailWithTransform, cfbool(p.orientation == 0)),
+            (kCGImageSourceThumbnailMaxPixelSize, n.as_ref()),
+            (kCGImageSourceShouldCache, cfbool(false)),
+        ]);
+        s.thumbnail_at_index(0, Some(untyped(&o)))?
     };
-    let shape = (p.w as f64 / p.h as f64) / (w as f64 / h as f64);
-    ensure!(p.w.max(p.h) >= 640 && (shape - 1.0).abs() < 0.02, "{}: its preview is {}x{}", path.display(), p.w, p.h);
+    Some((i, p.orientation.max(1) as u32))
+}
+fn beside(path: &Path, max: u32) -> Option<Picture> {
+    let (i, turned) = stored_beside(path, max)?;
+    Picture::decode(&i, None, None, false, turned).ok()
+}
+/// The smallest JPEG beside the RAW data that has `least` pixels on its longer side, read at the half, the quarter or the eighth of its size that still has them: the system does
+/// that in a third of the time that it takes to make another size of it.
+fn shown_at(path: &Path, least: u32) -> Option<Picture> {
+    let f = super::track::File::open(path).ok().filter(|_| super::raw::is_raw(path))?;
+    let p = pn_image::stored::pictures(f.len, &mut |at, b| f.read_into(at, b).is_ok())?;
+    let j = p.for_side(least)?;
+    let part = [8u32, 4, 2].into_iter().find(|k| j.w.max(j.h) / k >= least).unwrap_or(1);
+    let d = f.read(j.at, j.len as usize).ok()?;
+    // SAFETY: constant keys; ImageIO copies what it needs while the data object lives; index 0 exists where there is a picture.
+    let (i, says) = unsafe {
+        let s = CGImageSource::with_data(&cfdata(d.bytes()), Some(untyped(&dict(&[(kCGImageSourceShouldCache, cfbool(false))]))))?;
+        let n = cfnum32(part as i32);
+        let o = dict(&[(kCGImageSourceSubsampleFactor, n.as_ref()), (kCGImageSourceShouldCache, cfbool(false)), (kCGImageSourceShouldCacheImmediately, cfbool(true))]);
+        let own = || {
+            let d: CFRetained<Dict> = CFRetained::cast_unchecked(s.properties_at_index(0, None)?);
+            get_i64(&d, kCGImagePropertyOrientation)
+        };
+        let says = if p.orientation == 0 { own() } else { Some(p.orientation as i64) };
+        (s.image_at_index(0, Some(untyped(&o)))?, says)
+    };
+    let p = Picture::decode(&i, None, None, false, says.filter(|o| (1..=8).contains(o)).unwrap_or(1) as u32).ok()?;
+    if p.space == "srgb" {
+        return Some(p);
+    }
+    // SAFETY: constant name exported by CoreGraphics.
+    let px = draw(&i, p.sw, p.sh, &*named(unsafe { kCGColorSpaceExtendedSRGB })?).ok()?;
+    Some(Picture { space: "srgb".into(), depth: Depth::U16, pix: Pix::Rgba(px), ..p })
+}
+/// `as_shown` for a window: only of a file that has it larger than that.
+pub fn as_shown_large(path: &Path) -> Result<Picture> {
+    shown_at(path, 1700).filter(|p| p.w.max(p.h) >= 1700).with_context(|| format!("{} has no large preview", path.display()))
+}
+/// The picture that a camera made of its RAW data and stored, in sRGB (`AS_SHOWN`). A file whose preview is none of it (small, or of another shape) has none. `size`: of the photo.
+pub fn as_shown(path: &Path, size: Option<(u32, u32)>) -> Result<Picture> {
+    let (w, h) = match size {
+        Some(s) => s,
+        None => { let k = super::raw::known(path)?; (k.w, k.h) }
+    };
+    let of_it = |p: &Picture| p.w.max(p.h) >= 640 && ((p.w as f64 / p.h as f64) / (w as f64 / h.max(1) as f64) - 1.0).abs() < 0.02;
+    if let Some(p) = shown_at(path, 900).filter(of_it) {
+        return Ok(p);
+    }
+    let p = shown_by_the_system(path)?;
+    ensure!(of_it(&p), "{}: its preview is {}x{}", path.display(), p.w, p.h);
+    Ok(p)
+}
+/// What the system takes for the preview of a photo.
+fn shown_by_the_system(path: &Path) -> Result<Picture> {
+    let i = Source::open(path)?.small(1400, true)?;
+    let p = Picture::decode(&i, None, None, false, 1)?;
     if p.space == "srgb" {
         return Ok(p);
     }
@@ -951,8 +1108,12 @@ pub fn as_shown(path: &Path) -> Result<Picture> {
 /// Upright BGRA8 reduction of an image file, composited over black.
 pub fn thumbnail(path: &Path, max_w: u32, max_h: u32, d: &Decode) -> Result<(u32, u32, Vec<u8>)> {
     let (img, w, h);
-    if super::raw::is_raw(path) && d.raw.reduce == crate::AS_SHOWN {
-        img = as_shown(path)?.into_image();
+    if super::raw::is_raw(path) && d.raw.reduce >= crate::STANDS_IN {
+        let shown = match beside(path, max_w.max(max_h)).filter(|p| p.space == "srgb") {
+            Some(p) => p.into_image(),
+            None => as_shown(path, None)?.into_image(),
+        };
+        img = if matches!(d.raw.reduce, crate::AS_LIGHT | crate::AS_LIGHT_LARGE) { super::as_light::of(shown) } else { shown };
         (w, h) = super::convert::fit(img.w as f64, img.h as f64, max_w, max_h);
     } else if super::raw::is_raw(path) {
         (img, (w, h)) = super::raw::with(path, &d.raw, false, |r| {
@@ -1004,6 +1165,10 @@ pub fn thumbnail(path: &Path, max_w: u32, max_h: u32, d: &Decode) -> Result<(u32
 }
 
 // ------------------------------------------------------------------ encoding
+/// A picture as the system draws it, sixteen bits deep.
+pub(super) fn upright(img: &Image) -> Result<CFRetained<CGImage>> {
+    cg_image(img, 16, false)
+}
 fn cg_image(img: &Image, bits: usize, alpha: bool) -> Result<CFRetained<CGImage>> {
     cg_image_in(img, bits, alpha, color_space_for(&img.color_space))
 }
@@ -1015,7 +1180,7 @@ fn cg_image_in(img: &Image, bits: usize, alpha: bool, cs: Option<CFRetained<CGCo
 }
 /// A picture as its file has it, written while its rows come: in floats a photo of 60 megapixels is a gigabyte.
 pub struct Rows {
-    data: CFRetained<CFMutableData>,
+    data: super::pages::Pages,
     w: usize,
     h: usize,
     bits: usize,
@@ -1024,10 +1189,8 @@ pub struct Rows {
 impl Rows {
     fn of(w: usize, h: usize, bits: usize, alpha: bool) -> Result<Rows> {
         ensure!(w > 0 && h > 0, "image is empty");
-        let r = Rows { data: CFMutableData::new(None, 0).context("out of memory")?, w, h, bits, alpha };
-        CFMutableData::set_length(Some(&r.data), (r.row() * h) as CFIndex);
-        ensure!(r.data.length() as usize == r.row() * h, "out of memory");
-        Ok(r)
+        let row = w * if alpha { 4 } else { 3 } * bits / 8;
+        Ok(Rows { data: super::pages::Pages::new(row * h)?, w, h, bits, alpha })
     }
     /// An opaque picture for a file of this kind. None: files of this kind are made of floats.
     pub fn new(w: u32, h: u32, f: ImageFormat) -> Result<Option<Rows>> {
@@ -1042,44 +1205,31 @@ impl Rows {
     /// Rows from this one on.
     pub fn put(&mut self, from: usize, px: &[[f32; 4]]) {
         let (w, n, row, bits, alpha) = (self.w, self.parts(), self.row(), self.bits, self.alpha);
-        // SAFETY: the data object holds so many bytes, and is seen by nobody else as long as this is.
-        let bytes = unsafe { std::slice::from_raw_parts_mut(CFMutableData::mutable_byte_ptr(Some(&self.data)), row * self.h) };
-        bands(&mut bytes[from * row..][..px.len() / w * row], row, |first, part| {
+        bands(&mut self.data[from * row..][..px.len() / w * row], row, |first, part| {
             for (y, out) in part.chunks_exact_mut(row).enumerate().map(|(i, r)| (first + i, r)) {
                 let px = &px[y * w..(y + 1) * w];
-                if bits == 8 {
-                    // pictures have more than 256 levels; what is a level stays one
-                    let noise = pn_color::dither::Row::of(from + y);
-                    for (x, (p, o)) in px.iter().zip(out.chunks_exact_mut(n)).enumerate() {
-                        let k = if alpha { 1.0 } else { p[3] };
-                        (0..3).for_each(|c| o[c] = noise.quantize(p[c] * k, 255., x, c) as u8);
-                        if alpha {
-                            o[3] = (p[3].clamp(0., 1.) * 255. + 0.5) as u8
-                        }
-                    }
-                    continue;
-                }
-                for (p, o) in px.iter().zip(out.chunks_exact_mut(n * 2)) {
-                    for c in 0..n {
-                        let x = if !alpha { p[c] * p[3] } else { p[c] };
-                        o[c * 2..c * 2 + 2].copy_from_slice(&((x.clamp(0., 1.) * 65535. + 0.5) as u16).to_le_bytes())
-                    }
-                }
+                // (by the vector unit where it is there, the same bytes; the rest one at a time)
+                #[cfg(target_arch = "aarch64")]
+                let done = if bits == 8 { super::quick::bytes8(px, out, alpha, from + y) } else { super::quick::bytes16(px, out, alpha) };
+                #[cfg(not(target_arch = "aarch64"))]
+                let done = 0;
+                put_plain(&px[done..], &mut out[done * n * bits / 8..], n, bits, alpha, from + y, done);
             }
         });
     }
     fn image(self, cs: Option<CFRetained<CGColorSpace>>) -> Result<CFRetained<CGImage>> {
         let info = (if self.alpha { CGImageAlphaInfo::Last.0 } else { CGImageAlphaInfo::None.0 }) | if self.bits == 16 { LE16 } else { 0 };
         let cs = cs.or_else(CGColorSpace::new_device_rgb);
-        let provider = CGDataProvider::with_cf_data(Some(&self.data)).context("image data")?;
+        let (bits, parts, row) = (self.bits, self.parts(), self.row());
+        let provider = CGDataProvider::with_cf_data(Some(&*self.data.cf()?)).context("image data")?;
         // SAFETY: the provider owns exactly h rows of w*n components.
         let i = unsafe {
             CGImage::new(
                 self.w,
                 self.h,
-                self.bits,
-                self.bits * self.parts(),
-                self.row(),
+                bits,
+                bits * parts,
+                row,
                 cs.as_deref(),
                 CGBitmapInfo(info),
                 Some(&provider),
@@ -1091,10 +1241,31 @@ impl Rows {
         i.context("cannot create the image")
     }
     /// The file of it.
-    pub fn encode(self, space: &str, f: ImageFormat, quality: f32, said: Option<&Said>) -> Result<Vec<u8>> {
+    pub fn encode(self, space: &str, f: ImageFormat, quality: f32, said: Option<&Said>, gain: Option<&Gain>) -> Result<Vec<u8>> {
         let _p = perf::scope("media.encode_image");
         let _encoder = (f == ImageFormat::Heic).then(super::write::encoder::exclusive).transpose()?;
-        file_of(&*self.image(color_space_for(space))?, space, f, quality, said)
+        file_of(&*self.image(color_space_for(space))?, space, f, quality, said, gain)
+    }
+}
+/// Pixels of row `y` from `x0` on as `Rows` has them, one at a time: `n` components of `bits` bits, the colours weighed by transparency where it has none.
+pub(super) fn put_plain(px: &[[f32; 4]], out: &mut [u8], n: usize, bits: usize, alpha: bool, y: usize, x0: usize) {
+    if bits == 8 {
+        // pictures have more than 256 levels; what is a level stays one
+        let noise = pn_color::dither::Row::of(y);
+        for (x, (p, o)) in px.iter().zip(out.chunks_exact_mut(n)).enumerate() {
+            let k = if alpha { 1.0 } else { p[3] };
+            (0..3).for_each(|c| o[c] = noise.quantize(p[c] * k, 255., x0 + x, c) as u8);
+            if alpha {
+                o[3] = (p[3].clamp(0., 1.) * 255. + 0.5) as u8
+            }
+        }
+        return;
+    }
+    for (p, o) in px.iter().zip(out.chunks_exact_mut(n * 2)) {
+        for c in 0..n {
+            let x = if !alpha { p[c] * p[3] } else { p[c] };
+            o[c * 2..c * 2 + 2].copy_from_slice(&((x.clamp(0., 1.) * 65535. + 0.5) as u16).to_le_bytes())
+        }
     }
 }
 /// How the system calls a kind of file, the bits that it is given, and whether it has transparency. None: it is written here.
@@ -1113,12 +1284,12 @@ fn kind(f: ImageFormat) -> Option<(&'static str, usize, bool)> {
 pub fn encode(img: &Image, f: ImageFormat, quality: f32) -> Result<Vec<u8>> {
     encode_as(img, f, quality, false)
 }
-pub fn encode_said(img: Image, f: ImageFormat, quality: f32, said: Option<&Said>) -> Result<Vec<u8>> {
-    encode_with(Cow::Owned(img), f, quality, false, said)
+pub fn encode_said(img: Image, f: ImageFormat, quality: f32, said: Option<&Said>, gain: Option<&Gain>) -> Result<Vec<u8>> {
+    encode_with(Cow::Owned(img), f, quality, false, said, gain)
 }
 /// `alpha`: a channel of transparency also where everything is opaque.
 pub fn encode_as(img: &Image, f: ImageFormat, quality: f32, alpha: bool) -> Result<Vec<u8>> {
-    encode_with(Cow::Borrowed(img), f, quality, alpha, None)
+    encode_with(Cow::Borrowed(img), f, quality, alpha, None, None)
 }
 /// The parts of `said` that the file of the picture has: (the dictionary that they are in, name, value).
 fn said_of(said: &Said) -> Vec<(&'static CFString, Vec<(CFRetained<CFString>, CFRetained<CFType>)>)> {
@@ -1172,7 +1343,7 @@ fn said_of(said: &Said) -> Vec<(&'static CFString, Vec<(CFRetained<CFString>, CF
     out.retain(|(_, v)| !v.is_empty());
     out
 }
-fn encode_with(img: Cow<Image>, f: ImageFormat, quality: f32, alpha: bool, said: Option<&Said>) -> Result<Vec<u8>> {
+fn encode_with(img: Cow<Image>, f: ImageFormat, quality: f32, alpha: bool, said: Option<&Said>, gain: Option<&Gain>) -> Result<Vec<u8>> {
     let _p = perf::scope("media.encode_image");
     let alpha = alpha || img.px.iter().any(|p| p[3] < 1.0);
     let Some((_, bits, may)) = kind(f) else {
@@ -1189,9 +1360,14 @@ fn encode_with(img: Cow<Image>, f: ImageFormat, quality: f32, alpha: bool, said:
     let i = cg_image(&img, bits, alpha && may)?;
     let space = img.color_space.clone();
     drop(img);
-    file_of(&i, &space, f, quality, said)
+    file_of(&i, &space, f, quality, said, gain)
 }
-fn file_of(i: &CGImage, space: &str, f: ImageFormat, quality: f32, said: Option<&Said>) -> Result<Vec<u8>> {
+fn file_of(i: &CGImage, space: &str, f: ImageFormat, quality: f32, said: Option<&Said>, gain: Option<&Gain>) -> Result<Vec<u8>> {
+    file_as(i, space, f, quality, said, gain, true)
+}
+/// `pack`: a TIFF is compressed here, by LZW with the predictor and on several threads; the system writes it without compression (its LZW has no predictor, takes one thread, and makes
+/// files of 16 bits larger than they are without).
+fn file_as(i: &CGImage, space: &str, f: ImageFormat, quality: f32, said: Option<&Said>, gain: Option<&Gain>, pack: bool) -> Result<Vec<u8>> {
     let uti = kind(f).context("no kind of file")?.0;
     let q = cfnumf(quality.clamp(0., 1.) as f64);
     // what a person says of a picture is its description; the colour space is then beside the name of the program
@@ -1202,7 +1378,8 @@ fn file_of(i: &CGImage, space: &str, f: ImageFormat, quality: f32, said: Option<
     let soft = if said.is_some() { format!("Pounce; {TAG}{space}") } else { "Pounce".into() };
     let described = !tag.is_empty();
     let (tag, soft) = (cfstr(&tag), cfstr(&soft));
-    let lzw = cfnum32(5);
+    let plain = cfnum32(1);
+    let tiff_file = matches!(f, ImageFormat::Tiff8 | ImageFormat::Tiff16);
     let out = CFMutableData::new(None, 0).context("out of memory")?;
     // SAFETY: constant keys; all values are valid CF objects that outlive the calls.
     let ok = unsafe {
@@ -1211,8 +1388,8 @@ fn file_of(i: &CGImage, space: &str, f: ImageFormat, quality: f32, said: Option<
         if described {
             tiff.push((kCGImagePropertyTIFFImageDescription, tag.as_ref()))
         }
-        if matches!(f, ImageFormat::Tiff8 | ImageFormat::Tiff16) {
-            tiff.push((kCGImagePropertyTIFFCompression, lzw.as_ref()))
+        if tiff_file {
+            tiff.push((kCGImagePropertyTIFFCompression, plain.as_ref()))
         }
         let others: Vec<(&CFString, CFRetained<Dict>)> =
             told.iter().filter(|(d, _)| **d != *kCGImagePropertyTIFFDictionary).map(|(d, v)| (*d, dict(&v.iter().map(|(k, v)| (&**k, &**v)).collect::<Vec<_>>()))).collect();
@@ -1242,10 +1419,21 @@ fn file_of(i: &CGImage, space: &str, f: ImageFormat, quality: f32, said: Option<
         let props = dict(&p);
         let dst = CGImageDestination::with_data(&out, &cfstr(uti), 1, None).with_context(|| format!("this Mac cannot write {uti}"))?;
         dst.add_image(i, Some(untyped(&props)));
+        if let Some(g) = gain.filter(|_| matches!(f, ImageFormat::Jpeg | ImageFormat::Heic)).and_then(|g| g.info(CGImage::color_space(Some(i)).as_deref())) {
+            dst.add_auxiliary_data_info(kCGImageAuxiliaryDataTypeISOGainMap, untyped(&g))
+        }
         dst.finalize()
     };
     ensure!(ok && !out.is_empty(), "encoding the image failed");
-    Ok(if system_space(space).is_some() { out.to_vec() } else { icc::undated(out.to_vec(), space) })
+    let mut out = out.to_vec();
+    if tiff_file && pack {
+        let _p = perf::scope("media.pack_tiff");
+        // (what would not be smaller stays as it is)
+        if let Some(packed) = pn_image::tiff_pack::lzw_predicted(&out) {
+            out = packed
+        }
+    }
+    Ok(if system_space(space).is_some() { out } else { icc::undated(out, space) })
 }
 /// What people say of a picture, as it stands in its file.
 pub fn xmp(path: &Path) -> Result<Vec<u8>> {
@@ -1273,6 +1461,176 @@ pub fn save(path: &Path, img: &Image, f: ImageFormat, quality: f32) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// When a photo was taken is what the system says.
+    #[test]
+    fn when_photos_were_taken() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media/photos");
+        for f in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| super::super::raw::is_raw(f)) {
+            let file = super::super::track::File::open(&f).unwrap();
+            let own = pn_image::stored::pictures(file.len, &mut |at, b| file.read_into(at, b).is_ok()).and_then(|p| p.taken);
+            assert_eq!((own.as_ref(), own.is_some()), (says(&f).unwrap().get("date"), true), "{}", f.display());
+        }
+    }
+    /// A small preview of a photo shows what its preview does: as large, upright, and not a pixel beside it (nothing that is shifted by one is as near).
+    #[test]
+    fn small_previews() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media/photos");
+        let mut v: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| super::super::raw::is_raw(f)).collect();
+        v.sort();
+        if v.is_empty() {
+            return println!("no camera RAW files: media/photos");
+        }
+        for (f, side) in v.iter().flat_map(|f| [324u32, 640, 1200].map(|s| (f, s))) {
+            let (a, b) = (preview(f, side).unwrap(), beside(f, side).map(Picture::into_image).unwrap_or_else(|| panic!("{}: no preview was found", f.display())));
+            assert!(a.w.abs_diff(b.w) <= 1 && a.h.abs_diff(b.h) <= 1 && a.color_space == b.color_space, "{}: {}x{} {} and {}x{} {}", f.display(), a.w, a.h, a.color_space, b.w, b.h, b.color_space);
+            let off = |dx: i64, dy: i64| -> f32 {
+                let (w, h) = (a.w.min(b.w) as i64, a.h.min(b.h) as i64);
+                let at = |i: &Image, x: i64, y: i64| i.px[(y * i.w as i64 + x) as usize];
+                let sum: f32 = (2..h - 2).flat_map(|y| (2..w - 2).map(move |x| (x, y))).map(|(x, y)| { let (p, q) = (at(&a, x, y), at(&b, x + dx, y + dy)); (0..3).map(|c| (p[c] - q[c]).abs()).sum::<f32>() }).sum();
+                sum / (3 * (w - 4) * (h - 4)) as f32 * 255.0
+            };
+            let here = off(0, 0);
+            // (fine detail of a file that is read at another fraction of its size)
+            assert!(here < 8.0 && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|d| off(d.0, d.1) > here), "{} at {side}: {here:.2} steps of 8 bits apart", f.display());
+        }
+    }
+    /// What stands in for a photo, in a small window and in a large one, is what the system takes for its preview: upright, in the same colours.
+    #[test]
+    fn large_ones_that_stand_in() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media/photos");
+        let v: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| super::super::raw::is_raw(f)).collect();
+        let mut large = 0;
+        for f in &v {
+            let a = shown_by_the_system(f).unwrap().into_image();
+            let mean = |i: &Image, x0: u32, y0: u32| -> [f32; 3] {
+                // a tenth of the picture, whatever its size
+                let cut = |k: u32, n: u32| (k * n / 10)..((k + 1) * n / 10);
+                let (mut s, mut n) = ([0.0; 3], 0.0);
+                for (x, y) in cut(y0, i.h).flat_map(|y| cut(x0, i.w).map(move |x| (x, y))) {
+                    (0..3).for_each(|c| s[c] += i.px[(y * i.w + x) as usize][c]);
+                    n += 1.0
+                }
+                s.map(|v| v / n)
+            };
+            for (b, least) in [(as_shown(f, None), 640), (as_shown_large(f), 1700)] {
+                let Ok(b) = b else { continue };
+                let b = b.into_image();
+                assert!(b.w.max(b.h) >= least && (a.w > a.h) == (b.w > b.h), "{}: {}x{} and {}x{}", f.display(), a.w, a.h, b.w, b.h);
+                for (x, y) in (0..100).map(|k| (k % 10, k / 10)) {
+                    let (p, q) = (mean(&a, x, y), mean(&b, x, y));
+                    assert!((0..3).all(|c| (p[c] - q[c]).abs() < 0.03), "{} at {x} {y}: {p:?} and {q:?}", f.display());
+                }
+                large += 1
+            }
+        }
+        assert!(large + 1 >= 2 * v.len(), "{large} of {}", 2 * v.len());
+    }
+    /// A small picture that stands in for a photo as light is light (it was the picture itself, and what was changed of it was seen with far too much contrast until the
+    /// photo was developed).
+    #[test]
+    fn small_ones_stand_in_as_light() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media/photos");
+        for f in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| super::super::raw::is_raw(f)) {
+            let of = |reduce: u8| thumbnail(&f, 160, 160, &Decode { raw: pn_model::Develop { reduce, ..Default::default() }, ..Default::default() }).unwrap();
+            let ((w, h, shown), (_, _, light)) = (of(crate::AS_SHOWN), of(crate::AS_LIGHT));
+            let px = shown.as_chunks::<4>().0.iter().map(|c| [c[2], c[1], c[0], 255].map(|v| v as f32 / 255.0)).collect();
+            let want = super::super::as_light::of(Image { w, h, px, color_space: "srgb".into() });
+            let off = light.as_chunks::<4>().0.iter().zip(&want.px).map(|(a, b)| (a[1] as f32 / 255.0 - b[1]).abs()).sum::<f32>() / want.px.len() as f32;
+            assert!(off < 0.02, "{}: {off}", f.display());
+        }
+    }
+    /// Pictures of eight bits that are taken over as they are: each pixel is the one that was worked out, however they are turned.
+    #[test]
+    fn plain_pictures_are_what_they_are() {
+        let dir = std::env::temp_dir().join(format!("pounce-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("a.jpg");
+        let (w, h) = (37u32, 22u32);
+        let px = (0..w * h).map(|i| [(i % w) as f32 / 40.0, (i / w) as f32 / 30.0, ((i * 7) % 11) as f32 / 11.0, 1.0]).collect();
+        save(&p, &Image { w, h, px, color_space: "srgb".into() }, ImageFormat::Jpeg, 1.0).unwrap();
+        let s = Source::open(&p).unwrap();
+        let i = s.image().unwrap();
+        for o in 1..=8 {
+            let pic = Picture::decode(&i, None, None, false, o).unwrap();
+            assert!(pic.pix.plain().is_some());
+            let b = pic.buffer().unwrap();
+            assert_eq!((b.width(), b.height()), if o >= 5 { (h, w) } else { (w, h) });
+            for (x, y) in (0..b.width()).flat_map(|x| (0..b.height()).map(move |y| (x, y))) {
+                let got = b.map_read(0, |d, bpr| <[u8; 4]>::try_from(&d[y as usize * bpr + x as usize * 4..][..4]).unwrap()).unwrap();
+                let q = pic.px(x as usize, y as usize).map(|v| (v * 255.0 + 0.5) as u8);
+                assert_eq!(got, [q[2], q[1], q[0], q[3]], "turned {o}: {x} {y}");
+            }
+        }
+        std::fs::remove_file(&p).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+    }
+    /// A TIFF is the file that the system writes without compression, with every value it has (profile, EXIF, IPTC, XMP), and smaller: LZW with the predictor, read
+    /// back by the system to the same pixels. (The system's own LZW made files of 16 bits larger than without compression.)
+    #[test]
+    fn tiff_files_are_smaller_and_the_same() {
+        let dir = std::env::temp_dir().join(format!("pounce-tiff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media/photos")).into_iter().flatten().flatten().map(|e| e.path()).find(|p| file_ext(&p.to_string_lossy()) == "nef");
+        let said = Said { from: raw.clone(), place: false, title: "A title".into(), caption: "What it shows".into(), artist: "Somebody".into(), copyright: "CC0".into(), keywords: vec!["one".into(), "two".into()], rating: Some(4) };
+        let (w, h) = (1203u32, 611u32);
+        let mut x = 7u64;
+        // smooth, with noise in the lowest bits as photographs have; a part half transparent
+        let px: Vec<[f32; 4]> = (0..w * h)
+            .map(|i| {
+                let (a, b) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+                std::array::from_fn(|c| {
+                    x = x.wrapping_mul(0x5851f42d4c957f2d).wrapping_add(1442695040888963407);
+                    if c == 3 { if a < 0.1 && b < 0.1 { 0.5 } else { 1.0 } } else { (0.1 + 0.6 * a * (c as f32 + 1.0) / 3.0 + 0.2 * b + ((x >> 40) % 64) as f32 / 65535.0).min(1.0) }
+                })
+            })
+            .collect();
+        for (f, bits, alpha, space) in [(ImageFormat::Tiff16, 16, false, "srgb"), (ImageFormat::Tiff8, 8, false, "srgb"), (ImageFormat::Tiff16, 16, true, "davinci-intermediate")] {
+            let img = Image { w, h, px: px.iter().map(|p| if alpha { *p } else { [p[0], p[1], p[2], 1.0] }).collect(), color_space: space.into() };
+            let cg = cg_image(&img, bits, alpha).unwrap();
+            let plain = file_as(&cg, space, f, 1.0, Some(&said), None, false).unwrap();
+            let packed = file_of(&cg, space, f, 1.0, Some(&said), None).unwrap();
+            let what = format!("{f:?} {space} alpha {alpha}");
+            assert!(packed.len() < plain.len() * 9 / 10, "{what}: {} bytes, {} without compression", packed.len(), plain.len());
+            let (a, b) = (dir.join("plain.tif"), dir.join("packed.tif"));
+            std::fs::write(&a, &plain).unwrap();
+            std::fs::write(&b, &packed).unwrap();
+            assert_eq!(says(&a).unwrap(), says(&b).unwrap(), "{what}");
+            assert!(raw.is_none() || says(&b).unwrap().contains_key("camera.model"), "{what}: {:?}", says(&b).unwrap());
+            // (what the system says of the file in XMP names its compression: LZW, as it was when the system compressed it)
+            let (x, y) = (String::from_utf8_lossy(&xmp(&a).unwrap()).to_string(), String::from_utf8_lossy(&xmp(&b).unwrap()).to_string());
+            let other: Vec<_> = x.lines().zip(y.lines()).filter(|(p, q)| p != q).collect();
+            assert!(x.lines().count() == y.lines().count() && other == [("         <tiff:Compression>1</tiff:Compression>", "         <tiff:Compression>5</tiff:Compression>")], "{what}: {other:#?}");
+            assert!(y.contains("Somebody") && y.contains("two"), "{what}: {y}");
+            let icc = |p: &std::path::Path| CGImage::color_space(Some(&Source::open(p).unwrap().image().unwrap())).and_then(|c| CGColorSpace::icc_data(Some(&c))).map(|d| d.to_vec());
+            assert!(icc(&a).is_some() && icc(&a) == icc(&b), "{what}: another profile");
+            let (pa, pb) = (load(&a).unwrap(), load(&b).unwrap());
+            assert!((pa.w, pa.h) == (w, h) && pa.px == pb.px, "{what}: other pixels");
+            let off = pa.px.iter().zip(&img.px).map(|(p, q)| (0..4).map(|c| (p[c] - q[c]).abs()).fold(0.0, f32::max)).fold(0.0, f32::max);
+            assert!(off < if bits == 8 { 1.0 / 255.0 } else { 0.51 / 65535.0 }, "{what}: {off}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// The rows of a file are the bytes of one pixel at a time, of 8 and 16 bits, with transparency and without, also of values that are no number, endless, below
+    /// black and beyond white; and they take a fraction of the instructions (the vector unit, `quick`).
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn rows_are_put_as_one_pixel_at_a_time() {
+        let v = super::super::quick::tests::hard();
+        let (w, h) = (1001usize, 7usize);
+        let px: Vec<[f32; 4]> = (0..w * h).map(|i| std::array::from_fn(|c| if c == 3 && i % 3 != 0 { 1.0 } else { v[(i * 4 + c) % v.len()] })).collect();
+        for (bits, alpha) in [(8, false), (8, true), (16, false), (16, true)] {
+            let (n, mut r) = (if alpha { 4 } else { 3 }, Rows::of(w, h, bits, alpha).unwrap());
+            let row = w * n * bits / 8;
+            let mut want = vec![0u8; row * h];
+            let plain = |want: &mut [u8]| (0..h).for_each(|y| put_plain(&px[y * w..(y + 1) * w], &mut want[y * row..(y + 1) * row], n, bits, alpha, y, 0));
+            plain(&mut want);
+            r.put(0, &px);
+            assert!(r.data[..row * h] == want[..], "{bits} bits, alpha {alpha}");
+            let (one, quick) = (super::super::quick::tests::cost(|| plain(&mut want)), super::super::quick::tests::cost(|| r.put(0, &px)));
+            println!("{bits} bits, alpha {alpha}: {quick} instructions, one at a time {one}");
+            assert!(one == 0 || quick * 3 < one, "{bits} bits, alpha {alpha}: {quick} instructions, one at a time {one}");
+        }
+    }
     /// A picture inside of a larger one that the GPU cannot hold is made smaller, whole and in the middle; one that it can is as it was, pixel by pixel.
     #[test]
     fn a_picture_inside_of_another() {

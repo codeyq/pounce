@@ -167,7 +167,7 @@ fn calls(app: &App, c: &Ctx, s: &Subject, r: &Risk, (light, colour): (f32, f32))
         json!([
             {"tool": "place", "args": {"source": {"kind": "adjustment", "duration": at(b - a), "name": "Flash"}, "mode": "on_top", "at": at(a), "timeline": tl}},
             {"tool": "grade_node", "args": {"op": "add", "clip": "$0.video.0"}},
-            {"tool": "param_set", "args": {"target": "$1.address", "values": {"exposure": stops, "saturation": sat}}},
+            {"tool": "param_set", "args": {"target": "$1.address", "values": {"exposure": stops, "saturation": spoken(sat)}}},
         ])
     };
     // light of a display and light of the scene are not the same: a quarter of a stop more until it is clean
@@ -187,6 +187,10 @@ fn calls(app: &App, c: &Ctx, s: &Subject, r: &Risk, (light, colour): (f32, f32))
         if r.kind == Kind::Red { sat = (sat - 0.1).max(0.0) } else { stops -= 0.5 }
     }
     Ok(None)
+}
+/// A share of the colour as the saturation of a node is spoken (G-52a): 0.8 is −20.
+fn spoken(share: f32) -> f64 {
+    pn_model::spoken::of("node", "saturation").show(share as f64)
 }
 fn words(s: &Subject, r: &Risk) -> String {
     let secs = (r.to - r.from) as f64 / s.fps();
@@ -222,13 +226,13 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             o["dim"] = match need {
                 None => json!({"text": "no darkness or paleness alone makes this clean: slow it down, cover it or cut it"}),
                 Some((light, colour)) => {
-                    let mut d = if r.kind == Kind::Red { json!({"saturation": r3(colour as f64), "text": format!("with {:.0} % of its colour it would be clean", colour * 100.0)}) } else { json!({"light": r3(light as f64), "stops": r3(light.log2() as f64), "text": format!("with {:.0} % of its light it would be clean", light * 100.0)}) };
+                    let mut d = if r.kind == Kind::Red { json!({"saturation": r3(spoken(colour)), "text": format!("with {:.0} % of its colour it would be clean", colour * 100.0)}) } else { json!({"light": r3(light as f64), "stops": r3(light.log2() as f64), "text": format!("with {:.0} % of its light it would be clean", light * 100.0)}) };
                     // (in a draft the calls cannot be tried: the factor alone)
                     if s.file.is_none() && i < TRIED && !in_draft() {
                         match calls(app, c, &s, r, (light, colour)) {
                             Ok(Some((call, v))) => {
                                 (d["call"], d["tried"]) = (call, json!(true));
-                                (d["exposure"], d["saturation"]) = (json!(r3(v[0] as f64)), json!(r3(v[1] as f64)));
+                                (d["exposure"], d["saturation"]) = (json!(r3(v[0] as f64)), json!(r3(spoken(v[1]))));
                             }
                             Ok(None) => d["tried"] = json!(false),
                             Err(e) if (c.cancelled)() => return Err(e),

@@ -154,7 +154,8 @@ fn unseen(s: &Session, ui: &Ui, id: &str, a: &Project, b: &Project) -> Option<Pl
     }
     let same = |x: &Sequence, y: &Sequence| std::ptr::eq(x, y) || x == y;
     let (x, y) = (a.active()?, b.active()?);
-    if x.id != y.id || same(x, y) {
+    // (what is done to photos is done to those that are chosen, and one of them is in the viewer)
+    if x.id != y.id || same(x, y) || y.album {
         return None;
     }
     let grade_only = {

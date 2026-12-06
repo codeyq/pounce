@@ -245,7 +245,7 @@ pub(in crate::tools) fn surface(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let (lo, hi) = (frames.iter().min().copied().unwrap_or(0).clamp(0, end), frames.iter().max().copied().unwrap_or(0).clamp(0, end));
     let frame = s.shows[i].2.clamp(0, end);
     ensure!((lo..=hi).contains(&frame), "at: {} is not among the frames that are followed", tc(&seq, s.shows[i].0));
-    let o = Outline { of: OutlineOf::Surface, at: None, frame, first: lo, last: hi, size: 1280, quad: Some(quad) };
+    let o = Outline { of: OutlineOf::Surface, at: None, frame, first: lo, last: hi, size: 1280, quad: Some(quad), ..Default::default() };
     let file = mask::file(s.f.media.pictured(), s.f.stream, &o);
     if a.bool("dry_run") != Some(true) && !file.is_file() {
         let part = Part { c, what: format!("following the surface in {}", s.f.media.name), from: 0.0, to: 1.0 };

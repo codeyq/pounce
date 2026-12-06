@@ -28,8 +28,11 @@ const SKIP: &[&str] = &[
     "speech/",
     "vision/src/text.rs",
     "vision/src/mask/named.rs",
+    "vision/src/words.rs",
     "engine/src/sounds.rs",
     "engine/src/query.rs",
+    // (words that find things, never shown)
+    "views/src/palette/known.rs",
     "testgen/",
     "bench/",
     "e2e/",
@@ -832,7 +835,7 @@ fn what_nobody_named_is_called_in_the_language() {
         r.settle();
     };
     let (was, rev) = (stored(&r), r.sh.s.app.engine.doc.revision());
-    assert_eq!((was.0.as_str(), was.1.as_str()), ("Solid Color", "Untitled"));
+    assert_eq!((was.0.as_str(), was.1.as_str()), ("Solid Colour", "Untitled"));
     keys(&mut r, pn_views::Obj::Clip(clip), "Volltonfarbe", "wait 0.1");
     keys(&mut r, pn_views::Obj::Project, "Ohne Titel", "wait 0.1");
     assert_eq!((stored(&r), r.sh.s.app.engine.doc.revision()), (was, rev), "the fields were left as they were");

@@ -159,10 +159,18 @@ fn reverberation_goes_and_words_stay() {
     println!("de_reverb of clean speech: {d:.2} dB");
     assert!(d < 1.5, "{d}");
 }
+/// "injected defects reduced by 80 %", by amplitude as the others, of voices that are made and of voices that speak.
 #[test]
 fn what_was_cut_off_comes_back() {
-    for (seed, f0, db_over) in [(5u64, 110.0, 3.0f32), (9, 205.0, 6.0)] {
-        let (_, clean) = speech(seed, f0);
+    let mut voices: Vec<(Vec<f32>, f32)> = [(5u64, 110.0, 3.0f32), (9, 205.0, 6.0), (3, 90.0, 6.0), (31, 150.0, 6.0), (59, 210.0, 3.0)].iter().map(|v| (speech(v.0, v.1).1, v.2)).collect();
+    for (voice, words) in [("Daniel", "A professional editor listens closely to every word that is spoken."), ("Samantha", "She sells sea shells by the sea shore, and every morning our neighbours go out.")] {
+        let Some(mut x) = say(voice, words) else { continue };
+        x.resize(N, 0.0);
+        let peak = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        x.iter_mut().for_each(|v| *v *= 0.5 / peak);
+        voices.extend([(x.clone(), 3.0), (x, 6.0)]);
+    }
+    for (clean, db_over) in voices {
         let limit = 0.5 * 10f32.powf(-db_over / 20.0);
         let dirty: Vec<f32> = clean.iter().map(|v| v.clamp(-limit, limit)).collect();
         let set = [("threshold", 20.0 * (limit * 0.999).log10())];
@@ -171,11 +179,18 @@ fn what_was_cut_off_comes_back() {
         let of = |x: &[f32]| (hit.iter().map(|i| ((x[*i] - clean[*i]) as f64).powi(2)).sum::<f64>()).sqrt();
         let left = of(&y) / of(&dirty);
         println!("de_clip {db_over} dB, {} samples: {:.1} % of the damage left", hit.len(), 100.0 * left);
-        // (of its power)
-        assert!(hit.len() > 500 && left * left < 0.2, "{db_over}: {left:.3} of the damage is left");
+        assert!(hit.len() > 100 && left < 0.2, "{db_over}: {left:.3} of the damage is left");
+        // it lay beyond the limit, on its side
+        assert!(hit.iter().all(|i| y[*i] * dirty[*i].signum() >= dirty[*i].abs()));
         // what was not cut off is bit for bit what it was
         let untouched = (0..N - 8192).filter(|i| clean[*i].abs() <= limit * 0.99).all(|i| y[i] == dirty[i]);
         assert!(untouched);
+        // a run is made as one, also where a hop of the effect ends: no step that was not there
+        let step = |x: &[f32], i: usize| x[i] - x[i - 1];
+        let ends = (1..N / 1024 - 8).map(|k| k * 1024 + 512).filter(|i| clean[*i].abs() > limit && clean[*i - 1].abs() > limit);
+        let steps = ends.map(|i| (step(&y, i) - step(&clean, i)).abs() / limit).fold((0, 0.0f32), |m, v| (m.0 + 1, m.1.max(v)));
+        println!("  {} ends of hops in runs, steps of {:.3} of the limit at most", steps.0, steps.1);
+        assert!(steps.1 < 0.05);
         // amount: half of the way
         let half = run(&dirty, "de_clip", &[set[0], ("amount", 50.0)], &[]);
         assert!(hit.iter().filter(|i| **i < N - 8192).all(|i| (half[*i] - 0.5 * (y[*i] + dirty[*i])).abs() < 1e-5));

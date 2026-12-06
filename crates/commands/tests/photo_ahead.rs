@@ -28,7 +28,7 @@ fn the_next_photo_is_there_before_somebody_goes_to_it() {
         p
     }).collect();
     let ids: Vec<_> = d.f.call("media_import", json!({"paths": paths}))["imported"].as_array().unwrap().iter().map(|m| m["id"].clone()).collect();
-    let o = d.f.call("photo", json!({"op": "album", "name": "A", "ids": ids}));
+    let o = d.f.call("photo", json!({"op": "album", "name": "A", "ids": ids, "plain": true}));
     let id = o["album"].as_str().unwrap().strip_prefix("timeline:").unwrap().parse().unwrap();
     let (p, e) = (d.f.app.project(), &d.f.app.engine);
     let seq = p.seq(id).unwrap().clone();

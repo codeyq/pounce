@@ -92,5 +92,5 @@ fn every_command_of_photos_does_something() {
         assert!(!r.h.ui.hint().contains(pn_ui::prelude::tr("reason.not_built").text), "{id}: {}", r.h.ui.hint());
         ran.push(*id)
     }
-    assert!(["photo.denoise", "photo.merge", "photo.mergeHdr", "photo.auto"].iter().all(|i| ran.contains(i)), "{ran:?} of {all:?}");
+    assert!(["photo.denoise", "photo.enlarge", "photo.merge", "photo.mergeHdr", "photo.auto"].iter().all(|i| ran.contains(i)), "{ran:?} of {all:?}");
 }

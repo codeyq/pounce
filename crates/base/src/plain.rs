@@ -23,6 +23,14 @@ pub fn shown(s: &str) -> String {
     }
     o
 }
+/// In one line, with what hides written out, line breaks and tabs too: a text that somebody else wrote, as a person is asked about it.
+pub fn line(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        if hidden(c) || c.is_control() { o.push_str(&format!("[U+{:04X}]", c as u32)) } else { o.push(c) }
+    }
+    o
+}
 /// A name of up to `most` letters in one line, without what hides.
 pub fn name(s: &str, most: usize) -> String {
     let s: String = s.chars().filter(|c| !hidden(*c)).map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
@@ -35,6 +43,7 @@ mod tests {
     fn what_hides_is_written_out() {
         assert_eq!(shown("a\u{202e}b\n\tc\u{200b}"), "a[U+202E]b\n\tc[U+200B]");
         assert_eq!(shown("调色 🎬 é"), "调色 🎬 é");
+        assert_eq!(line("a'\u{202e}b\n\tc\u{2066}"), "a'[U+202E]b[U+000A][U+0009]c[U+2066]");
         assert_eq!(name(" Pad\u{202e}gnihton\u{2066}\u{7}\n  of  mine ", 40), "Padgnihton of mine");
         assert_eq!(name("abcdef", 3), "abc");
         assert_eq!(name("\u{200b}\u{2800}", 9), "");

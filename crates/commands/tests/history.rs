@@ -29,6 +29,11 @@ fn work(k: &Kit) {
         k.run_as(&Ctx { actor: WHO[i % 4], ..Ctx::none() }, tool, a.clone()).unwrap_or_else(|e| panic!("{tool} {a}: {e:#}"));
     }
 }
+/// A move in the history by the person: one that an agent makes past the steps of others is a step of that agent, noted with what it changes of the
+/// film (ai-provenance, b-mend55), so that it is not the state that the step led to.
+fn by_person(k: &Kit, a: Value) -> Value {
+    k.run_as(&Ctx { actor: "person", ..Ctx::none() }, "history", a.clone()).unwrap_or_else(|e| panic!("{a}: {e:#}"))
+}
 fn entries(k: &Kit) -> Vec<Value> {
     k.ok("history", json!({"op": "list", "limit": 500, "state": true}))["entries"].as_array().unwrap().clone()
 }
@@ -63,7 +68,7 @@ fn every_step_brings_back_the_state_it_led_to() {
     let mut at = n - 1;
     for i in 0..3 * n {
         let to = (i * 7 + i / n) % n;
-        let r = k.ok("history", json!({"op": "jump", "index": to, "state": true}));
+        let r = by_person(&k, json!({"op": "jump", "index": to, "state": true}));
         assert_eq!(r["state"], list[to]["state"], "step {to}");
         assert_eq!(*k.p(), *states[to], "step {to}");
         assert_eq!(r["steps"], (to != at) as i64, "{r}");
@@ -80,7 +85,7 @@ fn every_step_brings_back_the_state_it_led_to() {
     assert!(k.no("history", json!({"op": "jump"})).contains("index"));
     assert_eq!(*k.p(), *states[at]);
     // a change from the middle: the steps before stay what they were
-    k.ok("history", json!({"op": "jump", "index": 4}));
+    by_person(&k, json!({"op": "jump", "index": 4}));
     k.ok("marker", json!({"op": "add", "at": "1f", "name": "other way"}));
     let now = entries(&k);
     assert_eq!(now.len(), 6);
@@ -127,7 +132,7 @@ fn survives(name: &str, unnamed: bool) {
     let after = entries(&other);
     same(&after, &before);
     for to in [3, 0, before.len() - 1, before.len() / 2] {
-        assert_eq!(other.ok("history", json!({"op": "jump", "index": to, "state": true}))["state"], before[to]["state"], "step {to}");
+        assert_eq!(by_person(&other, json!({"op": "jump", "index": to, "state": true}))["state"], before[to]["state"], "step {to}");
     }
 }
 // ---------------------------------------------------------------- one step taken back
@@ -167,14 +172,16 @@ fn a_step_in_the_middle_is_taken_back_and_the_later_ones_stay() {
     // a rehearsal says what it would do and does nothing
     let dry = k.ok("history", json!({"op": "revert", "index": step, "dry_run": true}));
     assert!(dry["would_take_back"][0]["index"] == step && now(&k) == before && entries(&k).len() == list.len(), "{dry}");
-    let o = k.ok("history", json!({"op": "revert", "index": step}));
+    // (by the person: an agent that takes back is noted with what that changes of the film, as what an AI did; what the steps that stay did stays noted)
+    let person = |a: Value| k.run_as(&Ctx { actor: "person", ..Ctx::none() }, "history", a.clone()).unwrap_or_else(|e| panic!("{a}: {e:#}"));
+    let o = person(json!({"op": "revert", "index": step}));
     assert_eq!((&o["taken_back"][0]["index"], &o["taken_back"][0]["actor"]), (&json!(step), &json!("agent:claude")), "{o}");
     // it is as if the step had never been made: the state is the one of a project where it was not
     assert_eq!(now(&k), now(&never), "the later steps stay and nothing else is left of it");
     // that is one step more, by whoever asked; the ones before are what they were
     let after = entries(&k);
     assert_eq!(after.len(), list.len() + 1);
-    assert_eq!(after.last().unwrap()["actor"], "agent:t");
+    assert_eq!(after.last().unwrap()["actor"], "person");
     assert!(after.last().unwrap()["label"].as_str().unwrap().starts_with("Take back"), "{}", after.last().unwrap());
     assert!(list.iter().zip(&after).all(|(a, b)| a["state"] == b["state"] && a["label"] == b["label"] && a["actor"] == b["actor"]));
     // not twice, and not when somebody made a step since it was looked at
@@ -189,12 +196,12 @@ fn a_step_in_the_middle_is_taken_back_and_the_later_ones_stay() {
     }
     k.ok("history", json!({"op": "undo", "expect_rev": k.app.engine.doc.revision()}));
     // undo brings it back, redo takes it back again, and after an undo it can be taken back anew
-    k.ok("history", json!({"op": "undo"}));
+    person(json!({"op": "undo"}));
     assert_eq!(now(&k), before, "undo brings the step back");
-    k.ok("history", json!({"op": "redo"}));
+    person(json!({"op": "redo"}));
     assert_eq!(now(&k), now(&never));
-    k.ok("history", json!({"op": "undo"}));
-    k.ok("history", json!({"op": "revert", "index": step}));
+    person(json!({"op": "undo"}));
+    person(json!({"op": "revert", "index": step}));
     assert_eq!(now(&k), now(&never));
 }
 /// The same for a step that makes and removes things, not only values: a cut in the middle goes, what was done elsewhere stays.

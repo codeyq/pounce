@@ -56,7 +56,7 @@ impl Previews {
         let media = s.f.p.read_by(&c);
         let look = media.map_or(0, |m| look_hash(&s.f.p, &m, c.grade.as_ref()));
         let mut h = StableHasher::default();
-        (Arc::as_ptr(&c) as usize, t.0, look, q.width, q.height).hash(&mut h);
+        (crate::number::number(&c), t.0, look, q.width, q.height).hash(&mut h);
         let key = h.finish();
         if self.base.as_ref().is_some_and(|b| b.key == key && b.seq == q.id) {
             self.next = None;
@@ -94,7 +94,7 @@ impl Previews {
             let (track, i, _) = q.find(id)?;
             let other = if edge == Edge::Head { i.checked_sub(1).and_then(|k| track.clips.get(k)) } else { track.clips.get(i + 1) };
             let mut h = StableHasher::default();
-            (Arc::as_ptr(c) as usize, other.map_or(0, |o| Arc::as_ptr(o) as usize), edge.id(), q.id).hash(&mut h);
+            (crate::number::number(c), other.map_or(0, |o| crate::number::number(o)), edge.id(), q.id).hash(&mut h);
             Some(CutAt { seq: q.id, clip: id, edge, t, key: h.finish() })
         })();
     }

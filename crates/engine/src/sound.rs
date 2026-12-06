@@ -54,6 +54,7 @@ pub struct Sound {
     stalled: AtomicBool,
     /// No device is wanted (tests, servers).
     silent: AtomicBool,
+    machine: OnceLock<Arc<crate::health::Health>>,
     /// Called when the player is about to be told to play.
     #[cfg(test)]
     about_to_play: parking_lot::Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -106,6 +107,13 @@ impl Sound {
         if let Some(p) = self.opened().filter(|_| !self.none()) {
             p.set_device(choice(&uid));
         }
+    }
+    /// The device is opened anew: the Mac has slept, and what was open may be dead.
+    pub(crate) fn reopen(&self) {
+        if let Some(p) = self.opened().filter(|_| !self.none()) {
+            p.set_device(p.device_choice())
+        }
+        self.set_stalled(false)
     }
     /// The set of loudspeakers that is in use now (`speakers::room`) takes effect: device, channels, trims, delays, and the reference level.
     pub fn speakers_changed(&self) {
@@ -165,6 +173,22 @@ impl Sound {
             Some(Some(p)) => self.stalled.load(Relaxed) || !self.none() && p.output_latency().is_none(),
             Some(None) => true,
             None => false,
+        }
+    }
+    pub(crate) fn set_health(&self, h: &Arc<crate::health::Health>) {
+        let _ = self.machine.set(h.clone());
+    }
+    /// It plays without the device, or with it again.
+    fn set_stalled(&self, on: bool) {
+        if self.stalled.swap(on, Relaxed) == on {
+            return;
+        }
+        let Some(h) = self.machine.get() else { return };
+        if on {
+            let d = self.opened().and_then(|p| p.device_now()).flatten().map_or_else(|| self.device(), |d| d.0);
+            h.tell(crate::health::Fault::Sound, &d, "the output device does not run; the picture plays on without sound");
+        } else {
+            h.over(crate::health::Fault::Sound, None)
         }
     }
     pub fn meters(&self) -> MeterFrame {
@@ -472,8 +496,9 @@ impl MasterClock for Clock {
         // before the first sample is heard the position stands
         let speed_now = if st.watch.began.is_some() { 0.0 } else { speed };
         self.shown.store(Some(Arc::new(Shown { t, at: b.now, speed: speed_now, looped })));
-        self.sound.stalled.store(st.watch.wall.is_some(), Relaxed);
+        let stalled = st.watch.wall.is_some();
         drop(st);
+        self.sound.set_stalled(stalled);
         if let Some(t) = back {
             let _turn = self.sound.turn.lock();
             if self.st.lock().on && self.mine().is_some() {

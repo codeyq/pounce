@@ -62,9 +62,9 @@ fn a_compound_node_is_one_step_and_the_picture_stays() {
     let d = r.node(json!({"op": "add", "after": r.grade().output}));
     for (n, v) in [
         (a, json!({"exposure": 0.5})),
-        (b, json!({"saturation": 1.7, "hue": 30})),
+        (b, json!({"saturation": 70, "hue": 30})),
         (c, json!({"gain": [1.2, 1.0, 0.8, 1.0]})),
-        (d, json!({"contrast": 1.3})),
+        (d, json!({"contrast": 30})),
     ] {
         r.ok("param_set", json!({"target": format!("node:{}/{n}", &r.c[5..]), "values": v}));
     }

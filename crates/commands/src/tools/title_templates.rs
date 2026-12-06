@@ -243,7 +243,9 @@ pub(super) fn comp_save(app: &App, a: &Args) -> Result<Out> {
     }
     emptied(&mut g);
     let frame = p.active().map_or([1920, 1080], |s| [s.width, s.height]);
-    let mut v = json!({"pounce": "template", "version": if role == CompRole::Picture { PICTURES } else { FORMAT }, "name": name, "duration": g.duration, "id": own, "revision": version, "frame": frame, "graph": g, "media": media, "video": ParamSet::default()});
+    // (0.4.x shares the library: what it reads of the expressions is said in its numbers, `now` beside it, as in a film)
+    let graph = pn_model::older_numbers::Apart::of(&p).comps([&g]).write(|| serde_json::to_value(&g))?;
+    let mut v = json!({"pounce": "template", "version": if role == CompRole::Picture { PICTURES } else { FORMAT }, "name": name, "duration": g.duration, "id": own, "revision": version, "frame": frame, "graph": graph, "media": media, "video": ParamSet::default()});
     if role != CompRole::Picture {
         v["kind"] = json!(kind)
     }

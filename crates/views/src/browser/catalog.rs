@@ -173,13 +173,13 @@ impl Catalog {
         // search texts: few at once, many on a thread
         let todo: Vec<Arc<MediaItem>> = {
             let t = self.texts.lock();
-            p.media.values().filter(|m| t.get(&m.id).is_none_or(|x| x.0 != Arc::as_ptr(m) as usize)).cloned().collect()
+            p.media.values().filter(|m| t.get(&m.id).is_none_or(|x| x.0 != crate::number::number(m))).cloned().collect()
         };
         let (texts, done, waker) = (self.texts.clone(), self.texts_done.clone(), waker.clone());
         let many = todo.len() > 200;
         let work = move || {
             for c in todo.chunks(500) {
-                let v: Vec<(Id, usize, Arc<str>)> = pn_ui::text::latin::together(|| c.iter().map(|m| (m.id, Arc::as_ptr(m) as usize, text_of(m).into())).collect());
+                let v: Vec<(Id, usize, Arc<str>)> = pn_ui::text::latin::together(|| c.iter().map(|m| (m.id, crate::number::number(m), text_of(m).into())).collect());
                 let mut t = texts.lock();
                 for (id, at, x) in v {
                     t.insert(id, (at, x));
@@ -426,14 +426,14 @@ fn generator_key(name: &str, n: usize, col: &str) -> Key {
     }
 }
 fn text_of(m: &MediaItem) -> String {
-    let mut t = query::text_of(m);
+    let mut t = String::new();
     let k = m.keywords.join(" ");
     for x in [m.name.as_str(), &m.notes, &k] {
         if !x.is_ascii() {
             t.push_str(&super::find::words_of(&[x]));
         }
     }
-    t
+    query::text_with(m, &t)
 }
 /// The input colour space is a guess that should be looked at.
 pub fn unsure(m: &MediaItem) -> bool {

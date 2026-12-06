@@ -573,3 +573,30 @@ fn narration_at_many_levels() {
         }
     }
 }
+/// aud-stems: dialogue and the rest, by the system's unit, of voices over music and over places (both made here): each 6 dB and more as `audio_process separate`
+/// parts them, and together they are the sound.
+#[test]
+fn dialogue_and_the_rest_reach_six_decibels() {
+    au::set_helper(env!("CARGO_BIN_EXE_pounce-au-host").into(), &[]);
+    let e = fx("voice_isolation", &[("method", 0.0)]);
+    if pn_audio::fx::voice::method(&e.params) != pn_audio::fx::voice::Method::Apple {
+        return eprintln!("the sound isolation of the system is not here");
+    }
+    let words = "A professional editor listens closely to every word that is spoken. She sells sea shells by the sea shore. This is the third sentence of the test, and it is a long one.";
+    for voice in ["Daniel", "Samantha"] {
+        let Some(v) = say(voice, words) else { return eprintln!("no synthesiser here") };
+        for bed in ["music-calm-72bpm.wav", "music-travel-104bpm.wav", "ambience-city.wav", "ambience-ocean.wav"] {
+            let Some(b) = kit(bed) else { return eprintln!("no kit here") };
+            let len = v.len().min(b.len());
+            let g = (rms(&v[..len]) / rms(&b[..len])) as f32;
+            let b: Vec<f32> = b[..len].iter().map(|x| x * g).collect();
+            let mix: Vec<f32> = v.iter().zip(&b).map(|(a, b)| a + b).collect();
+            let y = through(&[e.clone()], &mix);
+            let rest: Vec<f32> = mix.iter().zip(&y).map(|(m, y)| m - y).collect();
+            let s = 48000..len - 4800;
+            let (a, c) = (si_sdr(&v[s.clone()], &y[s.clone()]), si_sdr(&b[s.clone()], &rest[s]));
+            println!("{voice} over {bed}: dialogue {a:.1} dB, the rest {c:.1} dB");
+            assert!(a > 6.0 && c > 6.0);
+        }
+    }
+}

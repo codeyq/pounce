@@ -5,6 +5,7 @@
 //!   makes reuse safe as long as a pooled texture is only used on the queue it came from (or after its commands completed). Pools are
 //!   bounded and shrink by themselves (`tidy`). A resource that could not be allocated exists but fails the commands that use it.
 //! * `Cmd` — one command buffer. It owns transient constant data and keeps resources alive until the GPU is done.
+//! * `lost` — a GPU that gives up: everything on it is made anew.
 //! * `apart` — what a stranger has written is compiled in a process of its own first, in so much time and memory.
 //! * Shaders are compiled at run time from source (no offline toolchain): `register_source` + `library`, or `compile` for JIT code.
 pub mod apart;
@@ -12,6 +13,7 @@ mod cmd;
 pub mod count;
 mod display;
 mod line;
+pub mod lost;
 mod once;
 mod pixbuf;
 mod pool;
@@ -21,6 +23,7 @@ mod tidy;
 
 pub use cmd::*;
 pub use display::{DisplayCodes, profile_of};
+pub use lost::Kept;
 pub use pixbuf::*;
 pub use pool::*;
 pub use share::Shared;
@@ -31,7 +34,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
 use objc2_metal::*;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use pn_base::*;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -72,8 +75,9 @@ pub struct Gpu {
     pub background: Queue,
     sources: Mutex<HashMap<&'static str, Vec<&'static str>>>,
     libs: Mutex<HashMap<u64, Lib>>,
-    render_psos: Mutex<HashMap<u64, RenderPso>>,
-    compute_psos: Mutex<HashMap<u64, ComputePso>>,
+    /// Pipelines, with what they were made of.
+    render_psos: Mutex<HashMap<u64, (RenderPso, Drawing)>>,
+    compute_psos: Mutex<HashMap<u64, (ComputePso, Kernel)>>,
     /// Libraries, pipelines and kernels that some thread makes right now.
     making: [once::Once; 3],
     samplers: [Retained<ProtocolObject<dyn MTLSamplerState>>; 3],
@@ -113,6 +117,22 @@ pub enum Blend {
     /// Light is added, coverages lie over one another.
     Light,
 }
+/// What a pipeline is made of.
+#[derive(Clone)]
+struct Drawing {
+    lib: Lib,
+    vs: String,
+    fs: String,
+    color: Vec<Fmt>,
+    blend: Blend,
+    constants: Vec<(u32, Const)>,
+}
+#[derive(Clone)]
+struct Kernel {
+    lib: Lib,
+    name: String,
+    constants: Vec<(u32, Const)>,
+}
 pub struct PipelineDesc<'a> {
     pub vs: &'a str,
     pub fs: &'a str,
@@ -138,6 +158,8 @@ impl Const {
     }
 }
 
+const MAIN: (&str, usize) = ("pounce.main", 0);
+const BACKGROUND: (&str, usize) = ("pounce.background", 1);
 pub fn gpu() -> &'static Gpu {
     static G: OnceLock<Gpu> = OnceLock::new();
     G.get_or_init(|| Gpu::new().expect("Metal device"))
@@ -164,8 +186,8 @@ impl Gpu {
         // idle resources may keep a quarter of the memory meant for the GPU busy, less for jobs
         let memory = device.recommendedMaxWorkingSetSize();
         Ok(Gpu {
-            main: Queue::new(&device, "pounce.main", memory / 4)?,
-            background: Queue::new(&device, "pounce.background", memory / 8)?,
+            main: Queue::new(&device, MAIN, memory / 4)?,
+            background: Queue::new(&device, BACKGROUND, memory / 8)?,
             sources: Mutex::default(),
             libs: Mutex::default(),
             render_psos: Mutex::default(),
@@ -262,9 +284,15 @@ impl Gpu {
         for (i, c) in d.constants {
             h = hash64(&((*i as u64) << 48 ^ c.bits()).to_le_bytes(), h)
         }
-        self.making[1].get(h, || self.render_psos.lock().get(&h).cloned(), || making(d.fs), || self.render_pipeline_now(lib, d, h))
+        let make = || {
+            let p = self.render_pipeline_now(lib, d)?;
+            let of = Drawing { lib: lib.clone(), vs: d.vs.into(), fs: d.fs.into(), color: d.color.to_vec(), blend: d.blend, constants: d.constants.to_vec() };
+            self.render_psos.lock().insert(h, (p.clone(), of));
+            Ok(p)
+        };
+        self.making[1].get(h, || self.render_psos.lock().get(&h).map(|p| p.0.clone()), || making(d.fs), make)
     }
-    fn render_pipeline_now(&self, lib: &Lib, d: &PipelineDesc, h: u64) -> Result<RenderPso> {
+    fn render_pipeline_now(&self, lib: &Lib, d: &PipelineDesc) -> Result<RenderPso> {
         let _p = perf::scope("gpu.pipeline");
         let desc = MTLRenderPipelineDescriptor::new();
         desc.setLabel(Some(&NSString::from_str(d.fs)));
@@ -293,18 +321,21 @@ impl Gpu {
         }
         let p = sys::at_least(sys::Qos::UserInitiated, || self.device.newRenderPipelineStateWithDescriptor_error(&desc))
             .map_err(|e| anyhow!("pipeline {}/{}: {}", d.vs, d.fs, e.localizedDescription()))?;
-        let p = RenderPso(p);
-        self.render_psos.lock().insert(h, p.clone());
-        Ok(p)
+        Ok(RenderPso(p))
     }
     pub fn compute_pipeline(&self, lib: &Lib, name: &str, consts: &[(u32, Const)]) -> Result<ComputePso> {
         let mut h = hash64(name.as_bytes(), lib.hash ^ 7);
         for (i, c) in consts {
             h = hash64(&((*i as u64) << 48 ^ c.bits()).to_le_bytes(), h)
         }
-        self.making[2].get(h, || self.compute_psos.lock().get(&h).cloned(), || making(name), || self.compute_pipeline_now(lib, name, consts, h))
+        let make = || {
+            let p = self.compute_pipeline_now(lib, name, consts)?;
+            self.compute_psos.lock().insert(h, (p.clone(), Kernel { lib: lib.clone(), name: name.into(), constants: consts.to_vec() }));
+            Ok(p)
+        };
+        self.making[2].get(h, || self.compute_psos.lock().get(&h).map(|p| p.0.clone()), || making(name), make)
     }
-    fn compute_pipeline_now(&self, lib: &Lib, name: &str, consts: &[(u32, Const)], h: u64) -> Result<ComputePso> {
+    fn compute_pipeline_now(&self, lib: &Lib, name: &str, consts: &[(u32, Const)]) -> Result<ComputePso> {
         let _p = perf::scope("gpu.pipeline");
         let f = self.function(lib, name, consts)?;
         let mut info = None;
@@ -314,9 +345,26 @@ impl Gpu {
         })
         .map_err(|e| anyhow!("compute {name}: {}", e.localizedDescription()))?;
         let writes = info.with_context(|| format!("compute {name}: no reflection"))?.bindings().iter().map(|b| written_slots(&b)).fold(0, |a, b| a | b);
-        let p = ComputePso { writes, tew: p.threadExecutionWidth(), max: p.maxTotalThreadsPerThreadgroup(), inner: p };
-        self.compute_psos.lock().insert(h, p.clone());
-        Ok(p)
+        Ok(ComputePso { writes, tew: p.threadExecutionWidth(), max: p.maxTotalThreadsPerThreadgroup(), inner: p })
+    }
+    /// All of them once more, by whoever makes everything anew: no thread that draws waits for a compiler afterwards. One that cannot be made now is made by who needs
+    /// it.
+    fn renew_pipelines(&self) {
+        let drawings: Vec<_> = self.render_psos.lock().iter().map(|(h, p)| (*h, p.1.clone())).collect();
+        for (h, d) in drawings {
+            let made = self.render_pipeline_now(&d.lib, &PipelineDesc { vs: &d.vs, fs: &d.fs, color: &d.color, blend: d.blend, constants: &d.constants });
+            match made {
+                Ok(p) => drop(self.render_psos.lock().insert(h, (p, d))),
+                Err(_) => drop(self.render_psos.lock().remove(&h)),
+            }
+        }
+        let kernels: Vec<_> = self.compute_psos.lock().iter().map(|(h, p)| (*h, p.1.clone())).collect();
+        for (h, k) in kernels {
+            match self.compute_pipeline_now(&k.lib, &k.name, &k.constants) {
+                Ok(p) => drop(self.compute_psos.lock().insert(h, (p, k))),
+                Err(_) => drop(self.compute_psos.lock().remove(&h)),
+            }
+        }
     }
 }
 thread_local! {
@@ -373,16 +421,30 @@ impl Drop for Hold {
         self.0.setSignaledValue(1)
     }
 }
+type RawQueue = Retained<ProtocolObject<dyn MTLCommandQueue>>;
 pub struct Queue {
-    pub(crate) q: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    /// The last one is it. Those from before stay: code of others may have been given one.
+    q: RwLock<Vec<RawQueue>>,
+    /// Which of both (`lost::ended`).
+    pub(crate) no: usize,
     pub(crate) pool: Arc<Pool>,
     pub(crate) line: Arc<line::Line>,
 }
 impl Queue {
-    fn new(d: &Device, label: &str, cap: u64) -> Result<Queue> {
-        let q = d.newCommandQueue().context("command queue")?;
-        q.setLabel(Some(&NSString::from_str(label)));
-        Ok(Queue { q, pool: Arc::new(Pool::new(d.clone(), cap)?), line: Arc::default() })
+    fn new(d: &Device, (label, no): (&str, usize), cap: u64) -> Result<Queue> {
+        Ok(Queue { q: RwLock::new(vec![raw_queue(d, label)?]), no, pool: Arc::new(Pool::new(d.clone(), cap)?), line: Arc::default() })
+    }
+    fn renew(&self, d: &Device, (label, _): (&str, usize)) -> Result<()> {
+        let q = raw_queue(d, label)?;
+        self.q.write().push(q);
+        self.pool.renew();
+        Ok(())
+    }
+    pub(crate) fn begin(&self) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+        self.q.read().last()?.commandBuffer()
+    }
+    pub(crate) fn raw(&self) -> RawQueue {
+        self.q.read().last().expect("a queue").clone()
     }
     pub fn cmd(&self, label: &str) -> Cmd {
         let turn = if line::inside() { None } else { self.line.turn(None) };
@@ -396,8 +458,9 @@ impl Queue {
     /// A GPU that is slow (tests): what is committed from now on does not begin until the hold is dropped.
     #[doc(hidden)]
     pub fn hold(&self) -> Result<Hold> {
-        let e = self.q.device().newSharedEvent().context("shared event")?;
-        let cb = self.q.commandBuffer().context("command buffer")?;
+        let q = self.raw();
+        let e = q.device().newSharedEvent().context("shared event")?;
+        let cb = q.commandBuffer().context("command buffer")?;
         cb.encodeWaitForEvent_value(ProtocolObject::from_ref(&*e), 1);
         cb.commit();
         Ok(Hold(e))
@@ -449,6 +512,11 @@ impl Queue {
     pub fn refuse_allocations(&self, on: bool) {
         self.pool.set_refuse(on)
     }
+}
+fn raw_queue(d: &Device, label: &str) -> Result<RawQueue> {
+    let q = d.newCommandQueue().context("command queue")?;
+    q.setLabel(Some(&NSString::from_str(label)));
+    Ok(q)
 }
 /// Runs f inside an Objective-C autorelease pool: wrap every iteration of long-running worker loops that touch Metal/CoreVideo.
 pub fn autorelease<R>(f: impl FnOnce() -> R) -> R {

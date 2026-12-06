@@ -34,7 +34,7 @@ fn what_is_done_in_one_album_is_done_in_all() {
     };
     let was = same("was");
     d.f.call("photo", json!({"op": "edit", "ids": [b[2]], "values": {"exposure": 0.8, "crop": [0.1, 0.2, 0.5, 0.6], "vignette": -40}}));
-    d.f.call("photo", json!({"op": "edit", "ids": [a[3]], "values": {"straighten": 4, "saturation": 0}}));
+    d.f.call("photo", json!({"op": "edit", "ids": [a[3]], "values": {"straighten": 4, "saturation": -100}}));
     let now = same("edited");
     assert!((now[2].w, now[2].h) == (300, 240) && now[3].px.iter().all(|p| (p[0] - p[2]).abs() < 0.02));
     // a set is one in all albums, and one change of it is a change everywhere
@@ -111,6 +111,19 @@ fn a_raw_and_the_picture_beside_it_are_one() {
     assert_eq!(o["added"][0]["media"], json!(raw));
     let o = d.f.call("photo", json!({"op": "album", "name": "B", "ids": [jpeg, raw], "apart": true}));
     assert_eq!(o["photos"].as_u64(), Some(2));
+    // from a card both are copied, and the album has one photo
+    let (card, t) = (d.dir.join("card"), Taken { at: 120, scene: 1, ..USUAL });
+    std::fs::create_dir_all(&card).unwrap();
+    let files = [card.join("DSC_0009.DNG"), card.join("DSC_0009.jpg")];
+    dng::write(&files[0], 600, 400, "2026:05:04 10:02:00", |x, y| light(&t, x as f32 / 600.0, y as f32 / 400.0).map(|v| v as f64));
+    let src = desk("pair card");
+    src.photo("DSC_0009.jpg", t);
+    std::fs::copy(src.dir.join("DSC_0009.jpg"), &files[1]).unwrap();
+    let before = d.f.app.project().media.len();
+    let o = d.f.call("photo", json!({"op": "ingest", "paths": files, "to": d.dir.join("copies"), "new_album": "C"}));
+    assert_eq!((o["copied"].as_u64(), d.f.app.project().media.len() - before), (Some(2), 2), "{o}");
+    let l = d.f.call("photo", json!({"op": "list", "album": "C"}));
+    assert_eq!((l["found"].as_u64(), l["photos"][0]["name"].as_str()), (Some(1), Some("DSC_0009.DNG")), "{l}");
 }
 
 /// What lies over a photo, and its perspective, go by the frame of its album: a photo of another shape gives a new album no other one.

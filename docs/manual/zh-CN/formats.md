@@ -39,7 +39,7 @@ DJI 的低分辨率副本（LRF）和其他相机放在旁边的副本，画面�
 | DV | DV、DVCPRO、DVCPRO 50；DVCPRO HD 需系统有解码器 |
 | 无压缩 | MOV：v210、2vuy、yuvs。AVI：v210、UYVY、YUY2、I420、YV12、RGB（1 到 32 位）|
 | DNxHD、DNxHR | 4:2:2、4:4:4 与 RGB，8 到 12 位，由 Pounce 解码，含 Alpha（写在行内的 Alpha 只用生成的文件试过） |
-| 无损 | FFV1（MKV、MOV、AVI；8 到 16 位）、QuickTime Animation（1 到 32 位，灰度，带透明）与 MXF 里的 DNxUncompressed（8 与 10 位；只用生成的文件试过）由 Pounce 解码；TGA；每个采样保持原样 |
+| 无损 | FFV1（MKV、MOV、AVI；8 到 16 位）、QuickTime Animation（1 到 32 位，灰度，带透明）与 MXF 里的 DNxUncompressed（8 到 16 位的 Y'CbCr；8 到 16 位、半精度浮点与浮点的 RGB；带 Alpha；只用生成的文件试过；不读取的打包方式在打开文件时说明）由 Pounce 解码；TGA；每个采样保持原样 |
 | Photo-JPEG | 由 macOS 解码 |
 | CineForm | 10 位 4:2:2（隔行也可），12 位 RGB 与 RGBA，在 MOV 和 AVI 里，由 Pounce 解码；播放为 `1/2` 时按一半尺寸解码；用生成的文件和 GoPro 的示例片段试过，还没有用相机录制的素材 |
 | JPEG 2000、HTJ2K | 在 MXF 里（包括 DCP 和 IMF 的画面文件），以及码流文件（`.j2c`、`.j2k`、`.jph`、`.jhc`、`.jp2`）：RGB、YCbCr 4:4:4、4:2:2 与 4:2:0、数字影院的 X'Y'Z'（色彩空间为 DCDM X'Y'Z'，SMPTE ST 428-1，与其他输入一样转换），8 到 16 位，无损与有损，由 Pounce 解码；播放为 `1/2` 时按一半尺寸解码 |
@@ -73,11 +73,14 @@ DJI 的低分辨率副本（LRF）和其他相机放在旁边的副本，画面�
 | Nikon N-RAW（NEV）与 R3D NE | 同上。请用相机的 H.265、ProRes 或 N-Log 录制 |
 | RED R3D | 同上 |
 | ARRIRAW、Canon Cinema RAW Light、X-OCN 及其他电影 RAW | 还没做 |
-| DNxHR 4:2:0、FFV1 4:1:1 与 4:1:0、Motion JPEG B、AVI 里的 RLE 与 Y800 | 还没做；打开时会写明 |
+| DNxHR 4:2:0、Motion JPEG B、AVI 里的 RLE 与 Y800 | 还没做；打开时会写明 |
 | CineForm RAW 与 3D | 还没做 |
 | DVCPRO HD | Pounce 没有解码器；Apple 的专业视频格式或系统媒体扩展可能提供 |
 | 带 B 帧、四分之一像素运动或 MPEG 量化的 MPEG-4（DivX、Xvid） | 没有解码器；打开时拒绝并说明原因 |
-| VP8、DTS | 还没做 |
+| VP8 | 还没做 |
+| DTS 音频 | 没有解码器；请转换为 WAV 或 FLAC |
+| Affinity 文档 | 请在其中导出为 PSD（保留图层）或 PDF |
+| Premiere Pro、DaVinci Resolve、Final Cut Pro、Media Composer 的项目 | 请在其中把时间线导出为 FCPXML、AAF、OpenTimelineIO、XML 或 EDL，再导入该文件 |
 | 把深度 OpenEXR 作为片段 | 还没做；[合成](compositions.md)可以读取 |
 | 使用 Macintosh 标准颜色、文件只写明而未携带颜色表的 2、4 或 8 位 QuickTime Animation | 还没做；打开时会写明 |
 | HLS（.m3u8）作为素材、MXF 里的 CinemaDNG | 还没做 |

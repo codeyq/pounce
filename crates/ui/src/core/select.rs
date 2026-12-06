@@ -496,7 +496,7 @@ impl<'a, K: Clone + Eq + Hash + 'static> Items<'a, K> {
             let area = self.area;
             ui.overlay(|ui| {
                 ui.draw.push_clip(area);
-                ui.draw.rect(b, crate::Color::white(0.06));
+                ui.draw.rect(b, t.lift(0.06));
                 let h = ui.draw.hair();
                 ui.draw.dashed_rect(b, h, t.sel_edge.alpha(0.8), 4.0, 3.0, 0.0);
                 ui.draw.pop_clip();

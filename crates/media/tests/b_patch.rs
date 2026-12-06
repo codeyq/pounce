@@ -23,7 +23,7 @@ impl Drop for Dir {
     }
 }
 fn ffmpeg(args: &[&str], out: &Path) -> bool {
-    Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).args(["-threads", "4"]).arg(out).status().is_ok_and(|s| s.success())
+    Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "error", "-y"]).args(args).args(["-threads", "4"]).arg(out).status().is_ok_and(|s| s.success())
 }
 const TONE: &[&str] = &["-f", "lavfi", "-i", "sine=440:r=48000:d=2", "-c:a", "pcm_s16le", "-shortest"];
 fn make(out: &Path, src: &str, coding: &[&str], more: &[&str]) -> bool {
@@ -42,7 +42,7 @@ fn sound(f: &Path) -> Vec<u8> {
 }
 /// What another program makes of it: a hash of every decoded picture, and everything it says of the file. No word of complaint.
 fn others(f: &Path) -> (Vec<String>, serde_json::Value) {
-    let o = Command::new("ffmpeg").args(["-v", "warning", "-xerror", "-i"]).arg(f).args(["-map", "0:v:0", "-f", "framemd5", "-"]).output().unwrap();
+    let o = Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "warning", "-xerror", "-i"]).arg(f).args(["-map", "0:v:0", "-f", "framemd5", "-"]).output().unwrap();
     assert!(o.status.success() && o.stderr.is_empty(), "{}: {}", f.display(), String::from_utf8_lossy(&o.stderr));
     let hashes = String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.starts_with('#')).map(|l| l.rsplit(',').next().unwrap().trim().to_string()).collect();
     let o = Command::new("ffprobe").args(["-v", "error", "-show_streams", "-show_format", "-of", "json"]).arg(f).output().unwrap();
@@ -178,7 +178,7 @@ fn groups_that_stand_for_themselves() {
     let d = Dir::new("groups");
     let make = |f: &std::path::Path, more: &str| {
         let x = format!("keyint=10:min-keyint=10:scenecut=0:bframes=2:{more}");
-        std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25,trim=end_frame=60", "-c:v", "libx264", "-preset", "veryfast", "-x264-params", &x, "-pix_fmt", "yuv420p"]).arg(f).status().is_ok_and(|s| s.success())
+        std::process::Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25,trim=end_frame=60", "-c:v", "libx264", "-preset", "veryfast", "-x264-params", &x, "-pix_fmt", "yuv420p"]).arg(f).status().is_ok_and(|s| s.success())
     };
     let (shut, open, cut) = (d.at("shut.mp4"), d.at("open.mp4"), d.at("cut.mp4"));
     if !make(&shut, "open-gop=0") {
@@ -186,7 +186,7 @@ fn groups_that_stand_for_themselves() {
     }
     assert!(make(&open, "open-gop=1"));
     // begun in the middle of a group: what stands before it is decoded and not shown
-    assert!(std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-ss", "0.16", "-i"]).arg(&shut).args(["-c", "copy"]).arg(&cut).status().is_ok_and(|s| s.success()));
+    assert!(std::process::Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "error", "-y", "-ss", "0.16", "-i"]).arg(&shut).args(["-c", "copy"]).arg(&cut).status().is_ok_and(|s| s.success()));
     let x = pn_media::Copyable::open(&shut, 0).unwrap();
     assert_eq!((x.frames(), x.whole(0, 60), x.whole(1, 60), x.whole(0, 59), x.whole(3, 19)), (60, Some((0, 60)), Some((10, 60)), Some((0, 50)), None));
     let x = pn_media::Copyable::open(&cut, 0).unwrap();

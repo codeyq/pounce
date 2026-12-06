@@ -166,7 +166,7 @@ fn parse(bytes: &[u8], password: &str) -> Result<Sheet> {
             let end = rest.find("</script>").context("the page is incomplete")?;
             let mut v: Value = serde_json::from_str(&rest[..end]).context("the page is damaged")?;
             if let Some(x) = v.get("sealed") {
-                ensure!(!password.is_empty(), "the page has a password: give it (password), or take the file that the page wrote (Export comments)");
+                ensure!(!password.is_empty(), "the page has a password: give it (password), or take the file that the page wrote (Save comments)");
                 let x: seal::Sealed = serde_json::from_value(x.clone()).context("the page is damaged")?;
                 v = serde_json::from_str(&seal::open(&x, password)?).context("the page is damaged")?;
             }

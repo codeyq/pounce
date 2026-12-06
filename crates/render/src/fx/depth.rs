@@ -19,6 +19,18 @@ const OPEN: f32 = 170.0;
 /// Nothing is spread further.
 const MOST: f32 = 120.0;
 
+/// The focus is on what stands out in the picture (people, an animal, a thing), wherever that is.
+pub(crate) fn on_subject(kind: &str, p: &P) -> bool {
+    kind == "focus" && p.i("by") == 2
+}
+/// Its outline. Of a photo it is as fine as a mask of photos, hair by hair, because what is sharp ends there.
+pub(crate) fn subject(photo: bool) -> Outline {
+    pn_vision::mask::open(OutlineOf::Objects, if photo { pn_vision::mask::PHOTO } else { 1920 })
+}
+/// What an effect goes by, as it is found in a photo.
+pub(crate) fn in_photo(o: Outline, m: Option<&MediaItem>) -> Outline {
+    if o == subject(false) && m.is_some_and(|m| m.info.is_still()) { subject(true) } else { o }
+}
 /// Recorded depth as a map: 1 is nearest, turned as its picture is. `rows`: black, scale, more is farther away, how it is turned; where it lies in the plane.
 pub(crate) fn nearness(c: &mut Ctx, t: &Tex, rows: [[f32; 4]; 2], w: u32, h: u32) -> Result<Tex> {
     c.pass(&M, "dp_recorded").ins(&[t]).u(&rows).at(w, h, fmt::R16F)
@@ -52,7 +64,10 @@ pub(crate) fn depth(c: &mut Ctx, p: &P, t: &Tex, d: &Tex) -> Result<Tex> {
 }
 /// How near the thing in focus is, a texel: what is under a point, or a number. A point with keyframes goes from thing to thing, not over what lies between
 /// them: between two of its keyframes the focus is as far between their things as the point is between their places.
-fn in_focus(c: &mut Ctx, p: &P, d: &Tex) -> Result<Tex> {
+fn in_focus(c: &mut Ctx, p: &P, d: &Tex, who: Option<&Tex>) -> Result<Tex> {
+    if let Some(m) = who {
+        return c.pass(&M, "dp_under").ins(&[d, m]).at(1, 1, Fmt::R32Float);
+    }
     let aspect = d.width() as f32 / d.height().max(1) as f32;
     let here = p.v("point");
     let (mut a, mut b, mut far) = ([here[0], here[1]], [here[0], here[1]], 0.0);
@@ -93,14 +108,35 @@ fn defocus(c: &mut Ctx, t: &Tex, coc: &Tex, most: f32, a: &Aperture, boost: f32,
     c.pass(&M, "dp_gather").modes(&[0, edge as i32]).ins(&[&base]).u(&u).data(&pts).into(&[&out, &over])?;
     c.pass(&M, "dp_comp").ins(&[t, &out, coc, &over]).u(&[[1.0 / (1u32 << k) as f32, (1u32 << k) as f32, 0.0, 0.0]]).like(t)
 }
-pub(crate) fn focus(c: &mut Ctx, p: &P, t: &Tex, d: &Tex) -> Result<Tex> {
+/// `who`: the outline of what the focus is on, and that it is exact.
+pub(crate) fn focus(c: &mut Ctx, p: &P, t: &Tex, d: &Tex, who: Option<(&Tex, bool)>) -> Result<Tex> {
     let per = OPEN / p.f("aperture").max(0.1) * c.px;
     let most = per.min(MOST * c.px);
     let d = along_edges(c, t, d, p.pct("edges"))?;
-    let f = in_focus(c, p, &d)?;
+    let who = match who {
+        Some((m, true)) => Some(m.clone()),
+        Some((m, false)) => Some(along(c, t, m, p.pct("edges"), 1920.0)?),
+        None => None,
+    };
+    let f = in_focus(c, p, &d, who.as_ref())?;
     let front = p.pct("front");
     let u = [[per, p.pct("deep") * 0.5, front, most], [0.0; 4]];
     let coc = c.pass(&M, "dp_coc").modes(&[0]).ins(&[&d, &f]).u(&u).at(t.width(), t.height(), fmt::R16F)?;
+    let coc = match &who {
+        Some(m) => {
+            let (w, h) = (t.width().div_ceil(4), t.height().div_ceil(4));
+            let s = h as f32 * 0.01;
+            let soft = c.pass(&M, "dp_small").ins(&[m]).at(w, h, fmt::R16F)?;
+            let soft = blur::gaussian(c, &soft, s, s)?;
+            let inside = c.pass(&M, "dp_inside").ins(&[&d, &soft]).at(w, h, Fmt::RG16Float)?;
+            let inside = blur::gaussian(c, &inside, 3.0 * s, 3.0 * s)?;
+            // (the edge of a thing is as soft as its lens made it: what of it lies outside of the outline stays with it)
+            let wide = t.height() as f32 * 0.0012;
+            let m = blur::gaussian(c, m, wide, wide)?;
+            c.pass(&M, "dp_spare").ins(&[&coc, &m, &inside, &f]).at(t.width(), t.height(), fmt::R16F)?
+        }
+        None => coc,
+    };
     let a = blurs::aperture_of(p);
     let level = light::Level::of(c, p, "threshold");
     defocus(c, t, &coc, most, &a, p.pct("boost") * 6.0, level, blur::Edge::Mirror)

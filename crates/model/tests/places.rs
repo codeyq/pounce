@@ -49,7 +49,7 @@ fn full(root: &str) -> Project {
     let id = p.new_id();
     let two = GroupVersion { name: "2".into(), pre: Some(b.clone()), post: Some(b.clone()) };
     let fx = lut_fx(&mut p, "groupfx.cube");
-    p.groups.push(GradeGroup { id, name: "g".into(), pre: Some(b.clone()), post: Some(b), versions: vec![two], version: "1".into(), fx, white: None });
+    p.groups.push(GradeGroup { id, name: "g".into(), pre: Some(b.clone()), post: Some(b), versions: vec![two], version: "1".into(), fx, white: None, by_ai: Default::default() });
     p.camera_rules.push(CameraRule { matches: "nlog".into(), pipeline: lut("rule.cube") });
     p.color.defaults = lut("default.cube");
     let id = p.new_id();

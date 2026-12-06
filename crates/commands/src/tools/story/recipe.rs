@@ -9,7 +9,7 @@ use std::path::PathBuf;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "recipe", title: "Recipes", zh: "工作流", core: false, ro: false, destr: false, idem: false, ops: &["list", "get", "check", "run", "start", "next", "stop", "save", "from_log", "review", "import", "export", "remove", "tasks", "eval", "setup", "score"],
-            desc: "Named workflows with parameters, steps that are commands, and checks. op=list ; get(id) everything it does ; check(recipe) what is wrong with one before saving ; run(id, params) all steps as one undoable step: when a step or a check fails nothing is left; with dry_run it runs on a draft and tells the diff ; start(id, params) then next(run) does one step per call, each undoable by itself, with its checks and what comes next; stop(run) ; save(recipe, to: project|library) ; from_log(from, to, id) makes one of what agents did here (history op=log numbers) ; with the hash of get only as it was read (run, start) ; review(id, note): a person has read it and finds it good, on this Mac, as it is now (kept in the library of this Mac; what a recipe says of itself counts for nothing, and one that comes with a project or was written by an agent is new here). Only a person reviews: when an agent runs one that nobody has reviewed, the window asks the person by its name and with what it does, and without a window it is refused (dry_run always works) ; import(path, to) and export(id, path) as a .json file ; remove(id). Format: {\"recipe\": 1, \"id\", \"version\", \"name\": {en, zh}, \"about\": {en, zh}, \"params\": [{id, kind: text|number|integer|boolean|media|media_list|clips|choice|data, about, default, required, min, max, choices}], \"steps\": [{id, about, tool, args with ${param} and ${step.path}, when: \"${x}\" or \"!${x}\", each: \"${list}\" with ${item}, look, expect: [checks]}], \"checks\": [{about, tool, args, path, is: == != < <= > >= contains exists missing, to, soft}]}. Evaluation without network: tasks ; eval(suite?, task?) runs the scripted agent of every task in a project of its own and scores it by what the project is afterwards (score; without_work), whether the texts say all that its calls need (told) and whether the words of the request find its tools (found: the share of them among the first 12); worse_than_before names what has sunk ; setup(task) puts the task's starting project in place of the open one (which is autosaved) for you to solve ; score(task) measures your result.",
+            desc: "Named workflows with parameters, steps that are commands, and checks. op=list ; get(id) everything it does ; check(recipe) what is wrong with one before saving ; run(id, params) all steps as one undoable step: when a step or a check fails nothing is left; with dry_run it runs on a draft and tells the diff ; start(id, params) then next(run) does one step per call, each undoable by itself, with its checks and what comes next; stop(run) ; save(recipe, to: project|library) ; from_log(from, to, id) makes one of what agents did here (history op=log numbers) ; with the hash of get only as it was read (run, start) ; review(id, note): a person has read it and finds it good, on this Mac, as it is now (kept in the library of this Mac; what a recipe says of itself counts for nothing, and one that comes with a project or was written by an agent is new here). Only a person reviews: when an agent runs one that nobody has reviewed, the window asks the person by its name and with what it does, and without a window it is refused (dry_run always works) ; import(path, to) and export(id, path) as a .json file ; remove(id). Format: {\"recipe\": 2, \"id\", \"version\", \"name\": {en, zh}, \"about\": {en, zh}, \"params\": [{id, kind: text|number|integer|boolean|media|media_list|clips|choice|data, about, default, required, min, max, choices}], \"steps\": [{id, about, tool, args with ${param} and ${step.path}, when: \"${x}\" or \"!${x}\", each: \"${list}\" with ${item}, look, expect: [checks]}], \"checks\": [{about, tool, args, path, is: == != < <= > >= contains exists missing, to, soft}]}; format 2 says contrast and saturation of a node as shown (20 = a fifth more), format 1 (of 0.4) as the factor (1.2) and runs so. Evaluation without network: tasks ; eval(suite?, task?) runs the scripted agent of every task in a project of its own and scores it by what the project is afterwards (score; without_work), whether the texts say all that its calls need (told) and whether the words of the request find its tools (found: the share of them among the first 12); worse_than_before names what has sunk ; setup(task) puts the task's starting project in place of the open one (which is autosaved) for you to solve ; score(task) measures your result.",
             schema: || obj(json!({"id": st("Recipe."), "params": free("Values of its parameters."), "recipe": free("A recipe (check, save)."), "run": st("run:<n> of start."), "to": en(&["project", "library"], "Where it is kept (default project)."), "from": int("from_log: first call."), "until": int("from_log: last call."), "name": st("from_log: name."), "note": st("review: what you looked at."), "hash": st("Of what was read (get); another text is not reviewed, and not run."), "path": st("File."), "overwrite": boolean("Replace one that is there."), "suite": st("eval: only this suite."), "task": st("Task of the evaluation.")})), run }.into(),
     ]
 }
@@ -374,7 +374,21 @@ fn run_all(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let (home, r) = named(&app.project(), a.need("id")?)?;
     same_as_read(&r, a)?;
     may_run(app, c, home, &r, dry)?;
-    app.activity.set_up("recipe", &maker(app, home, &r), || run_steps(app, c, a, &r))
+    app.activity.set_up("recipe", &maker(app, home, &r), || pn_model::spoken::as_of_04(of_04(&r), || run_steps(app, c, a, &r)))
+}
+/// A recipe of format 1 was written for 0.4.x: its steps and checks say contrast and saturation of a node as the factor that the file keeps
+/// (G-52a), and run so.
+fn of_04(r: &Recipe) -> bool {
+    r.recipe < recipe::NUMBERS
+}
+/// What the answers about a recipe of format 1 say: it runs in the numbers of 0.4.
+const OF_04: &str = "format 1, of 0.4: its steps say contrast and saturation of a node as the factor that the project file keeps (1 = as it is, 0 = none, 1.2 = a fifth more), and run so; format 2 says the numbers of now (0 = as it is, -100 = none, 20 = a fifth more)";
+/// `o` with what it says of the numbers of `r`.
+fn numbers_of(mut o: Value, r: &Recipe) -> Value {
+    if of_04(r) {
+        o["numbers"] = json!(OF_04)
+    }
+    o
 }
 fn run_steps(app: &App, c: &Ctx, a: &Args, r: &Recipe) -> Result<Out> {
     let given = a.get("params").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -413,7 +427,7 @@ fn run_steps(app: &App, c: &Ctx, a: &Args, r: &Recipe) -> Result<Out> {
     if a.bool("dry_run") != Some(true) {
         app.engine.playback.set_sequence(app.project().active_sequence);
     }
-    Ok(Out { json: with(info, json!({"recipe": r.id, "version": r.version, "params": values, "steps": steps, "checks": told})), images })
+    Ok(Out { json: with(info, numbers_of(json!({"recipe": r.id, "version": r.version, "params": values, "steps": steps, "checks": told}), r)), images })
 }
 fn start(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let (home, r) = named(&app.project(), a.need("id")?)?;
@@ -453,7 +467,8 @@ fn take_run(app: &App, a: &Args) -> Result<Run> {
 fn next(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let run = take_run(app, a)?;
     let by = run.by.clone();
-    app.activity.set_up("recipe", &by, || go_on(app, c, a, run))
+    let older = of_04(&run.r);
+    app.activity.set_up("recipe", &by, || pn_model::spoken::as_of_04(older, || go_on(app, c, a, run)))
 }
 fn go_on(app: &App, c: &Ctx, a: &Args, mut run: Run) -> Result<Out> {
     let mut told = vec![];
@@ -548,7 +563,7 @@ fn save(app: &App, c: &Ctx, a: &Args, r: Recipe, trusted: bool) -> Result<Out> {
         }
     }
     app.recipes_changed();
-    Ok(with(o, json!({"reviewed": reviews::of(&r).is_some(), "hash": r.hash()})).into())
+    Ok(with(o, numbers_of(json!({"reviewed": reviews::of(&r).is_some(), "hash": r.hash()}), &r)).into())
 }
 fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let p = app.project();
@@ -565,12 +580,12 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         "get" => {
             let (h, r) = named(&p, a.need("id")?)?;
-            json!({"in": h.name(), "reviewed": known(h, &r), "hash": r.hash(), "problems": problems(&r), "recipe": r})
+            numbers_of(json!({"in": h.name(), "reviewed": known(h, &r), "hash": r.hash(), "problems": problems(&r), "recipe": r}), &r)
         }
         "check" => {
             let v = a.get("recipe").cloned().context("'recipe' is required: the recipe as an object")?;
             match Recipe::from_value(v) {
-                Ok(r) => json!({"problems": problems(&r), "hash": r.hash()}),
+                Ok(r) => numbers_of(json!({"problems": problems(&r), "hash": r.hash()}), &r),
                 Err(e) => json!({"problems": [format!("{e:#}")]}),
             }
         }
@@ -602,7 +617,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 if let Some(o) = args.as_object_mut() { for k in ["expect_rev", "label", "dry_run"] { o.remove(k); } }
                 json!({"id": format!("step_{}", i + 1), "about": "", "tool": tool, "args": args})
             }).collect();
-            let r = Recipe::from_value(json!({"recipe": 1, "id": id, "version": "1.0", "name": {"en": a.str("name").unwrap_or(id), "zh": ""}, "about": {"en": "What was done here, step by step", "zh": ""}, "params": [], "steps": steps}))?;
+            let r = Recipe::from_value(json!({"recipe": recipe::FORMAT, "id": id, "version": "1.0", "name": {"en": a.str("name").unwrap_or(id), "zh": ""}, "about": {"en": "What was done here, step by step", "zh": ""}, "params": [], "steps": steps}))?;
             json!({"recipe": r, "problems": problems(&r), "left_out": left, "note": "Nothing was saved. Replace ids by ${parameters} and ${step.path}, then op=save"})
         }
         "review" => {
@@ -668,6 +683,9 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
 }
 /// Runs a recipe of which only the text is known, as `run` does (for the evaluation).
 pub(super) fn run_text(app: &App, c: &Ctx, r: &Recipe, params: &Map<String, Value>) -> Result<Value> {
+    pn_model::spoken::as_of_04(of_04(r), || run_text_in(app, c, r, params))
+}
+fn run_text_in(app: &App, c: &Ctx, r: &Recipe, params: &Map<String, Value>) -> Result<Value> {
     let bad = problems(r);
     ensure!(bad.is_empty(), "{}", bad.join("; "));
     let (mut env, mut told, mut images) = (r.values(params)?, vec![], vec![]);

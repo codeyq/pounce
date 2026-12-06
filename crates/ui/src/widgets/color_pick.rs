@@ -287,7 +287,7 @@ impl Ui {
         }
         self.draw.rrect(rect(row.x + 30.0, row.y, row.w - 30.0, 22.0), R3, c);
         self.gap(4.0);
-        if let Some(k) = self.swatch_rows("labels", &LABELS.map(|l| (l.chip, pick(l.en, l.zh).to_string()))) {
+        if let Some(k) = self.swatch_rows("labels", &LABELS.map(|l| (l.chip(self.theme), pick(l.en, l.zh).to_string()))) {
             out = Some((k.alpha(c.a), EditPhase::Once));
         }
         let recent: Vec<Color> = self.persist.get("color.recent").unwrap_or("").split(' ').filter_map(Color::parse_hex).collect();

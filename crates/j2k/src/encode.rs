@@ -173,7 +173,7 @@ impl Encoder {
             reversible: s.reversible,
             precincts,
         };
-        let quants: Vec<Quant> = comps.iter().map(|c| quant(c, s)).collect();
+        let quants: Vec<Quant> = comps.iter().map(|c| quant(c, s, s.mct && comps.len() >= 3)).collect();
         let global = Global { sop: s.sop, eph: s.eph, order: s.order, layers: 1, mct: (s.mct && comps.len() >= 3) as u8 };
         let tiles = (0..siz.tiles_x() * siz.tiles_y()).map(|t| tile(t, &siz, &coding, &quants, &global, s)).collect::<Result<_>>()?;
         Ok(Encoder { set: s.clone(), siz, coding, quants, global, tiles })
@@ -740,15 +740,18 @@ fn check(width: u32, height: u32, comps: &[Comp], s: &Settings) -> Result<()> {
 }
 /// The quantization of a component: reversible, the exponents of Table E.1's gains; irreversible, steps that make each band's error count the same
 /// in the picture (the step divided by the norm of the band's synthesis).
-fn quant(c: &Comp, s: &Settings) -> Quant {
+fn quant(c: &Comp, s: &Settings, mct: bool) -> Quant {
     let mut steps = vec![];
+    // a magnitude of Mb bits may have an exponent of Mb + 1 (T.814 Table 1, 7.6), and FFmpeg refuses that: with a bit of room (and one for the colour transform, whose
+    // differences have one more: T.800 G.2) no exponent is larger than Mb. It costs a bit or two for each sub-band of a precinct
+    let room = if s.ht { 1 + mct as i32 } else { 0 };
     for r in 0..=s.levels as u32 {
         let kinds: &[Kind] = if r == 0 { &[Kind::LL] } else { &[Kind::HL, Kind::LH, Kind::HH] };
         let nb = if r == 0 { s.levels as u32 } else { s.levels as u32 - r + 1 };
         for &k in kinds {
             let range = c.bits as i32 + k.gain() as i32;
             if s.reversible {
-                steps.push((range as u8, 0));
+                steps.push(((range + room) as u8, 0));
             } else {
                 let d = (s.step as f64 * 2f64.powi(c.bits as i32 - 12) / norm(false, k, nb)).max(1e-9);
                 let e = d.log2().floor();

@@ -132,7 +132,7 @@ pub(crate) fn display_name(kind: &str) -> String {
     match kind {
         DISSOLVE => "Cross Dissolve".into(),
         AUDIO_FADE => "Cross Fade".into(),
-        _ => schemas::transition(kind).map_or_else(|| kind.replace('_', " "), |s| s.en.into()),
+        _ => schemas::transition(kind).map_or_else(|| kind.replace('_', " "), |s| s.en.replace("Colour", "Color")),
     }
 }
 
@@ -185,6 +185,7 @@ mod tests {
         for kind in ["whip_pan", "morph_cut", "iris", "bands", "push", "matte_wipe", AUDIO_FADE] {
             assert_eq!(final_cut(&Transition { kind: kind.into(), ..Default::default() }), None, "{kind}");
         }
+        assert_eq!(display_name("dip_to_color"), "Dip to Color", "as others write it");
         let eye = from_name("Eye Iris", false).0;
         assert_eq!(eye.params.to_view(schemas::transition("iris").unwrap(), None)["shape"], "eye");
         let white = from_name("Dip to White", false).0;

@@ -36,7 +36,7 @@ pub fn output_of(g: &Grade, at: Id) -> Id {
 /// The nodes of one graph, with 0 for what goes into it and its output: a graph that every edit of wires knows.
 pub fn part(g: &Grade, at: Id) -> Grade {
     let nodes = g.nodes.iter().filter(|n| n.inside == at && !is_layer(g, n.id)).cloned().collect();
-    Grade { name: g.name.clone(), nodes, output: output_of(g, at), pipeline: g.pipeline.clone(), off: g.off, layers: vec![] }
+    Grade { name: g.name.clone(), nodes, output: output_of(g, at), pipeline: g.pipeline.clone(), off: g.off, layers: vec![], hdr_beside: None }
 }
 /// Puts back a graph that `part` gave and an edit changed: its nodes where they were, new ones behind them, and what stood inside a node that is gone,
 /// gone with it.
@@ -280,7 +280,7 @@ pub fn flat(g: &Grade) -> Cow<'_, Grade> {
             ..Default::default()
         });
     }
-    Cow::Owned(Grade { name: g.name.clone(), nodes, output: w.out, pipeline: g.pipeline.clone(), off: g.off, layers: vec![] })
+    Cow::Owned(Grade { name: g.name.clone(), nodes, output: w.out, pipeline: g.pipeline.clone(), off: g.off, layers: vec![], hdr_beside: None })
 }
 /// The nodes that are on: themselves, and the compound nodes and layers that they stand in.
 pub fn on(g: &Grade) -> impl Iterator<Item = &Node> {

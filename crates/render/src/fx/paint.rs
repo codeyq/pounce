@@ -90,7 +90,7 @@ fn whole(clip: &Arc<Clip>, i: usize, a: f32) -> Arc<Clip> {
 fn sdr(p: &Plan, items: Vec<Item>) -> Plan {
     let opts = RenderOpts { output: Some("rec709".into()), peak_nits: None, ..p.opts.clone() };
     let (project, seq, needs) = (p.project.clone(), p.seq.clone(), p.needs.clone());
-    Plan { project, seq, opts, out: space("rec709"), peak: 100.0, items, needs, wishes: p.wishes.clone(), over: p.over.clone(), ..*p }
+    Plan { project, seq, opts, out: space("rec709"), peak: 100.0, items, needs, wishes: p.wishes.clone(), over: p.over.clone(), pair: None, ..*p }
 }
 fn sdr_layer(l: &Layer) -> Layer {
     let content = match &l.content {

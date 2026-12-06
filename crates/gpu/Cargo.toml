@@ -13,7 +13,7 @@ bytemuck.workspace = true
 half.workspace = true
 block2.workspace = true
 objc2.workspace = true
-objc2-foundation = { workspace = true, features = ["NSString"] }
+objc2-foundation = { workspace = true, features = ["NSString", "NSRange"] }
 objc2-core-foundation.workspace = true
 objc2-metal.workspace = true
 objc2-quartz-core = { workspace = true, features = ["objc2-metal"] }

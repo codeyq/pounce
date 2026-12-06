@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-mod gapless;
+pub(crate) mod gapless;
 
 /// Both sides changed the same thing differently.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -43,6 +43,8 @@ pub(crate) struct Ctx<'a> {
     pub strange: bool,
     /// What is otherwise now than either of them had it, in words.
     pub told: Vec<String>,
+    /// The three that a gapless timeline came of, and what was said of it then: it comes of them again where clips of it are put back as one of them has them.
+    pub gapless: BTreeMap<Id, ([SequenceRef; 3], Vec<String>)>,
 }
 impl Ctx<'_> {
     /// What nobody has decided stays as it is here.
@@ -90,13 +92,24 @@ pub(crate) fn all(base: &Project, ours: &Project, theirs: &Project, c: &mut Ctx)
             _ => false,
         };
         let name = format!("timeline:{id}");
+        if let (Some(b), Some(o), Some(t)) = (b, o, t)
+            && gapless::is([b, o, t])
+        {
+            c.gapless.insert(id, ([b.clone(), o.clone(), t.clone()], vec![]));
+        }
         let s = if same(o, t) || same(o, b) && (!c.strange || b.is_none()) {
             t.cloned()
         } else if same(t, b) {
             o.cloned()
         } else {
             match (b, o, t) {
-                (Some(b), Some(o), Some(t)) if gapless::is([b, o, t]) => Some(Arc::new(gapless::sequence(b, o, t, &name, c))),
+                (Some(b), Some(o), Some(t)) if gapless::is([b, o, t]) => {
+                    let k = c.told.len();
+                    let s = gapless::sequence(b, o, t, &name, c, None);
+                    let said = c.told[k..].to_vec();
+                    c.gapless.entry(id).and_modify(|g| g.1 = said);
+                    Some(Arc::new(s))
+                }
                 (Some(b), Some(o), Some(t)) => {
                     let s = sequence(b, o, t, &name, c);
                     Some(Arc::new(gapless::closed(s, o, t, &name, c)))
@@ -316,14 +329,17 @@ fn sequence(b: &Sequence, o: &Sequence, t: &Sequence, name: &str, c: &mut Ctx) -
             out.push(Arc::new(Track { id: n, kind, clips: on, ..Default::default() }))
         }
     };
-    s.video = lay("video", [&b.video, &o.video, &t.video], &mut clips, name, c, &mut apart);
-    s.audio = lay("audio", [&b.audio, &o.audio, &t.audio], &mut clips, name, c, &mut apart);
-    s.subs = lay("subs", [&b.subs, &o.subs, &t.subs], &mut clips, name, c, &mut apart);
+    s.video = lay("video", [&b.video, &o.video, &t.video], &mut clips, name, c, &mut apart, None);
+    s.audio = lay("audio", [&b.audio, &o.audio, &t.audio], &mut clips, name, c, &mut apart, None);
+    s.subs = lay("subs", [&b.subs, &o.subs, &t.subs], &mut clips, name, c, &mut apart, None);
     s
 }
 /// The tracks of one kind, in order; `put` lays what comes onto each, by its time.
 type Put<'a> = &'a mut dyn FnMut(TrackRef, Vec<ClipRef>, &mut Ctx, &mut Vec<TrackRef>);
-fn lay(kind: &str, [b, o, t]: [&[TrackRef]; 3], clips: &mut BTreeMap<Id, Vec<ClipRef>>, name: &str, c: &mut Ctx, put: Put) -> Vec<TrackRef> {
+/// Where a track is only room (gapless): of what lies on one that goes, the track on which the side that took it away has a clip, and what comes so (the clip, the
+/// track that goes, that one).
+type Aside<'a> = Option<(&'a dyn Fn(Id, Side) -> Option<Id>, &'a mut Vec<(ClipRef, Id, Id)>)>;
+fn lay(kind: &str, [b, o, t]: [&[TrackRef]; 3], clips: &mut BTreeMap<Id, Vec<ClipRef>>, name: &str, c: &mut Ctx, put: Put, mut aside: Aside) -> Vec<TrackRef> {
     let find = |l: &[TrackRef], id: Id| l.iter().find(|x| x.id == id).map(|x| Arc::new(Track { clips: vec![], ..(**x).clone() }));
     let ids = |l: &[TrackRef]| l.iter().map(|x| x.id).collect::<Vec<Id>>();
     // (of what both made, where nobody noted who gave the numbers: by what it is and what lies on it, whichever side it is named on; numbers are those of one
@@ -342,11 +358,18 @@ fn lay(kind: &str, [b, o, t]: [&[TrackRef]; 3], clips: &mut BTreeMap<Id, Vec<Cli
         let Some(tr) = one(find(b, id).as_ref(), find(o, id).as_ref(), find(t, id).as_ref(), &format!("track:{id}"), c, &|_, _| {}) else {
             // (the one that has it as it was)
             let kept = if o.iter().any(|x| x.id == id) { (Side::Ours, find(o, id)) } else { (Side::Theirs, find(t, id)) };
-            let full = clips.get(&id).is_some_and(|l| !l.is_empty());
-            if full && c.add(&format!("track:{id}"), "", "has clips that were put there meanwhile, and would have to be deleted") == kept.0 {
-                let mut l = clips.remove(&id).unwrap_or_default();
+            let mut l = clips.remove(&id).unwrap_or_default();
+            // (what the one who took it away has elsewhere, they did not take away: where the track goes, it goes elsewhere)
+            let takes = if kept.0 == Side::Ours { Side::Theirs } else { Side::Ours };
+            let elsewhere = |x: &ClipRef| aside.as_ref().and_then(|a| a.0(x.id, takes));
+            if l.iter().any(|x| elsewhere(x).is_none()) && c.add(&format!("track:{id}"), "", "has clips that were put there meanwhile, and would have to be deleted") == kept.0 {
                 l.sort_by_key(|x| (x.start, x.id));
                 out.extend(kept.1.map(|tr| Arc::new(Track { clips: l, ..(*tr).clone() })));
+                continue;
+            }
+            let homeless: Vec<(ClipRef, Id, Id)> = l.iter().filter_map(|x| Some((x.clone(), id, elsewhere(x)?))).collect();
+            if let Some((_, out)) = &mut aside {
+                out.extend(homeless)
             }
             continue;
         };
@@ -477,7 +500,7 @@ pub fn value(b: Option<&Value>, o: Option<&Value>, t: Option<&Value>, object: &s
         }
         let get = |m: &std::collections::HashMap<String, &Value>, id: &str| m.get(id).map(|x| (*x).clone());
         // (lists that are in the order of times, or in none)
-        let loose = path.rsplit('.').next().is_some_and(|k| LOOSE.contains(&k));
+        let loose = path.rsplit('.').next().is_some_and(|k| LOOSE.contains(&k)) || path.contains("by_ai.");
         let (lb_, lo_, lt_) = (ids(&lb), ids(&lo), ids(&lt));
         let (mb, mo, mt) = (index(&lb, &lb_), index(&lo, &lo_), index(&lt, &lt_));
         let mut met = false;
@@ -614,7 +637,8 @@ fn name_of(object: &str, path: &str, x: &Value) -> Option<Value> {
         ("project", "lut_dirs" | "writing.words" | "writing.fonts") => return x.is_string().then(|| x.clone()),
         _ => {}
     }
-    if path.rsplit('.').next().is_some_and(|k| k == "keywords" || k == "flags") && x.is_string() {
+    // (what an AI did: a set of names)
+    if (path.rsplit('.').next().is_some_and(|k| k == "keywords" || k == "flags") || path.starts_with("by_ai.") || path.contains(".by_ai.")) && x.is_string() {
         return Some(x.clone());
     }
     by("id").or_else(|| by("uid"))
@@ -745,6 +769,22 @@ mod tests {
         let (got, want) = taken_back(&marker(3), &marker(5)).unwrap();
         let names = |p: &Project| p.seq(s).unwrap().markers.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
         assert_eq!((names(&got), names(&want)), (vec!["m5".to_string()], vec!["m5".to_string()]));
+    }
+    /// What an AI did to a clip on either side is said of it afterwards.
+    #[test]
+    fn what_an_ai_did_is_kept_of_both() {
+        let (mut start, s, ids) = film();
+        let did = |p: &mut Project, who: &str, what: &str| {
+            p.clip_mut(s, ids[1]).unwrap().by_ai.entry(who.into()).or_default().insert(what.into());
+        };
+        did(&mut start, "t", "picture");
+        let (mut ours, mut theirs) = (start.clone(), start.clone());
+        did(&mut ours, "t", "speed");
+        did(&mut theirs, "t", "colour");
+        did(&mut theirs, "u", "text");
+        let p = merge(&start, &ours, &theirs).unwrap();
+        let want = [("t".to_string(), ["colour", "picture", "speed"].map(String::from).into()), ("u".to_string(), ["text".to_string()].into())];
+        assert_eq!(p.seq(s).unwrap().clip(ids[1]).unwrap().by_ai, want.into());
     }
     #[test]
     fn what_stands_in_the_way_is_named() {

@@ -124,7 +124,7 @@ impl Versus {
     fn refresh(&mut self, s: &Session, q: &SequenceRef, search: &str) {
         let of = self.other.strip_prefix("timeline:").and_then(|t| t.parse::<ObjId>().ok());
         let there = of.and_then(|i| s.f.p.sequences.get(&i));
-        let key = (self.other.clone(), there.map_or(0, |o| std::sync::Arc::as_ptr(o) as usize), std::sync::Arc::as_ptr(q) as usize, search.to_string());
+        let key = (self.other.clone(), there.map_or(0, |o| crate::number::number(o)), crate::number::number(q), search.to_string());
         if self.key.as_ref() == Some(&key) {
             return;
         }

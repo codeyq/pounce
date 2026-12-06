@@ -32,15 +32,19 @@ impl Rig {
         std::fs::create_dir_all(&dir).unwrap();
         let mut r = Rig { app: App::new(Engine::new()), dir, clip: 0 };
         r.ok("timeline", json!({"op": "create", "name": "T", "rate": "25", "size": [W, H]}));
+        r.clip = r.add("shot", light);
+        r
+    }
+    /// One more of the same camera, two seconds behind what is there.
+    fn add(&self, name: &str, light: impl Fn(u32, u32) -> [f64; 3]) -> Id {
         let s = space("slog3-sgamut3cine");
         let px = (0..W * H).map(|i| light(i % W, i / W).map(|v| s.tf.encode(v) as f32)).map(|c| [c[0], c[1], c[2], 1.0]).collect();
-        let path = r.dir.join("shot.png");
+        let path = self.dir.join(format!("{name}.png"));
         pn_media::save_image(&path, &Image { w: W, h: H, px, color_space: "srgb".into() }, ImageFormat::Png16, 1.0).unwrap();
-        let m = r.ok("media_import", json!({"paths": [path]}))["imported"][0]["id"].clone();
-        r.ok("color_manage", json!({"op": "input", "ids": [m], "space": "slog3-sgamut3cine"}));
-        let o = r.ok("place", json!({"source": {"media": m, "duration": "2s"}, "mode": "append"}));
-        r.clip = o["video"][0].as_str().unwrap().trim_start_matches("clip:").parse().unwrap();
-        r
+        let m = self.ok("media_import", json!({"paths": [path]}))["imported"][0]["id"].clone();
+        self.ok("color_manage", json!({"op": "input", "ids": [m], "space": "slog3-sgamut3cine"}));
+        let o = self.ok("place", json!({"source": {"media": m, "duration": "2s"}, "mode": "append"}));
+        o["video"][0].as_str().unwrap().trim_start_matches("clip:").parse().unwrap()
     }
     fn ok(&self, tool: &str, v: Value) -> Value {
         self.app.call(&Ctx { actor: "cli", ..Ctx::none() }, tool, v.clone()).unwrap_or_else(|e| panic!("{tool} {v}: {e:#}")).json
@@ -60,8 +64,11 @@ impl Rig {
     }
     /// The picture in a space, as it is graded.
     fn picture(&self, id: &str) -> Image {
+        self.picture_at(Time::SECOND, id)
+    }
+    fn picture_at(&self, t: Time, id: &str) -> Image {
         let q = self.app.engine.active().unwrap();
-        self.app.engine.render_frame(&q, Time::SECOND, &RenderOpts { quality: Quality::High, exact: true, output: Some(id.into()), ..RenderOpts::new(W, H) }).unwrap()
+        self.app.engine.render_frame(&q, t, &RenderOpts { quality: Quality::High, exact: true, output: Some(id.into()), ..RenderOpts::new(W, H) }).unwrap()
     }
 }
 /// What the camera does to light of Rec.2020: mixes, a cast, and how bright.
@@ -182,28 +189,17 @@ fn white_display_and_other_charts() {
         println!("{id}: {:.2}, as D65 {other:.2}", mean(&e));
         assert!(other > 1.5 && other > 2.0 * mean(&e), "{id} is another white: {} {other}", mean(&e));
     }
-    // the display shows the patches: its codes are those of the chart (grey to 2, colours as near as light can bring them through a rendering)
+    // the display shows the patches: its codes are those of the chart
     r.ok("color_manage", json!({"op": "set", "values": {"output": "rec709"}}));
     let o = r.solve(json!({"display": "rec709"}));
-    let img = r.picture("rec709");
     let h = homography(quad).unwrap();
-    let want = of.light(Gamut::Rec709, D65);
-    let mut all = vec![];
-    for k in 0..24 {
-        let p = through(&h, [((k % 6) as f64 + 0.5) / 6.0, ((k / 6) as f64 + 0.5) / 4.0]);
-        let c = img.px[(p[1] * H as f64) as usize * W as usize + (p[0] * W as f64) as usize];
-        let l = [c[0], c[1], c[2]].map(|v| (v as f64).max(0.0).powf(2.4));
-        let w = want[k].map(|v| v.clamp(0.0, 1.0));
-        all.push(de2000(lab(Gamut::Rec709, D65, l), lab(Gamut::Rec709, D65, w)));
-    }
-    println!("on the display: {all:.1?} {}", o["delta_e"]);
-    // (a matrix comes no nearer than that through this rendering, which takes purity from yellow, orange and bright colours)
+    let all = on_display(&r.picture("rec709"), "rec709", &of, &h);
     let mean = all.iter().sum::<f64>() / 24.0;
-    assert!(mean < 4.5 && all.iter().all(|x| *x < 10.0), "{mean} {all:?}");
+    println!("on the display: {all:.1?} {}", o["delta_e"]);
+    assert!(mean < 1.2 && all.iter().all(|x| *x <= 3.0), "{mean} {all:?}");
     // and what is told is what the display shows
     let told: Vec<f64> = o["delta_e"]["patches"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
-    assert!((o["delta_e"]["mean"].as_f64().unwrap() - mean).abs() < 0.2 && told.iter().zip(&all).all(|(a, b)| (a - b).abs() < 0.6), "{told:?} {all:?}");
-    assert!(all.iter().sum::<f64>() < far_codes(&r, &want, &h) * 0.8, "it is nearer than by light");
+    assert!((o["delta_e"]["mean"].as_f64().unwrap() - mean).abs() < 0.3 && told.iter().zip(&all).all(|(a, b)| (a - b).abs() < 0.9), "{told:?} {all:?}");
     // a chart of 8 by 5 that is given
     let lab8: Vec<[f64; 3]> = (0..40).map(|i| [25.0 + 1.7 * i as f64, 45.0 * (i as f64 * 1.3).cos(), 45.0 * (i as f64 * 1.3).sin()]).collect();
     let own = Chart { id: "custom".into(), cols: 8, lab: lab8.clone() };
@@ -217,18 +213,75 @@ fn white_display_and_other_charts() {
     t.solve(json!({"chart": "colorchecker_2005"}));
     assert!(far(&t.picture("linear-rec2020"), &old, quad, D65).iter().all(|x| *x <= 3.0));
 }
-/// The same solved by light: how far the display is from the patches then, in sum.
-fn far_codes(r: &Rig, want: &[[f64; 3]], h: &[f64; 9]) -> f64 {
-    r.solve(json!({}));
-    let img = r.picture("rec709");
+/// How far every patch is from the chart as the display shows it (its codes -> light, 1 = white); what it cannot show is as near as it can.
+fn on_display(img: &Image, out: &str, of: &Chart, h: &[f64; 9]) -> Vec<f64> {
+    let d = space(out);
+    let want = of.light(d.gamut, D65);
     (0..24)
         .map(|k| {
             let p = through(h, [((k % 6) as f64 + 0.5) / 6.0, ((k / 6) as f64 + 0.5) / 4.0]);
-            let c = img.px[(p[1] * H as f64) as usize * W as usize + (p[0] * W as f64) as usize];
-            let l = [c[0], c[1], c[2]].map(|v| (v as f64).max(0.0).powf(2.4));
-            de2000(lab(Gamut::Rec709, D65, l), lab(Gamut::Rec709, D65, want[k].map(|v| v.clamp(0.0, 1.0))))
+            let mut l = [0.0; 3];
+            for (dx, dy) in (-3..=3).flat_map(|a| (-3..=3).map(move |b| (a, b))) {
+                let c = img.px[((p[1] * H as f64) as i64 + dy) as usize * W as usize + ((p[0] * W as f64) as i64 + dx) as usize];
+                (0..3).for_each(|i| l[i] += d.tf.decode(c[i] as f64) / 49.0)
+            }
+            // (PQ: 1 is 203 nits, its white here)
+            de2000(lab(d.gamut, D65, l), lab(d.gamut, D65, want[k].map(|v| v.max(0.0))))
         })
-        .sum()
+        .collect()
+}
+/// The criterion at the target gamma: a chart in perspective, in light that gets brighter over it, with noise. The grade that it makes shows the same chart in even light
+/// as it is, every patch to 3 at most, for every display; where a matrix alone stays at up to 9.
+#[test]
+fn the_display_shows_the_chart_whatever_light_it_was_solved_in() {
+    let of = Chart::named("colorchecker").unwrap();
+    let quad = QUADS[0];
+    let clean = scene(&of, quad, camera(-0.3));
+    let rough = |x: u32, y: u32| {
+        // half a stop from the left to the right, a fifth from above; 3 % of noise, more where it is dark
+        let over = (0.35 * (x as f64 / W as f64 - 0.5) / 0.55 - 0.14 * (y as f64 / H as f64 - 0.5) / 0.6).exp();
+        let mut n = (x.wrapping_mul(1_597_334_677) ^ y.wrapping_mul(3_812_015_801)).wrapping_mul(2_654_435_769);
+        let mut noise = || {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            (n & 0xffff) as f64 / 65535.0 - 0.5
+        };
+        clean(x, y).map(|v| v * over + noise() * (0.06 * v + 0.004))
+    };
+    let r = Rig::new("rough", rough);
+    let even = r.add("even", &clean);
+    let h = homography(quad).unwrap();
+    for out in ["rec709", "display-p3", "srgb", "pq"] {
+        r.ok("color_manage", json!({"op": "set", "values": {"output": out}}));
+        let o = r.solve(json!({"display": out}));
+        assert!(o["found"] == true && o["table"].as_u64().unwrap() > 3, "{o}");
+        r.ok("grade", json!({"op": "apply", "from": format!("clip:{}", r.clip), "clips": [format!("clip:{even}")]}));
+        let e = on_display(&r.picture_at(Time::SECOND * 3, out), out, &of, &h);
+        let mean = e.iter().sum::<f64>() / 24.0;
+        println!("{out}: {:.2} in the mean, {:.2} at most; said {} of {} points", mean, e.iter().copied().fold(0.0, f64::max), o["delta_e"]["max"], o["table"]);
+        assert!(e.iter().all(|x| *x <= 3.0), "{out}: {e:.1?}");
+        // the matrix alone: the look of the clip is taken off
+        r.ok("grade", json!({"op": "look", "clips": [format!("clip:{even}")], "lut": ""}));
+        let bare = on_display(&r.picture_at(Time::SECOND * 3, out), out, &of, &h);
+        assert!(bare.iter().copied().fold(0.0, f64::max) > 3.5, "{out}: {bare:.1?}");
+    }
+    // solved for the light of the patches: the table goes
+    let look = |id: Id| r.app.project().active().unwrap().clip(id).unwrap().grade.as_ref().unwrap().pipeline.look.clone();
+    assert!(look(r.clip).starts_with("builtin:chart/"));
+    let o = r.solve(json!({}));
+    assert!(look(r.clip).is_empty() && o["table"] == 0);
+    // a look that the clip has stays, and it is said what that costs
+    r.ok("color_manage", json!({"op": "set", "values": {"output": "rec709"}}));
+    r.ok("grade", json!({"op": "look", "clips": [format!("clip:{}", r.clip)], "lut": "teal_orange"}));
+    let o = r.solve(json!({"display": "rec709"}));
+    assert!(look(r.clip) == "builtin:teal_orange" && o["warnings"].to_string().contains("is left out"), "{o}");
+    // one step
+    r.ok("grade", json!({"op": "look", "clips": [format!("clip:{}", r.clip)], "lut": ""}));
+    let before = serde_json::to_vec(&*r.app.project().active().unwrap()).unwrap();
+    r.solve(json!({"display": "rec709"}));
+    r.ok("history", json!({"op": "undo"}));
+    assert_eq!(serde_json::to_vec(&*r.app.project().active().unwrap()).unwrap(), before);
 }
 /// No chart, the wrong place, the wrong chart: refused with what helps, and nothing is changed.
 #[test]

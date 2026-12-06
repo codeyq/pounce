@@ -77,7 +77,7 @@ fn what_a_cdl_cannot_say() {
     for c in [&k.clip, &k.other] {
         k.ok("param_set", json!({"target": k.node(c), "values": {"exposure": 0.5}}));
     }
-    k.ok("param_set", json!({"target": k.node(&k.clip), "values": {"contrast": 1.2}}));
+    k.ok("param_set", json!({"target": k.node(&k.clip), "values": {"contrast": 20}}));
     k.ok("grade", json!({"op": "set_curve", "clips": [k.clip], "curve": "y", "points": [[0, 0], [0.5, 0.6], [1, 1]]}));
     k.ok("grade_node", json!({"op": "window_add", "clip": k.clip, "node": k.node(&k.clip), "shape": "circle"}));
     k.ok("grade_node", json!({"op": "add", "clip": k.clip, "fx": "gaussian_blur", "kind": "fx"}));

@@ -262,7 +262,7 @@ const ERRORS: &[Line] = &[
     ("{} must be {} to {}, not {}", "Allowed {1} to {2}", "允许 {1} 到 {2}"),
     ("cancelled{}", "Cancelled", "已取消"),
     ("damaged clipboard{}", "What is on the clipboard cannot be read", "剪贴板内容无法读取"),
-    ("invalid export settings: {}", "These export settings do not go together", "这些导出设置不能组合"),
+    ("invalid render settings: {}", "These render settings do not go together", "这些渲染设置不能组合"),
     ("'{}' cannot be written; formats: {}", "{0} cannot be written", "不能写入 {0}"),
     ("media is missing", "The media is missing", "缺少媒体"),
     ("media:{} of clip:{} is missing", "The media is missing", "缺少媒体"),
@@ -376,6 +376,8 @@ const EVIDENCE: &[Line] = &[
     // (projects from before say it)
     ("ProRes RAW: sensor data, developed to linear light on decode", "", "ProRes RAW：传感器数据，解码时显影为线性光"),
     ("Blackmagic RAW decodes to Blackmagic Film Gen 5", "", "Blackmagic RAW 解码为 Blackmagic Film Gen 5"),
+    // (before the pattern that it would match: the first that matches is taken)
+    ("the MXF descriptor says the levels of video range, the stream full range", "", "MXF 描述符写明视频范围的电平，码流标记为全范围"),
     ("the {} says {}", "", "{0}标记为 {1}"),
     ("but {} says {}", "", "但“{0}”表示 {1}"),
     ("no colour tags or camera metadata: Rec.709 assumed", "", "没有色彩标记，也没有摄影机元数据：假定为 Rec.709"),
@@ -419,6 +421,11 @@ const EVIDENCE: &[Line] = &[
     ("code values are video range although the stream is flagged full range", "", "编码值为视频范围，而码流标记为全范围"),
     ("container says full range", "", "容器标记为全范围"),
     ("container says video range", "", "容器标记为视频范围"),
+    (
+        "AVC-Intra in MXF without its levels: video range, although its stream is flagged full range (as P2 cameras, Avid and Premiere write it)",
+        "",
+        "MXF 中的 AVC-Intra 没有写明电平：按视频范围读取，虽然码流标记为全范围（P2 摄影机、Avid 和 Premiere 都这样写）",
+    ),
     ("container says {} range, the stream {} range (stream used)", "", "容器标记为{0}范围，码流标记为{1}范围（以码流为准）"),
     ("no colour information{}", "", "没有色彩信息"),
     ("the gamut is not Cinema Gamut, check the input", "", "色域不是 Cinema Gamut，请检查输入"),
@@ -503,7 +510,7 @@ pub(crate) fn parts<'a>(pattern: &str, text: &'a str) -> Option<Vec<Cow<'a, str>
 pub(crate) fn fill(words: &str, parts: &[String]) -> String {
     pn_ui::i18n::fill(words, |k| parts.get(k.parse::<usize>().ok()?).map(String::as_str))
 }
-fn find(table: &[Line], text: &str, word: impl Fn(&str) -> String) -> Option<String> {
+pub(crate) fn find(table: &[Line], text: &str, word: impl Fn(&str) -> String) -> Option<String> {
     table.iter().find_map(|(p, en, zh)| {
         let parts: Vec<String> = parts(p, text)?.iter().map(|x| word(x)).collect();
         Some(fill(&line(p, en, zh), &parts))
@@ -551,7 +558,7 @@ pub fn error(e: &str) -> Option<String> {
     let mut rest = e.trim();
     loop {
         // (those of working together are more particular than what they are like)
-        let tables = [crate::refusals_together::REFUSED, crate::refusals_outside::REFUSED, ERRORS, crate::refusals_photo::REFUSED, crate::refusals::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED, crate::refusals_formulas::REFUSED, crate::refusals_exchange::REFUSED, crate::refusals_outside::LAST];
+        let tables = [crate::refusals_together::REFUSED, crate::refusals_outside::REFUSED, crate::refusals_hand::REFUSED, ERRORS, crate::refusals_photo::REFUSED, crate::refusals::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED, crate::refusals_formulas::REFUSED, crate::refusals_exchange::REFUSED, crate::refusals_outside::LAST];
         if let Some(t) = tables.iter().find_map(|l| find(l, rest, |p| short(p).to_string())) {
             return Some(match system(e) {
                 Some(w) => format!("{t}{}{w}", pn_ui::i18n::pick(": ", "：")),

@@ -1,5 +1,5 @@
 {
-  "recipe": 1, "id": "narrated_film", "version": "1.0", "author": "Pounce",
+  "recipe": 2, "id": "narrated_film", "version": "1.0", "author": "Pounce",
   "name": {"en": "Film to a narration", "zh": "旁白成片"},
   "about": {"en": "Lays a narration or interview down, takes the good takes, covers it with footage that shows what is said, adds music that ducks under the voice.", "zh": "以旁白或采访为骨架：选好条、去口头语，用画面内容匹配的素材覆盖，配乐自动闪避。"},
   "params": [

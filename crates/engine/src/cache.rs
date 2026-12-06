@@ -270,7 +270,7 @@ impl Cache {
         *self.placed_at.lock() = None;
         let store = self.store();
         store.set_limit(s.limit(), s.reserve(store.dir()));
-        self.ram.set_budget(s.memory());
+        self.ram.set_budget(s.memory() >> pn_media::pressure::level());
         self.background.set_on_battery(s.on_battery);
         self.work.lock().full = None;
         self.changed();
@@ -288,7 +288,7 @@ impl Cache {
         drop(g);
         let store = self.store();
         store.set_limit(s.limit(), s.reserve(store.dir()));
-        self.ram.set_budget(m);
+        self.ram.set_budget(m >> pn_media::pressure::level());
     }
     /// The folders of the open project may be other ones now.
     pub fn look_again(&self) {
@@ -607,6 +607,17 @@ impl Cache {
         *g.entry((seq, frame.div_euclid(survey::STEP))).or_default() += 1;
     }
     // ---------------------------------------------------------------- what is kept
+    /// The pictures in memory are let go of: the GPU was made anew.
+    pub fn forget_pictures(&self) {
+        self.ram.clear();
+        self.placed.lock().clear();
+        self.changed()
+    }
+    /// The system has less memory left (`pn_media::pressure`), or has some again: so much is kept.
+    pub(crate) fn pressed(&self, level: u8) {
+        self.ram.set_budget(self.settings.lock().memory() >> level);
+        self.changed()
+    }
     /// What may be thrown away: everything, what was not used for so long, or the frames of a stretch of a timeline.
     pub fn clean(&self, age: Option<Duration>) -> store::Size {
         let s = self.store().clean(age);

@@ -13,6 +13,7 @@ use std::path::PathBuf;
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Pop {
     Open,
+    Health,
     App,
     Timelines,
     Unsaved,
@@ -32,6 +33,8 @@ pub enum Pop {
 /// A blocking question (G-58).
 pub struct Ask {
     pub key: &'static str,
+    /// The part of the body that is for the eyes of the person alone (`Question::secret`), or nothing.
+    pub secret: String,
     /// The question as a sentence with the object's name.
     pub title: String,
     /// What will be lost.
@@ -123,6 +126,8 @@ pub struct Win {
     pub second: Option<Second>,
     /// The displays that are connected.
     pub displays: Vec<Display>,
+    /// Those that go at a multiple of the timeline's rate now, and which that is.
+    pub rates: Vec<(u32, pn_base::FrameRate)>,
     /// Finished renders since the Deliver page was last seen: Some(true) = one failed.
     pub deliver_dot: Option<bool>,
     /// States of render jobs as last seen, and the progress shown in the Dock.
@@ -140,11 +145,15 @@ pub struct Win {
     pub presets: crate::settings_presets::Presets,
     /// The review list of scenes.
     pub scenes: crate::scenes::Scenes,
+    /// The takes that were compared.
+    pub takes: crate::best_takes::Takes,
     /// The lists of a timeline that are looked through.
     pub settle: crate::settle::Settle,
     /// Layouts of the panels by name.
     pub workspaces: crate::workspaces::Workspaces,
     pub manual: crate::manual::Manual,
+    pub updates: crate::updates::Updates,
+    pub tour: crate::guide::Tour,
     /// Macros that were recorded.
     pub macros: crate::macros::Macros,
     pub surfaces: crate::surfaces::Surfaces,
@@ -156,8 +165,10 @@ pub struct Win {
     pub recipes: crate::recipes::Recipes,
     /// The list of plug-ins in the application's Inspector.
     pub plugs: crate::plugs::Plugs,
+    pub nets: crate::nets::Nets,
     /// Panels for the render presets.
     pub job_presets: crate::render_presets::Panels,
+    pub hand_over: crate::hand_over::Panels,
     /// Fonts, spelling, titles from tables.
     pub writing: crate::writing::Writing,
     /// The expression that is written.

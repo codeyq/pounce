@@ -1,5 +1,5 @@
 {
-  "recipe": 1, "id": "social_versions", "version": "1.0", "author": "Pounce",
+  "recipe": 2, "id": "social_versions", "version": "1.0", "author": "Pounce",
   "name": {"en": "Versions for other screens", "zh": "多画幅版本"},
   "about": {"en": "Makes 9:16, 1:1 and 4:5 versions of a timeline that follow it: the subject stays in the frame, titles move with it, later changes of the master come along.", "zh": "由一条时间线生成 9:16、1:1、4:5 版本：主体留在画内、字幕随画幅调整，母版后续改动自动带到各版本。"},
   "params": [

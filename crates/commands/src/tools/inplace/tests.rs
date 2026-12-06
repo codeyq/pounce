@@ -179,6 +179,22 @@ fn near(a: &[pn_media::Image], b: &[pn_media::Image], what: &str) {
 }
 /// Everything a clip can be: rendered in place it looks as it did in every frame, with all that lies around it; brought back the project is what it was,
 /// in one step, also when it was saved and opened meanwhile.
+/// Two applications in one process with copies of one project (the same uuid and ids): the status of the one leaves what the other started alone.
+#[test]
+fn a_render_in_place_is_of_the_application_that_started_it() {
+    let _home = pn_base::Home::new();
+    let p = Project { uuid: new_uuid(), ..Default::default() };
+    let (one, other) = (App::new(Engine::with(Document::new(p.clone()))), App::new(Engine::with(Document::new(p))));
+    let path = PathBuf::from(format!("/no/such/{}-{}.mov", one.session, std::process::id()));
+    let clip = Arc::new(Clip { id: 5, ..Default::default() });
+    pending().push(Pending { app: one.session, project: one.project().uuid.clone(), seq: 1, job: 6, path: path.clone(), head: Time::ZERO, alpha: false, clip, of: 0, pictures: Pictures { before: 0, of: vec![] }, want: 0 });
+    let status = |a: &App| a.call(&Ctx::none(), "render_in_place", json!({"op": "status"})).map(|o| o.json).unwrap();
+    let there = || pending().iter().any(|x| x.path == path);
+    let said = status(&other);
+    assert!(said["failed"].as_array().unwrap().is_empty() && there(), "the other application took it: {said}");
+    let said = status(&one);
+    assert!(said["failed"].to_string().contains("clip:5") && !there(), "{said}");
+}
 #[test]
 fn what_is_rendered_looks_as_it_did_and_comes_back() {
     let _one = one();
@@ -187,7 +203,7 @@ fn what_is_rendered_looks_as_it_did_and_comes_back() {
         ("a graded clip", |k, m| {
             let c = k.clip(m, 30, 60);
             let n = k.ok("grade_node", json!({"op": "add", "clip": cid(c)}))["node"].as_u64().unwrap();
-            k.ok("param_set", json!({"target": format!("node:{c}/{n}"), "values": {"exposure": -0.4, "saturation": 0.5}}));
+            k.ok("param_set", json!({"target": format!("node:{c}/{n}"), "values": {"exposure": -0.4, "saturation": -50}}));
             k.ok("fx", json!({"op": "add", "target": cid(c), "type": "vignette"}));
             c
         }, json!({})),
@@ -560,7 +576,7 @@ fn the_movie_of_the_encoder_is_the_clip() {
         let c = k.clip(&m, 20, 60);
         k.ok("color_manage", json!({"op": "set", "values": {"output": space}}));
         let n = k.ok("grade_node", json!({"op": "add", "clip": cid(c)}))["node"].as_u64().unwrap();
-        k.ok("param_set", json!({"target": format!("node:{c}/{n}"), "values": {"exposure": -0.4, "saturation": 0.7}}));
+        k.ok("param_set", json!({"target": format!("node:{c}/{n}"), "values": {"exposure": -0.4, "saturation": -30}}));
         if codec.starts_with("prores4444") {
             k.ok("param_set", json!({"target": cid(c), "values": {"zoom": [0.6, 0.6], "opacity": 70}}));
         }

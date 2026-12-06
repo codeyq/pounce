@@ -241,3 +241,21 @@ fn what_is_not_read_is_said() {
         let _ = clf::parse(&String::from_utf8_lossy(&b));
     }
 }
+/// A look for other programs of ACES is light of ACES2065-1 to the same, through codes of ACEScct: a table that does nothing does nothing, at every brightness; another one
+/// does in it what it does to the codes.
+#[test]
+fn a_look_of_aces_is_of_light() {
+    let chain = |l: &Lut| clf::Chain::parse(&clf::aces_look(l, "A & B").unwrap()).unwrap();
+    let cct = pn_color::space("acescct");
+    let (to, back) = (pn_color::Gamut::Ap0.to(pn_color::Gamut::Ap1), pn_color::Gamut::Ap1.to(pn_color::Gamut::Ap0));
+    let more = |c: [f32; 3]| [c[0] + 0.02, c[1] * 0.98, c[2]];
+    let (none, some) = (chain(&Lut::identity(9)), chain(&Lut::from_fn(33, "x", more)));
+    for c in [[0.18; 3], [0.001, 0.002, 0.004], [4.0, 1.0, 0.3], [60.0, 80.0, 20.0], [0.0; 3]] {
+        let c = back.apply(c);
+        let a = none.apply(c);
+        assert!((0..3).all(|i| (a[i] - c[i]).abs() < 2e-5 * c[i].abs().max(0.05)), "{c:?} {a:?}");
+        let codes = to.apply(c).map(|v| cct.tf.encode(v) as f32);
+        let (b, want) = (some.apply(c), back.apply(more(codes).map(|v| cct.tf.decode(v as f64))));
+        assert!((0..3).all(|i| (b[i] - want[i]).abs() < 2e-3 * want[i].abs().max(0.05)), "{c:?} {b:?} {want:?}");
+    }
+}

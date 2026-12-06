@@ -124,6 +124,23 @@ impl Plan {
         }
         b.camera_of(scope, node, user.ct)
     }
+    /// What the scene of a node is at a moment, for a file of it (comp op=export_3d).
+    pub(crate) fn comp_scene(&mut self, tr: &TrackRef, comp: Id, node: Id, of: &For) -> Option<crate::three::Seen> {
+        let (project, seq) = (self.project.clone(), self.seq.clone());
+        let g = project.comps.get(&comp)?;
+        let path = g.path_to(node)?;
+        let user = User::new(&project, of.clip, None, comp, of.seq_t);
+        let eval = (pn_model::links::comp_linked(g) || !of.clip.gen_params.is_empty() || path.len() > 1).then(|| Eval::of_comp(&project, &seq, user));
+        let size = (self.opts.w as f64, self.opts.h as f64);
+        let step = self.seq.rate.frame_dur();
+        let mut b = self.builder(tr, &seq, g, of, eval, user, 0, size, step);
+        let mut scope = 0;
+        for id in &path[..path.len().saturating_sub(1)] {
+            let n = b.scopes[scope].graph.node(*id)?;
+            scope = b.enter(scope, n)?
+        }
+        b.scene_of(scope, node, user.ct)
+    }
     fn builder<'a, 'p>(&'p mut self, tr: &'a TrackRef, seq: &Sequence, g: &'a Comp, of: &'a For<'a>, eval: Option<Eval<'a>>, user: User<'a>, seed: u64, (w, h): (f64, f64), step: Time) -> Build<'a, 'p> {
         let _ = seq;
         Build {
@@ -178,6 +195,7 @@ impl Plan {
             (of.space.space, of.space.scene, self.opts.quality)
         );
         let seed = hash64(text.as_bytes(), 0x736565);
+        let seed = networks::versions(&self.project).iter().fold(seed, |h, n| hash64(&n.to_le_bytes(), h));
         let mut b = self.builder(tr, seq, g, of, eval, user, seed, (w, h), step);
         let mut out = match title {
             Some(p) => b.titled(p, user.ct),

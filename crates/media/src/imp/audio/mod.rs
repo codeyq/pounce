@@ -251,7 +251,9 @@ fn paths(k: &Key) -> Paths {
     let mpeg = (pn_demux::mpeg_sound(&k.file.path) as u64) << 32;
     // (of chained Ogg the first part alone was kept)
     let ogg = (pn_demux::ogg::is(&k.file.path) as u64) << 33;
-    let h = [k.stream as u64, k.rate as u64, VERSION as u64 + joined + mpeg + ogg].iter().fold(h, |h, v| hash64(&v.to_le_bytes(), h));
+    // (of raw DV the samples that it marks as lost were kept at full scale)
+    let dv = ((file_ext(&k.file.path.to_string_lossy()) == "dv") as u64) << 34;
+    let h = [k.stream as u64, k.rate as u64, VERSION as u64 + joined + mpeg + ogg + dv].iter().fold(h, |h, v| hash64(&v.to_le_bytes(), h));
     let d = store::dir();
     Paths { data: d.join(format!("{h:016x}.f32")), peaks: d.join(format!("{h:016x}.peaks")) }
 }

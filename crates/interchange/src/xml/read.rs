@@ -7,11 +7,20 @@ const MAX_DEPTH: usize = 256;
 const MAX_ELEMENTS: usize = 4_000_000;
 const MAX_ATTRS: usize = 256;
 
+/// The same of a packet of XMP: programs write every setting of a photo as an attribute of one element. `prefixed`: names keep their prefixes.
+const MAX_ATTRS_XMP: usize = 4096;
+
 pub(crate) fn parse(bytes: &[u8]) -> Result<Element> {
+    parsed(bytes, MAX_ATTRS, false)
+}
+pub(crate) fn parse_xmp(bytes: &[u8], prefixed: bool) -> Result<Element> {
+    parsed(bytes, MAX_ATTRS_XMP, prefixed)
+}
+fn parsed(bytes: &[u8], most: usize, prefixed: bool) -> Result<Element> {
     ensure!(bytes.len() <= MAX_BYTES, "XML document is larger than 1 GiB");
     let stated = declared_encoding(bytes)?;
     let text = text::decode(bytes, stated)?.text;
-    Parser { s: &text, at: 0, elements: 0 }.document()
+    Parser { s: &text, at: 0, elements: 0, most, prefixed }.document()
 }
 /// The encoding named by `<?xml … encoding="…"?>`; UTF-16 documents are found by their byte order mark instead.
 fn declared_encoding(bytes: &[u8]) -> Result<Option<Encoding>> {
@@ -32,8 +41,14 @@ struct Parser<'a> {
     s: &'a str,
     at: usize,
     elements: usize,
+    /// Attributes of one element.
+    most: usize,
+    prefixed: bool,
 }
 impl<'a> Parser<'a> {
+    fn named(&self, name: &'a str) -> &'a str {
+        if self.prefixed { name } else { local(name) }
+    }
     fn rest(&self) -> &'a str {
         &self.s[self.at..]
     }
@@ -98,7 +113,8 @@ impl<'a> Parser<'a> {
                 self.until("?>", "a processing instruction")?;
             } else if rest.starts_with("</") {
                 self.at += 2;
-                let name = local(self.until(">", "an end tag")?.trim());
+                let name = self.until(">", "an end tag")?.trim();
+                let name = self.named(name);
                 match stack.pop() {
                     Some(e) if e.name == name => {
                         if let Some(root) = close(&mut stack, e) {
@@ -161,8 +177,8 @@ impl<'a> Parser<'a> {
                 self.at += 1;
                 return Ok((e, false));
             }
-            if e.attrs.len() >= MAX_ATTRS {
-                return self.fail(format!("<{}> has more than {MAX_ATTRS} attributes", e.name));
+            if e.attrs.len() >= self.most {
+                return self.fail(format!("<{}> has more than {} attributes", e.name, self.most));
             }
             let key = self.name()?;
             self.skip_space();
@@ -181,7 +197,7 @@ impl<'a> Parser<'a> {
             e.attrs.push((key.to_string(), value));
         }
     }
-    /// A name without its namespace prefix.
+    /// A name, without its namespace prefix unless those are kept.
     fn name(&mut self) -> Result<&'a str> {
         let rest = self.rest();
         let n = rest.find(|c: char| c.is_whitespace() || "/>=<\"'&".contains(c)).unwrap_or(rest.len());
@@ -189,7 +205,7 @@ impl<'a> Parser<'a> {
             return self.fail("a name is expected");
         }
         self.at += n;
-        Ok(local(&rest[..n]))
+        Ok(self.named(&rest[..n]))
     }
     fn unescape(&self, raw: &str) -> Result<String> {
         let raw = if raw.contains('\r') { std::borrow::Cow::Owned(raw.replace("\r\n", "\n").replace('\r', "\n")) } else { raw.into() };

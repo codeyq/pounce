@@ -52,6 +52,8 @@ pub const STRINGS: &[Entry] = &[
     ("notes.older", "Older states", "更早的版本"),
     ("notes.no_older", "There are no older states of this file.", "此文件没有更早的版本。"),
     ("notes.open_older", "Open", "打开"),
+    ("notes.locked", "Its key is not in the keychain of this Mac. Type the recovery code that was shown when it was locked: it opens the project, and the key is kept in this keychain", "本机钥匙串中没有它的密钥。请输入加锁时显示的恢复码：它会打开项目，并把密钥存入本机钥匙串"),
+    ("notes.code", "Recovery code", "恢复码"),
     (
         "notes.in_place",
         "Opens in the place of the file, which stays as it is until you change something or save.",
@@ -66,11 +68,21 @@ pub struct Refused {
     said: Said,
     older: Vec<Point>,
 }
+/// A locked project whose key is not in the keychain of this Mac (another Mac, a new keychain), and the recovery code that the person types for it.
+pub struct Locked {
+    path: PathBuf,
+    /// The person's alone: masked wherever the window is read from outside (`TextField::secret`), what an agent's hand types is taken back.
+    code: String,
+    /// A code was tried for it: a refusal of its opening says why that code does not open it.
+    tried: bool,
+    wrong: Option<String>,
+}
 #[derive(Copy, Clone, PartialEq)]
 enum Which {
     List,
     Refused,
     Read,
+    Locked,
 }
 #[derive(Default)]
 pub struct Notes {
@@ -78,6 +90,7 @@ pub struct Notes {
     opened: u64,
     told: Vec<Arc<Foreign>>,
     refused: Option<Refused>,
+    locked: Option<Locked>,
     /// What the document that was read last brought otherwise.
     read: read::Read,
     ask: Option<Which>,
@@ -159,6 +172,24 @@ pub fn refused(s: &mut Session, path: &Path, reason: &str, older: Vec<Point>) ->
     s.win.notes.refused = Some(Refused { path: path.into(), said, older });
     Some(Toast::new(ToastKind::Error, text).action(label, "notes.refused"))
 }
+/// A project that cannot be opened because its key is not in the keychain of this Mac (`pn_model::sealed`), or a recovery code that was typed for it
+/// and does not open it: the field for its recovery code opens, with why. False: that is not why.
+pub fn locked(s: &mut Session, path: &Path, reason: &str) -> bool {
+    let again = s.win.notes.locked.as_ref().is_some_and(|l| l.tried && l.path == path);
+    if !again && !reason.contains("is not in the keychain of this Mac") {
+        return false;
+    }
+    let wrong = again.then(|| crate::said::error(reason).unwrap_or_else(|| reason.to_string()));
+    s.win.notes.locked = Some(Locked { path: path.into(), code: String::new(), tried: false, wrong });
+    s.win.notes.ask = Some(Which::Locked);
+    true
+}
+/// The project is open: nothing is asked for it any more.
+pub fn opened(s: &mut Session, path: &Path) {
+    if s.win.notes.locked.as_ref().is_some_and(|l| l.path == path) {
+        s.win.notes.locked = None
+    }
+}
 /// Brings a restore point back; one that cannot be read says why, and that there are others (G-85).
 pub fn restore(s: &mut Session, ui: &mut Ui, p: &Point, others: bool) {
     let label = format!("{} · {}", tr("history.restore").text, s.f.p.name);
@@ -232,13 +263,14 @@ pub fn popups(s: &mut Session, ui: &mut Ui) {
         select(s, ui, g);
         ui.repaint();
     }
-    let (list, refused, document) = (Id::new("notes"), Id::new("notes.refused"), Id::new("notes.read"));
+    let (list, refused, document, locked) = (Id::new("notes"), Id::new("notes.refused"), Id::new("notes.read"), Id::new("notes.locked"));
     if let Some(w) = s.win.notes.ask.take() {
         ui.close_popups();
         let which = match w {
             Which::List => list,
             Which::Refused => refused,
             Which::Read => document,
+            Which::Locked => locked,
         };
         ui.open_popup(which, Id::NONE);
     }
@@ -247,6 +279,51 @@ pub fn popups(s: &mut Session, ui: &mut Ui) {
     ui.popup(list, &PopupOpts::new(at, 440.0), |ui| repairs(s, ui));
     ui.popup(refused, &PopupOpts::new(at, 440.0).align(0.5), |ui| refusal(s, ui));
     ui.popup(document, &PopupOpts::new(at, 440.0).align(0.5), |ui| otherwise(s, ui));
+    ui.popup(locked, &PopupOpts::new(at, 440.0).align(0.5), |ui| recovery(s, ui));
+}
+/// The recovery code of a locked project, typed by the person, opens it (`project op=open recovery`); one that does not says why, and another can be
+/// typed. Only the person's hand types or presses here: what an agent's hand does is taken back.
+fn recovery(s: &mut Session, ui: &mut Ui) {
+    let Some(mut l) = s.win.notes.locked.take() else {
+        ui.close_popups();
+        return;
+    };
+    let t = ui.theme;
+    let name = file_name(&l.path.to_string_lossy()).to_string();
+    title(ui, &trf("seal.title", &[("name", &name)]));
+    note(ui, tr("notes.locked").text);
+    if let Some(w) = &l.wrong {
+        let h = ui.draw.text.wrap(w, T11, ui.avail().w - 20.0).height;
+        let a = ui.alloc_fill(h + 6.0);
+        Label::new(w).wrap(0).color(t.warn).at(rect(a.x + 10.0, a.y + 3.0, a.w - 20.0, h)).show(ui);
+        let id = ui.make_id("wrong");
+        ui.node(id, "wrong", a, Role::Text, w, |_| {});
+    }
+    let enter = ui.input.peek_key().is_some_and(|k| k.key == Key::Enter);
+    let before = l.code.clone();
+    let a = ui.alloc_fill(32.0);
+    let mut b = rect(a.x + 10.0, a.y + 5.0, a.w - 20.0, 22.0);
+    let press = b.cut_r(90.0);
+    b.cut_r(6.0);
+    let f = TextField::new(Caption::keyed("recovery-code", tr("notes.code").text)).placeholder(tr("notes.code").text).secret().at(b).show(ui, &mut l.code);
+    let o = Button::new(Caption::keyed("open", tr("doc.open").text)).small().at(press).show(ui);
+    let go = (f.ended && enter || o.clicked) && !l.code.trim().is_empty();
+    // (the code opens the project anywhere: the person's alone)
+    if s.driven && (go || l.code != before) {
+        l.code = before;
+        ui.held_back("the recovery code of a locked project is typed by the person at this Mac alone");
+        s.win.notes.locked = Some(l);
+        return;
+    }
+    if !go {
+        s.win.notes.locked = Some(l);
+        return;
+    }
+    let (path, code) = (l.path.clone(), std::mem::take(&mut l.code));
+    (l.tried, l.wrong) = (true, None);
+    s.win.notes.locked = Some(l);
+    ui.close_popups();
+    leave::go(s, ui, To::Locked { path, code });
 }
 fn otherwise(s: &mut Session, ui: &mut Ui) {
     let x = &s.win.notes.read;

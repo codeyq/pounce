@@ -90,6 +90,8 @@ pub struct Folder {
     pub wait: Option<Duration>,
     /// What comes is not imported: it is told to whoever takes versions of shots (`Watched::on_came`), comp-io.
     pub returns: bool,
+    /// What comes are photographs, one by one, and not the pictures of a sequence: `Photos` says where they go.
+    pub photos: bool,
     /// Of returns: what is in it already is told once (it came while nobody watched).
     fresh: bool,
     /// The project that it is for (`Document::opened`).
@@ -98,7 +100,8 @@ pub struct Folder {
 impl Folder {
     /// How long a file of a kind that rests `halves` stands still here before it comes.
     fn rest(&self, rest: Duration, halves: u32) -> Duration {
-        (rest * halves / 2).max(self.wait.unwrap_or_default())
+        // (who photographs waits for every one of them; a program that writes it has it open)
+        (rest * halves / if self.photos { 4 } else { 2 }).max(self.wait.unwrap_or_default())
     }
 }
 #[derive(Clone, Debug)]
@@ -186,11 +189,18 @@ struct State {
 }
 /// Told the folder that something came into, of folders whose files are versions of shots.
 pub type Came = Arc<dyn Fn(&Path) + Send + Sync>;
+/// Photographs that come into a folder: where they go, in the step that imports them, and what is done with them then.
+pub struct Photos {
+    pub place: Box<dyn Fn(&Path, &mut pn_model::Project, &[Id]) -> Result<()> + Send + Sync>,
+    pub then: Box<dyn Fn(&Path, &[Id]) + Send + Sync>,
+}
 #[derive(Default)]
 pub struct Watched {
     list: Mutex<Vec<(Folder, State)>>,
     /// Who takes what comes into folders of returns.
     came: Mutex<Option<Came>>,
+    /// Who takes photographs that come.
+    photos: Mutex<Option<Arc<Photos>>>,
     /// The shot folders of the project that is open as they were looked at last, and of which opening (`follow_shots`).
     shots: Mutex<(u64, Vec<String>)>,
     /// What was imported or there before, by folder: under another name in it, it is no other recording.
@@ -213,6 +223,10 @@ impl Watched {
     pub fn folders(&self) -> Vec<Folder> {
         self.list.lock().iter().map(|x| x.0.clone()).collect()
     }
+    /// Whether a folder is watched for media; nothing while it is being looked into.
+    pub fn any(&self) -> Option<bool> {
+        Some(self.list.try_lock()?.iter().any(|x| !x.0.photos))
+    }
     /// Watches a folder from now on: what is in it already is left, but what is still being written.
     pub fn begin(&self, opened: u64, path: &Path, bin: Id) {
         let now = Instant::now();
@@ -233,11 +247,11 @@ impl Watched {
         if !again {
             self.known.lock().insert(path.to_path_buf(), seen.iter().filter(|s| matches!(s.1, Seen::Done { .. })).filter_map(|s| same(s.0)).collect());
         }
-        let folder = Folder { path: path.to_path_buf(), bin, proxy: false, wait: None, returns: false, fresh: false, opened };
+        let folder = Folder { path: path.to_path_buf(), bin, proxy: false, wait: None, returns: false, photos: false, fresh: false, opened };
         let mut l = self.list.lock();
         match l.iter_mut().find(|x| x.0.path == folder.path) {
             // (what it waits for goes on being waited for; whether proxies are made of it, how long it waits and whether it holds returns stay as they are)
-            Some(x) => x.0 = Folder { proxy: x.0.proxy, wait: x.0.wait, returns: x.0.returns, fresh: x.0.fresh, ..folder },
+            Some(x) => x.0 = Folder { proxy: x.0.proxy, wait: x.0.wait, returns: x.0.returns, photos: x.0.photos, fresh: x.0.fresh, ..folder },
             None => l.push((folder, State { seen, ..Default::default() })),
         }
     }
@@ -251,6 +265,17 @@ impl Watched {
     /// Who is told of what comes into folders of returns (the commands of shots, which place versions).
     pub fn on_came(&self, f: Came) {
         *self.came.lock() = Some(f)
+    }
+    /// What comes into it are photographs, and go to `on_photos`; none is watched there: false.
+    pub fn photos(&self, path: &Path, on: bool) -> bool {
+        let mut l = self.list.lock();
+        let Some(x) = l.iter_mut().find(|x| x.0.path == path) else { return false };
+        x.0.photos = on;
+        true
+    }
+    /// Who takes the photographs that come (the commands of albums).
+    pub fn on_photos(&self, f: Photos) {
+        *self.photos.lock() = Some(Arc::new(f))
     }
     /// Whether proxies are rendered of what comes; none is watched there: false.
     pub fn proxies(&self, path: &Path, on: bool) -> bool {
@@ -283,9 +308,13 @@ impl Watched {
     }
     /// The files that are whole now and were not imported yet.
     pub fn look(&self, now: Instant, rest: Duration) -> Vec<Found> {
+        self.look_in(now, rest, None)
+    }
+    /// `look`, of the folders of the project that has the place (`opened`) and of returns: those of a project that lies beside it wait for it.
+    fn look_in(&self, now: Instant, rest: Duration, opened: Option<u64>) -> Vec<Found> {
         let mut out = vec![];
         let known = self.known.lock();
-        for (folder, state) in self.list.lock().iter_mut() {
+        for (folder, state) in self.list.lock().iter_mut().filter(|x| x.0.returns || opened.is_none_or(|o| o == x.0.opened)) {
             let seen = &mut state.seen;
             let mut ready: Vec<(PathBuf, Duration)> = vec![];
             let files = there(&folder.path);
@@ -349,7 +378,7 @@ impl Watched {
             }
             // pictures of a sequence come together, when the newest of them are whole and nothing came after them
             let mut runs: HashMap<Key, BTreeMap<i64, PathBuf>> = HashMap::new();
-            for (p, ..) in &files {
+            for (p, ..) in files.iter().filter(|_| !folder.photos) {
                 if let Some((k, n)) = key_of(p).filter(|_| pn_media::is_image(p)) {
                     runs.entry(k).or_default().insert(n, p.clone());
                 }
@@ -486,6 +515,19 @@ pub fn shots(e: &Arc<Engine>, p: &pn_model::Project, again: bool) {
         run(e)
     }
 }
+/// The name of the step that brings what came into a folder.
+pub fn label(folder: &Path) -> String {
+    format!("Watch folder · {}", file_name(&folder.to_string_lossy()))
+}
+/// The folders of a project that was closed go with it.
+pub fn closed(e: &Engine) {
+    let gone: Vec<PathBuf> = e.watched.folders().into_iter().filter(|f| !f.returns && !e.doc.is_open(f.opened)).map(|f| f.path).collect();
+    gone.iter().for_each(|f| _ = e.watched.end(Some(f)));
+}
+/// Whose project a folder is watched for (`Document::opened`).
+pub fn of_project(e: &Engine, path: &Path) -> Option<u64> {
+    e.watched.list.lock().iter().find(|x| x.0.path == path).map(|x| x.0.opened)
+}
 /// Imports what is whole now; what cannot be read is tried again when it has changed. What came.
 pub fn poll(e: &Engine, now: Instant, rest: Duration) -> Vec<Id> {
     let mut came = vec![];
@@ -501,9 +543,13 @@ pub fn poll(e: &Engine, now: Instant, rest: Duration) -> Vec<Id> {
     if let Some(h) = hook {
         fresh.iter().filter(|f| !there(f).is_empty()).for_each(|f| h(f))
     }
-    for (folder, files, runs) in e.watched.look(now, rest) {
+    // (those of a project that lies beside the one that is worked in wait for it)
+    closed(e);
+    for (folder, files, runs) in e.watched.look_in(now, rest, Some(e.doc.opened())) {
         if e.doc.opened() != folder.opened {
-            e.watched.end(Some(&folder.path));
+            if folder.returns || !e.doc.is_open(folder.opened) {
+                e.watched.end(Some(&folder.path));
+            }
             continue;
         }
         if folder.returns {
@@ -516,8 +562,7 @@ pub fn poll(e: &Engine, now: Instant, rest: Duration) -> Vec<Id> {
             news.into_iter().for_each(|r| e.watched.done(&folder.path, r));
             continue;
         }
-        let name = file_name(&folder.path.to_string_lossy()).to_string();
-        let label = format!("Watch folder · {name}");
+        let label = label(&folder.path);
         let mut grown: Vec<Id> = vec![];
         // of what was taken for whole, and goes on, the pool gets the rest
         let (more, files): (Vec<Ready>, Vec<Ready>) = files.into_iter().partition(|r| r.more);
@@ -611,15 +656,46 @@ pub fn poll(e: &Engine, now: Instant, rest: Duration) -> Vec<Id> {
         if files.is_empty() {
             continue;
         }
+        // (a photo that its program writes again in its place, with its stars or the rest of it, is the same photo: it is read again)
+        let (again, files): (Vec<(Ready, Vec<Id>, pn_model::MediaInfo)>, Vec<Ready>) = files.into_iter().fold((vec![], vec![]), |(mut a, mut b), r| {
+            match if folder.photos && r.anew { rewritten(e, &r) } else { None } {
+                Some((ids, info)) => a.push((r, ids, info)),
+                None => b.push(r),
+            }
+            (a, b)
+        });
+        for (r, ids, info) in again {
+            let path = r.path.to_string_lossy().into_owned();
+            let up = |p: &mut pn_model::Project| -> Result<()> {
+                for id in &ids {
+                    let m = p.media_mut(*id)?;
+                    (m.info, m.replaced, m.offline) = (info.clone(), None, false);
+                    m.measured.clear();
+                }
+                Ok(())
+            };
+            match e.doc.edit_in(Some(folder.opened), None, &label, "", up) {
+                Ok(_) => {
+                    e.watched.done(&folder.path, &r);
+                    renewed(e, &[path.as_str()])
+                }
+                Err(x) => logw!("watched", "{path}: {x:#}"),
+            }
+        }
+        if files.is_empty() {
+            continue;
+        }
         // (a picture with a number that comes alone is a picture: it becomes the sequence when the next one comes)
-        let (single, files): (Vec<Ready>, Vec<Ready>) = files.into_iter().partition(|r| key_of(&r.path).is_some() && frames(&r.path));
+        let (single, files): (Vec<Ready>, Vec<Ready>) = files.into_iter().partition(|r| folder.photos || key_of(&r.path).is_some() && frames(&r.path));
+        let photos = e.watched.photos.lock().clone().filter(|_| folder.photos);
+        let place = |p: &mut pn_model::Project, ids: &[Id]| photos.as_ref().map_or(Ok(()), |f| (f.place)(&folder.path, p, ids));
         for (how, files) in [(Numbered::Auto, files), (Numbered::Single, single)] {
             if files.is_empty() {
                 continue;
             }
             let paths: Vec<String> = files.iter().map(|r| r.path.to_string_lossy().into_owned()).collect();
             let anew: Vec<PathBuf> = files.iter().filter(|r| r.anew).map(|r| r.path.clone()).collect();
-            let rep = match import::import_numbers(&e.doc, &paths, folder.bin, &[], &label, Numbers { runs: how, rate: None, parts: false }, &Watch { opened: Some(folder.opened), anew: &anew, ..Watch::none() }) {
+            let rep = match import::import_numbers(&e.doc, &paths, folder.bin, &[], &label, Numbers { runs: how, rate: None, parts: false }, &Watch { opened: Some(folder.opened), anew: &anew, then: photos.is_some().then_some(&place), ..Watch::none() }) {
                 Ok(r) => r,
                 Err(x) => {
                     logw!("watched", "{}: {x:#}", folder.path.display());
@@ -628,7 +704,7 @@ pub fn poll(e: &Engine, now: Instant, rest: Duration) -> Vec<Id> {
             };
             let failed = |p: &str| rep.failed.iter().any(|f| f.0 == p);
             files.iter().zip(&paths).filter(|(_, s)| !failed(s)).for_each(|(r, _)| e.watched.done(&folder.path, r));
-            if how == Numbered::Single {
+            if how == Numbered::Single && !folder.photos {
                 let p = e.doc.snapshot();
                 for m in rep.imported.iter().filter_map(|i| p.media.get(i)) {
                     if let Some((k, _)) = key_of(Path::new(&m.path)) {
@@ -639,10 +715,22 @@ pub fn poll(e: &Engine, now: Instant, rest: Duration) -> Vec<Id> {
             if folder.proxy {
                 proxies(e, &rep.imported)
             }
+            if let Some(f) = photos.as_ref().filter(|_| !rep.imported.is_empty()) {
+                (f.then)(&folder.path, &rep.imported)
+            }
             came.extend(rep.imported);
         }
     }
     came
+}
+/// The photos of the project that a file that came again under their name was before: it says that it was taken when they were, by the same camera.
+fn rewritten(e: &Engine, r: &Ready) -> Option<(Vec<Id>, pn_model::MediaInfo)> {
+    let snap = e.doc.snapshot();
+    let path = r.path.to_string_lossy();
+    let of: Vec<&MediaItem> = snap.media.values().filter(|m| m.path == path && m.info.is_still()).map(|m| &**m).collect();
+    let info = import::facts(of.first()?, &r.path).ok()?;
+    let said = |i: &pn_model::MediaInfo| ["date", "camera.model"].map(|k| i.meta.get(k).cloned());
+    (said(&info)[0].is_some() && said(&info) == said(&of[0].info)).then(|| (of.iter().map(|m| m.id).collect(), info))
 }
 /// Everything that was read of files that grew is of the whole from now on: readers and their indexes of damage, what pictures are named by (and so
 /// the pictures that are kept of them, and thumbnails), sound.
@@ -663,7 +751,7 @@ fn proxies(e: &Engine, ids: &[Id]) {
     let p = e.doc.snapshot();
     for m in ids.iter().filter_map(|i| p.media.get(i)).filter(|m| m.info.has_video() && !m.info.is_still()) {
         match crate::proxies::generate(&e.exporter, &p, m, pn_media::VideoCodec::Prores422Proxy, 720, false) {
-            Ok((job, f)) => crate::proxies::attach_when_made(job, m.id, f),
+            Ok((job, f)) => crate::proxies::attach_when_made(&e.exporter, job, m.id, f),
             Err(x) => logw!("watched", "{}: {x:#}", m.path),
         }
     }

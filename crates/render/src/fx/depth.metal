@@ -40,6 +40,25 @@ static inline float near_at(texture2d<float> d, float2 p, float r, float aspect)
 kernel void dp_at(texture2d<float, access::write> o [[texture(0)]], texture2d<float> d [[texture(4)]], constant AtU& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
     const float n = u.c.y > 0.5f ? u.c.x : mix(near_at(d, u.a.xy, u.a.z, u.b.w), u.b.z > 0 ? near_at(d, u.b.xy, u.a.z, u.b.w) : 0.0f, u.b.z); o.write(float4(n), g);
 }
+// how near the thing is that stands out: of several the nearest counts most. Where nothing does, what is in the middle
+kernel void dp_under(texture2d<float, access::write> o [[texture(0)]], texture2d<float> d [[texture(4)]], texture2d<float> m [[texture(5)]], uint2 g [[thread_position_in_grid]]) {
+    float s = 0, n = 0; for (int j = 0; j < 64; j++) for (int i = 0; i < 64; i++) { const float2 p = (float2(i, j) + 0.5f) / 64; const float v = d.sample(sLin, p, level(0)).r, w = m.sample(sLin, p, level(0)).r * pow(v + 0.02f, 4.0f); s += v * w; n += w; }
+    o.write(float4(n > 1e-5f ? s / n : near_at(d, float2(0.5f), 0.02f, float(d.get_width()) / d.get_height())), g);
+}
+kernel void dp_small(texture2d<float, access::write> o [[texture(0)]], texture2d<float> m [[texture(4)]], uint2 g [[thread_position_in_grid]]) {
+    o.write(float4(m.sample(sLin, (float2(g) + 0.5f) / float2(o.get_width(), o.get_height()), level(0)).r), g);
+}
+// how near what stands out is, by what lies well inside of its outline: the map is coarse, and beside the outline it is half of what is behind
+kernel void dp_inside(texture2d<float, access::write> o [[texture(0)]], texture2d<float> d [[texture(4)]], texture2d<float> m [[texture(5)]], uint2 g [[thread_position_in_grid]]) {
+    const float2 p = (float2(g) + 0.5f) / float2(o.get_width(), o.get_height()); const float w = pow(saturate(m.sample(sLin, p, level(0)).r), 6.0f); o.write(float4(d.sample(sLin, p, level(0)).r * w, w, 0, 0), g);
+}
+// what stands out is sharp up to its outline, where it is as near as the focus: a second person far behind is not
+constant float ALIKE = 0.15f;
+kernel void dp_spare(texture2d<float, access::write> o [[texture(0)]], texture2d<float> k [[texture(4)]], texture2d<float> m [[texture(5)]], texture2d<float> d [[texture(6)]], texture2d<float> f [[texture(7)]], uint2 g [[thread_position_in_grid]]) {
+    const float2 q = d.sample(sLin, (float2(g) + 0.5f) / float2(o.get_width(), o.get_height()), level(0)).rg; const float x = q.y > 1e-4f ? abs(f.read(uint2(0)).r - q.x / q.y) : 0.0f;
+    // (a little of what is behind is sharp with it: what is not all of it would be spread over what is behind, and glow)
+    o.write(float4(k.read(g).r * (1 - sstep(0.03f, 0.3f, m.read(g).r) * (1 - sstep(ALIKE, 2 * ALIKE, x)))), g);
+}
 // How far a point is spread: px of the output, + behind what is sharp, - in front of it. Mode 0: as a lens (from the difference of nearness), 1: opens over a feather
 struct CocU { float4 a; /* px per difference, half of what is sharp, share in front, most px */ float4 b; /* 1: radius, half, feather, - */ };
 kernel void dp_coc(texture2d<float, access::write> o [[texture(0)]], texture2d<float> d [[texture(4)]], texture2d<float> f [[texture(5)]], constant CocU& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
@@ -48,19 +67,22 @@ kernel void dp_coc(texture2d<float, access::write> o [[texture(0)]], texture2d<f
     o.write(float4(x < 0 ? -r * u.a.z : r), g);
 }
 // light at a working size with the spread beside it: of the texels of a reduction the one that is in front decides
+// (where there is no picture, beside one that does not fill its frame, there is no light to spread either)
+constant float NOWHERE = 6e4f; static inline bool nowhere(float spread) { return spread > 3e3f; }
 struct PrepU { float4 a; /* reduction, light of bright (1 = white), highlight boost, threshold */ };
 kernel void dp_prep(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], texture2d<float> k [[texture(5)]], constant PrepU& u [[buffer(0)]], constant EncU& e [[buffer(1)]], uint2 g [[thread_position_in_grid]]) {
-    const uint f = uint(u.a.x); const uint2 m = uint2(t.get_width() - 1, t.get_height() - 1); float3 s = float3(0); float sum = 0, least = 1e9f;
+    const uint f = uint(u.a.x); const uint2 m = uint2(t.get_width() - 1, t.get_height() - 1); float3 s = float3(0); float sum = 0, least = 1e9f, n = 0;
     for (uint j = 0; j < f; j++) for (uint i = 0; i < f; i++) {
-        const uint2 q = min(g * f + uint2(i, j), m); float4 c = to_linear(e, t.read(q)); const float l = max3(c.r, c.g, c.b); c.rgb *= 1 + u.a.z * sstep(u.a.w, max(u.a.w * 1.25f, 1.0f), l / u.a.y);
-        const float r = k.read(q).r; s += c.rgb; sum += r; least = min(least, r);
+        const uint2 q = min(g * f + uint2(i, j), m); float4 c = to_linear(e, t.read(q)); if (c.a < 0.5f) continue; const float l = max3(c.r, c.g, c.b); c.rgb *= 1 + u.a.z * sstep(u.a.w, max(u.a.w * 1.25f, 1.0f), l / u.a.y);
+        // (what is sharp gives nothing away: at an edge the light of a reduction is that of what is spread)
+        const float r = k.read(q).r, w = abs(r) + 1e-3f; s += c.rgb * w; sum += r * w; n += w; least = min(least, r);
     }
-    o.write(float4(s / float(f * f), least < -0.5f ? least : sum / float(f * f)), g);
+    o.write(n <= 0 ? float4(0, 0, 0, NOWHERE) : float4(s / n, least < -0.5f ? least : sum / n), g);
 }
 kernel void dp_prep_half(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], uint2 g [[thread_position_in_grid]]) {
-    const uint2 m = uint2(t.get_width() - 1, t.get_height() - 1); float3 s = float3(0); float sum = 0, least = 1e9f;
-    for (uint j = 0; j < 2; j++) for (uint i = 0; i < 2; i++) { const float4 c = t.read(min(g * 2 + uint2(i, j), m)); s += c.rgb; sum += c.a; least = min(least, c.a); }
-    o.write(float4(s * 0.25f, least < -0.5f ? least : sum * 0.25f), g);
+    const uint2 m = uint2(t.get_width() - 1, t.get_height() - 1); float3 s = float3(0); float sum = 0, least = 1e9f, n = 0;
+    for (uint j = 0; j < 2; j++) for (uint i = 0; i < 2; i++) { const float4 c = t.read(min(g * 2 + uint2(i, j), m)); if (nowhere(c.a)) continue; const float w = abs(c.a) + 1e-3f; s += c.rgb * w; sum += c.a * w; n += w; least = min(least, c.a); }
+    o.write(n <= 0 ? float4(0, 0, 0, NOWHERE) : float4(s / n, least < -0.5f ? least : sum / n), g);
 }
 // Every point of light gives its light to all that its spread covers (seen from where it arrives). What lies behind a point spreads over it no further than that
 // point is spread itself: what is sharp keeps its edge. What is spread in front lies over it, as much as it covers (second picture); within it what is behind shows
@@ -68,10 +90,14 @@ kernel void dp_prep_half(texture2d<float, access::write> o [[texture(0)]], textu
 struct GatherU { float4 a; /* taps, largest spread in texels, px of the output per texel, rim in texels */ };
 kernel void dp_gather(texture2d<float, access::write> o [[texture(0)]], texture2d<float, access::write> f [[texture(1)]], texture2d<float> t [[texture(4)]], constant GatherU& u [[buffer(0)]], constant float4* pts [[buffer(2)]], uint2 g [[thread_position_in_grid]]) {
     const float2 sz = tsize(t), is = 1.0f / sz, p = float2(g) + 0.5f; const float4 own = t.read(g); const float rc = own.a / u.a.z, R2 = u.a.y * u.a.y; const int n = int(u.a.x);
+    if (nowhere(own.a)) { // (what is made smaller is read between texels: beside the picture stands what is at its border)
+        float4 s = float4(0); for (int i = 0; i < n; i++) { const float4 c = t.sample(sLin, edge_map(p + pts[i].xy, sz, FC_EDGE) * is, level(0)); if (!nowhere(c.a)) s += float4(c.rgb, 1) / (1 + dot(pts[i].xy, pts[i].xy)); }
+        o.write(float4(s.a > 0 ? s.rgb / s.a : float3(0), 1), g); f.write(float4(0), g); return;
+    }
     if (rc < -0.5f) {
         float4 near = float4(0), far = float4(0), over = float4(0);
         for (int i = 0; i < n; i++) {
-            const float4 c = t.sample(sLin, edge_map(p + pts[i].xy, sz, FC_EDGE) * is, level(0)); const float rs = c.a / u.a.z, at = pts[i].w * u.a.y;
+            const float4 c = t.sample(sLin, edge_map(p + pts[i].xy, sz, FC_EDGE) * is, level(0)); if (nowhere(c.a)) continue; const float rs = c.a / u.a.z, at = pts[i].w * u.a.y;
             // what lies much further in front lies over it too
             if (rs < 1.5f * rc - 0.5f) { const float w = saturate((-rs - at) / u.a.w + 0.5f) * pts[i].z; if (w > 0) over += float4(c.rgb, 1) * (w * R2 / max(rs * rs, 1.0f)); continue; }
             const float w = saturate((-rc - at) / u.a.w + 0.5f) * pts[i].z; if (w <= 0) continue; if (rs < 0.5f * rc) near += float4(c.rgb, 1) * w; else far += float4(c.rgb, 1) * w;
@@ -80,14 +106,16 @@ kernel void dp_gather(texture2d<float, access::write> o [[texture(0)]], texture2
         o.write(float4(far.a > 0 ? mix(far.rgb / far.a, a, k) : a, 1), g); f.write(over.a > 0 ? float4(over.rgb / over.a, saturate(over.a)) : float4(0), g); return;
     }
     // (its own light counts as one of the taps)
-    float4 s = float4(own.rgb, 1) * (1.0f / (max(rc * rc, 1.0f) * float(n))); float4 over = float4(0);
+    float4 s = float4(own.rgb, 1) * (1.0f / (max(rc * rc, 1.0f) * float(n))); float4 over = float4(0), around = float4(0);
     for (int i = 0; i < n; i++) {
-        const float4 c = t.sample(sLin, edge_map(p + pts[i].xy, sz, FC_EDGE) * is, level(0)); const float rs = c.a / u.a.z, far = pts[i].w * u.a.y;
+        const float4 c = t.sample(sLin, edge_map(p + pts[i].xy, sz, FC_EDGE) * is, level(0)); if (nowhere(c.a)) continue; const float rs = c.a / u.a.z, far = pts[i].w * u.a.y;
         if (rs < -0.5f) { const float w = saturate((-rs - far) / u.a.w + 0.5f) * pts[i].z; if (w > 0) over += float4(c.rgb, 1) * (w * R2 / max(rs * rs, 1.0f)); continue; }
+        if (rs > 1) around += float4(c.rgb, 1) / (1 + dot(pts[i].xy, pts[i].xy));
         const float reach = rs < rc - 0.5f ? rs : min(rs, rc), w = saturate((reach - far) / u.a.w + 0.5f); if (w <= 0) continue;
         s += float4(c.rgb, 1) * (w * pts[i].z / max(rs * rs, 1.0f));
     }
-    o.write(float4(s.rgb / s.a, 1), g); f.write(over.a > 0 ? float4(over.rgb / over.a, saturate(over.a)) : float4(0), g);
+    // (what is sharp is taken from the picture: here stands what is around it, or its light would be read into the spread beside it when that is made larger)
+    o.write(float4(rc < 0.25f && around.a > 0 ? around.rgb / around.a : s.rgb / s.a, 1), g); f.write(over.a > 0 ? float4(over.rgb / over.a, saturate(over.a)) : float4(0), g);
 }
 struct CompU { float4 a; /* 1/scale, scale, -, - */ };
 kernel void dp_comp(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], texture2d<float> b [[texture(5)]], texture2d<float> k [[texture(6)]], texture2d<float> f [[texture(7)]], constant CompU& u [[buffer(0)]], constant EncU& e [[buffer(1)]], uint2 g [[thread_position_in_grid]]) {

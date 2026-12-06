@@ -74,6 +74,8 @@ pub struct Overlays {
     pub data: bool,
     /// What is drawn on markers.
     pub annotations: bool,
+    /// Boxes around what is seen in the pictures of the source.
+    pub seen: bool,
     /// A window of its own with the timecode.
     pub timecode: bool,
     /// Rulers and guides of one's own, each of one viewer.
@@ -84,7 +86,7 @@ pub struct Overlays {
 }
 impl Default for Overlays {
     fn default() -> Self {
-        Overlays { safe: false, guides: false, source_safe: false, source_guides: false, false_color: false, peaking: false, zebra: false, gamut: false, limits: false, controls: true, data: false, annotations: true, timecode: false, rulers: false, source_rulers: false, own_guides: true, source_own_guides: false }
+        Overlays { safe: false, guides: false, source_safe: false, source_guides: false, false_color: false, peaking: false, zebra: false, gamut: false, limits: false, controls: true, data: false, annotations: true, seen: true, timecode: false, rulers: false, source_rulers: false, own_guides: true, source_own_guides: false }
     }
 }
 impl Overlays {
@@ -375,6 +377,10 @@ pub struct Session {
     /// What was selected before that, where that was something; what is selected now, and by which change of it.
     pub sel_before: Vec<Obj>,
     sel_now: (u64, Vec<Obj>),
+    /// The photos that were chosen when something of the library was: it is for them, and they stay chosen.
+    photos: Vec<Id>,
+    /// The photo in the viewer, and the choice, the project and the moment that it was looked for with.
+    photo: (Id, u64, u64, Time),
     /// Parts inside the target: nodes, effects, windows, keyframes, points, parameter (G-07).
     pub sub: Selection<Obj>,
     /// False: the single selected clip is current and follows the playhead; true: held (G-03, G-04).
@@ -532,6 +538,8 @@ impl Session {
             aside: None,
             sel: Selection::with_kind(Obj::kind_key),
             sel_before: vec![],
+            photos: vec![],
+            photo: Default::default(),
             sel_now: (0, vec![]),
             sub: Selection::with_kind(Obj::kind_key),
             held: false,
@@ -633,10 +641,35 @@ impl Session {
         self.note_selection();
         self.adopt_nodes();
         self.follow_playhead();
+        self.photo_in_sight();
         self.marks_begin();
         self.refresh_source();
         if let Some((k, n)) = self.sub.lead.as_ref().or_else(|| self.sub.iter().last()).and_then(|o| self.node_of(o)) {
             self.nodes.insert(k, n);
+        }
+    }
+    /// The photos that were chosen before something of the library was, which is for them.
+    pub fn photos_before(&self) -> &[Id] {
+        if self.sel.is_empty() || !self.library_only() || !self.seq().is_some_and(|q| q.album) { &[] } else { &self.photos }
+    }
+    /// What is chosen of an album is in the viewer, also when photos came in before it.
+    fn photo_in_sight(&mut self) {
+        let key = (self.sel.rev(), self.f.rev, self.f.t);
+        if self.page != Page::Photo || self.f.playing || self.dragging() || (self.photo.1, self.photo.2, self.photo.3) == key || !self.seq().is_some_and(|q| q.album) {
+            return;
+        }
+        let now = self.clip_under_playhead().map_or(0, |c| c.id);
+        let chosen = self.ids(Kind::Clip);
+        let good = |c: Id| (chosen.is_empty() || chosen.contains(&c)) && self.clip_ref(c).is_some();
+        let lead = if let Some(Obj::Clip(c)) = self.sel.lead { c } else { 0 };
+        let last = chosen.last().copied().unwrap_or(0);
+        // (neither the choice nor the playhead is another one: the photos lie elsewhere now)
+        let was = self.photo.0;
+        let order = if (self.photo.1, self.photo.3) == (key.0, key.2) { [was, now, lead, last] } else { [now, was, lead, last] };
+        let to = order.into_iter().find(|c| good(*c)).unwrap_or(now);
+        self.photo = (to, key.0, key.1, key.2);
+        if to != now {
+            self.look_at(to)
         }
     }
     /// Keeps what was selected before.
@@ -645,6 +678,9 @@ impl Session {
             return;
         }
         let was = std::mem::replace(&mut self.sel_now, (self.sel.rev(), self.sel.to_vec())).1;
+        if self.sel.is_empty() || !self.library_only() {
+            self.photos = if self.seq().is_some_and(|q| q.album) { self.ids(Kind::Clip) } else { vec![] }
+        }
         if !was.is_empty() && was != self.sel_now.1 {
             self.sel_before = was;
         }
@@ -932,7 +968,8 @@ impl Session {
     /// Topmost enabled visible clip under the playhead.
     pub fn clip_under_playhead(&self) -> Option<ClipRef> {
         let s = self.seq()?;
-        s.video.iter().rev().filter(|tr| !tr.muted).find_map(|tr| tr.at(self.f.t).map(|x| x.1.clone()).filter(|c| c.enabled))
+        // (a photo that was rejected is looked at too)
+        s.video.iter().rev().filter(|tr| !tr.muted).find_map(|tr| tr.at(self.f.t).map(|x| x.1.clone()).filter(|c| c.enabled || s.album))
     }
     /// A clip of the timeline and the kind of its track, without searching all tracks.
     pub fn find_clip(&self, id: Id) -> Option<(TrackKind, ClipRef)> {
@@ -1023,7 +1060,13 @@ impl Session {
                 }
             }
         }
-        if v.is_empty() && self.library_only() { self.clip_under_playhead().into_iter().collect() } else { v }
+        if v.is_empty() && self.library_only() {
+            v = self.photos_before().iter().filter_map(|i| self.clip_ref(*i)).cloned().collect();
+            if v.is_empty() {
+                v.extend(self.clip_under_playhead())
+            }
+        }
+        v
     }
     /// Those of `target_clips` that show pictures.
     pub fn target_video(&self) -> Vec<ClipRef> {
@@ -1037,8 +1080,14 @@ impl Session {
     pub fn library_only(&self) -> bool {
         self.sel.iter().all(|o| matches!(o.kind(), Kind::Lut | Kind::Still | Kind::Preset))
     }
-    /// The one clip that clip-level panels show: of `target_clips` the lead of the selection.
+    /// The one clip that clip-level panels show: of `target_clips` the lead of the selection; of several photos the one in the viewer, whichever was pressed last.
     pub fn target_clip(&self) -> Option<ClipRef> {
+        if self.sel.len() > 1
+            && self.seq().is_some_and(|q| q.album)
+            && let Some(c) = self.clip_under_playhead().filter(|c| self.sel.contains(&Obj::Clip(c.id)))
+        {
+            return Some(c);
+        }
         match self.sel.lead.as_ref().filter(|o| self.sel.contains(o)).or(self.sel.iter().last()) {
             Some(Obj::Clip(i) | Obj::Transition(i, _) | Obj::Cut(i, _)) => self.clip_ref(*i).cloned(),
             _ if self.library_only() => self.clip_under_playhead(),
@@ -1058,7 +1107,8 @@ impl Session {
     }
     /// What object verbs act on: the deepest selected things; empty when nothing is selected (G-07).
     pub fn subjects(&self) -> Vec<Obj> {
-        if !self.sub.is_empty() { self.sub.to_vec() } else { self.sel.to_vec() }
+        // (with all of a photo chosen for what is changed, keys and menus mean the photo)
+        if !self.sub.is_empty() && !crate::photo_parts::is_whole(self) { self.sub.to_vec() } else { self.sel.to_vec() }
     }
     /// From the target to the subject.
     pub fn path(&self) -> Vec<Obj> {
@@ -1209,6 +1259,11 @@ impl Session {
     }
     /// The node that the color tools act on: (clip, node id; 0 when the clip has no grade yet).
     pub fn target_node(&self) -> Option<(Id, Id)> {
+        let (k, n) = self.chosen_node()?;
+        // (a colour of a photo is one of its values: what is beside it is of the whole photo)
+        Some((k, if crate::photo_point::here(self, k, n) { crate::photo_point::beside(self, k, n).unwrap_or(0) } else { n }))
+    }
+    fn chosen_node(&self) -> Option<(Id, Id)> {
         if !self.pin.is_empty() {
             return self.pinned().first().and_then(|o| if let Obj::Node(k, n) = o { Some((*k, *n)) } else { None });
         }
@@ -1262,13 +1317,16 @@ impl Session {
         self.pruned = seq.clone();
         let clip = |id: &Id| seq.as_ref().and_then(|s| s.clip(*id));
         let node = |c: &Id, n: &Id| crate::desk::target::grade_with(&p, seq.as_deref(), *c, *n).is_some();
+        // (a search may find photos of several albums)
+        let album = |i: &Id| seq.as_ref().is_some_and(|q| q.album) && p.sequences.values().any(|q| q.album && q.clip(*i).is_some());
         let ok = |o: &Obj| match o {
             Obj::Media(i) => p.media.contains_key(i),
             Obj::Bin(i) => *i == 0 || crate::browser::catalog::smart::is(*i) || p.bins.iter().any(|b| b.id == *i),
             Obj::Timeline(i) => p.sequences.contains_key(i),
             Obj::Track(i) => seq.as_ref().is_some_and(|s| s.track(*i).is_some()),
-            Obj::Clip(i) if large => index.at.contains_key(i),
-            Obj::Clip(i) | Obj::Cut(i, _) => clip(i).is_some(),
+            Obj::Clip(i) if large => index.at.contains_key(i) || album(i),
+            Obj::Clip(i) => clip(i).is_some() || album(i),
+            Obj::Cut(i, _) => clip(i).is_some(),
             Obj::Transition(i, e) => clip(i).is_some_and(|c| if *e == Edge::Head { c.head.is_some() } else { c.tail.is_some() }),
             Obj::Node(c, n) | Obj::Window(c, n, _) => *c == 0 || *n == 0 && (clip(c).is_some() || seq.as_ref().is_some_and(|s| s.id == *c)) || node(c, n),
             Obj::CompNode(c, n) => p.comp(*c).is_some_and(|c| c.find(*n).is_some()),
@@ -1338,10 +1396,17 @@ impl Session {
             return;
         }
         self.last_t = self.f.t;
-        if self.held || !self.prefs.timeline_selection || self.sel.iter().next().is_some_and(|o| o.kind() != Kind::Clip) {
+        let Some(s) = self.f.seq.clone() else { return };
+        if s.album {
+            // (the photo that is gone to is chosen, unless it is one of several that are)
+            if self.clip_under_playhead().is_some_and(|c| self.sel.contains(&Obj::Clip(c.id))) {
+                return;
+            }
+            self.held = false
+        }
+        if self.held || !self.prefs.timeline_selection && !s.album || self.sel.iter().next().is_some_and(|o| o.kind() != Kind::Clip) {
             return;
         }
-        let Some(s) = self.f.seq.clone() else { return };
         let first = self.sel.iter().find_map(|o| if let Obj::Clip(i) = o { Some(*i) } else { None });
         let track = first.and_then(|i| self.track_of(i)).map(|(t, c)| (t.id, c.clone()));
         if let Some((_, c)) = &track {
@@ -1370,6 +1435,10 @@ impl Session {
         if self.source.media != media || self.app.engine.source.program().is_none() {
             self.put_source(&m, media);
             self.source.file = None;
+            // what is looked for in the pool is where it is seen
+            if let Some(t) = self.media.sought.first(&m) {
+                self.app.engine.source.seek(t, false)
+            }
         }
     }
     /// Show a file that is not in the project (it is looked at before it is imported).
@@ -1589,6 +1658,10 @@ impl Session {
             let key = if x["sound"] == true { "edit.left_silent" } else { "edit.left_black" };
             let t = pn_ui::i18n::trf(key, &[("name", x["name"].as_str().unwrap_or("")), ("n", &n("empty_f")), ("all", &n("of_f"))]);
             self.toast(ui, Toast::new(ToastKind::Warn, t));
+        }
+        // what was copied in 0.4 holds nothing of what 0.4 does not know (I-5)
+        if o.json["warnings"].as_array().is_some_and(|w| w.iter().any(|x| x == pn_commands::value::OF_04)) {
+            self.toast(ui, Toast::new(ToastKind::Info, pn_ui::i18n::tr("edit.of_04").text));
         }
         // what could not follow the size of a frame
         if let Some(t) = crate::size::told(&self.app.engine.doc.snapshot(), &o.json) {
@@ -2072,6 +2145,7 @@ impl Session {
     }
     /// Another timeline is looked at, as it was left when it was before: no step, nothing to save. What plays stops.
     pub fn take_up(&mut self, seq: Id, was: Option<Aside>) -> Result<()> {
+        // (0: none)
         self.app.engine.doc.look(seq)?;
         let was = was.filter(|a| a.seq == seq);
         let t = was.as_ref().map_or(Time::ZERO, |a| a.t);

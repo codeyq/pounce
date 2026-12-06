@@ -25,6 +25,8 @@ pub(crate) enum Work {
     Matte(crate::fx::spatial::Finesse),
     /// Gaussian blur of a finished key (timeline px). Single channel.
     KeyBlur(f32),
+    /// The picture with the brightness (first) and the colour (second) that are around each place, up to its edges: what highlights, shadows and the colour mixer go by.
+    Around(bool, bool),
     Fx(Effect),
     /// The picture of a node, or (true) its key, where its sizing takes it. The picture has what it covers of the frame in its alpha.
     Size(crate::sizing::Sizing, bool),

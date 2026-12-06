@@ -155,16 +155,42 @@ pub fn part(p: &ProjectRef, seq: &SequenceRef, owner: Id, t: Time, node: Id, val
     out.project = q;
     Some(out)
 }
+thread_local! {
+    static ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// What is looked at in there is looked at once: the pictures of a thousand photos would drive those out of the memory that somebody is looking at.
+pub(crate) fn once<R>(f: impl FnOnce() -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            ONCE.set(self.0)
+        }
+    }
+    let _back = Back(ONCE.replace(true));
+    f()
+}
 impl Part {
     pub fn opts(&self, w: u32, h: u32) -> RenderOpts {
         RenderOpts { only: self.only, hide_subtitles: true, quality: Quality::Normal, ..RenderOpts::new(w, h) }
     }
     /// Pixels of the result (blocking; background threads only).
     pub fn pixels(&self, e: &Engine, w: u32, h: u32) -> Result<Vec<[f32; 3]>> {
-        let plan = Plan::build(&self.project, &self.seq, self.seq.rate.snap_down(self.t), &self.opts(w, h));
-        let p = e.picture(&plan)?;
+        let p = self.looked_at(e, w, h, |plan| e.picture(plan))?;
         p.whole()?;
         Ok(p.image.px.iter().map(|p| [p[0], p[1], p[2]]).collect())
+    }
+    /// The same for who needs some rows at a time: the number of the first one, and their pixels.
+    pub fn rows(&self, e: &Engine, w: u32, h: u32, take: &mut dyn FnMut(usize, &[[f32; 4]])) -> Result<()> {
+        let (info, lacks) = self.looked_at(e, w, h, |plan| e.picture_rows(plan, pn_gpu::fmt::RGBA16F, [0, 0, w, h], take))?;
+        ensure!(lacks.is_empty(), "{}", lacks[0].text);
+        pn_engine::drawn(&info)
+    }
+    fn looked_at<R>(&self, e: &Engine, w: u32, h: u32, f: impl FnOnce(&Plan) -> Result<R>) -> Result<R> {
+        let plan = Plan::build(&self.project, &self.seq, self.seq.rate.snap_down(self.t), &self.opts(w, h));
+        let new: Vec<_> = plan.needs.iter().filter(|n| ONCE.get() && !e.frames.at_hand(n)).collect();
+        let r = f(&plan);
+        new.into_iter().for_each(|n| e.frames.forget(n));
+        r
     }
 }
 /// Largest even size of the timeline's shape inside `w`×`h`.

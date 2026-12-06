@@ -7,6 +7,7 @@ use pn_base::{Context, Result, bail, ensure};
 use std::ffi::{CStr, c_void};
 use std::mem::size_of;
 use std::ptr::{NonNull, null, null_mut};
+use std::sync::atomic::AtomicBool;
 
 unsafe extern "C" {
     safe fn _exit(code: i32) -> !;
@@ -252,10 +253,22 @@ pub struct Unit {
     max: usize,
     time: f64,
     out: [Vec<f32>; 2],
+    /// It has a second input; that input is told where its sound is.
+    second: bool,
+    listens: bool,
 }
 struct Feed {
     ch: [*const f32; 2],
+    /// What the second input hears; null: nothing.
+    key: [*const f32; 2],
     n: usize,
+    /// It said that its latency is another one now.
+    moves: AtomicBool,
+}
+/// The unit has another latency.
+unsafe extern "C-unwind" fn later(data: NonNull<c_void>, _: AudioUnit, _: u32, _: u32, _: u32) {
+    // SAFETY: `data` is the Feed of that unit, which outlives it.
+    unsafe { data.cast::<Feed>().as_ref() }.moves.store(true, std::sync::atomic::Ordering::Release)
 }
 // SAFETY: the unit is used by one thread at a time; the pointers in `feed` are only valid (and only read) during `process`.
 unsafe impl Send for Unit {}
@@ -264,7 +277,7 @@ unsafe extern "C-unwind" fn input(
     data: NonNull<c_void>,
     _: NonNull<AudioUnitRenderActionFlags>,
     _: NonNull<AudioTimeStamp>,
-    _: u32,
+    bus: u32,
     frames: u32,
     list: *mut AudioBufferList,
 ) -> i32 {
@@ -275,7 +288,14 @@ unsafe extern "C-unwind" fn input(
         let n = frames as usize;
         let bufs = std::slice::from_raw_parts_mut(list.mBuffers.as_mut_ptr(), list.mNumberBuffers as usize);
         for (k, b) in bufs.iter_mut().enumerate() {
-            let src = f.ch[k.min(1)];
+            let src = if bus == 0 { f.ch[k.min(1)] } else { f.key[k.min(1)] };
+            if bus > 0 && src.is_null() {
+                // (nothing there; a buffer that it did not bring stays empty)
+                if !b.mData.is_null() {
+                    std::ptr::write_bytes(b.mData.cast::<u8>(), 0, b.mDataByteSize as usize);
+                }
+                continue;
+            }
             if src.is_null() || n > f.n {
                 return -1;
             }
@@ -335,7 +355,9 @@ impl Unit {
     }
     pub fn open(id: &str, rate: f64, max: usize) -> Result<Unit> {
         let unit = instance(id)?;
-        let mut u = Unit { unit, feed: Box::new(Feed { ch: [null(); 2], n: 0 }), max, time: 0.0, out: [vec![0.0; max + crate::au::wire::MARGIN], vec![0.0; max + crate::au::wire::MARGIN]] };
+        let feed = Box::new(Feed { ch: [null(); 2], key: [null(); 2], n: 0, moves: AtomicBool::new(false) });
+        let out = std::array::from_fn(|_| vec![0.0; max + crate::au::wire::MARGIN]);
+        let mut u = Unit { unit, feed, max, time: 0.0, out, second: false, listens: false };
         let fmt = AudioStreamBasicDescription {
             mSampleRate: rate,
             mFormatID: kAudioFormatLinearPCM,
@@ -351,27 +373,48 @@ impl Unit {
         for scope in [kAudioUnitScope_Input, kAudioUnitScope_Output] {
             u.put(kAudioUnitProperty_StreamFormat, scope, (&raw const fmt).cast(), size).context("the Audio Unit has no stereo at this sample rate")?;
         }
+        // a side chain in stereo too; one that will not have it goes without
+        let inputs = u.in_scope::<u32>(kAudioUnitProperty_ElementCount, kAudioUnitScope_Input).unwrap_or(1);
+        u.second = inputs > 1 && u.put_at(kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 1, (&raw const fmt).cast(), size).is_ok();
         let n = max as u32;
         u.put(kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, (&raw const n).cast(), 4)?;
         let data: *mut Feed = &mut *u.feed;
         let cb = AURenderCallbackStruct { inputProc: Some(input), inputProcRefCon: data.cast() };
         u.put(kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, (&raw const cb).cast(), size_of::<AURenderCallbackStruct>())?;
-        // SAFETY: an open unit.
-        ok(unsafe { AudioUnitInitialize(u.unit) }, "initialising the Audio Unit")?;
+        // SAFETY: an open unit; the listener's data is the Feed, which is dropped after the unit.
+        unsafe {
+            AudioUnitAddPropertyListener(u.unit, kAudioUnitProperty_Latency, Some(later), data.cast());
+            ok(AudioUnitInitialize(u.unit), "initialising the Audio Unit")?
+        };
         Ok(u)
     }
+    /// It has an input for the sound of another track.
+    pub fn keyed(&self) -> bool {
+        self.second
+    }
+    /// It said since it was asked last that its latency is another one now.
+    pub fn moves(&self) -> bool {
+        self.feed.moves.load(std::sync::atomic::Ordering::Acquire)
+    }
     fn put(&self, id: u32, scope: u32, p: *const c_void, n: usize) -> Result<()> {
+        self.put_at(id, scope, 0, p, n)
+    }
+    fn put_at(&self, id: u32, scope: u32, element: u32, p: *const c_void, n: usize) -> Result<()> {
         // SAFETY: callers pass a value of the property's type with its size.
-        ok(unsafe { AudioUnitSetProperty(self.unit, id, scope, 0, p, n as u32) }, &format!("setting property {id}"))
+        ok(unsafe { AudioUnitSetProperty(self.unit, id, scope, element, p, n as u32) }, &format!("setting property {id}"))
     }
     fn number<T: Copy + Default>(&self, id: u32) -> Option<T> {
+        self.in_scope(id, kAudioUnitScope_Global)
+    }
+    fn in_scope<T: Copy + Default>(&self, id: u32, scope: u32) -> Option<T> {
         let (mut v, mut n) = (T::default(), size_of::<T>() as u32);
         // SAFETY: room for `n` bytes of a plain value.
-        let r = unsafe { AudioUnitGetProperty(self.unit, id, kAudioUnitScope_Global, 0, NonNull::from(&mut v).cast(), NonNull::from(&mut n)) };
+        let r = unsafe { AudioUnitGetProperty(self.unit, id, scope, 0, NonNull::from(&mut v).cast(), NonNull::from(&mut n)) };
         (r == 0 && n as usize == size_of::<T>()).then_some(v)
     }
     /// Seconds by which its output is late.
     pub fn latency(&self) -> f64 {
+        self.feed.moves.store(false, std::sync::atomic::Ordering::Release);
         self.number::<f64>(kAudioUnitProperty_Latency).filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 20.0)
     }
     /// Seconds it goes on sounding.
@@ -423,8 +466,20 @@ impl Unit {
     }
     /// Replaces one stereo block (at most `max` frames).
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) -> Result<()> {
+        self.process_keyed(l, r, None)
+    }
+    /// With what its second input hears.
+    pub fn process_keyed(&mut self, l: &mut [f32], r: &mut [f32], key: crate::au::wire::Key) -> Result<()> {
         let n = l.len();
-        ensure!(n == r.len() && n <= self.max && n > 0, "bad block size {n}");
+        ensure!(n == r.len() && n <= self.max && n > 0 && key.is_none_or(|k| k.iter().all(|k| k.len() == n)), "bad block size {n}");
+        if key.is_some() && self.second && !self.listens {
+            // (one that nobody is to be heard in is not connected: the unit hears itself then)
+            let data: *mut Feed = &mut *self.feed;
+            let cb = AURenderCallbackStruct { inputProc: Some(input), inputProcRefCon: data.cast() };
+            self.put_at(kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 1, (&raw const cb).cast(), size_of::<AURenderCallbackStruct>())?;
+            self.listens = true;
+        }
+        self.feed.key = key.map_or([null(); 2], |k| k.map(|k| k.as_ptr()));
         self.feed.ch = [l.as_ptr(), r.as_ptr()];
         self.feed.n = n;
         #[repr(C)]
@@ -444,6 +499,7 @@ impl Unit {
             AudioUnitRender(self.unit, &mut flags, NonNull::from(&mut ts), 0, n as u32, NonNull::from(&mut list).cast())
         };
         self.feed.ch = [null(); 2];
+        self.feed.key = [null(); 2];
         self.time += n as f64;
         ok(res, "rendering")?;
         // SAFETY: the unit may have pointed the buffers at its own memory, which is valid until the next call.
@@ -462,6 +518,42 @@ impl Drop for Unit {
         unsafe {
             AudioUnitUninitialize(self.unit);
             AudioComponentInstanceDispose(self.unit);
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// None of the effects of the system has a second input (macOS 27.2); its mixer does: what is given to that is heard, and nothing where nothing is.
+    #[test]
+    fn a_second_input_is_heard() {
+        let mut u = Unit::open("aumx:mcmx:appl", 48000.0, 512).unwrap();
+        assert!(u.keyed());
+        // (it begins with its faders down)
+        for (scope, bus) in [(kAudioUnitScope_Input, 0), (kAudioUnitScope_Input, 1), (kAudioUnitScope_Output, 0)] {
+            // SAFETY: an initialised unit.
+            unsafe { AudioUnitSetParameter(u.unit, kMultiChannelMixerParam_Volume, scope, bus, 1.0, 0) };
+        }
+        assert!(!Unit::open("aufx:dcmp:appl", 48000.0, 512).unwrap().keyed());
+        let x: Vec<f32> = (0..512).map(|i| (i as f32 * 0.05).sin() * 0.25).collect();
+        let k: [Vec<f32>; 2] = [0.11f32, 0.07].map(|f| (0..512).map(|i| (i as f32 * f).cos() * 0.125).collect());
+        let mut go = |key: crate::au::wire::Key| {
+            let (mut l, mut r) = (x.clone(), x.clone());
+            for _ in 0..4 {
+                (l, r) = (x.clone(), x.clone());
+                u.process_keyed(&mut l, &mut r, key).unwrap();
+            }
+            [l, r]
+        };
+        for y in go(None) {
+            assert!(y.iter().zip(&x).all(|(y, x)| (y - x).abs() < 1e-6));
+        }
+        for (y, k) in go(Some([&k[0], &k[1]])).iter().zip(&k) {
+            assert!(y.iter().zip(&x).zip(k).all(|((y, x), k)| (y - x - k).abs() < 1e-6));
+        }
+        // (it stays connected, and hears silence)
+        for y in go(None) {
+            assert!(y.iter().zip(&x).all(|(y, x)| (y - x).abs() < 1e-6));
         }
     }
 }

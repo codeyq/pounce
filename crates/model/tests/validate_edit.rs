@@ -3,7 +3,7 @@ mod common;
 use common::*;
 use pn_base::*;
 use pn_model::edit::*;
-use pn_model::validate::{validate, validate_edit};
+use pn_model::validate::{self, validate, validate_edit};
 use pn_model::*;
 use std::sync::Arc;
 
@@ -130,4 +130,88 @@ fn sound_edits_are_proven_without_the_full_check() {
     let mut a = p.clone();
     Arc::make_mut(&mut a.track_mut(main, v).unwrap().clips[4]).name = "x".into();
     assert!(pn_model::validate::surely_sound(&p, &a));
+}
+/// The numbers of an edit after an undo lie behind all that were given (a lane): they are new, and the edit is looked at for what it changed, not the whole film. One
+/// that takes a number which somebody has is found all the same.
+#[test]
+fn an_edit_after_an_undo_is_proven_by_what_it_changes() {
+    let d = Document::new(world());
+    let main = d.snapshot().active_sequence;
+    let cut = |p: &mut Project| -> Result<Id> {
+        let c = p.sequences[&main].video[0].clips[2].clone();
+        let (id, at) = (p.new_id(), c.start + c.dur / 2);
+        let t = p.sequences[&main].video[0].id;
+        let l = &mut p.track_mut(main, t)?.clips;
+        let mut b = Clip { id, start: at, dur: c.end() - at, src_in: c.src_in + (at - c.start), link: 0, markers: vec![], ..Clip::clone(&c) };
+        (b.head, b.grade) = (None, None);
+        Arc::make_mut(&mut l[2]).dur = at - c.start;
+        l.insert(3, Arc::new(b));
+        Ok(id)
+    };
+    let proven = |undone: bool| {
+        d.edit("cut", "", |p| {
+            let b = p.clone();
+            let id = cut(p)?;
+            assert_eq!(validate(p), Vec::<String>::new());
+            assert!(validate::surely_sound(&b, p), "undone: {undone}");
+            // the second cut of the same edit
+            let b = p.clone();
+            let more = cut(p)?;
+            assert!(more > id && validate::surely_sound(&b, p));
+            // a number that the first one has, and one that nobody has given
+            for wrong in [id, p.next_id, p.sequences[&main].audio[0].clips[2].id] {
+                let mut q = p.clone();
+                let t = q.sequences[&main].video[0].id;
+                Arc::make_mut(&mut q.track_mut(main, t)?.clips[3]).id = wrong;
+                assert!(!validate::surely_sound(&b, &q), "{wrong}");
+            }
+            Ok(())
+        })
+        .unwrap()
+    };
+    proven(false);
+    d.undo();
+    proven(true);
+    proven(true);
+}
+/// What the first edit after an undo costs in a film of 10,000 clips: everything is looked at, as it was before, and what was changed, as it is.
+#[test]
+#[ignore = "measures; --release, the load beside the numbers"]
+fn an_edit_after_an_undo_in_a_large_film() {
+    let (mut p, r) = (Project::default(), FrameRate::new(25, 1));
+    for _ in 0..100 {
+        let clips = (0..100).map(|i| Arc::new(Clip { id: p.new_id(), kind: ClipKind::Generator, generator: "solid".into(), start: r.from_frame(50 * i), dur: r.from_frame(50), ..Default::default() })).collect();
+        let t = Track { id: p.new_id(), clips, ..Default::default() };
+        p.add_sequence(Sequence { rate: r, width: 1920, height: 1080, video: vec![Arc::new(t)], ..Default::default() });
+    }
+    let s = *p.sequences.keys().next().unwrap();
+    let d = Document::new(p);
+    let mark = |p: &mut Project| -> Result<()> {
+        let id = p.new_id();
+        p.seq_mut(s)?.markers.push(Marker { id, ..Default::default() });
+        Ok(())
+    };
+    d.edit("mark", "", mark).unwrap();
+    d.undo();
+    d.edit("mark", "", |p| {
+        let b = p.clone();
+        mark(p)?;
+        assert!(validate::surely_sound(&b, p));
+        let (mut whole, mut changed) = (vec![], vec![]);
+        for _ in 0..200 {
+            let t = std::time::Instant::now();
+            std::hint::black_box(validate(p));
+            whole.push(t.elapsed().as_secs_f64() * 1e3);
+            let t = std::time::Instant::now();
+            std::hint::black_box(validate::surely_sound(&b, p));
+            changed.push(t.elapsed().as_secs_f64() * 1e3);
+        }
+        let mid = |v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        println!("the whole film: {:.3} ms; what was changed: {:.3} ms", mid(&mut whole), mid(&mut changed));
+        Ok(())
+    })
+    .unwrap();
 }

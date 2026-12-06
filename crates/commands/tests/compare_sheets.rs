@@ -40,7 +40,7 @@ impl Rig {
             r.clips.push(o["video"][0].as_str().unwrap().to_string());
         }
         r.set(1, json!({"exposure": 1.0}));
-        r.set(3, json!({"saturation": 0.0}));
+        r.set(3, json!({"saturation": -100}));
         r
     }
     fn out(&self, tool: &str, a: Value) -> Out {
@@ -265,7 +265,7 @@ fn versions_are_rendered_by_their_name() {
     r.ok("grade_version", json!({"op": "select", "clips": [r.clips[1]], "index": 0}));
     r.ok("grade_version", json!({"op": "share", "clips": [r.clips[3]], "name": "Night"}));
     r.ok("grade_version", json!({"op": "add", "clips": [r.clips[3]], "name": "own"}));
-    r.set(3, json!({"saturation": 1.0}));
+    r.set(3, json!({"saturation": 0}));
     let g = r.ok("grade_group", json!({"op": "add", "clips": [r.clips[2]], "name": "G"}))["group"].as_str().unwrap().to_string();
     let n = r.ok("grade_group", json!({"op": "grade", "group": g, "side": "after"}))["nodes"][0].as_str().unwrap().to_string();
     r.ok("grade_version", json!({"op": "add", "clip": g, "name": "Night"}));

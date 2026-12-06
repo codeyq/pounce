@@ -77,7 +77,7 @@ pub fn open(path: &Path) -> Result<Opened> {
     }
     let duration = tracks.iter().map(|t| t.start + t.duration).max().unwrap_or_default();
     let mut c = Container { format: file_ext(&path.to_string_lossy()), reader: r, tracks, meta: BTreeMap::new(), duration, blobs: vec![] };
-    c.meta.insert("reader".into(), "AVFoundation".into());
+    c.meta.insert("reader".into(), extension(path).map_or("AVFoundation".into(), |n| format!("{n} (a media extension)")));
     Ok(Opened { c, data: vec![data] })
 }
 fn track(id: u32, s: Saved, zero: i64, at: &mut u64) -> Track {
@@ -157,7 +157,26 @@ fn leads(s: &[Sample]) -> Option<u32> {
     }
     None
 }
+#[link(name = "MediaToolbox", kind = "framework")]
+unsafe extern "C" {
+    /// The readers of professional formats, and those that media extensions bring (MediaToolbox, MTProfessionalVideoWorkflow.h).
+    fn MTRegisterProfessionalVideoWorkflowFormatReaders();
+}
+/// What reads files that Pounce does not: the system, and the media extensions that somebody installed.
+pub fn register_readers() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: documented to be callable any time, once per process.
+    ONCE.call_once(|| unsafe { MTRegisterProfessionalVideoWorkflowFormatReaders() });
+}
+/// The media extension that reads a file, if one does (AVURLAsset.mediaExtensionProperties, macOS 15).
+fn extension(path: &Path) -> Option<String> {
+    register_readers();
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
+    // SAFETY: plain object construction and getters.
+    pn_gpu::autorelease(|| unsafe { AVURLAsset::URLAssetWithURL_options(&url, None).mediaExtensionProperties().map(|p| p.extensionName().to_string()) })
+}
 fn copy(path: &Path, w: &mut dyn Write) -> Result<()> {
+    register_readers();
     let _p = perf::scope("media.avfoundation_copy");
     let text = path.to_str().context("path is not UTF-8")?;
     let url = NSURL::fileURLWithPath(&NSString::from_str(text));

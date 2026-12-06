@@ -332,6 +332,30 @@ fn the_picture_on_the_whole_display_and_back() {
     r.run("key escape");
     assert_eq!(r.keys().len(), 2);
 }
+/// The Mac is about to sleep, and wakes: playing stops, and what is rendered waits until it is awake. (What the engine does then is in commands b_faults.)
+#[test]
+fn the_window_hears_of_sleep() {
+    use pn_engine::export::{ExportSettings, Kind};
+    use pn_ui::shell::{App as Host, AppEvent};
+    let mut r = Rig::new(two(), "rec709-g24");
+    let e = r.sh.s.app.engine.clone();
+    let mut say = |x: AppEvent| {
+        let Rig { sh, h, .. } = &mut r;
+        Host::event(sh, x, &mut h.ui)
+    };
+    e.playback.play(1.0);
+    say(AppEvent::WillSleep);
+    assert!(!e.playback.is_playing());
+    let dir = std::env::temp_dir().join(format!("pn-asleep-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let set = ExportSettings { kind: Kind::ImageSequence, image_format: pn_media::ImageFormat::Png8, width: 64, height: 0, audio: pn_media::AudioCodec::None, ..Default::default() };
+    let id = e.exporter.add(e.project().active_sequence, &dir.join("f.png").to_string_lossy(), set, Some((Time::ZERO, R.from_frame(3)))).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(e.exporter.status(id).unwrap().state, JobState::Queued, "nothing begins while the Mac sleeps");
+    say(AppEvent::Woke);
+    assert_eq!(e.exporter.wait(id, Duration::from_secs(30)).unwrap().state, JobState::Done);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
 /// What the system tells about volumes and the application reaches the files.
 #[test]
 fn volumes_and_the_background_let_go_of_files() {
@@ -848,4 +872,56 @@ fn a_reference_mode_is_known_and_kept_to() {
     r.h.platform().displays[0].now = 9.0;
     r.settle();
     assert_eq!(r.sh.s.win.displays, was);
+}
+/// play-clean-feed: a display that shows the picture goes at a multiple of the timeline's rate when its menu says so, and as it was when the picture ends, another
+/// project comes, or nobody wants it any more. (The stand-in of the platform notes it: no display of this Mac is changed.)
+#[test]
+fn the_rate_of_a_display_matches_the_timeline() {
+    use pn_ui::core::rate_for;
+    // every frame equally long: what there is of multiples, the nearest to the rate that the display has
+    let tv = [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0, 119.88, 120.0];
+    for (now, fps, want) in [
+        (60.0, 25.0, Some(50.0)),
+        (60.0, 24.0, Some(24.0)),
+        (60.0, 30000.0 / 1001.0, Some(59.94)),
+        (60.0, 24000.0 / 1001.0, Some(23.976)),
+        (119.0, 24.0, Some(120.0)),
+        (60.0, 30.0, None),
+        (50.0, 25.0, None),
+        (60.0, 48.0, None),
+    ] {
+        assert_eq!(rate_for(now, &tv, fps), want, "{fps} at {now}");
+    }
+    // only the round rates: nearly a multiple is better than none
+    assert_eq!(rate_for(50.0, &[50.0, 60.0], 30000.0 / 1001.0), Some(60.0));
+    assert_eq!(rate_for(60.0, &[60.0], 25.0), None);
+
+    let mut r = Rig::new(two(), "rec709-g24");
+    r.run("command viewer.feed");
+    r.ready();
+    let said = |r: &mut Rig| -> Vec<String> { r.h.platform().log.iter().filter(|l| l.starts_with("rate ")).cloned().collect() };
+    assert!(said(&mut r).is_empty(), "as it is set");
+    r.run("rclick top/window.second");
+    let item = r.h.tree().nodes.iter().find(|n| n.label.contains("Refresh rate of Display 2")).map(|n| n.path.clone()).unwrap_or_else(|| panic!("{}", r.h.dump()));
+    r.run(&format!("click {item}"));
+    r.settle();
+    let fps = r.sh.s.seq().unwrap().rate.fps();
+    assert_eq!(said(&mut r), [format!("rate 2 {}", (fps * 1000.0).round() as i64)]);
+    // a timeline of another rate
+    let id = r.sh.s.seq().unwrap().id;
+    r.sh.s.app.engine.doc.edit("rate", "", |p| { p.seq_mut(id)?.rate = FrameRate::new(50, 1); Ok(()) }).unwrap();
+    r.settle();
+    assert_eq!(said(&mut r).last().unwrap(), "rate 2 50000");
+    // the picture ends
+    r.run("command viewer.feed");
+    r.settle();
+    assert_eq!(said(&mut r).last().unwrap(), "rate 2 as it was");
+    let n = said(&mut r).len();
+    r.run("command viewer.feed");
+    r.settle();
+    r.prefs(serde_json::json!({"op": "set", "values": {"monitor_rate": {"Display 2": "keep"}}})).unwrap();
+    r.settle();
+    assert_eq!(said(&mut r)[n..], ["rate 2 50000", "rate 2 as it was"]);
+    let o = r.prefs(serde_json::json!({"op": "get", "keys": ["monitor_rate"]})).unwrap();
+    assert_eq!(o["settings"][0]["displays"][0]["rate"], "keep", "{o}");
 }

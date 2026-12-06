@@ -528,7 +528,8 @@ fn key_verb(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
             let defs: Vec<(String, Value)> = keys
                 .iter()
                 .map(|k| {
-                    let d = s.param_at(&k.addr).and_then(|(o, t, id)| s.table_ref(&o, t).and_then(|r| r.schema.def(&id))).map(|d| pn_model::params::value_json(d, &d.def)).unwrap_or(Value::Null);
+                    // (the default as commands speak it, G-52a)
+                    let d = s.param_at(&k.addr).and_then(|(o, t, id)| s.table_ref(&o, t).and_then(|r| r.schema.def(&id))).map(|d| pn_model::spoken::show_json(pn_model::spoken::of_def(d), &pn_model::params::value_json(d, &d.def))).unwrap_or(Value::Null);
                     (k.addr.clone(), d)
                 })
                 .collect();

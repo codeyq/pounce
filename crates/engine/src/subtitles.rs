@@ -2,10 +2,11 @@
 use crate::export::ExportSettings;
 use pn_base::output::Taken;
 use pn_base::*;
-use pn_interchange::{ExportOptions, Format, subtitle};
+use pn_interchange::{Clock, ExportOptions, Format, subtitle};
 use pn_media::TextTrack;
 use pn_model::*;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Subtitle tracks that can be seen.
 fn shown(s: &Sequence) -> impl Iterator<Item = &TrackRef> {
@@ -44,6 +45,35 @@ pub fn tracks_at(s: &Sequence, range: (i64, i64), pace: Option<(i64, i64)>) -> V
     }
     v
 }
+/// The tracks that show something, as lists of captions from the beginning of the render on.
+fn lists(s: &Sequence, range: (i64, i64)) -> Vec<subtitle::CueList> {
+    let (a, b) = span(s, range);
+    let one = |t: &TrackRef| {
+        let mut l = subtitle::from_track(s, t);
+        l.cues.retain(|c| c.start < b && c.end > a && !c.text.trim().is_empty());
+        l.cues.iter_mut().for_each(|c| (c.start, c.end) = (c.start.max(a) - a, c.end.min(b) - a));
+        l
+    };
+    shown(s).map(one).filter(|l| !l.cues.is_empty()).collect()
+}
+/// The same as closed captions (CEA-608 and CEA-708), and what of them is not as it is said. `each`: every frame of the timeline is one of the movie.
+pub fn closed(s: &Sequence, range: (i64, i64), rate: FrameRate, each: bool) -> Result<(Option<Arc<pn_interchange::ClosedCaptions>>, Vec<String>)> {
+    let v = lists(s, range);
+    if v.is_empty() {
+        return Ok((None, vec![]));
+    }
+    let frame = |t: Time| if each { s.rate.to_frame_round(t) } else { (t.secs() * rate.fps()).round() as i64 };
+    let (c, said) = subtitle::closed::stream(&v, rate, &frame)?;
+    Ok((Some(Arc::new(c)), said.iter().map(|w| format!("closed captions: {w}")).collect()))
+}
+/// Why the tracks cannot be closed captions, in words.
+pub(crate) fn unsaid(s: &Sequence) -> Option<String> {
+    let all = lists(s, (0, s.rate.to_frame(s.duration()) + 1));
+    match all.iter().take(2).find_map(subtitle::closed::refused) {
+        _ if all.is_empty() => Some("there is no subtitle track that shows something; closed captions are made of the first two".into()),
+        x => x,
+    }
+}
 /// The files beside a render, with the track of each.
 pub(crate) fn names<'s>(s: &'s Sequence, set: &ExportSettings, at: &Path) -> Vec<(&'s TrackRef, PathBuf)> {
     let mut names = vec![];
@@ -55,7 +85,9 @@ pub(crate) fn names<'s>(s: &'s Sequence, set: &ExportSettings, at: &Path) -> Vec
             name = format!("{name}.{}", s.track_label(t.id))
         }
         names.push(name.clone());
-        (t, at.with_file_name(format!("{stem}.{name}.{}", set.sidecar)))
+        // (a format says how its files end; those of two formats may end alike)
+        let ext = Format::detect(&set.sidecar, b"").map_or_else(|| set.sidecar.clone(), |f| f.ext().to_string());
+        (t, at.with_file_name(format!("{stem}.{name}.{ext}")))
     };
     if set.sidecar.is_empty() { vec![] } else { shown(s).map(one).collect() }
 }
@@ -65,7 +97,10 @@ pub(crate) fn beside(s: &Sequence, range: (i64, i64), set: &ExportSettings, at: 
     let Some(format) = Format::detect(&set.sidecar, b"") else { return (files, vec![format!("subtitle format '{}'", set.sidecar)]) };
     for (t, to) in names(s, set, at) {
         let list = subtitle::from_track(s, t);
-        let o = ExportOptions { range: Some(span(s, range)), language: t.language.clone(), timed_for: set.pace(s).and(set.rate), ..Default::default() };
+        // (its time codes are those of the movie beside it)
+        let rate = set.rate.unwrap_or(s.rate);
+        let timecode = crate::job::start_timecode(s, range.0, rate).map(|(n, drop)| Clock::new(rate, drop, n));
+        let o = ExportOptions { range: Some(span(s, range)), language: t.language.clone(), timed_for: set.pace(s).and(set.rate), timecode, ..Default::default() };
         match subtitle::write(&list, format, &o).and_then(|(bytes, _)| pn_base::output::write_output(&to, &bytes, taken(&to))) {
             Ok(p) => files.push(p),
             Err(e) => bad.push(format!("the subtitles could not be written to {}: {e:#}", to.display())),
@@ -77,7 +112,6 @@ pub(crate) fn beside(s: &Sequence, range: (i64, i64), set: &ExportSettings, at: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     fn seq() -> Sequence {
         let r = FrameRate::new(25, 1);
         let mut id = 1;
@@ -110,6 +144,28 @@ mod tests {
         let mut off = s.clone();
         Arc::make_mut(&mut off.subs[0]).muted = true;
         assert_eq!(tracks(&off, (25, 85)).len(), 1);
+    }
+    /// A film of 29.97 that counts in drop frame as a movie of 23.976, which has none: its captions begin with the time code that the movie begins with, and go on like it.
+    #[test]
+    fn a_file_has_the_time_code_of_its_movie() {
+        let dir = std::env::temp_dir().join(format!("pn-sidecar-code-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = FrameRate::new(30000, 1001);
+        let frame = |s: &str| r.parse_timecode(s).unwrap().0;
+        let mut s = Sequence { rate: r, drop_frame: true, start_tc: r.from_frame(frame("01:00:00;00")), ..Default::default() };
+        let (a, b) = (frame("02:40:10;00") - frame("01:00:00;00"), frame("02:40:20;00") - frame("01:00:00;00"));
+        let mut c = Clip { id: 1, kind: ClipKind::Title, start: r.from_frame(a), dur: r.from_frame(b - a), ..Default::default() };
+        c.gen_params.set_text("text", "x");
+        s.subs = vec![Arc::new(Track { id: 100, kind: TrackKind::Subtitle, language: "en".into(), clips: vec![Arc::new(c)], ..Default::default() })];
+        let range = (frame("02:40:00;00") - frame("01:00:00;00"), b + 60);
+        for (rate, want) in [(None, "02:40:20;00"), (Some(FrameRate::new(60000, 1001)), "02:40:20;00"), (Some(FrameRate::new(24000, 1001)), "02:40:20:00"), (Some(FrameRate::new(25, 1)), "02:40:20;00")] {
+            let set = ExportSettings { sidecar: "scc".into(), rate, ..Default::default() };
+            let (files, bad) = beside(&s, range, &set, &dir.join("film.mov"), &|_| Taken::Replace);
+            let text = std::fs::read_to_string(&files[0]).unwrap();
+            assert!(bad.is_empty() && text.ends_with(&format!("{want}\t942c 942c\n\n")), "{rate:?}: {bad:?} {text}");
+        }
+        std::fs::remove_file(dir.join("film.en.scc")).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
     }
     #[test]
     fn a_file_for_every_language() {

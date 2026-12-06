@@ -18,10 +18,12 @@ pub struct SegmentOptions {
     pub steady: f32,
     /// Follow the edges of the picture.
     pub refine: bool,
+    /// Of a photo, parts of faces: of whoever is at this place alone.
+    pub at: Option<[f32; 2]>,
 }
 impl Default for SegmentOptions {
     fn default() -> Self {
-        SegmentOptions { subject: Subject::People, size: 960, steady: 0.7, refine: true }
+        SegmentOptions { subject: Subject::People, size: 960, steady: 0.7, refine: true, at: None }
     }
 }
 
@@ -39,7 +41,7 @@ struct Seen {
     v: [f32; 2],
     missing: u32,
 }
-fn centroid(m: &Mask) -> [f32; 2] {
+pub(super) fn centroid(m: &Mask) -> [f32; 2] {
     let (mut s, mut x, mut y) = (0f64, 0f64, 0f64);
     for (i, v) in m.v.iter().enumerate() {
         s += *v as f64;
@@ -179,8 +181,9 @@ pub fn segment(
     // a photo is one picture, and looked at longer
     let photo = o.size >= super::PHOTO && src.frame_count() == 1;
     let mut seg = (o.subject == Subject::People && !photo).then(|| PersonSegmenter::new(Level::Accurate));
-    // (the edges of small parts of a face are finer than what looks for edges)
-    let refine = o.refine && (!o.subject.of_face() || o.subject == Subject::FaceSkin);
+    // (the edges of small parts of a face, and of the sky between leaves, are finer than what looks for edges)
+    let looked = photo && matches!(o.subject, Subject::People | Subject::EachPerson);
+    let refine = o.refine && (!o.subject.of_face() || matches!(o.subject, Subject::Hair | Subject::Clothes)) && !(photo && o.subject == Subject::Sky);
     let mut follow = Follower::default();
     let mut window: VecDeque<Entry> = VecDeque::new();
     let mut tracks: Vec<MaskTrack> = vec![];
@@ -259,13 +262,22 @@ pub fn segment(
             }
             (None, Subject::Sky) if photo => vec![super::photo::sky(&p)?],
             (None, Subject::Sky) => vec![crate::sky::mask(&p)],
-            (None, of) if of.of_face() => super::parts::find(&p, of)?,
+            (None, of) if of.of_face() => {
+                let all = if matches!(of, Subject::FaceSkin | Subject::Skin | Subject::Hair | Subject::Clothes) { super::hair::find(&p, of)? } else { super::parts::find(&p, of)? };
+                match o.at.filter(|_| photo) {
+                    Some(q) => super::parts::of_one(&p, all, q)?.into_iter().collect(),
+                    None => all,
+                }
+            }
             (None, _) => apple::instance_masks(&p, Instances::Foreground)?.iter().map(|m| Mask::from_raw(m, p.w, p.h)).collect(),
         };
-        let least = if o.subject.of_face() { 1e-6 } else { 2e-4 };
+        let least = if o.subject.of_face() { 1e-6 } else if photo { 2e-5 } else { 2e-4 };
         let masks: Vec<Mask> = masks.into_iter().filter(|m| m.area() > least).collect();
         let ids = if matches!(o.subject, Subject::People | Subject::Sky) { vec![1; masks.len()] } else { follow.assign(&masks) };
-        if !matches!(o.subject, Subject::Objects | Subject::Sky) && !o.subject.of_face() && (f.index - from) % WITNESS == 0 && ids.iter().any(|i| !confirmed.contains(i)) {
+        if looked {
+            confirmed = ids.clone()
+        }
+        if !matches!(o.subject, Subject::Objects | Subject::Sky) && !looked && !o.subject.of_face() && (f.index - from) % WITNESS == 0 && ids.iter().any(|i| !confirmed.contains(i)) {
             let boxes = witnesses(&p)?;
             confirmed.extend(
                 ids.iter()

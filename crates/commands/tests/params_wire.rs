@@ -122,7 +122,7 @@ fn other(d: &Value) -> Option<Value> {
 const NOT_OFFERED: &[(&str, &str)] = &[
     // of sound, on a clip that is a picture: its sound is the clip on the audio track
     // (and of everything around, of both eyes, of depth: this footage has none)
-    ("picture", "sphere look_yaw look_pitch look_roll look_fov aperture point convergence swap_eyes volume pan fade_in_curve fade_out_curve preserve_pitch stretch channel_mode channel_order alpha field_yaw field_pitch field_roll field_on field_azimuth field_elevation field_spread"),
+    ("picture", "sphere look_yaw look_pitch look_roll look_fov aperture point convergence swap_eyes align_vertical align_roll align_zoom window_left window_right volume pan fade_in_curve fade_out_curve preserve_pitch stretch channel_mode channel_order alpha field_yaw field_pitch field_roll field_on field_azimuth field_elevation field_spread"),
     // of the frames of a picture, on a clip that is sound
     ("sound", "retime flow_range flow_quality freeze color_space range alpha field_yaw field_pitch field_roll"),
     // the main output has nothing to duck under or to listen to, and nothing to be late against
@@ -141,7 +141,7 @@ const NOT_OFFERED: &[(&str, &str)] = &[
 /// What cannot be set to the other value that this test tries, and why.
 const REFUSED: &[(&str, &str)] = &[
     ("picture.fade_in", "clip length"), ("picture.fade_out", "clip length"), ("sound.fade_in", "clip length"), ("sound.fade_out", "clip length"),
-    ("project.mode", "nothing to inherit"), ("timeline.drop_frame", "29.97"), ("timeline.sphere", "twice as wide"),
+    ("project.mode", "nothing to inherit"), ("timeline.drop_frame", "29.97"), ("timeline.sphere", "twice as wide"), ("timeline.vr180", "as wide as high"),
     // (chapter was just set to false: chapters.rs sets it)
     ("marker.thumbnail", "no chapter"),
 ];
@@ -149,8 +149,12 @@ const REFUSED: &[(&str, &str)] = &[
 /// who adds a parameter, an effect or a target counts it here; who finds fewer has lost one.
 // (a DCP of a job: package, dcp_standard, dcp_format, content_kind, reel_minutes are set; subtitle_font and base_package are names of files)
 // (j2k_bits; and of a movie at another rate, rate_change; of packages for stores, store_textless is set, master_package, store_provider and store_title are texts)
-const SET: usize = 1822;
-const NO_OTHER_VALUE: usize = 111;
+// (two switches of a node that photographs have, the method of dehaze and of clarity, and two that came before them)
+// (texture, clarity, dehaze and grain of two nodes)
+// (credentials and encryption of a job, and the name that its credentials say)
+// (the right eye's alignment and floating windows of a clip are of a timeline of both eyes: not offered in a flat one)
+const SET: usize = 1849;
+const NO_OTHER_VALUE: usize = 112;
 impl Kit {
     /// What a target is, for the lists.
     fn sort(&self, t: &str) -> String {
@@ -221,6 +225,8 @@ fn what_is_set_is_read() {
                 continue;
             };
             let rev = k.app.engine.doc.revision();
+            // (of photographs, highlights have switched on that they keep white and black)
+            let before = if ["keep_ends", "slice_even", "keep_hue", "spare_skin"].contains(&id) { k.value(t, id, None) } else { d["value"].clone() };
             match k.run("param_set", json!({"target": t, "values": {id: v}})) {
                 Ok(o) => {
                     let now = k.value(t, id, None);
@@ -228,7 +234,7 @@ fn what_is_set_is_read() {
                     assert!(near(&now, &v) || told, "{at}: {v} was set, {now} is read, and nothing is said: {o}");
                     // one address is one parameter: by its own address it is the same
                     assert!(near(&k.ok("param_get", json!({"target": format!("{t}.{id}")})).pointer("/params/0/value").cloned().unwrap_or(now.clone()), &now), "{at}");
-                    assert!(k.app.engine.doc.revision() > rev || now == d["value"], "{at}");
+                    assert!(k.app.engine.doc.revision() > rev || now == before, "{at}");
                     set += 1;
                     // a lock would be in the way of the rest
                     if id == "locked" {

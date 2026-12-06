@@ -192,6 +192,7 @@ fn reaches(i: Ids) -> Vec<Reach> {
         (("transcript", json!({"op": "import", "id": m, "language": too_long, "items": [{"text": "a", "start": 0, "end": 1}]})), ""),
     ]);
     never!("media.measured", "what is measured of a sound is measured by the program (`keyframe op=measure`)");
+    never!("media.seen", "what is seen in pictures is found by the program (`media_analyze op=ocr`, `op=objects`)");
     never!("project.scores", "a MIDI file is read into notes that can be (`score::Score::read`)");
     reach!("project.writing", in [
         ("title", json!({"op": "words", "words": ["Pouncey", "pouncey"]})),
@@ -375,7 +376,7 @@ fn reaches(i: Ids) -> Vec<Reach> {
         ("color_manage", json!({"op": "trim", "target": "SDR", "values": {"output": "rec709", "peak_nits": 100}})),
         ("color_manage", json!({"op": "trim", "target": "SDR", "clips": [v], "values": {"exposure": 1e9, "zoom": -1e9}})),
         ("color_manage", json!({"op": "trim", "target": "SDR", "clips": [v], "values": {"exposure": 0.5}})),
-        ("color_manage", json!({"op": "trim", "target": "SDR", "whole": true, "values": {"saturation": 0.0}})),
+        ("color_manage", json!({"op": "trim", "target": "SDR", "whole": true, "values": {"saturation": -100}})),
     ], out [
         (("color_manage", json!({"op": "trim", "target": "SDR", "clips": [v], "values": {"exposure": {"keys": [{"t": 0, "v": 0}, {"t": 1, "v": 1}]}}})), ""),
         (("color_manage", json!({"op": "trim", "target": "", "clips": [v], "values": {"exposure": 1}})), ""),

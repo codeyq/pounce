@@ -409,6 +409,9 @@ fn graded(frames: &[FrameRef], v: serde_json::Value, at: i64) -> (Pic, RenderInf
         n.params.set_json(schemas::node(), k, x, None).unwrap_or_else(|e| panic!("{k}: {e:#}"));
     }
     s.clip.grade = Some(std::sync::Arc::new(Grade { output: 900, nodes: vec![n], ..Default::default() }));
+    if let Some(n) = tried() {
+        s.p.networks.insert("film_noise".into(), n);
+    }
     let (p, q) = s.build();
     let (frames, rate) = (frames.to_vec(), q.rate);
     let plan = Plan::build(&p, &q, rate.from_frame(at), &RenderOpts { quality: Quality::High, ..opts(W as u32, H as u32) });
@@ -508,6 +511,153 @@ fn one_strength_of_both_gains_what_both_gain() {
     }
     println!("glitter: {:.1} % of it is left", 100.0 * (now - ground) / (was - ground));
     assert!(now - ground > 0.6 * (was - ground), "{was} {now} {ground}");
+}
+/// A network that is being taught (`POUNCE_TRY_NET`: its numbers as floats), in place of Pounce's own.
+fn tried() -> Option<Network> {
+    static T: std::sync::OnceLock<Option<Network>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        use pn_vision::nets::{self, For, Package};
+        let f = std::fs::read(std::env::var_os("POUNCE_TRY_NET")?).ok()?;
+        let numbers: Vec<u8> = f.as_chunks::<4>().0.iter().flat_map(|b| half::f16::from_f32(f32::from_le_bytes(*b)).to_le_bytes()).collect();
+        let mut p = Package { numbers, ..nets::own(For::FilmNoise) };
+        (p.manifest.id, p.manifest.sha256) = ("tried.film".into(), nets::sha256(&p.numbers));
+        let file = std::env::temp_dir().join(format!("tried-{}.{}", std::process::id(), nets::ENDING));
+        std::fs::write(&file, p.write().unwrap()).unwrap();
+        nets::install(&file, false).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        Some(Network { id: p.manifest.id, name: "tried".into(), sha256: p.manifest.sha256 })
+    })
+    .clone()
+}
+/// color-nr-ml: the network gains at least what Pounce's own two gain together, whatever moves, however much noise there is, in a log curve too; more the stronger it is.
+#[test]
+fn the_network_gains_more_than_both() {
+    let mut rows = vec![];
+    for log in [false, true] {
+        for (name, f) in fixtures().into_iter().filter(|f| ["pan", "crossing", "walker", "hand", "near"].contains(&f.0)) {
+            for s in [0.015, 0.03, 0.05] {
+                let s = if log { s * 0.5 } else { s };
+                let clean: Vec<Pic> = (0..7).map(|t| { let p = f(t as f32 * 0.5); if log { slog(&p) } else { p } }).collect();
+                let fs: Vec<FrameRef> = clean.iter().enumerate().map(|(i, p)| frame_idx(&noisy(p, i as u32 + 1, s), i as i64)).collect();
+                let of = |v: serde_json::Value| {
+                    let (p, info) = graded(&fs, v, 3);
+                    assert!(info.warnings.is_empty() && info.complete, "{:?}", info.warnings);
+                    psnr(&p, &clean[3])
+                };
+                let (was, both, net, half) = (of(json!({})), of(json!({"nr_ml": 100})).max(of(json!({"nr_ml": 60}))), of(json!({"nr_net": 100})), of(json!({"nr_net": 50})));
+                println!("{name}{} {s}: {was:.2}; both {both:.2}, the network {net:.2} ({:+.2}), half of it {half:.2}", if log { " (S-Log3)" } else { "" }, net - both);
+                assert!(half > was && net > half, "{name} {s}: {was} {half} {net}");
+                rows.push((name, s, net - both))
+            }
+        }
+    }
+    let mean = rows.iter().map(|r| r.2).sum::<f64>() / rows.len() as f64;
+    println!("{mean:+.2} dB over both, {:+.2} at the least", rows.iter().map(|r| r.2).fold(f64::MAX, f64::min));
+    assert!(mean > 0.0 && rows.iter().all(|r| r.2 > -0.3), "{rows:?}");
+}
+/// The player does not wait for the network: while it plays both of the others stand there by its strength, bit for bit; at rest, and in a render, it is the network.
+#[test]
+fn the_player_shows_both_while_it_plays() {
+    let fs: Vec<FrameRef> = (0..7).map(|i| frame_idx(&noisy(&fixtures()[0].1(i as f32 * 0.5), i as u32 + 1, 0.03), i as i64)).collect();
+    let of = |v: serde_json::Value, o: RenderOpts| {
+        let mut s = Setup::new(W as u32, H as u32);
+        s.p.color.defaults.mode = PipelineMode::Bypass;
+        let mut n = Node { id: 900, ..Default::default() };
+        v.as_object().unwrap().iter().for_each(|(k, x)| n.params.set_json(schemas::node(), k, x, None).unwrap());
+        s.clip.grade = Some(std::sync::Arc::new(Grade { output: 900, nodes: vec![n], ..Default::default() }));
+        let (p, q) = s.build();
+        let (frames, rate) = (fs.clone(), q.rate);
+        render_plan(&Plan::build(&p, &q, rate.from_frame(3), &o), &move |n: &Need| frames.get(rate.to_frame(n.about()).clamp(0, 6) as usize).cloned())
+    };
+    let playing = RenderOpts { live: true, quality: Quality::Draft, ..opts(W as u32, H as u32) };
+    for k in [40, 100] {
+        assert_eq!(max_diff(&of(json!({"nr_net": k}), playing.clone()), &of(json!({"nr_ml": k}), playing.clone())), 0.0, "{k}");
+    }
+    let rest = RenderOpts { live: true, quality: Quality::Normal, ..opts(W as u32, H as u32) };
+    let net = of(json!({"nr_net": 100}), rest.clone());
+    assert!(max_diff(&net, &of(json!({"nr_ml": 100}), rest)) > 0.001);
+    assert!(max_diff(&net, &of(json!({"nr_net": 100}), RenderOpts { quality: Quality::Normal, ..opts(W as u32, H as u32) })) < 0.004, "as a render has it");
+}
+/// What a frame costs on the GPU: of a node without noise reduction, with both, with the network.
+#[test]
+#[ignore = "a measurement: tools/perf/quiet"]
+fn what_the_network_costs() {
+    for (w, h) in [(1920usize, 1080usize), (3840, 2160)] {
+        let px = 1.0 / h as f32;
+        let fs: Vec<FrameRef> = (0..5).map(|i| frame_idx(&Pic::from_fn(w, h, |x, y, a, b| { let c = vista(x * 0.9 + 0.1 - 0.002 * i as f32, y * 0.95, px); [0, 1, 2, 3].map(|k| if k < 3 { c[k] + gauss(a, b, i as u32 * 7 + k as u32) * 0.02 } else { 1.0 }) }), i as i64)).collect();
+        for v in [json!({"exposure": 0.1}), json!({"exposure": 0.1, "nr_ml": 100}), json!({"exposure": 0.1, "nr_net": 100})] {
+            let mut s = Setup::new(w as u32, h as u32);
+            s.p.color.defaults.mode = PipelineMode::Bypass;
+            let mut n = Node { id: 900, ..Default::default() };
+            v.as_object().unwrap().iter().for_each(|(k, x)| n.params.set_json(schemas::node(), k, x, None).unwrap());
+            s.clip.grade = Some(std::sync::Arc::new(Grade { output: 900, nodes: vec![n], ..Default::default() }));
+            let (p, q) = s.build();
+            let (frames, rate) = (fs.clone(), q.rate);
+            let plan = Plan::build(&p, &q, rate.from_frame(2), &opts(w as u32, h as u32));
+            let look = move |n: &Need| frames.get(rate.to_frame(n.about()).clamp(0, 4) as usize).cloned();
+            let (_, info) = render_info(&plan, &look);
+            println!("{w} x {h} {v}: {:.1} ms, {} passes", gpu_ms(&plan, &look, 6), info.passes);
+        }
+    }
+}
+/// Footage of cameras (media/kit, made here) as a sensor would have seen it at three sensitivities, through H.265 of a software encoder at the rate of a camera: what both and
+/// what the network gain, and how calm what is even is over 50 frames. Printed for 
+#[test]
+#[ignore = "a measurement: reads media/kit, runs software encoders for a minute"]
+fn what_it_gains_on_footage() {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    let run = |args: &[&str], input: Vec<u8>| -> Vec<u8> {
+        let mut c = Command::new("ffmpeg").args(["-v", "error", "-timelimit", "300"]).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut i = c.stdin.take().unwrap();
+        let t = std::thread::spawn(move || i.write_all(&input));
+        let mut o = vec![];
+        c.stdout.take().unwrap().read_to_end(&mut o).unwrap();
+        let _ = t.join();
+        assert!(c.wait().unwrap().success(), "{args:?}");
+        o
+    };
+    let kit = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media/kit");
+    let takes = ["NIKON Z f/DSC_2101.MOV", "SONY ILCE-7RM5/C0011.MP4", "DJI Mini 4 Pro/DJI_20260903070301_0004_D.MP4", "HD/CLIP0001.MP4"];
+    let size = format!("{W}x{H}");
+    for take in takes {
+        let file = kit.join(take);
+        const N: usize = 56;
+        let raw = run(&["-i", file.to_str().unwrap(), "-frames:v", &N.to_string(), "-vf", &format!("scale={W}:{H}:flags=area"), "-f", "rawvideo", "-pix_fmt", "rgb48le", "-"], vec![]);
+        let pic = |b: &[u8], i: usize| {
+            let b = &b[i * W * H * 6..(i + 1) * W * H * 6];
+            Pic { w: W, h: H, px: b.as_chunks::<6>().0.iter().map(|p| [0, 1, 2].map(|k| u16::from_le_bytes([p[2 * k], p[2 * k + 1]]) as f32 / 65535.0)).map(|c| [c[0], c[1], c[2], 1.0]).collect() }
+        };
+        let clean: Vec<Pic> = (0..N).map(|i| pic(&raw, i)).collect();
+        for (name, s) in [("ISO 800", 0.006f32), ("ISO 6400", 0.018), ("ISO 51200", 0.045)] {
+            // (more in the shadows; every pixel's is smeared a little by how colour is made of the sensor's)
+            let bytes: Vec<u8> = clean
+                .iter()
+                .enumerate()
+                .flat_map(|(t, p)| {
+                    let n = |x: i32, y: i32, k: u32| gauss(x, y, t as u32 * 7 + k);
+                    let q = Pic::from_fn(W, H, |_, _, i, j| {
+                        let c = p.at(i as usize, j as usize);
+                        let k = s * (1.4 - 0.8 * luma(c)).max(0.5);
+                        let one = |m: u32| 0.6 * n(i, j, m) + 0.2 * (n(i + 1, j, m) + n(i - 1, j, m) + n(i, j + 1, m) + n(i, j - 1, m));
+                        [c[0] + k * 1.4 * one(0), c[1] + k * one(1), c[2] + k * 1.5 * one(2), 1.0]
+                    });
+                    q.px.into_iter().flat_map(|c| [c[0], c[1], c[2]].map(|v| (v.clamp(0.0, 1.0) * 65535.0).round() as u16)).flat_map(u16::to_le_bytes).collect::<Vec<u8>>()
+                })
+                .collect();
+            let coded = run(&["-f", "rawvideo", "-pix_fmt", "rgb48le", "-s", &size, "-r", "25", "-i", "-", "-c:v", "libx265", "-preset", "fast", "-x265-params", "log-level=error:pools=4:keyint=25", "-threads", "4", "-pix_fmt", "yuv420p10le", "-b:v", "14M", "-maxrate", "14M", "-bufsize", "14M", "-f", "hevc", "-"], bytes);
+            let back = run(&["-f", "hevc", "-i", "-", "-f", "rawvideo", "-pix_fmt", "rgb48le", "-"], coded);
+            let fs: Vec<FrameRef> = (0..N).map(|i| frame_idx(&pic(&back, i), i as i64)).collect();
+            let of = |v: &serde_json::Value, at: usize| graded(&fs, v.clone(), at as i64).0;
+            let d = |v: serde_json::Value| [10usize, 23, 37].map(|t| psnr(&of(&v, t), &clean[t])).iter().sum::<f64>() / 3.0;
+            let was = d(json!({}));
+            let both = [30, 60, 100].map(|k| d(json!({"nr_ml": k}))).into_iter().fold(0.0, f64::max);
+            // the evenest of 12 x 12 places, and how much its mean goes up and down over 50 frames
+            let spot = (0..(W / 48 - 2) * (H / 48 - 2)).map(|i| ((i % (W / 48 - 2) + 1) * 48, (i / (W / 48 - 2) + 1) * 48)).min_by(|a, b| { let v = |p: &(usize, usize)| { let c = clean[0].crop(p.0, p.1, 12, 12); let m = c.mean(); c.px.iter().map(|x| (x[1] - m[1]).powi(2)).sum::<f32>() }; v(a).total_cmp(&v(b)) }).unwrap();
+            let calm = |v: serde_json::Value| { let l: Vec<f64> = (3..53).map(|t| of(&v, t).crop(spot.0, spot.1, 12, 12).mean()[1] as f64 - clean[t].crop(spot.0, spot.1, 12, 12).mean()[1] as f64).collect(); let m = l.iter().sum::<f64>() / 50.0; (l.iter().map(|x| (x - m).powi(2)).sum::<f64>() / 50.0).sqrt() * 1023.0 };
+            println!("{take} {name}: {was:.2} dB; both {both:.2} ({:+.2}), the network {:.2} ({:+.2}); an even place goes up and down by {:.2} codes of 10 bits, with both {:.2}, with the network {:.2}", both - was, d(json!({"nr_net": 100})), d(json!({"nr_net": 100})) - was, calm(json!({})), calm(json!({"nr_ml": 100})), calm(json!({"nr_net": 100})));
+        }
+    }
 }
 /// What the processors take, with the drawing around them: the best of five, the load beside it.
 #[test]

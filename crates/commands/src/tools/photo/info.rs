@@ -18,11 +18,11 @@ fn own(l: L) -> String {
 fn written(l: L) -> Option<String> {
     (l != L::None).then(|| COLOURS.iter().find(|c| c.0 == l).map_or_else(|| own(l), |c| c.1.into()))
 }
-fn label(v: &str) -> Option<L> {
+pub(super) fn label(v: &str) -> Option<L> {
     COLOURS.iter().find(|c| c.1.eq_ignore_ascii_case(v) || c.2 == v).map(|c| c.0).or_else(|| serde_json::from_value(json!(v.to_lowercase())).ok())
 }
 /// The sidecar of a photo: DSC_1.xmp of DSC_1.NEF, as Adobe's programs name it, else DSC_1.NEF.xmp.
-fn beside(photo: &Path) -> Option<PathBuf> {
+pub(super) fn beside(photo: &Path) -> Option<PathBuf> {
     let longer = PathBuf::from(format!("{}.xmp", photo.display()));
     [photo.with_extension("xmp"), photo.with_extension("XMP"), longer].into_iter().find(|f| f.is_file())
 }
@@ -31,7 +31,7 @@ fn read(f: &Path) -> Result<Xmp> {
     xmp::read(&d).with_context(|| format!("{}", f.display()))
 }
 /// What a sidecar says comes in; what it does not say stays.
-fn take(m: &mut MediaItem, x: &Xmp) -> Vec<&'static str> {
+pub(super) fn take(m: &mut MediaItem, x: &Xmp) -> Vec<&'static str> {
     let mut v = vec![];
     if let Some(r) = x.rating.filter(|r| *r != m.rating) {
         m.rating = r;
@@ -88,29 +88,19 @@ fn fill(m: &mut MediaItem, x: &Xmp) -> Vec<&'static str> {
     };
     take(m, &x)
 }
-/// What another program rejected is rejected in its albums, as by `D` there; what it took back is back.
-pub(super) fn reject(p: &mut Project, media: &[Id], off: bool) -> Result<()> {
-    let clips: Vec<(Id, Id)> = albums(p).filter(|_| !media.is_empty()).flat_map(|s| of_album(p, s).into_iter().filter(|c| media.contains(&c.media)).map(|c| (s.id, c.id))).collect();
-    clips.into_iter().try_for_each(|(s, c)| p.clip_mut(s, c).map(|c| c.enabled = !off))
-}
-/// Photos that come into an album and of which nobody has said anything yet bring what they say themselves, and what their sidecars say. Returns those that were
-/// rejected there.
-pub(super) fn came(p: &mut Project, new: &[Id]) -> Result<Vec<Id>> {
+/// Photos that come into an album and of which nobody has said anything yet bring what they say themselves, and what their sidecars say.
+pub(super) fn came(p: &mut Project, new: &[Id]) -> Result<()> {
     let free = |m: &MediaItem| m.rating == 0 && m.keywords.is_empty() && m.label == L::None && m.notes.is_empty();
     let all: Vec<(Id, PathBuf)> = new.iter().filter_map(|i| p.media.get(i)).filter(|m| free(m) && !m.offline).map(|m| (m.id, PathBuf::from(&m.path))).collect();
     // (a damaged one is told where somebody asks for it)
     let told: Vec<(Id, Option<Xmp>, Option<Xmp>)> = all.into_par_iter().map(|(id, f)| (id, within(&f), beside(&f).and_then(|f| read(&f).ok()))).collect();
-    let mut rejected = vec![];
     for (id, own, side) in told.iter().filter(|t| t.1.is_some() || t.2.is_some()) {
         let m = p.media_mut(*id)?;
         // a sidecar is what was said last
         own.iter().for_each(|x| drop(fill(m, x)));
-        side.iter().for_each(|x| drop(take(m, x)));
-        if m.rating < 0 {
-            rejected.push(*id)
-        }
+        side.iter().for_each(|x| drop(take(m, x)))
     }
-    Ok(rejected)
+    Ok(())
 }
 pub(super) fn sidecar_read(app: &App, a: &Args) -> Result<Out> {
     let p0 = app.project();
@@ -132,12 +122,7 @@ pub(super) fn sidecar_read(app: &App, a: &Args) -> Result<Out> {
     let (rows, info) = app.mutate(a, "Read sidecars", |p| {
         let one = |(id, x, f, side): &(Id, Xmp, PathBuf, bool)| -> Result<Value> {
             let m = p.media_mut(*id)?;
-            let was = m.rating;
             let changed = if *side { take(m, x) } else { fill(m, x) };
-            let now = m.rating;
-            if (was < 0) != (now < 0) {
-                reject(p, &[*id], now < 0)?
-            }
             Ok(json!({"media": mid(*id), "path": f, "changed": changed}))
         };
         found.iter().map(one).collect::<Result<Vec<_>>>()

@@ -132,6 +132,16 @@ impl Zones {
             self.sat.push((s, light, sat))
         }
     }
+    /// Highlights and shadows (2: all of it) that leave white (so many stops above grey) and black where they are: a step, and one back.
+    pub fn between(&mut self, highlights: f32, shadows: f32, white: f32) {
+        let k = ((white - crate::grade::DISPLAY_WHITE) / (crate::grade::SCENE_WHITE - crate::grade::DISPLAY_WHITE)).clamp(0.0, 1.0);
+        let of = |a: f32, b: f32| a + (b - a) * k;
+        let (h, s) = (highlights * of(0.33, 0.47), shadows * 0.5);
+        // (from, to, how much)
+        for (a, b, v) in [(of(-0.9, 0.3), of(0.8, 2.6), h), (of(0.8, 2.8), white, -h), (-4.6, -2.0, s), (-2.0, 0.6, -s)] {
+            self.add(0.5 * (a + b), 0.5 * (b - a), true, [v; 3], 1.0)
+        }
+    }
     pub fn is_empty(&self) -> bool {
         self.steps.is_empty() && self.sat.is_empty()
     }

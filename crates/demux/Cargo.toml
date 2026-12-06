@@ -8,6 +8,7 @@ workspace = true
 [dependencies]
 pn-base.workspace = true
 pn-model.workspace = true
+pn-cea.workspace = true
 pn-vorbis.workspace = true
 pn-ffv1.workspace = true
 serde.workspace = true

@@ -835,6 +835,7 @@ fn a_card_goes_into_two_places() {
     assert!(has(&a) && has(&b));
     assert!(r.p().media.values().all(|m| m.path.starts_with(a.to_string_lossy().as_ref())));
     r.until("the word", |r| r.s.notices.iter().any(|n| n.text.contains("read back")));
+    assert!(r.s.notices.iter().any(|n| n.text.contains("are on one disk")), "two folders, and one disk that can fail");
     // one of them is a file: the other has its copy, and the one that has none is named
     let (c, d) = (r._dir.0.join("Disk C"), r._dir.0.join("Disk D"));
     std::fs::create_dir_all(&c).unwrap();

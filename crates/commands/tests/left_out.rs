@@ -201,7 +201,7 @@ fn states(f: &Film) -> Vec<State> {
     more("clip", "grade group", vec![("grade_group", json!({"op": "add", "clips": [f.a], "name": "g"}))]);
     more("clip", "input space", vec![("grade", json!({"op": "pipeline", "clips": [f.a], "mode": "managed", "input": "slog3-sgamut3cine"}))]);
     more("clip", "look", vec![("lut", json!({"op": "look", "clips": [f.a], "lut": "builtin:teal_orange"}))]);
-    more("node", "second node", vec![("grade_node", json!({"op": "add", "clip": f.a, "connect": "serial", "kind": "corrector"})), ("param_set", json!({"target": f.node, "values": {"contrast": 1.3}}))]);
+    more("node", "second node", vec![("grade_node", json!({"op": "add", "clip": f.a, "connect": "serial", "kind": "corrector"})), ("param_set", json!({"target": f.node, "values": {"contrast": 30}}))]);
     more("node", "effect node", vec![("grade_node", json!({"op": "add", "clip": f.a, "kind": "fx", "fx": "mosaic"}))]);
     more("node", "curve", vec![("grade", json!({"op": "set_curve", "clips": [f.a], "curve": "y", "points": [[0, 0], [0.5, 0.6], [1, 1]]}))]);
     more("node", "node off", vec![("grade_node", json!({"op": "set", "clip": f.a, "node": f.node, "values": {"enabled": false}}))]);

@@ -46,8 +46,24 @@ pub struct Known {
     /// It plays notes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub instrument: bool,
+    /// It has an input for the sound of another track.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keyed: bool,
+    /// What it was asked when it was looked at: one that was asked less is looked at again.
+    #[serde(default)]
+    pub asked: u8,
 }
+/// `Known::asked` of this version.
+pub(crate) const ASKED: u8 = 1;
 impl Known {
+    /// Nothing more is to be asked of it. (One that failed is not opened again by itself.)
+    pub(crate) fn complete(&self) -> bool {
+        self.asked >= ASKED || !self.problem.is_empty()
+    }
+    /// Of a component that nobody has looked at.
+    pub(crate) fn of(component: Component, bundle: String, instrument: bool) -> Known {
+        Known { component, problem: String::new(), params: vec![], presets: vec![], latency: 0.0, tail: 0.0, bundle, instrument, keyed: false, asked: ASKED }
+    }
     /// Effect id in projects.
     pub fn effect(&self) -> String {
         format!("{}{}", if self.bundle.is_empty() { plugins::AU } else { plugins::VST3 }, self.component.id)
@@ -116,7 +132,7 @@ pub(crate) fn table(k: &Known) -> Option<&'static ParamSchema> {
         .filter(|p| p.writable)
         .map(|p| PluginParam { id: format!("p{}", p.id), name: p.name.clone(), unit: p.unit.clone(), min: p.min, max: p.max, def: p.def, choices: p.choices.clone(), toggle: p.toggle })
         .collect();
-    Some(plugins::register(&k.effect(), &k.component.name, &params))
+    Some(plugins::register(&k.effect(), &k.component.name, &params, k.keyed))
 }
 /// Makes the parameters of a new effect those that its plug-in stands at when it is opened, where that is not what it calls its defaults (Apple's dynamics
 /// processor begins with a threshold of -35 dB and says -15).
@@ -152,7 +168,7 @@ pub fn probe(id: &str, again: bool) -> Result<Arc<Known>> {
         None if id.starts_with("test:") => Component { id: id.into(), name: id.into(), maker: "test".into(), version: 1, v3: false, sandbox_safe: true },
         None => bail!("the Audio Unit {id} is not installed"),
     };
-    if let Some(k) = known(id).filter(|k| !again && k.component.version == c.version) {
+    if let Some(k) = known(id).filter(|k| !again && k.component.version == c.version && k.complete()) {
         return Ok(k);
     }
     ensure!(available(), "Audio Units cannot be hosted here: there is no helper program");
@@ -168,11 +184,11 @@ pub fn probe(id: &str, again: bool) -> Result<Arc<Known>> {
     Ok(k)
 }
 fn look(component: Component) -> Known {
-    let mut k = Known { component, problem: String::new(), params: vec![], presets: vec![], latency: 0.0, tail: 0.0, bundle: String::new(), instrument: false };
+    let mut k = Known::of(component, String::new(), false);
     let mut go = || -> Result<()> {
         let mut l = link::Link::start(OPEN)?;
         let o = l.open(&k.component.id, 48000, None)?;
-        (k.params, k.presets, k.latency, k.tail) = (o.params, o.presets, o.latency, o.tail);
+        (k.params, k.presets, k.latency, k.tail, k.keyed) = (o.params, o.presets, o.latency, o.tail, o.keyed);
         listen(&mut l, false)
     };
     if let Err(e) = go() {

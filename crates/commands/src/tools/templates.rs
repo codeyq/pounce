@@ -193,7 +193,9 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let problems = pn_model::validate::validate(&q);
             ensure!(problems.is_empty(), "the project cannot be a template: {}", problems.join("; "));
             std::fs::create_dir_all(folder())?;
-            write_own(&f, pn_model::serialize::project_bytes(&q, None)?.as_bytes(), Taken::Fail)?;
+            let text = pn_model::serialize::project_bytes(&q, None)?;
+            write_own(&f, text.as_bytes(), Taken::Fail)?;
+            pn_model::older::note_written(&f, text.as_bytes(), q.next_id);
             json!({"saved": n, "timelines": q.sequences.len(), "bins": q.bins.len()})
         }
         "list" => {
@@ -254,7 +256,9 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let mut q = pn_model::serialize::load_project(&f)?;
             // (the home folder has no name in a file for others)
             rename(&mut q, |_, s| Some(with_tilde(s)));
-            crate::files::put(app, a, &to, pn_model::serialize::project_bytes(&q, None)?.as_bytes())?;
+            let text = pn_model::serialize::project_bytes(&q, None)?;
+            crate::files::put(app, a, &to, text.as_bytes())?;
+            pn_model::older::note_written(&to, text.as_bytes(), q.next_id);
             json!({"exported": to})
         }
         "import" => {
@@ -269,7 +273,9 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             // any project may become one; media do not come along
             let q = template_of(&q, &n, a.bool("clips").unwrap_or(true));
             std::fs::create_dir_all(folder())?;
-            write_own(&f, pn_model::serialize::project_bytes(&q, None)?.as_bytes(), Taken::Fail)?;
+            let text = pn_model::serialize::project_bytes(&q, None)?;
+            write_own(&f, text.as_bytes(), Taken::Fail)?;
+            pn_model::older::note_written(&f, text.as_bytes(), q.next_id);
             json!({"imported": n})
         }
         "preset_save" => {

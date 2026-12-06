@@ -26,6 +26,7 @@ enum For {
     /// A LUT of a clip, for a monitor that is fed log as well.
     Lut(Id, bool),
     Cdl,
+    Amf,
     /// The frame that the viewer shows; a picture of every clip that the filter of Shots keeps.
     Frame,
     Sheet,
@@ -35,7 +36,8 @@ const FRAME_FILES: [&str; 5] = ["png", "jpg", "tif", "exr", "dpx"];
 #[derive(Default)]
 struct Pending {
     save: Option<(For, Ticket<Option<PathBuf>>, Here)>,
-    open: Option<(Ticket<Vec<PathBuf>>, Here)>,
+    /// What is put on the clips: the operation and the command it is of.
+    open: Option<(Ticket<Vec<PathBuf>>, Here, [&'static str; 2])>,
     space: Option<Ticket<Vec<PathBuf>>>,
     /// An OpenColorIO configuration.
     config: Option<(Ticket<Vec<PathBuf>>, Here)>,
@@ -46,6 +48,8 @@ struct Pending {
 }
 enum Said {
     Toast(Toast),
+    /// Why it did nothing, where a person looks after a press: the hint line (`Ui::say`).
+    Answer(String),
     /// A still that was grabbed becomes the reference.
     Still(Id),
     /// A grade that was stored in a memory is the favourite of that number.
@@ -139,7 +143,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     } else {
         Ok(())
     };
-    for id in ["version.new", "grade.auto", "grade.importCdl", "grade.group"] {
+    for id in ["version.new", "grade.auto", "grade.importCdl", "grade.importAmf", "grade.group"] {
         ui.cmds.enable(id, clip);
     }
     suggest::update(s, ui, clip);
@@ -169,14 +173,22 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     for id in ["grade.save", "grade.saveCdl"] {
         ui.cmds.enable(id, graded);
     }
+    // (a clip without a grade is seen through transforms too)
+    ui.cmds.enable("grade.saveAmf", if v.is_empty() { Err(no_clip) } else { some(v.iter().any(recorded), "grade.no_recording") });
     ui.cmds.enable("grade.saveLut", if v.is_empty() { Err(no_clip) } else { Ok(()) });
     let log = v.first().is_some_and(|c| s.f.p.read_by(c).and_then(|m| pn_color::find_space(m.color_space())).is_some_and(|d| d.space.scene_referred()));
     ui.cmds.enable("grade.saveLutLog", if v.is_empty() { Err(no_clip) } else if log { Ok(()) } else { Err(tr("grade.no_log").text) });
-    let prev = |n| first(s).and_then(|c| before(s, &c, n)).is_some();
-    ui.cmds.enable("grade.fromPrev", clip.and(if prev(1) { Ok(()) } else { Err(tr("grade.no_prev").text) }));
-    ui.cmds.enable("grade.fromPrev2", clip.and(if prev(2) { Ok(()) } else { Err(tr("grade.no_prev").text) }));
+    // (of photos: the photo before the first of the chosen ones, as they are shown)
+    let album = s.seq().is_some_and(|q| q.album);
+    let prev = |ui: &mut Ui, n| if album { crate::photo_copy::has_before(s, ui, n) } else { first(s).and_then(|c| before(s, &c, n)).is_some() };
+    let none = tr(if album { "copy.none_before" } else { "grade.no_prev" }).text;
+    for (id, n) in [("grade.fromPrev", 1), ("grade.fromPrev2", 2)] {
+        let has = prev(ui, n);
+        ui.cmds.enable(id, clip.and(if has { Ok(()) } else { Err(none) }));
+    }
     ui.cmds.enable("grade.match", clip.and(if reference(s).is_some() { Ok(()) } else { Err(tr("grade.no_reference").text) }));
     ui.cmds.enable("grade.chart", clip);
+    ui.cmds.enable("grade.chartShown", clip);
     let follow = clip.and(followers(s).map(|_| ()));
     for id in ["grade.ripple", "grade.rippleOffset", "grade.ripplePercent"] {
         ui.cmds.enable(id, follow);
@@ -259,7 +271,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         Some(WindowType::Polygon | WindowType::Bezier) => graph,
         _ => Err(tr("grade.no_outline").text),
     });
-    let colour = graph.and(if s.page != Page::Color { Err(tr("grade.takes_no_color").text) } else { Ok(()) });
+    let colour = graph.and(if !matches!(s.page, Page::Color | Page::Photo) { Err(tr("grade.takes_no_color").text) } else { Ok(()) });
     ui.cmds.enable("pick.color", colour);
     pickers(s, ui, colour.map_err(str::to_string));
     let busy = tracker::running(ui);
@@ -310,7 +322,7 @@ fn finish(s: &mut Session, ui: &mut Ui) {
     if config.is_some() {
         st.config = None;
     }
-    let open = st.open.as_ref().and_then(|(t, h)| t.poll().map(|v| (v, h.clone())));
+    let open = st.open.as_ref().and_then(|(t, h, o)| t.poll().map(|v| (v, h.clone(), *o)));
     if open.is_some() {
         st.open = None;
     }
@@ -324,6 +336,7 @@ fn finish(s: &mut Session, ui: &mut Ui) {
     for (here, x) in said {
         match x {
             Said::Toast(t) => s.toast(ui, t),
+            Said::Answer(t) => ui.say(&crate::said::why(&t)),
             Said::Kept(n, path) => favourites::set(ui, s, n, Some(&Obj::Preset(format!("{}{path}", favourites::GRADE).into()))),
             // another project is open by now: what was made there has nothing to offer here
             _ if !here.is(&s.app.engine.doc) => {}
@@ -374,9 +387,10 @@ fn finish(s: &mut Session, ui: &mut Ui) {
                     })
                 });
             }
-            For::Cdl => {
+            For::Cdl | For::Amf => {
                 let c = clip_args(s);
-                if let Some(o) = s.run(ui, "grade", json!({"op": "cdl_export", "clips": c, "path": path, "overwrite": true}))
+                let a = if w == For::Amf { json!({"op": "amf_export", "clip": c[0], "path": path, "overwrite": true}) } else { json!({"op": "cdl_export", "clips": c, "path": path, "overwrite": true}) };
+                if let Some(o) = s.run(ui, "grade", a)
                     && !super::media::differs(s, ui, file_name(&path), &o.json, Against::Grade)
                 {
                     s.toast(ui, Toast::new(ToastKind::Ok, trf("grade.saved_to", &[("path", file_name(&path))])));
@@ -391,14 +405,27 @@ fn finish(s: &mut Session, ui: &mut Ui) {
         };
         s.toast(ui, t);
     }
-    if let Some((p, here)) = open.and_then(|(v, h)| v.into_iter().next().map(|p| (p, h))) && s.meant(ui, &here) {
-        let label = format!("{} · {}", ui.cmds.label("grade.importCdl"), subject_name(s));
+    if let Some((p, here, [op, cmd])) = open.and_then(|(v, h, o)| v.into_iter().next().map(|p| (p, h, o))) && s.meant(ui, &here) {
+        let label = format!("{} · {}", ui.cmds.label(cmd), subject_name(s));
         let c = clip_args(s);
-        s.run(ui, "grade", json!({"op": "cdl_import", "path": p.to_string_lossy(), "clips": c, "label": label}));
+        s.run(ui, "grade", json!({"op": op, "path": p.to_string_lossy(), "clips": c, "label": label}));
     }
 }
 /// Runs a command off the interface thread: the bottom bar shows it, the result is said when it is there.
-pub fn background(s: &mut Session, ui: &mut Ui, name: &str, icon: &'static str, tool: &'static str, mut args: Value, say: impl Fn(&Value) -> Option<String> + Send + 'static) {
+pub fn background(s: &mut Session, ui: &mut Ui, name: &str, icon: &'static str, tool: &'static str, args: Value, say: impl Fn(&Value) -> Option<String> + Send + 'static) {
+    in_background(s, ui, name, icon, tool, args, say, true, false)
+}
+/// The same, for work that nobody waits for: it goes at the pace of background work (`App::nobody_waits`).
+pub fn behind(s: &mut Session, ui: &mut Ui, name: &str, icon: &'static str, tool: &'static str, args: Value, say: impl Fn(&Value) -> Option<String> + Send + 'static) {
+    in_background(s, ui, name, icon, tool, args, say, false, false)
+}
+/// The same, where what `say` takes of the answer is why nothing was done (as the command says it): it stays in the hint line, in the words of the window, until
+/// something else is pressed.
+pub fn background_answer(s: &mut Session, ui: &mut Ui, name: &str, icon: &'static str, tool: &'static str, args: Value, say: impl Fn(&Value) -> Option<String> + Send + 'static) {
+    in_background(s, ui, name, icon, tool, args, say, true, true)
+}
+#[allow(clippy::too_many_arguments)]
+fn in_background(s: &mut Session, ui: &mut Ui, name: &str, icon: &'static str, tool: &'static str, mut args: Value, say: impl Fn(&Value) -> Option<String> + Send + 'static, waited: bool, answer: bool) {
     // (an automatic grade of a clip that is off is refused as one by hand is, G-98)
     if let Err(w) = crate::awake::switches(s, tool, &args) {
         s.in_way(ui, w);
@@ -410,10 +437,12 @@ pub fn background(s: &mut Session, ui: &mut Ui, name: &str, icon: &'static str, 
     if args.get("label").is_none() {
         args["label"] = json!(format!("{name} · {}", subject_name(s)));
     }
-    s.tasks.spawn(name, icon, ui.waker(), move |_| match app.for_project(&here, || app.call(&Ctx { actor: "person", ..Ctx::none() }, tool, args)) {
+    let (a, h) = (app.clone(), here.clone());
+    let call = move || a.for_project(&h, || a.call(&Ctx { actor: "person", ..Ctx::none() }, tool, args));
+    s.tasks.spawn(name, icon, ui.waker(), move |_| match if waited { call() } else { pn_commands::App::nobody_waits(call) } {
         Ok(o) => {
             if let Some(t) = say(&o.json) {
-                said.lock().push((here.clone(), Said::Toast(Toast::new(ToastKind::Ok, t))));
+                said.lock().push((here.clone(), if answer { Said::Answer(t) } else { Said::Toast(Toast::new(ToastKind::Ok, t)) }));
             }
             if o.json.get("clips").is_some_and(|c| c.is_array()) && auto {
                 said.lock().push((here, Said::Auto(o.json, app.engine.doc.position().1)));
@@ -428,7 +457,7 @@ pub fn background(s: &mut Session, ui: &mut Ui, name: &str, icon: &'static str, 
             Ok(())
         }
         Err(e) => {
-            said.lock().push((here, Said::Toast(Toast::new(ToastKind::Error, format!("{e:#}")))));
+            said.lock().push((here, Said::Toast(Toast::new(ToastKind::Error, crate::said::why(&format!("{e:#}"))))));
             Err(e)
         }
     });
@@ -451,13 +480,14 @@ fn pickers(s: &mut Session, ui: &mut Ui, can: Result<(), String>) {
     let Some(p) = s.pick.take(&Aim::PICKERS.map(|x| x.0)).filter(|_| can.is_ok()) else { return };
     let Some((owner, node)) = target else { return };
     // the white balance of a photo: camera RAW is developed for the light of that place, and a set has one
-    let part = s.node(owner, node).is_some_and(|n| !n.windows.is_empty());
+    let part = s.node(owner, node).is_some_and(pn_commands::tools::photo_parts::is_mask);
     if let (Aim::Grey, false, Some(q), Some(c)) = (p.aim, part, s.seq().filter(|q| q.album).cloned(), s.target_clip()) {
         let Some(m) = s.f.p.media.get(&c.media) else { return };
         let [x, y, w, h] = pn_commands::tools::photo_part(&q, &c, m);
         let at = [(p.at.x - x) / w, (p.at.y - y) / h].map(|v| v.clamp(0.0, 1.0));
         let name = ui.cmds.label("pick.grey").to_string();
-        let a = json!({"op": "edit", "ids": [format!("clip:{}", c.id)], "alone": crate::photo_desk::alone(s), "values": {"white_balance": at}, "label": format!("{name} · {}", c.name)});
+        let alone = crate::photo_desk::alone(s);
+        let a = json!({"op": "edit", "ids": crate::photo_desk::ids(s, &c), "alone": alone, "values": {"white_balance": at}, "label": crate::photo_desk::step(s, &c, alone, &name)});
         return background(s, ui, &name, "eyedropper", "photo", a, |_| None);
     }
     let id = Aim::PICKERS.iter().find(|x| x.0 == p.aim).map_or("", |x| x.1);
@@ -860,12 +890,15 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let a = json!({"op": "match", "clips": c, "reference": format!("clip:{from}"), "at": t.secs().to_string(), "label": label});
             background(s, ui, &name, "difference", "grade", a, evidence);
         }
-        "grade.chart" => {
+        "grade.chart" | "grade.chartShown" => {
             let Some(c) = clips(s).first().cloned() else { return true };
             let mut a = json!({"op": "chart", "clip": format!("clip:{}", c.id), "label": label});
             // as it is seen now, where the playhead is on it
             if (c.start..c.end()).contains(&s.f.t) {
                 a["at"] = json!("playhead")
+            }
+            if id == "grade.chartShown" {
+                a["display"] = json!(s.seq().map_or_else(|| s.f.p.color.output.clone(), |q| s.f.p.color_of(&q).output.clone()))
             }
             background(s, ui, &name, "wheel", "grade", a, |o| Some(trf("grade.chart_done", &[("d", &pn_ui::num!("{:.1}", o["delta_e"]["mean"].as_f64().unwrap_or(0.0)))])));
         }
@@ -885,9 +918,17 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let t = ui.plat.save_panel(SavePanel { title: name, name: format!("{}.cdl", subject_name(s)), extensions: vec!["cdl".into(), "cc".into(), "ccc".into()], ..Default::default() });
             ui.state::<Pending>(pending_id()).save = Some((For::Cdl, t, s.app.here()));
         }
+        "grade.saveAmf" => {
+            let t = ui.plat.save_panel(SavePanel { title: name, name: format!("{}.amf", subject_name(s)), extensions: vec!["amf".into()], ..Default::default() });
+            ui.state::<Pending>(pending_id()).save = Some((For::Amf, t, s.app.here()));
+        }
         "grade.importCdl" => {
             let t = ui.plat.open_panel(OpenPanel::file().types(&["cdl", "cc", "ccc", "edl"]).title(name));
-            ui.state::<Pending>(pending_id()).open = Some((t, s.app.here()));
+            ui.state::<Pending>(pending_id()).open = Some((t, s.app.here(), ["cdl_import", "grade.importCdl"]));
+        }
+        "grade.importAmf" => {
+            let t = ui.plat.open_panel(OpenPanel::file().types(&["amf"]).title(name));
+            ui.state::<Pending>(pending_id()).open = Some((t, s.app.here(), ["amf_import", "grade.importAmf"]));
         }
         "space.import" => {
             let t = ui.plat.open_panel(OpenPanel::file().types(&[pn_engine::spaces::EXT, "json"]).title(name));
@@ -987,8 +1028,9 @@ fn evidence(v: &Value) -> Option<String> {
             out.push(w.clone());
         }
     }
-    if let Some(x) = r.get("contrast").and_then(|x| x.as_f64()).filter(|x| (x - 1.0).abs() > 0.004) {
-        out.push(format!("{} {}", schemas::node().def("contrast").map(crate::params::param_name).unwrap_or(""), pn_ui::num!("{x:.2}")));
+    // (as the row shows it, G-52a: 0 = as it is)
+    if let Some(x) = r.get("contrast").and_then(|x| x.as_f64()).filter(|x| x.abs() >= 0.5) {
+        out.push(format!("{} {}", schemas::node().def("contrast").map(crate::params::param_name).unwrap_or(""), pn_ui::num!("{x:+.0}")));
     }
     let says = |k: &str| r.get("evidence").and_then(|e| e.get(k)).and_then(|x| x.as_bool()) == Some(true);
     if out.is_empty() {
@@ -1305,6 +1347,13 @@ pub fn object(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj]) -> bool {
 }
 fn node_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj]) -> bool {
     let list: Vec<(Id, Id)> = v.iter().filter_map(|o| if let Obj::Node(k, n) = o { Some((*k, *n)) } else { None }).collect();
+    if crate::photo_point::verb(s, ui, id, &list) {
+        return true;
+    }
+    if let Some((all, calls)) = crate::photo_parts::verb(s, id, &list) {
+        go(s, ui, id, &all, calls);
+        return true;
+    }
     let Some((owner, first)) = list.first().copied() else { return false };
     if first == 0 {
         // the clip has no grade yet: there is a place for a node, but no node
@@ -1401,6 +1450,10 @@ fn window_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj]) -> bool {
     let Some((owner, node, _)) = list.first().copied() else { return false };
     let get = |s: &Session, x: &(Id, Id, Id)| s.node(x.0, x.1).and_then(|n| n.windows.iter().find(|w| w.id == x.2)).cloned();
     let addr = |x: &(Id, Id, Id)| format!("window:{}", x.2);
+    // all pieces of a photo's mask are the mask: without them its settings would be of the whole photo
+    if crate::photo_parts::is_all(s, owner, node, &list.iter().map(|x| x.2).collect::<Vec<_>>()) && !id.starts_with("object.paste") {
+        return node_verb(s, ui, id, &[Obj::Node(owner, node)]);
+    }
     match id {
         "object.remove" | "object.removeClose" => {
             let calls = list.iter().map(|x| ("grade_node", json!({"op": "window_remove", "window": addr(x)}))).collect();

@@ -57,7 +57,7 @@ pub(super) fn find(app: &App, p0: &ProjectRef, list: &[Photo], alone: bool, x: O
             (Asked::Light(k, t), true) => White { raw: Some([*k, *t]), node: [0.0; 2] },
             // (its camera chose one already: what light it had is not known)
             (Asked::Light(..), false) => return Ok((None, vec![])),
-            (Asked::Auto, true) => White { raw: Some(developed_for(app, p0, unit, &judged)?), node: [0.0; 2] },
+            (Asked::Auto, true) => White { raw: Some(by_itself(app, p0, unit, m)?), node: [0.0; 2] },
             (Asked::Place(at), true) => White { raw: Some(developed_for(app, p0, unit, &|s| s.off(*at))?), node: [0.0; 2] },
             (Asked::Auto, false) => White { raw: None, node: judged(&Seen::of(app, p0, unit, None)?)?.map(half) },
             (Asked::Place(at), false) => White { raw: None, node: Seen::of(app, p0, unit, None)?.off(*at)?.map(half) },
@@ -66,9 +66,15 @@ pub(super) fn find(app: &App, p0: &ProjectRef, list: &[Photo], alone: bool, x: O
         Ok((Some(white), crate::value::take_warnings()))
     };
     let mut out = vec![];
-    for (unit, (white, said)) in all.iter().zip(all_of(&Ctx::none(), all.len(), "", &one)?) {
+    // a place is one of the first photo: the others get the light that it had there
+    let n = if matches!(want, Asked::Place(_)) { 1 } else { all.len() };
+    for (unit, (white, said)) in all.iter().zip(all_of(&Ctx::none(), n, "", &one)?) {
         said.into_iter().for_each(crate::value::warn);
         out.extend(white.map(|white| Found { unit: unit.clone(), white }))
+    }
+    if let Some(white) = out.first().map(|f| f.white) {
+        let alike = |u: &&Unit| p0.media.get(&u.photos[0].1.media).is_some_and(|m| m.is_raw_photo() == white.raw.is_some());
+        out.extend(all.iter().skip(n).filter(alike).map(|unit| Found { unit: unit.clone(), white }))
     }
     ensure!(!out.is_empty(), "white_balance: {x} is of camera RAW. These photos were balanced by their camera: as_shot, auto, or [x, y] of a place that should have no colour");
     Ok(out)
@@ -110,6 +116,25 @@ fn of_set(p: &Project, group: Id, is: &dyn Fn(&Shot) -> bool) -> bool {
         k.1.get(&group).is_some_and(|v| v.iter().any(is))
     })
 }
+/// Temperature and tint of camera RAW as they are now: what was chosen, else what its camera saw.
+pub fn now(m: &MediaItem) -> [f64; 2] {
+    let r = m.decode.raw;
+    let (k, t) = shot(m).unwrap_or((5500.0, 0.0));
+    if r.kelvin == 0 { [k, t] } else { [r.kelvin as f64, r.tint as f64 / 10.0] }
+}
+/// A value of its development, or how much more of it: {add: 300}. Without one it is as it came in: a set (`came`) has a white balance from then on.
+pub(super) fn more(m: &MediaItem, k: &str, x: &Value, came: Option<[f32; 2]>) -> Result<Value> {
+    match (k, came) {
+        ("raw_temperature", Some([t, _])) if x.is_null() => return Ok(json!(t)),
+        ("raw_tint", Some([_, t])) if x.is_null() => return Ok(json!(t)),
+        _ => (),
+    }
+    match k {
+        "raw_temperature" => values::from(k, x, now(m)[0], (2000.0, 50_000.0)),
+        "raw_tint" => values::from(k, x, now(m)[1], (-150.0, 150.0)),
+        _ => Ok(x.clone()),
+    }
+}
 fn half(v: f64) -> f32 {
     ((v * 2.0).round() / 2.0) as f32
 }
@@ -143,6 +168,51 @@ pub(super) fn said(f: &Found) -> Value {
 fn judged(s: &Seen) -> Result<[f64; 2]> {
     let b = crate::balance::judge(&s.light(), s.w as usize, s.space.gamut);
     Ok([b.temp as f64, b.tint as f64])
+}
+/// How surely something has to be grey, and how much of the photo that is.
+const SURE: f32 = 0.08;
+const SOME: usize = 300;
+/// Kelvin and tint (0: as it was shot) that camera RAW is developed for by itself: what is grey in it as it was shot, with a cast, has none then. It is looked for once:
+/// of a photo that was developed for another light something else looks grey, and from one to the next it would go anywhere.
+fn by_itself(app: &App, p0: &ProjectRef, unit: &Unit, m: &MediaItem) -> Result<[f32; 2]> {
+    let first = shot(m).map(|(k, t)| [1e6 / k.max(1.0), t]);
+    let s = Seen::of(app, p0, unit, first)?;
+    let light = s.light();
+    let b = crate::balance::judge(&light, s.w as usize, s.space.gamut);
+    let none = |why: &str| {
+        crate::value::warn(format!("white_balance: {why}; it stays as it was shot"));
+        Ok([0.0; 2])
+    };
+    if b.confidence < SURE {
+        return none("nothing in the photo is surely grey");
+    }
+    let to = pn_render::grade::balance_matrix(s.space.gamut, 0.0, -b.cast[0] / 0.75, -b.cast[1]);
+    let luma = s.space.gamut.luma();
+    let lit = |c: &[f32; 3]| (0..3).map(|k| luma[k] * c[k] as f64).sum::<f64>();
+    let mut bright: Vec<f64> = light.iter().map(lit).collect();
+    let n = bright.len() * 98 / 100;
+    let top = *bright.select_nth_unstable_by(n.min(light.len() - 1), f64::total_cmp).1;
+    // (what is clipped has no colour, and what is dark that of noise)
+    let grey: Vec<usize> = (0..light.len())
+        .filter(|i| {
+            let c = to.apply(light[*i].map(|v| v as f64));
+            let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+            let y = lit(&light[*i]);
+            y > 0.02 && y < top && hi - lo < 0.1 * hi
+        })
+        .collect();
+    if grey.len() < SOME {
+        return none("hardly anything in the photo is grey");
+    }
+    let left = |s: &Seen| -> Result<[f64; 2]> {
+        let l = s.light();
+        let sum = grey.iter().filter_map(|i| l.get(*i)).fold([0f64; 3], |a, c| std::array::from_fn(|k| a[k] + c[k] as f64));
+        Ok(pickers::neutral(s.space.gamut, sum.map(|v| v / grey.len() as f64), 200.0))
+    };
+    // (as far as it is sure)
+    let (all, k) = (left(&s)?, (b.confidence as f64 * 1.6).min(1.0));
+    let stays = all.map(|v| v * (1.0 - k));
+    developed_for(app, p0, unit, &|s| left(s).map(|v| [v[0] - stays[0], v[1] - stays[1]]))
 }
 /// Kelvin and tint for which camera RAW is developed so that nothing is left to turn. `left`: temperature and tint that a developed picture still asks for.
 fn developed_for(app: &App, p0: &ProjectRef, unit: &Unit, left: &dyn Fn(&Seen) -> Result<[f64; 2]>) -> Result<[f32; 2]> {

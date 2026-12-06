@@ -20,6 +20,8 @@ pub(super) enum Request {
     DragWindow,
     TitleAction,
     DragFiles(Vec<PathBuf>),
+    /// The system's panel for printing a PDF.
+    Print(PathBuf),
     FullScreen(WindowId),
     Close(WindowId),
     Quit,
@@ -236,6 +238,16 @@ define_class!(
                 push_app(e);
             }
         }
+        #[unsafe(method(pounceSleep:))]
+        fn sleeps(&self, n: &NSNotification) {
+            // SAFETY: a constant of AppKit.
+            let woke = unsafe { NSWorkspaceDidWakeNotification };
+            let e = if &*n.name() == woke { AppEvent::Woke } else { AppEvent::WillSleep };
+            // the Mac sleeps when this returns
+            if frame::with_core(|c| c.app.event(e.clone(), &mut c.ui)).is_none() {
+                push_app(e);
+            }
+        }
         #[unsafe(method(validateMenuItem:))]
         fn validate(&self, item: &NSMenuItem) -> bool {
             menu::validate(item)
@@ -316,12 +328,18 @@ fn single_instance(o: &RunOpts) -> bool {
     unsafe { c.postNotificationName_object_userInfo_deliverImmediately(&n, Some(&NSString::from_str(&files.join("\n"))), None, true) };
     false
 }
+/// How the system draws what it draws itself: menus, questions, the buttons of the window.
+pub(super) fn appearance(mtm: MainThreadMarker, light: bool) {
+    // SAFETY: constants of AppKit.
+    let name = unsafe { if light { NSAppearanceNameAqua } else { NSAppearanceNameDarkAqua } };
+    NSApplication::sharedApplication(mtm).setAppearance(NSAppearance::appearanceNamed(name).as_deref());
+}
 fn start(mtm: MainThreadMarker) {
     let opts = g(|s| s.opts.borrow().clone());
     let Some(d) = delegate() else { return };
     super::apple::install(&d);
     let app = NSApplication::sharedApplication(mtm);
-    app.setAppearance(NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref());
+    appearance(mtm, false);
     // Files of later starts, and system display options (reduced motion, contrast).
     let open = NSString::from_str(&format!("{}.open", opts.app_id));
     // SAFETY: the observer lives as long as the process and implements the selectors.
@@ -334,6 +352,7 @@ fn start(mtm: MainThreadMarker) {
             None,
             NSNotificationSuspensionBehavior::DeliverImmediately,
         );
+        c.addObserver_selector_name_object(&d, sel!(pounceDisplayOptions:), Some(&NSString::from_str("AppleInterfaceThemeChangedNotification")), None);
         let w = NSWorkspace::sharedWorkspace().notificationCenter();
         w.addObserver_selector_name_object(
             &d,
@@ -343,6 +362,9 @@ fn start(mtm: MainThreadMarker) {
         );
         for name in [NSWorkspaceWillUnmountNotification, NSWorkspaceDidUnmountNotification] {
             w.addObserver_selector_name_object(&d, sel!(pounceUnmount:), Some(name), None);
+        }
+        for name in [NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification] {
+            w.addObserver_selector_name_object(&d, sel!(pounceSleep:), Some(name), None);
         }
     }
     let mut ui = Ui::new(Box::new(plat::MacPlatform::new(mtm)));

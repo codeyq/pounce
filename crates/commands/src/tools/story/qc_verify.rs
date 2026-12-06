@@ -7,6 +7,7 @@ use crate::scan::{self, Fault, Limits, Look};
 use pn_engine::Engine;
 use pn_engine::export::{self, ExportSettings, Kind, Streams};
 use pn_engine::hash::{Sum, Verify};
+use pn_interchange as ix;
 use pn_engine::job as jobs;
 
 struct Check {
@@ -354,7 +355,31 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 say("fast_start", first, json!(first), json!(true), if first { "its index is at the beginning".into() } else { "its index is behind the pictures".into() })
             }
         }
-        if set.kind == Kind::Movie && set.embed_subtitles && let Some(w) = &want {
+        if set.closed_captions() && let Some(w) = &want {
+            let asked = pn_engine::subtitles::tracks(&w.seq, w.range);
+            let own = pn_media::words(&path).map(|w| w.streams).unwrap_or_default();
+            let kinds = ["cea-608", "cea-608 cc3"];
+            let mut off = vec![];
+            for (t, kind) in asked.iter().zip(kinds) {
+                let Some(k) = own.iter().position(|x| x.codec == kind) else {
+                    off.push(format!("{} ({}) is not in it", kind, t.language));
+                    continue;
+                };
+                let is = pn_media::cues(&path, k as u32).unwrap_or_default();
+                // (in the letters that they have, and within two pictures: captions are sent before they are seen)
+                let words = ix::subtitle::closed::words;
+                let near = |a: Time, b: Time| (a - b).abs() <= w.rate().frame_dur() * 2;
+                let cues: Vec<_> = t.cues.iter().filter(|c| !words(&c.2).is_empty()).collect();
+                let bad = (0..cues.len().max(is.len())).find(|i| cues.get(*i).zip(is.get(*i)).is_none_or(|(a, b)| !near(a.0, b.0) || words(&a.2) != words(&b.2)));
+                if let Some(i) = bad {
+                    let say = |v: Option<(Time, &str)>| v.map_or("nothing".into(), |c| format!("'{}' at {:.2} s", c.1.replace('\n', " / "), c.0.secs()));
+                    off.push(format!("{kind}: {} where {} should be", say(is.get(i).map(|c| (c.0, &*c.2))), say(cues.get(i).map(|c| (c.0, &*c.2)))))
+                }
+            }
+            let n = asked.len().min(kinds.len());
+            let text = if off.is_empty() { format!("{n} as closed captions, every text at its time") } else { off.join("; ") };
+            say("subtitles", off.is_empty(), json!(own.iter().map(|x| json!({"codec": x.codec})).collect::<Vec<_>>()), json!(asked.iter().zip(kinds).map(|(t, k)| json!({"language": t.language, "codec": k})).collect::<Vec<_>>()), text)
+        } else if set.kind == Kind::Movie && set.embed_subtitles && let Some(w) = &want {
             let asked = pn_engine::subtitles::tracks(&w.seq, w.range);
             let codec = if set.embed_as == pn_engine::export::EmbedAs::Webvtt { "webvtt" } else { "timed text" };
             let own = pn_media::words(&path).map(|w| w.streams).unwrap_or_default();

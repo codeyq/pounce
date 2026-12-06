@@ -319,6 +319,11 @@ impl Renderer {
         for w in &plan.warnings {
             info.warn("comp", format!("{}: {w}", plan.name))
         }
+        networks::told(&env.plan.project, plan.ir.vals.iter().flat_map(|v| match &v.op {
+            Op::Fx(f, _) => vec![networks::by_effect(&f.kind, &f.params)],
+            Op::Grade(g, _) => g.nodes.iter().map(networks::by_node).collect(),
+            _ => vec![],
+        }), info);
         let (w, h) = (env.plan.opts.w as f64, env.plan.opts.h as f64);
         let frame = Area::new(0.0, 0.0, w, h);
         let want = plan.ir.regions(plan.out, frame, part(env), 1.0);
@@ -723,13 +728,13 @@ impl Run<'_, '_> {
         }
         u.extend(&x.u);
         let t: Vec<Tex> = ins.into_iter().map(|p| p.tex).collect();
-        if k.name == "kn_rank" {
-            // in tiles of 16 x 16 pixels that lie as far apart as their places
-            const TILE: usize = 16;
+        if k.name.starts_with("kn_rank") {
+            // in tiles of 16 x 16 or 8 x 8 pixels that lie as far apart as their places
+            let tile: usize = if k.name == "kn_rank" { 16 } else { 8 };
             let pso = gpu().compute_pipeline(&lib, k.name, &[])?;
-            ensure!(pso.max >= TILE * TILE, "a rank does not fit into a tile");
+            ensure!(pso.max >= tile * tile, "a rank does not fit into a tile");
             let st = (x.u[0][2] as usize).max(1);
-            let groups = |n: u32| (n as usize).div_ceil(TILE * st) * st;
+            let groups = |n: u32| (n as usize).div_ceil(tile * st) * st;
             let mut l = k.lits.clone();
             l.resize(8, 0);
             cmd.compute("comp.rank", |e| {
@@ -738,7 +743,7 @@ impl Run<'_, '_> {
                 e.tex(4, &t[0]);
                 e.data(0, &u);
                 e.data(2, &l);
-                e.dispatch_groups(groups(out.width()), groups(out.height()), TILE, TILE)
+                e.dispatch_groups(groups(out.width()), groups(out.height()), tile, tile)
             });
             return Ok(out);
         }

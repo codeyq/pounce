@@ -1,6 +1,6 @@
 //! The picture of one side: where it lies on the screen (fit, zoom, pan, exact 1:1 on device pixels), how large it is rendered, which frame
 //! is shown and how it is drawn. While nothing else changes a frame costs one lookup and one textured quad.
-use crate::session::Session;
+use crate::session::{Axis, Session};
 use crate::viewer::state::Resolution;
 use pn_base::Id;
 use pn_base::*;
@@ -135,7 +135,11 @@ pub struct Side {
     fit: Option<bool>,
     size: Vec2,
     pub painter: Painter,
+    /// What is on the screen of a frame that is there in a smaller size (`Detail`).
+    pub detail: Painter,
     asked: Option<Asked>,
+    /// Where it lay last: what zoom and place are counted from.
+    area: Rect,
     frame: Option<Arc<ViewerFrame>>,
     picked: u64,
     late_since: Option<f64>,
@@ -162,11 +166,12 @@ struct Asked {
     whole: Option<Id>,
     without: Option<(Id, Id)>,
     upto: Option<(Id, Id)>,
+    output: Option<&'static str>,
     job: Option<Arc<ExportSettings>>,
 }
 impl PartialEq for Asked {
     fn eq(&self, o: &Asked) -> bool {
-        (self.w, self.h, self.quality, self.bypass, self.proxy, self.key, self.whole, self.without, self.upto) == (o.w, o.h, o.quality, o.bypass, o.proxy, o.key, o.whole, o.without, o.upto) && self.job.as_ref().map(Arc::as_ptr) == o.job.as_ref().map(Arc::as_ptr)
+        (self.w, self.h, self.quality, self.bypass, self.proxy, self.key, self.whole, self.without, self.upto, self.output) == (o.w, o.h, o.quality, o.bypass, o.proxy, o.key, o.whole, o.without, o.upto, o.output) && self.job.as_ref().map(Arc::as_ptr) == o.job.as_ref().map(Arc::as_ptr)
     }
 }
 /// How long a change takes to become visible.
@@ -239,6 +244,16 @@ impl Side {
     pub fn fitted(&self) -> bool {
         self.fit.unwrap_or(true)
     }
+    /// The area is another one: what was in its middle is there still.
+    pub fn keep_middle(&mut self, area: Rect) {
+        if !self.fitted() && self.area.w > 0.0 {
+            self.view.x += (self.area.w - area.w) as f64 * 0.5 / self.view.zx;
+            self.view.y += (self.area.h - area.h) as f64 * 0.5 / self.view.zy
+        }
+    }
+    pub fn area(&self) -> Rect {
+        self.area
+    }
     pub fn set_fit(&mut self) {
         self.fit = Some(true);
     }
@@ -291,6 +306,7 @@ impl Side {
     /// Navigation and geometry.
     pub fn layout(&mut self, ui: &mut Ui, key: &str, area: Rect, size: Vec2, pad: f32) -> (Rect, f32) {
         let k = ui.draw.scale;
+        self.area = area;
         let content = rect(0.0, 0.0, size.x, size.y);
         let f = Self::fit_px(area, size, k, pad);
         let fz = f[2] / size.x.max(1.0);
@@ -363,6 +379,10 @@ impl Side {
                 full = (w.min(fw).max(16), h.min(fh).max(16));
             }
         }
+        if s.viewer.fine > 0 && std::ptr::eq(&**pb, &**(if s.viewer_axis() == Axis::Source { &s.app.engine.source } else { s.playback() })) {
+            s.viewer.fine -= 1;
+            full = (fw.max(16), fh.max(16));
+        }
         let shown = pb.peeked().filter(|_| !st.playing).unwrap_or(st.t);
         let f = seq.rate.to_frame(shown);
         // typing is one step as well, but the picture has all the time between two keys
@@ -371,7 +391,7 @@ impl Side {
         // not `s.f.rev`, which counts saves too: they change no picture
         let rev = s.app.engine.doc.revision();
         let busy = self.cost.motion(&Moment { now, opened: s.f.opened, rev, t: st.t, serial, held, playing: st.playing });
-        let sharp = self.frame.as_ref().is_some_and(|v| (v.seq, v.frame, v.rev) == (seq.id, f, rev) && v.tex.width() >= full.0 && v.tex.height() >= full.1);
+        let sharp = self.frame.as_ref().is_some_and(|v| (v.seq, v.frame, v.rev) == (seq.id, f, rev) && (v.detail.is_some() || v.tex.width() >= full.0 && v.tex.height() >= full.1));
         let divisor = if st.playing { self.playing_divisor(s, pb, now) } else { 1 };
         if st.playing {
             s.viewer.divisor = divisor;
@@ -402,9 +422,9 @@ impl Side {
         if ask == want {
             self.place = full;
         }
-        let a = Asked { w: ask.0, h: ask.1, quality: if coarse > 1 { Quality::Draft } else { Quality::Normal }, bypass: s.toggles.bypass, proxy: s.toggles.proxy, key, whole: super::pan::editing(s, ui).or_else(|| crate::photo_crop::editing(s)), without: s.without.filter(|_| !st.playing), upto, job };
+        let a = Asked { w: ask.0, h: ask.1, quality: if coarse > 1 { Quality::Draft } else { Quality::Normal }, bypass: s.toggles.bypass, proxy: s.toggles.proxy, key, whole: super::pan::editing(s, ui).or_else(|| crate::photo_crop::editing(s)).or_else(|| crate::photo_guides::on(s)), without: s.without.filter(|_| !st.playing), upto, output: crate::photo_proof::output(s).filter(|_| Arc::ptr_eq(pb, &s.app.engine.playback)), job };
         if self.asked.as_ref() != Some(&a) {
-            pb.set_view(ViewSettings { w: a.w, h: a.h, quality: a.quality, bypass: a.bypass, proxy: a.proxy, key: a.key, only: a.key.map(|k| k.0).filter(|c| *c != 0), whole: a.whole, without: a.without, upto: a.upto, job: a.job.clone(), fewer: divisor as u8, ..pb.view() });
+            pb.set_view(ViewSettings { w: a.w, h: a.h, quality: a.quality, bypass: a.bypass, proxy: a.proxy, key: a.key, only: a.key.map(|k| k.0).filter(|c| *c != 0), whole: a.whole, without: a.without, upto: a.upto, output: a.output.map(str::to_string), job: a.job.clone(), fewer: divisor as u8, ..pb.view() });
             self.asked = Some(a);
         }
         // ---------------------------------------------------------------- is it there
@@ -417,7 +437,7 @@ impl Side {
             ui.repaint_after(if now - t0 < 0.1 { 0.1 } else { 0.5 });
             now - t0
         };
-        let small = self.frame.as_ref().is_some_and(|v| v.tex.width() + 1 < full.0.min(want.0 * d));
+        let small = self.frame.as_ref().is_some_and(|v| v.detail.is_none() && v.tex.width() + 1 < full.0.min(want.0 * d));
         let draft = coarse > 1 || divisor > 1 || late > 0.1 || (small && !busy && self.pending.is_none());
         (self.frame.clone(), late, draft)
     }

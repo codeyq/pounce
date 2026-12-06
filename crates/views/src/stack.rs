@@ -61,7 +61,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, r: Rect) {
     let t = ui.theme;
     ui.push_scope("stack");
     let mut area = ui.draw.snap_rect(r);
-    ui.draw.rect(area, t.bg_well);
+    ui.draw.rect(area, t.bg_void);
     let edge = area.cut_b(5.0);
     divider(ui, r, edge);
     let head = area.cut_t(HEAD);

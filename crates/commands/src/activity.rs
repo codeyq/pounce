@@ -104,6 +104,8 @@ thread_local! {
     static READ: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(vec![]) };
     /// A script that the person has written runs by their own hand (`own_script`).
     static MINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The person's hand does this now (`by_hand`).
+    static HAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// By what it came, when it was set up earlier; and who stands behind it: whose hand it is that operates the interface, and everybody who has set up a part of it.
 fn split(who: &str) -> (Option<&str>, Vec<&str>) {
@@ -198,7 +200,24 @@ impl Activity {
         who.extend(names.iter().map(String::as_str));
         let mut l = vec![format!("by:{}", outer.unwrap_or(way))];
         who.into_iter().for_each(|w| if !l.iter().any(|x| x == w) { l.push(w.into()) });
-        self.for_driver(l.join("\n"), f)
+        // (what a control does itself is done by the hand that moves it; a macro that it runs is not)
+        Activity::by_hand(way == "control" && Activity::hand(), || self.for_driver(l.join("\n"), f))
+    }
+    /// The person moves something with their own hand, whoever has said what it does (a key of a desk). It may end a recording (`doors::ends_recording`), and that is all: whatever
+    /// else it does is judged by who set it up.
+    pub fn by_hand<R>(hand: bool, f: impl FnOnce() -> R) -> R {
+        struct Back(bool);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                HAND.set(self.0)
+            }
+        }
+        let _back = Back(HAND.replace(hand));
+        f()
+    }
+    /// For work that goes on in another thread.
+    pub fn hand() -> bool {
+        HAND.get()
     }
     /// By what this came, when it was set up earlier: "control", "macro", "recipe", "script", "link".
     pub fn way(&self) -> Option<String> {

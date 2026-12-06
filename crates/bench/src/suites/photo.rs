@@ -14,6 +14,7 @@ use pn_model::*;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 /// The viewer of the Photo page in a window of 1728×1117 points at 2x.
@@ -66,28 +67,33 @@ fn call(a: &App, tool: &str, args: Value) -> Result<Value> {
 struct Desk {
     app: Arc<App>,
     seq: SequenceRef,
+    /// When what was seen last became clearer: the second picture of it, or the last one.
+    clear: std::cell::Cell<f64>,
 }
 impl Desk {
     fn new(paths: &[PathBuf]) -> Result<Desk> {
         let app = App::new(Engine::with(Document::default()));
         app.engine.know_volumes();
         call(&app, "media_import", json!({"paths": paths}))?;
-        let d = Desk::with(app)?;
-        let pb = d.pb();
-        pb.set_sequence(d.seq.id);
+        Ok(Desk::with(app)?.shown())
+    }
+    /// Open in the viewer of the Photo page.
+    fn shown(self) -> Desk {
+        let pb = self.pb();
+        pb.set_sequence(self.seq.id);
         // (an album of upright and lying photos has a square frame, as wide as a lying photo is seen)
-        let h = (VIEW.0 as f64 * d.seq.height as f64 / d.seq.width.max(1) as f64).round() as u32;
+        let h = (VIEW.0 as f64 * self.seq.height as f64 / self.seq.width.max(1) as f64).round() as u32;
         pb.set_view(ViewSettings { w: VIEW.0, h, ..Default::default() });
-        Ok(d)
+        self
     }
     fn with(app: Arc<App>) -> Result<Desk> {
         let mut ids: Vec<(String, Id)> = app.project().media.values().map(|m| (m.path.clone(), m.id)).collect();
         ids.sort();
-        let o = call(&app, "photo", json!({"op": "album", "name": "bench", "ids": ids.iter().map(|m| format!("media:{}", m.1)).collect::<Vec<_>>()}))?;
+        let o = call(&app, "photo", json!({"op": "album", "name": "bench", "plain": true, "ids": ids.iter().map(|m| format!("media:{}", m.1)).collect::<Vec<_>>()}))?;
         let id = o["album"].as_str().and_then(|s| s.strip_prefix("timeline:")?.parse().ok()).context("album")?;
         let seq = app.project().seq(id).cloned().context("album")?;
         fresh_cache();
-        Ok(Desk { app, seq })
+        Ok(Desk { app, seq, clear: Default::default() })
     }
     fn pb(&self) -> &Arc<Playback> {
         &self.app.engine.playback
@@ -102,16 +108,31 @@ impl Desk {
         self.pb().seek(c.start, false);
         self.arrives(t, |v| v.frame == f).with_context(|| c.name.clone())
     }
+    /// What the window shows of a photo of so many pixels at 100 %: its middle.
+    fn window(&self, v: (u32, u32)) {
+        // (to compare with: all of it is drawn)
+        if std::env::var_os("POUNCE_BENCH_WHOLE").is_some() {
+            return;
+        }
+        let (w, h) = ((VIEW.0 as f32 / v.0 as f32).min(1.0), (VIEW.1 as f32 / v.1 as f32).min(1.0));
+        self.pb().set_seen(Some([0.5 - w / 2.0, 0.5 - h / 2.0, w, h]))
+    }
     fn arrives(&self, t: Instant, ok: impl Fn(&ViewerFrame) -> bool) -> Result<(f64, f64)> {
-        let mut seen = None;
+        let (mut seen, mut first, mut clear) = (None, 0, None);
         loop {
             if let Some(v) = self.pb().current().filter(|v| ok(v) && v.faults.is_empty()) {
                 if seen.is_none() {
                     when_drawn(&v, |_| ())?.wait()?;
                     seen = Some(t.elapsed().as_nanos() as f64);
-                }
-                if v.complete {
+                    first = v.serial
+                } else if clear.is_none() && v.serial != first {
                     when_drawn(&v, |_| ())?.wait()?;
+                    clear = Some(t.elapsed().as_nanos() as f64)
+                }
+                // (of a photo that is larger than the window what is on the screen is all that somebody sees)
+                if v.complete || v.detail.is_some() {
+                    when_drawn(&v, |_| ())?.wait()?;
+                    self.clear.set(clear.unwrap_or(t.elapsed().as_nanos() as f64));
                     return Ok((seen.unwrap_or(0.0), t.elapsed().as_nanos() as f64));
                 }
             }
@@ -168,17 +189,21 @@ pub fn add(s: &mut Suite) {
         let d = many("large", &large(&samples()?), 48)?;
         let d = Desk::new(&list(&d)?)?;
         let clips = d.clips();
-        let (mut seen, mut sharp) = (vec![], vec![]);
+        let (mut seen, mut clear, mut sharp) = (vec![], vec![], vec![]);
+        perf::reset_all();
         for k in 0..12 {
             // (none of them is beside one that was looked at)
             let (a, b) = d.go(&clips[k * 4])?;
             if k > 0 {
                 seen.push(a);
-                sharp.push(b)
+                sharp.push(b);
+                clear.push(d.clear.get())
             }
             std::thread::sleep(Duration::from_millis(700))
         }
+        steps(c);
         c.metric("seen", Kind::Wall, &seen);
+        c.metric("clear", Kind::Wall, &clear);
         c.metric("sharp", Kind::Wall, &sharp);
         d.close();
         Ok(())
@@ -214,6 +239,34 @@ pub fn add(s: &mut Suite) {
         let p = d.clips()[0].clone();
         d.go(&p)?;
         drag(c, &d, &p, "")?;
+        d.close();
+        Ok(())
+    });
+    s.add(Weight::System, "photo.drag.set.60mp", "one photo of a set of 20 of 60 MP: exposure of the set is dragged, fitted and at 100 %, until each change is on the screen", |c| {
+        c.param("load", load());
+        let d = many("large", &large(&samples()?), 20)?;
+        let d = Desk::new(&list(&d)?[..20])?;
+        let ids: Vec<Id> = d.clips().iter().map(|k| k.id).collect();
+        d.app.engine.doc.edit("set", "", |p| pn_model::edit::group_clips(p, d.seq.id, &ids, None, "set"))?;
+        both(c, &d, &d.clips()[7])?;
+        d.close();
+        Ok(())
+    });
+    s.add(Weight::System, "photo.drag.album2000", "a photo of 60 MP in an album of 2000: exposure is dragged, fitted and at 100 %, until each change is on the screen", |c| {
+        c.param("load", load());
+        let d = many("large", &large(&samples()?), 12)?;
+        let app = App::new(Engine::with(Document::default()));
+        app.engine.know_volumes();
+        call(&app, "media_import", json!({"paths": &list(&d)?[..12]}))?;
+        // (items of the same files: nothing but their number is asked for)
+        app.engine.doc.edit("many", "", |p| {
+            let of: Vec<MediaItem> = p.media.values().map(|m| MediaItem::clone(m)).collect();
+            (12..2000).for_each(|k| drop(p.add_media(MediaItem { id: 0, ..of[k % of.len()].clone() })));
+            Ok(())
+        })?;
+        let d = Desk::with(app)?.shown();
+        ensure!(d.clips().len() == 2000, "{} of 2000 photos are in the album", d.clips().len());
+        both(c, &d, &d.clips()[900])?;
         d.close();
         Ok(())
     });
@@ -263,6 +316,7 @@ pub fn add(s: &mut Suite) {
         d.pb().set_view(ViewSettings { w: v.0, h: v.1, ..Default::default() });
         let (_, b) = d.arrives(t, |x| x.tex.width() == v.0)?;
         c.value("whole", Kind::Wall, b);
+        d.window(v);
         drag(c, &d, &p, "at100.")?;
         c.value("memory", Kind::Bytes, sys::usage().footprint as f64);
         d.close();
@@ -272,9 +326,21 @@ pub fn add(s: &mut Suite) {
         c.param("load", load());
         let dir = many("all", &samples()?, 1000)?;
         let app = App::new(Engine::with(Document::default()));
-        let t = Instant::now();
-        call(&app, "media_import", json!({"paths": [dir]}))?;
+        // (the first of them are there while the rest is read)
+        let (t, first) = (Instant::now(), AtomicU64::new(0));
+        std::thread::scope(|s| -> Result<()> {
+            let all = s.spawn(|| app.call(&Ctx { actor: "person", ..Ctx::none() }, "media_import", json!({"paths": [dir]})));
+            while !all.is_finished() {
+                if first.load(Relaxed) == 0 && !app.project().media.is_empty() {
+                    first.store(t.elapsed().as_nanos() as u64, Relaxed)
+                }
+                std::thread::sleep(Duration::from_millis(1))
+            }
+            all.join().map_err(|_| anyhow!("internal error"))??;
+            Ok(())
+        })?;
         c.value("import", Kind::Wall, t.elapsed().as_nanos() as f64);
+        c.value("first", Kind::Wall, first.load(Relaxed) as f64);
         ensure!(app.project().media.len() == 1000, "{} of 1000 were taken in", app.project().media.len());
         let t = Instant::now();
         let d = Desk::with(app)?;
@@ -282,6 +348,38 @@ pub fn add(s: &mut Suite) {
         let t = Instant::now();
         call(&d.app, "photo", json!({"op": "group", "album": format!("timeline:{}", d.seq.id)}))?;
         c.value("group", Kind::Wall, t.elapsed().as_nanos() as f64);
+        strip(c, &d)?;
+        d.close();
+        Ok(())
+    });
+    s.add(Weight::System, "photo.drag.begun.60mp", "a photo of 60 MP as every camera RAW file begins (its tone, its lens), sharpened: exposure is dragged, fitted and at 100 %", |c| {
+        c.param("load", load());
+        let d = many("large", &large(&samples()?), 12)?;
+        let d = Desk::new(&list(&d)?[..1])?;
+        let p = d.clips()[0].clone();
+        call(&d.app, "photo", json!({"op": "auto", "album": format!("timeline:{}", d.seq.id)}))?;
+        call(&d.app, "photo", json!({"op": "edit", "ids": [format!("clip:{}", p.id)], "values": {"sharpening": 40, "aberration_red": 10}}))?;
+        both(c, &d, &p)?;
+        d.close();
+        Ok(())
+    });
+    s.add(Weight::System, "photo.drag.jpeg.60mp", "a JPEG of 60 MP: exposure is dragged, fitted and at 100 %, until each change is on the screen", |c| {
+        c.param("load", load());
+        let of = many("large", &large(&samples()?), 12)?;
+        let dir = of.with_file_name("jpeg");
+        std::fs::create_dir_all(&dir)?;
+        let d = Desk::new(&list(&of)?[..1])?;
+        let o = call(&d.app, "photo", json!({"op": "export", "album": format!("timeline:{}", d.seq.id), "folder": dir, "name": "large", "format": "jpeg", "space": "srgb", "overwrite": true}))?;
+        d.close();
+        let d = Desk::new(&[PathBuf::from(o["photos"][0]["path"].as_str().context("path")?)])?;
+        both(c, &d, &d.clips()[0])?;
+        d.close();
+        Ok(())
+    });
+    s.add(Weight::System, "photo.strip", "the strip of an album of 400 camera RAW files is scrolled a page of 16 at a time", |c| {
+        c.param("load", load());
+        let dir = many("all", &samples()?, 1000)?;
+        let d = Desk::new(&list(&dir)?[..400])?;
         strip(c, &d)?;
         d.close();
         Ok(())
@@ -315,12 +413,16 @@ pub fn add(s: &mut Suite) {
         c.param("load", load());
         let dir = many("all", &samples()?, 1000)?;
         let d = Desk::new(&list(&dir)?[..200])?;
-        let (mut most, mut v) = (0, vec![]);
+        let (mut most, mut v, mut idle) = (0, vec![], 0);
         for p in d.clips() {
             v.push(d.go(&p)?.1);
-            most = most.max(sys::usage().footprint)
+            most = most.max(sys::usage().footprint);
+            idle = idle.max(pn_gpu::gpu().main.pool_bytes() + pn_gpu::gpu().background.pool_bytes())
         }
         c.value("most", Kind::Bytes, most as f64);
+        let s = pn_media::cache::stats();
+        steps(c);
+        c.note(format!("at the most {} MB of textures were idle; {} pictures of photos have {} MB", idle >> 20, s.frames, s.bytes >> 20));
         c.metric("sharp", Kind::Wall, &v);
         d.close();
         // (what nobody uses any more is given back within ten seconds)
@@ -346,12 +448,35 @@ pub fn add(s: &mut Suite) {
         c.events("preview", c.scaled(12), |_| pn_media::preview(Path::new(&f), 2048).map(drop))
     });
 }
+/// What the steps of developing took.
+fn steps(c: &mut Cx) {
+    for (name, s) in perf::all().into_iter().filter(|x| x.0.ends_with("_raw") && x.1.count > 0) {
+        c.param(name, format!("{} of {:.0} ms", s.count, s.p50));
+        println!("  {name}: {} of {:.0} ms", s.count, s.p50)
+    }
+    perf::reset_all()
+}
+/// Exposure is dragged on the Photo page, and at 100 %.
+fn both(c: &mut Cx, d: &Desk, p: &Clip) -> Result<()> {
+    d.go(p)?;
+    drag(c, d, p, "")?;
+    let v = d.app.project().media.get(&p.media).and_then(|m| m.info.video.first().map(|v| (v.width, v.height))).context("size")?;
+    let t = Instant::now();
+    d.pb().set_view(ViewSettings { w: v.0, h: v.1, ..Default::default() });
+    d.arrives(t, |x| x.tex.width() == v.0)?;
+    d.window(v);
+    drag(c, d, p, "at100.")
+}
 /// Exposure is dragged: until each change is on the screen. No value comes twice, or its picture would be there already.
 fn drag(c: &mut Cx, d: &Desk, p: &Clip, name: &str) -> Result<()> {
     let (mut cmd, mut v) = (vec![], vec![]);
+    // (right after a photo was developed the GPU is at its highest clock: a hand comes later)
+    std::thread::sleep(Duration::from_secs(3));
     for k in 0..c.scaled(80) + 8 {
         let t = Instant::now();
-        call(&d.app, "photo", json!({"op": "edit", "ids": [format!("clip:{}", p.id)], "values": {"exposure": k as f64 * 0.004 + 0.1}}))?;
+        // (the hand at the window: for others a command looks at the disk first)
+        let hand = Ctx { actor: "person", ..Ctx::none() };
+        d.app.call(&hand, "photo", json!({"op": "edit", "ids": [format!("clip:{}", p.id)], "values": {"exposure": k as f64 * 0.004 + 0.1}}))?;
         let called = t.elapsed().as_nanos() as f64;
         let rev = d.app.engine.doc.revision();
         let (_, b) = d.arrives(t, |x| x.rev >= rev)?;
@@ -381,6 +506,17 @@ fn strip(c: &mut Cx, d: &Desk) -> Result<()> {
     c.metric("strip_seen", Kind::Wall, &v);
     let seq = p.seq(d.seq.id).context("album")?.clone();
     let clips: Vec<ClipRef> = seq.video.iter().flat_map(|t| t.clips.iter().cloned()).collect();
+    // photos that were changed: what their cameras stored, with the changes
+    let mut v = vec![];
+    for page in clips.chunks(PAGE).take(c.scaled(20)) {
+        let t = Instant::now();
+        while page.iter().filter(|k| th.photo_soon(hash64(&k.id.to_le_bytes(), 7), &p, &seq, seq.rate.snap_down(k.start + k.dur / 2), (k.id, k.media), 216, Prio::Visible).is_none()).count() > 0 {
+            ensure!(t.elapsed() < Duration::from_secs(30), "the changed pictures of the strip never came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        v.push(t.elapsed().as_nanos() as f64);
+    }
+    c.metric("strip_changed", Kind::Wall, &v);
     let (t0, mut v) = (Instant::now(), vec![]);
     for page in clips.chunks(PAGE).take(c.scaled(20)) {
         let t = Instant::now();

@@ -11,8 +11,9 @@ use std::sync::Arc;
 
 /// Longest side of a map.
 pub const SIZE: u32 = 256;
-/// Frames that are looked at before and behind a piece, so that its ends are as steady as its middle.
-const REACH: i64 = 16;
+/// Frames before and behind a piece that say something of it, and how many of them one stands for.
+const AROUND: i64 = 128;
+const STEP: i64 = 4;
 /// Pixels of a cell in which motion is looked for.
 const CELL: usize = 4;
 
@@ -126,6 +127,10 @@ impl Look {
         let each: Vec<Plane> = (0..3).map(|k| Plane { w, h, v: rgb.iter().map(|c| c[k]).collect() }.mean(1)).collect();
         let soft = (0..w * h).map(|i| std::array::from_fn(|k| each[k].v[i])).collect();
         Look { w, h, rgb, soft, y, subjects }
+    }
+    /// What other pictures ask of it.
+    fn kept(&self) -> Look {
+        Look { w: self.w, h: self.h, rgb: vec![], soft: self.soft.clone(), y: self.y.clone(), subjects: vec![] }
     }
     fn colour(&self, x: f32, y: f32) -> [f32; 3] {
         let (ix, iy) = (x.floor(), y.floor());
@@ -309,6 +314,13 @@ fn parallax(f: &Flow, prior: &Plane) -> Option<(Vec<f32>, f32)> {
     let order = if forward { 1.0 } else { (1.0 - across / along.max(1e-9)).clamp(0.0, 1.0) };
     Some((v, ((spread - 0.35) / 0.65).clamp(0.0, 1.0) * (order * 1.5).min(1.0)))
 }
+/// How much neighbours differ where a picture is even: what is left of it when everything that goes straight on is taken out, in the calmer part of its places.
+fn noise(y: &Plane) -> f32 {
+    let k = |x: i64, j: i64| if x == 0 && j == 0 { 4.0 } else if x == 0 || j == 0 { -2.0 } else { 1.0 };
+    let bent = |i: usize| (-1..=1).flat_map(|j| (-1..=1).map(move |x| (x, j))).map(|(x, j)| k(x, j) * y.at((i % y.w) as i64 + x, (i / y.w) as i64 + j)).sum::<f32>();
+    let v = Plane { w: y.w, h: y.h, v: (0..y.v.len()).map(|i| bent(i).powi(2) / 36.0).collect() };
+    percentile(&v.mean(4).v, 0.15).sqrt()
+}
 /// What a still picture says.
 fn prior(l: &Look) -> Plane {
     let (w, h) = (l.w, l.h);
@@ -318,7 +330,9 @@ fn prior(l: &Look) -> Plane {
     let dark = eroded(&least, 3).mean(3);
     let y = &l.y[0];
     let m = y.mean(4);
-    let texture = y.map(|v| v * v).mean(4).zip(&m, |a, b| (a - b * b).max(0.0).sqrt());
+    // (the noise of a camera is no texture: a clear sky has it too)
+    let grain = 1.6 * noise(y).powi(2);
+    let texture = y.map(|v| v * v).mean(4).zip(&m, |a, b| (a - b * b - grain).max(0.0).sqrt());
     // (a clear sky is light and even too: what has some texture has to say it)
     let some: Vec<usize> = (0..w * h).filter(|i| texture.v[*i] > 0.004).collect();
     let of = |p: &Plane| some.iter().map(|i| p.v[*i]).collect::<Vec<f32>>();
@@ -480,20 +494,23 @@ fn scaled(p: &Plane) -> Plane {
     let (lo, hi) = (percentile(&p.v, 0.02), percentile(&p.v, 0.98));
     p.map(|v| ((v - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0))
 }
-/// A picture without those around it.
-/// And how much the motion in it says, 0..1.
-fn alone(looks: &[Look], i: usize) -> (Plane, f32) {
-    let l = &looks[i];
+/// What a picture says without those around it: how near what is in it looks, and how near it is by how it moves, with how much that says, 0..1.
+struct Alone {
+    still: Plane,
+    moved: Plane,
+    says: f32,
+}
+/// `at`: pictures by their frame.
+fn alone<'a>(at: &dyn Fn(i64) -> Option<&'a Look>, i: i64) -> Option<Alone> {
+    let l = at(i)?;
     let before = prior(l);
+    let still = guided(&l.y[0], &before, 5, 1e-2);
     // the pair that moves enough to be seen and not so far that it is lost
-    for k in [4usize, 2, 1] {
-        let j = if i + k < looks.len() { i + k } else if i >= k { i - k } else { continue };
-        if (looks[j].w, looks[j].h) != (l.w, l.h) {
-            continue;
-        }
-        let mut f = flow(l, &looks[j]);
+    for k in [4, 2, 1] {
+        let Some(o) = at(i + k).or_else(|| at(i - k)).filter(|o| (o.w, o.h) == (l.w, l.h)) else { continue };
+        let mut f = flow(l, o);
         // what does not come back to where it went from is no motion
-        let back = flow(&looks[j], l);
+        let back = flow(o, l);
         for n in 0..f.v.len() {
             let v = f.v[n];
             let (r, _) = back.linear((n % f.w * CELL + CELL / 2) as f32 + v[0], (n / f.w * CELL + CELL / 2) as f32 + v[1]);
@@ -504,135 +521,268 @@ fn alone(looks: &[Look], i: usize) -> (Plane, f32) {
             continue;
         }
         if let Some((v, says)) = parallax(&f, &before).filter(|x| x.1 > 0.0) {
-            let moved = scaled(&spread(l, &f, &v));
-            let still = guided(&l.y[0], &before, 5, 1e-2);
-            return (moved.zip(&still, |m, s| m * says + s * (1.0 - says)), says);
+            // (what hardly moves is mostly the noise of measuring it)
+            return Some(Alone { moved: scaled(&spread(l, &f, &v)), still, says: says * says });
         }
         break;
     }
-    (guided(&l.y[0], &before, 5, 1e-2), 0.0)
+    Some(Alone { moved: still.clone(), still, says: 0.0 })
 }
-/// What has been gathered of a scene: how near, and how much that is worth (a picture that says nothing but its prior is worth little).
+/// What has been gathered of a scene, by how it moves and by how it looks: how near, and how many pictures that is worth.
+#[derive(Clone)]
 struct Held {
-    near: Plane,
-    worth: Plane,
+    by: [(Plane, Plane); 2],
+    /// Nothing of what was there before is there any more: another scene begins.
+    new: bool,
+    /// How much the first of them counts. It does not grow while a piece is gone through: what will be known at its end is known at its beginning.
+    sure: Plane,
+}
+/// How far two maps go up and down together, -1 to 1, by what their places count.
+fn alike(a: &Plane, b: &Plane, count: &[f32]) -> f32 {
+    let sum = |f: &dyn Fn(usize) -> f32| (0..count.len()).map(|i| (f(i) * count[i]) as f64).sum::<f64>();
+    let n = sum(&|_| 1.0).max(1e-9);
+    let (ma, mb) = ((sum(&|i| a.v[i]) / n) as f32, (sum(&|i| b.v[i]) / n) as f32);
+    let (ab, aa, bb) = (sum(&|i| (a.v[i] - ma) * (b.v[i] - mb)), sum(&|i| (a.v[i] - ma).powi(2)), sum(&|i| (b.v[i] - mb).powi(2)));
+    if aa * bb > 0.0 { (ab / (aa * bb).sqrt()) as f32 } else { 0.0 }
+}
+/// How much is made of what so many pictures say of how things move.
+fn sure(worth: f32) -> f32 {
+    let t = ((worth - 0.7) / 4.3).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 /// No more than so many pictures of full worth.
 const MOST: f32 = 24.0;
-/// What a still picture is worth.
-const STILL: f32 = 0.06;
-/// The map of before, moved to where things are now, and this one go together by what they are worth; what does not look like what was there (something else
-/// came out, or went there) begins anew. Scale and offset of a guess are nothing that stays: this one is laid on that one first.
-fn steadied(now: Plane, says: f32, was: &Held, then: &Look, l: &Look) -> Held {
-    let fresh = |p: Plane| Held { worth: p.map(|_| says + STILL), near: p };
-    let (w0, h0) = (was.near.w, was.near.h);
-    if (w0, h0, then.w, then.h) != (now.w, now.h, l.w, l.h) {
-        return fresh(now);
+impl Held {
+    fn new(s: &Alone, says: f32) -> Held {
+        Held { by: [(s.moved.clone(), s.moved.map(|_| says)), (s.still.clone(), s.still.map(|_| 1.0))], new: true, sure: s.still.map(|_| sure(says)) }
+    }
+    /// Two guesses of one picture, each of every `STEP`th around it.
+    fn with(&self, o: &Held) -> Held {
+        let one = |k: usize| -> (Plane, Plane) {
+            let ((a, wa), (b, wb)) = (&self.by[k], &o.by[k]);
+            let near = (0..a.v.len()).map(|i| {
+                let (x, y) = (wa.v[i], wb.v[i]);
+                if x + y > 1e-6 { (a.v[i] * x + b.v[i] * y) / (x + y) } else { a.v[i] }
+            });
+            (Plane { w: a.w, h: a.h, v: near.collect() }, wa.zip(wb, |a, b| (a + b) * STEP as f32))
+        };
+        let by = [one(0), one(1)];
+        Held { sure: by[0].1.map(sure), by, new: false }
+    }
+    /// The map: by how it moves as far as that is known, else by how it looks.
+    fn map(&self) -> Plane {
+        let [(m, _), (s, _)] = &self.by;
+        Plane { w: m.w, h: m.h, v: (0..m.v.len()).map(|i| s.v[i] + (m.v[i] - s.v[i]) * self.sure.v[i]).collect() }
+    }
+}
+/// The maps of before, moved to where things are now, and these go together by what they are worth; what does not look like what was there (something else
+/// came out, or went there) begins anew. A picture in which nothing moves says nothing of how it moves: what was known of that stays.
+fn steadied(now: &Alone, says: f32, was: &Held, then: &Look, l: &Look) -> Held {
+    let (w0, h0) = (was.sure.w, was.sure.h);
+    if (w0, h0, then.w, then.h) != (now.still.w, now.still.h, l.w, l.h) {
+        return Held::new(now, says);
     }
     let f = flow(l, then);
-    let n = now.v.len();
-    let (mut moved, mut worth) = (now.clone(), now.clone());
+    let n = now.still.v.len();
     let mut like = vec![0f32; n];
+    let mut from = vec![[0f32; 2]; n];
     for i in 0..n {
-        let (x, y) = ((i % now.w) as f32, (i / now.w) as f32);
+        let (x, y) = ((i % w0) as f32, (i / w0) as f32);
         let (v, _) = f.linear(x, y);
         let (px, py) = (x + v[0], y + v[1]);
-        let inside = px >= -0.5 && py >= -0.5 && px <= now.w as f32 - 0.5 && py <= now.h as f32 - 0.5;
-        moved.v[i] = was.near.linear(px, py);
-        worth.v[i] = was.worth.linear(px, py);
+        from[i] = [px, py];
+        let inside = px >= -0.5 && py >= -0.5 && px <= w0 as f32 - 0.5 && py <= h0 as f32 - 0.5;
         let off = l.soft[i].iter().zip(then.colour(px, py)).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         let t = ((off - 0.05) / 0.09).clamp(0.0, 1.0);
         like[i] = if inside { 1.0 - t * t * (3.0 - 2.0 * t) } else { 0.0 };
     }
-    // a line from this map to that one, over what agrees
-    let (mut sw, mut sx, mut sy, mut sxx, mut sxy) = (0f64, 0f64, 0f64, 0f64, 0f64);
-    for i in 0..n {
-        let (k, x, y) = (like[i] as f64, now.v[i] as f64, moved.v[i] as f64);
-        let k = k * (-((x - y) / 0.25).powi(2)).exp();
-        sw += k;
-        sx += k * x;
-        sy += k * y;
-        sxx += k * x * x;
-        sxy += k * x * y
-    }
-    let share = sw / n as f64;
     // nothing of it is there any more: another scene
-    if share < 0.1 {
-        return fresh(now);
+    if like.iter().sum::<f32>() < 0.1 * n as f32 {
+        return Held::new(now, says);
     }
-    let var = sxx / sw - (sx / sw).powi(2);
-    let a = if var > 1e-5 { ((sxy / sw - sx / sw * sy / sw) / var).clamp(0.6, 1.6) } else { 1.0 };
-    let b = sy / sw - a * sx / sw;
-    // (and back a little every time: it does not wander off)
-    let (a, b) = ((a * 0.95 + 0.05) as f32, (b * 0.95) as f32);
-    let mut out = Held { near: now.clone(), worth };
-    for i in 0..n {
-        let x = now.v[i] * a + b;
-        // (things differ the more the less the two are the same thing, also where they look alike)
-        let k = out.worth.v[i].min(MOST) * 0.985 * like[i] * (-((x - moved.v[i]) / 0.45).powi(2)).exp();
-        let w = says + STILL;
-        out.near.v[i] = ((x * w + moved.v[i] * k) / (w + k)).clamp(0.0, 1.0);
-        out.worth.v[i] = w + k
-    }
-    out
+    let one = |k: usize, now: &Plane, w: f32| -> (Plane, Plane) {
+        let (near, worth) = &was.by[k];
+        let moved = Plane { w: w0, h: h0, v: from.iter().map(|p| near.linear(p[0], p[1])).collect() };
+        let kept = Plane { w: w0, h: h0, v: from.iter().map(|p| worth.linear(p[0], p[1])).collect() };
+        if w <= 0.0 {
+            return (moved, Plane { v: kept.v.iter().zip(&like).map(|(k, l)| k * l).collect(), ..kept });
+        }
+        let known: Vec<f32> = like.iter().zip(&kept.v).map(|(l, k)| l * k.min(1.0)).collect();
+        // (which end of it is near is told wrong at times: what says the opposite of all that is known says nothing)
+        let much = known.iter().sum::<f32>() / n as f32;
+        let w = if k == 0 && much > 0.0 { w * (1.0 - much * (1.0 - (alike(now, &moved, &known) * 1.5).clamp(0.0, 1.0))) } else { w };
+        if w <= 1e-6 {
+            return (moved, kept);
+        }
+        let mut out = (now.clone(), kept);
+        for i in 0..n {
+            // (things differ the more the less the two are the same thing, also where they look alike)
+            let k = out.1.v[i].min(MOST) * (1.0 - 0.015 * w.min(1.0)) * like[i] * (-((now.v[i] - moved.v[i]) / 0.45).powi(2)).exp();
+            out.0.v[i] = (now.v[i] * w + moved.v[i] * k) / (w + k);
+            out.1.v[i] = w + k
+        }
+        out
+    };
+    let by = [one(0, &now.moved, says), one(1, &now.still, 1.0)];
+    let known = (0..n).map(|i| (was.sure.linear(from[i][0], from[i][1]) * like[i]).max(sure(by[0].1.v[i]))).collect();
+    Held { by, new: false, sure: Plane { w: w0, h: h0, v: known } }
 }
 fn mask(p: &Plane) -> Mask {
     Mask { w: p.w as u32, h: p.h as u32, v: p.v.iter().map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8).collect() }
 }
-/// Maps of consecutive pictures of one size, 255 what is nearest.
-pub fn maps(pictures: &[Picture]) -> Vec<Mask> {
-    through(&pictures.iter().map(|p| Look::of(p, vec![])).collect::<Vec<_>>(), &mut |_| Ok(())).unwrap_or_default()
+/// A picture and what it says by itself.
+struct Seen {
+    look: Look,
+    alone: Alone,
 }
-fn through(looks: &[Look], each: &mut dyn FnMut(usize) -> Result<()>) -> Result<Vec<Mask>> {
-    let mut out: Vec<Mask> = vec![];
-    let mut last: Option<Held> = None;
-    for i in 0..looks.len() {
-        each(i)?;
-        let (now, says) = alone(looks, i);
-        let held = match last.as_ref().filter(|_| i > 0) {
-            Some(was) => steadied(now, says, was, &looks[i - 1], &looks[i]),
-            None => Held { worth: now.map(|_| says + STILL), near: now },
-        };
-        out.push(mask(&held.near));
-        last = Some(held)
+type All = std::collections::BTreeMap<i64, Seen>;
+/// What is known of a scene at a frame, by the frames before it and those behind it: every fourth of them, and no piece in particular.
+fn anchor(all: &All, at: i64) -> Option<Held> {
+    let gather = |list: &mut dyn Iterator<Item = (&i64, &Seen)>, own: bool| -> Option<Held> {
+        let mut last: Option<(Held, &Seen)> = None;
+        for (i, s) in list.filter(|(i, _)| *i % STEP == 0 || **i == at) {
+            // (the frame itself is in both lists, and says no more than others do)
+            let says = if *i == at && !own { 0.0 } else { s.alone.says };
+            let held = match &last {
+                Some((was, then)) => steadied(&s.alone, says, was, &then.look, &s.look),
+                None => Held::new(&s.alone, says),
+            };
+            last = Some((held, s))
+        }
+        last.map(|l| l.0)
+    };
+    let (a, b) = (gather(&mut all.range(at - AROUND..=at), at % STEP == 0)?, gather(&mut all.range(at..=at + AROUND).rev(), false)?);
+    Some(if a.sure.v.len() == b.sure.v.len() { a.with(&b) } else { a })
+}
+/// The maps of frames `first..=last`, of which `all` has what is around them. Where a piece ends it is what is known of the scene there, and where the next one
+/// begins that is the same: between them what was known at its beginning and what will be known at its end go over into each other. Where there is a cut the two
+/// scenes know nothing of each other: what is known of the one is gathered to its last frame, and goes back from there.
+fn piece(all: &All, first: i64, last: i64, each: &mut dyn FnMut(f64) -> Result<()>) -> Result<Vec<(i64, Mask)>> {
+    let list: Vec<(i64, &Seen)> = all.range(first..=last + 1).map(|(i, s)| (*i, s)).collect();
+    let (Some(a), Some(b)) = (list.first(), list.last()) else { return Ok(vec![]) };
+    let (Some(from), Some(to)) = (anchor(all, a.0), anchor(all, b.0)) else { return Ok(vec![]) };
+    let n = list.len();
+    let mut on = vec![from];
+    for k in 1..n {
+        each(0.5 * k as f64 / n as f64)?;
+        on.push(steadied(&list[k].1.alone, list[k].1.alone.says, &on[k - 1], &list[k - 1].1.look, &list[k].1.look))
     }
+    // (the first frame of the scene that is gone through)
+    let begins = |k: usize| (1..=k).rev().find(|j| on[*j].new).unwrap_or(0);
+    let (mut back, mut out) = (to, vec![]);
+    for k in (0..n).rev() {
+        each(1.0 - 0.5 * k as f64 / n as f64)?;
+        if k + 1 < n {
+            back = if on[k + 1].new { on[k].clone() } else { steadied(&list[k].1.alone, list[k].1.alone.says, &back, &list[k + 1].1.look, &list[k].1.look) }
+        }
+        if list[k].0 <= last {
+            // (of a scene that begins within the piece what is gathered from behind is all of it)
+            let s = if begins(k) > 0 { 1.0 } else { k as f32 / (n - 1).max(1) as f32 };
+            let (a, b) = (on[k].map(), back.map());
+            let m = if a.v.len() == b.v.len() { a.zip(&b, |a, b| a * (1.0 - s) + b * s) } else { a };
+            out.push((list[k].0, mask(&m)))
+        }
+    }
+    out.reverse();
     Ok(out)
+}
+/// Looks at pictures as they come, and keeps of them what a piece needs: each one of it, every fourth around it.
+struct Looking {
+    first: i64,
+    last: i64,
+    /// The last ones: a picture is looked at when the fourth one behind it is there.
+    window: std::collections::VecDeque<(i64, Look)>,
+    done: i64,
+    all: All,
+}
+impl Looking {
+    fn new(first: i64, last: i64) -> Looking {
+        Looking { first, last, window: Default::default(), done: i64::MIN, all: All::new() }
+    }
+    fn wanted(&self, i: i64) -> bool {
+        (self.first..=self.last + 1).contains(&i) || i % STEP == 0
+    }
+    /// All that can be told of pictures up to frame `upto`.
+    fn tell(&mut self, upto: i64) {
+        let list: Vec<i64> = self.window.iter().map(|w| w.0).filter(|i| *i > self.done && *i <= upto).collect();
+        for i in list {
+            self.done = i;
+            if !self.wanted(i) {
+                continue;
+            }
+            let w = &self.window;
+            let Some(alone) = alone(&|k| w.iter().find(|w| w.0 == k).map(|w| &w.1), i) else { continue };
+            if let Some(l) = self.window.iter().find(|w| w.0 == i) {
+                self.all.insert(i, Seen { look: l.1.kept(), alone });
+            }
+        }
+    }
+    fn push(&mut self, i: i64, l: Look) {
+        self.window.push_back((i, l));
+        self.tell(i - STEP);
+        while self.window.len() > 2 * STEP as usize + 1 {
+            self.window.pop_front();
+        }
+    }
+    fn finish(mut self) -> All {
+        self.tell(i64::MAX);
+        self.all
+    }
+}
+/// Maps of consecutive pictures of one size, 255 what is nearest: as `guess` makes them, piece by piece, of a recording that is these pictures.
+pub fn maps(pictures: &[Picture]) -> Vec<Mask> {
+    let end = pictures.len() as i64 - 1;
+    let mut out = vec![];
+    for k in 0..=end / crate::mask::PIECE {
+        let (first, last) = (k * crate::mask::PIECE, ((k + 1) * crate::mask::PIECE - 1).min(end));
+        let mut l = Looking::new(first, last);
+        for i in around(first, last, end) {
+            l.push(i, Look::of(&pictures[i as usize], vec![]))
+        }
+        out.extend(piece(&l.finish(), first, last, &mut |_| Ok(())).unwrap_or_default().into_iter().map(|m| m.1))
+    }
+    out
+}
+/// Frames that are looked at for a piece.
+fn around(first: i64, last: i64, end: i64) -> std::ops::RangeInclusive<i64> {
+    (first - AROUND).max(0)..=(last + 1 + AROUND + STEP).min(end)
 }
 /// The depth of frames `first..=last`, guessed. `view` must be a display view.
 pub fn guess(src: &Arc<dyn VideoSource>, media: u64, stream: u32, first: i64, last: i64, view: View, ctl: &Ctl) -> Result<MaskTrack> {
     let end = src.frame_count() - 1;
     ensure!(first <= last && first >= 0 && first <= end, "frames {first} to {last} are not in the media");
-    let (a, b) = ((first - REACH).max(0), (last + REACH).min(end));
-    let n = (b - a + 1) as f64;
-    let (mut looks, mut held): (Vec<(i64, Look)>, Vec<Mask>) = (vec![], vec![]);
-    read(src, Order::new(a, b), &Want::picture(SIZE, view), ctl, |f| {
+    let look = around(first, last, end);
+    let n = (look.end() - look.start() + 1) as f64;
+    let (mut l, mut held, mut seen): (Looking, Vec<Mask>, i64) = (Looking::new(first, last.min(end)), vec![], i64::MIN);
+    read(src, Order::new(*look.start(), *look.end()), &Want::picture(SIZE, view), ctl, |f| {
         let p = f.picture.context("no picture")?;
-        // who and what stands out (what the system makes of it: nothing depends on its being there)
-        if looks.len().is_multiple_of(4) {
+        // who and what stands out (what the system makes of it: nothing depends on its being there). The same frames are asked about whatever piece they are in
+        let group = f.index.div_euclid(STEP);
+        if group != seen {
+            seen = group;
             let found = apple::instance_masks(&p, Instances::Foreground).unwrap_or_default();
             held = found.iter().map(|m| Mask::of(m, p.w, p.h)).filter(|m| m.area() > 2e-3 && m.area() < 0.6).collect()
         }
-        looks.push((f.index, Look::of(&p, held.clone())));
-        (ctl.progress)(0.5 * looks.len() as f64 / n);
+        l.push(f.index, Look::of(&p, held.clone()));
+        (ctl.progress)(0.7 * (f.index - look.start()) as f64 / n);
         Ok(true)
     })?;
-    ensure!(!looks.is_empty(), "no frame could be read");
-    let index: Vec<i64> = looks.iter().map(|l| l.0).collect();
-    let looks: Vec<Look> = looks.into_iter().map(|l| l.1).collect();
-    let maps = through(&looks, &mut |i| {
+    let all = l.finish();
+    ensure!(!all.is_empty(), "no frame could be read");
+    let maps = piece(&all, first, last.min(end), &mut |p| {
         ctl.check()?;
-        (ctl.progress)(0.5 + 0.5 * i as f64 / n);
+        (ctl.progress)(0.7 + 0.3 * p);
         Ok(())
     })?;
-    let (w, h) = (looks[0].w as u32, looks[0].h as u32);
-    let mut t = MaskTrack::new(media, stream, Subject::GuessedDepth, 1, first, w, h);
+    let one = maps.first().context("no frame could be read")?;
+    let mut t = MaskTrack::new(media, stream, Subject::GuessedDepth, 1, first, one.1.w, one.1.h);
     // a frame that could not be read has the map of the one before
     let mut k = 0;
     for i in first..=last.min(end) {
-        while k + 1 < index.len() && index[k + 1] <= i {
+        while k + 1 < maps.len() && maps[k + 1].0 <= i {
             k += 1
         }
-        t.push(&maps[k])
+        t.push(&maps[k].1)
     }
     Ok(t)
 }

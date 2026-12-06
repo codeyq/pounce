@@ -249,6 +249,8 @@ pub fn ticks(scale: Scale, sp: ColorSpace, r: &Rendering) -> Vec<Tick> {
                 level: if i % 10 == 0 { Level::Major } else { Level::Minor },
             })
             .collect(),
+        // a line and its number at every ten
+        Scale::Ire => (0..=10).map(|i| t(i as f64 / 10.0, (i * 10).to_string(), if i % 10 == 0 { Level::Major } else { Level::Minor })).collect(),
         Scale::Code10 => codes(&[64, 128, 256, 384, 512, 640, 768, 896, 940, 1023], 64, 876.0, [64, 940]),
         Scale::Code8 => codes(&[16, 32, 64, 96, 128, 160, 192, 224, 235, 255], 16, 219.0, [16, 235]),
         Scale::Full10 => codes(&[0, 128, 256, 384, 512, 640, 768, 896, 1023], 0, 1023.0, [0, 1023]),

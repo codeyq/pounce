@@ -64,6 +64,7 @@ enum Act {
     Compare,
     Tiles,
     Channel,
+    Proof,
     GoTo,
     /// All of it is decoded again.
     Decode,
@@ -133,7 +134,9 @@ impl Head {
             None => {}
         }
         // ---------------------------------------------------------------- version
-        if let Some(c) = s.target_clip().filter(|c| c.grade.is_some() && info.axis == Axis::Timeline && h.w >= 360.0 && s.is_video(c.id)) {
+        // (those of a photo, or of its set, stand in Info)
+        let film = s.page != crate::session::Page::Photo;
+        if let Some(c) = s.target_clip().filter(|c| film && c.grade.is_some() && info.axis == Axis::Timeline && h.w >= 360.0 && s.is_video(c.id)) {
             let v = versions_of(&s.f.p, &c);
             let cur = v.iter().position(|v| v.current).unwrap_or(0);
             let names: Vec<String> = v.iter().enumerate().map(|(i, v)| if v.name.is_empty() { format!("V{}", i + 1) } else { v.name.clone() }).collect();
@@ -268,9 +271,12 @@ impl Head {
 pub fn title(s: &Session, axis: Axis) -> String {
     match axis {
         Axis::Timeline => {
-            // of an album the photo is what is shown: its name and its size
-            if let Some(m) = s.seq().filter(|q| q.album).and_then(|_| s.clip_under_playhead()).and_then(|c| s.f.p.media.get(&c.media)) {
-                let size = m.info.video.first().map_or(String::new(), |v| format!("  {}×{}", v.width, v.height));
+            // of an album the photo is what is shown: its name and the size of what is left of it
+            if let Some((q, c)) = s.seq().filter(|q| q.album).zip(s.clip_under_playhead())
+                && let Some(m) = s.f.p.media.get(&c.media)
+            {
+                let ([_, _, w, h], (fw, fh)) = (pn_commands::tools::photo_part(q, &c, m), pn_commands::tools::photo_whole(q, &c, m));
+                let size = if m.info.video.is_empty() { String::new() } else { format!("  {:.0}×{:.0}", w * fw as f32, h * fh as f32) };
                 return format!("{}{size}", m.name);
             }
             let q = s.seq().map(|q| q.name.clone()).unwrap_or_default();
@@ -321,6 +327,9 @@ fn badges(s: &Session, info: &Info) -> Vec<Badge> {
     add(without.look.is_some() && round, "look", named("viewer.look"), "eye", true, Act::Run("viewer.look"));
     add(without.eye == 1 && eyes, "leftEye", named("viewer.leftEye"), "eye", true, Act::Run("viewer.leftEye"));
     add(without.eye == 2 && eyes, "rightEye", named("viewer.rightEye"), "eye", true, Act::Run("viewer.rightEye"));
+    add(without.eye == 3 && eyes, "sideBySide", named("viewer.sideBySide"), "side_by_side", true, Act::Run("viewer.sideBySide"));
+    add(without.eye == 4 && eyes, "topBottom", named("viewer.topBottom"), "eye", true, Act::Run("viewer.topBottom"));
+    add(without.eye == 5 && eyes, "anaglyph", named("viewer.anaglyph"), "eye", true, Act::Run("viewer.anaglyph"));
     add(without.whole.is_some() && !s.seq().is_some_and(|q| q.album), "pan", named("pan.rects"), "transform", false, Act::Run("pan.rects"));
     add(g.key, "key", name("viewer.key_on"), "matte", false, Act::Run("viewer.key"));
     let out = crate::viewer::shown_node(s).filter(|_| w.node && !g.key);
@@ -333,6 +342,8 @@ fn badges(s: &Session, info: &Info) -> Vec<Badge> {
     add(o.peaking, "peaking", name("viewer.peaking"), "focus_peaking", false, Act::Run("viewer.peaking"));
     add(o.zebra, "zebra", name("viewer.zebra"), "zebra", false, Act::Run("viewer.zebra"));
     add(o.gamut, "gamut", name("viewer.gamut"), "gamut", false, Act::Run("viewer.gamut"));
+    let proof = crate::photo_proof::shown(s);
+    add(proof, "proof", if proof { format!("{} · {}", tr("proof.name").text, crate::photo_proof::name(s)) } else { String::new() }, "color_pipeline", true, Act::Proof);
     add(o.limits, "limits", name("viewer.limits"), "warning", false, Act::Run("viewer.limits"));
     add(o.safe_on(s.viewer_axis()), "safe", name("viewer.safe"), "safe_area", false, Act::Run("viewer.safe"));
     add(o.guides_on(s.viewer_axis()), "guides", name("viewer.guides"), "guides", false, Act::Run("viewer.guides"));
@@ -360,12 +371,29 @@ fn badges(s: &Session, info: &Info) -> Vec<Badge> {
         let text = trf(if gone { "viewer.lut_gone" } else { "viewer.lut" }, &[("name", &crate::browser::colour::lut_name(lut))]);
         add(true, "viewerLut", text, "lut", gone, Act::Run("project.settings"));
     }
+    // (the pictures of what asks for it are Pounce's own network's)
+    if let Some(name) = missing_network(s) {
+        add(true, "network", trf("viewer.network", &[("name", &name)]), "warning", true, Act::Run("app.settings"));
+    }
     if let Some((id, shown)) = unknown_colour(s) {
         let shown = if shown == pn_model::colour_ids::OWN { tr("viewer.colour_own").text } else { shown };
         add(true, "colour", trf("viewer.colour_unknown", &[("id", &id), ("shown", shown)]), "color_pipeline", true, Act::Run("pipeline.show"));
     }
     add(info.away, "away", name("viewer.away"), "eye_off", true, Act::GoTo);
     v
+}
+/// A network that the clip asks for and that is not on this Mac.
+fn missing_network(s: &Session) -> Option<String> {
+    use pn_render::networks::{by_effect, by_node, instead};
+    let p = &s.f.p;
+    if p.networks.is_empty() {
+        return None;
+    }
+    let c = s.target_clip()?;
+    let fx = c.fx.iter().filter(|e| e.enabled).map(|e| by_effect(&e.kind, &e.params));
+    let nodes = c.grade.iter().flat_map(|g| g.nodes.iter().filter(|n| n.enabled).map(by_node));
+    let f = fx.chain(nodes).flatten().find(|f| instead(p, *f).is_some())?;
+    p.networks.get(f.id()).map(|n| n.name.clone())
 }
 /// A name of a colour space that the picture has and this version does not know, and what stands in for it.
 fn unknown_colour(s: &Session) -> Option<(String, &'static str)> {
@@ -406,6 +434,7 @@ fn badge(ui: &mut Ui, s: &mut Session, b: &Badge, r: Rect, words: bool) -> Optio
     let (sc, what) = match b.act {
         Act::Run(c) => (ui.cmds.shortcut(c), ui.cmds.label(c)),
         Act::Compare => (ui.cmds.shortcut("viewer.compare"), ui.cmds.label("viewer.compare")),
+        Act::Proof => (ui.cmds.shortcut("viewer.proof"), b.text.clone()),
         Act::Tiles => (ui.cmds.shortcut("viewer.tiles"), b.text.clone()),
         _ => (None, b.text.clone()),
     };
@@ -436,6 +465,15 @@ fn badge(ui: &mut Ui, s: &mut Session, b: &Badge, r: Rect, words: bool) -> Optio
             let id = ui.context_menu(&o, || super::tiles::menu(s));
             if let Some(x) = id {
                 super::tiles::choose(s, &x)
+            }
+        }
+        Act::Proof => {
+            if o.clicked {
+                ui.run("viewer.proof")
+            }
+            let id = ui.context_menu(&o, || crate::photo_proof::menu(s));
+            if let Some(x) = id {
+                crate::photo_proof::choose(s, ui, &x);
             }
         }
         Act::Channel if o.clicked => s.viewer.channel = Channel::Color,
@@ -490,7 +528,7 @@ pub fn picture_menu(s: &Session) -> Menu {
     for r in Resolution::ALL {
         res = res.item(&format!("resolution.{}", r as usize), tr(resolution_key(r)).text).checked(s.viewer.resolution == r);
     }
-    let over = Menu::new().cmds(&["viewer.safe", "viewer.guides", "viewer.rulers", "viewer.ownGuides", "viewer.rulerPercent", "viewer.annotations", "viewer.falseColor", "viewer.peaking", "viewer.zebra", "viewer.gamut", "viewer.limits", "viewer.controls", "viewer.data"]);
+    let over = Menu::new().cmds(&["viewer.safe", "viewer.guides", "viewer.rulers", "viewer.ownGuides", "viewer.rulerPercent", "viewer.annotations", "viewer.seen", "viewer.falseColor", "viewer.peaking", "viewer.zebra", "viewer.gamut", "viewer.limits", "viewer.controls", "viewer.data"]);
     Menu::new()
         .cmds(&["still.grab", "viewer.compare", "viewer.bypass", "viewer.key"])
         .sep()
@@ -585,15 +623,18 @@ fn overlays(ui: &mut Ui, s: &mut Session) {
     let o = s.overlays.clone();
     let axis = s.viewer_axis();
     let (safe, guided) = (o.safe_on(axis), o.guides_on(axis));
-    // safe areas
-    let (l, r) = row(ui);
-    check(ui, l, "viewer.safe", safe);
-    let names = ["viewer.safe_broadcast", "viewer.safe_legacy", "viewer.safe_social", "viewer.safe_43"].map(tr);
-    let items = names.map(Choice::from);
-    let mut i = s.viewer.safe as usize;
-    if Dropdown::new(tr("viewer.safe"), &items).at(r).show(ui, &mut i).changed {
-        s.viewer.safe = [Safe::Broadcast, Safe::Legacy, Safe::Social, Safe::CenterCut][i.min(3)];
-        *s.overlays.safe_of(axis) = true;
+    // safe areas, of what is broadcast
+    let film = s.page != crate::session::Page::Photo;
+    if film {
+        let (l, r) = row(ui);
+        check(ui, l, "viewer.safe", safe);
+        let names = ["viewer.safe_broadcast", "viewer.safe_legacy", "viewer.safe_social", "viewer.safe_43"].map(tr);
+        let items = names.map(Choice::from);
+        let mut i = s.viewer.safe as usize;
+        if Dropdown::new(tr("viewer.safe"), &items).at(r).show(ui, &mut i).changed {
+            s.viewer.safe = [Safe::Broadcast, Safe::Legacy, Safe::Social, Safe::CenterCut][i.min(3)];
+            *s.overlays.safe_of(axis) = true;
+        }
     }
     // guides
     let (l, r) = row(ui);
@@ -625,7 +666,7 @@ fn overlays(ui: &mut Ui, s: &mut Session) {
     let names = ["viewer.fc_display", "viewer.fc_stops", "viewer.fc_camera"].map(tr);
     let items = names.map(Choice::from);
     let mut i = WAYS.iter().position(|w| *w == s.viewer.false_color).unwrap_or(0);
-    if Segmented::new(tr("viewer.false_color"), &items).at(r).show(ui, &mut i).changed {
+    if Segmented::new(tr("viewer.false_color"), &items).at(rect(r.x - 7.0, r.y, r.w + 7.0, r.h)).show(ui, &mut i).changed {
         s.viewer.false_color = WAYS[i.min(2)];
         s.overlays.false_color = true;
     }
@@ -698,9 +739,10 @@ fn overlays(ui: &mut Ui, s: &mut Session) {
         s.viewer.gamut = [GamutLimit::Output, GamutLimit::Rec709, GamutLimit::P3][i.min(2)];
         s.overlays.gamut = true;
     }
-    // limits: what is illegal, crushed, clipped
-    let (l, r) = row(ui);
+    // limits: what is illegal, crushed, clipped (their names need a line of their own)
+    let (l, _) = row(ui);
     check(ui, l, "viewer.limits", o.limits);
+    let r = line(ui);
     let third = (r.w / 3.0).floor();
     let mut of = s.viewer.limits;
     for (n, (k, v)) in [("viewer.illegal", &mut of.illegal), ("viewer.crushed", &mut of.crushed), ("viewer.clipped", &mut of.clipped)].into_iter().enumerate() {
@@ -741,20 +783,23 @@ fn overlays(ui: &mut Ui, s: &mut Session) {
     if Dropdown::new(tr("viewer.key_style"), &items).at(r).show(ui, &mut i).changed {
         s.viewer.key = [KeyStyle::Highlight, KeyStyle::BlackWhite, KeyStyle::Split][i.min(2)];
     }
-    let (l, r) = row(ui);
-    label(ui, l, "viewer.resolution");
-    let names = Resolution::ALL.map(|r| tr(resolution_key(r)));
-    let items = names.map(Choice::from);
-    let mut i = s.viewer.resolution as usize;
-    if Dropdown::new(tr("viewer.resolution"), &items).at(r).show(ui, &mut i).changed {
-        s.viewer.resolution = Resolution::ALL[i.min(3)];
+    // (photos do not play)
+    if film {
+        let (l, r) = row(ui);
+        label(ui, l, "viewer.resolution");
+        let names = Resolution::ALL.map(|r| tr(resolution_key(r)));
+        let items = names.map(Choice::from);
+        let mut i = s.viewer.resolution as usize;
+        if Dropdown::new(tr("viewer.resolution"), &items).at(r).show(ui, &mut i).changed {
+            s.viewer.resolution = Resolution::ALL[i.min(3)];
+        }
     }
     let (l, r) = row(ui);
     label(ui, l, "viewer.surround");
     let names = ["viewer.sur_black", "viewer.sur_dim"].map(tr);
     let items = [Choice::from(names[0]), Choice::from(names[1]), Choice::new("10", "10 %"), Choice::new("18", "18 %"), Choice::from(tr("viewer.sur_checker"))];
     let mut i = s.viewer.surround as usize;
-    if Segmented::new(tr("viewer.surround"), &items).at(r).show(ui, &mut i).changed {
+    if Segmented::new(tr("viewer.surround"), &items).at(rect(r.x - 60.0, r.y, r.w + 60.0, r.h)).show(ui, &mut i).changed {
         s.viewer.surround = [Surround::Black, Surround::Dim, Surround::Grey10, Surround::Grey18, Surround::Checker][i.min(4)];
     }
 }

@@ -291,7 +291,7 @@ impl Trim {
             ui.draw.rect(rect(b.x, b.y, ui.draw.hair(), b.h), th.bg_app);
         }
         // what is not used, and where there is nothing
-        let dim = Color::black(0.6);
+        let dim = veil(0.6);
         for (a, b) in [(has.0, uses.0), (uses.1, has.1)] {
             if b > a {
                 let d = rect(x(a), r.y, (b - a) as f32 * FRAME, r.h).intersect(&r);

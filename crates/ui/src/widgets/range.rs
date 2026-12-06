@@ -2,7 +2,6 @@
 use super::param::{NumCfg, NumOut, emit};
 use super::ramp::Ramp;
 use super::*;
-use crate::color::rgba;
 use crate::core::value::{DragSpec, quantize};
 use crate::core::{Cursor, EditPhase, RectExt, Sense, grammar};
 use crate::i18n::tr;
@@ -212,7 +211,7 @@ impl<'a> RangeStrip<'a> {
                 }
             }
         }
-        let cover = rgba(0x141414, if dim { 0.86 } else { 0.72 });
+        let cover = t.bg_well.alpha(if dim { 0.86 } else { 0.72 });
         let cols = (r.w / 2.0).ceil() as usize;
         let mut run: Option<(f32, f32)> = None;
         let a_of = |i: usize| 1.0 - s.key((i as f32 * 2.0 + 1.0) / r.w, self.hue);

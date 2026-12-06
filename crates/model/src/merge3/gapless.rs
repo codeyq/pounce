@@ -18,10 +18,30 @@ pub(super) fn closed(mut s: Sequence, o: &Sequence, t: &Sequence, name: &str, c:
     }
     let side = c.add(name, "gapless", "was made gapless by one, and has gaps in its first video track by the other: gapless they close");
     if if side == Side::Ours { o.gapless } else { t.gapless } {
-        return sequence(&s, &s, &s, name, c);
+        return sequence(&s, &s, &s, name, c, None);
     }
     s.gapless = false;
     s
+}
+/// Clips of the storyline are gone, or are as one of them has them: those behind them move up, with what lies over them. Where it came of two, everything else
+/// comes of them again over the clips as they are now (what lay over a picture that is there again lies over it); what is said and decided of it, once.
+pub(crate) fn moved_up(s: &Sequence, c: &mut Ctx) -> Sequence {
+    let Some(([b, o, t], said)) = c.gapless.get(&s.id).cloned() else { return sequence(s, s, s, "", c, None) };
+    let mut d = Ctx { decide: c.decide, next: c.next, whose: c.whose, strange: c.strange, ..Default::default() };
+    let x = sequence(&b, &o, &t, &format!("timeline:{}", s.id), &mut d, Some(s));
+    c.next = d.next;
+    for l in &said {
+        if let Some(i) = c.told.iter().position(|x| x == l) {
+            c.told.remove(i);
+        }
+    }
+    c.told.extend(d.told.iter().cloned());
+    let settled: Vec<_> = d.settled.into_iter().filter(|x| !c.settled.contains(x)).collect();
+    c.settled.extend(settled);
+    let out: Vec<_> = d.out.into_iter().filter(|x| !c.out.contains(x)).collect();
+    c.out.extend(out);
+    c.gapless.insert(s.id, ([b, o, t], d.told));
+    x
 }
 /// To which clip of the storyline something belongs, and where its content begins in that clip's. (`to` 0: to none; it stays at its time.)
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,6 +54,16 @@ type Home = (Id, ClipRef);
 fn extent(c: &Clip) -> (Time, Time, Time) {
     (c.key_origin, c.key_origin + c.dur, c.src_in)
 }
+/// Whether `n` shows what `w` showed `k` behind the beginning of its content (what lay beside it, anything does).
+fn shows(n: &Clip, w: &Clip, k: Time) -> bool {
+    match base(w) + k {
+        t if !w.contains(t) => true,
+        t if runs_otherwise(w, n) => (n.source_range().0..n.source_range().1).contains(&w.source_time(t)),
+        _ => (n.key_origin..n.key_origin + n.dur).contains(&k),
+    }
+}
+/// The parts of each shot that one of them has, by the shot.
+type Parts = HashMap<Id, Vec<ClipRef>>;
 struct State {
     /// The storyline, in order.
     main: Vec<ClipRef>,
@@ -90,7 +120,9 @@ impl State {
                 let here = self.by.get(&r.id);
                 like(r, x) && was.0 < from && to <= was.1 && here.is_none_or(|h| extent(h).1 <= from)
             };
-            if let Some(r) = whole.main.iter().filter(of).max_by_key(|r| self.by.get(&r.id).map(|h| extent(h).1)) {
+            // (of shots of one recording, the one that showed what it shows)
+            let same = |r: &&ClipRef| (r.source_time(base(r) + from) - x.source_time(x.start)).0.abs() < FLICKS / 16;
+            if let Some(r) = whole.main.iter().filter(of).max_by_key(|r| (same(r), self.by.get(&r.id).map(|h| extent(h).1))) {
                 out.push((x.id, r.id))
             }
         }
@@ -98,6 +130,13 @@ impl State {
     }
     /// A clip, what is linked to it and what was cut off from it, as they were.
     fn put_back(&mut self, was: &State, of: &BTreeSet<Id>) {
+        // (what lay over one that this side had taken out lies over it again, where it stayed at its time and lies over another one only for that)
+        let lost: BTreeSet<Id> = of.iter().filter(|i| was.by.contains_key(i) && !self.by.contains_key(i)).copied().collect();
+        for (id, h) in was.hangs.iter().filter(|(id, h)| lost.contains(&h.to) && self.starts.get(id) == was.starts.get(id)) {
+            if let Some(mine) = self.hangs.get_mut(id).filter(|m| !of.contains(&m.to)) {
+                *mine = *h
+            }
+        }
         let links: BTreeSet<Id> = of.iter().filter_map(|i| self.clips.get(i).or(was.clips.get(i))).map(|h| h.1.link).filter(|l| *l != 0).collect();
         let with = |id: &Id, h: &Home| of.contains(id) || links.contains(&h.1.link);
         self.clips.retain(|id, h| was.clips.contains_key(id) || !with(id, h));
@@ -154,13 +193,26 @@ fn cuts(b: &State, o: &mut State, t: &mut State, c: &mut Ctx) -> HashMap<Id, Id>
     }
     root
 }
-pub(super) fn sequence(b: &Sequence, o: &Sequence, t: &Sequence, name: &str, c: &mut Ctx) -> Sequence {
+/// `fix`: what became of it since, clip by clip (gone, or as one of them has it).
+pub(super) fn sequence(b: &Sequence, o: &Sequence, t: &Sequence, name: &str, c: &mut Ctx, fix: Option<&Sequence>) -> Sequence {
     let bare = |s: &Sequence| {
         let mut s = Sequence { video: vec![], audio: vec![], subs: vec![], ..s.clone() };
         s.markers.iter_mut().for_each(|m| m.t = Time::ZERO);
         Arc::new(s)
     };
     let mut s = one(Some(&bare(b)), Some(&bare(o)), Some(&bare(t)), name, c, &|_, _| {}).map_or_else(|| o.clone(), |x| (*x).clone());
+    // (a clip that one of them has again under another number is the same: by the number of `ours`)
+    let (mut b2, mut t2) = (None, None);
+    let back: HashMap<Id, Id> = same_again(b, o).into_iter().map(|(x, r)| (r, x)).collect();
+    if !back.is_empty() {
+        (b2, t2) = (Some(renamed(b, &back)), Some(renamed(t, &back)))
+    }
+    let b = b2.as_ref().unwrap_or(b);
+    let to = same_again(b, t2.as_ref().unwrap_or(t));
+    if !to.is_empty() {
+        t2 = Some(renamed(t2.as_ref().unwrap_or(t), &to))
+    }
+    let t = t2.as_ref().unwrap_or(t);
     let first = b.video[0].id;
     let (sb, mut so, mut st) = (State::of(b), State::of(o), State::of(t));
     let root = cuts(&sb, &mut so, &mut st, c);
@@ -178,6 +230,16 @@ pub(super) fn sequence(b: &Sequence, o: &Sequence, t: &Sequence, name: &str, c: 
     for id in ids {
         if let Some(h) = clip(id, sb.clips.get(&id), so.clips.get(&id), st.clips.get(&id), &had, c) {
             homes.insert(id, h);
+        }
+    }
+    if let Some(f) = fix {
+        let now: HashMap<Id, &ClipRef> = f.tracks().flat_map(|t| &t.clips).map(|x| (x.id, x)).collect();
+        homes.retain(|id, _| now.contains_key(id));
+        for (id, h) in &mut homes {
+            let x = Clip { start: Time::ZERO, connected: Default::default(), ..(**now[id]).clone() };
+            if x != *h.1 {
+                h.1 = Arc::new(x)
+            }
         }
     }
     // the storyline: its clips in order, one behind the other
@@ -205,6 +267,37 @@ pub(super) fn sequence(b: &Sequence, o: &Sequence, t: &Sequence, name: &str, c: 
     let links: BTreeSet<Id> = main.iter().map(|c| c.link).filter(|l| *l != 0).collect();
     let mut of_root: HashMap<Id, Vec<&ClipRef>> = HashMap::new();
     main.iter().for_each(|c| of_root.entry(root(c.id)).or_default().push(c));
+    let parts = |s: &State| {
+        let mut m: Parts = HashMap::new();
+        s.by.values().for_each(|x| m.entry(root(x.id)).or_default().push(x.clone()));
+        m
+    };
+    let (po, pt) = (parts(&so), parts(&st));
+    // (no part of that shot shows that picture of it where one of them has it, and it is here)
+    let lost = |mine: &Parts, w: &Clip, k: Time| {
+        let any = |v: Option<&Vec<ClipRef>>| v.is_some_and(|v| v.iter().any(|x| shows(x, w, k)));
+        !any(mine.get(&root(w.id))) && of_root.get(&root(w.id)).is_some_and(|v| v.iter().any(|a| shows(a, w, k)))
+    };
+    // (what one of them cut off a clip over the film only where the picture under it went, and that picture is here: it is whole again)
+    for (id, h) in homes.iter_mut().filter(|h| h.1.0 != first) {
+        let Some((was, at)) = sb.clips.get(id).zip(sb.starts.get(id)) else { continue };
+        for (one, other, mine) in [(&so, &st, &po), (&st, &so, &pt)] {
+            let (Some(n), Some(m)) = (one.clips.get(id), other.clips.get(id)) else { continue };
+            let (x, y) = (extent(&was.1), extent(&n.1));
+            if extent(&h.1) != y || extent(&m.1) != x || y == x || y.0 < x.0 || y.1 > x.1 {
+                continue;
+            }
+            let under = |k: Time| {
+                let t = *at + k - x.0;
+                sb.main.iter().find(|w| w.contains(t)).is_some_and(|w| lost(mine, w, t - base(w)))
+            };
+            let cut: Vec<(Time, Time)> = [(x.0, y.0), (y.1, x.1)].into_iter().filter(|(from, to)| from < to).collect();
+            if !cut.is_empty() && cut.iter().all(|(from, to)| under(*from) && under((*to - b.rate.frame_dur()).max(*from))) {
+                let c = Arc::make_mut(&mut h.1);
+                (c.dur, c.key_origin, c.src_in) = (was.1.dur, was.1.key_origin, was.1.src_in)
+            }
+        }
+    }
     // and everything else over its picture. (`half`: of a caption most of it counts)
     let place = |id: Id, (object, field): (&str, &str), key: Time, half: Time, c: &mut Ctx| -> (Time, Option<ClipRef>) {
         let (hb, ho, ht) = (sb.hangs.get(&id), so.hangs.get(&id), st.hangs.get(&id));
@@ -214,9 +307,26 @@ pub(super) fn sequence(b: &Sequence, o: &Sequence, t: &Sequence, name: &str, c: 
         let (by_o, by_t) = (gone(&has_o), gone(&has_t));
         let back = hb.is_some_and(|h| of_root.contains_key(&root(h.to)));
         let behind = |of: &State| sb.behind.contains_key(&id) && sb.behind.get(&id) == of.starts.get(&id);
+        // (where its own picture is of the storyline, one of them may have had that elsewhere: where the other one has both counts)
+        let link = so.clips.get(&id).or(st.clips.get(&id)).map(|h| h.1.link).filter(|l| links.contains(l));
+        let beside = |h: Option<&Hang>, of: &State| link.is_some() && h.and_then(|h| of.by.get(&h.to)).map(|a| a.link) == link;
+        // (one of them has made that shot run otherwise, or shorter, and it lay elsewhere for that alone, over its picture or over another shot; here the shot is not theirs)
+        let fell = |h: Option<&Hang>, of: &State, mine: &Parts| {
+            let Some((hb, w)) = hb.and_then(|b| Some((b, sb.by.get(&b.to)?))) else { return false };
+            let (Some(h), Some(n), Some(v)) = (h, of.by.get(&w.id), of_root.get(&root(w.id))) else { return false };
+            let k = hb.at + key + half;
+            let lost = lost(mine, w, k);
+            if root(h.to) != root(hb.to) || lost {
+                return lost;
+            }
+            let carried = || (shown_at(w, n, base(w) + k) - base(n) - (h.at + key + half)).0.abs() <= b.rate.frame_dur().0;
+            runs_otherwise(w, n) && v.iter().any(|a| runs_otherwise(n, a) && shows(a, w, k)) && w.contains(base(w) + k) && carried()
+        };
         let side = match (ho, ht) {
             (_, None) => Side::Ours,
             (None, _) => Side::Theirs,
+            _ if beside(ho, &so) != beside(ht, &st) => if beside(ho, &so) { Side::Ours } else { Side::Theirs },
+            _ if fell(ho, &so, &po) != fell(ht, &st, &pt) => if fell(ho, &so, &po) { Side::Theirs } else { Side::Ours },
             // (that picture is there again: where the other one has it counts)
             _ if back && by_o => Side::Theirs,
             _ if back && by_t || same(ho, ht) || same(ht, hb) || by_t && !by_o => Side::Ours,
@@ -233,8 +343,8 @@ pub(super) fn sequence(b: &Sequence, o: &Sequence, t: &Sequence, name: &str, c: 
         let probe = k + half;
         let far = |a: &&&ClipRef| if probe < a.key_origin { a.key_origin - probe } else { (probe - (a.key_origin + a.dur - Time(1))).max(Time::ZERO) };
         if let Some(a) = of_root.get(&root(h.to)).and_then(|v| v.iter().min_by_key(far)) {
-            // (in one that runs otherwise now: at the moment of the recording)
-            let was = of.by.get(&h.to).filter(|w| runs_otherwise(w, a) && w.contains(base(w) + k));
+            // (in one that runs otherwise now: at the moment of the recording. Its own sound runs as it does, and lies beside it)
+            let was = of.by.get(&h.to).filter(|w| link != Some(a.link) && runs_otherwise(w, a) && w.contains(base(w) + k));
             let t = was.map_or(base(a) + k, |w| shown_at(w, a, base(w) + k));
             return (t, Some((**a).clone()));
         }
@@ -268,9 +378,15 @@ pub(super) fn sequence(b: &Sequence, o: &Sequence, t: &Sequence, name: &str, c: 
     marks.sort_by_key(|m| m.t);
     s.markers = marks;
     let mut as_they_lie = |tr: TrackRef, l: Vec<ClipRef>, _: &mut Ctx, out: &mut Vec<TrackRef>| out.push(Arc::new(Track { clips: l, ..(*tr).clone() }));
-    s.video = lay("video", [&b.video, &o.video, &t.video], &mut clips, name, c, &mut as_they_lie);
-    s.audio = lay("audio", [&b.audio, &o.audio, &t.audio], &mut clips, name, c, &mut as_they_lie);
-    s.subs = lay("subs", [&b.subs, &o.subs, &t.subs], &mut clips, name, c, &mut as_they_lie);
+    // (a track is room here: who takes one away, takes away what they had on it)
+    let has = |id: Id, side: Side| if side == Side::Ours { so.clips.get(&id) } else { st.clips.get(&id) }.map(|h| h.0);
+    let mut aside = vec![];
+    s.video = lay("video", [&b.video, &o.video, &t.video], &mut clips, name, c, &mut as_they_lie, Some((&has, &mut aside)));
+    rehome(&mut s.video, TrackKind::Video, std::mem::take(&mut aside), c);
+    s.audio = lay("audio", [&b.audio, &o.audio, &t.audio], &mut clips, name, c, &mut as_they_lie, Some((&has, &mut aside)));
+    rehome(&mut s.audio, TrackKind::Audio, std::mem::take(&mut aside), c);
+    s.subs = lay("subs", [&b.subs, &o.subs, &t.subs], &mut clips, name, c, &mut as_they_lie, Some((&has, &mut aside)));
+    rehome(&mut s.subs, TrackKind::Subtitle, std::mem::take(&mut aside), c);
     let known = |id: Id| sb.clips.contains_key(&id);
     let here = |id: Id| so.clips.contains_key(&id);
     room(&mut s, &links, &known, &here, c);
@@ -278,6 +394,45 @@ pub(super) fn sequence(b: &Sequence, o: &Sequence, t: &Sequence, name: &str, c: 
     let full = |id: Id| o.tracks().chain(t.tracks()).any(|t| t.id == id && !t.clips.is_empty());
     [&mut s.video, &mut s.audio, &mut s.subs].into_iter().for_each(|l| l.retain(|t| !t.clips.is_empty() || had.contains(&t.id) || !full(t.id)));
     connect_all(&mut s);
+    s
+}
+/// Clips of the storyline that a side took away and has put in again whole, under another number (a compound that was made and taken apart, a clip that was cut
+/// out and pasted): that number, and the one it had.
+fn same_again(b: &Sequence, s: &Sequence) -> HashMap<Id, Id> {
+    let main = |s: &Sequence| s.video.first().map(|t| t.clips.clone()).unwrap_or_default();
+    let ids = |s: &Sequence| s.tracks().flat_map(|t| &t.clips).map(|c| c.id).collect::<HashSet<Id>>();
+    let (here, was) = (ids(s), ids(b));
+    let gone: Vec<ClipRef> = main(b).into_iter().filter(|r| !here.contains(&r.id)).collect();
+    let mut to = HashMap::new();
+    if gone.is_empty() {
+        return to;
+    }
+    // (what it shows, and how: all but its numbers and its place)
+    let bare = |c: &Clip| {
+        let mut x = Arc::new(Clip { start: Time::ZERO, connected: Default::default(), ..c.clone() });
+        crate::merge::map_clip(&mut x, &|n: &mut Id| *n = 0);
+        x
+    };
+    let of = |c: &Clip| (c.media, c.sequence, c.comp, bare(c));
+    let mut used = HashSet::new();
+    for x in main(s).iter().filter(|x| !was.contains(&x.id)) {
+        if let Some(r) = gone.iter().find(|r| !used.contains(&r.id) && of(r) == of(x)) {
+            used.insert(r.id);
+            to.insert(x.id, r.id);
+        }
+    }
+    to
+}
+/// A timeline with other numbers for some of its clips, and for what is connected to them.
+fn renamed(s: &Sequence, to: &HashMap<Id, Id>) -> Sequence {
+    let mut s = s.clone();
+    for t in s.tracks_mut().filter(|t| t.clips.iter().any(|c| to.contains_key(&c.id) || to.contains_key(&c.connected.to))) {
+        for c in Arc::make_mut(t).clips.iter_mut().filter(|c| to.contains_key(&c.id) || to.contains_key(&c.connected.to)) {
+            let c = Arc::make_mut(c);
+            c.id = to.get(&c.id).copied().unwrap_or(c.id);
+            c.connected.to = to.get(&c.connected.to).copied().unwrap_or(c.connected.to)
+        }
+    }
     s
 }
 /// A clip that all three have, or not; where it lies is another matter.
@@ -317,12 +472,53 @@ fn clip(id: Id, b: Option<&Home>, o: Option<&Home>, t: Option<&Home>, had: &BTre
     let to = if y.1 == x.1 { z.1 } else { y.1 };
     let from = if y.0 == x.0 { z.0 } else { y.0 };
     if !ends || to <= from {
-        return one(Some(&b.1), Some(&o.1), Some(&t.1), &at, c, &|_, _| {}).map(|m| (track, m));
+        let mut m = one(Some(&b.1), Some(&o.1), Some(&t.1), &at, c, &|_, _| {})?;
+        // (a length is of a speed: whose length holds, at theirs it runs)
+        if b.1.dur != o.1.dur && b.1.dur != t.1.dur && o.1.dur != t.1.dur {
+            let w = if m.dur == o.1.dur { &o.1 } else { &t.1 };
+            if runs_otherwise(w, &m) {
+                let n = Arc::make_mut(&mut m);
+                (n.speed, n.reverse, n.remap, n.src_in, n.key_origin) = (w.speed, w.reverse, w.remap.clone(), w.src_in, w.key_origin)
+            }
+        }
+        return Some((track, m));
     }
     let long = |k: &ClipRef| Arc::new(Clip { dur: b.1.dur, ..(**k).clone() });
     let mut m = one(Some(&b.1), Some(&long(&o.1)), Some(&long(&t.1)), &at, c, &|_, _| {})?;
-    Arc::make_mut(&mut m).dur = to - from;
+    let n = Arc::make_mut(&mut m);
+    n.dur = to - from;
+    // (the head that one has trimmed runs at the speed of the other one, whose picture goes on as it does there: what lies over it stays over it)
+    let (head, tail) = if y.0 == x.0 { (&t.1, &o.1) } else { (&o.1, &t.1) };
+    let runs = |a: &Clip, b: &Clip| (a.speed, a.reverse, &a.remap) == (b.speed, b.reverse, &b.remap);
+    if !runs(head, n) && runs(tail, n) && n.has_source() && !n.freeze {
+        n.src_in = match () {
+            _ if n.remap.len() > 1 => n.source_range().0,
+            _ if n.reverse => tail.src_in + scale_up(tail.key_origin + tail.dur - to, n.speed),
+            _ => tail.src_in + scale_up(from - tail.key_origin, n.speed),
+        }
+        .max(Time::ZERO)
+    }
     Some((track, m))
+}
+/// Clips that one has put on a track that the other one took away, and that this other one has elsewhere: they stay, on the track where that one has them if it
+/// has room there, else on the first one with room, else on a new one; and it is said.
+fn rehome(l: &mut Vec<TrackRef>, kind: TrackKind, homeless: Vec<(ClipRef, Id, Id)>, c: &mut Ctx) {
+    let first = usize::from(kind == TrackKind::Video);
+    for (x, gone, was) in homeless {
+        let free = |k: &usize| !l[*k].locked && l[*k].feed.layer_of == 0 && l[*k].clips.iter().all(|c| c.end() <= x.start || c.start >= x.end());
+        let k = match (first..l.len()).find(|k| l[*k].id == was).filter(free).or_else(|| (first..l.len()).find(free)) {
+            Some(k) => k,
+            None => {
+                let (language, style) = l.get(first).map(|t| (t.language.clone(), t.style.clone())).unwrap_or_default();
+                l.push(Arc::new(Track { id: c.next, kind, language, style, ..Default::default() }));
+                c.next += 1;
+                l.len() - 1
+            }
+        };
+        c.told.push(format!("clip:{} was put on track:{gone}, which was taken away meanwhile: it lies on track:{} now", x.id, l[k].id));
+        let on = &mut Arc::make_mut(&mut l[k]).clips;
+        on.insert(on.partition_point(|c| (c.start, c.id) < (x.start, x.id)), x)
+    }
 }
 /// Beside the storyline nothing covers anything: of two clips that came over each other one goes to the nearest track with room, or to a new one. Captions that came
 /// together end where the next one begins; two that were written for one time are a conflict.

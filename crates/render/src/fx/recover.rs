@@ -1,4 +1,4 @@
-//! Detail of soft, enlarged and moving pictures. No model: what is there is brought out, nothing is made up.
+//! Detail of soft, enlarged and moving pictures: what is there is brought out. By a series, or by a network that has seen what lenses and enlarging do.
 use super::*;
 
 pub(super) static M: Module = Module::new("fx.recover", &[include_str!("recover.metal")]);
@@ -16,7 +16,15 @@ pub(crate) fn detail(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     let b2 = blur::gaussian(c, &b1, s, s)?;
     let b3 = blur::gaussian(c, &b2, s, s)?;
     let u = [[amount, p.pct("noise_protect") * 0.03, p.pct("overshoot"), 0.0], [(s * 2.0).round().max(1.0), 0.0, 0.0, 0.0]];
-    c.pass(&M, "rc_soft").modes(&[mode]).ins(&[t, &y, &b1, &b2, &b3]).u(&u).like(t)
+    let net = p.i("method") == 1 && !c.env.plan.hurried();
+    let b3 = if net {
+        // (what a lens leaves is as wide as it was told; the player does not wait: the series stands there while it plays)
+        let n = networks::of(&c.env.plan.project, pn_vision::nets::For::Detail)?.net;
+        pn_vision::detail::sharper(c.cmd, c.env.q, &n, &y, pn_vision::detail::Soft { sigma: s, enlarged: mode == 1 })?
+    } else {
+        b3
+    };
+    c.pass(&M, "rc_soft").modes(&[mode, net as i32]).ins(&[t, &y, &b1, &b2, &b3]).u(&u).like(t)
 }
 pub(crate) fn motion(c: &mut Ctx, p: &P, t: &Tex, near: &[(i32, Tex)]) -> Result<Tex> {
     let (shutter, amount) = (p.pct("shutter"), p.pct("amount"));

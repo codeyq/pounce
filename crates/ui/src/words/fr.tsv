@@ -142,7 +142,7 @@ A clip is at least a frame long	Un clip dure au moins une image
 A clip keeps at least one frame	Un clip garde au moins une image
 A closing brace is missing in {0}	Une accolade fermante manque dans {0}
 A collage takes two pictures or more	Un collage demande au moins deux images
-A color chart is matched on footage	Une charte couleur se compare sur des rushes
+A colour chart is matched on footage	Une charte couleur se compare sur des rushes
 A colour is #RGB, #RRGGBB or #RRGGBBAA	Une couleur s’écrit #RGB, #RRGGBB ou #RRGGBBAA
 A colour space has a name of up to 80 characters	Le nom d’un espace colorimétrique a au plus 80 caractères
 A colour space has either a curve or LUTs	Un espace colorimétrique a soit une courbe, soit des LUT
@@ -162,6 +162,7 @@ A configuration of version {0} cannot be read	Une configuration de version {0} n
 A control cannot run {0}	Un contrôle ne peut pas exécuter {0}
 A copy of what is kept of {name} is open: saving asks for a place	Une copie de ce qui est conservé de {name} est ouverte : l’enregistrement demandera un emplacement
 A corner of the crop lies beside the photo, which is turned by {2}°	Un coin du recadrage tombe hors de la photo, qui est tournée de {2}°
+A correction of the file has no {0}	Il manque {0} à une correction du fichier
 A crop or a shape, not both	Un recadrage ou un format, pas les deux
 A crossfade is 0 to 1 second	Un fondu enchaîné dure de 0 à 1 seconde
 A crossfade is of whole frames	Un fondu enchaîné se compte en images entières
@@ -195,6 +196,7 @@ A field has letters, digits and _, a letter first	Un champ se compose de lettres
 A file in the bundle is larger than 4 GB	Un fichier du paquet dépasse 4 GB
 A file is replaced by relinking it	On remplace un fichier en le reliant de nouveau
 A file says everything by itself	Un fichier dit tout de lui-même
+A file to write or one to read, not both	Un fichier à écrire ou un à lire, pas les deux
 A film package is called like its film's number: {0}	Un paquet de film porte le numéro de son film : {0}
 A film package takes 1920 × 1080, 3840 × 2160 and 4096 × 2160, not {0} × {1}: render such a master	Un paquet de film accepte 1920 × 1080, 3840 × 2160 et 4096 × 2160, pas {0} × {1} : faites le rendu d’un tel master
 A film package takes ProRes 422 HQ, 4444 and 4444 XQ, not {0}: render such a master	Un paquet de film accepte ProRes 422 HQ, 4444 et 4444 XQ, pas {0} : faites le rendu d’un tel master
@@ -276,6 +278,7 @@ A number is needed	Un nombre est nécessaire
 A number is needed, not a text	Un nombre est nécessaire, pas un texte
 A number is needed, not {0}: use one of its components (.x)	Un nombre est nécessaire, pas {0} : utilisez l’une de ses composantes (.x)
 A number of the curve is none	Un nombre de la courbe n’en est pas un
+A number of {0} of a correction is out of range	Un nombre de {0} d’une correction est hors limites
 A package has one track of sound	Un paquet a une seule piste son
 A package holds whole files: archive into a folder to cut media to what is used	Un paquet contient des fichiers entiers : archivez dans un dossier pour découper les médias à ce qui est utilisé
 A parallel mixer joins its inputs; composite modes are of layer mixers	Un mixeur parallèle réunit ses entrées ; les modes de composition sont ceux des mixeurs de calques
@@ -436,6 +439,7 @@ ASS event '{}'	événement ASS « {} »
 ASS style field '{0}'	champ de style ASS « {0} »
 ASS style field '{}'	champ de style ASS « {} »
 AV1 10 bit	AV1 10 bit
+AVC-Intra in MXF without its levels: video range, although its stream is flagged full range (as P2 cameras, Avid and Premiere write it)	AVC-Intra en MXF sans ses niveaux : plage vidéo, alors que le flux est marqué plage complète (ainsi l’écrivent les caméras P2, Avid et Premiere)
 About	À propos
 About Pounce	À propos de Pounce
 About and capabilities	À propos et capacités
@@ -446,7 +450,7 @@ Above white {n} %	Au-dessus du blanc {n} %
 Absolute level	Niveau absolu
 Abstraction	Abstraction
 Accent Line	Ligne d’accent
-Accent Line Color	Filet : couleur
+Accent Line Colour	Filet : couleur
 Accent Line Width	Filet : épaisseur
 Actual size	Taille réelle
 Adaptive	Adaptatif
@@ -835,7 +839,7 @@ B-roll role	Rôle Plans de coupe
 B-spline	B-spline
 BT.2111 HDR Bars	Mire HDR BT.2111
 Back	Retour
-Back Color	Couleur de l’arrière
+Back Colour	Couleur de l’arrière
 Back a tenth of a frame	Reculer d’un dixième d’image
 Back and forth	Aller-retour
 Back by timecode	Reculer d’un timecode
@@ -847,11 +851,11 @@ Background	Arrière-plan
 Background Around	Fond autour de
 Background Blur	Flou de l’arrière-plan
 Background Box	Cadre de fond
-Background Color	Couleur de fond
+Background Colour	Couleur de fond
 Background Fill	Remplissage du fond
 Background Gain	Gain de l’arrière-plan
 Background Outline	Contour du fond
-Background Outline Color	Couleur du contour du fond
+Background Outline Colour	Couleur du contour du fond
 Background Padding	Marge du fond
 Background Radius	Rayon du fond
 Background from	Arrière-plan depuis
@@ -898,6 +902,7 @@ Batch	Lot
 Beat	Battement
 Beauty	Beauté
 Becomes smaller	Rétrécit
+Beds and objects are written into a WAV file	Le lit et les objets sont écrits dans un fichier WAV
 Beeps	Bips
 Before	Avant
 Before the fader	Avant le fader
@@ -929,7 +934,7 @@ Between Frames	Entre les images
 Between its neighbours	Entre ses voisines
 Between points	Entre les points
 Bevel	Biseau
-Bevel Color	Couleur du biseau
+Bevel Colour	Couleur du biseau
 Bevel Light	Lumière du biseau
 Bevel Shape	Forme du biseau
 Bevel Size	Taille du biseau
@@ -1006,7 +1011,7 @@ Bookmark	Signet
 Boolean	Booléen
 Boost	Renfort
 Border	Bordure
-Border Color	Couleur de bordure
+Border Colour	Couleur de bordure
 Both	Les deux
 Both are the same folder	Les deux sont le même dossier
 Both changed the same things. Which hold?	Les deux ont modifié les mêmes éléments. Lesquels garder ?
@@ -1039,7 +1044,7 @@ Breath Control	Contrôle des respirations
 Breathe	Respiration
 Breaths	Respirations
 Bright	Clair
-Bright Color	Couleur claire
+Bright Colour	Couleur claire
 Brighten	Éclaircir
 Brighten Eyes	Éclaircir les yeux
 Brightest Light in Rough Reflections (0 = any)	Lumière max. des réflexions rugueuses (0 = toute)
@@ -1094,6 +1099,7 @@ By flag	Par drapeau
 By hand	Manuel
 By label	Par étiquette
 By page	Par page
+By rating	Par note
 By size	Par taille
 By time	Temporel
 Bypass	Bypass
@@ -1227,8 +1233,8 @@ Checkers	Damier
 Checking the damage	Vérification des dommages
 Checks	Vérifications
 Checksum	Somme de contrôle
-Cheek Color	Couleur des joues
-Cheek Color Amount	Intensité couleur des joues
+Cheek Colour	Couleur des joues
+Cheek Colour Amount	Intensité couleur des joues
 Cheeks	Joues
 Chinese	Chinois
 Chinese (Simplified)	Chinois (simplifié)
@@ -1341,7 +1347,7 @@ Cinema	Cinéma
 Cinema viewer	Visionneuse cinéma
 Cinematic	Cinéma
 Cineon files hold film log	Les fichiers Cineon contiennent du log film
-Cineon files hold film log: choose the color space Cineon Film Log for them, or DPX, which says its space	Les fichiers Cineon contiennent du log film : choisissez pour eux l’espace colorimétrique Cineon Film Log, ou le DPX, qui indique son espace
+Cineon files hold film log: choose the colour space Cineon Film Log for them, or DPX, which says its space	Les fichiers Cineon contiennent du log film : choisissez pour eux l’espace colorimétrique Cineon Film Log, ou le DPX, qui indique son espace
 Cineon files of {0} channels are not supported	Les fichiers Cineon à {0} canaux ne sont pas pris en charge
 Cineon files whose channels differ, or have no 10 bits, are not supported	Les fichiers Cineon dont les canaux diffèrent, ou qui ne sont pas en 10 bits, ne sont pas pris en charge
 Circle	Cercle
@@ -1426,65 +1432,68 @@ Close the source timeline	Fermer la timeline source
 Close viewer	Fermer la visionneuse
 Close-up	Gros plan
 Closed	Fermé
+Closed captions (CEA-608, CEA-708)	Sous-titres codés (CEA-608, CEA-708)
+Closed captions have Latin letters only	Les sous-titres codés n’ont que des lettres latines
 Closed: thin lanes	Fermé : voies fines
 Cloud Speed	Vitesse des nuages
 Cloudless, hazy, wide corona	Sans nuages, brumeux, large halo
 Clouds	Nuages
-Coarse Color	Couleur grossière
+Coarse Colour	Couleur grossière
 Code	Code
 Code that the device shows	Code affiché par l’appareil
 Codec	Codec
 Codec padding	Remplissage du codec
 Collage	Collage
 Collapse group	Aplatir le groupe
-Color	Couleur
-Color 1	Couleur 1
-Color 2	Couleur 2
-Color 3	Couleur 3
-Color 4	Couleur 4
-Color 5	Couleur 5
-Color 6	Couleur 6
-Color 7	Couleur 7
-Color 8	Couleur 8
-Color A	Couleur A
-Color Amount	Quantité de couleur
-Color B	Couleur B
-Color Bleed	Bavure de couleur
-Color C	Couleur C
-Color Checker	Charte de couleurs
-Color Codes	Codes couleur
-Color Compression	Compression des couleurs
-Color Cycle	Cycle de couleur
-Color D	Couleur D
-Color Density	Densité de couleur
-Color Palette	Palette de couleurs
-Color Shift	Décalage de couleur
-Color Space Transform	Transformation d’espace colorimétrique
-Color Spread	Étalement de la couleur
-Color Too	Couleur aussi
-Color at the end	Couleur à la fin
 Color boost	Renfort couleur
-Color chart matched · ΔE {d}	Charte couleur appariée · ΔE {d}
-Color management	Gestion des couleurs
-Color of shadows	Couleur des ombres
 Color page	Page Couleur
-Color slice	Découpe couleur
-Colors	Couleurs
-Colors of the picture	Couleurs de l’image
 Colour	Couleur
+Colour	纯色	Couleur unie
+Colour	调色	Couleur
+Colour 1	Couleur 1
+Colour 2	Couleur 2
+Colour 3	Couleur 3
+Colour 4	Couleur 4
+Colour 5	Couleur 5
+Colour 6	Couleur 6
+Colour 7	Couleur 7
+Colour 8	Couleur 8
+Colour A	Couleur A
+Colour Amount	Quantité de couleur
+Colour B	Couleur B
+Colour Bleed	Bavure de couleur
+Colour C	Couleur C
+Colour Checker	Charte de couleurs
+Colour Codes	Codes couleur
+Colour Compression	Compression des couleurs
+Colour Cycle	Cycle de couleur
+Colour D	Couleur D
+Colour Density	Densité de couleur
+Colour Palette	Palette de couleurs
+Colour Shift	Décalage de couleur
 Colour Space	Espace colorimétrique
+Colour Space Transform	Transformation d’espace colorimétrique
 Colour Spread	Dispersion des couleurs
+Colour Too	Couleur aussi
+Colour at the end	Couleur à la fin
+Colour boost	Renfort couleur
 Colour burn	Densité couleur +
 Colour by label	Couleur par étiquette
 Colour by role	Couleur par rôle
 Colour certainty	Certitude couleur
+Colour chart	Charte couleur
+Colour chart matched · ΔE {d}	Charte couleur appariée · ΔE {d}
 Colour clips by label	Colorer les clips par étiquette
 Colour clips by role	Colorer les clips par rôle
 Colour dodge	Densité couleur -
 Colour luma	Luma en couleur
+Colour management	Gestion des couleurs
+Colour of shadows	Couleur des ombres
 Colour of the drawing	Couleur du dessin
 Colour output	Sortie couleur
+Colour page	Page Couleur
 Colour pipeline	Chaîne couleur
+Colour slice	Découpe couleur
 Colour space	Espace colorimétrique
 Colour space in the library: {name}	Espace colorimétrique dans la bibliothèque : {name}
 Colour space transform	Transformation d’espace colorimétrique
@@ -1492,8 +1501,9 @@ Colour tags	Balises couleur
 Colour traces	Traces en couleur
 Coloured diagram	Diagramme en couleur
 Colours	Couleurs
-Colours are picked on the Color page	Les couleurs se prélèvent sur la page Couleur
+Colours are picked on the Colour page	Les couleurs se prélèvent sur la page Couleur
 Colours are warped by correctors	Les couleurs sont déformées par les correcteurs
+Colours of the picture	Couleurs de l’image
 Columns	Colonnes
 Columns: {list}	Colonnes : {list}
 Combine	Combiner
@@ -1726,7 +1736,7 @@ Damaged pictures	Images endommagées
 Damaged sound in {k} places, the first at {t}: {names}	Son endommagé en {k} endroits, le premier à {t} : {names}
 Damping	Amortissement
 Dark	Sombre
-Dark Color	Couleur sombre
+Dark Colour	Couleur sombre
 Dark Edges	Bords sombres
 Dark greys	Gris foncés
 Dark or bright	Sombre ou clair
@@ -1857,7 +1867,7 @@ Digits are for a counter: {counter:4}	Les chiffres sont réservés au compteur 
 Dim	Atténué
 Dim is 0 to −100 dB	L’atténuation va de 0 à −100 dB
 Dim monitoring by 20 dB	Atténuer l’écoute de 20 dB
-Dip to Color	Fondu à la couleur
+Dip to Colour	Fondu à la couleur
 Direction	Direction
 Directional	Directionnelle
 Directional Blur	Flou directionnel
@@ -1907,7 +1917,10 @@ Do not use	Ne pas utiliser
 Does not apply to	Ne s’applique pas à
 Does not apply to a parameter	Ne s’applique pas à un paramètre
 Does not fit into its text frame	Ne tient pas dans son cadre de texte
-Dominant colors	Couleurs dominantes
+Dolby Vision 8.4	Dolby Vision 8.4
+Dolby Vision 8.4 needs the codec H.265 10-bit	Dolby Vision 8.4 demande le codec H.265 10 bits
+Dolby Vision 8.4 needs the output Rec.2100 HLG	Dolby Vision 8.4 demande la sortie Rec.2100 HLG
+Dominant colours	Couleurs dominantes
 Don't save	Ne pas enregistrer
 Done	Terminé
 Done with damage	Terminé avec des dommages
@@ -1920,6 +1933,7 @@ Down	Descendre
 Draft	Brouillon
 Drag	Traînée
 Drag clips here, or press ,	Glissez des clips ici, ou appuyez sur ,
+Drag from full to nothing · Esc cancels	Faites glisser du plein au vide · Échap annule
 Drag in the source: what is passed over is placed at its timecode	Faites glisser dans la source : ce qui est parcouru est placé à son timecode
 Drag media here	Faites glisser des médias ici
 Drag out a guide	Faites glisser un repère
@@ -1980,6 +1994,8 @@ EBU +18 scale	Échelle EBU +18
 EBU +9 scale	Échelle EBU +9
 EBU Bars	Mire EBU
 EBU STL	EBU STL
+EBU-TT	EBU-TT
+EBU-TT-D	EBU-TT-D
 EXR sequence (ACEScg)	Séquence EXR (ACEScg)
 EXR with alpha (ACEScg)	EXR avec alpha (ACEScg)
 Earlier by 1 ms	1 ms plus tôt
@@ -2105,11 +2121,21 @@ Expected {0} at character {1}	{0} attendu au caractère {1}
 Expected {0} at character {1}, not {2}	{0} attendu au caractère {1}, pas {2}
 Expects {space}	Attend {space}
 Exponential	Exponentielle
+Save to a file	Enregistrer dans un fichier
+Save as file…	Enregistrer comme fichier…
+Save camera…	Enregistrer la caméra…
+Save metadata	Enregistrer les métadonnées
+Render photos…	Effectuer le rendu des photos…
+Save render preset to a file…	Enregistrer le préréglage de rendu dans un fichier…
+Save settings to a file	Enregistrer les réglages dans un fichier
+Save stills	Enregistrer des images fixes
+Save template to a file	Enregistrer le modèle dans un fichier
 Export	Exporter
 Export as file…	Exporter en fichier…
 Export camera…	Exporter la caméra…
 Export metadata	Exporter les métadonnées
 Export photos…	Exporter les photos…
+Save scene…	Enregistrer la scène…
 Export render preset…	Exporter le préréglage de rendu…
 Export settings	Exporter les réglages
 Export stills	Exporter des images fixes
@@ -2196,7 +2222,7 @@ Files	Fichiers
 Files .{0} cannot be read as a LUT	Les fichiers .{0} ne peuvent pas être lus comme LUT
 Files of the kind .{0} are not read	Les fichiers .{0} ne sont pas lus
 Fill	Remplissage
-Fill Color	Couleur de remplissage
+Fill Colour	Couleur de remplissage
 Fill From	Remplir depuis
 Fill Opacity	Opacité du remplissage
 Fill Type	Type de remplissage
@@ -2230,6 +2256,7 @@ Find best frames	Trouver les meilleures images
 Find dead pixels	Trouver les pixels morts
 Find footage	Trouver des rushes
 Find in timeline	Trouver dans la timeline
+Find people in the background	Trouver les personnes à l’arrière-plan
 Find source	Trouver la source
 Find the faces	Trouver les visages
 Find the sky	Trouver le ciel
@@ -2258,6 +2285,8 @@ Five frames earlier	Cinq images plus tôt
 Five frames later	Cinq images plus tard
 Fix subtitles	Corriger les sous-titres
 Flag	Drapeau
+Flags are the colours of labels: orange, apricot, yellow, lime, olive, green, teal, navy, blue, purple, violet, pink, tan, beige, brown, chocolate. A red label of Lightroom comes in as orange	Les drapeaux sont les couleurs des étiquettes : orange, abricot, jaune, citron vert, olive, vert, bleu canard, bleu marine, bleu, pourpre, violet, rose, fauve, beige, marron, chocolat. Une étiquette rouge de Lightroom arrive en orange
+A label has no colour or one of orange, apricot, yellow, lime, olive, green, teal, navy, blue, purple, violet, pink, tan, beige, brown, chocolate. A red label of Lightroom comes in as orange	Une étiquette est sans couleur, ou orange, abricot, jaune, citron vert, olive, vert, bleu canard, bleu marine, bleu, pourpre, violet, rose, fauve, beige, marron ou chocolat. Une étiquette rouge de Lightroom arrive en orange
 Flag apricot	Drapeau abricot
 Flag beige	Drapeau beige
 Flag blue	Drapeau bleu
@@ -2309,7 +2338,7 @@ Focus Point	Point de mise au point
 Focus Width	Largeur de netteté
 Focus peaking	Intensification de netteté
 Fog	Brouillard
-Fog Color	Couleur du brouillard
+Fog Colour	Couleur du brouillard
 Fog begins at	Début du brouillard
 Foldback	Repliement
 Folder	Dossier
@@ -2428,6 +2457,7 @@ Full	Pleine
 Full (0–255)	Complète (0–255)
 Full intensity at	Pleine intensité à
 Full range	Plage complète
+Full resolution	Pleine résolution
 Full screen	Plein écran
 Full waveform	Forme d’onde complète
 Fullness	Plénitude
@@ -2471,7 +2501,7 @@ Glare	Éblouissement
 Glitch	Glitch
 Global	Global
 Glow	Lueur
-Glow Color	Couleur de la lueur
+Glow Colour	Couleur de la lueur
 Glow Radius	Rayon de la lueur
 Glow Strength	Intensité de la lueur
 Go	Aller
@@ -2541,7 +2571,7 @@ Grid	Grille
 Grid Warp	Déformation par grille
 Grid {fps} of {rate} fps	Grille {fps} sur {rate} fps
 Grit	Grain
-Ground Color	Couleur du sol
+Ground Colour	Couleur du sol
 Group	Groupe
 Group fader	Fader de groupe
 Group heard	Groupe audible
@@ -2650,7 +2680,7 @@ Highest in 5 s	Max. sur 5 s
 Highest quality	Qualité maximale
 Highlight	Hautes lumières
 Highlight Boost	Renfort des hautes lumières
-Highlight Color	Couleur des hautes lumières
+Highlight Colour	Couleur des hautes lumières
 Highlight Recovery	Récup. hautes lum.
 Highlight Threshold	Seuil des hautes lumières
 Highlight Tone	Ton des hautes lumières
@@ -2679,7 +2709,7 @@ Hooks are off: switch them on in Settings, Connections	Les déclencheurs sont d�
 Hooks were switched off	Les déclencheurs ont été désactivés
 Hop	Sautillement
 Horizon	Horizon
-Horizon Color	Couleur de l’horizon
+Horizon Colour	Couleur de l’horizon
 Horizontal	Horizontal
 Horizontal by	Horizontal selon
 Horizontal wipe	Volet horizontal
@@ -2699,6 +2729,7 @@ Hysteresis	Hystérésis
 IMF master (a folder)	Master IMF (dossier)
 IMF master, JPEG 2000 lossless	Master IMF, JPEG 2000 sans perte
 IMF master, ProRes 422 HQ	Master IMF, ProRes 422 HQ
+IMSC 1.1	IMSC 1.1
 ISO is a number or a range, such as 800 or 800-3200	L’ISO est un nombre ou une plage, comme 800 ou 800-3200
 Icon	Icône
 Identifier	Identifiant
@@ -2724,6 +2755,7 @@ Images have no sound	Les images n’ont pas de son
 Immersive video	Vidéo immersive
 Impact	Impact
 Import	Importer
+Import AMF	Importer un AMF
 Import CDL	Importer un CDL
 Import LUT	Importer une LUT
 Import as one clip	Importer en un seul clip
@@ -2776,11 +2808,11 @@ Information	Informations
 Ingest presets	Préréglages de copie
 Inherit	Hériter
 Ink	Encre
-Ink Color	Couleur de l’encre
+Ink Colour	Couleur de l’encre
 Inner Radius	Rayon intérieur
 Inner Shadow	Ombre interne
 Inner Shadow Blur	Flou de l’ombre interne
-Inner Shadow Color	Ombre int. : couleur
+Inner Shadow Colour	Ombre int. : couleur
 Inner Shadow Offset	Ombre int. : écart
 Inner shadow	Ombre interne
 Input	Entrée
@@ -2973,6 +3005,7 @@ It is neither a table of Discreet nor of Houdini	Ce n’est ni une table Discree
 It is neither a title nor a generator	Ce n’est ni un titre ni un générateur
 It is no .cube LUT: it does not say its size	Ce n’est pas une LUT .cube : elle n’indique pas sa taille
 It is no AAF	Ce n’est pas un AAF
+It is no ACES Metadata File	Ce n’est pas un fichier de métadonnées ACES
 It is no Audio Unit	Ce n’est pas une Audio Unit
 It is no Audio Unit or VST3 plug-in	Ce n’est ni une Audio Unit ni un module VST3
 It is no CLF file: it has no list of processes	Ce n’est pas un fichier CLF : il n’a pas de liste de traitements
@@ -2982,6 +3015,7 @@ It is no ICC profile	Ce n’est pas un profil ICC
 It is no Nuke vector field (.vf)	Ce n’est pas un champ vectoriel Nuke (.vf)
 It is no OpenColorIO configuration	Ce n’est pas une configuration OpenColorIO
 It is no OpenFX bundle: OfxGetNumberOfPlugins or OfxGetPlugin is missing	Ce n’est pas un paquet OpenFX : OfxGetNumberOfPlugins ou OfxGetPlugin manque
+It is no SCC file	Ce n’est pas un fichier SCC
 It is no Truelight cube (.cub)	Ce n’est pas un cube Truelight (.cub)
 It is no VST3 preset	Ce n’est pas un préréglage VST3
 It is no animation with texts or colours of its own	Ce n’est pas une animation avec ses propres textes ou couleurs
@@ -3219,6 +3253,7 @@ Its white ({0}) does not lie above its black ({1})	Son blanc ({0}) n’est pas a
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	Ses {0} colonnes de pixels {1}:{2} ne correspondaient pas à sa largeur : elles sont {3}
 JPEG 2000 (J2C)	JPEG 2000 (J2C)
 JPEG 2000 depth	Profondeur du JPEG 2000
+Stop if something is missing	Arrêter s’il manque quelque chose
 JPEG 2000 is written in 8, 10, 12 or 16 bits, not {0}	Le JPEG 2000 s’écrit en 8, 10, 12 ou 16 bits, pas en {0}
 JPEG Damage	Dégâts JPEG
 Japanese	Japonais
@@ -3229,6 +3264,7 @@ Job	Tâche
 Jobs	Tâches
 Jog	Pas à pas
 Join	Jointure
+Join the group	Rejoindre le groupe
 Join through edit	Joindre la coupe continue
 Joins	Joint
 Judge quality	Évaluer la qualité
@@ -3241,7 +3277,7 @@ Kai Script	Écriture Kai
 Kaleidoscope	Kaléidoscope
 Karaoke	Karaoké
 Keep Brightness	Conserver la luminosité
-Keep HDR zones as preset	Conserver les zones HDR comme préréglage
+Keep zones as preset	Conserver les zones comme préréglage
 Keep Its Brightness	Conserver sa luminosité
 Keep Shadows	Conserver les ombres
 Keep Texture	Conserver la texture
@@ -3268,7 +3304,7 @@ Kept beside it	Conservé à côté
 Kept for {name}	Conservé pour {name}
 Kept from others	Verrouillé pour les autres
 Key	Clé
-Key Color	Couleur de clé
+Key Colour	Couleur de clé
 Key blur	Flou de clé
 Key combine	Combinaison de clé
 Key gain	Gain de clé
@@ -3321,6 +3357,7 @@ LUT folders	Dossiers de LUT
 LUT input	Entrée LUT
 LUT intensity	Intensité de la LUT
 LUT is missing: {name}	LUT manquante : {name}
+Network is missing: {name}	Réseau manquant : {name}
 LUT mix	Mélange LUT
 LUT of the viewer	LUT de la visionneuse
 LUT output	Sortie LUT
@@ -3413,7 +3450,9 @@ Light 1	Lumière 1
 Light 2	Lumière 2
 Light 3	Lumière 3
 Light Angle	Angle de la lumière
-Light Color	Couleur de la lumière
+Light Colour	Couleur de la lumière
+Light Colour	亮部颜色	Couleur claire
+Light Colour	光线颜色	Couleur de la lumière
 Light From	Lumière à partir de
 Light From Everywhere	Lumière ambiante
 Light From: Right, Above	Lumière venant de : droite, haut
@@ -3449,7 +3488,7 @@ Line	Ligne
 Line Balance	Équilibrage des lignes
 Line Breaking	Retour à la ligne
 Line Caption	Légende par ligne
-Line Color	Couleur des lignes
+Line Colour	Couleur des lignes
 Line Jitter	Tremblement des lignes
 Line Spacing	Interligne
 Line Width	Épaisseur de ligne
@@ -3516,8 +3555,8 @@ Linked with	Lié à
 Links and AppleScript	Liens et AppleScript
 Links are off	Les liens sont désactivés
 Links go in a circle: {0}	Les liens forment une boucle : {0}
-Lip Color	Couleur des lèvres
-Lip Color Amount	Intensité couleur des lèvres
+Lip Colour	Couleur des lèvres
+Lip Colour Amount	Intensité couleur des lèvres
 List	Liste
 Listen	Écouter
 Listen from here	Écouter à partir d’ici
@@ -3719,7 +3758,8 @@ Match	Correspondance
 Match EQ	EQ de correspondance
 Match Loudness	Correspondance de loudness
 Match Surroundings	Assortir aux alentours
-Match color chart	Faire correspondre à la charte couleur
+Match colour chart	Faire correspondre à la charte couleur
+Match colour chart as shown	Faire correspondre à la charte couleur telle qu’affichée
 Match frame	Image correspondante
 Match grade	Égaliser l’étalonnage
 Match reference	Faire correspondre à la référence
@@ -3803,7 +3843,7 @@ Middle	Milieu
 Middle Picture	Image centrale
 Middle greys	Gris moyens
 Midtone	Ton moyen
-Midtone detail	Détail des tons moyens
+Midtone detail	Détail tons moyens
 Midtones	Tons moyens
 Midtones Only	Tons moyens seulement
 Minimal	Minimal
@@ -3945,6 +3985,55 @@ Neither sound nor picture could be measured	Ni le son ni l’image n’ont pu ê
 Neon	Néon
 Neon Night	Nuit néon
 Network	Réseau
+Networks	Réseaux
+SCC	SCC
+Scenarist closed captions	Sous-titres codés Scenarist
+Subtitles of the file	Sous-titres du fichier
+The pictures cannot take closed captions	Les images n’acceptent pas de sous-titres codés
+The recording holds no subtitles	L’enregistrement ne contient pas de sous-titres
+The subtitle at {0} is too long for STL	Le sous-titre à {0} est trop long pour STL
+There are no subtitles to write	Il n’y a pas de sous-titres à écrire
+There are too many subtitles for STL	Il y a trop de sous-titres pour STL
+The ACES Metadata File says nothing of a picture	Le fichier de métadonnées ACES ne dit rien d’une image
+The clip shows no recording: an ACES Metadata File is of one	Le plan ne montre aucun enregistrement : un fichier de métadonnées ACES en décrit un
+The saturation of a correction has to be a number of at least 0	La saturation d’une correction doit être un nombre d’au moins 0
+This table is no look of ACES	Cette table n’est pas un look ACES
+Where the sky is	Où est le ciel
+Noise of photos	Bruit des photos
+Noise of film	Bruit de la vidéo
+It is not on this Mac	Il n'est pas sur ce Mac
+captions that come later: there is no time to send them before	sous-titres en retard : pas le temps de les envoyer avant
+captions too short to be sent	sous-titres trop courts pour être envoyés
+codes that are none	codes non valides
+iTT	iTT
+letters that closed captions do not have	lettres absentes des sous-titres codés
+letters that the STL table does not have	lettres absentes de la table STL
+lines of a caption from the fifth on	lignes d’un sous-titre à partir de la cinquième
+lines of more than 32 letters: broken	lignes de plus de 32 lettres : coupées
+lines of more than 36 letters: teletext cuts them	lignes de plus de 36 lettres : le télétexte les coupe
+lines without a time code	lignes sans timecode
+subtitle tracks from the third on (closed captions hold two)	pistes de sous-titres à partir de la troisième (les sous-titres codés en ont deux)
+time codes are those of the timeline	les timecodes sont ceux de la timeline
+times: written in 25 frames a second	temps : écrits à 25 images par seconde
+{0} comes with Pounce	{0} est fourni avec Pounce
+{0} does not run on this Mac	{0} ne fonctionne pas sur ce Mac
+The package is damaged	Le paquet est endommagé
+The package has no licence	Le paquet n'a pas de licence
+The package was changed after it was made: get it again	Le paquet a été modifié après sa création : procurez-vous-le à nouveau
+The package is for something that this version does not have	Le paquet sert à quelque chose que cette version n'a pas
+The package has no proper name	Le paquet n'a pas de nom valide
+This version does not read the package	Cette version ne lit pas le paquet
+This is no package of a network	Ce n'est pas un paquet de réseau
+Damaged	Endommagé
+Neural	IA
+Nothing is downloaded: a network comes as a file	Rien n'est téléchargé : un réseau arrive sous forme de fichier
+Pounce's own stands in for it	Celui de Pounce le remplace
+{0} of a correction has to be three numbers	{0} d’une correction doit être trois nombres
+{name} is in the library	{name} est dans la bibliothèque
+Install a network…	Installer un réseau…
+Use {name} in this project	Utiliser {name} dans ce projet
+Not on this Mac	Absent de ce Mac
+Does not run here	Ne fonctionne pas ici
 Neutral	Neutre
 Neutral accent	Accent neutre
 Neutral print	Tirage neutre
@@ -4045,7 +4134,7 @@ No clip with camera footage here	Aucun clip avec des rushes de caméra ici
 No clips on the video tracks	Aucun clip sur les pistes vidéo
 No code	Pas de timecode
 No codestream	Aucun flux de code
-No color chart is found in the picture: go to a frame that shows it large	Aucune charte couleur trouvée dans l’image : allez à une image où elle apparaît en grand
+No colour chart is found in the picture: go to a frame that shows it large	Aucune charte couleur trouvée dans l’image : allez à une image où elle apparaît en grand
 No comments · write one below	Aucun commentaire · écrivez-en un ci-dessous
 No cue of ADR at the playhead or after it	Aucun cue ADR à la tête de lecture ni après
 No cuts were given	Aucune coupe n’a été donnée
@@ -4539,7 +4628,7 @@ On opening	À l’ouverture
 On other tracks: {n}	Sur d’autres pistes : {n}
 On paper	Sur papier
 On straight colour	Sur couleur non prémultipliée
-On the Color page	Sur la page Couleur
+On the Colour page	Sur la page Couleur
 On what looks away too	Aussi sur les faces opposées
 On · exact up to ×{m}	Activé · exact jusqu’à ×{m}
 On-screen controls	Commandes à l’écran
@@ -4614,12 +4703,13 @@ Only in {name}	Seulement dans {name}
 Only marked ranges	Plages marquées uniquement
 Only media that moves has a speed	Seuls les médias animés ont une vitesse
 Only media that moves has frames to retime	Seuls les médias animés ont des images à remapper
-Only on the Color page	Seulement sur la page Couleur
+Only on the Colour page	Seulement sur la page Couleur
 Only one display is connected	Un seul écran est connecté
 Only one project is open	Un seul projet est ouvert
 Only outlines are painted over	Seuls les contours peuvent être peints
 Only pictures are kept on disk	Seules les images sont conservées sur disque
-Only presets of your own can be exported	Seuls vos propres préréglages peuvent être exportés
+Only plug-ins of tracks and buses can listen to another track	Seuls les modules des pistes et des bus peuvent écouter une autre piste
+Only presets of your own can be saved to a file	Seuls vos propres préréglages peuvent être enregistrés dans un fichier
 Only recorded pictures are upscaled: this is drawn as large as it is shown	Seules les images enregistrées sont agrandies : ceci est dessiné à la taille affichée
 Only roles	Rôles seulement
 Only the application can record	Seule l’application peut enregistrer
@@ -4631,6 +4721,7 @@ Only the person at this Mac begins a recording	Seule la personne devant ce Mac l
 Only the person at this Mac connects assistants	Seule la personne devant ce Mac connecte des assistants
 Only the person at this Mac pairs and removes remote agents	Seule la personne devant ce Mac jumelle et retire des agents distants
 Only the person at this Mac reviews hooks	Seule la personne devant ce Mac vérifie les déclencheurs
+Only the person at this Mac tries a hook	Seule la personne devant ce Mac essaie un déclencheur
 Only the person at this Mac reviews plug-ins	Seule la personne devant ce Mac peut examiner les modules
 Only the person at this Mac reviews programs from elsewhere	Seule la personne devant ce Mac peut examiner les programmes venus d’ailleurs
 Only the person at this Mac reviews recipes	Seule la personne devant ce Mac vérifie les recettes
@@ -4679,6 +4770,7 @@ Open a timeline to render it	Ouvrez une timeline pour en effectuer le rendu
 Open again	Rouvrir
 Open all sections	Ouvrir toutes les sections
 Open angles	Ouvrir les angles
+Open bed and objects (ADM)	Ouvrir le lit et les objets (ADM)
 Open beside	Ouvrir à côté
 Open bin in window	Ouvrir le chutier dans une fenêtre
 Open comment again	Rouvrir le commentaire
@@ -4686,7 +4778,7 @@ Open here as well	Également ouvert ici
 Open in source viewer	Ouvrir dans la visionneuse source
 Open it	Ouvrir
 Open on several computers	Ouvert sur plusieurs ordinateurs
-Open on the Color page	Ouvrir dans la page Couleur
+Open on the Colour page	Ouvrir dans la page Couleur
 Open project	Ouvrir un projet
 Open projects	Projets ouverts
 Open read-only	Ouvrir en lecture seule
@@ -4817,6 +4909,7 @@ Pages in this bar	Pages de cette barre
 Paint	Peinture
 Paint over mask	Peindre sur le masque
 Paint over the timeline	Peindre sur la timeline
+Paint · hold D: erase · [ ] size · Esc ends	Peignez · D maintenu : effacer · [ ] taille · Échap termine
 Pair subtitles	Apparier les sous-titres
 Palette	Palette
 Palette of the picture	Palette de l’image
@@ -4836,7 +4929,7 @@ Panels	Panneaux
 Panels of this dock	Panneaux de cette zone
 Panned	Selon le panoramique
 Paper	Papier
-Paper Color	Couleur du papier
+Paper Colour	Couleur du papier
 Parade	Parade
 Paragraph	Paragraphe
 Paragraph Spacing	Espace paragraphes
@@ -4887,7 +4980,7 @@ Peak {n} nits	Crête {n} nits
 Peaking	Intensification
 Peaking colour	Couleur d’intensification
 Pencil	Crayon
-Pencil Color	Couleur du crayon
+Pencil Colour	Couleur du crayon
 Pentagon	Pentagone
 People	Personnes
 Percent	Pourcentage
@@ -4907,14 +5000,15 @@ Phase correlation {v}	Corrélation de phase {v}
 Phaser	Phaser
 Phong Material	Matériau Phong
 Photo	Photo
+Photo library	Photothèque
 Photo page	Page Photo
 Photos	Photos
 Photos have no timeline and no sound	Les photos n’ont ni timeline ni son
 Physical Material	Matériau physique
 Pick a place in the picture	Choisissez un endroit dans l’image
 Pick black	Prélever le noir
-Pick color from screen	Prélever une couleur à l’écran
 Pick colour	Prélever couleur
+Pick colour from screen	Prélever une couleur à l’écran
 Pick grey	Prélever le gris
 Pick subject	Désigner le sujet
 Pick what is there	Prélever ici
@@ -4934,6 +5028,7 @@ Picture that cannot be decoded	Image indécodable
 Picture {0} of {1} cannot be read	L’image {0} de {1} ne peut pas être lue
 Pictures	Images
 Pictures and edit points move by whole frames	Les images et les points de montage se déplacent par images entières
+Pictures not read	Images non lues
 Pictures of the timeline in their places	Images de la timeline à leur place
 Pictures of {0}	Images {0}
 Pictures of {name} are missing, replaced, or cannot be read	Des images de {name} sont manquantes, remplacées ou illisibles
@@ -5099,6 +5194,7 @@ Presets saved to {name}	Préréglages enregistrés dans {name}
 Press	Appuyer
 Press G to grab a still	Appuyez sur G pour capturer une image fixe
 Press a row to leave it visible	Cliquez sur une ligne pour la laisser visible
+Press or paint · [ ] size · Esc ends	Cliquez ou peignez · [ ] taille · Échap termine
 Press the new shortcut · ⌫ removes it · Esc cancels	Appuyez sur le nouveau raccourci · ⌫ le retire · Esc annule
 Press to go to this step · press the step you came from to return	Cliquez pour aller à cette étape · cliquez sur l’étape d’origine pour revenir
 Press to place the playhead, drag to scrub	Cliquer pour placer la tête de lecture, glisser pour faire défiler
@@ -5204,7 +5300,6 @@ Qualifier	Qualificateur
 Qualifier focus	Focus du qualificateur
 Quality	Qualité
 Quality check	Contrôle qualité
-Quality is of JPEG and HEIC	La qualité concerne JPEG et HEIC
 Quarter	Quart
 Question	Question
 Queue	File d’attente
@@ -5541,7 +5636,7 @@ Right half	Moitié droite
 Right to both	Droite vers les deux
 Right to left	De droite à gauche
 Ring	Anneau
-Ring Color	Couleur de l’anneau
+Ring Colour	Couleur de l’anneau
 Ring Width	Épaisseur de l’anneau
 Ripple	Ondulation
 Ripple change	Propager la modification
@@ -5644,6 +5739,7 @@ Sat-sat	Sat-sat
 Saturation	Saturation
 Saturation and brightness	Saturation et luminosité
 Save	Enregistrer
+Save AMF	Enregistrer l’AMF
 Save CDL	Enregistrer le CDL
 Save a copy	Enregistrer une copie
 Save all as preset	Tout enregistrer comme préréglage
@@ -5703,6 +5799,7 @@ Scanlines	Lignes de balayage
 Scatter	Éparpillement
 Scene	Scène
 Scene Light Levels	Niveaux de lumière de scène
+Scene written to {name}	Scène écrite dans {name}
 Scenes	Scènes
 Scope	Scope
 Scope options	Options du scope
@@ -5735,13 +5832,13 @@ Search commands and keys	Rechercher commandes et touches
 Search projects	Rechercher des projets
 Search the manual	Rechercher dans le manuel
 Searching files	Recherche des fichiers
-Second Color	Seconde couleur
+Second Colour	Seconde couleur
 Second Line Opacity	Opacité 2e ligne
 Second Line Size	Taille 2e ligne
 Second Line Weight (0 = auto)	Graisse 2e ligne (0 = auto)
 Second Picture	Deuxième image
 Second Stroke	Deuxième contour
-Second Stroke Color	Contour 2 : couleur
+Second Stroke Colour	Contour 2 : couleur
 Second display	Deuxième écran
 Second display window	Fenêtre du second écran
 Second field	Deuxième trame
@@ -5822,6 +5919,7 @@ Sending to {device}	Envoi vers {device}
 Sends only	Départs uniquement
 Sensitivity	Sensibilité
 Separate axes	Séparer les axes
+Separate dialogue from the rest	Séparer les dialogues du reste
 Sepia	Sépia
 Serif Chapter	Chapitre à empattements
 Serif Name	Nom à empattements
@@ -5833,7 +5931,7 @@ Set for all {space} clips	Défini pour tous les clips {space}
 Set in and out first	Définissez d’abord l’entrée et la sortie
 Set in and out first: the marked range is played again and again	Définissez d’abord l’entrée et la sortie : la plage marquée est lue en boucle
 Set keyframe	Définir une image clé
-Set of {n}	Série de {n}
+Group of {n}	Groupe de {n}
 Set parameters	Définir les paramètres
 Set still	Définir l’image fixe
 Set up the new job and add it to the queue	Configurez la nouvelle tâche et ajoutez-la à la file d’attente
@@ -5855,7 +5953,7 @@ Shading	Ombrage
 Shadow	Ombre
 Shadow Blur	Flou de l’ombre
 Shadow Catcher	Capteur d’ombres
-Shadow Color	Couleur de l’ombre
+Shadow Colour	Couleur de l’ombre
 Shadow Offset	Décalage de l’ombre
 Shadow Only	Ombre seulement
 Shadow Recovery	Récup. des ombres
@@ -5963,7 +6061,7 @@ Shuttle	Navette
 Shuttle back	Navette arrière
 Shuttle forward	Navette avant
 Side	Côté
-Side Color	Couleur des côtés
+Side Colour	Couleur des côtés
 Side by side	Côte à côte
 Sidechain	Chaîne latérale
 Sides	Côtés
@@ -6005,7 +6103,7 @@ Skin slice	Secteur peau
 Skin softness	Douceur peau
 Skip	Passer
 Sky	Ciel
-Sky Color	Couleur du ciel
+Sky Colour	Couleur du ciel
 Sky Gradient	Dégradé de ciel
 Sky Replacement	Remplacement du ciel
 Sky picture	Image de ciel
@@ -6018,6 +6116,7 @@ Slate: roll	Clap : bobine
 Slate: scene	Clap : séquence
 Slate: shot	Clap : plan
 Slate: take	Clap : prise
+Slice	Découpe
 Slide	Glissement
 Slide down	Glisser vers le bas
 Slide left	Glisser à gauche
@@ -6083,7 +6182,7 @@ Softness of the Picture	Douceur de l’image
 Softness of the cone	Douceur du cône
 Softness outside	Douceur extérieure
 Solid	Solide
-Solid Color	Couleur unie
+Solid Colour	Couleur unie
 Solid Gold	Or massif
 Solid from	Plein depuis
 Solo	Solo
@@ -6329,9 +6428,9 @@ Stripes	Rayures
 Strips	Bandes
 Strobe	Stroboscope
 Stroke	Contour
-Stroke Color	Couleur du contour
+Stroke Colour	Couleur du contour
 Stroke Fill	Remplissage du contour
-Stroke Second Color	Contour : couleur 2
+Stroke Second Colour	Contour : couleur 2
 Stroke Width	Épaisseur du contour
 Structure	Structure
 Style	Style
@@ -6363,7 +6462,7 @@ Subtitles to titles	Sous-titres en titres
 Subtract	Soustraire
 Sum of changes	Somme des modifications
 Sun	Soleil
-Sun Color	Couleur du soleil
+Sun Colour	Couleur du soleil
 Sun Direction	Direction du soleil
 Sun Elevation	Élévation du soleil
 Sun Size	Taille du soleil
@@ -6447,7 +6546,7 @@ Tangential 1	Tangentiel 1
 Tangential 2	Tangentiel 2
 Tape	Bande
 Target	Cible
-Target Color	Couleur cible
+Target Colour	Couleur cible
 Target Loudness	Loudness cible
 Target Space	Espace cible
 Target track	Piste cible
@@ -6489,6 +6588,8 @@ Temporal NR chroma	RB temporelle chroma
 Temporal NR frames	Images RB temporelle
 Temporal NR luma	RB temporelle luma
 Temporal NR motion	RB temp. mouvement
+Temporal NR range	RB temp. étendue
+Neural NR	RB par IA
 Test	Tester
 Test Tone	Signal de test
 Test patterns	Mires
@@ -6496,7 +6597,7 @@ Test signal	Signal de test
 Tetrahedral	Tétraédrique
 Text	Texte
 Text 3D	Texte 3D
-Text Color	Couleur du texte
+Text Colour	Couleur du texte
 Text Direction	Sens du texte
 Text Position	Position du texte
 Text Shape	Forme texte
@@ -6636,7 +6737,7 @@ The RAW data cannot be decoded	Les données RAW ne peuvent pas être décodées
 The RAW picture has another size than it says	L’image RAW n’a pas la taille qu’elle indique
 The Trash cannot be removed	La corbeille ne peut pas être retirée
 The Trash is always left out of searches	La corbeille est toujours exclue des recherches
-The Trash is not exported	La Corbeille n’est pas exportée
+The Trash is not saved to a file	La Corbeille n’est pas enregistrée dans un fichier
 The Trash shows what was put into it	La corbeille montre ce qu’on y a mis
 The Trash stays at the end	La corbeille reste à la fin
 The Trash stays where it is	La corbeille reste où elle est
@@ -6674,6 +6775,8 @@ The audio output {0} is not available	La sortie audio {0} n’est pas disponible
 The axes have one list of keyframes: Separate axes gives each its own	Les axes partagent une liste d’images clés : « Axes séparés » donne à chacun la sienne
 The axis {0} is neither across nor up and down	L’axe {0} n’est ni horizontal ni vertical
 The base is above 1	La base doit être supérieure à 1
+The beds and objects cannot be written	Le lit et les objets ne peuvent pas être écrits
+The beds and objects of {0} cannot be read	Le lit et les objets de {0} ne peuvent pas être lus
 The beginning and the end are longer than the template	Le début et la fin dépassent la durée du modèle
 The beginning and the end are parts of a length	Le début et la fin font partie d’une durée
 The bin cannot be written alone	Le chutier ne peut pas être écrit seul
@@ -7479,6 +7582,7 @@ The sound is damaged	Le son est endommagé
 The sound is longer than a day	Le son dure plus d’un jour
 The sound is not whole frames	Le son n’est pas fait de trames entières
 The sound is too long	Le son est trop long
+The sound isolation of macOS is not there: dialogue cannot be separated	L'isolation du son de macOS est absente : les dialogues ne peuvent pas être séparés
 The sound of another file cannot be written	Le son d’un autre fichier ne peut pas être écrit
 The sound of key {0} cannot be read	Impossible de lire le son de la touche {0}
 The sound of the system cannot be recorded	Le son du système ne peut pas être enregistré
@@ -7590,8 +7694,6 @@ The timeline has {a} and this job {b} frames a second: one of a thousand frames 
 The timeline has {n} chapters, the file will not have them: turn Chapters on	La timeline a {n} chapitres, le fichier ne les aura pas : activez « Chapitres »
 The timeline is empty	La timeline est vide
 The timeline is gone	La timeline n’existe plus
-The timeline is gone: the recording is kept as a file	La timeline n’existe plus : l’enregistrement est conservé dans un fichier
-The timeline is gone; the recording is kept as files	La timeline n’existe plus ; l’enregistrement est conservé sous forme de fichiers
 The timeline is no 360 video	La timeline n’est pas une vidéo 360
 The timeline is no album of photos	La timeline n’est pas un album photo
 The timeline is not in that state of the project	La timeline n’existe pas dans cet état du projet
@@ -7602,6 +7704,7 @@ The timeline of the job does not exist any more	La timeline de la tâche n’exi
 The timeline of the job is not there any more	La timeline de la tâche n’existe plus
 The timeline of {a} is delivered at {b}: every frame once, picture and sound 0.1 % faster	La timeline à {a} fps est livrée à {b} : chaque image une fois, image et son 0,1 % plus vite
 The timeline of {a} is delivered at {b}: every frame once, picture and sound 0.1 % slower	La timeline à {a} fps est livrée à {b} : chaque image une fois, image et son 0,1 % plus lentement
+The timeline or the track is gone; the recording is in the media pool	La timeline ou la piste n’existe plus ; l’enregistrement est dans le pool de médias
 The timelines are nested too deep	Les timelines sont trop imbriquées
 The timelines are nested too deeply	Les timelines sont imbriquées trop profondément
 The title preset is damaged	Le préréglage de titre est endommagé
@@ -7984,7 +8087,7 @@ These clips are of several sources	Ces clips proviennent de plusieurs sources
 These clips end at different times: extend them one by one	Ces clips se terminent à des instants différents : étendez-les un par un
 These clips touch no other clip	Ces clips ne touchent aucun autre clip
 These edits are at different times: extend them one by one, or without a ripple	Ces points de montage sont à des instants différents : étendez-les un par un, ou sans propagation
-These export settings do not go together	Ces réglages d’exportation sont incompatibles
+These render settings do not go together	Ces réglages de rendu ne vont pas ensemble
 These hosts are opened in your browser, and only when you press a button that says so (official LUTs of camera makers):	Ces hôtes s’ouvrent dans votre navigateur, et uniquement quand vous cliquez sur un bouton qui l’indique (LUT officielles des fabricants de caméras) :
 These photos are in no album yet	Ces photos ne sont encore dans aucun album
 These pictures have no alpha channel	Ces images n’ont pas de couche alpha
@@ -7997,6 +8100,7 @@ They are on different tracks	Ils sont sur des pistes différentes
 They are on several tracks: one is translated at a time	Ils sont sur plusieurs pistes : une seule est traduite à la fois
 They are one timeline	C’est la même timeline
 They are used differently: make them alike first	Ils sont utilisés différemment : uniformisez-les d’abord
+They are developed differently: both stay	Elles sont développées différemment : les deux restent
 They cannot be merged: {0}	Impossible de les fusionner : {0}
 They show {0} timelines: one name is not enough	Ils montrent {0} timelines : un seul nom ne suffit pas
 They take too much memory	Ils prennent trop de mémoire
@@ -8004,7 +8108,7 @@ Thickness	Épaisseur
 Thickness of the tube	Épaisseur du tube
 Things	Objets
 Third Stroke	Troisième contour
-Third Stroke Color	Contour 3 : couleur
+Third Stroke Colour	Contour 3 : couleur
 Thirds	Tiers
 This	Cette action
 This CDL has no inverse	Ce CDL n’a pas d’inverse
@@ -8020,6 +8124,7 @@ This Mac has no encoder for {0}	Ce Mac n’a pas d’encodeur pour {0}
 This bin is empty	Ce chutier est vide
 This clip	Ce clip
 This clip has no takes	Ce clip n’a pas de prises
+This clip is not shown by the rendering of Pounce: use Match colour chart	Ce clip n’est pas affiché par le rendu de Pounce : utilisez « Faire correspondre à la charte couleur »
 This control was not set by the person at this Mac	Ce contrôle n’a pas été réglé par la personne devant ce Mac
 This does not pass the frame	Ceci ne traverse pas l’image
 This edit is not possible here	Cette modification n’est pas possible ici
@@ -8152,7 +8257,7 @@ Timelines lie too deep in each other	Les timelines sont imbriquées trop profond
 Timer	Minuteur
 Times used	Utilisations
 Tint	Tint
-Tint Color	Couleur de teinte
+Tint Colour	Couleur de teinte
 Title	Titre
 Title and the like	Titre et autres
 Title style	Style de titre
@@ -8191,7 +8296,7 @@ Tools of the timeline	Outils de la timeline
 Top	Haut
 Top 1	Haut 1
 Top 2	Haut 2
-Top Color	Couleur du haut
+Top Colour	Couleur du haut
 Top Left	En haut à gauche
 Top Right	En haut à droite
 Top bar	Barre supérieure
@@ -8642,7 +8747,7 @@ Without this node	Sans ce nœud
 Without {name}	Sans {name}
 Without {n} kinds of things (missing media, LUT files, pictures of stills, fonts)	Sans {n} types d’éléments (médias manquants, fichiers LUT, images des images fixes, polices)
 Word	Mot
-Word Color	Couleur par mot
+Word Colour	Couleur par mot
 Word by word	Mot à mot
 Word impact	Impact par mot
 Word pop	Apparition par mot
@@ -8672,6 +8777,7 @@ Write On	Écriture
 Write a script first	Écrivez d’abord un script
 Write a title	Écrivez un titre
 Write automation	Écrire l’automation
+Write bed and objects (ADM)…	Écrire le lit et les objets (ADM)…
 Write files	Écrire les fichiers
 Write sound fields as AmbiX…	Écrire les champs sonores en AmbiX…
 Write sound fields for 5.1.4…	Écrire les champs sonores pour 5.1.4…
@@ -8798,6 +8904,7 @@ animations of letters	animations de lettres
 another track is soloed	une autre piste est en solo
 app_info says what this Mac can do.	app_info indique ce que ce Mac sait faire.
 apply	appliquer
+artist	auteur
 as far as the controls reach	à la limite des commandes
 as the parameter	comme le paramètre
 ascending	croissant
@@ -8945,6 +9052,7 @@ container says video range	le conteneur indique la plage vidéo
 container says {0} range, the stream {1} range (stream used)	le conteneur indique la plage {0}, le flux la plage {1} (flux utilisé)
 contains	contient
 copy	copier
+copyright	copyright
 counter of identities	compteur d’identifiants
 covers {n} · {t}	recouvre {n} · {t}
 create	créer
@@ -9072,6 +9180,7 @@ first timecode	premier timecode
 flips	retournements
 following	suit la tête de lecture
 follows {path}	suit {path}
+format	format
 frame header	en-tête d’image
 frame rate	fréquence d’images
 frame size is odd: the even size below it is used	taille d’image impaire : la taille paire inférieure est utilisée
@@ -9314,6 +9423,7 @@ music	musique
 muted tracks	pistes muettes
 name	nom
 names of audio tracks	noms des pistes audio
+names of files	noms de fichier
 names of subtitle tracks	noms des pistes de sous-titres
 nested timelines: only their place is in the list	timelines imbriquées : seule leur position figure dans la liste
 neutral surfaces {n} %	surfaces neutres {n} %
@@ -9355,6 +9465,7 @@ on	activé
 one edit	une modification
 opacity	opacité
 opacity keyframes	images clés d’opacité
+opacity of the watermark	opacité du filigrane
 open or close projects	ouvrir ou fermer des projets
 open timeline	timeline ouverte
 opening	ouverture
@@ -9404,6 +9515,7 @@ place in the graph	position dans le graphe
 place of a node	position d’un nœud
 place of its transition	position de sa transition
 place of the caption style: moved to where margins can put it	position du style de sous-titres : déplacée là où les marges peuvent la placer
+place of the watermark	position du filigrane
 placement of transitions on the cut	position des transitions sur la coupe
 plays the animation before it at another speed, from a moment on	lit l’animation qui précède à une autre vitesse, à partir d’un instant
 points of a curve were impossible	des points d’une courbe étaient impossibles
@@ -9418,6 +9530,7 @@ prompter text	texte du prompteur
 proxy's path	chemin du proxy
 published parameter	paramètre publié
 px/frame	px/image
+quality	qualité
 range	plage
 rating	note
 reached to {0}, it ends at the limit of a timeline	allait jusqu’à {0}, il finit à la limite d’une timeline
@@ -9427,7 +9540,7 @@ record the microphone	enregistrer avec le micro
 recorded tracks of multicam clips: the first one is written	pistes enregistrées des clips multicam : la première est écrite
 reel	bobine
 reference white	blanc de référence
-regions not measured in percent	régions non mesurées en pourcentage
+regions not measured in percent, cells or pixels	régions non mesurées en pourcentage, en cellules ni en pixels
 remove	retirer
 removed	retiré
 rename	renommer
@@ -9481,6 +9594,8 @@ shaky	tremblé
 shape of pixels	forme des pixels
 shapes of an unknown kind	formes de type inconnu
 shapes that cannot be drawn were left out	les formes impossibles à dessiner ont été omises
+sharpening	accentuation
+sharpness	netteté
 short shot	plan court
 showed angle {0}, the last one is {1}	affichait l’angle {0}, le dernier est {1}
 showed take {0} of {1}, it shows the first	affichait la prise {0} sur {1}, il affiche la première
@@ -9489,11 +9604,13 @@ shown twice	montré deux fois
 silence	silence
 silenced	muet
 size	taille
+size of the watermark	taille du filigrane
 slide	glissement
 slip	déroulement
 smoothed speed changes: read as straight pieces	changements de vitesse lissés : lus en segments droits
 soloed	en solo
 soloed tracks	pistes en solo
+some files are no second copy: they are the original or the other copy under another name	certains fichiers ne sont pas une deuxième copie : ils sont l’original ou l’autre copie sous un autre nom
 sound	son
 sound alone was asked for	seul le son était demandé
 sound clips of nested timelines that have no sound	clips sonores de timelines imbriquées sans son
@@ -9551,10 +9668,12 @@ text encoding	encodage du texte
 text on a path	texte sur un tracé
 text with several styles: the first one is used for all of it	texte à plusieurs styles : le premier sert pour tout
 the GP-Log grey point depends on the firmware	le point de gris GP-Log dépend du micrologiciel
+the MXF descriptor says the levels of video range, the stream full range	le descripteur MXF indique les niveaux de la plage vidéo, le flux la plage complète
 the caches are on it	les caches s’y trouvent
 the clip holds light up to {n} × white: {d} of what is bright in it	le clip contient de la lumière jusqu’à {n} × blanc : {d} de ce qui y est clair
 the clip is disabled	le clip est désactivé
 the colour space of its JP2 header ({0})	l’espace colorimétrique de son en-tête JP2 ({0})
+the copies lie on the disk that they were made from and are gone when it is erased	les copies se trouvent sur le disque dont elles proviennent et sont perdues lorsqu’il est effacé
 the disk does not answer	le disque ne répond pas
 the disk is full	le disque est plein
 the disk is read-only	le disque est en lecture seule
@@ -9573,6 +9692,7 @@ the frame processors of macOS do not answer	les processeurs d’images de macOS 
 the frame processors of macOS ended	les processeurs d’images de macOS se sont arrêtés
 the frame rate of new timelines was {0}, it is {1}	la fréquence d’images des nouvelles timelines était {0}, elle est {1}
 the gamut is not Cinema Gamut, check the input	le gamut n’est pas Cinema Gamut, vérifiez l’entrée
+the grade of a group: written as the clip's own	l’étalonnage d’un groupe : écrit comme celui du clip
 the grade of its group is used elsewhere	l’étalonnage de son groupe est utilisé ailleurs
 the grade of the timeline	l’étalonnage de la timeline
 the identity of the project was damaged: it has a new one, so the steps and versions kept under the old one are not found	l’identifiant du projet était endommagé : il en a un nouveau, donc les étapes et versions conservées sous l’ancien sont introuvables
@@ -9715,10 +9835,12 @@ wanders around the value in waves of several sizes	erre autour de la valeur en o
 was linked to another timeline, it is linked here only	était lié à une autre timeline, il n’est lié qu’ici
 was turned by {0} degrees by hand, and is as its file says	était pivoté à la main de {0} degrés, il est comme l’indique son fichier
 was turned by {0} degrees, it is not turned	était pivoté de {0} degrés, il ne l’est plus
+watermark	filigrane
 waveform	forme d’onde
 what a gate or compressor listens to	ce qu’écoute une porte ou un compresseur
 what a track ducks under	ce sous quoi une piste s’atténue
 what it follows was impossible	ce qu’il suit était impossible
+what its photos are no larger than had sizes that there are not; they went	la limite de taille de ses photos avait des mesures qui n’existent pas ; elles ont été retirées
 what keyframes do with trims	comportement des images clés lors des ajustements
 what was measured of its sound was none, it is measured again	la mesure de son audio était invalide, elle est refaite
 when playback stops	à l’arrêt de la lecture
@@ -9758,6 +9880,7 @@ zoom	zoom
 {0} and {1} are both sound of the same pictures: an angle has one track of sound; unlink one first	{0} et {1} sont tous deux le son des mêmes images : un angle a une seule piste de son ; déliez-en un d’abord
 {0} and {1} are linked to each other	{0} et {1} sont liés l’un à l’autre
 {0} and {1} are locked: unlock one of them	{0} et {1} sont verrouillés : déverrouillez l’un des deux
+{0} and {1} are on one disk: both copies are gone when it fails	{0} et {1} se trouvent sur un même disque : s’il tombe en panne, les deux copies sont perdues
 {0} and {1} are one place: a second copy needs a folder of its own	{0} et {1} sont le même emplacement : une deuxième copie nécessite son propre dossier
 {0} and {1} do not go together	{0} et {1} ne vont pas ensemble
 {0} and {1} were recorded at the same time: they need angles of their own	{0} et {1} ont été enregistrés en même temps : il leur faut chacun leur angle
@@ -9804,6 +9927,15 @@ zoom	zoom
 {0} cannot be run	{0} ne peut pas être exécuté
 {0} cannot be set here	{0} ne peut pas être défini ici
 {0} cannot be started	{0} ne peut pas être démarré
+{0} cannot be taken apart	{0} ne peut pas être séparé
+{0} is not on the timeline any more	{0} n’est plus dans la timeline
+The clips are not on the timeline any more	Les clips ne sont plus dans la timeline
+The timeline was deleted meanwhile	La timeline a été supprimée entre-temps
+Not on the timeline any more, and not separated: {0}	Plus dans la timeline, et non séparés : {0}
+The clips kept changing and were not separated: try again when they stay as they are	Les clips changeaient sans cesse et n’ont pas été séparés : réessayez quand ils ne changent plus
+The fade at the beginning of {0} is too long for one side: separate the clips on both sides together	Le fondu au début de {0} est trop long pour un seul côté : séparez ensemble les clips des deux côtés
+Two clips fade into the short one between them: separate all three together	Deux clips se fondent dans le plus court entre eux : séparez les trois ensemble
+{0} was changed meanwhile and was not bounced: bounce it again	{0} a été modifié entre-temps et n’a pas été consolidé : recommencez
 {0} cannot be the name of a bus	{0} ne peut pas être le nom d’un bus
 {0} cannot be the name of a field: letters, digits and _ only, a letter first	{0} ne peut pas être le nom d’un champ : lettres, chiffres et _ seulement, une lettre en premier
 {0} cannot be the name of a file	{0} ne peut pas être un nom de fichier
@@ -9876,6 +10008,7 @@ zoom	zoom
 {0} has no angle {1}	{0} n’a pas d’angle {1}
 {0} has no array	{0} n’a pas de tableau
 {0} has no audio stream {1}	{0} n’a pas de flux audio {1}
+{0} has no beds and objects	{0} n'a ni lit ni objets
 {0} has no camera	{0} n’a pas de caméra
 {0} has no channels that make a picture	{0} n’a aucun canal qui forme une image
 {0} has no chapters	{0} n’a pas de chapitres
@@ -10230,6 +10363,9 @@ zoom	zoom
 {0} is the unsaved work of {1}: it is given up with their word only	{0} est le travail non enregistré de {1} : il n’est abandonné qu’avec son accord
 {0} is there already	{0} existe déjà
 {0} is too large	{0} est trop grand
+{0} is a project of {1}: export its timeline there ({2}), and import that	{0} est un projet de {1} : exportez-y la timeline ({2}), puis importez ce fichier
+{0} is a document of Affinity: export it there as PSD (with its layers) or PDF, and import that	{0} est un document d’Affinity : exportez-le en PSD (avec ses calques) ou en PDF, puis importez ce fichier
+{0} is DTS sound, which is not decoded: make WAV or FLAC of it, and import that	{0} est du son DTS, qui n’est pas décodé : convertissez-le en WAV ou FLAC, puis importez ce fichier
 {0} is too long	{0} est trop long
 {0} is too short to be matched to	{0} est trop court pour servir de référence
 {0} is unknown	{0} est inconnu
@@ -10249,6 +10385,7 @@ zoom	zoom
 {0} lies on {1}, which is locked	{0} se trouve sur {1}, qui est verrouillée
 {0} lies outside of the folder of the configuration	{0} se trouve hors du dossier de la configuration
 {0} lies under a part of it and {1} over another	{0} se trouve sous une partie et {1} au-dessus d’une autre
+{0} listens to {1} already	{0} écoute déjà {1}
 {0} lists no file	{0} ne liste aucun fichier
 {0} looks of its characters were impossible, they are gone	{0} styles de ses caractères étaient impossibles, ils ont été retirés
 {0} more of the same kind	{0} autres du même type
@@ -10380,6 +10517,9 @@ zoom	zoom
 {1} has the project open	{1} a le projet ouvert
 {1} has the project open since {3}	{1} a le projet ouvert depuis {3}
 {1} is a 360 picture itself	{1} est elle-même une image 360
+{1}: its lens distortion draws it out without an end, so it has no edge to align. Use less of it	{1} : la distorsion de l’objectif l’étire sans fin, il n’a pas de bord à aligner. Réduisez-la
+{1}: its corner pin shows nothing of it, so there is nothing to align	{1} : l’épinglage des coins n’en laisse rien voir à aligner
+The corner pin of {0} has keyframes: put the playhead inside of it, where it gets one	L’épinglage des coins de {0} a des images clés : placez la tête de lecture dans le plan, une y sera créée
 {1} is cropped away: nothing of it is seen to align	{1} est entièrement recadré : rien n’est visible à aligner
 {1}: its position follows an expression and cannot be moved there: change the expression first	{1} : sa position suit une expression et ne peut pas y être déplacée : modifiez d’abord l’expression
 {1} is moved out of its own frame: nothing of it is seen to align	{1} est sorti de son propre cadre : rien n’est visible à aligner
@@ -10576,6 +10716,8 @@ zoom	zoom
 {n} more	{n} de plus
 {n} multicam clips made, {m} items by themselves	{n} clips multicam créés, {m} médias laissés seuls
 {n} new pictures lie beside a sequence: {names}	{n} nouvelles images se trouvent à côté d’une séquence : {names}
+{n} effects are made with Pounce's own network, the chosen one is not on this Mac: {names}	{n} effets sont faits avec le réseau de Pounce, celui choisi n’est pas sur ce Mac : {names}
+{n} effects are not known to this version of Pounce and are left out: {names}	Cette version de Pounce ne connaît pas {n} effets et les laisse de côté : {names}
 {n} nodes	{n} nœuds
 {n} numbered stills from {name} on came one by one	{n} images numérotées à partir de {name} sont arrivées une par une
 {n} of 100	{n} sur 100
@@ -10720,21 +10862,20 @@ At least {n} stars	Au moins {n} étoiles
 By ISO	Par ISO
 By lens	Par objectif
 By name	Par nom
-By stars	Par étoiles
 Camera only	Appareil seulement
 Delete	Supprimer
 Edited	Modifiées
 Edited photo	Photo modifiée
-Export photos once: then this writes them again	Exportez les photos une fois : ensuite, ceci les écrit à nouveau
-Export {n} photos…	Exporter {n} photos…
+Render photos once: then this writes them again	Effectuez le rendu des photos une fois : ensuite, ceci les écrit à nouveau
+Render {n} photos…	Effectuer le rendu de {n} photos…
 Find the same: {what}	Chercher les mêmes : {what}
-Fold sets	Replier les ensembles
+Fold groups	Replier les groupes
 For printing, 16 bit	Pour l’impression, 16 bits
 For the web, 2048 px	Pour le web, 2048 px
 From the camera	De l’appareil
 Full size	Taille réelle
-In a set	Dans un ensemble
-In no set	Dans aucun ensemble
+In a group	Dans un groupe
+In no group	Dans aucun groupe
 Long side {n}	Grand côté {n}
 Masks	Masques
 Name of the preset	Nom du préréglage
@@ -10746,17 +10887,16 @@ No photos in this album	Aucune photo dans cet album
 Not edited	Non modifiées
 Not rejected	Non rejetées
 Own settings	Réglages personnels
-Photos in its set	Photos de son ensemble
+Photos in its group	Photos de son groupe
 Read sidecar files	Lire les fichiers annexes
 Sharpen for	Netteté pour
 Small, 1200 px	Petite, 1200 px
 Smart album {n}	Album intelligent {n}
-Stars	Étoiles
 Taken	Prise le
 That of the project	Celui du projet
 The other way round	Dans l’ordre inverse
-There is no photo before this one	Il n’y a pas de photo avant celle-ci
-Unfold sets	Déplier les ensembles
+There is no photo before it	Il n’y a pas de photo avant celle-ci
+Unfold groups	Déplier les groupes
 Write sidecar files	Écrire les fichiers annexes
 {n} photos	{n} photos
 {n} photos in {folder}	{n} photos dans {folder}
@@ -10775,7 +10915,7 @@ No sidecar file lies beside these photos	Aucun fichier annexe à côté de ces p
 A preset is called {0} already	Un préréglage s’appelle déjà {0}
 Import photos	Importer des photos
 Add mask	Ajouter un masque
-Amount of the look	Intensité du look
+Look amount	Intensité du look
 Aqua	Turquoise
 Blue and yellow edges	Bords bleus et jaunes
 Cloudy	Nuageux
@@ -10798,11 +10938,17 @@ Subject	Sujet
 Tungsten	Tungstène
 Upright	Redressement
 What is changed	Ce qui est réglé
+What was recorded is kept, but the input device has stopped	Ce qui a été enregistré est conservé, mais le périphérique d’entrée s’est arrêté
+What was recorded is kept, but the recording has ended	Ce qui a été enregistré est conservé, mais l’enregistrement s’est arrêté
 Whole photo	Photo entière
 Whites	Blancs
 Blacks	Noirs
 Purple slice	Segment violet
 Purple softness	Douceur du violet
+Keep white and black	Conserver le blanc et le noir
+Even slices	Segments uniformes
+Keep hue	Conserver la teinte
+Spare skin	Épargner la peau
 As in the camera	Comme dans l’appareil
 A composition is kept as a template	合成请存为模板	Une composition s’enregistre comme modèle
 Add	相加	Addition
@@ -10878,8 +11024,6 @@ Clip	片段名	Nom du clip
 Clips	片段数	Clips
 Close tab	关闭标签	Fermer l’onglet
 Clouds	云雾	Nuages
-Color	纯色	Couleur unie
-Color	调色	Couleur
 Colour	彩色	Couleur
 Colour	色彩	Couleur
 Colours	颜色平面	Couleurs
@@ -10906,6 +11050,7 @@ Cover faces, plates and screens	人脸、车牌、屏幕打码	Masquer visages, 
 Custom	自定	Personnalisé
 Cut	硬切	Coupe
 Damage	损伤	Dommages
+Dark	深色	Sombre
 Dead Pixels	坏点修复	Pixels morts
 Defocus	散焦	Défocalisation
 Deliver	交付	Sortie
@@ -11017,6 +11162,7 @@ Last	末帧	Dernière
 Layer mixer	层混合	Mixeur de calques
 Layers	图层	Calques
 Layout	版式	Mise en page
+Leave	Quitter
 Left out	未导入	Non importé
 Length	原长	Durée d’origine
 Length	时长	Durée
@@ -11029,8 +11175,6 @@ Light	光	Lumière
 Light	光线	Lumière
 Light	打光对象	Éclairer
 Light	灯光强度	Lumière
-Light Color	亮部颜色	Couleur claire
-Light Color	光线颜色	Couleur de la lumière
 Line	直线	Ligne
 Line	线条	Trait
 Line	逐行	Ligne
@@ -11301,6 +11445,7 @@ Warp	变形	Déformation
 Warp	颜色扭曲	Déformation des couleurs
 What	字段	Champ
 What	类型	Type
+What is new	Nouveautés
 Window	窗口本身	Fenêtre
 Wipe	划像	Volet
 Word	变量	Mot
@@ -11340,8 +11485,7 @@ Choose the photo that the stroke is in	Choisissez la photo où se trouve le trai
 Colour range	Plage de couleurs
 Distortion goes from -100 to 100	La distorsion va de -100 à 100
 Drag from the middle to a corner · Esc cancels	Glissez du centre vers un coin · Échap annule
-Drag from where it is full to where it ends · Esc cancels	Glissez de l’effet complet jusqu’à sa fin · Échap annule
-Every photo of the set	Chaque photo du groupe
+Every photo of the group	Toutes les photos du groupe
 Eyebrows	Sourcils
 Facial skin	Peau du visage
 Find dust	Trouver la poussière
@@ -11356,11 +11500,8 @@ Nothing was repaired yet	Rien n’a encore été réparé
 One person	Une personne
 Only where both are	Seulement où les deux sont
 Paint over it	Peindre dessus
-Paint over what belongs to it · [ ] size · Esc ends	Peignez ce qui en fait partie · [ ] taille · Échap termine
-People in the background	Personnes à l’arrière-plan
 Perspective goes to 45°	La perspective va jusqu’à 45°
 Press a colour in the photo · Esc cancels	Cliquez sur une couleur de la photo · Échap annule
-Press a spot or paint over it · [ ] size · Esc ends	Cliquez sur un point ou peignez-le · [ ] taille · Échap termine
 Press the person · Esc cancels	Cliquez sur la personne · Échap annule
 Red eye	Yeux rouges
 Retouch	Retouche
@@ -11371,7 +11512,7 @@ The photo is damaged	La photo est endommagée
 {n} more masks	{n} masques de plus
 {n} repaired	{n} réparés
 AI noise reduction	Réduction du bruit par IA
-It takes two photos or a set	Il faut deux photos ou un groupe
+It takes two photos or a group	Il faut deux photos ou un groupe
 Merge focus	Fusionner la mise au point
 Merge photos	Fusionner les photos
 Merge to HDR	Fusionner en HDR
@@ -11382,18 +11523,16 @@ Only camera RAW has noise that can be told apart	Seul le RAW d’un appareil per
 {n} exposures	{n} expositions
 {n} exposures of one picture: merge them to HDR	{n} expositions d’une image : les fusionner en HDR
 {n} merged: {name}	{n} fusionnées : {name}
-Do not reject	Ne pas rejeter
-No stars	Aucune étoile
 Back to the camera's picture	Revenir à l’image de l’appareil
 Reset some settings…	Réinitialiser certains réglages…
 Settings of the photo before	Réglages de la photo précédente
 Paste settings…	Coller les réglages…
-Make one set	Former un ensemble
-Take out of the set	Retirer de l’ensemble
-Out of the set, as it looks now	Hors de l’ensemble, telle qu’elle est
-Their sets, {n}	Leurs ensembles, {n}
+Make one group	Faire un groupe
+Take out of the group	Sortir du groupe
+Out of the group, as it looks now	Hors du groupe, tel qu’il est maintenant
+Their groups, {n}	Leurs groupes, {n}
 These {n}	Ces {n}
-Export this photo…	Exporter cette photo…
+Render this photo…	Effectuer le rendu de cette photo…
 Which photos	Quelles photos
 {n} chosen	{n} choisies
 All {n}	Les {n}
@@ -11404,12 +11543,12 @@ Shadows clipped: {n} %	Ombres écrêtées : {n} %
 Highlights clipped: {n} %	Hautes lumières écrêtées : {n} %
 Luminance noise	Bruit de luminance
 Colour noise	Bruit de couleur
-Red, cyan edges	Bords rouges, cyan
-Blue, yellow edges	Bords bleus, jaunes
+Red, cyan	Rouge, cyan
+Blue, yellow	Bleu, jaune
 Vibrance	Vibrance
 Turn left	Pivoter à gauche
 Turn right	Pivoter à droite
-Corner: keeps the shape · side: changes it · beside it: turns the photo	Coin : garde les proportions · côté : les change · à côté : tourne la photo
+Corner: same shape · beside: turn	Coin : mêmes proportions · à côté : tourner
 A photo does not show the same thing	Une photo ne montre pas la même chose
 AI noise reduction is damaged: install Pounce again	La réduction du bruit par IA est endommagée : réinstallez Pounce
 No two of these photos overlap	Aucune de ces photos ne se chevauche
@@ -11419,9 +11558,31 @@ These photos were not taken from one place	Ces photos n’ont pas été prises d
 {0} × {1} is larger than a DNG may be	{0} × {1} dépasse la taille d’un DNG
 {0} × {1} is more than 4 GB, which a DNG cannot hold	{0} × {1} dépasse 4 Go, un DNG ne peut pas le contenir
 {0} × {1}° is too wide for perspective: choose cylindrical or spherical	{0} × {1}° est trop large en perspective : choisissez cylindrique ou sphérique
+Profile amount	Intensité du profil
+Draw along what stands or lies, two to four lines · drag an end to move it · ⌫ removes · Esc ends	Tracez deux à quatre lignes le long de ce qui est vertical ou horizontal · faites glisser une extrémité pour la déplacer · ⌫ supprime · Esc termine
+Draw lines	Tracer des lignes
+Enlarge to twice the size	Agrandir deux fois
+Import…	Importer…
+Pick a colour in the photo	Choisir une couleur dans la photo
+Point colour	Couleur ponctuelle
+There are four lines already: move one, or remove one with ⌫	Il y a déjà quatre lignes : déplacez-en une ou supprimez-en une avec ⌫
+This is no camera profile	Ce n’est pas un profil d’appareil photo
+The file holds no camera profile	Le fichier ne contient pas de profil d’appareil photo
+Hair	Cheveux
+Clothes	Vêtements
+Keep to edges	S’arrêter aux bords
+Not found in	Introuvable dans
+Remove all of it	Tout retirer
+Nothing stands out there as one thing: paint over all of it	Rien ne s’y détache comme un seul objet : peignez-le en entier
+There is not enough around it to fill it: use a smaller brush	Il n’y a pas assez autour pour le remplir : prenez un pinceau plus petit
+No sky was found in it	Aucun ciel n’y a été trouvé
+Nobody was recognised in it	Personne n’y a été reconnu
+Nobody was recognised there	Personne n’a été reconnu à cet endroit
+Nothing stands out from the background in it	Rien ne s’y détache de l’arrière-plan
+No face was found in it that is large enough	Aucun visage assez grand n’y a été trouvé
 RAW and JPEG are two photos	RAW et JPEG sont deux photos
 Second copies have no sidecar of their own	Les secondes copies n’ont pas de fichier annexe
-{1} was rejected and is not exported	{1} a été refusée et n’est pas exportée
+{1} was rejected and is not rendered	{1} a été refusée et n’est pas rendue
 Every photo of it was rejected	Toutes ses photos ont été refusées
 {0} is the sidecar file of another photo: choose another folder	{0} est le fichier annexe d’une autre photo : choisissez un autre dossier
 OpenFX plug-ins are programs of other makers. Pounce runs those in the folder of this Mac and in folders that you add. Add only folders you trust: whatever is in them may run, also what comes there later	Les modules OpenFX sont des programmes d’autres éditeurs. Pounce exécute ceux du dossier de ce Mac et des dossiers que vous ajoutez. N’ajoutez que des dossiers de confiance : tout ce qu’ils contiennent peut être exécuté, y compris ce qui y arrive plus tard
@@ -11470,6 +11631,9 @@ script	script
 workflow	flux de travail
 hook	action automatique
 control	commande
+network	réseau
+New versions	Nouvelles versions
+Next step	Étape suivante
 Opens {path} in the place of this project	Ouvre {path} à la place de ce projet
 Starts a new project in the place of this one	Commence un nouveau projet à la place de celui-ci
 Closes this project	Ferme ce projet
@@ -11497,6 +11661,56 @@ Files run by themselves where {0} would lie: choose another place	À l’emplace
 Agents have not been given {0}	{0} n’a pas été ouvert aux agents
 The folder of {0} has not been given to agents	Le dossier de {0} n’a pas été ouvert aux agents
 Take the folder away in Settings, Plug-ins	Retirez le dossier dans Réglages, Modules
+1 photo	1 photo
+As its group	Comme son groupe
+Back to the album	Retour à l’album
+All photos are here already or left out	Toutes les photos sont déjà là ou écartées
+Choose a folder…	Choisir un dossier…
+Choose several photos, or one of a group	Choisissez plusieurs photos, ou une d’un groupe
+Choose where the photos go first	Choisissez d’abord où vont les photos
+Contact sheet	Planche-contact
+Copy photos	Copier les photos
+Copy {n}	Copier {n}
+Here already	Déjà là
+In all albums	Dans tous les albums
+Into the group of {n}	Dans le groupe de {n}
+It differs from its group. Press: as the group	Elle diffère de son groupe. Cliquez : comme le groupe
+It is not there any more	Elle n’est plus là
+Looking for photos…	Recherche de photos…
+Margin	Marge
+Mark colours that are lost	Marquer les couleurs perdues
+None: the printer does it	Aucun : l’imprimante s’en charge
+Of these {of} the sharpest: at the eyes {n} % sharper than the middle one	La plus nette de ces {of} : aux yeux, {n} % de plus que celle du milieu
+Of these {of} the sharpest: {n} % sharper than the middle one	La plus nette de ces {of} : {n} % de plus que celle du milieu
+On a page	Sur une page
+One photo	Une photo
+One group with {name}	Un groupe avec {name}
+Print photos…	Imprimer les photos…
+Printer profile	Profil d’imprimante
+Printers	Imprimantes
+Print…	Imprimer…
+Save PDF…	Enregistrer le PDF…
+Second copy	Deuxième copie
+Sharpest	La plus nette
+Show spots	Faire ressortir les taches
+Soft proof	Épreuve à l’écran
+The photos stay on the card. Each copy is read back and compared.	Les photos restent sur la carte. Chaque copie est relue et comparée.
+There are no photos on it	Elle ne contient aucune photo
+the person at this Mac prints, not an agent's gestures: photo(op=print) writes a PDF	c’est la personne devant ce Mac qui imprime, pas les gestes d’un agent : photo(op=print) écrit un PDF
+{name} · {n} photos, {new} of them new	{name} · {n} photos, dont {new} nouvelles
+{n} here already	{n} déjà là
+{n} left out	{n} écartées
+{n} · one page	{n} · une page
+{n} · {p} pages	{n} · {p} pages
+It takes another photo to make a group	Il faut une autre photo pour former un groupe
+There is no other photo in the group	Il n’y a pas d’autre photo dans le groupe
+The photos and the group are in different albums	Les photos et le groupe sont dans des albums différents
+There is no photo in it, or every one is rejected	Il n’y a aucune photo, ou toutes sont rejetées
+The margins leave nothing of the paper	Les marges ne laissent rien du papier
+The printer profile {0} is not there	Le profil d’imprimante {0} est introuvable
+This colour profile cannot be used	Ce profil de couleur ne peut pas être utilisé
+A profile of {0} inks cannot be used here	Un profil de {0} encres ne peut pas être utilisé ici
+There is no colour profile of {0}	Il n’y a pas de profil de couleur de {0}
 write into a folder that agents have not been given	écrire dans un dossier qui n’a pas été donné aux agents
 Not in this version	Absent de cette version
 {name}: what you have is kept, and not run	{name} : ce que vous avez est conservé et n’est pas exécuté
@@ -11522,3 +11736,417 @@ Goes back to the file: what you have not saved since is given up	Revient au fich
 Puts a practice project in the place of this one	Met un projet d’exercice à la place de celui-ci
 {0} was {1} and is {2} now: not done	{0} était {1} et est maintenant {2} : non effectué
 {0}: not in this version	{0} : absent de cette version
+HDR amount	Intensité HDR
+The profile or the look ends at white: there is no light above it	Le profil ou le look s’arrête au blanc : il n’y a pas de lumière au-dessus
+Lens blur	Flou d’objectif
+In the photo	Dans la photo
+Press what is to be sharp · Esc ends	Cliquez sur ce qui doit être net · Échap termine
+{n} blades	{n} lamelles
+Finding what is near and far	Recherche de ce qui est proche et lointain
+Quality is of JPEG, HEIC and AVIF	La qualité concerne JPEG, HEIC et AVIF
+HDR needs more than eight bits: choose HEIC, AVIF, PNG or TIFF	Le HDR demande plus de huit bits : choisissez HEIC, AVIF, PNG ou TIFF
+AVIF has no name for {0}: choose sRGB, Display P3, PQ or HLG	AVIF ne connaît pas {0} : choisissez sRGB, Display P3, PQ ou HLG
+HDR goes from 0 to 200 %	Le HDR va de 0 à 200 %
+Lens blur goes from 0 to 100	Le flou d’objectif va de 0 à 100
+The aperture is round or has 5 to 9 blades	L’ouverture est ronde ou a 5 à 9 lamelles
+Press a place of the photo	Cliquez sur un endroit de la photo
+There is no lens blur yet	Il n’y a pas encore de flou d’objectif
+Choose their folder…	Choisir leur dossier…
+Import from Lightroom…	Importer de Lightroom…
+Lightroom is writing {0}: close it and try again	Lightroom écrit dans {0} : fermez-le et réessayez
+Make an album with a photo first: the curve of the preset goes by it	Créez d’abord un album avec une photo : la courbe du préréglage s’y réfère
+No Lightroom edits stand beside these photos. In Lightroom, choose Metadata > Save Metadata to Files	Aucune retouche Lightroom à côté de ces photos. Dans Lightroom, choisissez Métadonnées > Enregistrer les métadonnées dans les fichiers
+No catalog is open whose photos are elsewhere	Aucun catalogue ouvert dont les photos sont ailleurs
+Not taken over: {what}	Non repris : {what}
+Nothing of this preset is a setting here	Rien de ce préréglage ne correspond à un réglage ici
+Photos from Lightroom: {n}, with edits: {m}	Photos de Lightroom : {n}, avec retouches : {m}
+Photos that are not where the catalog says: {n}	Photos absentes de l’emplacement du catalogue : {n}
+Photos with their edits from Lightroom: {n}	Photos avec leurs retouches Lightroom : {n}
+Presets among the saved looks: {n}	Préréglages parmi les looks enregistrés : {n}
+Smart collections come without their rules: {what}	Les collections dynamiques arrivent sans leurs règles : {what}
+Take over Lightroom edits	Reprendre les retouches Lightroom
+Shoot into an album…	Photographier dans un album…
+Photos written into {name} come into the album as they are taken	Les photos écrites dans {name} arrivent dans l’album dès la prise de vue
+No more photos come from {name}	Plus aucune photo ne vient de {name}
+The photos of {1} are not where the catalog says	Les photos de {1} ne sont pas là où le catalogue l’indique
+There are no photos in {0}	Il n’y a pas de photos dans {0}
+There are no presets in {0}	Il n’y a pas de préréglages dans {0}
+Where the photos of the catalog are…	Emplacement des photos du catalogue…
+camera profile or look	profil d’appareil ou look
+perspective	perspective (correction)
+lens corrections by hand	corrections d’objectif manuelles
+healed and cloned places	zones corrigées et clonées
+red eyes	yeux rouges
+point colors	couleurs ponctuelles
+camera calibration	étalonnage de l’appareil
+lens blur	flou d’objectif
+fine settings of sharpening, noise, grain or grading	réglages fins de netteté, bruit, grain ou étalonnage
+less sharpening than usual	moins de netteté que d’habitude
+masks of a kind that Pounce does not read	masques d’un type que Pounce ne lit pas
+some settings within masks	certains réglages des masques
+that it is mirrored	l’effet miroir
+editing for HDR displays	retouche pour écrans HDR
+white balance and crop of a preset	balance des blancs et recadrage d’un préréglage
+{0} cannot be read: open it in Lightroom, which repairs it	Impossible de lire {0} : ouvrez-le dans Lightroom, qui le répare
+{0} has more than 20,000 presets	{0} contient plus de 20 000 préréglages
+{0} is no Lightroom catalog	{0} n’est pas un catalogue Lightroom
+{0} is no preset of photos	{0} n’est pas un préréglage de photos
+{what} ({n})	{what} : {n}
+The edits of this photo cannot be read	Impossible de lire les retouches de cette photo
+As the display is set	Selon le réglage de l’écran
+Clear unused cache	Vider le cache inutilisé
+Everything works	Tout fonctionne
+Little memory is left, fewer pictures are kept	Il reste peu de mémoire, moins d’images sont conservées
+Match the timeline	Suivre la timeline
+Pause background work	Suspendre les tâches en arrière-plan
+Pounce does not look for new versions	Pounce ne recherche pas les nouvelles versions
+Pounce {v} is there	Pounce {v} est disponible
+Projects open in older versions too. Settings and presets as they were before {v}:	Les projets s’ouvrent aussi dans les versions antérieures. Réglages et préréglages d’avant {v} :
+Refresh rate of other displays	Fréquence des autres écrans
+Refresh rate of {name} matches the timeline	La fréquence de {name} suit la timeline
+The graphics processor draws nothing any more. Your work is kept	Le processeur graphique n’affiche plus rien. Votre travail est conservé
+The graphics processor draws nothing any more: save the project and restart the Mac	Le processeur graphique n’affiche plus rien : enregistrez le projet et redémarrez le Mac
+The output device	Le périphérique de sortie
+This Mac	Ce Mac
+Unsaved changes cannot be kept: {why}	Impossible de conserver les modifications non enregistrées : {why}
+Use the system's output	Utiliser la sortie du système
+{what} does not answer, playing without sound	{what} ne répond pas, lecture sans son
+{what} is disconnected	{what} est déconnecté
+{what} is full	{what} est plein
+{what} waits for a decoder	{what} attend un décodeur
+Seen in its pictures	Vu dans ses images
+Seen in the pictures	Vu dans les images
+No text and nothing known in its pictures	Ni texte ni rien de connu dans ses images
+Text and things in the source	Texte et objets dans la source
+Import from photo library…	Importer de la photothèque…
+Find text and things	Trouver textes et objets
+The photo library is the person's: they pick from it themselves	La photothèque appartient à la personne : elle seule y choisit
+{n} could not be read from the photo library	{n} n’ont pas pu être lus dans la photothèque
+{n} texts and things found	{n} textes et objets trouvés
+Clap of the slate	Clap
+Takes of a line	Prises d’une réplique
+Nothing is said twice in them	Rien n’y est dit deux fois
+said as the line is	dit tel quel
+{x} words differ	{x} mots différents
+stops before the end	s’arrête avant la fin
+begins again: {x}	recommence : {x}
+says {x}	dit {x}
+stops for {x} s	s’arrête {x} s
+eyes closed, {x} %	yeux fermés, {x} %
+less sharp, {x} %	moins nette, {x} %
+Light	浅色	Clair
+Look for new versions	Rechercher les nouvelles versions
+Looked on {date}. At most once a week	Dernière recherche : {date}. Une fois par semaine au plus
+looks elsewhere, {x} %	regarde ailleurs, {x} %
+Looks for the first time when Pounce starts	Première recherche au prochain démarrage de Pounce
+room {x} dB below the voice	salle à {x} dB sous la voix
+recorded too loud	enregistrée trop fort
+Release page	Page de la version
+Release page opens github.com in your browser. With Look for new versions switched on, the list of releases at api.github.com is read, once a week at most.	« Page de la version » ouvre github.com dans votre navigateur. Si « Rechercher les nouvelles versions » est activé, la liste des versions d’api.github.com est lue, une fois par semaine au plus.
+not judged: no picture	non jugé : pas d’image
+not judged: focus	non jugé : mise au point
+not judged: eye line	non jugé : regard
+not judged: sound	non jugé : son
+Transcribe them first: takes are compared by what is said	Transcrivez-les d’abord : les prises se comparent par ce qui est dit
+Compare takes	Comparer les prises
+{0} takes are more than are compared at once: choose fewer recordings	{0} prises, c’est plus que ce qui se compare à la fois : choisissez moins d’enregistrements
+{v} is the newest version	{v} est la version la plus récente
+Say what to look for	Dites quoi chercher
+Skip this version	Ignorer cette version
+The part of the picture is empty	La partie de l’image est vide
+When this is on, the public list of releases is read. Nothing about you or this Mac is sent.	Si l’option est activée, la liste publique des versions est lue. Rien sur vous ni sur ce Mac n’est envoyé.
+Theme	Thème
+There is no newer version that is known	Aucune version plus récente n’est connue
+There was no answer on {date}	Pas de réponse le {date}
+some of what is seen in its pictures was impossible, that is gone	une partie de ce qui est vu dans ses images était impossible, c’est retiré
+All skin	Toute la peau
+No red eye was found: choose Red eye and press on one	Aucun œil rouge trouvé : choisissez Yeux rouges et cliquez sur un œil
+Nothing was found in {n} of the photos	Rien n’a été trouvé dans {n} des photos
+There is no red pupil in {1}	Il n’y a pas de pupille rouge dans {1}
+{1} is out of the frame, or its effects show nothing of it: there is nothing to align	{1} est hors du cadre, ou ses effets n’en montrent rien : il n’y a rien à aligner
+{n}% of the photo is replaced: so much mostly leaves traces	{n} % de la photo sont remplacés : une telle surface laisse souvent des traces
+Step before	Étape précédente
+Step {n} of {of}	Étape {n} sur {of}
+Settings and presets as they were before {v} could not be kept	Les réglages et préréglages d’avant {v} n’ont pas pu être conservés
+Settings and presets as they were before {v} could not be kept: {why}	Les réglages et préréglages d’avant {v} n’ont pas pu être conservés : {why}
+Pounce does not look: it cannot write down when it looked ({why})	Pounce ne recherche pas : il ne peut pas noter quand il a recherché ({why})
+Put photos into an album	Mettez des photos dans un album
+Develop a photo on the Photo page	Développez une photo dans la page Photo
+Bring over a Lightroom catalogue: its albums, stars and edits	Importez un catalogue Lightroom : ses albums, ses étoiles et ses réglages
+Licences	Licences
+The licence of Pounce and those of the parts it is made of, in the text editor	La licence de Pounce et celles des composants qu’il contient, dans l’éditeur de texte
+The files of the licences are not beside this program	Les fichiers des licences ne se trouvent pas à côté de ce programme
+Crop by hand	Recadrer à la main
+These photos are not parts of one picture. The menu Merge says what they are to become	Ces photos ne sont pas les parties d’une même image. Le menu Fusion indique ce qu’elles deviennent
+There is no picture to judge	Il n’y a pas d’image à évaluer
+Select a job that is rendered	Sélectionnez une tâche terminée
+Select one job of the queue	Sélectionnez une tâche de la file
+Select a rendered package that is encrypted	Sélectionnez un paquet chiffré terminé
+Cinemas, platforms, other Macs	Cinémas, plateformes, autres Mac
+Platform	Plateforme
+Copy title	Copier le titre
+Copy text and chapters	Copier texte et chapitres
+Pounce sends nothing. Sign in on the page and choose the movie there.	Pounce n’envoie rien. Connectez-vous sur la page et choisissez-y le film.
+Open {host}	Ouvrir {host}
+pages of the web are opened by the person's own hand	les pages web sont ouvertes par la personne elle-même
+keys of films are given by the person's own hand	les clés des films sont données par la personne elle-même
+Until	Jusqu’à
+Certificate: {name}	Certificat : {name}
+Save key…	Enregistrer la clé…
+Key for {name} saved	Clé pour {name} enregistrée
+{name} waits for other Macs	{name} attend d’autres Mac
+Only for movies in one file	Seulement pour un film en un fichier
+Turn Content credentials on	Activez les identifiants de contenu
+Content credentials	Identifiants de contenu
+Name in the credentials	Nom dans les identifiants
+Encrypted	Chiffré
+Upload to a platform…	Publier sur une plateforme…
+Key for a cinema…	Clé pour un cinéma…
+Render on other Macs…	Rendre sur d’autres Mac…
+Rendering for other Macs	Rendu pour d’autres Mac
+Shared folder that it renders for	Dossier partagé pour cela
+The keychain does not give out who signs the package	Le trousseau ne fournit pas la signature du paquet
+{0} is no folder that can be read	{0} n’est pas un dossier lisible
+{0} is no package for cinemas	{0} n’est pas un paquet de cinéma
+The keys of this film are on the Mac that rendered it	Les clés sont sur le Mac qui a rendu le film
+The keys of the package cannot be read	Les clés du paquet sont illisibles
+The keys could not be kept, so the package was not made	Clés non conservées : le paquet n’a pas été créé
+{0} is not encrypted: every cinema can play it	{0} n’est pas chiffré : tout cinéma peut le projeter
+The file has no certificate	Le fichier ne contient aucun certificat
+{0} is no certificate	{0} n’est pas un certificat
+The certificate is of no device of a cinema	Le certificat n’est pas celui d’un appareil de cinéma
+The certificate is good from {0} to {1}: choose days in between	Le certificat est valable du {0} au {1} : choisissez des jours dans cet intervalle
+The end comes before the beginning	La fin précède le début
+The package is not encrypted	Le paquet n’est pas chiffré
+An encrypted DCP is of SMPTE: choose that standard	Un DCP chiffré est SMPTE : choisissez ce standard
+Content credentials are written into whole MOV and MP4 movies	Les identifiants vont dans des films MOV et MP4 entiers
+The content credentials are damaged	Les identifiants de contenu sont endommagés
+The content credentials could not be written	Les identifiants de contenu n’ont pas pu être écrits
+The shared folder cannot be written	Impossible d’écrire dans le dossier partagé
+Another Mac renders one file: render this one here	Un autre Mac rend un seul fichier : rendez-le ici
+A movie is patched on this Mac: render it here	Un film est complété ici : rendez-le sur ce Mac
+An encrypted package is rendered on this Mac	Un paquet chiffré est rendu sur ce Mac
+{0} files are outside of the shared folder: {2}	{0} fichiers sont hors du dossier partagé : {2}
+Give the file another name	Donnez un autre nom au fichier
+It is rendered already	C’est déjà rendu
+The job is no longer in the folder	La tâche n’est plus dans le dossier
+The project of the job cannot be read	Le projet de la tâche est illisible
+Files are outside of the shared folder	Des fichiers sont hors du dossier partagé
+The job is of Pounce {0}, this Mac has {1}	La tâche vient de Pounce {0}, ce Mac a {1}
+The film cannot be put into the shared folder	Le film ne peut pas aller dans le dossier partagé
+{0} is no time	{0} n’est pas une heure
+Say from when until when	Indiquez le début et la fin
+Choose the certificates and the private key	Choisissez les certificats et la clé privée
+The job is not rendered yet	La tâche n’est pas encore rendue
+Choose a movie	Choisissez un film
+Pounce has to be open to render for other Macs	Pounce doit être ouvert pour rendre pour d’autres Mac
+Only the person at this Mac switches this on	Seule la personne de ce Mac peut l’activer
+Sign in to {0} again	Reconnectez-vous à {0}
+{0} does not answer: {2}	{0} ne répond pas : {2}
+Choose one movie	Choisissez un seul film
+The comments in the folder cannot be read	Les commentaires du dossier sont illisibles
+Remote monitoring and SRT	Contrôle à distance et SRT
+Switch on remote monitoring and SRT to show the viewer to others	Activez le contrôle à distance et SRT pour montrer le visualiseur à d’autres
+Show in a browser	Afficher dans un navigateur
+Send as SRT	Envoyer en SRT
+Devices of the local network may look	Les appareils du réseau local peuvent regarder
+720 lines (less of the network)	720 lignes (moins de réseau)
+Too many wrong codes: nobody comes in until there is a new one	Trop de codes erronés : personne n’entre avant qu’il y en ait un nouveau
+New code	Nouveau code
+{n} watching: {who}	{n} regardent : {who}
+Nobody watches	Personne ne regarde
+Waits while a render has the encoder	En attente pendant qu’un rendu utilise l’encodeur
+{n} pictures left out	{n} images omises
+Only cameras and capture sticks have a size to choose	Seules les caméras et les clés d’acquisition ont une taille à choisir
+The time code of the first frame is within a day	Le timecode de la première image est dans la journée
+Give the size as 1920x1080	Indiquez la taille sous la forme 1920x1080
+{0} does not give {1} x {2} at {3}	{0} ne donne pas {1} x {2} à {3}
+Give the time code as 01:00:00:00	Indiquez le timecode sous la forme 01:00:00:00
+The device does not give {0} x {1} at {2}	L’appareil ne donne pas {0} x {1} à {2}
+The device cannot be set	Impossible de régler l’appareil
+NDI is not in Pounce: use SRT	NDI n’est pas dans Pounce : utilisez SRT
+Only SRT can be sent	Seul SRT peut être envoyé
+Only the person at this Mac shows the viewer to others	Seule la personne devant ce Mac montre le visualiseur à d’autres
+The picture has {0} lines	L’image a {0} lignes
+Only the person at this Mac ends it	Seule la personne devant ce Mac y met fin
+Only the person at this Mac makes a new code	Seule la personne devant ce Mac crée un nouveau code
+Start, stop, state or new code	Démarrer, arrêter, état ou nouveau code
+It is on already	C’est déjà activé
+Nothing is shown to browsers	Rien n’est montré aux navigateurs
+This Mac is in no local network	Ce Mac n’est dans aucun réseau local
+Only the local network is listened to	Seul le réseau local est écouté
+The port cannot be opened	Impossible d’ouvrir le port
+No certificate could be made	Impossible de créer un certificat
+Only the person at this Mac opens a camera	Seule la personne devant ce Mac ouvre une caméra
+Choose a camera or a capture stick	Choisissez une caméra ou une clé d’acquisition
+The input could not be placed	Impossible de placer l’entrée
+No live input is graded	Aucune entrée en direct n’est étalonnée
+The clip of the live input is gone	Le plan de l’entrée en direct n’est plus là
+The timeline of the live input is gone	La timeline de l’entrée en direct n’est plus là
+The snapshot could not be placed	Impossible de placer l’instantané
+Only the person at this Mac opens an input	Seule la personne devant ce Mac ouvre une entrée
+Start, freeze, snapshot, LUT, hear, stop or state	Démarrer, figer, instantané, LUT, écouter, arrêter ou état
+A live input is graded already	Une entrée en direct est déjà étalonnée
+No picture of the input yet	Pas encore d’image de l’entrée
+The input gives pictures of another kind	L’entrée donne des images d’un autre type
+There is no sound output	Il n’y a pas de sortie son
+The picture for others could not be drawn	Impossible de dessiner l’image pour les autres
+The picture for others cannot be coded	Impossible de coder l’image pour les autres
+The picture has a form that is not taken	L’image a une forme qui n’est pas prise en charge
+The coded picture is damaged	L’image codée est endommagée
+The picture for others cannot be coded at this size	Impossible de coder l’image pour les autres à cette taille
+Right Eye Up	Œil droit vers le haut
+Right Eye Roll	Rotation de l’œil droit
+Right Eye Size	Taille de l’œil droit
+Floating Window Left	Fenêtre flottante gauche
+Floating Window Right	Fenêtre flottante droite
+Both eyes side by side	Les deux yeux côte à côte
+Both eyes above each other	Les deux yeux l’un au-dessus de l’autre
+Anaglyph	Anaglyphe
+The eye that is shown	L’œil affiché
+Align eyes	Aligner les yeux
+Pair as both eyes	Associer comme les deux yeux
+Choose two recordings with pictures: the first is the left eye	Choisissez deux enregistrements avec image : le premier est l’œil gauche
+The target is no clip of a timeline of both eyes	La cible n’est pas un plan d’une timeline à deux yeux
+The viewer shows an eye, or both: side by side, above each other, as an anaglyph	Le visualiseur montre un œil ou les deux : côte à côte, l’un au-dessus de l’autre, en anaglyphe
+{1}: both eyes are pictures of the same size, at least 64 pixels	{1} : les deux yeux sont des images de même taille, d’au moins 64 pixels
+{1} has too little in both eyes that can be followed	{1} a trop peu d’éléments suivables dans les deux yeux
+{1}: too few places agree on how the eyes lie	{1} : trop peu de points s’accordent sur la position des yeux
+The eyes lie too far apart to be brought together: are they of one moment?	Les yeux sont trop écartés pour être alignés : sont-ils du même instant ?
+{0} has both eyes in its file already	{0} a déjà les deux yeux dans son fichier
+{0} is the left eye of another pair	{0} est l’œil gauche d’une autre paire
+{0} is the right eye of {1} already	{0} est déjà l’œil droit de {1}
+A recording is the right eye of another one, not of itself	Un enregistrement est l’œil droit d’un autre, pas de lui-même
+{0} is paired with no recording of the right eye	{0} n’est associé à aucun enregistrement de l’œil droit
+A picture of VR180 is as wide as high: set the size of {0} first	Une image VR180 est aussi large que haute : réglez d’abord la taille de {0}
+{0} is no 360 timeline: there is nothing around to cover	{0} n’est pas une timeline 360 : rien autour à couvrir
+{1} is not turned into this 360 timeline	{1} n’est pas tourné dans cette timeline 360
+VR180: the half in front	VR180 : la moitié avant
+Fisheye field of view	Champ de vision du fisheye
+Both eyes are pictures of the same size, at least 64 pixels	Les deux yeux sont des images de même taille, d’au moins 64 pixels
+Too little in both eyes can be followed	Trop peu d’éléments suivables dans les deux yeux
+Too few places agree on how the eyes lie	Trop peu de points s’accordent sur la position des yeux
+The places that were found lie on one line	Les points trouvés sont sur une seule ligne
+{0} is no model of a file: only those have variants	{0} n’est pas un modèle issu d’un fichier : seuls ceux-ci ont des variantes
+{0} has no scene	{0} n’a pas de scène
+{0} holds nothing that can be written	{0} ne contient rien qui puisse être écrit
+{0} has no such set of variants	{0} n’a pas cet ensemble de variantes
+{0} is a set of variants of several parts: choose the part	{0} est un ensemble de variantes de plusieurs parties : choisissez la partie
+{0} shows no scene at {1}	{0} ne montre aucune scène à {1}
+{1} cannot be aligned	{1} ne peut pas être aligné
+Every photo of the album	Toutes les photos de l’album
+Photo {n} of {t}	Photo {n} sur {t}
+Colour space of the project	Espace colorimétrique du projet
+{n} photos are in the render queue	{n} photos sont dans la file d’attente de rendu
+Photos are not written with {0}	Le rendu des photos n’a pas de réglage {0}
+These settings of photos are not possible	Ces réglages de photos ne sont pas possibles
+Choose photos or an album	Choisissez des photos ou un album
+This is no job of photos	Ce n’est pas une tâche de photos
+Pounce is quitting	Pounce se ferme
+Settings are of films: photos take their own values	Ces réglages sont ceux des films : les photos ont les leurs
+Photos are rendered from an album	Le rendu des photos se fait depuis un album
+{name} is not there: its photos come again when it is back	{name} n’est pas là : ses photos arrivent de nouveau à son retour
+This project is open to be looked at: nothing that is photographed can come into it. A copy of it can be changed	Ce projet est ouvert en lecture seule : ce qui est photographié ne peut pas y entrer. Une copie peut être modifiée
+{0} is followed for the project {1}, which is open beside this one	{0} est suivi pour le projet {1}, ouvert à côté de celui-ci
+Sharpening comes first	Réglez d’abord la netteté
+As shot: nothing is surely grey	Comme à la prise de vue : rien n’est sûrement gris
+As shot: hardly anything is grey	Comme à la prise de vue : presque rien n’est gris
+Nothing is sent as SRT	Rien n’est envoyé en SRT
+Name the input that is heard	Indiquez l’entrée à écouter
+recording	enregistrement en cours
+live grade	étalonnage en direct
+Live grade	Étalonnage en direct
+Cover: {name}	Vignette : {name}
+Cover: {name} (a picture of the movie)	Vignette : {name} (une image du film)
+Show cover in Finder	Afficher la vignette dans le Finder
+No name for the film is free in the shared folder	Aucun nom n’est libre pour le film dans le dossier partagé
+An encrypted package is rendered on the Mac that makes it	Un paquet chiffré est rendu sur le Mac qui le crée
+{0} is a link: other Macs follow none	{0} est un lien : les autres Mac n’en suivent aucun
+Footage for other Macs lies in a folder of the shared folder	Les rushes pour les autres Mac se trouvent dans un dossier du dossier partagé
+{0} was changed while the film was made: it is not put into the folder	{0} a été modifié pendant la création du film : il n’est pas placé dans le dossier
+The job reads too many files for other Macs	La tâche lit trop de fichiers pour les autres Mac
+The time of the key is over: choose days that end later	La période de la clé est passée : choisissez des jours qui finissent plus tard
+The movie has no pictures for a cover	Le film n’a pas d’images pour une vignette
+{0} expressions said contrast or saturation of a node as the factor of 0.4; they are written in the numbers of now and give what they gave: {1}	{0} expressions donnaient le contraste ou la saturation d’un nœud comme facteur de 0.4 ; elles sont écrites dans les nombres d’aujourd’hui et donnent ce qu’elles donnaient : {1}
+A version before 8 (0.4) saved this film: {0} expressions on contrast or saturation of a node are in its numbers there and are written in the numbers of now again: {1}	Une version antérieure à 8 (0.4) a enregistré ce film : {0} expressions sur le contraste ou la saturation d’un nœud y sont dans ses nombres et sont de nouveau écrites dans les nombres d’aujourd’hui : {1}
+{0} of them follow a parameter in another scale and may give a little otherwise than in 0.4; look at them: {1}	{0} d’entre elles suivent un paramètre dans une autre échelle et peuvent donner un peu autrement qu’en 0.4 ; vérifiez-les : {1}
+{0} has more than one name (a hard link): the person at the Mac that renders may allow it for this job	{0} a plus d’un nom (un lien physique) : la personne devant le Mac qui effectue le rendu peut l’autoriser pour cette tâche
+{0} cannot be read on this Mac	{0} ne peut pas être lu sur ce Mac
+Only the person at this Mac allows files of more than one name for a job	Seule la personne devant ce Mac autorise des fichiers à plusieurs noms pour une tâche
+{0} is no time code at {1}	{0} n’est pas un timecode à {1}
+Tick one camera or capture stick above	Cochez ci-dessus une caméra ou une clé d’acquisition
+Heard input	Entrée écoutée
+Live grade: {name} · {time}	Étalonnage en direct : {name} · {time}
+What lies on the way to the footage changes all the time: the film is not put into the folder	Ce qui se trouve sur le chemin des rushes change sans cesse : le film n’est pas placé dans le dossier
+A file without a folder	Un fichier sans dossier
+Somebody else saved this film since (a version before 8, 0.4, or another program): {0} DNGs made there are developed as there, their tone curve taken out of the light above white: {1}	Quelqu'un d'autre a enregistré ce film depuis (une version antérieure à 8, 0.4, ou un autre programme) : {0} DNG ajoutés là-bas sont développés comme là-bas, leur courbe de tonalité retirée de la lumière au-dessus du blanc : {1}
+Somebody else saved this film since (a version before 8, 0.4, or another program): {0} photos placed there keep the frame of their album for perspective and effects, as there: {1}	Quelqu'un d'autre a enregistré ce film depuis (une version antérieure à 8, 0.4, ou un autre programme) : {0} photos placées là-bas gardent le cadre de leur album pour la perspective et les effets, comme là-bas : {1}
+The movie has another frame rate than the timeline	Le film a une autre fréquence d’images que la timeline
+The movie has another size than the timeline	Le film a une autre taille que la timeline
+Proxies are used	Des proxys sont utilisés
+The timeline has both eyes	La timeline a les deux yeux
+A matte is written	Un cache est écrit
+Texts or a watermark are written over the pictures	Des textes ou un filigrane sont écrits sur les images
+The timeline has a grade	La timeline a un étalonnage
+The timeline has effects or a sizing of its own	La timeline a ses propres effets ou son propre recadrage
+The movie is tagged with other colours than it is made in	Le film est marqué avec d’autres couleurs que celles dans lesquelles il est fait
+A setting of the movie may change its pictures	Un réglage du film peut changer ses images
+Nowhere is one recording seen alone and untouched	Nulle part un enregistrement n’est vu seul et intact
+{0}: its pictures are turned, cropped, interlaced or of two eyes	{0} : ses images sont tournées, recadrées, entrelacées ou pour deux yeux
+{0}: its coding changes inside of it	{0} : son codage change en cours de route
+{0}: its pictures are stored otherwise than in a MOV or MP4	{0} : ses images sont stockées autrement que dans un MOV ou un MP4
+{0}: it has alpha	{0} : il a un alpha
+{0}: its pictures come at irregular times	{0} : ses images arrivent à intervalles irréguliers
+{0}: it has no picture	{0} : il n’a pas d’image
+{0}: {1} of {2} bits {3} is not written by Pounce	{0} : Pounce n’écrit pas {1} en {2} bits {3}
+{0}: its codec is another than that of the movie	{0} : son codec est autre que celui du film
+{0}: its size is another than that of the movie	{0} : sa taille est autre que celle du film
+{0}: its frame rate is another than that of the movie	{0} : sa fréquence d’images est autre que celle du film
+{0}: its pixels have another shape than those of the movie	{0} : ses pixels ont une autre forme que ceux du film
+{0}: its colours are tagged {1}/{2}/{3}, those of the movie {4}/{5}/{6}	{0} : ses couleurs sont marquées {1}/{2}/{3}, celles du film {4}/{5}/{6}
+{0}: its range is another than that of the movie	{0} : sa plage est autre que celle du film
+{0}: it has no metadata of Dolby Vision 8.4	{0} : il n’a pas de métadonnées Dolby Vision 8.4
+{0}: its pictures are not those of the timeline one by one	{0} : ses images ne sont pas celles de la timeline une à une
+{0}: a picture of it is damaged (frame {1})	{0} : une de ses images est endommagée (image {1})
+{0}: a picture of it cannot be decoded (frame {2})	{0} : une de ses images ne peut pas être décodée (image {2})
+{0}: a picture of it cannot be decoded (frame {1})	{0} : une de ses images ne peut pas être décodée (image {1})
+{0}: it holds light beyond the video range, which the movie cuts off; Keep sub-black and super-white keeps it (frame {1})	{0} : il contient de la lumière hors de la plage vidéo, que le film coupe ; Conserver sous-noirs et sur-blancs la garde (image {1})
+{0}: its pictures are stored in a way that cannot be compared (frame {1})	{0} : ses images sont stockées d’une façon qui ne peut pas être comparée (image {1})
+{0}: a picture of it cannot be rendered as it is (frame {1})	{0} : une de ses images ne peut pas être rendue telle quelle (image {1})
+{0}: what is seen at frame {1} is not what it holds	{0} : ce qui est vu à l’image {1} n’est pas ce qu’il contient
+{0}: no group of its pictures that begins anew lies whole inside the cut at frame {1}: its groups are open, and H.264 begins only with an IDR	{0} : aucun groupe d’images qui recommence ne se trouve entier dans la coupe à l’image {1} : ses groupes sont ouverts, et le H.264 ne commence que par un IDR
+{0}: no group of its pictures that begins anew lies whole inside the cut at frame {1}: its first picture is an I picture that is no IDR, and H.264 begins only with an IDR	{0} : aucun groupe d’images qui recommence ne se trouve entier dans la coupe à l’image {1} : sa première image est une image I qui n’est pas un IDR, et le H.264 ne commence que par un IDR
+{0}: no group of its pictures that begins anew lies whole inside the cut at frame {1}	{0} : aucun groupe d’images qui recommence ne se trouve entier dans la coupe à l’image {1}
+Frame {0}: its group of pictures does not begin anew, and pictures of the same coding lie right before it	Image {0} : son groupe d’images ne recommence pas, et des images du même codage se trouvent juste avant
+{0}: frames {1} to {2} begin with an I picture that is no IDR, and H.264 begins only with an IDR	{0} : les images {1} à {2} commencent par une image I qui n’est pas un IDR, et le H.264 ne commence que par un IDR
+goes on while somebody plays or records	continue pendant une lecture ou un enregistrement
+before it was started	avant d’avoir été lancé
+Not copied: {why}	Non copié : {why}
+Disable job	Désactiver la tâche
+Enable job	Activer la tâche
+It is disabled	Elle est désactivée
+Copied in Pounce 0.4: it has nothing of what 0.4 does not know; what was copied there keeps it	Copié dans Pounce 0.4 : rien de ce que 0.4 ne connaît pas n’y figure ; l’original copié le conserve
+Switch on Rendering for other Macs and choose its shared folder to see its jobs	Activez « Rendu pour d’autres Mac » et choisissez son dossier partagé pour voir ses tâches
+No jobs in the shared folder	Aucune tâche dans le dossier partagé
+Waiting	En attente
+{by}: {n} %	{by} : {n} %
+A file of it has more than one name (a hard link): its other name may be a file of this Mac	Un de ses fichiers a plusieurs noms (un lien physique) : son autre nom peut être un fichier de ce Mac
+This Mac reads its files of more than one name for this job, and tries it again	Ce Mac lit ses fichiers à plusieurs noms pour cette tâche et la réessaie
+{0} · {1} frames in {2} s ({3} fps) · {4}	{0} · {1} images en {2} s ({3} i/s) · {4}
+{0} · {1} of {2} in {3} s · {4}	{0} · {1} sur {2} en {3} s · {4}
+After {0} of {1} frames	Après {0} images sur {1}
+After {0} of {1}	Après {0} sur {1}
+Frame {0}: waits for a decoder for {1}	Image {0} : attend un décodeur pour {1}
+There is no such job in the queue	Cette tâche n’est pas dans la file
+The timeline of the job is gone	La timeline de la tâche n’existe plus
+{1} has one picture: switch on both eyes in its settings	{1} n’a qu’une image : activez les deux yeux dans ses réglages
+This job is not in a shared folder that this Mac renders for: nothing was allowed	Cette tâche n’est dans aucun dossier partagé pour lequel ce Mac effectue le rendu : rien n’a été autorisé
+The job was made again while this Mac read it: nothing was allowed	La tâche a été recréée pendant que ce Mac la lisait : rien n’a été autorisé
+The job was made again while this Mac read it: it is not rendered	La tâche a été recréée pendant que ce Mac la lisait : elle n’est pas rendue
+Its key is not in the keychain of this Mac. Type the recovery code that was shown when it was locked: it opens the project, and the key is kept in this keychain	Sa clé n’est pas dans le trousseau de ce Mac. Saisissez le code de récupération affiché lors du verrouillage : il ouvre le projet, et la clé est conservée dans ce trousseau
+Recovery code	Code de récupération
+Somebody else saved this film since (a version before 8, 0.4, or another program): {0} of its snapshots hold what was made there and are restored as it looked there	Quelqu'un d'autre a enregistré ce film depuis (une version antérieure à 8, 0.4, ou un autre programme) : {0} de ses instantanés contiennent ce qui a été ajouté là-bas et sont restaurés tels qu'ils y apparaissaient
+This film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made. {0} DNGs that hold a tone curve are developed as this version develops them; those made in 0.4 had the curve taken out of the light above white there: {1}	Ce film ne porte pas la note de la version qui l'a écrit (une copie sans ses attributs, ou réécrit par une version antérieure à 8, 0.4, avec Enregistrer sous ou Dupliquer, ou par un autre programme), et ce qui a été ajouté là où il a été écrit ne se distingue pas de ce que cette version a ajouté. {0} DNG contenant une courbe de tonalité sont développés comme cette version les développe ; pour ceux ajoutés dans 0.4, la courbe y était retirée de la lumière au-dessus du blanc : {1}
+This film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made. {0} photos of albums size their perspective and effects by the photo, as this version does; those placed in 0.4 went by the frame of their album there: {1}	Ce film ne porte pas la note de la version qui l'a écrit (une copie sans ses attributs, ou réécrit par une version antérieure à 8, 0.4, avec Enregistrer sous ou Dupliquer, ou par un autre programme), et ce qui a été ajouté là où il a été écrit ne se distingue pas de ce que cette version a ajouté. {0} photos d'albums règlent leur perspective et leurs effets sur la photo, comme cette version ; celles placées dans 0.4 suivaient là-bas le cadre de leur album : {1}
+{0} recordings that this version showed as fisheyes were given another projection by a version before 8 (0.4), which counts now: {1}	{0} enregistrements que cette version montrait en fish-eye ont reçu une autre projection dans une version antérieure à 8 (0.4), qui vaut désormais : {1}
+its right eye, media {0}, is not in the project (a version before 8, 0.4, does not know pairs and may have removed it there): this recording is shown in both eyes	son œil droit, le média {0}, n'est pas dans le projet (une version antérieure à 8, 0.4, ne connaît pas les paires et l'a peut-être supprimé là-bas) : cet enregistrement est montré dans les deux yeux

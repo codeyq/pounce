@@ -47,6 +47,11 @@ pub enum To {
     Open(PathBuf),
     /// Although a newer version made it.
     OpenAnyway(PathBuf),
+    /// A locked project whose key is not in this keychain, with the recovery code that the person typed.
+    Locked {
+        path: PathBuf,
+        code: String,
+    },
     /// An older state of a file, in its place.
     Version {
         path: PathBuf,
@@ -66,6 +71,8 @@ pub enum To {
 enum State {
     #[default]
     Idle,
+    /// What is recorded comes to its end (`recorded`).
+    Recorded,
     /// A question is on screen.
     Asked,
     /// The system asks for a place.
@@ -86,6 +93,8 @@ pub struct Leaving {
     /// What was answered about the first in the queue: leave without saving; let renders be lost.
     drop: bool,
     renders: bool,
+    /// What is recorded does not come to its end, and is not waited for any more.
+    records: bool,
     /// Quitting since.
     since: Option<Instant>,
     /// How long quitting waits for a disk (tests: not at all); None = `QUIT`.
@@ -110,7 +119,7 @@ pub fn go(s: &mut Session, ui: &mut Ui, to: To) {
     let what = match &to {
         To::New => "project.new",
         To::Close => "project.close",
-        To::Open(_) => "project.open",
+        To::Open(_) | To::Locked { .. } => "project.open",
         _ => "another project",
     };
     if s.win.leave.queue.contains(&to) || to != To::Quit && !crate::agent::reach(s, ui, crate::agent::Class::Project, what) {
@@ -129,7 +138,7 @@ pub fn may_quit(s: &mut Session, ui: &mut Ui) -> bool {
     }
     let idle = s.win.leave.queue.is_empty() && s.win.ask.is_empty();
     let rendering = s.app.engine.exporter.list().iter().any(|j| j.state == JobState::Running);
-    if idle && !rendering && !s.files.busy() && (s.files.read_only || !s.open || !s.app.engine.doc.dirty()) {
+    if idle && !rendering && !s.app.engine.recording() && !s.files.busy() && (s.files.read_only || !s.open || !s.app.engine.doc.dirty()) {
         return true;
     }
     go(s, ui, To::Quit);
@@ -170,7 +179,7 @@ fn cancel(s: &mut Session, ui: &mut Ui) {
 fn done(s: &mut Session) {
     let l = &mut s.win.leave;
     l.queue.pop_front();
-    (l.state, l.drop, l.renders) = (State::Idle, false, false);
+    (l.state, l.drop, l.renders, l.records) = (State::Idle, false, false, false);
 }
 /// Once per pass.
 pub fn step(s: &mut Session, ui: &mut Ui) {
@@ -179,6 +188,18 @@ pub fn step(s: &mut Session, ui: &mut Ui) {
             if let Some(to) = s.win.leave.queue.front().cloned() {
                 begin(s, ui, to);
             }
+        }
+        State::Recorded => {
+            let on = s.win.leave.queue.front().is_some_and(|to| recorded(s, to));
+            if on && !s.win.leave.late() {
+                s.win.leave.state = State::Recorded;
+                return ui.repaint_after(0.02);
+            }
+            if on {
+                logw!("leave", "what is recorded does not end; what is on the disk stays there")
+            }
+            (s.win.leave.since, s.win.leave.records) = (None, on);
+            step(s, ui)
         }
         State::Asked => {
             if s.win.ask.iter().any(|a| a.key == "leave") {
@@ -226,7 +247,20 @@ pub fn step(s: &mut Session, ui: &mut Ui) {
         st @ State::Saving => s.win.leave.state = st,
     }
 }
+/// Something is recorded that ends when one goes there: a voice, which is spoken over the project that is left; a screen or a camera only when the program ends.
+fn recorded(s: &Session, to: &To) -> bool {
+    if *to == To::Quit { s.app.engine.recording() } else { s.app.engine.voice.busy() }
+}
 fn begin(s: &mut Session, ui: &mut Ui, to: To) {
+    // (before it is known what there is to save)
+    if recorded(s, &to) && !s.win.leave.records {
+        match to {
+            To::Quit => s.app.engine.end_recording(),
+            _ => s.app.engine.voice.let_go(),
+        }
+        (s.win.leave.state, s.win.leave.since) = (State::Recorded, Some(Instant::now()));
+        return ui.repaint_after(0.02);
+    }
     let doc = s.app.engine.doc.clone();
     let p = doc.snapshot();
     let refused = s.files.error().filter(|e| e.0 == Path::new(&p.path));
@@ -243,6 +277,7 @@ fn begin(s: &mut Session, ui: &mut Ui, to: To) {
         };
         s.win.ask.push_back(Ask {
             key: "leave",
+            secret: String::new(),
             title: trf("leave.title", &[("name", &Obj::Project.name(&p, None))]),
             body,
             safe: tr(if older || refused.is_some() { "leave.save_as" } else { "leave.save" }).text.into(),
@@ -268,6 +303,7 @@ fn begin(s: &mut Session, ui: &mut Ui, to: To) {
             let list = busy.iter().map(|j| format!("{} ({:.0} %)", short(&j.path), j.progress * 100.0)).collect::<Vec<_>>().join(", ");
             s.win.ask.push_back(Ask {
                 key: "leave",
+                secret: String::new(),
                 title: trf("leave.quit_title", &[("name", &short(&first.path))]),
                 body: trf("leave.quit_body", &[("n", &busy.len().to_string()), ("list", &list)]),
                 safe: tr("leave.keep").text.into(),
@@ -299,8 +335,9 @@ fn begin(s: &mut Session, ui: &mut Ui, to: To) {
         }
         To::New => Then::New(tr("doc.untitled").text.into()),
         To::Close => Then::Close,
-        To::Open(path) => Then::Open { path, any_version: false },
-        To::OpenAnyway(path) => Then::Open { path, any_version: true },
+        To::Open(path) => Then::Open { path, any_version: false, recovery: None },
+        To::OpenAnyway(path) => Then::Open { path, any_version: true, recovery: None },
+        To::Locked { path, code } => Then::Open { path, any_version: false, recovery: Some(code) },
         To::Version { path, version } => Then::Version { path, version },
         To::Journal(path) => Then::Journal(path),
         To::Beside(path) => Then::Beside { path, readonly: false },
@@ -339,7 +376,12 @@ pub fn overlay(s: &Session, ui: &mut Ui) {
         ui.repaint_after(0.26 - age);
         return;
     }
-    let what = tr(if matches!(s.win.leave.state, State::Ending(..)) { "leave.encoder" } else { "leave.writing" }).text;
+    let what = tr(match s.win.leave.state {
+        State::Recorded => "open.rec",
+        State::Ending(..) => "leave.encoder",
+        _ => "leave.writing",
+    })
+    .text;
     let line = format!("{what} · {:02}:{:02}", age as u32 / 60, age as u32 % 60);
     Finishing { title: tr("leave.closing").text, line: &line }.show(ui);
     ui.repaint_after(0.25);

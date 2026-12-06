@@ -3,6 +3,7 @@
 use crate::session::Session;
 use crate::win::Ask;
 use pn_base::{Context, Result, bail, ensure, logw, rect, sys};
+use pn_commands::activity::Activity;
 use pn_commands::control::{Hand, Move, Phase, map::Chosen, steps};
 use pn_commands::doors::{self, Door};
 use pn_ui::i18n::{Entry, trf};
@@ -31,6 +32,9 @@ pub const STRINGS: &[Entry] = &[
     ("open.off", "Switch off {name}", "关闭 {name}"),
     ("open.settings", "Connections", "连接"),
     ("open.rec", "Recording", "正在录制"),
+    // what goes through Screen and camera recording (hooks::CAPTURE_WORDS)
+    ("open.recording", "recording", "录制中"),
+    ("open.live_grade", "live grade", "实时调色"),
 ];
 /// What the window keeps of it.
 #[derive(Default)]
@@ -112,9 +116,10 @@ impl Hand for Window<'_> {
         }
         // whoever has to be asked, and what takes long, waits elsewhere
         let (app, here, by, tool, wake) = (self.s.app.clone(), self.s.app.here(), by.to_string(), tool.to_string(), self.ui.waker());
+        let hand = Activity::hand();
         sys::spawn("pounce.surface", sys::Qos::UserInitiated, move || {
             let c = pn_commands::Ctx { actor: &by, ..pn_commands::Ctx::none() };
-            if let Err(e) = app.for_project(&here, || app.call(&c, &tool, args)) {
+            if let Err(e) = Activity::by_hand(hand, || app.for_project(&here, || app.call(&c, &tool, args))) {
                 logw!("surface", "{tool}: {e:#}")
             }
             wake.wake()
@@ -208,6 +213,7 @@ fn asks(s: &mut Session, ui: &mut Ui) {
         };
         s.win.ask.push_back(Ask {
             key: "device",
+            secret: String::new(),
             title: trf("surface.ask", &[("name", &name)]),
             body: tr("surface.ask_what").text.into(),
             safe: tr("surface.not").text.into(),
@@ -341,7 +347,16 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
 // ------------------------------------------------------------------ what is open
 /// Names of what is open, for the bottom bar; empty when nothing is.
 pub fn open_words(s: &Session) -> Vec<(Door, String)> {
-    s.app.doors.now()
+    s.app.doors.now().into_iter().map(|(d, w)| (d, through(&w))).collect()
+}
+/// What goes through a switch, in the language of the interface where its words are known.
+fn through(words: &str) -> String {
+    let known = |w: &str| match pn_commands::hooks::CAPTURE_WORDS.iter().position(|x| *x == w) {
+        Some(0) => tr("open.recording").text.to_string(),
+        Some(_) => tr("open.live_grade").text.to_string(),
+        None => w.to_string(),
+    };
+    words.split(", ").map(known).collect::<Vec<_>>().join(pn_ui::i18n::pick(", ", "，"))
 }
 pub fn name(d: Door) -> &'static str {
     pick(d.name(), d.name_zh())
@@ -359,7 +374,7 @@ pub fn close(s: &mut Session, ui: &mut Ui, d: Door) {
 pub fn popover(s: &mut Session, ui: &mut Ui) {
     let t = ui.theme;
     crate::bars::title(ui, tr("open.title").text);
-    let open = s.app.doors.now();
+    let open = open_words(s);
     if open.is_empty() {
         let r = ui.alloc_fill(20.0);
         ui.draw.text_in(r, tr("open.none").text, T11, t.text_3, Align::Left);
@@ -386,6 +401,6 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
     });
 }
 /// Every switch of the table is one of the settings (a test holds it).
-pub fn all() -> [Door; 7] {
+pub fn all() -> [Door; 9] {
     doors::ALL
 }

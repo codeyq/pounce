@@ -139,7 +139,7 @@ fn tags_are_read_back() {
             let pictures = v["streams"].as_array().unwrap().iter().filter(|s| s["codec_type"] == "video").count();
             assert_eq!(pictures, (!cover.is_empty()) as usize, "{name}: cover");
             // decoded without a word of complaint
-            let o = std::process::Command::new("ffmpeg").args(["-v", "warning", "-xerror", "-i"]).arg(&at).args(["-map", "0:a", "-f", "null", "-"]).output().unwrap();
+            let o = std::process::Command::new("ffmpeg").args(["-timelimit", "600"]).args(["-v", "warning", "-xerror", "-i"]).arg(&at).args(["-map", "0:a", "-f", "null", "-"]).output().unwrap();
             // (AIFF has no layout of channels, the picture of a cover no clock)
             let said: Vec<String> = String::from_utf8_lossy(&o.stderr).lines().filter(|l| !l.contains("Guessed Channel Layout") && (cover.is_empty() || !l.contains("timescale not set"))).map(str::to_string).collect();
             assert!(o.status.success() && said.is_empty(), "{name}: {said:?}");

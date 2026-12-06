@@ -25,6 +25,11 @@ fn text(a: &Args) -> Result<(Lang, String, String)> {
         _ => bail!("give code (with lang), or the name of a script of the library"),
     }
 }
+/// A script of the library that was kept by 0.4.x: what it gives and is given says contrast and saturation of a node as the factor that the file
+/// keeps (G-52a), and it runs so.
+fn of_04(a: &Args) -> bool {
+    a.str("code").is_none() && a.str("name").is_some_and(|n| !EXAMPLES.iter().any(|e| e.0 == n) && scripts::load(n.trim()).is_ok_and(|k| k.version < scripts::NUMBERS))
+}
 /// A script that a call runs and that nobody has found good on this Mac.
 #[derive(Clone, Debug)]
 pub struct Unread {
@@ -137,7 +142,8 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let sub = Ctx { progress: c.progress, cancelled: c.cancelled, actor };
             let by = written_by(app, lang, &code, a.str("name"));
             let mine = crate::doors::person(app, c) && (by.is_empty() || crate::makers::own(&by));
-            let go = || scripts::run(app, &sub, &by, &Job { lang, code: &code, name: &name, args, timeout: Duration::from_secs_f64(t) }, &|l| (c.progress)(0.0, l));
+            let older = of_04(a);
+            let go = || pn_model::spoken::as_of_04(older, || scripts::run(app, &sub, &by, &Job { lang, code: &code, name: &name, args, timeout: Duration::from_secs_f64(t) }, &|l| (c.progress)(0.0, l)));
             let r = if mine { crate::activity::Activity::mine(go) } else { go() }?;
             if !r.error.is_empty() {
                 let at = r.line.map_or(String::new(), |l| format!(" (line {l})"));
@@ -162,8 +168,13 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             json!({"on": app.doors.open(Door::Scripts), "scripts": l, "running": app.scripts.list().into_iter().map(|r| json!({"run": r.0, "name": r.1})).collect::<Vec<_>>(), "python": scripts::python()})
         }
         "get" => {
-            let (lang, code, name) = text(&Args::new(json!({"name": a.need("name")?}))?)?;
-            json!({"name": name, "lang": lang.id(), "code": code, "reviewed": good(lang, &code), "hash": scripts::hash(lang, &code)})
+            let asked = Args::new(json!({"name": a.need("name")?}))?;
+            let (lang, code, name) = text(&asked)?;
+            let mut o = json!({"name": name, "lang": lang.id(), "code": code, "reviewed": good(lang, &code), "hash": scripts::hash(lang, &code)});
+            if of_04(&asked) {
+                o["numbers"] = json!("of 0.4: what it gives and is given says contrast and saturation of a node as the factor that the project file keeps (1 = as it is, 0 = none), and it runs so; saved again, it is read in the numbers of now (0 = as it is, -100 = none)");
+            }
+            o
         }
         "save" => {
             let lang = Lang::parse(a.need("lang")?)?;

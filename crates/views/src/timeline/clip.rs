@@ -166,7 +166,7 @@ pub(super) fn shade(t: &Theme, mut k: ClipColors, off: bool, dimmed: bool, locke
         k = ClipColors { head: dim(k.head, t.bg_lane), body: dim(k.body, t.bg_lane), edge: dim(k.edge, t.bg_lane), ink: k.ink.alpha(0.45) };
     }
     if locked {
-        let f = |c: Color| Color { a: c.a, ..Color::BLACK.mix(c, 0.6) };
+        let f = |c: Color| Color { a: c.a, ..veil(1.0).mix(c, 0.6) };
         k = ClipColors { head: f(k.head), body: f(k.body), edge: f(k.edge), ink: k.ink.fade(0.6) };
     }
     k
@@ -240,7 +240,7 @@ pub fn pictures(ui: &mut Ui, cx: &Cx, vis: &[Vis], film: &mut Film) {
             let t = v.c.source_time(at.clamp(v.c.start, v.c.end() - Time(1)));
             if let Some(tex) = film.tile(cx.p, (v.c.media, &v.c.input), v.c.stream, t, step, body.h * px) {
                 let k = (w / tw).min(1.0);
-                let o = ImageOpts { uv: [0.0, 0.0, k, 1.0], tint: Color::white(strength(cx, l, &v.c)), opaque: true, grey: !v.c.enabled, ..Default::default() };
+                let o = ImageOpts { uv: [0.0, 0.0, k, 1.0], tint: pn_ui::theme::strength(strength(cx, l, &v.c)), opaque: true, grey: !v.c.enabled, ..Default::default() };
                 ui.draw.image(rect(x, body.y, w, body.h), &tex, &o);
             }
         };
@@ -265,7 +265,7 @@ pub fn pictures(ui: &mut Ui, cx: &Cx, vis: &[Vis], film: &mut Film) {
                     draw(ui, film, x, tw.min(v.r.r() - x), at);
                     if i > 0 {
                         let h = ui.draw.hair();
-                        ui.draw.rect(rect(ui.draw.snap(x), body.y, h, body.h), Color::black(0.4));
+                        ui.draw.rect(rect(ui.draw.snap(x), body.y, h, body.h), veil(0.4));
                     }
                     i += 1;
                 }
@@ -345,7 +345,7 @@ pub fn waves(ui: &mut Ui, cx: &Cx, vis: &[Vis], w: &mut Waves, b: &mut Batch) {
         if halves == 2 {
             let h = ui.draw.hair();
             let y = ui.draw.snap(body.y + body.h * 0.5);
-            ui.draw.rect(rect(x0, y, x1 - x0, h), Color::black(0.4));
+            ui.draw.rect(rect(x0, y, x1 - x0, h), veil(0.4));
         }
         if let Some(p) = w.progress(asset) {
             ui.draw.rect(rect(x0, v.r.b() - 2.0, (x1 - x0) * p, 2.0), t.accent);
@@ -433,7 +433,7 @@ pub fn strips(ui: &mut Ui, cx: &Cx, vis: &[Vis]) {
             continue;
         }
         if let Some(c) = label(v.c.label) {
-            ui.draw.rrect(rect(v.r.x, v.r.y, 3.0, v.r.h), Radii::left(k), c.chip);
+            ui.draw.rrect(rect(v.r.x, v.r.y, 3.0, v.r.h), Radii::left(k), c.chip(t));
         }
         if v.r.w < 24.0 {
             continue;
@@ -690,7 +690,7 @@ pub fn outlines(ui: &mut Ui, cx: &Cx, vis: &[Vis], b: &mut Batch) {
             let body = rect(v.r.x, v.parts.strip.b().max(v.r.y), v.r.w, v.r.b() - v.parts.strip.b().max(v.r.y));
             // what only follows the playhead is outlined thinly: keys that take away leave it alone (G-04)
             let follows = cx.s.clip_follows();
-            ui.draw.rrect(body, Radii::bottom(k), Color::white(if follows { 0.04 } else { 0.08 }));
+            ui.draw.rrect(body, Radii::bottom(k), t.lift(if follows { 0.04 } else { 0.08 }));
             let (w, c) = if follows { (hair, t.sel_edge.alpha(0.7)) } else { (1.5, t.sel_edge) };
             ui.draw.stroke(v.r, k, w, c);
         } else if v.c.link != 0 && cx.picked.links.contains(&v.c.link) {
@@ -788,7 +788,7 @@ pub fn speed_lanes(ui: &mut Ui, cx: &Cx, vis: &[Vis], b: &mut Batch, lit: Option
             ui.draw.rect(rect(x - 3.0, r.y, 3.0, r.h), if over { t.text_1 } else { t.text_2 });
             x0 = x;
         }
-        ui.draw.rect(rect(r.x, r.b() - hair, r.w, hair), Color::black(0.4));
+        ui.draw.rect(rect(r.x, r.b() - hair, r.w, hair), veil(0.4));
         ui.draw.pop_clip();
     }
 }
@@ -843,7 +843,7 @@ pub fn markers(ui: &mut Ui, cx: &Cx, vis: &[Vis]) {
                 let line = if m.name.is_empty() { 0.16 } else { 0.4 };
                 ui.draw.rect(rect(x - hair * 0.5, y, hair, v.parts.body.h), t.text_1.alpha(line));
             }
-            let c = label(m.color).map_or(t.text_3, |l| l.chip);
+            let c = label(m.color).map_or(t.text_3, |l| l.chip(t));
             let selected = cx.s.sel.contains(&Obj::Marker(m.id));
             // how long it is
             if m.dur.0 > 0 && !m.off {

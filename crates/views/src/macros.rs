@@ -140,6 +140,7 @@ fn whose(s: &mut Session, ui: &mut Ui, name: &str) -> bool {
     let name = name.to_string();
     s.win.ask.push_back(crate::win::Ask {
         key: "macro",
+        secret: String::new(),
         title: trf("macros.whose", &[("name", &name)]),
         body: format!("{}\n{}", tr("macros.whose_why").text, text.join("\n")),
         safe: tr("ui.cancel").text.into(),

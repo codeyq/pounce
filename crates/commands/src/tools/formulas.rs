@@ -171,7 +171,7 @@ fn put_with(app: &App, c: &Ctx, a: &Args, seq: &Sequence, (o, param, t): &Place,
     write(&mut draft)?;
     let q = draft.seq(seq.id).cloned().unwrap_or_default();
     let ev = eval(&draft, &q, *o, at);
-    let value = ev.value(*o, param, at).map_err(|e| anyhow!("{e}"))?;
+    let value = ev.value(*o, param, at).map(|v| ev.shown(*o, param, v)).map_err(|e| anyhow!("{e}"))?;
     let problems: Vec<String> = ev.problems();
     // (what cannot be listened to now is said; the formula stands and hears it when it is there)
     if unheard.is_empty() {
@@ -221,7 +221,7 @@ fn state(app: &App, a: &Args, seq: &Sequence, s: &Place) -> Result<Value> {
         let ev = eval(&p, seq, s.0, at);
         let mut problems: Vec<String> = e.error().into_iter().map(String::from).collect();
         match ev.value(s.0, &s.1, at) {
-            Ok(v) => o["value"] = shown(&v),
+            Ok(v) => o["value"] = shown(&ev.shown(s.0, &s.1, v)),
             Err(w) => problems.push(w),
         }
         problems.extend(ev.problems());

@@ -8,7 +8,7 @@
 - Fades: the corners at the upper ends. The curves are linear, equal power, S, exponential and logarithmic; drag the curve up or down for another one.
 - Normalise (right press) brings clips to a loudness or a peak: LUFS, true peak or peak, one by one or all by the same amount.
 - The waveform can be shown as a spectrogram (display menu of the track header).
-- **Process** (Inspector of clips of sound, and some of it in the menu of a strip): As dialogue, music, effects or ambience; Match to the last chosen clip (spectrum, loudness and room); Fades at every end; Edges to zero crossings; Repair the marked samples; Part by speaker and Part by shots, which put one track onto two in turn; Warp markers.
+- **Process** (Inspector of clips of sound, and some of it in the menu of a strip): As dialogue, music, effects or ambience; Separate dialogue from the rest (the clip plays the dialogue, the rest lies under it, and both together are the sound that was there; it uses the sound isolation of macOS, and you can go on editing while it works); Match to the last chosen clip (spectrum, loudness and room); Fades at every end; Edges to zero crossings; Repair the marked samples; Part by speaker and Part by shots, which put one track onto two in turn; Warp markers.
 - Repaired samples belong to the recording: they stay where they are when the clip is trimmed, moved, slipped or played at another speed. Another recording in the place of the clip has none of them.
 - A warp marker holds what is heard at a moment and can be put somewhere else (drag its foot on the clip): what lies before and behind it is stretched, the pitch stays. Stretch (Volume) is for voices, for everything else, or chosen by itself.
 - Hold `0` over tracks of sound: the upper half chooses a range, the lower half moves clips.
@@ -31,7 +31,7 @@ Each strip has, from the top: the name, how the channels are used (stereo, left,
 
 The main output and buses can be mono, stereo, 5.1 or 7.1 (in the menu of the main strip or the bus). Pan becomes a field: left to right and front to rear; the Inspector has divergence and the level of the LFE, and a track can be routed to single channels. Loudness counts all channels, and the panel says which channels a stereo or mono downmix would lose.
 
-5.1 and 7.1 are delivered as a WAV file with the sound of the main output; everything else is mono or stereo, made of it. A loudness target is refused in such a job: normalise the main output instead. Object based sound (Dolby Atmos) is not there; sound fields are written as below.
+5.1 and 7.1 are delivered as a WAV file with the sound of the main output; everything else is mono or stereo, made of it. A loudness target is refused in such a job: normalise the main output instead. Sound fields, and beds with objects, are written as below.
 
 ### Sound fields
 
@@ -45,6 +45,8 @@ A file of 4, 9 or 16 channels that does not say what it is (many WAV files of am
 
 Audio › **Write sound fields as AmbiX…** mixes the sound fields of the timeline into one field of third order and writes it as a CAF file whose channel layout says it is AmbiX (ACN, SN3D). **Write sound fields for 5.1.4…** and **…for 7.1.4…** decode that field for loudspeakers with height (ITU-R BS.2051 positions) into a WAV file. Each field is in it as it is heard: its volume, fades and effects, its track's volume, turned as its clip says; tracks are taken without pan, width, gate, compressor and limiter. Clips that were put into the field are in it where they are, and so is everything that goes into a bus that is a sound field. Other sound is not in it, and the answer says how many clips were left out. By command: `audio_process op=field_mix`, with `order` 1 to 3.
 
+Audio › **Write bed and objects (ADM)…** writes the timeline as a WAV file with the Audio Definition Model (ITU-R BS.2076): clips that were put into the field are objects, with their place over time, everything else is the bed on the loudspeakers of the main output. What works on the main output is not in it, and what works on buses is not on the objects. To open such a file of others as a timeline, import it, choose it in the media pool and use Audio › **Open bed and objects (ADM)** (by command: `audio_bus op=objects media=media:7`); loudspeakers above the bed come as objects that stay where they are.
+
 ## Effects
 
 Equaliser, filter; compressor, gate, limiter, de-esser, leveler; reverb, delay, convolution reverb; noise reduction, de-hum, de-click, de-clip, de-reverb, de-plosive, breath control; multiband compressor, soft clip, heard through (telephone, radio, next room, television, megaphone); pitch shift; chorus, flanger, distortion, phaser, tremolo, vibrato; voice enhance, vocal channel, voice isolation; stereo tool.
@@ -52,6 +54,8 @@ Equaliser, filter; compressor, gate, limiter, de-esser, leveler; reverb, delay, 
 They go on clips, tracks, buses and the main output: press an empty place of the strip, or drop one from the Browser (Effects). `D` switches one off.
 
 **Audio Units** (versions 2 and 3) of this Mac are in the same list. They run in a process of their own: when one crashes or hangs, it is remembered and the sound goes through unchanged while you play; a render fails instead and says so. Plug-in window opens the plug-in's own window; what you turn there is set in the project. Latency is made up for.
+
+A plug-in with a second input (a compressor, for example) can listen to another track: choose it under **Sidechain** among its parameters, on a track or a bus.
 
 **VST3 plug-ins** (effects and instruments) from the VST3 folders of this Mac (`/Library/Audio/Plug-Ins/VST3` and the one in your Library) are under VST3 plug-ins in the same list; Look for plug-ins there searches the folders, the first time and after you installed one; before that no plug-in is opened. Each runs in a process of its own, as Audio Units do: one that crashes, hangs or returns no numbers is blocked and its slot says so; Look at it again (`audio_units op=look again=true`) to let it in. Their programs and the `.vstpreset` files in `Library/Audio/Presets/<maker>/<plug-in>` are their presets. An instrument plays the notes of a MIDI file of the project at the times of the timeline (`audio_units op=notes`); what it plays is added to what the track has. Its window, parameters, automation and latency work as with Audio Units. VST is a registered trademark of Steinberg Media Technologies GmbH.
 

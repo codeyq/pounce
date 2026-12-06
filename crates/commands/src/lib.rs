@@ -8,6 +8,7 @@ pub mod tiles;
 pub mod sharing;
 pub mod together;
 pub mod undo;
+pub mod updates;
 pub mod args;
 pub mod balance;
 mod applies;
@@ -24,6 +25,7 @@ pub mod diff;
 mod diff_comp;
 pub mod difference;
 pub mod empties;
+pub mod by_network;
 mod cost;
 pub mod control;
 pub mod doors;
@@ -43,6 +45,7 @@ pub mod makers;
 mod meant;
 pub mod key_pick;
 pub mod nearest;
+pub mod others;
 pub mod part;
 pub mod printer;
 pub mod question;
@@ -51,12 +54,14 @@ pub mod partial;
 mod peaks;
 mod responses;
 mod reasons;
+pub mod review_service;
 pub mod refused;
 mod rehearse;
 pub mod remote;
 pub mod scan;
 pub mod pattern;
 pub mod rights;
+pub mod rolling;
 pub mod scopes;
 pub mod scripts;
 mod sound_file;
@@ -147,6 +152,7 @@ pub struct App {
     pub(crate) may_open: std::sync::atomic::AtomicBool,
     /// What is open to devices, ports and scripts.
     pub doors: doors::Doors,
+    pub updates: Arc<updates::Updates>,
     /// Control surfaces.
     pub control: control::Surfaces,
     /// The server for agents of other machines.
@@ -157,6 +163,8 @@ pub struct App {
     pub(crate) jobs_by: Mutex<std::collections::BTreeMap<String, String>>,
     /// Scripts that run.
     pub scripts: scripts::Scripts,
+    /// The folder that this Mac renders for, and what does so (`tools::deliver`).
+    pub(crate) node: Mutex<Option<(std::path::PathBuf, std::result::Result<pn_engine::farm::Worker, std::time::Instant>)>>,
     /// What hooks did and have to show.
     pub hooks: hooks::Hooks,
     /// This application, for what goes on behind a call.
@@ -189,6 +197,18 @@ thread_local! {
     static TOOL: Cell<&'static str> = const { Cell::new("") };
     /// The running command may change clips on locked tracks (it replaces or retimes whole timelines, or says what a file is called now).
     static OVER_LOCKS: Cell<bool> = const { Cell::new(false) };
+    /// What a person starts here is waited for (it is not paced: `App::nobody_waits`).
+    static WAITED: Cell<bool> = const { Cell::new(true) };
+}
+impl App {
+    /// What a person starts in `f` is work that nobody waits for (the camera look of photos that came in, behind what is shown): it goes at the pace of
+    /// background work, as an agent's does.
+    pub fn nobody_waits<R>(f: impl FnOnce() -> R) -> R {
+        let was = WAITED.replace(false);
+        let r = f();
+        WAITED.set(was);
+        r
+    }
 }
 
 pub struct Image {
@@ -236,6 +256,10 @@ impl ToolDef {
     /// May run longer than a client waits for an answer (analysis of whole clips); callers run it as a job.
     pub fn slow(&self) -> bool {
         matches!(self.name, "media_analyze" | "media_ingest" | "audio_measure" | "audio_process" | "audio_units" | "light_report" | "sound_library" | "media_sync" | "motion_track" | "multicam" | "stabilize" | "lens" | "mask" | "transcribe" | "assemble" | "recipe" | "qc" | "variant" | "media_search" | "privacy") || tools::slow(self.name)
+    }
+    /// The same of one call.
+    pub fn slow_with(&self, a: &Value) -> bool {
+        self.slow() || tools::slow_call(self.name, a)
     }
     /// It has an argument of that name.
     pub(crate) fn has(&self, arg: &str) -> bool {
@@ -311,9 +335,11 @@ impl App {
             may_connect: Default::default(),
             may_open: Default::default(),
             doors: Default::default(),
+            updates: Default::default(),
             control: Default::default(),
             hooks: Default::default(),
             scripts: Default::default(),
+            node: Default::default(),
             known: Default::default(),
             jobs_by: Default::default(),
             remote: RwLock::new(None),
@@ -336,6 +362,7 @@ impl App {
                 tools::vfx::came(&app, f)
             }
         }));
+        tools::photo_follow::hook_up(&app);
         // (those of the project that is open, and of every one that is opened)
         pn_engine::watched::follow_shots(&app.engine);
         app
@@ -442,8 +469,8 @@ impl App {
             windows::left_behind(&before, &draft).into_iter().chain(windows::held(&before, &draft)).chain(windows::fades(&before, &draft)).chain(windows::shortened(&before, &draft)).chain(tools::color::another_space(&before, &draft)).chain(unheard::told(&before, &draft)).chain(ducking::lost(&before, &draft)).for_each(value::warn);
             return Ok((r, info));
         }
-        // only a person's own repeated keys join into one step; every command of an agent or a script is a step of its own
-        let key = if pn_model::actor() == "person" { key } else { "" };
+        // only a person's own repeated keys join into one step; every command of an agent or a script is a step of its own (one that comes in parts is one step all the same)
+        let key = if pn_model::actor() == "person" || key.starts_with(tools::IN_PARTS) { key } else { "" };
         let mut info = json!({});
         let mut follow = None;
         // what plug-ins set in answer to an edit is part of it: of an agent's at once, outside of the lock of the history, of a person's right behind it
@@ -610,13 +637,17 @@ impl App {
     pub fn gesture_call(&self, ctx: &Ctx, tool: &str, args: Value) -> Result<Out> {
         let base = self.engine.doc.gesture_base().context("no gesture is open")?;
         let kept = tools::macros::recording().then(|| args.clone());
+        // (what an agent drags in the window is the agent's, as its call is: the step is noted here, where the draft is put in)
+        let agents = self.activity.behind(ctx.actor);
         let (o, p) = self.on_draft(&base, || self.call(ctx, tool, args))?;
         let was = self.engine.doc.snapshot();
         tools::openfx::editing(|| {
             pn_model::acting_as(ctx.actor, || {
-                self.engine.doc.gesture(|x| {
-                    *x = p;
-                    Ok(())
+                pn_model::by_ai::behind(&agents, || {
+                    self.engine.doc.gesture(|x| {
+                        *x = p;
+                        Ok(())
+                    })
                 })
             })
         })?;
@@ -774,6 +805,9 @@ impl App {
         std::iter::once(ctx.actor).chain(behind.iter().map(String::as_str)).try_for_each(|who| scopes::admit(self, t, &a, who))?;
         there::admit(self, t, &a, ctx.actor)?;
         let dry = DRY.get() || a.bool("dry_run") == Some(true);
+        if !dry {
+            rolling::admit(self, ctx, t.name, a.raw())?
+        }
         // (the window may send more than an operation needs)
         if ctx.actor.starts_with("agent:") || ctx.actor == "cli" {
             uses::check(t, &a)?
@@ -817,8 +851,15 @@ impl App {
         let needs = if inner { self.activity.within(self, ctx.actor, t.name, a.raw())? } else { Default::default() };
         let outer = DEPTH.replace(DEPTH.get() + 1) == 0;
         let _d = Scope(DRY.replace(dry), OVER_LOCKS.replace(matches!((t.name, a.op()), ("project", "restore") | ("project_settings", _) | ("track", _) | ("interchange", _) | ("lut", "relink"))), TOOL.replace(t.name));
-        // long work of agents is a line of the list of background work; whoever starts it, it goes at the pace of such work
-        let task = (outer && !dry && t.slow()).then(|| self.engine.background.begin(pace::Class::Analysis, t.title, ctx.actor == "person"));
+        // (photos that came in a moment ago are seen and written as they begin)
+        if outer && !dry && ctx.actor != "person" {
+            tools::photos_begun(self, ctx, t.name, &a)
+        }
+        // long work is a line of the list of background work. What a person waits for (pressed in the window) goes on at once, without rests, also when the
+        // Mac is warm: only what is played or recorded holds it, so that nothing of that drops. Work of agents and work behind what is shown (`nobody_waits`)
+        // goes at the pace of such work (pn_engine::background, its first lines)
+        let waited = ctx.actor == "person" && WAITED.get();
+        let task = (outer && !dry && t.slow_with(a.raw())).then(|| self.engine.background.begin(pace::Class::Analysis, t.title, ctx.actor == "person"));
         let progress = |f: f64, note: &str| {
             if let Some(k) = &task {
                 k.progress(f as f32, note)
@@ -828,7 +869,7 @@ impl App {
         // a copy of a camera card waits for nobody
         let paced = t.name != "media_ingest";
         let cancelled = || match &task {
-            Some(k) => (ctx.cancelled)() || k.cancelled() || (paced && !k.go_on(ctx.cancelled)),
+            Some(k) => (ctx.cancelled)() || k.cancelled() || (paced && !if waited { k.while_played(ctx.cancelled) } else { k.go_on(ctx.cancelled) }),
             None => (ctx.cancelled)(),
         };
         let own = Ctx { progress: &progress, cancelled: &cancelled, actor: ctx.actor };
@@ -849,11 +890,13 @@ impl App {
                 }
             }
             let fence = scopes::fences(self, std::iter::once(ctx.actor).chain(behind.iter().map(String::as_str)));
+            // (what an agent caused is the agent's, also by the window or a macro that it set up: I-11)
+            let agents_behind: Vec<String> = behind.iter().filter_map(|w| w.strip_prefix("agent:")).map(str::to_string).collect();
             let was = jobs_of(t).then(|| self.replacing());
             // and its files go where whoever asks for it may put some (`ground`)
             // (what is undone with a step writes none)
             let hand = if t.read_only || App::on_a_draft() { ground::now() } else { files::hand(self, ctx.actor, !behind.is_empty()) };
-            let r = pn_model::fence::within(fence, || pn_model::acting_as(ctx.actor, || ground::by(hand, || ground::of_agent(if ctx.actor.starts_with("agent:") || !behind.is_empty() { self.session } else { 0 }, || (t.run)(self, &own, &a)))));
+            let r = pn_model::fence::within(fence, || pn_model::acting_as(ctx.actor, || ground::by(hand, || ground::of_agent(if ctx.actor.starts_with("agent:") || !behind.is_empty() { self.session } else { 0 }, || pn_model::by_ai::behind(&agents_behind, || pn_model::by_ai::with(by_network::of(t.name, &a), || (t.run)(self, &own, &a)))))));
             if let (Some(was), Ok(_), Some(now)) = (&was, &r, was.is_some().then(|| self.replacing()).flatten()) {
                 tools::render_written(self, ctx, was.as_deref(), &now)
             }
@@ -921,8 +964,8 @@ impl App {
         let Some(t) = find(tool).filter(|_| ctx.actor.starts_with("agent:")) else { return Ok(()) };
         let args = if args.is_null() { json!({}) } else { args.clone() };
         match validate(t, args, ctx.actor).and_then(Args::new) {
-            // (what this version does not have is said by the call)
-            Ok(a) if doors::in_this_version(t.name, a.raw()).is_err() => Ok(()),
+            // (what this version does not have, and what would end a recording, is said by the call)
+            Ok(a) if doors::in_this_version(t.name, a.raw()).is_err() || rolling::admit(self, ctx, t.name, a.raw()).is_err() => Ok(()),
             Ok(a) => self.activity.admit(self, ctx, t, &a),
             Err(_) => Ok(()),
         }
@@ -1083,10 +1126,11 @@ fn reach(tool: &str, a: &Args) -> (bool, bool) {
         | ("color_manage", "register" | "unregister" | "keep")
         | ("render_preset", "save" | "update" | "remove" | "restore" | "export" | "import")
         | ("audio_record", "start" | "stop" | "cancel" | "allow")
-        | ("audio_process", "bounce" | "field_mix")
+        | ("audio_process", "bounce" | "field_mix" | "separate")
+        | ("audio_bus", "objects")
         | ("sound_library", "index" | "tag" | "forget" | "audition" | "stop")
         | ("lut", "import" | "export" | "convert" | "remove" | "restore")
-        | ("grade", "save" | "saved_remove" | "cdl_export")
+        | ("grade", "save" | "saved_remove" | "cdl_export" | "amf_export")
         | ("subtitle", "export_srt" | "export")
         | ("transcript", "allow" | "export")
         | ("audio_units", "window")
@@ -1094,11 +1138,12 @@ fn reach(tool: &str, a: &Args) -> (bool, bool) {
         | ("frame_save", _)
         | ("bin_file", "export")
         | ("diagnostics", "save")
-        | ("comp", "macro_save" | "template_save" | "export_camera")
+        | ("comp", "macro_save" | "template_save" | "export_camera" | "export_3d")
         | ("title", "template_save" | "template_import")
         | ("render", "start" | "cancel" | "pause" | "resume") => (false, false),
         // a profile of a lens is kept for every project; what it would be is told
-        ("lens", "save") => (true, false),
+        ("lens", "save") | ("model", "install" | "remove") => (true, false),
+        ("model", "write") => (false, false),
         ("sizing", "save" | "preset_remove") => (false, false),
         // the queue is the project's; what renders is stopped when it is meant
         ("render", "clear" | "remove") => (true, false),

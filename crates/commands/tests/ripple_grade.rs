@@ -169,7 +169,7 @@ fn the_last_change_is_found() {
     assert!(r.f(52, "exposure") == 0.5 && r.f(52, "tint") == 3.0, "{o}");
     assert_eq!(o["change"][0]["params"]["exposure"], json!({"was": 0, "is": 0.5}), "{o}");
     assert!(o["step"].as_str().is_some_and(|s| !s.is_empty()) && o["clips"] == json!(["clip:52"]) && o["mode"] == "exact", "{o}");
-    r.set(51, json!({"contrast": 1.3}));
+    r.set(51, json!({"contrast": 30}));
     // changes of other clips, of names and of places in the graph are none of its grade
     r.set(53, json!({"exposure": 2.0}));
     let n = r.grade(51).nodes[0].id;
@@ -182,7 +182,7 @@ fn the_last_change_is_found() {
     r.ripple("exact", &[55]);
     assert!(r.f(55, "contrast") == 1.3 && r.f(55, "exposure") == 0.0);
     // what was undone is no change
-    r.set(51, json!({"saturation": 0.4}));
+    r.set(51, json!({"saturation": -60}));
     r.undo();
     r.ripple("exact", &[54]);
     assert!(r.f(54, "contrast") == 1.3 && r.f(54, "saturation") == 1.0);
@@ -206,7 +206,7 @@ fn the_last_change_is_found() {
     r.set(54, json!({"temp": -3.0}));
     let o = r.ok("grade", json!({"op": "ripple", "clips": ["clip:53", "clip:55"]}));
     assert!(r.f(53, "tint") == 11.0 && r.f(53, "temp") == 7.0 && o["from"] == "clip:55", "{o}");
-    r.ok("param_set", json!({"targets": ["node:53/1", "node:55/1"], "values": {"contrast": 0.9}}));
+    r.ok("param_set", json!({"targets": ["node:53/1", "node:55/1"], "values": {"contrast": -10}}));
     let e = r.err("grade", json!({"op": "ripple", "clips": ["clip:53", "clip:55", "clip:54"]}));
     assert!(e.contains("of several of these clips (clip:53, clip:55)") && e.contains("from"), "{e}");
     let e = r.err("grade", json!({"op": "ripple", "clips": ["clip:53"], "mode": "append"}));
@@ -447,8 +447,8 @@ fn a_node_goes_behind_the_others() {
     r.ok("grade_node", json!({"op": "set", "node": node(n), "values": {"label": "Green"}}));
     r.ok("grade_node", json!({"op": "window_add", "node": node(n), "shape": "circle"}));
     r.ok("keyframe", json!({"op": "add", "target": node(n), "param": "hue", "at": 0.2, "value": 10.0}));
-    r.ok("param_set", json!({"target": node(m), "values": {"saturation": 0.5}}));
-    r.set(52, json!({"contrast": 1.5}));
+    r.ok("param_set", json!({"target": node(m), "values": {"saturation": -50}}));
+    r.set(52, json!({"contrast": 50}));
     let first = r.grade(52).nodes[0].id;
     // the named one
     let o = r.ok("grade", json!({"op": "ripple", "node": node(n), "clips": ["clip:52", "clip:53"], "mode": "append"}));

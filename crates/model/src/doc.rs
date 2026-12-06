@@ -50,7 +50,6 @@ impl Entry {
         self.actor == OTHERS
     }
     fn new(p: ProjectRef, label: &str, key: &str) -> Entry {
-        static SERIAL: AtomicU64 = AtomicU64::new(1);
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         Entry {
             p: Some(p),
@@ -67,6 +66,8 @@ impl Entry {
         }
     }
 }
+/// Serials and versions of entries.
+static SERIAL: AtomicU64 = AtomicU64::new(1);
 thread_local! { static ACTOR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
 /// Runs `f` with every edit made on this thread attributed to `who` ("person", "agent:claude-code", ...).
 pub fn acting_as<R>(who: &str, f: impl FnOnce() -> R) -> R {
@@ -632,6 +633,22 @@ impl Hist {
         }
         p
     }
+    /// The current state with what a move in the history did to it noted, as a step of whoever moved (`by_ai::note`): an agent that goes past the
+    /// steps of others, back or forth, changes the film as an edit would. Another version of the state; the same one where nothing is noted.
+    fn noted(&mut self, was: &Project) -> ProjectRef {
+        let p = self.cur().clone();
+        let mut x = (*p).clone();
+        if !crate::by_ai::note(was, &mut x) {
+            return p;
+        }
+        let x = Arc::new(x);
+        let more = unshared(&x, &p);
+        let e = &mut self.v[self.pos];
+        (e.p, e.away, e.stays, e.version, e.cost) = (Some(x.clone()), None, false, SERIAL.fetch_add(1, Ordering::Relaxed), e.cost + more);
+        self.held(more as isize);
+        self.mark();
+        x
+    }
     /// Takes the open gesture's entry back, as if it had never started.
     fn revert(&mut self, d: Drag) {
         if !d.pushed {
@@ -691,6 +708,7 @@ fn make_room(hist: &Mutex<Hist>, past: &Arc<Past>, alone: bool, most: usize, go:
     }
 }
 type Listener = Arc<dyn Fn(&ProjectRef, u64) + Send + Sync>;
+type KeptTold = Box<dyn Fn(Option<&str>) + Send + Sync>;
 pub struct Document {
     cur: ArcSwap<Project>,
     rev: AtomicU64,
@@ -717,6 +735,7 @@ pub struct Document {
     pub(crate) keeping: Mutex<()>,
     /// Why what is not in the file cannot be kept elsewhere either; `true` = nobody has been told.
     unkept: Mutex<Option<(String, bool)>>,
+    kept_told: std::sync::OnceLock<KeptTold>,
     /// What the last save has put apart.
     apart: Mutex<Option<PathBuf>>,
     looker: std::sync::OnceLock<Arc<dyn Looker>>,
@@ -853,7 +872,9 @@ fn unshared(a: &Project, b: &Project) -> usize {
         if !b.media.get(id).is_some_and(|o| Arc::ptr_eq(o, m)) {
             n += size_of::<MediaItem>() + 512;
             let old = |t: &Arc<crate::Transcript>| b.media.get(id).is_some_and(|o| o.transcripts.iter().any(|x| Arc::ptr_eq(x, t)));
-            n += m.transcripts.iter().filter(|t| !old(t)).map(|t| t.words.len() * (size_of::<crate::Word>() + 16)).sum::<usize>()
+            n += m.transcripts.iter().filter(|t| !old(t)).map(|t| t.words.len() * (size_of::<crate::Word>() + 16)).sum::<usize>();
+            let old = |s: &Arc<crate::seen::Seen>| b.media.get(id).is_some_and(|o| o.seen.iter().any(|x| Arc::ptr_eq(x, s)));
+            n += m.seen.iter().filter(|s| !old(s)).map(|s| s.sights.len() * (size_of::<crate::seen::Sight>() + 64)).sum::<usize>()
         }
     }
     n
@@ -1048,6 +1069,7 @@ impl Document {
             other: AtomicBool::new(false),
             keeping: Mutex::new(()),
             unkept: Mutex::new(None),
+            kept_told: Default::default(),
             apart: Mutex::new(None),
             looker: Default::default(),
             looking: Default::default(),
@@ -1190,6 +1212,7 @@ impl Document {
             crate::linked::spread(&base, &mut draft);
             crate::edit::spread(&base, &mut draft);
             crate::own_spaces::settle(&mut draft);
+            crate::by_ai::note(&base, &mut draft);
             h.file.stamp_edit(&base, &mut draft);
             h.finish(&base, &mut draft, &start, false);
             if !differs(&draft, &base) {
@@ -1237,7 +1260,8 @@ impl Document {
             let mut h = self.hist.lock();
             ensure!(h.drag.is_none(), "something is being dragged");
             let base = h.cur().clone();
-            ensure!(base.sequences.contains_key(&seq), "timeline:{seq} is not in this project");
+            // (0: none, as on the pages of film where there is none yet)
+            ensure!(seq == 0 || base.sequences.contains_key(&seq), "timeline:{seq} is not in this project");
             if base.active_sequence == seq {
                 return Ok(());
             }
@@ -1269,6 +1293,7 @@ impl Document {
             let mut draft = (*base).clone();
             let start = h.start(&base, &mut draft);
             f(&mut draft)?;
+            crate::by_ai::note(&base, &mut draft);
             h.file.stamp_edit(&base, &mut draft);
             h.finish(&base, &mut draft, &start, false);
             if !differs(&draft, &base) {
@@ -1290,6 +1315,23 @@ impl Document {
         };
         self.notify(&p, rev);
         Ok(true)
+    }
+    /// The newest step becomes part of the one before it, whose serial is `into` (what was done at once with what came): one undo entry, with the name, the
+    /// time and whose it is of that one. `false`: the steps are not so (another one came between, something was undone, a gesture is open), nothing is done.
+    pub fn fold_into(&self, into: u64) -> bool {
+        let mut h = self.hist.lock();
+        let n = h.v.len();
+        if h.drag.is_some() || n < 3 || h.pos + 1 != n || h.v[n - 2].serial != into || h.v[n - 1].p.is_none() || h.v[n - 1].barrier() || h.v[n - 2].barrier() {
+            return false;
+        }
+        let top = h.part(n - 1).remove(0);
+        h.pos = n - 2;
+        let below = &h.v[n - 2];
+        let e = Entry { label: below.label.clone(), key: String::new(), when: below.when, at: below.at, actor: below.actor.clone(), ..top };
+        h.replace(e);
+        drop(h);
+        self.session_changed();
+        true
     }
     /// What others have locked stays as it is.
     fn guarded(&self, h: &Hist, before: &Project, after: &Project) -> Result<()> {
@@ -1330,6 +1372,7 @@ impl Document {
             crate::linked::spread(&base, &mut draft);
             crate::edit::spread(&base, &mut draft);
             crate::own_spaces::settle(&mut draft);
+            crate::by_ai::note(&base, &mut draft);
             h.file.stamp_edit(&base, &mut draft);
             h.finish(&base, &mut draft, &start, again);
             let errs = crate::validate::validate_edit(&base, &draft);
@@ -1444,13 +1487,20 @@ impl Document {
                 let (a, b) = (h.cur().clone(), h.v[n].p.clone().context("the state")?);
                 self.guarded(&h, &a, &b)?
             }
+            // (the steps that are gone past are whose)
+            let (a, b) = if n < from { (n + 1, from) } else { (from + 1, n) };
+            let others = actor().starts_with("agent:") && h.v[a..=b].iter().any(|e| e.actor != actor()) || crate::by_ai::behind_some();
+            let was = h.cur().clone();
             let (p, rev) = life::commit(|| {
                 h.touched(&actor());
                 h.pos = n;
                 h.v[n].key.clear();
                 // undo during a drag ends the drag
                 h.drag = None;
-                let p = h.restamp();
+                let mut p = h.restamp();
+                if others {
+                    p = h.noted(&was)
+                }
                 h.mark();
                 self.cur.store(p.clone());
                 (p, self.bump())
@@ -2489,6 +2539,10 @@ impl Document {
         let (why, new) = u.as_mut()?;
         std::mem::take(new).then(|| why.clone())
     }
+    /// The file in which this opening keeps what is not saved, if anything is.
+    pub fn kept_at(&self) -> Option<PathBuf> {
+        self.hist.lock().file.own.clone().filter(|f| f.is_file())
+    }
     /// The same for whoever wants to know now.
     pub fn unkept(&self) -> Option<String> {
         self.unkept.lock().as_ref().map(|u| u.0.clone())
@@ -2496,14 +2550,23 @@ impl Document {
     /// True when it is news.
     pub(crate) fn set_unkept(&self, why: Option<String>) -> bool {
         let mut u = self.unkept.lock();
-        match why {
-            Some(w) if u.as_ref().is_none_or(|u| u.0 != w) => {
-                *u = Some((w, true));
+        let news = match &why {
+            Some(w) if u.as_ref().is_none_or(|u| u.0 != *w) => {
+                *u = Some((w.clone(), true));
                 true
             }
             Some(_) => false,
             None => u.take().is_some(),
+        };
+        drop(u);
+        if news && let Some(f) = self.kept_told.get() {
+            f(why.as_deref())
         }
+        news
+    }
+    /// `f` is told when what is not in the file cannot be kept elsewhere, and why, and when it can again.
+    pub fn on_kept(&self, f: impl Fn(Option<&str>) + Send + Sync + 'static) {
+        let _ = self.kept_told.set(Box::new(f));
     }
     /// Listeners run on the editing thread after commit, outside the lock.
     pub fn listen(&self, f: impl Fn(&ProjectRef, u64) + Send + Sync + 'static) -> u64 {
