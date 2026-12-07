@@ -33,13 +33,14 @@ pub struct Limits {
     folders: Vec<PathBuf>,
 }
 impl Limits {
-    /// `scopes`: "cursor: read, edit; *: read" (a program by its name, * every other one; without a name everybody; all, none). `folders`: one in a line.
+    /// `scopes`: one program in a line, "cursor: read, edit" (by its name; * every other one; without a name everybody; all, none). Also one after the other with
+    /// a ; between them, as they are typed (`entries`). `folders`: one in a line.
     pub fn parse(scopes: &str, folders: &str) -> Result<Limits> {
         let mut by: Vec<(String, BTreeSet<Scope>)> = vec![];
-        for part in scopes.split([';', '\n']).map(str::trim).filter(|p| !p.is_empty()) {
-            let (who, what) = part.split_once(':').unwrap_or(("*", part));
+        for part in entries(scopes) {
+            let (who, what) = part.split_once(':').unwrap_or(("*", &part));
             let mut set = BTreeSet::new();
-            for w in what.split([',', ' ']).map(str::trim).filter(|w| !w.is_empty()) {
+            for w in words(what) {
                 match w {
                     "all" => set.extend(ALL),
                     "none" => {}
@@ -47,8 +48,8 @@ impl Limits {
                 }
             }
             ensure!(!what.trim().is_empty(), "'{part}' names no scope; none says that a program may do nothing");
-            // (as its calls have it: `doors::agent_name`)
-            by.push((plain::name(&who.replace('+', " "), 200).to_lowercase(), set));
+            // (exactly as Pounce names it: `doors::written_name`)
+            by.push((crate::doors::written_name(who), set));
         }
         let mut dirs = vec![];
         for f in folders.split(['\n', ';']).map(str::trim).filter(|f| !f.is_empty()) {
@@ -62,7 +63,7 @@ impl Limits {
     }
     /// The scopes of a client; None: every one.
     pub fn of(&self, client: &str) -> Option<&BTreeSet<Scope>> {
-        let c = client.to_lowercase();
+        let c = crate::doors::written_name(client);
         let hit = |n: &str| self.by.iter().find(|b| b.0 == n).map(|b| &b.1);
         hit(&c).or_else(|| hit("*"))
     }
@@ -82,6 +83,39 @@ impl Limits {
         f.dedup();
         (s, f)
     }
+}
+fn words(what: &str) -> impl Iterator<Item = &str> {
+    what.split([',', ' ']).map(str::trim).filter(|w| !w.is_empty())
+}
+/// What is said of each program, one by one. A ; ends what is said of one only where that is whole (its name, and scopes): the name of a panel may have one in it.
+fn entries(text: &str) -> Vec<String> {
+    let scope = |w: &str| matches!(w, "all" | "none") || ALL.iter().any(|s| s.id() == w);
+    let whole = |p: &str| words(p.split_once(':').map_or(p, |x| x.1)).all(scope) && words(p.split_once(':').map_or(p, |x| x.1)).next().is_some();
+    let mut out = vec![];
+    for line in text.split('\n') {
+        let mut at: Option<usize> = None;
+        let mut from = 0;
+        for (i, _) in line.match_indices(';').chain([(line.len(), "")]) {
+            let part = line[from..i].trim();
+            if part.is_empty() || whole(part) {
+                out.extend((!part.is_empty()).then(|| part.to_string()));
+                (from, at) = (i + 1, None)
+            } else {
+                at.get_or_insert(i);
+            }
+        }
+        // (what is not whole is said as it is, up to its first ;)
+        if let Some(i) = at {
+            out.push(line[from..i].trim().to_string());
+            out.extend(entries(line.get(i + 1..).unwrap_or("")))
+        }
+    }
+    out
+}
+/// The setting as it is kept: one program in a line, so that no name is cut out of a text again. None: it is so already.
+pub fn in_lines(text: &str) -> Option<String> {
+    let t = entries(text).join("\n");
+    (t != text).then_some(t)
 }
 /// Words of operations that take something away.
 const AWAY: &[&str] = &["delete", "remove", "trash", "clear", "forget", "unregister", "empty", "lift", "extract", "cut"];
@@ -151,7 +185,7 @@ pub fn needed(app: &App, tool: &str, args: &Value) -> BTreeMap<Scope, String> {
         }
         // (a file of its own, also when it is only tried)
         ("script", "client") => [Edit, Files].into_iter().for_each(put),
-        ("script", "examples" | "intents" | "stop") | ("device", "discover" | "learn") => put(Read),
+        ("script", "examples" | "intents" | "stop") | ("device", "discover" | "learn" | "console") | ("capture", "tape_out") => put(Read),
         // what the steps of a workflow are is seen when they run: each is a call of its own
         ("ui_control", "state" | "menu") => put(Read),
         // the hand of an agent in the window can do whatever a person can
@@ -193,31 +227,144 @@ pub fn nobody_knows(e: &str) -> bool {
 /// Who decides about limits.
 const WHOSE: &str = "The person decides about that (Settings > Agent; without a window pounce mcp --scopes and --folders). Nothing was done";
 const GUEST: &str = "A device of another machine sees what belongs to the project, unless it was paired to write files (Settings > Remote agents). Nothing was done";
-/// Words of tools and operations that read what the person keeps for every project, not what belongs to one: saved looks (`grade op=saved`), presets
-/// of nodes, renders, photo exports, ingests, sizes, projects, settings and plug-ins (`… op=presets`, `preset_list`, `export_presets`, `ingest_presets`,
-/// `render_preset`), templates of titles and projects (`template_list`, `project_template`), macros of compositions (`macro_list`), the libraries of
-/// projects. One word of the tool's or the operation's name is enough, so a library that is added under such a name is the person's from the beginning.
-const LIBRARY: &[&str] = &["saved", "preset", "presets", "template", "templates", "library", "macro", "macros", "recipe", "recipes", "favourite", "favourites"];
-/// What a call tells of this Mac and of the person rather than of the project: their other projects, settings, hooks, scripts, macros and recipes, devices and
-/// pairings, other programs, what agents were told, the window. A device of another machine that may only look sees what belongs to the project (`GUEST`), and
-/// none of this, whatever it is wrapped in (judged-eb44a8e0e-j 13). The name of what it reads, or None.
-pub(crate) fn of_this_mac(tool: &str, args: &Value) -> Option<String> {
-    let a = rights::as_read(tool, args)?;
+/// What a device of another machine that was not given files (a guest) may know and do: tools, and their operations, that tell of the open project and change it.
+/// **Everything else is refused**, whatever it is called, a command that is added too: until somebody has thought about it and put it here. What a call needs
+/// besides (`needed`) and which files it may name (`fence`) is asked for as of every agent. Not here: the person's other projects, settings, hooks, devices and
+/// pairings; what they keep for every project (looks, presets, templates, LUTs, sounds, fonts, voices, networks, keywords, macros); the disks, the cache, the work and
+/// the parts of this Mac; what agents were told. (What such a device makes itself, a macro or a script, it may make; it is held to what it may do when it runs.)
+pub const GUESTS: &[(&str, &str)] = &[
+    // the project
+    ("app_info", ""),
+    ("schema_get", ""),
+    ("help", "topics get search"),
+    ("project_get", ""),
+    ("project", "validate versions save autosave revert restore"),
+    ("project_settings", "get set"),
+    ("project_check", "report repair"),
+    ("history", "list undo redo jump revert"),
+    ("snapshot", "add list restore compare set remove"),
+    ("timeline_backup", "keep list restore"),
+    ("diff", "compare apply"),
+    ("collab", "list changes follow lease release lock unlock refresh say"),
+    ("review", "add reply resolve set remove list to_markers from_markers"),
+    ("variables", "list expand set rename titles fields"),
+    // timelines
+    ("timeline", "create from_media activate rename duplicate delete set_range clear_range settings cleanup merge guides"),
+    ("timeline_get", ""),
+    ("timeline_index", "events markers find"),
+    ("timeline_compare", ""),
+    ("timeline_build", "media handles"),
+    ("select", ""),
+    ("place", ""),
+    ("edit", "split delete ripple_delete lift extract move copy duplicate paste cut join enable disable link unlink rename label close_gap close_all_gaps insert_gap swap freeze nudge paste_attributes remove_attributes set split_layers align_frame distribute_frame connect"),
+    ("trim", "resize ripple roll slip slide to_playhead extend set_source dynamic"),
+    ("track", "add remove move set duplicate target folder"),
+    ("marker", "add set remove list next prev chapters annotate"),
+    ("speed", "set fit ramp points curve stretch smooth freeze reset quality"),
+    ("compound", "create decompose multicam switch split"),
+    ("multicam", "create auto_group info set add_angle remove_angle resync switch auto_switch audio grade flatten join split_gaps from_timeline originals use_originals"),
+    ("gap", "list trim set close fill copy cut paste"),
+    ("duration", "set get"),
+    ("fade", "set batch to_playhead clear get"),
+    ("flag", "add remove set clear list"),
+    ("nudge", "clips cuts sound frames"),
+    ("pan_zoom", "set swap clear get"),
+    ("crop", "set aspect reset get"),
+    ("match_frame", "source timeline elsewhere uses"),
+    ("replace", "clip media"),
+    ("take", "add select next previous rate remove finalise list"),
+    ("transition", "set add toggle replace copy remove find check add_all"),
+    ("variant", "create list update detach"),
+    ("assemble", "shots music montage rough_cut highlights plan apply judge"),
+    ("report", "lists"),
+    // media
+    ("media_get", ""),
+    ("media_import", ""),
+    ("media_browse", "list info"),
+    ("media_set", "set mark transform trash restore trash_empty remove duplicate order bin_create bin_set bin_rename bin_remove bin_move bin_auto"),
+    ("media_relink", "list"),
+    ("media_usage", "list unused duplicates remove unite"),
+    ("media_subclip", "create set lift"),
+    ("media_sync", "find attach nudge detach list align angles"),
+    ("media_table", "columns rows set fields define undefine"),
+    ("media_text", "list cues subtitles markers"),
+    ("media_analyze", "scene_cuts shots split_at_cuts subclips quality best_frames shot_type faces ocr slate objects look takes reframe palette sound ltc"),
+    ("media_search", ""),
+    ("media_proxy", "status"),
+    ("media_transcode", "status"),
+    ("keywords", "apply rate"),
+    ("conform", "report lock conflicts compare"),
+    ("vfx", "name list"),
+    ("interchange", "formats"),
+    ("photo", "album list get group auto tone point edit mask repair tag paste reset duplicate merge denoise enlarge sharpest join leave proof"),
+    // pictures
+    ("param_get", ""),
+    ("param_set", ""),
+    ("keyframe", "add remove clear list move ease loop smooth edit scale reverse sheet separate join auto record policy expression modifier measure"),
+    ("link", "help list check set remove"),
+    ("fx", "add remove enable disable reorder move copy reset list clear pip collage measure sample stamp dead_pixels repair"),
+    ("title", "add set get style ruby replace check fit animations watermark burnin from_csv from_clips data data_update data_release slots override words"),
+    ("subtitle", "add add_many set list style clear split merge shift snap words clip_style pair unpair link unlink convert check fix spell language replace"),
+    ("transcript", "get set search speaker delete move place fillers pauses assemble align_script"),
+    ("generator", "list add"),
+    ("mask", "object wipe paint paint_clear make list remove add set delete place get"),
+    ("motion_track", "run point planar clear features frame_mode node attach surface camera"),
+    ("stabilize", "analyze set remove get reframe"),
+    ("lens", "analyze apply"),
+    ("privacy", "find apply check list remove"),
+    ("immersive", "view viewer reframe turn place off stereo align pair patch get"),
+    ("comp", "kinds list get create effect unique reset delete add write remove connect disconnect insert set move group ungroup publish unpublish copy paste duplicate shape_add shape_set shape_remove curve publish_set annotate instance independent version_add version_choose version_remove cache check passes crypto pick calibrate variants"),
+    ("color_manage", "get set input input_lut rule_set rule_remove cameras ocio trim hdr10plus hdrvivid"),
+    ("lut", "apply look clear missing"),
+    ("grade", "get set_curve copy apply reset enable disable look cdl_set auto warp pick ripple pick_white pick_grey pick_black match chart pipeline trace"),
+    ("grade_node", "add remove connect disconnect insert extract swap set move copy paste duplicate copy_to swap_channels window_add window_set window_remove window_duplicate window_convert share unlink lock rename uses matte alpha_out compound decompose layer"),
+    ("grade_version", "add list select remove rename move share unshare default"),
+    ("grade_group", "add remove list rename grade split collapse"),
+    ("still", "grab list apply remove set"),
+    ("sizing", "get reset"),
+    ("frame_get", "frame grid before_after contact_sheet media clip pixel"),
+    ("frame_compare", ""),
+    ("frame_sheet", "compare lightbox"),
+    ("scope_read", ""),
+    ("qc", "visual scan flash verify pace spelling"),
+    ("playback", "range around again loop bypass scrub stop state get set draw_again"),
+    // sound
+    ("audio_measure", "loudness clips spectrum spectrogram phase silence picture excerpt state"),
+    ("audio_process", "normalize remove_silence bounce type_preset auto_mix fit_music beats learn_noise renew checkerboard match zero_crossing repair_samples field_mix separate"),
+    ("audio_bus", "list add remove set move route send send_remove group group_remove coalesce link unlink objects"),
+    ("audio_automation", "list mode write draw clear follow"),
+    // films
+    ("render", "add patch set start pause resume cancel remove move duplicate check validate clear"),
+    ("render_in_place", "start status revert"),
+    ("job", "get wait"),
+    ("deliver", "credentials"),
+    // what it makes itself
+    ("macro", "record stop cancel set run rename remove"),
+    ("script", "run save stop examples intents intent"),
+    ("recipe", "save start next stop"),
+    ("device", "osc_map midi_map hid_map"),
+];
+/// Of tools without operations: what they tell that a guest may know, by this argument.
+const GUESTS_ASK: &[(&str, &str, &[&str])] = &[
+    ("app_info", "topic", &["overview", "server", "workflow", "time", "selectors"]),
+    ("schema_get", "kind", &["tools", "tool", "coverage", "params", "effect", "effects", "transition", "transitions", "generator", "generators", "errors"]),
+];
+/// What of a call a guest may not know or do (`GUESTS`), whatever it is wrapped in: its name. None: it may.
+pub(crate) fn not_for_guests(tool: &str, args: &Value) -> Option<String> {
+    let name = |op: &str| if op.is_empty() { tool.to_string() } else { format!("{tool} op={op}") };
+    let inside = |t: &Value, a: &Value| not_for_guests(t.as_str().unwrap_or(""), a);
+    match tool {
+        // (a command of the interface is none of theirs)
+        "command_run" => return if args["id"].as_str().is_some_and(|i| find(i).is_some()) { inside(&args["id"], &args["args"]) } else { Some(name("")) },
+        "batch" => return args["ops"].as_array().into_iter().flatten().find_map(|o| inside(&o["tool"], &o["args"])),
+        _ => {}
+    }
+    // (as the call is read; one that cannot be read is judged as it stands)
+    let a = rights::as_read(tool, args).unwrap_or_else(|| args.clone());
     let op = a["op"].as_str().unwrap_or("");
-    let mac = match (tool, op) {
-        ("command_run", _) => return find(a["id"].as_str().unwrap_or("")).and_then(|_| of_this_mac(a["id"].as_str().unwrap_or(""), &a["args"])),
-        ("batch", _) => return a["ops"].as_array().into_iter().flatten().find_map(|o| of_this_mac(o["tool"].as_str().unwrap_or(""), &o["args"])),
-        ("project", "recent" | "opened") => true,
-        ("script", "examples" | "intents") => false,
-        ("hook" | "script" | "macro" | "recipe" | "prefs" | "remote" | "assistants" | "diagnostics" | "project_manager" | "ui_snapshot" | "ui_control" | "device" | "shared_bin" | "tasks", _) => true,
-        // the person's own presets, LUTs and sounds, and the disks of this Mac (judged-095ae249f-t 9, 10)
-        ("library" | "lut" | "sound_library", _) | ("media_browse", "luts" | "volumes") => true,
-        // and their other libraries, whatever tool keeps them (judged-849e6994b-w 8): what a tool or an operation of saved looks, presets, templates,
-        // macros, recipes or favourites reads, and the profiles of lenses
-        ("lens", "list") => true,
-        _ => [tool, op].iter().any(|n| n.split('_').any(|w| LIBRARY.contains(&w))),
-    };
-    mac.then(|| if op.is_empty() { tool.to_string() } else { format!("{tool} op={op}") })
+    let may = GUESTS.iter().any(|(t, ops)| *t == tool && if ops.is_empty() { find(tool).is_some_and(|t| t.ops.is_empty()) } else { ops.split(' ').any(|o| o == op) });
+    let asks = GUESTS_ASK.iter().find(|x| x.0 == tool).is_none_or(|(_, k, may)| a[*k].as_str().is_none_or(|v| may.contains(&v)));
+    (!may || !asks).then(|| name(op))
 }
 /// Where the project lies, and its media.
 fn of_project(p: &Project) -> Vec<PathBuf> {
@@ -283,8 +430,7 @@ pub(crate) fn admit(app: &App, t: &ToolDef, a: &Args, actor: &str) -> Result<()>
     }
     // (a device that may write files is no guest: `fence`. What it makes or changes is held to its scopes and rights, as that of every agent)
     if crate::remote::limit(app, client).is_some_and(|s| !s.contains(&Files))
-        && let Some(w) = of_this_mac(t.name, a.raw())
-        && needed(app, t.name, a.raw()).keys().all(|s| *s == Read)
+        && let Some(w) = not_for_guests(t.name, a.raw())
     {
         bail!("not allowed: {w} tells of this Mac and the person, not of the project. {GUEST}")
     }
@@ -323,12 +469,12 @@ pub(crate) fn forgotten(app: &App, client: &str) -> Result<()> {
     let Some(h) = app.prefs.read().clone() else { return Ok(()) };
     let list = h.list()?;
     let Some(t) = list.iter().find(|x| x["id"] == "agent_scopes").and_then(|x| x["value"].as_str()) else { return Ok(()) };
-    let its = |p: &&str| p.split_once(':').is_some_and(|(who, _)| who.trim().to_lowercase() == client.to_lowercase());
-    let parts: Vec<&str> = t.split([';', '\n']).map(str::trim).filter(|p| !p.is_empty()).collect();
-    if !parts.iter().any(|p| its(&p)) {
+    let its = |p: &String| p.split_once(':').is_some_and(|(who, _)| crate::doors::written_name(who) == crate::doors::written_name(client));
+    let parts = entries(t);
+    if !parts.iter().any(its) {
         return Ok(());
     }
-    let left = parts.into_iter().filter(|p| !its(p)).collect::<Vec<_>>().join("; ");
+    let left = parts.into_iter().filter(|p| !its(p)).collect::<Vec<_>>().join("\n");
     h.set(&[("agent_scopes".to_string(), json!(left))].into_iter().collect())
 }
 impl App {
@@ -341,5 +487,38 @@ impl App {
     pub fn limit_session(&self, scopes: &str, folders: &str) -> Result<()> {
         *self.session_limits.write() = Limits::parse(scopes, folders)?;
         Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The list names what there is, each once; and whatever is not on it, a tool or an operation that is added among them, is not for guests.
+    #[test]
+    fn guests_have_what_is_on_their_list_and_nothing_else() {
+        let mut seen = BTreeSet::new();
+        for (t, ops) in GUESTS {
+            assert!(seen.insert(*t), "{t} is there twice");
+            let d = find(t).unwrap_or_else(|| panic!("{t}: there is no such tool"));
+            assert_eq!(ops.is_empty(), d.ops.is_empty(), "{t}");
+            ops.split(' ').filter(|o| !o.is_empty()).for_each(|o| assert!(d.ops.contains(&o), "{t} has no {o}"));
+        }
+        let (mut yes, mut no) = (0, vec![]);
+        for t in tools::all().iter().filter(|t| !["batch", "command_run"].contains(&t.name)) {
+            for op in t.ops.iter().copied().chain(t.ops.is_empty().then_some("")) {
+                let a = if op.is_empty() { json!({}) } else { json!({"op": op}) };
+                let on = GUESTS.iter().any(|(n, l)| *n == t.name && (l.is_empty() || l.split(' ').any(|o| o == op)));
+                for (tool, a) in [(t.name, a.clone()), ("batch", json!({"ops": [{"tool": "timeline_get", "args": {}}, {"tool": t.name, "args": a}]})), ("command_run", json!({"id": t.name, "args": a}))] {
+                    assert_eq!(not_for_guests(tool, &a).is_none(), on, "{tool} {a}");
+                }
+                if on { yes += 1 } else { no.push(format!("{} {op}", t.name)) }
+            }
+        }
+        assert!(yes > 300 && no.len() > 250, "{yes} {}", no.len());
+        for x in ["cache list", "audio_record devices", "capture devices", "project recover", "project opened", "project recent", "audio_process voices", "photo export_presets", "model list", "keywords list", "lut list", "device list", "prefs get"] {
+            assert!(no.iter().any(|n| n == x), "{x} is for guests");
+        }
+        for (t, a) in [("no_such_tool", json!({"op": "list"})), ("timeline", json!({"op": "no_such_op"})), ("app_info", json!({"topic": "fonts"})), ("app_info", json!({"topic": "something new"})), ("schema_get", json!({"kind": "spaces"})), ("command_run", json!({"id": "project.open"}))] {
+            assert!(not_for_guests(t, &a).is_some(), "{t} {a}");
+        }
     }
 }

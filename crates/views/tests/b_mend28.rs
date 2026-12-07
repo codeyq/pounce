@@ -444,7 +444,7 @@ impl pn_commands::remote::RemoteHost for Pads {
 fn a_name_is_not_a_device() {
     let mut r = Rig::new();
     let pads = Arc::new(Pads::default());
-    let pair = |id: &str| *pads.0.lock().unwrap() = vec![pn_commands::remote::Paired { id: id.into(), name: "remote Pad".into(), scopes: vec!["read".into(), "edit".into()], ..Default::default() }];
+    let pair = |id: &str| *pads.0.lock().unwrap() = vec![pn_commands::remote::Paired { id: id.into(), name: "remote Pad".into(), scopes: vec!["read".into(), "edit".into(), "files".into()], ..Default::default() }];
     pair("1");
     r.sh.s.app.set_remote(Some(pads.clone()));
     r.sh.s.app.engine.sound.set_silent();

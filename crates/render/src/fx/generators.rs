@@ -15,6 +15,9 @@ pub(crate) fn generator(cmd: &mut Cmd, env: &Env, l: &Layer, info: &mut RenderIn
         },
         false => None,
     };
+    if l.clip.generator.starts_with(pn_model::plugins::OGRAF) {
+        return html::generated(c, l, info);
+    }
     if l.clip.generator.starts_with(pn_model::plugins::OFX) {
         return match ofx::generated(c, l, info) {
             Some(t) => Ok(t),

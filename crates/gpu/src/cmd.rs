@@ -436,7 +436,8 @@ impl Cmd {
             // SAFETY: Metal passes a valid command buffer to its completion handler.
             let cb = unsafe { cb.as_ref() };
             if let Some(e) = cb.error() {
-                loge!("gpu", "a part of a command failed: {}", e.localizedDescription())
+                let name = cb.label().map(|l| l.to_string()).unwrap_or_default();
+                loge!("gpu", "a part of a command failed: {} ('{name}')", e.localizedDescription())
             }
             BUSY_US.fetch_add((ms(cb) * 1e3).max(0.0) as u64, Ordering::Relaxed);
         });
@@ -475,7 +476,9 @@ impl Cmd {
             }
             if !ok {
                 let why = cb.error().map(|e| e.localizedDescription().to_string());
-                loge!("gpu", "command buffer failed: {}", why.unwrap_or_else(|| "what it draws with failed".into()))
+                // (which work it was: a GPU that hangs takes that of every program with it, and says nothing more)
+                let name = cb.label().map(|l| l.to_string()).unwrap_or_default();
+                loge!("gpu", "command buffer failed: {} ('{name}')", why.unwrap_or_else(|| "what it draws with failed".into()))
             }
             if let Some(Payload(mut k, done, _turn)) = payload.lock().take() {
                 // callbacks may finish the pictures

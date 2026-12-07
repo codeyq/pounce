@@ -11,6 +11,21 @@ pub(super) fn tools() -> Vec<ToolDef> {
         run,
     }.into()]
 }
+/// A render preset of one's own that a call takes: what it makes of it is also of the agents who made it (`makers::library_used`).
+pub(super) fn used(id: &str) {
+    if let Some(p) = own::get(id) {
+        crate::makers::library_used("Render Presets", &crate::makers::entry(&p.params))
+    }
+}
+/// Kept by whoever calls, with the agents of the job that it was made of.
+fn kept(app: &App, a: &Args, p: own::UserPreset) -> own::UserPreset {
+    let job = a.get("job").and_then(render::job_id).unwrap_or(0);
+    let p0 = app.project();
+    let j = if job == 0 { Some(&p0.draft) } else { p0.queue.iter().find(|j| j.id == job) };
+    let of = j.map(|j| crate::makers::agents_of(&j.by_ai, &pn_model::by_ai::KINDS)).unwrap_or_default();
+    crate::makers::library_kept("Render Presets", &crate::makers::entry(&p.params), &of);
+    p
+}
 fn shown(p: &own::UserPreset) -> Value {
     let mut o = json!({"id": p.id, "name": p.name, "group": "user", "extension": jobs::extension(&p.params)});
     for (k, v) in [("icon", &p.icon), ("note", &p.note), ("only", &p.only)] {
@@ -66,13 +81,13 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         "save" => {
             let v = params(app, a, None)?;
-            shown(&own::save_of(a.need("name")?, &v, a.str("icon").unwrap_or(""), a.str("note").unwrap_or(""), a.bool("replace") == Some(true), a.str("only").unwrap_or(""))?)
+            shown(&kept(app, a, own::save_of(a.need("name")?, &v, a.str("icon").unwrap_or(""), a.str("note").unwrap_or(""), a.bool("replace") == Some(true), a.str("only").unwrap_or(""))?))
         }
         "update" => {
             let i = id()?;
             let had = own::get(i).map(|p| p.params);
             let v = if a.get("job").is_some() || a.get("values").is_some() { Some(params(app, a, had)?) } else { None };
-            shown(&own::update(i, a.str("name"), a.str("icon"), a.str("note"), v.as_ref())?)
+            shown(&kept(app, a, own::update(i, a.str("name"), a.str("icon"), a.str("note"), v.as_ref())?))
         }
         "remove" => json!({"removed": id()?, "kept_in": own::remove(id()?)?}),
         "restore" => shown(&own::restore(id()?)?),
@@ -99,9 +114,10 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             }
             json!({"files": made})
         }
-        "import" => shown(&own::import(&abs_path(a.need("path")?))?),
+        "import" => shown(&kept(app, a, own::import(&abs_path(a.need("path")?))?)),
         _ => {
             let i = id()?.to_string();
+            used(&i);
             let job = a.get("job").map(|v| render::job_id(v).with_context(|| format!("cannot read {v} as a job"))).transpose()?.unwrap_or(0);
             let (r, info) = app.mutate(a, "Render job", |p| {
                 jobs::apply_preset(render::find_job(p, job)?, &i)?;

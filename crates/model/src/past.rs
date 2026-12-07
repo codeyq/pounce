@@ -358,7 +358,7 @@ fn moved(a: &Clip, b: &Clip) -> bool {
     }
     same!(by_ai id dur src_in link role kind media sequence comp runs stream conform_lock input burn others angle connected angle_grade grade_off takes take name enabled off_with label flags note speed reverse
         freeze preserve_pitch retime flow remap key_origin video fx shared group by_frame trims gen_params generator stabilization audio afx channel_mode channel_order fade_in
-        fade_out fade_in_part fade_out_part life head tail keys_go keys_from markers data words)
+        fade_out fade_in_part fade_out_part life head tail keys_go keys_from markers data words hdrs_beside)
 }
 fn stand_by(l: &mut VecDeque<Near>, n: Near) {
     l.push_back(n);

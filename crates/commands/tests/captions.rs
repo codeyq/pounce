@@ -589,7 +589,7 @@ fn captions_snap_to_what_is_said() {
     let k = kit("caption-speech", [640, 360], 20);
     let t = |v: i64| Time::from_scale(v, 1000);
     let mut p = Project::clone(&k.p());
-    let words = SAID.iter().map(|(w, a, b)| Word { start: t(*a), end: t(*b), text: w.to_string(), confidence: 0.9, speaker: 0, edited: false }).collect();
+    let words = SAID.iter().map(|(w, a, b)| Word { start: t(*a), end: t(*b), text: w.to_string(), confidence: 0.9, speaker: 0, edited: false, estimated: false }).collect();
     let media = p.add_media(MediaItem {
         name: "talk".into(),
         path: "/no/talk.wav".into(),

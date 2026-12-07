@@ -21,10 +21,12 @@ pub struct Word {
     pub speaker: u32,
     /// Written by a person (or an agent).
     pub edited: bool,
+    /// Its times are shared out by length: the recogniser gave several words one start and one end.
+    pub estimated: bool,
 }
 impl Default for Word {
     fn default() -> Self {
-        Word { start: Time::ZERO, end: Time::ZERO, text: String::new(), confidence: 0.0, speaker: 0, edited: false }
+        Word { start: Time::ZERO, end: Time::ZERO, text: String::new(), confidence: 0.0, speaker: 0, edited: false, estimated: false }
     }
 }
 impl Word {
@@ -38,6 +40,7 @@ impl Word {
 impl Serialize for Word {
     fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         let n = match (self.edited, self.speaker, self.confidence) {
+            _ if self.estimated => 7,
             (true, ..) => 6,
             (_, 1.., _) => 5,
             (_, _, c) if c != 0.0 => 4,
@@ -56,8 +59,18 @@ impl Serialize for Word {
         if n > 5 {
             q.serialize_element(&self.edited)?
         }
+        if n > 6 {
+            q.serialize_element(&self.estimated)?
+        }
         q.end()
     }
+}
+/// The seventh of a word: a newer version may say something else there.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum More {
+    Yes(bool),
+    Other(serde::de::IgnoredAny),
 }
 impl<'de> Deserialize<'de> for Word {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Word, D::Error> {
@@ -65,7 +78,7 @@ impl<'de> Deserialize<'de> for Word {
         impl<'de> Visitor<'de> for V {
             type Value = Word;
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a word: [start, end, text, confidence?, speaker?, edited?]")
+                f.write_str("a word: [start, end, text, confidence?, speaker?, edited?, estimated?]")
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut q: A) -> std::result::Result<Word, A::Error> {
                 let need = || A::Error::custom("a word needs start, end and text");
@@ -76,6 +89,7 @@ impl<'de> Deserialize<'de> for Word {
                     confidence: q.next_element()?.unwrap_or(0.0),
                     speaker: q.next_element()?.unwrap_or(0),
                     edited: q.next_element()?.unwrap_or(false),
+                    estimated: matches!(q.next_element()?, Some(More::Yes(true))),
                 };
                 while q.next_element::<serde::de::IgnoredAny>()?.is_some() {}
                 Ok(w)
@@ -351,6 +365,7 @@ mod tests {
             Word { confidence: 0.5, ..w(500, 900, "世界") },
             Word { speaker: 1, ..w(900, 1000, "a") },
             Word { edited: true, ..w(1000, 1200, "b") },
+            Word { estimated: true, ..w(1200, 1300, "c") },
         ];
         let s = serde_json::to_string(&t).unwrap();
         assert!(s.contains(r#"[0,352800000,"你好，"]"#), "{s}");
@@ -358,7 +373,7 @@ mod tests {
         assert!(t.errors().is_none());
         // a newer file may say more about a word
         let more: Word = serde_json::from_str(r#"[0, 5, "x", 0.25, 2, true, {"y": 1}]"#).unwrap();
-        assert_eq!((more.speaker, more.edited, more.confidence), (2, true, 0.25));
+        assert_eq!((more.speaker, more.edited, more.confidence, more.estimated), (2, true, 0.25, false));
         for bad in ["[]", "[1,2]", r#"["a"]"#, "{}", "3"] {
             assert!(serde_json::from_str::<Word>(bad).is_err(), "{bad}")
         }

@@ -189,6 +189,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("no red eye was found; how=red_eye with points=[[x, y]] takes the one that is there", "No red eye was found: choose Red eye and press on one", "未找到红眼，请选“红眼”并点一下眼睛"),
     ("there is no red pupil at {} of '{}'; radius (0.0005 to 0.5 heights of the photo) says how large it is", "There is no red pupil in {1}", "{1} 此处没有发红的瞳孔"),
     ("no sky was found in it", "No sky was found in it", "未识别到天空"),
+    ("no hair was found in it", "No hair was found in it", "未识别到头发"),
     ("nobody was recognised in it; subject finds things", "Nobody was recognised in it", "未识别到人物"),
     ("nobody was recognised there; press on somebody", "Nobody was recognised there", "此处未识别到人物"),
     ("nothing stands out from the background in it", "Nothing stands out from the background in it", "没有从背景中突出的主体"),

@@ -13,6 +13,9 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("comp", "place", 0.0, 1e5),
     ("comp", "number", 1.0, 1000.0),
     ("*", "expect_rev", 0.0, 9e15),
+    ("chat", "turn", 0.0, 9e15),
+    ("chat", "message", 0.0, 9e15),
+    ("chat", "place", 0.0, 1000.0),
     ("scope_read", "region", 0.0, 1.0),
     ("grade", "columns", 2.0, 40.0),
     ("place", "scale", 1.05, 4.0),
@@ -27,6 +30,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     // far past the end is the end: first and last
     ("*", "by", -4e12, 4e12),
     ("history", "count", 1.0, 1000.0),
+    ("history", "step", 1.0, 1000.0),
     ("grade_version", "to", -1e5, 1e5),
     ("grade_version", "step", -1e5, 1e5),
     ("grade_node", "input", 0.0, 63.0),
@@ -254,6 +258,10 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("audio_process", "clean", 0.0, 100.0),
     ("audio_process", "way", 0.0, 100.0),
     ("audio_process", "amount", 0.0, 100.0),
+    ("audio_process", "speed", 50.0, 200.0),
+    ("audio_process", "pitch", -12.0, 12.0),
+    // (a record of consent, by its id: ids of a project begin at 1)
+    ("audio_process", "id", 1.0, 9e15),
     ("audio_process", "within", 0.0005, 0.1),
     ("audio_process", "samples", -8.0, 8.0),
     ("audio_process", "music", -70.0, 70.0),

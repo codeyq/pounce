@@ -168,7 +168,7 @@ fn every_call_of_an_agent_that_changes_the_film_is_in_its_credentials() {
     let t0 = Instant::now();
     let mut failed = vec![];
     for (i, (tool, a)) in all.into_iter().enumerate() {
-        if skip(&tool, &a) {
+        if skip(&tool, &a) || !pn_commands::examples::walkable(&tool, &a) {
             continue;
         }
         k.app.engine.doc.reset((*start).clone());

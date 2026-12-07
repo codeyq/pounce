@@ -21,6 +21,7 @@ fn preset_ids() -> String {
 fn settings(a: &Args) -> Result<ExportSettings> {
     let mut v = match a.str("preset") {
         Some(p) => {
+            super::presets::used(p);
             let own = pn_engine::render_presets::get(p).map(|x| ExportSettings::from_params(&x.params)).transpose()?;
             serde_json::to_value(own.or_else(|| preset(p)).with_context(|| format!("unknown preset '{p}'. Presets: {}", preset_ids()))?)?
         }
@@ -161,7 +162,10 @@ fn apply(app: &App, a: &Args, j: &mut RenderJob, seq: &SequenceRef, p: &Project)
     match a.str("preset") {
         // (the window's: a job that an agent queued with values of its own has none)
         Some("") => jobs::no_preset(j),
-        Some(x) => jobs::apply_preset(j, x)?,
+        Some(x) => {
+            super::presets::used(x);
+            jobs::apply_preset(j, x)?
+        }
         None => {}
     }
     if let Some(v) = a.get("values").and_then(|v| v.as_object()) {

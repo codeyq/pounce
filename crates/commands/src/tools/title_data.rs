@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub(super) const OPS: [&str; 5] = ["from_csv", "from_clips", "data", "data_update", "data_release"];
+/// Encodings of tables: what is found, and those that can be said.
+pub(super) const ENCODINGS: &[&str] = &["auto", "utf8", "utf16le", "utf16be", "gb18030", "big5", "shift_jis", "euc_jp", "euc_kr", "windows1252"];
 const MAX_ROWS: usize = 2000;
 const MAX_BYTES: u64 = 16 << 20;
 /// Of a mapping: what is no parameter of the title.
@@ -16,13 +18,24 @@ const PLACE: [&str; 3] = ["at", "dur", "name"];
 pub(super) struct Table {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
-    /// How its text was read, where the file does not say it.
-    guess: Option<String>,
+    /// How its text was read, where neither the file nor anybody says it.
+    guess: Option<pn_interchange::ReadAs>,
+}
+/// The encoding that somebody says a table is in; "" = it is found.
+fn stated(a: &Args) -> Result<Option<String>> {
+    let Some(e) = a.str("encoding") else { return Ok(None) };
+    if e == "auto" {
+        return Ok(Some(String::new()));
+    }
+    ensure!(ENCODINGS.contains(&e), "unknown encoding '{e}'; one of {}", ENCODINGS.join(", "));
+    Ok(Some(e.into()))
 }
 impl Table {
-    pub(super) fn read(path: &Path) -> Result<Table> {
+    /// `encoding`: "" = it is found.
+    pub(super) fn read(path: &Path, encoding: &str) -> Result<Table> {
         let bytes = pn_base::bounded::read(path, MAX_BYTES).with_context(|| format!("cannot read {}", path.display()))?;
-        let mut all = pn_interchange::cells(&bytes)?.into_iter();
+        let stated = if encoding.is_empty() { None } else { Some(super::interchange::encoding(encoding)?) };
+        let mut all = pn_interchange::cells_as(&bytes, stated)?.into_iter();
         let mut columns: Vec<String> = all.next().context("the table is empty")?.iter().map(|c| c.trim().trim_start_matches('\u{feff}').to_string()).collect();
         while columns.last().is_some_and(String::is_empty) {
             columns.pop();
@@ -32,8 +45,15 @@ impl Table {
             ensure!(c.is_empty() || !columns[..i].iter().any(|o| same(o, c)), "two columns of {} are called '{c}'", path.display())
         }
         let rows: Vec<Vec<String>> = all.filter(|r| r.iter().any(|c| !c.trim().is_empty())).collect();
-        let guess = pn_interchange::read_as(&bytes, None).ok().filter(|r| r.guessed()).map(|r| r.said());
+        let guess = pn_interchange::read_as(&bytes, stated).ok().filter(|r| r.guessed());
         Ok(Table { columns, rows, guess })
+    }
+    /// How it was read, where that is a guess, and what it can be besides (`encoding`).
+    fn say(&self, o: &mut Value) {
+        if let Some(g) = &self.guess {
+            o["encoding"] = json!(g.said());
+            o["encodings"] = json!(g.others.iter().map(|e| super::interchange::encoding_id(*e)).collect::<Vec<_>>())
+        }
     }
     fn column(&self, name: &str) -> Option<usize> {
         self.columns.iter().position(|c| !c.is_empty() && same(c, name))
@@ -151,10 +171,24 @@ fn put(p: &Project, seq: &Sequence, c: &mut Clip, k: &str, text: &str) -> Result
     };
     value::set(&mut c.gen_params, s, d.id, &v, None, Some(seq)).map_err(|e| anyhow!("{k}: {e:#}"))
 }
-/// The footage a title speaks about, and the words of that.
-fn under<'a>(p: &'a Project, q: &'a Sequence, c: &Clip) -> (Option<&'a Clip>, Option<&'a MediaItem>) {
-    let u = q.video.iter().rev().filter_map(|t| t.at(c.start).map(|x| &**x.1)).find(|x| x.kind == ClipKind::Media);
+/// The footage a title speaks about, and the words of that: the shot that it was made over, for as long as it lies over it; else the uppermost that is seen under it.
+fn under<'a>(p: &'a Project, q: &'a Sequence, c: &Clip, d: &DataOf) -> (Option<&'a Clip>, Option<&'a MediaItem>) {
+    let its = q.clip(d.over).map(|x| &**x).filter(|x| x.kind == ClipKind::Media && x.start < c.end() && c.start < x.end());
+    let solo = q.video.iter().any(|t| t.solo);
+    let below = q.video.iter().position(|t| t.clips.iter().any(|x| x.id == c.id)).unwrap_or(q.video.len());
+    let footage = |t: &'a TrackRef| t.at(c.start).map(|x| &**x.1).filter(|x| x.kind == ClipKind::Media && x.enabled && !t.muted && (!solo || t.solo));
+    let u = its.or_else(|| q.video[..below].iter().rev().chain(q.video[below..].iter().rev()).find_map(footage));
     (u, u.and_then(|u| p.media.get(&u.media)).map(|m| &**m))
+}
+/// Which of how many a title is: as it was made; of one that does not know it (an older version made it) among those of its timeline that are filled alike.
+fn number(seq: &Sequence, c: &Clip, d: &DataOf) -> (i64, i64) {
+    if d.index > 0 {
+        return (d.index as i64, d.count as i64);
+    }
+    let alike = |x: &Clip| x.data.as_ref().is_some_and(|o| (&o.path, &o.key, &o.fields) == (&d.path, &d.key, &d.fields));
+    let mut v: Vec<(Time, Id)> = seq.video.iter().flat_map(|t| &t.clips).filter(|x| alike(x)).map(|x| (x.start, x.id)).collect();
+    v.sort();
+    (v.iter().position(|x| x.1 == c.id).map_or(1, |i| i as i64 + 1), v.len() as i64)
 }
 fn now() -> u64 {
     crate::versions::unix_now()
@@ -245,7 +279,8 @@ fn id_of_text(s: &str) -> Option<Id> {
 fn from_csv(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;
     let path = abs_path(a.need("path")?);
-    let t = Table::read(&path)?;
+    let encoding = stated(a)?.unwrap_or_default();
+    let t = Table::read(&path, &encoding)?;
     let map = mapping(a, Some(&t))?;
     let fields: BTreeMap<String, String> = map.iter().filter(|x| !PLACE.contains(&x.0.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
     ensure!(!fields.is_empty(), "mapping names no field of a title: text, size, color, ...");
@@ -280,9 +315,9 @@ fn from_csv(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         if let Some(k) = key {
             ensure!(!t.cell(*r, k).is_empty(), "row {} has nothing in the column '{}'", r + 1, t.columns[k]);
-            ensure!(!rows.iter().any(|x: &(usize, BTreeMap<&str, String>)| t.cell(x.0, k) == t.cell(*r, k)), "several rows have '{}' in the column '{}': a key is of one row", t.cell(*r, k), t.columns[k])
+            ensure!(!rows.iter().any(|x: &(usize, BTreeMap<&str, String>, usize)| t.cell(x.0, k) == t.cell(*r, k)), "several rows have '{}' in the column '{}': a key is of one row", t.cell(*r, k), t.columns[k])
         }
-        rows.push((*r, f))
+        rows.push((*r, f, i))
     }
     ensure!(!rows.is_empty(), "every row is empty in the columns that are mapped");
     let name = path.to_string_lossy().into_owned();
@@ -291,7 +326,7 @@ fn from_csv(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let has = |f: &BTreeMap<&str, String>, k: &str| f.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     // where each of them lies
     let (mut places, mut how, mut at) = (vec![], vec![], start);
-    for (r, f) in &rows {
+    for (r, f, _) in &rows {
         let when = has(f, "at").map_or_else(|| json!(at.secs()), |v| json!(v));
         let long = has(f, "dur").map(|v| v.parse::<f64>().map_or_else(|_| json!(v), |x| json!(x))).or(dur.map(|d| json!(d.secs())));
         let lies = || -> Result<(Time, Time)> {
@@ -312,7 +347,7 @@ fn from_csv(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         let (mut made, mut lie) = (vec![], vec![]);
         // (without a name: the track of the one before, while there is room on it)
         let mut lane: Option<Id> = None;
-        for (n, (r, f)) in rows.iter().enumerate() {
+        for (n, (r, f, i)) in rows.iter().enumerate() {
             super::produce::cancel(c)?;
             (c.progress)(n as f64 / rows.len() as f64, "titles");
             let (when, long) = (json!(places[n].from.secs()), how[n].clone());
@@ -326,7 +361,7 @@ fn from_csv(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 _ => None,
             };
             let id = one(app, c, a, seq.id, when, long, track.as_deref(), f.get("text")).map_err(|e| anyhow!("row {}: {e:#}", r + 1))?;
-            let d = DataOf { path: name.clone(), key: key.map_or(String::new(), |k| t.columns[k].clone()), row: key.map_or_else(|| (r + 1).to_string(), |k| t.cell(*r, k).to_string()), fields: fields.clone() };
+            let d = DataOf { path: name.clone(), key: key.map_or(String::new(), |k| t.columns[k].clone()), row: key.map_or_else(|| (r + 1).to_string(), |k| t.cell(*r, k).to_string()), encoding: encoding.clone(), index: *i as u32 + 1, count: wanted.len() as u32, over: 0, fields: fields.clone() };
             let clip_name = has(f, "name");
             let quiet = Args::new(json!({"op": "from_csv"}))?;
             let (end, _) = app.mutate(&quiet, "Titles from table", |p| {
@@ -357,9 +392,7 @@ fn from_csv(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     if !empty.is_empty() {
         o["empty_rows"] = json!(empty)
     }
-    if let Some(g) = &t.guess {
-        o["encoding"] = json!(g)
-    }
+    t.say(&mut o);
     Ok(o.into())
 }
 /// A title over each of these clips, filled with what is known of it.
@@ -407,10 +440,10 @@ fn from_clips(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 for x in fields.keys() {
                     put(&before, q, c, x, &f[x.as_str()])?
                 }
-                if let Some(n) = f.get("name") {
-                    c.name = n.chars().take(200).collect()
+                if let Some(x) = f.get("name") {
+                    c.name = x.chars().take(200).collect()
                 }
-                c.data = Some(Arc::new(DataOf { fields: fields.clone(), ..Default::default() }));
+                c.data = Some(Arc::new(DataOf { index: n as u32 + 1, count: rows.len() as u32, over: k.id, fields: fields.clone(), ..Default::default() }));
                 Ok(())
             })?;
             lie.push((id, places[n].from, places[n].to));
@@ -433,12 +466,10 @@ fn told(app: &App, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;
     // (a table by itself: what it has)
     if let Some(p) = a.str("path") {
-        let t = Table::read(&abs_path(p))?;
+        let t = Table::read(&abs_path(p), &stated(a)?.unwrap_or_default())?;
         let first: Vec<&Vec<String>> = t.rows.iter().take(3).collect();
         let mut o = json!({"columns": t.columns, "rows": t.rows.len(), "first": first});
-        if let Some(g) = &t.guess {
-            o["encoding"] = json!(g)
-        }
+        t.say(&mut o);
         return Ok(o.into());
     }
     let v: Vec<Value> = of(app, a, &seq)?
@@ -447,11 +478,17 @@ fn told(app: &App, a: &Args) -> Result<Out> {
             let d = c.data.as_ref()?;
             let mut o = json!({"clip": cid(c.id), "fields": d.fields});
             if d.path.is_empty() {
-                o["from"] = json!("clips")
+                o["from"] = json!("clips");
+                if let Some(x) = under(&app.project(), &seq, c, d).0 {
+                    o["over"] = json!(cid(x.id))
+                }
             } else {
                 (o["from"], o["row"]) = (json!(d.path), json!(d.row));
                 if !d.key.is_empty() {
                     o["key"] = json!(d.key)
+                }
+                if !d.encoding.is_empty() {
+                    o["encoding"] = json!(d.encoding)
                 }
             }
             Some(o)
@@ -465,20 +502,24 @@ fn update(app: &App, a: &Args) -> Result<Out> {
     let list = of(app, a, &seq)?;
     ensure!(!list.is_empty(), "no title of this timeline is filled from a table or from clips");
     let given = a.str("path").map(abs_path);
-    let mut tables: BTreeMap<String, Result<Table, String>> = BTreeMap::new();
+    let said = stated(a)?;
+    let mut tables: BTreeMap<(String, String), Result<Table, String>> = BTreeMap::new();
     let (mut new, mut missing, mut same) = (vec![], vec![], 0);
-    for (i, c) in list.iter().enumerate() {
+    for c in &list {
         let Some(d) = c.data.clone() else { continue };
-        let (k, m) = under(&p, &seq, c);
-        let s = Scope { project: Some(&p), timeline: Some(&seq), clip: Some(k.unwrap_or(c)), media: m, index: i as i64 + 1, count: list.len() as i64, now: now() };
+        let (index, count) = number(&seq, c, &d);
+        // (of a table as it was made: what lies under it is no matter of its)
+        let (k, m) = if d.path.is_empty() { under(&p, &seq, c, &d) } else { (None, None) };
+        let s = Scope { project: Some(&p), timeline: Some(&seq), clip: d.path.is_empty().then(|| k.unwrap_or(c)), media: m, index, count, now: now() };
         let path = if d.path.is_empty() { String::new() } else { given.as_ref().map_or(d.path.clone(), |g| g.to_string_lossy().into_owned()) };
+        let encoding = if d.path.is_empty() { String::new() } else { said.clone().unwrap_or_else(|| d.encoding.clone()) };
         let one = || -> Result<Clip> {
             let t = if path.is_empty() {
                 None
             } else {
                 // (a project that came from another Mac)
                 ensure!(Path::new(&path).is_absolute(), "where {path} lies is not known: say path");
-                let t = tables.entry(path.clone()).or_insert_with(|| Table::read(Path::new(&path)).map_err(|e| format!("{e:#}")));
+                let t = tables.entry((path.clone(), encoding.clone())).or_insert_with(|| Table::read(Path::new(&path), &encoding).map_err(|e| format!("{e:#}")));
                 let t = t.as_ref().map_err(|e| anyhow!("{e}"))?;
                 Some((t, t.find(&d)?))
             };
@@ -492,7 +533,7 @@ fn update(app: &App, a: &Args) -> Result<Out> {
             if name != before {
                 n.name = name
             }
-            n.data = Some(Arc::new(DataOf { path: path.clone(), ..DataOf::clone(&d) }));
+            n.data = Some(Arc::new(DataOf { path: path.clone(), encoding: encoding.clone(), ..DataOf::clone(&d) }));
             Ok(n)
         };
         match { one }() {

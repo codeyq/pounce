@@ -221,8 +221,12 @@ pub const TOUCHES: &[(&str, &[&str], Touch)] = &[
     ("recipe", &["remove"], Touch::Own),
     ("device", &["remove"], Touch::Own),
     ("hook", &["remove"], Touch::Own),
-    ("script", &["remove"], Touch::Own),
+    // (a script of the library; an installed panel, which only the person removes)
+    ("script", &["remove", "panel_remove"], Touch::Own),
     ("remote", &["forget"], Touch::Own),
+    // (a conversation goes out of the list; only the person does that)
+    ("chat", &["forget"], Touch::Own),
+    ("chat", &["undo"], Touch::Project),
     // what is not finished yet
     ("capture", &["cancel"], Touch::Own),
     ("shared_bin", &["remove", "delete"], Touch::Own),
@@ -272,7 +276,8 @@ pub const TOUCHES: &[(&str, &[&str], Touch)] = &[
     ("stabilize", &["remove"], Touch::Project),
     ("mask", &["delete", "paint_clear"], Touch::Project),
     ("privacy", &["remove"], Touch::Project),
-    ("audio_process", &["remove_silence"], Touch::Project),
+    // (a record of consent is a part of the project: undo brings it back)
+    ("audio_process", &["remove_silence", "consent_remove"], Touch::Project),
     ("audio_bus", &["remove", "move", "send_remove", "group_remove", "unlink"], Touch::Project),
     ("audio_automation", &["clear"], Touch::Project),
     ("color_manage", &["rule_remove"], Touch::Project),

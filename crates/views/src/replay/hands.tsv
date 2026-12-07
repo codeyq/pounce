@@ -1,0 +1,1170 @@
+# How a person does by hand what a program did by a command: tool, operation, ways (best first, " | " between them).
+# reads | value | cmd ID | at PAGE PANEL PATH | in PAGE PANEL | only program, outside, none. Read by replay; checked against the tools and the registry.
+# The last column, of what is done by hand: adds (it only adds or sets something of one thing, and one undo takes it away: masks, values, titles), or changes (it removes, cuts, moves,
+# trims, replaces, overwrites, or reaches more than one thing). What changes is taught only where it was tried out on the copy and came to the same (`lesson.rs`).
+# A family of commands (flag.*, crop.*, ramp.*, pan.*, angle.*, window.*, layer.*, role.*, macro.run*) stands here with one or a few of it.
+app_info		reads
+assemble	shots	reads
+assemble	music	reads
+assemble	montage	in edit assemble	changes
+assemble	rough_cut	in edit assemble	changes
+assemble	highlights	in edit assemble	changes
+assemble	plan	reads
+assemble	apply	in edit assemble	changes
+assemble	judge	reads
+assistants	list	reads
+assistants	show	reads
+assistants	connect	cmd agent.panel	changes
+assistants	disconnect	cmd agent.panel	changes
+assistants	test	reads
+audio_automation	list	reads
+audio_automation	mode	at audio inspector routing/automation/value | in audio mixer	changes
+audio_automation	write	in audio mixer	changes
+audio_automation	draw	in audio timeline	changes
+audio_automation	clear	cmd object.remove | in audio timeline	changes
+audio_automation	follow	in audio mixer	changes
+audio_bus	list	reads
+audio_bus	add	cmd bus.add	changes
+audio_bus	remove	cmd object.remove	changes
+audio_bus	set	value | cmd object.enable | cmd object.solo	changes
+audio_bus	move	only none
+audio_bus	route	value | at audio inspector routing/output/value	changes
+audio_bus	send	in audio inspector	changes
+audio_bus	send_remove	in audio inspector	changes
+audio_bus	group	at audio inspector routing/group/value	changes
+audio_bus	group_remove	at audio inspector routing/group/value	changes
+audio_bus	coalesce	in audio inspector	changes
+audio_bus	link	in audio inspector	changes
+audio_bus	unlink	in audio inspector	changes
+audio_bus	objects	cmd audio.objects | cmd media.openObjects	changes
+audio_measure	loudness	reads
+audio_measure	clips	reads
+audio_measure	spectrum	reads
+audio_measure	spectrogram	reads
+audio_measure	phase	reads
+audio_measure	silence	reads
+audio_measure	picture	reads
+audio_measure	excerpt	reads
+audio_measure	state	reads
+audio_monitor	state	reads
+audio_monitor	set	cmd audio.monitorMute | at audio mixer strip.main/dim | in audio mixer	changes
+audio_monitor	signal	in audio mixer	changes
+audio_monitor	speakers	reads
+audio_monitor	speakers_save	only none
+audio_monitor	speakers_use	in audio mixer	changes
+audio_monitor	speakers_remove	only none
+audio_process	normalize	cmd audio.normalize | in audio inspector	changes
+audio_process	remove_silence	only none
+audio_process	bounce	in audio inspector | in audio mixer	changes
+audio_process	type_preset	in audio inspector	changes
+audio_process	auto_mix	in audio mixer	changes
+audio_process	fit_music	in audio inspector	changes
+audio_process	beats	in audio inspector	changes
+audio_process	learn_noise	only none
+audio_process	renew	cmd media.renewSound	changes
+audio_process	checkerboard	in audio inspector	changes
+audio_process	match	in audio inspector	changes
+audio_process	zero_crossing	in audio inspector	changes
+audio_process	repair_samples	in audio inspector	changes
+audio_process	field_mix	cmd audio.fieldAmbix | cmd audio.field514 | cmd audio.field714	changes
+audio_process	separate	in audio inspector	changes
+audio_process	tts	cmd audio.speak | cmd audio.sayAgain	changes
+audio_process	convert	cmd audio.changeVoice	changes
+audio_process	voices	reads
+audio_process	consent	cmd audio.consents	changes
+audio_process	consent_remove	cmd audio.consents	changes
+audio_record	state	reads
+audio_record	devices	reads
+audio_record	allow	cmd audio.record	changes
+audio_record	arm	cmd audio.arm	changes
+audio_record	start	cmd audio.record | cmd audio.recordCue	changes
+audio_record	stop	cmd audio.record	changes
+audio_record	cancel	in audio inspector	changes
+audio_record	takes	reads
+audio_record	use	in audio inspector	changes
+audio_record	layers	reads
+audio_record	layer	in audio timeline	changes
+audio_record	audition	in audio timeline	changes
+audio_record	promote	in audio timeline	changes
+audio_record	script	in audio inspector	changes
+audio_record	prompt	reads
+audio_record	cues	reads
+audio_record	cues_from	cmd subtitle.cues	changes
+audio_record	pads	reads
+audio_record	pad	in audio inspector	changes
+audio_record	foley	in audio inspector	changes
+audio_record	hit	only none
+audio_units	list	reads
+audio_units	look	reads
+audio_units	presets	reads
+audio_units	preset	only none
+audio_units	state	reads
+audio_units	window	cmd audio.unitWindow	changes
+audio_units	keep	cmd audio.unitWindow	changes
+audio_units	scan	in audio mixer	changes
+audio_units	notes	only none
+batch		only program
+bin_file	export	cmd bin.save	changes
+bin_file	import	cmd bin.import	changes
+bin_file	contents	reads
+cache	status	reads
+cache	set	at edit viewer bottom/cache	changes
+cache	render	cmd cache.mark	changes
+cache	mark	cmd cache.mark	changes
+cache	unmark	cmd cache.unmark	changes
+cache	keep	cmd cache.keep	changes
+cache	let_go	cmd cache.letGo	changes
+cache	measure	reads
+cache	verify	reads
+cache	list	reads
+cache	clear	cmd cache.clear	changes
+capture	state	reads
+capture	devices	reads
+capture	allow	in edit inspector	changes
+capture	record	cmd capture.record	changes
+capture	stop	cmd capture.record	changes
+capture	cancel	in edit inspector	changes
+capture	live_grade	cmd capture.liveGrade	changes
+capture	tape_out	reads
+chat	state	reads
+chat	send	cmd panel.assistant	changes
+chat	stop	cmd assistant.stop	changes
+chat	new	cmd assistant.new	changes
+chat	open	cmd panel.assistant	changes
+chat	forget	cmd panel.assistant	changes
+chat	undo	cmd assistant.undo	changes
+chat	agree	cmd panel.assistant	changes
+chat	pay	cmd panel.assistant	changes
+chat	dismiss	cmd panel.assistant	changes
+chat	choose	cmd panel.assistant	changes
+chat	model	cmd panel.assistant	changes
+chat	unqueue	cmd panel.assistant	changes
+chat	reorder	cmd panel.assistant	changes
+chat	now	cmd panel.assistant	changes
+chat	go_on	cmd panel.assistant	changes
+collab	list	reads
+collab	changes	reads
+collab	follow	reads
+collab	lease	only program
+collab	release	only program
+collab	share	cmd project.share	changes
+collab	unshare	cmd project.share	changes
+collab	lock	cmd project.keepFromOthers	changes
+collab	unlock	cmd project.keepFromOthers	changes
+collab	refresh	cmd project.refresh	changes
+collab	say	only program
+color_manage	get	reads
+color_manage	set	value | cmd pipeline.show	changes
+color_manage	spaces	reads
+color_manage	register	cmd space.import	changes
+color_manage	unregister	only none
+color_manage	adopt	cmd space.adopt	changes
+color_manage	keep	cmd space.keep	changes
+color_manage	input	value | cmd pipeline.show	adds
+color_manage	input_lut	value | cmd pipeline.show	adds
+color_manage	rule_set	at media inspector scroll/project∕cameras | in media browser	changes
+color_manage	rule_remove	at media inspector scroll/project∕cameras	changes
+color_manage	cameras	reads
+color_manage	ocio	cmd ocio.config | cmd ocio.studio | cmd ocio.none	changes
+color_manage	trim	cmd deliverable.sdr | cmd deliverable.hdr | cmd deliverable.reset	changes
+color_manage	hdr10plus	only outside
+color_manage	hdrvivid	only outside
+color_manage	dolby	cmd timeline.dolbyImport | cmd timeline.dolbySave	changes
+command_run		only program
+comp	kinds	reads
+comp	list	reads
+comp	get	reads
+comp	create	at color nodes nodes/tabs/comp	changes
+comp	effect	at color nodes nodes/tabs/comp	changes
+comp	unique	only none
+comp	reset	only none
+comp	delete	only none
+comp	add	at color nodes tools/nodes.add | in color nodes	changes
+comp	write	in color nodes	changes
+comp	remove	cmd object.remove	changes
+comp	connect	in color nodes	changes
+comp	disconnect	in color nodes	changes
+comp	insert	in color nodes	changes
+comp	set	value | cmd object.enable | in color nodes	changes
+comp	move	in color nodes	changes
+comp	group	in color nodes	changes
+comp	ungroup	in color nodes	changes
+comp	publish	cmd template.publish	changes
+comp	unpublish	cmd template.publish | in edit inspector	changes
+comp	copy	cmd object.copy	changes
+comp	paste	cmd object.paste	changes
+comp	duplicate	cmd object.duplicate	changes
+comp	shape_add	in color viewer | in color nodes	changes
+comp	shape_set	in color viewer	changes
+comp	shape_remove	only none
+comp	curve	only none
+comp	macro_save	in color nodes	changes
+comp	macro_list	reads
+comp	macro_add	at color nodes tools/nodes.add | in color nodes	changes
+comp	publish_set	in edit inspector	changes
+comp	annotate	in color nodes	changes
+comp	instance	in color nodes	changes
+comp	independent	in color nodes	changes
+comp	version_add	in color nodes	changes
+comp	version_choose	in color nodes	changes
+comp	version_remove	in color nodes	changes
+comp	cache	in color nodes	changes
+comp	check	reads
+comp	script_save	in color nodes	changes
+comp	script_list	reads
+comp	passes	only none
+comp	crypto	reads
+comp	pick	in color viewer	changes
+comp	calibrate	only none
+comp	template_save	cmd template.save	changes
+comp	import_3d	at color nodes tools/nodes.add | in color nodes	changes
+comp	export_camera	in color nodes	changes
+comp	variants	in color nodes	changes
+comp	export_3d	in color nodes	changes
+comp	review	in edit inspector	changes
+compound	create	cmd clip.compound | cmd clip.compoundAnyway	changes
+compound	decompose	cmd clip.decompose	changes
+compound	multicam	cmd clip.multicam	changes
+compound	switch	cmd angle.1 | in edit viewer	changes
+compound	split	only none
+conform	report	reads
+conform	run	only none
+conform	link	cmd conform.resolve	changes
+conform	edl	only none
+conform	lock	cmd conform.lock	changes
+conform	conflicts	reads
+conform	resolve	cmd conform.resolve	changes
+conform	reconform	cmd conform.folder | cmd conform.bin	changes
+conform	compare	reads
+crop	set	value | cmd crop.stays	adds
+crop	aspect	cmd crop.r239 | cmd crop.r185 | cmd crop.r916	adds
+crop	reset	cmd crop.reset	changes
+crop	get	reads
+deliver	credentials	reads
+deliver	kdm	cmd job.key	changes
+deliver	upload	cmd job.upload	changes
+deliver	nodes	reads
+deliver	node_add	in edit inspector	changes
+deliver	dispatch	cmd job.otherMacs	changes
+deliver	recall	only none
+deliver	retry	in edit inspector	changes
+device	list	reads
+device	state	reads
+device	midi_map	cmd surface.learn	changes
+device	hid_map	cmd surface.learn	changes
+device	osc_map	cmd surface.learn	changes
+device	unmap	in edit inspector	changes
+device	learn	cmd surface.learn	changes
+device	protocol	in edit inspector	changes
+device	page	only none
+device	remove	only none
+device	export	only outside
+device	console	reads
+device	import	only outside
+device	discover	reads
+device	timecode	cmd timecode.show	changes
+device	allow	in edit inspector	changes
+device	refuse	in edit inspector	changes
+device	remote_monitor	in edit inspector	changes
+device	stream_out	in edit inspector	changes
+diagnostics	list	reads
+diagnostics	get	reads
+diagnostics	save	cmd app.diagnostics	changes
+diff	compare	reads
+diff	apply	only program
+duration	set	cmd clip.byNumber | in edit inspector | in edit timeline	changes
+duration	get	reads
+edit	split	cmd cut.split | cmd cut.splitAll | cmd range.split	changes
+edit	delete	cmd object.remove	changes
+edit	ripple_delete	cmd object.removeClose	changes
+edit	lift	cmd range.remove	changes
+edit	extract	cmd range.removeClose	changes
+edit	move	in edit timeline | cmd clip.byNumber	changes
+edit	copy	cmd object.copy	changes
+edit	duplicate	cmd object.duplicate | in edit timeline	changes
+edit	paste	cmd object.paste | cmd object.pasteInsert	changes
+edit	cut	cmd object.cut	changes
+edit	join	cmd cut.join	changes
+edit	enable	cmd object.enable	changes
+edit	disable	cmd object.enable	changes
+edit	link	cmd clip.link	changes
+edit	unlink	cmd clip.link	changes
+edit	rename	cmd object.edit	changes
+edit	label	cmd object.label	changes
+edit	close_gap	cmd gap.close	changes
+edit	close_all_gaps	cmd gap.closeAll	changes
+edit	insert_gap	cmd gap.insert	changes
+edit	swap	cmd clip.swap | cmd clip.swapPrevious	changes
+edit	freeze	only none
+edit	nudge	cmd object.nudgeForward | cmd object.nudgeBack	changes
+edit	paste_attributes	cmd object.pasteOnto	changes
+edit	remove_attributes	cmd clip.removeAttributes	changes
+edit	set	cmd role.dialogue | cmd role.music | value	changes
+edit	split_layers	cmd clip.splitLayers	changes
+edit	align_frame	cmd layer.alignCenter | cmd layer.alignLeft | cmd layer.alignMiddle	changes
+edit	distribute_frame	cmd layer.distributeX | cmd layer.distributeY	changes
+edit	connect	cmd clip.connect	changes
+fade	set	value | in edit timeline | cmd fade.in	adds
+fade	batch	in audio inspector	changes
+fade	to_playhead	cmd fade.in | cmd fade.out	changes
+fade	clear	value | cmd fade.in | cmd fade.out	changes
+fade	get	reads
+flag	add	cmd flag.blue	adds
+flag	remove	cmd flag.blue	changes
+flag	set	cmd flag.blue	changes
+flag	clear	cmd flag.clear	changes
+flag	list	reads
+frame_compare		reads
+frame_get	frame	reads
+frame_get	grid	reads
+frame_get	before_after	reads
+frame_get	contact_sheet	reads
+frame_get	media	reads
+frame_get	clip	reads
+frame_get	pixel	reads
+frame_save	frame	cmd frame.save	changes
+frame_save	grid	only none
+frame_save	before_after	only none
+frame_save	compare	only none
+frame_save	lightbox	cmd frame.saveSheet	changes
+frame_save	contact_sheet	only none
+frame_save	media	cmd frame.save	changes
+frame_sheet	compare	reads
+frame_sheet	lightbox	reads
+fx	add	cmd fx.add | at edit browser tabs/effects | at edit inspector scroll/add_fx	adds
+fx	remove	cmd object.remove	changes
+fx	enable	cmd object.enable	changes
+fx	disable	cmd object.enable	changes
+fx	reorder	cmd object.nudgeForward | in edit inspector	changes
+fx	move	in edit inspector	changes
+fx	copy	cmd object.duplicate | in edit inspector	changes
+fx	reset	cmd object.reset	changes
+fx	list	reads
+fx	clear	cmd clip.removeAttributes	changes
+fx	pip	cmd pip.bottomRight | cmd pip.topLeft | cmd pip.topRight	changes
+fx	collage	cmd collage.grid | cmd collage.row | cmd collage.column	changes
+fx	measure	in edit inspector	changes
+fx	sample	in edit inspector	changes
+fx	stamp	in edit inspector	changes
+fx	dead_pixels	in edit inspector	changes
+fx	repair	in edit inspector	changes
+fx	graphic	in edit inspector	changes
+fx	install	cmd plugin.install | cmd plugin.follow	changes
+fx	uninstall	in edit inspector	changes
+fx	review	in edit inspector	changes
+fx	seal	only none
+fx	new	only none
+gap	list	reads
+gap	trim	in edit timeline | cmd object.nudgeForward	changes
+gap	set	cmd object.edit	changes
+gap	close	cmd object.remove | cmd gap.close	changes
+gap	fill	cmd gap.fill | cmd gap.fillSpeed	changes
+gap	copy	cmd object.copy	changes
+gap	cut	cmd object.cut	changes
+gap	paste	cmd object.paste	changes
+generator	list	reads
+generator	add	at edit browser tabs/generators	changes
+grade	get	reads
+grade	set_curve	at color inspector secondary/tabs/curves	adds
+grade	copy	cmd object.copy	changes
+grade	apply	cmd object.pasteOnto | cmd grade.fromPrev | in color shots	changes
+grade	reset	cmd object.reset	changes
+grade	enable	cmd object.enable	changes
+grade	disable	cmd object.enable	changes
+grade	look	at color inspector secondary/tabs/looks | in edit browser | cmd pipeline.show	adds
+grade	cdl_set	value | in color inspector	adds
+grade	cdl_export	cmd grade.saveCdl	changes
+grade	cdl_import	cmd grade.importCdl	changes
+grade	amf_export	cmd grade.saveAmf	changes
+grade	amf_import	cmd grade.importAmf	changes
+grade	auto	cmd grade.auto	adds
+grade	warp	at color inspector secondary/tabs/warp	adds
+grade	pick	cmd pick.color	adds
+grade	ripple	cmd grade.ripple | cmd grade.rippleOffset | cmd grade.appendNode	changes
+grade	pick_white	cmd pick.white	adds
+grade	pick_grey	cmd pick.grey	adds
+grade	pick_black	cmd pick.black	adds
+grade	match	cmd grade.match	changes
+grade	chart	cmd grade.chart | cmd grade.chartShown	adds
+grade	pipeline	cmd pipeline.show	changes
+grade	save	cmd grade.save | cmd memory.1	changes
+grade	load	at color inspector secondary/tabs/looks | cmd favourite.1	changes
+grade	saved	reads
+grade	saved_remove	cmd object.remove	changes
+grade	trace	cmd color.trace | cmd color.traceApply	changes
+grade_group	add	cmd grade.group	changes
+grade_group	remove	cmd grade.ungroup	changes
+grade_group	list	reads
+grade_group	rename	only none
+grade_group	grade	at color nodes nodes/tabs/group	changes
+grade_group	split	only none
+grade_group	collapse	cmd grade.collapse	changes
+grade_node	add	cmd node.add | cmd node.addParallel | cmd node.addLayer	adds
+grade_node	remove	cmd object.remove	changes
+grade_node	connect	in color nodes	changes
+grade_node	disconnect	in color nodes	changes
+grade_node	insert	in color nodes | cmd object.nudgeForward	changes
+grade_node	extract	cmd node.extract	changes
+grade_node	swap	cmd node.swap	changes
+grade_node	set	value | cmd object.enable | in color nodes	adds
+grade_node	move	in color nodes | cmd node.arrange	changes
+grade_node	copy	cmd object.copy	changes
+grade_node	paste	cmd object.paste	changes
+grade_node	duplicate	cmd object.duplicate	changes
+grade_node	copy_to	cmd object.pasteOnto	changes
+grade_node	swap_channels	cmd channels.swapRG | cmd channels.swapGB | cmd channels.swapRB	changes
+grade_node	window_add	cmd window.circle | cmd window.rectangle | cmd window.curve	adds
+grade_node	window_set	value | in color viewer	adds
+grade_node	window_remove	cmd object.remove	changes
+grade_node	window_duplicate	cmd object.duplicate	changes
+grade_node	window_convert	cmd window.convert	changes
+grade_node	share	cmd node.share	changes
+grade_node	unlink	cmd node.unlink	changes
+grade_node	lock	cmd node.lock	changes
+grade_node	rename	in color nodes	changes
+grade_node	uses	reads
+grade_node	presets	reads
+grade_node	preset_save	in color nodes	changes
+grade_node	preset_apply	in color nodes	changes
+grade_node	preset_remove	in color nodes	changes
+grade_node	matte	value | in color nodes	adds
+grade_node	alpha_out	value | in color inspector	adds
+grade_node	compound	cmd node.compound	changes
+grade_node	decompose	cmd node.decompose	changes
+grade_node	layer	cmd node.layerAdd | in color nodes	changes
+grade_version	add	cmd version.new	changes
+grade_version	list	reads
+grade_version	select	cmd version.next | cmd version.prev | at color inspector secondary/tabs/looks	changes
+grade_version	remove	cmd object.remove	changes
+grade_version	rename	cmd object.edit	changes
+grade_version	move	cmd object.nudgeForward	changes
+grade_version	share	cmd version.share	changes
+grade_version	unshare	cmd version.unshare	changes
+grade_version	default	cmd version.default	changes
+help	topics	reads
+help	get	reads
+help	search	reads
+help	write	only outside
+history	list	reads
+history	undo	cmd edit.undo	changes
+history	redo	cmd edit.redo	changes
+history	jump	in edit history | cmd history.goTo	changes
+history	revert	in edit history	changes
+history	log	reads
+history	export_log	only outside
+history	runs	reads
+history	steps	reads
+history	replay	cmd agent.panel	changes
+hook	list	reads
+hook	set	only none
+hook	remove	only none
+hook	review	only none
+hook	test	only none
+hook	log	reads
+immersive	view	reads
+immersive	viewer	cmd viewer.look | cmd viewer.leftEye | cmd viewer.sideBySide	changes
+immersive	reframe	value | in edit inspector	changes
+immersive	turn	value | in edit inspector	changes
+immersive	place	value | in edit inspector	changes
+immersive	off	value | in edit inspector	changes
+immersive	stereo	value | in edit inspector	changes
+immersive	align	cmd clip.alignEyes	changes
+immersive	pair	cmd media.pairEyes	changes
+immersive	patch	only none
+immersive	get	reads
+interchange	formats	reads
+interchange	import	cmd timeline.import | cmd subtitle.import | cmd media.importSwitcher	changes
+interchange	export	cmd timeline.save | cmd timeline.turnover | cmd timeline.shotFolder	changes
+job	list	reads
+job	get	reads
+job	wait	reads
+job	log	reads
+keyframe	add	cmd keyframe.set | in color keyframes	adds
+keyframe	remove	cmd keyframe.set | cmd object.remove	changes
+keyframe	clear	cmd object.remove	changes
+keyframe	list	reads
+keyframe	move	in color keyframes | in edit timeline | cmd object.nudgeForward	changes
+keyframe	ease	cmd keyframe.easeBoth | cmd keyframe.linear | cmd keyframe.hold	adds
+keyframe	loop	cmd keyframe.loop | cmd keyframe.pingPong | cmd keyframe.relative	changes
+keyframe	smooth	cmd keyframe.spline | cmd keyframe.path	adds
+keyframe	edit	in color keyframes | in edit timeline	changes
+keyframe	scale	in edit timeline	changes
+keyframe	reverse	cmd keyframe.reverse	changes
+keyframe	sheet	reads
+keyframe	separate	cmd keyframe.separate	changes
+keyframe	join	cmd keyframe.separate	changes
+keyframe	auto	cmd toggle.autoKey	changes
+keyframe	record	cmd toggle.autoKey	changes
+keyframe	policy	value | in edit inspector	changes
+keyframe	expression	cmd param.expression	changes
+keyframe	modifier	cmd param.expression	changes
+keyframe	measure	in edit inspector	changes
+keywords	list	reads
+keywords	suggest	reads
+keywords	add	only none
+keywords	remove	only none
+keywords	favourite	only none
+keywords	rename	only none
+keywords	apply	value | in media inspector	changes
+keywords	rate	cmd media.rate | value	changes
+lens	analyze	cmd lens.straighten	changes
+lens	save	cmd lens.save	changes
+lens	apply	cmd lens.profile	changes
+lens	list	reads
+library	list	reads
+library	save	at edit inspector scroll/keep_fx | in edit inspector	changes
+library	apply	in edit inspector	changes
+library	set	cmd object.edit | in edit browser	changes
+library	reset	cmd object.reset	changes
+library	order	cmd object.nudgeForward	changes
+library	duplicate	cmd object.duplicate	changes
+library	remove	cmd object.remove	changes
+library	restore	in edit browser	changes
+library	export	in edit browser	changes
+library	import	in edit browser	changes
+library	default	in edit browser	changes
+light_report		reads
+link	help	reads
+link	list	reads
+link	check	reads
+link	set	cmd param.expression | in edit inspector	changes
+link	remove	cmd object.remove	changes
+lut	list	reads
+lut	apply	at color inspector secondary/tabs/looks | in edit browser | cmd favourite.1	adds
+lut	look	at color inspector secondary/tabs/looks | in edit browser | cmd pipeline.show	adds
+lut	clear	cmd pipeline.show	changes
+lut	import	cmd lut.import	changes
+lut	remove	cmd object.remove	changes
+lut	restore	in edit browser	changes
+lut	info	reads
+lut	export	cmd grade.saveLut | cmd grade.saveLutLog	changes
+lut	convert	cmd lut.convert	changes
+lut	missing	reads
+lut	relink	cmd lut.relink	changes
+lut	preview	reads
+macro	record	cmd macro.record	changes
+macro	stop	cmd macro.record	changes
+macro	cancel	only none
+macro	state	reads
+macro	list	reads
+macro	get	reads
+macro	set	only none
+macro	run	cmd macro.run1 | in edit inspector	changes
+macro	rename	only none
+macro	remove	in edit inspector	changes
+macro	export	only outside
+macro	import	only outside
+marker	add	cmd marker.add | cmd marker.addClip	adds
+marker	set	cmd object.edit | value | in edit timeline	adds
+marker	remove	cmd object.remove	changes
+marker	list	reads
+marker	next	cmd marker.next	changes
+marker	prev	cmd marker.prev	changes
+marker	chapters	reads
+marker	annotate	cmd annotate.arrow | cmd annotate.stroke | cmd annotate.rectangle	adds
+mask	object	cmd window.person | cmd window.object | cmd window.sky	adds
+mask	wipe	cmd transition.wipe	changes
+mask	paint	cmd window.paint | cmd window.erase	adds
+mask	paint_clear	cmd window.clearPaint	changes
+mask	make	cmd window.remake | in edit inspector	changes
+mask	list	reads
+mask	remove	only none
+mask	add	cmd mask.ellipse | cmd mask.pen | cmd outline.ellipse	adds
+mask	set	in edit viewer | in edit inspector | cmd outline.invert	adds
+mask	delete	cmd outline.remove | in edit inspector	changes
+mask	place	in edit viewer	adds
+mask	get	reads
+match_frame	source	reads
+match_frame	timeline	reads
+match_frame	elsewhere	reads
+match_frame	uses	reads
+media_analyze	scene_cuts	reads
+media_analyze	shots	reads
+media_analyze	split_at_cuts	cmd cut.scenes | cmd cut.scenesHeld	changes
+media_analyze	subclips	cmd media.sceneSubclips	changes
+media_analyze	quality	cmd media.quality	changes
+media_analyze	best_frames	cmd media.bestFrames	changes
+media_analyze	shot_type	reads
+media_analyze	faces	reads
+media_analyze	ocr	cmd media.look	changes
+media_analyze	slate	reads
+media_analyze	objects	cmd media.look	changes
+media_analyze	look	cmd media.look	changes
+media_analyze	takes	reads
+media_analyze	reframe	reads
+media_analyze	palette	cmd title.palette	changes
+media_analyze	sound	reads
+media_analyze	ltc	cmd media.ltc	changes
+media_browse	volumes	reads
+media_browse	list	reads
+media_browse	info	reads
+media_browse	luts	reads
+media_browse	suggest	reads
+media_get		reads
+media_import		cmd media.import | cmd media.watch	changes
+media_ingest		cmd media.ingest	changes
+media_location	get	reads
+media_location	set	only none
+media_location	map	only outside
+media_location	unmap	only outside
+media_location	check	reads
+media_location	apply	only none
+media_manage	plan	reads
+media_manage	copy	only none
+media_manage	move	only none
+media_manage	transcode	only none
+media_manage	extract_audio	only none
+media_manage	clone	only none
+media_manage	verify	reads
+media_manage	ingest	cmd media.ingestCard | cmd media.ingest	changes
+media_manage	ingest_presets	reads
+media_manage	ingest_save	cmd media.ingestPresets	changes
+media_manage	ingest_remove	cmd media.ingestPresets	changes
+media_manage	ingest_restore	only none
+media_manage	status	reads
+media_proxy	generate	cmd media.proxies	changes
+media_proxy	attach	cmd media.proxyAttach	changes
+media_proxy	remove	cmd media.proxyRemove	changes
+media_proxy	status	reads
+media_proxy	relink	only none
+media_proxy	mode	cmd toggle.proxy	changes
+media_proxy	optimize	only none
+media_proxy	clear	only none
+media_proxy	auto	only none
+media_proxy	watch	only none
+media_release		cmd media.eject	changes
+media_relink	list	reads
+media_relink	suggest	reads
+media_relink	auto	cmd media.relink	changes
+media_relink	set	cmd media.relink | in media browser	changes
+media_search		reads
+media_set	set	value | cmd media.rate	changes
+media_set	mark	cmd mark.in | cmd mark.out | cmd mark.clear	changes
+media_set	transform	value | in media browser	changes
+media_set	trash	cmd object.remove	changes
+media_set	restore	in media browser	changes
+media_set	trash_empty	in media browser	changes
+media_set	remove	cmd object.remove	changes
+media_set	duplicate	cmd object.duplicate	changes
+media_set	order	in media browser | cmd object.nudgeForward	changes
+media_set	bin_create	cmd bin.new	changes
+media_set	bin_set	cmd object.edit | value | in media browser	changes
+media_set	bin_rename	cmd object.edit	changes
+media_set	bin_remove	cmd object.remove	changes
+media_set	bin_move	in media browser | cmd object.paste	changes
+media_set	bin_auto	cmd media.autoBins	changes
+media_subclip	create	cmd media.subclip	changes
+media_subclip	set	only none
+media_subclip	lift	cmd media.subclipLift	changes
+media_sync	find	reads
+media_sync	attach	cmd media.syncSound	changes
+media_sync	nudge	in media inspector	changes
+media_sync	detach	cmd media.detachSound	changes
+media_sync	list	reads
+media_sync	align	cmd clip.align	changes
+media_sync	angles	reads
+media_table	columns	reads
+media_table	rows	reads
+media_table	set	in media browser | value	changes
+media_table	export	cmd media.exportList	changes
+media_table	import	cmd media.importList	changes
+media_table	fields	reads
+media_table	define	at media inspector scroll/project∕fields	changes
+media_table	undefine	at media inspector scroll/project∕fields	changes
+media_text	list	reads
+media_text	cues	reads
+media_text	subtitles	cmd subtitle.ofFile	changes
+media_text	markers	only none
+media_transcode	start	cmd media.transcode	changes
+media_transcode	status	reads
+media_usage	list	reads
+media_usage	unused	reads
+media_usage	duplicates	reads
+media_usage	remove	cmd object.remove	changes
+media_usage	unite	only none
+model	list	reads
+model	check	reads
+model	install	in edit inspector	changes
+model	use	in edit inspector	changes
+model	remove	in edit inspector	changes
+model	write	only outside
+motion_track	run	cmd track.forward | cmd track.backward | cmd track.both	adds
+motion_track	point	reads
+motion_track	planar	reads
+motion_track	clear	cmd track.clear	changes
+motion_track	features	reads
+motion_track	frame_mode	in color viewer	adds
+motion_track	node	cmd outline.follow	adds
+motion_track	attach	cmd title.attach | cmd title.attachUpright | cmd title.attachHidden	changes
+motion_track	surface	in edit inspector	changes
+motion_track	camera	in color nodes	changes
+multicam	create	cmd clip.multicam	changes
+multicam	auto_group	cmd multicam.group	changes
+multicam	info	reads
+multicam	set	in edit inspector	changes
+multicam	add_angle	only none
+multicam	remove_angle	only none
+multicam	resync	cmd multicam.resync	changes
+multicam	switch	cmd angle.1 | in edit viewer	changes
+multicam	auto_switch	cmd multicam.voice	changes
+multicam	audio	in edit inspector | cmd multicam.follow	changes
+multicam	grade	in edit inspector | cmd multicam.ownGrade	changes
+multicam	flatten	cmd multicam.flatten	changes
+multicam	join	cmd cut.join	changes
+multicam	split_gaps	cmd multicam.splitGaps	changes
+multicam	from_timeline	cmd multicam.fromTimeline	changes
+multicam	originals	cmd multicam.linkOriginals	changes
+multicam	use_originals	cmd multicam.originals	changes
+nudge	clips	cmd object.nudgeForward | cmd object.nudgeBack	changes
+nudge	cuts	cmd object.nudgeForward | cmd object.nudgeBack | cmd trim.forwardFive	changes
+nudge	sound	cmd sound.forward | cmd sound.back | cmd sound.slipForward	changes
+nudge	frames	cmd sound.frames	changes
+openfx	list	reads
+openfx	look	reads
+openfx	folders	in edit inspector	changes
+openfx	allow	only none
+openfx	block	only none
+openfx	state	reads
+openfx	overlay	reads
+openfx	pen	in edit viewer	changes
+openfx	press	in edit inspector	changes
+pan_zoom	set	cmd pan.in | cmd pan.rects | in edit viewer	changes
+pan_zoom	swap	cmd pan.swap	changes
+pan_zoom	clear	cmd pan.clear	changes
+pan_zoom	get	reads
+param_get		reads
+param_set		value	adds
+perf_stats		reads
+photo	album	cmd media.album | in photo browser	changes
+photo	list	reads
+photo	get	reads
+photo	group	cmd photo.group	changes
+photo	auto	cmd photo.auto	changes
+photo	tone	cmd grade.auto	adds
+photo	point	in photo inspector	adds
+photo	edit	value | in photo inspector | in photo viewer	adds
+photo	mask	in photo inspector | in photo viewer	adds
+photo	repair	in photo inspector | in photo viewer	adds
+photo	tag	value | in photo inspector | in photo shots	changes
+photo	export	cmd photo.export	changes
+photo	paste	cmd object.pasteOnto | cmd grade.fromPrev	changes
+photo	reset	cmd clip.removeAttributes | cmd photo.camera	changes
+photo	duplicate	cmd object.duplicate	changes
+photo	sidecar_read	in photo browser	changes
+photo	sidecar_write	in photo browser	changes
+photo	export_presets	reads
+photo	export_save	in photo shots	changes
+photo	export_remove	only none
+photo	incoming	reads
+photo	merge	cmd photo.merge | cmd photo.mergeHdr | cmd photo.mergePanorama	changes
+photo	denoise	cmd photo.denoise	changes
+photo	enlarge	cmd photo.enlarge	changes
+photo	sharpest	reads
+photo	join	in photo shots | cmd grade.group	changes
+photo	leave	in photo viewer | cmd grade.ungroup	changes
+photo	ingest	in photo inspector	changes
+photo	proof	reads
+photo	print	cmd photo.print	changes
+photo	take_over	cmd photo.takeOver | cmd photo.fromLightroom | cmd photo.lightroomFolder	changes
+photo	follow	cmd photo.follow	changes
+place		cmd place.overwrite | cmd place.insert | cmd place.append	changes
+playback	range	cmd play.inOut	changes
+playback	around	cmd play.around	changes
+playback	again	cmd play.again	changes
+playback	loop	cmd play.loop	changes
+playback	bypass	cmd viewer.bypassGrades | cmd viewer.bypassEffects | cmd viewer.bypassComps	changes
+playback	scrub	cmd play.scrub	changes
+playback	stop	cmd play.stop	changes
+playback	state	reads
+playback	get	reads
+playback	set	cmd play.resolution	changes
+playback	draw_again	only program
+prefs	get	reads
+prefs	set	value | in edit inspector	changes
+prefs	reset	cmd settings.reset | value	changes
+prefs	presets	reads
+prefs	preset_save	cmd settings.preset	changes
+prefs	preset_load	in edit inspector	changes
+prefs	preset_remove	in edit inspector	changes
+prefs	export	cmd settings.export	changes
+prefs	import	cmd settings.import	changes
+prefs	keymap_get	reads
+prefs	keymap_set	in edit inspector	changes
+prefs	keymap_preset	in edit inspector	changes
+prefs	keymap_export	in edit inspector	changes
+prefs	keymap_import	in edit inspector	changes
+privacy	find	reads
+privacy	apply	cmd clip.privacy	changes
+privacy	check	reads
+privacy	list	reads
+privacy	remove	cmd object.remove	changes
+project	new	cmd project.new	changes
+project	open	cmd project.open | cmd project.openBeside | cmd project.openReadOnly	changes
+project	save	cmd project.save	changes
+project	save_as	cmd project.save | cmd project.saveCopy	changes
+project	close	cmd project.close	changes
+project	autosave	only program
+project	recover	only outside
+project	validate	reads
+project	save_copy	cmd project.saveCopy	changes
+project	versions	reads
+project	restore	cmd project.versions | in edit history	changes
+project	archive	cmd project.archive	changes
+project	take_over	only outside
+project	recent	reads
+project	recent_remove	only outside
+project	forget	only outside
+project	activate	cmd project.next	changes
+project	opened	reads
+project	copy	cmd object.copy	changes
+project	paste	cmd object.paste	changes
+project	revert	cmd project.revert	changes
+project	merge	cmd project.merge	changes
+project	seal	cmd project.seal	changes
+project_check	report	reads
+project_check	repair	only none
+project_get		reads
+project_manager	list	reads
+project_manager	info	reads
+project_manager	picture	reads
+project_manager	rename	only outside
+project_manager	duplicate	only outside
+project_manager	move	only outside
+project_manager	copy	only outside
+project_manager	folder	only outside
+project_manager	trash	only outside
+project_manager	restore	only outside
+project_manager	library_add	only outside
+project_manager	library_list	reads
+project_manager	library_remove	only outside
+project_manager	library_check	reads
+project_manager	library_backup	only outside
+project_manager	library_restore	only outside
+project_package	contents	reads
+project_package	write	only outside
+project_package	archive	cmd project.archive	changes
+project_package	verify	reads
+project_package	restore	only outside
+project_package	merge	only none
+project_package	handoff	only outside
+project_package	return	only outside
+project_settings	get	reads
+project_settings	set	value | in media inspector	changes
+project_template	save	only outside
+project_template	list	reads
+project_template	new	only outside
+project_template	remove	only outside
+project_template	export	only outside
+project_template	import	only outside
+project_template	preset_save	only outside
+project_template	preset_list	reads
+project_template	preset_apply	only none
+project_template	preset_default	only outside
+project_template	preset_remove	only outside
+project_template	preset_export	only outside
+project_template	preset_import	only outside
+qc	visual	reads
+qc	scan	reads
+qc	flash	reads
+qc	verify	reads
+qc	pace	reads
+qc	spelling	reads
+recipe	list	reads
+recipe	get	reads
+recipe	check	reads
+recipe	run	only program
+recipe	start	only program
+recipe	next	only program
+recipe	stop	only program
+recipe	save	only program
+recipe	from_log	only program
+recipe	review	in edit inspector	changes
+recipe	import	only program
+recipe	export	only program
+recipe	remove	only program
+recipe	tasks	reads
+recipe	eval	only program
+recipe	setup	only program
+recipe	score	only program
+remote	state	reads
+remote	approve	only none
+remote	refuse	only none
+remote	forget	only none
+render	add	cmd job.add | cmd job.quick	changes
+render	patch	value | cmd job.add	changes
+render	set	value | in deliver inspector	changes
+render	start	cmd job.render | cmd job.renderAll	changes
+render	pause	cmd job.pause	changes
+render	resume	cmd job.resume	changes
+render	cancel	cmd job.cancel	changes
+render	remove	cmd object.remove	changes
+render	move	cmd object.nudgeForward | in deliver queue	changes
+render	duplicate	cmd object.duplicate	changes
+render	check	reads
+render	presets	reads
+render	validate	reads
+render	clear	cmd job.removeDone	changes
+render_in_place	start	cmd clip.renderInPlace	changes
+render_in_place	status	reads
+render_in_place	revert	cmd clip.revertInPlace	changes
+render_preset	list	reads
+render_preset	get	reads
+render_preset	save	cmd job.savePreset	changes
+render_preset	update	cmd job.updatePreset | cmd job.editPreset	changes
+render_preset	remove	cmd job.removePreset	changes
+render_preset	restore	cmd job.restorePreset	changes
+render_preset	export	cmd job.exportPreset	changes
+render_preset	import	cmd job.importPresets	changes
+render_preset	apply	at deliver queue draft/preset/value	changes
+replace	clip	cmd place.replace | cmd place.replaceSync	changes
+replace	media	only none
+report	lists	reads
+report	write	only none
+review	add	in edit browser	changes
+review	reply	in edit browser	changes
+review	resolve	in edit browser	changes
+review	set	only none
+review	remove	in edit browser	changes
+review	list	reads
+review	export	only outside
+review	import	only outside
+review	to_markers	only none
+review	from_markers	only none
+review	publish	only outside
+review	collect	only outside
+review	sync	only outside
+schema_get		reads
+scope_read		reads
+script	run	only none
+script	list	reads
+script	get	reads
+script	save	only none
+script	remove	only none
+script	review	only none
+script	stop	only none
+script	client	only program
+script	examples	reads
+script	intents	reads
+script	intent	only program
+script	panel_install	only none
+script	panels	reads
+script	panel_remove	only none
+select		reads
+shared_bin	list	reads
+shared_bin	create	only none
+shared_bin	add	only none
+shared_bin	use	only none
+shared_bin	remove	only none
+shared_bin	delete	only none
+sizing	get	reads
+sizing	presets	reads
+sizing	save	at color inspector secondary/tabs/sizing	changes
+sizing	apply	at color inspector secondary/tabs/sizing	changes
+sizing	reset	at color inspector secondary/tabs/sizing	changes
+sizing	preset_remove	only none
+snapshot	add	in edit history	changes
+snapshot	list	reads
+snapshot	restore	in edit history	changes
+snapshot	branch	only none
+snapshot	compare	reads
+snapshot	set	only none
+snapshot	remove	in edit history	changes
+sound_library	state	reads
+sound_library	index	in edit browser	changes
+sound_library	search	reads
+sound_library	tag	only none
+sound_library	forget	only none
+sound_library	audition	in edit browser	changes
+sound_library	stop	cmd play.stop	changes
+sound_library	add	in edit browser	changes
+speed	set	cmd clip.speed | cmd clip.reverse | in edit timeline	changes
+speed	fit	cmd clip.fitFill	changes
+speed	ramp	cmd ramp.slow_in | cmd ramp.hero | cmd ramp.bullet	changes
+speed	points	in edit timeline | in color keyframes	changes
+speed	curve	in color keyframes	changes
+speed	stretch	in edit inspector | in edit timeline	changes
+speed	smooth	cmd keyframe.spline	changes
+speed	freeze	cmd clip.freeze	changes
+speed	reset	value | cmd clip.freeze	changes
+speed	quality	value | in edit inspector	adds
+stabilize	analyze	cmd clip.stabilize | cmd clip.stabilizeRecorded	adds
+stabilize	set	value | in edit inspector	adds
+stabilize	remove	cmd clip.unstabilize	changes
+stabilize	get	reads
+stabilize	reframe	cmd clip.reframe	changes
+still	grab	cmd still.grab	changes
+still	list	reads
+still	apply	at color inspector secondary/tabs/looks | cmd favourite.1	changes
+still	remove	cmd object.remove	changes
+still	set	cmd object.edit | at color inspector secondary/tabs/looks	changes
+still_export	markers	cmd still.markers	changes
+still_export	clips	cmd frame.save	changes
+still_export	times	cmd frame.save	changes
+still_export	plan	reads
+subtitle	add	cmd subtitle.add	adds
+subtitle	add_many	cmd subtitle.add | cmd subtitle.import	changes
+subtitle	set	in edit timeline | value	changes
+subtitle	list	reads
+subtitle	import_srt	cmd subtitle.import	changes
+subtitle	export_srt	cmd subtitle.save	changes
+subtitle	style	value | in edit inspector	adds
+subtitle	clear	cmd object.remove	changes
+subtitle	from_speech	cmd subtitle.fromSpeech	adds
+subtitle	split	cmd subtitle.split	changes
+subtitle	merge	cmd subtitle.merge	changes
+subtitle	shift	cmd subtitle.pull | cmd subtitle.push	changes
+subtitle	snap	cmd subtitle.snap | cmd subtitle.snapSpeech	changes
+subtitle	words	only none
+subtitle	clip_style	value | in edit inspector	adds
+subtitle	pair	only none
+subtitle	translate	only none
+subtitle	unpair	only none
+subtitle	link	cmd subtitle.link	changes
+subtitle	unlink	cmd subtitle.unlink	changes
+subtitle	convert	cmd subtitle.toTitles | cmd subtitle.fromTitles	changes
+subtitle	check	reads
+subtitle	fix	cmd subtitle.fix	changes
+subtitle	spell	reads
+subtitle	export	cmd subtitle.save	changes
+subtitle	language	only none
+subtitle	replace	in edit browser	changes
+take	add	cmd take.add	changes
+take	select	in edit inspector | cmd take.next	changes
+take	next	cmd take.next	changes
+take	previous	cmd take.prev	changes
+take	rate	only none
+take	remove	only none
+take	finalise	cmd take.finalise	changes
+take	list	reads
+tasks	list	reads
+tasks	pause	cmd job.pause	changes
+tasks	resume	cmd job.resume	changes
+tasks	cancel	cmd job.cancel	changes
+timeline	create	cmd timeline.new	changes
+timeline	from_media	cmd timeline.fromMedia	changes
+timeline	activate	cmd timeline.open | cmd object.open	changes
+timeline	rename	cmd object.edit	changes
+timeline	duplicate	cmd object.duplicate	changes
+timeline	delete	cmd object.remove	changes
+timeline	set_range	cmd mark.in | cmd mark.out | cmd mark.extent	changes
+timeline	clear_range	cmd mark.clear	changes
+timeline	settings	value | cmd timeline.settings	changes
+timeline	cleanup	cmd tracks.compact | cmd tracks.lowest | cmd tracks.removeEmpty	changes
+timeline	merge	in edit browser	changes
+timeline	guides	in edit viewer | cmd guides.clear	changes
+timeline_backup	keep	only none
+timeline_backup	list	reads
+timeline_backup	restore	only none
+timeline_build	media	cmd timeline.byName | cmd timeline.byTimecode	changes
+timeline_build	handles	cmd timeline.handles	changes
+timeline_compare		reads
+timeline_get		reads
+timeline_index	events	reads
+timeline_index	markers	reads
+timeline_index	find	reads
+title	add	cmd title.add | at edit browser tabs/titles	adds
+title	set	value | at edit inspector title∕text/preset | in edit viewer	adds
+title	presets	reads
+title	fonts	reads
+title	get	reads
+title	style	at edit inspector scroll/title∕chars	adds
+title	ruby	at edit inspector scroll/title∕chars	adds
+title	replace	in edit browser	changes
+title	check	reads
+title	fit	value | in edit inspector	adds
+title	animations	reads
+title	watermark	cmd title.watermark | cmd title.removeWatermark	adds
+title	burnin	only none
+title	template_save	cmd template.save | cmd template.export	changes
+title	template_apply	in edit browser	adds
+title	template_list	reads
+title	template_update	cmd template.update	changes
+title	template_import	cmd template.import	changes
+title	from_csv	cmd title.fromTable	changes
+title	from_clips	cmd title.fromClips	changes
+title	data	reads
+title	data_update	cmd title.dataUpdate	changes
+title	data_release	cmd title.dataRelease	changes
+title	slots	reads
+title	override	value | in edit inspector	adds
+title	font_set	cmd title.fonts	changes
+title	words	cmd title.spelling	changes
+track	add	cmd track.add	changes
+track	remove	cmd object.remove	changes
+track	move	in edit timeline | cmd object.nudgeForward	changes
+track	set	value | in edit timeline | cmd track.lock	adds
+track	duplicate	cmd object.duplicate	changes
+track	target	in edit timeline	changes
+track	folder	in edit timeline	changes
+transcribe	create	cmd transcript.create	changes
+transcribe	speakers	cmd transcript.speakers	changes
+transcript	languages	reads
+transcript	get	reads
+transcript	set	in edit browser	changes
+transcript	import	cmd transcript.load	changes
+transcript	export	cmd transcript.save	changes
+transcript	remove	only none
+transcript	search	reads
+transcript	speaker	in edit browser	changes
+transcript	delete	in edit browser | cmd object.removeClose	changes
+transcript	move	in edit browser	changes
+transcript	place	in edit browser | cmd place.insert	changes
+transcript	fillers	cmd transcript.fillers	changes
+transcript	pauses	cmd transcript.pauses	changes
+transcript	assemble	cmd transcript.assemble	changes
+transcript	allow	cmd transcript.allow	changes
+transcript	align_script	cmd transcript.alignScript	changes
+transition	set	cmd transition.add | at edit browser tabs/transitions	adds
+transition	add	cmd transition.add | at edit browser tabs/transitions	adds
+transition	toggle	cmd transition.toggle	changes
+transition	replace	cmd transition.replaceAll | at edit browser tabs/transitions | value	changes
+transition	copy	cmd object.paste	changes
+transition	remove	cmd object.remove	changes
+transition	find	reads
+transition	check	reads
+transition	default	cmd transition.makeDefault	changes
+transition	preset_save	only none
+transition	preset_apply	at edit browser tabs/transitions	changes
+transition	list	reads
+transition	add_all	cmd transition.addAll	changes
+trim	resize	in edit timeline | cmd clip.byNumber | cmd object.nudgeForward	changes
+trim	ripple	in edit timeline | cmd clip.byNumber | cmd trim.ripple	changes
+trim	roll	in edit timeline | cmd clip.byNumber	changes
+trim	slip	in edit timeline | cmd clip.byNumber | cmd trim.slip	changes
+trim	slide	in edit timeline | cmd trim.slide	changes
+trim	to_playhead	cmd trim.head | cmd trim.tail	changes
+trim	extend	cmd trim.extend | cmd trim.extendRipple | cmd trim.extendOpen	changes
+trim	set_source	in edit timeline	changes
+trim	dynamic	cmd trim.ripple	changes
+ui_control	play	only program
+ui_control	pause	only program
+ui_control	seek	only program
+ui_control	step	only program
+ui_control	state	only program
+ui_control	page	only program
+ui_control	select	only program
+ui_control	command	only program
+ui_control	menu	only program
+ui_control	act	only program
+ui_control	gesture	only program
+ui_control	script	only program
+ui_control	set_view	only program
+ui_control	scopes	only program
+ui_control	split	only program
+ui_control	stack	only program
+ui_snapshot		reads
+variables	list	reads
+variables	expand	reads
+variables	set	only none
+variables	rename	only none
+variables	titles	only none
+variables	fields	value | in media browser	changes
+variant	create	cmd variant.vertical | cmd variant.square	changes
+variant	list	reads
+variant	update	cmd variant.update	changes
+variant	detach	only none
+variant	render	cmd job.add | cmd job.quick	changes
+vfx	name	cmd object.edit	changes
+vfx	pull	only none
+vfx	return	only none
+vfx	list	reads

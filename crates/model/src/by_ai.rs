@@ -16,6 +16,14 @@ pub const KINDS: [&str; 8] = ["cut", "speed", "picture", "colour", "effects", "t
 /// What a version of the grade of a medium is noted as (`colour:` and its name): it is the colour of the clips that have it (`Clip::shared`), those
 /// that are made of the medium later with it included.
 pub const VERSION: &str = "colour:";
+/// What a default of the project that things made later take is noted as on the project (`DEFAULTS`): `default:` and its name, for whoever set it
+/// last. It is in no film by itself: what is made later with it is theirs (`later_heirs`).
+pub const DEFAULT: &str = "default:";
+/// The defaults of the project that what is made later takes, and what they are of it: how RAW recordings imported later are developed, and the
+/// rate, size, sample rate, scaling and pixels of timelines made later (whether rate and size are chosen or those of the first footage: `chosen`).
+/// Every field of the project is placed in `of_project`; one that things made later take is placed here too, or nobody who made it is known.
+pub const DEFAULTS: [(&str, &[&str]); 7] =
+    [("raw", &["colour"]), ("rate", &["cut"]), ("size", &["picture"]), ("chosen", &["cut", "picture"]), ("sample_rate", &["sound"]), ("scaling", &["picture"]), ("pixels", &["picture"])];
 /// No name is longer, and no clip has more of them.
 const LONG: usize = 80;
 const MOST: usize = 32;
@@ -23,22 +31,70 @@ const MOST: usize = 32;
 thread_local! {
     static WITH: RefCell<Vec<(String, &'static str)>> = const { RefCell::new(vec![]) };
     static BEHIND: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
+    static MADE: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
+    static DRAFTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 /// Edits of `f` on this thread are also those of these agents (names without "agent:"): who drives the window, who set up the macro or the control that runs.
 pub fn behind<R>(agents: &[String], f: impl FnOnce() -> R) -> R {
-    struct Back(usize);
+    struct Back(usize, usize, (usize, usize));
     impl Drop for Back {
         fn drop(&mut self) {
-            BEHIND.with_borrow_mut(|w| w.truncate(self.0))
+            BEHIND.with_borrow_mut(|w| w.truncate(self.0));
+            DEPTH.set(DEPTH.get() - 1);
+            // (a call on a draft makes no step: what it was made with is of the step that the draft becomes)
+            if DRAFTS.get() == 0 {
+                forget((self.1, self.2))
+            }
         }
     }
-    let _back = Back(BEHIND.with_borrow(Vec::len));
+    DEPTH.set(DEPTH.get() + 1);
+    let _back = Back(BEHIND.with_borrow(Vec::len), MADE.with_borrow(Vec::len), crate::copies::mark());
     BEHIND.with_borrow_mut(|w| w.extend(agents.iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty())));
     f()
 }
+fn forget((made, copies): (usize, (usize, usize))) {
+    MADE.with_borrow_mut(|w| w.truncate(made));
+    crate::copies::forget(copies)
+}
+/// Calls of `f` work on a draft, which becomes one step at its end (a batch, a drag): what each of them was made with and copied is of that step.
+pub fn on_a_draft<R>(f: impl FnOnce() -> R) -> R {
+    struct Back(usize, (usize, usize));
+    impl Drop for Back {
+        fn drop(&mut self) {
+            DRAFTS.set(DRAFTS.get() - 1);
+            if DRAFTS.get() == 0 {
+                forget((self.0, self.1))
+            }
+        }
+    }
+    DRAFTS.set(DRAFTS.get() + 1);
+    let _back = Back(MADE.with_borrow(Vec::len), crate::copies::mark());
+    f()
+}
+/// What this call makes from here on is also of these agents (names without "agent:"): who made a thing of the library that it takes, a look, a preset,
+/// a template (I-11: what the person makes of what an agent made carries that agent too). Until the call ends, or the draft that it works on is a step;
+/// outside of one, nothing.
+pub fn made_with(agents: &[String]) {
+    if DEPTH.get() == 0 {
+        return;
+    }
+    let behind = BEHIND.with_borrow(Clone::clone);
+    MADE.with_borrow_mut(|w| {
+        for a in agents.iter().map(|a| a.trim()).filter(|a| !a.is_empty()) {
+            if !w.iter().chain(&behind).any(|x| x == a) {
+                w.push(a.to_string())
+            }
+        }
+    })
+}
+/// The agents who stand behind what is done on this thread now (names without "agent:").
+pub fn agents_behind() -> Vec<String> {
+    BEHIND.with_borrow(Clone::clone).into_iter().chain(MADE.with_borrow(Clone::clone)).collect()
+}
 /// Agents stand behind what is done on this thread now.
 pub(crate) fn behind_some() -> bool {
-    BEHIND.with_borrow(|b| !b.is_empty())
+    BEHIND.with_borrow(|b| !b.is_empty()) || MADE.with_borrow(|b| !b.is_empty())
 }
 /// Edits of `f` on this thread have what a network made: (which, what of the clips).
 pub fn with<R>(network: Option<(&str, &'static str)>, f: impl FnOnce() -> R) -> R {
@@ -84,6 +140,7 @@ fn done(a: &Clip, b: &Clip) -> Vec<&'static str> {
         versions: _, // the one in use is `grade`
         markers: _,
         others: _,
+        hdrs_beside: _, // always empty: the grades have it (it is only written beside them)
         kind,
         media,
         sequence,
@@ -148,10 +205,11 @@ fn done(a: &Clip, b: &Clip) -> Vec<&'static str> {
 /// included), and looks at all of the project that the films are made of: timelines with their tracks and clips, media, groups and the project's own
 /// settings. (An edit of a person costs a look at who it is.) Whether it noted anything.
 pub fn note(base: &Project, p: &mut Project) -> bool {
-    let inherited = inherit(heirs(base, p), p);
+    let inherited = inherit(heirs(base, p), p) | made_later(base, p) | crate::copies::note(base, p, &done);
     let who = crate::actor();
-    let mut agents: Vec<String> = who.strip_prefix("agent:").map(str::trim).filter(|w| !w.is_empty()).map(str::to_string).into_iter().collect();
-    BEHIND.with_borrow(|b| b.iter().for_each(|a| if !agents.contains(a) { agents.push(a.clone()) }));
+    // (several who did it together are a list, one in a line)
+    let mut agents: Vec<String> = who.strip_prefix("agent:").into_iter().flat_map(|w| w.split('\n')).map(str::trim).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    agents_behind().into_iter().for_each(|a| if !agents.contains(&a) { agents.push(a) });
     let nets = WITH.with_borrow(Clone::clone);
     if agents.is_empty() && nets.is_empty() {
         return inherited;
@@ -164,8 +222,116 @@ pub fn note(base: &Project, p: &mut Project) -> bool {
 /// made (`inherit`), whoever's step it was. (Agents behind a step and networks are not known of it afterwards: what they added first is in its state.)
 pub fn again(before: &Project, after: &Project, actor: &str, onto: &mut Project) {
     inherit(heirs(before, after), onto);
+    // (a default that the step set is theirs from now on: whoever had set it before is no more; what it made is who set it)
+    let set = defaults_set(before, after);
+    if !set.is_empty() {
+        unmark(&set, &mut onto.by_ai);
+    }
+    inherit_later(later_heirs(before, after), onto);
     let Some(agent) = actor.strip_prefix("agent:").map(str::trim).filter(|w| !w.is_empty()) else { return };
     put(found(before, after), &[agent.to_string()], &[], onto);
+}
+/// Of a step from `base` to `p`: a default that it set is nobody's any more (the agents of the step note it as theirs: `of_project`), and what it made
+/// with a default that an agent set is that agent's (`later_heirs`). Whether anything was noted.
+fn made_later(base: &Project, p: &mut Project) -> bool {
+    let set = defaults_set(base, p);
+    let mut any = false;
+    if !set.is_empty() && p.by_ai.values().any(|w| set.iter().any(|d| w.contains(*d))) {
+        unmark(&set, &mut p.by_ai);
+        any = true
+    }
+    let heirs = later_heirs(base, p);
+    inherit_later(heirs, p) || any
+}
+/// The defaults of the project that a step set (`DEFAULTS`), as their marks.
+fn defaults_set(a: &Project, b: &Project) -> Vec<&'static str> {
+    let changed = [
+        a.raw != b.raw,
+        a.default_rate != b.default_rate,
+        (a.default_w, a.default_h) != (b.default_w, b.default_h),
+        a.default_chosen != b.default_chosen,
+        a.default_sample_rate != b.default_sample_rate,
+        a.default_scaling != b.default_scaling,
+        a.default_pixels != b.default_pixels,
+    ];
+    MARKS.into_iter().zip(changed).filter(|x| x.1).map(|x| x.0).collect()
+}
+/// `DEFAULT` and the name of each of `DEFAULTS`, in their order.
+const MARKS: [&str; 7] = ["default:raw", "default:rate", "default:size", "default:chosen", "default:sample_rate", "default:scaling", "default:pixels"];
+fn unmark(set: &[&str], ai: &mut ByAi) {
+    for w in ai.values_mut() {
+        set.iter().for_each(|d| {
+            w.remove(*d);
+        })
+    }
+    ai.retain(|_, w| !w.is_empty())
+}
+/// Something made by a step, and who it is of with what: a timeline (true) or a medium, by id.
+type Heir = (bool, Id, Vec<(String, &'static [&'static str])>);
+/// What is made from `base` to `after` with a default of the project that an agent set (`DEFAULT`): a RAW recording imported with the development of
+/// the project, a timeline with its rate, size, sample rate, scaling or pixels. (Where no agent set a default, a look at the project is all.)
+fn later_heirs(base: &Project, after: &Project) -> Vec<Heir> {
+    let set: Vec<(&String, &str)> = after.by_ai.iter().flat_map(|(who, w)| w.iter().filter_map(|x| x.strip_prefix(DEFAULT)).map(move |x| (who, x))).collect();
+    if set.is_empty() {
+        return vec![];
+    }
+    let who = |took: &[(&str, bool)]| -> Vec<(String, &'static [&'static str])> {
+        let mut v = vec![];
+        for (name, kinds) in DEFAULTS.iter().filter(|d| took.iter().any(|t| t.1 && t.0 == d.0)) {
+            v.extend(set.iter().filter(|x| x.1 == *name).map(|x| (x.0.clone(), *kinds)))
+        }
+        v
+    };
+    let mut all = vec![];
+    // recordings imported now, developed as the project develops RAW
+    if set.iter().any(|x| x.1 == "raw") && !after.media.same(&base.media) {
+        for (id, m) in after.media.iter().filter(|(id, _)| !base.media.contains_key(id)) {
+            let raw = m.is_raw() && m.decode.raw == after.raw && after.raw != Default::default();
+            let v = who(&[("raw", raw)]);
+            if !v.is_empty() {
+                all.push((false, *id, v))
+            }
+        }
+    }
+    // timelines made now, with what they take of the project
+    for q in after.sequences.values().filter(|q| !base.sequences.contains_key(&q.id)) {
+        let size = (q.width, q.height) == (after.default_w & !1, after.default_h & !1);
+        let v = who(&[
+            ("rate", q.rate == after.default_rate),
+            ("size", size),
+            ("chosen", after.default_chosen && q.rate == after.default_rate && size),
+            ("sample_rate", q.sample_rate == after.default_sample_rate),
+            ("scaling", q.scaling == after.default_scaling),
+            ("pixels", q.pixels.is_some() && q.pixels == after.default_pixels),
+        ]);
+        if !v.is_empty() {
+            all.push((true, q.id, v))
+        }
+    }
+    all
+}
+/// Notes what `later_heirs` found on what of it is in `p`. Whether it noted anything.
+fn inherit_later(heirs: Vec<Heir>, p: &mut Project) -> bool {
+    let mut any = false;
+    for (timeline, id, who) in heirs {
+        let was = if timeline { p.seq(id).map(|s| &s.by_ai) } else { p.media.get(&id).map(|m| &m.by_ai) };
+        let Some(was) = was else { continue };
+        let mut ai = was.clone();
+        for (w, kinds) in who {
+            ai.entry(w).or_default().extend(kinds.iter().map(|k| k.to_string()))
+        }
+        if ai == *was {
+            continue;
+        }
+        if timeline {
+            if let Ok(s) = p.seq_mut(id) {
+                (s.by_ai, any) = (ai, true)
+            }
+        } else if let Ok(m) = p.media_mut(id) {
+            (m.by_ai, any) = (ai, true)
+        }
+    }
+    any
 }
 /// Where an edit did something, and what (`KINDS`): clips and tracks by timeline, timelines, media, groups and jobs by id (the draft: None), the project.
 /// (Of a medium also the versions of its grade that are others now: `versions`.)
@@ -230,6 +396,8 @@ fn found(base: &Project, p: &Project) -> Found {
         }
     }
     f.project = of_project(base, p);
+    // (the defaults that it set, for what is made later: `DEFAULT`)
+    f.project.extend(defaults_set(base, p));
     // what is chosen of the settings of a job that change its film; a new job against what it was made of, as near as that is known
     if p.queue != base.queue || p.draft != base.draft {
         let bare = RenderJob::default();
@@ -616,6 +784,8 @@ fn of_timeline(a: &Sequence, b: &Sequence) -> Vec<&'static str> {
         loudness: _, // what the meters aim at
         true_peak: _,
         by_ai: _,
+        came: _, // where it is from, and what is only handed on
+        dolby: _,
         others: _,
         rate,
         width,
@@ -687,6 +857,7 @@ fn of_medium(a: &MediaItem, b: &MediaItem) -> Vec<&'static str> {
         fov_beside: _,
         curve_beside: _,
         hdr_beside: _,
+        hdrs_beside: _,
         // (of an opening: said in its notes, then forgotten)
         fisheye_set_aside: _,
         path,
@@ -717,11 +888,47 @@ fn of_medium(a: &MediaItem, b: &MediaItem) -> Vec<&'static str> {
     let sound = (&a.channel_mode, &a.channel_order, &a.synced) != (channel_mode, channel_order, synced);
     kinds([cut, false, a.mattes != *mattes, colour, read, false, sound, (&a.name, &a.fields, &a.notes) != (name, fields, notes)])
 }
+/// A recording that came in as `was` was set to be as it is while it was brought in (a preset of an ingest): whoever does it now, and who stands behind
+/// that, has made its colour and sound. (A recording that only comes in is nobody's: `found`.)
+pub fn came_in(was: &MediaItem, m: &mut MediaItem) {
+    let mut who: Vec<String> = crate::actor().strip_prefix("agent:").map(str::to_string).into_iter().collect();
+    who.extend(agents_behind());
+    let did: Vec<String> = of_medium(was, m).into_iter().filter(|w| *w != "names").map(String::from).collect();
+    for w in who.into_iter().filter(|_| !did.is_empty()) {
+        m.by_ai.entry(w).or_default().extend(did.iter().cloned())
+    }
+}
 /// The versions of the grade of a medium that are others now (`VERSION`), and the one that clips made of it later get.
 fn versions(a: &MediaItem, b: &MediaItem) -> Vec<String> {
     let other = |g: &&Arc<Grade>| !a.grades.iter().any(|x| x.name == g.name && (Arc::ptr_eq(x, g) || x == *g));
     let made = (b.default_grade != a.default_grade && !b.default_grade.is_empty()).then(|| b.default_grade.clone());
     b.grades.iter().filter(other).map(|g| g.name.clone()).chain(made).map(|v| format!("{VERSION}{v}")).collect()
+}
+/// The project without what is noted of who did what (of the project, its timelines, tracks, clips, media, groups and jobs): what its films are.
+/// What an agent reverts is the saved state with the note that it took the person's unsaved work out (I-11): the saved state is this of it.
+pub fn without(p: &Project) -> Project {
+    let mut p = p.clone();
+    p.by_ai.clear();
+    let ids: Vec<Id> = p.media.iter().filter(|m| !m.1.by_ai.is_empty()).map(|m| *m.0).collect();
+    for id in ids {
+        if let Ok(m) = p.media_mut(id) {
+            m.by_ai.clear()
+        }
+    }
+    for s in p.sequences.values_mut() {
+        let s = Arc::make_mut(s);
+        s.by_ai.clear();
+        for t in s.video.iter_mut().chain(s.audio.iter_mut()).chain(s.subs.iter_mut()) {
+            let t = Arc::make_mut(t);
+            t.by_ai.clear();
+            for c in t.clips.iter_mut().filter(|c| !c.by_ai.is_empty()) {
+                Arc::make_mut(c).by_ai.clear()
+            }
+        }
+    }
+    p.groups.iter_mut().for_each(|g| g.by_ai.clear());
+    p.queue.iter_mut().chain([&mut p.draft]).for_each(|j| j.by_ai.clear());
+    p
 }
 /// A version of the grade of a medium is called otherwise: what is noted of it goes with it.
 pub fn renamed(ai: &mut ByAi, was: &str, to: &str) {
@@ -750,14 +957,16 @@ fn of_project(a: &Project, b: &Project) -> Vec<&'static str> {
         next_id: _,
         lane: _,
         origins: _,
-        default_rate: _, // of timelines that are made later
+        // of timelines that are made later and of media that are imported later: noted as who set them (`DEFAULTS`, `defaults_set`), in no film
+        // until something is made with them
+        default_rate: _,
         default_w: _,
         default_h: _,
         default_chosen: _,
         default_sample_rate: _,
         default_scaling: _,
         default_pixels: _,
-        raw: _, // of media that are imported later
+        raw: _,
         notes: _,
         media: _,     // `of_medium`
         sequences: _, // `note`
@@ -775,6 +984,7 @@ fn of_project(a: &Project, b: &Project) -> Vec<&'static str> {
         story: _,
         writing: _,
         by_ai: _,
+        consents: _, // whose voice may be used; what speaks is noted where it speaks
         ui: _,
         color,
         camera_rules,
@@ -842,8 +1052,9 @@ type All = BTreeMap<(String, String), Vec<(Time, Time)>>;
 pub fn read(p: &Project, seq: &Sequence, (a, b): (Time, Time), more: &mut dyn FnMut(Of, &mut dyn FnMut(&str, &str))) -> Vec<(String, String, Vec<(Time, Time)>)> {
     let mut all = All::new();
     seen_timeline(p, seq, (a, b), Some((a, b)), 0, &mut all, more);
+    // (the defaults that somebody set are in what was made with them)
     for (who, what) in &p.by_ai {
-        what.iter().for_each(|w| all.entry((who.clone(), w.clone())).or_default().push((a, b)))
+        what.iter().filter(|w| !w.starts_with(DEFAULT)).for_each(|w| all.entry((who.clone(), w.clone())).or_default().push((a, b)))
     }
     let joined = |mut v: Vec<(Time, Time)>| {
         v.sort_unstable();

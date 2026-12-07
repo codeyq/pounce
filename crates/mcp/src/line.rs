@@ -165,6 +165,14 @@ pub struct UnixServer {
     lock: Option<File>,
 }
 const MAX_CONNECTIONS: usize = 64;
+/// The one program that a socket lets in, and the name that it has here, whatever it calls itself: it says the key in its first line, and it is the process whose
+/// number is in `of`, or was started by that.
+#[derive(Clone)]
+pub struct Known {
+    pub key: String,
+    pub name: String,
+    pub of: Arc<std::sync::atomic::AtomicI32>,
+}
 /// Removes a socket, and nothing else that has its name.
 fn unlink(p: &Path) -> io::Result<()> {
     use std::os::unix::fs::FileTypeExt as _;
@@ -180,6 +188,14 @@ impl UnixServer {
     }
     /// Listens on `path`. A socket left behind by a dead process is taken over; a live one is an error.
     pub fn at(srv: &Server, path: &Path) -> Result<UnixServer> {
+        UnixServer::listen(srv, path, None)
+    }
+    /// The same for one program alone: every other one is turned away.
+    pub fn for_one(srv: &Server, path: &Path, who: Known) -> Result<UnixServer> {
+        pn_base::ensure!(!who.key.is_empty() && !who.name.is_empty(), "a key and a name are needed");
+        UnixServer::listen(srv, path, Some(who))
+    }
+    fn listen(srv: &Server, path: &Path, who: Option<Known>) -> Result<UnixServer> {
         private_dir(path.parent().context("socket path without directory")?)?;
         let lock = fs::OpenOptions::new().create(true).write(true).truncate(false).open(path.with_extension("lock"))?;
         if lock.try_lock().is_err() {
@@ -194,7 +210,7 @@ impl UnixServer {
         logi!("mcp", "listening on {}", path.display());
         let (stop, conns) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(HashMap::new())));
         let (srv, stop2, conns2) = (srv.clone(), stop.clone(), conns.clone());
-        let thread = std::thread::Builder::new().name("mcp-unix".into()).spawn(move || accept(&l, &srv, &stop2, &conns2))?;
+        let thread = std::thread::Builder::new().name("mcp-unix".into()).spawn(move || accept(&l, &srv, &stop2, &conns2, who.as_ref()))?;
         Ok(UnixServer { path: path.into(), stop, conns, thread: Some(thread), lock: Some(lock) })
     }
     pub fn path(&self) -> &Path {
@@ -225,7 +241,7 @@ impl Drop for UnixServer {
         self.stop()
     }
 }
-fn accept(l: &UnixListener, srv: &Server, stop: &AtomicBool, conns: &Arc<Mutex<HashMap<u64, (Arc<Peer>, UnixStream)>>>) {
+fn accept(l: &UnixListener, srv: &Server, stop: &AtomicBool, conns: &Arc<Mutex<HashMap<u64, (Arc<Peer>, UnixStream)>>>, who: Option<&Known>) {
     let mut n = 0;
     loop {
         let conn = l.accept();
@@ -236,6 +252,12 @@ fn accept(l: &UnixListener, srv: &Server, stop: &AtomicBool, conns: &Arc<Mutex<H
             std::thread::sleep(Duration::from_millis(20));
             continue;
         };
+        if let Some(k) = who
+            && !pn_base::sys::peer_of(&s).is_some_and(|p| pn_base::sys::process_is_of(p, k.of.load(Ordering::Acquire)))
+        {
+            logw!("mcp", "connection refused: it is another program");
+            continue;
+        }
         let _ = s.set_write_timeout(Some(srv.0.cfg.write_timeout));
         let (Ok(w), Ok(copy), Ok(copy2), true) = (s.try_clone(), s.try_clone(), s.try_clone(), conns.lock().len() < MAX_CONNECTIONS) else {
             logw!("mcp", "connection refused: too many");
@@ -243,6 +265,9 @@ fn accept(l: &UnixListener, srv: &Server, stop: &AtomicBool, conns: &Arc<Mutex<H
         };
         n += 1;
         let peer = Peer::new(&srv.0, Transport::Unix, Arc::default());
+        if let Some(k) = who {
+            peer.only_with(&k.key, &k.name)
+        }
         conns.lock().insert(n, (peer.clone(), copy));
         let conns2 = conns.clone();
         let ok = spawn("mcp-read", move || {

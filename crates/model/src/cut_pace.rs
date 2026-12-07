@@ -46,10 +46,52 @@ pub struct Flagged {
 fn is_shot(c: &Clip) -> bool {
     c.enabled && !matches!(c.kind, ClipKind::Title | ClipKind::Adjustment)
 }
+/// It is laid over what is below and lets it be seen: light that is mixed with it, half transparent, or smaller than half of the frame.
+fn lies_over(c: &Clip) -> bool {
+    let (s, l) = (schemas::clip_video(), c.local_time(c.start + c.dur / 2));
+    let v = |id: &str| c.video.value(s, id, l);
+    let zoom = v("zoom");
+    v("blend")[0] > 0.5 || v("opacity")[0] < 50.0 || (zoom[0] * zoom[1]).abs() < 0.5
+}
+/// Where a finished master of a timeline is cut, and which shot each piece of it is: wherever what is seen is another clip, or has another one over it that lets it be seen (words, a
+/// small picture). What is off or on a track that is not seen is not in it, and an adjustment is no cut.
+pub fn master(s: &Sequence) -> Vec<(Time, Time, ClipRef)> {
+    let tracks = shown(s);
+    let is = |c: &Clip| c.enabled && c.kind != ClipKind::Adjustment;
+    let mut at: Vec<Time> = tracks.iter().flat_map(|t| &t.clips).filter(|c| is(c)).flat_map(|c| [c.start, c.end()]).collect();
+    at.sort_unstable();
+    at.dedup();
+    let mut out: Vec<(Time, Time, Vec<ClipRef>)> = vec![];
+    let mut next = vec![0usize; tracks.len()];
+    for w in at.windows(2) {
+        // from above down to what covers the rest
+        let mut here: Vec<ClipRef> = vec![];
+        for (k, t) in tracks.iter().enumerate() {
+            while t.clips.get(next[k]).is_some_and(|c| c.end() <= w[0]) {
+                next[k] += 1
+            }
+            if let Some(c) = t.clips.get(next[k]).filter(|c| c.start <= w[0] && is(c)) {
+                here.push(c.clone());
+                if is_shot(c) && !lies_over(c) {
+                    break;
+                }
+            }
+        }
+        match out.last_mut().filter(|l| l.1 == w[0] && l.2.len() == here.len() && l.2.iter().zip(&here).all(|(a, b)| Arc::ptr_eq(a, b))) {
+            Some(l) => l.1 = w[1],
+            None => out.push((w[0], w[1], here)),
+        }
+    }
+    out.into_iter().filter_map(|(a, b, mut v)| Some((a, b, v.pop()?))).collect()
+}
+/// The tracks of pictures that are seen, the uppermost first.
+fn shown(s: &Sequence) -> Vec<&TrackRef> {
+    let solo = s.video.iter().any(|t| t.solo);
+    s.video.iter().rev().filter(|t| !t.muted && (!solo || t.solo)).collect()
+}
 /// What is on top, cut by cut.
 fn seen(s: &Sequence) -> Vec<(Time, Time, ClipRef)> {
-    let solo = s.video.iter().any(|t| t.solo);
-    let tracks: Vec<&TrackRef> = s.video.iter().rev().filter(|t| !t.muted && (!solo || t.solo)).collect();
+    let tracks = shown(s);
     let mut at: Vec<Time> = tracks.iter().flat_map(|t| &t.clips).filter(|c| is_shot(c)).flat_map(|c| [c.start, c.end()]).collect();
     at.sort_unstable();
     at.dedup();

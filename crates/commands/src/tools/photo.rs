@@ -846,6 +846,9 @@ fn edit(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         Ok(())
     })?;
+    if !app.rehearsing(a) {
+        app.white_autos.after(app, v, &whites, &list.iter().chain(&mates).collect::<Vec<_>>())
+    }
     // (while somebody pulls a slider the page finds it for the photo that is looked at)
     let near = v.keys().any(|k| blur::is(k)) && app.engine.doc.gesture_base().is_none();
     if (side.is_some() || near) && !app.rehearsing(a) {

@@ -371,6 +371,10 @@ pub(crate) fn connect(e: &Arc<crate::Engine>) {
     let busy2 = busy.clone();
     e.doc.listen(move |p, _| {
         let Some(e) = w.upgrade() else { return };
+        // (nothing is made for a copy that is only looked at)
+        if e.doc.is_copy() {
+            return;
+        }
         // decoding is chosen by project
         e.playback.set_decode(e.cache.settings().decode.get(&p.uuid).copied().unwrap_or(1).max(1));
         let now = e.doc.opened() << 32 ^ p.media.len() as u64;

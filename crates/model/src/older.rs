@@ -81,6 +81,28 @@ fn fields(p: &Project, minor: u32) -> Option<String> {
     }
     Some(format!("{} recording(s) of a sound field are decoded for the loudspeakers of their track now, and sound a little otherwise than when the project was saved: {}", ids.len(), named(&ids.into_iter().collect::<Vec<_>>())))
 }
+/// Masks of skin, hair, clothes and parts of faces are found otherwise since minor version 9. One that is in the cache stays as it is; one that has to be made
+/// again may look otherwise: that is said when a file of before that has any is opened, until it is saved.
+const PARTS_OF_PEOPLE: u32 = 9;
+fn parts_of_people(p: &Project, minor: u32) -> Option<String> {
+    if minor >= PARTS_OF_PEOPLE {
+        return None;
+    }
+    let part = |o: OutlineOf| match o {
+        OutlineOf::Skin | OutlineOf::FaceSkin | OutlineOf::Eyes | OutlineOf::Brows | OutlineOf::Lips | OutlineOf::Teeth | OutlineOf::Hair | OutlineOf::Clothes => true,
+        OutlineOf::People | OutlineOf::EachPerson | OutlineOf::Objects | OutlineOf::Depth | OutlineOf::Sky | OutlineOf::Faces | OutlineOf::Surface => false,
+    };
+    let has = |g: &Arc<Grade>| g.nodes.iter().flat_map(|n| &n.windows).filter_map(|w| w.outline.as_ref()).any(|o| part(o.of));
+    let groups: std::collections::HashSet<Id> = p.groups.iter().filter(|g| g.graphs().any(has)).map(|g| g.id).collect();
+    let clips = p.sequences.values().flat_map(|q| &q.video).flat_map(|t| &t.clips);
+    let seen = clips.filter(|c| groups.contains(&c.group) || c.grade.iter().chain(&c.versions).any(has)).map(|c| c.media);
+    let kept = p.media.values().filter(|m| m.grades.iter().any(has)).map(|m| m.id);
+    let ids: std::collections::BTreeSet<Id> = seen.chain(kept).filter(|m| p.media.contains_key(m)).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    Some(format!("{} media have masks of skin, hair, clothes or parts of a face, which are found otherwise now: one that has to be made again may look otherwise than when the project was saved: {}", ids.len(), named(&ids.into_iter().collect::<Vec<_>>())))
+}
 /// Photographs that were developed before the correction of fringes had its two ways look as they did: they were made with the one that is `precise` now. (A
 /// film that does not say it is `classic`; photographs of minor version 6 have no such effect but one that was put there by hand.)
 const PHOTO_FRINGES: u32 = 7;
@@ -209,6 +231,31 @@ pub fn note_along(from: &std::path::Path, to: &std::path::Path) {
         let _ = pn_base::sys::note(to, WRITTEN, &n);
     }
 }
+/// Notes beside a film what this version noted of it where it could not be kept beside it (the list of contents of a package): only where that is of
+/// these very bytes, and the film has no note of its own.
+pub fn note_as(file: &std::path::Path, note: &str) {
+    let Some((sum, _)) = note.split_once(' ') else { return };
+    let Ok(bytes) = pn_base::bounded::read(file, pn_base::bounded::PROJECT) else { return };
+    if pn_base::sys::noted(file, WRITTEN).is_none() && u64::from_str_radix(sum, 16).is_ok_and(|s| s == pn_base::hash64(&bytes, 0)) {
+        let _ = pn_base::sys::note(file, WRITTEN, note);
+    }
+}
+/// Work that comes home (a hand-off, `project_package op=return`) in a film that this version did not write last: what has an id from `since` on (the
+/// first id that was not given when it was handed off) was made there, where that may have been 0.4.x, and looks as it did there (`made_since`). What is
+/// said of it.
+pub fn came_home(p: &mut Project, film: &std::path::Path, since: Id) -> Vec<String> {
+    let Ok(text) = pn_base::bounded::text(film, crate::load::MAX_FILE as u64) else { return vec![] };
+    if writer(film, &text) == Writer::This {
+        return vec![];
+    }
+    made_since(p, Some(since))
+}
+/// Of the notes of a film: what they say of what was made where somebody else wrote it (`made_since`, `unmarked`, `work`).
+pub fn of_others(notes: &[String]) -> Vec<String> {
+    // (parts of the sentences of this file, which the words of the window read whole)
+    let of = |n: &&String| ["since this version did (a version before 8, 0.4, or another program)", "no note of the version that wrote it", "may have been made by an older Pounce"].iter().any(|s| n.contains(s));
+    notes.iter().filter(of).cloned().collect()
+}
 /// What is known of who wrote a film last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Writer {
@@ -256,6 +303,59 @@ pub(crate) fn made_since(p: &mut Project, since: Option<Id>) -> Vec<String> {
         ))
     }
     out
+}
+/// The mark in the header of work that is in no file which this version writes (`doc::Unkept::header`): the minor version of the files that it writes.
+/// Work without it was kept by a version before 8 (0.4.x writes the same header otherwise), or by one of 8 that did not mark its work.
+pub const MARK: &str = "minor";
+/// Work that is in no file (`text` begins with its header; None: it is no such work), kept by a version that does not mark its work: 0.4.x, or 0.5.0, and
+/// nothing in it tells which. It is taken up as this version shows it (0.5.0 showed it so), and what 0.4 showed otherwise is named: of what was made in that
+/// work (an id from the first one that the film it was begun from had not given, where that film, or a state of it that is kept, is known as this version
+/// wrote it), else of all of it. What is said of it.
+pub(crate) fn work(p: &Project, text: &str) -> Option<Vec<String>> {
+    #[derive(serde::Deserialize)]
+    struct Head {
+        journal: Option<serde_json::Value>,
+    }
+    let j = serde_json::from_str::<Head>(text).ok()?.journal.filter(serde_json::Value::is_object)?;
+    if j.get(MARK).is_some() || !p.sequences.values().any(|q| q.album) && !p.media.values().any(|m| m.is_raw()) {
+        return Some(vec![]);
+    }
+    let film = ["path", "of"].iter().find_map(|k| j[k].as_str().filter(|f| !f.is_empty())).map(std::path::PathBuf::from);
+    let since = film.zip(crate::whose::Begun::read(&j).hash).and_then(|(f, h)| begun_at(&f, &p.uuid, h)).unwrap_or(0);
+    // (on a copy: nothing of the work changes)
+    let mut q = p.clone();
+    let made = |id: Id| id >= since;
+    let dngs = curved_out(&mut q, &made);
+    let photos = framed(&mut q, &made);
+    let clips = |c: &[Id]| c.iter().take(8).map(|c| format!("clip:{c}")).collect::<Vec<_>>().join(", ") + &if c.len() > 8 { format!(" and {} more", c.len() - 8) } else { String::new() };
+    let mut out = vec![];
+    if !dngs.is_empty() {
+        out.push(format!(
+            "this unsaved work may have been made by an older Pounce (0.4, or 0.5.0) and is shown as this version shows it: {} DNG(s) in it look otherwise in 0.4, which took their tone curve out of the light above white: {}",
+            dngs.len(),
+            named(&dngs)
+        ))
+    }
+    if !photos.is_empty() {
+        out.push(format!(
+            "this unsaved work may have been made by an older Pounce (0.4, or 0.5.0) and is shown as this version shows it: {} photo(s) in it look otherwise in 0.4, where their perspective and effects went by the frame of their album: {}",
+            photos.len(),
+            clips(&photos)
+        ))
+    }
+    Some(out)
+}
+/// The first id that this version had not given when it wrote what `film` held when it had the hash `hash`: of the film, or of a state of it that is kept.
+fn begun_at(film: &std::path::Path, uuid: &str, hash: u64) -> Option<Id> {
+    let noted = |f: &std::path::Path| -> Option<Id> {
+        let note = pn_base::sys::noted(f, WRITTEN)?;
+        let (sum, next) = note.split_once(' ')?;
+        (u64::from_str_radix(sum, 16).ok()? == hash).then(|| next.trim().parse().ok()).flatten()
+    };
+    noted(film).or_else(|| {
+        let kept = crate::saves::all(film, Some(uuid)).into_iter().flat_map(|d| std::fs::read_dir(d.0).into_iter().flatten().flatten());
+        kept.map(|e| e.path()).filter(|f| f.extension().is_some_and(|x| x == "pounce")).find_map(|f| noted(&f))
+    })
 }
 /// The states of a film that were given a name (`Project::snapshots`) hold what was made where somebody else saved it (ids from `since` on) as it was
 /// there: restored, it looks as it did there (`made_since`). Those of them that change are written again, as this version writes a state. What is said of it.
@@ -356,7 +456,7 @@ pub(crate) fn bring_up(p: &mut Project, minor: u32) -> Vec<String> {
     let queue = if minor < OWN_RANGE { crate::queue::opened(p) } else { None };
     let out = crate::edit::photos_rejected(p);
     let out = (out > 0).then(|| format!("{out} photo(s) that were rejected in the pool are rejected in their albums as well"));
-    numbers.into_iter().chain(queue).chain(photos).chain(out).chain(grey(p, minor)).chain(fields(p, minor)).collect()
+    numbers.into_iter().chain(queue).chain(photos).chain(out).chain(grey(p, minor)).chain(fields(p, minor)).chain(parts_of_people(p, minor)).collect()
 }
 /// A photo was developed for each album by itself once (until 0.4.0; whoever has none of these finds nothing).
 fn photos(p: &mut Project) -> Option<String> {

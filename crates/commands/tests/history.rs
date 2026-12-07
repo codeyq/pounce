@@ -285,9 +285,9 @@ fn steps_that_were_put_away_are_steps_like_others() {
     let n = b.app.engine.doc.history().len();
     let l = b.ok("history", json!({"op": "list", "limit": 3}));
     assert!(n > 700 && l["kept"]["steps"] == n && l["kept"]["files"].as_u64().unwrap() > 20 && l.get("gone").is_none() && l.get("unreadable").is_none() && l.get("full").is_none(), "{l}");
-    b.ok("history", json!({"op": "jump", "index": 0}));
+    by_person(&b, json!({"op": "jump", "index": 0}));
     assert!(b.p().sequences.is_empty());
-    let last = b.ok("history", json!({"op": "jump", "index": n - 1}));
+    let last = by_person(&b, json!({"op": "jump", "index": n - 1}));
     assert_eq!((last["redone"].as_array().unwrap().len(), b.app.engine.doc.position().0), (50, n - 1));
 }
 #[test]
@@ -318,6 +318,17 @@ fn what_the_history_cannot_give_is_said() {
     assert!(lost > before && said == lost - before, "{said} of {lost}, {before} before");
     k.run_as(&agent, "history", json!({"op": "redo", "count": 100})).unwrap();
     assert!(*k.p() == *here);
+    // the person's own undo goes over them too, whatever it is asked for
+    let k = empty("history_lost_mine");
+    let doc = k.app.engine.doc.clone();
+    doc.set_undo_limits(AWAY);
+    let me = Ctx { actor: "person", ..Ctx::none() };
+    (0..20).for_each(|i| drop(k.run_as(&me, "project_settings", json!({"op": "set", "values": {"notes": format!("{i} ").repeat(3000 + i)}})).unwrap()));
+    doc.undo_files()[5..9].iter().for_each(|p| std::fs::remove_file(p).unwrap());
+    while doc.position().0 > 0 {
+        k.run_as(&me, "history", json!({"op": "undo"})).unwrap();
+    }
+    assert!(doc.undo_room().lost > 0, "{:?}", doc.undo_room().lost);
     // the journal of the session goes on without them
     let k = empty("history_journal");
     let doc = k.app.engine.doc.clone();

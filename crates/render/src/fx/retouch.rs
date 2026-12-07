@@ -14,16 +14,34 @@ struct RtU {
     from: [f32; 4],
     area: [f32; 4],
     grid: [f32; 4],
+    /// Parts of cells: w, h, parts a side; 1: they say the ways.
+    fine: [f32; 4],
+    /// Left, top of the cells that what is plain is made of, from the first of the patches; px of the frame where those begin.
+    plain: [f32; 4],
+    /// The first and the last cell (x, y each) of a photo whose rim the patches reach.
+    edge: [f32; 4],
 }
 /// A spot with the cells of its patchwork, read once.
 struct Ready {
     spot: Spot,
     ways: Vec<[i32; 2]>,
-    /// How much lighter every cell is than where it comes from (powers of e); one: nowhere.
+    /// How much lighter every cell is than where it comes from (powers of e), and 1 if it is plain; none: nowhere.
     light: Vec<[f32; 4]>,
     /// What its patchwork covers: left, top, right, bottom in shares of the photo.
     covers: [f32; 4],
+    /// The way and light of every part of a cell, where seams were moved off the cells (and a cell beyond, for the soft rim); empty: the cells say all.
+    fine: Vec<[i32; 2]>,
+    fine_light: Vec<[f32; 4]>,
+    /// Cells that what is plain goes on from and is made of, from the first of the patches: left, top, right, bottom.
+    plain: Option<[i32; 4]>,
 }
+/// Cells that the colours of what is plain are the mean of (a standard deviation): what is finer is copied.
+const NEAR: f32 = 1.4;
+/// And those that what is larger in it is the mean of, which is not copied.
+const WIDE: f32 = 6.0;
+/// Turns that its colours are solved in, and how little one of them does at most (1: nothing): in a hole that is 70 cells wide nothing is left of the first guess.
+const TURNS: usize = 160;
+const FAR: f32 = 0.999;
 fn read(text: &str) -> Arc<Vec<Ready>> {
     static LAST: Mutex<Vec<(u64, Arc<Vec<Ready>>)>> = Mutex::new(vec![]);
     let key = hash64(text.as_bytes(), text.len() as u64);
@@ -32,6 +50,7 @@ fn read(text: &str) -> Arc<Vec<Ready>> {
     }
     let of = |spot: Spot| {
         let (mut ways, mut light, mut covers) = (vec![], vec![], [1.0f32, 1.0, 0.0, 0.0]);
+        let (mut fine, mut fine_light, mut plain) = (vec![], vec![], None);
         if let Some(p) = &spot.patches {
             let v = p.ways();
             for (i, _) in v.iter().enumerate().filter(|x| x.1.is_some()) {
@@ -40,15 +59,62 @@ fn read(text: &str) -> Arc<Vec<Ready>> {
                 covers = [covers[0].min(at(0, x - 1.0, p.w)), covers[1].min(at(1, y - 1.0, p.h)), covers[2].max(at(0, x + 2.0, p.w)), covers[3].max(at(1, y + 2.0, p.h))]
             }
             light = p.light().into_iter().map(|c| [c[0], c[1], c[2], 0.0]).collect();
-            ways = v.into_iter().map(|w| w.map_or([i32::MIN; 2], |w| w.map(i32::from))).collect()
+            ways = v.into_iter().map(|w| w.map_or([i32::MIN; 2], |w| w.map(i32::from))).collect();
+            if let Some(f) = p.fine() {
+                (fine, fine_light) = parts(p, &f)
+            }
+            if let Some(of) = p.plain() {
+                plain = Some(mark(p, &of, &ways, &mut light, &fine, &mut fine_light))
+            }
         }
-        Ready { spot, ways, light, covers }
+        Ready { spot, ways, light, covers, fine, fine_light, plain }
     };
     let v: Arc<Vec<Ready>> = Arc::new(spots(text).into_iter().filter(|s| !s.off && s.amount > 0.0).map(of).collect());
     let mut last = LAST.lock();
     last.insert(0, (key, v.clone()));
     last.truncate(16);
     v
+}
+/// The ways and light of the parts of cells, and of those a cell beyond them: there the rim is soft, and it is laid from the part nearest to it.
+fn parts(p: &pn_vision::heal::Patches, f: &[Option<[i16; 2]>]) -> (Vec<[i32; 2]>, Vec<[f32; 4]>) {
+    let lit = p.fine_light(f);
+    let k = p.part.max(1) as usize;
+    let (w, h) = (p.w as usize * k, p.h as usize * k);
+    let mut ways: Vec<[i32; 2]> = f.iter().map(|w| w.map_or([i32::MIN; 2], |w| w.map(i32::from))).collect();
+    let mut light: Vec<[f32; 4]> = (0..ways.len()).map(|i| lit.get(i).map_or([0.0; 4], |c| [c[0], c[1], c[2], 0.0])).collect();
+    for _ in 0..k {
+        let next: Vec<(usize, usize)> = (0..w * h)
+            .filter(|i| ways[*i][0] == i32::MIN)
+            .filter_map(|i| { let (x, y) = (i % w, i / w); [(x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))].into_iter().find(|(a, b)| *a < w && *b < h && ways[b * w + a][0] != i32::MIN).map(|(a, b)| (i, b * w + a)) })
+            .collect();
+        for (i, j) in next {
+            (ways[i], light[i]) = (ways[j], light[j])
+        }
+    }
+    (ways, light)
+}
+/// Writes down with the light of cells and parts which are plain, and gives the cells that they are made of and go on from.
+fn mark(p: &pn_vision::heal::Patches, of: &[bool], ways: &[[i32; 2]], light: &mut Vec<[f32; 4]>, fine: &[[i32; 2]], fine_light: &mut [[f32; 4]]) -> [i32; 4] {
+    let (w, h, k) = (p.w as usize, p.h as usize, p.part.max(1) as usize);
+    light.resize(w * h, [0.0; 4]);
+    let mut b = [0, 0, w as i32, h as i32];
+    for i in (0..w * h).filter(|i| of[*i]) {
+        light[i][3] = 1.0;
+        if ways[i][0] != i32::MIN {
+            let (u, v) = ((i % w) as i32 + ways[i][0].div_euclid(k as i32), (i / w) as i32 + ways[i][1].div_euclid(k as i32));
+            b = [b[0].min(u), b[1].min(v), b[2].max(u + 2), b[3].max(v + 2)]
+        }
+    }
+    let fw = w * k;
+    for i in (0..fine_light.len()).filter(|i| fine[*i][0] != i32::MIN) {
+        let (x, y) = (i % fw / k, i / fw / k);
+        let of_it = |x: usize, y: usize| x < w && y < h && of[y * w + x] && ways[y * w + x][0] != i32::MIN;
+        // (a part beyond the hole is laid as one beside it)
+        let is = if ways[y * w + x][0] != i32::MIN { of[y * w + x] } else { (0..9).any(|n| of_it((x + n % 3).wrapping_sub(1), (y + n / 3).wrapping_sub(1))) };
+        fine_light[i][3] = is as u8 as f32
+    }
+    let rim = (WIDE * 2.0) as i32;
+    [b[0] - rim, b[1] - rim, b[2] + rim, b[3] + rim]
 }
 pub(super) fn run(c: &mut Ctx, l: &Layer, p: &P, t: &Tex) -> Result<Tex> {
     let list = read(p.text("spots"));
@@ -104,9 +170,12 @@ pub(super) fn run(c: &mut Ctx, l: &Layer, p: &P, t: &Tex) -> Result<Tex> {
             photo,
             at: [x0, y0, px, points.len() as f32],
             spot: [s.radius, s.soft, s.amount, match s.how { How::Clone => 1.0, How::RedEye => 2.0, _ => 0.0 }],
-            from: [from[0], from[1], if !has { 0.0 } else if r.light.is_empty() { 1.0 } else { 2.0 }, 0.0],
+            from: [from[0], from[1], if !has { 0.0 } else if r.plain.is_some() { 3.0 } else if r.light.is_empty() { 1.0 } else { 2.0 }, 0.0],
             area: [0.0; 4],
             grid: [0.0; 4],
+            fine: [0.0; 4],
+            plain: [0.0; 4],
+            edge: [0.0; 4],
         };
         if let Some(q) = s.patches.as_ref().filter(|_| has) {
             let (aw, ah) = (((q.area[2] - q.area[0]) * aspect).max(1e-6), (q.area[3] - q.area[1]).max(1e-6));
@@ -115,16 +184,25 @@ pub(super) fn run(c: &mut Ctx, l: &Layer, p: &P, t: &Tex) -> Result<Tex> {
             let part = q.part.max(1) as f32;
             let (a, b) = (aw / q.w as f32 / part, ah / q.h as f32 / part);
             (u.from[0], u.from[1]) = (x[0] * a, x[1] * a);
-            u.grid = [q.w as f32, q.h as f32, y[0] * b, y[1] * b]
+            u.grid = [q.w as f32, q.h as f32, y[0] * b, y[1] * b];
+            u.fine = [q.w as f32 * part, q.h as f32 * part, part, if r.fine.is_empty() { 0.0 } else { 1.0 }];
+            if let Some(b) = r.plain {
+                let o = to([q.area[0], q.area[1]]);
+                u.plain = [b[0] as f32, b[1] as f32, o[0], o[1]];
+                let edge = |at: bool, v: u32| if at { v as f32 } else { v as f32 + if v == 0 { -9.0 } else { 9.0 } };
+                u.edge = [edge(q.area[0] < 1e-5, 0), edge(q.area[1] < 1e-5, 0), edge(q.area[2] > 1.0 - 1e-5, q.w - 1), edge(q.area[3] > 1.0 - 1e-5, q.h - 1)]
+            }
         }
         let path: Vec<[f32; 2]> = if points.is_empty() { vec![[0.0; 2]] } else { points.iter().map(|q| [q[0] * aspect, q[1]]).collect() };
         let path = c.env.q.buffer_with(&path);
         let ways = c.env.q.buffer_with(if r.ways.is_empty() { &[[i32::MIN; 2]] } else { &r.ways[..] });
         let lit = c.env.q.buffer_with(if r.light.is_empty() { &[[0f32; 4]] } else { &r.light[..] });
+        let fine = c.env.q.buffer_with(if r.fine.is_empty() { &[[i32::MIN; 2]] } else { &r.fine[..] });
+        let fine_lit = c.env.q.buffer_with(if r.fine_light.is_empty() { &[[0f32; 4]] } else { &r.fine_light[..] });
         let seam = match s.how {
             // (a patchwork that has its light with it needs none from around it)
             How::Remove | How::Heal if !has || r.light.is_empty() => {
-                let e = c.pass(&M, "rt_seam").ins(&[&out, &out]).params(&[u]).bufs(&[&path, &ways, &lit]).at(pw, ph, fmt::RGBA16F)?;
+                let e = c.pass(&M, "rt_seam").ins(&[&out, &out]).params(&[u]).bufs(&[&path, &ways, &lit, &fine, &fine_lit]).at(pw, ph, fmt::RGBA16F)?;
                 let mut light = repair::spread(c, &e)?;
                 // twice more without what stands beside it there: the light of a place is not that of a twig that touches its rim. Every place is held against what is
                 // around it (with itself it always agrees)
@@ -132,14 +210,42 @@ pub(super) fn run(c: &mut Ctx, l: &Layer, p: &P, t: &Tex) -> Result<Tex> {
                 let wide = (pw.min(ph) as f32 * 0.22).max(2.0);
                 for _ in 0..2 {
                     let around = blur::gaussian(c, &light, wide, wide)?;
-                    let e = c.pass(&M, "rt_seam").ins(&[&out, &around]).params(&[again]).bufs(&[&path, &ways, &lit]).at(pw, ph, fmt::RGBA16F)?;
+                    let e = c.pass(&M, "rt_seam").ins(&[&out, &around]).params(&[again]).bufs(&[&path, &ways, &lit, &fine, &fine_lit]).at(pw, ph, fmt::RGBA16F)?;
                     light = repair::spread(c, &e)?
                 }
                 light
             }
             _ => out.clone(),
         };
-        let part = c.pass(&M, "rt_lay").ins(&[&out, &seam]).params(&[u]).bufs(&[&path, &ways, &lit]).at(pw, ph, t.format())?;
+        let plain = match (r.plain.filter(|_| has), &s.patches) {
+            (Some(b), Some(q)) => {
+                let (gw, gh) = ((b[2] - b[0]) as u32, (b[3] - b[1]) as u32);
+                let bufs = [&path, &ways, &lit];
+                let cells = c.pass(&M, "rt_cells").ins(&[&out]).params(&[u]).bufs(&bufs).at(gw, gh, fmt::RGBA16F)?;
+                let (near, wide) = (blur::gaussian(c, &cells, NEAR, NEAR)?, blur::gaussian(c, &cells, WIDE, WIDE)?);
+                // what is around the hole; in it the colours go on from there as those of what is copied do
+                let around = c.pass(&M, "rt_around").ins(&[&cells]).params(&[u]).bufs(&bufs).at(q.w, q.h, fmt::RGBA16F)?;
+                let around = blur::gaussian(c, &around, 1.4, 1.4)?;
+                let known = c.pass(&M, "rt_known").ins(&[&around]).params(&[u]).bufs(&bufs).at(q.w, q.h, fmt::RGBA16F)?;
+                let steps = c.pass(&M, "rt_steps").ins(&[&near, &known, &wide]).params(&[u]).bufs(&bufs).at(q.w, q.h, fmt::RGBA16F)?;
+                // (from a first guess, turn by turn, each further than the one before says: Wang, "A Chebyshev semi-iterative approach for accelerating projective and
+                // position-based dynamics", SIGGRAPH Asia 2015)
+                let guess = repair::spread(c, &known)?;
+                let mut last = c.pass(&M, "rt_copy").ins(&[&guess]).at(q.w, q.h, fmt::RGBA32F)?;
+                let mut now = c.pass(&M, "rt_even").ins(&[&last, &steps, &last]).u(&[[1.0, 0.0, 0.0, 0.0]]).at(q.w, q.h, fmt::RGBA32F)?;
+                let mut next = c.tex(q.w, q.h, fmt::RGBA32F);
+                let mut further = 2.0 / (2.0 - FAR * FAR);
+                for _ in 0..TURNS {
+                    c.pass(&M, "rt_even").ins(&[&now, &steps, &last]).u(&[[further, 0.0, 0.0, 0.0]]).into(&[&next])?;
+                    (last, now, next) = (now, next, last);
+                    further = 4.0 / (4.0 - FAR * FAR * further)
+                }
+                let mem = c.pass(&M, "rt_copy").ins(&[&now]).at(q.w, q.h, fmt::RGBA16F)?;
+                [near, mem]
+            }
+            _ => [out.clone(), out.clone()],
+        };
+        let part = c.pass(&M, "rt_lay").ins(&[&out, &seam, &plain[0], &plain[1]]).params(&[u]).bufs(&[&path, &ways, &lit, &fine, &fine_lit]).at(pw, ph, t.format())?;
         c.pass(&M, "rt_put").ins(&[&part]).params(&[u]).dispatch(&[&out], pw as usize, ph as usize)?
     }
     Ok(out)

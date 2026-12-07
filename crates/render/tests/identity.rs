@@ -41,13 +41,19 @@ fn frames(n: &Need) -> Option<FrameRef> {
 #[derive(Clone)]
 struct Seen {
     px: Vec<[u32; 4]>,
+    /// Why there is none.
+    none: Option<String>,
     key: Result<Identity, Unkeyed>,
 }
 fn look(p: &ProjectRef, seq: Id, t: Time, o: &RenderOpts) -> Seen {
     let plan = Plan::build(p, p.seq(seq).expect("timeline"), t, o);
     // what cannot be drawn (a size no GPU has) is no picture
-    let px = render_image(&gpu().main, &plan, &frames).map_or(vec![], |(i, _)| i.px.iter().map(|p| p.map(f32::to_bits)).collect());
-    Seen { px, key: plan.identity() }
+    // (as a render does it: a GPU that another program brings to a halt throws away what everybody has on it. On 6 December 2026 that was taken for another picture)
+    let (px, none) = match pn_gpu::lost::retried(&|| false, || render_image(&gpu().main, &plan, &frames)) {
+        Ok((i, _)) => (i.px.iter().map(|p| p.map(f32::to_bits)).collect(), None),
+        Err(e) => (vec![], Some(format!("{e:#}"))),
+    };
+    Seen { px, none, key: plan.identity() }
 }
 fn key(p: &Project, seq: Id, t: Time) -> Key {
     let p = Arc::new(p.clone());
@@ -56,6 +62,15 @@ fn key(p: &Project, seq: Id, t: Time) -> Key {
 /// Pictures differ, and keys do not.
 fn wrong(a: &Seen, b: &Seen) -> bool {
     matches!((&a.key, &b.key), (Ok(x), Ok(y)) if x.key == y.key) && a.px != b.px
+}
+/// How they differ, in words.
+fn told(a: &Seen, b: &Seen) -> String {
+    if let Some(e) = a.none.as_ref().or(b.none.as_ref()) {
+        return format!("no picture: {e}");
+    }
+    let d = |x: &u32, y: &u32| (f32::from_bits(*x) - f32::from_bits(*y)).abs();
+    let (n, most) = a.px.iter().flatten().zip(b.px.iter().flatten()).filter(|(x, y)| x != y).fold((0, 0f32), |(n, m), (x, y)| (n + 1, m.max(d(x, y))));
+    format!("{n} of {} values, by {most} at the most", a.px.len() * 4)
 }
 struct Rng(u64);
 impl Rng {
@@ -458,6 +473,7 @@ fn everything() -> (Project, Id) {
             curve_beside: false,
             fisheye_set_aside: false,
             hdr_beside: None,
+            hdrs_beside: None,
             grew: None,
             growing: true,
             by_ai: Default::default(),
@@ -501,6 +517,7 @@ fn everything() -> (Project, Id) {
             paint: vec![Arc::new(MaskStroke { points: vec![[0.5, 0.5]], ..Default::default() })],
             on_picture: 1.5,
             raw: None,
+            pressed_beside: vec![],
         }],
         lut: "builtin:teal_orange".into(),
         lut_mix: 0.6,
@@ -616,6 +633,7 @@ fn everything() -> (Project, Id) {
         data: None,
         words: vec![],
         others: None,
+        hdrs_beside: None,
         by_ai: Default::default(),
         angle_grade: AngleGrade::Over,
         grade_off: false,
@@ -874,7 +892,10 @@ fn vary(p: &Project, q: Id) -> (u32, BTreeMap<String, u32>) {
                     }
                 }
                 if wrong(a, &b) {
-                    wrongs.push(format!("{} = {new:?} (was {old}) at frame {}", path.join("."), MOMENTS[i]))
+                    // (one that is right when it is drawn once more was drawn wrong by chance: no value is left out of the key)
+                    let again = look(&Arc::new(x.clone()), q, f(MOMENTS[i]), &o);
+                    let again = if a.px == again.px { "right when it is drawn again".into() } else { format!("drawn again: {}", told(a, &again)) };
+                    wrongs.push(format!("{} = {new:?} (was {old}) at frame {}: {}; {again}", path.join("."), MOMENTS[i], told(a, &b)))
                 }
             }
         }
@@ -1264,6 +1285,8 @@ fn nothing_else_is_read() {
                     | ("recorded.rs", "id")
                     // whose layer it is among those of the plan, and the clip with one of its effects at full strength
                     | ("paint.rs", "id" | "clone")
+                    // HTML graphics: the span, as of generators; the name says which one could not be drawn, in a warning, and is not drawn
+                    | ("html.rs", "life_run" | "name")
             );
             if !ok.contains(&x.as_str()) && !place {
                 bad.push(format!("{name}: clip.{x}"))

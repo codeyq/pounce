@@ -50,6 +50,10 @@ pub struct ViewerFrame {
 const LARGE: u32 = 1800;
 /// Textures that nothing is drawn in stay for the next picture, of photos no more than so many bytes of them.
 const IDLE: u64 = 192 << 20;
+/// Who shows it (`Playback::shown_by`).
+const BY_NOBODY: u8 = 0;
+const BY_WINDOW: u8 = 1;
+const BY_OTHERS: u8 = 2;
 /// The GPU has not finished it; it has; it, or what it is made of, went wrong.
 const DRAWING: u8 = 0;
 const GOOD: u8 = 1;
@@ -110,6 +114,16 @@ impl ViewSettings {
     /// Something of the timeline is left out or laid otherwise: not the picture that is kept of it.
     pub(crate) fn altered(&self) -> bool {
         self.bypass || self.no_grades || self.no_fx || self.no_comps || self.look.is_some() || self.eye > 0 || self.whole.is_some() || self.without.is_some() || self.upto.is_some() || self.output.is_some()
+    }
+    /// It is looked at in the same way, as far as whoever sets it says (`set_bypass`, `set_look` are said by others).
+    fn same(&self, v: &ViewSettings) -> bool {
+        (self.w, self.h, self.quality, self.fmt) == (v.w, v.h, v.quality, v.fmt)
+            && (self.bypass, self.no_grades, self.no_fx, self.no_comps) == (v.bypass, v.no_grades, v.no_fx, v.no_comps)
+            && (self.raw, self.proxy, self.only, self.key) == (v.raw, v.proxy, v.only, v.key)
+            && (self.whole, self.without, self.upto) == (v.whole, v.without, v.upto)
+            && self.output == v.output
+            && (self.decode, self.fewer) == (v.decode, v.fewer)
+            && self.job.as_ref().map(Arc::as_ptr) == v.job.as_ref().map(Arc::as_ptr)
     }
 }
 /// The timeline with a clip as it lies before it is moved and scaled; a photo of an album with what was cut off.
@@ -386,6 +400,10 @@ pub struct Playback {
     /// The last frame that is due, as the thread that draws knows it, and since which jump.
     end: AtomicI64,
     end_of: AtomicU64,
+    /// Who said how it is looked at: nobody who still shows it, a window, those who see it elsewhere. Changed with `m` held.
+    shown_by: AtomicU8,
+    /// When a display last asked for a picture (host time, ns).
+    asked: AtomicU64,
     /// Milliseconds after which a display that does not ask does not look (`Tally::ask`).
     away: AtomicU64,
     rendered: AtomicU64,
@@ -550,6 +568,8 @@ impl Playback {
             tally: Ranked::default(),
             end: 0.into(),
             end_of: 0.into(),
+            shown_by: BY_NOBODY.into(),
+            asked: 0.into(),
             away: 1000.into(),
             rendered: 0.into(),
             gpu_us: 0.into(),
@@ -716,27 +736,47 @@ impl Playback {
     }
     fn look(&self, v: ViewSettings) {
         let mut g = self.m.lock();
-        if g.view.w != v.w
-            || g.view.h != v.h
-            || g.view.quality != v.quality
-            || (g.view.bypass, g.view.no_grades, g.view.no_fx, g.view.no_comps) != (v.bypass, v.no_grades, v.no_fx, v.no_comps)
-            || g.view.raw != v.raw
-            || g.view.proxy != v.proxy
-            || g.view.only != v.only
-            || g.view.key != v.key
-            || g.view.whole != v.whole
-            || g.view.without != v.without
-            || g.view.upto != v.upto
-            || g.view.output != v.output
-            || g.view.fmt != v.fmt
-            || (g.view.decode, g.view.fewer) != (v.decode, v.fewer)
-            || g.view.job.as_ref().map(Arc::as_ptr) != v.job.as_ref().map(Arc::as_ptr)
-        {
+        self.shown_by.store(BY_WINDOW, Release);
+        if !g.view.same(&v) {
             g.view = v;
             self.dirty.fetch_add(1, AcqRel);
             drop(g);
             self.cv.notify_all();
         }
+    }
+    /// A window shows it, as it said last (`set_view`).
+    pub fn in_window(&self) -> bool {
+        self.shown_by.load(Acquire) == BY_WINDOW
+    }
+    /// The windows show something else now: the next one that shows it says again how it looks at it.
+    pub fn left_window(&self) {
+        if self.in_window() {
+            let _g = self.m.lock();
+            let _ = self.shown_by.compare_exchange(BY_WINDOW, BY_NOBODY, AcqRel, Relaxed);
+        }
+    }
+    /// For those who see it elsewhere (`live`): while no window shows it, it is drawn for them, so large (`size`); the timeline, and nothing that a tool of the window
+    /// showed in its place.
+    pub(crate) fn seen_elsewhere(self: &Arc<Self>, size: impl Fn(&Sequence) -> (u32, u32)) {
+        if self.in_window() {
+            return;
+        }
+        let Some((w, h)) = self.sequence().map(|s| size(&s)) else { return };
+        {
+            let mut g = self.m.lock();
+            // (a window that shows it from this moment on has said how)
+            if self.in_window() {
+                return;
+            }
+            self.shown_by.store(BY_OTHERS, Release);
+            let v = ViewSettings { w, h, quality: Quality::Normal, only: None, key: None, whole: None, without: None, upto: None, output: None, job: None, fewer: 1, ..g.view.clone() };
+            if !g.view.same(&v) {
+                g.view = v;
+                self.dirty.fetch_add(1, AcqRel);
+                self.cv.notify_all()
+            }
+        }
+        self.ensure_thread()
     }
     /// How small playback decodes (1, 2, 4).
     pub fn set_decode(&self, d: u8) {
@@ -1288,8 +1328,17 @@ impl Playback {
     pub fn on_screen(&self) -> Option<Arc<ViewerFrame>> {
         self.cur.load_full()
     }
+    /// No display has asked for a picture for so long.
+    pub(crate) fn unasked(&self, d: Duration) -> bool {
+        pn_audio::device::host_time_ns().saturating_sub(self.asked.load(Relaxed)) > d.as_nanos() as u64
+    }
     /// Frame to show right now. Call once per display refresh.
     pub fn current(&self) -> Option<Arc<ViewerFrame>> {
+        self.asked.store(pn_audio::device::host_time_ns(), Relaxed);
+        self.due()
+    }
+    /// The frame that is due, for a display or for who takes the place of one.
+    pub(crate) fn due(&self) -> Option<Arc<ViewerFrame>> {
         // first the count, then the clock
         let jump = self.jump.load(Acquire);
         let live = **self.live.load();
@@ -1594,7 +1643,9 @@ impl Playback {
     }
     /// Tells the cache whose pictures are wanted. A size that is smaller for a moment (playing with few pixels, dragging) does not count.
     fn wanted(&self, seq: &Sequence, view: &ViewSettings, frame: i64, still: bool) {
-        let Some(c) = self.cache.load_full().filter(|_| view.job.is_none() && self.program.lock().is_none()) else { return };
+        // (the size that is sent elsewhere is none that is kept)
+        let sent = self.shown_by.load(Acquire) == BY_OTHERS;
+        let Some(c) = self.cache.load_full().filter(|_| !sent && view.job.is_none() && self.program.lock().is_none()) else { return };
         c.see(seq.id, (still && view.quality > Quality::Draft).then_some((view.w, view.h)), view.proxy, frame, still)
     }
     /// The last picture there is of a timeline, in the size and format that is wanted. While playing also one that is still being drawn.
@@ -1884,7 +1935,6 @@ impl Playback {
         let Some(forward) = self.beside.went(seq.id, t, (view.w, view.h)) else { return };
         // (photos of other sizes are drawn in other textures: those of the last ones would lie idle for seconds)
         gpu().main.shrink_pool(IDLE);
-        gpu().flush_surfaces();
         let on = self.reader.resting().is_some();
         // (whole photos, to see whether they are sharp, take long and much memory: only the next one)
         let n = if view.w.max(view.h) > 4096 { 1 } else { usize::MAX };

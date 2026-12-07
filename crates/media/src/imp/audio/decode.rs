@@ -222,7 +222,11 @@ fn packet_format(t: &Track, a: &AudioDesc) -> Result<(AudioStreamBasicDescriptio
         "ima4" => kAudioFormatAppleIMA4,
         "apac" => APAC,
         "adpcm_ima_wav" | "adpcm_ms" => u32::from_be_bytes(t.fourcc),
-        c => bail!("audio codec '{c}' is not supported"),
+        c => {
+            let why = crate::unheard_of(c);
+            ensure!(why.is_none(), MediaError::new(Fault::Decoder, why.unwrap_or_default()));
+            bail!("audio codec '{c}' is not supported")
+        }
     };
     let fixed = matches!(t.codec.as_str(), "ima4");
     let mut f = AudioStreamBasicDescription {

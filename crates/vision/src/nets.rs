@@ -1,6 +1,7 @@
 //! The networks that Pounce has (ai-models): those that come with it, and packages that people gave it. Nothing is fetched from anywhere: there is no place that networks
 //! are loaded from. A package is one file (a zip archive) that says what it is for, whose it is and what it is made of, with its licence; it is taken only when its
 //! numbers are those that it says, and looked at again whenever it is read.
+pub use crate::forms::Form;
 use crate::unet::{self, Net};
 use parking_lot::Mutex;
 use pn_base::sys::tls;
@@ -18,11 +19,24 @@ pub enum For {
     FilmNoise,
     /// Softness of a lens, and of what was enlarged (`detail`).
     Detail,
+    /// The apparent age of faces (the effect `face_age`). Pounce has none of its own: `forms::Form` says what one is.
+    FaceAge,
+    /// A voice that speaks text (`audio_process op=tts`). Pounce has none of its own; the system's voices are no packages.
+    Speech,
+    /// A voice that another one is turned into (`audio_process op=convert`). Pounce has none of its own.
+    Voice,
 }
-pub const FOR: [For; 2] = [For::FilmNoise, For::Detail];
+/// Every purpose that a package may be for.
+pub const FOR: [For; 5] = [For::FilmNoise, For::Detail, For::FaceAge, For::Speech, For::Voice];
+/// Those of them that Pounce has a network of its own for, which stands in where the chosen one is not there. Their networks are all alike.
+pub const OWN: [For; 2] = [For::FilmNoise, For::Detail];
 impl For {
     pub fn id(self) -> &'static str {
-        ["film_noise", "detail"][self as usize]
+        ["film_noise", "detail", "face_age", "speech", "voice"][self as usize]
+    }
+    /// Pounce has a network of its own for it.
+    pub fn has_own(self) -> bool {
+        OWN.contains(&self)
     }
     pub fn find(id: &str) -> Option<For> {
         FOR.into_iter().find(|f| f.id() == id)
@@ -33,7 +47,7 @@ impl For {
     fn own(self) -> &'static [u8] {
         [include_bytes!("film_noise.bin") as &[u8], include_bytes!("detail.bin")][self as usize]
     }
-    /// Bytes of its numbers.
+    /// Bytes of its numbers (of those that Pounce has one of its own for: the others say it in their form).
     pub fn bytes(self) -> usize {
         let (i, o) = self.channels();
         unet::bytes(i, o)
@@ -80,6 +94,9 @@ pub struct Manifest {
     pub sha256: String,
     #[serde(default)]
     pub needs: Needs,
+    /// How its numbers are laid out, where its purpose allows more than one shape (face_age, speech, voice).
+    #[serde(default, skip_serializing_if = "Form::is_empty")]
+    pub form: Form,
 }
 /// A package that was read and is what it says.
 #[derive(Clone, Debug, PartialEq)]
@@ -111,7 +128,8 @@ impl Package {
         ensure!(sha256(&text) == m.licence_sha256.to_lowercase(), "the package was changed after it was made: its licence is not the one that it says. {AGAIN}");
         let licence = String::from_utf8_lossy(&text).into_owned();
         ensure!(!licence.trim().is_empty() && !m.licence.trim().is_empty(), "the licence of the package is empty: nobody knows who may use it");
-        ensure!(numbers.len() == is_for.bytes(), "a network for {} has {} bytes of numbers, this one {}", is_for.id(), is_for.bytes(), numbers.len());
+        let want = m.form.bytes(is_for).context("the package does not say rightly what it is")?;
+        ensure!(numbers.len() == want, "a network for {} of this form has {want} bytes of numbers, this one {}", is_for.id(), numbers.len());
         ensure!(numbers.as_chunks::<2>().0.iter().all(|b| half::f16::from_le_bytes(*b).is_finite()), "the package has numbers that are none");
         Ok(Package { manifest: m, is_for, numbers, licence })
     }
@@ -174,7 +192,7 @@ pub fn install(p: &Path, overwrite: bool) -> Result<Package> {
     if let Some(why) = unfit(&k.manifest.needs) {
         bail!("{} does not run here: {why}", k.manifest.name.en)
     }
-    ensure!(!FOR.iter().any(|f| own_id(*f) == k.manifest.id), "{} is the name of one that comes with Pounce: the package needs another id", k.manifest.id);
+    ensure!(!OWN.iter().any(|f| own_id(*f) == k.manifest.id), "{} is the name of one that comes with Pounce: the package needs another id", k.manifest.id);
     std::fs::create_dir_all(dir()).with_context(|| format!("cannot make {}", dir().display()))?;
     let to = dir().join(format!("{}.{ENDING}", k.manifest.id));
     let other = other(&k);
@@ -197,7 +215,7 @@ fn aside() -> Result<PathBuf> {
 }
 /// Takes one out of the library. Its file is kept aside, and can be put in again.
 pub fn remove(id: &str) -> Result<PathBuf> {
-    ensure!(!FOR.iter().any(|f| own_id(*f) == id), "{id} comes with Pounce and stays");
+    ensure!(!OWN.iter().any(|f| own_id(*f) == id), "{id} comes with Pounce and stays");
     let g = given().into_iter().find(|g| g.file.file_stem().is_some_and(|s| s.to_string_lossy() == id)).with_context(|| format!("there is no package {id} on this Mac"))?;
     let aside = aside()?;
     let to = (1..).map(|n| aside.join(if n == 1 { format!("{id}.{ENDING}") } else { format!("{id} {n}.{ENDING}") })).find(|p| !p.exists()).context("no free name")?;
@@ -205,9 +223,9 @@ pub fn remove(id: &str) -> Result<PathBuf> {
     forget();
     Ok(to)
 }
-/// What the network that comes with Pounce is called.
+/// What the network that comes with Pounce is called ("": there is none for it).
 pub fn own_id(f: For) -> &'static str {
-    ["pounce.film-noise", "pounce.detail"][f as usize]
+    ["pounce.film-noise", "pounce.detail", "", "", ""][f as usize]
 }
 /// One that comes with Pounce, as a package: to keep it, or to see what one looks like.
 pub fn own(f: For) -> Package {
@@ -227,6 +245,7 @@ pub fn own(f: For) -> Package {
         bytes: numbers.len() as u64,
         sha256: sha256(&numbers),
         needs: Needs::default(),
+        form: Form::default(),
     };
     Package { manifest, is_for: f, numbers, licence }
 }
@@ -249,7 +268,8 @@ type Made = Result<Arc<Net>, String>;
 static NETS: Mutex<Option<HashMap<(PathBuf, For, String), Made>>> = Mutex::new(None);
 /// Packages are read again when they are asked for.
 pub fn forget() {
-    *NETS.lock() = None
+    *NETS.lock() = None;
+    crate::face_age::forget()
 }
 /// A network that was asked for.
 pub struct Chosen {
@@ -259,8 +279,10 @@ pub struct Chosen {
     /// Why another one than the one that was chosen stands here.
     pub instead: Option<String>,
 }
-/// The network with these numbers (SHA-256); Pounce's own where none was chosen, and where the chosen one is not on this Mac.
+/// The network with these numbers (SHA-256); Pounce's own where none was chosen, and where the chosen one is not on this Mac. Only of purposes that Pounce has
+/// one of its own for (`given_for` for the others).
 pub fn get(f: For, sha: Option<&str>) -> Result<Chosen> {
+    ensure!(f.has_own(), "Pounce has no network of its own for {}", f.id());
     let here = dir();
     let key = |s: &str| (if s.is_empty() { PathBuf::new() } else { here.clone() }, f, s.to_string());
     let make = |s: &str| -> Made {
@@ -295,5 +317,23 @@ pub fn get(f: For, sha: Option<&str>) -> Result<Chosen> {
 /// Of Pounce's own.
 pub fn version(f: For) -> u64 {
     static V: OnceLock<[u64; 2]> = OnceLock::new();
-    V.get_or_init(|| FOR.map(|f| hash64(f.own(), 1)))[f as usize]
+    V.get_or_init(|| OWN.map(|f| hash64(f.own(), 1)))[f as usize]
+}
+/// A package that a person gave for a purpose that Pounce has nothing of its own for: the one with these numbers (SHA-256), or the one of this id; why not, with
+/// what helps. It is read again from its file, and has to be what it says.
+pub fn given_for(f: For, sha_or_id: &str) -> Result<Package> {
+    let all: Vec<Package> = given().into_iter().filter_map(|g| g.package.ok()).filter(|p| p.is_for == f).collect();
+    let k = sha_or_id.trim();
+    if let Some(p) = all.iter().find(|p| p.manifest.sha256.eq_ignore_ascii_case(k) || p.manifest.id == k) {
+        return Ok(p.clone());
+    }
+    let there: Vec<&str> = all.iter().map(|p| p.manifest.id.as_str()).collect();
+    if there.is_empty() {
+        bail!("there is no network for {} on this Mac, and Pounce has none of its own and downloads none: model(op=install, path=its package) brings one that somebody gave", f.id())
+    }
+    bail!("the network {k} for {} is not on this Mac; there are: {}. model(op=install, path=its package) brings it", f.id(), there.join(", "))
+}
+/// Packages of this Mac for a purpose, by their ids.
+pub fn given_ids(f: For) -> Vec<Package> {
+    given().into_iter().filter_map(|g| g.package.ok()).filter(|p| p.is_for == f).collect()
 }

@@ -126,6 +126,8 @@ const NOT_JUDGED: &[(&str, &str, &str)] = &[
     ("clip", "off_with", "no rule: every value of its type is one that a file may hold"),
     ("track", "position_lock", "no rule: every value of its type is one that a file may hold"),
     ("timeline", "markers_stay", "no rule: every value of its type is one that a file may hold"),
+    ("timeline", "came", "no rule: names that are shown"),
+    ("timeline", "dolby", "no rule: a document that is only handed on, as it is"),
     ("timeline", "gapless", "no rule: a timeline with gaps on V1 is made gapless at its next edit, and switching it in is refused while V1 has any"),
     ("clip", "connected", "no rule: a connection to a clip that is not there, or not on V1, is made anew where the clip lies at the next edit"),
     ("timeline", "position_lock", "no rule: every value of its type is one that a file may hold"),

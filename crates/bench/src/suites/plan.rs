@@ -124,7 +124,7 @@ fn grades(s: &mut Suite) {
     s.add(Weight::Cpu, "grade.compile.n4.rich.kept", "the same 4 rich nodes again: what a frame sees of a grade that stands still", |c| {
         let mut p = Project::default();
         let g = Arc::new(scene::grade(&mut p, 4, Nodes::Rich, ""));
-        let env = grade::Env { space: space("davinci-intermediate"), aspect: 16.0 / 9.0, shown: Rendering::default(), key: None, keep: None, white: grade::SCENE_WHITE, picture: None };
+        let env = grade::Env { space: space("davinci-intermediate"), aspect: 16.0 / 9.0, shown: Rendering::default(), key: None, keep: None, white: grade::SCENE_WHITE, above: false, picture: None };
         let cache = grade_cache::GradeCache::default();
         ensure!(cache.compile(&g, Time::ZERO, &env, LutStore::global()).nodes.len() == 4, "the nodes do not compile");
         c.cpu(|| cache.compile(&g, Time::ZERO, &env, LutStore::global()).sig);

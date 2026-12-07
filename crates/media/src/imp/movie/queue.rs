@@ -16,7 +16,7 @@ impl Inner {
         if let Err(e) = self.check(i) {
             return t.answer(Err(e));
         }
-        match cache().get(self.id, i) {
+        match cache().get_as(self.id, i, prio) {
             Some(f) => t.answer(Ok(f)),
             None => self.enqueue(i, prio, Waiter::Need(t)),
         }
@@ -29,7 +29,7 @@ impl Inner {
         if let Err(e) = self.check(i) {
             return exec::run(move || done(Err(e)));
         }
-        if let Some(f) = cache().get(self.id, i) {
+        if let Some(f) = cache().get_as(self.id, i, prio) {
             return exec::run(move || done(Ok(f)));
         }
         self.enqueue(i, prio, Waiter::Show(done));
@@ -119,7 +119,7 @@ impl Inner {
         let next = (i + dir).clamp(0, self.t.frames() - 1);
         let covered = st.streams.iter().any(|s| s.id != AUTO && s.dir == dir && (s.lo..=s.hi).contains(&next));
         if run.abs() >= 2 && !covered {
-            self.set_stream(&mut st, AUTO, (false, false), next, dir, 10, 1);
+            self.set_stream(&mut st, AUTO, Use::default(), next, dir, 10, 1);
         } else if on {
             self.drop_stream(&mut st, AUTO);
         } else {
@@ -129,6 +129,11 @@ impl Inner {
         self.cv.notify_all();
     }
     pub(super) fn hint(self: &Arc<Self>, prio: Priority, stream: u64, next: i64, dir: i32, ahead: u32, step: u32) {
+        self.hint_of(prio, false, stream, next, dir, ahead, step)
+    }
+    /// `once`: for a render.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn hint_of(self: &Arc<Self>, prio: Priority, once: bool, stream: u64, next: i64, dir: i32, ahead: u32, step: u32) {
         let background = prio != Priority::Interactive;
         if !background {
             PLAYED.store(millis(), Relaxed)
@@ -146,11 +151,11 @@ impl Inner {
             return;
         }
         let next = next.clamp(0, self.t.frames() - 1);
-        self.set_stream(&mut st, stream, (background, prio == Priority::Prefetch), next, dir.signum() as i64, ahead.max(1) as i64, step.max(1) as i64);
+        self.set_stream(&mut st, stream, Use { background, beside: prio == Priority::Prefetch, once }, next, dir.signum() as i64, ahead.max(1) as i64, step.max(1) as i64);
         self.ensure_running(&mut st);
         self.cv.notify_all();
     }
-    fn set_stream(&self, st: &mut State, id: u64, (background, beside): (bool, bool), next: i64, dir: i64, ahead: i64, step: i64) {
+    fn set_stream(&self, st: &mut State, id: u64, of: Use, next: i64, dir: i64, ahead: i64, step: i64) {
         let n = self.t.frames();
         let fb = self.frame_bytes.load(Relaxed);
         let others = cache().window_count() + usize::from(st.stream(id).is_none());
@@ -174,14 +179,14 @@ impl Inner {
         };
         let now = Instant::now();
         match st.streams.iter_mut().find(|s| s.id == id) {
-            Some(s) => *s = Stream { id, background, beside, next, dir, ahead, step, seen: now, lo, hi, shuttle, allow },
-            None => st.streams.push(Stream { id, background, beside, next, dir, ahead, step, seen: now, lo, hi, shuttle, allow }),
+            Some(s) => *s = Stream { id, of, next, dir, ahead, step, seen: now, lo, hi, shuttle, allow },
+            None => st.streams.push(Stream { id, of, next, dir, ahead, step, seen: now, lo, hi, shuttle, allow }),
         }
-        cache().set_window(self.id, id, Some((lo, hi)));
+        cache().set_window(self.id, id, Some((lo, hi)), of.once);
     }
     pub(super) fn drop_stream(&self, st: &mut State, id: u64) {
         st.streams.retain(|s| s.id != id);
-        cache().set_window(self.id, id, None)
+        cache().set_window(self.id, id, None, false)
     }
     /// Reverse decoding unit containing frame i: a GOP, or a slice of one that is too long to be held in memory.
     pub(super) fn unit(&self, i: i64, allow: i64) -> (i64, i64) {

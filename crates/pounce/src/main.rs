@@ -1,8 +1,13 @@
 //! Pounce: GUI application, command line and MCP server in one binary.
 #![forbid(unsafe_code)]
+#[cfg(test)]
+#[path = "tests/chat.rs"]
+mod chat_tests;
 mod deliver;
 mod gui;
 mod mcp;
+#[cfg(test)]
+mod replay_test;
 
 use pn_base::*;
 use pn_commands::{App, Ctx};
@@ -57,11 +62,13 @@ struct Closing;
 impl Drop for Closing {
     fn drop(&mut self) {
         sys::yield_to_end();
+        pn_commands::chat::end_all();
         mcp::leave(|| pn_engine::shutdown_all(false));
     }
 }
 fn main() {
     sys::on_terminate(|sig| {
+        pn_commands::chat::end_all();
         mcp::leave(|| pn_engine::shutdown_all(true));
         std::process::exit(128 + sig)
     });
@@ -91,15 +98,22 @@ fn main() {
         pn_speech::apple::translate::host();
         std::process::exit(1)
     }
+    // so do the voices of macOS, which give what they say to the main queue alone
+    if std::env::args().nth(1).is_some_and(|x| x == "speak-host") {
+        pn_speech::apple::voices::host();
+    }
     if let Ok(me) = std::env::current_exe() {
         pn_commands::scripts::set_helper(me.clone(), &["js-host"]);
         pn_speech::apple::translate::set_helper(me.clone(), &["translate-host"]);
+        pn_speech::apple::voices::set_helper(me.clone(), &["speak-host"]);
         pn_gpu::apart::set_helper(me.clone(), &["shader-host"]);
         // in the application a program of its own hosts plug-ins (it alone may load code of other makers)
         let own = me.with_file_name("pounce-au-host");
         if own.exists() { pn_audio::au::set_helper(own, &[]) } else { pn_audio::au::set_helper(me.clone(), &["au-host"]) }
         let own = me.with_file_name("pounce-vst3-host");
         if own.exists() { pn_audio::vst3::set_helper(own, &[]) } else { pn_audio::vst3::set_helper(me.clone(), &["vst3-host"]) }
+        // HTML graphics and panels: only a program of its own draws them, in the sandbox without the network (it alone names a web view)
+        pn_media::web::set_helper(me.with_file_name("pounce-web"));
         let own = me.with_file_name("pounce-ofx-host");
         if own.exists() { pn_media::ofx::set_helper(own, &[], &[]) } else { pn_media::ofx::set_helper(me, &["ofx-host"], &[]) }
     }

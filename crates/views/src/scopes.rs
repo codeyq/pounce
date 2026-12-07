@@ -211,8 +211,8 @@ pub fn setup(ui: &Ui) -> Setup {
 /// A setup as it is kept, and as it is read back.
 fn read(t: &str) -> Option<Setup> {
     let mut s: Setup = serde_json::from_str(t).ok()?;
-    // (where 0.4.x chose another scale since, it says so in `scale`)
-    if let Some(x) = s.scale_05.take().filter(|_| s.scale == Scale::Percent) {
+    // (where 0.4.x chose another scale since, it says so in `scale`: `pn_model::twin`)
+    if let Some(x) = s.scale_05.take().filter(|_| pn_model::twin::still(Scale::Percent, s.scale)) {
         s.scale = x
     }
     Some(s)

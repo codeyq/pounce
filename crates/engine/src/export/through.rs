@@ -22,106 +22,40 @@ const BEYOND: (usize, f32) = (16, 10.0);
 /// Pictures of every stretch whose code values are held against those that a render writes.
 const PROVED: usize = 7;
 
-/// Nothing of the settings changes a picture but what is looked at for itself: how the picture is made (`Exporter::opts`, `Framing`: the plans of the frames), its
-/// size, rate, colours, levels and pixels (`runs`), and how it is coded (which a copy is already). Everything else is what it is by itself, or nothing is copied:
-/// a setting that is new is of the second kind until somebody has written it here.
+/// A setting of the movie changes its pictures. Every setting is asked: one that is new does not compile until it stands here (`..` is never written). With `: _` stands what
+/// changes no picture that could be copied, or is looked at for itself; by its name what is done to the pictures of the movie, which is as it is by itself, or nothing is copied. (The
+/// sound, the file, who asked for it, what is checked before and done after it are no pictures. On 6 December a note of who chose the settings was held for a change of the pictures, and
+/// nothing was copied of what an agent asked for.)
 fn neutral(s: &ExportSettings) -> Option<String> {
-    let n = ExportSettings {
+    let ExportSettings {
         // of the file, its sound and what is said of it
-        kind: s.kind,
-        audio: s.audio,
-        audio_bitrate_kbps: s.audio_bitrate_kbps,
-        audio_channels: s.audio_channels,
-        rate_change: s.rate_change,
-        sample_rate: s.sample_rate,
-        audio_tracks: s.audio_tracks,
-        audio_languages: s.audio_languages.clone(),
-        audio_file: s.audio_file,
-        audio_of: s.audio_of.clone(),
-        loudness_lufs: s.loudness_lufs,
-        true_peak: s.true_peak,
-        metadata: s.metadata.clone(),
-        chapters: s.chapters,
-        cover: s.cover.clone(),
-        embed_subtitles: s.embed_subtitles,
-        embed_as: s.embed_as,
-        sidecar: s.sidecar.clone(),
-        timecode_track: s.timecode_track,
-        faststart: s.faststart,
-        max_cll: s.max_cll,
-        max_fall: s.max_fall,
-        master_max: s.master_max,
-        master_min: s.master_min,
-        master_display: s.master_display,
-        // how pictures are coded that are made
-        codec: s.codec,
-        bitrate_mbps: s.bitrate_mbps,
-        quality: s.quality,
-        all_intra: s.all_intra,
-        gop_secs: s.gop_secs,
-        b_frames: s.b_frames,
-        rate_control: s.rate_control,
-        profile: s.profile,
-        level: s.level.clone(),
-        best_quality: s.best_quality,
-        parallel: s.parallel.clone(),
-        two_passes: s.two_passes,
-        mxf_pattern: s.mxf_pattern,
-        j2k_bits: s.j2k_bits,
-        dcp: s.dcp.clone(),
-        // what the plan of a frame is made with
-        burn_timecode: s.burn_timecode,
-        burn_annotations: s.burn_annotations,
-        burn_subtitles: s.burn_subtitles,
-        burn_track: s.burn_track.clone(),
-        burn_top_left: s.burn_top_left.clone(),
-        burn_top: s.burn_top.clone(),
-        burn_top_right: s.burn_top_right.clone(),
-        burn_bottom_left: s.burn_bottom_left.clone(),
-        burn_bottom: s.burn_bottom.clone(),
-        burn_bottom_right: s.burn_bottom_right.clone(),
-        burn_size: s.burn_size,
-        burn_project: s.burn_project,
-        watermark: s.watermark.clone(),
-        watermark_position: s.watermark_position.clone(),
-        watermark_size: s.watermark_size,
-        watermark_opacity: s.watermark_opacity,
-        without_watermark: s.without_watermark,
-        bypass_grades: s.bypass_grades,
-        use_proxies: s.use_proxies,
-        matte_of: s.matte_of.clone(),
-        peak_nits: s.peak_nits,
-        width: s.width,
-        height: s.height,
-        fit: s.fit,
+        kind: _, audio: _, audio_bitrate_kbps: _, audio_channels: _, sample_rate: _, audio_tracks: _, audio_languages: _, audio_file: _, audio_of: _, recorded: _, loudness_lufs: _, true_peak: _, metadata: _, chapters: _, cover: _, embed_subtitles: _,
+        embed_as: _, sidecar: _, timecode_track: _, faststart: _, max_cll: _, max_fall: _, master_max: _, master_min: _, master_display: _, credentials: _, credentials_name: _,
+        // who chose it, what is looked at before it is made, and what is done before and after
+        by_ai: _, refuse_missing: _, hooks: _,
+        // how pictures are coded that are made (a copy is coded already)
+        codec: _, bitrate_mbps: _, quality: _, all_intra: _, gop_secs: _, b_frames: _, rate_control: _, profile: _, level: _, best_quality: _, parallel: _, two_passes: _, mxf_pattern: _, j2k_bits: _, dcp: _,
+        // what the plan of a frame is made with (`Exporter::opts`, `Framing`): `Plan::as_recorded` says what they do to it
+        burn_timecode: _, burn_annotations: _, burn_subtitles: _, burn_track: _, burn_top_left: _, burn_top: _, burn_top_right: _, burn_bottom_left: _, burn_bottom: _, burn_bottom_right: _, burn_size: _, burn_project: _, watermark: _,
+        watermark_position: _, watermark_size: _, watermark_opacity: _, without_watermark: _, bypass_grades: _, use_proxies: _, matte_of: _, peak_nits: _, width: _, height: _, fit: _,
         // of whole timelines, before any of this
-        grade_version: s.grade_version.clone(),
-        roles: s.roles.clone(),
-        // looked at below
-        rate: s.rate,
-        color_space: s.color_space.clone(),
-        full_range: s.full_range,
-        excursions: s.excursions,
-        pixel_aspect: s.pixel_aspect,
-        passthrough: s.passthrough,
-        dynamic_hdr: s.dynamic_hdr,
-        dynamic_hdr_file: s.dynamic_hdr_file.clone(),
-        damaged: s.damaged,
-        use_kept: s.use_kept,
+        grade_version: _, roles: _, target: _,
+        // looked at in `never` and `runs`: its size, rate, colours, levels, pixels and eyes
+        rate: _, rate_change: _, color_space: _, full_range: _, excursions: _, pixel_aspect: _, passthrough: _, dynamic_hdr: _, dynamic_hdr_file: _, damaged: _, use_kept: _, eyes: _,
         // of other kinds of files
-        animation: s.animation,
-        loops: s.loops,
-        colors: s.colors,
-        dither: s.dither,
-        image_format: s.image_format,
-        exr_compression: s.exr_compression,
-        exr_float: s.exr_float,
-        mode: s.mode,
-        handles: s.handles,
-        source_size: s.source_size,
-        ..Default::default()
-    };
-    (n != *s).then(|| "a setting of the movie is not known to leave its pictures as they are".into())
+        animation: _, loops: _, colors: _, dither: _, image_format: _, exr_compression: _, exr_float: _, mode: _, handles: _, source_size: _,
+        // what changes the pictures
+        video,
+        raw,
+        unfinished,
+        tags,
+        alpha,
+        patch,
+        patch_at,
+    } = s;
+    let d = ExportSettings::default();
+    let same = (*video, *raw, *unfinished, *tags, *alpha, *patch, *patch_at) == (d.video, d.raw, d.unfinished, d.tags, d.alpha, d.patch, d.patch_at);
+    (!same).then(|| "a setting of the movie is not known to leave its pictures as they are".into())
 }
 /// Why nothing of a render can be taken over.
 fn never(p: &Project, seq: &Sequence, s: &ExportSettings) -> Option<String> {
@@ -329,8 +263,9 @@ impl Exporter {
         for k in 0..n {
             ctl.check()?;
             let i = (first + k) as i64;
-            src.hint_as(Priority::Background, stream, i + 1, 1, 8, 1);
-            let f = match src.get(i) {
+            src.hint_once(stream, i + 1, 1, 8, 1);
+            let ask = pn_media::Ask { prio: Priority::Background, ..Default::default() };
+            let f = match pn_media::need(&[(src.clone(), i)], &ask).pop().unwrap_or_else(|| Err(anyhow!("no answer"))) {
                 Ok(f) if !f.concealed => f,
                 Ok(_) => return Ok(Some((k, "a picture of it is damaged".into()))),
                 Err(e) => return Ok(Some((k, format!("a picture of it cannot be decoded: {e:#}")))),
@@ -445,7 +380,7 @@ fn looked(frames: std::ops::Range<i64>, cuts: &[i64]) -> std::collections::BTree
 }
 /// The same settings for pictures alone.
 fn silent(s: &ExportSettings) -> ExportSettings {
-    ExportSettings { patch: false, passthrough: false, audio: AudioCodec::None, timecode_track: false, embed_subtitles: false, sidecar: String::new(), chapters: false, cover: String::new(), metadata: vec![], faststart: false, ..s.clone() }
+    ExportSettings { patch: false, passthrough: false, audio: AudioCodec::None, timecode_track: false, embed_subtitles: false, sidecar: String::new(), chapters: false, cover: String::new(), metadata: vec![], faststart: false, credentials: false, ..s.clone() }
 }
 /// Movies that are made on the way, beside the one that they are for; they go with this.
 struct Pieces {
@@ -615,9 +550,13 @@ fn beyond(f: &pn_media::VideoFrame) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// What is not written down as harmless is not: a setting that is new as little as one that changes every picture.
+    /// What changes the pictures is not copied; what does not never stops it, whoever asked for it and whatever is done before and after (`neutral` asks it of every setting).
     #[test]
-    fn what_is_not_known_to_be_harmless_is_not() {
+    fn what_changes_no_picture_stops_no_copy() {
+        let by_ai = pn_model::by_ai::ByAi::from([("agent:t".to_string(), ["sound".to_string()].into())]);
+        for s in [ExportSettings { by_ai, ..Default::default() }, ExportSettings { refuse_missing: true, ..Default::default() }, ExportSettings { hooks: "Upload".into(), ..Default::default() }, ExportSettings { credentials: true, credentials_name: "A".into(), ..Default::default() }, ExportSettings { recorded: vec![1], ..Default::default() }, ExportSettings { eyes: Eyes::Left, target: "x".into(), ..Default::default() }] {
+            assert_eq!(neutral(&s), None, "{s:?}");
+        }
         assert_eq!(neutral(&ExportSettings { passthrough: true, codec: VideoCodec::Prores422Hq, quality: 0.3, loudness_lufs: Some(-23.0), ..Default::default() }), None);
         for s in [ExportSettings { raw: true, ..Default::default() }, ExportSettings { tags: Some([9, 16, 9]), ..Default::default() }, ExportSettings { alpha: Alpha::Straight, ..Default::default() }, ExportSettings { patch: true, ..Default::default() }, ExportSettings { video: false, ..Default::default() }, ExportSettings { patch_at: 3, ..Default::default() }] {
             assert!(neutral(&s).is_some(), "{s:?}");

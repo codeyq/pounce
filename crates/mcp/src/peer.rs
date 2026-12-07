@@ -38,6 +38,8 @@ pub(crate) struct Peer {
     errors: Mutex<(f64, Instant)>,
     /// Who it is for certain: the name under which its token was given.
     who: std::sync::OnceLock<String>,
+    /// Nothing that it says counts before it has said this key; then it has that name.
+    key: std::sync::OnceLock<(String, String)>,
 }
 #[derive(Default)]
 pub(crate) struct PeerSt {
@@ -88,6 +90,7 @@ impl Peer {
             closed: AtomicBool::new(false),
             errors: Mutex::new((10.0, Instant::now())),
             who: std::sync::OnceLock::new(),
+            key: std::sync::OnceLock::new(),
         });
         if line {
             p.attach();
@@ -103,9 +106,24 @@ impl Peer {
     }
     fn named(&self, mut c: Client) -> Client {
         if let Some(w) = self.who.get() {
-            c.name = w.clone()
+            (c.name, c.given) = (w.clone(), true)
         }
         c
+    }
+    /// It has to say this key before anything else, and is called so then.
+    pub fn only_with(&self, key: &str, name: &str) {
+        let _ = self.key.set((key.into(), name.into()));
+    }
+    /// The first line of a connection that needs a key.
+    fn shows(&self, v: &Value) -> bool {
+        let Some((key, name)) = self.key.get().filter(|_| self.who.get().is_none()) else { return true };
+        let said = v["key"].as_str().unwrap_or("");
+        // (every letter is looked at, however many are right)
+        let same = said.len() == key.len() && said.bytes().zip(key.bytes()).fold(0, |x, (a, b)| x | (a ^ b)) == 0;
+        if same && v.get("pounceShim").is_some() && !key.is_empty() {
+            self.is(name)
+        }
+        self.who.get().is_some()
     }
     /// From now on this peer receives change notifications.
     pub fn attach(self: &Arc<Self>) {
@@ -160,7 +178,12 @@ impl Peer {
     /// One line of a stdio or socket connection.
     pub fn line(self: &Arc<Self>, raw: &[u8]) {
         let sink = self.sink.clone();
-        let r = match wire::parse(raw) {
+        let parsed = wire::parse(raw);
+        if !parsed.as_ref().map_or_else(|_| self.shows(&Value::Null), |v| self.shows(v)) {
+            logw!("mcp", "a program without the key was turned away");
+            return self.close();
+        }
+        let r = match parsed {
             Err(e) => Err(e),
             Ok(Value::Array(a)) => self.batch(a, &sink).map(|_| ()),
             Ok(v) if v.get("pounceShim").is_some() => {
@@ -186,7 +209,7 @@ impl Peer {
         st.cwd = v["cwd"].as_str().map(str::to_string);
         if let Some(rev) = v["legacy"]["protocolVersion"].as_str().and_then(Rev::parse).filter(|r| !r.modern()) {
             let l = &v["legacy"];
-            let client = Client::new(&l["clientInfo"], l["capabilities"].clone(), rev, self.transport, st.cwd.clone());
+            let client = self.named(Client::new(&l["clientInfo"], l["capabilities"].clone(), rev, self.transport, st.cwd.clone()));
             st.legacy =
                 Some(Legacy { client: client.into(), info: l["clientInfo"].clone(), initialized: true, subs: HashSet::new(), level: 1 });
         }

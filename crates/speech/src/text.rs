@@ -417,7 +417,7 @@ fn fill(old: &[Word], new: &[String], all: &[Word], at: usize, ear: Option<Ear>,
             }
         }
         let b = b.max(a + Time(1));
-        out.push(Word { start: a, end: b, text: t.clone(), confidence: 1.0, speaker, edited: true });
+        out.push(Word { start: a, end: b, text: t.clone(), confidence: 1.0, speaker, edited: true, estimated: false });
         a = then.max(b)
     }
 }

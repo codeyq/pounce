@@ -263,6 +263,7 @@ pub fn put_shared(p: &mut Project, seq: Id, clips: &[Id], n: &Node, from: Frame)
         mutate_grade(p, seq, *c, |_| Ok(()))?;
         let last = p.seq(seq).and_then(|s| s.clip(*c)).and_then(|c| c.grade.as_ref()).map_or(0, |g| g.output);
         let ids = super::grade::paste_nodes(p, seq, *c, &[new], &[], Some(last))?;
+        ids.iter().for_each(|i| crate::copies::of(n.id, *i));
         if blank && last != 0 {
             super::grade::remove_node(p, seq, *c, last)?
         }

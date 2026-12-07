@@ -139,10 +139,22 @@ pub(super) fn auto_in(app: &App, c: &Ctx, a: &Args, p0: ProjectRef, soon: bool) 
         let (x, m) = &by[i];
         let plain = Plain::of(&p0, x, m)?;
         let cam = shown_small(m)?;
-        let like = plain.like(app, &cam, m)?;
-        let edges = if first[i] == i { plain.fringes(app, &like.like)? } else { None };
-        let detail = plain.detail(app, &cam, &like.like).unwrap_or(0.0);
-        Ok((like, edges, detail))
+        let known = if first[i] == i { effects::lens_known(m, plain.size) } else { Some(None) };
+        std::thread::scope(|sc| {
+            // (the whole photo that its lens is looked at in is developed meanwhile: it needs nothing of the rest)
+            let whole = known.is_none().then(|| sc.spawn(|| crate::part::once(|| plain.whole(app))));
+            // (what the camera's picture is compared with is developed once for both)
+            let (like, detail) = crate::part::together(&app.engine, || -> Result<_> {
+                let like = plain.like(app, &cam, m)?;
+                let detail = plain.detail(app, &cam, &like.like).unwrap_or(0.0);
+                Ok((like, detail))
+            })?;
+            let edges = match whole {
+                Some(w) => effects::lens_found(m, plain.size, Plain::fringes(w.join().map_err(|_| anyhow!("internal error"))??, &like.like)),
+                None => known.flatten(),
+            };
+            Ok((like, edges, detail))
+        })
     };
     // (each once: of the first of a lens others need what it leaves, also where they are looked at before)
     let found: Vec<std::sync::OnceLock<Result<Began, String>>> = sets.iter().map(|_| Default::default()).collect();
@@ -344,23 +356,12 @@ impl Plain {
         let more = contrast(cam).zip(contrast(&ours)).map_or(0.0, |(a, b)| a / b.max(1e-6) - 1.0);
         Ok((((more - MORE) * 260.0).clamp(0.0, 40.0)).round() as f32)
     }
-    /// Red and blue edges that its lens has left, as values of `photo op=edit`. None: there are none that are seen.
-    fn fringes(&self, app: &App, like: &like::Like) -> Result<Option<effects::Lens>> {
+    /// The whole of it, as large as edges are looked at in, as codes of the light of each of its colours (`Whole::N` is white).
+    fn whole(&self, app: &App) -> Result<Whole> {
         let q = crate::part::part(&self.p, &self.s, self.c.id, self.s.rate.snap_down(moment(&self.s, &self.c)), 0, true, |g| crate::part::graph_input(g, 0)).context("there is no picture to go by")?;
         // (a fringe of half a pixel is seen at 24 megapixels; more of them are looked at smaller)
         let k = (MOST / self.size.0.max(self.size.1)).min(1.0);
         let (w, h) = ((self.size.0 * k).round() as u32, (self.size.1 * k).round() as u32);
-        // edges are as steep as they are seen, and the colours near those of the sensor
-        const N: usize = 4096;
-        let (bright, to) = ((like.exposure as f64).exp2() as f32, q.space.gamut.to(pn_color::Gamut::Rec709).0.map(|v| v as f32));
-        let light: Vec<f32> = (0..=N).map(|i| q.space.tf.decode(i as f64 / N as f64) as f32 * bright).collect();
-        let seen = |c: &[f32; 4]| -> [u16; 3] {
-            let l = [0, 1, 2].map(|i| light[(c[i].clamp(0.0, 1.0) * N as f32) as usize]);
-            std::array::from_fn(|r| {
-                let v = (0..3).map(|k| to[r * 3 + k] * l[k]).sum::<f32>().max(0.0);
-                ((v * 1.3 / (v + 0.3)).min(1.0).powf(1.0 / 2.4) * 65535.0 + 0.5) as u16
-            })
-        };
         // (whole photos are large: so many megapixels of them at a time, rows of what is seen as they come, and what they were drawn in goes at once)
         static ROOM: parking_lot::Mutex<f64> = parking_lot::Mutex::new(0.0);
         static LEFT: parking_lot::Condvar = parking_lot::Condvar::new();
@@ -381,12 +382,41 @@ impl Plain {
         };
         let mut all = pn_media::Pages::new(w as usize * h as usize * 6)?;
         let px = all.of::<[u16; 3]>();
-        q.rows(&app.engine, w, h, &mut |from, rows| px[from * w as usize..][..rows.len()].par_iter_mut().zip(rows).for_each(|(o, c)| *o = seen(c)))?;
-        let at = |x: usize, y: usize| px[y * w as usize + x].map(|v| v as f32 / 65535.0);
-        let Some(f) = pn_vision::fringes::find(w as usize, h as usize, &at) else { return Ok(None) };
-        let v = [f.red, f.blue];
-        Ok((v.iter().any(|x| x.abs() > SEEN)).then(|| effects::Lens { edges: v.map(|x| effects::aberration(x, h as f64)), center: f.center.map(|v| v as f32) }))
+        let code = |c: &[f32; 4]| [0, 1, 2].map(|i| (c[i].clamp(0.0, 1.0) * Whole::N as f32) as u16);
+        q.rows(&app.engine, w, h, &mut |from, rows| px[from * w as usize..][..rows.len()].par_iter_mut().zip(rows).for_each(|(o, c)| *o = code(c)))?;
+        Ok(Whole { w: w as usize, h: h as usize, px: all, space: q.space })
     }
+    /// Red and blue edges that its lens has left in it, as values of `photo op=edit`. None: there are none that are seen.
+    fn fringes(mut whole: Whole, like: &like::Like) -> Option<effects::Lens> {
+        // edges are as steep as they are seen, and the colours near those of the sensor
+        const N: usize = Whole::N;
+        let (bright, to) = ((like.exposure as f64).exp2() as f32, whole.space.gamut.to(pn_color::Gamut::Rec709).0.map(|v| v as f32));
+        let light: Vec<f32> = (0..=N).map(|i| whole.space.tf.decode(i as f64 / N as f64) as f32 * bright).collect();
+        let seen = |c: [u16; 3]| -> [u16; 3] {
+            let l = [0, 1, 2].map(|i| light[c[i] as usize]);
+            std::array::from_fn(|r| {
+                let v = (0..3).map(|k| to[r * 3 + k] * l[k]).sum::<f32>().max(0.0);
+                ((v * 1.3 / (v + 0.3)).min(1.0).powf(1.0 / 2.4) * 65535.0 + 0.5) as u16
+            })
+        };
+        let (w, h) = (whole.w, whole.h);
+        let px = whole.px.of::<[u16; 3]>();
+        px.par_iter_mut().for_each(|c| *c = seen(*c));
+        let at = |x: usize, y: usize| px[y * w + x].map(|v| v as f32 / 65535.0);
+        let f = pn_vision::fringes::find(w, h, &at)?;
+        let v = [f.red, f.blue];
+        (v.iter().any(|x| x.abs() > SEEN)).then(|| effects::Lens { edges: v.map(|x| effects::aberration(x, h as f64)), center: f.center.map(|v| v as f32) })
+    }
+}
+/// A photo as large as edges are looked at in: codes of its light, in its own colours.
+struct Whole {
+    w: usize,
+    h: usize,
+    px: pn_media::Pages,
+    space: pn_color::ColorSpace,
+}
+impl Whole {
+    const N: usize = 4096;
 }
 /// So much more contrast is nothing that is seen.
 const MORE: f64 = 0.12;

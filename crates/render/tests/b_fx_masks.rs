@@ -263,8 +263,9 @@ fn every_effect_is_limited_by_a_mask_and_by_a_key() {
         assert!(dark < 1.0 / 1023.0 && lit < 4e-3, "{} by a key: {dark} where the key is nothing, {lit} where it is all", s.id);
     }
     println!("{seen} effects do something; these not: {still:?}");
-    // nothing moves that could be blurred along its way, no pixel is named, and a mask without outlines takes nothing away (b_vector_blur.rs, b_clip_masks.rs)
-    still.retain(|x| !["vector_blur", "motion_deblur", "mask", "patch", "dead_pixels", "retouch"].contains(x));
+    // nothing moves that could be blurred along its way, no pixel is named, a mask without outlines takes nothing away, and no network for the age of
+    // faces is here (b_vector_blur.rs, b_clip_masks.rs, vision face_age)
+    still.retain(|x| !["vector_blur", "motion_deblur", "mask", "patch", "dead_pixels", "retouch", "face_age"].contains(x));
     assert!(still.len() <= 3, "{still:?}");
     let _ = std::fs::remove_file(mask::file(MEDIA, 0, &o));
 }

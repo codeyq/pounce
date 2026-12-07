@@ -1,6 +1,9 @@
 //! A hole in a picture filled from around it: found from coarse to fine by patches that fit what is around (Wexler, Shechtman, Irani, "Space-time completion of video",
 //! IEEE PAMI 29 (2007)), searched as Barnes and others do ("PatchMatch", SIGGRAPH 2009), then put together of few areas that are copied as a whole (`areas`).
 use super::areas::{self, Grid, Way};
+use super::border;
+use super::plain::{self, Plain};
+use super::seams::seams;
 use crate::fit::Rng;
 use crate::frames::Picture;
 use crate::mask::Mask;
@@ -73,6 +76,8 @@ pub const R: i32 = 3;
 const PART: i32 = 4;
 /// Cells that a hole is long, at most.
 const LONG: f32 = 112.0;
+/// How nearly what is plain is looked at as if it were of one colour.
+const EVEN: f32 = 0.5;
 /// Where everything in a hole is copied from.
 pub struct Filled {
     /// Left, top, right, bottom of what was looked at, in shares of the photo.
@@ -86,6 +91,14 @@ pub struct Filled {
     pub light: Vec<[f32; 3]>,
     /// How badly it meets what is around it and itself: the cost of its seams and rim, for each place of the rim.
     pub off: f32,
+    /// The way of every part of a cell (`part` a side, row by row), where seams were moved to where both sides agree; empty: as the cells say.
+    pub parts: Vec<Option<Way>>,
+    /// The picture in parts of cells, and which cells are the hole and where nothing is taken from.
+    pub fine: Img,
+    pub hole: Vec<bool>,
+    pub taken: Vec<bool>,
+    /// Cells of the hole that are made of what is plain, and cells around it that show it (`plain`); empty: none.
+    pub plain: Vec<bool>,
 }
 /// `covered`: whether a place (shares of the photo) belongs to the hole. `area`: what it lies in. `not`: from where nothing is taken. `people`: where somebody is. `was`: what
 /// another result had.
@@ -116,31 +129,75 @@ pub fn fill(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + S
         None => taken,
     };
     let taken = without_strangers(&img, &hole, taken, (long / cell * 0.12) as i32 + 6);
-    let mut rng = Rng::new(seed ^ 0xa11);
-    let mut g = Grid::new(&img, &hole, &taken);
-    // what the picture has again and again
-    let again = areas::often(&mut g, 90, &mut rng);
-    let all = areas::whole(&g, 16);
-    let near = (w.max(h) / 24) as i32 + 2;
-    let before: Vec<(Way, i32)> = was.iter().map(|s| ([(s[0] * aspect / cell).round() as i32, (s[1] / cell).round() as i32], near)).collect();
-    // a large hole can be filled in many ways: from several beginnings, and what meets best at its seams stays
-    let begins: &[u64] = if long > 0.12 { &[0, 0x9e37, 0x51f1] } else { &[0] };
-    let one = |b: &u64| -> Option<(Vec<Option<Way>>, f32)> {
-        let found: Vec<Option<Way>> = solve(&img, &hole, &taken, seed ^ b)?.into_iter().map(|w| w.map(|w| w.map(i32::from))).collect();
-        // what patches found
-        let mut ways: Vec<Way> = areas::used(&found, 24).into_iter().filter(|u| u.1 > 2).map(|u| u.0).collect();
-        again.iter().chain(&all).for_each(|s| if !ways.contains(s) { ways.push(*s) });
-        Some(areas::cut(&g, &ways, Some(&found), 4, &before))
-    };
-    let (l, off) = begins.par_iter().filter_map(one).min_by(|a, b| a.1.total_cmp(&b.1))?;
-    let rim = (0..w * h).filter(|i| hole[*i] && (i % w == 0 || i % w + 1 == w || *i < w || i + w >= w * h || [i - 1, i + 1, i - w, i + w].iter().any(|n| !hole[*n]))).count();
     // edges meet to a part of a cell, as far as the picture has it
     let part = ((cell * p.h as f32).round() as i32).clamp(1, PART);
     let fine = cut(p, wide, w * part as usize, h * part as usize);
-    let of = areas::fit(&g, &l, &fine, part);
-    let light = areas::light(&g, &of, part);
-    let of = of.into_iter().zip(&hole).map(|(s, h)| s.filter(|_| *h)).collect();
-    Some(Filled { area: wide, w, h, part, ways: of, light, off: off / rim.max(1) as f32 })
+    let near = (w.max(h) / 24) as i32 + 2;
+    let before: Vec<(Way, i32)> = was.iter().map(|s| ([(s[0] * aspect / cell).round() as i32, (s[1] / cell).round() as i32], near)).collect();
+    // `look`: the picture as places are held against each other, `base`: as it goes on on every side; `close`: the first in parts of cells; `taken`: where nothing is taken from
+    let work = |look: &Img, base: &Img, close: &Img, taken: &[bool], plain: Option<&Plain>| -> Option<Work> {
+        let mut rng = Rng::new(seed ^ 0xa11);
+        let mut g = Grid::new(base, &hole, taken);
+        g.img = look;
+        // what the picture has again and again
+        let again = areas::often(&mut g, 90, &mut rng);
+        let all = areas::whole(&g, 16);
+        // what goes on in lines, and the borders that go through the hole
+        let mut lines = areas::along(&g, 8);
+        g.borders = border::borders(&g);
+        g.borders.iter().for_each(|b| lines.extend(b.ways(&g)));
+        if let Some(p) = plain {
+            let only = p.only(&hole, w as i32, h as i32);
+            lines.extend(p.ways(&only, w as i32, h as i32));
+            g.plain = [p.shows.clone(), only]
+        }
+        // a large hole can be filled in many ways: from several beginnings, and what meets best at its seams stays
+        let begins: &[u64] = if long > 0.12 { &[0, 0x9e37, 0x51f1] } else { &[0] };
+        let one = |b: &u64| -> Option<(Vec<Option<Way>>, f32)> {
+            let found: Vec<Option<Way>> = solve(look, &hole, taken, seed ^ b)?.into_iter().map(|w| w.map(|w| w.map(i32::from))).collect();
+            // what patches found
+            let mut ways: Vec<Way> = areas::used(&found, 24).into_iter().filter(|u| u.1 > 2).map(|u| u.0).collect();
+            again.iter().chain(&all).chain(&lines).for_each(|s| if !ways.contains(s) { ways.push(*s) });
+            Some(areas::cut(&g, &ways, Some(&found), 4, &before))
+        };
+        let (l, off) = begins.par_iter().filter_map(one).min_by(|a, b| a.1.total_cmp(&b.1))?;
+        // areas that lie a little off are moved to where they meet
+        let (mut l, mut off) = (l, off);
+        off += areas::slide(&g, &mut l, &before);
+        let rim = (0..w * h).filter(|i| hole[*i] && (i % w == 0 || i % w + 1 == w || *i < w || i + w >= w * h || [i - 1, i + 1, i - w, i + w].iter().any(|n| !hole[*n]))).count();
+        let of = areas::fit(&g, &l, close, part);
+        let light = areas::light(&g, &of, part);
+        let of: Vec<Option<Way>> = of.into_iter().zip(&hole).map(|(s, h)| s.filter(|_| *h)).collect();
+        let parts = seams(&g, &of, &light, close, part);
+        Some(Work { of, light, off: off / rim.max(1) as f32, parts })
+    };
+    // what is plain goes on by itself, whatever its colours are where it is copied from
+    if let Some(pl) = plain::find(&img, &fine, part, &hole, &taken) {
+        let (look, close, base) = (pl.without(&img, 1, EVEN), pl.without(&fine, part as usize, EVEN), pl.without(&img, 1, 0.0));
+        // nothing is copied from what lies in front of it, nor goes on from there
+        let out: Vec<bool> = (0..w * h).map(|i| taken[i] || pl.front[i]).collect();
+        if let Some(d) = work(&look, &base, &close, &out, Some(&pl)).filter(|d| (0..w * h).all(|i| !hole[i] || d.of[i].is_some())) {
+            // (a way is told in parts of cells: what is beside the cell that it comes from counts as well)
+            let from = |i: usize, s: Way| { let at = |v: usize, s: i32, n: usize| (v as i32 + (s as f32 / part as f32).round() as i32, n as i32 - 1); let ((x, r), (y, b)) = (at(i % w, s[0], w), at(i / w, s[1], h)); (-1..=1).any(|v| (-1..=1).any(|u| pl.shows[((y + v).clamp(0, b) * w as i32 + (x + u).clamp(0, r)) as usize])) };
+            let of_it = |i: usize| if hole[i] { d.of[i].is_some_and(|s| from(i, s)) } else { pl.shows[i] };
+            let goes: Vec<bool> = (0..w * h).map(of_it).collect();
+            // (and a single cell of something else among it)
+            let beside = |i: usize| (0..9).filter(|k| { let (x, y) = ((i % w + k % 3).wrapping_sub(1), (i / w + k / 3).wrapping_sub(1)); x < w && y < h && hole[y * w + x] && goes[y * w + x] }).count();
+            let goes = (0..w * h).map(|i| goes[i] || hole[i] && beside(i) >= 4).collect();
+            // (how light it is where it is not plain)
+            let light = areas::light(&Grid::new(&img, &hole, &out), &d.of, part);
+            return Some(Filled { area: wide, w, h, part, ways: d.of, light, off: d.off, parts: d.parts, fine, hole, taken: out, plain: goes });
+        }
+    }
+    let d = work(&img, &img, &fine, &taken, None)?;
+    Some(Filled { area: wide, w, h, part, ways: d.of, light: d.light, off: d.off, parts: d.parts, fine, hole, taken, plain: vec![] })
+}
+/// What was found for a hole (`Filled`).
+struct Work {
+    of: Vec<Option<Way>>,
+    light: Vec<[f32; 3]>,
+    off: f32,
+    parts: Vec<Option<Way>>,
 }
 /// A place that is not somebody's is not made of people, and one within them of nothing else. `on`: how much of a place is of somebody. Where that leaves too little of them
 /// everything counts; of people it is never made.

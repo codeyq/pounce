@@ -633,6 +633,10 @@ impl Ahead {
     fn tell(&self, prio: Priority, dir: i32, ahead: u32) {
         self.src.hint_as(prio, self.stream, self.next, if self.back { -dir } else { dir }, ahead * self.step.min(4), self.step)
     }
+    /// For a render: what it has passed does not stay in memory.
+    fn tell_once(&self, dir: i32, ahead: u32) {
+        self.src.hint_once(self.stream, self.next, if self.back { -dir } else { dir }, ahead * self.step.min(4), self.step)
+    }
     fn stop(&self) {
         self.src.hint_as(Priority::Background, self.stream, self.next, 0, 0, 1)
     }
@@ -685,6 +689,9 @@ pub struct Reader {
 }
 impl Drop for Reader {
     fn drop(&mut self) {
+        if self.prio == Priority::Background {
+            self.quiet()
+        }
         self.let_go()
     }
 }
@@ -727,7 +734,21 @@ impl Reader {
         }
     }
     pub fn hint(&self, plan: &Plan, dir: i32, ahead: u32, rate: FrameRate) {
-        self.hint_of(plan, dir, ahead, rate, &|_| true)
+        self.hint_of(plan, dir, ahead, rate, &|_| true);
+        if self.prio == Priority::Background {
+            self.passed(plan)
+        }
+    }
+    /// Clips that a render has passed: what was made ahead of their ends is not needed, nor the room that is kept for it.
+    fn passed(&self, now: &Plan) {
+        let on: HashSet<u64> = clips(now).iter().chain(self.soon.lock().keys()).map(|c| c ^ self.id.rotate_left(40)).collect();
+        self.told.lock().retain(|stream, src| {
+            let stays = on.contains(stream);
+            if !stays && let Some(s) = src.upgrade() {
+                s.hint_as(Priority::Background, *stream, 0, 0, 0, 1)
+            }
+            stays
+        })
     }
     /// Announce the clips that `later`, `span` frames on, uses and `now` does not, each from its first picture; `at` gives the plans between.
     /// A clip in use runs ahead by itself: a window that jumps away from it and back makes the decoder of a long GOP start over at the key frame.
@@ -824,7 +845,7 @@ impl Reader {
             told.retain(|_, s| s.strong_count() > 0)
         }
         for w in v {
-            w.tell(who.prio, dir, ahead);
+            if who.prio == Priority::Background { w.tell_once(dir, ahead) } else { w.tell(who.prio, dir, ahead) }
             told.insert(w.stream, Arc::downgrade(&w.src));
         }
     }

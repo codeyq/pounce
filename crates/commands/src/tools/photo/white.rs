@@ -164,6 +164,53 @@ pub(super) fn said(f: &Found) -> Value {
     }
     o
 }
+/// What Auto gave the white balance of a photo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Gave {
+    /// It stays as it was shot.
+    AsShot,
+    /// Camera RAW, developed for so many kelvin and that tint.
+    Raw(f32, f32),
+    /// The temperature and tint of the node of a picture that its camera made.
+    Node(f32, f32),
+}
+/// Photos whose white balance Auto gave, whoever asked for it (a person, a script, an agent), by project and clip, with the step of the history after which they had it:
+/// the Photo page says Auto while they have that still. It is of this run of the program: a project that is opened again says what it holds.
+#[derive(Default)]
+pub struct Autos(parking_lot::Mutex<std::collections::HashMap<String, std::collections::HashMap<Id, (Gave, usize)>>>);
+impl Autos {
+    /// What it gave a photo, at this step of the history (one that was undone gave nothing).
+    pub fn gave(&self, p: &Project, clip: Id, step: usize) -> Option<Gave> {
+        self.0.lock().get(p.uuid.as_str())?.get(&clip).filter(|g| step >= g.1).map(|g| g.0)
+    }
+    /// Something else is chosen for it.
+    pub fn forget(&self, p: &Project, clip: Id) {
+        if let Some(all) = self.0.lock().get_mut(p.uuid.as_str()) {
+            all.remove(&clip);
+        }
+    }
+    /// After `photo op=edit` with these values.
+    pub(super) fn after(&self, app: &App, values: &serde_json::Map<String, Value>, found: &[Found], photos: &[&Photo]) {
+        let (p, step) = (app.project(), app.engine.doc.position().0);
+        if values.get("white_balance").is_some_and(|x| x == "auto") {
+            let mut all = self.0.lock();
+            let all = all.entry(p.uuid.clone()).or_default();
+            for f in found {
+                let gave = match (f.white.raw, f.white.node) {
+                    (Some([0.0, _]), _) => Gave::AsShot,
+                    (Some([k, t]), _) => Gave::Raw(k, t),
+                    (None, [t, q]) => Gave::Node(t, q),
+                };
+                f.unit.photos.iter().for_each(|x| {
+                    all.insert(x.1.id, (gave, step));
+                })
+            }
+        } else if ["white_balance", "raw_temperature", "raw_tint", "temp", "tint"].iter().any(|k| values.contains_key(*k)) && app.engine.doc.gesture_base().is_none() {
+            // (what is only tried out while a list is open is not chosen yet)
+            photos.iter().for_each(|x| self.forget(&p, x.1.id))
+        }
+    }
+}
 /// Temperature and tint that the automatic balance would give it.
 fn judged(s: &Seen) -> Result<[f64; 2]> {
     let b = crate::balance::judge(&s.light(), s.w as usize, s.space.gamut);

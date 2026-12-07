@@ -11,6 +11,7 @@ pub use crate::past::{Limits as UndoLimits, News as UndoNews, Room as UndoRoom};
 use crate::{guard, lock, saves, serialize};
 use arc_swap::ArcSwap;
 use parking_lot::Mutex;
+pub mod copy;
 pub mod shared;
 mod shelf;
 mod undone;
@@ -60,7 +61,11 @@ impl Entry {
             when: Instant::now(),
             at,
             actor: ACTOR.with(|a| a.borrow().clone()),
-            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+            serial: {
+                let n = SERIAL.fetch_add(1, Ordering::Relaxed);
+                MADE.with_borrow_mut(|m| m.iter_mut().for_each(|m| m.push(n)));
+                n
+            },
             version: SERIAL.fetch_add(1, Ordering::Relaxed),
             cost: 0,
         }
@@ -79,6 +84,24 @@ pub fn acting_as<R>(who: &str, f: impl FnOnce() -> R) -> R {
     }
     let _old = Restore(ACTOR.with(|a| std::mem::replace(&mut *a.borrow_mut(), who.into())));
     f()
+}
+thread_local! { static MADE: std::cell::RefCell<Option<Vec<u64>>> = const { std::cell::RefCell::new(None) }; }
+/// The numbers of the steps that `f` makes on this thread, of whatever project.
+pub fn steps_made<R>(f: impl FnOnce() -> R) -> (R, Vec<u64>) {
+    struct Back(Option<Vec<u64>>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            MADE.set(self.0.take())
+        }
+    }
+    let _back = Back(MADE.replace(Some(vec![])));
+    let r = f();
+    let made = MADE.with_borrow_mut(|m| m.take()).unwrap_or_default();
+    (r, made)
+}
+/// The number that the next step gets, of whatever project: those that are made from now on have this one or a higher one.
+pub fn next_serial() -> u64 {
+    SERIAL.load(Ordering::Relaxed)
 }
 /// Who edits on this thread.
 pub fn actor() -> String {
@@ -722,6 +745,8 @@ pub struct Document {
     shelf: Mutex<Vec<shelf::Parked>>,
     guard: std::sync::OnceLock<shared::Guard>,
     watching: AtomicBool,
+    /// It is a copy, in memory and nowhere else (`copy`).
+    copy: AtomicBool,
     hist: Arc<Mutex<Hist>>,
     /// That of `hist`.
     past: ArcSwap<Past>,
@@ -925,6 +950,10 @@ impl Ready {
         }
         Ok(Ready { p, saved: true, older: false, theirs: false, disk, taken: None, apart: false, from: None, looked: None, of: None, begun: None, label: "Open", reading: false })
     }
+    /// What will be open.
+    pub fn project(&self) -> &Project {
+        &self.p
+    }
     /// To be looked at: nothing that it holds is changed, its file is not written and stays for others to open.
     pub fn reading(self) -> Ready {
         Ready { reading: true, ..self }
@@ -1006,7 +1035,8 @@ impl Unkept {
     /// What stands at the beginning of the file, where a list reads it. The states of one opening are in the order of `rev`.
     pub fn header(&self) -> serde_json::Value {
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let mut about = serde_json::json!({"path": self.p.path, "at": at, "pid": std::process::id(), "boot": sys::boot_id(), "session": self.opening, "rev": self.rev, "edits": self.edits, "who": self.who, "held": crate::unsaved::hold(&self.opening)});
+        // (`minor`: what is in it is of this version, `older::MARK`)
+        let mut about = serde_json::json!({"path": self.p.path, "at": at, "pid": std::process::id(), "boot": sys::boot_id(), "session": self.opening, "rev": self.rev, "edits": self.edits, "who": self.who, "held": crate::unsaved::hold(&self.opening), crate::older::MARK: crate::model::FORMAT_MINOR});
         if let Some(of) = self.of.as_ref().filter(|_| self.p.path.is_empty()) {
             about["of"] = serde_json::json!(of)
         }
@@ -1062,6 +1092,7 @@ impl Document {
             shelf: Mutex::default(),
             guard: Default::default(),
             watching: Default::default(),
+            copy: Default::default(),
             hist: Arc::new(Mutex::new(h)),
             listeners: Mutex::new(vec![]),
             saving: Mutex::new(()),
@@ -1222,6 +1253,7 @@ impl Document {
             ensure!(errs.is_empty(), "'{label}' would break the project: {}", errs.join("; "));
             in_range(&base, &draft)?;
             crate::fence::check(&base, &draft)?;
+            crate::decisions::check(&base, &draft)?;
             self.guarded(&h, &base, &draft)?;
             // (what was undone and was another's is kept before it goes)
             self.keep_undone_in(&mut h)?;
@@ -1303,6 +1335,7 @@ impl Document {
             ensure!(errs.is_empty(), "{}", errs.join("; "));
             in_range(&base, &draft)?;
             crate::fence::check(&base, &draft)?;
+            crate::decisions::check(&base, &draft)?;
             self.guarded(&h, &base, &draft)?;
             h.file.learn(&base, &draft);
             let p = Arc::new(draft);
@@ -1379,6 +1412,7 @@ impl Document {
             ensure!(errs.is_empty(), "{}", errs.join("; "));
             in_range(&base, &draft)?;
             crate::fence::check(&base, &draft)?;
+            crate::decisions::check(&base, &draft)?;
             self.guarded(&h, &base, &draft)?;
             h.file.learn(&base, &draft);
             let p = Arc::new(draft);
@@ -1483,6 +1517,8 @@ impl Document {
             if let Some(b) = (n + 1..=from).rev().find(|i| h.v[*i].barrier()) {
                 bail!("what others have saved came in with step {b}: undo does not go behind it. history(op=revert, index) takes back single steps of before")
             }
+            // (the person's decisions are theirs, wherever in the history somebody else goes)
+            crate::decisions::check(h.cur(), h.v[n].p.as_deref().context("the state")?)?;
             if self.guard.get().is_some() && h.file.shared.is_some() {
                 let (a, b) = (h.cur().clone(), h.v[n].p.clone().context("the state")?);
                 self.guarded(&h, &a, &b)?
@@ -1491,6 +1527,14 @@ impl Document {
             let (a, b) = if n < from { (n + 1, from) } else { (from + 1, n) };
             let others = actor().starts_with("agent:") && h.v[a..=b].iter().any(|e| e.actor != actor()) || crate::by_ai::behind_some();
             let was = h.cur().clone();
+            // (the person's own undo of a word about a voice is their word: each step of those, as it goes back or comes again)
+            let mut words: Vec<usize> = if crate::decisions::by_hand() { (a..=b).filter(|i| crate::decisions::ACTS.contains(&h.v[*i].label.as_str())).collect() } else { vec![] };
+            if n < from {
+                words.reverse()
+            }
+            let state = |i: usize| (h.v[i].p.clone(), h.v[i].away.clone());
+            let words: Vec<_> = words.into_iter().map(|i| if n < from { (state(i), state(i - 1)) } else { (state(i - 1), state(i)) }).collect();
+            let past = h.past.clone();
             let (p, rev) = life::commit(|| {
                 h.touched(&actor());
                 h.pos = n;
@@ -1507,6 +1551,8 @@ impl Document {
             })?;
             life::did(|| format!("{} of {} steps of the project", if n < from { "undo" } else { "redo" }, n.abs_diff(from)));
             drop(h);
+            let read = |(p, away): (Option<ProjectRef>, Option<_>)| p.or_else(|| away.and_then(|k| past.unpack(&k).ok()));
+            words.into_iter().filter_map(|(x, y)| read(x).zip(read(y))).for_each(|(x, y)| crate::voice_words::moved(&x, &y));
             self.notify(&p, rev);
             return Ok(true);
         }
@@ -1535,6 +1581,10 @@ impl Document {
             (done.get() > 0).then_some(to)
         })?;
         Ok(if went { done.get() } else { 0 })
+    }
+    /// The state that its file holds, as far as it is known here.
+    pub fn saved_state(&self) -> Option<ProjectRef> {
+        self.hist.lock().saved.clone()
     }
     pub fn can_undo(&self) -> bool {
         let h = self.hist.lock();
@@ -1628,6 +1678,19 @@ impl Document {
                 Err(e)
             }
         }
+    }
+    /// The same, only looked at: one that cannot be read back is None, and stays in the history until somebody goes there.
+    pub fn peek_at(&self, pos: usize) -> Option<ProjectRef> {
+        let (past, away) = {
+            let h = self.hist.lock();
+            let e = h.v.get(pos)?;
+            if let Some(p) = &e.p {
+                return Some(p.clone());
+            }
+            (h.past.clone(), e.away.clone()?)
+        };
+        let p = past.unpack(&away).ok()?;
+        Some(self.hist.lock().file.stamped(&p))
     }
     /// Whether a project in the history has no name of its own.
     pub fn any_unnamed(&self) -> bool {
@@ -2077,7 +2140,7 @@ impl Document {
     /// The file does not hold what is open: something was changed, or was repaired when it was opened, or an older state was opened.
     pub fn dirty(&self) -> bool {
         let h = self.hist.lock();
-        h.pending.is_some() || h.changed()
+        !self.is_copy() && (h.pending.is_some() || h.changed())
     }
     /// Nobody changed anything, and this is why it counts as changed all the same. Nothing is written by itself then: saving writes it.
     pub fn untouched(&self) -> Option<Unsaved> {
@@ -2117,6 +2180,7 @@ impl Document {
         })
     }
     fn write_all(&self, path: Option<&Path>, over: bool, itself: bool) -> Result<PathBuf> {
+        ensure!(!self.is_copy(), "{}", copy::NOT_WRITTEN);
         let _turn = self.saving.lock();
         self.follow();
         let (snap, was, serial) = {
@@ -2476,7 +2540,7 @@ impl Document {
     /// What is open and in no file, if anything is.
     fn unkept_of(&self, h: &Hist) -> Option<Unkept> {
         let changed = h.changed();
-        if !changed && h.pending.is_none_or(|p| p == Unsaved::Repaired) || h.as_found() {
+        if self.is_copy() || !changed && h.pending.is_none_or(|p| p == Unsaved::Repaired) || h.as_found() {
             return None;
         }
         Some(self.state_of(h))

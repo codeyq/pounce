@@ -23,6 +23,7 @@ fn settings(preset: Option<&str>, values: &Map<String, Value>) -> Result<(PhotoJ
     if let Some(n) = preset {
         let all = out::presets();
         let p = all.iter().find(|p| p.id == n || p.name == n).with_context(|| format!("there is no preset of photos '{n}': {}", all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(", ")))?;
+        out::used(p);
         (v, from) = (p.values.clone(), p.id.clone());
     }
     v.extend(values.iter().filter(|x| !x.1.is_null()).map(|(k, x)| (k.clone(), x.clone())));

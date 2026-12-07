@@ -218,6 +218,12 @@ impl Notes {
         false
     }
     pub(crate) fn lines(self) -> Vec<String> {
+        self.lines_apart().0
+    }
+    /// The lines, those of what a version before 8 may do (`BY_OLDER`) last, and how many those are.
+    fn lines_apart(mut self) -> (Vec<String>, usize) {
+        self.list.sort_by_key(|n| BY_OLDER.contains(&n.0));
+        let older = self.list.iter().filter(|n| BY_OLDER.contains(&n.0)).map(|n| n.1.len() + (n.2 > n.1.len()) as usize).sum();
         let mut out = vec![];
         for (rule, list, n) in self.list {
             let more = n - list.len();
@@ -227,7 +233,7 @@ impl Notes {
                 out.push(format!("and {more} more like these ({what})"));
             }
         }
-        out
+        (out, older)
     }
 }
 /// How many things a line of `Notes::lines` speaks of.
@@ -567,6 +573,13 @@ pub(crate) fn place_of(file: &Value, path: &[Step]) -> String {
 /// Puts a project that was read right. `known` = the file is not of a newer version, so that the limits of its parameters are known.
 /// Returns what was done, in words; an error names what could only be guessed.
 pub fn settle(p: &mut Project, known: bool) -> Result<Vec<String>> {
+    settle_apart(p, known).map(|x| x.0)
+}
+/// Rules whose repair puts right what a version before 8 (0.4.x) does to a film of 8 by what it may do there: no damage. A right eye that it removed
+/// (nothing uses it there).
+pub(crate) const BY_OLDER: &[&str] = &["media.eye"];
+/// The same, with the lines of the rules of `BY_OLDER` last, and how many those are.
+pub(crate) fn settle_apart(p: &mut Project, known: bool) -> Result<(Vec<String>, usize)> {
     let mut notes = Notes::default();
     let mut load = Load::new(p, known, &mut notes)?;
     load.run(p)?;
@@ -574,7 +587,8 @@ pub fn settle(p: &mut Project, known: bool) -> Result<Vec<String>> {
         load.ends(p);
         validate(p).is_empty()
     };
-    let mut out = notes.lines();
+    let (mut out, older) = notes.lines_apart();
+    let theirs = out.split_off(out.len() - older);
     // the pass knows every rule of `validate`; what a rule is missing for is put right all the same, and said
     if !sound {
         let before = p.clone();
@@ -583,7 +597,8 @@ pub fn settle(p: &mut Project, known: bool) -> Result<Vec<String>> {
         let left = validate(p);
         ensure!(left.is_empty(), "the project cannot be put right: {}", left.iter().take(3).cloned().collect::<Vec<_>>().join("; "));
     }
-    Ok(out)
+    out.extend(theirs);
+    Ok((out, older))
 }
 /// What was found in a file, inside the limits of a project: clamped, as opening would do it. Returns what was changed.
 pub fn settle_media(m: &mut MediaItem) -> Vec<String> {
@@ -804,6 +819,7 @@ impl<'n> Load<'n> {
             let Some(s) = p.sequences.get_mut(id) else { continue };
             self.timeline(Arc::make_mut(s))?;
         }
+        self.consents(p);
         self.elsewhere(p);
         self.references(p);
         self.loops(p)?;
@@ -966,6 +982,15 @@ impl<'n> Load<'n> {
         moved(&mut p.active_sequence, &self.timelines);
         p.queue.iter_mut().for_each(|j| moved(&mut j.sequence, &self.timelines));
         moved(&mut p.draft.sequence, &self.timelines);
+    }
+    /// The word of people about their voices: each record under a number of its own. What else has that number keeps it: nothing names a record.
+    fn consents(&mut self, p: &mut Project) {
+        for c in &mut p.consents {
+            let name = short(&c.who);
+            let mut id = c.id;
+            self.claim(&mut id, &|| format!("the record of consent of '{name}'"));
+            c.id = id;
+        }
     }
     fn others(&mut self, p: &mut Project) {
         for b in &mut p.bins {

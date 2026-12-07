@@ -1,0 +1,27 @@
+{
+  "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+  "id": "pounce-fixture-lower-third",
+  "version": "1",
+  "name": "Lower third (fixture)",
+  "description": "A bar with a name and a role that slides in and out: the fixture of the tests of HTML graphics.",
+  "main": "graphic.mjs",
+  "supportsRealTime": true,
+  "supportsNonRealTime": true,
+  "stepCount": 1,
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": { "type": "string", "title": "Name", "default": "Ada Lovelace" },
+      "role": { "type": "string", "title": "Role", "default": "Mathematician" },
+      "accent": { "type": "string", "title": "Accent", "gddType": "color-rrggbb", "default": "#e0a020" },
+      "width": { "type": "number", "title": "Width", "minimum": 10, "maximum": 100, "default": 40 },
+      "shown": { "type": "boolean", "title": "Role shown", "default": true }
+    }
+  },
+  "customActions": [{ "id": "highlight", "name": "Highlight", "schema": null }],
+  "actionDurations": [
+    { "type": "playAction", "duration": 500 },
+    { "type": "stopAction", "duration": 400 },
+    { "type": "customAction", "customActionId": "highlight", "duration": 300 }
+  ]
+}

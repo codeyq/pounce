@@ -59,9 +59,9 @@ impl T {
 }
 #[test]
 fn a_job_says_what_happened_to_it() {
-    for (lang, words, none) in [
-        (Lang::En, ["Done", "Rendering", "Started", "Queued"], "Nothing has happened to this job yet"),
-        (Lang::Zh, ["完成", "渲染中", "开始", "已加入"], "此任务还没有日志"),
+    for (lang, words, none, frames) in [
+        (Lang::En, ["Done", "Rendering", "Started", "Queued"], "Nothing has happened to this job yet", "25 frames"),
+        (Lang::Zh, ["完成", "渲染中", "开始", "已加入"], "此任务还没有日志", "25 帧"),
     ] {
         let mut t = T::new(lang);
         let dir = std::env::temp_dir().join(format!("pounce-joblog-view-{}-{lang:?}", std::process::id()));
@@ -88,7 +88,7 @@ fn a_job_says_what_happened_to_it() {
         t.run(&format!("scroll {body} 0 -4000\nwait 0.5\nclick {open}\nwait 0.3\nscroll {body} 0 -4000\nwait 0.5"));
         let v = t.lines();
         assert_eq!(v.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), words, "{v:?}\n{}", t.h.dump());
-        assert!(v[0].1.contains("25 frames") && v[3].1.contains("frames 0 to 25 of 'Trip'") && !v[3].1.contains("person"), "{v:?}");
+        assert!(v[0].1.contains(frames) && v[3].1.contains("frames 0 to 25 of 'Trip'") && !v[3].1.contains("person"), "{v:?}");
         // as text: its name, then oldest first
         assert_eq!(t.why("job.copyLog"), None);
         t.h.ui.run("job.copyLog");

@@ -264,7 +264,8 @@ fn tab_goes_through_every_panel() {
 #[test]
 fn every_panel_is_opened_from_the_keyboard() {
     let mut r = Rig::new(Lang::En);
-    for p in layout::COMMANDS {
+    // (what this version holds back is offered nowhere: b_web_window.rs)
+    for p in layout::COMMANDS.into_iter().filter(|p| p.offered()) {
         let mut n = 0;
         for page in PAGES {
             r.page(page);
@@ -287,7 +288,7 @@ fn every_panel_is_opened_from_the_keyboard() {
                     assert_eq!(shown(&r), was, "{name} on {}: its key", page.id());
                 }
                 None => {
-                    assert!(matches!(p, PanelId::Loudness | PanelId::Meters | PanelId::Assemble), "{name} has no key");
+                    assert!(matches!(p, PanelId::Loudness | PanelId::Meters | PanelId::Assemble | PanelId::Extensions), "{name} has no key");
                     r.run(&format!("key cmd+k\ntype {name}\nwait 0.2\nkey enter"));
                     r.settle();
                     assert_eq!(shown(&r), was, "{name} on {}: the palette, again", page.id());

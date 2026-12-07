@@ -32,18 +32,36 @@ const NAMES: usize = 1000;
 const WATCHED: usize = 200_000;
 /// Why a file of more than one name is not read for others, unless the person at the Mac that renders allows it for the job (`allow`).
 pub const MANY: &str = "has more than one name (a hard link): its other name may be a file of this Mac, so it is not read for others. The person at this Mac may allow it for this job: deliver(op=node_add, allow=";
-/// What the person at this Mac allows (`allow`): a job's files of more than one name, bound to that job as it is when it is allowed. The shared folder,
-/// the job's folder and its job.json are each known by device and inode (a job made again under its name, or the same name in another folder, is
-/// another job), and so is each file of more than one name that it reads (one swapped for another name of something else is another file).
+/// What the person at this Mac was shown or allows (`show`, `allow`): a job's files of more than one name, bound to that job in its folder as it is when it is allowed.
+/// The shared folder and the job's folder are each known by device and inode, its job.json by device, inode and what it holds (a job made again
+/// under its name, the same name in another folder, or job.json written anew is another job), and so is each file of more than one name that it
+/// reads (one swapped for another name of something else is another file).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Seen {
-    job: [(u64, u64); 3],
+    job: Job1,
     files: std::collections::BTreeSet<(PathBuf, u64, u64)>,
 }
+/// A job in its folder, as it is: the shared folder, the job's folder and its job.json by device and inode, and the hash of job.json.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Job1([(u64, u64); 3], [u8; 32]);
 /// What the person allowed. Of this session.
 static ALLOWED: parking_lot::Mutex<Vec<Seen>> = parking_lot::Mutex::new(vec![]);
-/// Shared folders that this Mac has rendered for in this session (`Worker`): where `allow` looks for a job.
-static FOLDERS: parking_lot::Mutex<std::collections::BTreeSet<PathBuf>> = parking_lot::Mutex::new(std::collections::BTreeSet::new());
+/// What the person at this Mac was shown that a job asks for (`show`), the last one last, each with its mark: kept in this process, where whoever writes into
+/// the shared folder does not reach it. What they allow is this.
+static SHOWN: parking_lot::Mutex<Vec<(String, Seen)>> = parking_lot::Mutex::new(vec![]);
+/// What this Mac itself refused to read in this session.
+static REFUSED: parking_lot::Mutex<Vec<Seen>> = parking_lot::Mutex::new(vec![]);
+/// So many of each are kept.
+const KEPT: usize = 256;
+fn keep<T>(all: &parking_lot::Mutex<Vec<T>>, x: T) {
+    let mut v = all.lock();
+    let n = (v.len() + 1).saturating_sub(KEPT);
+    v.drain(..n);
+    v.push(x)
+}
+/// Shared folders that this Mac has rendered for in this session (`Worker`), the last one last: where `allow` looks for a job when no folder is
+/// named.
+static FOLDERS: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(vec![]);
 /// A file or folder by device and inode, as it is now (a link is none).
 fn node(p: &Path) -> Result<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
@@ -52,40 +70,108 @@ fn node(p: &Path) -> Result<(u64, u64)> {
     Ok((m.dev(), m.ino()))
 }
 /// The job of `d` in the folder `root`, as it is now.
-fn identity(root: &Path, d: &Path) -> Result<[(u64, u64); 3]> {
-    Ok([node(root)?, node(d)?, node(&d.join("job.json"))?])
+fn identity(root: &Path, d: &Path) -> Result<Job1> {
+    let f = d.join("job.json");
+    let nodes = [node(root)?, node(d)?, node(&f)?];
+    let text = bounded::read_through_no_link(&f, 4 << 20).map_err(|e| anyhow!("{}: {e}", f.display()))?;
+    Ok(Job1(nodes, sys::tls::sha256(&text)))
 }
-/// The person at this Mac allows it to read the files of more than one name of the job `id`, in the shared folders that it renders for (`near`, and
-/// those of this session), as the job and those files are at this moment: not a job made again under that name, not the same name in another folder,
-/// not another file put in the place of one later (each is refused again with the job's id). The number of folders where it is allowed.
-pub fn allow(id: &str, near: &[PathBuf]) -> Result<usize> {
-    let id = plain_name(id).context("this is no job of the folder")?;
-    let mut folders: Vec<PathBuf> = FOLDERS.lock().iter().cloned().collect();
-    folders.extend(near.iter().filter_map(|f| std::fs::canonicalize(f).ok()));
-    folders.sort();
-    folders.dedup();
-    let mut n = 0;
-    for dir in folders {
-        let (Ok(root), at) = (std::fs::canonicalize(&dir), place(&dir).join("jobs").join(id)) else { continue };
-        let Some(s) = within(&dir, &at).then(|| read::<Sent>(&at.join("job.json"))).flatten() else { continue };
-        let d = root.join(at.strip_prefix(&dir)?);
-        // what it reads now, as a render reads it, and of that what has more than one name
-        let names = Names::of(&root, &d, id)?;
-        let (_, _, read) = job_reads(&root, &d, &s)?;
-        Watch::of(&root, &read, Some(&names))?;
-        own_copies(&root, &read, None, &names)?;
-        ensure!(identity(&root, &d).is_ok_and(|j| j == names.job), "{} was made again while this Mac read it: nothing was allowed", d.display());
-        ALLOWED.lock().push(Seen { job: names.job, files: names.many.into_inner() });
-        n += 1
+/// What the person allowed (`allow`): the folder of the job, and the files of more than one name that this Mac reads for it there.
+#[derive(Clone, Debug)]
+pub struct Allowed {
+    pub folder: PathBuf,
+    pub files: Vec<PathBuf>,
+}
+/// The person at this Mac is shown a job of the folder that asks for files of more than one name (`told`): what it asks for, as the job and the files are now.
+/// The mark by which they allow exactly this (`allow`); None: it asks for nothing.
+pub fn show(dir: &Path, j: &Job) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let State::Failed(x) = &j.state else { return None };
+    if !x.iter().any(|e| e.error.contains(MANY)) {
+        return None;
     }
-    ensure!(n > 0, "no shared folder that this Mac renders for has a job {id}: nothing was allowed");
-    Ok(n)
+    let root = std::fs::canonicalize(dir).ok()?;
+    let job = identity(&root, &place(&root).join("jobs").join(&j.id)).ok()?;
+    let one = |p: PathBuf| std::fs::symlink_metadata(&p).ok().filter(|m| m.is_file() && m.nlink() > 1).map(|m| (p, m.dev(), m.ino()));
+    let seen = Seen { job, files: named(x).into_iter().filter_map(one).collect() };
+    let mark: String = sys::tls::sha256(format!("{seen:?}").as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect();
+    SHOWN.lock().retain(|s| s.0 != mark);
+    keep(&SHOWN, (mark.clone(), seen));
+    Some(mark)
+}
+/// A job as it is allowed: its id, or its id and the mark of what was shown of it, "id@mark".
+pub fn job_and_mark(text: &str) -> (&str, Option<&str>) {
+    match text.trim().rsplit_once('@') {
+        Some((id, m)) if m.len() == 16 && m.bytes().all(|b| b.is_ascii_hexdigit()) => (id, Some(m)),
+        _ => (text.trim(), None),
+    }
+}
+/// The person at this Mac allows it to read files of more than one name of the job `id` of one shared folder: `folder`, or else the last of those that
+/// this Mac rendered for in this session that has a job of that name. What is allowed is what the person was shown of it (`show`: by its `mark`, else what
+/// was shown last); where they were shown nothing, what this Mac itself refused and the refusals that lie there name. Never what only lies there, which
+/// anybody writes; not a job made again under that name, not the same name in another folder, not another file in the place of one (each is refused again
+/// with the job's id).
+pub fn allow(id: &str, mark: Option<&str>, folder: Option<&Path>) -> Result<Allowed> {
+    let id = plain_name(id).context("this is no job of the folder")?;
+    let has = |dir: &Path| within(dir, &place(dir).join("jobs").join(id)) && place(dir).join("jobs").join(id).join("job.json").is_file();
+    let dir = match folder {
+        Some(f) => {
+            ensure!(has(f), "there is no job {id} in {}: nothing was allowed", f.display());
+            f.to_path_buf()
+        }
+        None => FOLDERS.lock().iter().rev().find(|f| has(f)).cloned().with_context(|| format!("no shared folder that this Mac renders for has a job {id}: nothing was allowed"))?,
+    };
+    allow_in(id, mark, &dir)
+}
+/// The same of the job `id` of the folder `dir`, which has it.
+fn allow_in(id: &str, mark: Option<&str>, dir: &Path) -> Result<Allowed> {
+    let (root, at) = (std::fs::canonicalize(dir)?, place(dir).join("jobs").join(id));
+    let s = read::<Sent>(&at.join("job.json")).with_context(|| format!("the job {id} of {} cannot be read: nothing was allowed", dir.display()))?;
+    let d = root.join(at.strip_prefix(dir)?);
+    // what it reads now, as a render reads it, and of that what has more than one name and was shown to the person
+    let names = Names::of(&root, &d, id)?;
+    let (_, _, read) = job_reads(&root, &d, &s)?;
+    Watch::of(&root, &read, Some(&names))?;
+    own_copies(&root, &read, None, &names)?;
+    ensure!(identity(&root, &d).is_ok_and(|j| j == names.job), "{} was made again while this Mac read it: nothing was allowed", d.display());
+    let shown = SHOWN.lock().iter().rev().find(|s| s.1.job == names.job && mark.is_none_or(|m| m == s.0)).map(|s| s.1.files.clone());
+    ensure!(shown.is_some() || mark.is_none(), "the job {id} is not what was shown any more: nothing was allowed. Look at it again (deliver op=nodes)");
+    let may = shown.unwrap_or_else(|| {
+        let told = named(&failures(&d).into_iter().map(|f| f.1).collect::<Vec<_>>());
+        REFUSED.lock().iter().filter(|r| r.job == names.job).flat_map(|r| r.files.iter().filter(|k| told.contains(&k.0)).cloned()).collect()
+    });
+    let files: std::collections::BTreeSet<(PathBuf, u64, u64)> = names.many.into_inner().into_iter().filter(|k| may.contains(k)).collect();
+    let listed = files.iter().map(|k| k.0.clone()).collect();
+    ALLOWED.lock().push(Seen { job: names.job, files });
+    Ok(Allowed { folder: root, files: listed })
+}
+/// Files of more than one name that the refusals of a job name (`MANY`): all of those that this Mac wrote (`Outcome::many`); of others, those that
+/// their words name.
+pub fn named(failed: &[Outcome]) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = vec![];
+    for o in failed.iter().filter(|o| o.error.contains(MANY)) {
+        if !o.many.is_empty() {
+            v.extend(o.many.iter().map(PathBuf::from));
+            continue;
+        }
+        // "<file> has more than one name …[id]). So have <file>, <file> and 3 more"
+        let (first, rest) = o.error.split_once(&format!(" {MANY}")).unwrap_or_default();
+        v.push(first.into());
+        if let Some((_, more)) = rest.split_once(" So have ") {
+            let more = more.rsplit_once(" and ").filter(|x| x.1.ends_with(" more")).map_or(more, |x| x.0);
+            v.extend(more.split(", ").map(PathBuf::from));
+        }
+    }
+    v.retain(|p| p.is_absolute());
+    v.sort();
+    v.dedup();
+    v
 }
 /// Files of more than one name that a job reads (`MANY`): those that the person allowed for this job as it is pass; the others are gathered and refused
 /// together (`end`), with the job's id.
 struct Names {
     id: String,
-    job: [(u64, u64); 3],
+    job: Job1,
     allowed: std::collections::BTreeSet<(PathBuf, u64, u64)>,
     many: std::cell::RefCell<std::collections::BTreeSet<(PathBuf, u64, u64)>>,
 }
@@ -106,16 +192,28 @@ impl Names {
         self.many.borrow_mut().insert(k);
         ok
     }
-    /// What was not allowed, said: the person at this Mac may allow it for this job.
+    /// What was not allowed, said: the person at this Mac may allow it for this job. Every file of it goes with the refusal (`Many`), which names
+    /// them to the person (`Outcome::many`, `named`).
     fn end(&self) -> Result<()> {
         let many = self.many.borrow();
         let not: Vec<&PathBuf> = many.iter().filter(|k| !self.allowed.contains(*k)).map(|k| &k.0).collect();
         let Some(first) = not.first() else { return Ok(()) };
+        keep(&REFUSED, Seen { job: self.job.clone(), files: many.iter().filter(|k| !self.allowed.contains(*k)).cloned().collect() });
         let more = if not.len() > 1 { format!(" So have {}", not[1..].iter().take(3).map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")) } else { String::new() };
         let more = if not.len() > 4 { format!("{more} and {} more", not.len() - 4) } else { more };
-        bail!("{} {MANY}[{}]).{more}", first.display(), self.id)
+        let text = format!("{} {MANY}[{}]).{more}", first.display(), self.id);
+        Err(AnyError::new(Many(text, not.iter().map(|p| p.to_string_lossy().into_owned()).collect())))
     }
 }
+/// A refusal of files of more than one name: its words, and all of the files.
+#[derive(Debug)]
+struct Many(String, Vec<String>);
+impl std::fmt::Display for Many {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Many {}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -146,6 +244,9 @@ pub struct Outcome {
     pub seconds: f64,
     pub error: String,
     pub warnings: Vec<String>,
+    /// Of a refusal of files of more than one name (`MANY`): all of them, as this Mac reads them. Allow lets it read those alone (`allow`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub many: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
@@ -444,6 +545,12 @@ pub fn send(dir: &Path, p: &Project, j: &RenderJob) -> Result<String> {
     ensure!(!set.dcp.encrypt, "the keys of an encrypted package stay on the Mac that makes it: render it here");
     // only what the job needs: what the timeline does not use goes along for nothing, and others read it
     let p = for_others(p, seq.id, set.use_proxies);
+    let along = crate::carry::along::of(&p);
+    // (what was rendered in place is not drawn)
+    let drawn = |k: &str| p.sequences.values().any(|s| s.tracks().any(|t| t.clips.iter().any(|c| c.generator == k)));
+    if let Some((_, why)) = along.missing.iter().find(|m| drawn(&m.0)) {
+        bail!("{why}")
+    }
     let far = outside(&p, dir);
     ensure!(
         far.is_empty(),
@@ -467,6 +574,12 @@ pub fn send(dir: &Path, p: &Project, j: &RenderJob) -> Result<String> {
     let to = place(dir).join("jobs").join(&id);
     ground::folder(&to)?;
     write_atomic(&to.join("project.pounce"), pn_model::serialize::project_bytes(&p, None)?.as_bytes())?;
+    // the templates of its graphics, which every Mac keeps in a library of its own
+    for (f, from) in along.files {
+        let at = to.join(f);
+        ground::folder(at.parent().unwrap_or(&to))?;
+        std::fs::copy(&from, &at).with_context(|| format!("{} cannot be written: is the storage there, and may this Mac write to it?", at.display()))?;
+    }
     // (last: whoever sees it sees all of it)
     write(&to.join("job.json"), &s)?;
     Ok(id)
@@ -591,7 +704,11 @@ impl Worker {
         for d in ["jobs", "macs"] {
             ground::folder(&place(dir).join(d))?
         }
-        FOLDERS.lock().insert(std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
+        let at = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let mut f = FOLDERS.lock();
+        f.retain(|x| *x != at);
+        f.push(at);
+        drop(f);
         let (stop, dir) = (Arc::new(AtomicBool::new(false)), dir.to_path_buf());
         let (s, (tx, rx)) = (stop.clone(), std::sync::mpsc::channel());
         std::thread::Builder::new().name("pounce.farm".into()).spawn(move || {
@@ -666,7 +783,8 @@ fn serve(ex: &Arc<Exporter>, dir: &Path, stop: &AtomicBool, told: &dyn Fn(&str))
             Ok(None) => Ok(()),
             Err(e) => {
                 let n = failures(&d).len();
-                write(&d.join(format!("failed-{n}.json")), &o(Outcome { error: format!("{e:#}"), file: me.token.clone(), ..Default::default() }))
+                let many = e.downcast_ref::<Many>().map(|m| m.1.clone()).unwrap_or_default();
+                write(&d.join(format!("failed-{n}.json")), &o(Outcome { error: format!("{e:#}"), file: me.token.clone(), many, ..Default::default() }))
             }
         };
         if let Err(e) = wrote {
@@ -692,6 +810,17 @@ fn job_reads(root: &Path, d: &Path, s: &Sent) -> Result<(Project, Project, Vec<S
     own.draft = Default::default();
     let read = [reads(&p), reads(&own)].concat();
     Ok((p, own, read))
+}
+/// The templates of graphics that the job of `d` (named without a link on the way) brings come into the library of this Mac where it does not have them: each is
+/// taken as it was read, once that is what its key says that it is, so that nothing comes that whoever put it there did not have before. No link is followed.
+fn graphics(d: &Path, p: &Project) -> Result<()> {
+    for key in crate::carry::along::keys(p) {
+        let f = d.join(crate::carry::along::dir(&key));
+        if std::fs::canonicalize(&f).is_ok_and(|r| r == f) {
+            pn_media::web::ograf::take_in(&f, &key)?;
+        }
+    }
+    Ok(())
 }
 /// Renders a job of the folder into the folder. None: it was stopped.
 fn render(ex: &Arc<Exporter>, dir: &Path, d: &Path, s: &Sent, go_on: &mut dyn FnMut(f32) -> bool) -> Result<Option<Outcome>> {
@@ -728,6 +857,7 @@ fn render(ex: &Arc<Exporter>, dir: &Path, d: &Path, s: &Sent, go_on: &mut dyn Fn
     let cloned = own_copies(&root, &read, Some(&tmp.2), &names)?;
     names.end()?;
     ensure!(identity(&root, d).is_ok_and(|j| j == names.job), "{} was made again while this Mac read it: it is not rendered", d.display());
+    graphics(d, &p)?;
     let watch = match cloned {
         true => {
             let (from, to) = (root.to_string_lossy().trim_end_matches('/').to_string(), tmp.2.to_string_lossy().into_owned());
@@ -819,9 +949,11 @@ pub fn told(j: &Job) -> Value {
         State::Done(x) => (o["state"], o["by"], o["file"], o["bytes"], o["seconds"], o["warnings"]) = (json!("done"), json!(x.node), json!(x.file), json!(x.size), json!(x.seconds), json!(x.warnings)),
         State::Failed(x) => {
             (o["state"], o["errors"]) = (json!("failed"), json!(x.iter().map(|e| format!("{}: {}", e.node, e.error)).collect::<Vec<_>>()));
-            // (the person at a Mac that renders may allow files of more than one name for it: deliver op=node_add allow)
+            // (the person at a Mac that renders may allow files of more than one name for it: deliver op=node_add allow, which lets it read
+            // these, and no other)
             if x.iter().any(|e| e.error.contains(MANY)) {
-                o["allow"] = json!(true)
+                o["allow"] = json!(true);
+                o["files"] = json!(named(x));
             }
         }
         State::Cancelled => o["state"] = json!("cancelled"),

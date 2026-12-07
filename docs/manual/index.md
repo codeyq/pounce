@@ -4,7 +4,7 @@
 
 Pounce is a video editor, colour grader, audio mixer and photo editor for macOS. It is written in Rust and draws with Metal. Every function is a command: the window, the command line and programs that connect over MCP call the same commands, and what one of them changes the others see, with the same undo history.
 
-This manual describes the version of 6 December 2026 (0.5.0, under development). 599 of the 707 functions of the plan are done; weighted by how often they are used that is 91.8 %. What is missing and what is known not to work is in [Troubleshooting and known limits](troubleshooting.md). Keep copies of work that matters.
+This manual describes the version of 7 December 2026 (0.6.0, under development). 610 of the 707 functions of the plan are done, and 13 have a substitute; weighted by how often they are used that is 92.5 %. What is missing and what is known not to work is in [Troubleshooting and known limits](troubleshooting.md). Keep copies of work that matters.
 
 ## What it runs on
 
@@ -13,7 +13,7 @@ This manual describes the version of 6 December 2026 (0.5.0, under development).
 - The main window needs at least 1180 × 720 points.
 - 163 MB for the program. Caches may take up to 100 GB of the disk, which is a setting.
 
-Pounce connects to nothing by itself, except what you switch on under Settings, Connections (Settings, Privacy says what that is). Speech recognition, the detection of people and text and all other analysis run on the Mac. Plug-ins of other makers (Audio Units, VST3, OpenFX) are programs of their own and may use the network.
+Pounce connects to nothing by itself, except what you switch on under Settings, Connections (Settings, Privacy says what that is). The [assistant](assistant.md) runs another program, Claude Code, which connects to Claude, once you have agreed. Speech recognition, the detection of people and text and all other analysis run on the Mac. Plug-ins of other makers (Audio Units, VST3, OpenFX) are programs of their own and may use the network.
 
 ## Installing
 
@@ -60,11 +60,13 @@ Do not open the same project in two versions of Pounce at once. A newer version 
 10. [Photos](photos.md): albums, developing, masks, merging
 11. [Deliver](deliver.md): rendering, packages, checking, other programs, archives
 12. [Connections](connections.md): control surfaces, OSC, links
-13. [Agents](agents.md): the MCP server
-14. [Command line](command-line.md)
-15. [Keyboard](keys.md): all keys
-16. [Formats and cameras](formats.md)
-17. [Troubleshooting and known limits](troubleshooting.md)
+13. [Assistant](assistant.md): saying what you want done
+14. [Agents](agents.md): the MCP server
+15. [Replay](replay.md): watch what an agent did, and try it yourself
+16. [Command line](command-line.md)
+17. [Keyboard](keys.md): all keys
+18. [Formats and cameras](formats.md)
+19. [Troubleshooting and known limits](troubleshooting.md)
 
 The program has a reference of its own: Help (in the menu Help or through `⌘K`) has a page for every command, effect, transition and generator, Manual searches them in the Inspector, First steps is a short list of things to try (the demo project opens with it), and `pounce call help '{"op":"write","path":"reference.html","language":"en"}'` writes all of it as one HTML file.
 
@@ -78,7 +80,7 @@ Then the start panel: New project (`⌘N`), Open project (`⌘O`), a demo projec
 
 Several projects can be open at the same time. Open beside (menu File) keeps the open project in memory; the list beside the name of the project, or Next open project, changes to another one with its undo history, at once. What is copied in the Pool (media, timelines, bins) or on a timeline (clips) can be pasted in another project.
 
-Open read-only looks at a project: nothing in it can be changed, its file is not written, and the bar says so. Revert to saved goes back to what the file holds; Redo brings the changes back, unless somebody else has written the file meanwhile. Lock with the keychain encrypts the file of a project, its older states, its unsaved work and the log of what agents called from then on; the key lies in your keychain. Keep the code that is shown: it opens the project on another Mac. What was kept, rendered, saved or archived before is not encrypted.
+Open read-only looks at a project: nothing in it can be changed, its file is not written, and the bar says so. Revert to saved goes back to what the file holds; Redo brings the changes back, unless somebody else has written the file meanwhile. Lock with the keychain encrypts the file of a project, its older states, the copies of its timelines, its unsaved work and the log of what agents called, those of before too; the key lies in your keychain. Keep the code that is shown: it opens the project on another Mac. What was rendered, saved elsewhere or archived is not encrypted.
 
 Permissions are asked for when they are first needed: the microphone for recording, the screen and cameras for recording them, speech recognition for transcripts, notifications for finished work. macOS itself may ask before Pounce reads the Desktop, Documents, Downloads or a removable disk.
 

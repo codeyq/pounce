@@ -72,15 +72,16 @@ DJI 的低分辨率副本（LRF）和其他相机放在旁边的副本，画面�
 | Blackmagic RAW | 需要厂商的解码器，Pounce 和 macOS 都没有 |
 | Nikon N-RAW（NEV）与 R3D NE | 同上。请用相机的 H.265、ProRes 或 N-Log 录制 |
 | RED R3D | 同上 |
-| ARRIRAW、Canon Cinema RAW Light、X-OCN 及其他电影 RAW | 还没做 |
+| ARRIRAW、Canon Cinema RAW Light、X-OCN、VariCam RAW、Phantom Cine | 需要厂商的解码器，Pounce 没有。请用 ProRes 或相机的 Log 录制 |
 | DNxHR 4:2:0、Motion JPEG B、AVI 里的 RLE 与 Y800 | 还没做；打开时会写明 |
 | CineForm RAW 与 3D | 还没做 |
 | DVCPRO HD | Pounce 没有解码器；Apple 的专业视频格式或系统媒体扩展可能提供 |
 | 带 B 帧、四分之一像素运动或 MPEG 量化的 MPEG-4（DivX、Xvid） | 没有解码器；打开时拒绝并说明原因 |
 | VP8 | 还没做 |
 | DTS 音频 | 没有解码器；请转换为 WAV 或 FLAC |
-| Affinity 文档 | 请在其中导出为 PSD（保留图层）或 PDF |
-| Premiere Pro、DaVinci Resolve、Final Cut Pro、Media Composer 的项目 | 请在其中把时间线导出为 FCPXML、AAF、OpenTimelineIO、XML 或 EDL，再导入该文件 |
+| Affinity 文档 | 请在其中导出为 PSD（保留图层）、PDF、SVG 或 TIFF |
+| Premiere Pro、DaVinci Resolve、Final Cut Pro、Media Composer 及其他剪辑软件的项目 | “导入时间线”会说明应在其中导出什么（FCPXML、AAF、OpenTimelineIO、XML 或 EDL）。见[交付](deliver.md)的“其他软件” |
+| 加密的剪映、CapCut 草稿 | 请在原软件中导出字幕（SRT）和成片 |
 | 把深度 OpenEXR 作为片段 | 还没做；[合成](compositions.md)可以读取 |
 | 使用 Macintosh 标准颜色、文件只写明而未携带颜色表的 2、4 或 8 位 QuickTime Animation | 还没做；打开时会写明 |
 | HLS（.m3u8）作为素材、MXF 里的 CinemaDNG | 还没做 |

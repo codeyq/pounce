@@ -74,6 +74,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("only the person at this Mac lets it read a file of more than one name for a job of others{}", "Only the person at this Mac allows files of more than one name for a job", "只有本机前的人才能为任务允许读取有多个名称的文件"),
     // what the person allows is for the job as it is when they allow it (b-mend55)
     ("no shared folder that this Mac renders for has a job {}{}", "This job is not in a shared folder that this Mac renders for: nothing was allowed", "这个任务不在本机为其渲染的共享文件夹中：未允许任何内容"),
+    ("the job {} is not what was shown any more: nothing was allowed{}", "The job is not what was shown any more: nothing was allowed", "任务已不是所显示的内容：未允许任何内容"),
     ("{} was made again while this Mac read it: nothing was allowed", "The job was made again while this Mac read it: nothing was allowed", "这台 Mac 读取任务时它被重新建立：未允许任何内容"),
     ("{} was made again while this Mac read it: it is not rendered", "The job was made again while this Mac read it: it is not rendered", "这台 Mac 读取任务时它被重新建立：不予渲染"),
 ];

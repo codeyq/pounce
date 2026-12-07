@@ -170,6 +170,7 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
     crate::recipes::frame(s, ui);
     crate::plugs::frame(s, ui);
     crate::nets::frame(s, ui);
+    crate::voices::frame(s, ui);
     crate::macros::frame(s, ui);
     crate::surfaces::frame(s, ui);
     crate::outside::frame(s, ui);
@@ -329,6 +330,14 @@ fn panels(s: &mut Session, ui: &mut Ui) {
                 Some(Some(p)) => crate::settings_presets::ask(s, ui, json!({"op": "keymap_export", "path": p, "overwrite": true})),
                 Some(None) => {}
                 None => keep.push(win::Panel::KeysSave(t)),
+            },
+            win::Panel::Extension(t) => match t.poll() {
+                Some(v) => {
+                    if let Some(d) = v.first() {
+                        crate::extensions::chosen(s, ui, d, false)
+                    }
+                }
+                None => keep.push(win::Panel::Extension(t)),
             },
         }
     }
@@ -601,9 +610,16 @@ pub fn open_files(s: &mut Session, ui: &mut Ui, paths: Vec<PathBuf>) {
     if !s.open {
         begin(s, ui);
     }
+    let all: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let (docs, list): (Vec<String>, Vec<String>) = all.into_iter().partition(|p| super::media::document(p));
+    if !docs.is_empty() {
+        super::media::import(s, ui, docs, 0);
+    }
+    if list.is_empty() {
+        return;
+    }
     let (app, here) = (s.app.clone(), s.app.here());
-    let n = paths.len();
-    let list: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let n = list.len();
     s.tasks.spawn(trf("doc.importing", &[("n", &n.to_string())]), "import", ui.waker(), move |t| {
         let progress = |f: f64, m: &str| t.progress(f as f32, m);
         let cancelled = || t.cancelled();

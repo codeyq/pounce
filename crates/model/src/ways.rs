@@ -132,6 +132,8 @@ pub fn join_as(base: &Project, ours: &Project, theirs: &Project, decide: &dyn Fn
         let bad = crate::validate::validate(&p);
         ensure!(bad.is_empty(), "what comes out is no project: {}", bad.into_iter().take(4).collect::<Vec<_>>().join("; "));
     }
+    // (records of consent in the order in which they were written down, whichever side wrote them)
+    crate::decisions::in_order(&mut p);
     Ok(Joined { p, open, settled, numbers, mended })
 }
 /// Sound that was recorded with a medium, and its mattes.

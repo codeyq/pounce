@@ -157,6 +157,8 @@ pub fn part(p: &ProjectRef, seq: &SequenceRef, owner: Id, t: Time, node: Id, val
 }
 thread_local! {
     static ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What is looked at once in `together`, until all of it is done.
+    static LATER: std::cell::RefCell<Option<Vec<pn_render::Need>>> = const { std::cell::RefCell::new(None) };
 }
 /// What is looked at in there is looked at once: the pictures of a thousand photos would drive those out of the memory that somebody is looking at.
 pub(crate) fn once<R>(f: impl FnOnce() -> R) -> R {
@@ -167,6 +169,21 @@ pub(crate) fn once<R>(f: impl FnOnce() -> R) -> R {
         }
     }
     let _back = Back(ONCE.replace(true));
+    f()
+}
+/// The same for what is looked at several times in there: it stays until all of it is done.
+pub(crate) fn together<R>(e: &Engine, f: impl FnOnce() -> R) -> R {
+    if !ONCE.get() {
+        return f();
+    }
+    struct Back<'a>(&'a Engine, Option<Vec<pn_render::Need>>);
+    impl Drop for Back<'_> {
+        fn drop(&mut self) {
+            let had = LATER.replace(self.1.take()).unwrap_or_default();
+            had.iter().for_each(|n| self.0.frames.forget(n))
+        }
+    }
+    let _back = Back(e, LATER.replace(Some(vec![])));
     f()
 }
 impl Part {
@@ -187,9 +204,12 @@ impl Part {
     }
     fn looked_at<R>(&self, e: &Engine, w: u32, h: u32, f: impl FnOnce(&Plan) -> Result<R>) -> Result<R> {
         let plan = Plan::build(&self.project, &self.seq, self.seq.rate.snap_down(self.t), &self.opts(w, h));
-        let new: Vec<_> = plan.needs.iter().filter(|n| ONCE.get() && !e.frames.at_hand(n)).collect();
+        let new: Vec<_> = plan.needs.iter().filter(|n| ONCE.get() && !e.frames.at_hand(n)).cloned().collect();
         let r = f(&plan);
-        new.into_iter().for_each(|n| e.frames.forget(n));
+        match LATER.with_borrow_mut(|l| l.as_mut().map(|l| l.extend(new.iter().cloned()))) {
+            Some(()) => {}
+            None => new.iter().for_each(|n| e.frames.forget(n)),
+        }
         r
     }
 }

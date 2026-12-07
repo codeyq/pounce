@@ -1,5 +1,6 @@
 //! Media on the move: what timelines use is copied, moved or transcoded into one place, cut to handles where asked, and linked there.
 use super::*;
+use pn_engine::carry::looked::{self, Is};
 use pn_engine::carry::package::{Cut, Watch, shift};
 use pn_engine::carry::{Names, bwf, folder, needs, tied, transcode as copy_of, trim};
 use pn_engine::{analysis, import};
@@ -187,8 +188,11 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
             continue;
         }
         let seen = needs::files_of(m).into_iter().map(|f| same(&f).map(|s| (f, s))).collect::<Option<Vec<_>>>();
+        let mut odd = vec![];
         let r = (|| -> Result<PathBuf> {
             let files = needs::files_of(m);
+            // (whoever wrote the film: what it calls a recording is one, before anything of it is copied)
+            files.iter().try_for_each(|f| looked::at(Is::Recording(m), f).with_context(|| f.display().to_string()))?;
             if files.len() > 1 {
                 let sub = dir.join(names.give("", file_stem(&m.path)));
                 let mut named = sub.join(file_name(&m.path));
@@ -209,7 +213,7 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
             }
             // what cameras wrote beside it goes with it under its name, also when that is another one there
             let side: Vec<PathBuf> = if a.bool("sidecars").unwrap_or(true) {
-                pn_engine::files::sidecars(&j.from).into_iter().filter(|s| *s != Path::new(&m.proxy_path)).collect()
+                pn_engine::files::sidecars(&j.from).into_iter().filter(|s| *s != Path::new(&m.proxy_path) && looked::at(Is::Beside, s).map_err(|e| odd.push(format!("{}: {e:#}", s.display()))).is_ok()).collect()
             } else {
                 vec![]
             };
@@ -238,6 +242,7 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
             }
             Ok(to)
         })();
+        failed.extend(odd.into_iter().map(|e| json!({"media": mid(j.media), "name": m.name, "error": e})));
         match r {
             Ok(to) => {
                 by_path.insert(j.from.clone(), to.clone());

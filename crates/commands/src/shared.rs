@@ -163,7 +163,7 @@ pub(crate) fn showing(p: &Project, q: Id) -> Vec<(Id, String, Vec<Id>)> {
 fn shown(s: &Sequence) -> Sequence {
     let mut s = Sequence { name: String::new(), bin: 0, auto: false, off: false, position_lock: false, markers_stay: false, markers: vec![], mark_in: None, mark_out: None, start_tc: Time::ZERO, drop_frame: false, ..s.clone() };
     // what it aims at, what is said of it
-    (s.comments, s.script, s.sound_in, s.sound_out, s.peak_nits, s.loudness, s.true_peak) = (vec![], String::new(), None, None, None, None, None);
+    (s.comments, s.script, s.sound_in, s.sound_out, s.peak_nits, s.loudness, s.true_peak, s.came, s.dolby) = (vec![], String::new(), None, None, None, None, None, None, None);
     for t in s.tracks_mut() {
         let t = Arc::make_mut(t);
         t.position_lock = false;

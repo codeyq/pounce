@@ -1,6 +1,6 @@
 //! What a package says of itself, checked against what it holds: every file of the asset map is there with its length; every asset of the
-//! packing list has its size and SHA-1; the lists are what their schemas say (`lists`); every track file that a playlist names is in the package (or, of a supplemental package, said to be
-//! elsewhere); the id of every MXF is the material number of its top-level file package (ST 429-3 9.3, ST 2067-2); durations and entry
+//! packing list has its size and SHA-1; the lists are what their schemas say (`lists`) and have the ids that the asset map has for them; every track file that a playlist names is in the
+//! package and in its packing list (or, of a supplemental package, said to be elsewhere); an output profile list is of a composition that is there; the id of every MXF is the material number of its top-level file package (ST 429-3 9.3, ST 2067-2); durations and entry
 //! points stay inside of the files. Findings are sentences; none, and the package is whole.
 use crate::xml::{self, Element};
 use crate::{Id, base64, lists, unbase64};
@@ -70,6 +70,7 @@ pub fn watched(dir: &Path, elsewhere: bool, on: &mut dyn FnMut(u64, u64) -> bool
     lists::map(dir, &map, &mut v);
     let mut pkls = vec![];
     let mut cpls = vec![];
+    let mut opls = vec![];
     for (id, path) in &paths {
         let p = match inside(dir, path) {
             Ok(p) => p,
@@ -79,9 +80,18 @@ pub fn watched(dir: &Path, elsewhere: bool, on: &mut dyn FnMut(u64, u64) -> bool
             }
         };
         if path.ends_with(".xml") {
-            match document(dir, path).and_then(|t| xml::parse(&t)) {
+            let list = document(dir, path).and_then(|t| xml::parse(&t));
+            // ST 429-8 6.1, ST 2067-2 7.3.1 and Table 19: a list is known by the id that it has
+            if let Ok(e) = &list
+                && matches!(e.name.as_str(), "CompositionPlaylist" | "OutputProfileList" | "SidecarCompositionMap")
+                && Id::parse(&e.text_of("Id")) != Some(*id)
+            {
+                v.push(format!("{path} says it is {}, the asset map {id}", e.text_of("Id")))
+            }
+            match list {
                 Ok(e) if e.name == "PackingList" => pkls.push((*id, e)),
-                Ok(e) if matches!(e.name.as_str(), "CompositionPlaylist") => cpls.push((*id, e)),
+                Ok(e) if e.name == "CompositionPlaylist" => cpls.push((*id, e)),
+                Ok(e) if e.name == "OutputProfileList" => opls.push((*id, e)),
                 Ok(_) => {}
                 Err(e) => v.push(format!("{path}: {e}")),
             }
@@ -113,7 +123,7 @@ pub fn watched(dir: &Path, elsewhere: bool, on: &mut dyn FnMut(u64, u64) -> bool
                 v.push(format!("{id} of the packing list is not in the asset map"));
                 continue;
             };
-            lists::kind(path, a, cpls.iter().any(|c| c.0 == id), &mut v);
+            lists::kind(path, a, cpls.iter().chain(&opls).any(|c| c.0 == id), &mut v);
             // (why it is not looked at was said above)
             let Ok(p) = inside(dir, path) else { continue };
             let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
@@ -136,6 +146,18 @@ pub fn watched(dir: &Path, elsewhere: bool, on: &mut dyn FnMut(u64, u64) -> bool
             }
         }
     }
+    for (id, opl) in &opls {
+        if !listed.contains_key(id) {
+            v.push(format!("the output profile list {id} is not in the packing list"));
+        }
+        // (one that comes with a supplement may be of a composition of what that supplements)
+        let of = |c: &&(Id, Element)| [Some(c.0), Id::parse(&c.1.text_of("Id"))].contains(&Id::parse(&opl.text_of("CompositionPlaylistId")));
+        let cpl = cpls.iter().find(of).map(|c| &c.1);
+        if cpl.is_none() && !elsewhere {
+            v.push(format!("the output profile list {id} is of the composition {}, which is not in the package (ST 2067-100 5.2.7)", opl.text_of("CompositionPlaylistId")));
+        }
+        lists::profile(&format!("the output profile list {id}"), opl, cpl, &mut v);
+    }
     for (cid, cpl) in &cpls {
         if !listed.contains_key(cid) {
             v.push(format!("the playlist {cid} is not in the packing list"));
@@ -152,6 +174,13 @@ pub fn watched(dir: &Path, elsewhere: bool, on: &mut dyn FnMut(u64, u64) -> bool
         all.iter().filter_map(|e| e.child("Id").map(|i| i.text.trim())).for_each(|i| *every.entry(i.to_string()).or_default() += 1);
         for id in own.iter().filter(|i| every.get(*i).is_some_and(|n| *n > 1)) {
             v.push(format!("the playlist {cid} has the id {id} twice"));
+        }
+        // of IMF, whose playlists have no reels: what is not in the packing list is not taken over, and nobody has its digest (ST 2067-2 8.3)
+        let mut files: Vec<Id> = all.iter().filter_map(|e| Id::parse(&e.child("TrackFileId")?.text)).collect();
+        files.sort_by_key(|i| i.0);
+        files.dedup();
+        for (id, path) in files.iter().filter_map(|i| Some((i, paths.get(i)?))).filter(|x| !listed.contains_key(x.0)) {
+            v.push(format!("{path} ({id}) is in the asset map, not in the packing list"));
         }
         for r in all.iter().filter(|e| e.name == "Reel") {
             let mut assets = vec![];

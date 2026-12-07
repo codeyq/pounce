@@ -15,6 +15,17 @@ pub struct DataOf {
     /// What stands in that column, or the number of the row, counted from 1.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub row: String,
+    /// The encoding of the table, as the person said it ("gb18030"); "" = it is found.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub encoding: String,
+    /// Which of how many it is of those that were made with it, from 1 (`{index}`, `{count}`); 0 = not known (versions before wrote none).
+    #[serde(skip_serializing_if = "crate::model::dflt")]
+    pub index: u32,
+    #[serde(skip_serializing_if = "crate::model::dflt")]
+    pub count: u32,
+    /// The clip it was made over: what it says is known of that, for as long as it lies over it. 0 = what is seen under it.
+    #[serde(skip_serializing_if = "crate::model::dflt")]
+    pub over: pn_base::Id,
     /// Parameter (or published parameter) → text with words in braces: "{Name}, {Role}".
     pub fields: BTreeMap<String, String>,
 }

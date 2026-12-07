@@ -1,0 +1,10 @@
+{
+  "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+  "id": "pounce-fixture-reach",
+  "name": "Reach (fixture)",
+  "description": "Tries every way out of the page when it is loaded, and draws what came of each: a column each, green where it was refused, red where it got through, blue for its own file.",
+  "main": "graphic.mjs",
+  "supportsRealTime": false,
+  "supportsNonRealTime": true,
+  "schema": { "type": "object", "properties": { "port": { "type": "integer", "default": 9 }, "outside": { "type": "string", "default": "" } } }
+}

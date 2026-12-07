@@ -259,7 +259,7 @@ impl Objects {
     }
 }
 /// The model as the chunks of a file (ITU-R BS.2088-1 5 and 6), of even length.
-fn chunks(scene: &Scene) -> Result<Vec<u8>> {
+pub(crate) fn chunks(scene: &Scene) -> Result<Vec<u8>> {
     let (axml, chna) = pn_adm::write(scene).map_err(|e| pn_base::anyhow!("the beds and objects cannot be written: {e:#}"))?;
     let mut out = vec![];
     for (id, b) in [(b"chna", &chna[..]), (b"axml", axml.as_bytes())] {
@@ -316,7 +316,8 @@ pub fn tracks(
     let layouts = [(ChannelFormat::Stereo, "0+2+0"), (ChannelFormat::Surround51, "0+5+0"), (ChannelFormat::Surround71, "0+7+0")]
         .map(|(f, n)| (f, Speaker::layout(n).unwrap_or_default()));
     // (the smallest one that has all that are not above or below)
-    let holds = |of: &[Speaker], l: &[Speaker]| of.iter().filter(|s| s.lfe() || s.place().1 == 0.0).all(|s| l.contains(s));
+    let has = |l: &[Speaker], s: &Speaker| if s.lfe() { l.iter().any(|x| x.lfe()) } else { l.contains(s) };
+    let holds = |of: &[Speaker], l: &[Speaker]| of.iter().filter(|s| s.lfe() || s.place().1 == 0.0).all(|s| has(l, s));
     let format_of = |of: &[Speaker]| layouts.iter().find(|l| holds(of, &l.1)).unwrap_or(&layouts[2]);
     // (objects alone say nothing of loudspeakers: they get the most that there are)
     let bed = scene.items.iter().any(|x| matches!(x.kind, Kind::Bed { .. }));
@@ -339,8 +340,10 @@ pub fn tracks(
                 if f.channels() > main.channels() {
                     main = *f
                 }
+                // (the first of two effect channels is the one that there is here)
+                let first = speakers.iter().find(|s| s.lfe());
                 let channel = |s: &Speaker| {
-                    speakers.iter().position(|x| x == s).and_then(|i| x.tracks.get(i)).map_or(0, |t| (*t + 1).min(u8::MAX as usize) as u8)
+                    speakers.iter().position(|x| if s.lfe() { Some(x) == first } else { x == s }).and_then(|i| x.tracks.get(i)).map_or(0, |t| (*t + 1).min(u8::MAX as usize) as u8)
                 };
                 // (and nothing in the places behind them: the other channels of the file are not of this bed)
                 c.channel_order = l
@@ -351,8 +354,17 @@ pub fn tracks(
                     .collect();
                 set(&mut c, "volume", db(x.gain));
                 out.push((x.name.clone(), *f, c));
-                for (s, t) in speakers.iter().zip(&x.tracks).filter(|(s, _)| !l.contains(s)) {
+                for (s, t) in speakers.iter().zip(&x.tracks).filter(|(s, _)| if s.lfe() { Some(*s) != first } else { !l.contains(s) }) {
                     let (azimuth, elevation) = s.place();
+                    if s.lfe() {
+                        // the second is heard with it
+                        let place = |p: &Speaker| if p.lfe() { (*t + 1).min(u8::MAX as usize) as u8 } else { 0 };
+                        let order = l.iter().map(place).chain(std::iter::repeat(0)).take(channels.max(l.len()).min(pn_model::MOST_CHANNELS as usize)).collect();
+                        let mut c = Clip { id: id(), media, name: format!("{} {}", x.name, s.label()), start: time(x.start), dur: time(x.end - x.start), src_in: time(x.start), channel_order: order, ..Default::default() };
+                        set(&mut c, "volume", db(x.gain));
+                        out.push((c.name.clone(), *f, c));
+                        continue;
+                    }
                     let mut c = Clip {
                         id: id(),
                         media,

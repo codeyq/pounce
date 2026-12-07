@@ -101,9 +101,9 @@ pub const PATHS: &[PathArg] = &[
     p("color_manage", &[], "values.monitor_lut.viewer", Refer),
     p("color_manage", &[], "values.monitor_lut.feed", Refer),
     p("color_manage", &[], "values.monitor_lut.scopes", Refer),
-    p("color_manage", &["hdr10plus", "hdrvivid"], "path", Read),
+    p("color_manage", &["hdr10plus", "hdrvivid", "dolby"], "path", Read),
     p("color_manage", &["hdr10plus"], "to", Write(JSON)),
-    p("color_manage", &["hdrvivid"], "to", Write(&["xml"])),
+    p("color_manage", &["hdrvivid", "dolby"], "to", Write(&["xml"])),
     p("lut", &[], "lut", Refer),
     p("lut", &["import"], "paths", Read),
     p("lut", &["remove", "restore"], "paths", Own),
@@ -182,6 +182,7 @@ pub const PATHS: &[PathArg] = &[
     p("param_set", &[], "values.scopes_lut", Refer),
     p("interchange", &["import"], "path", Read),
     p("interchange", &["import"], "search", Read),
+    p("interchange", &["import"], "of", Refer),
     p("interchange", &["import"], "originals", Read),
     p("interchange", &["import"], "extract", Into),
     p("interchange", &["export"], "path", Write(&[])),
@@ -227,8 +228,11 @@ pub const PATHS: &[PathArg] = &[
     p("bin_file", &["import", "contents"], "path", Read),
     p("device", &["export"], "path", Write(JSON)),
     p("device", &["import"], "path", Read),
+    // (a program of the person's; only they say which)
+    p("chat", &["choose"], "path", Refer),
     p("hook", &["set"], "path", Refer),
     p("script", &["client"], "path", Write(&["py", "js"])),
+    p("script", &["panel_install"], "path", Read),
     p("macro", &["export"], "path", Write(JSON)),
     p("macro", &["import"], "path", Read),
     p("fx", &["install", "add", "seal"], "path", Read),
@@ -248,6 +252,7 @@ pub const PATHS: &[PathArg] = &[
     p("comp", &["set"], "values.lut", Refer),
     // (pictures between letters, also in what is nested: `mentioned` finds them by their name)
     p("title", &["add", "set"], "runs.image", Refer),
+    p("title", &["add"], "template", Read),
     p("title", &["style"], "values.image", Refer),
     p("comp", &["set"], "values.runs.image", Refer),
     p("title", &["template_save"], "path", Write(TEMPLATE)),
@@ -823,12 +828,18 @@ mod tests {
         "why", "phase",
         // (names of presets of exports, the mask of a node, and a watermark, whose picture has its role above)
         "presets", "mask", "watermark",
+        // (voices by their ids; the name of a person whose voice it is, the day that they agreed and what for)
+        "voice", "who", "when", "for",
         // (stars of photos by their paths, which have their role above; a size of paper)
         "ratings", "paper", "new_album",
         // (the certificate of a cinema's device and one's own signer, which have their role above; the time code of a recording; variants of a USD file and the prim whose they are)
         "cert", "signer", "timecode", "set", "choice", "prim",
         // (the photos of a job of the render queue, by their ids or their album: its folder is `path`, which has its role above)
         "photos",
+        // (what a graphic of an OGraf template does when: play, stop, update, custom, at seconds of its clip; its template has its role above)
+        "actions",
+        // (which model answers in the assistant's column, and how much it thinks: names)
+        "model", "effort",
     ];
     /// Names that are paths wherever they stand: every command with one says what it is for.
     const ALWAYS: &[&str] = &["path", "paths", "folder", "folders", "file", "files", "dir", "dirs", "volume", "search", "lut", "look"];
@@ -887,6 +898,12 @@ mod tests {
             // what may lie there is said of every one of them in tests/places.rs
             // settings of other programs: only after the person has seen what is written, over the very file that was read
             ("assistants.rs", "Output::create(", 1),
+            // (the assistant of the window: what is kept of it, the settings of its server for as long as it starts, the file that opens Terminal; all in Pounce's own folder)
+            ("chat/kept.rs", "write_atomic(", 1),
+            ("chat/mod.rs", "remove_file(", 3),
+            ("chat/program.rs", "OpenOptions", 2),
+            ("chat/program.rs", "remove_file(", 1),
+            ("chat/program.rs", "write_atomic(", 1),
             ("audit.rs", "OpenOptions", 1),
             ("audit.rs", "fs::rename(", 1),
             // (the log of a project that is locked with a key is sealed as its file is, or not kept)
@@ -906,6 +923,11 @@ mod tests {
             // (what a command made aside, put where it belongs: `put_from`)
             ("files.rs", "Output::clone_of(", 1),
             ("makers.rs", "write_atomic(", 1),
+            // (Pounce's own: an installed panel, in the library of panels by its name, made from a part of this process beside it; the part, and the
+            // folder of a panel that the person replaces or removes. Installed and removed by the person alone; what lies there: tests/places.rs)
+            ("panels.rs", "fs::write(", 1),
+            ("panels.rs", "fs::rename(", 1),
+            ("panels.rs", "remove_dir_all(", 3),
             ("recent.rs", "remove_file(", 1),
             ("recent.rs", "write_atomic(", 2),
             ("steps.rs", "OpenOptions", 2),
@@ -973,7 +995,8 @@ mod tests {
             ("versions.rs", "sys::copy_file(", 1),
             ("versions.rs", "fs::rename(", 1),
             ("versions.rs", "remove_dir(", 1),
-            ("versions.rs", "remove_file(", 1),
+            // (and the file of the steps of a project that is locked)
+            ("versions.rs", "remove_file(", 2),
             ("versions.rs", "rename_new(", 2),
             ("updates.rs", "fs::copy(", 1),
             ("updates.rs", "rename_new(", 1),
@@ -1091,6 +1114,13 @@ mod tests {
             ("comp", _) => json!({"comp": "guarded", "name": "guarded"}),
             ("title", _) => json!({"timeline": "plain", "clip": "clip:7", "name": "guarded"}),
             // (dynamic metadata of one frame, in a file of its own)
+            ("color_manage", "dolby") => {
+                let f = dir.join("foot/cm.xml");
+                if !f.exists() {
+                    std::fs::write(&f, "<DolbyLabsMDF version=\"4.0.2\"/>").unwrap();
+                }
+                json!({"path": f})
+            }
             ("color_manage", "hdr10plus" | "hdrvivid") => {
                 use pn_model::dynamic_hdr::{st2094_40, vivid};
                 let f = dir.join(format!("foot/one.{}", if op == "hdr10plus" { "json" } else { "xml" }));

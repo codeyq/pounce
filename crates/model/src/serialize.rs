@@ -16,8 +16,10 @@ fn value_in(part: &Project, whole: &Project) -> Result<serde_json::Value> {
     crate::foreign::restore(&mut v, &part.foreign);
     Ok(v)
 }
-/// Canonical bytes, sealed where the project is. With `base`, every media item also carries "rel", its path relative to that directory.
+/// Canonical bytes, sealed where the project is. With `base`, every media item also carries "rel", its path relative to that directory. Its records of whose
+/// voice may be used are those that it has, with the last word of the person at this Mac (`voice_words::in_film`).
 pub fn project_bytes(p: &Project, base: Option<&Path>) -> Result<String> {
+    let p = &*crate::voice_words::in_film(p);
     crate::sealed::seal(plain_bytes(p, base)?, p)
 }
 /// The same as it can be read.
@@ -122,6 +124,17 @@ static SAVED: std::sync::OnceLock<fn(&Path, &[u8])> = std::sync::OnceLock::new()
 pub fn on_saved(f: fn(&Path, &[u8])) {
     let _ = SAVED.set(f);
 }
+static BRINGS: std::sync::OnceLock<fn(&Project, &Path) -> Vec<String>> = std::sync::OnceLock::new();
+/// Who is told of every film that is read, and where it lies: what it brings with it comes here. What is said of that is in its notes.
+pub fn on_read(f: fn(&Project, &Path) -> Vec<String>) {
+    let _ = BRINGS.set(f);
+}
+fn brought(p: &mut Project, film: &Path) {
+    let n = BRINGS.get().map(|f| f(p, film)).unwrap_or_default();
+    if !n.is_empty() {
+        std::sync::Arc::make_mut(&mut p.foreign).notes.extend(n)
+    }
+}
 /// A project file that is whole, beside its place, and takes its name with `commit`. Dropped before that, nothing is left of it.
 pub struct Prepared {
     path: PathBuf,
@@ -144,6 +157,7 @@ pub fn prepare(p: &Project, path: &Path, taken: Taken) -> Result<Prepared> {
 }
 /// The same, made at a place of the caller's.
 pub(crate) fn prepare_at(p: &Project, path: &Path, taken: Taken, at: Option<PathBuf>) -> Result<Prepared> {
+    let p = &*crate::voice_words::in_film(p);
     // through a link the file is written, the link stays
     let real = crate::guard::real(path)?;
     let path = real.as_path();
@@ -298,7 +312,7 @@ impl Drop for Prepared {
 pub fn project_from_str(s: &str, base: Option<&Path>) -> Result<Project> {
     let mut p = project_unrepaired(s, base)?;
     let known = p.minor <= FORMAT_MINOR;
-    let repairs = crate::load::settle(&mut p, known)?;
+    let (repairs, by_older) = crate::load::settle_apart(&mut p, known)?;
     let deep = crate::load::depth_note(&p);
     // (what it carries is known before it is asked what is not)
     let mut colour = crate::own_spaces::taken(&p);
@@ -308,6 +322,7 @@ pub fn project_from_str(s: &str, base: Option<&Path>) -> Result<Project> {
     if !repairs.is_empty() || deep.is_some() || !colour.is_empty() || !beside.is_empty() {
         let f = std::sync::Arc::make_mut(&mut p.foreign);
         f.add_repairs(repairs);
+        f.by_older = by_older;
         f.notes.extend(deep);
         f.notes.extend(colour);
         f.notes.extend(beside);
@@ -403,26 +418,32 @@ pub fn load_as(file: &Path, path: &Path) -> Result<Project> {
     let cannot = || format!("cannot open {}", file.display());
     crate::load::check_bytes(std::fs::metadata(file).with_context(cannot)?.len()).with_context(cannot)?;
     let s = pn_base::bounded::text(file, crate::load::MAX_FILE as u64).with_context(cannot)?;
-    let mut p = project_from_str(&s, path.parent())?;
     // (what somebody else made since this version saved it: `older::writer`)
-    made_since(&mut p, file, &s, true);
+    let by = crate::older::writer(file, &s);
+    let mut p = crate::twin::read(by == crate::older::Writer::This, || project_from_str(&s, path.parent()))?;
+    made_since(&mut p, by, &s, true);
     p.path = path.to_string_lossy().into_owned();
     crate::fence::admit(&p, file, path)?;
+    brought(&mut p, path);
     Ok(p)
 }
-/// What somebody else made in the film `file` since this version saved it, as it was there, also in its snapshots; and, of a film that is opened (`opened`),
+/// What somebody else made in a film since this version saved it (`by`: who wrote it last), as it was there, also in its snapshots; and, of a film that is opened (`opened`),
 /// what cannot be told of one without the note. Said in its notes.
-fn made_since(p: &mut Project, file: &Path, text: &str, opened: bool) {
+fn made_since(p: &mut Project, by: crate::older::Writer, text: &str, opened: bool) {
     use crate::older::{self, Writer};
-    let n = match older::writer(file, text) {
+    let n = match by {
         Writer::This => vec![],
         Writer::Since(since) => {
             let mut n = older::made_since(p, Some(since));
             n.extend(older::kept_since(p, Some(since)));
             n
         }
-        Writer::Unknown if opened => older::unmarked(p, text),
-        Writer::Unknown => vec![],
+        // (work that is in no file says whose it is in its header)
+        Writer::Unknown => match older::work(p, text) {
+            Some(n) => n,
+            None if opened => older::unmarked(p, text),
+            None => vec![],
+        },
     };
     if !n.is_empty() {
         std::sync::Arc::make_mut(&mut p.foreign).notes.extend(n)
@@ -430,10 +451,12 @@ fn made_since(p: &mut Project, file: &Path, text: &str, opened: bool) {
 }
 /// What was read of the file of a project that is open.
 pub(crate) fn project_of(text: &str, path: &Path) -> Result<Project> {
-    let mut p = project_from_str(text, path.parent())?;
     // (states of a film that several computers share, which this version wrote: `doc::shared`)
-    made_since(&mut p, path, text, false);
+    let by = crate::older::writer(path, text);
+    let mut p = crate::twin::read(by == crate::older::Writer::This, || project_from_str(text, path.parent()))?;
+    made_since(&mut p, by, text, false);
     p.path = path.to_string_lossy().into_owned();
     crate::fence::admit(&p, path, path)?;
+    brought(&mut p, path);
     Ok(p)
 }

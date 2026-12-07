@@ -29,8 +29,8 @@ pub(crate) struct Row {
     line: usize,
     cells: Vec<String>,
 }
-pub(crate) fn cells(bytes: &[u8]) -> Result<Vec<Vec<String>>> {
-    let s = Sheet::read(bytes, None, &mut Notes::default())?;
+pub(crate) fn cells(bytes: &[u8], stated: Option<Encoding>) -> Result<Vec<Vec<String>>> {
+    let s = Sheet::read(bytes, stated, &mut Notes::default())?;
     Ok(std::iter::once(s.names).chain(s.rows.into_iter().map(|r| r.cells)).collect())
 }
 impl Row {

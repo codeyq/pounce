@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 struct Mcp {
     srv: Server,
     state: Mutex<State>,
+    /// Where the assistant of the window comes in, with its key.
+    assistant: Mutex<Option<(String, UnixServer)>>,
     app: std::sync::Weak<App>,
 }
 #[derive(Default)]
@@ -48,6 +50,52 @@ impl Service for Mcp {
     fn set_remote(&self, port: Option<u16>) -> std::result::Result<(), String> {
         self.remote(port).map_err(|e| format!("{e:#}"))
     }
+}
+/// The assistant of the window works by `pounce mcp`, which Claude Code starts: that one alone comes in, on a socket of its own, whether other programs may connect or not.
+impl pn_commands::chat::Host for Mcp {
+    fn open(&self, key: &str, of: Arc<std::sync::atomic::AtomicI32>) -> Result<pn_commands::chat::program::Server> {
+        use mcp::assistant::{KEY, SOCKET};
+        let mut a = self.assistant.lock().unwrap_or_else(|e| e.into_inner());
+        *a = None;
+        let at = pn_mcp::socket_path().with_file_name("own.sock");
+        let who = pn_mcp::Known { key: key.into(), name: pn_commands::chat::NAME.into(), of };
+        // (a program that is being started at this moment holds what this one has open for an instant: so does it the lock of the one that was closed just now)
+        let mut tries = 0;
+        let door = loop {
+            match UnixServer::for_one(&self.srv, &at, who.clone()) {
+                Err(_) if tries < 50 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(20))
+                }
+                r => break r?,
+            }
+        };
+        *a = Some((key.into(), door));
+        let mut env = vec![(SOCKET.to_string(), at.to_string_lossy().into_owned()), (KEY.to_string(), key.to_string())];
+        // (it finds the same folders)
+        env.extend(sandbox().map(|h| ("POUNCE_HOME".to_string(), h.to_string_lossy().into_owned())));
+        env.push(("POUNCE_AUDIO".into(), "null".into()));
+        Ok(pn_commands::chat::program::Server { command: program(), args: vec!["mcp".into()], env })
+    }
+    fn close(&self, key: &str) {
+        let mut a = self.assistant.lock().unwrap_or_else(|e| e.into_inner());
+        if a.as_ref().is_some_and(|x| x.0 == key) {
+            *a = None
+        }
+    }
+    fn call_off(&self) {
+        for j in self.srv.jobs().list().into_iter().filter(|j| !j.state.done() && j.by == pn_commands::chat::NAME) {
+            self.srv.jobs().cancel(&j.id);
+        }
+    }
+}
+/// This program, as another one starts it.
+pub(crate) fn program() -> PathBuf {
+    let me = std::env::current_exe().unwrap_or_else(|_| "pounce".into());
+    // (a test is a program of its own, in a folder below it)
+    #[cfg(test)]
+    let me = me.ancestors().map(|d| d.join("pounce")).find(|p| p.is_file()).unwrap_or(me.clone());
+    me
 }
 /// What the commands and the window see of the endpoint for agents of other machines.
 impl RemoteHost for Mcp {
@@ -129,10 +177,11 @@ impl Mcp {
     }
 }
 /// The interface of a running application with its server.
-fn shell(app: &Arc<App>) -> Shell {
+pub(crate) fn shell(app: &Arc<App>) -> Shell {
     let sh = pn_views::app::launch(app.clone());
-    let m = Arc::new(Mcp { srv: mcp::server(app), state: Mutex::default(), app: Arc::downgrade(app) });
+    let m = Arc::new(Mcp { srv: mcp::server(app), state: Mutex::default(), assistant: Mutex::default(), app: Arc::downgrade(app) });
     app.set_remote(Some(m.clone()));
+    app.chat.set_host(Some(m.clone()));
     sh.s.agent.set_service(Some(m));
     sh
 }

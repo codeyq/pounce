@@ -604,6 +604,13 @@ pub fn timeline(a: &Sequence, b: &Sequence) -> Vec<String> {
         w.push(format!("guides {}→{}", a.guides.len(), b.guides.len()))
     }
     flag(w, a.markers_stay, b.markers_stay, "markers stay when time ripples", "markers go with ripples");
+    let from = |s: &Sequence| s.came.as_ref().map(|c| c.project.clone()).unwrap_or_default();
+    field(w, "exported from", &from(a), &from(b));
+    let carried = |s: &Sequence| s.dolby.as_ref().map(|c| c.name.clone()).unwrap_or_default();
+    match a.dolby != b.dolby && carried(a) == carried(b) {
+        true => w.push(format!("other Dolby Vision metadata {}", carried(b))),
+        false => field(w, "Dolby Vision metadata", &carried(a), &carried(b)),
+    }
     flag(w, a.position_lock, b.position_lock, "position_lock on", "position_lock off");
     for (n, x, y) in [("in", a.mark_in, b.mark_in), ("out", a.mark_out, b.mark_out), ("sound in", a.sound_in, b.sound_in), ("sound out", a.sound_out, b.sound_out)] {
         match (x, y) {
@@ -970,6 +977,10 @@ pub fn project(a: &Project, b: &Project) -> Vec<String> {
             w.push(format!("network for {f} {}→{}", of(a), of(b)))
         }
     }
+    if a.consents != b.consents {
+        let names = |p: &Project| p.consents.iter().map(|c| format!("{} {}", c.who, if c.agreed { "agreed" } else { "did not agree" })).collect::<Vec<_>>().join(", ");
+        w.push(format!("consents of voices [{}]→[{}]", names(a), names(b)))
+    }
     if a.writing.fonts != b.writing.fonts {
         w.push(format!("fonts that may be used [{}]→[{}]", a.writing.fonts.join(", "), b.writing.fonts.join(", ")))
     }
@@ -1145,6 +1156,8 @@ mod tests {
             head: Some(tr.clone()), tail: Some(tr), markers: vec![Marker { id: 11, ..Default::default() }], words: vec![CaptionWord::default()],
             // (what other programs keep there, and what an AI did: nobody edits it)
             others: None, by_ai: Default::default(),
+            // (only beside the grades in a file: never held)
+            hdrs_beside: None,
         }
     }
     #[test]
@@ -1176,6 +1189,7 @@ mod tests {
             comments: vec![Comment { uid: "c".into(), text: "x".into(), ..Default::default() }],
             master: set(schemas::track_audio(), &[("volume", -3.0)]), master_fx: vec![Effect::new(2, "eq")], fx: vec![Effect::new(3, "vignette")], master_muted: true,
             buses: vec![Arc::new(Bus { id: 7, ..Default::default() })], vcas: vec![Vca { id: 8, ..Default::default() }], linked: vec![Linked { id: 9, ..Default::default() }], folders: vec![Folder { id: 10, ..Default::default() }], script: "s".into(), sound_in: Some(Time::SECOND), sound_out: Some(Time::SECOND * 2),
+            came: Some(Arc::new(pn_model::came::Came { project: "a".into(), ..Default::default() })), dolby: Some(Arc::new(pn_model::came::Carried { name: "x".into(), ..Default::default() })),
             position_lock: true, markers_stay: true, gapless: true, guides: vec![pn_model::drawn::Guide::default()],
             notes: "cut two".into(), scaling: 2, output: "pq".into(), peak_nits: Some(600.0), target: "HDR".into(), trims: vec![std::sync::Arc::new(pn_model::trims::Trim { target: "HDR".into(), ..Default::default() })], loudness: Some(-16.0), true_peak: Some(-2.0), ..Default::default()
         };
@@ -1225,7 +1239,7 @@ mod tests {
             burn: [("burn_top".to_string(), "x".to_string())].into(), raw: Develop { exposure: 100, ..Default::default() },
             folders: Folders { media: "Media".into(), ..Default::default() }, snapshots: vec![Snapshot { uid: "u".into(), name: "s".into(), ..Default::default() }],
             handoffs: vec![Handoff { uid: "u".into(), name: "h".into(), at: 1 }], media_fields: vec![pn_model::drawn::FieldDef { name: "unit".into(), ..Default::default() }],
-            scores: Arc::new(vec![pn_model::score::Score { id: 9, name: "s".into(), ..Default::default() }]), writing: pn_model::writing::Writing { fonts: vec!["Menlo".into()], words: vec!["Pounce".into()] }, networks: [("detail".to_string(), Network { id: "n".into(), name: "n".into(), sha256: "00".into() })].into(),
+            scores: Arc::new(vec![pn_model::score::Score { id: 9, name: "s".into(), ..Default::default() }]), writing: pn_model::writing::Writing { fonts: vec!["Menlo".into()], words: vec!["Pounce".into()] }, networks: [("detail".to_string(), Network { id: "n".into(), name: "n".into(), sha256: "00".into() })].into(), consents: vec![pn_model::Consent { id: 3, who: "A".into(), agreed: true, when: "2026-12-06".into(), purpose: "x".into(), ..Default::default() }],
             story: Arc::new(Story { recipes: [("r".to_string(), serde_json::json!({}))].into(), ..Default::default() }), ..Default::default()
         };
         // ids and timelines are told elsewhere, the state of the interface is not an edit

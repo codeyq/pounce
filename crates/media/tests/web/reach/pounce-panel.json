@@ -1,0 +1,1 @@
+{ "name": "Reach", "entry": "index.html", "permissions": { "tools": ["project_get"], "scopes": ["read"] } }

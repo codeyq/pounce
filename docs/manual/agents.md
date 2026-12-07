@@ -4,6 +4,8 @@
 
 Pounce has an MCP server built in (Model Context Protocol). A program that speaks MCP, such as Claude, can read the project, edit, grade, mix, look at pictures and numbers of its work, and render. It calls the same commands as the window, so you can do everything it does by hand, and take back what it did.
 
+To talk with Claude in the window of Pounce, see [Assistant](assistant.md). This chapter is about programs that connect to Pounce.
+
 Pounce itself calls no service. What an assistant reads (names, texts, pictures that it asks for) goes to whoever runs that assistant.
 
 ## Connecting
@@ -145,6 +147,8 @@ What a recipe says about itself counts for nothing. [Plug-ins](effects.md#plug-i
 
 ## What an agent did
 
+[Replay](replay.md) shows it in the window, step by step, the way you would do it by hand.
+
 `history` with `{"op":"log"}` has every call of agents with its arguments and its result, also those that only read; `export_log` writes it into a file. The project's history names what was done with a right.
 
 ## Known
@@ -153,4 +157,4 @@ What a recipe says about itself counts for nothing. [Plug-ins](effects.md#plug-i
 - Numbers of things that were never saved are given again in the next session. An agent that continues reads the project first.
 - An agent may change how long after an edit Pounce saves (1 to 60 s) and the size of the caches without being asked.
 
-Next: [Command line](command-line.md).
+Next: [Replay](replay.md).

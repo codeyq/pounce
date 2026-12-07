@@ -313,6 +313,7 @@ pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             "sky" => "no sky was found in it".to_string(),
             "people" | "person" => "nobody was recognised in it; subject finds things".to_string(),
             "subject" | "background" => "nothing stands out from the background in it".to_string(),
+            "hair" => "no hair was found in it".to_string(),
             _ => "no face was found in it that is large enough".to_string(),
         })
     }

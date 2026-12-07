@@ -126,6 +126,8 @@ struct Inner {
     driver: String,
     /// Questions of agents stand in the window, with their answers.
     asks: bool,
+    /// The person watches a replay in the window.
+    replay: bool,
     /// Pictures to take after the frame.
     shots: Vec<(Value, Sender<Answer>)>,
     /// Trees to read after a recorded frame.
@@ -148,6 +150,8 @@ pub struct Host {
 const HOLD: Duration = Duration::from_secs(2);
 /// Where the person is asked something, nobody else presses: no answer is given by a hand that is not theirs, and none is prepared.
 const ASKED: &str = "a question is open in the window: the person at this Mac answers requests of agents and all other questions, nobody does by operating the interface, and nothing is pressed there meanwhile";
+/// Nobody else is in a replay.
+const REPLAY: &str = "the person at this Mac watches a replay, which stands over the window: nothing is pressed, typed, chosen or looked at there until they leave it; commands work as ever";
 impl Host {
     pub fn new(app: Arc<App>) -> Arc<Host> {
         Arc::new(Host { m: Mutex::default(), waker: Mutex::default(), thread: Mutex::default(), limit: Mutex::new(Duration::from_secs(20)), app })
@@ -190,6 +194,14 @@ impl Host {
             }
         }
     }
+    /// A replay stands over the window: it is the person's, and nobody else presses, types or looks there.
+    pub(crate) fn set_replay(&self, on: bool) {
+        let mut m = self.m.lock();
+        m.replay = on;
+        if let Some(sc) = m.script.take_if(|_| on) {
+            let _ = sc.reply.send(Err(sc.error(REPLAY)));
+        }
+    }
     /// Once per pass: what can be done with the session alone.
     pub fn serve(&self, s: &mut Session, panels: &mut Panels, ui: &mut Ui) {
         let reqs: Vec<Req> = {
@@ -208,6 +220,11 @@ impl Host {
         for mut r in reqs {
             // who asked was told that it is not carried out
             if r.state.load(Acquire) == LEFT {
+                continue;
+            }
+            let state = matches!(&r.what, What::Control(op, _) if op == "state");
+            if self.m.lock().replay && !state {
+                let _ = r.reply.send(Err(anyhow!("{REPLAY}")));
                 continue;
             }
             // a person is typing: what is typed comes first, as before a click; a request that would take the field away waits for it
@@ -746,6 +763,10 @@ fn set_view(s: &mut Session, ui: &mut Ui, k: &str, v: &Value) -> Result<()> {
         let mut p = s.prefs.clone();
         p.set(k, v).map_err(|e| anyhow!("{e}"))?;
         consented(s, |s| s.set_prefs(p));
+        return Ok(());
+    }
+    if k == "panel.assistant" {
+        crate::chat::show(ui, v.as_bool().context("true or false")?);
         return Ok(());
     }
     if let Some(p) = k.strip_prefix("panel.") {

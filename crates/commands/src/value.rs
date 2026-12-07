@@ -47,6 +47,9 @@ pub(crate) fn note_read(d: &ParamDef, v: &Value) {
 pub const OF_04: &str = "copied in Pounce 0.4: it holds nothing of what 0.4 does not know (what an AI did, the right eye of a recording and the like); what was copied there keeps it";
 /// A payload of clips, nodes, a grade, windows or nodes of a composition that is pasted, and that 0.4.x wrote (it says no `minor`): said so.
 pub(crate) fn pasted(v: &Value) {
+    // (what was copied is also of the agents who made it: `by`, beside what carries that by itself)
+    let by: Vec<String> = v["by"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(str::to_string)).collect();
+    pn_model::by_ai::made_with(&by);
     let ours = matches!(v["pounce"].as_str(), Some("clips" | "nodes" | "grade" | "windows" | "comp_nodes"));
     if ours && v["minor"].as_u64().is_none() {
         warn(OF_04.into())

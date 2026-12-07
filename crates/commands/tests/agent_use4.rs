@@ -569,8 +569,10 @@ fn z9_undo_takes_back_ones_own() {
     let at = |n: i64| f.app.engine.doc.position().0 as i64 + n;
     let o = ok(&f.app, "history", json!({"op": "jump", "index": at(-1)}));
     assert_eq!(o["undone"][0]["actor"], "person", "{o}");
-    let o = run_as(&f.app, "person", "history", json!({"op": "redo"})).unwrap();
-    assert!(o["steps"] == 1, "{o}");
+    // (it is a step of the agent's, on top of theirs: one undo, and everything is there)
+    assert!(!names().contains(&"p1".to_string()));
+    let o = run_as(&f.app, "person", "history", json!({"op": "undo"})).unwrap();
+    assert!(o["steps"] == 1 && names().contains(&"p1".to_string()), "{o}");
     // the person and the terminal take back whatever is last
     for who in ["person", "cli"] {
         run_as(&f.app, who, "history", json!({"op": "undo"})).unwrap();

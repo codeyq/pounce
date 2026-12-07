@@ -10,7 +10,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
         name: "deliver", title: "Cinemas, platforms, other Macs", zh: "影院、平台与其他 Mac", core: false, ro: false, destr: true, idem: false,
         ops: &["credentials", "kdm", "upload", "nodes", "node_add", "dispatch", "recall", "retry"],
         desc: "op=credentials: what an AI did to the clips of a timeline (or of the job that is named, with what an AI chose of its own settings: size, rate, colours, burn-ins, watermark), by whom, and what a movie will say of it with settings.credentials=true (C2PA; off by default; signed with a key that is made for the one movie, so checkers call the signer unknown; no name but credentials_name); with path: what a movie says, whether it is unchanged and whether the signature holds. kdm(path: an encrypted DCP that this Mac has made (settings.encrypt=true), cert: the certificate of the device that plays it, window: [from, to] such as 2027-03-01T10:00, to?: the file .xml, signer?: [certificates, private key]): a key delivery message (SMPTE ST 430-1). The person is asked. upload(job | path, service: youtube|bilibili|vimeo|tiktok, title?, text?): the movie, title, text with chapters and cover for the page of the platform; nothing is sent, the person opens the page. nodes(folder): Macs that render for a shared folder, and its jobs. node_add(folder, on?, allow?): this Mac renders for it; only the person says so. dispatch(job, folder): puts a job of the queue there; footage has to lie in the folder; the film comes there. recall(id, folder) ends one, retry(id, folder) tries one again.",
-        schema: || obj(json!({"path": st("credentials, upload: a movie; kdm: the folder of the package."), "timeline": tl_s(), "cert": st("Certificate of the cinema's device (PEM or DER)."), "window": strs("From and to."), "to": st("Where the message goes (.xml)."), "overwrite": boolean("Replace an existing file."), "signer": strs("Files: certificates, private key. Default: this Mac's own."), "job": st("job:<id>"), "service": en(&["youtube", "bilibili", "vimeo", "tiktok"], "Platform."), "title": st("Title."), "text": st("Description."), "folder": st("A folder that all Macs see."), "id": st("A job of that folder."), "on": boolean("node_add: false ends it."), "allow": strs("node_add: jobs (ids of the folder) whose files of more than one name (hard links) this Mac reads; only the person says so.")})),
+        schema: || obj(json!({"path": st("credentials, upload: a movie; kdm: the folder of the package."), "timeline": tl_s(), "cert": st("Certificate of the cinema's device (PEM or DER)."), "window": strs("From and to."), "to": st("Where the message goes (.xml)."), "overwrite": boolean("Replace an existing file."), "signer": strs("Files: certificates, private key. Default: this Mac's own."), "job": st("job:<id>"), "service": en(&["youtube", "bilibili", "vimeo", "tiktok"], "Platform."), "title": st("Title."), "text": st("Description."), "folder": st("A folder that all Macs see."), "id": st("A job of that folder."), "on": boolean("node_add: false ends it."), "allow": strs("node_add: jobs (ids) of one folder (folder; else that of the settings; else the one this Mac rendered for last that has it) whose files of more than one name (hard links) this Mac reads, as op=nodes showed them (id@seen: as it showed them then); only the person says so.")})),
         run,
     }.into()]
 }
@@ -257,14 +257,21 @@ fn node_add(app: &App, c: &Ctx, a: &Args) -> Result<Value> {
             crate::doors::person(app, c) || crate::doors::typed(app, c, &app.may_open, &crate::doors::consent(crate::doors::Door::Nodes)),
             "only the person at this Mac lets it read a file of more than one name for a job of others: pounce call at a terminal (without one: --allow connections). Nothing was changed"
         );
-        // (each job as it is now, in the folder named here, the one of the settings and those that this Mac rendered for: `farm::allow`)
+        // (each job as it is now, of one folder: the one named here, else the one of the settings where it has the job, else the one that this Mac
+        // rendered for last that has it: `farm::allow`; never a job of that name in another folder)
         let set = app.prefs.read().clone().and_then(|h| h.list().ok()).and_then(|l| l.iter().find(|x| x["id"] == "render_folder").and_then(|x| x["value"].as_str().map(str::to_string)));
-        let near: Vec<PathBuf> = a.str("folder").map(str::to_string).into_iter().chain(set).filter(|f| !f.is_empty()).map(|f| abs_path(&f)).collect();
+        let set = set.filter(|f| !f.is_empty()).map(|f| abs_path(&f));
+        let named = a.str("folder").filter(|f| !f.is_empty()).map(abs_path);
+        let mut jobs = vec![];
         for id in &allow {
-            farm::allow(id.trim(), &near)?;
+            // (exactly what was shown: deliver op=nodes marks it)
+            let (id, mark) = farm::job_and_mark(id);
+            let one = named.clone().or_else(|| set.clone().filter(|f| farm::jobs(f).iter().any(|j| j.id == id)));
+            let o = farm::allow(id, mark, one.as_deref())?;
+            jobs.push(json!({"id": id, "folder": o.folder, "files": o.files}));
         }
         if a.get("folder").is_none() {
-            return Ok(json!({"allowed": allow}));
+            return Ok(json!({"allowed": jobs.iter().map(|j| j["id"].clone()).collect::<Vec<_>>(), "jobs": jobs}));
         }
     }
     let (on, dir) = (a.bool("on") != Some(false), abs_path(a.need("folder")?));
@@ -283,12 +290,21 @@ fn node_add(app: &App, c: &Ctx, a: &Args) -> Result<Value> {
     host.set(&v)?;
     Ok(json!({"folder": dir, "renders": on}))
 }
-fn nodes(dir: &Path) -> Value {
+/// `seen`: the person is shown it: what a job asks them to allow is kept as they see it (`farm::show`).
+fn nodes(dir: &Path, seen: bool) -> Value {
+    let job = |j: &farm::Job| {
+        let mut o = farm::told(j);
+        if let Some(m) = seen.then(|| farm::show(dir, j)).flatten() {
+            o["seen"] = json!(m)
+        }
+        o
+    };
     let macs: Vec<Value> = farm::nodes(dir).iter().map(|n| json!({"name": n.name, "there": n.there, "doing": n.doing, "version": n.version, "this_mac": n.mine})).collect();
-    json!({"folder": dir, "macs": macs, "jobs": farm::jobs(dir).iter().map(farm::told).collect::<Vec<_>>()})
+    json!({"folder": dir, "macs": macs, "jobs": farm::jobs(dir).iter().map(job).collect::<Vec<_>>()})
 }
 fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let folder = || a.need("folder").map(abs_path);
+    let nodes = |dir: &Path| nodes(dir, crate::doors::person(app, c) || c.actor == "cli");
     Ok(match a.op() {
         "credentials" => credentials(app, a)?,
         "kdm" => kdm(app, a)?,

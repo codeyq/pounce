@@ -153,7 +153,8 @@ fn lists() -> Vec<(&'static str, &'static str, String, Value)> {
         for (k, p) in s["properties"].as_object().unwrap().iter().filter(|x| x.1["type"] == "array") {
             let ops: Vec<&str> = if t.ops.is_empty() { vec![""] } else { t.ops.iter().copied().filter(|o| empties::takes(t.name, o, k)).collect() };
             assert!(!ops.is_empty(), "{} {k}: no operation takes it", t.name);
-            out.extend(ops.into_iter().map(|o| (t.name, o, k.clone(), p.clone())));
+            // (what opens a device is not called, not even to see it refused)
+            out.extend(ops.into_iter().filter(|o| !pn_commands::examples::opens(t.name, &json!({"op": o}))).map(|o| (t.name, o, k.clone(), p.clone())));
         }
     }
     out

@@ -66,6 +66,8 @@ pub enum Panel {
     Cleared { memory: u64, done: Ticket<(PathBuf, std::result::Result<pn_base::cache::Cleared, pn_base::cache::NotOwn>)> },
     KeysLoad(Ticket<Vec<PathBuf>>),
     KeysSave(Ticket<Option<PathBuf>>),
+    /// The folder of a panel of others that is installed (`extensions.install`).
+    Extension(Ticket<Vec<PathBuf>>),
 }
 /// Something worth remembering that was said in a toast (通知 / Notices).
 #[derive(Clone, Debug)]
@@ -106,8 +108,12 @@ pub struct Win {
     /// The timeline that is shown above the one that is edited.
     pub stack: Option<pn_base::Id>,
     pub ask: VecDeque<Ask>,
+    /// The assistant's column.
+    pub chat: crate::chat::Seat,
     /// Questions of agents were shown in this pass.
     pub asked: bool,
+    /// Questions for something of macOS that were shown as cards in this pass (`permit`).
+    pub permits: Vec<u64>,
     pub panels: Vec<Panel>,
     /// What was last said about the place of the cache.
     pub cache_note: Option<pn_base::cache::Note>,
@@ -166,6 +172,7 @@ pub struct Win {
     /// The list of plug-ins in the application's Inspector.
     pub plugs: crate::plugs::Plugs,
     pub nets: crate::nets::Nets,
+    pub voices: crate::voices::Voices,
     /// Panels for the render presets.
     pub job_presets: crate::render_presets::Panels,
     pub hand_over: crate::hand_over::Panels,
@@ -193,6 +200,8 @@ pub struct Win {
     pub history_tab: Option<usize>,
     /// What the Assemble panel should do when it is shown next.
     pub assemble: Option<&'static str>,
+    /// The panel of others that the Extensions panel shows when it is drawn next: one that was just installed.
+    pub extension: Option<String>,
     /// The last session was recovered: seconds since 1970 of its last change (a message is due).
     pub restored: Option<u64>,
 }

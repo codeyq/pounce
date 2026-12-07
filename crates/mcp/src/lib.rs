@@ -54,7 +54,7 @@ pub use ctx::{Ask, CallCtx, Elicited};
 pub use doc::registry_doc;
 pub use http::{HttpConfig, HttpServer, load_token};
 pub use jobs::{JobCtx, JobInfo, JobState, Jobs};
-pub use line::{UnixServer, serve_stdio, serve_stream, socket_path, take_stdout};
+pub use line::{Known, UnixServer, serve_stdio, serve_stream, socket_path, take_stdout};
 pub use proto::{Client, Config, Icon, Limits, Rev, ServerInfo, Transport};
 pub use registry::{Change, CompleteFn, ListFn, Prompt, PromptArg, PromptOutput, ReadFn, Registry, Resource, Template, Tool, ToolFn, Vars};
 pub use remote::{Device, Remote, RemoteConfig, Request, SCOPES};

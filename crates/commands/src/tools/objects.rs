@@ -639,6 +639,12 @@ pub fn default_of(p: &Project, t: &Target, d: &ParamDef) -> Value {
         };
         return decode::developed(&of.unwrap_or_default(), d.id).unwrap_or(Value::Null);
     }
+    // (a generator is what it is: its kind is no change)
+    if let (Target::Clip(i), "generator") = (t, d.id) {
+        if let Some(c) = p.sequences.values().find_map(|s| s.clip(*i)) {
+            return json!(c.generator);
+        }
+    }
     if let Target::Timeline(_) = t {
         match d.id {
             "rate" => return json!(p.default_rate.to_string()),
@@ -724,6 +730,10 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
     let cur = get(p, seq.as_deref(), t, d.id).with_context(why)?;
     if d.id == "size" && matches!(t, Target::Project | Target::Timeline(_)) && !v.is_null() && !v.is_object() && !v.as_array().is_some_and(|a| a.len() == 2) {
         bail!("{}", super::project::no_size(v))
+    }
+    // a generator's kind is the object itself, no value of it: going back to the defaults leaves it what it is (G-31)
+    if v.is_null() && d.id == "generator" && matches!(t, Target::Clip(_)) {
+        return Ok(());
     }
     let v = match v {
         Value::Null => default_of(p, t, d),

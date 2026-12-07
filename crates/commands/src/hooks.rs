@@ -157,8 +157,9 @@ pub fn all() -> Result<Vec<Hook>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
         Err(e) => bail!("{} cannot be read: {e}", path().display()),
     };
-    let f: File = serde_json::from_slice(&b).with_context(|| format!("{} cannot be read", path().display()))?;
+    let mut f: File = serde_json::from_slice(&b).with_context(|| format!("{} cannot be read", path().display()))?;
     ensure!(f.format == FORMAT && f.version <= 1, "the hooks were made by a newer Pounce");
+    f.hooks.iter_mut().for_each(|h| h.by = activity::apart(std::mem::take(&mut h.by)));
     Ok(f.hooks)
 }
 /// The hooks of an agent that is gone (`gone`: who made something, without it): they do nothing before a person reviews them anew.

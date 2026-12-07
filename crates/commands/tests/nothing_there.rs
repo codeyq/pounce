@@ -1301,6 +1301,11 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
     ("deliver", "id", "a job that waits for other Macs: b_masters.rs what_another_mac_does_not_do"),
     ("deliver", "to", "the file that is written: b_masters.rs"),
     ("deliver", "window", "the days of a key: b_masters.rs"),
+    ("audio_process", "clip", "a clip that was said from a text, which has to be one: voices_made.rs a_text_is_said_at_the_playhead_and_again"),
+    ("audio_process", "track", "a track where speech goes: voices_made.rs a_text_is_said_at_the_playhead_and_again"),
+    ("audio_process", "at", "where speech goes, also after the end of the timeline: voices_made.rs a_text_is_said_at_the_playhead_and_again"),
+    ("chat", "id", "a conversation, the person's alone: b_chat.rs nobody_but_the_person_talks_to_the_assistant"),
+    ("audio_process", "id", "a record of consent: voices_made.rs a_real_persons_voice_needs_their_word"),
 ];
 /// Of commands that were made beside the sweep: not in it yet, with the branch that they are from. This list only gets shorter.
 const NOT_YET: &[(&str, &str, &str)] = &[
@@ -1359,7 +1364,7 @@ const WITH_FOOTAGE: &[&str] = &[
 ];
 /// Tools that change no project, or work outside of the history.
 const NO_STEP: &[&str] = &[
-    "assistants", "cache", "collab", "diagnostics", "frame_save", "help", "history", "library", "light_report", "media_import", "media_ingest", "media_transcode", "playback", "prefs", "project", "project_manager",
+    "assistants", "chat", "cache", "collab", "diagnostics", "frame_save", "help", "history", "library", "light_report", "media_import", "media_ingest", "media_transcode", "playback", "prefs", "project", "project_manager",
     "project_template", "report", "tasks", "ui_control", "device", "hook", "script", "remote", "capture", "deliver",
 ];
 /// What a call writes goes into a folder that is empty.
@@ -1581,6 +1586,20 @@ fn here(s: &Stage, v: &Value) -> Value {
         v => v.clone(),
     }
 }
+/// A network for the age of faces that changes nothing (`pn_vision::forms::Form`), as a package in this library.
+fn ages(home: &Home) -> PathBuf {
+    use pn_vision::nets::{For, Manifest, Package, Words, sha256};
+    let numbers = pn_vision::forms::halves(&vec![0.0; 4 * 4 * 9 + 4]);
+    let licence = "Anybody may use it for anything.".to_string();
+    let form = pn_vision::forms::Form { side: 16, steps: vec![[4, 4]], ..Default::default() };
+    let manifest = Manifest {
+        pounce_network: 1, id: "somebody.ages".into(), name: Words { en: "Ages".into(), zh: String::new() }, version: "1".into(), is_for: For::FaceAge.id().into(), by: "Somebody".into(),
+        made_of: String::new(), licence: "Free".into(), licence_sha256: sha256(licence.as_bytes()), bytes: numbers.len() as u64, sha256: sha256(&numbers), needs: Default::default(), form,
+    };
+    let f = home.path().join("ages.pouncenet");
+    std::fs::write(&f, Package { manifest, is_for: For::FaceAge, numbers, licence }.write().unwrap()).unwrap();
+    f
+}
 /// Every tool, effect, transition and generator has an example, and it works as it stands; what a test cannot run takes its arguments.
 #[test]
 fn every_example_works() {
@@ -1590,6 +1609,10 @@ fn every_example_works() {
     let mut go = |what: &str, x: &Value| {
         let (tool, args) = (x["tool"].as_str().unwrap(), here(s, &x["args"]));
         let _home = Home::new();
+        // (the age of faces is changed by a network that somebody gave: this library has one)
+        if args["type"] == "face_age" {
+            run(&s.app(), "model", json!({"op": "install", "path": ages(&_home)})).unwrap();
+        }
         n += 1;
         let out = s.dir.join("shown");
         let _ = std::fs::remove_dir_all(&out);

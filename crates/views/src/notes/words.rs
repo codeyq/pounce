@@ -312,6 +312,16 @@ const WHOLE: &[Line] = &[
         "此影片没有写入它的版本所留的记号（复制时丢了附加属性，或由 8 之前的版本 0.4 用“另存为”“复制”、或由别的程序重新写出），在写它的地方加入的内容无法与本版本加入的区分。相册中 {0} 张照片的透视和效果按照片本身计算，与本版本一致；其中在 0.4 放入的，在那里沿用相册的画幅：{1}",
     ),
     (
+        "this unsaved work may have been made by an older Pounce (0.4, or 0.5.0) and is shown as this version shows it: {} DNG(s) in it look otherwise in 0.4, which took their tone curve out of the light above white: {}",
+        "This unsaved work may have been made by an older Pounce (0.4, or 0.5.0) and is shown as this version shows it: {0} DNGs in it look otherwise in 0.4, which took their tone curve out of the light above white: {1}",
+        "这份未存储的工作可能由较早的 Pounce（0.4 或 0.5.0）所做，现按本版本的方式显示：其中 {0} 个 DNG 在 0.4 中看起来不同，那里将其色调曲线从白色以上的光中去除：{1}",
+    ),
+    (
+        "this unsaved work may have been made by an older Pounce (0.4, or 0.5.0) and is shown as this version shows it: {} photo(s) in it look otherwise in 0.4, where their perspective and effects went by the frame of their album: {}",
+        "This unsaved work may have been made by an older Pounce (0.4, or 0.5.0) and is shown as this version shows it: {0} photos in it look otherwise in 0.4, where perspective and effects went by the frame of their album: {1}",
+        "这份未存储的工作可能由较早的 Pounce（0.4 或 0.5.0）所做，现按本版本的方式显示：其中 {0} 张照片在 0.4 中看起来不同，那里透视和效果按相册的画幅计算：{1}",
+    ),
+    (
         "{} recording(s) that this version showed as fisheyes were given another projection by a version before 8 (0.4), which counts now: {}",
         "{0} recordings that this version showed as fisheyes were given another projection by a version before 8 (0.4), which counts now: {1}",
         "{0} 个本版本按鱼眼显示的素材，在 8 之前的版本（0.4）中被设为另一种投影，现以该投影为准：{1}",
@@ -335,6 +345,11 @@ const WHOLE: &[Line] = &[
         "{} recording(s) of a sound field are decoded for the loudspeakers of their track now, and sound a little otherwise than when the project was saved: {}",
         "{0} recordings of a sound field are decoded for the loudspeakers of their track now and sound a little different: {1}",
         "{0} 个声场录音现在按轨道的扬声器布局解码，听起来与存储时略有不同：{1}",
+    ),
+    (
+        "{} media have masks of skin, hair, clothes or parts of a face, which are found otherwise now: one that has to be made again may look otherwise than when the project was saved: {}",
+        "{0} media have masks of skin, hair, clothes or parts of a face. A mask that has to be made again may look different: {1}",
+        "{0} 个素材带有皮肤、头发、衣服或五官的蒙版，重新生成后可能与存储时略有不同：{1}",
     ),
     ("made by a newer Pounce (format {}, this one writes {})", "Made by a newer version", "由较新版本创建"),
     (
@@ -1021,8 +1036,8 @@ mod tests {
         let numbers: Vec<String> = sentences(include_str!("../../../model/src/older_numbers.rs")).into_iter().filter(|s| s.contains("expression(s)") || s.contains("of them follow")).collect();
         assert_eq!(numbers.len(), 3, "{numbers:?}");
         // and about what somebody else made in a film since this version saved it
-        let since: Vec<String> = sentences(include_str!("../../../model/src/older.rs")).into_iter().filter(|s| s.starts_with("somebody else saved this film") || s.starts_with("this film has no note")).collect();
-        assert_eq!(since.len(), 5, "{since:?}");
+        let since: Vec<String> = sentences(include_str!("../../../model/src/older.rs")).into_iter().filter(|s| s.starts_with("somebody else saved this film") || s.starts_with("this film has no note") || s.starts_with("this unsaved work")).collect();
+        assert_eq!(since.len(), 7, "{since:?}");
         // and about a fisheye that a version before 8 gave another projection
         let fish: Vec<String> = sentences(include_str!("../../../model/src/decode.rs")).into_iter().filter(|s| s.contains("fisheyes were given")).collect();
         assert_eq!(fish.len(), 1, "{fish:?}");

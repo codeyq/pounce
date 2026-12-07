@@ -70,13 +70,16 @@ fn create(app: &App, c: &Ctx, a: &Args, media: &[(Id, u32)]) -> Result<Out> {
             .count();
         ensure!(again || edited == 0, "the transcript of '{}' has {edited} corrected words; again=true replaces them", m.name);
     }
-    if let Some(l) = &wish {
-        let s = r.state(l);
-        ensure!(s == State::Ready, "{}", s.say(&l.en))
+    // (what macOS has not given yet is asked for now)
+    let names: Vec<String> = media.iter().map(|(id, _)| p.media[id].name.clone()).collect();
+    match &wish {
+        Some(l) => permit::listen(app, c, &*r, &names, &|| vec![l.clone()])?,
+        None => media.iter().try_for_each(|(id, stream)| permit::listen(app, c, &*r, &names, &|| candidates(&*r, &p.media[id], *stream)))?,
     }
     let total: f64 = media.iter().map(|(id, s)| p.media[id].info.audio[*s as usize].duration.secs().max(0.1)).sum();
     let mut before = 0.0;
     let mut done: Vec<(Id, u64, Transcript, f64, bool)> = vec![];
+    let mut nothing = std::collections::HashMap::new();
     for (id, stream) in media {
         let m = &p.media[id];
         let asset = sound(app, m, *stream)?;
@@ -116,6 +119,9 @@ fn create(app: &App, c: &Ctx, a: &Args, media: &[(Id, u32)]) -> Result<Out> {
             words: recognise::words(&heard),
         };
         t.tidy();
+        if t.words.is_empty() {
+            nothing.insert((*id, *stream), why_nothing(&*r, &*asset, &t.language, &stop)?);
+        }
         done.push((*id, m.info.fingerprint, t, started.elapsed().as_secs_f64(), cached));
         before += len
     }
@@ -124,8 +130,16 @@ fn create(app: &App, c: &Ctx, a: &Args, media: &[(Id, u32)]) -> Result<Out> {
         .map(|(id, _, t, took, cached)| {
             let low = t.words.iter().filter(|w| w.confidence > 0.0 && w.confidence < 0.5).count();
             let len = p.media[id].info.audio[t.stream as usize].duration.secs();
-            json!({"media": mid(*id), "name": p.media[id].name, "language": t.language, "words": t.words.len(), "unsure": low, "seconds": (len * 10.0).round() / 10.0,
-                "times_realtime": (len / took.max(0.001)).round(), "from_cache": cached, "text": pn_speech::captions::plain(&timeline::of_transcript(*id, t)).chars().take(160).collect::<String>()})
+            let mut o = json!({"media": mid(*id), "name": p.media[id].name, "language": t.language, "words": t.words.len(), "unsure": low, "seconds": (len * 10.0).round() / 10.0,
+                "times_realtime": (len / took.max(0.001)).round(), "from_cache": cached, "text": pn_speech::captions::plain(&timeline::of_transcript(*id, t)).chars().take(160).collect::<String>()});
+            if let Some(Value::Object(why)) = nothing.get(&(*id, t.stream)) {
+                o.as_object_mut().expect("an object").extend(why.clone())
+            }
+            let estimated = t.words.iter().filter(|w| w.estimated).count();
+            if estimated > 0 {
+                o["estimated_times"] = json!(estimated)
+            }
+            o
         })
         .collect();
     let (gone, info) = app.mutate(a, "Transcribe", |p| {
@@ -149,6 +163,26 @@ fn create(app: &App, c: &Ctx, a: &Args, media: &[(Id, u32)]) -> Result<Out> {
         o["warnings"] = json!([format!("{} changed or went while it was listened to; its words are in the cache", gone.join(", "))])
     }
     Ok(o.into())
+}
+/// Seconds of speech that are more than a mistake of the classifier.
+const SPEECH: f64 = 1.0;
+/// Seconds of a recording that are listened to for it.
+const LOOKED: f64 = 900.0;
+/// Why a recording has no words: nobody speaks in it, or somebody does and not in that language. With what to do next.
+fn why_nothing(r: &dyn pn_speech::Recogniser, a: &dyn AudioAsset, language: &str, stop: &(dyn Fn() -> bool + Sync)) -> Result<Value> {
+    let parts = crate::heard::listen(a, 0.0, LOOKED, &|_| !stop());
+    ensure!(!stop(), "cancelled");
+    let spoken: f64 = parts.unwrap_or_default().iter().filter(|p| p.kind == crate::heard::Kind::Speech).map(|p| p.to - p.from).sum();
+    if spoken < SPEECH {
+        return Ok(json!({"reason": "no_speech", "say": "nobody speaks in it, as far as its sound tells: there is nothing to write down"}));
+    }
+    let name = |l: &Language| l.id.clone();
+    let others: Vec<Language> = r.languages().into_iter().filter(|l| l.id != language).collect();
+    let (here, not): (Vec<_>, Vec<_>) = others.iter().partition(|l| r.installed(l) == State::Ready);
+    let (here, not): (Vec<String>, Vec<String>) = (here.into_iter().map(name).collect(), not.into_iter().filter(|l| r.installed(l) == State::NotInstalled).map(name).collect());
+    let next = if here.is_empty() { "ask the person which language it is in and call transcribe(op=create, language=that one): where it is not on this Mac they are asked for it".to_string() } else { format!("call transcribe(op=create, language={}); if it is in one of not_installed, call it with that: the person is asked for it", here.join(" or ")) };
+    Ok(json!({"reason": "not_understood", "speech_seconds": spoken.round(), "installed": here, "not_installed": not,
+        "say": format!("somebody speaks in it for about {spoken:.0} s and nothing was understood in {language}: it is probably in another language"), "next": next}))
 }
 /// Languages that a recording may be in: what its file says, else those on this Mac that are most likely here.
 fn candidates(r: &dyn pn_speech::Recogniser, m: &MediaItem, stream: u32) -> Vec<Language> {
@@ -234,21 +268,12 @@ fn tell_apart(app: &App, c: &Ctx, a: &Args, media: &[(Id, u32)]) -> Result<Out> 
     Ok(with(info, json!({"transcripts": told})).into())
 }
 /// The system's question, for a person in front of the interface.
-pub(super) fn allow(c: &Ctx) -> Result<Out> {
-    use pn_speech::apple;
+pub(super) fn allow(app: &App, c: &Ctx) -> Result<Out> {
     ensure!(
-        c.actor == "person",
-        "only a person at this Mac can allow speech recognition: they open Pounce and press Allow in the Transcript panel"
+        crate::doors::person(app, c),
+        "only a person at this Mac can allow speech recognition: transcribe(op=create) asks them in the window of Pounce"
     );
-    apple::ask(|_| {})?;
-    Ok(json!({"permission": permission()}).into())
-}
-pub(super) fn permission() -> &'static str {
-    use pn_speech::apple::{Access, access};
-    match access() {
-        Access::NotAsked => "not_asked",
-        Access::Refused => "refused",
-        Access::Restricted => "restricted",
-        Access::Allowed => "allowed",
-    }
+    let r = pn_speech::recogniser();
+    r.ask(Box::new(|_| {}))?;
+    Ok(json!({"permission": permit::permission(&*r)}).into())
 }

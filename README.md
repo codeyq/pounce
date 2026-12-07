@@ -2,7 +2,40 @@
 
 # Pounce
 
-Pounce is a professional video editor, colour grading desk, audio mixer and photo editor for macOS. It is written in Rust and Metal without an interface framework. Every function is a command, and a person (the window), a script (the command line) and an AI (MCP) call the same one. The interface is in English, Chinese, Japanese, Korean, Spanish, French and German.
+**AI makes the cut. You fine-tune it. Every step can be replayed.**
+
+Pounce is an AI-native editor for macOS: video, colour, audio and photos in one app. Say what you want; the AI works in your project, and you take it from there.
+
+![The assistant at the side of the Edit page, after cutting the pauses out of an interview](docs/images/assistant-en.jpg)
+
+## How you work
+
+1. **Say it.** Tell the assistant at the side of the window what to do, or connect from Claude Code, Claude Desktop, Cursor or Codex.
+2. **Fine-tune it.** The AI makes the same edits that you make by hand: cuts, nodes, keyframes and levels stay yours to change, and what it did for one message can be undone as one step.
+3. **Replay it.** See where it is pressed and what changes, step by step, and learn the program on the way.
+
+For example:
+
+> Cut the pauses out of this interview and add subtitles
+>
+> Match the other shots to the colour of the first
+>
+> Make a vertical version that keeps the person in the middle
+>
+> Check the finished film: clipped highlights, black frames, loudness
+
+![A replay on the Colour page: an arrow shows where to drag the mask, and a card says how](docs/images/replay-en.jpg)
+
+## Highlights
+
+- **The AI has the whole program.** What the window does is done by commands, and people, scripts and AI call the same ones.
+- **The AI sees its own work.** It fetches frames, scopes and loudness, and checks what it did.
+- **Replay and follow along.** What an AI did is played again in the window, on a copy; stop at a step and do it yourself.
+- **You decide.** You are asked before files are replaced or deleted; edits can be rehearsed and undone; a film can say what an AI did to it (content credentials).
+- **Your footage stays on your Mac.** An assistant gets the words and single frames that it looks at, not your recordings.
+- **Professional underneath.** Rust and Metal, 4K60 10-bit playback, camera logs, ACES, HDR, DCP and IMF. The interface is in English, Chinese, Japanese, Korean, Spanish, French and German.
+
+The assistant runs through Claude Code, which you install yourself, and counts on your own Claude plan: [how to set it up](docs/manual/assistant.md). Pounce works without it too.
 
 ## Install
 
@@ -18,19 +51,19 @@ To remove it, delete Pounce.app. Settings, the library and caches are in `~/Libr
 
 ![Edit page: media pool, viewer, inspector and timeline](docs/images/edit-en.jpg)
 
-**Status: in development, before 1.0.** The plan has 707 functions, sorted by how often editors use them. 599 of them are finished (91.8 % when weighted by use) and 78 are partly there. "Finished" means that every sentence of the definition has a test that fails when it is not true. A function that is only partly there can be usable and is not promised. Releases are previews and have not passed all of the project's release checks. Changes by release: [CHANGELOG.md](CHANGELOG.md).
+**Status: in development, before 1.0.** The plan has 707 functions, sorted by how often editors use them. 610 of them are finished, and 71 are partly there. 13 more need a licence, a closed format or hardware of others; for them there is a substitute, such as a file to hand over. Weighted by use, 92.5 % is done. "Finished" means that every sentence of the definition has a test that fails when it is not true. A function that is only partly there can be usable and is not promised. Releases are previews and have not passed all of the project's release checks. Changes by release: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it does
 
 | Area | Contents |
 |---|---|
 | Media | Copies from cards with checksums (xxHash, MHL) and presets, detection of the camera and its log, smart bins by rules, shared bins, fields of your own, detection of scenes, search by words, pictures and people, synchronisation by sound and timecode, multicam, also of switcher recordings; files that are still being written; recording of the screen and cameras |
-| Edit | Insert, overwrite, ripple, roll, slip and slide, J and L cuts, a trim editor, trims by number, speed curves, comparing timelines, a gapless storyline, roles, annotations, transitions, titles with Chinese and Japanese setting and templates, subtitles, transcripts, timelines made after a script, keyframes with curves for every axis, compound clips, stabilisation, reframing |
+| Edit | Insert, overwrite, ripple, roll, slip and slide, J and L cuts, a trim editor, trims by number, speed curves, comparing timelines, a gapless storyline, roles, annotations, transitions, titles with Chinese and Japanese setting and templates, HTML graphics, subtitles, transcripts, timelines made after a script, keyframes with curves for every axis, compound clips, stabilisation, reframing |
 | Effects and compositions | About ninety effects, masks drawn by hand, synthetic focus and haze by estimated depth, stylised looks, covering faces, plates and screens; compositions as graphs of some 230 nodes with keys, paint, shapes, warps, passes, deep pictures, optical flow, Cryptomatte and nodes programmed by you; OpenFX plug-ins |
 | Colour | Managed colour for camera logs, ACES 2.0, or a LUT of your choice, or neither; a graph of nodes, shared and compound nodes, layers; primaries, log wheels, HDR zones, curves, colour slices and warps, qualifiers, windows, outlines of people and things, tracking, matching, colour charts, stills, memories, sizing, CDL, scopes, colours that are safe for broadcast |
-| Audio | Mixer with buses, groups and links, folders and layers of tracks, mono, stereo, 5.1 and 7.1 mains, a control room, automation, equaliser, dynamics, reverb, restoration, matching of recordings, warp markers, ducking, loudness measurement and normalising, sound fields, ADR, timecode in and out, Audio Units and VST3 plug-ins, cutting of silence |
+| Audio | Mixer with buses, groups and links, folders and layers of tracks, mono, stereo, 5.1 and 7.1 mains, a control room, automation, equaliser, dynamics, reverb, restoration, matching of recordings, warp markers, ducking, loudness measurement and normalising, sound fields, ADR, speech made from text, timecode in and out, Audio Units and VST3 plug-ins, cutting of silence |
 | Photos | Albums and smart albums, stars and labels, developing camera RAW and other photos, bursts that are developed as one, masks, repairs, HDR and panoramas out of several photos, noise reduction, export with presets |
-| Deliver | A queue; H.264, HEVC, AV1, VP9, ProRes, VC-3, JPEG 2000; MP4, MOV, MXF, WebM, MKV and HLS; DCP and IMF packages; image sequences (PNG, TIFF, EXR, DPX, Cineon), animated pictures and sound files (WAV, AIFF, M4A, FLAC, MP3); SDR, PQ and HLG; copying of what is untouched, patches of finished files; EDL, FCPXML, OTIO, XML, conforming, plates for visual effects; a check of the file after it is written, and for flashes |
+| Deliver | A queue; H.264, HEVC, AV1, VP9, ProRes, VC-3, JPEG 2000; MP4, MOV, MXF, WebM, MKV and HLS; DCP and IMF packages; image sequences (PNG, TIFF, EXR, DPX, Cineon), animated pictures and sound files (WAV, AIFF, M4A, FLAC, MP3); SDR, PQ and HLG; copying of what is untouched, patches of finished files; EDL, FCPXML, OTIO, XML, JianYing drafts, conforming, plates for visual effects; a check of the file after it is written, and for flashes |
 | Connections | Control surfaces (MIDI, wheels, controllers, OSC), links and AppleScript. All of it is off until you switch it on |
 
 | Colour | Audio |
@@ -39,7 +72,7 @@ To remove it, delete Pounce.app. Settings, the library and caches are in `~/Libr
 
 ![Deliver page: queue, viewer and timeline](docs/images/deliver-en.jpg)
 
-The pictures show the program itself, drawn without a window, with footage generated for tests. The file names and cameras in them are made up.
+The pictures show the program itself, drawn without a window, with footage generated for tests. The file names, the cameras and the conversation in them are made up.
 
 ## How it is built
 

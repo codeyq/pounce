@@ -203,6 +203,38 @@ pub fn faces(p: &Picture, landmarks: bool, quality: bool) -> Result<Vec<Face>> {
         Ok(out)
     })
 }
+/// The points of faces whose boxes (and turns) are given, not found: the landmarks request sees each face in the box that it is given.
+pub fn landmarks_in(p: &Picture, faces: &[Face]) -> Result<Vec<Option<Landmarks>>> {
+    if faces.is_empty() {
+        return Ok(vec![]);
+    }
+    autorelease(|| {
+        let pb = p.buffer()?;
+        let given: Vec<Retained<VNFaceObservation>> = faces
+            .iter()
+            .map(|f| {
+                let n = |v: f32| NSNumber::new_f32(v);
+                let (roll, yaw, pitch) = (n(f.roll), n(f.yaw), n(f.pitch));
+                // SAFETY: a new observation of plain values; revision 0 is "unspecified", as for boxes that no request of Vision found.
+                unsafe { VNFaceObservation::faceObservationWithRequestRevision_boundingBox_roll_yaw_pitch(0, unflip(&f.bounds), Some(&roll), Some(&yaw), Some(&pitch)) }
+            })
+            .collect();
+        let l = fresh(VNDetectFaceLandmarksRequest::alloc(), VNDetectFaceLandmarksRequest::init);
+        // SAFETY: observations made above, of this picture's frame of reference.
+        unsafe { l.setInputFaceObservations(Some(&NSArray::from_retained_slice(&given))) };
+        perform("face landmarks", &pb, &l)?;
+        let mut out: Vec<Face> = faces.iter().map(|f| Face { landmarks: None, ..f.clone() }).collect();
+        // SAFETY: results of a performed request, read on the thread that performed it.
+        for f in unsafe { l.results() }.iter().flat_map(|v| v.iter()) {
+            // SAFETY: plain property reads.
+            let (b, l) = unsafe { (flip(f.boundingBox()), f.landmarks()) };
+            if let (Some(o), Some(l)) = (same_face(&mut out, &b), l) {
+                o.landmarks = Some(shape(&l));
+            }
+        }
+        Ok(out.into_iter().map(|f| f.landmarks).collect())
+    })
+}
 /// The face a later observation is of: nothing says that results keep the order of their input.
 fn same_face<'a>(v: &'a mut [Face], b: &Box2) -> Option<&'a mut Face> {
     v.iter_mut().filter(|f| f.bounds.iou(b) > 0.3).max_by(|x, y| x.bounds.iou(b).total_cmp(&y.bounds.iou(b)))

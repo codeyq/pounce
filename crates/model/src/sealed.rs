@@ -137,6 +137,27 @@ pub fn line_opened(v: &Value) -> Option<String> {
     let whole = json!({"format": "pounce", "version": VERSION, "uuid": v["uuid"], "sealed": v["sealed"]});
     opened(&whole.to_string()).ok().flatten().map(|x| x.0)
 }
+/// A file that Pounce keeps of a project (an older state, a copy of a timeline, work that is in no file) and that was written before the project was locked: locked
+/// with its key as it is, and of the same moment.
+pub fn lock(file: &Path, id: &str) -> Result<()> {
+    let text = pn_base::bounded::text(file, pn_base::bounded::PROJECT).with_context(|| format!("cannot read {}", file.display()))?;
+    if envelope(&text)?.is_some() {
+        return Ok(());
+    }
+    let v: Value = serde_json::from_str(&text)?;
+    let out = wrap(&text, id, v["uuid"].as_str().unwrap_or(""), v.get("journal").filter(|j| j.is_object()))?;
+    let at = std::fs::metadata(file)?.modified()?;
+    write_atomic(file, out.as_bytes())?;
+    // (when it was kept is when it was written)
+    std::fs::File::options().write(true).open(file)?.set_modified(at).map_err(Into::into)
+}
+/// What a file of a project says, whether it is locked or not; None: it is locked, and its key is not here.
+pub fn read(text: &str) -> Option<std::borrow::Cow<'_, str>> {
+    match opened(text).ok()? {
+        Some((t, _)) => Some(t.into()),
+        None => Some(text.into()),
+    }
+}
 /// What is sealed is so in its first kilobytes: it is not looked for in all of a large file. A file that has what is sealed and is not as a sealed file is
 /// written (any byte of its frame that is another one) is damaged: it is no project of before, and nothing of it is read.
 fn envelope(s: &str) -> Result<Option<Value>> {

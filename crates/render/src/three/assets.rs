@@ -42,6 +42,13 @@ pub fn stamp(path: &Path) -> u64 {
     let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
     hash64(&[m.len().to_le_bytes(), t.to_le_bytes()].concat(), hash64(path.as_os_str().as_encoded_bytes(), 0x6d6f_646c)).max(1)
 }
+/// A file was written, or put in its place, after a moment.
+fn written_since(path: &Path, t: std::time::SystemTime) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // (the date of the change, which nobody sets by hand: one that comes by a rename keeps the date of its content)
+    let at = |m: std::fs::Metadata| std::time::UNIX_EPOCH + std::time::Duration::new(m.ctime().max(0) as u64, m.ctime_nsec().clamp(0, 999_999_999) as u32);
+    std::fs::metadata(path).is_ok_and(|m| at(m) >= t)
+}
 /// The same of the files that it names.
 fn stamps(files: &[PathBuf]) -> u64 {
     files.iter().fold(0, |h, f| hash64(&stamp(f).to_le_bytes(), h))
@@ -72,14 +79,17 @@ fn load_now(key: &(PathBuf, String)) -> Result<Arc<Loaded>> {
         }
     }
     let pick = read::usd::Choice::list(chosen)?;
-    // one that is being written is read again, until it is whole
+    // one that is being written is read again, until it is whole; so is one of which a file beside it (materials, a layer below, numbers) was written meanwhile: what was
+    // read of that is not what it is called by from now on
+    let mut began = std::time::SystemTime::now();
     let mut made = read::load_chosen(path, &pick);
     for _ in 0..4 {
         let now = stamp(path);
-        if now == st || now == 0 {
+        let beside = || made.as_ref().is_ok_and(|a| a.files().iter().any(|f| written_since(f, began)));
+        if now == 0 || now == st && !beside() {
             break;
         }
-        st = now;
+        (st, began) = (now, std::time::SystemTime::now());
         made = read::load_chosen(path, &pick)
     }
     let made = made.map(|asset| {

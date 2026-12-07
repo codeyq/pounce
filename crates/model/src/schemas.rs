@@ -462,7 +462,7 @@ pub fn video_fx(id: &str) -> Option<&'static ParamSchema> {
 }
 pub fn transition(id: &str) -> Option<&'static ParamSchema> { find(TRANSITIONS, id).or_else(|| of_others(id, crate::plug::Kind::Transition)) }
 pub fn generator(id: &str) -> Option<&'static ParamSchema> { find(GENERATORS, id).or_else(|| of_others(id, crate::plug::Kind::Generator)) }
-fn of_others(id: &str, kind: crate::plug::Kind) -> Option<&'static ParamSchema> { if id.starts_with(crate::plugins::OFX) { crate::plugins::find_as(id, kind) } else { crate::plug::schema(id, kind) } }
+fn of_others(id: &str, kind: crate::plug::Kind) -> Option<&'static ParamSchema> { if id.starts_with(crate::plugins::OFX) || id.starts_with(crate::plugins::OGRAF) { crate::plugins::find_as(id, kind) } else { crate::plug::schema(id, kind) } }
 /// Those that are built in, and those of plug-ins.
 pub fn all_video_fx() -> impl Iterator<Item = &'static ParamSchema> {
     with_others(VIDEO_FX, crate::plug::Kind::Effect)

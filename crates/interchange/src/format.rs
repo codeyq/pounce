@@ -32,6 +32,7 @@ pub enum Format {
     #[serde(rename = "ebuttd")]
     EbuTtD,
     Scc,
+    Jianying,
 }
 /// What a document is about.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
@@ -66,7 +67,7 @@ const fn info(
     FormatInfo { format, id, en, zh, exts, class, import, export }
 }
 use Class::*;
-pub const FORMATS: [FormatInfo; 25] = [
+pub const FORMATS: [FormatInfo; 26] = [
     info(Format::Otio, "otio", "OpenTimelineIO", "OpenTimelineIO", &["otio"], Timeline, true, true),
     info(Format::Otioz, "otioz", "OpenTimelineIO bundle (zip)", "OpenTimelineIO 打包文件", &["otioz"], Timeline, true, true),
     info(Format::Otiod, "otiod", "OpenTimelineIO bundle (folder)", "OpenTimelineIO 文件夹", &["otiod"], Timeline, true, true),
@@ -92,6 +93,7 @@ pub const FORMATS: [FormatInfo; 25] = [
     info(Format::ClipCsv, "clip_csv", "Clip list", "片段列表", &["csv", "tsv"], Timeline, true, true),
     info(Format::ShotCsv, "shot_csv", "Shot list", "镜头列表", &["csv", "tsv"], Timeline, false, true),
     info(Format::Ale, "ale", "Avid Log Exchange", "ALE 场记", &["ale"], Media, true, true),
+    info(Format::Jianying, "jianying", "JianYing or CapCut draft", "剪映草稿", &["json"], Timeline, true, false),
 ];
 impl Format {
     pub fn info(self) -> &'static FormatInfo {
@@ -112,7 +114,7 @@ impl Format {
             // extensions shared by several formats are decided by the content
             "edl" => Some(sniffed.filter(|f| *f == Format::MarkerEdl).unwrap_or(Format::Edl)),
             "csv" | "tsv" => Some(sniffed.filter(|f| matches!(f, Format::ClipCsv | Format::MarkerCsv)).unwrap_or(Format::MarkerCsv)),
-            "xml" | "" | "txt" => sniffed,
+            "xml" | "" | "txt" | "json" => sniffed,
             id => FORMATS.iter().find(|f| f.id == id).map(|f| f.format).or_else(by_ext).or(sniffed),
         }
     }
@@ -133,7 +135,8 @@ fn sniff(bytes: &[u8]) -> Option<Format> {
     let text = (0..=4.min(end)).find_map(|k| text::decode(&bytes[..end - k], None).ok())?.text;
     let head = text.trim_start();
     if head.starts_with('{') || head.starts_with('[') {
-        return head.contains("OTIO_SCHEMA").then_some(Format::Otio);
+        let draft = || crate::jianying::looks(head).then_some(Format::Jianying);
+        return head.contains("OTIO_SCHEMA").then_some(Format::Otio).or_else(draft);
     }
     if head.starts_with('<') {
         let root = head.split('<').find(|s| s.starts_with(|c: char| c.is_alphabetic()))?;
@@ -200,6 +203,9 @@ mod tests {
             ("csv", b"Name,In,Out\n", Some(Format::MarkerCsv)),
             ("txt", b"1\n00:00:00,000 --> 00:00:01,000\nx", Some(Format::Srt)),
             ("fcpxmld", b"", Some(Format::Fcpxml)),
+            ("json", b"{\"canvas_config\":{\"width\":1920}}", Some(Format::Jianying)),
+            ("json", b"{\"OTIO_SCHEMA\":\"Timeline.1\",\"tracks\":0,\"materials\":0}", Some(Format::Otio)),
+            ("json", b"{\"v\":\"5.5\",\"layers\":[]}", None),
             ("", b"\x00\x01\x02", None),
             ("docx", b"hello", None),
         ] {

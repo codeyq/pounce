@@ -157,6 +157,11 @@ fn names() -> BTreeMap<String, Vec<String>> {
     }
     m
 }
+/// Commands of what is held back in this version (`doors::HELD`) are nowhere, the palette included (b_web_window looks).
+fn there(id: &str) -> bool {
+    use pn_commands::doors;
+    !(doors::held(doors::Door::Scripts) && ["panel.extensions", "extensions.install"].contains(&id))
+}
 /// What is wrong with what the palette has for the names of all commands, in this state; and how many of them could be used.
 fn asked(lang: Lang, state: State) -> (usize, Vec<String>) {
     let mut r = Rig::new(lang, state);
@@ -167,7 +172,7 @@ fn asked(lang: Lang, state: State) -> (usize, Vec<String>) {
         let k = names.get(&l.key).or_else(|| names.get(&format!(".{}", l.key.rsplit('.').next()?)).filter(|_| l.key.contains(':')));
         l.label.eq_ignore_ascii_case(q) || k.is_some_and(|k| k.iter().any(|n| n == q))
     };
-    for d in registry::CMDS {
+    for d in registry::CMDS.iter().filter(|d| there(d.id)) {
         for q in [d.en, d.zh] {
             let v = r.look_for(q);
             let low = q.to_lowercase();
@@ -206,7 +211,7 @@ fn by_initials() {
     for lang in [Lang::En, Lang::Zh] {
         let mut r = Rig::new(lang, State::Clip);
         let (mut bad, mut first) = (vec![], 0);
-        for d in registry::CMDS {
+        for d in registry::CMDS.iter().filter(|d| there(d.id)) {
             let q = spelled(d.zh.split('/').next().unwrap().trim());
             if q.len() < 2 {
                 continue;

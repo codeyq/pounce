@@ -105,6 +105,9 @@ pub fn rich() -> (Project, Id) {
     p.scores = Arc::new(vec![pn_model::score::Score { id, name: "s".into(), notes: vec![pn_model::score::Note { t: f(1), dur: f(2), channel: 3, note: 60, velocity: 100 }], controls: vec![pn_model::score::Control { t: f(2), channel: 1, number: 7, value: 99 }] }]);
     p.writing = pn_model::writing::Writing { fonts: vec!["Menlo".into()], words: vec!["Pounce".into()] };
     p.networks.insert("detail".into(), Network { id: "somebody.detail".into(), name: "Somebody's".into(), sha256: "00ff".into() });
+    // the word of people about their voices
+    let id = p.new_id();
+    p.consents.push(Consent { id, who: "Ann Example".into(), agreed: true, when: "2026-12-01".into(), purpose: "the film".into(), voice: "ann.voice".into(), written_by: "person".into(), written: 1_764_576_000 });
     let m = p.media_mut(g.m).unwrap();
     // what is written beside the cut
     (m.good, m.limit) = (true, Some([f(0), f(2000)]));
@@ -191,7 +194,7 @@ fn settings(p: &mut Project, s: Id) {
     let mut grade = default_grade(p);
     let (n, w, e, a, x) = (p.new_id(), p.new_id(), p.new_id(), p.new_id(), p.new_id());
     let outline = Outline { of: OutlineOf::EachPerson, at: Some([0.5, 0.5]), frame: 3, first: 1, last: 50, size: 512, quad: Some([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]), who: vec![(1, [0.5, 0.5])] };
-    let window = Window { id: w, kind: WindowType::Matte, name: "w".into(), disabled: true, invert: true, op: MaskOp::Subtract, points: vec![[0.1, 0.2]], outline: Some(outline), paint: vec![Arc::new(MaskStroke { points: vec![[0.5, 0.5]], ..Default::default() })], on_picture: 2.5, ..Default::default() };
+    let window = Window { id: w, kind: WindowType::Matte, name: "w".into(), disabled: true, invert: true, op: MaskOp::Subtract, points: vec![[0.1, 0.2]], outline: Some(outline), paint: vec![Arc::new(MaskStroke { points: vec![[0.5, 0.5]], press: vec![0.5], kept: "1".into(), ..Default::default() })], on_picture: 2.5, ..Default::default() };
     let line = || vec![[0.0, 0.1], [1.0, 0.9]];
     let curves = Curves { y: line(), r: line(), g: line(), b: line(), hue_hue: line(), hue_sat: line(), hue_lum: line(), lum_sat: line(), sat_sat: line(), sat_lum: line() };
     grade.nodes.push(Node { id: n, kind: NodeType::Fx, label: "l".into(), color: LabelColor::Pink, enabled: false, inputs: vec![grade.output], key_in: grade.output, curves, windows: vec![window], lut: "/l/c.cube".into(), lut_mix: 0.5, fx: "glow".into(), strokes: vec![KeyStroke { sub: true, colors: vec![[0.1, 0.2, 0.3]] }], shared: "n".into(), shared_at: Time(7), locked: true, warp: vec![WarpPoint { from: [0.1, 0.5], to: [0.2, 0.5], ..Default::default() }], ..Default::default() });
@@ -219,7 +222,7 @@ fn settings(p: &mut Project, s: Id) {
     (c.fade_in, c.fade_out, c.label, c.note) = (f(2), f(3), LabelColor::Teal, "note".into());
     (c.fade_in_part, c.fade_out_part) = (Beyond { before: f(1), after: f(4) }, Beyond { before: f(5), after: f(2) });
     c.life = Beyond { before: f(6), after: f(7) };
-    c.data = Some(Arc::new(pn_model::data_of::DataOf { path: "/t/people.csv".into(), key: "id".into(), row: "k1".into(), fields: [("text".to_string(), "{Name}".to_string())].into() }));
+    c.data = Some(Arc::new(pn_model::data_of::DataOf { path: "/t/people.csv".into(), key: "id".into(), row: "k1".into(), encoding: "gb18030".into(), index: 2, count: 3, over: c.id, fields: [("text".to_string(), "{Name}".to_string())].into() }));
     c.off_with = c.id;
     c.by_ai = [("an agent".to_string(), ["cut".to_string()].into())].into();
     c.tail = Some(Transition { dur: f(4), align: 1.0, off: true, ..Default::default() });
@@ -279,6 +282,8 @@ fn settings(p: &mut Project, s: Id) {
     p.by_ai = [("an agent".to_string(), ["settings".to_string()].into())].into();
     let q = p.seq_mut(s).unwrap();
     (q.position_lock, q.markers_stay) = (true, true);
+    q.came = Some(Arc::new(came::Came { project: "Cut.prproj".into(), program: "Premiere Pro".into(), file: "Cut.xml".into() }));
+    q.dolby = Some(Arc::new(came::Carried { name: "cm.xml".into(), text: "<DolbyLabsMDF version=\"4.0.2\"/>\r\n".into() }));
     let anchor = q.video[0].clips[0].id;
     // a clip off V1, connected to the first of V1
     let off = q.video.iter_mut().skip(1).chain(q.audio.iter_mut()).find(|t| !t.clips.is_empty()).expect("a clip off V1");

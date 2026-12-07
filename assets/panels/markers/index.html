@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Markers</title>
+<style>
+  html, body { margin: 0; background: #1f1f1f; color: #d8d8d8; font: 12px -apple-system, Helvetica, sans-serif; }
+  main { padding: 10px; }
+  h1 { font-size: 12px; font-weight: 600; margin: 0 0 8px; color: #f0f0f0; }
+  button { font: inherit; color: #f0f0f0; background: #3a3a3a; border: 1px solid #4a4a4a; border-radius: 4px; padding: 4px 10px; }
+  ul { list-style: none; padding: 0; margin: 10px 0 0; }
+  li { padding: 3px 0; border-bottom: 1px solid #2c2c2c; }
+  #said { margin-top: 8px; color: #b0b0b0; min-height: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Markers</h1>
+  <button id="add">Add a marker at the playhead</button>
+  <div id="said"></div>
+  <ul id="list"></ul>
+</main>
+<script>
+  // A sample panel: it reads the markers of the timeline and adds one, through the commands of Pounce (pounce.call). Its manifest allows
+  // project_get and marker, with the scopes read and edit; it has no network and no file outside of this folder.
+  const said = (t) => { document.getElementById('said').textContent = t; };
+  // a time as the window shows it: the time code of the timeline (marker op=list gives {s, f, tc}), a minus sign before its start
+  const when = (at) => String(at && typeof at === 'object' ? (at.tc ?? '') : (at ?? '')).replace('-', '\u2212');
+  async function show() {
+    try {
+      const p = await pounce.call('marker', { op: 'list' });
+      const list = document.getElementById('list');
+      list.innerHTML = '';
+      for (const m of p.markers || []) {
+        const li = document.createElement('li');
+        li.textContent = (m.name || 'Marker') + ' · ' + when(m.at);
+        list.appendChild(li);
+      }
+    } catch (e) { said(String(e.message || e)); }
+  }
+  document.getElementById('add').onclick = async () => {
+    try { await pounce.call('marker', { op: 'add', name: 'From the panel' }); said('Added.'); } catch (e) { said(String(e.message || e)); }
+    show();
+  };
+  show();
+</script>
+</body>
+</html>

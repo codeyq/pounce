@@ -119,6 +119,9 @@ pub(super) fn run(app: &App, a: &Args) -> Result<Out> {
         pn_model::mattes::set_matte(&mut node, None);
         node.windows.iter_mut().for_each(|w| bare(&mut w.params));
         let x = NodePreset { name: name.clone(), params, node, frame: (seq.width, seq.height), delivered: None };
+        // (who made it, and the agents of the colour of the clip that it was made of)
+        let of = seq.clip(owner).map(|c| crate::makers::agents_of(&c.by_ai, &["colour"])).unwrap_or_default();
+        let made = crate::makers::entry(&x);
         let replaced = keep(|v| {
             let at = v.iter().position(|p| sys::same_name(&p.name, &name));
             ensure!(at.is_none() || a.bool("overwrite") == Some(true), "there is a preset '{name}' already: overwrite replaces it");
@@ -128,9 +131,14 @@ pub(super) fn run(app: &App, a: &Args) -> Result<Out> {
             }
             Ok(at.is_some())
         })?;
+        crate::makers::library_kept("NodePresets.json", &made, &of);
         return Ok(json!({"name": name, "replaced": replaced}).into());
     }
     let x = called(a.need("name")?)?;
+    // (what is made of a preset of the library is also of the agents who made it)
+    if x.delivered.is_none() {
+        crate::makers::library_used("NodePresets.json", &crate::makers::entry(&x));
+    }
     let to = if a.get("targets").is_some() {
         super::color::node_targets(app, &seq, a)?
     } else {

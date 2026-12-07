@@ -574,6 +574,7 @@ pub(super) fn apply(
             let sound = s.tr.0 == TrackKind::Audio;
             let Some(from) = (if sound { audio } else { video }) else { continue };
             hit = true;
+            crate::copies::onto(&from.by_ai, s.id);
             let to = e.c(s.tr, s.i).clone();
             let shift = to.key_origin - from.key_origin;
             let keyed = |p: &ParamSet| {

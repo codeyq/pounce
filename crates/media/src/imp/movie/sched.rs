@@ -449,14 +449,14 @@ impl Inner {
                 st.flying.contains(&f) || st.troubles.hopeless(f) || self.unreadable_frame(st, f).is_some() || self.doubted(st, f)
             });
             if let Some(m) = m {
-                need.push((s.background, lead, k, m))
+                need.push((s.of.background, lead, k, m))
             }
         }
         need.sort_unstable();
         let wanted_elsewhere = !st.interactive && INTERACTIVE.load(Relaxed) > 0;
         let mut blocked = false;
         for (background, _, k, m) in need {
-            let cap = window_cap(background, st.streams[k].beside, attended(), wanted_elsewhere, behind_cap);
+            let cap = window_cap(background, st.streams[k].of.beside, attended(), wanted_elsewhere, behind_cap);
             if m < self.t.first_decodable() && self.cached(m).is_some() {
                 return Some(Pick::Again);
             }

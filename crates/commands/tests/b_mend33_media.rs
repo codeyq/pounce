@@ -317,7 +317,7 @@ fn a_package_has_every_file_that_the_project_names() {
         pn_media::save_image(&from.join(n), &px, pn_media::ImageFormat::Png8, 1.0).unwrap();
     }
     for i in 1001..1004 {
-        std::fs::write(from.join(format!("deep.{i}.exr")), [i as u8; 64]).unwrap();
+        std::fs::write(from.join(format!("deep.{i}.exr")), [&[0x76, 0x2f, 0x31, 1][..], &[i as u8; 64]].concat()).unwrap();
     }
     let f = k.dir.join("film.pounce");
     k.ok("project", json!({"op": "new", "name": "Film", "rate": "25", "size": [64, 36], "path": f}));

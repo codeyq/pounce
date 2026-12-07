@@ -127,6 +127,7 @@ fn neutral_media(m: &MediaItem) -> bool {
         by_ai: _, // what is said of it, never seen
         eye_beside: _, fisheye_beside: _, fov_beside: _, curve_beside: _, // always empty: `decode` has them
         hdr_beside: _, // always empty: `pipeline` has it
+        hdrs_beside: _, // always empty: the grades have it
         fisheye_set_aside: _, // of an opening: said in its notes
         replaced,
     } = m;
@@ -187,6 +188,7 @@ fn neutral_clip(c: &Clip) -> bool {
         markers: _,
         words: _,
         others: _,
+        hdrs_beside: _, // always empty: the grades have it
         angle_grade: _,
         input,
         burn: _, // what a render writes over it: whoever writes a movie asks which of its frames have something (`Framing::bare`)

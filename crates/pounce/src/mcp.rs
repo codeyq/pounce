@@ -72,6 +72,10 @@ fn elsewhere(name: &str) -> Option<(bool, String)> {
 /// MCP on stdio. Talks to the running application when there is one, otherwise edits in this process without a window.
 pub fn stdio(app: Arc<App>) -> Result<()> {
     let srv = server(&app);
+    // started for the assistant of a window: it works there, or not at all
+    if let (Some(at), Ok(key)) = (std::env::var_os(assistant::SOCKET), std::env::var(assistant::KEY)) {
+        return pn_mcp::Shim::new(at).key(key).serve(&srv);
+    }
     let socket = pn_mcp::socket_path();
     if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
         return pn_mcp::Shim::new(socket).serve(&srv);
@@ -150,7 +154,16 @@ impl Untold {
     }
 }
 
+/// What the server of the assistant (`pn_commands::chat`) is started with.
+pub mod assistant {
+    pub const SOCKET: &str = "POUNCE_ASSISTANT";
+    pub const KEY: &str = "POUNCE_ASSISTANT_KEY";
+}
 fn actor(c: &Client) -> String {
+    // the assistant of this window has its name by the key that it was started with (`pn_mcp::Known`)
+    if c.given && c.transport == pn_mcp::Transport::Unix && c.name == pn_commands::chat::NAME {
+        return pn_commands::chat::ACTOR.into();
+    }
     format!("agent:{}", if c.name.trim().is_empty() { "mcp".into() } else { pn_commands::doors::agent_name(&c.name) })
 }
 fn output(o: Out) -> ToolOutput {
@@ -260,6 +273,10 @@ fn run(app: &Arc<App>, untold: &Arc<Untold>, d: &'static ToolDef, c: &CallCtx, a
     }
     // it is about what is open when it comes, however long it takes until it begins
     let here = app.here();
+    // (the assistant works in the film in which the person spoke to it: nobody is asked about anything in another)
+    if who == pn_commands::chat::ACTOR {
+        app.chat.enters(app, d.name, &a)?;
+    }
     // nobody at this Mac can be asked: the person is, through the program that calls, where the session was started so (--allow ask)
     let agreed = match pn_commands::rights::question(app, &who, d.name, &a) {
         Some((needs, q)) => {

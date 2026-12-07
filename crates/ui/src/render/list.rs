@@ -286,6 +286,8 @@ pub struct Painter {
     pub size: Vec2,
     glyphs: u32,
     tmp: Vec<Vec2>,
+    /// So many shapes of this pass had a place that is no number: they are not drawn.
+    pub nowhere: u32,
     /// Texts drawn while a row is recorded: what a list row says when nobody names it.
     pub(crate) words: Option<Vec<String>>,
     /// Text runs of the frame, recorded for `consistency_audit`.
@@ -333,6 +335,7 @@ impl Painter {
             size: vec2(0.0, 0.0),
             glyphs: 0,
             tmp: vec![],
+            nowhere: 0,
             words: None,
             audit: None,
             audit_icons: false,
@@ -365,6 +368,7 @@ impl Painter {
         self.clips.clear();
         self.stack.clear();
         self.points.clear();
+        self.nowhere = 0;
         self.pre.clear();
         self.alphas.clear();
         self.alpha = 1.0;
@@ -504,6 +508,11 @@ impl Painter {
     }
     #[inline]
     fn push(&mut self, mut i: Inst) {
+        // a place that is no number never gets to the GPU
+        if !i.rect.iter().all(|x| x.is_finite()) {
+            self.nowhere += 1;
+            return;
+        }
         let top = self.stack.last().unwrap();
         let c = &top.px;
         if i.rect[0] >= c[2] || i.rect[1] >= c[3] || i.rect[2] <= c[0] || i.rect[3] <= c[1] || !self.enabled || self.alpha <= 0.0 {
@@ -731,5 +740,36 @@ mod tests {
             assert_eq!(a.len(), b.len());
             assert_eq!(a.iter().zip(&b).filter(|(x, y)| x != y).count(), 0, "at {scale}x");
         }
+    }
+}
+
+#[cfg(test)]
+mod nowhere {
+    use crate::prelude::*;
+    /// A shape whose place is no number never gets to the GPU; the others do.
+    #[test]
+    fn what_has_no_place_is_not_drawn() {
+        let mut h = Headless::new(200.0, 100.0, 1.0);
+        let mut seen = (0, 0, 0);
+        h.step(0.01, &mut |ui: &mut Ui| {
+            let n = |ui: &Ui| ui.draw.layers.iter().map(|l| l.insts.len()).sum::<usize>();
+            let start = n(ui);
+            let bad = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+            for x in bad {
+                ui.draw.rect(rect(x, 10.0, 20.0, 20.0), Color::WHITE);
+                ui.draw.stroke(rect(10.0, 10.0, x, 20.0), R6, 2.0, Color::WHITE);
+                ui.draw.line(vec2(x, 1.0), vec2(20.0, 20.0), 2.0, Color::WHITE);
+                ui.draw.ring(vec2(20.0, 20.0), x, 2.0, Color::WHITE);
+                ui.draw.poly(&[vec2(x, 1.0), vec2(20.0, 1.0), vec2(20.0, 20.0)], Color::WHITE, None);
+                ui.draw.dashed_rect(rect(10.0, x, 20.0, 20.0), 2.0, Color::WHITE, 7.0, 5.0, 0.0);
+            }
+            let after = n(ui);
+            let wrong = ui.draw.layers.iter().flat_map(|l| &l.insts).filter(|i| i.rect.iter().any(|v| !v.is_finite())).count();
+            ui.draw.rect(rect(10.0, 10.0, 20.0, 20.0), Color::WHITE);
+            seen = (wrong, ui.draw.nowhere, n(ui) - after);
+            let _ = start;
+        });
+        assert_eq!((seen.0, seen.2), (0, 1), "{seen:?}");
+        assert!(seen.1 > 0, "{seen:?}");
     }
 }

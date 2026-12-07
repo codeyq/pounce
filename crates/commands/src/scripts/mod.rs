@@ -371,7 +371,8 @@ fn file(name: &str) -> PathBuf {
 }
 pub fn load(name: &str) -> Result<Kept> {
     let b = std::fs::read(file(name)).map_err(|_| anyhow!("there is no script '{name}'; script(op=list) shows them"))?;
-    let k: Kept = serde_json::from_slice(&b).with_context(|| format!("the script '{name}' is damaged"))?;
+    let mut k: Kept = serde_json::from_slice(&b).with_context(|| format!("the script '{name}' is damaged"))?;
+    k.by = crate::activity::apart(k.by);
     ensure!(k.format == FORMAT && k.version <= NUMBERS, "the script '{name}' was made by a newer Pounce");
     Lang::parse(&k.lang)?;
     Ok(k)

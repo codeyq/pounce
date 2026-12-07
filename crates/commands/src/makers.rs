@@ -31,7 +31,9 @@ fn read() -> Arc<Book> {
     if let Some(k) = KEPT.lock().as_ref().filter(|k| k.0 == f && k.1 == now) {
         return k.2.clone();
     }
-    let b: Arc<Book> = Arc::new(std::fs::read(&f).ok().and_then(|b| serde_json::from_slice(&b).map_err(|e| logw!("makers", "{}: {e}", f.display())).ok()).unwrap_or_default());
+    let mut b: Book = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice(&b).map_err(|e| logw!("makers", "{}: {e}", f.display())).ok()).unwrap_or_default();
+    b.texts.values_mut().for_each(|x| x.0 = activity::apart(std::mem::take(&mut x.0)));
+    let b = Arc::new(b);
     *KEPT.lock() = Some((f, now, b.clone()));
     b
 }
@@ -126,16 +128,289 @@ pub(crate) fn is_device(name: &str, id: &str) -> Result<()> {
     if device(name).as_deref() == Some(id) { Ok(()) } else { change(|b| b.devices.insert(name.into(), id.into()).is_none_or(|w| w != id)) }
 }
 fn plain_name(name: &str) -> String {
-    plain::name(&name.replace('+', " "), 60)
+    doors::name_of(name, 60)
 }
 /// Who stands for what came in a file: the file, by its name and by what it holds. Another one under the same name is another one. Whoever takes it in (`by`, an agent)
 /// stands behind it as well: a file is no way round what they may do.
 pub(crate) fn of_file(name: &str, hash: &str, by: &str) -> String {
     doors::both(&format!("import:{} ({hash})", plain_name(name)), by)
 }
+// ------------------------------------------------------------------ the library
+/// What lies in Pounce's own folder (`support_dir`), place by place, and how who made a thing of it is known: what the person keeps for every project
+/// is known by what it holds (`library_kept`, `library_used`: what the person makes of it later is also of the agents who made it), or has a maker
+/// of its own (`by`), or reaches no film, or is not of the library at all. A place that is added fails `every_place_of_the_library_has_its_maker`
+/// until it is here.
+pub const LIBRARY: &[(&str, &str)] = &[
+    // known by what they hold: who made them stands behind what is made of them
+    ("Grades", "kept: looks and the nine memories (grade op=save, op=load)"),
+    ("NodePresets.json", "kept: presets of nodes (grade_node op=preset_save, op=preset_apply)"),
+    ("Templates", "kept: templates of titles and graphics, and of projects (title op=template_save, comp_save; template_apply, fx type=template:; project_template op=save, op=new)"),
+    ("Render Presets", "kept: render presets of one's own (render_preset op=save, op=import; op=apply)"),
+    ("Library.json", "kept: presets of effects, titles, transitions, generators and captions of one's own and the defaults of effects added later (library, fx type=own:)"),
+    ("ProjectPresets.json", "kept: presets of projects, the default one too (project_template op=preset_save; preset_apply, project op=new)"),
+    ("LUTs", "kept: the LUTs of the library (lut op=import; lut op=apply, grade op=look)"),
+    ("SizingPresets.json", "kept: presets of sizing (sizing op=save, op=apply)"),
+    ("Ingest Presets", "kept: presets of ingests, which also say how recordings look (media_manage op=ingest_save; op=ingest)"),
+    ("Photo Exports", "kept: presets of photo exports (photo op=export_save; photo op=export)"),
+    ("Macros", "by: macros say who made them (Macro::by); macros of compositions are kept (comp op=macro_save, op=macro_add)"),
+    ("Nodes", "kept: custom nodes (comp op=script_save; comp op=add kind=custom)"),
+    ("Color Spaces", "kept: colour spaces of one's own (color_manage op=register); a project carries a copy of those it uses, and the step that takes one in is of who made it"),
+    // a maker of their own
+    ("Scripts", "by: Kept::by and the book"),
+    ("Recipes", "by: the book and Reviews.json"),
+    ("Reviews.json", "by: who reviewed a recipe"),
+    ("Reviewed scripts.json", "by: what the person reviewed"),
+    ("Hooks.json", "by: Hook::by"),
+    ("Running hooks", "by: hooks of the person that run"),
+    ("Controls.json", "by: every binding says who set it"),
+    ("Plug-ins", "by: plug.rs Plug::by"),
+    ("openfx.json", "by: what the person allowed of plug-ins of others"),
+    ("vst3-plugins.json", "no film: what was found of plug-ins of sound on this Mac"),
+    ("audio-units.json", "no film: what was found of plug-ins of sound on this Mac"),
+    ("Programs", "by: who wrote a program of a custom node (pn_engine::code)"),
+    ("Makers.json", "the book itself"),
+    ("Voices.json", "by: what the person said about voices of real people, which nobody else writes; what speaks is noted where it speaks"),
+    // what reaches no film, of the person's own
+    ("Keywords.json", "no film: words that media are found by"),
+    ("Settings Presets", "no film: settings of the application"),
+    ("settings.json", "no film: settings of the application"),
+    ("SharedBins.json", "no film: places of media shared between projects; what is used of them is the media's"),
+    ("Speakers.json", "no film: names of speakers that transcripts know"),
+    ("sounds.json", "no film: sounds of the library that the person heard"),
+    ("Folders.json", "no film: folders that agents may reach"),
+    ("Libraries.json", "no film: libraries of projects"),
+    ("Paths.json", "no film: where things were found"),
+    ("fonts.json", "no film: fonts that were looked at"),
+    ("layout.txt", "no film: the window"),
+    ("Recent.json", "no film: projects that were open"),
+    ("Updates.json", "no film: versions of Pounce"),
+    ("Cache.json", "no film: what is kept to be faster"),
+    ("Assistant", "no film: the assistant of the window: what the person agreed to, its conversations by name"),
+    ("mcp-token", "no film: the key of the connection of agents"),
+    ("Remote", "no film: devices that are paired"),
+    ("Networks", "no film: networks installed on this Mac; what one makes is noted by the network (by_network)"),
+    ("Panels", "no film: panels of others"),
+    ("Graphics", "no film: HTML graphics installed; a template of them is used by name and its fields are the clip's"),
+    ("Proofs", "no film: LUTs made for proofs on this Mac"),
+    // what is of projects, not of the library
+    ("Projects", "of projects: their history, log of calls, notices"),
+    ("Autosave", "of projects: unsaved work"),
+    ("Unsaved", "of projects: unsaved work"),
+    ("Removed", "of projects: what was thrown away"),
+    ("Films", "of projects: films that were opened"),
+    ("Stills", "of projects: stills of projects without a file"),
+    ("stills", "of projects: stills"),
+    ("Sound", "of projects: recordings of projects without a file"),
+    ("Renders", "of projects: renders"),
+    ("Handoffs", "of projects: hand-offs"),
+    ("Posters", "of projects: their pictures in lists"),
+    ("Reviews", "of projects: pages of review"),
+    ("Open", "of projects: what is open"),
+    ("Named", "of projects: names"),
+    ("Elsewhere", "of projects: what came from elsewhere"),
+    ("from elsewhere", "of projects: what came from elsewhere"),
+    ("session.json", "of the session: what was open"),
+    ("put-aside", "of projects: unsaved work that was put aside"),
+    ("without-a-name", "no film: files that renders left without a name"),
+];
+/// Whoever calls now (and the agents who stand behind the call: `by_ai::behind`) kept this thing of the library (`store`: a place of `LIBRARY`), with
+/// agents who made what it was made of (`of`: names without "agent:"). Once an agent made what it holds, it stays theirs: whoever keeps it again
+/// keeps it with them (`doors::both`).
+pub(crate) fn library_kept(store: &str, text: &[u8], of: &[String]) {
+    let mut by = pn_model::actor();
+    for a in pn_model::by_ai::agents_behind().iter().chain(of) {
+        by = doors::both(&by, &format!("agent:{a}"))
+    }
+    let key = at(store, &plain::mark(text));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let r = change(|b| {
+        let who = match b.texts.get(&key) {
+            Some((w, _)) if *w == by => return false,
+            Some((w, _)) => doors::both(w, &by),
+            None => by.clone(),
+        };
+        b.texts.insert(key.clone(), (who, now));
+        true
+    });
+    if let Err(e) = r {
+        logw!("makers", "{store}: {e:#}")
+    }
+}
+/// A call takes this thing of the library: what it makes of it is also of the agents who made it (`by_ai::made_with`).
+pub(crate) fn library_used(store: &str, text: &[u8]) {
+    let agents = library_agents(store, text);
+    if !agents.is_empty() {
+        pn_model::by_ai::made_with(&agents)
+    }
+}
+/// The agents who made a thing of the library (names without "agent:").
+pub(crate) fn library_agents(store: &str, text: &[u8]) -> Vec<String> {
+    let Some(by) = of(&at(store, &plain::mark(text))) else { return vec![] };
+    by.strip_prefix("agent:").map(|w| activity::each(w).filter(|n| !n.starts_with(doors::IMPORTED)).map(str::to_string).collect()).unwrap_or_default()
+}
+/// A thing of the library that is one entry of a file of several (a preset of a list), by what it holds: its keys in their order, whatever order it was
+/// written in.
+pub(crate) fn entry(v: &impl serde::Serialize) -> Vec<u8> {
+    fn sorted(v: Value) -> Value {
+        match v {
+            Value::Object(o) => {
+                let mut l: Vec<(String, Value)> = o.into_iter().map(|(k, x)| (k, sorted(x))).collect();
+                l.sort_by(|a, b| a.0.cmp(&b.0));
+                Value::Object(l.into_iter().collect())
+            }
+            Value::Array(a) => Value::Array(a.into_iter().map(sorted).collect()),
+            x => x,
+        }
+    }
+    serde_json::to_value(v).map(sorted).map(|v| v.to_string().into_bytes()).unwrap_or_default()
+}
+/// The call takes what is of a clip (its settings, those of its group and of its recording): what it makes of it is also of the agents who made those.
+pub(crate) fn taken_of(c: &pn_model::Clip, group: Option<&pn_model::GradeGroup>, media: &pn_model::MediaItem) {
+    let all = [Some(&c.by_ai), group.map(|g| &g.by_ai), Some(&media.by_ai)];
+    pn_model::by_ai::made_with(&all.into_iter().flatten().flat_map(|ai| agents_of(ai, &pn_model::copies::TAKEN)).collect::<Vec<_>>())
+}
+/// The agents of what was done of these kinds (`pn_model::by_ai::KINDS`) to what a thing of the library is made of.
+pub(crate) fn agents_of(ai: &pn_model::by_ai::ByAi, kinds: &[&str]) -> Vec<String> {
+    ai.iter().filter(|(_, w)| kinds.iter().any(|k| w.contains(*k))).map(|(a, _)| a.clone()).collect()
+}
+/// Files of the library that a call names (a LUT, a look, a template by its path; "lut:" and a path), and colour spaces of the library by their
+/// names: what it makes of them is also of the agents who made them (`file_used`), wherever the call names them.
+pub(crate) fn named_in(args: &Value) {
+    let root = support_dir();
+    let spaces = pn_engine::spaces::library();
+    let mut f = |s: &str| {
+        if let Some(o) = spaces.spaces.iter().find(|o| sys::same_name(&o.id, s) || o.marked() == s) {
+            return file_used("Color Spaces", &pn_engine::spaces::file_of(&o.id));
+        }
+        let s = s.strip_prefix("lut:").unwrap_or(s);
+        let Some(rest) = s.starts_with('/').then(|| std::path::Path::new(s).strip_prefix(&root).ok()).flatten() else { return };
+        let store = rest.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+        if LIBRARY.iter().any(|l| l.0 == store && l.1.starts_with("kept")) && std::path::Path::new(s).is_file() {
+            file_used(&store, std::path::Path::new(s))
+        }
+    };
+    walk(args, &mut f, 0)
+}
+/// Every text of the arguments of a call.
+fn walk(v: &Value, f: &mut dyn FnMut(&str), deep: u32) {
+    match v {
+        Value::String(s) if s.len() < 4096 => f(s),
+        Value::Array(l) if deep < 8 => l.iter().take(1000).for_each(|x| walk(x, f, deep + 1)),
+        Value::Object(o) if deep < 8 => o.values().take(1000).for_each(|x| walk(x, f, deep + 1)),
+        _ => {}
+    }
+}
+/// The agents who made what an address of the project names (a clip, an effect, a node, a group, a strip of the mixer; with a parameter behind it or not): what is
+/// taken of it is theirs where it goes.
+pub fn who_made(app: &App, addr: &str) -> Vec<String> {
+    let p = app.project();
+    let of = |ai: &pn_model::by_ai::ByAi| agents_of(ai, &pn_model::copies::TAKEN);
+    let (kind, rest) = addr.split_once(':').unwrap_or((addr, ""));
+    let id = rest.split(['/', '.']).next().and_then(|n| n.parse::<pn_base::Id>().ok()).unwrap_or(0);
+    let is = |c: &pn_model::Clip| match kind {
+        "clip" | "title" | "node" | "generator" => c.id == id,
+        "fx" => c.fx.iter().chain(&c.afx).any(|e| e.id == id),
+        _ => false,
+    };
+    let tracks = || p.sequences.values().flat_map(|q| q.tracks());
+    let mut who: Vec<String> = tracks().flat_map(|t| &t.clips).filter(|c| is(c)).flat_map(|c| of(&c.by_ai)).collect();
+    who.extend(p.groups.iter().filter(|g| matches!(kind, "group" | "node") && g.id == id).flat_map(|g| of(&g.by_ai)));
+    who.extend(tracks().filter(|t| kind == "track" && t.id == id).flat_map(|t| of(&t.by_ai)));
+    who.extend(p.active().filter(|_| kind.starts_with("master") || kind == "bus").map(|q| of(&q.by_ai)).unwrap_or_default());
+    who
+}
+/// Whoever keeps something in the library keeps it with the agents who made what it is made of: the clips, effects, nodes and groups that the call names
+/// (`library_kept` asks who stands behind the call). Of a call without names, of the clips that are selected.
+pub(crate) fn kept_of(app: &App, tool: &str, args: &Value) {
+    const KEEPS: &[&str] = &["save", "update", "duplicate"];
+    const STORES: &[&str] = &["library", "title", "sizing", "comp", "grade_node", "grade", "lens", "project_template", "render_preset", "photo", "subtitle", "fx"];
+    let op = args["op"].as_str().unwrap_or("");
+    if !STORES.contains(&tool) || !op.split('_').any(|w| KEEPS.contains(&w)) {
+        return;
+    }
+    let (mut who, mut any) = (vec![], false);
+    walk(
+        args,
+        &mut |s| {
+            any |= s.split_once(':').is_some_and(|x| matches!(x.0, "clip" | "title" | "node" | "generator" | "fx" | "group"));
+            who.extend(who_made(app, s))
+        },
+        0,
+    );
+    if !any {
+        app.selection().iter().for_each(|c| who.extend(who_made(app, &format!("clip:{c}"))))
+    }
+    pn_model::by_ai::made_with(&who)
+}
+/// The same of a file of the library, by what it holds now.
+pub(crate) fn file_used(store: &str, f: &std::path::Path) {
+    if let Ok(b) = pn_base::bounded::read(f, 64 << 20) {
+        library_used(store, &b)
+    }
+}
+pub(crate) fn file_kept(store: &str, f: &std::path::Path, of: &[String]) {
+    if let Ok(b) = pn_base::bounded::read(f, 64 << 20) {
+        library_kept(store, &b, of)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Every place of Pounce's own folder that the sources name (`support_dir().join(…)`, `support_path().join(…)`, by a text or a constant of the
+    /// file) is in `LIBRARY`, which says how who made a thing of it is known, or why that reaches no film. A new store of the library fails here.
+    #[test]
+    fn every_place_of_the_library_has_its_maker() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+        let mut files = vec![];
+        fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                let p = e.path();
+                let n = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if p.is_dir() && n != "tests" && n != "target" && n != "v041" {
+                    walk(&p, out)
+                } else if n.ends_with(".rs") {
+                    out.push(p)
+                }
+            }
+        }
+        walk(std::path::Path::new(root), &mut files);
+        let mut bad = vec![];
+        let mut seen = 0;
+        for f in files.iter().filter(|f| f.components().any(|c| c.as_os_str() == "src")) {
+            let text = std::fs::read_to_string(f).unwrap_or_default();
+            let text = text.split("#[cfg(test)]").next().unwrap_or("");
+            for at in ["support_dir().join(", "support_path().join("] {
+                for (i, _) in text.match_indices(at) {
+                    let rest = &text[i + at.len()..];
+                    let name = if let Some(r) = rest.strip_prefix('"') {
+                        r.split('"').next().unwrap_or("").to_string()
+                    } else if let Some(r) = rest.strip_prefix("format!(\"") {
+                        r.split(['/', '{', '"']).next().unwrap_or("").to_string()
+                    } else {
+                        // a constant of the file
+                        let c: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+                        let def = format!("const {c}: &str = \"");
+                        match text.find(&def) {
+                            Some(j) => text[j + def.len()..].split('"').next().unwrap_or("").to_string(),
+                            None => continue,
+                        }
+                    };
+                    let first = name.split('/').next().unwrap_or("").to_string();
+                    if first.is_empty() || first.starts_with("x.") || first.starts_with("mac-") {
+                        continue;
+                    }
+                    seen += 1;
+                    if !LIBRARY.iter().any(|l| l.0 == first) {
+                        bad.push(format!("{}: {first}", f.display()))
+                    }
+                }
+            }
+        }
+        assert!(seen > 60, "{seen}");
+        bad.sort();
+        bad.dedup();
+        assert!(bad.is_empty(), "places of the library that say nothing of who made what is in them (makers::LIBRARY):\n{}", bad.join("\n"));
+    }
     #[test]
     fn a_text_has_its_maker() {
         let _home = Home::new();
@@ -145,12 +420,24 @@ mod tests {
         made(&a, "agent:x").unwrap();
         assert_eq!(of(&a).as_deref(), Some("agent:x"));
         made(&a, "agent:y").unwrap();
-        assert_eq!(of(&a).as_deref(), Some("agent:x + y"));
+        assert_eq!(of(&a).as_deref(), Some("agent:x\ny"));
         made(&a, "person").unwrap();
         made(&a, "agent:z").unwrap();
         assert!(of(&a).as_deref() == Some("person") && of(&b).is_none());
         assert_eq!(of_file("one\n + two", &a, "person"), format!("import:one two ({a})"));
-        assert_eq!(of_file("one", &a, "agent:x"), format!("agent:{}one ({a}) + x", doors::IMPORTED));
+        assert_eq!(of_file("one", &a, "agent:x"), format!("agent:{}one ({a})\nx", doors::IMPORTED));
+    }
+    /// A book of Pounce up to 0.5.0, in which several who made a thing are one text: read as a list, and kept as one from then on.
+    #[test]
+    fn an_old_book_is_read_as_lists() {
+        let _home = Home::new();
+        std::fs::create_dir_all(support_dir()).unwrap();
+        std::fs::write(file(), json!({"texts": {"a": ["agent:x + y", 1], "b": ["agent:x", 2], "c": ["agent:panel Evil + panel Looks", 3], "d": ["person", 4]}}).to_string()).unwrap();
+        let who = |h: &str| of(h).unwrap();
+        assert_eq!((who("a"), who("b"), who("c"), who("d")), ("agent:x\ny".into(), "agent:x".into(), "agent:panel Evil + panel Looks".into(), "person".into()));
+        made("a", "agent:z").unwrap();
+        assert_eq!(who("a"), "agent:x\ny\nz");
+        assert!(std::fs::read_to_string(file()).unwrap().contains("agent:x\\ny\\nz"), "kept as a list");
     }
     /// What an agent made that is gone is from elsewhere; what others made with it is theirs and from elsewhere.
     #[test]
@@ -164,7 +451,7 @@ mod tests {
         orphaned("pad").unwrap();
         assert!(of(&a).unwrap().starts_with(&format!("import:{}", doors::UNKNOWN)), "{:?}", of(&a));
         let both = of(&b).unwrap();
-        assert!(both.starts_with("agent:x + ") && both.contains(doors::UNKNOWN), "{both}");
+        assert!(both.starts_with("agent:x\n") && both.contains(doors::UNKNOWN), "{both}");
         assert_eq!(of(&c).as_deref(), Some("agent:pads"));
         is_device("remote Pad", "1").unwrap();
         assert_eq!(device("remote Pad").as_deref(), Some("1"));

@@ -28,8 +28,9 @@ pub const FORMAT: u32 = 1;
 /// 6: documents in grey with a colour profile are drawn by the tone curve of the profile (`older`: files of before say so when they are opened).
 /// 7: gapless timelines, compound nodes and node layers, cues, the sound field of a medium, broadcast safe, shot folders, plug-ins of VST3; sound fields
 /// are decoded for the loudspeakers of their track (`older`: files of before say so when they are opened).
-/// 8: masks of photos: somebody in a set, hair and clothes, strokes that stop at edges, more than all of what a node changes; profiles of cameras; networks that a project uses; what is seen in pictures; light above white of photos; jobs of photos in the render queue.
-pub const FORMAT_MINOR: u32 = 8;
+/// 8: masks of photos: somebody in a set, hair and clothes, strokes that stop at edges, more than all of what a node changes; profiles of cameras; networks that a project uses; what is seen in pictures; light above white of photos; jobs of photos in the render queue. (0.5.0 was published with it.)
+/// 9: the word of real people about their voices, HTML graphics, timelines that came from other programs and metadata of Dolby Vision, the text encoding of tables of titles, seams of what was removed; what versions before 8 keep by its place, beside it (`hdrs`, `pressed`).
+pub const FORMAT_MINOR: u32 = 9;
 
 // ------------------------------------------------------------------ media
 /// ISO/IEC 23091-2 (H.273) code points; 2 = unspecified.
@@ -413,6 +414,9 @@ pub struct MediaItem {
     #[doc(hidden)] #[serde(rename = "curve_out", skip_serializing_if = "dflt")] pub curve_beside: bool,
     /// `hdr` of its pipeline, beside it, as of a grade (`Grade::hdr_beside`): only while the item is written or read.
     #[doc(hidden)] #[serde(rename = "hdr", skip_serializing_if = "Option::is_none")] pub hdr_beside: Option<f32>,
+    /// The HDR light of its shared versions (`grades`), by their names, beside them: versions before 8 name them by their place (`twin`). Only while
+    /// the item is written or read.
+    #[doc(hidden)] #[serde(rename = "hdrs", skip_serializing_if = "Option::is_none")] pub hdrs_beside: Option<crate::twin::Lights>,
     /// It was read as a fisheye beside a `decode` to which a version before 8 gave another projection, which counts (`decode::beside`): said in the notes
     /// when the film is opened, and then forgotten.
     #[doc(hidden)] #[serde(skip)] pub fisheye_set_aside: bool,
@@ -425,7 +429,7 @@ pub struct MediaItem {
 /// What this session found under the path is no difference between two states of the work: what was imported is compared.
 impl PartialEq for MediaItem {
     fn eq(&self, o: &MediaItem) -> bool {
-        let MediaItem { id, name, path, bin, label, flags, rating, notes, keywords, mark_in, mark_out, sound_in, sound_out, color_space_override, range_override, exposure, pipeline, channel_mode, channel_order, synced, proxy_path, decode, order, transcripts, measured, seen, fields, good, limit, original, original_in, photo, grades, default_grade, mattes, grew, growing, by_ai, offline, proxy_gone, info: _, replaced: _, eye_beside: _, fisheye_beside: _, fov_beside: _, curve_beside: _, hdr_beside: _, fisheye_set_aside: _ } = self;
+        let MediaItem { id, name, path, bin, label, flags, rating, notes, keywords, mark_in, mark_out, sound_in, sound_out, color_space_override, range_override, exposure, pipeline, channel_mode, channel_order, synced, proxy_path, decode, order, transcripts, measured, seen, fields, good, limit, original, original_in, photo, grades, default_grade, mattes, grew, growing, by_ai, offline, proxy_gone, info: _, replaced: _, eye_beside: _, fisheye_beside: _, fov_beside: _, curve_beside: _, hdr_beside: _, hdrs_beside: _, fisheye_set_aside: _ } = self;
         self.imported() == o.imported()
             && *id == o.id
             && *name == o.name
@@ -472,7 +476,8 @@ impl PartialEq for MediaItem {
 /// What was imported is saved: that another file is there is known again when the project is opened.
 impl Serialize for MediaItem {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        if self.replaced.is_none() && !crate::decode::beside::has(&self.decode) && self.pipeline.hdr.is_none() {
+        let twins = crate::twin::in_file() && crate::decode::beside::has(self);
+        if self.replaced.is_none() && !twins {
             return MediaItem::serialize(self, s);
         }
         let mut m = self.clone();
@@ -480,7 +485,9 @@ impl Serialize for MediaItem {
         if self.replaced.is_some() {
             (m.info, m.replaced) = (self.recording().clone(), None);
         }
-        crate::decode::beside::out(&mut m);
+        if twins {
+            crate::decode::beside::out(&mut m)
+        }
         MediaItem::serialize(&m, s)
     }
 }
@@ -641,6 +648,9 @@ pub struct Window {
     #[serde(skip_serializing_if = "dflt")] pub on_picture: f32,
     /// Unknown: what the file says.
     #[serde(skip)] pub raw: Option<Arc<serde_json::Value>>,
+    /// `press` and `kept` of the strokes of `paint` again, each with its mark, beside them: versions before 8 name strokes by their place
+    /// (`twin`). Only while the window is written or read; it is always empty, and the strokes have it.
+    #[doc(hidden)] #[serde(rename = "pressed", skip_serializing_if = "Vec::is_empty")] pub pressed_beside: Vec<crate::twin::Pressed>,
 }
 /// A stroke over the mask of an outline, in places of the picture of its media (0..1).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -780,7 +790,13 @@ impl Window {
 }
 impl Serialize for Window {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let Some(raw) = self.raw.as_ref().filter(|_| self.kind == WindowType::Unknown) else { return Window::serialize(self, s) };
+        let Some(raw) = self.raw.as_ref().filter(|_| self.kind == WindowType::Unknown) else {
+            // (what the strokes hold that versions before 8 do not know stands beside them too: `twin`)
+            return match crate::twin::paint_out(&self.paint) {
+                p if p.is_empty() => Window::serialize(self, s),
+                p => Window::serialize(&Window { pressed_beside: p, ..self.clone() }, s),
+            };
+        };
         // what can be changed without knowing the kind
         let mut v = serde_json::Value::clone(raw);
         if let Some(o) = v.as_object_mut() {
@@ -795,7 +811,12 @@ impl Serialize for Window {
 impl<'de> Deserialize<'de> for Window {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Window, D::Error> {
         let v = serde_json::Value::deserialize(d)?;
-        if Window::known(&v) { return Window::deserialize(crate::watch::Watch::new(v)).map_err(serde::de::Error::custom) }
+        if Window::known(&v) {
+            let mut w = Window::deserialize(crate::watch::Watch::new(v)).map_err(serde::de::Error::custom)?;
+            let p = std::mem::take(&mut w.pressed_beside);
+            crate::twin::paint_back(&mut w.paint, p);
+            return Ok(w);
+        }
         Ok(Window {
             id: v["id"].as_u64().unwrap_or(0),
             kind: WindowType::Unknown,
@@ -920,13 +941,13 @@ pub struct Grade {
     /// `hdr` of its pipeline is written here too, beside it: versions before 8 (0.4.x) write `pipeline` from what they know and leave it out where that is
     /// all as by default (as it is of a photo), and with it what they did not know there, but keep what they do not know of the grade itself (measured with
     /// the release build of 0.4.1; `crates/v041/model/tests/fields_041.rs` holds it). (It stays in `pipeline` as well, where builds before this one read
-    /// it.) Only while the grade is written or read; it is always empty, and `pipeline` has it.
+    /// it.) Only while the grade is written into a file or read (`twin`); it is always empty, and `pipeline` has it.
     #[doc(hidden)] #[serde(rename = "hdr", skip_serializing_if = "Option::is_none")] pub hdr_beside: Option<f32>,
 }
-/// `hdr` of the pipeline stands beside it (`Grade::hdr_beside`).
+/// `hdr` of the pipeline stands beside it in a file (`Grade::hdr_beside`, `twin`).
 impl Serialize for Grade {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        if self.pipeline.hdr.is_none() {
+        if self.pipeline.hdr.is_none() || !crate::twin::in_file() {
             return Grade::serialize(self, s);
         }
         let mut g = self.clone();
@@ -1219,7 +1240,7 @@ pub struct Connection {
     pub at: Time,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, remote = "Self")]
 pub struct Clip {
     pub id: Id,
     /// Clips sharing a non-zero link move/trim/select together.
@@ -1328,10 +1349,31 @@ pub struct Clip {
     /// Captions: their words and when they are said.
     #[serde(skip_serializing_if = "dflt")] pub words: Vec<crate::transcript::CaptionWord>,
     #[serde(skip_serializing_if = "Option::is_none")] pub others: Others,
+    /// The HDR light of its grade in use and of its versions, by their names, beside them: versions before 8 name versions by their place
+    /// (`twin`). Only while the clip is written or read; it is always empty, and the grades have it.
+    #[doc(hidden)] #[serde(rename = "hdrs", skip_serializing_if = "Option::is_none")] pub hdrs_beside: Option<crate::twin::ClipLights>,
+}
+/// The HDR light of its grades stands beside them too (`twin`).
+impl Serialize for Clip {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match crate::twin::clip_out(self) {
+            None => Clip::serialize(self, s),
+            l => Clip::serialize(&Clip { hdrs_beside: l, ..self.clone() }, s),
+        }
+    }
+}
+impl<'de> Deserialize<'de> for Clip {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut c = Clip::deserialize(d)?;
+        if let Some(l) = c.hdrs_beside.take() {
+            crate::twin::clip_back(&mut c, l)
+        }
+        Ok(c)
+    }
 }
 impl Default for Clip {
     fn default() -> Self {
-        Clip { id: 0, link: 0, kind: ClipKind::Media, media: 0, sequence: 0, comp: 0, runs: vec![], stream: 0, conform_lock: false, input: Default::default(), burn: Default::default(), connected: Connection::default(), angle: 0, angle_grade: AngleGrade::Over, grade_off: false, takes: vec![], take: 0, name: String::new(), enabled: true, off_with: 0, label: LabelColor::None, flags: vec![], note: String::new(), by_ai: Default::default(), role: String::new(), start: Time::ZERO, dur: Time::ZERO, src_in: Time::ZERO, speed: 1.0, reverse: false, freeze: false, preserve_pitch: true, retime: RetimeMode::Nearest, flow: Flow::default(), remap: vec![], key_origin: Time::ZERO, video: ParamSet::default(), fx: vec![], grade: None, versions: vec![], shared: String::new(), group: 0, by_frame: false, trims: vec![], gen_params: ParamSet::default(), generator: String::new(), stabilization: None, audio: ParamSet::default(), afx: vec![], channel_mode: 0, channel_order: vec![], fade_in: Time::ZERO, fade_out: Time::ZERO, fade_in_part: Beyond::default(), fade_out_part: Beyond::default(), life: Beyond::default(), head: None, tail: None, keys_go: KeysGo::Content, keys_from: None, markers: vec![], data: None, words: vec![], others: None }
+        Clip { id: 0, link: 0, kind: ClipKind::Media, media: 0, sequence: 0, comp: 0, runs: vec![], stream: 0, conform_lock: false, input: Default::default(), burn: Default::default(), connected: Connection::default(), angle: 0, angle_grade: AngleGrade::Over, grade_off: false, takes: vec![], take: 0, name: String::new(), enabled: true, off_with: 0, label: LabelColor::None, flags: vec![], note: String::new(), by_ai: Default::default(), role: String::new(), start: Time::ZERO, dur: Time::ZERO, src_in: Time::ZERO, speed: 1.0, reverse: false, freeze: false, preserve_pitch: true, retime: RetimeMode::Nearest, flow: Flow::default(), remap: vec![], key_origin: Time::ZERO, video: ParamSet::default(), fx: vec![], grade: None, versions: vec![], shared: String::new(), group: 0, by_frame: false, trims: vec![], gen_params: ParamSet::default(), generator: String::new(), stabilization: None, audio: ParamSet::default(), afx: vec![], channel_mode: 0, channel_order: vec![], fade_in: Time::ZERO, fade_out: Time::ZERO, fade_in_part: Beyond::default(), fade_out_part: Beyond::default(), life: Beyond::default(), head: None, tail: None, keys_go: KeysGo::Content, keys_from: None, markers: vec![], data: None, words: vec![], others: None, hdrs_beside: None }
     }
 }
 /// d * |speed| rounded up (exact for rational speeds). Every source position is rounded this one way: a frame that starts exactly at
@@ -1609,11 +1651,15 @@ pub struct Sequence {
     #[serde(skip_serializing_if = "Option::is_none")] pub true_peak: Option<f32>,
     /// What an AI did to all of it, by whom (`by_ai`).
     #[serde(skip_serializing_if = "dflt")] pub by_ai: crate::by_ai::ByAi,
+    /// The project of another program that it was exported from.
+    #[serde(skip_serializing_if = "Option::is_none")] pub came: crate::came::CameRef,
+    /// Metadata of Dolby Vision for the master of it, as they came and as they go out.
+    #[serde(skip_serializing_if = "Option::is_none")] pub dolby: crate::came::CarriedRef,
     #[serde(skip_serializing_if = "Option::is_none")] pub others: Others,
 }
 /// Timelines inside timelines, counted from the one that is played.
 pub const MAX_NESTING: usize = 9;
-impl Default for Sequence { fn default() -> Self { Sequence { id: 0, name: "Timeline 1".into(), rate: FrameRate::default(), width: 3840, height: 2160, sample_rate: 48000, start_tc: Time::ZERO, drop_frame: false, bin: 0, gapless: false, multicam: false, angle_sound: AngleSound::Locked, sound_angle: 0, auto: false, off: false, decompose: false, album: false, sphere: false, stereo: false, vr180: false, video: vec![], audio: vec![], subs: vec![], markers: vec![], comments: vec![], mark_in: None, mark_out: None, sound_in: None, sound_out: None, grade: None, fx: vec![], sizing: ParamSet::default(), master: ParamSet::default(), master_fx: vec![], master_muted: false, main_format: Default::default(), automation_follows: false, guides: vec![], markers_stay: false, position_lock: false, buses: vec![], vcas: vec![], linked: vec![], folders: vec![], script: String::new(), notes: String::new(), scaling: 0, pixels: None, output: String::new(), peak_nits: None, target: String::new(), trims: vec![], loudness: None, true_peak: None, by_ai: Default::default(), others: None } } }
+impl Default for Sequence { fn default() -> Self { Sequence { id: 0, name: "Timeline 1".into(), rate: FrameRate::default(), width: 3840, height: 2160, sample_rate: 48000, start_tc: Time::ZERO, drop_frame: false, bin: 0, gapless: false, multicam: false, angle_sound: AngleSound::Locked, sound_angle: 0, auto: false, off: false, decompose: false, album: false, sphere: false, stereo: false, vr180: false, video: vec![], audio: vec![], subs: vec![], markers: vec![], comments: vec![], mark_in: None, mark_out: None, sound_in: None, sound_out: None, grade: None, fx: vec![], sizing: ParamSet::default(), master: ParamSet::default(), master_fx: vec![], master_muted: false, main_format: Default::default(), automation_follows: false, guides: vec![], markers_stay: false, position_lock: false, buses: vec![], vcas: vec![], linked: vec![], folders: vec![], script: String::new(), notes: String::new(), scaling: 0, pixels: None, output: String::new(), peak_nits: None, target: String::new(), trims: vec![], loudness: None, true_peak: None, by_ai: Default::default(), came: None, dolby: None, others: None } } }
 impl Sequence {
     /// Effects of the picture that are no clip's: of its tracks, and of all of it.
     pub fn picture_fx(&self) -> impl Iterator<Item = &Effect> { self.video.iter().flat_map(|t| &t.fx).chain(&self.fx) }
@@ -1871,14 +1917,36 @@ pub struct Project {
     #[serde(skip_serializing_if = "dflt")] pub networks: BTreeMap<String, Network>,
     /// What an AI did to what every timeline of it shows (colour management, compositions, LUTs, variables, burn-ins), by whom (`by_ai`).
     #[serde(skip_serializing_if = "dflt")] pub by_ai: crate::by_ai::ByAi,
+    /// The word of real people that their voice may be used (aud-voice-tools), in the order in which they were written down.
+    #[serde(skip_serializing_if = "dflt")] pub consents: Vec<Consent>,
     /// Opaque UI state (layout, open tabs).
     #[serde(skip_serializing_if = "dflt")] pub ui: serde_json::Value,
+}
+/// That a real person agreed that their voice is used: who, that they agreed, when, for what. A voice that is a real person's speaks in a project, or another
+/// voice is turned into it, only where a record of theirs says yes (`audio_process op=consent`). Written by the person at this Mac, never by an agent alone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Consent {
+    pub id: Id,
+    /// Whose voice it is, as its package names them.
+    pub who: String,
+    /// What they said: a record of a no is kept too.
+    pub agreed: bool,
+    /// When they said it: a day, as 2026-12-06.
+    pub when: String,
+    /// What for: the work and the use that they agreed to.
+    #[serde(rename = "for")] pub purpose: String,
+    /// The voice that it is about (the id of its package); "" = every voice of theirs.
+    #[serde(skip_serializing_if = "dflt")] pub voice: String,
+    /// Who wrote it down, and when (seconds since 1970).
+    #[serde(skip_serializing_if = "dflt")] pub written_by: String,
+    #[serde(skip_serializing_if = "dflt")] pub written: i64,
 }
 /// A network that somebody gave: what it is called, and the SHA-256 of its numbers.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Network { pub id: String, pub name: String, pub sha256: String }
-impl Default for Project { fn default() -> Self { Project { format: "pounce".into(), version: FORMAT, minor: FORMAT_MINOR, uuid: String::new(), name: "Untitled".into(), path: String::new(), foreign: Default::default(), sealed: None, next_id: 1, lane: Default::default(), origins: Default::default(), default_rate: FrameRate::default(), default_w: 3840, default_h: 2160, default_chosen: false, default_sample_rate: 48000, default_scaling: 0, default_pixels: None, notes: String::new(), color: ColorSettings::default(), camera_rules: vec![], media: Default::default(), sequences: BTreeMap::new(), comps: BTreeMap::new(), media_fields: vec![], bins: vec![], active_sequence: 0, stills: vec![], groups: vec![], queue: vec![], draft: RenderJob::default(), lut_dirs: vec![], luts: vec![], targets: vec![], spaces: vec![], vars: BTreeMap::new(), raw: Default::default(), burn: BTreeMap::new(), folders: Folders::default(), snapshots: vec![], handoffs: vec![], story: Default::default(), scores: Default::default(), writing: Default::default(), networks: BTreeMap::new(), by_ai: Default::default(), ui: serde_json::Value::Null } } }
+impl Default for Project { fn default() -> Self { Project { format: "pounce".into(), version: FORMAT, minor: FORMAT_MINOR, uuid: String::new(), name: "Untitled".into(), path: String::new(), foreign: Default::default(), sealed: None, next_id: 1, lane: Default::default(), origins: Default::default(), default_rate: FrameRate::default(), default_w: 3840, default_h: 2160, default_chosen: false, default_sample_rate: 48000, default_scaling: 0, default_pixels: None, notes: String::new(), color: ColorSettings::default(), camera_rules: vec![], media: Default::default(), sequences: BTreeMap::new(), comps: BTreeMap::new(), media_fields: vec![], bins: vec![], active_sequence: 0, stills: vec![], groups: vec![], queue: vec![], draft: RenderJob::default(), lut_dirs: vec![], luts: vec![], targets: vec![], spaces: vec![], vars: BTreeMap::new(), raw: Default::default(), burn: BTreeMap::new(), folders: Folders::default(), snapshots: vec![], handoffs: vec![], story: Default::default(), scores: Default::default(), writing: Default::default(), networks: BTreeMap::new(), by_ai: Default::default(), consents: vec![], ui: serde_json::Value::Null } } }
 impl Project {
     pub fn new_id(&mut self) -> Id {
         if self.lane.next < self.lane.end {

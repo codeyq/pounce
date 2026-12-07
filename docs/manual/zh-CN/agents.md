@@ -4,6 +4,8 @@
 
 Pounce 内置 MCP 服务器（Model Context Protocol）。会说 MCP 的程序，例如 Claude，可以读项目、剪辑、调色、混音、看自己做出来的画面和数字，以及渲染。它调用的命令和窗口一样，所以它做的你都能自己做，也都能撤销。
 
+要在 Pounce 的窗口里与 Claude 对话，见[助手](assistant.md)。本章讲连接到 Pounce 的程序。
+
 Pounce 自己不调用任何服务。助手读到的内容（名称、文字、它要看的画面）会到运行该助手的一方那里。
 
 ## 连接
@@ -144,6 +146,8 @@ pounce call recipe '{"op":"review","id":"name_and_mark","note":"read"}' --allow 
 
 ## 智能体做了什么
 
+[回放](replay.md)在窗口里一步步演示，就像你自己动手那样。
+
 `history` 的 `{"op":"log"}` 列出智能体的每次调用，连同参数和结果，只读的也在内；`export_log` 写成文件。项目的历史里写明哪些事是凭权限做的。
 
 ## 已知
@@ -152,4 +156,4 @@ pounce call recipe '{"op":"review","id":"name_and_mark","note":"read"}' --allow 
 - 从未存储的东西，编号在下一次会话里会再次使用。接着做的智能体要先读项目。
 - 智能体不用询问就可以改自动存储的延迟（1 到 60 秒）和缓存大小。
 
-下一章：[命令行](command-line.md)。
+下一章：[回放](replay.md)。

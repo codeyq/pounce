@@ -41,7 +41,7 @@ pub fn of_effect(kind: &str) -> Option<&'static str> {
         ("retouch" | "remove" | "patch" | "dust" | "dead_pixels" | "repair_frame", _) => "repair",
         ("lens_distortion" | "chromatic_correction", _) => "lens",
         ("clarity" | "dehaze" | "noise_reduction" | "deband", _) | (_, "sharpen") => "detail",
-        ("beauty" | "face" | "flicker_removal", _) => "effects",
+        ("beauty" | "face" | "face_age" | "flicker_removal", _) => "effects",
         (_, "color") => "color",
         (_, "blur" | "stylize" | "light" | "film" | "distort" | "matte" | "art" | "time") => "effects",
         (_, "restore") => return None,

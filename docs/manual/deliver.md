@@ -212,6 +212,16 @@ Make a vertical version and Make a square version make a timeline that follows t
 
 Save timeline as and Import timeline (menu File): OpenTimelineIO (also bundles), FCPXML, Final Cut Pro 7 XML, CMX 3600 EDL, AAF; markers, shot lists and ALE; subtitles. Most effects and grades have no place in these files; what could not be taken over is listed.
 
+A project of another editor is not opened itself: choose it in Import timeline, and Pounce says what to export there. The timeline that you import then is linked to that project.
+
+### Drafts of JianYing and CapCut
+
+Import timeline, or drop the folder of the draft into the media pool. Tracks, cuts, speeds, transitions, text, captions, sound with its volume and fades, position, size, rotation, opacity and their keyframes come over. Stickers, filters, effects and animations other than fades do not; transitions that Pounce does not have become the nearest one, and the size of text is estimated. What came otherwise is listed.
+
+Media in the folder of the draft are linked. If it uses media in other folders, Pounce asks before it looks there.
+
+Newer versions encrypt their drafts. Export the captions there as SRT and the movie, and import those.
+
 ### AAF
 
 An AAF brings and takes tracks, the places of the media with reel and timecode, levels, pans, dissolves, wipes, fades, speeds, freezes, reverse, markers, and sound of several channels, also where a clip has others of them, another order, or leaves some out. Sound that the file holds itself is written as WAV into a folder beside it when it is opened in the window, or into the folder `extract` by command.

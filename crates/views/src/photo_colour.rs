@@ -5,7 +5,7 @@ use crate::objects::Obj;
 use crate::photo_desk::{Has, alone, choice, choice_beside, has, head, number, row, said, try_out};
 use crate::session::Session;
 use pn_commands::tools::photo_values as values;
-use pn_commands::tools::photo_white::{self as white, LIGHTS};
+use pn_commands::tools::photo_white::{self as white, Gave, LIGHTS};
 use pn_ui::i18n::{Entry, tr};
 use pn_ui::prelude::*;
 
@@ -184,49 +184,13 @@ fn look(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip) {
         number(ui, s, c, &d, has(s, c, |x| if has_look(x).0.is_empty() { mix } else { has_look(x).1 } * 100.0), alone(s), "")
     }
 }
-/// What Auto gave the white balance of a photo.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Gave {
-    /// Nothing in it was surely grey: as it was shot.
-    AsShot,
-    /// Camera RAW, developed for so many kelvin and that tint.
-    Raw(f32, f32),
-    /// The temperature and tint of the node of a picture that its camera made.
-    Node(f32, f32),
-}
-/// Photos whose white balance Auto gave, with the step of the history after which they had it: the list reads Auto while they have that still. It is of this window
-/// (a project that is opened again reads what it holds), and of the document that it was done in.
-type Autos = std::sync::Arc<parking_lot::Mutex<std::collections::HashMap<(usize, pn_base::Id), (Gave, usize)>>>;
-fn autos(ui: &mut Ui) -> Autos {
-    ui.state::<Autos>(Id::new("photo.white.autos")).clone()
-}
-/// Which document it is: its own number, which no other gets after it.
-fn doc_of(s: &Session) -> usize {
-    crate::number::number(&s.app.engine.doc)
-}
-/// What the answer of `photo op=edit` says that Auto gave, at the step that it is.
-fn keep_auto(autos: &Autos, doc: usize, step: usize, o: &serde_json::Value) {
-    let mut kept = autos.lock();
-    for w in o["white_balance"].as_array().into_iter().flatten() {
-        let tint = w["tint"].as_f64().unwrap_or(0.0) as f32;
-        let gave = match (w["white"].as_str(), w["kelvin"].as_f64(), w["temp"].as_f64()) {
-            (Some("as_shot"), ..) => Gave::AsShot,
-            (_, Some(k), _) => Gave::Raw(k as f32, tint),
-            (_, _, Some(t)) => Gave::Node(t as f32, tint),
-            _ => continue,
-        };
-        for id in w["photos"].as_array().into_iter().flatten().filter_map(pn_commands::id_of) {
-            kept.insert((doc, id), (gave, step));
-        }
-    }
-}
 fn white(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, raw: Option<&pn_model::MediaItem>, p: &Params) {
     const NAMES: [&str; 9] = ["photo.white.as_shot", "photo.white.auto", "photo.white.daylight", "photo.white.cloudy", "photo.white.shade", "photo.white.tungsten", "photo.white.fluorescent", "photo.white.flash", "photo.white.own"];
     let own = NAMES.len() - 1;
-    let (kept, doc, step) = (autos(ui), doc_of(s), s.app.engine.doc.position().0);
+    let step = s.app.engine.doc.position().0;
     // what Auto gave it, as long as it has it (an undo takes it back, a value that is changed by hand is its own)
     let by_auto = |x: &pn_model::Clip| {
-        let Some(gave) = kept.lock().get(&(doc, x.id)).filter(|g| step >= g.1).map(|g| g.0) else { return false };
+        let Some(gave) = s.app.white_autos.gave(&s.f.p, x.id, step) else { return false };
         let near = |a: f32, b: f32, d: f32| (a - b).abs() < d;
         match (gave, s.f.p.media.get(&x.media).filter(|m| m.is_raw_photo())) {
             (Gave::AsShot, Some(_)) => pn_commands::tools::photo_white::as_shot(&s.f.p, x),
@@ -264,10 +228,7 @@ fn white(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, raw: Option<&pn_model
     let name = tr("photo.white_balance").text;
     // what is chosen now is what it reads, whatever Auto gave it before
     if phase.finishes() && phase != EditPhase::Cancel {
-        let mut k = kept.lock();
-        crate::photo_desk::all(s, c).iter().for_each(|x| {
-            k.remove(&(doc, x.id));
-        })
+        crate::photo_desk::all(s, c).iter().for_each(|x| s.app.white_autos.forget(&s.f.p, x.id))
     }
     // as it is: what is chosen by itself is looked for in the background, when it is chosen
     let still = match raw {
@@ -282,9 +243,7 @@ fn white(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, raw: Option<&pn_model
             }
             let a = serde_json::json!({"op": "edit", "ids": crate::photo_desk::ids(s, c), "alone": alone(s), "values": {"white_balance": "auto"}, "label": crate::photo_desk::step(s, c, alone(s), name)});
             // where nothing in it is surely grey it stays as shot: the command says why, and so does the page; the list reads Auto
-            let engine = s.app.engine.clone();
-            crate::verbs::grade::background_answer(s, ui, name, "eyedropper", "photo", a, move |o| {
-                keep_auto(&kept, doc, engine.doc.position().0, o);
+            crate::verbs::grade::background_answer(s, ui, name, "eyedropper", "photo", a, |o| {
                 o["warnings"].as_array()?.iter().filter_map(|w| w.as_str()).find(|w| w.starts_with("white_balance:")).map(str::to_string)
             })
         }

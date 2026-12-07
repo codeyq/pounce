@@ -3,10 +3,25 @@
 use crate::said::Line;
 
 pub(crate) const REFUSED: &[Line] = &[
+    // the person's word about voices, whatever step goes back (pn_model::decisions)
+    (
+        "this would {}: the word of a person whose voice is used is the decision of the person at this Mac, and no step of an agent or a program brings it back, takes it back or changes it. Nothing was changed",
+        "Only the person at this Mac changes a record of consent",
+        "只有本机的用户能改动声音授权记录",
+    ),
+    // and what they said last, which holds in every project (pn_model::voice_words, audio_process op=tts, op=convert)
+    ("what the person said about voices on this Mac cannot be read ({}): no voice of a real person is used until it can. Nothing was made", "What you said about voices cannot be read: no voice of a real person is used", "无法读取本机的声音授权：不使用任何真人的声音"),
+    ("what is said about voices is kept on this Mac by the person alone", "Only the person at this Mac changes a record of consent", "只有本机的用户能改动声音授权记录"),
+    ("what was said about the voice could not be kept on this Mac", "The record could not be kept on this Mac", "无法在本机保存该记录"),
+    ("{} is the voice of {}, who did not agree ({}): it is not used{}", "{1} did not agree: the voice is not used", "{1} 未同意：不使用该声音"),
+    ("{} is the voice of {}, a real person{}", "{1} is a real person: write down that they agree first (Voice consents…)", "{1} 是真人：请先记下其同意（声音授权…）"),
     // looked at
     ("'{}' is open read-only; nothing was changed. project(op=save_as) makes a copy that can be changed, project(op=open) without readonly opens it to be worked on", "{0} is open read-only: save a copy to change it", "{0} 以只读方式打开，如需修改请存储副本"),
     ("{} is open read-only; nothing was written. project(op=save_as) writes another file", "{0} is open read-only: save a copy", "{0} 以只读方式打开，请存储副本"),
     ("it is open read-only", "It is open read-only", "它以只读方式打开"),
+    ("this is a copy of the project to look at and to practise on: nothing leaves it (no files, renders, devices or settings). Leave the replay to do it", "Not in a replay: leave it first", "回放中不能这样做，请先离开"),
+    ("this is a copy of the project to look at and to practise on; it is not saved anywhere", "A replay is not saved", "回放不会存储"),
+    ("no agent has done anything in this project", "No agent has done anything in this project", "还没有智能体操作过此项目"),
     // several
     ("{} is open here as well ('{}'); nothing was written. choose another name, or close that one first (project op=close, id)", "{0} is open here as well: choose another name, or close it first", "{0} 也在这里打开，请换一个名称，或先关闭它"),
     ("{} is open here ({}): nothing is discarded by opening it. project(op=activate) works in it, project(op=close, id, discard) closes it", "{0} is open here already", "{0} 已在这里打开"),

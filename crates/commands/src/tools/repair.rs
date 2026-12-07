@@ -46,6 +46,9 @@ fn look(p: &Project, structure: Vec<String>) -> Vec<Problem> {
             v.push(problem("beyond_media", mid(m.id), format!("the subclip {} ends at {} behind the end of its file", m.name, b.clock()), ""));
         }
     }
+    for k in &need.missing_graphics {
+        v.push(problem("graphic", "", format!("the template of the graphic {k} is not in the library of this Mac: it draws nothing"), "title(op=add, template=...) with the same template, or open the archive or the package that the project came in"));
+    }
     for ((k, s), n) in pn_model::places::list(p) {
         let (kind, help) = match k {
             Place::Lut => ("lut", "lut(op=list), then grade or media settings name another one"),

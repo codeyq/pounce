@@ -45,6 +45,10 @@ pub const STRINGS: &[Entry] = &[
     ("data.columns", "Columns: {list}", "列：{list}"),
     ("data.make", "Add {n} titles", "添加 {n} 个标题"),
     ("data.made", "{n} titles were added", "已添加 {n} 个标题"),
+    ("data.encoding", "Text encoding", "文字编码"),
+    ("data.auto", "Automatic", "自动"),
+    ("data.auto_is", "Automatic ({what})", "自动（{what}）"),
+    ("data.unknown", "The text encoding of this table is not known: choose it", "无法识别此表格的文字编码，请选择"),
     ("data.none", "No title here is filled from a table or from clips", "此处没有由表格或片段填充的标题"),
     ("data.no_clips", "Choose clips of footage first", "先选择素材片段"),
     ("data.updated", "{n} titles changed, {same} are as they were", "{n} 个标题已更新，{same} 个不变"),
@@ -74,8 +78,25 @@ pub struct Writing {
     /// Whether a timeline has titles of a table: looked for once in a state of the project.
     bound: std::cell::Cell<Option<(u64, pn_base::Id, bool)>>,
 }
+/// Text encodings of a table: what is found, and those that can be said (`title`, `encoding`), by the names that they have everywhere.
+const ENCODINGS: [(&str, &str); 10] = [("auto", ""), ("utf8", "UTF-8"), ("utf16le", "UTF-16 LE"), ("utf16be", "UTF-16 BE"), ("gb18030", "GB18030"), ("big5", "Big5"), ("shift_jis", "Shift JIS"), ("euc_jp", "EUC-JP"), ("euc_kr", "EUC-KR"), ("windows1252", "Windows-1252")];
+/// The place of one among them; the first where it is none of them.
+pub fn encoding_at(id: &str) -> usize {
+    ENCODINGS.iter().position(|e| e.0 == id).unwrap_or(0)
+}
+pub fn encoding_id(at: usize) -> &'static str {
+    ENCODINGS[at].0
+}
+/// They as choices. `auto`: what stands at the first one.
+pub fn encodings(auto: &str) -> Vec<Choice<'_>> {
+    ENCODINGS.iter().map(|e| Choice::new(e.0, if e.1.is_empty() { auto } else { e.1 })).collect()
+}
 struct Table {
     path: String,
+    /// What was found of its encoding ("Big5, 71 %"), where that is a guess; which one was said; nothing can tell.
+    guess: String,
+    encoding: usize,
+    unknown: bool,
     columns: Vec<String>,
     rows: usize,
     text: String,
@@ -215,11 +236,28 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
 }
 /// A table that was chosen: what it has.
 pub fn load(s: &mut Session, ui: &mut Ui, path: &str) {
-    let Some(o) = s.run(ui, "title", json!({"op": "data", "path": path})) else { return };
+    if let Some(t) = read(s, ui, path, 0) {
+        s.win.writing.table = Some(t);
+        ui.open_popup(table_id(), table_id())
+    }
+}
+/// What a table has when it is read in an encoding. None: it cannot be read, and why was said.
+fn read(s: &mut Session, ui: &mut Ui, path: &str, encoding: usize) -> Option<Table> {
+    let o = match s.try_run(ui, "title", json!({"op": "data", "path": path, "encoding": ENCODINGS[encoding].0})) {
+        Ok(o) => o,
+        // (nothing tells what its letters are: the person can)
+        Err(e) if encoding == 0 && format!("{e:#}").contains("unknown text encoding") => {
+            return Some(Table { path: path.into(), guess: String::new(), encoding, unknown: true, columns: vec![], rows: 0, text: String::new(), look: 0, at: 0, dur: 0, key: 0 });
+        }
+        Err(e) => {
+            s.refused(ui, "title", Some(tr("data.title").text), &format!("{e:#}"));
+            return None;
+        }
+    };
+    let guess = o.json["encoding"].as_str().unwrap_or("").to_string();
     let columns: Vec<String> = o.json["columns"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(str::to_string)).collect();
     let text = columns.iter().take(2).map(|c| format!("{{{c}}}")).collect::<Vec<_>>().join("\n");
-    s.win.writing.table = Some(Table { path: path.into(), rows: o.json["rows"].as_u64().unwrap_or(0) as usize, columns, text, look: 0, at: 0, dur: 0, key: 0 });
-    ui.open_popup(table_id(), table_id())
+    Some(Table { path: path.into(), guess, encoding, unknown: false, rows: o.json["rows"].as_u64().unwrap_or(0) as usize, columns, text, look: 0, at: 0, dur: 0, key: 0 })
 }
 fn head(ui: &mut Ui, text: &str) {
     let r = ui.alloc_fill(20.0);
@@ -417,7 +455,11 @@ fn table(s: &mut Session, ui: &mut Ui) {
     head(ui, tr("data.title").text);
     let n = x.rows.to_string();
     line(ui, "rows", &format!("{} · {}", pn_base::file_name(&x.path), trf("data.rows", &[("n", &n)])), false);
-    line(ui, "columns", &trf("data.columns", &[("list", &x.columns.join(", "))]), false);
+    if x.unknown {
+        line(ui, "unknown", tr("data.unknown").text, true)
+    } else {
+        line(ui, "columns", &trf("data.columns", &[("list", &x.columns.join(", "))]), false)
+    }
     ui.space(4.0);
     let looks: Vec<Choice> = schemas::TITLE_PRESETS.iter().map(|p| Choice::new(p.id, pn_ui::i18n::pick(p.en, p.zh))).collect();
     let pick = |ui: &mut Ui, key: &'static str, label: &str, first: &str, at: &mut usize, columns: &[String]| {
@@ -438,21 +480,50 @@ fn table(s: &mut Session, ui: &mut Ui) {
         if x.key > 0 {
             a["key"] = json!(x.columns[x.key - 1])
         }
+        if x.encoding > 0 {
+            a["encoding"] = json!(ENCODINGS[x.encoding].0)
+        }
         a
     };
+    // the first of them as it would be, at the playhead
+    let first = |x: &Table, look: usize| {
+        let mut a = args(x, look);
+        a["rows"] = json!([1]);
+        if let Some(m) = a["mapping"].as_object_mut() {
+            m.remove("at");
+        }
+        a
+    };
+    // what its letters are: found, or said where that is wrong
+    {
+        let r = ui.alloc_fill(dim::ROW);
+        let v = crate::inspector::grid::labelled(ui, r, tr("data.encoding").text);
+        let auto = if x.encoding == 0 && !x.guess.is_empty() { trf("data.auto_is", &[("what", &x.guess)]) } else { tr("data.auto").text.to_string() };
+        let items = encodings(&auto);
+        let (mut i, mut hover) = (x.encoding, None);
+        let o = Dropdown::new(Caption::keyed("encoding", tr("data.encoding").text), &items).at(v.mid_strip(dim::CTL)).show_preview(ui, &mut i, &mut hover);
+        // (columns that are called otherwise in another one are not those of the text)
+        if let Some(h) = hover.filter(|h| *h != x.encoding && x.rows > 0 && x.columns.iter().all(|c| c.is_ascii())) {
+            let mut a = first(&x, x.look);
+            a["encoding"] = json!(ENCODINGS[h].0);
+            s.hover_choice(ui, ENCODINGS[h].1, "writing.encoding", "title", a, Some(crate::moving::About::Made))
+        }
+        if o.changed && i != x.encoding
+            && let Some(t) = read(s, ui, &x.path.clone(), i)
+        {
+            // (what was chosen stays where it names the same columns)
+            x = if t.columns == x.columns { Table { guess: t.guess, encoding: i, unknown: t.unknown, rows: t.rows, ..x } } else { Table { look: x.look, ..t } };
+            ui.relayout()
+        }
+    }
+    let n = x.rows.to_string();
     let r = ui.alloc_fill(dim::ROW);
     let v = crate::inspector::grid::labelled(ui, r, tr("data.look").text);
     let mut hover = None;
     let o = Dropdown::new(Caption::keyed("look", tr("data.look").text), &looks).at(v.mid_strip(dim::CTL)).show_preview(ui, &mut x.look, &mut hover);
     let _ = o;
-    // the first of them as it would be, at the playhead
     if let Some(h) = hover.filter(|_| x.rows > 0) {
-        let mut a = args(&x, h);
-        a["rows"] = json!([1]);
-        if let Some(m) = a["mapping"].as_object_mut() {
-            m.remove("at");
-        }
-        s.hover_choice(ui, looks[h].text, "writing.table", "title", a, Some(crate::moving::About::Made))
+        s.hover_choice(ui, looks[h].text, "writing.table", "title", first(&x, h), Some(crate::moving::About::Made))
     }
     let r = ui.alloc_fill(16.0);
     let c = ui.theme.text_3;

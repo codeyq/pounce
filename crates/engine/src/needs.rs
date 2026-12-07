@@ -172,7 +172,7 @@ impl Walk<'_> {
             if e.kind == "lut" {
                 self.lut(e.params.text("path"), who, at)
             }
-            self.network(pn_render::networks::by_effect(&e.kind, &e.params), who, at);
+            self.network(pn_render::networks::asked(&e.kind, &e.params), who, at);
             self.ocio(Some(&e.kind), Some(&e.params), who, at);
             if self.plug(&e.kind, &format!("fx:{} on {who}", e.id), at) {
                 continue;
@@ -259,6 +259,10 @@ impl Walk<'_> {
     }
     /// A network that somebody gave and that is not on this Mac.
     fn network(&mut self, asks: Option<pn_vision::nets::For>, who: &str, at: Time) {
+        // (of the age of faces Pounce has none of its own: what it does without one, and what helps)
+        if let Some(why) = asks.filter(|f| !f.has_own()).and_then(|f| pn_render::networks::instead(self.p, f)) {
+            return self.say("network", Level::Warning, "face_age", format!("{why}; in {{n}} places: {{names}}"), who.into(), at);
+        }
         let Some((f, n)) = asks.and_then(|f| Some((f, self.p.networks.get(f.id())?))) else { return };
         if pn_render::networks::instead(self.p, f).is_some() {
             self.say("network", Level::Warning, f.id(), format!("the network {} is not on this Mac or cannot be used, Pounce's own stands in for it in {{n}} places: {{names}}; model(op=install, path=its package) brings it, model(op=use, id={}) leaves it", n.name, pn_vision::nets::own_id(f)), who.into(), at)
@@ -327,7 +331,7 @@ impl Walk<'_> {
         colour_ids::grade(g, &mut |what, id, shown| self.space(what, id, shown, &who, at));
         for n in pn_model::edit::compound::on(g) {
             self.lut(&n.lut, &who, at);
-            self.network(pn_render::networks::by_node(n), &who, at);
+            self.network(pn_render::networks::by_node(n).or_else(|| pn_render::networks::asked(&n.fx, &n.params)), &who, at);
             if n.fx == "lut" {
                 self.lut(n.params.text("path"), &who, at)
             }
@@ -342,7 +346,7 @@ impl Walk<'_> {
         for n in g.all_nodes().into_iter().filter(|n| n.enabled) {
             let name = format!("comp:{}/{} ({who})", g.id, n.id);
             self.lut(&n.lut, &name, at);
-            self.network(pn_render::networks::by_effect(&n.kind, &n.params), &name, at);
+            self.network(pn_render::networks::asked(&n.kind, &n.params), &name, at);
             if n.kind == "fx.lut" {
                 self.lut(n.params.text("path"), &name, at)
             }
@@ -411,7 +415,7 @@ impl Walk<'_> {
                 if e.kind == "lut" {
                     self.lut(e.params.text("path"), &who, at)
                 }
-                self.network(pn_render::networks::by_effect(&e.kind, &e.params), &who, at);
+                self.network(pn_render::networks::asked(&e.kind, &e.params), &who, at);
                 self.ocio(Some(&e.kind), Some(&e.params), &who, at)
             }
             if let Some(g) = self.p.groups.iter().find(|g| c.group != 0 && g.id == c.group) {

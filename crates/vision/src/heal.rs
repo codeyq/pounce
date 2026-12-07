@@ -7,10 +7,14 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 mod areas;
+mod border;
 pub(crate) mod cut;
 mod fill;
 mod find;
+mod gain;
 mod outline;
+mod plain;
+mod seams;
 mod thing;
 use fill::{Filled, fill};
 pub use find::{Behind, Dust, dust, people_behind, pupil, red_eyes, same_dust};
@@ -82,6 +86,13 @@ pub struct Patches {
     /// How much lighter it is than where it comes from: of every block of cells, for each way in it, red, green and blue (one byte each, base64).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub light: String,
+    /// Where ways meet, the way of every part of a cell (`part` a side), row by row as `cells`: 0 as its cell says, n way n - 1. Empty: the cells say all.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub seams: String,
+    /// What is plain (a sky), row by row as `cells`: 1 for cells that are made of it and take their colours from around the hole, and for cells around it that show
+    /// it. Empty: nothing is.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub plain: String,
 }
 fn nothing(v: &f32) -> bool {
     *v == 0.0
@@ -90,12 +101,18 @@ fn nothing(v: &f32) -> bool {
 pub fn too_much(share: f32, off: f32) -> f32 {
     if share > 0.03 && off > 0.5 { (share * 1e4).round() / 1e4 } else { 0.0 }
 }
+/// Numbers in runs: "3x12 0x4".
+fn runs(v: &[usize]) -> String {
+    v.chunk_by(|a, b| a == b).map(|c| format!("{}x{}", c[0], c.len())).collect::<Vec<_>>().join(" ")
+}
 fn none(v: &u8) -> bool {
     *v == 0
 }
 /// Cells that have one light together, and the most there is of it (a power of e).
 const BLOCK: usize = 4;
 const LIGHT: f32 = 0.7;
+/// Cells around a hole that tell what is plain around it.
+const AROUND: usize = 8;
 /// A place of a photo (0..1), after the photo was turned by so many quarters clockwise.
 pub fn turned([x, y]: [f32; 2], quarters: u16) -> [f32; 2] {
     match quarters % 4 {
@@ -143,6 +160,21 @@ impl Patches {
         v.resize((self.w * self.h) as usize, None);
         v
     }
+    /// For every cell whether it is plain, or shows what is plain around the hole; none: nothing is.
+    pub fn plain(&self) -> Option<Vec<bool>> {
+        if self.plain.is_empty() {
+            return None;
+        }
+        let all = (self.w * self.h) as usize;
+        let mut v = Vec::with_capacity(all);
+        for c in self.plain.split_ascii_whitespace() {
+            let Some((k, n)) = c.split_once('x').and_then(|(k, n)| Some((k, n.parse::<usize>().ok()?))) else { break };
+            let n = n.min(all - v.len());
+            v.resize(v.len() + n, k == "1")
+        }
+        v.resize(all, false);
+        Some(v)
+    }
     fn turned(&self, quarters: u16) -> Patches {
         let (a, b) = (turned([self.area[0], self.area[1]], quarters), turned([self.area[2], self.area[3]], quarters));
         let (w, h) = if quarters % 2 == 1 { (self.h, self.w) } else { (self.w, self.h) };
@@ -158,21 +190,29 @@ impl Patches {
         let v: Vec<Option<[i16; 2]>> = (0..w * h).map(|i| old[cell(i)].map(|d| way(d, quarters))).collect();
         let mut o = Patches::of([a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])], w, h, &v);
         o.part = self.part;
+        if let Some(v) = self.plain() {
+            o.plain = runs(&(0..w * h).map(|i| v[cell(i)] as usize).collect::<Vec<_>>())
+        }
         let lit = self.light();
-        if lit.is_empty() { o } else { o.lit(&v, &(0..w * h).map(|i| lit[cell(i)]).collect::<Vec<_>>()) }
+        let o = if lit.is_empty() { o } else { o.lit(&v, &(0..w * h).map(|i| lit[cell(i)]).collect::<Vec<_>>()) };
+        let Some(fine) = self.fine() else { return o };
+        // (the parts turn as the cells do)
+        let k = self.part.max(1) as u32;
+        let (fw, fh, ow) = (w * k, h * k, self.w * k);
+        let from = |x: u32, y: u32| match quarters % 4 {
+            1 => (y, fw - 1 - x),
+            2 => (fw - 1 - x, fh - 1 - y),
+            3 => (fh - 1 - y, x),
+            _ => (x, y),
+        };
+        let parts: Vec<Option<[i16; 2]>> = (0..fw * fh).map(|i| { let (x, y) = from(i % fw, i / fw); fine[(y * ow + x) as usize].map(|d| way(d, quarters)) }).collect();
+        o.seamed(&parts)
     }
     fn of(area: [f32; 4], w: u32, h: u32, v: &[Option<[i16; 2]>]) -> Patches {
         let mut ways: Vec<[i16; 2]> = v.iter().flatten().copied().collect();
         ways.sort_unstable();
         ways.dedup();
-        let mut cells = String::new();
-        let mut i = 0;
-        while i < v.len() {
-            let n = v[i..].iter().take_while(|x| **x == v[i]).count();
-            let k = v[i].map_or(0, |x| ways.binary_search(&x).map_or(0, |k| k + 1));
-            cells += &format!("{}{k}x{n}", if i == 0 { "" } else { " " });
-            i += n
-        }
+        let cells = runs(&v.iter().map(|x| x.map_or(0, |x| ways.binary_search(&x).map_or(0, |k| k + 1))).collect::<Vec<_>>());
         Patches { area, w, h, ways, cells, ..Default::default() }
     }
     /// Blocks with the ways in each, in the order in which their light is written.
@@ -191,8 +231,12 @@ impl Patches {
         }
         o
     }
-    fn lit(mut self, v: &[Option<[i16; 2]>], light: &[[f32; 3]]) -> Patches {
-        let (w, h) = (self.w as usize, self.h as usize);
+    fn lit(self, v: &[Option<[i16; 2]>], light: &[[f32; 3]]) -> Patches {
+        let l = Patches::block_light(self.w as usize, self.h as usize, v, light);
+        self.with_light(&l)
+    }
+    /// The light of every way of every block (in the order of `blocks`): the mean of its cells.
+    fn block_light(w: usize, h: usize, v: &[Option<[i16; 2]>], light: &[[f32; 3]]) -> Vec<[f32; 3]> {
         let n = w.div_ceil(BLOCK);
         let mut sum: std::collections::HashMap<(usize, [i16; 2]), ([f32; 3], f32)> = Default::default();
         for (i, s) in v.iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))) {
@@ -200,40 +244,133 @@ impl Patches {
             (0..3).for_each(|k| e.0[k] += light[i][k]);
             e.1 += 1.0
         }
-        let d: Vec<u8> = Patches::blocks(w, h, v).iter().flat_map(|b| { let (s, n) = sum[b]; s.map(|v| (v / n / LIGHT * 127.0).round().clamp(-127.0, 127.0) as i8 as u8) }).collect();
-        if d.iter().any(|v| *v != 0) {
-            self.light = base64_encode(&d)
-        }
-        self
+        Patches::blocks(w, h, v).iter().map(|b| { let (s, n) = sum[b]; s.map(|v| v / n) }).collect()
     }
     /// For every cell how much lighter it is than where it comes from (powers of e); empty: nowhere.
     pub fn light(&self) -> Vec<[f32; 3]> {
-        let v = self.ways();
-        let (w, h) = (self.w as usize, self.h as usize);
+        self.light_of(1, &self.ways())
+    }
+    /// The same of every part of a cell, of the ways that `fine` gives them.
+    pub fn fine_light(&self, fine: &[Option<[i16; 2]>]) -> Vec<[f32; 3]> {
+        self.light_of(self.part.max(1) as usize, fine)
+    }
+    /// `v`: the ways of the cells, each cut into `k` × `k` parts.
+    fn light_of(&self, k: usize, v: &[Option<[i16; 2]>]) -> Vec<[f32; 3]> {
         let Some(d) = base64_decode(&self.light).ok().filter(|d| !d.is_empty()) else { return vec![] };
-        let of: std::collections::HashMap<(usize, [i16; 2]), [f32; 3]> =
-            Patches::blocks(w, h, &v).into_iter().zip(d.as_chunks::<3>().0).map(|(b, c)| (b, c.map(|v| v as i8 as f32 / 127.0 * LIGHT))).collect();
-        let n = w.div_ceil(BLOCK);
-        (0..w * h)
+        let lit: Vec<[f32; 3]> = d.as_chunks::<3>().0.iter().map(|c| c.map(|v| v as i8 as f32 / 127.0 * LIGHT)).collect();
+        let mix = Mix::new(self, k);
+        (0..v.len())
             .map(|i| {
                 let Some(s) = v[i] else { return [0.0; 3] };
-                // between the blocks around it that have the same way
-                let at = |x: usize| (x as f32 + 0.5) / BLOCK as f32 - 0.5;
-                let (x, y) = (at(i % w), at(i / w));
-                let (mut t, mut m) = ([0f32; 3], 0.0);
-                for (a, b) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let (u, q) = (x.floor() + a as f32, y.floor() + b as f32);
-                    let k = (1.0 - (x - u).abs()) * (1.0 - (y - q).abs());
-                    if u >= 0.0 && q >= 0.0 && (u as usize) < n && k > 0.0 {
-                        if let Some(c) = of.get(&(q as usize * n + u as usize, s)) {
-                            (0..3).for_each(|c2| t[c2] += c[c2] * k);
-                            m += k
-                        }
-                    }
+                let mut t = [0f32; 3];
+                for (e, a) in mix.at(i, s).into_iter().flatten() {
+                    let c = lit.get(e as usize).copied().unwrap_or_default();
+                    (0..3).for_each(|n| t[n] += c[n] * a)
                 }
-                if m > 0.0 { t.map(|v| v / m) } else { [0.0; 3] }
+                t
             })
             .collect()
+    }
+    /// Light of these ways of blocks (in the order of `blocks`), written down as it is kept.
+    fn with_light(mut self, light: &[[f32; 3]]) -> Patches {
+        let d: Vec<u8> = light.iter().flat_map(|c| c.map(|v| (v / LIGHT * 127.0).round().clamp(-127.0, 127.0) as i8 as u8)).collect();
+        self.light = if d.iter().any(|v| *v != 0) { base64_encode(&d) } else { String::new() };
+        self
+    }
+}
+/// How the light of a part of a cell is made of the light of the ways of the blocks around it (`Patches::blocks`): between the blocks around it that have its way.
+/// The render lays what this says, and the light is solved in it (`gain`).
+pub(crate) struct Mix {
+    of: std::collections::HashMap<(usize, [i16; 2]), u32>,
+    /// Blocks across and down; parts of a cell, parts across.
+    n: i64,
+    m: i64,
+    k: usize,
+    fw: usize,
+}
+impl Mix {
+    pub(crate) fn new(p: &Patches, k: usize) -> Mix {
+        let (w, h) = (p.w as usize, p.h as usize);
+        let of = Patches::blocks(w, h, &p.ways()).into_iter().enumerate().map(|(i, b)| (b, i as u32)).collect();
+        Mix { of, n: w.div_ceil(BLOCK) as i64, m: h.div_ceil(BLOCK) as i64, k, fw: w * k }
+    }
+    /// How many ways of blocks there are.
+    pub(crate) fn len(&self) -> usize {
+        self.of.len()
+    }
+    /// The number of way `s` of the block `u` across and `q` down, if it has that.
+    pub(crate) fn entry(&self, u: i64, q: i64, s: [i16; 2]) -> Option<u32> {
+        if u >= 0 && q >= 0 && u < self.n && q < self.m { self.of.get(&(q as usize * self.n as usize + u as usize, s)).copied() } else { None }
+    }
+    /// Blocks across and down.
+    pub(crate) fn blocks(&self) -> (i64, i64) {
+        (self.n, self.m)
+    }
+    /// Of part `i` (row by row, `k` a side of a cell) with way `s`: which ways of blocks, and how much of each (together one; none: no light).
+    pub(crate) fn at(&self, i: usize, s: [i16; 2]) -> [Option<(u32, f32)>; 4] {
+        let k = self.k;
+        let at = |x: usize| (x as f32 + 0.5) / k as f32 / BLOCK as f32 - 0.5;
+        let (x, y) = (at(i % self.fw), at(i / self.fw));
+        let mut o = [None; 4];
+        let mut m = 0.0;
+        for (n, (a, b)) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().enumerate() {
+            let (u, q) = (x.floor() + a as f32, y.floor() + b as f32);
+            let k = (1.0 - (x - u).abs()) * (1.0 - (y - q).abs());
+            if k > 0.0 {
+                if let Some(e) = self.entry(u as i64, q as i64, s) {
+                    o[n] = Some((e, k));
+                    m += k
+                }
+            }
+        }
+        if m > 0.0 {
+            return o.map(|e| e.map(|(e, a)| (e, a / m)));
+        }
+        // (a part beside a seam may have the way of a cell in the next block)
+        let (u, q) = (x.round() as i64, y.round() as i64);
+        let near = (-1..=1).flat_map(|b| (-1..=1).map(move |a| (a, b))).filter_map(|(a, b)| Some(((a * a + b * b), self.entry(u + a, q + b, s)?))).min_by_key(|e| e.0);
+        [near.map(|e| (e.1, 1.0)), None, None, None]
+    }
+}
+impl Patches {
+    /// For every part of a cell (row by row, `part` a side) its way in parts of cells; none: the cells say all.
+    pub fn fine(&self) -> Option<Vec<Option<[i16; 2]>>> {
+        if self.seams.is_empty() {
+            return None;
+        }
+        let (k, w) = (self.part.max(1) as usize, self.w as usize);
+        let (fw, all) = (w * k, w * k * self.h as usize * k);
+        let cells = self.ways();
+        let own = |f: usize| cells[f / fw / k * w + f % fw / k];
+        let mut v = Vec::with_capacity(all);
+        for c in self.seams.split_ascii_whitespace() {
+            let Some((code, n)) = c.split_once('x').and_then(|(k, n)| Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?))) else { break };
+            for _ in 0..n.min(all - v.len()) {
+                v.push(match code.checked_sub(1) { Some(i) => self.ways.get(i).copied(), None => own(v.len()) })
+            }
+        }
+        while v.len() < all {
+            v.push(own(v.len()))
+        }
+        Some(v)
+    }
+    /// The same with `seams` of these ways of the parts of cells.
+    fn seamed(mut self, fine: &[Option<[i16; 2]>]) -> Patches {
+        let (k, w) = (self.part.max(1) as usize, self.w as usize);
+        let fw = w * k;
+        self.seams.clear();
+        if k < 2 || fine.len() != fw * self.h as usize * k {
+            return self;
+        }
+        let cells = self.ways();
+        let code: Vec<usize> = (0..fine.len())
+            .map(|f| if fine[f] == cells[f / fw / k * w + f % fw / k] { 0 } else { fine[f].and_then(|s| self.ways.binary_search(&s).ok()).map_or(0, |i| i + 1) })
+            .collect();
+        if code.iter().all(|c| *c == 0) {
+            return self;
+        }
+        self.seams = runs(&code);
+        self
     }
 }
 
@@ -324,7 +461,7 @@ pub fn source(p: &Picture, spot: &Spot, not: &[Spot], people: Option<&Mask>) -> 
 // ------------------------------------------------------------------ a patchwork
 /// Where everything in a hole is copied from. `covered`: whether a place (shares of the photo) belongs to it. `area`: what it lies in.
 fn patchwork(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync), not: &(dyn Fn([f32; 2]) -> bool + Sync), people: Option<&Mask>, seed: u64, was: &[[f32; 2]]) -> Option<(Patches, f32)> {
-    let Filled { area, w, h, part, ways, light, off } = fill(p, area, covered, not, people, seed, was)?;
+    let Filled { area, w, h, part, ways, light, off, parts, fine: img, hole, taken, plain } = fill(p, area, covered, not, people, seed, was)?;
     // only what is in the hole is kept
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
     for i in (0..w * h).filter(|i| ways[*i].is_some()) {
@@ -333,6 +470,10 @@ fn patchwork(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + 
     if x1 <= x0 {
         return None;
     }
+    if !plain.is_empty() {
+        // (what is plain goes on from what is around it)
+        (x0, y0, x1, y1) = (x0.saturating_sub(AROUND), y0.saturating_sub(AROUND), (x1 + AROUND).min(w), (y1 + AROUND).min(h))
+    }
     let at = |k: usize, c: usize, n: usize| area[k] + (area[k + 2] - area[k]) * c as f32 / n as f32;
     let inner = |i: usize| (i / (x1 - x0) + y0) * w + i % (x1 - x0) + x0;
     let (nw, nh) = (x1 - x0, y1 - y0);
@@ -340,7 +481,20 @@ fn patchwork(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + 
     let l: Vec<[f32; 3]> = (0..nw * nh).map(|i| light[inner(i)]).collect();
     let mut o = Patches::of([at(0, x0, w), at(1, y0, h), at(0, x1, w), at(1, y1, h)], nw as u32, nh as u32, &v);
     o.part = part as u8;
-    Some((o.lit(&v, &l), off))
+    if !plain.is_empty() {
+        o.plain = runs(&(0..nw * nh).map(|i| plain[inner(i)] as usize).collect::<Vec<_>>())
+    }
+    let k = part.max(1) as usize;
+    let o = if parts.is_empty() {
+        o
+    } else {
+        let fine: Vec<Option<[i16; 2]>> = (0..nw * k * nh * k).map(|i| parts[(i / (nw * k) + y0 * k) * w * k + i % (nw * k) + x0 * k].map(|s| s.map(|v| v as i16))).collect();
+        o.seamed(&fine)
+    };
+    // the light of the cells, and then as finely as the seams run
+    let was = Patches::block_light(nw, nh, &v, &l);
+    let lit = gain::even(&o, &gain::Around { fine: &img, hole: &hole, taken: &taken, w, at: [x0, y0] }, &was);
+    Some((o.with_light(&lit), off))
 }
 impl Patches {
     /// How much of the photo is replaced.
@@ -433,6 +587,31 @@ mod tests {
         assert_eq!(one.turned(3, 0.5), s);
         assert_eq!(s.turned(2, 2.0), one.turned(1, 0.5));
     }
+    /// Where seams were moved off the cells, the parts of cells turn with their photo as the cells do; where they say what their cells say, nothing is written.
+    #[test]
+    fn parts_of_cells_turn_with_their_photo() {
+        let cells: Vec<Option<[i16; 2]>> = (0..12).map(|i| (i % 5 != 0).then_some([i % 3, 1 - i % 2])).collect();
+        let mut p = Patches::of([0.125, 0.25, 0.5, 0.75], 4, 3, &cells);
+        p.part = 2;
+        let same: Vec<Option<[i16; 2]>> = (0..8 * 6).map(|f| cells[f / 8 / 2 * 4 + f % 8 / 2]).collect();
+        assert!(p.clone().seamed(&same).seams.is_empty());
+        // a part of the third cell has the way of the second one
+        let mut fine = same.clone();
+        fine[4] = cells[1];
+        let p = p.seamed(&fine);
+        assert_eq!(p.fine().as_ref(), Some(&fine), "{}", p.seams);
+        // and the second and the last cell are plain
+        let p = Patches { plain: "0x1 1x1 0x9 1x1".into(), ..p };
+        let s = Spot { points: vec![[0.25, 0.5]], radius: 0.125, patches: Some(p), amount: 1.0, ..Default::default() };
+        let plain = s.turned(1, 2.0).patches.unwrap().plain().unwrap();
+        assert_eq!((0..12).filter(|i| plain[*i]).collect::<Vec<_>>(), [5, 9]);
+        assert_eq!(s.turned(1, 2.0).turned(1, 0.5).turned(1, 2.0).turned(1, 0.5), s);
+        // the first part of the photo is the last one of the first row now, the one right of it below that, and the one that was moved is where its cell went
+        let one = s.turned(1, 2.0).patches.unwrap().fine().unwrap();
+        let turn = |w: Option<[i16; 2]>| w.map(|[x, y]| [-y, x]);
+        assert_eq!((one.len(), one[5], one[11], one[4 * 6 + 5]), (48, turn(fine[0]), turn(fine[1]), turn(fine[4])));
+        assert_eq!(s.turned(2, 2.0).patches.unwrap().fine().unwrap()[47], fine[0].map(|[x, y]| [-x, -y]));
+    }
     /// How much of what a stroke replaces comes from a part of a drawn photo.
     fn comes_from(p: &Picture, s: &Spot, people: Option<&Mask>, there: &dyn Fn(f32, f32) -> bool) -> f32 {
         let f = of_stroke(p, s, &Around { not: &[], people, thing: None, left: None, was: None }, 1).unwrap().0;
@@ -475,6 +654,192 @@ mod tests {
         let s = Spot { points: [155.0, 220.0, 285.0].map(|y| [437.0 / 600.0, y / 450.0]).to_vec(), radius: 54.0 / 450.0, amount: 1.0, ..Default::default() };
         let road = comes_from(&p, &s, None, &|x, y| x * 600.0 < kerb(y * 450.0));
         assert!(road < 0.05, "{road} of it is road")
+    }
+    /// A dish before the edge of a roof, which runs aslant with a strip of metal along it: the wall goes on above it and the tiles below it, and so does the strip.
+    #[test]
+    fn the_edge_of_a_roof_goes_on_behind_a_dish() {
+        let hash = |a: f32, b: f32| ((a * 12.9898 + b * 78.233).sin() * 43758.547).fract().abs();
+        let across = |x: f32, y: f32| (x - 300.0) * 0.73 + (y - 225.0) * 0.68;
+        let p = drawn(600, 450, |x, y| {
+            let (d, grain) = (across(x, y), hash(x, y) * 10.0);
+            if (x - 290.0).hypot(y - 235.0) < 62.0 {
+                [95.0, 97.0, 100.0]
+            } else if d < -8.0 {
+                [205.0 + grain, 88.0 + grain, 75.0 + grain]
+            } else if d < 8.0 {
+                [150.0 + grain, 156.0 + grain, 165.0 + grain]
+            } else {
+                let row = y % 22.0;
+                let shade = if row < 4.0 { -55.0 } else { -row * 1.2 };
+                [170.0 + shade + grain, 82.0 + shade * 0.5 + grain, 62.0 + shade * 0.4 + grain]
+            }
+        });
+        let s = Spot { points: vec![[290.0 / 600.0, 235.0 / 450.0]], radius: 70.0 / 450.0, amount: 1.0, ..Default::default() };
+        let f = of_stroke(&p, &s, &Around { not: &[], people: None, thing: None, left: None, was: None }, 1).unwrap().0;
+        let (v, part) = (f.ways(), f.part.max(1) as f32);
+        // wall, strip or tiles (not at the edges between them)
+        let what = |x: f32, y: f32, rim: f32| { let d = across(x, y); if (d.abs() - 8.0).abs() < rim { None } else { Some((d > -8.0) as u8 + (d > 8.0) as u8) } };
+        let (mut off, mut n) = ([0.0; 3], [0.0; 3]);
+        for (i, way) in v.iter().enumerate().filter_map(|(i, w)| Some((i, w.as_ref()?))) {
+            let at = |k: usize, c: f32, m: u32| f.area[k] + (f.area[k + 2] - f.area[k]) * (c + 0.5) / m as f32;
+            let place = |a: f32, b: f32| [at(0, (i as u32 % f.w) as f32 + a, f.w) * 600.0, at(1, (i as u32 / f.w) as f32 + b, f.h) * 450.0];
+            let (q, from) = (place(0.0, 0.0), place(way[0] as f32 / part, way[1] as f32 / part));
+            if let Some(k) = what(q[0], q[1], 3.0) {
+                n[k as usize] += 1.0;
+                off[k as usize] += (what(from[0], from[1], 0.0) != Some(k)) as u8 as f32
+            }
+        }
+        let off = [0, 1, 2].map(|k| off[k] / n[k]);
+        assert!(off.iter().all(|v| *v < 0.08), "of the wall, the strip and the tiles {off:?} is something else")
+    }
+    /// Twigs before a sky that a stroke goes over: it is made of sky where no twig is, and all of it takes its colours from around.
+    #[test]
+    fn a_sky_is_made_of_sky() {
+        let hash = |a: f32, b: f32| ((a * 12.9898 + b * 78.233).sin() * 43758.547).fract().abs();
+        let twig = |x: f32, y: f32| x < 420.0 && y < 300.0 && ((x + y * 0.4) % 34.0 < 3.0 || (y - x * 0.3).rem_euclid(43.0) < 3.0);
+        let p = drawn(600, 450, |x, y| if twig(x, y) { [60.0, 52.0, 45.0] } else { let (n, t) = (hash(x, y) * 4.0, (x + y * 2.0) / 1500.0); [95.0 + 110.0 * t + n, 135.0 + 70.0 * t + n, 200.0 + 30.0 * t + n] });
+        let s = Spot { points: vec![[0.2, 0.2], [0.45, 0.2], [0.45, 0.35], [0.2, 0.35]], radius: 0.12, amount: 1.0, ..Default::default() };
+        // (a cell is larger than a twig)
+        let near = |x: f32, y: f32| (0..9).any(|k| twig(x * 600.0 + (k % 3) as f32 * 2.0 - 2.0, y * 450.0 + (k / 3) as f32 * 2.0 - 2.0));
+        let twigs = comes_from(&p, &s, None, &near);
+        assert!(twigs < 0.01, "{twigs} of it is twigs");
+        let f = of_stroke(&p, &s, &Around { not: &[], people: None, thing: None, left: None, was: None }, 1).unwrap().0;
+        let plain = f.plain().expect("nothing is plain");
+        let (of_it, all) = f.ways().iter().zip(&plain).filter(|x| x.0.is_some()).fold((0, 0), |s, x| (s.0 + *x.1 as i32, s.1 + 1));
+        assert_eq!(of_it, all, "cells of the hole that take their colours from around")
+    }
+    /// A pavement of stones in rows: of the hole of a thing on it, the seams between the areas of a patchwork run where both sides lay the same, not straight
+    /// along the cells: what both lay at a seam differs much less than at the seams of the cells alone.
+    #[test]
+    fn seams_run_where_both_sides_agree() {
+        let hash = |a: f32, b: f32| ((a * 12.9898 + b * 78.233).sin() * 43758.547).fract().abs();
+        let (w, h) = (600u32, 450u32);
+        let p = drawn(w, h, |x, y| {
+            if (x - 300.0).hypot(y - 230.0) < 70.0 {
+                return [200.0, 40.0, 50.0];
+            }
+            let row = (y / 17.0).floor();
+            let shift = hash(row, 3.0) * 40.0;
+            let stone = (hash(((x + shift) / 31.0).floor(), row) - 0.5) * 50.0;
+            let joint = (y % 17.0 < 2.5 || (x + shift) % 31.0 < 2.5) as u8 as f32 * 60.0;
+            let grain = hash(x, y) * 8.0;
+            [130.0 + stone - joint + grain, 120.0 + stone - joint + grain, 105.0 + stone - joint + grain]
+        });
+        let s = Spot { points: vec![[0.5, 230.0 / 450.0]], radius: 80.0 / 450.0, amount: 1.0, ..Default::default() };
+        let f = of_stroke(&p, &s, &Around { not: &[], people: None, thing: None, left: None, was: None }, 1).unwrap().0;
+        let fine = f.fine().expect("the seams stay where the cells have them");
+        let k = f.part.max(1) as usize;
+        let (fw, fh) = (f.w as usize * k, f.h as usize * k);
+        let cells = f.ways();
+        let coarse: Vec<Option<[i16; 2]>> = (0..fw * fh).map(|i| cells[i / fw / k * f.w as usize + i % fw / k]).collect();
+        // what a way lays on a part of a cell
+        let size = [(f.area[2] - f.area[0]) * w as f32 / fw as f32, (f.area[3] - f.area[1]) * h as f32 / fh as f32];
+        let lay = |i: usize, s: [i16; 2]| {
+            let (x, y) = ((f.area[0] * w as f32 + ((i % fw) as f32 + 0.5 + s[0] as f32) * size[0]) as u32, (f.area[1] * h as f32 + ((i / fw) as f32 + 0.5 + s[1] as f32) * size[1]) as u32);
+            let q = (y.min(h - 1) * w + x.min(w - 1)) as usize * 4;
+            [0, 1, 2].map(|c| p.bgra[q + 2 - c] as f32 / 255.0)
+        };
+        let differ = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+        // (in the light that each way has there, as it is laid)
+        let at_seams = |v: &[Option<[i16; 2]>]| {
+            let light = f.fine_light(v);
+            let lit = |c: [f32; 3], i: usize| [0, 1, 2].map(|k| c[k] * light.get(i).map_or(1.0, |l| (l[k] / 2.2).exp()));
+            let (mut s, mut n) = (0.0, 0.0);
+            for i in 0..fw * fh {
+                for j in [i + 1, i + fw].into_iter().filter(|j| *j < fw * fh && (*j != i + 1 || j % fw != 0)) {
+                    if let (Some(a), Some(b)) = (v[i], v[j]) && a != b {
+                        s += differ(lit(lay(i, a), i), lit(lay(i, b), j)) + differ(lit(lay(j, a), i), lit(lay(j, b), j));
+                        n += 1.0
+                    }
+                }
+            }
+            (s / f32::max(n, 1.0), n)
+        };
+        let ((was, along), (now, seams)) = (at_seams(&coarse), at_seams(&fine));
+        println!("along the cells {was:.3} ({along} places), moved {now:.3} ({seams})");
+        assert!(along > 40.0 && now < was * 0.85, "{now} where the cells had {was}")
+    }
+    /// How far what the areas of a patchwork lay, in the light they have there, is lighter or darker than what meets it (powers of e): where two of them meet (of
+    /// every two, all along), and where they meet what is around the hole (`outside`: whether a place of the photo is outside it).
+    fn steps(p: &Picture, f: &Patches, outside: &dyn Fn(f32, f32) -> bool) -> (f32, f32) {
+        let k = f.part.max(1) as usize;
+        let (fw, fh) = (f.w as usize * k, f.h as usize * k);
+        let cells = f.ways();
+        let of_cells = |i: usize| cells[i / fw / k * f.w as usize + i % fw / k];
+        let fine = f.fine();
+        let ways: Vec<Option<[i16; 2]>> = fine.clone().unwrap_or_else(|| (0..fw * fh).map(of_cells).collect());
+        let light: Vec<[f32; 3]> = match &fine {
+            Some(v) => f.fine_light(v),
+            None => { let l = f.light(); (0..fw * fh).map(|i| l.get(i / fw / k * f.w as usize + i % fw / k).copied().unwrap_or_default()).collect() }
+        };
+        let size = [(f.area[2] - f.area[0]) * p.w as f32 / fw as f32, (f.area[3] - f.area[1]) * p.h as f32 / fh as f32];
+        // the light of a place of the photo, the mean of what is around it
+        let look = |x: f32, y: f32| {
+            let mut s = [0f32; 3];
+            for (a, b) in (-1..=1).flat_map(|b| (-1..=1).map(move |a| (a, b))) {
+                let (u, v) = ((x as i64 + a).clamp(0, p.w as i64 - 1) as usize, (y as i64 + b).clamp(0, p.h as i64 - 1) as usize);
+                (0..3).for_each(|c| s[c] += areas::power(p.bgra[(v * p.w as usize + u) * 4 + 2 - c] as f32 / 255.0) / 9.0)
+            }
+            s
+        };
+        let at = |i: usize, dx: f32, dy: f32| ((f.area[0] * p.w as f32 + ((i % fw) as f32 + 0.5 + dx) * size[0]), (f.area[1] * p.h as f32 + ((i / fw) as f32 + 0.5 + dy) * size[1]));
+        let lay = |i: usize, s: [i16; 2], dx: f32, dy: f32| { let (x, y) = at(i, s[0] as f32 + dx, s[1] as f32 + dy); look(x, y) };
+        let lit = |c: [f32; 3], l: [f32; 3]| [0, 1, 2].map(|n| c[n] + l[n]);
+        let (mut seams, mut rims): (std::collections::HashMap<([i16; 2], [i16; 2]), ([f32; 3], f32)>, std::collections::HashMap<[i16; 2], ([f32; 3], f32)>) = Default::default();
+        for i in 0..fw * fh {
+            let Some(a) = ways[i] else { continue };
+            for (dx, dy) in [(1i64, 0i64), (0, 1), (-1, 0), (0, -1)] {
+                let (u, v) = ((i % fw) as i64 + dx, (i / fw) as i64 + dy);
+                let j = (u >= 0 && v >= 0 && u < fw as i64 && v < fh as i64).then(|| v as usize * fw + u as usize);
+                match j.and_then(|j| ways[j].map(|b| (j, b))) {
+                    Some((j, b)) if a != b && dx + dy > 0 => {
+                        let (p, q) = (lit(lay(i, a, 0.0, 0.0), light[i]), lit(lay(i, b, 0.0, 0.0), light[j]));
+                        let (r, t) = (lit(lay(i, a, dx as f32, dy as f32), light[i]), lit(lay(i, b, dx as f32, dy as f32), light[j]));
+                        let e = seams.entry((a.min(b), a.max(b))).or_default();
+                        let sign = if a < b { 0.5 } else { -0.5 };
+                        (0..3).for_each(|n| e.0[n] += sign * (p[n] - q[n] + r[n] - t[n]));
+                        e.1 += 1.0
+                    }
+                    None => {
+                        let (x, y) = at(i, dx as f32, dy as f32);
+                        if outside(x, y) {
+                            let (c, o) = (lit(lay(i, a, dx as f32, dy as f32), light[i]), look(x, y));
+                            let e = rims.entry(a).or_default();
+                            (0..3).for_each(|n| e.0[n] += c[n] - o[n]);
+                            e.1 += 1.0
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let rms = |v: Vec<([f32; 3], f32)>| { let n: f32 = v.iter().map(|x| x.1).sum(); (v.iter().map(|(s, m)| s.iter().map(|c| (c / m).powi(2)).sum::<f32>() / 3.0 * m).sum::<f32>() / n.max(1.0)).sqrt() };
+        (rms(seams.into_values().collect()), rms(rims.into_values().collect()))
+    }
+    /// A brick wall that a lamp lights from one side, or light from above, with a thing before it: what is copied from where it is light and from where it is dark
+    /// meets as light as the one the other is, and so does what it is laid beside.
+    #[test]
+    fn areas_in_other_light_meet() {
+        let hash = |a: f32, b: f32| ((a * 12.9898 + b * 78.233).sin() * 43758.547).fract().abs();
+        let (w, h) = (600u32, 450u32);
+        let s = Spot { points: vec![[0.5, 0.5]], radius: 100.0 / 450.0, amount: 1.0, ..Default::default() };
+        let lamp = |x: f32, _: f32| 1.4 / (1.0 + ((x - 60.0) / 220.0).powi(2));
+        let sky = |_: f32, y: f32| 1.25 - 0.9 * y / 450.0;
+        for (name, light) in [("a lamp", &lamp as &dyn Fn(f32, f32) -> f32), ("the sky", &sky)] {
+            let p = drawn(w, h, |x, y| {
+                if (x - 300.0).hypot(y - 225.0) < 90.0 {
+                    return [30.0, 90.0, 170.0];
+                }
+                let row = (y / 15.0).floor();
+                let joint = if y % 15.0 < 2.0 || (x + row * 11.0) % 30.0 < 2.0 { -35.0 } else { 0.0 };
+                let rough = (hash((x / 3.0).floor(), (y / 3.0).floor()) - 0.5) * 16.0 + (hash(x, y) - 0.5) * 8.0;
+                [150.0, 140.0, 125.0].map(|c| (c + rough + joint) * light(x, y))
+            });
+            let f = of_stroke(&p, &s, &Around { not: &[], people: None, thing: None, left: None, was: None }, 1).unwrap().0;
+            let (seam, rim) = steps(&p, &f, &|x, y| (x - 300.0).hypot(y - 225.0) > 110.0);
+            println!("{name}: where areas meet {seam:.4}, at the rim {rim:.4}");
+            assert!(seam < 0.006 && rim < 0.02, "in the light of {name} areas differ by {seam} where they meet, by {rim} at the rim")
+        }
     }
     /// What stands beside people is not made of them, however well they would fit; what is within somebody is made of nothing else.
     #[test]

@@ -24,8 +24,8 @@ pub enum Reply {
     /// Nothing happens: Escape.
     Cancel,
 }
-/// Blocking question (C-15). Only for the four cases of G-58: overwriting or deleting a file on disk, opening a project made by a newer
-/// version, quitting while a render writes a file, leaving a changed project that has no file yet (`ask`).
+/// Blocking question (C-15). Only for the cases of G-58: overwriting or deleting a file on disk, opening a project made by a newer
+/// version, quitting while a render writes a file, leaving a changed project that has no file yet (`ask`), giving what macOS keeps (`gives`).
 pub struct Question<'a> {
     key: &'a str,
     title: &'a str,
@@ -34,16 +34,22 @@ pub struct Question<'a> {
     proceed: Caption<'a>,
     cancel: Option<Caption<'a>>,
     secret: &'a str,
+    gives: bool,
 }
 impl<'a> Question<'a> {
     /// `title` is the question as a sentence with the object's name, `body` says what will be lost.
     pub fn new(key: &'a str, title: &'a str, body: &'a str, safe: impl Into<Caption<'a>>, proceed: impl Into<Caption<'a>>) -> Self {
-        Question { key, title, body, safe: safe.into(), proceed: proceed.into(), cancel: None, secret: "" }
+        Question { key, title, body, safe: safe.into(), proceed: proceed.into(), cancel: None, secret: "", gives: false }
     }
     /// The part of the body that is for the eyes of the person alone (`Node::secret`): masked wherever the window is read from outside, and the question
     /// is answered by the person's hand alone (an agent that closed it would take the only sight of it away).
     pub fn secret(mut self, s: &'a str) -> Self {
         self.secret = s;
+        self
+    }
+    /// Going on loses nothing: it gives something (a permission). Return is the safe one all the same.
+    pub fn gives(mut self) -> Self {
+        self.gives = true;
         self
     }
     pub fn show(self, ui: &mut Ui) -> Answer {
@@ -108,7 +114,8 @@ impl<'a> Question<'a> {
                 }
             });
             ui.row_in(row, |ui| {
-                if Button::new(self.proceed).destructive().show(ui).clicked {
+                let b = Button::new(self.proceed);
+                if if self.gives { b } else { b.destructive() }.show(ui).clicked {
                     out = Some(Reply::Proceed);
                 }
             });

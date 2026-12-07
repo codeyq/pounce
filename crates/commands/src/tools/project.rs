@@ -6,7 +6,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "project", title: "Project", zh: "项目", core: true, ro: false, destr: true, idem: false, ops: &["new", "open", "save", "save_as", "close", "autosave", "recover", "validate", "save_copy", "versions", "restore", "archive", "take_over", "recent", "recent_remove", "forget", "activate", "opened", "copy", "paste", "revert", "merge", "seal"],
             desc: "Project lifecycle. op=new(name?, path?, rate?, size? [w,h]) starts an empty project; open(path) (notes: what was damaged and has been repaired, not saved yet; a file that cannot be repaired is refused, with version= an older state of it opens in its place); save; save_as(path); files that exist are replaced only with overwrite=true. A file that was renamed or moved while it is open is saved where it is now (moved_from says so); one that cannot be found is not made again without overwrite=true. A project that another process has open is read, not written (held_by says who): take_over takes it over. A file that changed on disk since it was read is not written over (save with overwrite=true does, what was there goes into the backups). autosave; recover lists work that is in no file (or opens one of the list with path: nothing is written before it is saved); open names what belongs to its file (unsaved_work: who, when, how many edits): nobody else writes over it or removes it; forget(path) throws one of them away (it is kept for 30 days); validate checks the structure and lists what is missing or has no effect (media, measurements of stabilised clips, masks, LUTs, fonts, effects, keyframes); close = new empty project; save_copy(path) writes a second file and keeps working on the first; versions(path?) lists restore points and backups, with path those of a file that is not open (they are found by what the film is, also when it was renamed or moved; other_projects: of others that were here); open of a backup, an autosave or a thing in Removed by its own path opens a copy without a file; a save over what this was not made from (an older version was opened, work was put back over a newer film) keeps that apart: replaced in the answer, forget(path) throws it away; restore(path) brings one back as one undoable step; archive(path folder, media=true) copies the project and every file it uses into an empty folder; recent lists the projects that were open on this Mac, newest first (name, path, opened_unix, poster: a picture file, missing: the file is not there); recent_remove(path) takes one off that list, the file stays. Unsaved changes are kept in an autosave before new/open/close replace the project (unless discard=true: they are thrown away). Several projects: open(path, beside=true) keeps the one that is open in memory beside it; opened lists them; activate(id) works in another one, at once, with its undo history; close(id) closes one of several. copy(ids: media, timelines, bins) and, in another project, paste(bin?) take things of the pool over, with all that they need (clips of a timeline: edit copy, paste). open(path, readonly=true) looks at a project: edits are refused, the file is not written and stays for others to open. revert goes back to what is saved (history op=redo brings it back). merge(base, b, a?=now) brings two states together that went their own ways from base (a state: now, snapshot:<name>, step:3, or a file): what only one changed is taken, what both changed is listed as conflicts and nothing is done, until resolve={\"clip:12.video.opacity\": \"a\" or \"b\"} or prefer=a|b decides; with a file as a, what comes out is written to path. seal locks the project with a key in the keychain of this Mac (its file, states and unsaved work are encrypted from now on; seal on=false ends it), open(path, recovery) opens it on another Mac.",
-            schema: || obj(json!({"name": st("Project name."), "path": st("Project file path (.pounce)."), "version": st("open: a file of op=versions, opened in the place of path and not saved yet."), "rate": st("Frame rate for new timelines, e.g. \"60\", \"23.976\", \"30000/1001\"."), "size": nums("[width, height] for new timelines."), "overwrite": boolean("Replace an existing file."), "discard": boolean("Do not keep unsaved work of your own; forget: whose it is wants that; of an agent, revert, restore, merge, open, new, recover and close: the person has said that what they made and did not save may be given up (it is kept as a state of the film first)."), "media": boolean("archive: copy media files too (default true)."), "beside": boolean("open, new: keep the open project open too."), "readonly": boolean("open: look at it only."), "recovery": st("open: the code of a locked project."), "on": boolean("seal: false ends it."), "id": st("activate, close: project:3 of op=opened, its name or file."), "ids": strs("copy: media:7, timeline:3, bin:2."), "bin": st("paste: bin."), "base": st("merge: the state that both come from."), "a": st("merge: now (default) or a file."), "b": st("merge: the other state or file."), "resolve": free("merge: {conflict: \"a\" or \"b\"}."), "prefer": en(&["a", "b"], "merge: for all other conflicts.")})),
+            schema: || obj(json!({"name": st("Project name."), "path": st("Project file path (.pounce)."), "version": st("open: a file of op=versions, opened in the place of path and not saved yet."), "rate": st("Frame rate for new timelines, e.g. \"60\", \"23.976\", \"30000/1001\"."), "size": nums("[width, height] for new timelines."), "overwrite": boolean("Replace an existing file."), "discard": boolean("Do not keep unsaved work of your own; forget: whose it is wants that; of an agent, revert, restore, merge, open, new, recover and close: the person has said that what they made and did not save may be given up (it is kept as a state of the film first)."), "media": boolean("archive: copy media files too (default true)."), "beside": boolean("open, new: keep the open project open too."), "readonly": boolean("open: look at it only."), "recovery": secret("open: the code of a locked project."), "on": boolean("seal: false ends it."), "id": st("activate, close: project:3 of op=opened, its name or file."), "ids": strs("copy: media:7, timeline:3, bin:2."), "bin": st("paste: bin."), "base": st("merge: the state that both come from."), "a": st("merge: now (default) or a file."), "b": st("merge: the other state or file."), "resolve": free("merge: {conflict: \"a\" or \"b\"}."), "prefer": en(&["a", "b"], "merge: for all other conflicts.")})),
             run: project }.into(),
         D { name: "project_get", title: "Project state", zh: "项目状态", core: true, ro: true, destr: false, idem: true, ops: &[],
             desc: "Structured project state: name, path, revision, unsaved flag, settings, color management, timelines, media counts, bins, render queue, active timeline, playhead. fields limits the sections returned (project, color, timelines, media, bins, history, jobs, cameras).",
@@ -14,9 +14,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
         D { name: "project_settings", title: "Project settings", zh: "项目设置", core: true, ro: false, destr: false, idem: true, ops: &["get", "set"],
             desc: "op=get reads, op=set changes project defaults and the settings of the active timeline. values: {name, notes, rate, size:[w,h], sample_rate: 48000, scaling: fit|fill|stretch|none (of pictures of another shape), decode: full|half|quarter (how large ProRes, CineForm, JPEG 2000 and RAW are decoded while this project plays, on this Mac, CineForm and JPEG 2000 at most half; what is rendered is always whole, no step of the history), pixel_aspect (width of a pixel over its height: 1:1, 4:3, 1.5, pal_wide; size is in such pixels), monitoring: {loudness_lufs, true_peak} what the loudness meters aim at, lut_dirs:[..]} for the project and its new timelines, {timeline_rate, timeline_size:[w,h], timeline_pixel_aspect, timeline_sample_rate, start_timecode, drop_frame} for the timeline. Changing timeline_rate re-snaps clips to the new frame grid.",
             schema: || obj(json!({"values": free("Settings to change."), "timeline": tl_s()})), run: settings }.into(),
-        D { name: "history", title: "Undo history", zh: "历史记录", core: true, ro: false, destr: false, idem: false, ops: &["list", "undo", "redo", "jump", "revert", "log", "export_log"],
-            desc: "Undo/redo. op=undo(count?=1), redo(count?) of your own steps, list(limit?, actor?, state?), jump(index) over anybody's. state=true adds a hash of each state, which is the same whenever that step is the current one. Of one editor only: undo(actor, count?) takes back the last steps of a person or an agent (\"person\", \"agent:claude\") and keeps what others did since; revert(index) takes back one step; both refuse with the reason when later steps build on it, and can be rehearsed with dry_run. log lists every call of agents with arguments and result (actor?, tool?, changes?, failed?, limit?, before?, format=full) ; export_log(path, the same filters).",
-            schema: || obj(json!({"count": int("Steps."), "index": int("History index (list shows them)."), "limit": int("Entries to list (newest last)."), "state": boolean("Add hashes of the states."), "actor": st("person, agent:<client>, cli."), "tool": st("log: only this tool."), "changes": boolean("log: only calls that changed something."), "failed": boolean("log: only calls that failed."), "before": int("log: only calls with a smaller number."), "format": en(&["compact", "full"], "log: one line per call, or everything."), "path": st("export_log: file (.jsonl)."), "overwrite": boolean("Replace an existing file.")})), run: history }.into(),
+        D { name: "history", title: "Undo history", zh: "历史记录", core: true, ro: false, destr: false, idem: false, ops: &["list", "undo", "redo", "jump", "revert", "log", "export_log", "runs", "steps", "replay"],
+            desc: "Undo/redo. op=undo(count?=1), redo(count?) of your own steps, list(limit?, actor?, state?), jump(index) over anybody's. state=true adds a hash of each state, which is the same whenever that step is the current one. Of one editor only: undo(actor, count?) takes back the last steps of a person or an agent (\"person\", \"agent:claude\") and keeps what others did since; revert(index) takes back one step; both refuse with the reason when later steps build on it, and can be rehearsed with dry_run. log lists every call of agents with arguments and result (actor?, tool?, changes?, failed?, limit?, before?, format=full) ; export_log(path, the same filters). What an agent did as it can be watched: runs(limit?), steps(run?); replay(run?, step?, move?) shows it in the window and is the person's alone.",
+            schema: || obj(json!({"count": int("Steps."), "index": int("History index (list shows them)."), "limit": int("Entries to list (newest last)."), "state": boolean("Add hashes of the states."), "actor": st("person, agent:<client>, cli."), "tool": st("log: only this tool."), "changes": boolean("log: only calls that changed something."), "failed": boolean("log: only calls that failed."), "before": int("log: only calls with a smaller number."), "format": en(&["compact", "full"], "log: one line per call, or everything."), "path": st("export_log: file (.jsonl)."), "overwrite": boolean("Replace an existing file."), "run": st("steps, replay: one of runs; the last one when it is left out."), "step": int("replay: which step, from 1."), "move": en(&["open", "step", "play", "pause", "next", "back", "close"], "replay: what it does; open when it is left out.")})), run: history }.into(),
     ]
 }
 /// What is open and not saved is kept before something else takes its place. What cannot be kept is not given up: then nothing happens at all.
@@ -54,7 +54,8 @@ struct Held {
     /// What was kept of it before is thrown away.
     discard: bool,
 }
-/// Another project takes the place of the open one. Everything that can fail is behind: the old one is kept, the new one was read or written.
+/// Another project takes the place of the open one. Everything that can fail is behind: the old one is kept, the new one was read or written. What it says of
+/// the person's decisions is what it says: their last word about a voice is kept on this Mac (`pn_model::voice_words`).
 fn switch(app: &App, next: pn_model::Ready, held: Held) -> Result<Left> {
     life::whole(|| switched(app, next, held))
 }
@@ -760,6 +761,9 @@ fn history(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "revert" => return crate::undo::take_back(app, a),
         "log" => return crate::audit::log(app, a),
         "export_log" => return crate::audit::export(app, a),
+        "runs" => return crate::replay::list(app, a),
+        "steps" => return crate::replay::told(app, a),
+        "replay" => return crate::replay::ask(app, c, a),
         _ => {}
     }
     let doc = &app.engine.doc;
@@ -786,8 +790,19 @@ fn history(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         _ => (vec![], vec![]),
     };
+    // (the person's decisions first: a move that would change one is refused as such, whose steps ever it passes)
+    if matches!(a.op(), "undo" | "redo" | "jump") && !pn_model::decisions::by_hand() {
+        let to = if gone.is_empty() { here + back.len() } else { here - gone.len() };
+        // (one that cannot be read is passed over below, and where that leads is looked at there)
+        if to != here && let Some(p) = doc.peek_at(to) {
+            pn_model::decisions::check(&before, &p)?
+        }
+    }
     if matches!(a.op(), "undo" | "redo") {
         own_steps(c, a.op(), &items, gone.iter().chain(&back))?
+    }
+    if a.op() == "jump" && c.actor.starts_with("agent:") && gone.iter().any(|i| items[*i].actor != c.actor) {
+        return back_as_a_step(app, a, &items, &gone)
     }
     match a.op() {
         "undo" | "redo" => {
@@ -856,6 +871,35 @@ fn history(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         o["state"] = snapshots::state_hash(&doc.snapshot(), snapshots::named_by_file(doc))?.into()
     }
     Ok(o.into())
+}
+/// An agent goes back over what others did: the state of there is put on top of the history, as one step of its own. Nothing of theirs leaves the history; one undo takes it back.
+fn back_as_a_step(app: &App, a: &Args, items: &[pn_model::HistoryItem], gone: &[usize]) -> Result<Out> {
+    if let Some(b) = gone.iter().find(|i| items[**i].actor == pn_model::doc::OTHERS) {
+        bail!("what others have saved came in with step {b}: undo does not go behind it. history(op=revert, index) takes back single steps of before")
+    }
+    let to = gone.iter().min().context("nothing to go back over")? - 1;
+    let was = app.engine.doc.position();
+    let info = state_as_a_step(app, a, "Go back to an earlier state", app.engine.doc.state_at(to)?)?;
+    if app.engine.doc.position() == was {
+        return Ok(with(info, json!({"steps": 0, "undo": app.engine.doc.undo_label(), "redo": app.engine.doc.redo_label(), "note": format!("the project looks as it did at entry {to} already")})).into());
+    }
+    let steps: Vec<Value> = gone.iter().take(50).map(|i| json!({"index": i, "label": items[*i].label, "actor": items[*i].actor})).collect();
+    let mut o = with(info, json!({"steps": gone.len(), "undone": steps, "undo": app.engine.doc.undo_label(), "redo": app.engine.doc.redo_label(), "note": "steps of others lie between: the state of there is on top of the history as one step of yours, and theirs stay below it. history(op=undo) takes it back"}));
+    if a.bool("state") == Some(true) {
+        o["state"] = snapshots::state_hash(&app.engine.doc.snapshot(), snapshots::named_by_file(&app.engine.doc))?.into()
+    }
+    Ok(o.into())
+}
+/// A state that the project had, as a step.
+pub(super) fn state_as_a_step(app: &App, a: &Args, label: &str, then: ProjectRef) -> Result<Value> {
+    let back = |p: &mut Project| {
+        let ui = p.ui.clone();
+        versions::bring_back(p, (*then).clone());
+        p.ui = ui;
+        Ok(())
+    };
+    // (what it names was let in before)
+    pn_model::fence::back_to(vec![then.clone()], || app.mutate(a, label, back)).map(|x| x.1)
 }
 /// Undo and redo of an agent are about its own steps: somebody else's is named, and stays unless the agent says where it wants to go.
 fn own_steps<'a>(c: &Ctx, op: &str, items: &[pn_model::HistoryItem], steps: impl Iterator<Item = &'a usize>) -> Result<()> {

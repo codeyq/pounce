@@ -45,8 +45,10 @@ rights, scopes and folders of everybody who has set up a part of it, whoever run
 | `recipe` | remove | files of Pounce's own | nothing | none |
 | `device` | remove | files of Pounce's own | nothing | none |
 | `hook` | remove | files of Pounce's own | nothing | none |
-| `script` | remove | files of Pounce's own | nothing | none |
+| `script` | remove, panel_remove | files of Pounce's own | nothing | none |
 | `remote` | forget | files of Pounce's own | nothing | none |
+| `chat` | forget | files of Pounce's own | nothing | none |
+| `chat` | undo | none: a part of the project | nothing | none |
 | `capture` | cancel | files of Pounce's own | nothing | none |
 | `shared_bin` | remove, delete | files of Pounce's own | nothing | none |
 | `keywords` | remove | files of Pounce's own | nothing | none |
@@ -92,7 +94,7 @@ rights, scopes and folders of everybody who has set up a part of it, whoever run
 | `stabilize` | remove | none: a part of the project | nothing | none |
 | `mask` | delete, paint_clear | none: a part of the project | nothing | none |
 | `privacy` | remove | none: a part of the project | nothing | none |
-| `audio_process` | remove_silence | none: a part of the project | nothing | none |
+| `audio_process` | remove_silence, consent_remove | none: a part of the project | nothing | none |
 | `audio_bus` | remove, move, send_remove, group_remove, unlink | none: a part of the project | nothing | none |
 | `audio_automation` | clear | none: a part of the project | nothing | none |
 | `color_manage` | rule_remove | none: a part of the project | nothing | none |
@@ -150,6 +152,10 @@ of another one.
 | `commands/src/audit.rs` | `fs::rename(` | 1 | own: the log of agents' calls when it is long, in the library |
 | `commands/src/audit.rs` | `remove_file(` | 1 | own: the log of agents' calls of a project that was locked with a key and whose log cannot be sealed, in the library |
 | `commands/src/audit.rs` | `write_atomic(` | 1 | own: the log of agents' calls of a project that was locked with a key, sealed, in the library |
+| `commands/src/chat/kept.rs` | `write_atomic(` | 1 | own: what is kept of the assistant on this Mac (what the person agreed to, its conversations by name), in its folder of the library |
+| `commands/src/chat/mod.rs` | `remove_file(` | 3 | own: the settings of the assistant's server, a file that this process made for this start, by the name it gave it |
+| `commands/src/chat/program.rs` | `remove_file(` | 1 | own: the same file of a Pounce that is gone, by its process number, in the assistant's folder of the library |
+| `commands/src/chat/program.rs` | `write_atomic(` | 1 | own: the file that begins Claude Code's sign-in in Terminal, in the assistant's folder of the library |
 | `commands/src/control/map.rs` | `write_atomic(` | 1 | own: which control does what, in the library; a file that cannot be read is not written over |
 | `commands/src/files.rs` | `Output::create(` | 1 | chosen: admitted before (may_put: rights, guard), whole or not at all, replaced only with overwrite=true (put, and put_by for a file that is made piece by piece) |
 | `commands/src/files.rs` | `Output::clone_of(` | 1 | chosen: what a command made aside, put where it belongs (the pieces of a turnover beside the AAF); asked as by put (may_put: rights, guard), whole or not at all, replaced only with overwrite=true |
@@ -235,7 +241,7 @@ of another one.
 | `commands/src/updates.rs` | `write_atomic(` | 3 | own: what is known of new versions, and which version wrote last (also where what the one before left could not be kept), in the library |
 | `commands/src/versions.rs` | `fs::rename(` | 1 | own: the folder of kept states of a project that moved, to a name that nothing has |
 | `commands/src/versions.rs` | `remove_dir(` | 1 | folders that a failed archive made, when they are empty |
-| `commands/src/versions.rs` | `remove_file(` | 1 | own: restore points by their number, beyond the newest and those of days and weeks |
+| `commands/src/versions.rs` | `remove_file(` | 2 | own: restore points by their number, beyond the newest and those of days and weeks; the steps of a project that is locked |
 | `commands/src/versions.rs` | `rename_new(` | 2 | never over anything |
 | `commands/src/versions.rs` | `serialize::prepare(` | 1 | the project of an archive: never over anything (Taken::Fail) |
 | `commands/src/versions.rs` | `sys::copy_file(` | 1 | a folder that was empty: under a name that nothing else can have; pictures of a sequence into a folder that was just made for it; never over anything |
@@ -265,6 +271,7 @@ of another one.
 | `engine/src/export.rs` | `write_output(` | 3 | chosen: pictures over the very files that were agreed about; a report over a report of Pounce's only, else numbered |
 | `engine/src/export.rs` | `unmake(` | 1 | a copy of media that this job just made and that is of neither recording (it is asked before, so that the copy before it stays) |
 | `engine/src/farm.rs` | `write_atomic(` | 2 | jobs for other Macs, in a folder of Pounce's in the one that was named (Pounce renders): names that only Pounce makes, no link on the way there |
+| `engine/src/farm.rs` | `fs::copy(` | 1 | the templates of a job's graphics, into the folder of that job, which was made for it a moment ago under a unique name (Pounce renders) |
 | `engine/src/farm.rs` | `remove_file(` | 3 | why a job failed, and that it was called back, by the names that Pounce gives them in the folder of that job: when somebody sends it again; own: the film that was made on this Mac in a folder of its own (a unique name in the temporary folder) and did not go to its place, by the name that it was given there; own: the copy of a film from another volume, beside its job under a unique name, when it did not go to its place |
 | `engine/src/farm.rs` | `remove_dir(` | 2 | own: the folder that a film was made in on this Mac (a unique name in the temporary folder), when it is empty; own: the folder beside a job that a copy of a film from another volume went into, when it is empty |
 | `engine/src/farm.rs` | `remove_dir_all(` | 1 | own: the clones of what a job reads, in the folder that its film is made in on this Mac (a unique name in the temporary folder), when the film has gone to its place or failed |
@@ -353,6 +360,7 @@ of another one.
 | `model/src/serialize.rs` | `Output::create(` | 1 | chosen: as the caller was told (Taken); a project that may be replaced: the very file that is in the backups by then, what came since stays |
 | `model/src/serialize.rs` | `Output::create_at(` | 1 | a film that several computers share: in the folder of one's own turn, a name that nobody can guess, created new |
 | `model/src/serialize.rs` | `remove_dir(` | 1 | folders that a failed save made, when they are empty |
+| `model/src/sealed.rs` | `write_atomic(` | 1 | own: what Pounce has kept of a project that is locked, as it is, locked |
 | `model/src/unsaved.rs` | `File::create(` | 1 | own: that an opening lives, an empty file with a name of ten digits in the library |
 | `model/src/unsaved.rs` | `fs::rename(` | 1 | own: the same, when it is locked |
 | `model/src/unsaved.rs` | `fs::write(` | 1 | own: that all folders were looked into, an empty file in `Unsaved` in the library |
@@ -360,6 +368,7 @@ of another one.
 | `model/src/unsaved.rs` | `rename_new(` | 2 | own: work that was saved by who took it up, or that somebody throws away, to the place where it is kept for a month, never over anything |
 | `model/src/unsaved.rs` | `sys::copy_file(` | 1 | own: work that somebody throws away, to the place where it is kept for a month, on another volume: a part with a name that only Pounce makes |
 | `model/src/unsaved.rs` | `write_atomic(` | 2 | own: which folder of the library has journals, in `Unsaved` there; which files were put aside, in the library |
+| `model/src/voice_words.rs` | `write_atomic(` | 1 | own: what the person said about voices of real people, in the library |
 | `mxf/src/lib.rs` | `File::create(` | 1 | chosen: `Writer::create`, which only tests call; a render writes through media's Output |
 | `dcp/src/dcp.rs` | `fs::write(` | 6 | chosen: the folder `.dcp` of a render, which `Package::create` takes only empty or makes new; the files of the package inside of it, named by their own ids |
 | `dcp/src/dcp.rs` | `remove_dir(` | 2 | own: what this package made, by the names that it gave (with its own ids), when it is not finished; folders of it and its own where nothing else is in them; what somebody else put there stays |
@@ -376,6 +385,8 @@ of another one.
 | `render/src/comp/disk.rs` | `write_atomic(` | 1 | the cache: a name of Pounce's |
 | `speech/src/apple.rs` | `remove_file(` | 1 | the cache: sound for the recogniser that this call wrote |
 | `speech/src/apple.rs` | `write_wav(` | 1 | the cache: a name of Pounce's, of this process |
+| `speech/src/apple/voices.rs` | `fs::write(` | 1 | own: what a voice of the system said, into the temporary file that the caller named for it (a name of Pounce's, of this process) |
+| `speech/src/apple/voices.rs` | `remove_file(` | 1 | own: that temporary file, by the name that this call gave it, once it was read |
 | `speech/src/store.rs` | `write_atomic(` | 1 | the cache: a name of Pounce's |
 | `story/src/facts.rs` | `write_atomic(` | 1 | the cache: a name of Pounce's |
 | `ui/src/core/headless.rs` | `fs::write(` | 2 | tests and examples |
@@ -395,6 +406,12 @@ of another one.
 | `vision/src/nets.rs` | `write_own(` | 2 | own: a package that was read and found sound, in the library, by its id; the one that had the id, aside under a free name |
 | `vision/src/stabilize.rs` | `write_atomic(` | 1 | the cache: names of Pounce's |
 | `vision/src/stabilize/store.rs` | `remove_file(` | 1 | the cache: solved cameras, by whole names of Pounce's |
+| `commands/src/panels.rs` | `fs::rename(` | 1 | own: the folder of an installed panel, by its name in the library of panels, from a part of this process beside it; installed by the person alone (overwrite=true where one of that name is) |
+| `commands/src/panels.rs` | `fs::write(` | 1 | own: the files of a panel in a part of this process in the library of panels, copied from the folder that the person chose |
+| `commands/src/panels.rs` | `remove_dir_all(` | 3 | own: a part of this process in the library of panels; the folder of a panel that is replaced (overwrite=true) or removed (panel_remove) by the person, by its name there |
+| `media/src/web/ograf.rs` | `fs::rename(` | 1 | own: the folder of a template in the library of graphics, named by the SHA-256 of its files, from a part of this process beside it |
+| `media/src/web/ograf.rs` | `fs::write(` | 2 | own: the files of a template and the note of their SHA-256, in a part of this process in the library of graphics |
+| `media/src/web/ograf.rs` | `remove_dir_all(` | 2 | own: a part of this process in the library of graphics; the folder of a template whose note does not hold the SHA-256 of its name (damaged), replaced by the same files |
 
 ### 6.17 Refusals, examples, differences, what happens `[D]`
 
@@ -412,8 +429,8 @@ of another one.
 
 ### 6.18 Scopes and folders of programs `[D]`
 
-* A program may have fewer scopes than all of them: `read`, `edit`, `render`, `files`, `delete`, by its name (`agent_scopes`: `"cursor: read, edit; *:
-  read"`), and be held to folders (`agent_folders`). Both are settings that only the person changes, or of one session (`pounce mcp --scopes --folders`);
+* A program may have fewer scopes than all of them: `read`, `edit`, `render`, `files`, `delete`, by its name (`agent_scopes`, one program in a line: `cursor: read, edit`,
+  `*: read`), and be held to folders (`agent_folders`). Both are settings that only the person changes, or of one session (`pounce mcp --scopes --folders`);
   where there are two, the tighter one holds. What a call needs is worked out from what it does, whatever it is wrapped in (`scopes::needed`); the hand of
   an agent in the window needs all of them. Nothing here gives a right of 6.13.
 * Folders are held to in two places, each one rule. What a call says: every text in its arguments, however deep, that stands where a file is meant

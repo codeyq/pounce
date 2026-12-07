@@ -127,6 +127,31 @@ pub(super) struct Lens {
     pub edges: [f32; 2],
     pub center: [f32; 2],
 }
+/// What lenses were found to leave at edges since Pounce began: of a camera, a lens at a focal length, and photos of a shape (the values are of their height).
+/// What a lens leaves does not change: pressing Auto on one photo after another of it looks once (that develops a whole photo: two thirds of the time of Auto).
+static LENSES: parking_lot::Mutex<std::collections::BTreeMap<String, Option<Lens>>> = parking_lot::Mutex::new(std::collections::BTreeMap::new());
+static LOOKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// How often the edges that a lens leaves were looked for.
+pub fn lenses_looked_at() -> usize {
+    LOOKED.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// What the lens of a photo leaves as it was found before for the same camera, lens, focal length and shape. None: it is to be looked for (also where one of those is
+/// not known: then it is found each time).
+pub(super) fn lens_known(m: &MediaItem, shape: (f64, f64)) -> Option<Option<Lens>> {
+    LENSES.lock().get(&lens_key(m, shape)?).copied()
+}
+/// The same, found now: it is kept for the next photo of it.
+pub(super) fn lens_found(m: &MediaItem, shape: (f64, f64), l: Option<Lens>) -> Option<Lens> {
+    LOOKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if let Some(k) = lens_key(m, shape) {
+        LENSES.lock().insert(k, l);
+    }
+    l
+}
+fn lens_key(m: &MediaItem, shape: (f64, f64)) -> Option<String> {
+    let says = ["camera.model", "lens", "focal_length"].map(|k| m.info.meta.get(k).map_or("", |v| v.trim()));
+    says.iter().all(|v| !v.is_empty()).then(|| format!("{}\n{}\n{}\n{}", says.join("\n"), shape.0.round(), shape.1.round(), shape.0 > shape.1))
+}
 const EDGES: [&str; 2] = ["aberration_red", "aberration_blue"];
 impl Default for Lens {
     fn default() -> Lens {

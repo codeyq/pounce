@@ -16,7 +16,7 @@ pub(super) fn languages() -> Result<Out> {
             o
         })
         .collect();
-    let mut o = json!({"permission": listen::permission(), "languages": list});
+    let mut o = json!({"permission": permit::permission(&*r), "languages": list});
     if r.name().starts_with("script") {
         o["source"] = json!("a script (POUNCE_SPEECH_SCRIPT), not the system")
     }
@@ -29,6 +29,9 @@ fn word_json(i: usize, w: &Said, media: bool) -> Value {
     }
     if w.speaker != 0 {
         o["speaker"] = json!(w.speaker)
+    }
+    if w.estimated {
+        o["estimated"] = json!(true)
     }
     if !media {
         o["clip"] = json!(cid(w.clip));

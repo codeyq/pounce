@@ -49,6 +49,12 @@ impl Store {
             logw!("cache", "{e}")
         }
     }
+    /// These are of this project, whoever made them: the list names each once.
+    pub fn own_all(&self, project: &str, name: &str, keys: &[Key]) {
+        let had = self.list(&safe(project));
+        let new: Vec<Key> = keys.iter().copied().filter(|k| !had.contains(k)).collect();
+        self.own(project, name, &new)
+    }
     fn list(&self, id: &str) -> HashSet<Key> {
         let b = std::fs::read(self.lists().join(id)).unwrap_or_default();
         let at = |c: &[u8]| u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);

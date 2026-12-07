@@ -1,6 +1,7 @@
 //! The window (ui-spec 4): top bar, page, bottom bar. Pages are arrangements of the same panels and nothing else (G-13).
 use crate::browser::{Browser, View};
 use crate::assemble::Assemble;
+use crate::extensions::Extensions;
 use crate::history::History;
 use crate::host::Host;
 use crate::inspector::{Inspector, Width};
@@ -53,6 +54,7 @@ pub struct Panels {
     pub queue: Queue,
     pub history: History,
     pub assemble: Assemble,
+    pub extensions: Extensions,
 }
 /// A panel being dragged by its title.
 struct PanelDrag(PanelId);
@@ -65,6 +67,8 @@ pub struct Shell {
     bars: bars::Bars,
     keys: keyboard::Keyboard,
     cinema: Cinema,
+    /// The assistant, at the side of every page.
+    chat: crate::chat::Column,
     /// Panels of the second window, while it is open.
     second: Option<Box<displays::Panels>>,
     /// Panels that have a window of their own.
@@ -76,6 +80,12 @@ pub struct Shell {
     grab: Option<(PanelId, Vec2)>,
     /// A frame has been shown.
     pub seen: bool,
+    /// What an agent did is shown over it.
+    pub replay: Option<Box<crate::replay::Replay>>,
+    /// What agents do is marked while they do it.
+    live: crate::replay::live::Live,
+    /// It is that around a copy of a project.
+    stage: bool,
 }
 /// Transport of the cinema viewer (4.10).
 #[derive(Default)]
@@ -104,6 +114,7 @@ impl Shell {
             bars: Default::default(),
             keys: Default::default(),
             cinema: Default::default(),
+            chat: Default::default(),
             second: None,
             floats: Default::default(),
             ready: false,
@@ -111,7 +122,28 @@ impl Shell {
             was_playing: false,
             grab: None,
             seen: false,
+            replay: None,
+            live: Default::default(),
+            stage: false,
         }
+    }
+    /// The window around a copy of a project (a replay): it looks after nothing but what it shows.
+    pub(crate) fn stage(app: Arc<Commands>) -> Shell {
+        Shell { stage: true, ..Shell::new(app) }
+    }
+    /// What the settings say is done again.
+    pub(crate) fn unapply(&mut self) {
+        self.applied = None
+    }
+    /// Something else is drawn in the window: the project is looked after, and agents are answered.
+    pub(crate) fn behind(&mut self, ui: &mut Ui) {
+        self.host.enter();
+        self.s.driven = false;
+        self.s.app.activity.set_driver("");
+        self.s.begin_frame();
+        document::frame(&mut self.s, ui);
+        crate::health::frame(&mut self.s, ui);
+        self.host.serve(&mut self.s, &mut self.panels, ui);
     }
     /// The application: settings from disk, journal, agents; the start panel while nothing is open.
     pub fn real(app: Arc<Commands>) -> Shell {
@@ -148,6 +180,7 @@ impl Shell {
         ui.cmds.register(registry::CMDS);
         ui.demos = Some(crate::demos::of);
         ui.cmds.register(verbs::view::HIDDEN);
+        crate::extensions::register(ui);
         // what the palette and the libraries look names up by
         static NAMES: std::sync::Once = std::sync::Once::new();
         NAMES.call_once(|| drop(pn_base::sys::spawn("pounce.names", pn_base::sys::Qos::Utility, palette::names_ahead)));
@@ -180,6 +213,9 @@ impl Shell {
     }
     /// One pass of the whole window.
     pub fn ui(&mut self, ui: &mut Ui) {
+        if !self.stage && crate::replay::over(self, ui) {
+            return;
+        }
         if !self.ready {
             self.first(ui);
         }
@@ -197,6 +233,7 @@ impl Shell {
             self.s.win.record = None
         }
         self.s.win.asked = false;
+        self.s.win.permits.clear();
         let want = (self.s.prefs.clone(), self.s.page);
         if self.applied.as_ref() != Some(&want) {
             self.s.prefs.apply(ui, self.s.page, self.s.real);
@@ -208,14 +245,16 @@ impl Shell {
         }
         self.s.begin_frame();
         self.s.told(ui);
-        document::frame(&mut self.s, ui);
-        crate::health::frame(&mut self.s, ui);
+        if !self.stage {
+            document::frame(&mut self.s, ui);
+            crate::health::frame(&mut self.s, ui);
+            crate::replaced::frame(&mut self.s, ui);
+            crate::history::frame(&mut self.s, ui);
+            crate::notes::frame(&mut self.s, ui);
+            crate::diagnostics::frame(&mut self.s, ui);
+            crate::updates::frame(&mut self.s, ui);
+        }
         crate::inspector::formulas::frame(&mut self.s, ui);
-        crate::replaced::frame(&mut self.s, ui);
-        crate::history::frame(&mut self.s, ui);
-        crate::notes::frame(&mut self.s, ui);
-        crate::diagnostics::frame(&mut self.s, ui);
-        crate::updates::frame(&mut self.s, ui);
         crate::guide::frame(&mut self.s, ui);
         self.host.serve(&mut self.s, &mut self.panels, ui);
         verbs::update(&mut self.s, ui);
@@ -253,6 +292,7 @@ impl Shell {
         }
         if self.s.open {
             self.windows(ui);
+            self.panels.viewer.drawn(ui, &self.s);
         }
         keyboard::overlay(&mut self.keys, &mut self.s, ui);
         self.palette.ui(&mut self.s, ui);
@@ -262,6 +302,9 @@ impl Shell {
         crate::unsaved::popups(&mut self.s, ui);
         crate::writing::frame(&mut self.s, ui);
         document::questions(&mut self.s, ui);
+        if !self.stage {
+            crate::permit::question(&mut self.s, ui);
+        }
         leave::overlay(&self.s, ui);
         crate::controls::frame(&mut self.s, ui);
         self.subject(ui);
@@ -294,6 +337,11 @@ impl Shell {
         if playing {
             ui.repaint();
         }
+        if !self.stage {
+            crate::replay::live::frame(&mut self.live, &self.s, ui);
+        }
+        // (whether the panels of others are seen: one look at a field while the panel was never shown)
+        self.panels.extensions.after();
     }
     fn window(&mut self, ui: &mut Ui, full: Rect) {
         let mut r = full;
@@ -303,6 +351,8 @@ impl Shell {
         ui.focus_place(top, |ui| ui.focus_group(Id::new("top.bar"), |ui| self.bars.top(&mut self.s, ui, top)));
         ui.node(Id::new("top.bar"), "top", top, Role::Group, tr("bar.top").text, |_| {});
         leave::banner(&mut self.s, ui, &mut r);
+        // (around a copy there is nobody to talk with)
+        let chat = if self.stage { None } else { crate::chat::cut(ui, &mut r) };
         let page = self.s.page;
         crate::params::of_photos(page == Page::Photo);
         layout::set_tall(full.w >= full.h && r.w >= 1000.0 && layout::vertical(ui, &self.s));
@@ -321,6 +371,9 @@ impl Shell {
             },
         }
         ui.pop_scope();
+        if let Some(a) = chat {
+            ui.focus_place(a, |ui| self.chat.ui(ui, &mut self.s, a));
+        }
         ui.focus_place(bottom, |ui| ui.focus_group(Id::new("bottom.bar"), |ui| self.bars.bottom(&mut self.s, ui, bottom)));
         ui.node(Id::new("bottom.bar"), "bottom", bottom, Role::Group, tr("bar.bottom").text, |_| {});
         // (beside photos neither over the photo nor over the strip, which is pressed all the time: over its header)
@@ -472,6 +525,7 @@ impl Shell {
             queue,
             history,
             assemble,
+            extensions,
             overview,
         } = &mut self.panels;
         let s = &mut self.s;
@@ -511,6 +565,7 @@ impl Shell {
             PanelId::Queue => queue.ui(ui, s, r),
             PanelId::History => history.ui(ui, s, r),
             PanelId::Assemble => assemble.ui(ui, s, r),
+            PanelId::Extensions => extensions.ui(ui, s, r),
         }
         window.into_iter().for_each(|w| ui.put_look(w));
         self.panel_menu(ui, p, r, d);
@@ -1073,7 +1128,7 @@ impl Shell {
             PanelId::Queue => own.queue.ui(ui, s, r),
             PanelId::History => own.history.ui(ui, s, r),
             PanelId::Assemble => own.assemble.ui(ui, s, r),
-            PanelId::Viewer | PanelId::Timeline | PanelId::Shots => {}
+            PanelId::Viewer | PanelId::Timeline | PanelId::Shots | PanelId::Extensions => {}
         }
         self.floats.insert(p, own);
         back

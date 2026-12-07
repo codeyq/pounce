@@ -469,7 +469,7 @@ pub fn codec_name(id: &str) -> String {
         "pcm" => "PCM".into(),
         "aac" => "AAC".into(),
         "image" => "".into(),
-        c => c.to_uppercase(),
+        c => pn_media::adapters::slot(c).map_or_else(|| c.to_uppercase(), |s| s.name.into()),
     }
 }
 #[derive(Clone, Debug, PartialEq)]

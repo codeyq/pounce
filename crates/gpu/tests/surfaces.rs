@@ -1,32 +1,22 @@
-//! Surfaces of pictures that were let go of are given back whenever the cache of textures is looked through. A program of its own: what another test lets go of meanwhile would give them back as well.
+//! Surfaces of pictures that were let go of are given back at once. A program of its own: what another test holds meanwhile would be counted as well.
 use pn_gpu::*;
-use std::time::{Duration, Instant};
 
-/// The thread that gives memory back may look at any moment, also right after a decoder has let go of its last pictures: what is too young to be given back then is
-/// looked for again, and given back without anybody using the GPU.
+/// A decoder that is read fast lets go of gigabytes in a second (0.5.0: a cache of textures held on to all of them for one or two, beside the frames that were meant to be
+/// kept). Nothing has to look for them, and no time has to pass.
 #[test]
-fn surfaces_that_are_too_young_are_looked_at_again() {
-    gpu().trim(0.0);
+fn surfaces_are_given_back_at_once() {
+    let picture = || PixelBuffer::new(1920, 1080, fourcc(b"x420")).unwrap().freeze();
+    // (what the first one takes for good)
+    autorelease(|| drop(picture().texture(0, fmt::R16).unwrap()));
     let start = gpu().allocated();
-    autorelease(|| {
-        let v: Vec<Tex> = (0..24).map(|_| PixelBuffer::new(1920, 1080, fourcc(b"x420")).unwrap().freeze().texture(0, fmt::R16).unwrap()).collect();
-        let full = gpu().allocated();
-        assert!(full > start + (80 << 20), "{} MB", (full - start) >> 20);
-        drop(v);
-    });
-    let (t0, down) = (Instant::now(), || gpu().allocated() <= start + (8 << 20));
-    for ms in [0, 300, 600, 900] {
-        std::thread::sleep(Duration::from_millis(ms).saturating_sub(t0.elapsed()));
-        assert!(gpu().trim(IDLE) || down(), "there is something to look at again");
-    }
-    while !down() && t0.elapsed() < Duration::from_secs(60) {
-        std::thread::sleep(Duration::from_millis(20))
-    }
-    let left = gpu().allocated().saturating_sub(start);
-    assert!(left <= 8 << 20, "{} MB are still held after {:?}", left >> 20, t0.elapsed());
-    // and nobody goes on looking
-    while gpu().trim(IDLE) {
-        assert!(t0.elapsed() < Duration::from_secs(60));
-        std::thread::sleep(Duration::from_millis(100))
+    for round in 0..4 {
+        autorelease(|| {
+            let v: Vec<Tex> = (0..24).map(|_| picture().texture(0, fmt::R16).unwrap()).collect();
+            let full = gpu().allocated();
+            assert!(full > start + (80 << 20), "{} MB", full.saturating_sub(start) >> 20);
+            drop(v);
+        });
+        let left = gpu().allocated().saturating_sub(start);
+        assert!(left <= 8 << 20, "round {round}: {} MB are still held", left >> 20);
     }
 }

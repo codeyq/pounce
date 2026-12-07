@@ -187,7 +187,9 @@ fn a_project_from_a_template_is_the_template() {
             seen.push(p.uuid.clone());
             let d = same(&file(&p), &file(&model));
             assert!(d.is_empty(), "{from}: {}", d.join("\n"));
-            assert_eq!(p.queue, model.queue, "{from}: jobs");
+            // (who made the project has a part in all that is in it: `by_ai`)
+            let jobs = |q: &[RenderJob]| q.iter().map(|j| RenderJob { by_ai: Default::default(), ..j.clone() }).collect::<Vec<_>>();
+            assert_eq!(jobs(&p.queue), jobs(&model.queue), "{from}: jobs");
             // nothing is left to undo, and nothing of it is bound to the template
             assert!(!k.app.engine.doc.undo());
         }

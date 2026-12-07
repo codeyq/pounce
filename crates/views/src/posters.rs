@@ -38,7 +38,7 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
     let doc = &s.app.engine.doc;
     let p = s.f.p.clone();
     let q = s.seq().filter(|q| q.duration() > Time::ZERO).cloned();
-    let (Some(q), true) = (q, s.open && of == doc.opened() && !p.path.is_empty()) else {
+    let (Some(q), true) = (q, s.open && of == doc.opened() && !p.path.is_empty() && p.sealed.is_none()) else {
         (s.win.posters.due, s.win.posters.asked) = (None, None);
         return;
     };

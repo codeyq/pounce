@@ -1,4 +1,5 @@
 //! Implementation behind the contract in lib.rs.
+mod adapted;
 mod animated;
 mod as_light;
 mod audio;
@@ -74,6 +75,9 @@ use track::FileId;
 pub fn probe_as(p: &Path, d: &Decode) -> Result<MediaInfo> {
     // from now on it is known when the file is touched
     let _ = ident::stamp(p);
+    if let Some(a) = crate::adapters::of(p) {
+        return adapted::probe(&*a, p);
+    }
     if stills::is_image(p) {
         return stills::probe(p, d).with_context(|| format!("importing {}", p.display()));
     }
@@ -83,7 +87,12 @@ pub fn probe_as(p: &Path, d: &Decode) -> Result<MediaInfo> {
             return Ok(m);
         }
     }
-    source::info(p).or_else(|e| audio::probe(p).map_err(|_| e))
+    let empty = |e| match crate::adapters::slot_of(p) {
+        // (it is there, and nothing here knows it)
+        Some(s) if p.is_file() => anyhow!(MediaError::new(Fault::Decoder, s.missing(file_name(&p.to_string_lossy())))),
+        _ => e,
+    };
+    source::info(p).or_else(|e| audio::probe(p).map_err(|_| e)).map_err(empty)
 }
 pub fn pictures_of(p: &Path, d: &Decode) -> Result<Vec<std::path::PathBuf>> {
     if !stills::is_image(p) {
@@ -112,6 +121,8 @@ struct Registry {
     stills: Slots<stills::Stills>,
     /// Movies that are decoded picture by picture, without the system.
     intra: Slots<stills::Stills>,
+    /// The same by a decoder that somebody added.
+    adapted: Slots<stills::Stills>,
     /// Stable cache ids: a source reopened while its file is unchanged finds its frames again.
     ids: HashMap<VideoKey, u32>,
 }
@@ -151,6 +162,12 @@ fn open_movie(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<movie::Mov
     }
 }
 pub fn open_video(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<dyn VideoSource>> {
+    if let Some(a) = crate::adapters::of(path) {
+        ensure!(stream == 0, "{} has no video stream {stream}", path.display());
+        let file = FileId::of(path)?;
+        let key = VideoKey { file: file.clone(), stream, opts: OpenOptions::default() };
+        return Ok(shared(|r| &mut r.adapted, key, |id| Ok(stills::Stills::of(id, Box::new(adapted::Adapted::open(a, path, file)?))))?);
+    }
     if stills::is_image(path) {
         return open_stills(path, stream, o);
     }

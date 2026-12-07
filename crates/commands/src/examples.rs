@@ -11,6 +11,67 @@ pub const NOT_RUN: &[(&str, &str)] = &[
     ("render_in_place", "the encoder"), ("transcribe", "a recogniser"), ("media_search", "an index of footage"), ("motion_track", "footage that moves"), ("stabilize", "footage that moves"), ("lens", "footage with long lines"), ("mask", "footage that moves"),
     ("media_text", "a movie with subtitles"), ("assistants", "programs of this Mac"), ("audio_units", "plug-ins of this Mac"), ("openfx", "plug-ins of this Mac"), ("media_release", "a volume"), ("privacy", "footage with people"), ("variant", "footage that moves"), ("audio_monitor", "a sound device"),
 ];
+/// Operations that open a microphone, a camera, the screen, a loudspeaker or another device of this Mac, look for one or ask the person for one ("" = all of a
+/// tool). **No test calls them in passing, not even to see them refused**: a test that walks over the operations of the tools takes them from `walk`, or asks
+/// `walkable` or `opens` (`every_walk_leaves_devices_alone`). (Beside it nothing that Cargo starts is given a device: `pn_base::person::devices`.)
+pub const OPENS: &[(&str, &[&str])] = &[
+    ("audio_record", &[""]),
+    ("capture", &[""]),
+    ("device", &[""]),
+    ("audio_monitor", &["signal", "set"]),
+    ("transcribe", &[""]),
+    ("audio_process", &["tts"]),
+    ("sound_library", &["audition", "stop"]),
+];
+/// Operations that play or wait, are the hand of a person in the window, run what somebody wrote, or reach other programs, plug-ins and disks of this Mac: nothing
+/// for a walk either.
+pub const WAITS: &[(&str, &[&str])] = &[
+    ("playback", &[""]),
+    ("transcript", &[""]),
+    ("ui_control", &[""]),
+    ("ui_snapshot", &[""]),
+    ("collab", &["follow"]),
+    ("job", &[""]),
+    ("assistants", &[""]),
+    // (it starts the Claude Code of the person, on their plan)
+    ("chat", &[""]),
+    ("audio_units", &[""]),
+    ("openfx", &[""]),
+    ("media_release", &[""]),
+    ("hook", &["test"]),
+    ("script", &["run", "intent"]),
+    ("macro", &["run"]),
+    ("recipe", &["run", "start", "next"]),
+];
+/// A call opens a device of this Mac (`OPENS`), whatever it is wrapped in.
+pub fn opens(tool: &str, args: &Value) -> bool {
+    within(OPENS, tool, args)
+}
+fn within(list: &[(&str, &[&str])], tool: &str, args: &Value) -> bool {
+    let op = args["op"].as_str().unwrap_or("");
+    match tool {
+        "batch" => args["ops"].as_array().into_iter().flatten().any(|o| within(list, o["tool"].as_str().unwrap_or(""), &o["args"])),
+        // (a command of the interface can be any of them)
+        "command_run" => args["id"].as_str().is_some_and(|i| crate::find(i).is_none() || within(list, i, &args["args"])),
+        _ => list.iter().any(|(t, ops)| *t == tool && ops.iter().any(|o| o.is_empty() || *o == op)),
+    }
+}
+/// A test that walks over operations may call this one.
+pub fn walkable(tool: &str, args: &Value) -> bool {
+    !opens(tool, args) && !within(WAITS, tool, args) && !["discover", "wait", "listen"].contains(&args["op"].as_str().unwrap_or(""))
+}
+/// Every example, and every operation of every tool, that a test may call in passing.
+pub fn walk() -> Vec<(String, Value)> {
+    let mut all: Vec<(String, Value)> = EXAMPLES.iter().filter_map(|(t, a)| Some((t.to_string(), serde_json::from_str(a).ok()?))).collect();
+    for t in crate::tools::all() {
+        all.extend(t.ops.iter().map(|o| (t.name.to_string(), json!({"op": o}))));
+        if t.ops.is_empty() {
+            all.push((t.name.to_string(), json!({})))
+        }
+    }
+    all.retain(|(t, a)| walkable(t, a));
+    all
+}
 /// (tool, arguments)
 pub const EXAMPLES: &[(&str, &str)] = &[
     ("app_info", r#"{"topic": "time"}"#),
@@ -164,6 +225,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("project_manager", r#"{"op": "library_list"}"#),
     ("project_template", r#"{"op": "list"}"#),
     ("assistants", r#"{"op": "list"}"#),
+    ("chat", r#"{"op": "state"}"#),
     ("device", r#"{"op": "list"}"#),
     ("hook", r#"{"op": "list"}"#),
     ("script", r#"{"op": "examples"}"#),
@@ -199,5 +261,39 @@ pub fn of_schema(kind: &str, domain: &str, s: &'static ParamSchema) -> Value {
         "transition" => json!({"tool": "transition", "args": {"op": "set", "clips": ["clip:14"], "edge": "head", "type": s.id, "dur": "8f", "values": values}}),
         "generator" if s.id != "shape" && !s.id.starts_with("callout.") => json!({"tool": "place", "args": {"source": {"kind": "generator", "generator": s.id, "duration": "2s"}, "mode": "append"}}),
         _ => json!({"tool": "generator", "args": {"op": "add", "type": s.id, "at": "1s", "dur": "2s", "track": "V2", "values": values}}),
+    }
+}
+
+#[cfg(test)]
+mod walks {
+    use super::*;
+    /// The list names what there is; whatever the person's word to listen or to look is needed for is on it; and every test that walks over the operations of the
+    /// tools asks it.
+    #[test]
+    fn every_walk_leaves_devices_alone() {
+        for (t, ops) in OPENS.iter().chain(WAITS) {
+            let d = crate::find(t).unwrap_or_else(|| panic!("{t}: there is no such tool"));
+            ops.iter().filter(|o| !o.is_empty()).for_each(|o| assert!(d.ops.contains(o), "{t} has no {o}"));
+        }
+        for t in ["audio_record", "capture", "device"] {
+            assert!(crate::find(t).unwrap().ops.iter().all(|o| !walkable(t, &json!({"op": o}))), "{t}");
+        }
+        assert!(!walkable("batch", &json!({"ops": [{"tool": "audio_record", "args": {"op": "start"}}]})) && !walkable("command_run", &json!({"id": "capture", "args": {"op": "record"}})) && !walkable("command_run", &json!({"id": "audio.record"})));
+        let all = walk();
+        assert!(all.len() > 300 && all.iter().all(|(t, a)| walkable(t, a)), "{}", all.len());
+        // (they look at the tools, and call what they name themselves)
+        const LOOK: &[&str] = &["b_doors", "b_replay_places", "b_faults", "b_mend39", "b_mend52", "b_mend57", "b_mend61_made", "b_one", "b_outside", "b_scripts", "group_graphs", "introspect", "judge42b_one", "judged6", "media_faults", "members", "nothing_there"];
+        let mut bad = vec![];
+        for c in ["commands", "views", "mcp", "pounce"] {
+            let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(c).join("tests");
+            for f in std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| f.extension().is_some_and(|x| x == "rs")) {
+                let text = std::fs::read_to_string(&f).unwrap_or_default();
+                let name = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                if text.contains("tools::all()") && !["examples::walk", "examples::opens"].iter().any(|w| text.contains(w)) && !LOOK.contains(&name.as_str()) {
+                    bad.push(f.display().to_string())
+                }
+            }
+        }
+        assert!(bad.is_empty(), "they walk over the operations of the tools and do not ask examples::walkable or opens (or take examples::walk), so that they call what opens a microphone, a camera, the screen or a device:\n{}", bad.join("\n"));
     }
 }

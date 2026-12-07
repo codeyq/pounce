@@ -22,7 +22,9 @@ fn run(a: &App, tool: &str, v: Value) -> std::result::Result<Value, String> {
 }
 /// The tools with their full schema; a call of one that is rehearsed where that is possible, so that a fault in the test does nothing.
 fn tools() -> Vec<(&'static str, Vec<&'static str>, Value)> {
-    pn_commands::tools::all().iter().map(|t| (t.name, t.ops.to_vec(), t.input_schema())).collect()
+    // (what opens a device is not called, not even to see it refused)
+    let ops = |t: &pn_commands::ToolDef| t.ops.iter().copied().filter(|o| !pn_commands::examples::opens(t.name, &json!({"op": o}))).collect::<Vec<_>>();
+    pn_commands::tools::all().iter().filter(|t| if t.ops.is_empty() { !pn_commands::examples::opens(t.name, &json!({})) } else { !ops(t).is_empty() }).map(|t| (t.name, ops(t), t.input_schema())).collect()
 }
 fn call(ops: &[&str], more: Value) -> Value {
     let mut m = Map::new();
@@ -86,6 +88,10 @@ fn a_wrong_value_is_answered_with_what_is_expected() {
                         let lacks: Vec<&String> = words.iter().filter(|w| !e.contains(w.as_str())).collect();
                         // (one of several is what it is one of; what is missing besides may be said first)
                         if e.contains("none were given") {
+                            continue;
+                        }
+                        // (what only an operation takes that opens a device, and so is not called; and the assistant, which is the person's alone)
+                        if e.contains("does not take") && pn_commands::find(tool).is_some_and(|t| t.ops.len() > ops.len()) || tool == "chat" && e.contains("the person's alone") {
                             continue;
                         }
                         if !e.contains(k.trim_end_matches('s')) || !lacks.is_empty() {

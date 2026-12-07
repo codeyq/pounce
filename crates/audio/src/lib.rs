@@ -39,6 +39,7 @@ pub mod sound_field;
 mod stretch;
 pub mod strip;
 mod voice;
+pub mod wide;
 
 pub use meter::{BusMeter, MeterFrame, TrackMeter};
 pub use mixer::{Mixer, RenderOpts};

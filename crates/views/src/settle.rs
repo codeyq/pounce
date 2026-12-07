@@ -42,6 +42,7 @@ pub const STRINGS: &[Entry] = &[
     ("settle.gone", "No picture, {n} frames", "没有画面，{n} 帧"),
     ("settle.linked", "{n} clips have another recording", "{n} 个片段换了素材"),
     ("reason.one_timeline", "There is no other timeline", "没有其他时间线"),
+    ("reason.no_dolby", "The timeline has no Dolby Vision metadata", "时间线没有杜比视界元数据"),
     ("reason.no_sound_heard", "The timeline has no sound that is heard", "时间线没有可听到的声音"),
     ("reason.nothing_chosen", "Choose rows first", "请先选择行"),
 ];

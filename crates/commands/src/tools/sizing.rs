@@ -55,8 +55,13 @@ static WRITING: Mutex<()> = Mutex::new(());
 fn keep<R>(f: impl FnOnce(&mut Vec<SizingPreset>) -> Result<R>) -> Result<R> {
     let _one = WRITING.lock();
     let mut v = own()?;
+    let before = v.clone();
     let r = f(&mut v)?;
     write_atomic(&file(), serde_json::to_string_pretty(&v)?.as_bytes())?;
+    // whoever keeps a preset has made it (`makers`)
+    for x in v.iter().filter(|x| !before.contains(x)) {
+        crate::makers::library_kept("SizingPresets.json", &crate::makers::entry(x), &[])
+    }
     Ok(r)
 }
 fn delivered() -> Vec<SizingPreset> {
@@ -130,6 +135,10 @@ pub fn presets() -> Vec<SizingPreset> {
 fn called(name: &str) -> Result<SizingPreset> {
     let all: Vec<SizingPreset> = own()?.into_iter().chain(delivered()).collect();
     let is = |p: &&SizingPreset| sys::same_name(&p.name, name) || p.delivered == Some(name);
+    // (what is made of a preset of the library is also of the agents who made it)
+    if let Some(p) = all.iter().find(is).filter(|p| p.delivered.is_none()) {
+        crate::makers::library_used("SizingPresets.json", &crate::makers::entry(p))
+    }
     all.iter().find(is).cloned().with_context(|| format!("there is no sizing preset '{name}'. Presets: {}", all.iter().map(|p| p.name.clone()).collect::<Vec<_>>().join(", ")))
 }
 /// The objects that a call means, with the place.

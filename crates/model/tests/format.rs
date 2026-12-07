@@ -75,14 +75,14 @@ fn earlier_files_open_and_settle() {
     assert!(n >= 2, "{n} fixtures");
 }
 /// Every field has the minor version that it came with: what the types have and the published version before had not stands in the row of that version in
-/// the table of earlier forms. (`fields-1.7.txt`: `foreign::field_names` of the version that wrote 1.7.)
+/// the table of earlier forms. (`fields-1.8.txt`: `foreign::field_names` of the version that wrote 1.8.)
 #[test]
 fn every_new_field_has_its_version() {
     let doc = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/PROJECT_FORMAT.md")).unwrap();
     let now = pn_model::foreign::field_names();
     let list = |v: &str| std::fs::read_to_string(Path::new(DIR).join(format!("fields-{v}.txt"))).unwrap();
     // what the version after it had, or what there is now
-    for (v, after) in [("1.6", Some("1.7")), ("1.7", None)] {
+    for (v, after) in [("1.6", Some("1.7")), ("1.7", Some("1.8")), ("1.8", None)] {
         let row = doc.lines().find(|l| l.starts_with(&format!("| {v} |"))).unwrap_or_else(|| panic!("a row of {v}"));
         let said: std::collections::BTreeSet<&str> = row.split('|').nth(2).unwrap().split('`').skip(1).step_by(2).collect();
         let (before, then) = (list(v), after.map(list));
@@ -93,7 +93,7 @@ fn every_new_field_has_its_version() {
         let none: Vec<&&str> = said.iter().filter(|n| !now.contains(*n)).collect();
         assert!(none.is_empty(), "fields that are not there: {none:?}");
     }
-    assert_eq!(pn_model::FORMAT_MINOR, 8, "a list and a row of the version that was published");
+    assert_eq!(pn_model::FORMAT_MINOR, 9, "a list and a row of the version that was published");
 }
 #[test]
 #[ignore = "writes the names of the fields that there are: FIELDS=file"]
@@ -165,4 +165,38 @@ fn sound_fields_of_before_are_named() {
     std::sync::Arc::make_mut(&mut t.clips[0]).stream = 1;
     let n = said(&p, 3);
     assert!(n.len() == 1 && n[0].starts_with("2 recording(s)"), "{n:?}");
+}
+/// Files before minor version 9 had masks of skin, hair, clothes and parts of faces that are found otherwise now: the media that have any, by a grade, another version of it or their group,
+/// are named once, when the file is opened, until it is saved. Other masks are none of them.
+#[test]
+fn masks_of_people_of_before_are_named() {
+    use pn_model::*;
+    use std::sync::Arc;
+    let mut p = Project::default();
+    let media: Vec<_> = ["hair.jpg", "lips.jpg", "set.jpg", "sky.jpg", "plain.jpg"].iter().map(|n| p.add_media(MediaItem { name: (*n).into(), path: format!("/nowhere/{n}"), offline: true, ..Default::default() })).collect();
+    let mut grade = |of: OutlineOf| {
+        let (id, w) = (p.new_id(), p.new_id());
+        let window = Window { id: w, kind: WindowType::Matte, outline: Some(Outline { of, ..Default::default() }), ..Default::default() };
+        Arc::new(Grade { nodes: vec![Node { id, inputs: vec![0], windows: vec![window], ..Default::default() }], output: id, ..Default::default() })
+    };
+    let (hair, lips, skin, sky) = (grade(OutlineOf::Hair), grade(OutlineOf::Lips), grade(OutlineOf::Skin), grade(OutlineOf::Sky));
+    let group = p.new_id();
+    p.groups.push(GradeGroup { id: group, name: "Set".into(), post: Some(skin), ..Default::default() });
+    let mut clips: Vec<Clip> = media.iter().enumerate().map(|(i, m)| Clip { id: p.new_id(), media: *m, start: pn_base::Time::SECOND * i as i64, dur: pn_base::Time::SECOND, ..Default::default() }).collect();
+    clips[0].grade = Some(hair);
+    clips[1].versions = vec![lips];
+    clips[2].group = group;
+    clips[3].grade = Some(sky);
+    let id = p.new_id();
+    p.add_sequence(Sequence { video: vec![Arc::new(Track { id, kind: TrackKind::Video, clips: clips.into_iter().map(Arc::new).collect(), ..Default::default() })], ..Default::default() });
+    let said = |minor: u32| {
+        let mut v: serde_json::Value = serde_json::from_str(&project_bytes(&p, None).unwrap()).unwrap();
+        v["minor"] = serde_json::json!(minor);
+        let q = project_from_str(&v.to_string(), None).unwrap();
+        q.foreign.notes.iter().filter(|n| n.contains("masks of skin")).cloned().collect::<Vec<_>>()
+    };
+    assert!(said(9).is_empty(), "a file of now");
+    let n = said(8);
+    let names = media[..3].iter().map(|m| format!("media:{m}")).collect::<Vec<_>>().join(", ");
+    assert!(n.len() == 1 && n[0].starts_with("3 media have masks of skin") && n[0].ends_with(&format!(": {names}")), "{n:?}")
 }

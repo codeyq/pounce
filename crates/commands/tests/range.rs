@@ -193,6 +193,7 @@ fn reaches(i: Ids) -> Vec<Reach> {
     ]);
     never!("media.measured", "what is measured of a sound is measured by the program (`keyframe op=measure`)");
     never!("media.seen", "what is seen in pictures is found by the program (`media_analyze op=ocr`, `op=objects`)");
+    never!("media.eye", "a pair whose right recording is removed is parted (`media_set op=remove`)");
     never!("project.scores", "a MIDI file is read into notes that can be (`score::Score::read`)");
     reach!("project.writing", in [
         ("title", json!({"op": "words", "words": ["Pouncey", "pouncey"]})),

@@ -411,12 +411,20 @@ pub fn maps(pictures: &[Picture]) -> Result<Vec<Mask>> {
     }
     Ok(f.settled(0, pictures.len() as i64 - 1))
 }
+/// How much larger than the box that the system finds for a face the box is in which its points are looked for. In the box as found every point is put
+/// inside it, and that box is not steady: of the same face it is a fifth larger or smaller with a little more or less light, or the colours of a display (a
+/// face of the rendered people of the tests, eyes 71 px apart: 131 to 170 px; tests/faces_of_a_clip.rs). Where it is small for the face the points fall
+/// together (eyes 23 px apart, its contour 57 px wide instead of 162). In a box half as large again they do not: of 128 rendered faces (four people, four
+/// sizes, turned and not, four lights) the eyes of 27 came out less than 0.8 of the rendered distance in the box as found, of 1 (a turned head) in this one.
+const ROOM: f32 = 1.5;
 /// The points of the faces of one picture, the largest first.
 pub(crate) fn look(p: &Picture) -> Result<Vec<Vec<[f32; 2]>>> {
-    let mut v: Vec<(f32, Vec<[f32; 2]>)> = apple::faces(p, true, false)?
+    let found: Vec<Face> = apple::faces(p, false, false)?.into_iter().filter(|f| f.confidence > 0.4 && f.bounds.h * p.h as f32 > 40.0).collect();
+    let roomy: Vec<Face> = found.iter().map(|f| Face { bounds: f.bounds.scaled(ROOM), ..f.clone() }).collect();
+    let mut v: Vec<(f32, Vec<[f32; 2]>)> = found
         .iter()
-        .filter(|f: &&Face| f.confidence > 0.4 && f.bounds.h * p.h as f32 > 40.0)
-        .filter_map(|f| Some((f.bounds.h, arranged(f.landmarks.as_ref()?, p.w as f32 / p.h.max(1) as f32)?)))
+        .zip(apple::landmarks_in(p, &roomy)?)
+        .filter_map(|(f, l)| Some((f.bounds.h, arranged(l.as_ref()?, p.w as f32 / p.h.max(1) as f32)?)))
         .collect();
     v.sort_by(|a, b| b.0.total_cmp(&a.0));
     Ok(v.into_iter().take(FACES * 2).map(|x| x.1).collect())

@@ -288,6 +288,12 @@ impl Viewer {
             self.hidden_timecode(ui, s, area);
         });
     }
+    /// All windows are drawn. Where none of them shows the timeline, those who see it elsewhere (SRT) have it drawn for themselves.
+    pub fn drawn(&self, ui: &Ui, s: &Session) {
+        if !self.sides[Axis::Timeline as usize].asked_in(ui.frame_no()) {
+            s.playback().left_window()
+        }
+    }
     /// The picture alone, fitted on black (another window): nothing over it, no false colours. It shows the frame that the viewer shows and
     /// asks for enough pixels for all of them; where the viewer is not on the page it does the asking.
     /// `light`: the display has more than SDR white to give. `video`: the display gets video levels, black around the picture too, and no light above white.

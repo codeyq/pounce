@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.6.0 (preview) — 2026-12-07
+
+- New: an assistant at the side of the window. Say what you want; it works in your project, and you fine-tune the result or undo the whole run. It runs through Claude Code on your Mac, with your own Claude plan. 新增：窗口侧边的 AI 助手。说出你要什么，它直接在项目里动手，你可以接着微调，也可以整轮撤销。它通过你 Mac 上的 Claude Code 运行，用你自己的 Claude 订阅。
+- New: replay of what an AI did, step by step: where it is pressed, what changed, and how to do it by hand. 新增：一步一步回放 AI 做了什么：点哪里、改了什么、手动怎么做。
+- New: import of JianYing and CapCut drafts, unless they are encrypted; text to speech with the voices of macOS; OGraf (HTML) graphics; immersive sound beds up to 22.2 (ADM). Pounce asks for speech recognition when it needs it, and says why a transcript is empty. 新增：可导入剪映和 CapCut 草稿（加密的除外）；用 macOS 的声音朗读文字；OGraf（HTML）图形；最多 22.2 声道的沉浸声声床（ADM）。需要语音识别时会直接询问，转写没有结果时会说明原因。
+- Changed: masks of skin, hair and clothes are more accurate, and can look different in older projects where they have to be made again; Remove for photos is better with sky and large areas; exporting a film needs far less memory. Fixed: packing a project made by somebody else could take other files of your Mac along (please update); copying untouched parts into a delivery, and undo after an agent's edits. 变更：皮肤、头发和衣服的蒙版更准，旧项目里需要重新计算的蒙版看起来可能不同；照片的“移除”对大面积和天空效果更好；导出影片占用的内存大幅减少。修正：打包别人做的项目时，可能会带走你 Mac 上的其他文件（请更新）；成片中直通未改动的画面，以及 AI 编辑之后的撤销。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.5.0 (preview) — 2026-12-06
 
 - New for photos: masks of skin, hair, clothes and sky; edits, looks and menus act on all chosen photos; photos shot into a watched folder come into the album; photos, albums and edits come in from Lightroom catalogues; a photo in a film follows its edit; HDR, lens blur, and faster export of JPEG and TIFF. 照片新增：皮肤、头发、衣服和天空蒙版；调整、风格和菜单作用于所有选中的照片；拍进监视文件夹的照片自动进相册；可从 Lightroom 目录导入照片、相册和调整；放进影片的照片随调整更新；HDR、镜头虚化，JPEG 和 TIFF 导出更快。

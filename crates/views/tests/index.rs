@@ -223,7 +223,7 @@ fn a_subtitle_goes_to_what_is_said() {
     // the recording says them at 1.21 to 1.93 s and at 3.50 to 4.49 s
     let mut p = Project::clone(&r.s.app.engine.doc.snapshot());
     let t = |v: i64| Time::from_scale(v, 1000);
-    let w = |text: &str, a: i64, b: i64| Word { start: t(a), end: t(b), text: text.into(), confidence: 0.9, speaker: 0, edited: false };
+    let w = |text: &str, a: i64, b: i64| Word { start: t(a), end: t(b), text: text.into(), confidence: 0.9, speaker: 0, edited: false, estimated: false };
     let id = *p.media.keys().next().unwrap();
     let m = p.media_mut(id).unwrap();
     m.info.audio = vec![AudioStream { sample_rate: 48000, channels: 1, duration: R.from_frame(1000), ..Default::default() }];

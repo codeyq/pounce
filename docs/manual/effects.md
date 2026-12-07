@@ -28,7 +28,7 @@ Effects of sound are in [Audio](audio.md), transitions in [Editing in depth](edi
 | Distort | Lens distortion, corner pin, camera shake, warp (ripple, wave, pinch, twirl, fisheye, dent, vortex, ball), pin warp, curve warp |
 | Colour | Tint, colour space transform, LUT, gamut compress, split tone, monochrome, colour compression |
 | Matte and shape | Chroma key, luma key, shape mask, mask, matte tools, drop shadow, inner shadow, border, bevel and emboss, background fill, depth map, magnifier |
-| Restore | Deband, dehaze, noise reduction, flicker removal, beauty, clarity, chromatic correction, dust removal, dead pixels, patch, frame repair, object removal, face retouch |
+| Restore | Deband, dehaze, noise reduction, flicker removal, beauty, clarity, chromatic correction, dust removal, dead pixels, patch, frame repair, object removal, face retouch, face age |
 
 A composition of your own can be an effect too ([Compositions](compositions.md#templates)), and so can a plug-in (below).
 
@@ -57,6 +57,7 @@ The depth is a **guess from the pictures**: what moves more when the camera move
 - **Surface Graphic**: Follow a surface, then click its four corners. It is followed as a mesh that bends, through the whole clip. Drop a medium on the effect: it lies on the surface, hidden by what passes before it. Show Mesh shows how it lies. What is too even to be followed is refused.
 - **Sky Replacement**: Find the sky first; it is found on this Mac, also with clouds, at dusk and through an opening. Show Mask shows what was found. The new sky is made (colours, clouds) or a composition; the foreground takes its light. An outline that follows the picture takes the sky along.
 - **Face Retouch**: Find the faces first (with the recognition of macOS). Skin, forehead, cheeks, eyes, lips, teeth, and the shape of the face. Nothing beyond the face changes.
+- **Face Age**: how old each face looks, by a network for it that somebody gave you (Settings, Networks, Install a network…). Pounce has none of its own and downloads none; without one the effect is not added. Find the faces first. Each face (up to four; Face 1 is the largest) has its own slider, from −100 (younger) to 100 (older); Show Mask shows each face in a colour of its own. Nothing beyond the faces changes. Where it is first added to a clip, the window reminds you to change how real people look only with their consent; the content credentials of the film say that a model did it. Not tried with a real network of ages: none comes with Pounce.
 - **Relight**: up to three lights, as a picture or as a matte. The form of things is a **guess**: people and things from their outlines, the rest from the depth, which is guessed where the recording has none of its own. Press Guess the form first.
 
 ## Light

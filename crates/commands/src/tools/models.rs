@@ -26,11 +26,12 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         "use" => {
             let id = a.need("id")?;
-            let (own, f) = match nets::FOR.into_iter().find(|f| nets::own_id(*f) == id) {
+            let (own, f) = match nets::OWN.into_iter().find(|f| nets::own_id(*f) == id) {
                 Some(f) => (None, f),
                 None => {
                     let p = found(id)?;
                     let (f, m) = (p.is_for, p.manifest);
+                    ensure!(!matches!(f, For::Speech | For::Voice), "{id} is a voice: it is chosen where it speaks, audio_process op=tts or op=convert with voice={id}; a project has no voice of its own");
                     if let Some(why) = nets::unfit(&m.needs) {
                         bail!("{id} does not run here: {why}")
                     }
@@ -59,7 +60,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         "write" => {
             let id = a.need("id")?;
-            let (p, file) = match nets::FOR.into_iter().find(|f| nets::own_id(*f) == id) {
+            let (p, file) = match nets::OWN.into_iter().find(|f| nets::own_id(*f) == id) {
                 Some(f) => (nets::own(f), nets::own(f).write()?),
                 None => (found(id)?, nets::file_of(id)?),
             };
@@ -70,7 +71,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         "check" => {
             let one = a.str("id");
             let mut v: Vec<Value> = vec![];
-            for f in nets::FOR {
+            for f in nets::OWN {
                 if one.is_none_or(|i| i == nets::own_id(f)) {
                     let p = nets::own(f);
                     // (as it would be read from a file)
@@ -122,6 +123,13 @@ fn facts(app: &App, p: &Package, from: Option<&str>) -> Value {
     if let Some(w) = nets::unfit(&m.needs) {
         o["why"] = json!(w)
     }
+    // whose voice it is, and what is asked before it speaks
+    if let Some(who) = m.form.person.as_ref().filter(|_| matches!(p.is_for, For::Speech | For::Voice)) {
+        o["voice_of"] = json!(if who.trim().is_empty() { "nobody: a made voice" } else { who.trim() });
+        if !who.trim().is_empty() {
+            o["consent"] = json!(format!("{} is a real person: it speaks only where the project has a record that they agreed (audio_process op=consent)", who.trim()))
+        }
+    }
     if let Some(f) = from {
         o["from"] = json!(f)
     }
@@ -131,10 +139,13 @@ fn what(f: For) -> &'static str {
     match f {
         For::FilmNoise => "nr_net of a node (Neural NR)",
         For::Detail => "the effect detail_recovery, method=network",
+        For::FaceAge => "the effect face_age (apparent age of faces)",
+        For::Speech => "audio_process op=tts, voice=its id",
+        For::Voice => "audio_process op=convert, voice=its id",
     }
 }
 fn list(app: &App) -> Value {
-    let mut v: Vec<Value> = nets::FOR.into_iter().map(|f| facts(app, &nets::own(f), Some("comes with Pounce"))).collect();
+    let mut v: Vec<Value> = nets::OWN.into_iter().map(|f| facts(app, &nets::own(f), Some("comes with Pounce"))).collect();
     v.extend(nets::FIXED.iter().map(|f| json!({"id": f.id, "name": f.en, "name_zh": f.zh, "bytes": f.bytes, "sha256": f.sha256, "licence": "MIT with the Commons Clause", "by": "Pounce", "from": "comes with Pounce", "used": true, "runs_here": true, "replaceable": false})));
     for g in nets::given() {
         v.push(match &g.package {
@@ -148,6 +159,10 @@ fn list(app: &App) -> Value {
         .iter()
         .filter_map(|(f, n)| {
             let f = For::find(f)?;
+            if !f.has_own() {
+                let why = nets::given_for(f, &n.sha256).err()?;
+                return Some(json!({"id": n.id, "name": n.name, "for": f.id(), "sha256": n.sha256, "why": format!("{why:#}"), "instead": "nothing: what asks for it does nothing until it is there", "help": "model(op=install, path=its package), or model(op=use, id) with another one"}));
+            }
             let why = nets::get(f, Some(&n.sha256)).map_or_else(|e| Some(format!("{e:#}")), |c| c.instead)?;
             Some(json!({"id": n.id, "name": n.name, "for": f.id(), "sha256": n.sha256, "why": why, "instead": nets::own_id(f), "help": "model(op=install, path=its package), or model(op=use, id) with another one"}))
         })

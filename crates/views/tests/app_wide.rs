@@ -429,7 +429,7 @@ fn the_history_says_who_and_goes_there() {
     let p = row(&r, two).path;
     r.run(&format!("rclick {p}"));
     let menu = r.all(|n| n.role == Role::MenuItem);
-    assert_eq!(menu.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(), ["Go to this step", "Take back this step alone", "Copy address", "Command palette"]);
+    assert_eq!(menu.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(), ["Go to this step", "Take back this step alone", "Show how it is done", "Copy address", "Command palette"]);
     r.run("click popup/history.take_back");
     let names = |r: &Rig| r.sh.s.seq().unwrap().markers.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&r), ["one", "three"], "{:?}", r.toasts());

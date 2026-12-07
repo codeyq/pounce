@@ -116,8 +116,8 @@ pub use tracks::*;
 pub use trim::*;
 pub use trim_set::*;
 pub(crate) use arrange::content_goes_on;
-pub use primitives::{fresh_ids, fresh_where_taken, lives};
-pub(crate) use primitives::{after_cut, before_cut, fresh_fx, fresh_grade, trim_head, trim_tail};
+pub use primitives::{fresh_fx, fresh_ids, fresh_where_taken, lives};
+pub(crate) use primitives::{after_cut, before_cut, fresh_grade, trim_head, trim_tail};
 pub(crate) use source::{Src, nests};
 pub use transaction::settle_sequence;
 

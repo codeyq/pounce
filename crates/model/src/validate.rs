@@ -328,6 +328,7 @@ pub fn validate(p: &Project) -> Vec<String> {
         out.extend(crate::comp::comp_errors(c, p.next_id));
     }
     ids.extend(p.scores.iter().map(|s| (s.id, "score")));
+    ids.extend(p.consents.iter().map(|c| (c.id, "record of consent")));
     out.extend(score_errors(p));
     out.extend(crate::links::circles(p));
     out.extend(nesting_cycles(p).into_iter().map(|id| format!("timeline {id} contains itself")));
@@ -361,6 +362,7 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
         && same_ids(&a.groups, &b.groups, |g| g.id)
         && same_ids(&a.stills, &b.stills, |s| s.id)
         && same_ids(&a.queue, &b.queue, |j| j.id)
+        && same_ids(&a.consents, &b.consents, |c| c.id)
         && (a.media.same(&b.media) || a.media.keys().eq(b.media.keys()))
         && a.sequences.keys().eq(b.sequences.keys())
         && a.comps.len() == b.comps.len()
@@ -539,6 +541,7 @@ pub(crate) fn highest_id(p: &Project) -> Id {
     p.groups.iter().flat_map(|x| &x.fx).flat_map(|e| std::iter::once(e.id).chain(e.masks.iter().map(|m| m.id))).for_each(&mut see);
     p.queue.iter().for_each(|x| see(x.id));
     p.scores.iter().for_each(|x| see(x.id));
+    p.consents.iter().for_each(|x| see(x.id));
     for (k, c) in &p.comps {
         see(*k);
         c.visit(&mut |n| {
@@ -910,6 +913,8 @@ pub fn repair(p: &mut Project) {
         Arc::make_mut(&mut p.foreign).notes.push(format!("{}.{id}: its link was removed ({way})", o.address()));
     }
     repair_angles(p);
+    // (last: what else has the number keeps it, nothing names a record)
+    p.consents.iter_mut().for_each(|c| ids.claim(&mut c.id));
     p.next_id = ids.next;
     let all: Vec<Id> = p.sequences.keys().copied().collect();
     all.into_iter().for_each(|id| settle_sequence(p, id));

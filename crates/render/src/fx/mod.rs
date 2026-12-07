@@ -13,6 +13,7 @@ mod develop;
 mod distort;
 pub(crate) mod enlarge;
 mod face;
+mod face_age;
 mod fields;
 mod fill;
 mod flare;
@@ -21,6 +22,7 @@ pub(crate) mod first;
 mod fringe;
 pub(crate) mod flow;
 mod generators;
+mod html;
 pub(crate) mod key;
 mod light;
 mod motion;
@@ -83,6 +85,7 @@ pub(crate) fn warm() -> Result<()> {
         &distort::M,
         &enlarge::M,
         &face::M,
+        &face_age::M,
         &fields::M,
         fill::WARM,
         &film::M,
@@ -171,7 +174,7 @@ pub(crate) fn goes_by(f: &Effect, t: Time) -> Vec<Outline> {
     schemas::video_fx(&f.kind).map_or(vec![], |s| found_in(&f.kind, &P::new(s, &f.params, t)))
 }
 /// Effects that may go by something that is found.
-const FOUND: &[&str] = &["depth", "focus", "haze", "lens_blur", "sky", "face", "relight", "remove", "surface"];
+const FOUND: &[&str] = &["depth", "focus", "haze", "lens_blur", "sky", "face", "relight", "remove", "surface", "face_age"];
 pub(crate) fn found_in(kind: &str, p: &P) -> Vec<Outline> {
     use pn_vision::mask;
     let who = |i: i32| match i {
@@ -181,7 +184,7 @@ pub(crate) fn found_in(kind: &str, p: &P) -> Vec<Outline> {
     };
     match kind {
         "sky" => vec![mask::sky()],
-        "face" => vec![mask::faces()],
+        "face" | "face_age" => vec![mask::faces()],
         "remove" => who(p.i("what")).into_iter().collect(),
         "relight" => std::iter::once(mask::depth()).chain(who(if p.i("what") == 0 { 2 } else { p.i("what") })).collect(),
         "surface" => surface::followed(p).into_iter().collect(),
@@ -212,7 +215,7 @@ pub(crate) fn shows_mask(f: &Effect, t: Time) -> bool {
         "beauty" => P::new(s, &f.params, t).on("show_mask"),
         "depth" => P::new(s, &f.params, t).i("view") == 0,
         "relight" => P::new(s, &f.params, t).i("view") == 2,
-        "dust" | "dead_pixels" | "remove" | "sky" | "face" => P::new(s, &f.params, t).on("show_mask"),
+        "dust" | "dead_pixels" | "remove" | "sky" | "face" | "face_age" => P::new(s, &f.params, t).on("show_mask"),
         _ => false,
     }
 }
@@ -479,6 +482,10 @@ fn unlimited(
             return Ok(out);
         }
         return Ctx::new(cmd, env, l.local_t, space).pass(&UTIL, "ut_mix").ins(&[input, &out]).u(&[[mix, 0.0, 0.0, 0.0]]).like(input);
+    }
+    // (it mixes by itself: what is not of a face stays what it was, to the bit)
+    if f.kind == "face_age" {
+        return face_age::run(r, cmd, env, l, &p, input, space, info, mix.min(1.0));
     }
     if repair::KINDS.contains(&f.kind.as_str()) || matches!(f.kind.as_str(), "sky" | "face" | "relight" | "surface") {
         let out = match f.kind.as_str() {

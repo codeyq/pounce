@@ -12,11 +12,12 @@ export CFLAGS="${CFLAGS:-} -ffile-prefix-map=$HOME=~" CXXFLAGS="${CXXFLAGS:-} -f
 build() { CARGO_TARGET_DIR="$TARGET" cargo --config "build.rustflags=['--remap-path-prefix=$HOME=~']" build --profile "$PROFILE" "$@"; }
 build -p pounce
 build -p pn-audio --bin pounce-au-host --bin pounce-vst3-host
-build -p pn-media --bin pounce-ofx-host
+build -p pn-media --bin pounce-ofx-host --bin pounce-web
 tools/frameworks.sh "$TARGET/$DIR/pounce"
 tools/frameworks.sh "$TARGET/$DIR/pounce-au-host"
 tools/frameworks.sh "$TARGET/$DIR/pounce-vst3-host"
 tools/frameworks.sh "$TARGET/$DIR/pounce-ofx-host"
+tools/frameworks.sh "$TARGET/$DIR/pounce-web" tools/frameworks-web.txt
 APP="$OUT/Pounce.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -27,6 +28,8 @@ cp "$TARGET/$DIR/pounce-au-host" "$APP/Contents/MacOS/pounce-au-host"
 cp "$TARGET/$DIR/pounce-vst3-host" "$APP/Contents/MacOS/pounce-vst3-host"
 # hosts OpenFX plug-ins of other makers, one effect a process
 cp "$TARGET/$DIR/pounce-ofx-host" "$APP/Contents/MacOS/pounce-ofx-host"
+# draws HTML graphics and panels with WebKit: in the sandbox, without the network (the application itself names no web view)
+cp "$TARGET/$DIR/pounce-web" "$APP/Contents/MacOS/pounce-web"
 strip -S "$APP"/Contents/MacOS/*
 cp tools/Info.plist "$APP/Contents/Info.plist"
 cp tools/Pounce.sdef "$APP/Contents/Resources/Pounce.sdef"
@@ -42,6 +45,9 @@ SIGN=(--force --sign "${POUNCE_SIGN_ID:--}" --options runtime)
 codesign "${SIGN[@]}" --entitlements tools/AuHost.entitlements "$APP/Contents/MacOS/pounce-au-host"
 codesign "${SIGN[@]}" --entitlements tools/AuHost.entitlements "$APP/Contents/MacOS/pounce-vst3-host"
 codesign "${SIGN[@]}" --entitlements tools/AuHost.entitlements "$APP/Contents/MacOS/pounce-ofx-host"
+# the sandbox without network.client or network.server: WebKit's processes of its pages reach no network (crates/media/tests/b_web.rs). WebKit
+# starts them only for a process that may look up nsurlsessiond, which is the one exception; the helper has no code that uses it
+codesign "${SIGN[@]}" --entitlements tools/PounceWeb.entitlements "$APP/Contents/MacOS/pounce-web"
 EXT="$APP/Contents/Extensions/PounceIntents.appex"
 [ -d "$EXT" ] && codesign "${SIGN[@]}" --entitlements assets/intents/Intents.entitlements "$EXT"
 codesign "${SIGN[@]}" --entitlements tools/Pounce.entitlements "$APP"

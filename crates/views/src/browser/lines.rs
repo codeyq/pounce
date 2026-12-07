@@ -89,9 +89,9 @@ pub fn lines(ui: &mut Ui, key: &str, r: Rect, list: &[Line], row_h: f32, sel: &m
                     let n = count.to_string();
                     let w = ui.draw.text.width(&n, N10).ceil();
                     let nr = b.cut_r(w);
-                    ui.draw.text_in(nr, &n, N10, t.text_3, Align::Right);
+                    ui.draw.text_in(nr, &n, N10, t.promote_if(t.text_3, o.hovered), Align::Right);
                     b.cut_r(6.0);
-                    ui.draw.text_elided(b, text, T11.weight(600), t.text_2, Align::Left, Elide::End);
+                    ui.draw.text_elided(b, text, T11.weight(600), t.promote_if(t.text_2, o.hovered), Align::Left, Elide::End);
                     ui.node(id, key, c, Role::Button, text, |x| {
                         x.flag(Flags::EXPANDED, *open);
                     });

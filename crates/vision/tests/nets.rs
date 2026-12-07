@@ -58,7 +58,7 @@ fn it_is_said_what_a_mac_lacks() {
 /// Both networks that come with Pounce are whole, say who may use them, and make a picture another one.
 #[test]
 fn those_that_come_with_pounce_are_whole() {
-    for f in nets::FOR {
+    for f in nets::OWN {
         let p = nets::own(f);
         assert_eq!(Package::read(&p.write().unwrap()).unwrap(), p);
         assert!(p.numbers.iter().filter(|b| **b != 0).count() > p.numbers.len() / 2, "{} was never taught", f.id());

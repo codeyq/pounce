@@ -54,6 +54,7 @@ pub const STRINGS: &[Entry] = &[
     ("bar.jobs", "Background work", "后台任务"),
     ("bar.no_notices", "Nothing to report", "没有通知"),
     ("bar.no_jobs", "Nothing is running", "没有后台任务"),
+    ("bar.go_on", "Resume background work", "继续后台任务"),
     ("bar.memory", "Memory", "内存"),
     ("bar.on_disk", "On disk", "磁盘"),
     ("bar.hits", "Found in cache", "命中"),
@@ -274,7 +275,7 @@ impl Bars {
             let sc = chip_w(ui, true, if step >= 3 { "" } else { &res }, false);
             let ac = chip_w(ui, true, if step >= 1 { "" } else { &ag.text }, false);
             let right: f32 =
-                [pc, hc, rc, sc, ac].iter().filter(|x| **x > 0.0).map(|x| x + 4.0).sum::<f32>() + 3.0 * 28.0 + 2.0 * 4.0 + 12.0;
+                [pc, hc, rc, sc, ac].iter().filter(|x| **x > 0.0).map(|x| x + 4.0).sum::<f32>() + 4.0 * 28.0 + 3.0 * 4.0 + 12.0;
             let left = x0 - r.x + 28.0 + 4.0 + p + if several { 18.0 } else { 0.0 } + 10.0 + 4.0 + q + 8.0 + 10.0;
             ([p, q, pc, hc, rc, sc, ac], left + 24.0 + right)
         };
@@ -328,7 +329,7 @@ impl Bars {
             x -= 4.0;
             b
         };
-        let (bp, bl) = (put(28.0, 28.0), put(28.0, 28.0));
+        let (bp, bl, bc) = (put(28.0, 28.0), put(28.0, 28.0), put(28.0, 28.0));
         // no place for what cannot be used
         let bs = ui.cmds.reason("window.second").is_none().then(|| put(28.0, 28.0));
         let ab = put(ac, 22.0);
@@ -413,6 +414,7 @@ impl Bars {
             let o = IconButton::cmd("window.second").large().at(b).show(ui);
             crate::displays::menu(ui, s, &o);
         }
+        IconButton::cmd("panel.assistant").large().at(bc).show(ui);
         let o = IconButton::new("layout", Caption::keyed("panels", tr("bar.panels").text)).large().at(bl).show(ui);
         menus::panels_menu(s, ui, &o);
         IconButton::cmd("app.palette").large().at(bp).show(ui);
@@ -492,7 +494,7 @@ impl Bars {
         let extra = match o {
             Obj::Project => {
                 Menu::new()
-                    .cmds(&["project.settings", "project.save", "project.saveCopy", "project.revert", "project.versions", "project.archive", "project.seal"])
+                    .cmds(&["project.settings", "project.save", "project.saveCopy", "project.revert", "project.versions", "project.archive", "project.seal", "audio.consents"])
                     .cmds(&["ocio.config", "ocio.cg", "ocio.studio", "ocio.none"])
                     .sub(format!("{}##menu.shared", tr("menu.shared").text), Menu::new().cmds(&["project.merge", "project.share", "project.refresh"]))
                     .sep()
@@ -1255,6 +1257,15 @@ fn resolution_pop(s: &mut Session, ui: &mut Ui) {
 fn jobs_pop(s: &mut Session, ui: &mut Ui) {
     let t = ui.theme;
     title(ui, tr("bar.jobs").text);
+    // everything was paused: what it waits for is this
+    let all = s.app.engine.background.all_paused();
+    if all {
+        ui.row(22.0, |ui| {
+            if Button::new(Caption::keyed("go_on", tr("bar.go_on").text)).show(ui).clicked {
+                s.run(ui, "tasks", json!({"op": "resume", "all": true}));
+            }
+        });
+    }
     let tasks = s.tasks.list();
     let renders = s.app.engine.exporter.list();
     let work = crate::kept::work(s);
@@ -1313,7 +1324,7 @@ fn jobs_pop(s: &mut Session, ui: &mut Ui) {
             // pressing the line pauses it or lets it go on
             if o.0 && i.can_pause {
                 let op = if i.why == Some(pn_engine::background::Why::Paused) { "resume" } else { "pause" };
-                s.run(ui, "tasks", json!({"op": op, "id": i.id}));
+                s.run(ui, "tasks", if all { json!({"op": "resume", "all": true}) } else { json!({"op": op, "id": i.id}) });
             }
             if o.1 {
                 if i.state.live() && i.can_cancel {

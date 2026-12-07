@@ -291,20 +291,14 @@ fn edl(app: &App, a: &Args, p: &Project, s: &Sequence) -> Result<Value> {
         let (rate, start) = (s.rate, s.start_tc);
         let mut info = MediaInfo { duration: dur, start_tc: Some(rate.to_frame_round(start)), tc_rate: Some(rate), drop_frame: s.drop_frame, reel, ..Default::default() };
         info.video.push(VideoStream { rate, width: s.width, height: s.height, frames: s.frame_count(), duration: dur, ..Default::default() });
-        for t in t.tracks_mut() {
-            let t = Arc::make_mut(t);
-            // the master is one picture: the uppermost cuts count
-            for c in &mut t.clips {
-                let c = Arc::make_mut(c);
-                *c = Clip { id: c.id, kind: ClipKind::Media, name: c.name.clone(), start: c.start, dur: c.dur, src_in: c.start, note: c.note.clone(), ..Default::default() };
-            }
-        }
+        // the master is one picture, cut as it is seen
+        let cut = |(a, b, c): (Time, Time, ClipRef)| Clip { id: c.id, kind: ClipKind::Media, name: c.name.clone(), start: a, dur: b - a, src_in: a, note: c.note.clone(), ..Default::default() };
+        let clips: Vec<ClipRef> = pn_model::cut_pace::master(s).into_iter().map(|x| Arc::new(cut(x))).collect();
+        n = clips.len();
+        ensure!(n > 0, "{} has no picture", s.name);
         t.audio.clear();
         t.subs.clear();
-        let flat = flatten(&t.video);
-        n = flat.clips.len();
-        ensure!(n > 0, "{} has no picture", s.name);
-        t.video = vec![Arc::new(flat)];
+        t.video = vec![Arc::new(Track { id: s.video.first().map_or(1, |t| t.id), clips, ..Default::default() })];
         let id = q.add_media(MediaItem { name: "MASTER".into(), info, ..Default::default() });
         for c in &mut Arc::make_mut(&mut q.seq_mut(s.id)?.video[0]).clips {
             Arc::make_mut(c).media = id;
@@ -322,19 +316,4 @@ fn edl(app: &App, a: &Args, p: &Project, s: &Sequence) -> Result<Value> {
         crate::files::put(app, a, to, b)?;
     }
     Ok(json!({"files": made, "events": n, "notes": notes.iter().map(|n| n.to_string()).collect::<Vec<_>>()}))
-}
-/// The cut as it is seen: what lies above wins.
-fn flatten(tracks: &[TrackRef]) -> Track {
-    let mut cuts: Vec<Time> = tracks.iter().flat_map(|t| &t.clips).flat_map(|c| [c.start, c.end()]).collect();
-    cuts.sort();
-    cuts.dedup();
-    let mut out: Vec<Clip> = vec![];
-    for w in cuts.windows(2) {
-        let Some(c) = tracks.iter().rev().filter(|t| !t.muted).find_map(|t| t.at(w[0]).map(|x| x.1.clone())) else { continue };
-        match out.last_mut().filter(|l| l.id == c.id && l.end() == w[0]) {
-            Some(l) => l.dur = w[1] - l.start,
-            None => out.push(Clip { start: w[0], dur: w[1] - w[0], src_in: w[0], ..Clip::clone(&c) }),
-        }
-    }
-    Track { id: tracks.first().map_or(1, |t| t.id), clips: out.into_iter().map(Arc::new).collect(), ..Default::default() }
 }

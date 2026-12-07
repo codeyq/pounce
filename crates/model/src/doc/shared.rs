@@ -619,8 +619,13 @@ impl Document {
         }
         let text = String::from_utf8(bytes).ok().with_context(|| format!("{} is damaged", path.display()))?;
         let theirs = serialize::project_of(&text, &path)?;
-        ensure!(theirs.foreign.repairs().is_empty(), "{} is damaged: it is not brought in, and nothing was written. project(op=versions) shows what it was before", path.display());
-        let r = self.bring_in(s, theirs, text, disk, base, None, decide)?;
+        ensure!(theirs.foreign.damage().is_empty(), "{} is damaged: it is not brought in, and nothing was written. project(op=versions) shows what it was before", path.display());
+        // (what a version before 8 did there, and how it is put right, is said: a pair whose right recording it removed is parted)
+        let older = older_of(&theirs);
+        let mut r = self.bring_in(s, theirs, text, disk, base, None, decide)?;
+        if r.changed && r.open.is_empty() {
+            r.mended.extend(older)
+        }
         if last && r.open.is_empty() {
             s.known.lock().0 = Some(hash)
         }
@@ -661,8 +666,12 @@ impl Document {
         }
         let text = String::from_utf8(bytes).ok().with_context(damaged)?;
         let theirs = serialize::project_of(&text, &path)?;
-        ensure!(theirs.foreign.repairs().is_empty(), "{}", damaged());
+        ensure!(theirs.foreign.damage().is_empty(), "{}", damaged());
+        let older = older_of(&theirs);
         let mut r = self.bring_in(s, theirs, text, disk, None, Some(&l), decide)?;
+        if r.open.is_empty() {
+            r.mended.extend(older)
+        }
         if r.open.is_empty() {
             s.known.lock().1 = Some(hash)
         }
@@ -866,6 +875,10 @@ impl Document {
         }
         Ok(Some(turn))
     }
+}
+/// What was put right in a film that a version before 8 did there by what it may do (`Foreign::damage` leaves it out).
+fn older_of(p: &Project) -> Vec<String> {
+    p.foreign.repairs()[p.foreign.damage().len()..].to_vec()
 }
 /// What a project says of one object.
 fn object_of(p: &Project, object: &str) -> serde_json::Value {

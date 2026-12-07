@@ -27,6 +27,7 @@ mod comp_own;
 pub(crate) mod comp_space;
 mod compare;
 mod curves;
+mod dolby;
 mod dynamic_hdr;
 mod conform;
 mod conform_more;
@@ -45,6 +46,7 @@ pub(crate) mod graphics;
 mod title_data;
 mod title_slots;
 mod title_templates;
+mod ograf;
 pub(crate) mod everyday;
 /// Ready-made speed ramps: (part of the source, speed) of each.
 pub use everyday::retime::PRESETS as RAMPS;
@@ -91,6 +93,8 @@ mod layers;
 mod light;
 mod models;
 pub use models::ENDING as NETWORK_PACKAGE;
+mod face_age;
+pub use face_age::NOTICE as FACE_AGE_NOTICE;
 mod screen;
 pub mod script;
 pub(crate) mod found;
@@ -147,6 +151,7 @@ mod adr;
 mod foley;
 mod adm;
 mod field_mix;
+mod voices;
 mod separate;
 mod ltc;
 mod soundings;
@@ -287,6 +292,8 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
         ("conform", "edl") => (false, false),
         ("device", "list" | "state") => (true, true),
         ("device", _) => (false, false),
+        ("chat", "state") => (true, true),
+        ("chat", _) => (false, false),
         ("capture", "state" | "devices") => (true, true),
         ("capture", "live_grade") => (false, false),
         ("capture", "record") => (true, false),
@@ -336,6 +343,10 @@ pub(crate) fn req(mut s: Value, r: &[&str]) -> Value {
 }
 pub(crate) fn st(d: &str) -> Value {
     json!({"type": "string", "description": d})
+}
+/// An argument that carries what is the person's alone (JSON Schema's `writeOnly`): whatever keeps what was called masks it (`secrets::masked`).
+pub(crate) fn secret(d: &str) -> Value {
+    json!({"type": "string", "description": d, "writeOnly": true})
 }
 pub(crate) fn num(d: &str) -> Value {
     json!({"type": "number", "description": d})

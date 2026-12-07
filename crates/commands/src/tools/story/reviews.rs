@@ -27,7 +27,9 @@ fn file() -> PathBuf {
     support_dir().join("Reviews.json")
 }
 fn read() -> Vec<Entry> {
-    std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).map_err(|e| logw!("recipe", "{}: {e}", file().display())).ok()).unwrap_or_default()
+    let mut v: Vec<Entry> = std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).map_err(|e| logw!("recipe", "{}: {e}", file().display())).ok()).unwrap_or_default();
+    v.iter_mut().for_each(|e| e.maker = crate::activity::apart(std::mem::take(&mut e.maker)));
+    v
 }
 fn text(r: &Recipe) -> String {
     serde_json::to_string(&Recipe { review: None, ..r.clone() }).unwrap_or_default()

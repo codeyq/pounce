@@ -10,8 +10,7 @@ pub(crate) fn run(r: &Renderer, cmd: &mut Cmd, env: &Env, l: &Layer, p: &P, inpu
     let mut ctx = Ctx::new(cmd, env, l.local_t, space);
     let c = &mut ctx;
     let (w, h) = (input.width() as f32, input.height() as f32);
-    // of two frames that are mixed, the faces that both have lie between
-    let each: Vec<(f32, Vec<Option<landmarks::Points>>)> = found.iter().map(|(k, m)| (*k, m.as_ref().map_or(vec![], |m| landmarks::of(m)))).collect();
+    let each = faces_of(&found);
     let which = p.i("which");
     let mut t = input.clone();
     let shown = p.on("show_mask");
@@ -22,16 +21,7 @@ pub(crate) fn run(r: &Renderer, cmd: &mut Cmd, env: &Env, l: &Layer, p: &P, inpu
         if which > 0 && which as usize != n + 1 {
             continue;
         }
-        let here: Vec<(f32, &landmarks::Points)> = each.iter().filter_map(|(k, v)| Some((*k, v.get(n)?.as_ref()?))).collect();
-        let sum: f32 = here.iter().map(|x| x.0).sum();
-        if sum <= 0.0 {
-            continue;
-        }
-        let counts: f32 = here.iter().map(|x| x.0 * x.1.counts).sum::<f32>();
-        let pts: Vec<[f32; 2]> = (0..POINTS).map(|i| to([0, 1].map(|k| here.iter().map(|(w, x)| x.p[i][k] * w).sum::<f32>() / sum))).collect();
-        if pts.iter().any(|q| !q[0].is_finite() || !q[1].is_finite() || q[0].abs() > 1e5 || q[1].abs() > 1e5) {
-            continue;
-        }
+        let Some((counts, pts)) = placed(&each, n, &to) else { continue };
         let mean = |q: &landmarks::Part| { let v = &pts[q.0..q.0 + q.1]; [v.iter().map(|x| x[0]).sum::<f32>() / v.len() as f32, v.iter().map(|x| x[1]).sum::<f32>() / v.len() as f32] };
         let (a, b, m) = (mean(&landmarks::LEFT_EYE), mean(&landmarks::RIGHT_EYE), mean(&landmarks::LIPS));
         let half = [(b[0] - a[0]) * 0.5, (b[1] - a[1]) * 0.5];
@@ -87,8 +77,27 @@ pub(crate) fn run(r: &Renderer, cmd: &mut Cmd, env: &Env, l: &Layer, p: &P, inpu
     }
     Ok(t)
 }
+/// The faces of each frame that is shown (two where they are mixed), and how much that frame counts.
+pub(super) type Each = Vec<(f32, Vec<Option<landmarks::Points>>)>;
+pub(super) fn faces_of(found: &[(f32, Option<Arc<pn_vision::mask::Mask>>)]) -> Each {
+    found.iter().map(|(k, m)| (*k, m.as_ref().map_or(vec![], |m| landmarks::of(m)))).collect()
+}
+/// Face `n` (its place in the list) in pixels of the frame: how much it counts, its points. Of two frames that are mixed, the face that both have lies between.
+pub(super) fn placed(each: &Each, n: usize, to: &impl Fn([f32; 2]) -> [f32; 2]) -> Option<(f32, Vec<[f32; 2]>)> {
+    let here: Vec<(f32, &landmarks::Points)> = each.iter().filter_map(|(k, v)| Some((*k, v.get(n)?.as_ref()?))).collect();
+    let sum: f32 = here.iter().map(|x| x.0).sum();
+    if sum <= 0.0 {
+        return None;
+    }
+    let counts: f32 = here.iter().map(|x| x.0 * x.1.counts).sum::<f32>();
+    let pts: Vec<[f32; 2]> = (0..POINTS).map(|i| to([0, 1].map(|k| here.iter().map(|(w, x)| x.p[i][k] * w).sum::<f32>() / sum))).collect();
+    if pts.iter().any(|q| !q[0].is_finite() || !q[1].is_finite() || q[0].abs() > 1e5 || q[1].abs() > 1e5) {
+        return None;
+    }
+    Some((counts, pts))
+}
 /// Nothing, as opaque as a picture.
-fn solid_of(c: &mut Ctx, t: &Tex) -> Result<Tex> {
+pub(super) fn solid_of(c: &mut Ctx, t: &Tex) -> Result<Tex> {
     let z = c.pass(&repair::M, "rp_none").ins(&[t]).at(t.width(), t.height(), fmt::R16F)?;
     c.pass(&repair::M, "rp_show").ins(&[t, &z]).u(&[[1.0, 0.0, 0.0, 0.0]]).like(t)
 }

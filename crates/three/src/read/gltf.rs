@@ -1,10 +1,32 @@
-//! glTF 2.0 and GLB (Khronos, glTF 2.0 Specification, 2021): meshes, materials, skins, cameras, lights (KHR_lights_punctual), animations of nodes. Compressed geometry
-//! (Draco, meshopt) and files on a network are refused in words.
+//! glTF 2.0 and GLB (Khronos, glTF 2.0 Specification, 2021): meshes, materials, skins, cameras, lights (KHR_lights_punctual), copies of meshes (EXT_mesh_gpu_instancing), animations of
+//! nodes. Compressed geometry (Draco, meshopt) and files on a network are refused in words.
 use super::bytes::Bytes;
 use super::*;
 use serde_json::Value;
 use std::sync::Arc;
 
+/// Extensions that are read, or of which what is not drawn is said where a file has it.
+const READ: [&str; 17] = [
+    "KHR_lights_punctual",
+    "KHR_texture_transform",
+    "KHR_materials_unlit",
+    "KHR_mesh_quantization",
+    "KHR_materials_ior",
+    "KHR_materials_emissive_strength",
+    "EXT_texture_webp",
+    "EXT_mesh_gpu_instancing",
+    "KHR_materials_specular",
+    "KHR_materials_clearcoat",
+    "KHR_materials_transmission",
+    "KHR_materials_volume",
+    "KHR_materials_sheen",
+    "KHR_materials_iridescence",
+    "KHR_materials_anisotropy",
+    "KHR_materials_dispersion",
+    "KHR_materials_diffuse_transmission",
+];
+/// Those that are not, and that say so by themselves, or are no matter of a picture.
+const SAID: [&str; 6] = ["KHR_materials_pbrSpecularGlossiness", "KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_xmp", "KHR_xmp_json_ld"];
 struct File<'a> {
     j: Value,
     buffers: Vec<std::borrow::Cow<'a, [u8]>>,
@@ -219,10 +241,7 @@ pub fn read(b: &[u8], dir: Option<&Path>) -> Result<Asset> {
     let j: Value = serde_json::from_slice(json).context("its description cannot be read")?;
     ensure!(j["asset"]["version"].as_str().is_some_and(|v| v.starts_with('2')), "a version of glTF that is not 2");
     for e in list(&j, "extensionsRequired").iter().filter_map(Value::as_str) {
-        ensure!(
-            matches!(e, "KHR_lights_punctual" | "KHR_texture_transform" | "KHR_materials_unlit" | "KHR_mesh_quantization" | "KHR_materials_ior" | "KHR_materials_emissive_strength" | "EXT_texture_webp" | "KHR_materials_specular" | "KHR_materials_clearcoat" | "KHR_materials_transmission" | "KHR_materials_volume" | "KHR_materials_sheen" | "KHR_materials_iridescence" | "KHR_materials_anisotropy" | "KHR_materials_dispersion" | "KHR_materials_diffuse_transmission"),
-            "it needs '{e}', which is not read"
-        )
+        ensure!(READ.contains(&e), "it needs '{e}', which is not read")
     }
     let mut buffers: Vec<std::borrow::Cow<[u8]>> = vec![];
     let mut sum = b.len() as u64;
@@ -244,6 +263,9 @@ pub fn read(b: &[u8], dir: Option<&Path>) -> Result<Asset> {
     }
     let f = File { j, buffers, dir, read: std::cell::Cell::new(0) };
     let mut a = Asset { turn: Y_UP, metres: 1.0, beside: near, ..Default::default() };
+    for e in list(&f.j, "extensionsUsed").iter().filter_map(Value::as_str).filter(|e| !READ.contains(e) && !SAID.contains(e)).take(8) {
+        a.note(format!("it uses '{}', which is not read", e.chars().take(60).collect::<String>()))
+    }
     for x in list(&f.j, "images").iter().take(1024) {
         let src = match (x["uri"].as_str(), at(x, "bufferView")) {
             (Some(u), _) => uri(f.dir, u).ok(),
@@ -539,6 +561,7 @@ pub fn read(b: &[u8], dir: Option<&Path>) -> Result<Asset> {
     for (p, s) in a.parts.iter_mut().zip(steps) {
         p.steps = s.into_iter().filter(|s| *s != Step::Scale([1.0; 3]) && *s != Step::Move([0.0; 3]) && *s != Step::Quat([0., 0., 0., 1.])).collect()
     }
+    copies(&f, &mut a)?;
     for s in list(&f.j, "skins").iter().take(1024) {
         let joints: Vec<usize> = list(s, "joints").iter().filter_map(Value::as_u64).map(|v| v as usize).take(65536).collect();
         let inv = match at(s, "inverseBindMatrices") {
@@ -557,4 +580,45 @@ pub fn read(b: &[u8], dir: Option<&Path>) -> Result<Asset> {
     }
     ensure!(a.parts.iter().any(|p| !p.bodies.is_empty() || p.camera.is_some()), "there is nothing in it");
     Ok(a)
+}
+/// EXT_mesh_gpu_instancing (Khronos): the mesh of a node is there as often as its attributes have elements, each moved, turned and scaled in the space of the node; what hangs on
+/// the node is not copied.
+fn copies(f: &File, a: &mut Asset) -> Result<()> {
+    for (i, n) in list(&f.j, "nodes").iter().enumerate() {
+        let x = &n["extensions"]["EXT_mesh_gpu_instancing"]["attributes"];
+        if !x.is_object() || a.parts[i].bodies.is_empty() {
+            continue;
+        }
+        // (what is skinned is where its bones are, and not in the space of its node)
+        if a.parts[i].bodies.iter().any(|b| b.skin.is_some()) {
+            a.note("copies of what moves with bones are not made");
+            continue;
+        }
+        let some = |name: &str, w: usize| at(x, name).map(|k| f.numbers(k, w, SAMPLES)).transpose();
+        let (moved, turned, scaled) = (some("TRANSLATION", 3)?, some("ROTATION", 4)?, some("SCALE", 3)?);
+        let counts: Vec<usize> = [(&moved, 3), (&turned, 4), (&scaled, 3)].into_iter().filter_map(|(v, w)| Some(v.as_ref()?.len() / w)).collect();
+        // (attributes of its own alone say nothing of where they are)
+        let Some(all) = counts.first().copied() else { continue };
+        ensure!(counts.iter().all(|c| *c == all), "copies of a mesh whose places, turns and sizes are not equally many");
+        let room = all.min(PARTS.saturating_sub(a.parts.len()));
+        if room < all {
+            a.note(format!("{all} copies of a mesh are more than can be: the first {room} are shown"))
+        }
+        let bodies = std::mem::take(&mut a.parts[i].bodies);
+        let name = a.parts[i].name.clone();
+        for k in 0..room {
+            let mut steps = vec![];
+            if let Some(v) = &moved {
+                steps.push(Step::Move(v3(&v[k * 3..k * 3 + 3])))
+            }
+            if let Some(v) = &turned {
+                steps.push(Step::Quat([v[k * 4], v[k * 4 + 1], v[k * 4 + 2], v[k * 4 + 3]]))
+            }
+            if let Some(v) = &scaled {
+                steps.push(Step::Scale(v3(&v[k * 3..k * 3 + 3])))
+            }
+            a.parts.push(Part { name: format!("{name}#{k}"), parent: Some(i), steps, bodies: bodies.clone(), ..Default::default() })
+        }
+    }
+    Ok(())
 }

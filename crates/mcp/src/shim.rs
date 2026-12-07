@@ -29,14 +29,20 @@ pub struct Shim {
     socket: PathBuf,
     start: Option<StartFn>,
     timeout: Duration,
+    key: Option<String>,
 }
 impl Shim {
     pub fn new(socket: impl Into<PathBuf>) -> Shim {
-        Shim { socket: socket.into(), start: None, timeout: Duration::from_secs(15) }
+        Shim { socket: socket.into(), start: None, timeout: Duration::from_secs(15), key: None }
     }
     /// Called when nobody listens on the socket and a request needs the engine. It starts one and may return before that is ready.
     pub fn start_with(mut self, f: impl Fn() -> Result<()> + Send + Sync + 'static) -> Shim {
         self.start = Some(Arc::new(f));
+        self
+    }
+    /// The key that the socket wants (`UnixServer::for_one`).
+    pub fn key(mut self, key: impl Into<String>) -> Shim {
+        self.key = Some(key.into());
         self
     }
     /// How long to wait for the engine to listen.
@@ -155,6 +161,9 @@ impl Upstream {
         let Some(core) = self.core.upgrade() else { return Ok(()) };
         let peer = self.st.lock().peer.upgrade();
         let mut hello = json!({"pounceShim": 1, "build": core.cfg.build, "pid": std::process::id()});
+        if let Some(k) = &self.shim.key {
+            hello["key"] = json!(k)
+        }
         if let Some(p) = &peer {
             let st = p.st.lock();
             hello["cwd"] = json!(st.cwd);

@@ -494,6 +494,7 @@ pub(crate) mod tests {
         ("tools/view", include_str!("../../commands/src/tools/view.rs")),
         ("tiles", include_str!("../../commands/src/tiles.rs")),
         ("assistants", include_str!("../../commands/src/assistants.rs")),
+        ("chat", include_str!("../../commands/src/chat/mod.rs")),
         ("doors", include_str!("../../commands/src/doors.rs")),
         ("hooks", include_str!("../../commands/src/hooks.rs")),
         ("scripts", include_str!("../../commands/src/scripts/mod.rs")),

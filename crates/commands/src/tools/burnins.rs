@@ -25,6 +25,7 @@ pub(super) fn burnin(app: &App, a: &Args) -> Result<Out> {
     // what is put in, and what is taken out
     let mut put: Vec<(&'static str, Option<String>)> = vec![];
     if let Some(p) = preset {
+        super::presets::used(p);
         let x = pn_engine::job::preset_params(p).with_context(|| format!("unknown preset '{p}'. Presets: {}", pn_engine::job::preset_ids().join(", ")))?;
         let view = x.to_view(schemas::job(), None);
         for n in burns::NAMES {

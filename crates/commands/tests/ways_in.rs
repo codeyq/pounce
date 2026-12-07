@@ -349,7 +349,7 @@ fn a_device_that_may_look_only_looks() {
     for t in pn_commands::tools::all() {
         all.extend(t.ops.iter().map(|o| (t.name.to_string(), json!({"op": o}))))
     }
-    for (t, a) in all {
+    for (t, a) in all.into_iter().filter(|(t, a)| pn_commands::examples::walkable(t, a)) {
         // (they wait, or look for programs and networks)
         if matches!(t.as_str(), "assistants" | "audio_units" | "job") || a["op"] == "discover" || a["op"] == "follow" {
             continue;

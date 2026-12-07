@@ -67,7 +67,7 @@ fn parse(id: String, d: &[u8]) -> Result<UserPreset> {
     let mut params = ParamSet::default();
     let mut unknown = vec![];
     let values = file.get("values").and_then(Value::as_object).cloned().unwrap_or_default();
-    let newer = file.get(NEWER).and_then(Value::as_object).into_iter().flatten().filter(|(k, _)| OF_05.iter().any(|o| o.0 == k.as_str()) && !values.contains_key(k.as_str()));
+    let newer = file.get(NEWER).and_then(Value::as_object).into_iter().flatten().filter(|(k, _)| OF_05.iter().any(|o| o.0 == k.as_str()) && pn_model::twin::still(None, values.get(k.as_str())));
     for (k, x) in values.iter().chain(newer) {
         match schemas::job().def(k) {
             // file name and place belong to a job

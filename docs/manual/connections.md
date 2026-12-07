@@ -59,11 +59,11 @@ osascript -e 'tell application "Pounce" to do intent "add_marker" with arguments
 
 A link that changes something is shown to you each time, with what it will do. One is asked about at a time; those that come meanwhile are not done. In AppleScript, `run command` runs any command, with the rights of an agent. The actions of Pounce in Shortcuts open such links.
 
-Next: [Agents](agents.md).
+Next: [Assistant](assistant.md).
 
 ## Remote monitoring and SRT
 
-Somebody in the same network watches the viewer with its sound: on another Mac, a phone or a tablet, in a browser. Programs such as OBS, vMix, VLC or ffmpeg take the programme (the timeline, also while the source side of the viewer plays) as an SRT source. Nothing but the picture and the sound goes out; nothing comes in, no files and no commands.
+Somebody in the same network watches the viewer with its sound: on another Mac, a phone or a tablet, in a browser. Programs such as OBS, vMix, VLC or ffmpeg take the programme as an SRT source: the timeline with its sound, whatever the window shows. Nothing but the picture and the sound goes out; nothing comes in, no files and no commands.
 
 1. Switch Remote monitoring and SRT on. Its section in the settings has Show in a browser and Send as SRT.
 2. Show in a browser: the section shows an address (`https://…`) and a code. The other device opens the address, and its browser warns once that the certificate is of this Mac alone (the section shows the first part of it, to compare). Then it types the code and presses Watch. The sound plays after that press.
@@ -72,5 +72,5 @@ Somebody in the same network watches the viewer with its sound: on another Mac, 
 
 Every start is your own, in the window; agents see that it is on and cannot start or end it, nor read the code or the passphrase, in the window either. Each start has a new code and a new certificate. A wrong code is answered after a second, and the next one from that device waits longer each time; after 30 wrong codes nobody comes in until you press New code. Only devices on the network of this Mac's Ethernet or Wi-Fi are listened to, not those of other networks that a router or a VPN joins to it (with Devices of the local network may look off: this Mac alone).
 
-While somebody watches, the section and the bottom bar say who. The picture is H.264 or VP9 of up to 1920 by 1080 (720 lines with the box ticked), at the rate of the timeline; the browser shows it about a tenth of a second later. When the network or the Mac cannot keep up, pictures of the stream are left out, never those of the viewer. SRT uses the hardware encoder; while you render it stands still and keeps its clock and sound, and goes on afterwards. NDI is not there: it needs its maker's kit.
+While somebody watches, the section and the bottom bar say who. The picture is H.264 or VP9 of up to 1920 by 1080 (720 lines with the box ticked), at the rate of the timeline; the browser shows it about a tenth of a second later. When the network or the Mac cannot keep up, pictures of the stream are left out, never those of the viewer. SRT uses the hardware encoder; while a movie is rendered it stands still and keeps its clock and sound. A render waits while you play, and SRT goes on then. NDI is not there: it needs its maker's kit.
 

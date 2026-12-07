@@ -187,6 +187,8 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.enable("page.hide", if hidden + 1 < crate::session::PAGES.len() { open } else { Err(tr("layout.last_page").text) });
     ui.cmds.enable("page.showAll", if hidden > 0 { Ok(()) } else { Err(tr("layout.all_pages").text) });
     ui.cmds.enable("layout.fastCut", open);
+    crate::extensions::update(s, ui);
+    crate::chat::update(s, ui);
     ui.cmds.set_on("view.verticalLayout", layout::wants_vertical(ui));
     ui.cmds.set_on("view.quickStrip", crate::quick_strip::shown(ui));
     ui.cmds.set_label("view.maximize", s.win.max.map(|_| tr("ui.restore").text));
@@ -306,6 +308,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         go_page(s, ui, next);
         return true;
     }
+    if crate::chat::run(s, ui, id) {
+        ui.relayout();
+        return true;
+    }
     if let Some(p) = COMMANDS.into_iter().find(|p| p.command() == id) {
         let portrait = ui.size().x < ui.size().y;
         match p {
@@ -322,6 +328,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         return true;
     }
     match id {
+        "extensions.install" => crate::extensions::install(s, ui),
         "notes.show" | "notes.refused" | "notes.read" => crate::notes::open(s, ui, id),
         "unsaved.show" => crate::unsaved::open(s, ui),
         "solo.end" => s.end_solo(ui),
@@ -363,6 +370,13 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "viewer.feed" => displays::toggle_feed(ui, s),
         "pipeline.show" => s.win.pop = Some(Pop::Pipeline),
         "agent.panel" => s.win.pop = Some(Pop::Agent),
+        "agent.replay" if s.driven => ui.held_back("the person at this Mac opens a replay: it stands over their work"),
+        "agent.replay" => crate::replay::show(s, "", None),
+        "agent.watch" => {
+            let on = crate::replay::live::on(ui);
+            crate::replay::live::set(ui, !on);
+            ui.say(tr(if on { "agent.off" } else { "replay.live_on" }).text)
+        }
         "play.resolution" => s.win.pop = Some(Pop::Resolution),
         "play.follow" => {
             s.tl.follow = match s.tl.follow {

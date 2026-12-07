@@ -423,7 +423,8 @@ impl Side {
             self.place = full;
         }
         let a = Asked { w: ask.0, h: ask.1, quality: if coarse > 1 { Quality::Draft } else { Quality::Normal }, bypass: s.toggles.bypass, proxy: s.toggles.proxy, key, whole: super::pan::editing(s, ui).or_else(|| crate::photo_crop::editing(s)).or_else(|| crate::photo_guides::on(s)), without: s.without.filter(|_| !st.playing), upto, output: crate::photo_proof::output(s).filter(|_| Arc::ptr_eq(pb, &s.app.engine.playback)), job };
-        if self.asked.as_ref() != Some(&a) {
+        // (those who see it elsewhere may have had it drawn for them while no window showed it)
+        if self.asked.as_ref() != Some(&a) || !pb.in_window() {
             pb.set_view(ViewSettings { w: a.w, h: a.h, quality: a.quality, bypass: a.bypass, proxy: a.proxy, key: a.key, only: a.key.map(|k| k.0).filter(|c| *c != 0), whole: a.whole, without: a.without, upto: a.upto, output: a.output.map(str::to_string), job: a.job.clone(), fewer: divisor as u8, ..pb.view() });
             self.asked = Some(a);
         }

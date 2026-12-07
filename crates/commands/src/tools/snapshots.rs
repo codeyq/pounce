@@ -132,6 +132,8 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let (_, s) = find(&p, a.need("id")?)?;
             let path = super::project::project_path(a.need("path")?)?;
             let mut q = state(&p, &s.uid)?;
+            // (the person's word about voices is as it is now in a film that comes of an older state: `pn_model::decisions`)
+            q.consents = p.consents.clone();
             q.name = format!("{} {}", p.name, s.name);
             q.sealed = p.sealed.clone();
             q.uuid = new_uuid();
@@ -187,7 +189,8 @@ fn folder_of(p: &Project, id: Id) -> std::path::PathBuf {
 }
 /// What a copy gives back. (The rest of the project changes with every edit elsewhere, and is no reason for another copy.)
 fn brought_back(bytes: &[u8]) -> Option<[Value; 4]> {
-    let mut v: Value = serde_json::from_slice(bytes).ok()?;
+    // (of a project that is locked, what is in it)
+    let mut v: Value = serde_json::from_str(&pn_model::sealed::read(std::str::from_utf8(bytes).ok()?)?).ok()?;
     Some(["sequences", "media", "comps", "groups"].map(|k| v[k].take()))
 }
 /// Keeps a timeline as it is now, when it is another one than the newest copy that is there. The newest 40 stay.
@@ -205,7 +208,8 @@ pub(crate) fn keep(p: &Project, id: Id) -> Result<Option<std::path::PathBuf>> {
     let bytes = pn_model::serialize::project_bytes(&q, None)?;
     let mut have = list(&d);
     if let Some((_, f)) = have.first() {
-        if std::fs::read(f).is_ok_and(|b| brought_back(&b) == brought_back(bytes.as_bytes())) {
+        // (one that cannot be read is not the same)
+        if std::fs::read(f).ok().and_then(|b| brought_back(&b)).is_some_and(|b| Some(b) == brought_back(bytes.as_bytes())) {
             return Ok(None);
         }
     }

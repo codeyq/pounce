@@ -1,4 +1,4 @@
-//! What a project needs from outside: media with the ranges its timelines use, proxies, LUTs, pictures of stills, fonts.
+//! What a project needs from outside: media with the ranges its timelines use, proxies, LUTs, pictures of stills, fonts, templates of graphics.
 use super::fonts::{Font, named};
 use pn_base::*;
 use pn_model::places::{Place, list};
@@ -232,6 +232,9 @@ pub struct Needs {
     pub missing_luts: Vec<String>,
     pub pictures: Vec<String>,
     pub fonts: Vec<Font>,
+    /// HTML graphics by their keys, and those of them whose template is not in the library of this Mac (`along`).
+    pub graphics: BTreeSet<String>,
+    pub missing_graphics: Vec<String>,
     /// Bytes of the files that are there: media, proxies.
     pub media_bytes: u64,
     pub proxy_bytes: u64,
@@ -240,7 +243,9 @@ pub fn needs(p: &Project) -> Needs {
     let uses = uses(p, &[]);
     let unused = p.media.keys().filter(|id| !uses.contains_key(id)).copied().collect();
     let offline = p.media.values().filter(|m| m.offline).map(|m| m.id).collect();
-    let mut n = Needs { uses, unused, offline, fonts: named(p), ..Default::default() };
+    let graphics = super::along::keys(p);
+    let missing_graphics = graphics.iter().filter(|k| pn_media::web::installed(k).is_err()).cloned().collect();
+    let mut n = Needs { uses, unused, offline, fonts: named(p), graphics, missing_graphics, ..Default::default() };
     let mut sizes: HashMap<PathBuf, u64> = HashMap::new();
     let mut size = |p: PathBuf| *sizes.entry(p.clone()).or_insert_with(|| std::fs::metadata(&p).map_or(0, |m| m.len()));
     for m in p.media.values() {

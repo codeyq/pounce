@@ -39,7 +39,7 @@ impl Document {
     /// Before a step of the history drops what was undone: where others than who makes it have steps among it, the furthest state that can be read is kept
     /// first. What cannot be kept is not dropped: the step is not made.
     pub(super) fn keep_undone_in(&self, h: &mut Hist) -> Result<()> {
-        if h.pos + 1 >= h.v.len() {
+        if h.pos + 1 >= h.v.len() || self.is_copy() {
             return Ok(());
         }
         let me = actor();

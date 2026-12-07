@@ -16,6 +16,10 @@ impl App for Shell {
         menus::bar(&menus::recent(&self.s))
     }
     fn event(&mut self, e: AppEvent, ui: &mut Ui) {
+        // (what is opened from outside is the person's own window's)
+        if matches!(e, AppEvent::OpenFiles(_) | AppEvent::OpenLinks(_)) {
+            crate::replay::leave_now(self, ui)
+        }
         match e {
             AppEvent::OpenFiles(v) => document::open_files(&mut self.s, ui, v),
             AppEvent::OpenLinks(v) => v.iter().take(4).for_each(|l| crate::outside::link(&mut self.s, ui, l)),
@@ -75,6 +79,7 @@ impl App for Shell {
         }
     }
     fn may_quit(&mut self, ui: &mut Ui) -> bool {
+        crate::replay::leave_now(self, ui);
         crate::leave::may_quit(&mut self.s, ui)
     }
     fn menu_key(&self) -> u64 {

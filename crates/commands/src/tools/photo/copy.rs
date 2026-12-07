@@ -103,6 +103,7 @@ impl Look {
         let m: MediaItem = serde_json::from_value(m)?;
         ensure!(m.info.is_still(), "'{}' is no photo", m.name);
         let g = all("groups").into_iter().find(|g| !alone && c.group != 0 && g["id"] == json!(c.group)).map(serde_json::from_value::<GradeGroup>).transpose()?;
+        crate::makers::taken_of(&c, g.as_ref(), &m);
         let frame: (u32, u32) = serde_json::from_value(v["frame"].clone()).unwrap_or((2160, 2160));
         Ok(Look::of(&Sequence { width: frame.0, height: frame.1, album: true, ..Default::default() }, &c, &m, g.as_ref()))
     }
@@ -452,7 +453,9 @@ pub(super) fn paste(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let p = app.project();
             let (s, c) = photos(&p, &Args::new(v)?)?.pop().with_context(|| format!("from: {from} is no photo of an album"))?;
             let m = p.media.get(&c.media).with_context(|| format!("media:{}", c.media))?;
-            Look::of(&s, &c, m, p.groups.iter().find(|g| !alone && c.group != 0 && g.id == c.group))
+            let set = p.groups.iter().find(|g| !alone && c.group != 0 && g.id == c.group);
+            crate::makers::taken_of(&c, set, m);
+            Look::of(&s, &c, m, set)
         }
     };
     onto(app, c, a, "Paste settings", &look, &parts(a, &PARTS[..USUAL])?)

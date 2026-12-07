@@ -2,15 +2,17 @@
 //! a timeline (`pn_audio::objects`).
 use super::*;
 use pn_adm::{Kind, Loudness};
-use pn_audio::{Mixer, RenderOpts, objects};
+use pn_audio::{Mixer, RenderOpts, objects, wide};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     ensure!(a.str("path").is_none() || a.str("media").is_none(), "reads a medium or writes a file: media or path, not both");
+    ensure!(a.str("layout").is_none() || a.str("media").is_none(), "layout is for a file that is written, not with media");
     if a.str("media").is_some() {
         return open(app, a);
     }
+    let layout = a.str("layout");
     let seq = app.seq(a)?;
     let p = app.project();
     let rate = seq.sample_rate;
@@ -18,6 +20,10 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let range = (f.to_scale(rate as i64), t.to_scale(rate as i64));
     let assets: Arc<dyn pn_audio::Assets> = app.engine.sound.assets.clone();
     let Some(path) = a.str("path").map(abs_path) else {
+        if let Some(l) = layout {
+            let made = wide::Wide::new(&p, &seq, rate, range, assets, l)?;
+            return Ok(json!({"layout": l, "items": items(&made.scene()), "channels": made.channels(), "from": time_json(&seq, f), "to": time_json(&seq, t)}).into());
+        }
         let made = objects::Objects::new(&p, &seq, rate, range, assets)?;
         return Ok(
             json!({"items": items(made.scene()), "channels": made.channels(), "from": time_json(&seq, f), "to": time_json(&seq, t)}).into(),
@@ -33,10 +39,14 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let taken = if over { pn_base::Taken::OnlyOrFail(there) } else { pn_base::Taken::Fail };
     // (of what is heard: the bed and the objects on the loudspeakers of the main output)
     let loud = loudness(app, c, &p, &seq, rate, range)?;
-    let (made, scene) = objects::write(&path, &p, &seq, rate, range, 24, Some(loud), assets, taken, &mut |x| {
+    let mut told = |x| {
         (c.progress)(0.5 + 0.5 * x, "writing objects");
         !(c.cancelled)()
-    })?;
+    };
+    let (made, scene) = match layout {
+        Some(l) => wide::write(&path, &p, &seq, rate, range, 24, l, Some(loud), assets, taken, &mut told)?,
+        None => objects::write(&path, &p, &seq, rate, range, 24, Some(loud), assets, taken, &mut told)?,
+    };
     crate::files::remember(app, &made);
     let mut o = json!({"path": made, "items": items(&scene), "loudness": loud.integrated, "true_peak": loud.max_true_peak, "from": time_json(&seq, f), "to": time_json(&seq, t)});
     let set = |p: &ParamSet, fx: &[Effect]| !p.is_empty() || !fx.is_empty();

@@ -1,0 +1,13 @@
+# What pounce-web may link besides tools/frameworks.txt: it draws the pages of HTML graphics and panels, in a process of its own that has no network.
+# Pounce itself never links WebKit.
+WebKit                  pages of graphics and panels
+/usr/lib/swift/libswift_signal.dylib  the Swift runtime, with what WebKit's Swift interface brings along
+/usr/lib/swift/libswiftCoreImage.dylib  the same
+/usr/lib/swift/libswiftMetal.dylib  the same
+/usr/lib/swift/libswiftOSLog.dylib  the same
+/usr/lib/swift/libswiftos.dylib  the same
+/usr/lib/swift/libswiftQuartzCore.dylib  the same
+/usr/lib/swift/libswiftsimd.dylib  the same
+/usr/lib/swift/libswiftSpatial.dylib  the same
+/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib  the same
+/usr/lib/swift/libswiftWebKit.dylib  the same

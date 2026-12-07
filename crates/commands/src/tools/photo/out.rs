@@ -150,6 +150,12 @@ pub fn presets() -> Vec<Preset> {
 pub(super) fn list() -> Result<Out> {
     Ok(json!({"presets": presets().iter().map(|p| json!({"preset": p.id, "name": p.name, "own": p.own, "values": p.values})).collect::<Vec<_>>(), "folder": folder()}).into())
 }
+/// A preset of one's own that a call takes: what it makes of it is also of the agents who made it (`makers`).
+pub(super) fn used(p: &Preset) {
+    if p.own {
+        crate::makers::library_used("Photo Exports", &crate::makers::entry(&p.values))
+    }
+}
 /// Arguments of a call as they are kept.
 pub(super) fn save(a: &Args) -> Result<Out> {
     let name = a.need("preset")?.trim();
@@ -164,6 +170,7 @@ pub(super) fn save(a: &Args) -> Result<Out> {
     if a.bool("dry_run") != Some(true) {
         std::fs::create_dir_all(folder())?;
         write_own(&f, &serde_json::to_vec_pretty(&json!({MARK: 1, "values": v}))?, Taken::said(a.bool("overwrite") == Some(true)))?;
+        crate::makers::library_kept("Photo Exports", &crate::makers::entry(v), &[]);
     }
     Ok(json!({"preset": name, "values": v}).into())
 }
@@ -186,6 +193,8 @@ pub(super) fn several(app: &App, ctx: &Ctx, a: &Args) -> Result<Out> {
     let (names, all) = (a.strings("presets"), presets());
     let found: Vec<&Preset> = names.iter().map(|n| all.iter().find(|p| p.id == *n || p.name == *n).with_context(|| format!("there is no preset '{n}': {}", all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(", ")))).collect::<Result<_>>()?;
     ensure!(!found.is_empty(), "presets is an empty list");
+    // (what is made of a preset of the library is also of the agents who made it)
+    found.iter().filter(|p| p.own).for_each(|p| used(p));
     let calls: Vec<Args> = found.iter().map(|p| {
         let mut v = p.values.clone();
         a.map().iter().filter(|x| !x.1.is_null() && *x.0 != "presets").for_each(|(k, x)| drop(v.insert(k.clone(), x.clone())));

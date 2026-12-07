@@ -34,12 +34,14 @@ pub enum PanelId {
     Queue,
     History,
     Assemble,
+    /// Panels of others (script-panels): pages that the helper draws, held back with scripts (`offered`).
+    Extensions,
 }
 use PanelId::*;
-pub const ALL: [PanelId; 14] =
-    [Browser, Viewer, Inspector, Timeline, Shots, Nodes, Scopes, Keyframes, Mixer, Loudness, Meters, Queue, History, Assemble];
-/// Panels that commands show and hide, in the order of ⌥⌘1 to ⌥⌘9 and the panel menu.
-pub const COMMANDS: [PanelId; 12] = [Browser, Inspector, Timeline, Nodes, Scopes, Keyframes, Mixer, Queue, History, Loudness, Meters, Assemble];
+pub const ALL: [PanelId; 15] =
+    [Browser, Viewer, Inspector, Timeline, Shots, Nodes, Scopes, Keyframes, Mixer, Loudness, Meters, Queue, History, Assemble, Extensions];
+/// Panels that commands show and hide, in the order of ⌥⌘1 to ⌥⌘9 and the panel menu. (Those after the ninth have no key.)
+pub const COMMANDS: [PanelId; 13] = [Browser, Inspector, Timeline, Nodes, Scopes, Keyframes, Mixer, Queue, History, Loudness, Meters, Assemble, Extensions];
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Where {
     Left,
@@ -64,6 +66,7 @@ impl PanelId {
             "queue",
             "history",
             "assemble",
+            "extensions",
         ][self as usize]
     }
     pub fn parse(s: &str) -> Option<PanelId> {
@@ -85,6 +88,7 @@ impl PanelId {
             Queue => "panel.queue",
             History => "panel.history",
             Assemble => "panel.assemble",
+            Extensions => "panel.extensions",
         })
     }
     pub fn icon(self) -> &'static str {
@@ -103,6 +107,7 @@ impl PanelId {
             Queue => "queue",
             History => "history",
             Assemble => "film",
+            Extensions => "plugin",
         }
     }
     /// Command that shows and hides it.
@@ -120,14 +125,20 @@ impl PanelId {
             Queue => "panel.queue",
             History => "panel.history",
             Assemble => "panel.assemble",
+            Extensions => "panel.extensions",
             Viewer => "viewer.cinema",
         }
+    }
+    /// This version has it (`pn_commands::doors::HELD`): panels of others are scripts, and while scripts are held back the panel and its
+    /// command are not offered anywhere, as the sections of the application's Inspector are not (outside.rs).
+    pub fn offered(self) -> bool {
+        self != Extensions || !pn_commands::doors::held(pn_commands::doors::Door::Scripts)
     }
     /// Its side on every page (G-94).
     pub fn side(self) -> Where {
         match self {
             Browser | Queue | History | Assemble | Shots => Where::Left,
-            Nodes | Scopes | Keyframes | Loudness | Inspector | Meters => Where::Right,
+            Nodes | Scopes | Keyframes | Loudness | Inspector | Meters | Extensions => Where::Right,
             Timeline | Mixer => Where::Bottom,
             Viewer => Where::Middle,
         }
@@ -240,7 +251,8 @@ fn key(page: Page, d: Dock, what: &str) -> String {
 /// Guests of a dock, in the order they came.
 pub fn guests(ui: &Ui, page: Page, d: Dock) -> Vec<PanelId> {
     let h = home(d);
-    ui.persist.get(&key(page, d, "guests")).unwrap_or("").split(',').filter_map(PanelId::parse).filter(|p| !h.contains(p)).collect()
+    // (one that this version holds back stays out, also where a layout of another version put it)
+    ui.persist.get(&key(page, d, "guests")).unwrap_or("").split(',').filter_map(PanelId::parse).filter(|p| !h.contains(p) && p.offered()).collect()
 }
 fn set_guests(ui: &mut Ui, page: Page, d: Dock, v: &[PanelId]) {
     let k = key(page, d, "guests");
@@ -269,7 +281,7 @@ pub fn empty(ui: &Ui, page: Page, d: Dock) -> bool {
 /// Docks of its side that a panel can be dragged to on a page.
 pub fn docks_for(page: Page, p: PanelId) -> &'static [Dock] {
     match (page, p) {
-        (Page::Color, Nodes | Scopes | Keyframes | Loudness) => &["CO3", "CO4", "CO7"],
+        (Page::Color, Nodes | Scopes | Keyframes | Loudness | Extensions) => &["CO3", "CO4", "CO7"],
         (Page::Audio, Mixer) => &["AU1", "AU4"],
         _ => &[],
     }
@@ -345,6 +357,7 @@ pub fn shown(ui: &Ui, page: Page, p: PanelId) -> bool {
 /// Why a panel cannot be shown or hidden on a page.
 pub fn reason(page: Page, p: PanelId) -> Option<&'static str> {
     match (home_dock(page, p), p) {
+        _ if !p.offered() => Some(tr("held.title").text),
         (Some(d), _) if pane(d).is_none() && !SHARED.contains(&(page, d)) => Some(tr("layout.page_needs").text),
         (None, Meters) if guest_dock(page, Meters).is_none() => Some(tr("layout.no_timeline_here").text),
         (None, Timeline | Mixer | Keyframes | Loudness) if page == Page::Photo => Some(tr("layout.no_time_here").text),
@@ -354,6 +367,9 @@ pub fn reason(page: Page, p: PanelId) -> Option<&'static str> {
 }
 /// Show a panel on a page, opening it as a guest if it has no dock there.
 pub fn show(ui: &mut Ui, page: Page, p: PanelId) {
+    if !p.offered() {
+        return;
+    }
     let Some(d) = dock_of(ui, page, p).or(home_dock(page, p)).or(guest_dock(page, p)) else { return };
     if !home(d).contains(&p) {
         let mut g = guests(ui, page, d);

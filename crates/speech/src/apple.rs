@@ -9,6 +9,7 @@
 //! * Objects live inside one call; the answer handler runs on a queue of its own and only sends owned values through a channel.
 #![allow(unsafe_code)]
 use crate::Language;
+pub use crate::recognise::Access;
 use crate::recognise::{Ctl, Heard, Recogniser, Request, State};
 use block2::RcBlock;
 use crossbeam_channel::{RecvTimeoutError, Sender};
@@ -21,19 +22,13 @@ use std::time::{Duration, Instant};
 
 pub mod spell;
 pub mod translate;
+pub mod voices;
 
 #[link(name = "Speech", kind = "framework")]
 unsafe extern "C" {}
 #[link(name = "AVFoundation", kind = "framework")]
 unsafe extern "C" {}
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum Access {
-    NotAsked,
-    Refused,
-    Restricted,
-    Allowed,
-}
 fn recognizer_class() -> &'static AnyClass {
     class!(SFSpeechRecognizer)
 }
@@ -246,6 +241,32 @@ fn request(wav: &std::path::Path, hints: &[String]) -> Retained<AnyObject> {
         request
     }
 }
+/// The recogniser of what Cargo starts (tests, examples): it knows the languages of this system, as a Mac on which nobody was asked, and that is all. No permission is
+/// read or asked for, and nothing is listened to.
+pub struct Quiet;
+impl Recogniser for Quiet {
+    fn name(&self) -> String {
+        "quiet".into()
+    }
+    fn state(&self, l: &Language) -> State {
+        if locales().contains(&l.locale) { State::NotAsked } else { State::Unsupported }
+    }
+    fn languages(&self) -> Vec<Language> {
+        Apple.languages()
+    }
+    fn recognise(&self, r: &Request, _: &Ctl) -> Result<Vec<Heard>> {
+        bail!("{}", State::NotAsked.say(&r.language.en))
+    }
+    fn access(&self) -> Access {
+        Access::NotAsked
+    }
+    fn can_ask(&self) -> std::result::Result<(), &'static str> {
+        Err("this is not the Pounce application: open Pounce from the Finder")
+    }
+    fn ask(&self, _: Box<dyn Fn(Access) + Send>) -> Result<()> {
+        self.can_ask().map_err(|e| anyhow!("{e}"))
+    }
+}
 pub struct Apple;
 impl Apple {
     fn listen(&self, r: &Request, wav: &std::path::Path, ctl: &Ctl) -> Result<Vec<Heard>> {
@@ -316,6 +337,18 @@ impl Recogniser for Apple {
             Access::NotAsked => State::NotAsked,
             Access::Allowed => here,
         }
+    }
+    fn access(&self) -> Access {
+        access()
+    }
+    fn can_ask(&self) -> std::result::Result<(), &'static str> {
+        can_ask()
+    }
+    fn ask(&self, done: Box<dyn Fn(Access) + Send>) -> Result<()> {
+        ask(done)
+    }
+    fn installed(&self, l: &Language) -> State {
+        installed(l)
     }
     fn languages(&self) -> Vec<Language> {
         let have = locales();
@@ -413,24 +446,20 @@ mod tests {
         let terms: Retained<NSArray<NSString>> = unsafe { msg_send![&*r, contextualStrings] };
         assert_eq!(terms.len(), 2);
     }
-    /// Nothing is asked, whatever the state; a process without a bundle must not ask.
+    /// What Cargo starts reads no permission, asks for none and listens to nothing; a process without a bundle cannot ask.
     #[test]
-    fn reading_the_state_never_asks() {
-        let before = access();
+    fn a_test_asks_for_nothing() {
+        assert!(can_ask().is_err());
+        let r = crate::recogniser();
+        assert_eq!((r.name().as_str(), r.access()), ("quiet", Access::NotAsked));
+        assert!(r.can_ask().is_err() && r.ask(Box::new(|_| panic!("asked"))).is_err());
+        let x = vec![0.0; 16000];
         for l in ["en", "zh-Hans", "ja"] {
             let l = Language::find(l).unwrap();
-            let s = Apple.state(&l);
-            assert!(before == Access::Allowed || s != State::Ready, "{s:?}");
-        }
-        assert!(can_ask().is_err());
-        if before == Access::NotAsked {
-            assert!(ask(|_| {}).is_err());
-            let x = vec![0.0; 16000];
-            let l = Language::find("en").unwrap();
-            let e = Apple.recognise(&Request { samples: &x, rate: 16000, start: 0.0, language: &l, hints: &[] }, &Ctl::NONE).unwrap_err();
+            assert_eq!((r.state(&l), r.installed(&l)), (State::NotAsked, State::NotAsked));
+            let e = r.recognise(&Request { samples: &x, rate: 16000, start: 0.0, language: &l, hints: &[] }, &Ctl::NONE).unwrap_err();
             assert!(e.to_string().contains("not been allowed"), "{e}");
         }
-        assert_eq!(access(), before);
         assert!(locales().iter().any(|l| l == "en-US"), "{:?}", locales());
     }
 }

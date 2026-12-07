@@ -291,6 +291,8 @@ struct Stream {
     ahead: i64,
     step: i64,
     seen: Instant,
+    /// Of a render: what it has passed is not needed again.
+    once: bool,
 }
 #[derive(Default)]
 struct State {
@@ -301,6 +303,13 @@ struct State {
     flying: HashSet<i64>,
     failed: HashMap<i64, Fault>,
     streams: Vec<Stream>,
+}
+impl State {
+    /// A render needs this picture, and nobody else does.
+    fn once(&self, i: i64) -> bool {
+        let other = |s: &Stream| !s.once && (0..=s.ahead).any(|k| s.next + k * s.step * s.dir == i);
+        self.streams.iter().any(|s| s.once) && !self.streams.iter().any(other) && !self.reqs.iter().any(|r| r.frame == i && r.prio != Priority::Background)
+    }
 }
 /// Pictures that are decoded one by one, by calls that take a while.
 pub(super) trait Pictures: Send + Sync {
@@ -444,8 +453,11 @@ impl VideoSource for Stills {
         if let Err(e) = self.0.check(i) {
             return t.answer(Err(e));
         }
-        match cache().get(self.0.id, i) {
-            Some(f) => t.answer(Ok(f)),
+        match cache().get_as(self.0.id, i, prio) {
+            Some(f) => {
+                self.0.seen(i, prio);
+                t.answer(Ok(f))
+            }
             None => self.0.enqueue(i, prio, Waiter::Need(t)),
         }
     }
@@ -454,8 +466,11 @@ impl VideoSource for Stills {
         if let Err(e) = self.0.check(i) {
             return finish(vec![Waiter::Show(done)], Err(MediaError::from_error(e)));
         }
-        match cache().get(self.0.id, i) {
-            Some(f) => finish(vec![Waiter::Show(done)], Ok(f)),
+        match cache().get_as(self.0.id, i, prio) {
+            Some(f) => {
+                self.0.seen(i, prio);
+                finish(vec![Waiter::Show(done)], Ok(f))
+            }
             None => self.0.enqueue(i, prio, Waiter::Show(done)),
         }
     }
@@ -469,21 +484,10 @@ impl VideoSource for Stills {
         bad.into_iter().map(|(i, fault)| crate::Damage { from: i, to: i + 1, fault }).collect()
     }
     fn hint(&self, stream: u64, next: i64, dir: i32, ahead: u32, step: u32) {
-        let mut st = self.0.st.lock();
-        st.streams.retain(|s| s.id != stream && s.seen.elapsed() < Duration::from_secs(3));
-        if dir == 0 || st.closed || self.frame_count() == 1 {
-            return cache().set_window(self.0.id, stream, None);
-        }
-        let n = self.frame_count();
-        let v = self.0.pics.info();
-        let bytes = v.coded_w as u64 * v.coded_h as u64 * if v.codec == "image" { 8 } else { 4 };
-        let (next, dir, step) = (next.clamp(0, n - 1), dir.signum() as i64, step.max(1) as i64);
-        let ahead = (ahead as i64).min(cache().allowance(bytes, cache().window_count() + 1)).min(64);
-        let far = (next + dir * ahead * step).clamp(0, n - 1);
-        cache().set_window(self.0.id, stream, Some((next.min(far), next.max(far))));
-        st.streams.push(Stream { id: stream, next, dir, ahead, step, seen: Instant::now() });
-        self.0.staff(&mut st);
-        self.0.cv.notify_all();
+        self.0.hint(false, stream, next, dir, ahead, step)
+    }
+    fn hint_once(&self, stream: u64, next: i64, dir: i32, ahead: u32, step: u32) {
+        self.0.hint(true, stream, next, dir, ahead, step)
     }
     fn instead(&self, i: i64) -> Option<String> {
         let gap = self.0.pics.gaps().binary_search(&i).is_ok();
@@ -498,6 +502,29 @@ impl VideoSource for Stills {
     }
 }
 impl Inner {
+    fn hint(self: &Arc<Self>, once: bool, stream: u64, next: i64, dir: i32, ahead: u32, step: u32) {
+        let n = self.pics.count();
+        let mut st = self.st.lock();
+        st.streams.retain(|s| {
+            let live = s.seen.elapsed() < Duration::from_secs(3);
+            if !live && s.id != stream {
+                cache().set_window(self.id, s.id, None, false)
+            }
+            live && s.id != stream
+        });
+        if dir == 0 || st.closed || n == 1 {
+            return cache().set_window(self.id, stream, None, false);
+        }
+        let v = self.pics.info();
+        let bytes = v.coded_w as u64 * v.coded_h as u64 * if v.codec == "image" { 8 } else { 4 };
+        let (next, dir, step) = (next.clamp(0, n - 1), dir.signum() as i64, step.max(1) as i64);
+        let ahead = (ahead as i64).min(cache().allowance(bytes, cache().window_count() + 1)).min(64);
+        let far = (next + dir * ahead * step).clamp(0, n - 1);
+        cache().set_window(self.id, stream, Some((next.min(far), next.max(far))), once);
+        st.streams.push(Stream { id: stream, next, dir, ahead, step, seen: Instant::now(), once });
+        self.staff(&mut st);
+        self.cv.notify_all();
+    }
     fn check(&self, i: i64) -> Result<()> {
         let n = self.pics.count();
         ensure!((0..n).contains(&i), "frame {i} is outside 0..{n}");
@@ -567,7 +594,7 @@ impl Inner {
         st.streams.retain(|s| {
             let live = s.seen.elapsed() < Duration::from_secs(3);
             if !live {
-                cache().set_window(self.id, s.id, None)
+                cache().set_window(self.id, s.id, None, false)
             }
             live
         });
@@ -609,9 +636,14 @@ impl Inner {
                 .map_err(MediaError::from_error);
             let photo = self.pics.photo().then_some(if turn.is_some() { Photo::Developed } else { Photo::StandsIn });
             drop(turn);
+            // (nobody who asked for it looks at it: it is read ahead)
+            let ahead = photo.is_some() && self.st.lock().reqs.iter().find(|q| q.frame == i).is_some_and(|q| q.prio < Priority::Interactive);
             match (&r, photo) {
-                (Ok(f), Some(k)) => cache().insert_photo(self.id, i, f.clone(), k),
-                (Ok(f), None) => cache().insert(self.id, i, f.clone()),
+                (Ok(f), Some(k)) => cache().insert_photo(self.id, i, f.clone(), k, ahead),
+                (Ok(f), None) => {
+                    let once = self.st.lock().once(i);
+                    cache().insert_as(self.id, i, f.clone(), once)
+                }
                 (Err(_), _) => {}
             }
             st = self.st.lock();
@@ -628,6 +660,12 @@ impl Inner {
             self.cv.notify_all();
         }
         st.workers -= 1
+    }
+    /// A photo that is there is asked for by somebody who looks at it.
+    fn seen(&self, i: i64, prio: Priority) {
+        if prio == Priority::Interactive && self.pics.photo() {
+            cache().seen_photo(self.id, i)
+        }
     }
     /// Somebody still waits for it.
     fn wanted(&self, i: i64) -> bool {

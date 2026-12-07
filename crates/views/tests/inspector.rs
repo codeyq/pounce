@@ -553,7 +553,11 @@ fn nothing_else_opens_a_page() {
                 openers.push(format!("{name}: {l}"));
                 // (and the page of a release of Pounce, when the person presses Release page: Settings says that it opens github.com, prefs.releases)
                 let release = name == "updates.rs" && l.contains("open_url(&r.map_or_else(|| updates::page_of_all().to_string(), |r| r.page()))");
-                let known = l.contains("open_url(p.url())") || l.contains("open_url(&format!(\"file://") || l.contains("open_url(\"x-apple.systempreferences:") || release;
+                // (of the assistant: where the program that it talks to is had, one page; the program's own sign-in, a file; a link, after the person has seen its
+                // address whole and pressed Open, `judge46a`, `b_chat`. None of them by an agent's hand)
+                let get = f.ends_with("chat/mod.rs")
+                    && ["Some(\"get\") => ui.plat.open_url(GET),", "Ok(f) => ui.plat.open_url(&file_address(&f)),", "then: Box::new(move |_, ui| ui.plat.open_url(&to)),"].contains(&l);
+                let known = get || l.contains("open_url(p.url())") || l.contains("open_url(&format!(\"file://") || l.contains("open_url(\"x-apple.systempreferences:") || release;
                 assert!(known, "{}:{}: {l}", f.display(), i + 1);
             }
             if l.contains("openURL(") && !code.contains("fn ") {

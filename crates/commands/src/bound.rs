@@ -20,6 +20,14 @@ impl Here {
     pub fn is(&self, doc: &Document) -> bool {
         self.opened == doc.here().0
     }
+    /// The identity and the file of the project.
+    pub fn film(&self) -> (&str, &str) {
+        (&self.then.uuid, &self.then.path)
+    }
+    /// What it is called.
+    pub fn name(&self) -> String {
+        Elsewhere::which(&self.then)
+    }
     /// Why what was begun for it is not done now.
     pub fn gone(&self, doc: &Document) -> Option<AnyError> {
         doc.snapshot_in(Some(self.opened)).err().and_then(|e| e.downcast::<Elsewhere>().ok()).map(|x| self.not_applied(&x))
@@ -41,10 +49,10 @@ impl Drop for Scope {
     }
 }
 /// The outermost call of a thread begins.
-pub(crate) fn enter(doc: &Document) -> Scope {
+pub(crate) fn enter(doc: &Document, within: Option<Here>) -> Scope {
     let now = Here::now(doc);
     // what is open now, unless it is for another one
-    OF.set(Some(WITHIN.with_borrow(Clone::clone).filter(|w| w.opened != now.opened).unwrap_or(now)));
+    OF.set(Some(WITHIN.with_borrow(Clone::clone).or(within).filter(|w| w.opened != now.opened).unwrap_or(now)));
     Scope
 }
 /// The call itself has opened another project: from now on it is about that one.
@@ -179,7 +187,7 @@ mod tests {
     fn a_call_that_opens_a_project_goes_on_with_it() {
         let doc = Document::new(Project { name: "one".into(), ..Default::default() });
         assert!(opened().is_none() && still_here(&doc).is_ok());
-        let call = enter(&doc);
+        let call = enter(&doc, None);
         assert!(still_here(&doc).is_ok() && project(&doc).name == "one");
         doc.reset(Project { name: "two".into(), ..Default::default() });
         let e = still_here(&doc).unwrap_err().to_string();

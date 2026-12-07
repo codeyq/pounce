@@ -13,6 +13,22 @@ struct Kit {
     targets: Vec<String>,
     /// Three clips of the same kind.
     three: Vec<String>,
+    /// A library of its own, which has a network for the age of faces (the effect face_age is refused without one).
+    _home: Home,
+}
+/// A network for the age of faces that changes nothing (`pn_vision::forms::Form`).
+fn ages(home: &Home) -> std::path::PathBuf {
+    use pn_vision::nets::{For, Manifest, Package, Words, sha256};
+    let numbers = pn_vision::forms::halves(&vec![0.0; 4 * 4 * 9 + 4]);
+    let licence = "Anybody may use it for anything.".to_string();
+    let form = pn_vision::forms::Form { side: 16, steps: vec![[4, 4]], ..Default::default() };
+    let manifest = Manifest {
+        pounce_network: 1, id: "somebody.ages".into(), name: Words { en: "Ages".into(), zh: String::new() }, version: "1".into(), is_for: For::FaceAge.id().into(), by: "Somebody".into(),
+        made_of: String::new(), licence: "Free".into(), licence_sha256: sha256(licence.as_bytes()), bytes: numbers.len() as u64, sha256: sha256(&numbers), needs: Default::default(), form,
+    };
+    let f = home.path().join("ages.pouncenet");
+    std::fs::write(&f, Package { manifest, is_for: For::FaceAge, numbers, licence }.write().unwrap()).unwrap();
+    f
 }
 fn kit() -> Kit {
     let r = FrameRate::new(25, 1);
@@ -29,7 +45,10 @@ fn kit() -> Kit {
     pn_commands::doors::with_all(); // what this version holds back is tested as if it were there
     let app = App::new(Engine::new());
     app.engine.doc.reset(p);
-    let mut k = Kit { app, targets: vec![], three: vec![] };
+    let _home = Home::new();
+    let ages = ages(&_home);
+    let mut k = Kit { app, targets: vec![], three: vec![], _home };
+    k.ok("model", json!({"op": "install", "path": ages}));
     let (v, a) = (format!("clip:{}", placed[0].video[0]), format!("clip:{}", placed[0].audio[0]));
     k.three = placed[1..].iter().map(|x| format!("clip:{}", x.video[0])).collect();
     let mut t = vec![v.clone(), a.clone(), format!("media:{media}"), "project".into(), format!("timeline:{s}"), "master".into(), "track:V1".into(), "track:A1".into(), "job:0".into()];
@@ -152,8 +171,8 @@ const REFUSED: &[(&str, &str)] = &[
 // (two switches of a node that photographs have, the method of dehaze and of clarity, and two that came before them)
 // (texture, clarity, dehaze and grain of two nodes)
 // (credentials and encryption of a job, and the name that its credentials say)
-// (the right eye's alignment and floating windows of a clip are of a timeline of both eyes: not offered in a flat one)
-const SET: usize = 1849;
+// (the right eye's alignment and floating windows of a clip are of a timeline of both eyes: not offered in a flat one; the apparent age of four faces, its mask, its mix and whether it is on)
+const SET: usize = 1856;
 const NO_OTHER_VALUE: usize = 112;
 impl Kit {
     /// What a target is, for the lists.

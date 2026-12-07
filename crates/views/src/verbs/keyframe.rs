@@ -731,7 +731,9 @@ fn paste(s: &mut Session, ui: &mut Ui) {
         return;
     }
     let label = format!("{} · {} {}", ui.cmds.label("object.paste"), edits.len(), Kind::Key.name());
-    if s.run(ui, "keyframe", json!({"op": "edit", "edits": edits, "label": label})).is_some() {
+    // (they are also of whoever made them where they were copied)
+    let by: Vec<String> = v["lanes"].as_array().into_iter().flatten().filter_map(|l| l["param"].as_str()).flat_map(|a| pn_commands::makers::who_made(&s.app, a)).collect();
+    if pn_model::by_ai::behind(&by, || s.run(ui, "keyframe", json!({"op": "edit", "edits": edits, "label": label}))).is_some() {
         select(s, sel);
     }
 }

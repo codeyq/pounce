@@ -12,6 +12,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REGISTRY = os.path.join(ROOT, "crates/views/src/registry.rs")
+DOORS = os.path.join(ROOT, "crates/commands/src/doors.rs")
 OUT = {"en": os.path.join(ROOT, "docs/manual/keys.md"), "zh": os.path.join(ROOT, "docs/manual/zh-CN/keys.md")}
 
 # the first command of every group, in the order of the registry
@@ -86,6 +87,10 @@ def commands():
         rows.append((m[1], unescape(m[2]), unescape(m[3]), [shown(x) for x in keys_of(unescape(k[1]) if k else None)]))
     if len(rows) != text.count(" cmd("):
         raise SystemExit(f"{REGISTRY}: read {len(rows)} of {text.count(' cmd(')} commands")
+    # what this version holds back is offered nowhere (doors::HELD, views extensions.rs)
+    held = re.search(r"pub const HELD: &\[Door\] = &\[([^\]]*)\]", open(DOORS, encoding="utf-8").read())
+    if held and "Scripts" in held[1]:
+        rows = [r for r in rows if r[0] not in ("panel.extensions", "extensions.install")]
     return rows
 
 

@@ -596,6 +596,28 @@ fn white_balance_reads_auto_after_auto() {
     }
     choose(&mut r, "Camera");
     assert_eq!(list(&r).value, "Camera", "chosen afterwards");
+    // by command, as a script or an agent asks for it: the same values, and it reads Auto as well; a value of one's own is Custom
+    for (i, own) in [(0, json!({"temp": 12})), (2, json!({"raw_temperature": 4321}))] {
+        let edit = |r: &mut Rig, v: serde_json::Value| {
+            let id = format!("clip:{}", r.c[i]);
+            r.call("photo", json!({"op": "edit", "ids": [id], "values": v}));
+            r.settle()
+        };
+        r.choose(i, i);
+        r.run("click photo.tabs/photo.colour");
+        let state = |r: &Rig| { let c = r.clips()[i].clone(); (c.grade.clone(), r.sh.s.f.p.media[&c.media].decode.raw) };
+        choose(&mut r, "Camera");
+        choose(&mut r, "Auto");
+        let by_page = state(&r);
+        choose(&mut r, "Camera");
+        edit(&mut r, json!({"white_balance": "auto"}));
+        assert_eq!(list(&r).value, "Auto", "{i}: by command\n{}", r.h.dump());
+        assert_eq!(state(&r), by_page, "{i}: the values of the page");
+        edit(&mut r, own);
+        assert_eq!(list(&r).value, "Custom", "{i}: a value of one's own");
+        edit(&mut r, json!({"white_balance": "as_shot"}));
+        assert_eq!(list(&r).value, "Camera", "{i}: as it was shot, by command");
+    }
 }
 /// Judge 41, eye 7, #3 and taste: the reason of white balance and the hint of the crop ended in "…" in the hint line at 1728×1117 and at 1280×800, in English
 /// and in Chinese. They are whole, beside the name of the photo.

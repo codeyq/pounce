@@ -869,7 +869,7 @@ pub fn found_active(id: &str) -> Option<serde_json::Value> {
 /// What an effect says that has not been told yet where it works, or has nothing to work with (a frame that is replaced where every frame is; a
 /// subject or a sky that `mask op=make` has not found yet).
 pub fn asks(w: &str) -> bool {
-    ["no outline", "follows nothing", "no picture yet", "no good frame is near", "has not been found yet (mask op=make)"].iter().any(|x| w.contains(x))
+    ["no outline", "follows nothing", "no picture yet", "no good frame is near", "has not been found yet (mask op=make)", "uses no network for the age of faces"].iter().any(|x| w.contains(x))
 }
 /// Effect with JSON parameters.
 pub fn effect(kind: &str, params: serde_json::Value) -> Effect {

@@ -63,11 +63,13 @@ pub struct Client {
     pub transport: Transport,
     /// Working directory of the process behind the connection, when known (shim, stdio). A good base for relative paths.
     pub cwd: Option<String>,
+    /// Its name was given to it by whoever runs this server, and proved by a token or a key: it is not what it calls itself.
+    pub given: bool,
 }
 impl Client {
     pub(crate) fn new(info: &Value, capabilities: Value, rev: Rev, transport: Transport, cwd: Option<String>) -> Client {
         let s = |k: &str| info[k].as_str().unwrap_or("").to_string();
-        Client { name: s("name"), version: s("version"), capabilities, rev, transport, cwd }
+        Client { name: s("name"), version: s("version"), capabilities, rev, transport, cwd, given: false }
     }
     pub fn has(&self, capability: &str) -> bool {
         self.capabilities[capability].is_object()

@@ -44,6 +44,11 @@ pub fn forget(under: &Path) {
 }
 pub fn thumbnail(path: &Path, stream: u32, t: Time, max_w: u32, max_h: u32, exact: bool, d: &pn_model::Decode) -> Result<(u32, u32, Vec<u8>)> {
     let _p = perf::scope("media.thumbnail");
+    // (by a decoder that somebody added: every picture stands alone)
+    if crate::adapters::of(path).is_some() {
+        let s = super::open_video(path, stream, OpenOptions::default())?;
+        return convert::to_bgra(&*s.get(s.frame_at(t))?, 0, false, 1.0, max_w, max_h);
+    }
     if stills::is_image(path) {
         let Pictures::Run { first, frames, rate, shape } = stills::meant(path, d)? else {
             if stills::animation(&stills::files_of(path, Pictures::One)?, d)?.is_some() {
@@ -103,6 +108,10 @@ fn inside((w, h, px): (u32, u32, Vec<u8>), shape: (u32, u32), max_w: u32, max_h:
 }
 pub fn poster(path: &Path, stream: u32, t: Time, exact: bool) -> Result<FrameRef> {
     let _p = perf::scope("media.poster");
+    if crate::adapters::of(path).is_some() {
+        let s = super::open_video(path, stream, OpenOptions::default())?;
+        return s.get(s.frame_at(t));
+    }
     Ok(picture(path, stream, t, exact)?.1)
 }
 fn picture(path: &Path, stream: u32, t: Time, exact: bool) -> Result<(Arc<Movie>, FrameRef)> {
@@ -130,7 +139,7 @@ fn key_frame(m: &Movie, i: i64) -> i64 {
 }
 /// How far the picture that `thumbnail` gives without `exact` is from the one at `t`.
 pub fn key_frame_off(path: &Path, stream: u32, t: Time) -> Result<Time> {
-    if stills::is_image(path) {
+    if stills::is_image(path) || crate::adapters::of(path).is_some() {
         return Ok(Time::ZERO);
     }
     let m = source(path, stream)?;

@@ -75,6 +75,7 @@ pub enum Unkeyed {
 /// A parameter may be read this far from the moment that is shown (motion blur looks half a frame around it).
 const AROUND: Time = Time::SECOND;
 
+thread_local! { static LISTED: std::cell::RefCell<Option<Vec<std::path::PathBuf>>> = const { std::cell::RefCell::new(None) } }
 /// Identity of a part of the project that does not depend on the moment.
 #[derive(Default)]
 struct Part {
@@ -112,6 +113,13 @@ impl Plan {
     /// decoded from the file that is there only if nobody has touched it since.
     pub fn identity_now(&self) -> Result<Identity, Unkeyed> {
         self.walk(true, true)
+    }
+    /// Every file that the identity of this picture names (LUTs, pictures of titles, configurations of colour, what compositions read, the templates of
+    /// graphics, ...): what has to be there wherever the picture is made again, beside the recordings of its media.
+    pub fn files(&self) -> Vec<std::path::PathBuf> {
+        LISTED.set(Some(vec![]));
+        let _ = self.told(true, false);
+        LISTED.take().unwrap_or_default()
     }
     /// What has to be done for this picture, whichever source frames it is made of: pictures with the same recipe cost about the same.
     pub fn recipe(&self) -> Result<Key, Unkeyed> {
@@ -207,6 +215,7 @@ impl<'a> Walk<'a> {
         self.num(s.id)
     }
     fn file(&mut self, p: &std::path::Path) {
+        LISTED.with_borrow_mut(|l| l.as_mut().map(|l| l.push(p.to_path_buf())));
         let s = Files::global().see(p, self.fresh);
         // (a render calls what it holds by what it was)
         let held = crate::held::now().and_then(|h| h.named(p)).map(|n| n.0);
@@ -288,6 +297,9 @@ impl<'a> Walk<'a> {
             true_peak: _,
             // (who did it changes no picture)
             by_ai: _,
+            // (nor does where it came from, or what is handed on with its master)
+            came: _,
+            dolby: _,
             others: _,
         } = &**seq;
         [rate.num as u64, rate.den as u64, *width as u64, *height as u64, start_tc.0 as u64, *drop_frame as u64 | (*sphere as u64) << 1 | (*vr180 as u64) << 3 | ((*album && out.tf == pn_color::Transfer::Pq) as u64) << 2]
@@ -789,6 +801,7 @@ fn clip_part(c: &Clip) -> Part {
         data: _, // what its words are read from when they are
         words: _, // title_part
         others: _,
+        hdrs_beside: _, // always empty: the grades have it
         angle_grade: _,
         input: _, // Layer::media
         burn: _, // what a render writes over it (titles of its own)
@@ -810,6 +823,10 @@ fn clip_part(c: &Clip) -> Part {
     }
     text(&mut b, generator);
     part.plugs.extend(plug_of(generator));
+    // (an HTML graphic is drawn from its template as the library of graphics keeps it: by its note, which has the mark of all its files)
+    if let Some(short) = generator.strip_prefix(pn_model::plugins::OGRAF) {
+        part.files.push(pn_media::web::ograf::library().join(short).join(pn_media::web::ograf::NOTE));
+    }
     canon::write(&mut b, stabilization);
     if *by_frame {
         text(&mut b, "by_frame");
@@ -863,7 +880,7 @@ fn grade_part(g: &Grade) -> Part {
         canon::write(&mut b, strokes);
         num(&mut b, windows.len() as u64);
         for w in windows {
-            let Window { id: _, kind, name: _, disabled, invert, op, params, points, shapes, outline, paint, on_picture, raw } = w;
+            let Window { id: _, kind, name: _, disabled, invert, op, params, points, shapes, outline, paint, on_picture, raw, pressed_beside: _ /* always empty: `paint` has it */ } = w;
             if !shapes.is_empty() {
                 canon::write(&mut b, shapes)
             }
@@ -931,6 +948,7 @@ fn media_part(m: &MediaItem) -> Part {
         replaced: _, // `info` is what lies there
         eye_beside: _, fisheye_beside: _, fov_beside: _, curve_beside: _, // always empty: `decode` has them
         hdr_beside: _, // always empty: `pipeline` has it
+        hdrs_beside: _, // always empty: the grades have it
         fisheye_set_aside: _, // of an opening: said in its notes
     } = m;
     let mut b = vec![];

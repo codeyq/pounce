@@ -218,7 +218,8 @@ fn what_is_listed_is_taken() {
     let k = kit();
     let ids = |v: &Value| -> Vec<String> { v.as_array().into_iter().flatten().map(|x| x.as_str().map_or_else(|| text(x, "id").to_string(), str::to_string)).collect() };
     let fx = k.schema("effects", "");
-    for id in ids(&fx["video"]) {
+    // (the age of faces needs a network that a person brings)
+    for id in ids(&fx["video"]).into_iter().filter(|id| id != "face_age") {
         k.taken(&id, "fx", json!({"op": "add", "target": k.clip, "type": id, "domain": "video"}))
     }
     for id in ids(&fx["audio"]) {

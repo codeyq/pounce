@@ -411,7 +411,7 @@ impl Mixer {
                 return;
             }
             "object.copy" | "object.cut" if main => {
-                let payload = json!({"pounce": "strip", "values": q.master.to_view(schemas::track_audio(), None)});
+                let payload = json!({"pounce": "strip", "of": "master", "values": q.master.to_view(schemas::track_audio(), None)});
                 ui.plat.set_clipboard_text(&payload.to_string());
                 s.app.set_clipboard(payload);
                 return;
@@ -624,7 +624,10 @@ pub(crate) fn paste_strip(s: &mut Session, ui: &mut Ui, to: &[String], label: &s
     if to.iter().any(|t| t == "master") {
         all.iter_mut().filter(|x| x.0.starts_with("duck_")).for_each(|x| *x.1 = serde_json::Value::Null);
     }
-    s.run(ui, "param_set", json!({"targets": to, "values": all, "label": label}));
+    // (they are also of whoever made them where they were copied)
+    let of = c["of"].as_str().map(str::to_string).or_else(|| c["tracks"][0].as_u64().map(|t| format!("track:{t}"))).unwrap_or_default();
+    let by = pn_commands::makers::who_made(&s.app, &of);
+    pn_model::by_ai::behind(&by, || s.run(ui, "param_set", json!({"targets": to, "values": all, "label": label})));
 }
 fn node(ui: &mut Ui, o: &Response, _: &Obj, name: &str, addr: &str, selected: bool, off: bool) {
     let key = addr.rsplit(':').next().unwrap_or(addr).to_string();

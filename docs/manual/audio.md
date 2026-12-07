@@ -47,6 +47,8 @@ Audio › **Write sound fields as AmbiX…** mixes the sound fields of the timel
 
 Audio › **Write bed and objects (ADM)…** writes the timeline as a WAV file with the Audio Definition Model (ITU-R BS.2076): clips that were put into the field are objects, with their place over time, everything else is the bed on the loudspeakers of the main output. What works on the main output is not in it, and what works on buses is not on the objects. To open such a file of others as a timeline, import it, choose it in the media pool and use Audio › **Open bed and objects (ADM)** (by command: `audio_bus op=objects media=media:7`); loudspeakers above the bed come as objects that stay where they are.
 
+Audio › **Write a 7.1.4 bed (ADM)…** and **Write a 22.2 bed (ADM)…** write all of it on those loudspeakers instead, one channel for each, with the objects panned into it. The command takes further layouts: `audio_bus op=objects layout=9.1.4`. Encoders of immersive formats take such files; Pounce has none of them.
+
 ## Effects
 
 Equaliser, filter; compressor, gate, limiter, de-esser, leveler; reverb, delay, convolution reverb; noise reduction, de-hum, de-click, de-clip, de-reverb, de-plosive, breath control; multiband compressor, soft clip, heard through (telephone, radio, next room, television, megaphone); pitch shift; chorus, flanger, distortion, phaser, tremolo, vibrato; voice enhance, vocal channel, voice isolation; stereo tool.
@@ -66,6 +68,14 @@ A plug-in with a second input (a compressor, for example) can listen to another 
 - **De-reverb, de-clip, de-plosive, breath control, de-click** each have an amount, and can be heard as what they take away.
 - **Voice enhance** and **Vocal channel** are ready chains; the **Leveler** evens out loudness and can work on speech only and take breaths down.
 - The command `audio_process` sets a whole clip up: `type_preset` for dialogue, music, effects or ambience, `auto_mix` for all tracks at once. What it sets are ordinary values that you can change.
+
+## Voices
+
+Audio › **Speak text…** opens Voices in the Inspector of the application. Write a text, choose a voice and its speed and pitch, and **Say at playhead**: the text is said into a recording of its own, which comes as a clip at the playhead on an audio track that is free there (or a new one), in one step of undo. The voices are those of macOS (System Settings › Accessibility › Spoken Content loads more; Pounce downloads none) and voices that you were given as a package (Networks › Install a network…). The clip's media item keeps the text, the voice and the settings: choose the clip and **Say again**, change what you like in Voices, and **Say again in its place** replaces its recording. By command: `audio_process op=tts`.
+
+**Change voice…** turns the voice of the chosen clips into a voice that you were given (a package of kind voice): each clip then plays a new recording, at the same moments; undo brings the old one back. By command: `audio_process op=convert`.
+
+A voice that is a real person's (the package says whose it is) is used only where the project has their word: who, that they agreed, the day, and what for. **Voice consents…** writes it down; only you can, not an agent. Your last word counts. A no holds in every project on this Mac, in copies, backups and older versions too, until you write down that they agree; a yes is for the project in which you wrote it. Your word is kept on this Mac, and a project takes its records along to other Macs. Undo takes back what you wrote down last; no agent writes, changes or takes back a record. The content credentials of a movie say that speech was made or a voice changed by a model.
 
 ## Silence, beats and length
 

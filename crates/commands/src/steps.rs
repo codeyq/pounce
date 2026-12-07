@@ -29,6 +29,22 @@ fn hash_of(v: &Value) -> u64 {
     }
     h
 }
+/// The project of a state, as this version has it (also one that an older version kept).
+fn project_of(v: &Value) -> Result<Project> {
+    let mut p: Project = serde_json::from_value(v.clone())?;
+    p.minor = p.minor.max(pn_model::FORMAT_MINOR);
+    Ok(p)
+}
+/// Steps that a version before this one kept say the same state in other values (another minor version, something said twice): the last of them, where it
+/// is the state `h` as this version says it. So an update leaves what can be undone.
+fn of_before(lines: &[Value], h: u64) -> Option<usize> {
+    let mut state = lines.first()?.get("full")?.clone();
+    for l in &lines[1..] {
+        apply(&mut state, &mut l["d"].clone()).ok()?
+    }
+    let p = project_of(&state).ok()?;
+    (hash_of(&value_of(&p).ok()?) == h).then(|| lines.len() - 1)
+}
 // ------------------------------------------------------------------ writing
 fn key(i: &pn_model::HistoryItem) -> (u64, u64) {
     (i.serial, i.version)
@@ -188,7 +204,7 @@ impl Steps {
         }
         let here = value_of(&p)?;
         let h = hash_of(&here);
-        let Some(k) = lines.iter().rposition(|l| l["h"].as_u64() == Some(h)) else { return Ok(0) };
+        let Some(k) = lines.iter().rposition(|l| l["h"].as_u64() == Some(h)).or_else(|| of_before(&lines, h)) else { return Ok(0) };
         let size = here.to_string().len().max(1);
         let from = k.saturating_sub((ROOM / size).clamp(20, KEEP));
         let t0 = std::time::Instant::now();
@@ -214,7 +230,7 @@ impl Steps {
             if t0.elapsed() > PATIENCE {
                 return Ok(0);
             }
-            let mut q: Project = serde_json::from_value(state.clone())?;
+            let mut q = project_of(&state)?;
             q.path = p.path.clone();
             // what did not change is shared, as it would be without the restart
             let v = if i < k { &mut past } else { &mut next };
@@ -335,6 +351,55 @@ mod tests {
             assert_eq!((states(&other), states(&other).len()), (states(&d), n + 1));
             let _ = std::fs::remove_file(file_of(&d.snapshot()));
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    /// Steps that the version before this one kept come back, and what they lead to is of this one.
+    #[test]
+    fn steps_of_the_version_before_come_back() {
+        let dir = std::env::temp_dir().join(format!("pounce-steps-before-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("before.pounce");
+        let d = pn_model::Document::new(Project::default());
+        for v in [200.0, 300.0] {
+            d.edit("nits", "", |p| {
+                p.color.peak_nits = v;
+                Ok(())
+            })
+            .unwrap();
+        }
+        d.save(Some(&file)).unwrap();
+        // as that one wrote them
+        let (mut out, mut last) = (String::new(), Value::Null);
+        for (i, e) in d.history().iter().enumerate() {
+            let mut v = value_of(&d.state(i).unwrap()).unwrap();
+            v["minor"] = json!(pn_model::FORMAT_MINOR - 1);
+            let mut o = json!({"label": e.label, "actor": e.actor, "at": e.at, "h": hash_of(&v)});
+            if i == 0 { o["full"] = v.clone() } else { o["d"] = diff(&last, &v) }
+            out += &format!("{o}\n");
+            last = v;
+        }
+        let kept = file_of(&d.snapshot());
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::fs::write(&kept, out).unwrap();
+        let other = pn_model::Document::default();
+        other.open(&file).unwrap();
+        let mut s = Steps::default();
+        assert_eq!(s.bring_back(&other).unwrap(), 2);
+        let of = |d: &pn_model::Document| (0..d.history().len()).map(|i| d.state(i).unwrap()).map(|p| (p.minor, p.color.peak_nits)).collect::<Vec<_>>();
+        assert_eq!(of(&other), [100.0, 200.0, 300.0].map(|n| (pn_model::FORMAT_MINOR, n)));
+        // and it goes on from there, in this version's words
+        other.edit("nits", "", |p| {
+            p.color.peak_nits = 400.0;
+            Ok(())
+        })
+        .unwrap();
+        s.write(&other).unwrap();
+        other.save(None).unwrap();
+        s.write(&other).unwrap();
+        let third = pn_model::Document::default();
+        third.open(&file).unwrap();
+        assert_eq!(Steps::default().bring_back(&third).unwrap(), 3);
+        let _ = std::fs::remove_file(kept);
         let _ = std::fs::remove_dir_all(dir);
     }
     #[test]

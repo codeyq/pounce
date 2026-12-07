@@ -159,7 +159,7 @@ fn plain_fx(e: &mut Effect) {
 }
 /// What a timeline has besides tracks, clips, markers and its mixer; not its name, its place among the others, what is said of it.
 fn rest(s: &Sequence) -> Sequence {
-    let mut r = Sequence { id: 0, name: String::new(), bin: 0, off: false, position_lock: false, video: vec![], audio: vec![], subs: vec![], markers: vec![], comments: vec![], buses: vec![], vcas: vec![], ..s.clone() };
+    let mut r = Sequence { id: 0, name: String::new(), bin: 0, off: false, position_lock: false, came: None, dolby: None, video: vec![], audio: vec![], subs: vec![], markers: vec![], comments: vec![], buses: vec![], vcas: vec![], ..s.clone() };
     r.grade = r.grade.take().map(|g| Arc::new(fresh_grade(&mut Project { next_id: 1, ..Default::default() }, &g)));
     r.fx.iter_mut().chain(&mut r.master_fx).for_each(plain_fx);
     (r.master_fx, r.master_muted, r.main_format) = (vec![], false, Default::default());
@@ -818,7 +818,7 @@ pub fn take_over_from(p: &mut Project, seq: Id, b: &Sequence, others: &Others, k
     in_place(p, seq, |e| {
         let mine = as_first(b, &cmp.clips, e.p);
         if has("settings") {
-            let mut r = Sequence { id: a.id, name: a.name.clone(), bin: a.bin, off: a.off, position_lock: a.position_lock, multicam: a.multicam, comments: a.comments.clone(), markers: a.markers.clone(), ..b.clone() };
+            let mut r = Sequence { id: a.id, name: a.name.clone(), bin: a.bin, off: a.off, position_lock: a.position_lock, multicam: a.multicam, came: a.came.clone(), dolby: a.dolby.clone(), comments: a.comments.clone(), markers: a.markers.clone(), ..b.clone() };
             (r.video, r.audio, r.subs) = (a.video.clone(), a.audio.clone(), a.subs.clone());
             (r.buses, r.vcas, r.master, r.master_fx, r.master_muted, r.main_format) = (a.buses.clone(), a.vcas.clone(), a.master.clone(), a.master_fx.clone(), a.master_muted, a.main_format);
             r.grade = r.grade.take().map(|g| Arc::new(fresh_grade(e.p, &g)));

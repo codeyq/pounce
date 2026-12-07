@@ -89,7 +89,8 @@ pub const STRINGS: &[Entry] = &[
     ("menu.front", "Bring all to front", "前置全部窗口"),
 ];
 fn all(prefix: &str) -> Vec<&'static str> {
-    registry::CMDS.iter().map(|d| d.id).filter(|i| i.starts_with(prefix)).collect()
+    // (not what this version holds back)
+    registry::CMDS.iter().map(|d| d.id).filter(|i| i.starts_with(prefix) && crate::extensions::offered_cmd(i)).collect()
 }
 /// Names of the recent projects, as far as they stand in menus, and whether the file is gone.
 pub fn recent(s: &Session) -> Vec<(String, bool)> {
@@ -114,9 +115,12 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
     let app = m("menu.app")
         .cmd("app.about")
         .sep()
-        .cmds(&["app.settings", "app.language", "agent.panel", "connections.show", "capture.record", "capture.liveGrade"])
+        .cmds(&["app.settings", "app.language", "agent.panel", "agent.watch"])
+        .sub(sub("chat.name"), list(&["assistant.new", "assistant.stop", "assistant.undo"]))
+        .cmds(&["connections.show", "capture.record", "capture.liveGrade"])
         .sub(sub("menu.macros"), list(&["macro.record", "macro.run1", "macro.run2", "macro.run3", "macro.run4", "macro.run5", "macro.run6", "macro.run7", "macro.run8", "macro.run9"]))
         .sub(sub("menu.plugins"), list(&["plugin.show", "plugin.install", "plugin.follow"]))
+        .cmds(&all("extensions."))
         .sub(sub("menu.settings"), list(&["settings.preset", "settings.import", "settings.export", "settings.reset"]))
         .sep()
         .role(MenuRole::Services, sub("menu.services"))
@@ -135,8 +139,8 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .sub(sub("menu.shared"), list(&["project.merge", "project.share", "project.refresh", "project.keepFromOthers"]))
         .sep()
         .cmds(&["media.import", "media.photos", "media.importSwitcher", "photo.follow", "media.ingest", "media.ingestCard", "media.ingestPresets", "media.verifyCopies"])
-        .sub(sub("menu.import"), list(&["media.importSequence", "media.asOneClip", "timeline.import", "subtitle.import", "subtitle.ofFile", "transcript.load", "bin.import", "photo.fromLightroom", "photo.lightroomFolder", "media.importList", "media.watch", "lut.import", "lut.relink", "lut.convert", "space.import", "space.adopt", "space.keep", "ocio.config", "ocio.cg", "ocio.studio", "ocio.none", "grade.importCdl", "grade.importAmf"]))
-        .sub(sub("menu.save_as"), list(&["timeline.save", "timeline.turnover", "timeline.shotFolder", "subtitle.save", "transcript.save", "bin.save", "media.exportList", "grade.saveLut", "grade.saveLutLog", "grade.saveCdl", "grade.saveAmf", "frame.save", "frame.saveSheet", "still.markers", "photo.export"]))
+        .sub(sub("menu.import"), list(&["media.importSequence", "media.asOneClip", "timeline.import", "timeline.dolbyImport", "subtitle.import", "subtitle.ofFile", "transcript.load", "bin.import", "photo.fromLightroom", "photo.lightroomFolder", "media.importList", "media.watch", "lut.import", "lut.relink", "lut.convert", "space.import", "space.adopt", "space.keep", "ocio.config", "ocio.cg", "ocio.studio", "ocio.none", "grade.importCdl", "grade.importAmf"]))
+        .sub(sub("menu.save_as"), list(&["timeline.save", "timeline.dolbySave", "timeline.turnover", "timeline.shotFolder", "subtitle.save", "transcript.save", "bin.save", "media.exportList", "grade.saveLut", "grade.saveLutLog", "grade.saveCdl", "grade.saveAmf", "frame.save", "frame.saveSheet", "still.markers", "photo.export"]))
         .sub(sub("menu.reel"), reel_items())
         .sub(
             sub("menu.media"),
@@ -322,7 +326,9 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .sep()
         .cmds(&["audio.normalize", "audio.analyse", "audio.loudnessReset"])
         .sep()
-        .cmds(&["audio.fieldAmbix", "audio.field514", "audio.field714", "audio.objects", "media.openObjects"])
+        .cmds(&["audio.fieldAmbix", "audio.field514", "audio.field714", "audio.objects", "audio.bed714", "audio.bed222", "media.openObjects"])
+        .sep()
+        .cmds(&["audio.speak", "audio.sayAgain", "audio.changeVoice", "audio.consents"])
         .sep()
         .cmd("bus.add");
     let play = m("menu.play")
@@ -427,7 +433,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .cmds(&["window.fullscreen", "window.second", "viewer.feed"])
         .sep()
         .role(MenuRole::BringAllToFront, sub("menu.front"));
-    let help = m("menu.help").cmds(&["app.help", "app.manual", "app.guide", "app.palette", "app.shortcuts"]).sep().cmds(&["app.updates", "app.releasePage", "app.skipRelease"]).sep().cmds(&["app.notices", "app.diagnostics", "app.log"]);
+    let help = m("menu.help").cmds(&["app.help", "app.manual", "app.guide", "agent.replay", "app.palette", "app.shortcuts"]).sep().cmds(&["app.updates", "app.releasePage", "app.skipRelease"]).sep().cmds(&["app.notices", "app.diagnostics", "app.log"]);
     vec![app, file, edit, mark, clip, timeline, color, audio, play, view, window, help]
 }
 /// Commands in a menu and its submenus.
@@ -463,7 +469,7 @@ pub fn app_menu(s: &mut Session, ui: &mut Ui, o: &Response) {
 /// All panels with checks and ⌥⌘1 to ⌥⌘9.
 pub fn panels_menu(_s: &mut Session, ui: &mut Ui, o: &Response) {
     ui.menu_button(o, || {
-        COMMANDS.iter().fold(Menu::new(), |m, p| m.cmd(p.command())).sep().cmds(&["view.maximize", "layout.reset", "window.second", "viewer.feed"])
+        COMMANDS.iter().filter(|p| p.offered()).fold(Menu::new(), |m, p| m.cmd(p.command())).cmd("panel.assistant").sep().cmds(&["view.maximize", "layout.reset", "window.second", "viewer.feed"])
     });
 }
 /// Commands of a clip: the same list in the timeline, in Shots, in the Index and wherever else one is shown (G-24).
@@ -495,6 +501,8 @@ pub fn clip_items(ui: &Ui, s: &Session, id: pn_base::Id) -> Menu {
         false => speed,
     };
     let sound = add(list(&["sound.back", "sound.forward", "sound.slipBack", "sound.slipForward", "sound.headBack", "sound.headForward", "sound.tailBack", "sound.tailForward", "sound.frames"]).sep(), &["audio.normalize"]);
+    // (a clip that was said from a text is said again; the voice of clips is changed in Voices)
+    let sound = add(sound.sep(), &["audio.sayAgain", "audio.changeVoice"]);
     let picture = list(&["clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.reframe", "clip.closeUp", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen", "fx.add"]);
     let picture = family(family(family(picture, "menu.pan", "pan."), "menu.crop", "crop."), "menu.align", "layer.");
     let together = family(list(&all("pip.")), "menu.collage", "collage.");
@@ -575,7 +583,7 @@ pub fn timeline_items(s: &Session, id: pn_base::Id) -> Menu {
         sub("menu.deliverables", &["deliverable.sdr", "deliverable.hdr", "deliverable.next", "deliverable.remove"]),
         sub("menu.conform", &["color.trace", "color.traceApply", "conform.conflicts", "conform.resolve", "conform.folder", "conform.bin", "conform.compare"]),
         sub("menu.photos", &["photo.group", "photo.auto", "photo.export", "photo.print"]),
-        sub("menu.deliver", &["job.quick", "job.add", "timeline.handles", "timeline.turnover", "timeline.shotFolder", "chapter.copy", "frame.saveSheet", "still.markers", "cache.mark", "cache.unmark", "cache.keep", "cache.letGo", "audio.analyse", "audio.loudnessReset", "audio.fieldAmbix", "audio.field514", "audio.field714", "audio.objects"]),
+        sub("menu.deliver", &["job.quick", "job.add", "timeline.handles", "timeline.turnover", "timeline.shotFolder", "timeline.dolbyImport", "timeline.dolbySave", "chapter.copy", "frame.saveSheet", "still.markers", "cache.mark", "cache.unmark", "cache.keep", "cache.letGo", "audio.analyse", "audio.loudnessReset", "audio.fieldAmbix", "audio.field514", "audio.field714", "audio.objects"]),
     ] {
         m = m.sub(name, part)
     }
@@ -666,7 +674,8 @@ mod tests {
         for m in bar(&[]) {
             commands(&m, &mut v);
         }
-        let mut missing: Vec<&str> = registry::CMDS.iter().map(|d| d.id).filter(|i| !v.iter().any(|x| x == i)).collect();
+        // (but what this version holds back, which is in no menu)
+        let mut missing: Vec<&str> = registry::CMDS.iter().map(|d| d.id).filter(|i| !v.iter().any(|x| x == i) && crate::extensions::offered_cmd(i)).collect();
         missing.sort();
         assert_eq!(missing, Vec::<&str>::new());
         let mut twice = v.clone();

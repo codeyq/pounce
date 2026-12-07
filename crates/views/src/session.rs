@@ -1620,6 +1620,7 @@ impl Session {
         match self.call(ui, tool, args) {
             Ok(o) => {
                 crate::verbs::trans::said(self, ui, tool, &o.json);
+                crate::inspector::fx::noticed(self, ui, tool, &o.json);
                 Some(o)
             }
             Err(No::Above(w)) => {
@@ -1754,6 +1755,12 @@ impl Session {
         if self.app.engine.doc.position() != self.drag_from {
             self.woke.append(&mut on);
         }
+    }
+    /// Whatever was being dragged is not any more (another state was put in its place: `Document::show`).
+    pub(crate) fn forget_gesture(&mut self) {
+        (self.gesture, self.quiet, self.refusal) = (None, 0, None);
+        self.waking.clear();
+        self.revealing = false;
     }
     /// The drag that is going on is refused: something it is in is off.
     pub fn drag_refused(&self) -> bool {
@@ -1953,6 +1960,10 @@ impl Session {
     /// Change the application settings: effective at once, kept on disk.
     pub fn set_prefs(&mut self, mut p: crate::prefs::Prefs) {
         use crate::viewer::state::{Resolution, Surround};
+        // (a copy of the project that is looked at changes no setting)
+        if self.app.is_copy() {
+            return;
+        }
         if self.driven && crate::prefs::keep_theirs(&mut p, &self.prefs) {
             logw!("settings", "an agent's gesture cannot change settings that need the person's consent");
             self.undone = Some("the person at this Mac decides about this setting: `prefs set` asks them".into());

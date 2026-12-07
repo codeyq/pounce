@@ -173,9 +173,9 @@ Known: in Japanese titles a Latin word with digits may break in its middle; set 
 2. Look is the style of the titles; it is seen at the playhead while it is lit. Text may have columns in braces: `{Name}, {Role}`. Begins at and Length are columns, or the titles stand one after the other from the playhead, 5 s each. Named by is the column by which a row is found again; without one it is the number of the row.
 3. Press Add … titles. Every row becomes a title, all of them are one step. Each goes to a track that has room for it. A command that names a track is refused when one of them has no room there.
 
-Update titles from data reads the table again: every title gets the words of its row, also where you had typed others; look and place stay. What is not found again stays and is named. Where the table lies somewhere else now, press Choose table… in the section Data of the Inspector. Release titles from data lets titles be as they are. Save tables as UTF-8: other encodings are guessed, and a table of a word or two can be taken for another language.
+Update titles from data reads the table again: every title gets the words of its row, also where you had typed others; look and place stay. What is not found again stays and is named. Where the table lies somewhere else now, press Choose table… in the section Data of the Inspector. Release titles from data lets titles be as they are. Save tables as UTF-8 if you can. Other encodings are found by what the text would be, and a table of a word or two can be taken for another language: Text encoding in the window of the table, or in the section Data of the Inspector, says what it is.
 
-Titles from clip names puts the name of each chosen clip over it. By command the text can be anything that is known of the footage, and any parameter of a title can come from a column:
+Titles from clip names puts the name of each chosen clip over it; updated, a title says what is known of its clip for as long as it lies over it. By command the text can be anything that is known of the footage, and any parameter of a title can come from a column:
 
 ```sh
 pounce call title '{"op":"from_clips","clips":["track:V1"],"mapping":{"text":"{scene} {take}"}}' -p film.pounce
@@ -193,6 +193,14 @@ pounce call title '{"op":"from_csv","path":"names.csv","preset":"lower_third","k
 
 Expressions, effects, layer styles, animated letters, texts on a path, merged paths, zig-zag, offset and twist, turns in space and cameras are not drawn; the Inspector says which of them a file has. Sound in an animation is not played. Pictures are read from the file itself, its archive and its folder, never from the network.
 
+### HTML graphics (OGraf)
+
+A graphic of an OGraf template (a folder with a `.ograf.json` manifest) is placed with `title op=add template=<its folder>`. Its fields are rows of the clip in the Inspector, with keyframes; its actions (play, stop and its own) happen at times of the clip. A folder with several manifests has several graphics: name the manifest. Pounce keeps a copy of the template on this Mac; archives and packages of the project and jobs for other Macs hold it, and it comes along where they are opened, merged or rendered.
+
+A frame is the same every time and on every Mac: it is made of the fields, the actions and the time in the clip. The clock that a graphic reads begins at 1 January 2026, 00:00 UTC, with the clip; its language is English (US); nothing that its page keeps lasts until the next frame.
+
+Every frame is drawn from the template at the time of that frame: the page's clock (`Date`, `performance.now`, timers) is that time, and chance (`Math.random`, `crypto.getRandomValues`, `crypto.randomUUID`) begins the same at every frame, so a frame is the same each time it is drawn. Pages reach no network and read no file but those of the template.
+
 ## Subtitles and transcripts
 
 **Subtitles** lie on tracks of their own (S1). Add subtitle makes one at the playhead. Import subtitles reads SRT, VTT, ASS, TTML, DFXP, iTT, IMSC, EBU-TT, SBV, LRC, SCC and EBU STL; Save subtitles writes them, in the format of the name; the encoding of the text is found, and the Inspector says which one and how sure. Looks for a whole track: Plain, Highlighted words, Karaoke, Field behind words, Popping words, Word by word, Boxed. Split, merge, snap to cuts or to speech, two languages one above the other, Fix subtitles (too long, too fast, gaps) are commands. The Index finds and replaces, and checks the spelling.
@@ -202,9 +210,9 @@ Expressions, effects, layer styles, animated letters, texts on a path, merged pa
 
 **Transcripts** are made on the Mac by the speech recognition of macOS. Nothing is sent anywhere.
 
-1. Open the Browser's view Transcript and press Allow. macOS asks once.
-2. The language must be on the Mac: System Settings, Keyboard, Dictation, Languages. Pounce says what is missing; it does not download anything.
-3. Select media items and run Transcribe; Tell speakers apart separates the voices.
+1. Select media items and run Transcribe. The first time a question appears in the window: press Allow, and macOS asks once more. The same question appears when an agent or the assistant needs a transcript.
+2. The language must be on the Mac: System Settings, Keyboard, Dictation, Edit beside Languages. If it is missing, Pounce says which one, opens System Settings for you and names the languages that are there; it does not download anything.
+3. Tell speakers apart separates the voices. If a recording gives no words, Pounce says whether nobody speaks in it or nothing was understood in that language.
 4. Correct words in place, or Save transcript, correct the text file (TXT, CSV or SRT) and Import corrected transcript: what stayed keeps its times.
 5. Edit by words: select words and remove them, and the picture and sound go too. Remove fillers (um, uh, 嗯), Shorten pauses, Mark found words, Build rough cut.
 6. Subtitles from speech makes subtitles of what the timeline says.

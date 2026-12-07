@@ -121,9 +121,37 @@ pub struct Item {
     pub can_cancel: bool,
     pub can_pause: bool,
 }
+/// What work of one engine may do at this moment, and what it waits for. A process may have several engines: what one of them holds back (somebody plays there,
+/// something there goes first) is its own work, and not that of the others.
+#[derive(Default)]
+pub struct Own([Mutex<(Pace, Option<Why>)>; 4]);
+impl Own {
+    pub(crate) fn set(&self, c: Class, p: (Pace, Option<Why>)) {
+        if std::mem::replace(&mut *self.0[c as usize].lock(), p) != p {
+            pace::changed()
+        }
+    }
+    pub fn get(&self, c: Class) -> Pace {
+        self.0[c as usize].lock().0
+    }
+    /// What work of this kind waits for; None: it goes on.
+    pub fn held(&self, c: Class) -> Option<Why> {
+        let (p, w) = *self.0[c as usize].lock();
+        w.filter(|_| p == Pace::Hold)
+    }
+    /// Between two pieces of work: waits as long as it has to, until `stop` says that nobody wants it any more.
+    pub fn breathe(&self, c: Class, stop: &dyn Fn() -> bool) {
+        self.breathe_after(c, Duration::from_millis(20), stop)
+    }
+    /// The same after a piece that took `work`.
+    pub fn breathe_after(&self, c: Class, work: Duration, stop: &dyn Fn() -> bool) {
+        pace::breathe_by(&|| self.get(c), work, stop)
+    }
+}
 struct Inner {
     id: u64,
     class: Class,
+    pace: Arc<Own>,
     title: Mutex<String>,
     /// f32 bits; negative: not known.
     progress: AtomicU32,
@@ -179,17 +207,20 @@ impl Task {
         self.0.paused.store(on, Relaxed);
         self.changed()
     }
+    fn pace(&self) -> Pace {
+        self.0.pace.get(self.0.class)
+    }
     /// It may go on right now.
     pub fn free(&self) -> bool {
-        !self.paused() && pace::get(self.0.class) != Pace::Hold
+        !self.paused() && self.pace() != Pace::Hold
     }
     /// Between two pieces of work, for somebody who may stop for reasons of their own; false: it was cancelled.
     pub fn go_on(&self, stop: &dyn Fn() -> bool) -> bool {
-        if pace::get(self.0.class) == Pace::Free && !self.paused() {
+        if self.pace() == Pace::Free && !self.paused() {
             return !self.cancelled();
         }
         let work = self.0.rested.lock().elapsed();
-        if work < SMALL && !self.paused() && pace::get(self.0.class) == Pace::Gentle {
+        if work < SMALL && !self.paused() && self.pace() == Pace::Gentle {
             // it is asked much oftener than it makes sense to rest
             return !self.cancelled();
         }
@@ -199,8 +230,8 @@ impl Task {
         }
         // a rest is short and looks at the flag of the task alone; whoever asked for the work has a flag of their own, which is looked at by the
         // work, and here only while it is held, for as long as that takes
-        let held = || self.paused() || pace::get(self.0.class) == Pace::Hold;
-        pace::breathe_after(self.0.class, work, &|| self.cancelled() || held() && stop());
+        let held = || self.paused() || self.pace() == Pace::Hold;
+        self.0.pace.breathe_after(self.0.class, work, &|| self.cancelled() || held() && stop());
         self.0.idle.fetch_add(t.elapsed().as_millis() as u64, Relaxed);
         *self.0.rested.lock() = Instant::now();
         !self.cancelled()
@@ -216,12 +247,21 @@ impl Task {
         self.0.idle.fetch_add(t.elapsed().as_millis() as u64, Relaxed);
         !self.cancelled()
     }
+    /// Between two pieces of work that waits for nothing but a word: this one is paused, or everything. False: it was cancelled.
+    pub fn unless_paused(&self, stop: &dyn Fn() -> bool) -> bool {
+        let t = Instant::now();
+        while (self.paused() || self.0.home.upgrade().is_some_and(|b| b.all_paused())) && !self.cancelled() && !stop() {
+            std::thread::sleep(Duration::from_millis(50))
+        }
+        self.0.idle.fetch_add(t.elapsed().as_millis() as u64, Relaxed);
+        !self.cancelled()
+    }
     /// Between two pieces of work of somebody who does something else when it has to wait: false then.
     pub fn breathe_if_free(&self) -> bool {
         if !self.free() || self.cancelled() {
             return false;
         }
-        pace::breathe(self.0.class, &|| !self.free() || self.cancelled());
+        self.0.pace.breathe(self.0.class, &|| !self.free() || self.cancelled());
         self.free() && !self.cancelled()
     }
     /// Between two pieces of work; false: it was cancelled.
@@ -230,7 +270,7 @@ impl Task {
         while self.paused() && !self.cancelled() {
             std::thread::sleep(Duration::from_millis(50))
         }
-        pace::breathe(self.0.class, &|| self.cancelled());
+        self.0.pace.breathe(self.0.class, &|| self.cancelled());
         self.0.idle.fetch_add(t.elapsed().as_millis() as u64, Relaxed);
         !self.cancelled()
     }
@@ -307,6 +347,8 @@ impl Drop for Background {
 }
 pub struct Background {
     id: u64,
+    /// What its work may do.
+    pub(crate) pace: Arc<Own>,
     tasks: Mutex<Vec<Task>>,
     sources: Mutex<Vec<Source>>,
     hands: Mutex<Vec<Hand>>,
@@ -315,6 +357,8 @@ pub struct Background {
     /// Who holds everything back by hand: (name, how many).
     holds: Mutex<Vec<&'static str>>,
     paused: AtomicBool,
+    /// How often everything was paused.
+    pauses: AtomicU64,
     on_battery: AtomicBool,
     now: Mutex<Conditions>,
     machine: Mutex<Option<(Instant, u32, bool, bool)>>,
@@ -349,6 +393,7 @@ impl Default for Background {
         static N: AtomicU64 = AtomicU64::new(1);
         Background {
             id: N.fetch_add(1, Relaxed),
+            pace: Arc::default(),
             tasks: Mutex::default(),
             sources: Mutex::default(),
             hands: Mutex::default(),
@@ -356,6 +401,7 @@ impl Default for Background {
             others: Mutex::default(),
             holds: Mutex::default(),
             paused: false.into(),
+            pauses: 0.into(),
             on_battery: false.into(),
             now: Mutex::default(),
             machine: Mutex::default(),
@@ -425,6 +471,7 @@ impl Background {
         let t = Task(Arc::new(Inner {
             id: self.next.fetch_add(1, Relaxed),
             class,
+            pace: self.pace.clone(),
             title: Mutex::new(title.into()),
             progress: AtomicU32::new((-1f32).to_bits()),
             note: Mutex::default(),
@@ -465,13 +512,19 @@ impl Background {
         self.sense();
         Hold(Arc::downgrade(self), what)
     }
+    /// Everything that is in the list, renders too, and what comes into it meanwhile. (One render that the person lets go on goes on until it is said again.)
     pub fn pause_all(&self, on: bool) {
+        self.pauses.fetch_add(on as u64, AcqRel);
         self.paused.store(on, Release);
         self.sense();
         self.changed()
     }
     pub fn all_paused(&self) -> bool {
         self.paused.load(Acquire)
+    }
+    /// Which pause of everything it is that lasts, from 1; 0: none.
+    pub(crate) fn pause_number(&self) -> u64 {
+        if self.all_paused() { self.pauses.load(Acquire) } else { 0 }
     }
     /// Kept pictures and proxies are made without a power supply too.
     pub fn set_on_battery(&self, on: bool) {
@@ -502,8 +555,12 @@ impl Background {
             s.first = Some(s.first.map_or(o.class, |f| f.min(o.class)))
         }
         let before = std::mem::replace(&mut *self.now.lock(), s);
+        // who has nothing to do holds nobody back: nobody would look again and take it back
+        let busy = self.busy();
         for c in Class::ALL {
-            pace::set(self.id, c, policy(c, &s).0)
+            let p = if busy { policy(c, &s) } else { (Pace::Free, None) };
+            self.pace.set(c, p);
+            pace::set(self.id, c, p.0)
         }
         self.others.lock().iter().filter(|o| policy(o.class, &s).0 != Pace::Hold).for_each(|o| (o.go)());
         if before != s {
@@ -514,8 +571,8 @@ impl Background {
         if let Some(p) = *self.pretend.lock() {
             return p;
         }
-        // the pace is one for the process: no test depends on how warm this Mac is, or on its power supply
-        if cfg!(test) {
+        // no test depends on how warm this Mac is, or on its power supply (`pretend` says what it is to be)
+        if cfg!(test) || pn_base::person::is_of_cargo() {
             return (0, false, false);
         }
         let mut g = self.machine.lock();
@@ -552,7 +609,10 @@ impl Background {
     }
     /// Nobody is held up by this any more.
     fn release(&self) {
-        Class::ALL.into_iter().for_each(|c| pace::set(self.id, c, Pace::Free))
+        for c in Class::ALL {
+            self.pace.set(c, (Pace::Free, None));
+            pace::set(self.id, c, Pace::Free)
+        }
     }
     /// Everything, newest first; what has ended stays for a while.
     pub fn list(&self) -> Vec<Item> {
@@ -598,7 +658,10 @@ impl Background {
         let t = self.tasks.lock().iter().find(|t| Some(t.id()) == mine && t.live()).cloned();
         match (t, pause) {
             (Some(t), None) => t.cancel(),
-            (Some(t), Some(on)) => t.pause(on),
+            (Some(t), Some(on)) => {
+                t.pause(on);
+                ensure!(on || !self.all_paused(), "everything in the background is paused, {id} too: op=resume with all=true lets it go on")
+            }
             (None, _) => ensure!(self.hands.lock().iter().any(|h| h(id, pause)), "nothing like '{id}' is going on; op=list says what is"),
         }
         self.sense();
@@ -624,6 +687,7 @@ pub(crate) fn connect(e: &Arc<crate::Engine>) {
     e.background.sensor(move |s| {
         if let Some(e) = w.upgrade() {
             s.playing |= e.playback.is_playing() || e.source.is_playing();
+            s.recording |= e.recording();
             s.rendering |= e.exporter.current().is_some_and(|j| !j.background)
         }
     });
@@ -637,6 +701,13 @@ pub(crate) fn connect(e: &Arc<crate::Engine>) {
             }
         },
     );
+    // proxies go as fast as this engine lets them, whoever asked for them
+    let w = of();
+    e.exporter.set_pace(e.background.pace.clone(), move || {
+        if let Some(e) = w.upgrade() {
+            e.background.poke()
+        }
+    });
     // renders of the queue (exports, transcodes) wait while a person plays or records, between two frames
     let w = of();
     e.exporter.set_front(move || {
@@ -647,6 +718,9 @@ pub(crate) fn connect(e: &Arc<crate::Engine>) {
             (e.playback.is_playing() || e.source.is_playing()).then_some(Why::Playing)
         }
     });
+    // and while everything is paused
+    let w = of();
+    e.exporter.set_paused(move || w.upgrade().map_or(0, |e| e.background.pause_number()));
     let w = of();
     e.background.source(move || w.upgrade().map_or_else(Vec::new, |e| e.exporter.list().iter().filter(|j| j.live()).map(job).collect()));
     e.background.other(Class::Sound, || !pn_media::conforming().is_empty(), || {});

@@ -183,7 +183,7 @@ pub fn segment(
     let mut seg = (o.subject == Subject::People && !photo).then(|| PersonSegmenter::new(Level::Accurate));
     // (the edges of small parts of a face, and of the sky between leaves, are finer than what looks for edges)
     let looked = photo && matches!(o.subject, Subject::People | Subject::EachPerson);
-    let refine = o.refine && (!o.subject.of_face() || matches!(o.subject, Subject::Hair | Subject::Clothes)) && !(photo && o.subject == Subject::Sky);
+    let refine = o.refine && (!o.subject.of_face() || o.subject == Subject::Hair && !photo || o.subject == Subject::Clothes) && !(photo && o.subject == Subject::Sky);
     let mut follow = Follower::default();
     let mut window: VecDeque<Entry> = VecDeque::new();
     let mut tracks: Vec<MaskTrack> = vec![];
@@ -263,7 +263,7 @@ pub fn segment(
             (None, Subject::Sky) if photo => vec![super::photo::sky(&p)?],
             (None, Subject::Sky) => vec![crate::sky::mask(&p)],
             (None, of) if of.of_face() => {
-                let all = if matches!(of, Subject::FaceSkin | Subject::Skin | Subject::Hair | Subject::Clothes) { super::hair::find(&p, of)? } else { super::parts::find(&p, of)? };
+                let all = if matches!(of, Subject::FaceSkin | Subject::Skin | Subject::Hair | Subject::Clothes) { super::hair::find(&p, of, photo)? } else { super::parts::find(&p, of)? };
                 match o.at.filter(|_| photo) {
                     Some(q) => super::parts::of_one(&p, all, q)?.into_iter().collect(),
                     None => all,

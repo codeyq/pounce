@@ -344,6 +344,10 @@ pub trait VideoSource: Send + Sync {
         let _ = prio;
         self.hint(stream, next, dir, ahead, step)
     }
+    /// `hint_as` for a render, which uses every picture once: what it has passed does not stay in memory.
+    fn hint_once(&self, stream: u64, next: i64, dir: i32, ahead: u32, step: u32) {
+        self.hint_as(Priority::Background, stream, next, dir, ahead, step)
+    }
     /// A picture that was had for one use (a photo that is written) does not stay in memory.
     fn forget(&self, _i: i64) {}
     /// What was found unreadable or undecodable so far, in order.
@@ -372,6 +376,9 @@ pub mod cache {
         pub misses: u64,
         pub decoded: u64,
         pub evicted: u64,
+        /// The most bytes there were since it was empty, for tests.
+        #[serde(skip)]
+        pub most: u64,
     }
     pub use crate::imp::{cache_budget as set_budget, cache_clear as clear, cache_stats as stats};
 }
@@ -937,9 +944,11 @@ pub trait MovieWriter: Send {
 }
 
 // ------------------------------------------------------------------ entry points (bodies in imp.rs)
+pub mod adapters;
 mod imp;
 pub mod ofx;
 pub mod pressure;
+pub mod web;
 /// Sound that is being conformed in the background, and how far it is (0..1).
 pub fn conforming() -> Vec<(std::path::PathBuf, f32)> {
     imp::conforming()
@@ -1138,7 +1147,19 @@ pub fn undecoded(path: &Path, info: &MediaInfo, decode: Decode) -> Option<String
         return None;
     }
     let e = open_video(path, 0, OpenOptions { downscale: 0, decode, ..Default::default() }).and_then(|s| s.get(0)).err()?;
-    (MediaError::of(&e) == Some(Fault::Decoder)).then(|| format!("{e:#}"))
+    // (a format that has a place for a decoder says what it is and what to bring instead)
+    let named = || adapters::slot(&v.codec).map(|s| s.missing(file_name(&path.to_string_lossy())));
+    (MediaError::of(&e) == Some(Fault::Decoder)).then(|| named().unwrap_or_else(|| format!("{e:#}")))
+}
+/// A codec of sound that nothing here decodes, in words: what it is, and what to bring instead. None: it is decoded, or it is another matter.
+pub fn unheard_of(codec: &str) -> Option<String> {
+    let name = match codec {
+        "dts" => "DTS",
+        "truehd" => "Dolby TrueHD",
+        "ac4" => "AC-4",
+        _ => return None,
+    };
+    Some(format!("sound in {name}, for which there is no decoder: make WAV or FLAC of it, of all its channels, where there is one, and import that file"))
 }
 /// Can this Mac develop RAW photographs of a camera ("NIKON Z f", "ILCE-7RM5")?
 pub fn develops(model: &str) -> bool {

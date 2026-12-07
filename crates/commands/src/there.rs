@@ -121,8 +121,10 @@ pub(crate) fn no_still(p: &Project, id: Id) -> AnyError {
 pub(crate) fn no_node(g: &Grade, id: Id) -> AnyError {
     anyhow!("no such node: {id}; nodes: {}", g.nodes.iter().map(|n| n.id.to_string()).collect::<Vec<_>>().join(", "))
 }
+/// A node by its id, else by its place (1 is the first), as node:<clip>/<node> names it.
 pub(crate) fn node(g: &mut Grade, id: Id) -> Result<&mut Node> {
-    match g.nodes.iter().position(|n| n.id == id) {
+    let place = || (id as usize).checked_sub(1).filter(|i| *i < g.nodes.len());
+    match g.nodes.iter().position(|n| n.id == id).or_else(place) {
         Some(i) => Ok(&mut g.nodes[i]),
         None => Err(no_node(g, id)),
     }

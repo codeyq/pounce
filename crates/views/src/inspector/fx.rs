@@ -41,7 +41,22 @@ pub const STRINGS: &[Entry] = &[
     ("fx.cat.modulation", "Modulation", "调制"),
     ("fx.cat.voice", "Voice", "人声"),
     ("fx.cat.utility", "Utility", "工具"),
+    ("fx.face_age_notice", "This changes how old real people look. Use it only with their consent, and do not pass the picture off as unchanged: the content credentials of a film say that a model changed the apparent age of faces.", "这会改变真实人物看上去的年龄。请只在本人同意时使用，也不要把画面当作未经改动的样子示人：影片的内容凭证会写明面部的表观年龄是由模型改动的。"),
 ];
+/// Notices of answers that the window says in its own words: the English of the command, and its key.
+const NOTICES: [(&str, &str); 1] = [(pn_commands::tools::FACE_AGE_NOTICE, "fx.face_age_notice")];
+/// What an answer says that a person has to know before going on (where the age of faces is first changed in a clip), as a notice of the window.
+pub(crate) fn noticed(s: &mut Session, ui: &mut Ui, tool: &str, o: &serde_json::Value) {
+    let parts: Vec<&serde_json::Value> = match tool {
+        "fx" => vec![o],
+        "batch" => o["results"].as_array().into_iter().flatten().collect(),
+        _ => return,
+    };
+    for n in parts.into_iter().filter_map(|r| r["notice"].as_str()) {
+        let text = NOTICES.iter().find(|x| x.0 == n).map_or(n.to_string(), |x| tr(x.1).text.to_string());
+        s.toast(ui, Toast::new(ToastKind::Warn, text));
+    }
+}
 /// Where a list of effects is.
 #[derive(Clone, Debug)]
 struct List {
@@ -286,7 +301,7 @@ fn found(g: &Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips: &
         "depth" | "focus" | "haze" => ("depth", "matte", "fx.depth"),
         "lens_blur" if on("focus") == 3 => ("depth", "matte", "fx.depth"),
         "sky" => ("sky", "matte", "mend.sky"),
-        "face" => ("faces", "user", "mend.faces"),
+        "face" | "face_age" => ("faces", "user", "mend.faces"),
         "relight" => ("make", "matte", "mend.form"),
         "remove" if on("what") > 0 => ("make", "matte", "mend.subjects"),
         "dead_pixels" => ("dead_pixels", "eyedropper", "mend.dead"),

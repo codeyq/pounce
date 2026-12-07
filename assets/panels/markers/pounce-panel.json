@@ -1,0 +1,6 @@
+{
+  "name": "Markers",
+  "version": "1",
+  "entry": "index.html",
+  "permissions": { "tools": ["project_get", "marker"], "scopes": ["read", "edit"] }
+}

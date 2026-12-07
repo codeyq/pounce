@@ -161,6 +161,9 @@ pub(crate) fn map_clip(c: &mut ClipRef, up: Up) {
         for id in [&mut c.id, &mut c.link, &mut c.media, &mut c.sequence, &mut c.group, &mut c.comp, &mut c.off_with, &mut c.connected.to] {
             up(id);
         }
+        if let Some(d) = c.data.as_mut().filter(|d| d.over != 0) {
+            changed(d, |d| up(&mut d.over))
+        }
         for t in &mut c.takes {
             up(&mut t.media);
             up(&mut t.sequence);
@@ -252,6 +255,8 @@ pub(crate) fn map_ids(p: &mut Project, up: Up) {
         s.variants = std::mem::take(&mut s.variants).into_iter().map(|(k, v)| (new(k), map_variant(v, up))).collect();
     });
     changed(&mut p.scores, |s| s.iter_mut().for_each(|s| up(&mut s.id)));
+    // (the word of people about their voices: nothing names a record, but its number is one of the project's)
+    p.consents.iter_mut().for_each(|c| up(&mut c.id));
     p.renew(&fresh.into_iter().map(new).collect::<Vec<_>>());
 }
 /// What names these media names others from now on: clips, takes, sounds beside pictures, originals of rendered clips, variants.
@@ -629,6 +634,30 @@ pub fn come_home(ours: &mut Project, base: &Project, mut theirs: Project) -> Ret
             None => _ = ours.networks.remove(f),
         }
     }
+    // the word of people: what was written down there and is not here comes, what was taken back there goes, and what both changed stays as it is here
+    for c in &theirs.consents {
+        let (o, b) = (ours.consents.iter().position(|x| x.id == c.id), base.consents.iter().find(|x| x.id == c.id));
+        match (o, b) {
+            (None, None) => ours.consents.push(c.clone()),
+            // (both wrote one down under the same number: theirs is another one)
+            (Some(i), None) if ours.consents[i] != *c => {
+                let id = ours.new_id();
+                ours.consents.push(Consent { id, ..c.clone() })
+            }
+            (Some(i), Some(b)) if ours.consents[i] == *b && c != b => ours.consents[i] = c.clone(),
+            (Some(i), Some(b)) if ours.consents[i] != *b && c != b && ours.consents[i] != *c => out.kept.push(format!("the record that {} agreed", c.who)),
+            _ => {}
+        }
+    }
+    for b in base.consents.iter().filter(|b| !theirs.consents.iter().any(|t| t.id == b.id)) {
+        match ours.consents.iter().position(|o| o.id == b.id) {
+            Some(i) if ours.consents[i] == *b => _ = ours.consents.remove(i),
+            Some(_) => out.kept.push(format!("the record that {} agreed", b.who)),
+            None => {}
+        }
+    }
+    // (in the order in which they were written down, here and there: the last one written decides)
+    crate::decisions::in_order(ours);
     remember(ours, &theirs.luts);
     crate::own_spaces::remember(ours, &theirs.spaces);
     crate::own_spaces::came(ours, crate::colour_ids::unknown(&theirs).into_iter().map(|u| u.id).collect::<Vec<_>>());

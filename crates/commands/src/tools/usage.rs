@@ -481,7 +481,7 @@ impl Kept {
             };
             let key = format!("lut:{}", to.to_string_lossy());
             if self.item != Default::default() {
-                pn_engine::library::edit(|s| {
+                super::library::edit(|s| {
                     s.items.entry(key.clone()).or_insert_with(|| self.item.clone());
                     Ok(())
                 })?
@@ -494,7 +494,7 @@ impl Kept {
         if let Some(x) = s.own.iter().find(|x| same(x)) {
             return Ok(x.key());
         }
-        pn_engine::library::edit(|s| {
+        super::library::edit(|s| {
             let key = s.add(&o.kind, &o.base, &o.name, o.values.clone())?;
             s.own_mut(&key)?.parts = o.parts.clone();
             Ok(key)

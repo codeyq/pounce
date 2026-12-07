@@ -38,7 +38,7 @@
 
 **A subtitle is not translated.** The language of its track has to be set, and macOS 26 needs both languages (System Settings, Language & Region, Translation Languages).
 
-**Transcription does nothing.** Permission (Browser, Transcript, Allow) and the language (System Settings, Keyboard, Dictation, Languages).
+**Transcription does nothing.** Permission (System Settings, Privacy & Security, Speech Recognition) and the language (System Settings, Keyboard, Dictation, Edit beside Languages). After Not now, agents do not ask again until Pounce is opened again; run Transcribe yourself, and it asks.
 
 **Pounce crashed.** Open it again: the project is as it was at the last change. Diagnostics, in the menu Help, shows what a report would contain and saves it as a file; nothing is sent anywhere, and the file holds no names, paths or media.
 
@@ -46,43 +46,43 @@
 
 ## What "not done yet" means
 
-The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 6 December 2026: 599 done, 78 partly, 30 not. Weighted by how often an item is used, the done ones are 91.8 %.
+The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 7 December 2026: 610 done, 13 with a substitute, 71 partly, 13 not. A substitute is there where an item needs a licence, a closed format or hardware of others: Pounce then says what to do instead, or writes a file to hand over. Weighted by how often an item is used, 92.5 % is done. In the table, items with a substitute are among the done ones.
 
 Something that is not done may be there in part. This manual says what works, and says where a first version is meant.
 
 | Area | Done | Partly | Not |
 |---|---|---|---|
-| Project | 22 | 3 | 0 |
+| Project | 23 | 2 | 0 |
 | Media | 42 | 0 | 0 |
-| Formats | 26 | 8 | 9 |
-| Viewer and playback | 26 | 6 | 0 |
+| Formats | 32 | 9 | 2 |
+| Viewer and playback | 28 | 4 | 0 |
 | Editing | 68 | 2 | 0 |
 | Fast cutting | 7 | 1 | 1 |
 | Clips | 22 | 2 | 0 |
 | Multicam and nesting | 11 | 0 | 0 |
 | Transitions | 13 | 0 | 0 |
-| Titles | 18 | 1 | 1 |
+| Titles | 19 | 1 | 0 |
 | Subtitles and transcripts | 19 | 4 | 0 |
 | Keyframes | 10 | 0 | 0 |
 | Grading | 50 | 5 | 0 |
-| Colour management | 25 | 5 | 1 |
+| Colour management | 26 | 5 | 0 |
 | Scopes | 10 | 0 | 0 |
-| Effects | 48 | 3 | 1 |
-| Compositing | 29 | 3 | 0 |
-| Audio | 41 | 4 | 2 |
+| Effects | 48 | 4 | 0 |
+| Compositing | 30 | 2 | 0 |
+| Audio | 44 | 3 | 0 |
 | Audio effects | 5 | 1 | 0 |
 | Analysis and assembling | 10 | 3 | 2 |
-| Deliver | 34 | 8 | 1 |
-| Exchange with other programs | 9 | 1 | 2 |
+| Deliver | 38 | 5 | 0 |
+| Exchange with other programs | 11 | 1 | 0 |
 | Working together | 5 | 1 | 2 |
 | Interface | 12 | 4 | 0 |
-| Agents | 30 | 3 | 1 |
-| Control surfaces and video hardware | 2 | 3 | 6 |
-| Photographs | 0 | 4 | 0 |
-| 360 and immersive video | 2 | 2 | 1 |
+| Agents | 30 | 4 | 0 |
+| Control surfaces and video hardware | 3 | 3 | 5 |
+| Photographs | 1 | 3 | 0 |
+| 360 and immersive video | 3 | 1 | 1 |
 | Platform | 3 | 1 | 0 |
 
-Not there at all: grading panels and audio consoles that speak neither Mackie Control nor HUI, cards for video output and capture, object-based sound, Dolby Vision mastering, encrypted DCPs, render nodes, upload.
+Not there at all: decoders for the RAW recordings of cinema cameras (Blackmagic, Canon, Sony X-OCN, Nikon N-RAW, RED), Dolby Vision mastering, tape decks, grading panels and consoles with a protocol of their maker, cards for video output, film scanners, colour probes, replays on air, pictures and music made by a generator, several people in one project at the same time, cloud libraries, recordings of immersive cameras, upload.
 
 ## Known limits
 
@@ -127,7 +127,7 @@ Those that a film can meet.
 - **Cut by voice** was tried with drawn people; look at its cuts.
 - **Titles made of a template** are not brought to its next version; clips, effects and transitions of compositions are.
 - **Expressions**: levels are those before effects and buses. Parameters of sound have none.
-- **Titles from tables**: a table that is not UTF-8 is read in the encoding that is guessed.
+- **Titles from tables**: a table that is not UTF-8 is read in the encoding that is guessed; Text encoding says another one.
 - **Lottie** animations are drawn after the description of the format and were not compared with another player. What is not drawn is named.
 - **Render in place** is a picture of the output: light above 109 % of the video range is cut off, and later changes of the output do not reach it.
 - **Cache alone**: not for nodes of groups and of the timeline, nodes of a clip that has effects (cache the effect or the clip), adjustment clips, and effects that look behind themselves or at other times.
@@ -140,6 +140,7 @@ Those that a film can meet.
 - **Masks**: in crowds, and where people wear the same and cover one another, one can be taken for another. Hills in the haze and leaves before a white sky can be taken for the sky. Hair and clothes are told apart by colour: where those are alike, the mask is wrong. A beard is hair; short stubble is skin. Near and far is a guess. Parts of a face may be some pixels off.
 - **Remove** fills a place with other parts of the same photo. A large thing can leave traces: lines and edges that do not meet, above all at the border of the photo. People in the background who are partly hidden can leave smudges.
 - **Enlarge** is for photos of up to 8192 pixels a side.
+- **Exporting many RAW photos as TIFF** at once needs a lot of memory, up to about 12 GB. On a Mac with less it can become slow.
 - **Profiles**: `.dcp` files of camera makers have not been tried. Of a DNG the first profile is read.
 - **Merging**: HDR needs camera RAW. A panorama has at most 16,384 pixels a side and 220 megapixels; photos of different sizes, or some of them upright, are refused. Series of a camera with different exposures or focus have not been tried; generated ones have.
 - **AI noise reduction** is for camera RAW alone, and leaves some noise at high sensitivities.

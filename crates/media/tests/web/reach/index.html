@@ -1,0 +1,9 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Reach</title></head>
+<body style="margin:0;background:#202020;color:white;font:13px Helvetica">
+<p id="said">Tries every way out of the page.</p>
+<script type="module">
+  import { attempts } from './reach.mjs';
+  window.reachAll = (port, outside) => attempts(port, outside).done;
+</script>
+</body></html>

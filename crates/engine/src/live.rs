@@ -1,9 +1,10 @@
 //! The picture and the sound of the viewer for people elsewhere: the page for browsers (play-remote-monitor) and SRT for programs (play-ndi). Each is on until the person
 //! ends it or switches it off, the Mac sleeps or Pounce ends; nothing of it is kept, and none begins by itself.
 //!
-//! Playback does not know of it: a thread of its own looks at what is shown and at what was heard. It draws on the background queue, has the cores that nobody else
+//! Playback does not wait for it: a thread of its own looks at what is shown and at what was heard. A timeline that no window shows is drawn for it
+//! (`Playback::seen_elsewhere`). It draws on the background queue, has the cores that nobody else
 //! wants, and what it cannot do in time it leaves out of the stream. While nobody looks nothing is drawn at all. The page is coded on the processor; SRT has the
-//! hardware encoder, and gives it back while a render runs.
+//! hardware encoder, and gives it back while a render works with it (not while that stands still for whoever plays).
 use crate::export::Exporter;
 use crate::playback::{Playback, ViewerFrame};
 use crate::sound::Sound;
@@ -16,7 +17,7 @@ use pn_live::ts::Mux;
 use pn_live::{udp::Srt, watch::Watch};
 use pn_media::PixelBuffer;
 use pn_media::live::{Aac, Avc, Vp9};
-use pn_model::ProjectRef;
+use pn_model::{ProjectRef, Sequence};
 use pn_render::Levels;
 use pn_render::viewer::{Screen, Viewer, ViewerParams};
 use std::collections::VecDeque;
@@ -79,8 +80,10 @@ pub struct Status {
     pub waits: bool,
     /// Sessions of the hardware encoder that were begun.
     pub sessions: u64,
-    /// Of which side of the viewer the last picture was.
+    /// Of which side of the viewer the last picture was, and which one of it (`ViewerFrame::serial`).
     pub shows: Side,
+    #[serde(skip)]
+    pub picture: u64,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub error: String,
 }
@@ -98,6 +101,8 @@ struct Told {
     sessions: AtomicU64,
     /// The last picture was of the source side.
     source: AtomicBool,
+    /// Its number.
+    picture: AtomicU64,
     error: Mutex<String>,
 }
 struct Running {
@@ -230,7 +235,7 @@ impl Running {
             To::Watch(w) => (w.urls.clone(), w.page.gate.code(), w.page.gate.shut(), w.fingerprint.clone(), w.page.hub.lookers().into_iter().map(|l| l.name).collect()),
             To::Srt(s) => (s.urls(), String::new(), false, String::new(), s.callers().into_iter().map(|c| c.from.ip().to_string()).collect()),
         };
-        Status { kind: self.kind, urls, code, shut, fingerprint, watching, seconds: self.since.elapsed().as_secs(), pictures: self.told.pictures.load(Relaxed), left_out: self.told.left_out.load(Relaxed), waits: self.told.waits.load(Relaxed), sessions: self.told.sessions.load(Relaxed), shows: if self.told.source.load(Relaxed) { Side::Source } else { Side::Timeline }, error: self.told.error.lock().clone() }
+        Status { kind: self.kind, urls, code, shut, fingerprint, watching, seconds: self.since.elapsed().as_secs(), pictures: self.told.pictures.load(Relaxed), left_out: self.told.left_out.load(Relaxed), waits: self.told.waits.load(Relaxed), sessions: self.told.sessions.load(Relaxed), shows: if self.told.source.load(Relaxed) { Side::Source } else { Side::Timeline }, picture: self.told.picture.load(Relaxed), error: self.told.error.lock().clone() }
     }
 }
 fn guarded(t: &Told, f: impl FnOnce() -> Result<()>) {
@@ -241,25 +246,23 @@ fn guarded(t: &Told, f: impl FnOnce() -> Result<()>) {
     }
 }
 // ------------------------------------------------------------------ what is seen
-/// The frame that a stream shows (`Side`): of the page what the person sees, the side that plays, else the timeline; of SRT the timeline. `last`: the one
-/// before, since when (host time, ns).
-fn shown(of: &Seen, last: &mut (u64, u64), kind: Kind, told: &Told) -> Option<(Arc<ViewerFrame>, ProjectRef)> {
+/// No window has asked for so long: it is hidden, or shows something else.
+const HIDDEN: Duration = Duration::from_millis(100);
+/// The frame that a stream shows (`Side`): of the page what the person sees, the side that plays, else the timeline; of SRT the timeline. The windows draw it as they
+/// show it; a timeline that none of them shows is drawn for the stream, and what plays while none asks for pictures plays at the pace of the stream.
+fn shown(of: &Seen, kind: Kind, told: &Told, height: u32) -> Option<(Arc<ViewerFrame>, ProjectRef)> {
     let p = match kind {
         Kind::Monitor => of.play.iter().find(|p| p.is_playing()).unwrap_or(&of.play[0]),
         Kind::Srt => &of.play[0],
     };
-    told.source.store(!Arc::ptr_eq(p, &of.play[0]), Relaxed);
-    let mut f = p.on_screen();
-    // (a window that is hidden asks for none: then this does)
-    if p.is_playing() && f.as_ref().is_none_or(|f| f.serial == last.0) && host_time_ns().saturating_sub(last.1) > 200_000_000 {
-        f = p.current()
+    let timeline = Arc::ptr_eq(p, &of.play[0]);
+    told.source.store(!timeline, Relaxed);
+    if timeline {
+        p.seen_elsewhere(|s| drawn(s, height))
     }
-    if let Some(f) = &f
-        && f.serial != last.0
-    {
-        *last = (f.serial, host_time_ns())
-    }
-    f.map(|f| (f, p.project()))
+    let f = if p.is_playing() && p.unasked(HIDDEN) { p.due() } else { p.on_screen() }?;
+    told.picture.store(f.serial, Relaxed);
+    Some((f, p.project()))
 }
 /// Makes of a frame what an encoder takes: scaled into `size` with its bars, as a display of sRGB shows it.
 #[derive(Default)]
@@ -291,11 +294,22 @@ impl Camera {
 }
 /// Width by height, as it is seen.
 fn shape(f: &ViewerFrame, p: &ProjectRef) -> f64 {
-    p.seq(f.seq).map_or(f.tex.width() as f64 / f.tex.height().max(1) as f64, |s| { let (a, b) = s.pixel_aspect(); s.width as f64 * a as f64 / (s.height.max(1) as f64 * b.max(1) as f64) }).clamp(0.25, 4.0)
+    p.seq(f.seq).map_or(f.tex.width() as f64 / f.tex.height().max(1) as f64, |s| shape_of(s)).clamp(0.25, 4.0)
+}
+fn shape_of(s: &Sequence) -> f64 {
+    let (a, b) = s.pixel_aspect();
+    s.width as f64 * a as f64 / (s.height.max(1) as f64 * b.max(1) as f64)
+}
+/// How large a timeline is drawn for a stream: as it is sent, and no larger than it is.
+fn drawn(s: &Sequence, height: u32) -> (u32, u32) {
+    let (w, h) = sized(shape_of(s).clamp(0.25, 4.0), height);
+    if w > s.width || h > s.height { (s.width.max(16), s.height.max(16)) } else { (w, h) }
 }
 /// Even, no more lines than asked for, in the shape of the timeline.
 fn size((f, p): &(Arc<ViewerFrame>, ProjectRef), height: u32) -> (u32, u32) {
-    let a = shape(f, p);
+    sized(shape(f, p), height)
+}
+fn sized(a: f64, height: u32) -> (u32, u32) {
     // (as many pixels as a picture of 16:9 of that height)
     let area = (height * height * 16 / 9) as f64;
     let h = (area / a).sqrt().min(height as f64 * 16.0 / 9.0);
@@ -324,13 +338,17 @@ impl Ear {
     fn new(fills: bool) -> Ear {
         Ear { from: u64::MAX, next: None, fills, buf: vec![] }
     }
-    /// What was heard since the last call, and from when on. `began`: host time of the beginning of the stream, ns.
-    fn hear(&mut self, s: &Sound, began: u64) -> Vec<(f64, Vec<f32>)> {
+    /// What was heard since the last call, and from when on. `began`: host time of the beginning of the stream, ns. `of`: of this side alone; what is heard of
+    /// another is nothing.
+    fn hear(&mut self, s: &Sound, began: u64, of: Option<&Arc<Playback>>) -> Vec<(f64, Vec<f32>)> {
         let mut out = vec![];
         let now = host_time_ns().saturating_sub(began) as f64 / 1e3;
         let mut host = 0;
         if let Some(p) = s.opened() {
-            (self.from, host) = p.taken(self.from, &mut self.buf)
+            (self.from, host) = p.taken(self.from, &mut self.buf);
+            if of.is_some_and(|of| s.another(of)) {
+                self.buf.clear()
+            }
         }
         if !self.buf.is_empty() {
             let at = (host as f64 - began as f64) / 1e3;
@@ -379,7 +397,6 @@ fn monitor(of: &Seen, hub: &Hub, told: &Told, height: u32, tell: &Call) -> Resul
     let mut cam = Camera::default();
     let mut coder: Option<(Vp9, (u32, u32))> = None;
     let mut ear = Ear::new(false);
-    let mut last = (u64::MAX, 0);
     // serial of the picture that went out, how often, when; number of the next one
     let (mut sent, mut times, mut when) = (u64::MAX, 0u32, 0u64);
     while !told.over.load(Acquire) {
@@ -393,15 +410,15 @@ fn monitor(of: &Seen, hub: &Hub, told: &Told, height: u32, tell: &Call) -> Resul
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
-        for (at, x) in ear.hear(&of.sound, began) {
+        for (at, x) in ear.hear(&of.sound, began, None) {
             let data = x.iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
             hub.put(Unit { kind: Part::Sound, key: true, at: at.max(0.0) as u64, data })
         }
         let key = hub.wants_key();
         let now = us();
-        let f = shown(of, &mut last, Kind::Monitor, told);
+        let f = shown(of, Kind::Monitor, told, height);
         // a still is sharpened three times, then it is said once a second that it is there; a render that runs has the cores
-        let pause = if of.exporter.current().is_some() { 80_000 } else { 14_000 };
+        let pause = if of.exporter.works() { 80_000 } else { 14_000 };
         told.waits.store(false, Relaxed);
         let new = f.as_ref().is_some_and(|f| f.0.serial != sent);
         let due = now >= when + pause && (new || times < 4) || now >= when + 1_000_000;
@@ -461,7 +478,6 @@ fn programme(of: &Seen, to: &Arc<Srt>, told: &Arc<Told>, height: u32, name: &str
     let mut aac = Aac::new(192_000)?;
     // packets of sound are told from the first sample that went into them
     let mut heard: Option<(f64, f64)> = None;
-    let mut last = (u64::MAX, 0);
     let mut n = 0i64;
     // (an encoder that could not be had is asked for again after a while; meanwhile the clock and the sound go on)
     let mut again = 0.0;
@@ -484,7 +500,7 @@ fn programme(of: &Seen, to: &Arc<Srt>, told: &Arc<Told>, height: u32, name: &str
             told.left_out.fetch_add((next - n - 1).max(0) as u64 * coder.is_some() as u64, Relaxed);
             n = next;
             let mut o = vec![];
-            for (at, x) in ear.hear(&of.sound, began) {
+            for (at, x) in ear.hear(&of.sound, began, Some(&of.play[0])) {
                 let h = heard.get_or_insert((at, 0.0));
                 if (h.0 + h.1 - at).abs() > 100_000.0 {
                     *h = (at, 0.0)
@@ -499,12 +515,12 @@ fn programme(of: &Seen, to: &Arc<Srt>, told: &Arc<Told>, height: u32, name: &str
                 }
             }
             // a render of the person has the encoder, and the stream none
-            let waits = of.exporter.current().is_some();
+            let waits = of.exporter.encodes();
             told.waits.store(waits, Relaxed);
             if waits {
                 drop(coder.take())
             }
-            match shown(of, &mut last, Kind::Srt, told).filter(|_| !waits) {
+            match shown(of, Kind::Srt, told, height).filter(|_| !waits) {
                 Some(f) if now >= again => {
                     let wh = size(&f, height);
                     if coder.as_ref().is_none_or(|c| c.is != (wh, rate) || c.broke.load(Acquire)) {
@@ -586,5 +602,47 @@ impl Coder {
         }
         self.times.lock().push_back((n - self.first, at));
         self.e.encode(n - self.first, &pb)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pn_base::Time;
+    use pn_model::{Clip, ClipKind, Document, Project, Track, TrackKind};
+    /// SRT is the programme: what is heard of the source side does not go out with it, and no hole is left there. The page has what the person hears.
+    #[test]
+    fn the_sound_of_the_source_side_is_not_the_programmes() {
+        let mut p = Project::default();
+        let mut tone = || {
+            let c = Clip { id: p.new_id(), kind: ClipKind::Generator, generator: "tone".into(), dur: Time::from_secs(60.0), ..Default::default() };
+            let t = Track { id: p.new_id(), kind: TrackKind::Audio, clips: vec![Arc::new(c)], ..Default::default() };
+            p.add_sequence(Sequence { width: 64, height: 36, audio: vec![Arc::new(t)], ..Default::default() })
+        };
+        let (cut, other) = (tone(), tone());
+        p.active_sequence = cut;
+        let e = crate::Engine::with(Document::new(p));
+        e.sound.set_silent();
+        e.playback.set_sequence(cut);
+        e.source.set_sequence(other);
+        // (the programme again after the source side: it is heard again)
+        for (pb, programme) in [(&e.playback, true), (&e.source, false), (&e.playback, true)] {
+            pb.play(1.0);
+            let mut ears = [(Ear::new(true), Some(&e.playback)), (Ear::new(false), None)];
+            let began = host_time_ns();
+            let (mut loud, mut long) = ([0f32; 2], [0usize; 2]);
+            for _ in 0..50 {
+                std::thread::sleep(Duration::from_millis(20));
+                for (k, (ear, of)) in ears.iter_mut().enumerate() {
+                    for (_, x) in ear.hear(&e.sound, began, *of) {
+                        loud[k] = x.iter().fold(loud[k], |m, v| m.max(v.abs()));
+                        long[k] += x.len() / 2
+                    }
+                }
+            }
+            pb.pause();
+            assert!(loud[1] > 0.01, "the page hears nothing: {loud:?}");
+            assert_eq!(loud[0] > 0.01, programme, "SRT: {loud:?}");
+            assert!(long[0] as f64 > 0.7 * RATE, "SRT has {} samples of a second", long[0]);
+        }
     }
 }

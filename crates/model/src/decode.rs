@@ -350,6 +350,8 @@ impl MediaItem {
 }
 /// Where the file's own first timecode is kept while another one is chosen.
 pub const FILE_TC: &str = "file.timecode";
+/// `MediaInfo::meta`: whose decoder hands out what the sensor saw (`pn_media::adapters`).
+pub const ADAPTER: &str = "raw.adapter";
 impl MediaItem {
     /// How its file, or its files, are read: what was chosen about them, and which they are.
     pub fn source(&self) -> Decode {
@@ -407,7 +409,7 @@ impl MediaItem {
     }
     /// A movie of what a sensor saw, which the renderer develops.
     pub fn is_raw_movie(&self) -> bool {
-        self.info.video.first().is_some_and(|v| v.raw && (v.codec.starts_with("prores_raw") || v.codec == "cinemadng"))
+        self.info.video.first().is_some_and(|v| v.raw && (v.codec.starts_with("prores_raw") || v.codec == "cinemadng" || self.info.meta.contains_key(ADAPTER)))
     }
     pub fn is_raw(&self) -> bool {
         self.is_raw_photo() || self.is_raw_movie()
@@ -591,10 +593,11 @@ mod tests {
 pub mod beside {
     use super::*;
     use crate::around::Around;
-    pub(crate) fn has(d: &Decode) -> bool {
-        d.right_eye.is_some() || d.around == Around::Fisheye || d.raw.curve_out || d.fisheye_fov != 0
+    pub(crate) fn has(m: &MediaItem) -> bool {
+        let d = &m.decode;
+        d.right_eye.is_some() || d.around == Around::Fisheye || d.raw.curve_out || d.fisheye_fov != 0 || m.pipeline.hdr.is_some() || m.grades.iter().any(|g| g.pipeline.hdr.is_some())
     }
-    /// As it is written.
+    /// As it is written into a file (`twin`).
     pub(crate) fn out(m: &mut MediaItem) {
         let d = &mut m.decode;
         m.eye_beside = d.right_eye.take();
@@ -602,6 +605,8 @@ pub mod beside {
         m.fov_beside = std::mem::take(&mut d.fisheye_fov);
         // (and `hdr` of its pipeline, which 0.4.x leaves out with the pipeline where that says nothing else, as of a grade)
         m.hdr_beside = m.pipeline.hdr;
+        // (and the light of its shared versions, by their names: `twin`)
+        m.hdrs_beside = crate::twin::grades_out(&m.grades);
         if d.around == Around::Fisheye {
             (d.around, m.fisheye_beside) = (Around::Flat, true);
         }
@@ -616,9 +621,12 @@ pub mod beside {
         if let Some(h) = m.hdr_beside.take() {
             m.pipeline.hdr = Some(h)
         }
+        if let Some(l) = m.hdrs_beside.take() {
+            crate::twin::grades_back(&mut m.grades, l)
+        }
         if std::mem::take(&mut m.fisheye_beside) {
             // (this version writes `around` "flat" beside it: another one was set by a version before 8, which wrote `decode` anew, and counts)
-            if d.around == Around::Flat {
+            if crate::twin::still(Around::Flat, d.around) {
                 d.around = Around::Fisheye
             } else {
                 (m.fisheye_set_aside, m.fov_beside) = (true, 0)

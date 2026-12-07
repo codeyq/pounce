@@ -2,7 +2,7 @@
 //! Python's codecs `cp949`, `cp950` and `cp932`: the entry (lead − first lead) × 191 + (trail − 0x40) is the UTF-16 code unit, little endian, 0 = none.
 use super::{Encoding, gb18030};
 use pn_base::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const TRAILS: usize = 191;
 static EUC_KR: &[u8; 125 * TRAILS * 2] = include_bytes!("euc_kr.bin");
@@ -56,12 +56,53 @@ pub(super) fn decode(b: &[u8], e: Encoding) -> Result<String> {
 
 pub(super) const ALL: [Encoding; 5] = [Encoding::Gb18030, Encoding::EucKr, Encoding::Big5, Encoding::ShiftJis, Encoding::EucJp];
 /// The most frequent characters of Chinese (as GB2312 writes it), Korean, Chinese (as Big5 does) and Japanese (its kanji): three lines for each, the most frequent
-/// first. Counted with tools/qa/frequent.py from the readings of Unihan (kHanyuPinlu), the words of CLDR and the Universal Declaration of Human Rights in Unicode
-/// (Unicode License V3).
+/// first. Counted with tools/qa/frequent.py from the readings of Unihan (kHanyuPinlu), the words of CLDR and the Universal Declaration of Human Rights in Unicode, and
+/// frequent_hant.js (Unicode License V3).
 static FREQUENT: std::sync::LazyLock<[HashMap<char, u8>; 4]> = std::sync::LazyLock::new(|| {
     let l: Vec<&str> = include_str!("frequent.txt").lines().collect();
     std::array::from_fn(|k| (0..3).flat_map(|t| l.get(k * 3 + t).into_iter().flat_map(|x| x.chars()).map(move |c| (c, t as u8))).collect())
 });
+/// Words that stand alone in a title or in a cell of a table of titles, in the order of the languages of `FREQUENT`: credits, headings, places, days. Typed for this; the
+/// Chinese ones in the other writing too (ICU, Hans-Hant). Two characters say little of a language by how frequent they are ("鳴謝" is two frequent syllables of Korean),
+/// and such words are most of what the shortest tables have.
+static WORDS: std::sync::LazyLock<[HashSet<&str>; 4]> = std::sync::LazyLock::new(|| {
+    let l: Vec<&str> = include_str!("titles.txt").lines().collect();
+    std::array::from_fn(|k| l.get(k).into_iter().flat_map(|x| x.split(' ')).collect())
+});
+/// Bytes of a text that is told by such words too: a longer one is told by its characters.
+const WORDY: usize = 4096;
+fn word(e: Encoding, w: &str) -> bool {
+    let k = match e {
+        Encoding::Gb18030 => 0,
+        Encoding::EucKr => 1,
+        Encoding::Big5 => 2,
+        _ => 3,
+    };
+    !w.is_empty() && WORDS[k].contains(w)
+}
+/// A text as one of an encoding, character by character.
+#[derive(Default)]
+struct Sum {
+    /// The logarithm of how probable it is, of that the part of its characters of two bytes, and how many those are.
+    sum: f64,
+    far: f64,
+    n: usize,
+    /// The word that is being read, and what all of it was before.
+    word: String,
+    before: (f64, f64, usize),
+}
+impl Sum {
+    /// A word is over. One that is known is as probable as such words are together, not as its characters are.
+    fn end(&mut self, e: Encoding) {
+        if word(e, &self.word) {
+            let n = (self.n - self.before.2) as f64;
+            self.sum = self.sum.max(self.before.0 + n * 0.5f64.ln() + (0.2f64 / 300.0).ln());
+            self.far = self.far.max(self.before.1 + n * -5.0)
+        }
+        self.word.clear();
+        self.before = (self.sum, self.far, self.n)
+    }
+}
 /// How much of a language's text is of what kind, and how many characters that kind has: the probability of a character, as a logarithm.
 fn likely(e: Encoding, b: &[u8], c: char) -> f64 {
     let (lead, trail) = (b[0], b.get(1).copied().unwrap_or(0));
@@ -97,12 +138,12 @@ fn likely(e: Encoding, b: &[u8], c: char) -> f64 {
             },
         },
         Encoding::Big5 => match tier(2) {
-            Some(0) => of(0.32, 100.0),
-            Some(1) => of(0.33, 500.0),
-            Some(_) => of(0.16, 1000.0),
+            Some(0) => of(0.32, 102.0),
+            Some(1) => of(0.33, 536.0),
+            Some(_) => of(0.18, 1476.0),
             None => match lead {
                 0xA1..=0xA3 => of(0.12, 400.0),
-                0xA4..=0xC6 => of(0.04, 3900.0),
+                0xA4..=0xC6 => of(0.03, 3400.0),
                 _ => of(0.02, 7652.0),
             },
         },
@@ -151,6 +192,8 @@ fn unicode(b: &[u8]) -> Option<f64> {
         _ => 0,
     };
     let one = |c: char| match (c as u32, kind(c)) {
+        // (letters that are there for older encodings alone: Unicode writes them as two, or as another one)
+        (0x132 | 0x133 | 0x13F | 0x140 | 0x149 | 0x17F, _) => of(0.00001, 100.0),
         (0xC0..=0x17F, _) => if u8::try_from(c as u32).is_ok_and(|x| ACCENTS.contains(&x)) { of(0.06, 24.0) } else { of(0.02, 160.0) },
         // (Vietnamese, Romanian, Azerbaijani, the words of Pinyin, signs of the Pacific and of those who write down sounds)
         (0x1A0 | 0x1A1 | 0x1AF | 0x1B0 | 0x218..=0x21B | 0x18F | 0x259 | 0x1CD..=0x1DC | 0x2BB | 0x2BC | 0x2C8 | 0x2D0 | 0x250..=0x2AF, _) => of(0.002, 130.0),
@@ -214,20 +257,31 @@ pub(super) fn guess(b: &[u8], one: bool) -> Option<(Encoding, f32, Vec<Encoding>
     let mut found: Vec<(f64, bool, Encoding)> = ALL
         .into_iter()
         .filter_map(|e| {
-            let (mut sum, mut far, mut n, mut i) = (0.0, 0.0, 0usize, 0);
+            let (mut s, mut i) = (Sum::default(), 0);
+            let wordy = b.len() <= WORDY;
             while i < b.len() {
                 let (c, k) = next(e, &b[i..])?;
+                if wordy && !c.is_alphanumeric() {
+                    s.end(e)
+                }
                 if b[i] < 0x80 {
                     // of plain characters half the text is made, whatever else there is
-                    sum += (0.5f64 / 95.0).ln();
+                    s.sum += (0.5f64 / 95.0).ln();
                 } else {
                     let p = likely(e, &b[i..i + k], c);
                     // (a letter right beside a character of two bytes is rare: there is a word of another language then, and within a Western word there always is one)
                     let beside = [i.checked_sub(1), Some(i + k)].into_iter().filter(|x| letter(*x)).count() as f64;
-                    (sum, far, n) = (sum + 0.5f64.ln() + p - 2.3 * beside, far + p, n + 1);
+                    (s.sum, s.far, s.n) = (s.sum + 0.5f64.ln() + p - 2.3 * beside, s.far + p, s.n + 1);
+                }
+                if wordy {
+                    if c.is_alphanumeric() { s.word.push(c) } else { s.before = (s.sum, s.far, s.n) }
                 }
                 i += k;
             }
+            if wordy {
+                s.end(e)
+            }
+            let Sum { sum, far, n, .. } = s;
             // (a character or two can be a rare name; a text has others)
             let least = match n {
                 1 => -12.5,

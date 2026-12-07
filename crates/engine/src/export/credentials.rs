@@ -28,6 +28,10 @@ fn more(p: &Project, of: by_ai::Of, add: &mut dyn FnMut(&str, &str)) {
             for (who, what) in nets(grades, c.fx.iter().chain(&c.afx).chain(group.into_iter().flat_map(|g| &g.fx))) {
                 add(who, what)
             }
+            // a model that changed how old a face looks (`face_age`)
+            if let Some(who) = aged(p, &c.fx).or_else(|| group.and_then(|g| aged(p, &g.fx))) {
+                add(&who, "age")
+            }
             // frames that the system's processors make (`pn_render::fx::ml`): between frames where the clip is not at its own speed, larger where it is enlarged
             let v = pn_model::schemas::clip_video();
             let slow = c.speed != 1.0 || !c.remap.is_empty();
@@ -96,20 +100,31 @@ pub fn of_job(p: &Project, seq: &Sequence, (a, b): (Time, Time), job: &by_ai::By
         })
         .collect()
 }
-/// How an action is called there, and the source type of what came of it (C2PA 2.5, Table 4; the digital source types of IPTC).
-const ACTIONS: [(&str, &str, &str); 11] = [
-    ("cut", "c2pa.edited", "Chosen, placed and cut"),
-    ("speed", "c2pa.changedSpeed", "Speed"),
-    ("picture", "c2pa.edited", "Place, size and movement of the picture"),
-    ("colour", "c2pa.adjustedColor", "Colour"),
-    ("effects", "c2pa.filtered", "Effects"),
-    ("text", "c2pa.addedText", "Text"),
-    ("sound", "c2pa.edited", "Sound"),
-    ("detail", "c2pa.enhanced", "Noise and detail"),
-    ("voice", "c2pa.enhanced", "Voice without its surroundings"),
-    ("frames", "c2pa.enhanced", "Frames between frames"),
-    ("size", "c2pa.resized", "Pictures enlarged"),
+/// How an action is called there, and the source type of what came of it (C2PA 2.5, Table 4; the digital source types of IPTC,
+/// cv.iptc.org/newscodes/digitalsourcetype: "algorithmicallyEnhanced", minor changes; "trainedAlgorithmicMedia", made by a trained model;
+/// "compositeWithTrainedAlgorithmicMedia", of which a part was made by one).
+const ACTIONS: [(&str, &str, &str, &str); 14] = [
+    ("cut", "c2pa.edited", "Chosen, placed and cut", ENHANCED),
+    ("speed", "c2pa.changedSpeed", "Speed", ENHANCED),
+    ("picture", "c2pa.edited", "Place, size and movement of the picture", ENHANCED),
+    ("colour", "c2pa.adjustedColor", "Colour", ENHANCED),
+    ("effects", "c2pa.filtered", "Effects", ENHANCED),
+    ("text", "c2pa.addedText", "Text", ENHANCED),
+    ("sound", "c2pa.edited", "Sound", ENHANCED),
+    ("detail", "c2pa.enhanced", "Noise and detail", ENHANCED),
+    ("voice", "c2pa.enhanced", "Voice without its surroundings", ENHANCED),
+    ("frames", "c2pa.enhanced", "Frames between frames", ENHANCED),
+    ("size", "c2pa.resized", "Pictures enlarged", ENHANCED),
+    // (aud-voice-tools, fx-face-age: what a model made of a person)
+    ("speech", "c2pa.created", "Speech made from text by a voice of a model", "trainedAlgorithmicMedia"),
+    ("voice_converted", "c2pa.edited", "A voice turned into another one by a model", "compositeWithTrainedAlgorithmicMedia"),
+    ("age", "c2pa.edited", "The apparent age of real faces changed by a model", "compositeWithTrainedAlgorithmicMedia"),
 ];
+const ENHANCED: &str = "algorithmicallyEnhanced";
+/// Who changes the apparent age of faces in a clip that has the effect for it: the network that the project uses for it.
+fn aged(p: &Project, fx: &[Effect]) -> Option<String> {
+    fx.iter().any(|e| e.enabled && e.kind == "face_age").then(|| format!("{} (network of face age)", p.networks.get("face_age").map_or("no network", |n| n.name.as_str())))
+}
 /// The credentials of a movie of this job. None: they are off.
 pub(super) fn wanted(p: &Project, seq: &Sequence, span: (Time, Time), s: &ExportSettings, film: &dyn Fn(Time) -> Time) -> Option<Wanted> {
     s.credentials.then(|| Wanted {
@@ -118,9 +133,9 @@ pub(super) fn wanted(p: &Project, seq: &Sequence, span: (Time, Time), s: &Export
         did: of_job(p, seq, span, &s.by_ai, Some(s))
             .into_iter()
             .map(|(by, what, v)| {
-                let (_, action, says) = ACTIONS.into_iter().find(|a| a.0 == what).unwrap_or(("", "c2pa.edited", ""));
+                let (_, action, says, source) = ACTIONS.into_iter().find(|a| a.0 == what).unwrap_or(("", "c2pa.edited", "", ENHANCED));
                 let places = v.iter().map(|(x, y)| (film(*x).secs(), film(*y).secs())).collect();
-                Did { action: action.into(), by, source: "algorithmicallyEnhanced".into(), what: says.into(), spans: if v.len() > PLACES { vec![] } else { places } }
+                Did { action: action.into(), by, source: source.into(), what: says.into(), spans: if v.len() > PLACES { vec![] } else { places } }
             })
             .collect(),
     })

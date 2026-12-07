@@ -119,7 +119,9 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "merge" => {
             let (p, dir) = load(&abs_path(a.need("path")?), c, a.bool("dry_run") == Some(true))?;
             let name = p.name.clone();
-            let told = bins::spaces_told(&p);
+            let mut told = bins::spaces_told(&p);
+            // (what the film says of what was made where somebody else wrote it: 0.4.x)
+            told.extend(pn_model::older::of_others(&p.foreign.notes));
             let (r, info) = app.mutate(a, &format!("Merge {name}"), |q| Ok(pn_model::merge::absorb(q, p, &name)))?;
             told.into_iter().for_each(crate::value::warn);
             let mut v = json!(r);
@@ -154,7 +156,7 @@ fn report(p: &Project) -> Value {
         .filter_map(|u| p.media.get(&u.media).map(|m| (u, m)))
         .map(|(u, m)| json!({"id": mid(m.id), "name": m.name, "clips": u.clips, "used_s": round(u.total()), "of_s": round(needs::length(m)), "offline": m.offline}))
         .collect();
-    json!({"used": media.len(), "unused": n.unused.iter().map(|i| mid(*i)).collect::<Vec<_>>(), "offline": n.offline.iter().map(|i| mid(*i)).collect::<Vec<_>>(), "luts": n.luts, "missing_luts": n.missing_luts, "stills": n.pictures.len(), "fonts": n.fonts, "media_bytes": n.media_bytes, "proxy_bytes": n.proxy_bytes, "media": media})
+    json!({"used": media.len(), "unused": n.unused.iter().map(|i| mid(*i)).collect::<Vec<_>>(), "offline": n.offline.iter().map(|i| mid(*i)).collect::<Vec<_>>(), "luts": n.luts, "missing_luts": n.missing_luts, "stills": n.pictures.len(), "fonts": n.fonts, "graphics": n.graphics, "missing_graphics": n.missing_graphics, "media_bytes": n.media_bytes, "proxy_bytes": n.proxy_bytes, "media": media})
 }
 pub(super) fn round(t: Time) -> f64 {
     (t.secs() * 1e3).round() / 1e3
@@ -208,6 +210,9 @@ fn come_home(app: &App, c: &Ctx, a: &Args) -> Result<Value> {
         kept["files"][&rel].as_str().map(str::to_string)
     });
     let base = super::snapshots::state(&here, &snap.uid)?;
+    // what was made there, where this version did not write the film last (0.4.x), looks as it did there
+    let film = PathBuf::from(&theirs.path);
+    let notes = pn_model::older::came_home(&mut theirs, &film, base.next_id);
     // what never travels is as it was
     (theirs.queue, theirs.draft, theirs.lut_dirs, theirs.ui) = (base.queue.clone(), base.draft.clone(), base.lut_dirs.clone(), base.ui.clone());
     for (id, c) in theirs.comps.iter_mut() {
@@ -221,11 +226,15 @@ fn come_home(app: &App, c: &Ctx, a: &Args) -> Result<Value> {
             (m.info, m.path, m.proxy_path) = (b.info.clone(), b.path.clone(), b.proxy_path.clone());
         }
     }
-    let (r, info) = app.mutate(a, "Bring work home", |q| Ok(pn_model::merge::come_home(q, &base, theirs)))?;
+    // (what the person wrote down on the copy comes with it, in the order in which it was written: `pn_model::decisions`)
+    let (r, info) = pn_model::decisions::from_elsewhere(|| app.mutate(a, "Bring work home", |q| Ok(pn_model::merge::come_home(q, &base, theirs))))?;
     let ids = |v: &[Id]| v.iter().map(|i| format!("timeline:{i}")).collect::<Vec<_>>();
     let mut v = json!({"updated": ids(&r.updated), "added": ids(&r.added), "removed": ids(&r.removed), "beside": r.beside.iter().map(|b| json!({"here": format!("timeline:{}", b.0), "returned": format!("timeline:{}", b.1)})).collect::<Vec<_>>(), "media_added": r.media_added.iter().map(|i| mid(*i)).collect::<Vec<_>>(), "kept": r.kept});
     if let Some(d) = dir {
         v["unpacked_to"] = json!(d);
+    }
+    if !notes.is_empty() {
+        v["notes"] = json!(notes);
     }
     Ok(with(info, v))
 }

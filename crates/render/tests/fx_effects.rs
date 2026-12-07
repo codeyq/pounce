@@ -129,7 +129,7 @@ fn neutral(id: &str) -> Option<Value> {
         "detail_recovery" | "motion_deblur" => json!({"amount": 0}),
         "dust" => json!({"find": false}),
         // (no pixels, no outline, no frame, nothing that is followed, nothing asked for)
-        "dead_pixels" | "patch" | "retouch" | "repair_frame" | "remove" | "surface" | "face" => json!({}),
+        "dead_pixels" | "patch" | "retouch" | "repair_frame" | "remove" | "surface" | "face" | "face_age" => json!({}),
         "relight" => json!({"type1": "off"}),
         "optics_diffraction" | "optics_reflections" => json!({"amount": 0}),
         "sky" => json!({"shrink": 60, "feather": 0, "edges": 0, "relight": 0, "mix": 0}),

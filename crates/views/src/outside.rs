@@ -80,6 +80,7 @@ pub const STRINGS: &[Entry] = &[
     ("farm.many", "A file of it has more than one name (a hard link): its other name may be a file of this Mac", "其中有文件具有多个名称（硬链接）：另一个名称可能指向这台 Mac 上的文件"),
     ("farm.allow", "Allow", "允许"),
     ("farm.allow_why", "This Mac reads its files of more than one name for this job, and tries it again", "这台 Mac 将为此任务读取具有多个名称的文件，并重试该任务"),
+    ("farm.files", "Allow lets this Mac read: {files}", "允许后，这台 Mac 将读取：{files}"),
     ("link.long", "A link asked for {name}, which is too long to be shown here: run it yourself", "链接请求运行 {name}，内容过长，无法在此显示：请自行运行"),
     ("link.title", "A link asks Pounce to do this", "一个链接要求 Pounce 执行此操作"),
     ("link.do", "Allow", "允许"),
@@ -281,6 +282,7 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
             // (allowed: it is tried again at once)
             ("deliver", "node_add", Ok(_)) => {
                 if let Some(id) = a["allow"][0].as_str() {
+                    let id = pn_engine::farm::job_and_mark(id).0;
                     ask(s, ui, "deliver", json!({"op": "retry", "id": id, "folder": s.prefs.render_folder}))
                 }
             }
@@ -414,7 +416,9 @@ fn farm(ui: &mut Ui, s: &mut Session) {
                 let o = Button::new(Caption::keyed("allow", tr("farm.allow").text)).small().at(rect(x.x, x.y + 3.0, x.w, 20.0)).show(ui);
                 ui.tooltip(&o, tr("farm.allow").text, None, Some(tr("farm.allow_why").text));
                 if o.clicked && !s.driven {
-                    ask(s, ui, "deliver", json!({"op": "node_add", "allow": [id]}))
+                    // (what is seen here, and nothing that came since)
+                    let what = j["seen"].as_str().map_or(id.clone(), |m| format!("{id}@{m}"));
+                    ask(s, ui, "deliver", json!({"op": "node_add", "allow": [what]}))
                 }
             }
             let ink = if j["state"] == "failed" { t.warn } else { t.text_1 };
@@ -423,11 +427,21 @@ fn farm(ui: &mut Ui, s: &mut Session) {
                 n.value(state.clone());
             });
             if j["allow"] == true {
-                line(ui, "why", tr("farm.many").text, t.text_2)
+                line(ui, "why", tr("farm.many").text, t.text_2);
+                // (what Allow lets this Mac read, and nothing else: `farm::allow`), by their places in the folder
+                let files: Vec<String> = j["files"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|f| in_folder(f, &dir)).collect();
+                if !files.is_empty() {
+                    line(ui, "files", &trf("farm.files", &[("files", &files.join(", "))]), t.text_2)
+                }
             }
         });
     }
     ui.space(6.0);
+}
+/// A file by its place in the shared folder, where it lies in it.
+fn in_folder(f: &str, dir: &str) -> String {
+    let real = std::fs::canonicalize(dir).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    [dir.trim_end_matches('/'), real.trim_end_matches('/')].iter().filter(|d| !d.is_empty()).find_map(|d| f.strip_prefix(*d).and_then(|r| r.strip_prefix('/'))).unwrap_or(f).to_string()
 }
 fn due(t: &mut Option<Instant>) -> bool {
     let go = t.is_none_or(|t| t.elapsed().as_secs_f32() > 2.0);

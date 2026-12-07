@@ -185,6 +185,17 @@ pub(super) fn revert(app: &App, a: &Args, reopen: impl FnOnce() -> Result<Value>
     }
     // (what others made here is given up with their word only, and kept as a state first)
     let given = crate::unsaved::given_up(app, a, "project(op=revert)")?;
+    // (an agent does not go back over what others did: what is saved is put on top of it, as one step)
+    let me = pn_model::actor();
+    if other.is_none()
+        && me.starts_with("agent:")
+        && !doc.unsaved_of_others(&me).is_empty()
+        && let Some(then) = doc.saved_state()
+    {
+        let info = project::state_as_a_step(app, a, "Revert to saved", then)?;
+        left(app);
+        return Ok(with(info, json!({"reverted_to": path, "state": snapshots::state_hash(&doc.snapshot(), snapshots::named_by_file(doc))?, "unsaved": doc.dirty(), "kept": given, "note": "what others did since it was saved stays in the history, below this step: history(op=undo) brings it back"})));
+    }
     // what others have saved meanwhile is what is saved
     if other.is_none() {
         match doc.revert_to_saved(expected(a)) {
@@ -231,13 +242,14 @@ pub(super) fn seal(app: &App, a: &Args) -> Result<Value> {
     }
     let Some((id, c)) = key else { return Ok(json!({"sealed": false, "path": path})) };
     crate::audit::seal(&doc.snapshot());
-    // what was written before
-    let states = versions::of_project(&doc.snapshot()).own;
-    let plain = states.iter().filter(|v| !pn_model::sealed::is(&v.path)).count();
-    let mut o = json!({"sealed": true, "path": path, "key": id, "recovery": code(c), "note": "its file, its older states from now on, its unsaved work and the log of calls are encrypted; the key is in the keychain of this Mac. Keep the recovery code: without the keychain and without it nobody can open the project. What was rendered, exported or archived of it is not encrypted"});
-    if plain > 0 {
-        o["plain_states"] = json!(plain);
-        crate::value::warn(format!("{plain} older states of the project were kept before it was locked, and are not encrypted: project(op=versions) lists them"));
+    // what was kept of it before is locked as well
+    let (locked, left) = versions::lock(&doc.snapshot(), &id);
+    app.recent.no_picture(&path.to_string_lossy());
+    let mut o = json!({"sealed": true, "path": path, "key": id, "recovery": code(c), "locked_too": locked, "note": "its file, its older states, the copies of its timelines, its unsaved work and the log of calls are encrypted, those of before too; the key is in the keychain of this Mac. Keep the recovery code: without it nobody opens the project where that keychain is not. Where the project and its media lie Pounce still knows; what was rendered, packed or saved elsewhere is as it was"});
+    if !left.is_empty() {
+        o["plain_states"] = json!(left.len());
+        o["plain"] = json!(left.iter().take(20).collect::<Vec<_>>());
+        crate::value::warn(format!("{} of what was kept of the project before it was locked could not be encrypted, and can be read: {}", left.len(), left.iter().take(5).map(|f| f.display().to_string()).collect::<Vec<_>>().join(", ")));
     }
     if !person {
         crate::value::warn("the recovery code is shown to the person only (project op=seal in the window or at the command line)".into());

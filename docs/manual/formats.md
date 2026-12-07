@@ -72,15 +72,16 @@ What plays in real time depends on the Mac. On a Mac with M4 Pro 4K60 with grade
 | Blackmagic RAW | Needs the maker's decoder. Neither Pounce nor macOS has one |
 | Nikon N-RAW (NEV) and R3D NE | The same. Use H.265, ProRes or N-Log recordings of the camera |
 | RED R3D | The same |
-| ARRIRAW, Canon Cinema RAW Light, X-OCN, other cinema RAW | Not done |
+| ARRIRAW, Canon Cinema RAW Light, X-OCN, VariCam RAW, Phantom Cine | Needs the maker's decoder, which Pounce does not have. Use ProRes or the log recordings of the camera |
 | DNxHR 4:2:0, Motion JPEG B, RLE and Y800 in AVI | Not done; named when they are opened |
 | CineForm RAW and 3D | Not done |
 | DVCPRO HD | No decoder in Pounce; Apple's Pro Video Formats or a media extension may add one |
 | MPEG-4 with B-frames, quarter-pel motion or MPEG quantisation (DivX, Xvid) | No decoder; refused when it is opened, with the reason |
 | VP8 | Not done |
 | DTS sound | No decoder; make WAV or FLAC of it |
-| Affinity documents | Export them there as PSD (with their layers) or PDF |
-| Projects of Premiere Pro, DaVinci Resolve, Final Cut Pro and Media Composer | Export the timeline there as FCPXML, AAF, OpenTimelineIO, XML or EDL, and import that |
+| Affinity documents | Export them there as PSD (with their layers), PDF, SVG or TIFF |
+| Projects of Premiere Pro, DaVinci Resolve, Final Cut Pro, Media Composer and other editors | Import timeline says what to export there (FCPXML, AAF, OpenTimelineIO, XML or EDL). See [Deliver](deliver.md), Other programs |
+| Encrypted drafts of JianYing and CapCut | Export the captions there as SRT, and the movie |
 | Deep OpenEXR as a clip | Not done; [compositions](compositions.md) read it |
 | QuickTime Animation of 2, 4 or 8 bit in the standard Macintosh colours, which the file names without carrying them | Not done; named when it is opened |
 | HLS (.m3u8) as a source, CinemaDNG in MXF | Not done |

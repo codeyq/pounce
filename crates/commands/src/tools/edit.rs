@@ -562,6 +562,12 @@ fn timeline_get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     if !s.by_ai.is_empty() {
         o["by_ai"] = json!(s.by_ai)
     }
+    if let Some(c) = &s.came {
+        o["came_from"] = json!(c)
+    }
+    if let Some(d) = &s.dolby {
+        o["dolby_metadata"] = json!(d.name)
+    }
     if let Some(x) = s.pixels {
         (o["size"], o["pixel_aspect"], o["seen"]) = (json!(s.stored()), json!(x.name()), json!([s.width, s.height]))
     }

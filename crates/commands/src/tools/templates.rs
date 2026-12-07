@@ -107,9 +107,28 @@ static WRITING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 fn change<R>(f: impl FnOnce(&mut Shelf) -> Result<R>) -> Result<R> {
     let _one = WRITING.lock();
     let mut s = shelf()?;
+    let before = s.clone();
     let r = f(&mut s)?;
     write_atomic(&presets_file(), serde_json::to_string_pretty(&s)?.as_bytes())?;
+    // whoever keeps a preset, or makes one the default of new projects, has made it (`makers::library_kept`)
+    for x in s.presets.iter().filter(|(n, x)| before.presets.get(*n) != Some(*x)).map(|x| x.1) {
+        crate::makers::library_kept(PRESETS, &crate::makers::entry(x), &[])
+    }
+    if s.default != before.default && !s.default.is_empty() {
+        crate::makers::library_kept(PRESETS, &crate::makers::entry(&json!(["default", s.default])), &[])
+    }
     Ok(r)
+}
+const PRESETS: &str = "ProjectPresets.json";
+/// The agents who made a preset, or made it the default of new projects (`default`).
+fn makers_of(x: &Preset, default: Option<&str>) -> Vec<String> {
+    let mut v = crate::makers::library_agents(PRESETS, &crate::makers::entry(x));
+    if let Some(d) = default {
+        v.extend(crate::makers::library_agents(PRESETS, &crate::makers::entry(&json!(["default", d]))))
+    }
+    v.sort();
+    v.dedup();
+    v
 }
 fn preset_of(p: &Project) -> Preset {
     Preset { rate: p.default_rate, size: [p.default_w, p.default_h], pixels: p.default_pixels, sample_rate: p.default_sample_rate, scaling: p.default_scaling, color: p.color.clone(), camera_rules: p.camera_rules.clone(), lut_dirs: p.lut_dirs.clone(), folders: Folders { shots: vec![], ..p.folders.clone() }, vars: p.vars.clone(), monitoring: Some(super::audio::project_target(p).into()) }
@@ -140,11 +159,17 @@ fn apply(p: &mut Project, x: &Preset) {
         }
     }
 }
-/// What a new project begins with: the default preset, if there is one.
+/// What a new project begins with: the default preset, if there is one. What an agent made of it, or made the default, is noted on the project as
+/// that agent's (its defaults, its colour: `by_ai`), as a step of theirs would be.
 pub(super) fn begin(p: &mut Project) {
     if let Ok(s) = shelf() {
         if let Some(x) = s.presets.get(&s.default) {
+            let before = p.clone();
             apply(p, x);
+            let agents = makers_of(x, Some(&s.default));
+            if !agents.is_empty() {
+                pn_model::by_ai::behind(&agents, || pn_model::by_ai::note(&before, p));
+            }
         }
     }
 }
@@ -196,6 +221,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let text = pn_model::serialize::project_bytes(&q, None)?;
             write_own(&f, text.as_bytes(), Taken::Fail)?;
             pn_model::older::note_written(&f, text.as_bytes(), q.next_id);
+            crate::makers::library_kept("Templates", text.as_bytes(), &[]);
             json!({"saved": n, "timelines": q.sequences.len(), "bins": q.bins.len()})
         }
         "list" => {
@@ -215,7 +241,14 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             ensure!(f.is_file(), "there is no template '{t}'; project_template(op=list) shows them");
             let q = pn_model::serialize::load_project(&f)?;
             let n = a.str("name").filter(|n| *n != t).unwrap_or("Untitled").to_string();
-            let q = from_template(q, &n);
+            let mut q = from_template(q, &n);
+            // (a template that an agent made: what the project is made of is that agent's, as if it had made it here)
+            let agents = std::fs::read(&f).map(|b| crate::makers::library_agents("Templates", &b)).unwrap_or_default();
+            if !agents.is_empty() {
+                let bare = Project { sequences: Default::default(), media: Default::default(), ..q.clone() };
+                let bare = Project { by_ai: Default::default(), groups: vec![], queue: vec![], ..bare };
+                pn_model::by_ai::behind(&agents, || pn_model::by_ai::note(&bare, &mut q));
+            }
             // like every other new project: what was open is kept, players stop
             let mut args = json!({"op": "new", "name": n, "discard": a.bool("discard").unwrap_or(false)});
             if let Some(p) = a.str("path") {
@@ -259,6 +292,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let text = pn_model::serialize::project_bytes(&q, None)?;
             crate::files::put(app, a, &to, text.as_bytes())?;
             pn_model::older::note_written(&to, text.as_bytes(), q.next_id);
+            super::ograf::not_along(&q);
             json!({"exported": to})
         }
         "import" => {
@@ -276,6 +310,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let text = pn_model::serialize::project_bytes(&q, None)?;
             write_own(&f, text.as_bytes(), Taken::Fail)?;
             pn_model::older::note_written(&f, text.as_bytes(), q.next_id);
+            crate::makers::library_kept("Templates", text.as_bytes(), &[]);
             json!({"imported": n})
         }
         "preset_save" => {
@@ -295,6 +330,8 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         "preset_apply" => {
             let x = known(&shelf()?, a.need("name")?)?.clone();
+            // (what is made of a preset of the library is also of the agents who made it)
+            pn_model::by_ai::made_with(&makers_of(&x, None));
             let (_, info) = app.mutate(a, &format!("Preset {}", a.need("name")?), |p| {
                 apply(p, &x);
                 Ok(())

@@ -203,7 +203,7 @@ Thumbnails of clips and the handles in the viewer show a clip without its trim.
 - Gamut limit keeps the colours of a wider output inside P3 or Rec.709. White of the picture shows it with the white D60 or DCI.
 - The badge HDR also says the peak of the display and whether it is in a reference mode. Without one the brightness of the display decides how bright white is. Reference modes have not been looked at on an HDR display.
 - MaxCLL and MaxFALL are measured while rendering, or beforehand: `pounce call light_report '{}' -p film.pounce`.
-- Dynamic HDR metadata (SMPTE ST 2094-40, HDR Vivid) is taken from the recordings or from a file, see [Deliver](deliver.md). It is not made from pictures. Dolby Vision is written as profile 8.4 over HLG; its mastering is not there.
+- Dynamic HDR metadata (SMPTE ST 2094-40, HDR Vivid) is taken from the recordings or from a file, see [Deliver](deliver.md). It is not made from pictures. Dolby Vision is written as profile 8.4 over HLG; its mastering is not there. Metadata (.xml) that other tools made for a master can be kept with the timeline and handed on unchanged: File › Import › Import Dolby Vision metadata, File › Save › Save Dolby Vision metadata.
 - Broadcast safe (colour of the project) keeps the picture that is written inside of a range: nominal, 0 to 100 %, or preferred, -5 to 105 %. What is outside keeps its hue and loses colour only as far as needed; everything else stays as it is. Show what is made safe marks it in the viewer.
 
 Check colour that matters on a calibrated display. Whether the picture of the window is the same as that of the file on your display has been checked by calculation, not with a measuring device.

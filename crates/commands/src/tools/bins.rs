@@ -187,6 +187,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let q = alone(&p, bin)?;
             let text = serialize::project_bytes(&q, f.parent())?;
             crate::files::put(app, a, &f, text.as_bytes())?;
+            super::ograf::not_along(&q);
             with(counts(&q), json!({"path": f, "bytes": text.len(), "name": q.name}))
         }
         "contents" => {

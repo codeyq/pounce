@@ -37,6 +37,7 @@ pub const STRINGS: &[Entry] = &[
     ("history.full", "Older steps stay in memory, the disk takes none: {why}", "较早的步骤暂留内存，无法写入磁盘：{why}"),
     ("history.told_full", "Older steps cannot be put on the disk ({why}): they stay in memory, and the oldest go when it is too much", "较早的步骤无法写入磁盘（{why}）：暂留内存，放不下时最早的会被丢弃"),
     ("history.told_lost", "The state after {t} cannot be read back and is no longer in the history ({why})", "“{t}”之后的状态无法读回，已不在历史记录中（{why}）"),
+    ("history.not_agent", "Only of what an agent did since Pounce was started", "只适用于本次启动后智能体的操作"),
     ("history.undone_kept", "Undone steps of {who} were kept among the restore points", "{who} 已撤销的步骤已保留在还原点中"),
     ("history.undone_unsaved", "Undone steps of {who} were kept as work that is in no file", "{who} 已撤销的步骤已保留为未存储的工作"),
 ];
@@ -170,6 +171,8 @@ const WORDS: &[(&str, &str)] = &[
     ("Remove still", "移除静帧"),
     ("Reset node", "重置节点"),
     ("Restore version", "恢复版本"),
+    ("Go back to an earlier state", "回到之前的状态"),
+    ("Revert to saved", "恢复到上次存储"),
     ("Set still", "设置静帧"),
     ("Speed", "速度"),
     ("Split at cuts", "在剪切点分割"),
@@ -472,6 +475,8 @@ impl History {
         if let Some((i, _)) = self.menu.filter(|m| ui.popup_open(mid) && self.items.get(m.0).is_some_and(|e| e.serial == m.1)) {
             match self.step_menu(ui, s, mid, i, cur).as_deref() {
                 Some("history.go") => go = Some(i),
+                Some("history.replay") if s.driven => ui.held_back("the person at this Mac opens a replay: it stands over their work"),
+                Some("history.replay") => crate::replay::show_serial(s, self.items[i].serial),
                 Some("history.take_back") => {
                     s.run(ui, "history", serde_json::json!({"op": "revert", "index": i, "expect_rev": self.rev}));
                 }
@@ -494,7 +499,10 @@ impl History {
             .unavailable(go)
             .item("history.take_back", tr("history.take_back").text)
             .icon("undo")
-            .unavailable(back);
+            .unavailable(back)
+            .item("history.replay", tr("replay.open_step").text)
+            .icon("play")
+            .unavailable((!crate::replay::has_serial(s, self.items[i].serial)).then(|| tr("history.not_agent").text));
         // a step is no part of the project: it has no verbs and nothing to explain
         let none = |_: &str| Err(tr("reason.not_for").text.to_string());
         let mut m = crate::kinds::menu(ui, s, &crate::Obj::Step(i as u32), &name, &format!("step:{i}"), &none, own);

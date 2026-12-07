@@ -25,12 +25,12 @@ fn film(name: &str) -> (Kit, PathBuf) {
     k.run_as(&person(), "media_set", json!({"op": "bin_create", "name": MINE})).unwrap();
     (k, f)
 }
-/// The agent goes back to before the person's step (`history op=jump`, which goes over anybody's).
+/// The person goes back to before their step. (An agent that does makes a step of it, under which theirs stays: b-chat2.)
 fn back(k: &Kit) {
     let h = k.ok("history", json!({"op": "list", "limit": 100}));
     let e = h["entries"].as_array().unwrap();
     let i = e.iter().rposition(|e| e["actor"] == "person").expect("the person's step");
-    k.ok("history", json!({"op": "jump", "index": e[i - 1]["index"]}));
+    k.run_as(&person(), "history", json!({"op": "jump", "index": e[i - 1]["index"]})).unwrap();
     assert!(!bins(k).contains(&MINE.to_string()));
 }
 /// States of the film that hold the person's bin.

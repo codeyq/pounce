@@ -1,17 +1,18 @@
 use super::*;
 use pn_interchange as ix;
 use std::path::PathBuf;
+use std::sync::Arc;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "interchange", title: "Exchange with other applications", zh: "与其他软件交换", core: false, ro: false, destr: true, idem: false, ops: &["formats", "import", "export"],
-            desc: "Timelines, subtitles, markers and media lists from and for other applications. op=formats lists them (EDL, FCPXML, Final Cut 7 XML, OpenTimelineIO, AAF, SRT, VTT, ASS, TTML, iTT, IMSC 1.1, EBU-TT, EBU-TT-D, EBU STL, SCC, marker and shot lists, ALE) ; import(path, kind?, name?, search?:[folders], rate?, offset?, extract?) reads a file into the project and reports what could not be taken over ; import(kind=switcher, path: the folder that a live switcher recorded, or the list of its cuts in it, name?) makes a multicam timeline of its inputs (the movies of each input, in the order of their numbers: CAM 1, ISO 2 ...; then sound sources, then the program), on one clock by timecode or their beginnings, and a timeline whose multicam clip switches where the program's list (EDL, OpenTimelineIO, FCPXML) cut, as one step; originals?:[folders or files] links what the cameras recorded on their own cards to their angles (as multicam op=originals) ; export(path, format?, timeline?, track?, overwrite?, version?) writes the timeline; format defaults to the file extension. format=vfx (path of a folder, from?, to?, handles? duration) a shot folder for a compositor elsewhere: every named shot between from and to as a plate of OpenEXR frames from 1001 in ACES2065-1 (named in every file and in config.ocio beside them, OpenColorIO's ACES configuration), <shot>.json, and renders/, which is watched: a version written there (SH010_comp_v002.1001.exr) is placed as a take of its shot by itself ; format=daw (path .aaf, embed?, handles?, reference?, notes?, depth?, from?, to?) turns the sound over to an audio workstation: tracks by their names, every clip with handles, its sound inside of the AAF or beside it as Broadcast Wave, what is played at another speed or made of several clips as it is played, a movie with timecode or the mix to work against, and notes of the session as text ; paths=names writes file names only: the paths of this Mac, with the user's name in them, stay at home (default for lists and EDL; timelines for other applications name media by path so that they are found, paths=names leaves that out).",
-            schema: || obj(super::with(super::daw::args(), json!({"path": st("File."), "format": st("Format id for export (see op=formats)."), "kind": st("Format id for import when the content is ambiguous; switcher: the recording of a live switcher."), "name": st("Name of the new timeline."), "search": strs("Folders searched for media."), "rate": st("Frame rate of documents that do not state one (a switcher's list: that of its recordings)."), "offset": dur_s("Added to subtitle and marker times, and to the cuts of a switcher's list."), "extract": st("Import of AAF: the folder that sound which it holds itself is written to, as WAVE files."), "track": st("Only this video or subtitle track."), "from": time_s(), "to": time_s(), "timed_for": st("Subtitles: frame rate they were (or will be) timed for, when it is not the timeline's."), "encoding": en(ENCODINGS, "Text encoding (import: detected)."), "plain_text": boolean("Subtitles without style tags."), "drop_frame": boolean("SCC: drop frame time code (default: as the timeline counts)."), "language": st("Subtitle language, e.g. zh-Hans."), "overwrite": boolean("Replace an existing file."), "paths": en(&["full", "names"], "Media by their paths on this Mac, or by name only."), "version": en(&["1.10", "1.11", "1.12", "1.13", "1.14"], "FCPXML: for applications that read it (default 1.10, Final Cut Pro 10.6 and later)."), "originals": strs("Import of kind=switcher: folders or files of what the cameras recorded on their own cards, linked to their angles."), "timeline": tl_s()}))), run: interchange }.into(),
+            desc: "Timelines, subtitles, markers and media lists from and for other applications. op=formats lists them (EDL, FCPXML, Final Cut 7 XML, OpenTimelineIO, AAF, SRT, VTT, ASS, TTML, iTT, IMSC 1.1, EBU-TT, EBU-TT-D, EBU STL, SCC, marker and shot lists, ALE; drafts of JianYing and CapCut that are not encrypted, by their folder: read only) ; import(path, kind?, name?, search?:[folders], rate?, offset?, extract?) reads a file into the project and reports what could not be taken over (a timeline that another program exported is linked to its project there: of?; a draft links media of its own folder and of `search` alone; `outside` names the folders of the others) ; import(kind=switcher, path: the folder that a live switcher recorded, or the list of its cuts in it, name?) makes a multicam timeline of its inputs (the movies of each input, in the order of their numbers: CAM 1, ISO 2 ...; then sound sources, then the program), on one clock by timecode or their beginnings, and a timeline whose multicam clip switches where the program's list (EDL, OpenTimelineIO, FCPXML) cut, as one step; originals?:[folders or files] links what the cameras recorded on their own cards to their angles (as multicam op=originals) ; export(path, format?, timeline?, track?, overwrite?, version?) writes the timeline; format defaults to the file extension. format=vfx (path of a folder, from?, to?, handles? duration) a shot folder for a compositor elsewhere: every named shot between from and to as a plate of OpenEXR frames from 1001 in ACES2065-1 (named in every file and in config.ocio beside them, OpenColorIO's ACES configuration), <shot>.json, and renders/, which is watched: a version written there (SH010_comp_v002.1001.exr) is placed as a take of its shot by itself ; format=daw (path .aaf, embed?, handles?, reference?, notes?, depth?, from?, to?) turns the sound over to an audio workstation: tracks by their names, every clip with handles, its sound inside of the AAF or beside it as Broadcast Wave, what is played at another speed or made of several clips as it is played, a movie with timecode or the mix to work against, and notes of the session as text ; paths=names writes file names only: the paths of this Mac, with the user's name in them, stay at home (default for lists and EDL; timelines for other applications name media by path so that they are found, paths=names leaves that out).",
+            schema: || obj(super::with(super::daw::args(), json!({"path": st("File."), "format": st("Format id for export (see op=formats)."), "kind": st("Format id for import when the content is ambiguous; switcher: the recording of a live switcher."), "name": st("Name of the new timeline."), "search": strs("Folders searched for media."), "rate": st("Frame rate of documents that do not state one (a switcher's list: that of its recordings)."), "offset": dur_s("Added to subtitle and marker times, and to the cuts of a switcher's list."), "extract": st("Import of AAF: the folder that sound which it holds itself is written to, as WAVE files."), "track": st("Only this video or subtitle track."), "from": time_s(), "to": time_s(), "timed_for": st("Subtitles: frame rate they were (or will be) timed for, when it is not the timeline's."), "encoding": en(ENCODINGS, "Text encoding (import: detected)."), "plain_text": boolean("Subtitles without style tags."), "drop_frame": boolean("SCC: drop frame time code (default: as the timeline counts)."), "language": st("Subtitle language, e.g. zh-Hans."), "overwrite": boolean("Replace an existing file."), "paths": en(&["full", "names"], "Media by their paths on this Mac, or by name only."), "version": en(&["1.10", "1.11", "1.12", "1.13", "1.14"], "FCPXML: for applications that read it (default 1.10, Final Cut Pro 10.6 and later)."), "of": st("Import of a timeline that another program exported: the project there that it is linked to (default: the one that was asked for, or that lies beside it under the same name)."), "originals": strs("Import of kind=switcher: folders or files of what the cameras recorded on their own cards, linked to their angles."), "timeline": tl_s()}))), run: interchange }.into(),
     ]
 }
 fn warnings(w: &[ix::Warning]) -> Vec<String> {
     w.iter().map(|w| w.to_string()).collect()
 }
-const ENCODINGS: &[&str] = &["utf8", "utf8_bom", "utf16le", "utf16be", "gb18030", "euc_kr", "big5", "shift_jis", "euc_jp", "windows1252"];
+pub(super) const ENCODINGS: &[&str] = &["utf8", "utf8_bom", "utf16le", "utf16be", "gb18030", "euc_kr", "big5", "shift_jis", "euc_jp", "windows1252"];
 pub(super) fn encoding(s: &str) -> Result<ix::Encoding> {
     use ix::Encoding::*;
     Ok(match s {
@@ -28,9 +29,12 @@ pub(super) fn encoding(s: &str) -> Result<ix::Encoding> {
         _ => bail!("unknown encoding '{s}'; one of {}", ENCODINGS.join(", ")),
     })
 }
+pub(super) fn encoding_id(e: ix::Encoding) -> &'static str {
+    ENCODINGS.iter().find(|n| encoding(n).is_ok_and(|x| x == e)).copied().unwrap_or("")
+}
 /// In which encoding a text was read, for the answer: how that was known, how sure it is, and what else it can be (said with `encoding`).
 pub(super) fn read_as(r: &ix::ReadAs) -> Value {
-    let id = |e: ix::Encoding| ENCODINGS.iter().find(|n| encoding(n).is_ok_and(|x| x == e)).copied().unwrap_or("");
+    let id = encoding_id;
     json!({"read_as": id(r.encoding), "name": r.encoding.name(), "how": r.how, "sure": (r.sure as f64 * 100.0).round() / 100.0, "others": r.others.iter().map(|e| id(*e)).collect::<Vec<_>>()})
 }
 /// Formats whose text can be in any encoding.
@@ -130,11 +134,12 @@ fn in_takes(f: &ix::FormatInfo) -> &'static [&'static str] {
         (ix::Class::Subtitles, "scc" | "stl") => &["name", "offset", "timed_for", "rate"],
         (ix::Class::Subtitles, _) => &["name", "offset", "timed_for", "encoding"],
         (ix::Class::Markers, _) => &["offset", "encoding"],
-        (_, "aaf") => &["name", "search", "extract"],
-        _ => &["name", "search", "rate", "encoding"],
+        (_, "aaf") => &["name", "search", "extract", "of"],
+        (_, "jianying") => &["name", "search"],
+        _ => &["name", "search", "rate", "encoding", "of"],
     }
 }
-const ALL: [&str; 18] = ["drop_frame", "extract", "track", "from", "to", "offset", "timed_for", "plain_text", "language", "encoding", "search", "rate", "version", "embed", "handles", "reference", "notes", "depth"];
+const ALL: [&str; 19] = ["of", "drop_frame", "extract", "track", "from", "to", "offset", "timed_for", "plain_text", "language", "encoding", "search", "rate", "version", "embed", "handles", "reference", "notes", "depth"];
 fn only(a: &Args, f: &ix::FormatInfo, takes: &[&str], what: &str) -> Result<()> {
     let odd: Vec<&str> = ALL.into_iter().filter(|k| a.get(k).is_some_and(|v| !v.is_null()) && !takes.contains(k)).collect();
     ensure!(
@@ -193,6 +198,8 @@ fn interchange(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "import" => {
             let path = abs_path(a.need("path")?);
             if let Some(why) = pn_engine::import::way_round(&path).filter(|_| path.exists()) {
+                // (what is exported there is linked to it when it comes)
+                app.returns.asked(&path);
                 bail!("{why}")
             }
             let src = ix::SourceFile::open(&path)?;
@@ -204,7 +211,11 @@ fn interchange(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 whole = !matches!(f.info().class, ix::Class::Subtitles | ix::Class::Markers)
             }
             if whole {
-                pn_model::fence::spelled(&bytes)?
+                pn_model::fence::spelled(&bytes)?;
+                // (in JSON a letter of a path may be written as a number)
+                if matches!(ix::Format::detect(&kind, &bytes), Some(ix::Format::Otio | ix::Format::Jianying)) && let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+                    pn_model::fence::spelled(v.to_string().as_bytes())?
+                }
             }
             let rate = a.str("rate").map(|r| crate::reasons::frame_rate(r, "rate")).transpose()?;
             let r = rate.unwrap_or(app.project().default_rate);
@@ -233,10 +244,24 @@ fn interchange(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 taken_out: folder.clone(),
                 ..Default::default()
             };
+            let project = a.str("of").map(abs_path);
+            let timeline = ix::Format::detect(&kind, &bytes).filter(|f| f.info().class == ix::Class::Timeline);
+            ensure!(project.is_none() || timeline.is_some(), "of is for timelines that another program exported");
+            let came = match timeline {
+                Some(f) => app.returns.of(project.as_deref(), &path, f)?.map(Arc::new),
+                None => None,
+            };
+            let alike = |s: &Sequence| came.as_ref().is_some_and(|c| s.came.as_ref().is_some_and(|x| (&x.project, &x.program) == (&c.project, &c.program)));
+            let earlier: Vec<String> = app.project().sequences.values().filter(|s| alike(s)).map(|s| format!("timeline:{}", s.id)).collect();
             let (rep, info) = app.mutate(a, &format!("Import {}", file_name(&path.to_string_lossy())), |p| {
                 let rep = ix::import(p, &bytes, &kind, &opts)?;
                 if let Some(id) = rep.sequences.first() {
                     p.active_sequence = *id;
+                }
+                if came.is_some() {
+                    for id in &rep.sequences {
+                        p.seq_mut(*id)?.came = came.clone()
+                    }
                 }
                 Ok(rep)
             })?;
@@ -260,6 +285,15 @@ fn interchange(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                     v["hint"] = json!("the document holds sound itself, which is offline: import again with extract = a folder that it is written to");
                 }
                 with(info, json!({"inside": v}))
+            };
+            let info = match &came {
+                Some(c) => with(info, json!({"linked": c, "earlier": earlier})),
+                None => info,
+            };
+            let info = if rep.outside.is_empty() {
+                info
+            } else {
+                with(info, json!({"outside": rep.outside, "hint": "media that the draft says to lie in these folders were not looked for: media_relink(op=auto, folders=[...], loose=true) links them by their names"}))
             };
             Ok(with(info, json!({"active": rep.sequences.first().map(|i| format!("timeline:{i}")), "timelines": rep.sequences.iter().map(|i| format!("timeline:{i}")).collect::<Vec<_>>(), "media_created": rep.media_created.len(), "media_updated": rep.media_updated.len(), "offline": rep.unresolved, "tracks": rep.tracks, "markers": rep.markers + own, "warnings": warnings(&rep.warnings)})).into())
         }

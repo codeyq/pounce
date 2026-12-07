@@ -71,6 +71,11 @@ pub trait Gate: Send + Sync {
     }
     /// Nothing is allowed to this agent any more: another one may come under its name.
     fn forget(&self, _client: &str) {}
+    /// Something of macOS is missing for what somebody does: the person is asked for it. Ok: it was decided, look again; Err: what they said, or that they are being asked
+    /// (always at once where nobody can `wait`).
+    fn lacks(&self, want: &permit::Want, _wait: bool, _cancelled: &(dyn Fn() -> bool + Sync)) -> Result<()> {
+        bail!("{}", want.say)
+    }
     /// Something that needs rights was reached by operating the interface (a click, a word typed into the palette): does this agent have them?
     fn through(&self, _client: &str, needs: &[Need]) -> Result<()> {
         bail!("an agent cannot {} by operating the interface", rights::words(needs))
@@ -116,11 +121,26 @@ fn split(who: &str) -> (Option<&str>, Vec<&str>) {
     }
     (way, l)
 }
-/// Between the names of several agents that have made a thing together.
-pub(crate) const AND: &str = " + ";
-/// The agents of which `doors::maker` speaks.
+/// Several agents that have made a thing together, as a list: one name in a line. No name has a line break (`doors::agent_name`; a panel's is the name of a
+/// folder), so every list is read as it was made, whatever else a name has in it.
+pub fn join<S: AsRef<str>>(names: &[S]) -> String {
+    names.iter().map(|n| n.as_ref().replace('\n', " ")).collect::<Vec<_>>().join("\n")
+}
+/// The agents of a list (`join`, `doors::maker`), each by its exact name.
 pub fn each(names: &str) -> impl Iterator<Item = &str> {
-    names.split(AND).map(str::trim).filter(|n| !n.is_empty())
+    names.split('\n').map(str::trim).filter(|n| !n.is_empty())
+}
+/// A list as it is shown to people: never read back.
+pub fn shown(names: &str) -> String {
+    each(names).collect::<Vec<_>>().join(" + ")
+}
+/// Who made something, as Pounce up to 0.5.0 kept it ("agent:claude + cursor"): as a list. Read once, where a file of then is read; it is kept as a list from then on.
+/// (There were no panels then, and the name of no program has a +.)
+pub(crate) fn apart(by: String) -> String {
+    match by.strip_prefix("agent:") {
+        Some(w) if w.contains(" + ") && !w.contains('\n') && !w.starts_with(crate::doors::PANEL) => format!("agent:{}", join(&w.split(" + ").collect::<Vec<_>>())),
+        _ => by,
+    }
 }
 use rights::Need;
 /// What an agent has for a call: the right to what it needs, and the person's yes to what they are asked about.
@@ -257,7 +277,7 @@ impl Activity {
     /// The same in one name: who it is said to be by.
     pub fn driver(&self) -> Option<String> {
         let l = self.behind("");
-        (!l.is_empty()).then(|| l.join(AND))
+        (!l.is_empty()).then(|| join(&l))
     }
     pub fn set_gate(&self, g: Option<Arc<dyn Gate>>) {
         *self.gate.write() = g
@@ -337,6 +357,18 @@ impl Activity {
         }
         Ok(())
     }
+    /// The person is asked for something of macOS, whoever calls (`permit`). Without a window there is nobody to ask, and a rehearsal asks nobody.
+    pub(crate) fn lacks(&self, ctx: &Ctx, what: &[String], lack: permit::Lack, say: String) -> Result<()> {
+        let Some(g) = self.gate.read().clone().filter(|_| !DRY.get()) else { bail!("{say}") };
+        let who = match ctx.actor.strip_prefix("agent:") {
+            Some(w) => w.to_string(),
+            None => self.driver().unwrap_or(if ctx.actor == "person" { String::new() } else { ctx.actor.into() }),
+        };
+        (ctx.progress)(0.0, "the person at this Mac is being asked");
+        // (nobody could answer while the window waits, and a batch holds up the edits of others)
+        let wait = *self.window.lock() != Some(std::thread::current().id()) && BATCH.with(|b| b.borrow().is_none());
+        g.lacks(&permit::Want { who, what: what.to_vec(), lack, say }, wait, ctx.cancelled)
+    }
     /// What the gate would say; None = there is no window that could ask.
     pub(crate) fn state(&self, client: &str, right: rights::Right) -> Option<&'static str> {
         Some(self.gate.read().clone()?.state(client, right))
@@ -353,7 +385,7 @@ impl Activity {
         let gate = self.gate.read().clone();
         let _read = self.as_read(rights::texts(app, t.name, a.raw()));
         let (mut new, mut by) = (vec![], "the person at this Mac allowed it".to_string());
-        let last = who.join(AND);
+        let last = join(&who);
         for client in who {
             let mut n = needs.clone();
             let mut k = gate.as_ref().map_or(vec![], |g| g.asks(&client, t.name, a.raw()));
@@ -385,7 +417,7 @@ impl Activity {
         let mut out = rights::granting(&needs, f)?;
         // what was done with it is said where it was done, not by what it was wrapped in (of an agent's own call, by that)
         if self.way().is_some() && !ctx.actor.starts_with("agent:") && !matches!(t.name, "batch" | "macro" | "command_run" | "script" | "recipe") {
-            rights::tell(app, &format!("agent:{last}"), (t.name, a.raw()), &needs, &by, &mut out.json);
+            rights::tell(app, &format!("agent:{}", shown(&last)), (t.name, a.raw()), &needs, &by, &mut out.json);
         }
         Ok(out)
     }

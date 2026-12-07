@@ -170,6 +170,7 @@ fn in_library(app: &App, a: &Args, chain: &pn_color::clf::Chain, name: &str, wor
         std::fs::create_dir_all(f.parent().context("no folder")?)?;
         // (what came there meanwhile is the same: the name has what is in it)
         pn_base::write_output(&f, l.to_cube().as_bytes(), pn_base::Taken::Number)?;
+        crate::makers::file_kept("LUTs", &f, &[]);
     }
     Ok(f.to_string_lossy().into_owned())
 }

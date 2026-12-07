@@ -42,6 +42,9 @@ fn document(f: Format, seed: u64) -> Option<Vec<u8>> {
     if f == Format::Stl {
         return Some(stl());
     }
+    if f == Format::Jianying {
+        return Some(include_bytes!("jianying/wide.json").to_vec());
+    }
     export(&p, id, f, &ExportOptions::default()).ok().map(|(files, _)| files.last().unwrap().1.clone())
 }
 fn stl() -> Vec<u8> {

@@ -334,8 +334,9 @@ impl<'a> Apart<'a> {
     pub fn media(self, media: impl IntoIterator<Item = &'a MediaItem>) -> Self {
         self.with(|f| media.into_iter().for_each(|m| media_sets(m, f)))
     }
-    /// Runs `f`, which writes what was named.
+    /// Runs `f`, which writes what was named: for a file, the library or the clipboard, which older versions read (`twin::file`).
     pub fn write<T>(self, f: impl FnOnce() -> T) -> T {
+        let f = || crate::twin::file(f);
         let differ = |set: &ParamSet| set.links().any(|(id, e)| e.older.is_none() && crate::spoken::may_differ(id, &e.text));
         // (a set that is reached twice is one)
         let wanted: Vec<(Whose, &ParamSet)> = self.sets.into_iter().filter(|(_, set)| differ(set)).collect();

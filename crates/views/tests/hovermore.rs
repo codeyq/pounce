@@ -570,10 +570,14 @@ fn presets_and_shared_nodes_of_a_graph() {
         assert_eq!(t.playing(), None, "{name} stands");
         let seen = whole(t, Some(&with));
         assert!(points(&with, &seen, 8) > 1000, "{name} is in the picture");
+        // (the menus, one after the other: what is chosen is one level up from there)
         for _ in 0..4 {
-            t.go("key escape");
-            t.frames(2);
+            if t.hl.ui.any_popup() {
+                t.go("key escape");
+                t.frames(2);
+            }
         }
+        assert!(!t.hl.ui.any_popup(), "{name}: a menu is left");
         t.away();
         t.gone();
         assert_eq!(t.state(), before, "{name}: looking changes nothing");

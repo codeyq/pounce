@@ -136,6 +136,7 @@ fn single(p: &mut Project, seq: Id, video: &Option<Clip>, audio: &Option<Clip>, 
         for s in e.select(clips, false)? {
             let sound = s.tr.0 == TrackKind::Audio;
             let Some(from) = (if sound { audio } else { video }) else { continue };
+            crate::copies::onto(&from.by_ai, s.id);
             let schema = if sound { schemas::clip_audio() } else { schemas::clip_video() };
             let chosen = ids(schema, &what.groups);
             let mut n = e.c(s.tr, s.i).clone();
@@ -172,6 +173,7 @@ fn paste_keys(p: &mut Project, seq: Id, video: &Option<Clip>, audio: &Option<Cli
             let sound = s.tr.0 == TrackKind::Audio;
             let Some(from) = (if sound { audio } else { video }) else { continue };
             hit = true;
+            crate::copies::onto(&from.by_ai, s.id);
             let mut n = e.c(s.tr, s.i).clone();
             let shift = n.key_origin - from.key_origin;
             let put = |own: &mut ParamSet, theirs: ParamSet| {

@@ -158,7 +158,10 @@ pub(super) fn ripple(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
         }
     }
     ensure!(!can.is_empty(), "none of these clips has what was changed in clip:{from} ('{step}'): clip {}: {}; nothing was done", skipped[0]["clip"].as_str().unwrap_or(""), skipped[0]["why"].as_str().unwrap_or(""));
-    let (done, info) = app.mutate(a, "Ripple grade", |p| can.iter().map(|id| Ok((*id, ed::ripple_grade(p, seq.id, *id, &change, by, origin)?))).collect::<Result<Vec<_>>>())?;
+    let (done, info) = app.mutate(a, "Ripple grade", |p| {
+        can.iter().for_each(|id| pn_model::copies::onto(&c.by_ai, *id));
+        can.iter().map(|id| Ok((*id, ed::ripple_grade(p, seq.id, *id, &change, by, origin)?))).collect::<Result<Vec<_>>>()
+    })?;
     if change.pipeline.is_some() || change.nodes.iter().any(|n| n.old.lut != n.new.lut) {
         crate::look_space::say(app, seq.id, &can)
     }

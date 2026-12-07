@@ -505,6 +505,11 @@ static FACE: [ParamDef; 20] = [
     col("lips", "Lip Colour", "唇色", [0.75, 0.2, 0.25, 1.], "mouth"), pct("lips_amount", "Lip Colour Amount", "唇色强度", 0., "mouth"), bi("lips_size", "Fullness", "丰唇", 0., "mouth"), pct("teeth", "Whiten Teeth", "美白牙齿", 0., "mouth"),
     bi("slim", "Slim", "瘦脸", 0., "face_shape"), bi("jaw", "Jaw", "下颌", 0., "face_shape"), bi("nose", "Nose Width", "鼻翼", 0., "face_shape"), SHOW_MASK, MIX,
 ];
+/// fx-face-age: how much older (above 0) or younger each face that is found looks, by its place in the list of faces (`pn_vision::landmarks`: 1 is the largest
+/// over the clip). The network is a package that a person gave (`pn_vision::nets::For::FaceAge`); Pounce has none of its own.
+static FACE_AGE: [ParamDef; 6] = [
+    bi("face_1", "Face 1", "人脸 1", 0., "face"), bi("face_2", "Face 2", "人脸 2", 0., "face"), bi("face_3", "Face 3", "人脸 3", 0., "face"), bi("face_4", "Face 4", "人脸 4", 0., "face"), SHOW_MASK, MIX,
+];
 const fn lit(id: &'static str, en: &'static str, zh: &'static str, def: usize, group: &'static str) -> ParamDef { ch(id, en, zh, LIT_BY, def, group) }
 static RELIGHT: [ParamDef; 32] = [
     ch("view", "Show As", "显示为", LIT, 0, "relight"), ch("what", "What Is Lit", "打光对象", LIT_OF, 0, "relight"), pct("ambient", "Light That Was There", "原有光线", 100., "relight"), f("relief", "Relief", "立体感", 100., [0., 400.], [0., 200.], "%", "relight"), pct("detail", "Surface Detail", "表面细节", 20., "relight"), pct("shine", "Shine", "高光", 0., "relight"), f("smooth", "Smoothness", "平滑", 6., [0., 60.], [0., 30.], "px@1080", "relight"),
@@ -632,4 +637,5 @@ pub static VIDEO_FX: &[ParamSchema] = table! {
     "optics_diffraction", "Aperture Diffraction", "光圈衍射", "light", 0, DIFFRACTION;
     "optics_reflections", "Lens Reflections", "镜头反射", "light", 0, REFLECTIONS;
     "retouch", "Retouch", "修饰", "restore", 0, RETOUCH;
+    "face_age", "Face Age", "面部年龄", "restore", 0, FACE_AGE;
 };

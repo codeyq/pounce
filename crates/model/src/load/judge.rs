@@ -83,7 +83,8 @@ impl Judge<'_> {
             && a.media_fields == b.media_fields
             && a.scores == b.scores
             && a.writing == b.writing
-            && a.networks == b.networks;
+            && a.networks == b.networks
+            && a.consents == b.consents;
         if !same {
             let own = |p: &Project| Project { media: Default::default(), sequences: Default::default(), comps: Default::default(), ..p.clone() };
             let look = |j: &Self, p: &Project| j.look(|l| l.project(&mut own(p)));

@@ -1,0 +1,87 @@
+{
+ "canvas_config": {
+  "height": 1920,
+  "ratio": "9:16",
+  "width": 1080
+ },
+ "duration": 6000000,
+ "fps": 25,
+ "id": "OLD",
+ "materials": {
+  "videos": [
+   {
+    "id": "v1",
+    "path": "/Users/somebody/Movies/one.mp4",
+    "type": "video",
+    "duration": 10000000,
+    "width": 1080,
+    "height": 1920,
+    "material_name": "one.mp4"
+   }
+  ],
+  "texts": [
+   {
+    "id": "t1",
+    "type": "text",
+    "content": "<font id=\"\" path=\"C:/fonts/f.ttf\"><color=(1.000000, 0.870588, 0.000000, 1.000000)><size=8.0>[你好，世界]</size></color></font>"
+   }
+  ],
+  "transitions": [
+   {
+    "id": "x1",
+    "name": "向左擦除",
+    "duration": 400000,
+    "type": "transition"
+   }
+  ]
+ },
+ "tracks": [
+  {
+   "id": "a",
+   "type": "video",
+   "segments": [
+    {
+     "id": "1",
+     "material_id": "v1",
+     "target_timerange": {
+      "start": 0,
+      "duration": 3000000
+     },
+     "source_timerange": {
+      "start": 0,
+      "duration": 3000000
+     },
+     "extra_material_refs": [
+      "x1"
+     ]
+    },
+    {
+     "id": "2",
+     "material_id": "v1",
+     "target_timerange": {
+      "start": 2600000,
+      "duration": 3400000
+     },
+     "source_timerange": {
+      "start": 5000000,
+      "duration": 3400000
+     }
+    }
+   ]
+  },
+  {
+   "id": "b",
+   "type": "text",
+   "segments": [
+    {
+     "id": "3",
+     "material_id": "t1",
+     "target_timerange": {
+      "start": 1000000,
+      "duration": 2000000
+     }
+    }
+   ]
+  }
+ ]
+}

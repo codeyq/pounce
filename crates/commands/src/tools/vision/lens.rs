@@ -96,7 +96,7 @@ fn save(app: &App, a: &Args) -> Result<Out> {
     if a.bool("dry_run") == Some(true) {
         return Ok(json!({"name": name, "values": v}).into());
     }
-    let key = lib::edit(|s| s.add("lens", "", &name, v.clone()))?;
+    let key = super::super::library::edit(|s| s.add("lens", "", &name, v.clone()))?;
     Ok(json!({"key": key, "name": name, "values": v}).into())
 }
 /// The profile for what a file names.
@@ -138,6 +138,7 @@ fn apply(app: &App, a: &Args) -> Result<Out> {
         }
     }
     ensure!(!todo.is_empty(), "none of the clips has a profile: {}", without.iter().map(|w| format!("{} ({})", w["clip"].as_str().unwrap_or(""), w["why"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(", "));
+    todo.iter().for_each(|x| super::super::library::used(&x.1));
     let (done, info) = app.mutate(a, "Lens profile", |p| {
         let mut done = vec![];
         for (id, o) in &todo {

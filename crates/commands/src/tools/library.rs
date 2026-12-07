@@ -140,6 +140,7 @@ fn apply(app: &App, a: &Args) -> Result<Value> {
         .iter()
         .map(|k| {
             let o = shelf.own(k).with_context(|| format!("there is no preset {k}"))?;
+            used(o);
             ensure!(o.kind == "section", "{k} is a preset of a {}: op=apply is for sections (fx, transition, title and place use the others)", o.kind);
             let (s, g) = section_of(&o.base)?;
             Ok((o.name.clone(), o.base.starts_with("sound."), s, g, o.values.clone()))
@@ -451,7 +452,7 @@ fn import(a: &Args) -> Result<Value> {
     }
     ensure!(!list.is_empty(), "the file has no presets");
     let standard = a.bool("defaults") == Some(true);
-    let made = lib::edit(|s| {
+    let made = edit(|s| {
         let mut made = vec![];
         for (o, default) in &list {
             let key = s.add(&o.kind, &o.base, &o.name, o.values.clone())?;
@@ -471,7 +472,7 @@ fn import(a: &Args) -> Result<Value> {
 /// op=default: the preset an effect starts with; the key of the effect itself: as it was delivered.
 fn default(a: &Args) -> Result<Value> {
     let keys = need_keys(a)?;
-    let set = lib::edit(|s| {
+    let set = edit(|s| {
         let mut out = Map::new();
         for k in &keys {
             match s.own(k).cloned() {
@@ -500,7 +501,42 @@ pub(super) fn own_of(kind: &str, name: &str) -> Result<Option<Own>> {
         return Ok(None);
     }
     let o = lib::shelf().own(name).filter(|o| o.kind == kind).cloned();
-    Ok(Some(o.with_context(|| format!("there is no preset {name} of a {kind}; library(op=list, kind={kind}) lists one's own"))?))
+    let o = o.with_context(|| format!("there is no preset {name} of a {kind}; library(op=list, kind={kind}) lists one's own"))?;
+    used(&o);
+    Ok(Some(o))
+}
+/// What a preset of one's own does, by which who made it is known (`makers::library_kept`): what it is of, its values and its parts.
+fn what(o: &Own) -> Vec<u8> {
+    crate::makers::entry(&json!([o.kind, o.base, o.values, o.parts]))
+}
+/// That an effect starts with a preset of one's own (`Shelf::defaults`).
+fn default_entry(of: &str, id: u64) -> Vec<u8> {
+    crate::makers::entry(&json!(["default", of, id]))
+}
+/// `pn_engine::library::edit`, and whoever changes a preset of one's own (lens profiles too) or what an effect starts with has made it
+/// (`makers::library_kept`). Every change of the shelf of a command goes through here.
+pub(crate) fn edit<T>(f: impl FnOnce(&mut Shelf) -> Result<T>) -> Result<T> {
+    let before = lib::shelf();
+    let r = lib::edit(f)?;
+    let after = lib::shelf();
+    for o in after.own.iter().filter(|o| o.delivered.is_none() && !before.own.contains(o)) {
+        crate::makers::library_kept("Library.json", &what(o), &[])
+    }
+    for (of, id) in after.defaults.iter().filter(|(of, id)| before.defaults.get(*of) != Some(*id)) {
+        crate::makers::library_kept("Library.json", &default_entry(of, *id), &[])
+    }
+    Ok(r)
+}
+/// A preset of one's own that a call takes: what is made of it is also of the agents who made it.
+pub(crate) fn used(o: &Own) {
+    if o.delivered.is_none() {
+        crate::makers::library_used("Library.json", &what(o))
+    }
+}
+/// The same of a preset that an effect starts with: of who made it, and of who made it the one it starts with.
+pub(crate) fn used_by_default(of: &str, o: &Own) {
+    used(o);
+    crate::makers::library_used("Library.json", &default_entry(of, o.id))
 }
 fn need_keys(a: &Args) -> Result<Vec<String>> {
     let v = a.strings("keys");
@@ -521,7 +557,9 @@ pub(super) fn copy_lut(path: &str, folder: Option<&str>) -> Result<PathBuf> {
         None => root.clone(),
     };
     std::fs::create_dir_all(&dir)?;
-    match path.strip_prefix("builtin:") {
+    // (whoever copies it into the library has made the copy: `makers`)
+    let kept = |f: Result<PathBuf>| f.inspect(|f| crate::makers::file_kept("LUTs", f, &[]));
+    kept(match path.strip_prefix("builtin:") {
         Some(id) => {
             let l = pn_color::looks::builtin(id).with_context(|| format!("there is no built-in look {id}"))?;
             pn_base::write_output(&dir.join(format!("{id}.cube")), l.to_cube().as_bytes(), pn_base::Taken::Number)
@@ -532,7 +570,7 @@ pub(super) fn copy_lut(path: &str, folder: Option<&str>) -> Result<PathBuf> {
             let data = pn_base::bounded::read(&from, pn_color::lut::MOST).with_context(|| format!("{} could not be copied", from.display()))?;
             pn_base::write_output(&dir.join(from.file_name().context("not a file")?), &data, pn_base::Taken::Number)
         }
-    }
+    })
 }
 fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let out = match a.op() {
@@ -562,7 +600,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             }
             let vals = checked(&t.kind, &t.base, &t.values)?;
             let parts = checked_parts(&t.kind, &t.parts)?;
-            let key = lib::edit(|s| {
+            let key = edit(|s| {
                 let key = s.add(&t.kind, &t.base, a.str("name").unwrap_or(&t.name), vals)?;
                 s.own_mut(&key)?.parts = parts;
                 Ok(key)
@@ -577,7 +615,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         "set" => {
             let keys = need_keys(a)?;
             let vals = a.get("values").and_then(|v| v.as_object()).cloned();
-            lib::edit(|s| {
+            edit(|s| {
                 for k in &keys {
                     there(s, k)?;
                     if let Some(v) = &vals {
@@ -606,7 +644,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         "reset" => {
             let keys = need_keys(a)?;
-            lib::edit(|s| {
+            edit(|s| {
                 for k in &keys {
                     there(s, k)?;
                     if let Ok(o) = s.own_mut(k) {
@@ -624,7 +662,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         "order" => {
             let keys = need_keys(a)?;
-            lib::edit(|s| {
+            edit(|s| {
                 for (i, k) in keys.iter().enumerate() {
                     there(s, k)?;
                     s.items.entry(k.clone()).or_default().place = Some(i as u32);
@@ -641,7 +679,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     Some(p) => {
                         let to = copy_lut(p, a.str("folder"))?;
                         let to = format!("lut:{}", to.to_string_lossy());
-                        lib::edit(|s| {
+                        edit(|s| {
                             let had = s.item(k).cloned();
                             // the file of a delivered look is named with its id: what people call it is told
                             if had.is_some() || a.str("name").is_some() {
@@ -657,7 +695,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     }
                     None => {
                         let given = a.str("name").map(str::to_string);
-                        made.push(lib::edit(|s| {
+                        made.push(edit(|s| {
                             if let Some(o) = s.own(k).cloned() {
                                 let key = s.add(&o.kind, &o.base, given.as_deref().unwrap_or(&o.name), o.values)?;
                                 s.own_mut(&key)?.parts = o.parts;
@@ -692,7 +730,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     }
                 }
             }
-            lib::edit(|s| {
+            edit(|s| {
                 for k in &removed {
                     let o = s.own_mut(k)?.clone();
                     s.own.retain(|x| x.id != o.id);
@@ -722,7 +760,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let names: Vec<&str> = keys.iter().filter_map(|k| template_of(k)).collect();
             let templates = super::title_templates::bring_back((!keys.is_empty()).then_some(&names))?;
             let wanted = |k: &str| keys.is_empty() || keys.iter().any(|x| x == k);
-            let (own, shown) = lib::edit(|s| {
+            let (own, shown) = edit(|s| {
                 let (back, rest): (Vec<Own>, Vec<Own>) = std::mem::take(&mut s.removed).into_iter().partition(|o| wanted(&o.key()));
                 s.removed = rest;
                 let own: Vec<String> = back.iter().map(Own::key).collect();

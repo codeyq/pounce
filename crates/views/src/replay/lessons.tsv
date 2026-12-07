@@ -1,0 +1,65 @@
+# How a hand does in several goes what a program does with one command: tool, operation, when, what is done (" > " between them). The first line that fits is taken; calls that have
+# no line here are one thing (`hands.tsv`), and values that have controls are set one after the other.
+# when: film, album (what is open), "key=value" and "key" (an argument), "!key" (not given).
+# page NAME | clip | node | shape | tab NAME (colour desk) | column NAME (tabs of the Photo page) | look | keyframe | keyframe | playhead | open PATH (a button with a menu) | item ID (of that menu) | press COMMAND | at PATH | type PATH NAME (a field; an argument or
+# a value) | set NAMES (values; none: all that are left) | drag NAME (a shape in the viewer) | carry, edge, ripple (a clip) | spot NAME, stroke NAME, draw NAME (places of the picture) | outline (points of a shape)
+# Checked by crates/views/tests/b_lessons.rs: every place that is named is there.
+
+# ---------------------------------------------------------------- masks on the Colour page
+grade_node	window_add	film shape=linear	page color > node > tab windows > open add/window.add > item window.rectangle > drag center > drag size > set
+grade_node	window_add	film shape=polygon	page color > node > tab windows > open add/window.add > item window.polygon > outline > set
+grade_node	window_add	film shape=bezier	page color > node > tab windows > open add/window.add > item window.curve > outline > set
+grade_node	window_add	film shape=gradient	page color > node > tab windows > open add/window.add > item window.gradient > set
+grade_node	window_add	film	page color > node > tab windows > open add/window.add > item window.circle > drag center > drag size > set
+mask	object	film target point	page color > node > tab windows > open add/window.add > item window.pick > spot point
+mask	object	film target text	page color > node > tab windows > type vision.by_name text
+mask	object	film target subject=sky	page color > node > tab windows > open add/window.add > item window.sky
+mask	object	film target subject=depth	page color > node > tab windows > open add/window.add > item window.depth
+mask	object	film target subject=objects	page color > node > tab windows > open add/window.add > item window.object
+mask	object	film target	page color > node > tab windows > open add/window.add > item window.person
+mask	paint	film erase=true	page color > node > shape > press window.erase > stroke points
+mask	paint	film	page color > node > shape > press window.paint > stroke points
+motion_track	run	film direction=forward	page color > node > shape > tab tracker > press track.forward
+motion_track	run	film direction=backward	page color > node > shape > tab tracker > press track.backward
+motion_track	run	film	page color > node > shape > tab tracker > press track.both
+grade	pick	film xy	page color > node > tab qualifier > at qualifier/desk.pick > spot xy
+# ---------------------------------------------------------------- masks on the Photo page
+photo	mask	album mask join=subtract	page photo > node > open parts/subtract > item @part > set
+photo	mask	album mask join=intersect	page photo > node > open parts/intersect > item @part > set
+photo	mask	album mask part	page photo > node > open parts/add > item @part > set
+photo	mask	album part=brush points	page photo > clip > open parts/part.new > item brush > stroke points > set
+photo	mask	album part=radial points	page photo > clip > open parts/part.new > item radial > draw points > set
+photo	mask	album part=linear points	page photo > clip > open parts/part.new > item linear > draw points > set
+photo	mask	album part=person points	page photo > clip > open parts/part.new > item person > spot points > set
+photo	mask	album part=color points	page photo > clip > open parts/part.new > item color > spot points > set
+photo	mask	album part	page photo > clip > open parts/part.new > item @part > set
+photo	repair	album how=dust	page photo > clip > column repair > at photo.repair/repair.find_dust
+photo	repair	album how=people	page photo > clip > column repair > at photo.repair/repair.people
+photo	repair	album how=red_eye	page photo > clip > column repair > at photo.repair/repair.find_eyes
+photo	repair	album points	page photo > clip > column repair > at photo.repair/repair.brush > stroke points
+photo	tone	album	page photo > clip > column light > at photo/photo.tone
+# ---------------------------------------------------------------- grading
+lut	apply	film	page color > node > tab looks > look
+grade_node	add	film connect=parallel	page color > clip > open nodes/tools/nodes.add > item node.addParallel
+grade_node	add	film connect=layer	page color > clip > open nodes/tools/nodes.add > item node.addLayer
+grade_node	add	film connect=outside	page color > clip > open nodes/tools/nodes.add > item node.addOutside
+grade_node	add	film before	page color > clip > open nodes/tools/nodes.add > item node.addBefore
+grade_node	add	film kind=corrector	page color > clip > open nodes/tools/nodes.add > item node.add
+grade_node	add	film !kind	page color > clip > open nodes/tools/nodes.add > item node.add
+grade_node	remove	film	page color > node > press object.remove
+grade	auto	film	page color > clip > press grade.auto
+grade	set_curve	film	page color > node > tab curves > set
+# ---------------------------------------------------------------- cutting
+edit	split	film	page edit > playhead > press cut.split
+edit	delete	film	page edit > clip > press object.remove
+edit	ripple_delete	film	page edit > clip > press object.removeClose
+edit	move	film	page edit > clip > carry
+trim	resize	film	page edit > clip > edge
+trim	ripple	film	page edit > clip > ripple
+transition	add	film	page edit > clip > press transition.add > set
+marker	add	film	page edit > playhead > press marker.add
+keyframe	add	film	page edit > clip > playhead > keyframe > set
+# ---------------------------------------------------------------- titles and captions
+title	add	film	page edit > playhead > press title.add > type title∕text/text/value text > set
+subtitle	add	film	page edit > playhead > press subtitle.add
+subtitle	from_speech	film	page edit > press subtitle.fromSpeech

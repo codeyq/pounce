@@ -53,7 +53,8 @@ pub fn archive(p: &Project, to: &Path, o: &Options, w: &Watch) -> Result<Written
     write_output(&file, text.as_bytes(), Taken::Fail)?;
     // (as every film that Pounce writes: `pn_model::older::writer`)
     pn_model::older::note_written(&file, text.as_bytes(), pre.project.next_id);
-    let mut files = vec![Item { path: pre.manifest.project.clone(), kind: Kind::Project, size: text.len() as u64, xxh64: package::sum_of(text.as_bytes()), ..Default::default() }];
+    let written = pn_model::older::written(text.as_bytes(), pre.project.next_id);
+    let mut files = vec![Item { path: pre.manifest.project.clone(), kind: Kind::Project, size: text.len() as u64, xxh64: package::sum_of(text.as_bytes()), written, ..Default::default() }];
     let passes = if o.verify { 2 } else { 1 };
     let mut done = 0u64;
     let mut buf = vec![0u8; 4 << 20];
@@ -294,8 +295,9 @@ pub fn restore(dir: &Path, to: &Path, anyway: &[String], w: &Watch) -> Result<Re
         })
         .with_context(|| format!("cannot restore {}", f.path))?;
         if f.kind == Kind::Project {
-            // (what Pounce noted of the bytes of the film goes with them: `pn_model::older::writer`)
-            pn_model::older::note_along(&from, &at)
+            // (what Pounce noted of the bytes of the film goes with them: `pn_model::older::writer`; also where the folder was copied without it)
+            pn_model::older::note_along(&from, &at);
+            pn_model::older::note_as(&at, &f.written)
         }
         done = start + f.size * 2;
         match unlike(f, x.len(), &sum) {

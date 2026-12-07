@@ -179,11 +179,18 @@ struct Before {
     part: Option<(i64, i64)>,
     turns: u32,
 }
-struct Stream {
-    id: u64,
+/// What a window is for.
+#[derive(Copy, Clone, Default)]
+struct Use {
     background: bool,
     /// Beside what plays (`behind_cap`).
     beside: bool,
+    /// A render: what it has passed is not needed again.
+    once: bool,
+}
+struct Stream {
+    id: u64,
+    of: Use,
     next: i64,
     dir: i64,
     ahead: i64,
@@ -257,6 +264,11 @@ impl State {
     }
     fn stream(&self, id: u64) -> Option<&Stream> {
         self.streams.iter().find(|s| s.id == id)
+    }
+    /// A render needs this frame, and nobody else does.
+    fn once(&self, frame: i64) -> bool {
+        let other = |s: &Stream| !s.of.once && (s.lo..=s.hi).contains(&frame);
+        self.streams.iter().any(|s| s.of.once) && !self.streams.iter().any(other) && !self.reqs.iter().any(|r| r.frame == frame && r.prio != Priority::Background)
     }
 }
 impl Movie {
@@ -355,6 +367,9 @@ impl VideoSource for Movie {
     }
     fn hint_as(&self, prio: Priority, stream: u64, next: i64, dir: i32, ahead: u32, step: u32) {
         self.i.hint(prio, stream, next, dir, ahead, step)
+    }
+    fn hint_once(&self, stream: u64, next: i64, dir: i32, ahead: u32, step: u32) {
+        self.i.hint_of(Priority::Background, true, stream, next, dir, ahead, step)
     }
     fn unchanged(&self) -> Result<()> {
         self.i.t.file.unchanged()
@@ -501,7 +516,7 @@ impl Inner {
         let hopeless = t.output && answer.is_none() && verdict == Verdict::Damaged;
         if let Some(f) = &answer {
             self.frame_bytes.store(f.bytes(), Relaxed);
-            cache().insert(self.id, t.frame, f.clone());
+            cache().insert_as(self.id, t.frame, f.clone(), st.once(t.frame));
         }
         if t.output && verdict == Verdict::Damaged && !self.told.swap(true, Relaxed) {
             logw!(

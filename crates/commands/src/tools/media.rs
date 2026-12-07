@@ -87,6 +87,8 @@ fn import(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     ensure!(a.get("paths").is_some(), "paths is required: files or folders");
     let bin = a.get("bin").map_or(Ok(0), |v| place_of(&app.project(), v))?;
     (c.progress)(0.0, "probing");
+    // (a project of another program: what is exported there is linked to it when it comes)
+    a.strings("paths").iter().map(|p| abs_path(p)).filter(|p| p.is_file()).for_each(|p| app.returns.asked(&p));
     let dry = a.bool("dry_run") == Some(true);
     let w = Watch { progress: &|n, all, name| (c.progress)(n as f64 / all.max(1) as f64, name), cancelled: c.cancelled, dry, opened: bound::opened(), soon: c.actor == "person", ..Watch::none() };
     let rate = a.get("rate").map(|v| crate::reasons::frame_rate(&v.as_str().map_or_else(|| v.to_string(), str::to_string), "rate")).transpose()?;
@@ -175,6 +177,12 @@ fn imported(app: &App, rep: &pn_engine::import::ImportReport) -> Value {
         o["no_decoder"] = json!(rep.undecoded.iter().take(20).map(|x| json!({"path": x.0, "why": x.1})).collect::<Vec<_>>());
         let names: Vec<&str> = rep.undecoded.iter().map(|x| file_name(&x.0)).collect();
         notes.push(format!("the pictures of {} cannot be decoded on this Mac: a media extension or Apple's Pro Video Formats may add a decoder, or convert to ProRes; the sound is there", few(&names)))
+    }
+    // sound that nothing decodes is said where it comes in: no other sound takes its place
+    let unheard: Vec<(String, String)> = rep.imported.iter().filter_map(|i| p.media.get(i)).filter_map(|m| m.info.audio.iter().find_map(|a| pn_media::unheard_of(&a.codec)).map(|w| (m.name.clone(), w))).collect();
+    if !unheard.is_empty() {
+        o["no_sound_decoder"] = json!(unheard.iter().take(20).map(|x| json!({"name": x.0, "why": x.1})).collect::<Vec<_>>());
+        notes.extend(unheard.iter().take(3).map(|(n, w)| format!("the sound of {n} is {w}")))
     }
     if !rep.skipped.is_empty() {
         o["skipped"] = json!({"count": rep.skipped.len(), "folders": rep.skipped.iter().take(20).map(|x| json!({"path": x.0, "is": x.1})).collect::<Vec<_>>()});
@@ -471,6 +479,11 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             }
             if has("streams") {
                 o["streams"] = json!({"video": m.info.video, "audio": m.info.audio});
+                for (i, a) in m.info.audio.iter().enumerate() {
+                    if let Some(why) = pn_media::unheard_of(&a.codec) {
+                        o["streams"]["audio"][i]["no_decoder"] = json!(why)
+                    }
+                }
                 if !m.info.tracks.is_empty() {
                     o["streams"]["tracks"] = json!(m.info.tracks)
                 }

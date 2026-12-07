@@ -481,7 +481,7 @@ fn locked_with_a_key() {
     let o = k.run_as(&person, "project", json!({"op": "seal"})).unwrap();
     let code = o["recovery"].as_str().unwrap().to_string();
     let text = std::fs::read_to_string(&f).unwrap();
-    assert!(!text.contains("red.png") && !text.contains("Secret") && o["plain_states"].as_u64() >= Some(1), "{o}");
+    assert!(!text.contains("red.png") && !text.contains("Secret") && o["locked_too"].as_u64() >= Some(1) && o["plain_states"].is_null(), "{o}");
     assert!(state(&k) == was && !k.app.engine.doc.dirty());
     // an agent is not told the code
     assert!(k.ok("project", json!({"op": "seal"}))["recovery"].is_null());

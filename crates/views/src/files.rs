@@ -824,7 +824,9 @@ fn lost(p: &Path) -> Vec<String> {
     }
     let read = || -> Option<Vec<String>> {
         let v: Value = serde_json::from_str(&pn_base::bounded::text(p, pn_base::bounded::PROJECT).ok()?).ok()?;
-        let q = serde_json::to_value(load_newer(p).ok()?).ok()?;
+        let q = load_newer(p).ok()?;
+        // (as a file says it)
+        let q = pn_model::twin::file(|| serde_json::to_value(q)).ok()?;
         let mut out = vec![];
         walk(&v, &q, "", &mut out);
         // ids make no sense to a reader: "media.12.x" is one entry "media.x"

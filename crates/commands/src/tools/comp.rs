@@ -471,6 +471,8 @@ fn comp(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             Some(p) => abs_path(p),
             None => macros().join(format!("{}.pouncemacro", a.need("name")?)),
         };
+        // (what is made of a macro of the library is also of the agents who made it)
+        crate::makers::file_used("Macros", &path);
         Some(read_macro(&path, &app.project())?)
     } else {
         None
@@ -837,6 +839,7 @@ fn macro_save(app: &App, a: &Args) -> Result<Out> {
         ensure!(a.bool("overwrite") == Some(true) || !path.exists(), "the library has a macro '{name}'; overwrite=true replaces it");
         std::fs::create_dir_all(macros())?;
         write_own(&path, v.as_bytes(), Taken::said(a.bool("overwrite") == Some(true)))?;
+        crate::makers::library_kept("Macros", v.as_bytes(), &[]);
         path
     };
     Ok(json!({"name": name, "path": path}).into())

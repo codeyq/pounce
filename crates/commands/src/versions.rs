@@ -1,5 +1,6 @@
 //! Restore points of a project (kept states on disk) and its archive: one folder with the project and everything it uses.
 use crate::*;
+use pn_engine::carry::looked::{self, Is};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -61,12 +62,65 @@ pub struct Notice {
     pub text: String,
 }
 pub fn notices(p: &Project) -> Vec<Notice> {
-    std::fs::read(home(p).join("notices")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    std::fs::read(home(p).join("notices")).ok().and_then(|b| read_notices(&b)).unwrap_or_default()
+}
+/// (Of a project that is locked they are so too.)
+fn read_notices(b: &[u8]) -> Option<Vec<Notice>> {
+    let v: serde_json::Value = serde_json::from_slice(b).ok()?;
+    match v["sealed"].is_object() {
+        true => serde_json::from_str(&pn_model::sealed::line_opened(&v)?).ok(),
+        false => serde_json::from_value(v).ok(),
+    }
+}
+fn write_notices(p: &Project, all: &[Notice]) -> Result<()> {
+    let text = json!(all).to_string();
+    let text = p.sealed.as_ref().map_or(Ok(text.clone()), |id| pn_model::sealed::line(&text, id, &p.uuid))?;
+    write_atomic(&home(p).join("notices"), text.as_bytes())
+}
+/// The project was locked with a key: whatever Pounce has kept of it up to now is locked with it, as of the moment that it is of (its older states, copies of its
+/// timelines, work that is in no file or was thrown away and is still there, what happened beside its edits); its steps are in no file then. How many were, and
+/// what could not be.
+pub(crate) fn lock(p: &Project, key: &str) -> (usize, Vec<PathBuf>) {
+    let points = of_project(p);
+    let mut files: std::collections::BTreeSet<PathBuf> = points.own.into_iter().map(|x| x.path).chain(points.others.into_iter().filter(|o| o.same_origin).map(|o| o.path)).collect();
+    fn walk(d: &Path, deep: u32, out: &mut std::collections::BTreeSet<PathBuf>) {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() && deep < 6 => walk(&e.path(), deep + 1, out),
+                Ok(t) if t.is_file() => _ = out.insert(e.path()),
+                _ => {}
+            }
+        }
+    }
+    let all = pn_base::support_path();
+    for d in [home(p), all.join("Autosave"), all.join("Unsaved"), all.join("Removed")] {
+        walk(&d, 0, &mut files)
+    }
+    let (mut n, mut left) = (0, vec![]);
+    for f in files.into_iter().filter(|f| identity(f).is_some_and(|i| i.0 == p.uuid) && !pn_model::sealed::is(f)) {
+        match pn_model::sealed::lock(&f, key) {
+            Ok(()) => n += 1,
+            Err(e) => {
+                logw!("versions", "{}: {e:#}", f.display());
+                left.push(f)
+            }
+        }
+    }
+    let said = notices(p);
+    if !said.is_empty() && let Err(e) = write_notices(p, &said) {
+        logw!("versions", "notices: {e:#}");
+        left.push(home(p).join("notices"))
+    }
+    let steps = home(p).join("steps");
+    if std::fs::remove_file(&steps).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+        left.push(steps)
+    }
+    (n, left)
 }
 pub(crate) fn notice(p: &Project, actor: &str, texts: &[String]) {
     let new = texts.iter().map(|t| Notice { at: unix_now(), actor: actor.into(), text: t.clone() });
     let f = home(p).join("notices");
-    if f.exists() && std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<Vec<Notice>>(&b).ok()).is_none() {
+    if f.exists() && std::fs::read(&f).ok().and_then(|b| read_notices(&b)).is_none() {
         // (what cannot be read is not written over)
         if let Err(e) = sys::rename_new(&f, &f.with_extension(format!("unread-{}", unix_now()))) {
             return logw!("versions", "notices: {e:#}");
@@ -74,7 +128,7 @@ pub(crate) fn notice(p: &Project, actor: &str, texts: &[String]) {
     }
     let all: Vec<Notice> = new.chain(notices(p)).take(200).collect();
     settle(p);
-    if let Err(e) = write_atomic(&home(p).join("notices"), json!(all).to_string().as_bytes()) {
+    if let Err(e) = write_notices(p, &all) {
         logw!("versions", "notices: {e:#}")
     }
 }
@@ -292,11 +346,16 @@ fn keep_at(p: &Project, always: bool, now: u64, k: &Keeping) -> Result<Option<Pa
     }
     Ok(Some(to))
 }
-/// Contents of `old` in the place of `p`: same file, same identity, ids never reused.
+/// Contents of `old` in the place of `p`: same file, same identity, ids never reused. The person's records of whose voice may be used go back with the person
+/// alone; where anybody else brings a state back, they stay as they are.
 pub fn bring_back(p: &mut Project, old: Project) {
     let (path, uuid, next, lane) = (p.path.clone(), p.uuid.clone(), p.next_id, p.lane);
     let (origins, last) = (p.origins.behind(&old.origins, old.next_id), old.next_id);
+    let words = (!pn_model::decisions::by_hand()).then(|| p.consents.clone());
     *p = old;
+    if let Some(w) = words {
+        p.consents = w
+    }
     (p.path, p.uuid, p.next_id, p.origins, p.lane) = (path, uuid, next, origins, lane);
     p.come_back(last);
 }
@@ -354,6 +413,18 @@ pub fn not_archived(p: &Project, media: bool) -> Vec<String> {
         if !gone.is_empty() {
             out.push(format!("{} not there and not in it: {}", are(gone.len(), "media", "media"), some(&gone)))
         }
+        // (whoever wrote the film: what it calls a recording and is none stays where it is)
+        for m in p.media.values().filter(|m| !m.offline) {
+            let run = pn_engine::relink::pictures_of(m);
+            let own = if run.is_empty() { vec![PathBuf::from(&m.path)] } else { run };
+            let all = own.iter().map(|f| (f, Is::Recording(m)));
+            let proxy = PathBuf::from(&m.proxy_path);
+            for (f, is) in all.chain([(&proxy, Is::Proxy)]).filter(|x| x.0.is_file()) {
+                if let Err(e) = looked::at(is, f) {
+                    out.push(format!("{} of {} (media:{}): {e:#}", file_name(&f.to_string_lossy()), m.name, m.id))
+                }
+            }
+        }
         for m in p.media.values().filter(|m| !m.offline) {
             let there = pn_engine::relink::pictures_of(m).len();
             if let (Pictures::Run { frames, .. }, true) = (m.pictures(), there > 0) {
@@ -383,6 +454,10 @@ pub fn not_archived(p: &Project, media: bool) -> Vec<String> {
     if !fonts.is_empty() {
         out.push(format!("fonts are not in it: {}", some(&fonts)))
     }
+    let gone: Vec<String> = pn_engine::carry::along::of(p).missing.into_iter().map(|m| m.0).collect();
+    if !gone.is_empty() {
+        out.push(format!("{} not in the library of this Mac and not in it: {}", are(gone.len(), "template of a graphic", "templates of graphics"), some(&gone)))
+    }
     out
 }
 /// One file, as long as it is wanted.
@@ -403,10 +478,10 @@ fn archive_into(p: &Project, dir: &Path, media: bool, ctx: &Ctx, made: &mut Made
     if media {
         for m in p.media.values().filter(|m| !m.offline) {
             let own = if pn_engine::relink::pictures_of(m).is_empty() { &m.path } else { "" };
-            for f in [own, &m.proxy_path].into_iter().filter(|f| !f.is_empty()) {
+            for (f, is) in [(own, Is::Recording(m)), (&m.proxy_path, Is::Proxy)].into_iter().filter(|f| !f.0.is_empty()) {
                 let f = PathBuf::from(f);
                 if let Ok(x) = std::fs::metadata(&f) {
-                    if x.is_file() && !files.iter().any(|y| y.0 == f) {
+                    if x.is_file() && !files.iter().any(|y| y.0 == f) && looked::at(is, &f).is_ok() {
                         files.push((f, x.len()))
                     }
                 }
@@ -415,7 +490,7 @@ fn archive_into(p: &Project, dir: &Path, media: bool, ctx: &Ctx, made: &mut Made
     }
     // the pictures of a sequence keep their names, so each has a folder of its own
     let runs: Vec<(Id, Vec<PathBuf>)> =
-        p.media.values().filter(|m| media && !m.offline).map(|m| (m.id, pn_engine::relink::pictures_of(m))).filter(|r| !r.1.is_empty()).collect();
+        p.media.values().filter(|m| media && !m.offline).map(|m| (m.id, pn_engine::relink::pictures_of(m).into_iter().filter(|f| looked::at(Is::Recording(m), f).is_ok()).collect::<Vec<_>>())).filter(|r| !r.1.is_empty()).collect();
     let size = |f: &PathBuf| std::fs::metadata(f).map_or(0, |m| m.len());
     let total: u64 = files.iter().map(|f| f.1).sum::<u64>() + runs.iter().flat_map(|r| &r.1).map(size).sum::<u64>();
     if let Some(free) = sys::free_space(dir) {
@@ -482,6 +557,14 @@ fn archive_into(p: &Project, dir: &Path, media: bool, ctx: &Ctx, made: &mut Made
             }
         }
     }
+    // the templates of graphics, as the library of graphics keeps them: what a graphic draws on another Mac (title-html)
+    for (to, from) in pn_engine::carry::along::of(&q).files {
+        ensure!(!(ctx.cancelled)(), "cancelled; nothing is left in {}", dir.display());
+        let at = dir.join(to);
+        made.dir(at.parent().unwrap_or(dir))?;
+        copy(&from, &at, dir, ctx, made)?;
+        count += 1;
+    }
     let file = dir.join(format!("{}.pounce", part_of(&p.name, "Project")));
     q.path = file.to_string_lossy().into_owned();
     pn_model::serialize::prepare(&q, &file, Taken::Fail)?.commit(false)?;
@@ -498,18 +581,18 @@ mod tests {
         std::fs::create_dir_all(d.join("a")).unwrap();
         std::fs::create_dir_all(d.join("b")).unwrap();
         for s in ["a", "b"] {
-            std::fs::write(d.join(s).join("x.mov"), s).unwrap();
+            std::fs::write(d.join(s).join("x.mov"), format!("\0\0\0\x08ftyp{s}")).unwrap();
         }
         let mut p = Project { name: "P/1".into(), ..Default::default() };
         for s in ["a", "b"] {
             p.add_media(MediaItem { path: d.join(s).join("x.mov").to_string_lossy().into_owned(), name: "x".into(), ..Default::default() });
         }
         let (f, n, bytes) = archive(&p, &d.join("out"), true, &Ctx::none()).unwrap();
-        assert_eq!((n, bytes), (2, 2));
+        assert_eq!((n, bytes), (2, 18));
         let q = pn_model::serialize::load_project(&f).unwrap();
         let mut texts: Vec<String> = q.media.values().map(|m| std::fs::read_to_string(&m.path).unwrap()).collect();
         texts.sort();
-        assert_eq!(texts, ["a", "b"], "files with the same name stay apart");
+        assert_eq!(texts, ["\0\0\0\x08ftypa", "\0\0\0\x08ftypb"], "files with the same name stay apart");
         assert!(q.media.values().all(|m| m.path.contains("/out/Media/")));
         assert!(archive(&p, &d.join("out"), true, &Ctx::none()).unwrap_err().to_string().contains("not empty"));
         std::fs::remove_dir_all(&d).unwrap();
@@ -576,8 +659,9 @@ mod tests {
         let d = std::env::temp_dir().join(format!("pounce-archive-meanwhile-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("x.mov"), "x").unwrap();
-        std::fs::write(d.join("y.mov"), "y").unwrap();
+        // (as movies begin)
+        std::fs::write(d.join("x.mov"), "\0\0\0\x08ftypx").unwrap();
+        std::fs::write(d.join("y.mov"), "\0\0\0\x08ftypy").unwrap();
         let mut p = Project { name: "P".into(), ..Default::default() };
         for n in ["x.mov", "y.mov"] {
             p.add_media(MediaItem { path: d.join(n).to_string_lossy().into_owned(), name: n.into(), ..Default::default() });
@@ -589,7 +673,7 @@ mod tests {
         };
         let (f, n, _) = archive(&p, &out, true, &Ctx { progress: &come, ..Ctx::none() }).unwrap();
         let read = |n: &str| std::fs::read_to_string(out.join("Media").join(n)).unwrap();
-        assert_eq!((n, read("x.mov").as_str(), read("y.mov").as_str(), read("x 2.mov").as_str(), read("y 2.mov").as_str()), (2, "theirs", "theirs", "x", "y"));
+        assert_eq!((n, read("x.mov").as_str(), read("y.mov").as_str(), read("x 2.mov").as_str(), read("y 2.mov").as_str()), (2, "theirs", "theirs", "\0\0\0\x08ftypx", "\0\0\0\x08ftypy"));
         assert!(pn_model::serialize::load_project(&f).unwrap().media.values().all(|m| m.path.ends_with(" 2.mov")));
         assert!(std::fs::read_dir(out.join("Media")).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".part")));
         // the name of the project is taken in the last moment: all that was copied goes, what came stays
@@ -608,7 +692,7 @@ mod tests {
         std::fs::write(d.join("there/.hidden"), "theirs").unwrap();
         let mut p = Project { name: "P".into(), ..Default::default() };
         for s in ["a.mov", "b.mov"] {
-            std::fs::write(d.join(s), s).unwrap();
+            std::fs::write(d.join(s), format!("\0\0\0\x08ftyp{s}")).unwrap();
             p.add_media(MediaItem { path: d.join(s).to_string_lossy().into_owned(), name: s.into(), ..Default::default() });
         }
         let n = std::sync::atomic::AtomicUsize::new(0);

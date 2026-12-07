@@ -211,6 +211,11 @@ pub const PAPER: Color = Color::white(0.92);
 pub const GREYS: [(f32, Color); 3] = [(0.0, rgb(0x202020)), (0.5, rgb(0x8A8A8A)), (1.0, rgb(0xE0E0E0))];
 /// What is typed into a picture.
 pub const TYPED: Color = Color::WHITE;
+/// What is lit over a window that is dark, in the light theme too; and what is written on it.
+pub const LIT: Color = rgb(0xD4DA5B);
+pub const ON_LIT: Color = Color::BLACK;
+/// An arrow that is shown over everything, like that of the system: what it is, and its edge.
+pub const ARROW: (Color, Color) = (Color::WHITE, Color::BLACK);
 /// How strongly a picture is drawn.
 pub const fn strength(k: f32) -> Color {
     Color::white(k)

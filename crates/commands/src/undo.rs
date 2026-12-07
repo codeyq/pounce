@@ -17,8 +17,23 @@ fn takes(serial: u64) -> bool {
 pub fn is(actor: &str, wanted: &str) -> bool {
     actor == wanted || actor.strip_prefix("agent:") == Some(wanted)
 }
+/// The numbers of the steps that are part of the project now and that `its` says yes to, the newest first: not those that were taken back, nor those that took back.
+pub(crate) fn open_steps(app: &App, its: impl Fn(&pn_model::HistoryItem) -> bool) -> Vec<u64> {
+    let hist = app.engine.doc.history();
+    let pos = hist.iter().position(|h| h.current).unwrap_or(0);
+    let serials: Vec<u64> = hist.iter().take(pos + 1).map(|h| h.serial).collect();
+    hist.iter().take(pos + 1).skip(1).rev().filter(|h| its(h) && !taken(h.serial, &serials) && !takes(h.serial)).map(|h| h.serial).collect()
+}
+/// Takes back these steps as one, from under what came after them.
+pub(crate) fn take_these_back(app: &App, steps: &[u64], label: &str) -> Result<Out> {
+    let a = Args::new(json!({"op": "undo", "label": label}))?;
+    take(app, &a, Some(steps))
+}
 /// Takes back the last `count` steps of an actor, or one step by its place in the history.
 pub fn take_back(app: &App, a: &Args) -> Result<Out> {
+    take(app, a, None)
+}
+fn take(app: &App, a: &Args, these: Option<&[u64]>) -> Result<Out> {
     let doc = &app.engine.doc;
     for _ in 0..4 {
         let hist = doc.history();
@@ -29,6 +44,7 @@ pub fn take_back(app: &App, a: &Args) -> Result<Out> {
         let me = pn_model::actor();
         let who = a.str("actor").or((a.op() == "undo").then_some(me.as_str()));
         let steps: Vec<usize> = match who {
+            _ if these.is_some() => (1..=pos).rev().filter(|i| open(*i) && these.is_some_and(|t| t.contains(&hist[*i].serial))).collect(),
             Some(who) if a.op() == "undo" => {
                 let n = a.i64("count").unwrap_or(1);
                 ensure!((1..=1000).contains(&n), "count must be 1 to 1000, not {n}");

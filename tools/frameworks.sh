@@ -1,5 +1,6 @@
 #!/bin/sh
-# Which system libraries a program links, against the list in tools/frameworks.txt: tools/frameworks.sh [PROGRAM or Pounce.app]
+# Which system libraries a program links, against the list in tools/frameworks.txt: tools/frameworks.sh [PROGRAM or Pounce.app [LIST]]
+# (LIST: what this one program may link besides)
 # Prints what is linked; fails when something is linked that is not in the list.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,7 +17,7 @@ linked=$(otool -L "$bin" | tail -n +2 | awk '{
 [ -n "$linked" ] || { echo "frameworks: otool says nothing about $bin" >&2; exit 2; }
 bad=0
 for l in $linked; do
-    if ! awk -v l="$l" '$1 == l { f = 1 } END { exit !f }' "$here/frameworks.txt"; then
+    if ! awk -v l="$l" '$1 == l { f = 1 } END { exit !f }' "$here/frameworks.txt" ${2:+"$2"}; then
         echo "frameworks: $l is linked and not in tools/frameworks.txt" >&2
         bad=1
     fi

@@ -322,6 +322,24 @@ pub enum Second {
     Warp,
     Slice,
 }
+/// How many tabs there are (`Desk::try_tab`).
+pub(crate) const TRIES: usize = 16;
+/// So many tabs are in the left bay; those of the right one are counted on.
+pub(crate) const LEFT: usize = primary::TABS.len();
+pub(crate) fn tab_key(n: usize) -> &'static str {
+    match n.checked_sub(LEFT) {
+        None => ["wheels", "log", "hdr", "bars", "mixer"][n],
+        Some(k) => SECOND[k.min(SECOND.len() - 1)].key(),
+    }
+}
+pub(crate) fn tab_named(key: &str) -> Option<usize> {
+    (0..LEFT + SECOND.len()).find(|n| tab_key(*n) == key)
+}
+/// The tab that has the control of a parameter of a node. None: it stands beside all of them.
+pub(crate) fn tab_for(id: &str) -> Option<usize> {
+    let group = pn_model::schemas::node().def(id)?.group;
+    primary::TABS.iter().position(|t| t.shows(group)).or_else(|| SECOND.iter().position(|s| s.shows(group) || s.key() == group).map(|k| LEFT + k))
+}
 pub const SECOND: [Second; 11] = [Second::Curves, Second::Hue, Second::Qualifier, Second::Windows, Second::Tracker, Second::Detail, Second::Key, Second::Looks, Second::Sizing, Second::Warp, Second::Slice];
 impl Second {
     fn key(self) -> &'static str {
@@ -736,6 +754,34 @@ impl Desk {
         }
         if let Some(t) = second {
             self.bays[0] = t as usize;
+        }
+    }
+    /// The tab in which a parameter of a node is, by the group of the parameter.
+    pub(crate) fn open_for(&mut self, id: &str) {
+        self.loaded = true;
+        let group = pn_model::schemas::node().def(id).map_or(id, |d| d.group);
+        if let Some(i) = primary::TABS.iter().position(|t| t.shows(group))
+            && !primary::TABS[self.tab.min(4)].shows(group)
+        {
+            self.tab = i
+        }
+        let shows = |s: &Second| s.shows(group) || s.key() == group;
+        let open = self.bays.iter().any(|b| SECOND.get(*b).is_some_and(shows));
+        if let Some(i) = SECOND.iter().position(shows).filter(|_| !open) {
+            self.bays[0] = i
+        }
+    }
+    /// The tabs that are open in both bays.
+    pub(crate) fn set_tabs(&mut self, (left, right): (usize, usize)) {
+        self.loaded = true;
+        self.try_tab(left);
+        self.try_tab(right)
+    }
+    /// The n-th of all tabs of both bays.
+    pub(crate) fn try_tab(&mut self, n: usize) {
+        match n.checked_sub(primary::TABS.len()) {
+            None => self.tab = n,
+            Some(k) => self.bays[0] = k.min(SECOND.len() - 1),
         }
     }
     /// Nothing is being prepared in the background.

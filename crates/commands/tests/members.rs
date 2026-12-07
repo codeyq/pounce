@@ -245,6 +245,12 @@ const EXEMPT: &[(&str, &str)] = &[
     ("media_analyze", "names"),
     // parameters of nodes, and words of its own (b_photo: values_are_checked)
     ("photo", "values"),
+    // any word is the name of a field of the template, which the command looks for; what each is the template says (b_web: fields_are_parameters_with_keyframes_and_undo)
+    ("title", "fields"),
+    // members of actions of graphics, each of a type, and nothing else (b_web: actions_are_when_it_comes_goes_and_does_what_it_offers)
+    ("title", "actions"),
+    // what the window tells the assistant of itself: four kinds that count and no others, and the person alone says it (chat `names_of_the_project_stay_data`)
+    ("chat", "about"),
     // the paths that are copied, and no others (photo_choose: a_card_is_copied_with_its_stars)
     ("photo", "ratings"),
 ];

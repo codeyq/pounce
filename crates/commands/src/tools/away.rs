@@ -6,7 +6,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "remote", title: "Remote agents", zh: "远程智能体", core: false, ro: false, destr: false, idem: false, ops: &["state", "approve", "refuse", "forget"],
             desc: "Agents of other machines: the MCP endpoint over TLS 1.3, for devices that the person has paired. Off until the person at this Mac has switched it on (Settings > Connections, prefs mcp.remote); an agent cannot. op=state address, fingerprint and file of the certificate, paired devices, devices that wait ; approve(code, scopes): the person types the code that the device shows, and says what it may do: read, edit, render, files, delete (default read, edit) ; refuse(request) ; forget(device) it is not paired any more and what it has open ends. All but state are the person's. A device finds the rest at /.well-known/oauth-protected-resource (RFC 9728): the device grant (RFC 8628) and the authorization code with PKCE; its calls are those of an agent \"remote NAME\".",
-            schema: || obj(json!({"code": st("Code that the device shows."), "scopes": json!({"type": "array", "items": {"type": "string", "enum": ["read", "edit", "render", "files", "delete"]}, "description": "What it may do."}), "request": st("Pairing that waits."), "device": st("Paired device.")})), run }.into(),
+            schema: || obj(json!({"code": secret("Code that the device shows."), "scopes": json!({"type": "array", "items": {"type": "string", "enum": ["read", "edit", "render", "files", "delete"]}, "description": "What it may do."}), "request": st("Pairing that waits."), "device": st("Paired device.")})), run }.into(),
     ]
 }
 fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {

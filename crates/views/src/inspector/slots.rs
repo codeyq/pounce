@@ -157,6 +157,24 @@ fn data(g: &mut Grid, ui: &mut Ui, s: &mut Session, c: &pn_model::ClipRef) {
         let b = labelled(ui, r, &name);
         ui.draw.text_elided(b, &v.replace('\n', " ⏎ "), T11, t.text_3, Align::Left, Elide::End);
     }
+    // what the letters of the table are, for all titles of it
+    if !d.path.is_empty() {
+        let r = ui.alloc_fill(dim::ROW);
+        let b = labelled(ui, r, tr("data.encoding").text);
+        let items = crate::writing::encodings(tr("data.auto").text);
+        let was = crate::writing::encoding_at(&d.encoding);
+        let (mut i, mut hover) = (was, None);
+        let o = Dropdown::new(Caption::keyed("encoding", tr("data.encoding").text), &items).unavailable(g.reason.as_deref()).at(b.mid_strip(dim::CTL)).show_preview(ui, &mut i, &mut hover);
+        let of = |x: &&pn_model::ClipRef| x.data.as_ref().is_some_and(|x| x.path == d.path);
+        let all: Vec<String> = s.seq().map_or(vec![], |q| q.video.iter().flat_map(|t| &t.clips).filter(of).map(|x| format!("clip:{}", x.id)).collect());
+        let put = |i: usize| json!({"op": "data_update", "clips": all, "encoding": crate::writing::encoding_id(i), "label": format!("{} · {}", tr("data.encoding").text, items[i].text)});
+        if let Some(h) = hover.filter(|h| *h != was) {
+            s.hover_choice(ui, items[h].text, "data.encoding", "title", put(h), None)
+        }
+        if o.changed && i != was {
+            s.run(ui, "title", put(i));
+        }
+    }
     let mut r = ui.alloc_fill(28.0).inset2(dim::PAD, 0.0);
     let clip = format!("clip:{}", c.id);
     let b = r.cut_l(86.0).mid_strip(dim::CTL);

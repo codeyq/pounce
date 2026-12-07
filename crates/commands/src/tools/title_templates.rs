@@ -167,7 +167,10 @@ fn written(app: &App, a: &Args, path: &std::path::Path, v: &Value, before: Optio
         b["id"] = v["id"].clone();
         keep(&older(v["id"].as_str().unwrap_or(""), version_in(&b)), &b, Taken::Replace)?
     }
-    keep(path, v, Taken::said(a.bool("overwrite") == Some(true)))
+    keep(path, v, Taken::said(a.bool("overwrite") == Some(true)))?;
+    // (who made it: what is made of it later is theirs too)
+    crate::makers::library_kept("Templates", &crate::makers::entry(v), &[]);
+    Ok(())
 }
 /// Inputs of a graph by their number.
 fn inputs(g: &Comp) -> Vec<u32> {
@@ -395,6 +398,7 @@ pub(super) fn template_import(a: &Args) -> Result<Out> {
         }
     };
     keep(&to, &t, taken)?;
+    crate::makers::library_kept("Templates", &crate::makers::entry(&t), &[]);
     Ok(json!({"name": t["name"], "path": to, "version": n}).into())
 }
 fn emptied(g: &mut Comp) {
@@ -411,6 +415,8 @@ fn read(path: &std::path::Path) -> Result<Value> {
     let v: Value = serde_json::from_str(&t).with_context(|| format!("{} is not a template", path.display()))?;
     ensure!(v["pounce"] == "template", "{} is not a template of Pounce", path.display());
     ensure!(v["version"].as_u64().is_some_and(|v| v <= FORMAT), "{} was made by a later version", path.display());
+    // (what a call makes of a template is also of the agents who made it)
+    crate::makers::library_used("Templates", &crate::makers::entry(&v));
     Ok(v)
 }
 pub(super) fn template_list(app: &App) -> Result<Out> {

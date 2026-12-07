@@ -952,6 +952,42 @@ pub fn process_began(pid: i32) -> Option<u64> {
         (libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut i).cast(), n) == n).then_some(i.pbi_start_tvsec)
     }
 }
+/// The process that started the one with this number.
+pub fn process_parent(pid: i32) -> Option<i32> {
+    // SAFETY: plain data that the call fills; what it answers is checked.
+    unsafe {
+        let mut i: libc::proc_bsdinfo = std::mem::zeroed();
+        let n = std::mem::size_of_val(&i) as i32;
+        (pid > 0 && libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut i).cast(), n) == n).then_some(i.pbi_ppid as i32)
+    }
+}
+/// The process is the one with the number `of`, or was started by it, however many stand between.
+pub fn process_is_of(pid: i32, of: i32) -> bool {
+    let mut p = pid;
+    for _ in 0..32 {
+        if p == of {
+            return of > 1;
+        }
+        match process_parent(p) {
+            Some(up) if up > 1 => p = up,
+            _ => return false,
+        }
+    }
+    false
+}
+/// Who is at the other end of a socket of this Mac: the number of its process.
+pub fn peer_of(s: &std::os::unix::net::UnixStream) -> Option<i32> {
+    use std::os::fd::AsRawFd;
+    let (mut pid, mut n): (libc::pid_t, libc::socklen_t) = (0, std::mem::size_of::<libc::pid_t>() as u32);
+    // SAFETY: the buffer is as long as stated; the descriptor is open as long as `s` is borrowed.
+    let r = unsafe { libc::getsockopt(s.as_raw_fd(), libc::SOL_LOCAL, libc::LOCAL_PEERPID, (&raw mut pid).cast(), &raw mut n) };
+    (r == 0 && pid > 0).then_some(pid)
+}
+/// Asks a process that this one has started to end (SIGTERM). One that has ended and was not waited for still has its number, so no other process gets this.
+pub fn ask_to_end(child: &std::process::Child) {
+    // SAFETY: a number and a signal; `Child` was not waited for while it is borrowed, so the number is its own.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+}
 /// What a process has taken so far.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Use {

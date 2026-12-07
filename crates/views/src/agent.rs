@@ -70,6 +70,7 @@ pub const STRINGS: &[Entry] = &[
     ("agent.c_recipe", "run a recipe that nobody has reviewed on this Mac", "运行本机尚未审核的工作流"),
     ("agent.c_plugin", "use a plug-in that nobody has reviewed on this Mac", "使用本机尚未审核的插件"),
     ("agent.c_place", "write into a folder that agents have not been given", "写入尚未交给智能体使用的文件夹"),
+    ("agent.c_system", "use speech recognition", "使用语音识别"),
     ("agent.c_record", "record the microphone", "用麦克风录音"),
     ("agent.record_what", "Pounce records the microphone; your answer holds until Pounce quits", "Pounce 会用麦克风录音；你的回答在退出 Pounce 前有效"),
     ("agent.recording", "Recording", "录音中"),
@@ -135,10 +136,12 @@ pub enum Class {
     Record,
     /// New files in a folder that agents have not been given: an answer for the session is for this folder alone.
     Place,
+    /// Something of macOS that Pounce has not been given (`permit`).
+    System,
 }
 impl Class {
     fn words(self) -> &'static str {
-        tr(["agent.c_interface", "agent.c_project", "agent.c_files", "agent.c_settings", "agent.c_recipe", "agent.c_plugin", "agent.c_script", "agent.c_record", "agent.c_place"][self as usize]).text
+        tr(["agent.c_interface", "agent.c_project", "agent.c_files", "agent.c_settings", "agent.c_recipe", "agent.c_plugin", "agent.c_script", "agent.c_record", "agent.c_place", "agent.c_system"][self as usize]).text
     }
 }
 /// A call that waits for an answer.
@@ -152,6 +155,8 @@ pub struct Request {
     pub objects: Vec<String>,
     /// It is answered for this call alone: a setting, files that are named.
     pub once: bool,
+    /// What macOS has to give: it has a card and answers of its own.
+    pub want: Option<pn_commands::permit::Want>,
     /// What it is about, whole (`pn_commands::question`), and what was shown of it: the answer is for that.
     key: String,
     /// The same call, whatever it is about by now.
@@ -196,6 +201,7 @@ struct Inner {
 /// Permissions and requests that wait for an answer; shared with the threads of the agents.
 #[derive(Default)]
 pub struct Desk {
+    pub permits: crate::permit::Permits,
     m: Mutex<Inner>,
     cv: Condvar,
     waker: Mutex<Waker>,
@@ -285,7 +291,24 @@ impl Desk {
     pub fn waiting(&self) -> Vec<Request> {
         let mut m = self.m.lock();
         m.requests.retain(|r| r.waiting || r.at.elapsed() < Duration::from_secs(300));
-        m.requests.iter().filter(|r| r.answer.is_none()).cloned().collect()
+        let mut v: Vec<Request> = m.requests.iter().filter(|r| r.answer.is_none()).cloned().collect();
+        drop(m);
+        v.extend(self.permits.open().into_iter().map(|(id, w)| Request {
+            id,
+            client: w.who.clone(),
+            class: Class::System,
+            what: crate::permit::words(&w).title,
+            objects: vec![],
+            once: true,
+            want: Some(w),
+            key: String::new(),
+            call: String::new(),
+            of: vec![],
+            answer: None,
+            waiting: true,
+            at: Instant::now(),
+        }));
+        v
     }
     pub fn answer(&self, id: u64, yes: bool, session: bool) {
         let mut m = self.m.lock();
@@ -443,6 +466,7 @@ impl Desk {
                     what: shown.into(),
                     objects: op.objects.clone(),
                     once,
+                    want: None,
                     key,
                     call,
                     of,
@@ -486,10 +510,13 @@ impl Desk {
     }
 }
 fn en(c: Class) -> &'static str {
-    ["operate the interface", "open or close projects", "replace files on disk", "change settings that belong to the person", "run a recipe that nobody has reviewed on this Mac", "use a plug-in that nobody has reviewed on this Mac", "run a script that nobody has reviewed on this Mac", "record the microphone", "write into folders that agents have not been given"][c as usize]
+    ["operate the interface", "open or close projects", "replace files on disk", "change settings that belong to the person", "run a recipe that nobody has reviewed on this Mac", "use a plug-in that nobody has reviewed on this Mac", "run a script that nobody has reviewed on this Mac", "record the microphone", "write into folders that agents have not been given", "use what macOS has not given to Pounce"][c as usize]
 }
 /// Who asks, as a person reads it: what came in a file has the name of what was in it.
 pub fn who(client: &str) -> String {
+    if client == pn_commands::chat::NAME {
+        return tr("chat.name").text.into();
+    }
     let Some(x) = client.strip_prefix(pn_commands::doors::IMPORTED) else { return pn_base::plain::shown(client) };
     let (key, x) = x.strip_prefix(pn_commands::doors::UNKNOWN).map_or(("agent.of_file", x), |x| ("agent.of_nobody", x));
     trf(key, &[("name", x.rsplit_once(" (").map_or(x, |n| n.0))])
@@ -763,6 +790,12 @@ impl Gate for Guard {
             pn_base::ensure!(may, "{on}: an agent may not {} by operating the interface; its own command asks the person", en(class));
         }
         Ok(())
+    }
+    fn lacks(&self, w: &pn_commands::permit::Want, wait: bool, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<()> {
+        // (whoever lets agents ask for nothing is not asked by them)
+        pn_base::ensure!(w.who.is_empty() || !self.desk.refuses(), "{}. This Mac does not allow agents to ask for it; the person can change it in Settings › Agent", w.say);
+        let waker = self.desk.waker.lock().clone();
+        self.desk.permits.ask(w, wait, &|| waker.wake(), cancelled)
     }
     fn admit(&self, op: &Op, args: &Value, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<()> {
         self.know(&op.client);
@@ -1175,7 +1208,11 @@ fn refused(s: &mut Session, ui: &mut Ui) {
         ui.pop_scope();
     }
 }
-fn request(s: &mut Session, ui: &mut Ui, q: &Request) {
+pub(crate) fn request(s: &mut Session, ui: &mut Ui, q: &Request) {
+    if let Some(w) = &q.want {
+        crate::permit::card(s, ui, q.id, w);
+        return ui.relayout();
+    }
     s.win.asked = true;
     let t = ui.theme;
     // what is asked about is seen whole: in more than a line, and by scrolling when it is long
@@ -1258,7 +1295,7 @@ fn run_row(s: &mut Session, ui: &mut Ui, run: &Run, (hist, rev): (&[pn_model::Hi
     };
     ui.draw.icon(rect(ic.x, ic.y, 14.0, 16.0), "agent", 14.0, ink);
     b.cut_l(6.0);
-    let mut tools = b.cut_r(52.0);
+    let mut tools = b.cut_r(76.0);
     let l1 = b.cut_t(16.0);
     let at = files::clock(run.ops.last().map_or(0, |o| o.at));
     let aw = ui.draw.text.width(&at, N10).ceil();
@@ -1275,6 +1312,18 @@ fn run_row(s: &mut Session, ui: &mut Ui, run: &Run, (hist, rev): (&[pn_model::Hi
     ui.node(id, "run", r, Role::Row, &run.client, |n| {
         n.value(text.clone());
     });
+    // watch it, the way it is done by hand
+    let p = tools.cut_l(24.0);
+    let first = run.ops.iter().find(|o| o.changed()).map(|o| o.id);
+    let none = first.is_none().then(|| tr("agent.nothing_changed").text);
+    if IconButton::new("play", tr("replay.open")).unavailable(none).at(rect(p.x, r.cy() - 11.0, 22.0, 22.0)).show(ui).clicked {
+        if s.driven {
+            ui.held_back("the person at this Mac opens a replay: it stands over their work")
+        } else {
+            crate::replay::show(s, "", first);
+            s.win.pop = None;
+        }
+    }
     // undo the whole run when nothing came after it
     let back = run.undo(hist);
     let why = back.err().map(|k| tr(k).text);

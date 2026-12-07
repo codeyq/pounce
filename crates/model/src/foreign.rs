@@ -26,11 +26,20 @@ pub struct Foreign {
     mended: usize,
     /// Names of colour spaces that nothing knows and that came with a file into this project (a bin, a grade).
     pub(crate) came: BTreeSet<String>,
+    /// How many of the repairs, the last ones, put right what a version before 8 did to a film of 8 by what it may do there, and are no damage
+    /// (`load::BY_OLDER`: a right eye that it removed).
+    pub(crate) by_older: usize,
 }
 impl Foreign {
     /// The notes of what was changed because the file was damaged. With any of them the project is not what its file holds.
     pub fn repairs(&self) -> &[String] {
         &self.notes[..self.mended.min(self.notes.len())]
+    }
+    /// The repairs of what was damaged: without those of what a version before 8 did to a film of 8 by what it may do there (a right eye that it
+    /// removed, which nothing uses there), which a film brings in all the same.
+    pub fn damage(&self) -> &[String] {
+        let r = self.repairs();
+        &r[..r.len() - self.by_older.min(r.len())]
     }
     /// How many things were repaired; the notes name only the first ones of a kind.
     pub fn repaired(&self) -> usize {
@@ -189,7 +198,7 @@ pub(crate) fn open(file: &Value) -> Result<Project> {
         odd.extend(off.into_iter().filter(|o| !known.contains(&format!("{:?}", o.0))).map(|o| (o.0, Why::Unread)));
     }
     // what this version writes at the places that it reads
-    let here = odd.iter().any(|o| find(file, &o.0).is_none() || o.1 != Why::Unread).then(|| serde_json::to_value(&p)).transpose()?;
+    let here = odd.iter().any(|o| find(file, &o.0).is_none() || o.1 != Why::Unread).then(|| crate::twin::file(|| serde_json::to_value(&p))).transpose()?;
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     let (mut entries, mut stabilised): (Vec<Entry>, usize) = (vec![], 0);
     let mut there = std::collections::HashSet::new();
@@ -229,7 +238,7 @@ pub(crate) fn open(file: &Value) -> Result<Project> {
     let was = p.minor;
     notes.extend(crate::older::bring_up(&mut p, was));
     p.minor = p.minor.max(FORMAT_MINOR);
-    let mut foreign = Foreign { entries, notes, beside: Default::default(), mended: 0, came: Default::default() };
+    let mut foreign = Foreign { entries, notes, ..Default::default() };
     foreign.add_repairs(damage.lines());
     p.foreign = std::sync::Arc::new(foreign);
     Ok(p)
@@ -426,7 +435,7 @@ fn read_fields() -> Fields {
     of!(Node, Grade, Still, GradeGroup, Marker, Transition, RemapPoint, Clip, Track, Sequence, RenderJob, PhotoJob, Outline, Stabilize, FrameRate);
     of!(crate::rich::TextRun, Transcript, Speaker, CaptionWord, Comment, Reply, Drawing, Snapshot, Handoff, Folders, Story, Variant);
     of!(crate::Bus, crate::SendTo, crate::Feed, crate::Vca, crate::Cue, crate::Connection);
-    of!(Decode, Develop, Take, SyncedSound, Network, crate::mattes::Attached, crate::around::Stereo, crate::seen::Seen);
+    of!(Decode, Develop, Take, SyncedSound, Network, crate::Consent, crate::mattes::Attached, crate::around::Stereo, crate::seen::Seen, crate::twin::ClipLights, crate::twin::Light, crate::twin::Pressed);
     of!(Comp, CompNode, Published, crate::comp::FromTemplate, crate::comp::NodeState, crate::comp::GraphNote, crate::vector::VShape, crate::vector::VState, crate::vector::VPoint);
     let _ = window_fields(Names(&mut out));
     Fields { known: out.into_iter().collect(), empty: null.into_iter().filter(|n| n.1).map(|n| n.0).collect() }

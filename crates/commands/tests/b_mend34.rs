@@ -371,7 +371,7 @@ fn what_is_removed_has_no_reach() {
     k.ok("agent:remote Pad", "macro", json!({"op": "record"}));
     k.ok("person", "remote", json!({"op": "forget", "device": "1"}));
     assert!(!k.app.control.learning(), "the next control would be its");
-    assert_eq!(&*k.set.0.lock(), "boss: read; *: all", "what the settings say of it");
+    assert_eq!(&*k.set.0.lock(), "boss: read\n*: all", "what the settings say of it, one in a line (b-mend61)");
     k.nothing_is_left(&k.app, "removed");
     k.away.0.lock().push(pad("2"));
     k.nothing_is_left(&k.app, "another one");

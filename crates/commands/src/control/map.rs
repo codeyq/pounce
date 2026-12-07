@@ -127,7 +127,7 @@ impl Binding {
         }
         if !self.command.is_empty() && !WORDS.contains(&self.command.as_str()) && !self.command.contains('.') {
             let t = find(&self.command).with_context(|| format!("there is no command '{}'. Words of the transport: {}; commands of the interface have a point (cut.split); tools: schema_get(kind=tools)", self.command, WORDS.join(", ")))?;
-            ensure!(!matches!(t.name, "batch" | "command_run" | "device" | "script" | "capture" | "ui_control" | "ui_snapshot" | "prefs" | "hook" | "remote" | "assistants"), "a control cannot run '{}'", t.name);
+            ensure!(!matches!(t.name, "batch" | "command_run" | "device" | "script" | "capture" | "ui_control" | "ui_snapshot" | "prefs" | "hook" | "remote" | "assistants" | "chat"), "a control cannot run '{}'", t.name);
             ensure!(self.args.is_null() || self.args.is_object(), "args is an object")
         }
         for x in [self.min, self.max, self.step].into_iter().flatten() {
@@ -184,6 +184,7 @@ impl File {
         };
         let mut x: File = serde_json::from_slice(&b).with_context(|| format!("{} cannot be read", f.display()))?;
         x.sound()?;
+        x.profiles.iter_mut().flat_map(|p| &mut p.bindings).for_each(|b| b.by = crate::activity::apart(std::mem::take(&mut b.by)));
         if x.version < VERSION {
             x.profiles.iter_mut().for_each(|p| of_04(&mut p.bindings))
         }

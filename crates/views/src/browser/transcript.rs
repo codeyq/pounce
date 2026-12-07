@@ -409,6 +409,7 @@ impl Transcripts {
         ui.draw.text_elided(row, &text, T11, t.text_2, Align::Left, Elide::End);
         let o = ui.interact(row, ui.id_of("missing"), Sense::HOVER);
         ui.tooltip(&o, &text, None, None);
+        ui.node(pn_ui::prelude::Id::NONE, "missing", row, Role::Text, &text, |_| {});
     }
     fn found(&mut self, words: &Arc<Vec<Said>>) -> Arc<Vec<Range<usize>>> {
         let key = hash(|h| (crate::number::number(words), &self.search).hash(h));

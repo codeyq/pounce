@@ -1,5 +1,6 @@
 //! How fast background work may go. Whoever works in the background, in whatever crate, calls `breathe` between two pieces; the engine's scheduler
-//! (pn_engine::background) says what is allowed, from what the person is doing and how the machine is.
+//! (pn_engine::background) says what is allowed, from what the person is doing and how the machine is. This is for those who work for no engine in particular
+//! (sound that is conformed): work of an engine asks its own scheduler.
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, Ordering::*};
 use std::sync::{Condvar, Mutex};
@@ -68,9 +69,18 @@ pub fn breathe(c: Class, stop: &dyn Fn() -> bool) {
 }
 /// The same after a piece that took `work`.
 pub fn breathe_after(c: Class, work: Duration, stop: &dyn Fn() -> bool) {
+    breathe_by(&|| get(c), work, stop)
+}
+/// What somebody asks `breathe_by` about has changed.
+pub fn changed() {
+    let _g = STATE.m.lock().unwrap_or_else(|e| e.into_inner());
+    STATE.cv.notify_all()
+}
+/// The same for work that somebody else says the pace of.
+pub fn breathe_by(now: &dyn Fn() -> Pace, work: Duration, stop: &dyn Fn() -> bool) {
     let rest = Instant::now() + rest_of(work);
     loop {
-        match get(c) {
+        match now() {
             Pace::Free => return,
             Pace::Gentle if Instant::now() >= rest => return,
             _ => {}
@@ -80,7 +90,7 @@ pub fn breathe_after(c: Class, work: Duration, stop: &dyn Fn() -> bool) {
         }
         let g = STATE.m.lock().unwrap_or_else(|e| e.into_inner());
         // `stop` has nobody who tells: it is asked now and again; but whoever goes gently waits no longer than that
-        let look = match get(c) {
+        let look = match now() {
             Pace::Gentle => rest.saturating_duration_since(Instant::now()).clamp(Duration::from_micros(200), LOOK),
             _ => LOOK,
         };

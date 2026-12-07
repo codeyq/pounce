@@ -249,7 +249,6 @@ impl Gpu {
         for (q, label) in [(&self.main, MAIN), (&self.background, BACKGROUND)] {
             q.renew(&self.device, label)?
         }
-        self.tex_cache.flush();
         logi!("gpu", "made anew in {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
         Ok(())
     }

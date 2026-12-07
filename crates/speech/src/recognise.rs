@@ -59,7 +59,7 @@ impl State {
     pub fn say(self, language: &str) -> String {
         match self {
             State::Ready => "ready".into(),
-            State::NotAsked => "speech recognition has not been allowed yet: a person opens Pounce and presses Allow in the Transcript panel (nothing is asked without one)".into(),
+            State::NotAsked => "speech recognition has not been allowed yet: transcribe(op=create) asks the person in the window of Pounce, who presses Allow; only they can".into(),
             State::Refused => "speech recognition was not allowed: turn Pounce on in System Settings › Privacy & Security › Speech Recognition".into(),
             State::Restricted => "speech recognition is forbidden on this Mac by its administrator".into(),
             State::NotInstalled => format!("{language} is not on this Mac: add it in System Settings › Keyboard › Dictation › Languages, which downloads it (Pounce never does)"),
@@ -67,6 +67,14 @@ impl State {
             State::Unavailable => "the speech recognition of the system does not answer; try again later".into(),
         }
     }
+}
+/// What macOS says about the permission.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Access {
+    NotAsked,
+    Refused,
+    Restricted,
+    Allowed,
 }
 /// A stretch of sound.
 pub struct Request<'a> {
@@ -87,6 +95,23 @@ pub trait Recogniser: Send + Sync {
     fn languages(&self) -> Vec<Language>;
     /// Words of a stretch, times in the media, in order.
     fn recognise(&self, r: &Request, ctl: &Ctl) -> Result<Vec<Heard>>;
+    /// What was decided about listening. Never shows anything.
+    fn access(&self) -> Access {
+        Access::Allowed
+    }
+    /// Why the person cannot be asked from this process.
+    fn can_ask(&self) -> std::result::Result<(), &'static str> {
+        Ok(())
+    }
+    /// The system's own question, if it has not been answered; the answer comes on another thread. Only when a person has pressed a button for it.
+    fn ask(&self, done: Box<dyn Fn(Access) + Send>) -> Result<()> {
+        done(self.access());
+        Ok(())
+    }
+    /// `state` without regard to the permission.
+    fn installed(&self, language: &Language) -> State {
+        self.state(language)
+    }
 }
 
 // ------------------------------------------------------------------ stretches
@@ -207,10 +232,41 @@ fn refine(heard: &mut [Heard], x: &[f32], rate: u32, start: f64) {
         }
     }
 }
-/// Heard words as words of a transcript.
+/// Heard words as words of a transcript. What the recogniser gives as one may be several ("left to", at times a whole sentence, with one start and one end): each is a
+/// word of its own then, with its share of the time by its length, and says that its times are estimated.
 pub fn words(heard: &[Heard]) -> Vec<Word> {
     let t = |s: f64| Time::from_scale((s.max(0.0) * 1000.0).round() as i64, 1000);
-    heard.iter().map(|h| Word { confidence: h.confidence, ..Word::new(t(h.start), t(h.end), &h.text) }).collect()
+    let mut out = vec![];
+    for h in heard {
+        // (a space that holds together what it parts is in a word: 12\u{202f}000, ça\u{a0}!)
+        let gap = |c: char| c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{202f}' | '\u{2007}');
+        let parts: Vec<&str> = h.text.split(gap).filter(|p| !p.is_empty()).collect();
+        // (a mark that stands alone belongs to the word before it)
+        let mut each: Vec<String> = vec![];
+        for p in parts {
+            match each.last_mut() {
+                Some(l) if !p.chars().any(char::is_alphanumeric) => *l = format!("{l} {p}"),
+                _ => each.push(p.into()),
+            }
+        }
+        // a millisecond is the least that a word has
+        let (from, to) = (t(h.start), t(h.end));
+        let room = (h.end - h.start) * 1000.0 >= each.len() as f64;
+        if each.len() < 2 || !room {
+            out.push(Word { confidence: h.confidence, ..Word::new(from, to, &h.text) });
+            continue;
+        }
+        let len = |w: &str| w.chars().count() as f64;
+        let total: f64 = each.iter().map(|w| len(w)).sum();
+        let (mut sum, mut a) = (0.0, from);
+        for (i, w) in each.iter().enumerate() {
+            sum += len(w);
+            let b = if i + 1 == each.len() { to } else { t(h.start + (h.end - h.start) * sum / total) };
+            out.push(Word { confidence: h.confidence, estimated: true, ..Word::new(a, b, w) });
+            a = b
+        }
+    }
+    out
 }
 /// Which of the languages is spoken: each listens to the same half minute of speech and says how sure it is.
 pub fn detect(r: &dyn Recogniser, read: Read, frames: i64, rate: u32, candidates: &[Language], ctl: &Ctl) -> Result<Language> {
@@ -302,6 +358,19 @@ mod tests {
         let r2 = Script::new("en", script.clone());
         assert_eq!(transcribe(&r2, &read, x.len() as i64, RATE, &en(), &[], half.clone(), &mut |_| {}, &Ctl::NONE).unwrap(), heard);
         assert!(r2.asked().iter().all(|a| a.0 + 0.5 >= half.to as f64 / RATE as f64));
+    }
+    /// What the recogniser gives as one and is several words: each has its share of the time, says so, and nothing overlaps.
+    #[test]
+    fn several_words_in_one_are_parted() {
+        let h = |a: f64, b: f64, t: &str| Heard { start: a, end: b, text: t.into(), confidence: 0.7 };
+        let w = words(&[h(1.0, 1.4, "nothing"), h(1.4, 2.0, "left to"), h(3.0, 6.0, "We had driven all night."), h(7.0, 7.5, "你好。"), h(8.0, 8.5, "Really ?"), h(9.0, 9.001, "a b c"), h(10.0, 11.0, "12\u{202f}000"), h(11.0, 12.0, "ça\u{a0}!")]);
+        let said: Vec<(&str, f64, f64, bool)> = w.iter().map(|w| (w.text.as_str(), w.start.secs(), w.end.secs(), w.estimated)).collect();
+        assert_eq!(said[..3], [("nothing", 1.0, 1.4, false), ("left", 1.4, 1.8, true), ("to", 1.8, 2.0, true)]);
+        assert_eq!(said[3..8].iter().map(|w| w.0).collect::<Vec<_>>(), ["We", "had", "driven", "all", "night."]);
+        assert!(said[3].1 == 3.0 && said[7].2 == 6.0 && said[3..8].iter().all(|w| w.3) && said[5].2 - said[5].1 > said[3].2 - said[3].1, "{said:?}");
+        // one word is one word, also with a mark apart; what has no room for several stays as it is
+        assert_eq!(said[8..], [("你好。", 7.0, 7.5, false), ("Really ?", 8.0, 8.5, false), ("a b c", 9.0, 9.001, false), ("12\u{202f}000", 10.0, 11.0, false), ("ça\u{a0}!", 11.0, 12.0, false)]);
+        assert!(w.windows(2).all(|p| p[0].end <= p[1].start) && w.iter().all(|w| w.end > w.start && w.confidence == 0.7));
     }
     #[test]
     fn silence_and_unbroken_speech() {

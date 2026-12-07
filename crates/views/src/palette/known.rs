@@ -62,6 +62,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("object.solo", "isolate, 隔离"),
     ("toggle.skim", "hover scrub, 悬停擦洗"),
     ("agent.panel", "assistant, bot, 助手"),
+    ("panel.assistant", "chat, copilot"),
     ("track.add", "add layer, new track, 添加图层"),
 ];
 /// What finds the thing of this key besides its names: each word whole, as a name is found, and its pinyin; not by initials, which are of names alone.

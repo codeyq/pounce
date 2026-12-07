@@ -46,8 +46,11 @@ fn info(dev: AudioObjectID, default: Option<AudioObjectID>) -> Option<InputInfo>
         latency: frames as f64 / rate.max(1.0),
     })
 }
-/// Input devices, default first. Nothing is opened, no permission is needed.
+/// Input devices, default first. Nothing is opened, no permission is needed. (Tests see none: `person::devices`.)
 pub fn inputs() -> Vec<InputInfo> {
+    if !pn_base::person::devices() {
+        return vec![];
+    }
     let def = default_input();
     let mut v: Vec<InputInfo> = get_ids(SYSTEM, kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal).into_iter().filter_map(|d| info(d, def)).collect();
     v.sort_by_key(|d| !d.is_default);
@@ -84,9 +87,10 @@ unsafe extern "C" {}
 fn capture_class() -> Option<&'static objc2::runtime::AnyClass> {
     objc2::runtime::AnyClass::get(c"AVCaptureDevice")
 }
-/// Says what the system would do; asks nobody.
+/// Says what the system would do; asks nobody. What Cargo starts has no microphone of the person at this Mac, whoever started it was given one (`person::devices`):
+/// nothing is opened (`Input::open`) and nobody is asked.
 pub fn permission() -> Permission {
-    let Some(class) = capture_class() else { return Permission::NotTheApp };
+    let Some(class) = capture_class().filter(|_| pn_base::person::devices()) else { return Permission::NotTheApp };
     let media = CFString::from_static_str("soun");
     let media: &objc2::runtime::AnyObject = media.as_ref();
     // SAFETY: a class method with an NSString (toll-free bridged) that returns an NSInteger.
@@ -252,5 +256,11 @@ mod tests {
         // a test binary is not the application: it is never allowed to ask
         assert!(matches!(permission(), Permission::NotTheApp | Permission::Granted | Permission::Denied), "{:?}", permission());
         let _ = plays_into_the_room("");
+    }
+    /// A test is given no microphone of the person at this Mac, whatever whoever started it was allowed (`Input::open` and `request_permission` ask `permission`
+    /// first: they are not called here, not even to see them refuse).
+    #[test]
+    fn a_test_has_no_microphone() {
+        assert!(!pn_base::person::devices() && inputs().is_empty() && permission() == Permission::NotTheApp);
     }
 }

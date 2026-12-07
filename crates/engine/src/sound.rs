@@ -64,6 +64,10 @@ impl Sound {
     pub fn set_silent(&self) {
         self.silent.store(true, Release)
     }
+    /// It was told to (`set_silent`), whatever the environment says.
+    pub fn was_silenced(&self) -> bool {
+        self.silent.load(Acquire)
+    }
     /// No device is used, neither for output nor for input.
     pub fn is_silent(&self) -> bool {
         self.silent()
@@ -199,6 +203,11 @@ impl Sound {
         let who = self.last.fetch_add(1, AcqRel) + 1;
         self.sides.lock().push((who, Arc::downgrade(p)));
         p.set_clock(Arc::new(Clock { sound: self.clone(), who, st: Ranked::default(), shown: ArcSwapOption::empty() }))
+    }
+    /// What is heard, if anything, is of another side than this one.
+    pub(crate) fn another(&self, p: &Arc<Playback>) -> bool {
+        let who = self.owner.load(Acquire);
+        who != 0 && self.sides.lock().iter().any(|x| x.0 == who && !std::ptr::eq(x.1.as_ptr(), &**p))
     }
     /// `who` is about to be heard: whatever else plays is paused, not left running without its sound.
     fn quieten(&self, who: u32) {

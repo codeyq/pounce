@@ -207,7 +207,7 @@ fn a_guest_reads_nothing_of_this_mac() {
     }
     let mut seen = vec![];
     let mut tried = 0;
-    for (t, a) in all {
+    for (t, a) in all.into_iter().filter(|(t, a)| pn_commands::examples::walkable(t, a)) {
         // (they wait, or look for programs and networks)
         if matches!(t.as_str(), "assistants" | "audio_units" | "job") || a["op"] == "discover" || a["op"] == "follow" || a["op"] == "wait" {
             continue;

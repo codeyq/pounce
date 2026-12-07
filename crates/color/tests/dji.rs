@@ -1,4 +1,4 @@
-//! D-Log and D-Log M  2, 3.4, 4, 5): D-Log against DJI's white paper, D-Log M, for which DJI publishes neither curve nor
+//! D-Log, D-Log2 and D-Log M  2, 3.4, 3.5, 4, 5): D-Log against DJI's white paper, D-Log2 against its transform for ACES, D-Log M, for which DJI publishes neither curve nor
 //! primaries, against the published measurements. Nothing here reads a constant of the product.
 use pn_color::*;
 
@@ -32,6 +32,34 @@ fn dlog_is_the_white_paper() {
         assert!((v[0] / t - xy.0).abs() < 1e-9 && (v[1] / t - xy.1).abs() < 1e-9, "{c:?}: {v:?}");
     }
     assert!((s.gamut.to_xyz().apply([1.0; 3])[1] - 1.0).abs() < 1e-12);
+}
+/// D-Log2 as DJI's transform for ACES (2026-05) has it, written here from  3.5: the logarithm of `1 + R (2^a - 1) / 475` from grey
+/// up, a logarithm of its own below, a straight line in the dark; and the matrix of D-Gamut2 to XYZ that it prints with four decimals.
+#[test]
+fn dlog2_is_what_dji_publishes() {
+    let s = space("dlog2");
+    let a = 16.285770761945304f64;
+    let k = (a.exp2() - 1.0) / 475.0;
+    for i in 0..=4000 {
+        let r = 0.18 * (i as f64 * 0.0025).exp2();
+        let x = (r * k + 1.0).log2() / a;
+        assert!((s.tf.encode(r) - x).abs() < 1e-9 && (s.tf.decode(x) / r - 1.0).abs() < 1e-9, "{r}: {} for {x}", s.tf.encode(r));
+    }
+    // it goes on without a step, in value and in slope, where it changes; black is 0.0626 (119 of 10 bits), grey 0.3050 (331), white of 475 is 1
+    for seam in [0.18, 0.028961695254132] {
+        let slope = |r: f64| (s.tf.encode(r + 1e-7) - s.tf.encode(r)) / 1e-7;
+        assert!((s.tf.encode(seam + 1e-9) - s.tf.encode(seam - 1e-9)).abs() < 1e-7 && (slope(seam + 1e-6) / slope(seam - 2e-6) - 1.0).abs() < 2e-3, "{seam}");
+    }
+    for (r, code) in [(0.0, 119.0), (0.18, 331.0), (0.9, 454.0), (475.0, 940.0)] {
+        assert_eq!((64.0 + 876.0 * s.tf.encode(r)).round(), code, "{r}");
+    }
+    let printed = [[0.6917, 0.1596, 0.0990], [0.2498, 0.8381, -0.0880], [0.0, 0.0, 1.0891]];
+    for (i, row) in printed.iter().enumerate() {
+        for (j, want) in row.iter().enumerate() {
+            let got = s.gamut.to_xyz().row(i)[j];
+            assert!((got - want).abs() < 1.1e-4, "[{i}][{j}] is {got}, DJI prints {want}");
+        }
+    }
 }
 /// Stops over code 0.414: mean of six published measurements of current cameras, and how far the six spread (2.3).
 const MEASURED: [(f64, f64, f64, f64); 12] = [

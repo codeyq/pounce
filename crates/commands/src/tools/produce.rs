@@ -10,7 +10,7 @@ use pn_model::edit as ed;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub(super) const OPS: &[&str] = &["normalize", "remove_silence", "bounce", "type_preset", "auto_mix", "fit_music", "beats", "learn_noise", "renew", "checkerboard", "match", "zero_crossing", "repair_samples", "field_mix", "separate"];
+pub(super) const OPS: &[&str] = &["normalize", "remove_silence", "bounce", "type_preset", "auto_mix", "fit_music", "beats", "learn_noise", "renew", "checkerboard", "match", "zero_crossing", "repair_samples", "field_mix", "separate", "tts", "convert", "voices", "consent", "consent_remove"];
 pub(super) fn props(mut o: Value) -> Value {
     for (k, v) in [
         ("ids", strs("renew: media:7 ...")),
@@ -37,6 +37,18 @@ pub(super) fn props(mut o: Value) -> Value {
         ("order", int("field_mix: of the field, 1 to 3 (default 3).")),
         ("path", st("field_mix: the file.")),
         ("overwrite", boolean("field_mix: replace a file that is there.")),
+        ("text", st("tts: what is said.")),
+        ("voice", st("tts: a voice of op=voices (default: one of the system); convert: a voice of kind voice; consent: the voice that it is about (default: all of theirs).")),
+        ("speed", num("tts: percent of the voice's own speed, 50..200 (100).")),
+        ("pitch", num("tts: semitones, -12..12 (0).")),
+        ("clip", st("tts: a clip that was said: said again, with what is given in place of what it keeps.")),
+        ("at", time_s()),
+        ("track", st("tts: A1...; default: the first one that is free there, else a new one.")),
+        ("who", st("consent: whose voice, as its package names them.")),
+        ("agreed", boolean("consent: they agreed (false: they did not; that is kept too).")),
+        ("when", st("consent: the day they said it, 2026-12-06.")),
+        ("for", st("consent: what for (the work, the use).")),
+        ("id", int("consent_remove: the record.")),
     ] {
         o["properties"][k] = v
     }
@@ -55,6 +67,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "zero_crossing" => super::samples::zero_crossing(app, a),
         "repair_samples" => super::samples::repair(app, a),
         "field_mix" => super::field_mix::run(app, c, a),
+        "tts" | "convert" | "voices" | "consent" | "consent_remove" => super::voices::run(app, c, a),
         "separate" => super::separate::run(app, c, a),
         _ => learn_noise(app, c, a),
     }

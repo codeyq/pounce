@@ -10,8 +10,15 @@ use pn_ui::i18n::trf;
 use pn_ui::prelude::{CmdPhase, Ui, tr};
 use serde_json::json;
 
+/// The chosen clip that was said from a text, and keeps it.
+fn said(s: &Session) -> Option<Id> {
+    let ids = s.ids(Kind::Clip);
+    let [id] = ids[..] else { return None };
+    let c = s.clip_ref(id)?;
+    s.f.p.media_item(c.media).filter(|m| c.kind == pn_model::ClipKind::Media && m.fields.get("speech_text").is_some_and(|t| !t.is_empty())).map(|_| id)
+}
 /// The commands that write a field mix, and what they write it as.
-const FIELD_MIX: [(&str, &str, &str); 4] = [("audio.fieldAmbix", "ambix", "caf"), ("audio.field514", "5.1.4", "wav"), ("audio.field714", "7.1.4", "wav"), ("audio.objects", "objects", "wav")];
+const FIELD_MIX: [(&str, &str, &str); 6] = [("audio.fieldAmbix", "ambix", "caf"), ("audio.field514", "5.1.4", "wav"), ("audio.field714", "7.1.4", "wav"), ("audio.objects", "objects", "wav"), ("audio.bed714", "bed 7.1.4", "wav"), ("audio.bed222", "bed 22.2", "wav")];
 pub fn update(s: &mut Session, ui: &mut Ui) {
     audio::frame(s, ui);
     queue::frame(s, ui);
@@ -49,7 +56,13 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         }
     };
     for id in FIELD_MIX.map(|x| x.0) {
-        ui.cmds.enable(id, if seq.is_none() { timeline } else if fields || id == "audio.objects" { Ok(()) } else { Err(tr("audio.no_field").text) });
+        ui.cmds.enable(id, if seq.is_none() { timeline } else if fields || matches!(id, "audio.objects" | "audio.bed714" | "audio.bed222") { Ok(()) } else { Err(tr("audio.no_field").text) });
+    }
+    // voices: said at the playhead, said again, changed, the word of people
+    ui.cmds.enable("audio.speak", if seq.is_none() { timeline.clone() } else { Ok(()) });
+    ui.cmds.enable("audio.sayAgain", if said(s).is_some() { Ok(()) } else { Err(tr("audio.not_said").text) });
+    for id in ["audio.changeVoice", "audio.consents"] {
+        ui.cmds.enable(id, if seq.is_none() { timeline.clone() } else { Ok(()) });
     }
     if let Some((what, t)) = s.audio.field_mix.take() {
         match t.poll() {
@@ -57,6 +70,8 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
                 let label = ui.cmds.label(FIELD_MIX.iter().find(|x| x.1 == what).map_or("audio.fieldAmbix", |x| x.0));
                 let (tool, args) = if what == "objects" {
                     ("audio_bus", json!({"op": "objects", "path": path, "overwrite": true}))
+                } else if let Some(layout) = what.strip_prefix("bed ") {
+                    ("audio_bus", json!({"op": "objects", "layout": layout, "path": path, "overwrite": true}))
                 } else {
                     ("audio_process", json!({"op": "field_mix", "as": what, "path": path, "overwrite": true}))
                 };
@@ -105,7 +120,13 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     if !acts(phase) {
         return mine;
     }
-    if crate::render_presets::run(s, ui, id) || crate::hand_over::run(s, ui, id) {
+    if crate::render_presets::run(s, ui, id) || crate::hand_over::run(s, ui, id) || crate::voices::run(s, ui, id) {
+        return true;
+    }
+    if id == "audio.sayAgain" {
+        if let Some(c) = said(s) {
+            crate::voices::again(s, ui, c)
+        }
         return true;
     }
     let jobs = s.selected_jobs();
@@ -133,12 +154,12 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         }
         "audio.record" => audio::voice::toggle(s, ui),
         "audio.recordCue" => audio::voice::record_cue(s, ui),
-        "audio.fieldAmbix" | "audio.field514" | "audio.field714" | "audio.objects" => {
+        "audio.fieldAmbix" | "audio.field514" | "audio.field714" | "audio.objects" | "audio.bed714" | "audio.bed222" => {
             let Some(&(_, what, ext)) = FIELD_MIX.iter().find(|x| x.0 == id) else { return true };
             let name = format!("{} {}.{ext}", s.seq().map_or("", |q| q.name.as_str()), match what {
                 "ambix" => "AmbiX",
                 "objects" => "ADM",
-                x => x,
+                x => x.strip_prefix("bed ").unwrap_or(x),
             });
             let panel = pn_ui::prelude::SavePanel { title: ui.cmds.label(id), name, extensions: vec![ext.into()], ..Default::default() };
             s.audio.field_mix = Some((what, ui.plat.save_panel(panel)));

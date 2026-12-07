@@ -49,10 +49,26 @@ const FORMAT: &str = "pounce-macro";
 /// file keeps, and runs so (`pn_model::spoken::as_of_04`). Written only where the macro speaks of them (`speaks`): every other one is 1, which 0.4.x reads,
 /// and does the same in both (as the controls of surfaces, `control::map`).
 const NUMBERS: u32 = 2;
-/// A macro whose steps or parameters name a contrast or a saturation (any of those names: which object an address means is known only when it runs).
+/// A macro whose steps or parameters name a contrast or a saturation (any of those names: which object an address means is known only when it runs), or
+/// whose steps take a value that is given when it runs, or the result of a step before, where it may be one: a parameter (`"values": "{values}"`) or a
+/// result (`"$0.values"`) anywhere but where an argument says which thing, where or what it is called (`WHICH`).
 fn speaks(m: &Macro) -> bool {
     let text = json!([m.params, m.steps]).to_string();
-    text.contains("contrast") || text.contains("saturation")
+    text.contains("contrast") || text.contains("saturation") || m.steps.iter().any(|s| given(m, &s.args, ""))
+}
+/// Arguments that say which thing, where or what it is called: what is given there when a macro runs is never a contrast or a saturation.
+const WHICH: &[&str] = &["op", "clip", "clips", "node", "nodes", "timeline", "media", "ids", "id", "target", "track", "tracks", "group", "bin", "comp", "kind", "at", "name", "path", "folder"];
+/// A value of `v` (under the key `key`) is given when the macro runs, where it may be a contrast or a saturation.
+fn given(m: &Macro, v: &Value, key: &str) -> bool {
+    match v {
+        Value::String(s) if !WHICH.contains(&key) => {
+            let result = s.starts_with('$') && s[1..].starts_with(|c: char| c.is_ascii_digit());
+            result || m.params.iter().any(|p| s.contains(&format!("{{{}}}", p.name)))
+        }
+        Value::Array(l) => l.iter().any(|x| given(m, x, key)),
+        Value::Object(o) => o.iter().any(|(k, x)| given(m, x, k)),
+        _ => false,
+    }
 }
 /// The version that it is written in: 1 where the numbers of 0.4 and of now are the same for it.
 fn version_of(m: &Macro) -> u32 {
@@ -104,10 +120,12 @@ pub(crate) fn dragged(app: &App, tool: &str, args: Value, result: &Value) {
     let op = args["op"].as_str().unwrap_or("").to_string();
     note(app, "person", t, args, &op, result, Some(app.engine.doc.position().1));
 }
-fn note(app: &App, by: &str, t: &'static ToolDef, mut args: Value, op: &str, result: &Value, drag: Option<u64>) {
+fn note(app: &App, by: &str, t: &'static ToolDef, args: Value, op: &str, result: &Value, drag: Option<u64>) {
     if passive(t, op) {
         return;
     }
+    // (a secret is recorded nowhere: the step keeps its place, whoever runs it again gives it: `secrets`)
+    let (mut args, result) = (crate::secrets::masked(t.name, &args), &crate::secrets::masked(t.name, result));
     let mut all = RECORDING.lock();
     let Some(v) = all.iter_mut().find(|r| r.app == key(app)).map(|r| &mut r.seen) else { return };
     if let Some(o) = args.as_object_mut() {
@@ -241,7 +259,8 @@ fn load(name: &str) -> Result<Macro> {
     parse(&b).with_context(|| format!("the macro '{name}' is damaged"))
 }
 fn parse(b: &[u8]) -> Result<Macro> {
-    let m: Macro = serde_json::from_slice(b)?;
+    let mut m: Macro = serde_json::from_slice(b)?;
+    m.by = crate::activity::apart(m.by);
     ensure!(m.format == FORMAT, "it is no macro");
     ensure!(m.version <= NUMBERS, "it was made by a newer Pounce");
     checked(m)
@@ -414,7 +433,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                     Ok(m) => {
                         let mut o = json!({"name": m.name, "note": m.note, "steps": m.steps.len(), "params": m.params, "hash": m.hash()});
                         if !crate::makers::own(&m.by) {
-                            o["by"] = json!(m.by_known())
+                            o["by"] = json!(crate::activity::shown(&m.by_known()))
                         }
                         v.push(o)
                     }
@@ -427,7 +446,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "get" => {
             let m = load(&name()?)?;
             let mut o = json!(m);
-            o["by"] = json!(m.by_known());
+            o["by"] = json!(crate::activity::shown(&m.by_known()));
             o["hash"] = json!(m.hash());
             if m.version < NUMBERS && speaks(&m) {
                 o["numbers"] = json!(OF_04);

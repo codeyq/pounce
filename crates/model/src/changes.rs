@@ -200,6 +200,7 @@ impl Project {
             writing,
             networks,
             by_ai,
+            consents,
             ui,
         } = self;
         ProjectChanges {
@@ -224,6 +225,8 @@ impl Project {
                 || media_fields != &old.media_fields
                 // (what an AI did is said in the movies, never seen)
                 || by_ai != &old.by_ai
+                // (whose voice may be used: nothing is drawn or heard by it)
+                || consents != &old.consents
                 // (what is under a name never changes)
                 || spaces != &old.spaces,
         }

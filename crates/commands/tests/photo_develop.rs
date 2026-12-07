@@ -723,6 +723,33 @@ fn clouds_over_a_lake_stay_white() {
     println!("{was:.3} {now:.3}");
     assert!((now - was).abs() < 0.03, "{was} {now}");
 }
+/// Judge 41, eye 7, #3, on the photos it was seen on: where nothing is surely grey Auto leaves them as they were shot, also the blue evening over the woods (7823): what
+/// told its blue light from blue things took lakes and clear skies for a blue light too (judge 45b).
+#[test]
+#[ignore = "needs media/photos"]
+fn the_light_of_ten_photos() {
+    let d = Desk::jpegs("ten", &[[1.0; 3]]);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media/photos");
+    let files: Vec<PathBuf> = ["4264.dng", "5283.orf", "6123.raf", "6232.arw", "6235.arw", "6404.cr3", "6885.nef", "6886.nef", "6887.nef", "7823.dng"].iter().map(|n| dir.join(n)).collect();
+    let o = d.f.call("media_import", json!({"paths": files}));
+    let ids: Vec<Value> = o["imported"].as_array().unwrap().iter().map(|m| m["id"].clone()).collect();
+    let o = d.f.call("photo", json!({"op": "album", "plain": true, "name": "T", "ids": ids}));
+    let clips: Vec<Value> = o["added"].as_array().unwrap().iter().map(|c| c["clip"].clone()).collect();
+    // (as their cameras showed them, which is how photos come in)
+    d.f.call("photo", json!({"op": "auto", "ids": clips}));
+    d.f.call("photo", json!({"op": "edit", "ids": clips, "values": {"white_balance": "auto"}}));
+    let p = d.f.app.project();
+    for m in p.media.values().filter(|m| m.is_raw_photo()) {
+        let shot: f64 = m.info.meta["raw.kelvin"].parse().unwrap();
+        let r = m.decode.raw;
+        let by = if r.kelvin == 0 { 0.0 } else { 1e6 / shot - 1e6 / r.kelvin as f64 };
+        println!("{} {shot} K {} {} ({by:.1} mired)", m.name, r.kelvin, r.tint);
+        match m.name.as_str() {
+            "7823.dng" | "6232.arw" | "6235.arw" | "6885.nef" | "6886.nef" | "6887.nef" => assert_eq!(r.kelvin, 0, "{}", m.name),
+            _ => assert!(by.abs() < 8.0, "{} {by}", m.name),
+        }
+    }
+}
 /// Haze that is taken out takes nothing dark along that stands before a bright sky; and every ten of it, also of haze that is added, change about as much.
 #[test]
 fn haze_is_taken_out_evenly() {

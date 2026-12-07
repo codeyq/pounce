@@ -808,6 +808,7 @@ pub struct NodeParts {
 pub fn copy_to_node(to: &mut Node, from: &Node, parts: &NodeParts, origin: Time, window_ids: &[Id]) -> Result<()> {
     use super::KeyGroups as K;
     ensure!(to.kind == from.kind && to.fx == from.fx, "the nodes are of different kinds");
+    crate::copies::of(from.id, to.id);
     let s = to.schema();
     let mut src = node_later(from, origin);
     let chosen: Vec<String> = match &parts.params {
@@ -874,6 +875,7 @@ pub fn paste_nodes_in(p: &mut Project, seq: Id, clip: Id, of: GraphOf, nodes: &[
     all_or_nothing(p, |p| {
         ensure!(!nodes.is_empty(), "no nodes to paste");
         let map: HashMap<Id, Id> = nodes.iter().map(|n| (n.id, p.new_id())).collect();
+        map.iter().for_each(|(a, b)| crate::copies::of(*a, *b));
         let mut copies = nodes.to_vec();
         for n in &mut copies {
             n.windows.iter_mut().for_each(|w| w.id = p.new_id());

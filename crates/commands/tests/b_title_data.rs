@@ -241,7 +241,7 @@ fn titles_over_clips_say_what_is_known() {
     let first = format!("clip:{}", r.titles()[0].id);
     r.call("edit", json!({"op": "move", "clips": [first], "dt": "25s"})).unwrap();
     r.ok(json!({"op": "data_update", "clips": [first]}));
-    assert_eq!(r.texts()[2], "7A-1 SHOT 2 01/1");
+    assert_eq!(r.texts()[2], "7A-1 SHOT 2 01/3", "still the first of three");
     // as long as their shots, on a track that is named, with a look and values
     while r.p().active().unwrap().video.len() < 3 {
         r.call("track", json!({"op": "add", "kind": "video"})).unwrap();
@@ -295,4 +295,49 @@ fn colour_is_color() {
     let s = schemas::title();
     let red = |c: &ClipRef| c.gen_params.get(s, s.find("box_color").unwrap(), Time::ZERO)[0] > 0.9;
     assert_eq!(r.titles().iter().filter(|c| red(c)).count(), 2);
+}
+/// What encoding a table is in can be said, where it is found wrong or not at all; its titles keep it and are filled again by it, and `auto` lets it be found again.
+#[test]
+fn the_encoding_of_a_table_is_said_and_kept() {
+    let r = Rig::new("encoding");
+    let f = r.dir.join("t.csv");
+    let write = |b: &[u8]| std::fs::write(&f, b).unwrap();
+    // two rare kanji in Shift JIS (蛛諱): a text of no language, by how frequent they are
+    write(b"Text\n\xe5\x81\xe6\x81\n");
+    let make = |e: Option<&str>| {
+        let mut a = json!({"op": "from_csv", "path": f, "mapping": {"text": "Text"}});
+        if let Some(e) = e {
+            a["encoding"] = json!(e)
+        }
+        a
+    };
+    for e in [None, Some("auto")] {
+        assert!(r.no(make(e)).contains("state its encoding"), "{e:?}")
+    }
+    assert!(r.no(make(Some("latin9"))).contains("auto, utf8"), "{}", r.no(make(Some("latin9"))));
+    // (another one that its bytes are nothing in)
+    assert!(r.no(make(Some("euc_kr"))).contains("not valid EUC-KR"));
+    assert!(r.titles().is_empty());
+    let o = r.ok(json!({"op": "data", "path": f, "encoding": "shift_jis"}));
+    assert_eq!((&o["rows"], &o["first"][0][0], &o["encoding"]), (&json!(1), &json!("蛛諱"), &Value::Null), "{o}");
+    r.ok(make(Some("shift_jis")));
+    assert_eq!(r.texts(), ["蛛諱"]);
+    assert_eq!(serde_json::to_value(&*r.titles()[0]).unwrap()["data"]["encoding"], "shift_jis", "the project keeps it");
+    assert_eq!(r.ok(json!({"op": "data"}))["titles"][0]["encoding"], "shift_jis");
+    // filled again by it, without a word
+    write(b"Text\n\xe5\x8d\xe6\x8d\n");
+    r.ok(json!({"op": "data_update"}));
+    assert_eq!((r.texts(), &*r.titles()[0].data.as_ref().unwrap().encoding), (vec!["蜊謐".to_string()], "shift_jis"));
+    // somebody saved it in another one
+    write("Text\n導演\n".as_bytes());
+    assert!(r.no(json!({"op": "data_update"})).contains("not valid Shift JIS") || r.texts() != ["導演"]);
+    r.ok(json!({"op": "data_update", "encoding": "utf8"}));
+    assert_eq!((r.texts(), &*r.titles()[0].data.as_ref().unwrap().encoding), (vec!["導演".to_string()], "utf8"));
+    r.ok(json!({"op": "data_update", "encoding": "auto"}));
+    assert_eq!((r.texts(), &*r.titles()[0].data.as_ref().unwrap().encoding), (vec!["導演".to_string()], ""));
+    assert!(serde_json::to_value(&*r.titles()[0]).unwrap()["data"]["encoding"].is_null());
+    // a guess says what it can be besides
+    write(b"Text\n\xc4\xe3\xba\xc3\n");
+    let o = r.ok(json!({"op": "data", "path": f}));
+    assert!(o["encoding"].as_str().unwrap().starts_with("GB18030, ") && o["encodings"].as_array().unwrap().contains(&json!("euc_kr")), "{o}");
 }

@@ -699,11 +699,18 @@ impl Params {
                 // the first entry is what is used when nothing was chosen
                 desc.def = [0.0; 4];
             }
+            // a text that nobody gave is what the plug-in says (the fields of an HTML graphic), and shown so
+            let said = pn_model::plugins::text_default(d);
             let modified = match d.ty {
-                ParamType::Str => first.text.as_deref().is_some_and(|t| !t.is_empty()),
+                ParamType::Str => first.text.as_deref().is_some_and(|t| !t.is_empty() && t != said),
                 _ => first.v[..n] != d.def[..n],
             };
-            rows.push(Row { def: d, desc, k: f, pick, v, exact: first.exact.map(|x| f.said.show(x) * f.k as f64), text: first.text, mixed, lo: f.show(lo), hi: f.show(hi), key, prev, next, off, auto: first.auto, modified, outside, def_text: None, reason: None, note: None, link: None, broken: None, addr: OnceCell::new(), why: OnceCell::new() });
+            let (text, def_text) = match first.text {
+                t if said.is_empty() || pick => (t, None),
+                Some(t) if !t.is_empty() => (Some(t), Some(said.into())),
+                _ => (Some(said.into()), Some(said.into())),
+            };
+            rows.push(Row { def: d, desc, k: f, pick, v, exact: first.exact.map(|x| f.said.show(x) * f.k as f64), text, mixed, lo: f.show(lo), hi: f.show(hi), key, prev, next, off, auto: first.auto, modified, outside, def_text, reason: None, note: None, link: None, broken: None, addr: OnceCell::new(), why: OnceCell::new() });
         }
         let mut p = Params { schema, owners: Rc::new(owners), table, name: name.into(), rows, acts: vec![], reason: None, enables: vec![], ratio: true, moving: false };
         p.find_enables();
@@ -1045,6 +1052,10 @@ impl Params {
                     if let Ok(x) = pn_model::params::parse_value(r.def, &def) {
                         r.desc.def = x;
                     }
+                    // (a generator is what it is, also one that no list of Pounce's has: its kind is no change, G-31)
+                    if r.def.id == "generator" && !r.mixed {
+                        r.desc.def = r.v;
+                    }
                 }
                 ParamType::Str if !r.pick => {
                     // a name is what it is; other texts have a default
@@ -1251,6 +1262,13 @@ impl Params {
     pub fn edit(&mut self, id: &str, v: [f32; 4], phase: EditPhase) {
         if let Some(i) = self.index(id) {
             self.acts.push((i, ParamAct::Set { v, comps: 15, delta: None, phase }));
+        }
+    }
+    /// The same with a value as the model keeps it.
+    pub fn edit_stored(&mut self, id: &str, v: [f32; 4], phase: EditPhase) {
+        if let Some(i) = self.index(id) {
+            let k = self.rows[i].k;
+            self.edit(id, v.map(|x| k.show(x)), phase)
         }
     }
     pub fn push(&mut self, id: &str, act: ParamAct) {
@@ -1575,7 +1593,9 @@ impl Params {
             })
             .collect();
         let label = format!("{} · {label}", ui.cmds.label("object.paste"));
-        s.run(ui, "batch", json!({"ops": ops, "label": label}));
+        // (they are also of whoever made them where they were copied)
+        let by = v["param"].as_str().map(|a| pn_commands::makers::who_made(&s.app, a)).unwrap_or_default();
+        pn_model::by_ai::behind(&by, || s.run(ui, "batch", json!({"ops": ops, "label": label})));
     }
 }
 /// Keyframes as they are copied, from `origin` on: shown as now, or (`old`) as 0.4.x showed them, the kept numbers times the factor of their unit.

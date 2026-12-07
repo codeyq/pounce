@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 
 /// Methods of `Document` that change nothing.
 const READS: &[&str] = &[
-    "beside_at", "is_open", "can_redo", "can_undo", "changed_on_disk", "changes", "dirty", "draft_of", "is_kept", "kept_at", "on_kept", "open_at", "open_projects", "project_open", "reading", "sealed", "several", "shared", "undo_stops", "unsaved_beside", "gesture_base", "here", "history", "holder", "kept_apart", "kept_rev", "listen", "lock_lost", "new", "now", "opened", "opened_unsaved", "opening", "other_in_place", "path", "position", "redo_label",
-    "revision", "snapshot", "snapshot_in", "state", "state_at", "any_unnamed", "undo_room", "undo_trouble", "undo_files", "undo_news", "undone_news", "taken_up", "undo_label", "unkept", "proxy_news", "replaced_news", "unkept_news", "unlisten", "line", "unsaved_by_others", "unsaved_of_others", "unsaved_state", "untouched", "uuid", "whereabouts",
+    "beside_at", "is_open", "can_redo", "can_undo", "changed_on_disk", "changes", "dirty", "draft_of", "is_kept", "kept_at", "on_kept", "open_at", "open_projects", "project_open", "reading", "sealed", "several", "shared", "undo_stops", "unsaved_beside", "gesture_base", "here", "history", "holder", "kept_apart", "kept_rev", "listen", "lock_lost", "new", "now", "opened", "opened_unsaved", "opening", "other_in_place", "path", "position", "redo_label", "copy", "is_copy",
+    "revision", "saved_state", "snapshot", "snapshot_in", "state", "state_at", "peek_at", "any_unnamed", "undo_room", "undo_trouble", "undo_files", "undo_news", "undone_news", "taken_up", "undo_label", "unkept", "proxy_news", "replaced_news", "unkept_news", "unlisten", "line", "unsaved_by_others", "unsaved_of_others", "unsaved_state", "untouched", "uuid", "whereabouts",
 ];
 /// Methods of `Document` that change the project, its history, its file or who has it.
 const CHANGES: &[&str] = &[
-    "activate", "fold_into", "close_beside", "guard_shared", "keep_state", "keep_undone", "open_beside", "refresh", "revert_to_saved", "set_sealed", "share", "stop_sharing", "watch_shared", "adopt", "amend", "autosave", "autosave_at_end", "beat", "brought_back", "edit", "edit_if", "edit_in", "end_gesture", "gesture", "gesture_begin", "gesture_cancel", "gesture_commit", "give_up", "jump_if", "jump_to", "keep", "keep_behind", "keep_now", "keep_safe", "kept_to", "open", "prepare", "prepare_autosave", "recover",
+    "show", "activate", "fold_into", "close_beside", "guard_shared", "keep_state", "keep_undone", "open_beside", "refresh", "revert_to_saved", "set_sealed", "share", "stop_sharing", "watch_shared", "adopt", "amend", "autosave", "autosave_at_end", "beat", "brought_back", "edit", "edit_if", "edit_in", "end_gesture", "gesture", "gesture_begin", "gesture_cancel", "gesture_commit", "give_up", "jump_if", "jump_to", "keep", "keep_behind", "keep_now", "keep_safe", "kept_to", "open", "prepare", "prepare_autosave", "recover",
     "look", "look_soon", "redo", "refresh_media", "refresh_offline", "refresh_soon", "reset", "save", "save_by_itself", "save_over", "set_looker", "set_undo_limits", "end_undo", "step_if", "superseded", "switch", "switch_from", "take_over", "undo", "unlock",
     "watch_media",
 ];
@@ -46,6 +46,8 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("views/src/session.rs", "gesture_begin", 1, "a drag begins: what happens in it are commands (gesture_call)"),
     ("views/src/session.rs", "gesture_cancel", 1, "a drag is taken back: the state before it"),
     ("views/src/session.rs", "gesture_commit", 2, "a drag ends, and becomes one step"),
+    ("views/src/replay/mod.rs", "gesture_commit", 1, "of the copy that a replay plays on: a value that was running is let go"),
+    ("views/src/replay/mod.rs", "show", 3, "of the copy that a replay plays on, and of nothing else: the state that an agent left, and those that a lesson is tried out on (Document::show)"),
     ("views/src/start.rs", "reset", 1, "the demo is made with commands; its history begins when it is there"),
     ("views/src/timeline/drag.rs", "gesture", 2, "the state before the drag, while its place is none: the closure changes nothing"),
     ("views/src/timeline/keyrows_input.rs", "gesture", 1, "the state before the drag, while its place is none: the closure changes nothing"),

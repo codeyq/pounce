@@ -858,7 +858,7 @@ fn every_language_fits_the_smallest_window() {
     let mut bad = BTreeSet::new();
     let first = r.sh.s.seq().unwrap().video[0].clips[0].id;
     // nothing chosen, a clip chosen (its parameters), each panel that the page can show or hide, the settings
-    const PANELS: [&str; 12] = [
+    const PANELS: [&str; 14] = [
         "panel.browser",
         "panel.inspector",
         "panel.timeline",
@@ -871,6 +871,8 @@ fn every_language_fits_the_smallest_window() {
         "panel.loudness",
         "panel.meters",
         "panel.assemble",
+        "panel.extensions",
+        "panel.assistant",
     ];
     let states = pn_views::PAGES.into_iter().flat_map(|p| [(p, 0), (p, 1)].into_iter().chain((0..PANELS.len()).map(move |k| (p, 3 + k))));
     for (page, state) in states.chain([(Page::Edit, 2)]) {

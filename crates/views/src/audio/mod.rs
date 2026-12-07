@@ -84,6 +84,7 @@ pub const STRINGS: &[Entry] = &[
     ("audio.no_audio_track", "There is no audio track", "没有音频轨道"),
     ("audio.no_field", "No recording of a sound field is on the timeline; the Inspector of a medium says what it is (Audio › Sound field)", "时间线上没有声场录音；可在素材检查器中说明它是什么（音频 › 声场）"),
     ("audio.no_timeline", "Open a timeline first", "先打开一条时间线"),
+    ("audio.not_said", "Choose one clip that was said from a text", "请选择一个由文字说出的片段"),
     ("audio.eq", "Equaliser", "均衡器"),
     ("audio.compressor", "Compressor", "压缩器"),
     ("audio.gate", "Gate", "噪声门"),

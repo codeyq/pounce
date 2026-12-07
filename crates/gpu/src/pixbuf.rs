@@ -145,7 +145,7 @@ impl PixelBuffer {
     }
     /// Zero-copy Metal texture of a plane, to be read by GPU commands. `fmt` must match the plane layout (see `plane_format`).
     pub fn texture(&self, plane: usize, f: Fmt) -> Result<Tex> {
-        gpu().tex_cache.wrap(self, plane, f, None)
+        view(self, plane, f, None)
     }
     /// Metal format for each plane of the pixel formats Pounce decodes to; None = not directly sampleable.
     pub fn plane_format(format: u32, plane: usize) -> Option<Fmt> {
@@ -226,7 +226,7 @@ impl NewPixelBuffer {
     }
     /// Zero-copy Metal texture of a plane, to be written by GPU commands.
     pub fn texture(&self, plane: usize, f: Fmt) -> Result<Tex> {
-        gpu().tex_cache.wrap(&self.0, plane, f, Some(&self.1))
+        view(&self.0, plane, f, Some(&self.1))
     }
     /// The finished picture: waits until the GPU has run all commands that use its textures. They must have been committed.
     pub fn freeze(self) -> PixelBuffer {
@@ -265,73 +265,17 @@ pub fn pixel_attributes(format: u32, size: Option<(u32, u32)>) -> CFRetained<CFD
     }
 }
 
-pub(crate) struct TexCache(CFRetained<CVMetalTextureCache>);
-// SAFETY: CVMetalTextureCache is documented thread-safe.
-unsafe impl Send for TexCache {}
-unsafe impl Sync for TexCache {}
-/// When a mapping was released last, as long as the cache may hold its surface. Looking through the cache gives back what was not used for a second and nothing younger
-/// (its age by default; measured: at 0.90 s nothing, at 1.05 s all of it), so it is looked through until the last one is old enough.
-static STALE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-const OLD: std::time::Duration = std::time::Duration::from_millis(1500);
-struct CvTex(Option<(CFRetained<CVMetalTexture>, PixelBuffer)>);
-// SAFETY: only held to keep the mapping alive; never touched again until release.
-unsafe impl Send for CvTex {}
-unsafe impl Sync for CvTex {}
-impl Drop for CvTex {
-    fn drop(&mut self) {
-        // (first it is let go of, then it is told)
-        drop(self.0.take());
-        *STALE.lock() = Some(std::time::Instant::now());
-        tidy::poke();
-    }
-}
-impl TexCache {
-    pub(crate) fn new(d: &Device) -> Result<TexCache> {
-        let mut out: *mut CVMetalTextureCache = std::ptr::null_mut();
-        // SAFETY: valid out pointer.
-        let r = unsafe { CVMetalTextureCache::create(None, None, d, None, NonNull::from(&mut out)) };
-        ensure!(r == 0, "CVMetalTextureCacheCreate failed ({r})");
-        // SAFETY: create rule.
-        Ok(TexCache(unsafe { CFRetained::from_raw(NonNull::new(out).context("texture cache")?) }))
-    }
-    fn wrap(&self, pb: &PixelBuffer, plane: usize, f: Fmt, writers: Option<&Arc<Writers>>) -> Result<Tex> {
-        let (w, h) = pb.plane_size(plane);
-        let mut out: *mut CVMetalTexture = std::ptr::null_mut();
-        // SAFETY: pb is a live IOSurface-backed buffer; plane/size come from CoreVideo itself.
-        let r = unsafe {
-            CVMetalTextureCache::create_texture_from_image(
-                None,
-                &self.0,
-                pb.cf(),
-                None,
-                f,
-                w as usize,
-                h as usize,
-                plane,
-                NonNull::from(&mut out),
-            )
-        };
-        ensure!(r == 0 && !out.is_null(), "cannot map '{}' plane {plane} as {:?} ({r})", fourcc_str(pb.format()), f);
-        // SAFETY: create rule.
-        let cv = unsafe { CFRetained::from_raw(NonNull::new_unchecked(out)) };
-        let t = CVMetalTextureGetTexture(&cv).context("no Metal texture")?;
-        Ok(Tex::external(t, writers.is_some(), writers.cloned(), Some(Box::new(CvTex(Some((cv, pb.clone())))))))
-    }
-    /// Let go of the surfaces behind textures that are no longer used. The cache does this by itself only while it is being used, so without it
-    /// the last pictures of every decoder would stay allocated.
-    pub(crate) fn flush(&self) {
-        {
-            let mut g = STALE.lock();
-            let Some(t) = *g else { return };
-            // (before it is looked through: what is let go of from here on is not found by this one)
-            if t.elapsed() >= OLD {
-                *g = None
-            }
-        }
-        self.0.flush(0)
-    }
-    /// It is to be looked through again.
-    pub(crate) fn stale(&self) -> bool {
-        STALE.lock().is_some()
-    }
+/// Zero-copy view of a plane, straight from the surface of the picture. (Not through a CVMetalTextureCache: that one holds on to a surface for a second or two after it was
+/// let go of, and an export lets go of gigabytes in a second.)
+fn view(pb: &PixelBuffer, plane: usize, f: Fmt, writers: Option<&Arc<Writers>>) -> Result<Tex> {
+    let (w, h) = pb.plane_size(plane);
+    let no = || format!("cannot map '{}' plane {plane} as {f:?}", fourcc_str(pb.format()));
+    let s = CVPixelBufferGetIOSurface(Some(pb.cf())).with_context(no)?;
+    // SAFETY: plain descriptor construction with the size of the plane.
+    let d = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(f, w as usize, h as usize, false) };
+    let drawn = MTLTextureUsage::ShaderWrite | MTLTextureUsage::RenderTarget;
+    d.setUsage(MTLTextureUsage::ShaderRead | if writers.is_some() { drawn } else { MTLTextureUsage::empty() });
+    d.setStorageMode(MTLStorageMode::Shared);
+    let t = gpu().device.newTextureWithDescriptor_iosurface_plane(&d, &s, plane).with_context(no)?;
+    Ok(Tex::external(t, writers.is_some(), writers.cloned(), Some(Box::new(pb.clone()))))
 }

@@ -6602,6 +6602,7 @@ Text Direction	텍스트 방향
 Text Position	텍스트 위치
 Text Shape	텍스트 셰이프
 Text Size	텍스트 크기
+Text encoding	텍스트 인코딩
 Text bottom	아래 텍스트
 Text bottom left	왼쪽 아래 텍스트
 Text bottom right	오른쪽 아래 텍스트
@@ -7652,6 +7653,7 @@ The template has one version	템플릿의 버전이 하나뿐입니다
 The template is a title: it shows no media	템플릿이 타이틀이므로 미디어를 표시하지 않습니다
 The template {0} is not in the library	라이브러리에 템플릿 {0}이(가) 없습니다
 The template {0} is something else	템플릿 {0}은(는) 다른 종류입니다
+The text encoding of this table is not known: choose it	이 표의 텍스트 인코딩을 알 수 없습니다. 선택하세요
 The text does not fit at any size	어떤 크기로도 텍스트가 들어가지 않습니다
 The text encoding {0} is not supported	텍스트 인코딩 {0}은(는) 지원되지 않습니다
 The text has {0} lines	텍스트는 {0}줄입니다
@@ -8829,6 +8831,7 @@ Zoom out	축소
 Zoom to fit	화면에 맞추기
 Zoom to subject	주 대상으로 확대
 a * 2    or    let v = …; out = …;	a * 2    또는    let v = …; out = …;
+a Pocket 4 has no D-Log2; if this is of a Pocket 4P, set the input to D-Log2	Pocket 4에는 D-Log2가 없습니다. Pocket 4P로 촬영했다면 입력을 D-Log2로 설정하세요
 a bin, grade group, still or render job was damaged and has been put right	빈, 그레이드 그룹, 스틸 또는 렌더 작업이 손상되어 바로잡았습니다
 a boundary is dragged to change the speed, ⌥-click adds one	경계를 드래그해 속도 변경, ⌥-클릭으로 경계 추가
 a clip above covers it	위의 클립이 가림
@@ -9036,7 +9039,6 @@ column '{}'	‘{}’ 열
 comments	코멘트
 comments before the first event	첫 이벤트 앞의 주석
 comments stood at impossible times or had drawings that are none	코멘트가 불가능한 시간에 있거나 비어 있는 그림이 있었습니다
-comments without a known meaning	의미를 알 수 없는 주석
 composite mode '{0}'	합성 모드 ‘{0}’
 composite mode '{}'	합성 모드 ‘{}’
 compositions and expressions that name objects of the project they were made in	만들어진 프로젝트의 개체를 참조하는 컴포지션과 표현식
@@ -10364,7 +10366,6 @@ Two clips fade into the short one between them: separate all three together	두 
 {0} is there already	{0}이(가) 이미 있습니다
 {0} is too large	{0}이(가) 너무 큽니다
 {0} is a project of {1}: export its timeline there ({2}), and import that	{0}은(는) {1} 프로젝트입니다: 해당 프로그램에서 타임라인을 내보낸 뒤({2}) 그 파일을 가져오세요
-{0} is a document of Affinity: export it there as PSD (with its layers) or PDF, and import that	{0}은(는) Affinity 문서입니다: 해당 프로그램에서 PSD(레이어 포함) 또는 PDF로 내보낸 뒤 그 파일을 가져오세요
 {0} is DTS sound, which is not decoded: make WAV or FLAC of it, and import that	{0}은(는) DTS 사운드이며 디코딩할 수 없습니다: WAV 또는 FLAC으로 변환한 뒤 가져오세요
 {0} is too long	{0}이(가) 너무 깁니다
 {0} is too short to be matched to	{0}은(는) 너무 짧아 일치 기준으로 쓸 수 없습니다
@@ -10414,6 +10415,7 @@ Two clips fade into the short one between them: separate all three together	두 
 {0} plays every track of {1} as one sound: choose another sound for it before flattening	{0}은(는) {1}의 모든 트랙을 하나의 사운드로 재생합니다: 평탄화하기 전에 다른 사운드를 선택하세요
 {0} plays no notes: it is an effect	{0}은(는) 음표를 연주하지 않습니다: 효과입니다
 {0} recordings of a sound field are decoded for the loudspeakers of their track now and sound a little different: {1}	음장 녹음 {0}개가 이제 트랙의 스피커에 맞춰 디코딩되어 조금 다르게 들립니다: {1}
+{0} media have masks of skin, hair, clothes or parts of a face. A mask that has to be made again may look different: {1}	피부, 머리카락, 옷 또는 얼굴 부위의 마스크가 있는 미디어가 {0}개 있습니다. 다시 만들어야 하는 마스크는 다르게 보일 수 있습니다: {1}
 {0} rows are more than {1}	행 {0}개는 최대 {1}개를 넘습니다
 {0} sets of tone mapping: one or two	톤 매핑 {0}세트: 한 세트 또는 두 세트여야 합니다
 {0} setting '{1}'	{0} 설정 ‘{1}’
@@ -11570,6 +11572,7 @@ Remove all of it	전체 제거
 Nothing stands out there as one thing: paint over all of it	그곳에는 하나의 물체로 구분되는 것이 없습니다. 전체를 칠하세요
 There is not enough around it to fill it: use a smaller brush	주변에 채울 내용이 부족합니다. 더 작은 브러시를 사용하세요
 No sky was found in it	하늘을 찾지 못했습니다
+No hair was found in it	머리카락을 찾지 못했습니다
 Nobody was recognised in it	인물을 찾지 못했습니다
 Nobody was recognised there	그 위치에서 인물을 찾지 못했습니다
 Nothing stands out from the background in it	배경에서 두드러지는 것이 없습니다
@@ -11793,6 +11796,8 @@ Everything works	모두 정상입니다
 Little memory is left, fewer pictures are kept	메모리가 부족하여 보관하는 화면 수를 줄였습니다
 Match the timeline	타임라인에 맞춤
 Pause background work	백그라운드 작업 일시 정지
+Resume background work	백그라운드 작업 재개
+All background work is paused	모든 백그라운드 작업이 일시 정지됨
 Pounce does not look for new versions	Pounce는 새 버전을 확인하지 않습니다
 Pounce {v} is there	Pounce {v}이(가) 나왔습니다
 Projects open in older versions too. Settings and presets as they were before {v}:	프로젝트는 이전 버전에서도 열립니다. {v} 이전의 설정과 프리셋:
@@ -12075,6 +12080,64 @@ What lies on the way to the footage changes all the time: the film is not put in
 A file without a folder	폴더가 없는 파일
 Somebody else saved this film since (a version before 8, 0.4, or another program): {0} DNGs made there are developed as there, their tone curve taken out of the light above white: {1}	이 필름은 그 뒤 다른 것(8 이전 버전 0.4 또는 다른 프로그램)이 저장했습니다: 그곳에서 추가된 DNG {0}개는 그곳에서처럼 현상되며 톤 커브는 흰색 위의 빛에서 빠집니다: {1}
 Somebody else saved this film since (a version before 8, 0.4, or another program): {0} photos placed there keep the frame of their album for perspective and effects, as there: {1}	이 필름은 그 뒤 다른 것(8 이전 버전 0.4 또는 다른 프로그램)이 저장했습니다: 그곳에서 놓인 사진 {0}장은 원근과 효과에 앨범의 프레임을 그대로 씁니다(그곳과 같음): {1}
+Extensions	확장
+Extensions panel	확장 패널
+Install a panel…	패널 설치…
+No panels installed	설치된 패널 없음
+A panel is a folder with pounce-panel.json	패널은 pounce-panel.json이 있는 폴더입니다
+Scripts are off on this Mac	이 Mac에서 스크립트가 꺼져 있음
+Panels of others run only while scripts are on	다른 사람의 패널은 스크립트가 켜져 있을 때만 실행됩니다
+{name} cannot be shown	{name}을(를) 표시할 수 없음
+{name} has ended	{name}이(가) 종료됨
+Replace the panel {name}?	패널 {name}을(를) 교체할까요?
+The installed copy of {name} is replaced by the one of this folder.	설치된 {name}은(는) 이 폴더의 것으로 교체됩니다.
+Only the person at this Mac installs a panel	이 Mac의 사용자만 패널을 설치할 수 있음
+A panel {0} is installed already	패널 {0}이(가) 이미 설치되어 있음
+The panel {0} is not open	패널 {0}이(가) 열려 있지 않음
+No panel {0} is installed	패널 {0}이(가) 설치되어 있지 않음
+The helper for web pages is not in the sandbox of macOS and is not used	웹 페이지 도우미가 macOS 샌드박스 밖에 있어 사용하지 않음
+The helper for web pages does not start	웹 페이지 도우미가 시작되지 않음
+The helper for web pages is missing	웹 페이지 도우미가 없음
+The page did not answer within {0} s and was ended	페이지가 {0}초 안에 응답하지 않아 종료됨
+The helper for web pages has ended	웹 페이지 도우미가 종료됨
+The helper for web pages failed	웹 페이지 도우미 오류
+The graphic {0} cannot be drawn frame by frame	그래픽 {0}을(를) 프레임 단위로 그릴 수 없음
+A graphic is drawn from 1×1 to 8192×8192	그래픽은 1×1에서 8192×8192 사이로 그려짐
+The graphic cannot be drawn at this size	이 크기로는 그래픽을 그릴 수 없음
+A template has at most {0} files	템플릿의 파일은 최대 {0}개
+A template has at most {0} MB	템플릿은 최대 {0}MB
+The folder {1} is Pounce's own in a template	템플릿의 {1} 폴더는 Pounce 전용임
+{0} is no OGraf manifest	{0}은(는) OGraf 매니페스트가 아님
+The main module {1} is not in the folder	메인 모듈 {1}이(가) 폴더에 없음
+{0} needs the internet, which graphics do not have in Pounce	{0}에는 인터넷이 필요하지만 Pounce의 그래픽은 연결할 수 없음
+An action lies outside of the clip	동작이 클립 밖에 있음
+The graphic has no such step	그래픽에 그런 단계가 없음
+{0} has no action {1}	{0}에 동작 {1}이(가) 없음
+This is no graphic	그래픽이 아님
+The graphic {0} was changed in the library: add its template again	그래픽 {0}이(가) 라이브러리에서 바뀜: 템플릿을 다시 추가하세요
+{0} has no OGraf manifest	{0}에 OGraf 매니페스트가 없음
+{0} has {1} manifests: choose one	{0}에 매니페스트가 {1}개 있음: 하나를 고르세요
+An action is play, stop, update or custom	동작은 play, stop, update, custom 중 하나임
+The manifest lies in no folder	매니페스트가 어느 폴더에도 없음
+The actions cannot be read	동작을 읽을 수 없음
+{0} gives the graphic no name	{0}에 그래픽 이름이 없음
+{0} gives the graphic no id	{0}에 그래픽 ID가 없음
+{0} names no main module	{0}에 메인 모듈이 지정되지 않음
+The main module {1} lies outside of the folder	메인 모듈 {1}이(가) 폴더 밖에 있음
+The library of graphics cannot be written	그래픽 라이브러리에 쓸 수 없음
+The graphic {0} is not on this Mac: add its template again	이 Mac에 그래픽 {0}이(가) 없음: 템플릿을 다시 추가하세요
+{0} cannot be the name of a panel	{0}은(는) 패널 이름이 될 수 없음
+The page {0} is not in the panel's folder	페이지 {0}이(가) 패널 폴더에 없음
+The page {0} is no HTML	페이지 {0}은(는) HTML이 아님
+pounce-panel.json names the commands one by one	pounce-panel.json에는 명령을 하나씩 적어야 함
+This is no folder of a panel	패널 폴더가 아님
+The panel cannot be drawn at the scale of this display	이 디스플레이의 배율로는 패널을 그릴 수 없음
+pounce-panel.json asks for a scope that does not exist: {0}	pounce-panel.json이 없는 권한 범위를 요청함: {0}
+pounce-panel.json gives the panel no name	pounce-panel.json에 패널 이름이 없음
+pounce-panel.json names no page	pounce-panel.json에 페이지가 지정되지 않음
+The permissions in pounce-panel.json are no list of names	pounce-panel.json의 권한이 이름 목록이 아님
+The graphic {0} cannot be drawn	그래픽 {0}을(를) 그릴 수 없음
+Actions	동작
 The movie has another frame rate than the timeline	동영상의 프레임 레이트가 타임라인과 다릅니다
 The movie has another size than the timeline	동영상의 크기가 타임라인과 다릅니다
 Proxies are used	프록시를 사용합니다
@@ -12126,6 +12189,7 @@ Waiting	대기 중
 {by}: {n} %	{by}: {n}%
 A file of it has more than one name (a hard link): its other name may be a file of this Mac	그 안의 파일 하나가 이름이 둘 이상입니다(하드 링크): 다른 이름이 이 Mac의 파일일 수 있습니다
 This Mac reads its files of more than one name for this job, and tries it again	이 Mac이 이 작업을 위해 이름이 여럿인 파일을 읽고 다시 시도합니다
+Allow lets this Mac read: {files}	허용하면 이 Mac이 다음을 읽습니다: {files}
 {0} · {1} frames in {2} s ({3} fps) · {4}	{0} · {1}프레임, {2}초({3}fps) · {4}
 {0} · {1} of {2} in {3} s · {4}	{0} · {1}/{2}, {3}초 · {4}
 After {0} of {1} frames	{1}프레임 중 {0}프레임 후
@@ -12135,6 +12199,11 @@ There is no such job in the queue	대기열에 그런 작업이 없습니다
 The timeline of the job is gone	작업의 타임라인이 더 이상 없습니다
 {1} has one picture: switch on both eyes in its settings	{1}에는 영상이 하나뿐입니다: 설정에서 양안을 켜세요
 This job is not in a shared folder that this Mac renders for: nothing was allowed	이 작업은 이 Mac이 렌더링하는 공유 폴더에 없습니다: 아무것도 허용되지 않았습니다
+The job is not what was shown any more: nothing was allowed	작업이 더 이상 표시된 것과 같지 않습니다: 아무것도 허용되지 않았습니다
+What you said about voices cannot be read: no voice of a real person is used	목소리에 대한 기록을 읽을 수 없습니다: 실제 인물의 목소리를 사용하지 않습니다
+The record could not be kept on this Mac	기록을 이 Mac에 보관할 수 없습니다
+{1} did not agree: the voice is not used	{1}이(가) 동의하지 않음: 이 목소리를 사용하지 않습니다
+{1} is a real person: write down that they agree first (Voice consents…)	{1}은(는) 실제 인물입니다: 먼저 동의를 기록하십시오(목소리 동의…)
 The job was made again while this Mac read it: nothing was allowed	이 Mac이 읽는 동안 작업이 다시 만들어졌습니다: 아무것도 허용되지 않았습니다
 The job was made again while this Mac read it: it is not rendered	이 Mac이 읽는 동안 작업이 다시 만들어졌습니다: 렌더링하지 않습니다
 Its key is not in the keychain of this Mac. Type the recovery code that was shown when it was locked: it opens the project, and the key is kept in this keychain	이 Mac의 키체인에 키가 없습니다. 잠글 때 표시된 복구 코드를 입력하세요: 프로젝트가 열리고 키는 이 키체인에 보관됩니다
@@ -12142,5 +12211,455 @@ Recovery code	복구 코드
 Somebody else saved this film since (a version before 8, 0.4, or another program): {0} of its snapshots hold what was made there and are restored as it looked there	이 필름은 그 뒤 다른 것(8 이전 버전 0.4 또는 다른 프로그램)이 저장했습니다: 스냅숏 {0}개에 그곳에서 추가된 것이 들어 있으며 그곳에서 보이던 대로 복원됩니다
 This film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made. {0} DNGs that hold a tone curve are developed as this version develops them; those made in 0.4 had the curve taken out of the light above white there: {1}	이 필름에는 그것을 쓴 버전의 표시가 없습니다(속성 없이 복사되었거나, 8 이전 버전 0.4의 다른 이름으로 저장이나 복제, 또는 다른 프로그램이 새로 썼습니다). 그것이 쓰인 곳에서 추가된 것은 이 버전이 추가한 것과 구별할 수 없습니다. 톤 커브가 든 DNG {0}개는 이 버전의 방식으로 현상됩니다. 0.4에서 추가된 것은 그곳에서 커브가 흰색 위의 빛에서 빠져 있었습니다: {1}
 This film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made. {0} photos of albums size their perspective and effects by the photo, as this version does; those placed in 0.4 went by the frame of their album there: {1}	이 필름에는 그것을 쓴 버전의 표시가 없습니다(속성 없이 복사되었거나, 8 이전 버전 0.4의 다른 이름으로 저장이나 복제, 또는 다른 프로그램이 새로 썼습니다). 그것이 쓰인 곳에서 추가된 것은 이 버전이 추가한 것과 구별할 수 없습니다. 앨범의 사진 {0}장은 이 버전처럼 원근과 효과를 사진에 맞춥니다. 0.4에서 놓인 것은 그곳에서 앨범의 프레임을 따랐습니다: {1}
+This unsaved work may have been made by an older Pounce (0.4, or 0.5.0) and is shown as this version shows it: {0} DNGs in it look otherwise in 0.4, which took their tone curve out of the light above white: {1}	이 저장되지 않은 작업은 이전 Pounce(0.4 또는 0.5.0)에서 만들었을 수 있으며 이 버전이 보여 주는 대로 표시됩니다: 그 안의 DNG {0}개는 톤 커브를 흰색 위의 빛에서 빼던 0.4에서 다르게 보입니다: {1}
+This unsaved work may have been made by an older Pounce (0.4, or 0.5.0) and is shown as this version shows it: {0} photos in it look otherwise in 0.4, where perspective and effects went by the frame of their album: {1}	이 저장되지 않은 작업은 이전 Pounce(0.4 또는 0.5.0)에서 만들었을 수 있으며 이 버전이 보여 주는 대로 표시됩니다: 그 안의 사진 {0}장은 원근과 효과가 앨범의 프레임을 따르던 0.4에서 다르게 보입니다: {1}
 {0} recordings that this version showed as fisheyes were given another projection by a version before 8 (0.4), which counts now: {1}	이 버전이 어안으로 보여 주던 소스 {0}개에 8 이전 버전(0.4)에서 다른 투영이 설정되었고, 이제 그것이 적용됩니다: {1}
 its right eye, media {0}, is not in the project (a version before 8, 0.4, does not know pairs and may have removed it there): this recording is shown in both eyes	오른쪽 눈 소스 {0}이(가) 프로젝트에 없습니다(8 이전 버전 0.4는 쌍을 모르며 그곳에서 지웠을 수 있습니다): 이 소스를 두 눈 모두에 보여 줍니다
+Face Age	얼굴 나이
+Face 1	얼굴 1
+Face 2	얼굴 2
+Face 3	얼굴 3
+Face 4	얼굴 4
+This changes how old real people look. Use it only with their consent, and do not pass the picture off as unchanged: the content credentials of a film say that a model changed the apparent age of faces.	실제 인물이 보이는 나이를 바꿉니다. 본인의 동의가 있을 때만 사용하고, 바꾸지 않은 화면처럼 내보이지 마십시오. 필름의 콘텐츠 자격 증명에는 모델이 얼굴의 겉보기 나이를 바꾸었다고 기록됩니다.
+{0} is a network for something else	{0}은(는) 다른 용도의 네트워크입니다
+The project uses no network for the age of faces: faces keep their age	프로젝트가 얼굴 나이 네트워크를 사용하지 않습니다. 얼굴 나이는 그대로입니다
+The network {0} for the age of faces cannot be used: faces keep their age	얼굴 나이 네트워크 {0}을(를) 사용할 수 없습니다. 얼굴 나이는 그대로입니다
+There is no network for the age of faces on this Mac: install one that somebody gave, then add the effect	이 Mac에 얼굴 나이 네트워크가 없습니다. 다른 사람이 제공한 네트워크를 설치한 후 효과를 추가하십시오
+Text to say	말할 텍스트
+Say at playhead	재생 헤드에서 말하기
+Said: {name}	말했습니다: {name}
+Change the Voice of the Chosen Clips	선택한 클립의 목소리 바꾸기
+Into	새 목소리
+The voice of {n} clips was changed	클립 {n}개의 목소리를 바꿨습니다
+No voice that another one is turned into is on this Mac: Networks › Install a network…	이 Mac에는 바꿀 수 있는 목소리가 없습니다: 네트워크 › 네트워크 설치…
+Choose clips of sound on the timeline first	먼저 타임라인에서 사운드 클립을 선택하세요
+Write what is said first	먼저 말할 내용을 쓰세요
+Consents	동의
+Whose voice	누구의 목소리
+Day they agreed	동의한 날짜
+What for	용도
+They agreed	본인이 동의함
+Write Down	기록
+{who} agreed on {when}: {what}	{who}이(가) {when}에 동의: {what}
+{who} did not agree ({when}): {what}	{who}이(가) 동의하지 않음({when}): {what}
+{who} did not agree ({when}): not used in any project on this Mac	{who}이(가) 동의하지 않음({when}): 이 Mac의 어떤 프로젝트에서도 사용하지 않음
+{who}: agreement taken back, not used in any project on this Mac	{who}: 동의가 철회됨, 이 Mac의 어떤 프로젝트에서도 사용하지 않음
+Take back the record of {who}	{who}의 기록 철회
+A voice that is a real person's speaks only with their word, written down here by you	실제 인물의 목소리는 본인의 동의를 여기에 기록한 경우에만 사용됩니다
+The credentials of a movie say that a model made or changed the voice	영상의 콘텐츠 자격 증명에 모델이 목소리를 만들거나 바꿨다고 기록됩니다
+{name} (voice of {who})	{name}({who}의 목소리)
+Speak text…	텍스트 말하기…
+Say again	다시 말하기
+Change voice…	목소리 바꾸기…
+Voice consents…	목소리 동의…
+Choose one clip that was said from a text	텍스트로 말한 클립 하나를 선택하세요
+Say again in its place	원래 자리에서 다시 말하기
+There is nothing to say	말할 내용이 없습니다
+The text is too long to be said at once	텍스트가 너무 길어 한 번에 말할 수 없습니다
+The voice of macOS did not finish	macOS 목소리가 끝까지 말하지 않았습니다
+The voice said nothing	목소리가 아무것도 말하지 않았습니다
+The voice of macOS did not answer	macOS 목소리가 응답하지 않았습니다
+The voices of macOS speak in the application only	macOS 목소리는 응용 프로그램 안에서만 말합니다
+This macOS has no voices that speak	이 macOS에는 말하는 목소리가 없습니다
+The voice of macOS does not say it	macOS 목소리가 이것을 말하지 않습니다
+The voice is not on this Mac	이 목소리는 이 Mac에 없습니다
+There is no sound to change	바꿀 소리가 없습니다
+The pitch cannot be changed	음높이를 바꿀 수 없습니다
+The package does not say rightly what it is	패키지가 자신을 올바르게 설명하지 않습니다
+The package does not say whose voice it is	패키지에 누구의 목소리인지 나와 있지 않습니다
+Pounce has no network of its own for this	Pounce에는 이를 위한 자체 네트워크가 없습니다
+There is no network for this on this Mac	이 Mac에는 이를 위한 네트워크가 없습니다
+Write whose voice it is, the day they agreed and what for first	먼저 누구의 목소리인지, 동의한 날짜와 용도를 쓰세요
+Assistant	어시스턴트
+Assistant panel	어시스턴트 패널
+New conversation	새 대화
+Stop the assistant	어시스턴트 중지
+Undo what the assistant did	어시스턴트가 한 작업 취소
+Message	메시지
+Say what you want done	원하는 작업을 말해 보세요
+§chat.send	보내기
+§chat.stop	중지
+Return sends, ⇧Return is a new line	Return으로 보내기, ⇧Return으로 줄바꿈
+Earlier conversations	이전 대화
+This project has no earlier conversations	이 프로젝트에는 이전 대화가 없습니다
+Choose the program…	프로그램 선택…
+What shall we do?	무엇을 할까요?
+Cut the pauses out of this interview	이 인터뷰에서 말 없는 부분을 잘라 줘
+Match these shots to the first one	이 샷들을 첫 번째 샷에 맞춰 줘
+Make a one-minute cut of the best moments	가장 좋은 장면으로 1분짜리 영상을 만들어 줘
+Add subtitles to this video	이 영상에 자막을 넣어 줘
+Pick the sharpest photo of each burst	연속 촬영마다 가장 선명한 사진을 골라 줘
+Give these photos the look of the first one	이 사진들을 첫 번째 사진 느낌으로 맞춰 줘
+Bring the voices to the same loudness	목소리 크기를 똑같이 맞춰 줘
+Let Claude see this frame	Claude에게 이 프레임 보여 주기
+Leave out: {what}	제외: {what}
+Before you begin	시작하기 전에
+The assistant runs Claude Code, which you have installed on this Mac, and works in the open project.	어시스턴트는 이 Mac에 설치된 Claude Code를 실행하고, 열려 있는 프로젝트에서 작업합니다.
+Sent to Claude: what you type, names and other text of the project, transcripts, and single frames when Claude looks at them.	Claude에게 보내는 것: 입력한 내용, 프로젝트의 이름 등 텍스트, 받아쓰기, Claude가 확인할 때의 개별 프레임.
+Your footage itself is not uploaded.	영상 원본은 업로드되지 않습니다.
+Usage counts on your own Claude plan or account.	사용량은 본인의 Claude 요금제나 계정에 반영됩니다.
+Agree and begin	동의하고 시작
+On your Claude plan	내 Claude 요금제로 사용
+Billed to your API account	API 계정에 청구됨
+Billed to your cloud account	클라우드 계정에 청구됨
+On paid credits beyond your plan	요금제를 넘어 유료 크레딧 사용
+Pounce cannot tell how this is billed	어떻게 청구되는지 알 수 없습니다
+This would be billed to an API key or a Console account, not to your Claude plan.	이 작업은 Claude 요금제가 아니라 API 키나 Console 계정에 청구됩니다.
+This would be billed to an account with a cloud provider, not to your Claude plan.	이 작업은 Claude 요금제가 아니라 클라우드 업체 계정에 청구됩니다.
+Your plan is used up. Going on would use paid credits.	요금제 사용량을 모두 썼습니다. 계속하면 유료 크레딧을 사용합니다.
+Claude Code does not say that this counts on your Claude plan. It may go to another service that Claude Code is set to use, and be billed there.	이 사용량이 Claude 요금제에 포함된다고 Claude Code가 알려 주지 않습니다. Claude Code에 설정된 다른 서비스로 전송되어 그곳에서 청구될 수 있습니다.
+Nothing was sent.	아무것도 보내지 않았습니다.
+Not now	나중에
+Go on all the same	그래도 계속
+Starting…	시작하는 중…
+Working…	작업 중…
+Stopping…	중지하는 중…
+No connection. Trying again…	연결되지 않았습니다. 다시 시도하는 중…
+The assistant is working in another project	어시스턴트가 다른 프로젝트에서 작업 중입니다
+The conversation goes on. What was said before is kept by Claude Code and not shown here.	대화를 이어 갑니다. 이전 내용은 Claude Code에 보관되며 여기에는 표시되지 않습니다.
+Undone	취소됨
+Stopped	중지됨
+Looked at the project	프로젝트 확인
+The assistant is not working	어시스턴트가 작업 중이 아닙니다
+The assistant has changed nothing	어시스턴트가 변경한 것이 없습니다
+Open this address?	이 주소를 열까요?
+Claude Code is not installed on this Mac.	이 Mac에 Claude Code가 설치되어 있지 않습니다.
+The assistant needs it. Install it, sign in, and come back.	어시스턴트에 필요합니다. 설치하고 로그인한 뒤 돌아오세요.
+Get Claude Code	Claude Code 받기
+That program is not Claude Code.	선택한 프로그램은 Claude Code가 아닙니다.
+This version of Claude Code cannot be used here. Update it and try again.	이 버전의 Claude Code는 사용할 수 없습니다. 업데이트한 뒤 다시 시도하세요.
+You are not signed in to Claude Code.	Claude Code에 로그인되어 있지 않습니다.
+Sign in in Terminal, then come back and try again.	터미널에서 로그인한 뒤 돌아와 다시 시도하세요.
+Sign in in Terminal	터미널에서 로그인
+The limit of your plan is reached.	요금제 한도에 도달했습니다.
+It is free again at {time}.	{time}에 다시 사용할 수 있습니다.
+Claude cannot be reached. Is this Mac online?	Claude에 연결할 수 없습니다. 이 Mac이 온라인인가요?
+Claude is overloaded at the moment.	지금 Claude에 요청이 몰려 있습니다.
+Claude Code ended unexpectedly.	Claude Code가 예기치 않게 종료되었습니다.
+Pounce cannot read what Claude Code writes. An update of either may help.	Claude Code의 출력을 읽을 수 없습니다. 둘 중 하나를 업데이트하면 해결될 수 있습니다.
+Claude Code no longer has this conversation.	이 대화는 더 이상 Claude Code에 없습니다.
+Claude Code could not reach Pounce.	Claude Code가 Pounce에 연결하지 못했습니다.
+Claude Code would have more here than the commands of Pounce ({tool}), so it was not used.	Claude Code가 Pounce 명령 외의 도구({tool})를 갖게 되므로 사용하지 않았습니다.
+Claude Code says: {said}	Claude Code 메시지: {said}
+Only the person at this Mac talks with the assistant	어시스턴트와는 이 Mac의 사용자만 대화할 수 있습니다
+Nobody is asked about that now	지금은 확인할 것이 없습니다
+The assistant is still working: stop it first	어시스턴트가 아직 작업 중입니다. 먼저 중지하세요
+This project does not have that conversation	이 프로젝트에는 그 대화가 없습니다
+There is nothing to send	보낼 내용이 없습니다
+A message has at most {0} letters	메시지는 최대 {0}자입니다
+Too much is selected: select less	선택한 항목이 너무 많습니다. 줄여 주세요
+Agree first to what goes to Claude	먼저 Claude에게 보내는 내용에 동의하세요
+The assistant did nothing there	어시스턴트가 거기서 한 일이 없습니다
+The assistant did that in another project. Open it to undo that	어시스턴트가 다른 프로젝트에서 한 작업입니다. 그 프로젝트를 열어 취소하세요
+There is nothing left of it to undo	취소할 것이 남아 있지 않습니다
+The assistant runs Claude Code, a program of another maker, once you have agreed to that; it connects to Claude. Get Claude Code opens code.claude.com in your browser.	동의하면 어시스턴트가 다른 제작사의 프로그램인 Claude Code를 실행하며, 이 프로그램이 Claude에 연결합니다. ‘Claude Code 받기’는 브라우저에서 code.claude.com을 엽니다.
+Assistant in the window	창의 어시스턴트
+Split at {at}	{at}에서 분할
+Split in {n} places	{n}곳 분할
+Removed {what}	{what} 삭제
+Removed {n} parts, {s} in all	{n}개 구간 삭제, 총 {s}
+Removed a pause of {s}	쉼 구간 {s} 삭제
+Removed {n} pauses, {s} in all	쉼 구간 {n}곳 삭제, 총 {s}
+Removed filler words, {s} in all	군말 삭제, 총 {s}
+Added {what}	{what} 추가
+Added {what} at {at}	{at}에 {what} 추가
+Imported {what}	{what} 가져옴
+Moved {what}	{what} 이동
+Moved {what} to {at}	{what} 이동: {at}
+Trimmed {what}	{what} 트림
+Changed {what}	{what} 변경
+{kind} “{name}”	{kind} ‘{name}’
+subtitle	자막
+{n} titles	타이틀 {n}개
+{n} subtitles	자막 {n}개
+{n} markers	마커 {n}개
+{n} transitions	트랜지션 {n}개
+{n} effects	효과 {n}개
+Only the person at this Mac changes a record of consent	동의 기록은 이 Mac의 사용자만 바꿀 수 있음
+This Mac cannot keep web pages from the network: HTML graphics and panels are not drawn	이 Mac에서는 웹 페이지를 네트워크에서 격리할 수 없음: HTML 그래픽과 패널을 그리지 않음
+{0} holds no template of a graphic	{0}에 그래픽 템플릿이 없음
+The template of a graphic is damaged	그래픽 템플릿이 손상됨
+The template of a graphic was changed: add it again	그래픽 템플릿이 변경됨: 다시 추가하십시오
+Write a 7.1.4 bed (ADM)…	7.1.4 베드 쓰기(ADM)…
+Write a 22.2 bed (ADM)…	22.2 베드 쓰기(ADM)…
+Import Dolby Vision metadata…	Dolby Vision 메타데이터 가져오기…
+Save Dolby Vision metadata…	Dolby Vision 메타데이터 저장…
+{name} uses media in other folders: link them?	{name}이(가) 다른 폴더의 미디어를 사용합니다. 연결할까요?
+The draft names files in these folders:	초안이 다음 폴더의 파일을 참조합니다:
+Link media	미디어 연결
+Leave offline	오프라인으로 두기
+The timeline has no Dolby Vision metadata	타임라인에 Dolby Vision 메타데이터가 없습니다
+JianYing or CapCut draft	젠잉·CapCut 초안
+stickers	스티커
+groups of clips	클립 그룹
+media outside of the folder of the draft: not looked for	초안 폴더 밖의 미디어: 찾지 않음
+{0} is a project of {1}: export the movie there, its captions as SRT, and import those	{0}은(는) {1} 프로젝트입니다: 해당 프로그램에서 동영상을 내보내고 자막은 SRT로 내보낸 뒤 가져오세요
+{0} is a document of Affinity: export it there as PSD (with its layers), PDF, SVG or TIFF, and import that	{0}은(는) Affinity 문서입니다: 해당 프로그램에서 PSD(레이어 포함), PDF, SVG 또는 TIFF로 내보낸 뒤 그 파일을 가져오세요
+The draft {0} is encrypted: export its captions (SRT) and the movie where it was made, and import those	초안 {0}이(가) 암호화되어 있습니다: 만든 프로그램에서 자막(SRT)과 동영상을 내보낸 뒤 가져오세요
+{0} is a draft: import it as a timeline	{0}은(는) 초안입니다: 타임라인으로 가져오세요
+The draft is damaged	초안이 손상되었습니다
+This is no draft of JianYing or CapCut	젠잉이나 CapCut 초안이 아닙니다
+The draft is too large	초안이 너무 큽니다
+{0} is no project of another program	{0}은(는) 다른 프로그램의 프로젝트가 아닙니다
+Only a timeline is linked to a project of another program	다른 프로그램의 프로젝트에는 타임라인만 연결됩니다
+{0} is no Dolby Vision metadata	{0}은(는) Dolby Vision 메타데이터가 아닙니다
+{0} is too large to be kept in the project	{0}이(가) 너무 커서 프로젝트에 보관할 수 없습니다
+Dolby Vision metadata are only handed on: making and trimming them needs Dolby's own tools	Dolby Vision 메타데이터는 그대로 전달만 합니다: 만들고 다듬으려면 Dolby의 도구가 필요합니다
+Dolby Vision metadata are brought or taken away, not both	Dolby Vision 메타데이터는 가져오거나 제거할 수만 있습니다
+{0} has no Dolby Vision metadata	{0}에 Dolby Vision 메타데이터가 없습니다
+Dolby Vision metadata are saved as an .xml file	Dolby Vision 메타데이터는 .xml 파일로 저장합니다
+The metadata count {0} frames a second, the timeline {1}	메타데이터는 초당 {0}프레임, 타임라인은 {1}입니다
+The metadata are of {0} frames, the timeline has {1}	메타데이터는 {0}프레임, 타임라인은 {1}프레임입니다
+Tapes are not recorded: render a master file, which carries the timecode	테이프에는 기록하지 않습니다: 타임코드가 담긴 마스터 파일을 렌더링하세요
+This console is not driven: desks that speak Mackie Control, HUI, MIDI or OSC are	이 콘솔은 지원하지 않습니다: Mackie Control, HUI, MIDI 또는 OSC를 쓰는 장치를 사용할 수 있습니다
+{0} is {1}, which is not decoded here: use a recording in ProRes or in the camera's log	{0}은(는) {1}이며 여기서 디코딩되지 않습니다: ProRes 또는 카메라의 Log 녹화를 사용하세요
+The sound of {0} is {1}, which is not decoded: make WAV or FLAC of it, and import that	{0}의 소리는 {1}이며 디코딩되지 않습니다: WAV 또는 FLAC으로 변환한 뒤 가져오세요
+The sound is {0}, which is not decoded: make WAV or FLAC of it, and import that	소리는 {0}이며 디코딩되지 않습니다: WAV 또는 FLAC으로 변환한 뒤 가져오세요
+Exported from	내보낸 프로젝트
+Dolby Vision metadata	Dolby Vision 메타데이터
+The decoder describes the recording wrongly ({0})	디코더가 녹화를 잘못 설명합니다({0})
+A layout is chosen for a file that is written	레이아웃은 쓸 파일에 대해 선택합니다
+{0} is no layout of loudspeakers: {1}	{0}은(는) 스피커 배치가 아닙니다: {1}
+Replay	다시 보기
+Show how it is done	방법 보기
+Step {n} of {all}	{all}단계 중 {n}단계
+Speed of the replay	다시 보기 속도
+Picture before, while held	누르는 동안 이전 화면
+Try it yourself	직접 해 보기
+Just watch	보기만 하기
+Back to your project as you left it	두고 온 그대로의 프로젝트로 돌아가기
+A copy of the project: nothing here is kept	프로젝트 사본: 여기서 한 것은 남지 않습니다
+The same for {n} more	나머지 {n}개도 똑같이
+The same way for {n} more	나머지 {n}개도 같은 방법으로
+{n} more changes	변경 {n}개 더
+Not done: {what}	실행되지 않음: {what}
+Undone later	나중에 취소됨
+Done outside of the project; it is not done again here	프로젝트 밖에서 수행됨. 여기서는 다시 하지 않습니다
+Only by command: it is there for programs.	명령으로만 가능: 프로그램용입니다.
+Only by command: it works on files or this Mac.	명령으로만 가능: 파일이나 이 Mac에 작용합니다.
+Only by command: there is no control for it.	명령으로만 가능: 화면에 해당 컨트롤이 없습니다.
+Look for “{name}” in the command palette.	명령 팔레트에서 “{name}”을(를) 찾아보세요.
+The history does not go back so far: this step cannot be shown	기록이 그만큼 남아 있지 않아 이 단계를 보여 줄 수 없습니다
+It was undone and something else done: this step cannot be shown	취소된 뒤 다른 작업으로 바뀌어 이 단계를 보여 줄 수 없습니다
+The history says otherwise now: this step cannot be shown	기록이 달라져 이 단계를 보여 줄 수 없습니다
+Nothing of this can be shown any more	더 이상 보여 줄 수 있는 것이 없습니다
+Getting the replay ready	다시 보기 준비 중
+That was all of it	여기까지입니다
+An agent asks you something	에이전트가 묻고 있습니다
+Not in a replay: leave it first	다시 보기 중에는 할 수 없습니다. 먼저 나가세요
+Your turn	이제 해 보세요
+That is it	맞습니다
+{what} is {now}, not yet {want}	{what}: 지금 {now}, 목표 {want}
+Something else changed: {what}. Undo takes it back	다른 것이 바뀌었습니다: {what}. 실행 취소로 되돌릴 수 있습니다
+Not quite the same yet	아직 조금 다릅니다
+Show me	보여 주기
+Step back	이전 단계
+Step forward	다음 단계
+Show where agents work	에이전트가 작업하는 곳 표시
+What agents change is marked where you see it	에이전트가 바꾸는 곳이 화면에 표시됩니다
+Replay what an agent did	에이전트가 한 작업 다시 보기
+Only of what an agent did since Pounce was started	Pounce를 시작한 뒤 에이전트가 한 작업만
+A replay is not saved	다시 보기는 저장되지 않습니다
+No agent has done anything in this project	이 프로젝트에서 에이전트가 한 일이 없습니다
+Your turn: {what}	이제 해 보세요: {what}
+Menu {menu}	메뉴 {menu}
+red	빨강
+green	초록
+blue	파랑
+overall	전체
+Watch how it was done	어떻게 했는지 보기
+As in Claude Code	Claude Code와 동일
+§chat.model	모델
+§chat.effort	사고 수준
+§chat.e_low	낮음
+§chat.e_medium	보통
+§chat.e_high	높음
+§chat.e_xhigh	매우 높음
+§chat.e_max	최고
+{name} cannot be used with your account. It is as before again.	이 계정에서는 {name}을(를) 사용할 수 없습니다. 이전 설정으로 되돌렸습니다.
+{name}, which Claude Code is set to, cannot be used with your account. Choose another model below.	Claude Code에 설정된 {name}은(는) 이 계정에서 사용할 수 없습니다. 아래에서 다른 모델을 선택하세요.
+Thinking	사고 수준
+Very high	매우 높음
+Highest	최고
+There is no such model	해당 모델이 없습니다
+Press {name}	“{name}” 누르기
+Press {key} ({name})	{key} 누르기({name})
+Choose {name} in the menu {menu}	메뉴 “{menu}”에서 “{name}” 선택
+Open the tab {name}	“{name}” 탭 열기
+Choose {name}	“{name}” 선택
+Click the clip {name}	클립 “{name}” 클릭
+Click the node {name}	노드 “{name}” 클릭
+Set {name} to {value}	“{name}” 값을 {value}(으)로 맞추기
+Change {name}	“{name}” 바꾸기
+Drag the {name} here	{name} 여기로 드래그
+Drag its edge until it fits	가장자리를 드래그해 크기 맞추기
+circle	원을
+rectangle	사각형을
+Shortcut	단축키
+Hold the number and drag sideways, or double-click it and type	숫자를 누른 채 좌우로 드래그하거나 더블 클릭해 입력
+Hold the dot in the middle and drag	가운데 점을 누른 채 드래그
+Hold the slider and drag	슬라이더를 누른 채 드래그
+Hold the fader and drag	페이더를 누른 채 드래그
+A mask: {name}	마스크 추가: {name}
+A mask for “{what}”: {name}	“{what}”에 마스크 추가: {name}
+Hold B to see it as it was before	B를 누르는 동안 원래 화면 보기
+Next	下一步	다음
+Back	上一步	이전
+You asked: {what}	요청한 내용: {what}
+This is what was done	한 일
+Watch it again	다시 보기
+Play by itself	자동 재생
+Colour is changed on this page	색은 이 페이지에서 조정합니다
+Sound is mixed on this page	소리는 이 페이지에서 조정합니다
+Films are cut on this page	편집은 이 페이지에서 합니다
+Photos are edited on this page	사진은 이 페이지에서 편집합니다
+Films are exported on this page	내보내기는 이 페이지에서 합니다
+Footage is brought in on this page	소스는 이 페이지에서 가져옵니다
+What comes next changes this clip alone	이제부터는 이 클립만 바뀝니다
+What comes next happens in this node	이제부터의 조정은 이 노드에 들어갑니다
+A node is one layer of changes. A new one keeps the mask apart from the rest	노드는 조정의 한 층입니다. 새로 더하면 나머지에 영향을 주지 않습니다
+It can be switched off at any time, and the picture is as it was	언제든 끌 수 있고, 그러면 화면이 원래대로 돌아옵니다
+All masks are in here	마스크는 모두 여기에 있습니다
+Bright and dark parts, each by itself	밝은 부분과 어두운 부분을 따로 조정
+Chooses a part of the picture by its colour	색으로 화면의 일부를 고릅니다
+Lets a mask go along with what moves	움직이는 것을 마스크가 따라가게 합니다
+First the shape of the mask	먼저 마스크의 모양을 고릅니다
+A circle comes onto the picture. Only what is inside of it will change	화면에 원이 나타납니다. 그 안쪽만 바뀝니다
+A rectangle comes onto the picture. Only what is inside of it will change	화면에 사각형이 나타납니다. 그 안쪽만 바뀝니다
+Press inside of it, hold, and let go where it belongs	안쪽을 누른 채 옮겨, 제자리에서 놓으세요
+It need not be exact: its edge is made soft next	정확하지 않아도 됩니다. 다음에 가장자리를 부드럽게 합니다
+The softer the edge, the less one sees where the change ends	가장자리가 부드러울수록 고친 자국이 덜 보입니다
+Only what is inside of the mask changes	마스크 안쪽만 바뀝니다
+Brighter or darker	더 밝게 또는 더 어둡게
+This would go to {host}, which Claude Code is set to use, and may be billed there. It is not your Claude plan.	내용이 Claude Code에 설정된 {host}(으)로 전송되며 그곳에서 청구될 수 있습니다. Claude 요금제가 아닙니다.
+Through {host}	{host} 경유
+Another project is open. The assistant works in {1}	다른 프로젝트가 열려 있습니다. 어시스턴트는 {1}에서 작업 중입니다
+Go back to an earlier state	이전 상태로 돌아가기
+The assistant does not operate the window	어시스턴트는 창을 조작하지 않습니다
+Write the next message	다음 메시지 작성
+§chat.queue	대기열에 추가
+Waiting messages	대기 중인 메시지
+Send now	지금 보내기
+§chat.change	편집
+§chat.sooner	위로
+§chat.unqueue	제거
+Stopped. Waiting messages are not sent	중지됨. 대기 중인 메시지를 보내지 않습니다
+Waiting messages are sent when this is solved	해결되면 대기 중인 메시지를 보냅니다
+Waiting messages were held while you were elsewhere	자리를 비운 동안 대기 중인 메시지를 보류했습니다
+§chat.go_on	계속
+Go on	계속
+{0} messages wait already	이미 메시지 {0}개가 대기 중입니다
+That message is no longer waiting	그 메시지는 더 이상 대기 중이 아닙니다
+A shape with corners comes onto the picture. Its points can be dragged	모서리가 있는 모양이 나타납니다. 점을 드래그할 수 있습니다
+A round outline comes onto the picture. Its points can be dragged	둥근 윤곽선이 나타납니다. 점을 드래그할 수 있습니다
+Strong on one side, and less and less towards the other	한쪽은 강하고 반대쪽으로 갈수록 약해집니다
+Pounce finds the people in the clip and follows them	Pounce가 클립 속 사람을 찾아 따라갑니다
+Pounce finds what stands out in the clip and follows it	Pounce가 클립에서 눈에 띄는 것을 찾아 따라갑니다
+Pounce finds the sky	Pounce가 하늘을 찾습니다
+By how near things are, guessed from the picture	화면에서 추정한 거리로 고릅니다
+Then click the person or thing that you mean	이어서 고를 사람이나 사물을 클릭합니다
+Adds to the mask what it has missed	빠진 부분을 마스크에 더합니다
+Takes out of the mask what does not belong to it	필요 없는 부분을 마스크에서 지웁니다
+The mask follows what is under it, to the end of the clip	마스크가 아래에 있는 것을 클립 끝까지 따라갑니다
+The mask follows what is under it, back to the beginning of the clip	마스크가 아래에 있는 것을 클립 처음까지 따라갑니다
+The mask follows what is under it, through the whole clip	마스크가 클립 전체에서 아래에 있는 것을 따라갑니다
+It works beside the other nodes	다른 노드와 나란히 작동합니다
+It lies over the other nodes	다른 노드 위에 겹칩니다
+It changes what lies outside of the mask before it	앞 마스크의 바깥쪽을 바꿉니다
+It works before the node that is chosen	선택한 노드 앞에서 작동합니다
+Undo brings it back	실행 취소하면 되돌아옵니다
+What comes after it moves up	뒤의 클립이 앞으로 당겨집니다
+A first balance of light and colour to go on from	밝기와 색을 먼저 자동으로 맞춥니다
+Looks that are ready to use are in here	바로 쓸 수 있는 룩이 여기에 있습니다
+Colours, each by itself	색마다 따로 조정
+Sharper, softer, less noise	선명하게, 부드럽게, 노이즈 줄이기
+The whole look at once	룩 전체를 한 번에 적용
+The eyedropper chooses the colour that you click	스포이트로 클릭한 색을 고릅니다
+A mask changes one part of the photo by itself	마스크는 사진의 일부만 바꿉니다
+Adds another part to the mask	마스크에 부분을 더합니다
+Takes a part out of the mask	마스크에서 부분을 뺍니다
+Leaves only where both are	겹치는 부분만 남깁니다
+Pounce finds it in the photo by itself	Pounce가 사진에서 알아서 찾습니다
+You paint the mask yourself	직접 마스크를 칠합니다
+What has the colour that you choose	고른 색을 가진 부분
+What is as bright as you choose	고른 밝기를 가진 부분
+Brightness and contrast are in here	밝기와 대비는 여기에 있습니다
+Colours are in here	색은 여기에 있습니다
+Sharpness and noise are in here	선명도와 노이즈는 여기에 있습니다
+Cropping and straightening are in here	자르기와 기울기 보정은 여기에 있습니다
+What disturbs is taken away in here	거슬리는 것은 여기에서 지웁니다
+Then paint over what is to go	이어서 지울 것 위를 칠합니다
+Finds people in the background and takes them away	배경의 사람을 찾아 지웁니다
+Finds dust on the sensor and takes it away	센서 먼지를 찾아 지웁니다
+Finds red eyes and mends them	적목을 찾아 고칩니다
+Light and colour to go on from	밝기와 색을 먼저 자동으로 맞춥니다
+Effects of the clip are added here	클립의 효과는 여기에서 더합니다
+What comes next happens there	다음 작업은 이 위치에서 합니다
+One clip becomes two	클립 하나가 둘이 됩니다
+Shorter or longer; no footage is lost	짧게 또는 길게 할 수 있고 소스는 사라지지 않습니다
+One picture goes over into the next	한 화면이 다음 화면으로 이어집니다
+At every cut at once	모든 편집점에 한 번에
+A mark to find the place again	다시 찾기 위한 표시
+Here it has this value; at another place it can have another one	여기서는 이 값, 다른 위치에서는 다른 값을 가질 수 있습니다
+Words on the picture	화면에 글자를 넣습니다
+What is said, as words on the picture	말하는 내용을 화면에 표시
+Pounce listens and writes the subtitles	Pounce가 듣고 자막을 씁니다
+Faster or slower	더 빠르게 또는 더 느리게
+Takes out the shaking of the camera	카메라의 흔들림을 없앱니다
+It waits in the queue until it is rendered	렌더링할 때까지 대기열에서 기다립니다
+How far bright and dark are apart	밝고 어두움의 차이
+How strong the colours are	색의 진하기
+Warmer or cooler	더 따뜻하게 또는 더 차갑게
+The brightest parts	가장 밝은 부분
+The dark parts	어두운 부분
+The dark parts, and their colour	어두운 부분과 그 색
+What is neither bright nor dark, and its colour	밝지도 어둡지도 않은 부분과 그 색
+The bright parts, and their colour	밝은 부분과 그 색
+Up is brighter, down is darker	위로 올리면 밝게, 내리면 어둡게
+The lower, the more one sees through it	낮을수록 투명해집니다
+Larger or smaller	더 크게 또는 더 작게
+Louder or quieter	더 크게 또는 더 작게
+Put the playhead at {time}	재생 헤드를 {time}에 놓기
+Type “{text}”	“{text}” 입력
+Drag the clip here	클립을 여기로 드래그
+Drag the edge of the clip here	클립 가장자리를 여기로 드래그
+Click here in the picture	화면의 여기를 클릭
+Paint along this line	이 선을 따라 칠하기
+Drag its points onto this line	점을 이 선 위로 드래그
+Double-click {name}	“{name}” 더블 클릭
+Click the mask {name}	마스크 “{name}” 클릭
+Press the diamond beside {name}	“{name}” 옆의 마름모 누르기
+Drag from here to there	여기서 저기까지 드래그
+Click the photo {name}	사진 “{name}” 클릭
+What comes next changes this photo	이제부터는 이 사진이 바뀝니다
+What comes after it follows, and no gap is left	뒤의 클립도 따라 움직여 빈틈이 남지 않습니다
+Every white point can be dragged	흰 점은 모두 드래그할 수 있습니다
+Take hold of it just inside of its edge, below the name	가장자리 바로 안쪽, 이름 아래를 잡으세요
+Take hold of the strip with the name, just inside of the edge	이름이 적힌 띠를 가장자리 바로 안쪽에서 잡으세요
+Take hold of it at its name	이름 부분을 잡으세요
+Only the result is shown: how to do this by hand is not taught yet	결과만 표시: 손으로 하는 방법은 아직 없습니다
+Yours can come out a little different	결과가 조금 다를 수 있습니다
+Click the track {name}	트랙 “{name}” 클릭
+The agent tried this, and it was refused	에이전트가 시도했지만 되지 않았습니다
+Allow speech recognition?	음성 인식을 허용하시겠습니까?
+Speech recognition is off for Pounce	Pounce에 대한 음성 인식이 꺼져 있습니다
+{l} is not on this Mac	이 Mac에 {l}이(가) 없습니다
+{who} wants to turn {what} into text, which needs speech recognition. The sound is processed only on this Mac.	{who}이(가) {what}을(를) 텍스트로 바꾸려 합니다. 음성 인식 권한이 필요합니다. 소리는 이 Mac에서만 처리됩니다.
+Turning {what} into text needs speech recognition. The sound is processed only on this Mac.	{what}을(를) 텍스트로 바꾸려면 음성 인식 권한이 필요합니다. 소리는 이 Mac에서만 처리됩니다.
+After Allow, macOS asks once more.	‘허용’을 누르면 macOS가 한 번 더 묻습니다.
+It was refused before. Switch Pounce on in System Settings › Privacy & Security › Speech Recognition.	이전에 거부되었습니다. 시스템 설정 › 개인정보 보호 및 보안 › 음성 인식에서 Pounce를 켜십시오.
+Whoever manages this Mac, or Screen Time, forbids it.	이 Mac의 관리자 또는 스크린 타임이 금지하고 있습니다.
+{who} wants to turn {what} into text in {l}, which is not installed on this Mac.	{who}이(가) {what}을(를) {l}(으)로 텍스트로 바꾸려 하지만, 이 언어가 이 Mac에 설치되어 있지 않습니다.
+Turning {what} into text in {l} needs that language, which is not installed on this Mac.	{what}을(를) {l}(으)로 텍스트로 바꾸려면 이 언어가 필요하지만, 이 Mac에 설치되어 있지 않습니다.
+Open System Settings › Keyboard › Dictation, switch Dictation on, click Edit beside Languages and choose {l}. macOS then downloads it.	시스템 설정 › 키보드 › 받아쓰기를 열어 받아쓰기를 켜고, ‘언어’ 옆의 ‘편집’을 클릭한 다음 {l}을(를) 선택하십시오. macOS가 다운로드합니다.
+Installed, and could be used instead: {list}.	설치되어 대신 쓸 수 있는 언어: {list}.
+“{name}”	‘{name}’
+{n} recordings	녹음 {n}개
+Open System Settings	시스템 설정 열기
+use speech recognition	음성 인식 사용
+Nobody speaks in {what}	{what}에 말소리가 없습니다
+Somebody speaks in {what}, but nothing was understood in {l}: choose another language	{what}에 말소리가 있지만 {l}(으)로는 알아듣지 못했습니다. 다른 언어를 선택하십시오
+The person is being asked	사용자에게 묻고 있습니다
+Tell them what it is for, go on with something else, and repeat the same call: it finds their answer.	용도를 알리고 다른 작업을 계속한 다음 같은 호출을 반복하십시오. 답을 받게 됩니다.
+This is not what the project says it is: it stays where it is	프로젝트에 적힌 내용과 다르므로 원래 위치에 둡니다
+This is a link to another file: it stays where it is	다른 파일을 가리키는 링크이므로 원래 위치에 둡니다

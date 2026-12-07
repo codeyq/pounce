@@ -44,14 +44,21 @@ impl SourceFile {
                 .iter()
                 .map(|n| path.join(n))
                 .find(|f| f.is_file())
-                .with_context(|| format!("{} is a folder without Info.fcpxml or {CONTENT}", path.display()))?;
+                .or_else(|| crate::jianying::document(path))
+                .with_context(|| format!("{} is a folder without Info.fcpxml or {CONTENT}, and no draft", path.display()))?;
         }
+        let draft = crate::jianying::document(&file).is_some();
         let size = std::fs::metadata(&file).with_context(|| format!("cannot read {}", file.display()))?.len();
-        ensure!(size <= MAX_FILE, "{} has {size} bytes; documents of up to {MAX_FILE} bytes are read", file.display());
-        let bytes = pn_base::bounded::read(&file, MAX_FILE as u64).with_context(|| format!("cannot read {}", file.display()))?;
+        let most = if draft { crate::jianying::MAX_BYTES } else { MAX_FILE };
+        ensure!(size <= most, "{} has {size} bytes; documents of up to {most} bytes are read", file.display());
+        let bytes = pn_base::bounded::read(&file, most).with_context(|| format!("cannot read {}", file.display()))?;
+        if draft && !crate::jianying::plain(&bytes) {
+            let name = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+            return Err(crate::jianying::encrypted(file_name(&name.to_string_lossy())));
+        }
         Ok(SourceFile {
             bytes,
-            kind: file_ext(&file.to_string_lossy()),
+            kind: if draft { "jianying".into() } else { file_ext(&file.to_string_lossy()) },
             base_dir: file.parent().map(Path::to_path_buf).unwrap_or_default(),
         })
     }

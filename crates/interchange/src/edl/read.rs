@@ -90,6 +90,7 @@ pub(crate) fn read(bytes: &[u8], imp: &mut Import) -> Result<()> {
     if !imp.opts.name.is_empty() {
         d.seq.name = imp.opts.name.clone();
     }
+    d.seq.notes = doc.notes.join("\n");
     // the timeline starts on the hour before the first event, unless the list says where
     let first = edits.iter().map(|e| e.rec.0).min().unwrap_or(0);
     let hour = parse_label(rate, "01:00:00:00", drop).unwrap_or(1).max(1);
@@ -140,6 +141,8 @@ pub(super) struct Doc {
     drop: bool,
     /// Drop frame timecodes are marked with ';', so ':' means non-drop whatever the mode says.
     pub marked: bool,
+    /// What is said in plain words before its first event.
+    notes: Vec<String>,
     pub events: Vec<Event>,
 }
 impl Doc {
@@ -151,7 +154,7 @@ pub(super) fn is_drop(e: &Event, i: usize, marked: bool) -> bool {
     if marked { e.tc[i].contains([';', ',']) } else { e.drop }
 }
 pub(super) fn parse(text: &str, imp: &mut Import) -> Result<Doc> {
-    let mut doc = Doc { title: "EDL".into(), drop: false, marked: false, events: vec![] };
+    let mut doc = Doc { title: "EDL".into(), drop: false, marked: false, notes: vec![], events: vec![] };
     let mut drop = false;
     let mut first_fcm = true;
     let mut long_reels: HashMap<String, String> = HashMap::new();
@@ -191,7 +194,7 @@ pub(super) fn parse(text: &str, imp: &mut Import) -> Result<Doc> {
                 long_reels.insert(reel.to_string(), name.to_string());
             }
         } else if let Some(c) = line.strip_prefix('*') {
-            comment(c.trim(), i + 1, &mut doc.events, imp);
+            comment(c.trim(), i + 1, &mut doc, imp);
         } else if upper.starts_with("EFFECTS NAME IS") {
             if let Some(e) = doc.events.last_mut() {
                 e.comments.push(("EFFECT NAME".into(), line["EFFECTS NAME IS".len()..].trim().into()));
@@ -296,7 +299,11 @@ fn motion(rest: &str) -> Option<(f64, u32)> {
     let v: f64 = s.parse().ok().filter(|v: &f64| v.is_finite() && v.abs() < 1e6)?;
     Some((v, s.split('.').nth(1).map_or(0, str::len) as u32))
 }
-fn comment(c: &str, line: usize, events: &mut [Event], imp: &mut Import) {
+/// What stands behind a `*`. Words that lists have for something say that; all others are somebody's, and the note of the clip, or of the timeline before its first event.
+fn comment(c: &str, line: usize, doc: &mut Doc, imp: &mut Import) {
+    if c.is_empty() {
+        return;
+    }
     let upper = c.to_ascii_uppercase();
     let keys = [
         "FROM CLIP NAME",
@@ -320,16 +327,15 @@ fn comment(c: &str, line: usize, events: &mut [Event], imp: &mut Import) {
         "ASC_SAT",
         "FREEZE FRAME",
     ];
-    let Some(key) = keys.iter().find(|k| upper.starts_with(**k) && !upper[k.len()..].starts_with(|c: char| c.is_alphanumeric())) else {
-        imp.notes.dropped("comments without a known meaning", format!("line {line}: {c}"));
-        return;
+    let (key, value) = match keys.iter().find(|k| upper.starts_with(**k) && !upper[k.len()..].starts_with(|c: char| c.is_alphanumeric())) {
+        Some(k) => (*k, c[k.len()..].trim_start_matches([' ', ':']).trim()),
+        None => ("COMMENT", c),
     };
-    let value = c[key.len()..].trim_start_matches([' ', ':']).trim().to_string();
-    let Some(e) = events.last_mut() else {
-        imp.notes.dropped("comments before the first event", format!("line {line}: {c}"));
-        return;
-    };
-    e.comments.push((key.to_string(), value));
+    match doc.events.last_mut() {
+        Some(e) => e.comments.push((key.to_string(), value.to_string())),
+        None if key == "COMMENT" => doc.notes.push(value.to_string()),
+        None => imp.notes.dropped("comments before the first event", format!("line {line}: {c}")),
+    }
 }
 
 // ---- meaning

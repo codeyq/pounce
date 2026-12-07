@@ -119,6 +119,8 @@ pub const WORDS: &[&str] = &[
     "fill_stops", "renamed", "why", "album", "reason", "page", "code", "matrix", "pick", "over", "character", "store_provider", "store_title",
     // who made a photo and whose it is, and the name in the content credentials of a movie
     "artist", "copyright", "credentials_name",
+    // what somebody agreed to whose voice is used (`Consent::purpose`, "for" in the file)
+    "purpose", "for",
 ];
 /// Parts of a project that hold words alone, whatever they are called; what a window keeps for itself; and states that were let in when they were made.
 const APART: &[&str] = &["meta", "fields", "vars", "ui", "snapshots", "luts", "transcript"];

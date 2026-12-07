@@ -23,6 +23,8 @@ const NAMES: &[&str] = &[
     "within", "sharpen", "watermark_position", "watermark",
     // a network by its id and the checksum of its numbers
     "networks", "sha256",
+    // a record of consent: the day, the voice by the id of its package, who wrote it down
+    "when", "voice", "written_by",
     // trees of their own, in which every text is looked at by how it looks
     "recipes", "made", "def",
     // functions, and what is never in a file of a project

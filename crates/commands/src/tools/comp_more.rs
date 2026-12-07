@@ -27,6 +27,8 @@ pub(super) fn script(name: &str) -> Result<String> {
     if let Err(e) = code::parse(&text) {
         bail!("{}: {e}", path.display())
     }
+    // (what is made of a node of the library is also of the agents who made it)
+    crate::makers::library_used("Nodes", text.as_bytes());
     Ok(text)
 }
 fn words() -> Value {
@@ -81,6 +83,7 @@ pub(super) fn read(app: &App, a: &Args) -> Result<Out> {
             ensure!(a.bool("overwrite") == Some(true) || !path.exists(), "the library has a node '{name}'; overwrite=true replaces it");
             std::fs::create_dir_all(scripts())?;
             write_own(&path, text.as_bytes(), Taken::said(a.bool("overwrite") == Some(true)))?;
+            crate::makers::library_kept("Nodes", text.as_bytes(), &[]);
             Ok(json!({"script": name, "path": path}).into())
         }
         "cache" => {

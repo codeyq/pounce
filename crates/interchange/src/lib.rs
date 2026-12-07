@@ -21,6 +21,7 @@ mod exact;
 mod fcpxml;
 mod format;
 mod ids;
+mod jianying;
 mod labels;
 #[cfg(test)]
 mod matrix;
@@ -103,6 +104,8 @@ pub struct ImportReport {
     pub tracks: Vec<Id>,
     /// Markers created.
     pub markers: usize,
+    /// Folders in which a draft says that its media lie and that were not looked into: they are outside of its own, and nobody named them (`search_roots`).
+    pub outside: Vec<String>,
     pub warnings: Vec<Warning>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -132,9 +135,17 @@ pub struct ExportOptions {
     pub language: String,
 }
 
+/// The document of a draft of JianYing or CapCut: a file that is called as it is, or the one in a folder.
+pub fn draft_in(path: &Path) -> Option<PathBuf> {
+    jianying::document(path)
+}
 /// The cells of a table (CSV, TSV and other separators), its names first.
 pub fn cells(bytes: &[u8]) -> Result<Vec<Vec<String>>> {
-    table::cells(bytes)
+    cells_as(bytes, None)
+}
+/// The same of a table in an encoding that somebody said.
+pub fn cells_as(bytes: &[u8], stated: Option<Encoding>) -> Result<Vec<Vec<String>>> {
+    table::cells(bytes, stated)
 }
 /// The text of a document in whatever encoding it is.
 pub fn decode(bytes: &[u8]) -> Result<String> {
@@ -175,6 +186,15 @@ fn read(p: &mut Project, bytes: &[u8], format: Format, opts: &ImportOptions) -> 
         Format::Fcpxml => fcpxml::read(bytes, &mut imp)?,
         Format::ClipCsv => table::read_clips(bytes, &mut imp)?,
         Format::Ale => return table::read_ale(p, bytes, imp),
+        Format::Jianying => {
+            // what it does not find by its place is looked for in its own folder by name
+            let roots = opts.base_dir.iter().chain(&opts.search_roots).cloned().collect();
+            let own = ImportOptions { search_roots: roots, ..opts.clone() };
+            let mut imp = Import::new(p, &own);
+            imp.places = jianying::Places::new(opts.base_dir.as_deref(), &opts.search_roots);
+            jianying::read(bytes, &mut imp)?;
+            return imp.finish(p);
+        }
         Format::MarkerEdl | Format::MarkerCsv => {
             let (id, mut report) = target(p, &imp)?;
             let s = p.seq(id).context("no timeline")?.clone();

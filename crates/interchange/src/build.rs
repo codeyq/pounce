@@ -67,6 +67,8 @@ pub(crate) struct Import<'a> {
     /// How media of the project count their frames, by the names and reels that a document may call them; None where several of that name count otherwise.
     pub counts: HashMap<String, Option<FrameRate>>,
     pub size: (u32, u32),
+    /// Where the media of a draft may be looked for.
+    pub places: crate::jianying::Places,
 }
 /// A name as documents of other applications write it.
 pub(crate) fn called(s: &str) -> String {
@@ -85,7 +87,7 @@ impl<'a> Import<'a> {
             }
         }
         let chosen = p.default_chosen || opts.rate.is_some();
-        Import { opts, notes: Notes::default(), sources: Sources::default(), drafts: vec![], rate, chosen, counts, size: (p.default_w, p.default_h) }
+        Import { opts, notes: Notes::default(), sources: Sources::default(), drafts: vec![], rate, chosen, counts, size: (p.default_w, p.default_h), places: Default::default() }
     }
     pub fn source(&mut self, s: Source) -> Id {
         self.sources.add(s)
@@ -128,6 +130,10 @@ impl<'a> Import<'a> {
             p.add_sequence(exactly(seq));
         }
         (report.media_created, report.unresolved) = (res.created, res.unresolved);
+        if self.places.files > 0 {
+            self.notes.add_many(crate::Outcome::Assumed, "media outside of the folder of the draft: not looked for", self.places.files, self.places.outside.first().map_or("", String::as_str));
+            report.outside = self.places.outside.into_iter().collect();
+        }
         report.warnings = self.notes.into_vec();
         Ok(report)
     }

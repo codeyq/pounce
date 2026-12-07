@@ -525,6 +525,7 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let key = a.need("preset")?;
             let o = lib::shelf().own(key).cloned().with_context(|| format!("there is no preset {key}"))?;
             ensure!(o.kind == "transition", "{key} is a preset of a {}", o.kind);
+            super::library::used(&o);
             let list = edits(app, &seq, a, true)?;
             let mut wish = Wish::of(a, rate)?;
             wish.kind = Some(o.base.clone());
@@ -631,7 +632,9 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             let (one, two) = if sound(&seq, e0) { ("sound", "pictures") } else { ("pictures", "sound") };
             ensure!(other.is_none(), "{from} is a transition of {one} and does not fit {}, which is {two}", name(*other.unwrap_or(&e0)));
             app.mutate(a, "Transition", |p| {
+                let by = seq.clip(e0.0).map(|c| c.by_ai.clone()).unwrap_or_default();
                 for e in &list {
+                    pn_model::copies::onto(&by, e.0);
                     told.put(p, sid, *e, t0.clone(), how)?
                 }
                 Ok(std::mem::take(&mut told))
@@ -666,7 +669,7 @@ fn default(a: &Args, r: FrameRate) -> Result<Out> {
     // what it was, so that it can be put back: a preference has no undo step
     let was = Value::Object(Wish::kept(sound));
     if a.bool("reset") == Some(true) {
-        lib::edit(|s| {
+        super::library::edit(|s| {
             s.transitions.remove(key);
             Ok(())
         })?;
@@ -697,7 +700,7 @@ fn default(a: &Args, r: FrameRate) -> Result<Out> {
             }
             m.insert("values".into(), Value::Object(w.values.clone()));
         }
-        lib::edit(|s| {
+        super::library::edit(|s| {
             s.transitions.insert(key.into(), m);
             Ok(())
         })?;

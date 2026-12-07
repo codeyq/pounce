@@ -41,7 +41,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, v: &str, ids: &[Id]) -> bool {
             }
         }
         "object.copy" => {
-            let payload = json!({"pounce": "strip", "values": first.audio.to_view(schemas::track_audio(), None)});
+            let payload = json!({"pounce": "strip", "of": "bus", "values": first.audio.to_view(schemas::track_audio(), None)});
             ui.plat.set_clipboard_text(&payload.to_string());
             s.app.set_clipboard(payload);
         }

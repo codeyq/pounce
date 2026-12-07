@@ -70,6 +70,7 @@ pub(crate) fn after_cut(t: &Transition) -> Time {
 pub(crate) fn fresh_grade(p: &mut Project, g: &Grade) -> Grade {
     let mut g = g.clone();
     let map: HashMap<Id, Id> = g.nodes.iter().map(|n| (n.id, p.new_id())).collect();
+    map.iter().for_each(|(a, b)| crate::copies::of(*a, *b));
     g.map_ids(|id: Id| map.get(&id).copied().unwrap_or(0));
     for n in &mut g.nodes {
         n.windows.iter_mut().for_each(|w| w.id = p.new_id());
@@ -77,8 +78,9 @@ pub(crate) fn fresh_grade(p: &mut Project, g: &Grade) -> Grade {
     g
 }
 /// A copy of an effect: an id of its own, its outlines too.
-pub(crate) fn fresh_fx(p: &mut Project, e: &mut Effect) {
-    e.id = p.new_id();
+pub fn fresh_fx(p: &mut Project, e: &mut Effect) {
+    let was = std::mem::replace(&mut e.id, p.new_id());
+    crate::copies::of(was, e.id);
     e.masks.iter_mut().for_each(|m| Arc::make_mut(m).id = p.new_id());
 }
 /// New ids for a copied clip and everything inside it. The link is left to the caller.

@@ -45,7 +45,7 @@ fn server(app: &App, c: &Ctx) -> Value {
         Some(_) => "refused",
     }, "settings");
     let choices = |id: &str| schemas::job().def(id).map_or(&[][..], |d| d.choices);
-    json!({
+    let mut o = json!({
         "name": "Pounce", "version": env!("CARGO_PKG_VERSION"), "commit": app.commit.get().copied().unwrap_or(""),
         "protocols": PROTOCOLS, "window": app.ui.read().is_some(),
         "rights": may, "may": crate::scopes::of(app, client), "rights_mean": "replace: files that this session did not make (never: recordings, other projects and their media); move: files of the person are moved, renamed or removed; take_over: a project that another process has open; eject: disks; unlock: the lock of a project is taken off; place: new files go into a folder that is neither that of the project nor the temporary one nor among those that the person has given (may.writes_into); record: the microphone (in the window the person answers once for each program, until Pounce quits; agent_rights=allow does not give it); settings: those marked consent in prefs. A session without a window gets rights by its start (pounce mcp --allow ...) or by the setting agent_rights",
@@ -53,7 +53,15 @@ fn server(app: &App, c: &Ctx) -> Value {
             "tools": tools::there().count(), "undo": true, "dry_run": true, "expect_rev": true, "batch": BATCH_MOST, "jobs": true, "pictures": true,
             "interface": app.ui.read().is_some(), "video_codecs": choices("codec"), "audio_codecs": choices("audio"), "image_formats": choices("image_format"),
         }
-    })
+    });
+    // who it is here: a name that Pounce gives (a panel's) is not taken by a program, and it is told so
+    if let Some(n) = client {
+        o["agent"] = json!(n);
+        if let Some(w) = crate::doors::renamed(n) {
+            o["renamed"] = json!(w)
+        }
+    }
+    o
 }
 fn info(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     Ok(match a.str("topic").unwrap_or("overview") {
@@ -62,7 +70,7 @@ fn info(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "workflow" => json!({"workflow": ["1 media_import(paths) then media_get / color_manage(op=cameras) to see what was detected", "2 choose the transform per camera: color_manage(op=rule_set, match=<space>, mode=managed | lut, lut=<file or builtin>)", "look at a clip before placing it: frame_get(op=media, ids, at=<seconds of the media>); media_get gives its length; place takes in/out of the media or duration, the exact length on the timeline", "3 timeline(op=create) and place(source|sources, mode); ripples never cut what lies on other tracks, ripple_tracks chooses who follows, ripple.stayed names who did not", "4 timeline_get, edit, trim, transition, title, subtitle", "5 frame_get(contact_sheet) and scope_read to judge; grade(op=auto|match), param_set(node:<clip>/1, {...}), grade(op=set_curve), lut(op=look)", "6 audio: param_set(clip/track volume...), fx; music under speech ducks with param_set(track:A2, {duck_on: true, duck_source: \"A1\", duck_amount: 12}); audio_process(op=normalize, target=master) reports what was reached", "7 render(op=presets), then render(op=add, path, preset): without a preset the timeline's size and rate and the mix as it is; delivery in the answer says size, rate, codec and loudness; then job(op=wait)", "Cuts by rule, with reasons (command_run): assemble (montage to music, rough cut from speech, highlights; dry_run first), assemble op=judge and qc measure any cut; media_search finds footage by words; variant makes 9:16, 1:1 or shorter versions that follow; recipe runs whole workflows; privacy covers faces", "Several agents: collab (leases, what others changed), batch(expect_rev, rebase=true), history(op=undo, actor)", "Short of context: timeline_get(format=summary), project_get(format=compact), max_tokens on reading tools, frame_get(op=clip, max_tokens)", "Always verify with frame_get / scope_read; everything is undoable (history)."]}),
         "fonts" => super::spelling::info(app),
         "time" => json!({"accepted": ["4.5 or \"4.5s\" seconds", "\"120f\" frames", "\"00:00:04:12\" timecode", "\"playhead\", \"start\", \"end\", \"in\", \"out\"", "\"marker:name\"", "\"clip:12.start|mid|end\"", "\"+12f\" / \"-1s\" relative to the playhead"], "sources": "in and out of a source are times of the media: \"60f\" counts its own frames", "ticks": "raw values (timeline_get format=full, media_get fields=streams) are ticks: 705600000 per second"}),
-        "media_extensions" => json!({"decoders": pn_media::decoders(), "raw_photographs": {"NIKON Z f": pn_media::develops("NIKON Z f"), "ILCE-7RM5": pn_media::develops("ILCE-7RM5")}, "notes": "A codec without a decoder: install a media extension that brings one, or Apple's Pro Video Formats, and start Pounce again. A file that Pounce does not read itself is given to the readers of the system, those of media extensions among them: meta.reader of media_get says which one read it."}),
+        "media_extensions" => json!({"decoders": pn_media::decoders(), "camera_raw": pn_media::adapters::list().iter().map(|(s, by)| json!({"format": s.name, "codec": s.id, "extensions": s.exts, "decoder": by, "instead": s.instead})).collect::<Vec<_>>(), "raw_photographs": {"NIKON Z f": pn_media::develops("NIKON Z f"), "ILCE-7RM5": pn_media::develops("ILCE-7RM5")}, "notes": "A codec without a decoder: install a media extension that brings one, or Apple's Pro Video Formats, and start Pounce again. A file that Pounce does not read itself is given to the readers of the system, those of media extensions among them: meta.reader of media_get says which one read it."}),
         "selectors" => json!({"terms": crate::args::SELECTORS, "combine": "' and ' binds closer than ' or '; 'not ' stands in front of one term; first, last and current choose from what the other terms of their group leave"}),
         "diagnostics" => super::diagnostics::list(app),
         "display" => display(app)?,

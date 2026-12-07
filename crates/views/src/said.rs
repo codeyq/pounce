@@ -341,6 +341,11 @@ const EVIDENCE: &[Line] = &[
     ("DJI ColorGammaSxS={}", "", "大疆 ColorGammaSxS={0}"),
     ("DJI dbcm={} ({})", "", "大疆 dbcm={0}（{1}）"),
     (
+        "a Pocket 4 has no D-Log2; if this is of a Pocket 4P, set the input to D-Log2",
+        "",
+        "Pocket 4 没有 D-Log2；如果是 Pocket 4P 拍的，请把输入设为 D-Log2",
+    ),
+    (
         "{} with BT.2020 matrix and unspecified transfer: Apple Log (the log extension is missing)",
         "",
         "{0}，BT.2020 矩阵且没有传递函数：Apple Log（缺少 Log 扩展）",

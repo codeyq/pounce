@@ -34,7 +34,7 @@ pub fn given() -> Vec<PathBuf> {
     };
     AT.get_or_init(find).clone()
 }
-/// May devices of the person at this Mac (MIDI, HID) be opened here? Not by what Cargo starts and not where `POUNCE_DEVICES` says none: tests, examples and
+/// May devices of the person at this Mac (MIDI, HID, microphones, cameras, the screen) be opened here? Not by what Cargo starts and not where `POUNCE_DEVICES` says none: tests, examples and
 /// what agents try. It is asked where a listener begins, so that nothing which is switched on afterwards gets round it.
 pub fn devices() -> bool {
     static MAY: OnceLock<bool> = OnceLock::new();

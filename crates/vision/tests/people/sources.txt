@@ -3,3 +3,13 @@ Photographs of people for the tests of masks. Each is public domain, made smalle
 cupola_two.jpg: NASA, image iss074e0604606, https://images-assets.nasa.gov/image/iss074e0604606/iss074e0604606~orig.jpg (works of NASA are not subject to copyright in the United States)
 
 cupola_alneyadi.jpg: NASA, image iss069e010671, https://images-assets.nasa.gov/image/iss069e010671/iss069e010671~orig.jpg (works of NASA are not subject to copyright in the United States)
+
+neck.jpg: NASA, a part of image iss074e0604606, https://images-assets.nasa.gov/image/iss074e0604606/iss074e0604606~orig.jpg (works of NASA are not subject to copyright in the United States)
+
+suit.jpg: NASA, image jsc2026e000701_alt, https://images-assets.nasa.gov/image/jsc2026e000701_alt/jsc2026e000701_alt~orig.jpg (works of NASA are not subject to copyright in the United States)
+
+side_by_side.jpg: NASA, a part of image NHQ202305180016, https://images-assets.nasa.gov/image/NHQ202305180016/NHQ202305180016~orig.jpg (works of NASA are not subject to copyright in the United States)
+
+bald.jpg: NASA, a part of image NHQ202305180017, https://images-assets.nasa.gov/image/NHQ202305180017/NHQ202305180017~orig.jpg (works of NASA are not subject to copyright in the United States)
+
+jaw.jpg: NASA, a part of image jsc2026e035015_alt, https://images-assets.nasa.gov/image/jsc2026e035015_alt/jsc2026e035015_alt~orig.jpg (works of NASA are not subject to copyright in the United States)

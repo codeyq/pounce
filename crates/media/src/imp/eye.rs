@@ -103,15 +103,15 @@ pub fn displays() -> Vec<Seen> {
             .collect()
     }
 }
-/// Whether the screen may be recorded; asks nobody.
+/// Whether the screen may be recorded; asks nobody. (Not by what Cargo starts, nor a camera: `person::devices`.)
 pub fn may_see_screen() -> bool {
     // SAFETY: no arguments.
-    unsafe { CGPreflightScreenCaptureAccess() }
+    pn_base::person::devices() && unsafe { CGPreflightScreenCaptureAccess() }
 }
 /// Asks the person (a dialogue of macOS).
 pub fn ask_for_screen() -> bool {
     // SAFETY: no arguments.
-    unsafe { CGRequestScreenCaptureAccess() }
+    pn_base::person::devices() && unsafe { CGRequestScreenCaptureAccess() }
 }
 fn content() -> Result<Retained<AnyObject>> {
     let c = kit(c"SCShareableContent")?;
@@ -173,6 +173,9 @@ fn media(kind: &str) -> CFRetained<CFString> {
 }
 /// Cameras that are connected.
 pub fn cameras() -> Vec<Seen> {
+    if !pn_base::person::devices() {
+        return vec![];
+    }
     let Ok(c) = av(c"AVCaptureDevice") else { return vec![] };
     let m = media("vide");
     autoreleasepool(|_| {
@@ -232,6 +235,9 @@ unsafe fn formats(d: Obj) -> Vec<Format> {
 }
 /// What macOS says of a camera; asks nobody.
 pub fn camera_permission() -> Permission {
+    if !pn_base::person::devices() {
+        return Permission::NotTheApp;
+    }
     let Ok(c) = av(c"AVCaptureDevice") else { return Permission::NotTheApp };
     let m = media("vide");
     let o: &AnyObject = m.as_ref();
@@ -549,3 +555,13 @@ const _: fn() = || {
     // (the class is what the messages expect)
     let _ = <Eye as ClassType>::class;
 };
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A test is given neither the screen nor a camera of the person at this Mac, whatever whoever started it was allowed (`screen`, `windows`, `camera_as` and
+    /// `ask_for_camera` ask these first: they are not called here, not even to see them refuse).
+    #[test]
+    fn a_test_has_no_camera_and_no_screen() {
+        assert!(!pn_base::person::devices() && !may_see_screen() && cameras().is_empty() && camera_permission() == Permission::NotTheApp);
+    }
+}

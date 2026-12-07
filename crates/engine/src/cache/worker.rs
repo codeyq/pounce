@@ -418,7 +418,7 @@ impl Cache {
         // frames that have to wait until their files have rested come again
         let mut todo: std::collections::VecDeque<(i64, u32)> = frames.clone().map(|f| (f, 0)).collect();
         let mut names = std::collections::HashMap::new();
-        let (mut done, mut going) = (0, true);
+        let (mut done, mut going, mut mine) = (0, true, vec![]);
         while !press.is_empty() || (going && !todo.is_empty()) {
             going &= keep_going() && !self.quit.load(Acquire);
             let next = if going { todo.pop_front() } else { None };
@@ -431,13 +431,13 @@ impl Cache {
             });
             for (f, r) in results {
                 done += 1;
+                if r.is_ok()
+                    && let Ok(i) = Plan::build(&p, seq, seq.rate.from_frame(f), &o).identity()
+                {
+                    mine.push(self.on_disk(i.key))
+                }
                 match r {
-                    Ok(true) => {
-                        m.made += 1;
-                        if let Ok(i) = Plan::build(&p, seq, seq.rate.from_frame(f), &o).identity() {
-                            store.own(&p.uuid, &p.name, &[self.on_disk(i.key)])
-                        }
-                    }
+                    Ok(true) => m.made += 1,
                     Ok(false) => m.had += 1,
                     Err(NotMade::Later) if names.get(&f).is_none_or(|t| *t < 40) => {
                         let t = names.get(&f).copied().unwrap_or(0) + 1;
@@ -467,6 +467,8 @@ impl Cache {
             }
         }
         drop(press);
+        // (those that were there too: the one who works in the background may not have said yet whose they are)
+        store.own_all(&p.uuid, &p.name, &mine);
         self.touched.fetch_add(1, Relaxed);
         self.changed();
         self.wake();
@@ -683,7 +685,8 @@ mod tests {
         let told = spy.all.lock().clone();
         assert!(told.iter().all(|x| x.0 == Priority::Background));
         let (mut last, mut streams) = (HashMap::new(), vec![]);
-        for (_, s, next, ..) in &told {
+        // (but for those that end: the clip is over)
+        for (_, s, next, ..) in told.iter().filter(|x| x.3 != 0) {
             if !streams.contains(s) {
                 streams.push(*s)
             }

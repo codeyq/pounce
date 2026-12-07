@@ -1,6 +1,6 @@
 //! A recogniser that has read the answers: for tests and demonstrations.
 use crate::Language;
-use crate::recognise::{Ctl, Heard, Recogniser, Request, State};
+use crate::recognise::{Access, Ctl, Heard, Recogniser, Request, State};
 use pn_base::*;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -77,6 +77,14 @@ impl Recogniser for Script {
         }
         let inside = |h: &&Heard| (a..b).contains(&((h.start + h.end) / 2.0));
         Ok(self.said.get(&r.language.id).into_iter().flatten().filter(inside).cloned().collect())
+    }
+    fn access(&self) -> Access {
+        match self.state {
+            State::NotAsked => Access::NotAsked,
+            State::Refused => Access::Refused,
+            State::Restricted => Access::Restricted,
+            _ => Access::Allowed,
+        }
     }
 }
 /// Something like a voice at the given times: harmonics of 140 Hz with formants and syllables, over a little noise.

@@ -42,22 +42,9 @@ pub struct ImportReport {
 }
 pub(crate) fn importable(p: &Path) -> bool {
     let e = file_ext(&p.to_string_lossy());
-    (VIDEO_EXT.contains(&e.as_str()) && e != "lrf") || AUDIO_EXT.contains(&e.as_str()) || IMAGE_EXT.contains(&e.as_str()) || e == "json" && pn_media::is_lottie(p)
+    (VIDEO_EXT.contains(&e.as_str()) && e != "lrf") || AUDIO_EXT.contains(&e.as_str()) || IMAGE_EXT.contains(&e.as_str()) || e == "json" && pn_media::is_lottie(p) || pn_media::adapters::takes(p)
 }
-/// What nothing but the program reads that wrote it, and what to bring instead of it.
-pub fn way_round(f: &Path) -> Option<String> {
-    let name = f.file_name()?.to_string_lossy();
-    let project = match file_ext(&name).as_str() {
-        "prproj" => ("Premiere Pro", "XML, AAF, EDL"),
-        "drp" | "drt" | "dra" => ("DaVinci Resolve", "FCPXML, AAF, OpenTimelineIO, EDL"),
-        "fcpbundle" => ("Final Cut Pro", "FCPXML"),
-        "avb" | "avp" => ("Media Composer", "AAF, EDL"),
-        "af" | "afphoto" | "afdesign" | "afpub" => return Some(format!("{name} is a document that only Affinity reads: export it there as PSD, which keeps its layers, or as PDF, and import that file")),
-        "dts" | "dtshd" => return Some(format!("{name} is sound in DTS, for which there is no decoder: make WAV or FLAC of it, and import that file")),
-        _ => return None,
-    };
-    Some(format!("{name} is a project that only {} reads: export its timeline there ({}), and import that file", project.0, project.1))
-}
+pub use crate::natives::way_round;
 /// What a folder inside of others is that holds no recordings of people. (One that is named itself is looked into.)
 fn aside(p: &Path) -> Option<&'static str> {
     let name = file_name(&p.to_string_lossy()).to_lowercase();
@@ -368,7 +355,7 @@ pub fn import_numbers(doc: &Document, paths: &[String], bin: Id, roots: &[PathBu
         for (f, asked, r) in results {
             match r {
                 Ok(m) => items.push((f, asked, MediaItem { bin, ..m })),
-                Err(e) => rep.failed.push((f.to_string_lossy().into_owned(), way_round(&f).filter(|_| f.is_file()).unwrap_or_else(|| format!("{e:#}")))),
+                Err(e) => rep.failed.push((f.to_string_lossy().into_owned(), crate::natives::instead(&f).filter(|_| f.is_file()).unwrap_or_else(|| format!("{e:#}")))),
             }
         }
         if items.is_empty() {

@@ -1,5 +1,5 @@
 //! Commands about what is said: listening, telling speakers apart, fillers, pauses, captions. Listening runs in the background; the state of the
-//! permission and of the languages is looked up on another thread and shown in the Transcript panel, which is the only place that asks for it.
+//! permission and of the languages is looked up on another thread and shown in the Transcript panel; what needs them asks for them (`crate::permit`).
 use super::acts;
 use crate::browser::ShowTab;
 use crate::objects::*;
@@ -41,6 +41,8 @@ pub const STRINGS: &[Entry] = &[
     ("speech.no_subtitles", "There are no subtitles", "没有字幕"),
     ("speech.allowed", "Speech recognition is allowed", "已允许语音识别"),
     ("speech.done", "{n} words transcribed", "已转写 {n} 个词"),
+    ("speech.silent", "Nobody speaks in {what}", "{what}中没有人说话"),
+    ("speech.foreign", "Somebody speaks in {what}, but nothing was understood in {l}: choose another language", "{what}中有人说话，但按{l}没有听懂，请换一种语言"),
     ("speech.speakers", "{n} speakers", "{n} 位说话人"),
     ("speech.captions", "{n} subtitles made", "已生成 {n} 条字幕"),
     ("speech.pauses", "{n} pauses shortened", "已缩短 {n} 处停顿"),
@@ -78,14 +80,14 @@ fn state_id() -> pn_ui::prelude::Id {
     pn_ui::prelude::Id::new("speech.work")
 }
 fn read() -> Known {
-    use pn_speech::{Language, apple, recogniser};
-    let script = recogniser().name().starts_with("script");
-    let permission = match apple::access() {
-        _ if script => Permission::Allowed,
-        apple::Access::Allowed => Permission::Allowed,
-        apple::Access::Refused => Permission::Refused,
-        apple::Access::Restricted => Permission::Restricted,
-        apple::Access::NotAsked => match apple::can_ask() {
+    use pn_speech::{Access, Language, recogniser};
+    let r = recogniser();
+    let script = r.name().starts_with("script");
+    let permission = match r.access() {
+        Access::Allowed => Permission::Allowed,
+        Access::Refused => Permission::Refused,
+        Access::Restricted => Permission::Restricted,
+        Access::NotAsked => match r.can_ask() {
             Ok(()) => Permission::NotAsked,
             Err(_) => Permission::CannotAsk,
         },
@@ -99,13 +101,12 @@ fn read() -> Known {
         };
         for l in wanted.iter().filter_map(|l| Language::find(l)) {
             let name = pn_ui::i18n::pick(&l.en, &l.zh).to_string();
-            if apple::installed(&l) == pn_speech::State::NotInstalled && !missing.contains(&name) {
+            if r.installed(&l) == pn_speech::State::NotInstalled && !missing.contains(&name) {
                 missing.push(name)
             }
         }
     }
-    let r = recogniser();
-    let can = |l: &Language| if script { r.state(l) == pn_speech::State::Ready } else { apple::installed(l) == pn_speech::State::Ready };
+    let can = |l: &Language| r.installed(l) == pn_speech::State::Ready;
     let ready = r.languages().into_iter().filter(can).map(|l| (l.id, pn_ui::i18n::pick(&l.en, &l.zh).to_string())).collect();
     Known { permission, missing, ready }
 }
@@ -127,6 +128,16 @@ pub fn look(ui: &mut Ui, _s: &mut Session) {
             waker.wake()
         });
     }
+}
+/// The system's own question: the person has pressed a button for it. `done` when they have answered it, on another thread.
+pub(crate) fn ask_system(ui: &mut Ui, done: impl Fn() + Send + 'static) -> Result<()> {
+    let waker = ui.waker();
+    let known = ui.state::<State>(state_id()).known.clone();
+    pn_speech::recogniser().ask(Box::new(move |_| {
+        *known.lock() = Some(read());
+        done();
+        waker.wake()
+    }))
 }
 /// What stands in the way of listening, and the command that changes it.
 pub fn missing(ui: &mut Ui, _s: &Session) -> Option<(String, Option<&'static str>)> {
@@ -186,10 +197,8 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         _ if v.is_empty() => err("speech.no_sound"),
         _ if off => err("speech.offline"),
         _ if busy => err("speech.busy"),
-        Some(Permission::NotAsked) => err("speech.not_asked"),
         Some(Permission::CannotAsk) => err("speech.cannot_ask"),
-        Some(Permission::Refused) => err("speech.refused"),
-        Some(Permission::Restricted) => err("speech.restricted"),
+        // (what is missing is asked for)
         _ => Ok(()),
     };
     ui.cmds.enable("transcript.create", listen);
@@ -270,6 +279,27 @@ fn chosen_subtitles(s: &Session) -> Vec<pn_base::Id> {
     };
     s.sel.iter().filter_map(of).collect()
 }
+/// What came of listening: how many words, and where there are none, why.
+fn heard(o: &Value) -> Toast {
+    let all: Vec<&Value> = o["transcripts"].as_array().into_iter().flatten().collect();
+    let n: u64 = all.iter().filter_map(|t| t["words"].as_u64()).sum();
+    let done = trf("speech.done", &[("n", &n.to_string())]);
+    let mut why = vec![];
+    for (reason, key) in [("not_understood", "speech.foreign"), ("no_speech", "speech.silent")] {
+        let of: Vec<&Value> = all.iter().copied().filter(|t| t["reason"] == reason).collect();
+        let Some(first) = of.first() else { continue };
+        let names: Vec<String> = of.iter().map(|t| t["name"].as_str().unwrap_or("").to_string()).collect();
+        let l = pn_speech::Language::find(first["language"].as_str().unwrap_or("")).map(|l| pn_ui::i18n::pick(&l.en, &l.zh).to_string()).unwrap_or_default();
+        why.push(trf(key, &[("what", crate::permit::recordings(&names).trim()), ("l", &l)]))
+    }
+    if why.is_empty() {
+        return Toast::new(ToastKind::Ok, done);
+    }
+    if n > 0 {
+        why.insert(0, done)
+    }
+    Toast::new(ToastKind::Warn, why.join(" · "))
+}
 /// Runs a command in the background; `say` makes a message of what it answers.
 fn work(
     s: &mut Session,
@@ -291,6 +321,7 @@ fn work(
                 Ok(())
             }
             Err(_) if t.cancelled() => Ok(()),
+            Err(e) if format!("{e:#}").contains(crate::permit::OWN_NO) => Ok(()),
             Err(e) => {
                 said.lock().push(Toast::new(ToastKind::Error, format!("{e:#}")));
                 Err(e)
@@ -338,8 +369,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let kept = ui.persist.get(LANGUAGE).unwrap_or("").to_string();
             let language = if languages(ui).iter().any(|l| l.0 == kept) { kept } else { "auto".into() };
             work(s, ui, &name, "subtitle", "transcribe", json!({"op": "create", "ids": ids, "language": language, "label": name}), |o| {
-                let n: u64 = o["transcripts"].as_array().into_iter().flatten().filter_map(|t| t["words"].as_u64()).sum();
-                Toast::new(ToastKind::Ok, trf("speech.done", &[("n", &n.to_string())]))
+                heard(o)
             })
         }
         // (what is selected among the recordings, else what the timeline says)
@@ -371,14 +401,11 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             })
         }
         "transcript.allow" => {
-            let waker = ui.waker();
-            let known = ui.state::<State>(state_id()).known.clone();
-            // the answer comes when the person has given it
-            let asked = pn_speech::apple::ask(move |_| {
-                *known.lock() = Some(read());
-                waker.wake()
-            });
+            let asked = if s.driven { Err(anyhow!("only the person at this Mac can allow speech recognition, not an agent's gestures: transcribe(op=create) asks them")) } else { ask_system(ui, || {}) };
             if let Err(e) = asked {
+                if s.driven {
+                    ui.held_back(format!("{e:#}"))
+                }
                 s.toast(ui, Toast::new(ToastKind::Error, format!("{e:#}")))
             }
         }
@@ -479,4 +506,26 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         }
     }
     true
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A recording without words says why, in the window too.
+    #[test]
+    fn no_words_says_why() {
+        pn_ui::i18n::set_thread_lang(Some(Lang::En));
+        crate::strings::register();
+        let of = |v: Value| {
+            let t = heard(&json!({"transcripts": v}));
+            (t.kind == ToastKind::Ok, t.text)
+        };
+        assert_eq!(of(json!([{"name": "a", "words": 12, "language": "en"}])), (true, "12 words transcribed".into()));
+        let deaf = json!({"name": "b", "words": 0, "language": "en", "reason": "not_understood"});
+        assert_eq!(of(json!([deaf])), (false, "Somebody speaks in “b”, but nothing was understood in English: choose another language".into()));
+        assert_eq!(of(json!([deaf, deaf, {"name": "c", "words": 3}])), (false, "3 words transcribed · Somebody speaks in 2 recordings, but nothing was understood in English: choose another language".into()));
+        assert_eq!(of(json!([{"name": "d", "words": 0, "language": "en", "reason": "no_speech"}])), (false, "Nobody speaks in “d”".into()));
+        pn_ui::i18n::set_thread_lang(Some(Lang::Zh));
+        assert_eq!(of(json!([deaf])).1, "“b”中有人说话，但按英语没有听懂，请换一种语言");
+        pn_ui::i18n::set_thread_lang(None)
+    }
 }

@@ -44,6 +44,7 @@ pub mod light;
 pub mod light_report;
 pub mod loudness;
 pub mod naming;
+pub mod natives;
 pub mod overview;
 pub mod photos;
 pub mod playback;
@@ -218,6 +219,8 @@ impl Engine {
         spaces::connect();
         // a project that is saved in its archive is the archive's
         pn_model::serialize::on_saved(carry::folder::saved);
+        // what a film draws with and lies beside it comes here with it
+        pn_model::serialize::on_read(carry::along::taken);
         // what files of before say of documents in grey that look otherwise now
         pn_model::older::on_grey(pn_media::grey_by_profile);
         // and of DNG files that hold a tone curve, which they keep
@@ -396,8 +399,7 @@ impl Engine {
         let lacks = self.frames.lacking(plan, &set);
         drop(set);
         if once {
-            new.into_iter().for_each(|n| self.frames.forget(n));
-            gpu().flush_surfaces()
+            new.into_iter().for_each(|n| self.frames.forget(n))
         }
         Ok((t, info, lacks))
     }

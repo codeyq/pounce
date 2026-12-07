@@ -439,6 +439,8 @@ fn no_argument_is_forgotten() {
         let s = t.input_schema();
         let props = s["properties"].as_object().cloned().unwrap_or_default();
         let ops: Vec<&str> = if t.ops.is_empty() { vec![""] } else { t.ops.to_vec() };
+        // (what opens a device is not called, not even to see it refused)
+        let ops: Vec<&str> = ops.into_iter().filter(|o| !pn_commands::examples::opens(t.name, &json!({"op": o}))).collect();
         for (k, v) in props.iter().filter(|(k, _)| *k != "op" && *k != "dry_run" && !pn_model::fence::WORDS.contains(&k.as_str())) {
             for op in &ops {
                 // as the schema has it: a text, a list, something nested

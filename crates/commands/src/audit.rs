@@ -26,8 +26,7 @@ fn cut(v: &Value) -> Value {
     match v {
         Value::String(s) if s.len() > LONG => json!(format!("{}… ({} characters)", s.chars().take(200).collect::<String>(), s.chars().count())),
         Value::Array(a) => Value::Array(a.iter().map(cut).collect()),
-        // a password is written down nowhere, nor the code of a project that is locked
-        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), if matches!(k.as_str(), "password" | "recovery") { json!("…") } else { cut(x) })).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), cut(x))).collect()),
         x => x.clone(),
     }
 }
@@ -82,11 +81,24 @@ pub(crate) fn seal(p: &Project) {
         }
     }
 }
+/// Arguments, as the log has them.
+pub(crate) fn short_args(a: &Value) -> Value {
+    cut(a)
+}
+/// What was changed, as the log has it.
+pub(crate) fn shortened(d: &Value) -> Value {
+    told(d)
+}
 /// Writes a call down. A log that cannot be written stops nobody's work; it is said once in the program's log.
 pub fn record(app: &App, c: &Call) {
+    // (what is tried on a copy of the project was not done)
+    if app.is_copy() {
+        return;
+    }
     let p = app.engine.doc.snapshot();
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-    let mut v = json!({"n": c.n, "at": (at * 1000.0).round() / 1000.0, "actor": c.actor, "tool": c.tool.name, "args": cut(c.args), "ms": c.took_ms, "rev": [c.rev.0, c.rev.1]});
+    // a password is written down nowhere, nor the code of a project that is locked or of a pairing (`secrets`)
+    let mut v = json!({"n": c.n, "at": (at * 1000.0).round() / 1000.0, "actor": c.actor, "tool": c.tool.name, "args": cut(&crate::secrets::masked(c.tool.name, c.args)), "ms": c.took_ms, "rev": [c.rev.0, c.rev.1]});
     if c.serial.0 != c.serial.1 {
         v["serial"] = json!(c.serial.1);
     }

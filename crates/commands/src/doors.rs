@@ -199,12 +199,39 @@ pub(crate) fn in_name(app: &App, by: &str, file: &str) -> String {
         x => format!("agent:{IMPORTED}{}", x.strip_prefix("import:").unwrap_or(file)),
     }
 }
-/// What a program may call itself: names that Pounce gives to what has none are not among them (that of a device of another machine only takes away).
+/// Names of panels begin so (`panels::agent`): Pounce gives them to panels alone.
+pub const PANEL: &str = "panel ";
+/// Names that Pounce gives, and no program that connects takes: what came in a file, the command line, AppleScript, a panel, the assistant in the window (known by
+/// the key that Pounce gave it, not by what it calls itself).
+fn given_by_pounce(name: &str) -> bool {
+    let low = name.to_lowercase();
+    if low == chat::NAME.to_lowercase() {
+        return true;
+    }
+    [IMPORTED.trim(), "command line", "applescript"].iter().any(|x| low.starts_with(x)) || low.starts_with(PANEL) || low == PANEL.trim()
+}
+/// What a program may call itself: names that Pounce gives to what has none are not among them (that of a device of another machine only takes away). A
+/// program that says such a name is "program …" (`renamed` says why).
 pub fn agent_name(says: &str) -> String {
-    // (a + between two names says that both have made something: a name has none by itself)
-    let n = plain::name(&says.replace('+', " "), 200);
-    let low = n.to_lowercase();
-    if [IMPORTED.trim(), "command line", "applescript"].iter().any(|x| low.starts_with(x)) { format!("program {n}") } else { n }
+    let n = name_of(says, 200);
+    if given_by_pounce(&n) { format!("program {n}") } else { n }
+}
+/// A name that is made of what something says of itself (a program, a file, the program that sends AppleScript), at most `most` letters. It has no +, which people
+/// read as two names (only a panel's has, which Pounce gives).
+pub(crate) fn name_of(says: &str, most: usize) -> String {
+    plain::name(&says.replace('+', " "), most)
+}
+/// Why a program does not have the name it said, in words; None: it has it.
+pub fn renamed(client: &str) -> Option<String> {
+    let said = client.strip_prefix("program ").filter(|s| given_by_pounce(s))?;
+    Some(format!("this program calls itself '{said}', a name that Pounce gives to panels, to what came in a file, to the command line, to AppleScript or to the assistant in the window: it is '{client}' here, and what it does is noted so"))
+}
+/// The name of an agent in what a person writes (the scopes of agents, `scopes::Limits`; the settings of an agent that is removed): the name as Pounce names
+/// it, exactly, whatever its capitals and spaces. A panel's name is as it is, with its + (`panels::agent`); a program's has none (`agent_name` says a + as a
+/// space), and is read so.
+pub fn written_name(text: &str) -> String {
+    let n = plain::name(text, 200);
+    if n.to_lowercase().starts_with(PANEL) { n.to_lowercase() } else { name_of(text, 200).to_lowercase() }
 }
 /// It came in a file, whoever runs it.
 pub(crate) fn from_file(app: &App, actor: &str) -> bool {
@@ -244,7 +271,7 @@ fn made_by(app: &App, actor: &str) -> String {
         return others.iter().fold(format!("agent:{who}"), |by, o| both(&by, &format!("agent:{o}")));
     }
     match actor {
-        _ if !others.is_empty() => format!("agent:{}", others.join(activity::AND)),
+        _ if !others.is_empty() => format!("agent:{}", activity::join(&others)),
         // (in the name of the person, but not by their hand)
         "person" if !app.activity.operated_by().is_empty() => "cli".into(),
         who => who.into(),
@@ -267,7 +294,7 @@ pub(crate) fn both(old: &str, new: &str) -> String {
                     l.push(n.into())
                 }
             }
-            format!("agent:{}", l.join(activity::AND))
+            format!("agent:{}", activity::join(&l))
         }
     }
 }

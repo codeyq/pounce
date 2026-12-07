@@ -6602,6 +6602,7 @@ Text Direction	文字方向
 Text Position	テキストの位置
 Text Shape	テキストシェイプ
 Text Size	テキストサイズ
+Text encoding	文字エンコーディング
 Text bottom	下のテキスト
 Text bottom left	左下のテキスト
 Text bottom right	右下のテキスト
@@ -7652,6 +7653,7 @@ The template has one version	テンプレートのバージョンは1つだけ�
 The template is a title: it shows no media	テンプレートはタイトルです：メディアは表示されません
 The template {0} is not in the library	テンプレート {0} はライブラリにありません
 The template {0} is something else	テンプレート{0}は別の種類です
+The text encoding of this table is not known: choose it	この表の文字エンコーディングがわかりません。選んでください
 The text does not fit at any size	どのサイズでもテキストが収まりません
 The text encoding {0} is not supported	テキストエンコーディング{0}には対応していません
 The text has {0} lines	テキストは{0}行です
@@ -8829,6 +8831,7 @@ Zoom out	縮小
 Zoom to fit	画面に合わせる
 Zoom to subject	主対象にズーム
 a * 2    or    let v = …; out = …;	a * 2    または    let v = …; out = …;
+a Pocket 4 has no D-Log2; if this is of a Pocket 4P, set the input to D-Log2	Pocket 4 に D-Log2 はありません。Pocket 4P で撮影した場合は、入力を D-Log2 に設定してください
 a bin, grade group, still or render job was damaged and has been put right	ビン、グレードのグループ、スチル、またはレンダージョブが破損していたため、修復しました
 a boundary is dragged to change the speed, ⌥-click adds one	境界をドラッグして速度を変更、⌥クリックで境界を追加
 a clip above covers it	上のクリップに覆われています
@@ -9036,7 +9039,6 @@ column '{}'	列「{}」
 comments	コメント
 comments before the first event	最初のイベントより前のコメント
 comments stood at impossible times or had drawings that are none	コメントの時刻があり得ない値か、描画が無効でした
-comments without a known meaning	意味の不明なコメント
 composite mode '{0}'	合成モード「{0}」
 composite mode '{}'	合成モード「{}」
 compositions and expressions that name objects of the project they were made in	作成元プロジェクトのオブジェクトを参照するコンポジションとエクスプレッション
@@ -10364,7 +10366,6 @@ Two clips fade into the short one between them: separate all three together	2つ
 {0} is there already	{0} はすでにあります
 {0} is too large	{0}は大きすぎます
 {0} is a project of {1}: export its timeline there ({2}), and import that	{0} は {1} のプロジェクトです：そちらでタイムラインを書き出し（{2}）、そのファイルを読み込んでください
-{0} is a document of Affinity: export it there as PSD (with its layers) or PDF, and import that	{0} は Affinity の書類です：そちらで PSD（レイヤー付き）か PDF に書き出し、そのファイルを読み込んでください
 {0} is DTS sound, which is not decoded: make WAV or FLAC of it, and import that	{0} は DTS 音声で、デコードできません：WAV か FLAC に変換してから読み込んでください
 {0} is too long	{0} が長すぎます
 {0} is too short to be matched to	{0}は短すぎて合わせる基準にできません
@@ -10414,6 +10415,7 @@ Two clips fade into the short one between them: separate all three together	2つ
 {0} plays every track of {1} as one sound: choose another sound for it before flattening	{0} は {1} の全トラックを1つの音声として再生します：平坦化する前に別の音声を選択してください
 {0} plays no notes: it is an effect	{0}はノートを演奏しません：エフェクトです
 {0} recordings of a sound field are decoded for the loudspeakers of their track now and sound a little different: {1}	音場の録音{0}件は、トラックのスピーカーに合わせてデコードされるようになったため、少し違って聞こえます：{1}
+{0} media have masks of skin, hair, clothes or parts of a face. A mask that has to be made again may look different: {1}	肌、髪、服、顔の各部のマスクがあるメディアが{0}件あります。作り直されたマスクは違って見えることがあります：{1}
 {0} rows are more than {1}	{0} 行は上限 {1} を超えています
 {0} sets of tone mapping: one or two	トーンマッピングが{0}組あります：1組または2組
 {0} setting '{1}'	{0}の設定「{1}」
@@ -11578,6 +11580,7 @@ Remove all of it	全体を取り除く
 Nothing stands out there as one thing: paint over all of it	そこには一つの物として見分けられるものがありません。全体を塗ってください
 There is not enough around it to fill it: use a smaller brush	周りに埋めるための内容が足りません。小さいブラシを使ってください
 No sky was found in it	空は見つかりませんでした
+No hair was found in it	髪は見つかりませんでした
 Nobody was recognised in it	人物は見つかりませんでした
 Nobody was recognised there	そこに人物は見つかりませんでした
 Nothing stands out from the background in it	背景から際立つものがありません
@@ -11801,6 +11804,8 @@ Everything works	すべて正常です
 Little memory is left, fewer pictures are kept	メモリが残り少ないため、保持する画像を減らしています
 Match the timeline	タイムラインに合わせる
 Pause background work	バックグラウンド処理を一時停止
+Resume background work	バックグラウンド処理を再開
+All background work is paused	バックグラウンド処理はすべて一時停止中です
 Pounce does not look for new versions	Pounceは新しいバージョンを確認しません
 Pounce {v} is there	Pounce {v}が公開されました
 Projects open in older versions too. Settings and presets as they were before {v}:	プロジェクトは古いバージョンでも開けます。{v}より前の設定とプリセット：
@@ -12083,6 +12088,64 @@ What lies on the way to the footage changes all the time: the film is not put in
 A file without a folder	フォルダのないファイル
 Somebody else saved this film since (a version before 8, 0.4, or another program): {0} DNGs made there are developed as there, their tone curve taken out of the light above white: {1}	このフィルムはその後、ほかのもの（8 より前のバージョン 0.4、または別のプログラム）で保存されました：そこで加えられた {0} 個の DNG はそこと同じように現像され、トーンカーブは白より上の光から取り除かれます：{1}
 Somebody else saved this film since (a version before 8, 0.4, or another program): {0} photos placed there keep the frame of their album for perspective and effects, as there: {1}	このフィルムはその後、ほかのもの（8 より前のバージョン 0.4、または別のプログラム）で保存されました：そこで置かれた {0} 枚の写真は、パースペクティブと効果にアルバムのフレームを使い続けます（そこと同じ）：{1}
+Extensions	拡張
+Extensions panel	拡張パネル
+Install a panel…	パネルをインストール…
+No panels installed	インストールされたパネルはありません
+A panel is a folder with pounce-panel.json	パネルは pounce-panel.json を含むフォルダです
+Scripts are off on this Mac	このMacではスクリプトがオフです
+Panels of others run only while scripts are on	他の人のパネルはスクリプトがオンのときだけ動作します
+{name} cannot be shown	{name} を表示できません
+{name} has ended	{name} は終了しました
+Replace the panel {name}?	パネル {name} を置き換えますか？
+The installed copy of {name} is replaced by the one of this folder.	インストール済みの {name} は、このフォルダのものに置き換えられます。
+Only the person at this Mac installs a panel	パネルをインストールできるのはこのMacの利用者だけです
+A panel {0} is installed already	パネル {0} はすでにインストールされています
+The panel {0} is not open	パネル {0} は開いていません
+No panel {0} is installed	パネル {0} はインストールされていません
+The helper for web pages is not in the sandbox of macOS and is not used	Webページ用ヘルパーは macOS のサンドボックス外にあるため使用しません
+The helper for web pages does not start	Webページ用ヘルパーが起動しません
+The helper for web pages is missing	Webページ用ヘルパーがありません
+The page did not answer within {0} s and was ended	ページが {0} 秒以内に応答しなかったため終了しました
+The helper for web pages has ended	Webページ用ヘルパーが終了しました
+The helper for web pages failed	Webページ用ヘルパーでエラーが起きました
+The graphic {0} cannot be drawn frame by frame	グラフィック {0} はフレームごとに描画できません
+A graphic is drawn from 1×1 to 8192×8192	グラフィックは 1×1 から 8192×8192 で描画されます
+The graphic cannot be drawn at this size	このサイズではグラフィックを描画できません
+A template has at most {0} files	テンプレートのファイルは最大 {0} 個です
+A template has at most {0} MB	テンプレートは最大 {0} MB です
+The folder {1} is Pounce's own in a template	テンプレート内のフォルダ {1} は Pounce 専用です
+{0} is no OGraf manifest	{0} は OGraf マニフェストではありません
+The main module {1} is not in the folder	メインモジュール {1} がフォルダにありません
+{0} needs the internet, which graphics do not have in Pounce	{0} にはインターネットが必要ですが、Pounce のグラフィックは接続できません
+An action lies outside of the clip	アクションがクリップの外にあります
+The graphic has no such step	グラフィックにそのステップはありません
+{0} has no action {1}	{0} にアクション {1} はありません
+This is no graphic	これはグラフィックではありません
+The graphic {0} was changed in the library: add its template again	グラフィック {0} はライブラリで変更されました。テンプレートを追加し直してください
+{0} has no OGraf manifest	{0} に OGraf マニフェストがありません
+{0} has {1} manifests: choose one	{0} には {1} 個のマニフェストがあります。1つ選んでください
+An action is play, stop, update or custom	アクションは play、stop、update、custom のいずれかです
+The manifest lies in no folder	マニフェストがフォルダ内にありません
+The actions cannot be read	アクションを読み取れません
+{0} gives the graphic no name	{0} にグラフィックの名前がありません
+{0} gives the graphic no id	{0} にグラフィックの ID がありません
+{0} names no main module	{0} にメインモジュールの指定がありません
+The main module {1} lies outside of the folder	メインモジュール {1} がフォルダの外にあります
+The library of graphics cannot be written	グラフィックのライブラリに書き込めません
+The graphic {0} is not on this Mac: add its template again	このMacにグラフィック {0} はありません。テンプレートを追加し直してください
+{0} cannot be the name of a panel	{0} はパネルの名前にできません
+The page {0} is not in the panel's folder	ページ {0} がパネルのフォルダにありません
+The page {0} is no HTML	ページ {0} は HTML ではありません
+pounce-panel.json names the commands one by one	pounce-panel.json ではコマンドを1つずつ指定します
+This is no folder of a panel	これはパネルのフォルダではありません
+The panel cannot be drawn at the scale of this display	このディスプレイの倍率ではパネルを描画できません
+pounce-panel.json asks for a scope that does not exist: {0}	pounce-panel.json が存在しない権限範囲を求めています: {0}
+pounce-panel.json gives the panel no name	pounce-panel.json にパネルの名前がありません
+pounce-panel.json names no page	pounce-panel.json にページの指定がありません
+The permissions in pounce-panel.json are no list of names	pounce-panel.json の権限が名前の一覧になっていません
+The graphic {0} cannot be drawn	グラフィック {0} を描画できません
+Actions	アクション
 The movie has another frame rate than the timeline	ムービーのフレームレートがタイムラインと異なります
 The movie has another size than the timeline	ムービーのサイズがタイムラインと異なります
 Proxies are used	プロキシを使用しています
@@ -12134,6 +12197,7 @@ Waiting	待機中
 {by}: {n} %	{by}：{n}%
 A file of it has more than one name (a hard link): its other name may be a file of this Mac	その中に複数の名前を持つファイル（ハードリンク）があります：もう一つの名前はこの Mac のファイルかもしれません
 This Mac reads its files of more than one name for this job, and tries it again	この Mac はこのジョブのために複数の名前を持つファイルを読み込み、もう一度試します
+Allow lets this Mac read: {files}	許可すると、この Mac は次を読み込みます：{files}
 {0} · {1} frames in {2} s ({3} fps) · {4}	{0} · {1} フレーム、{2} 秒（{3} fps）· {4}
 {0} · {1} of {2} in {3} s · {4}	{0} · {1}/{2}、{3} 秒 · {4}
 After {0} of {1} frames	{1} フレーム中 {0} フレームの後
@@ -12143,6 +12207,11 @@ There is no such job in the queue	そのジョブはキューにありません
 The timeline of the job is gone	ジョブのタイムラインはもうありません
 {1} has one picture: switch on both eyes in its settings	{1} の映像は1つだけです：設定で両目をオンにしてください
 This job is not in a shared folder that this Mac renders for: nothing was allowed	このジョブは、この Mac がレンダリングする共有フォルダにありません: 何も許可されませんでした
+The job is not what was shown any more: nothing was allowed	ジョブは表示されたものではなくなりました: 何も許可されませんでした
+What you said about voices cannot be read: no voice of a real person is used	声に関する記録を読み込めません: 実在の人物の声は使用しません
+The record could not be kept on this Mac	記録をこの Mac に保存できませんでした
+{1} did not agree: the voice is not used	{1} は同意しませんでした: この声は使用しません
+{1} is a real person: write down that they agree first (Voice consents…)	{1} は実在の人物です: 先に同意を記録してください（声の同意…）
 The job was made again while this Mac read it: nothing was allowed	この Mac が読み込んでいる間にジョブが作り直されました: 何も許可されませんでした
 The job was made again while this Mac read it: it is not rendered	この Mac が読み込んでいる間にジョブが作り直されました: レンダリングされません
 Its key is not in the keychain of this Mac. Type the recovery code that was shown when it was locked: it opens the project, and the key is kept in this keychain	このMacのキーチェーンに鍵がありません。ロックしたときに表示された復旧コードを入力してください: プロジェクトが開き、鍵はこのキーチェーンに保管されます
@@ -12150,5 +12219,455 @@ Recovery code	復旧コード
 Somebody else saved this film since (a version before 8, 0.4, or another program): {0} of its snapshots hold what was made there and are restored as it looked there	このフィルムはその後、ほかのもの（8 より前のバージョン 0.4、または別のプログラム）で保存されました：スナップショットのうち {0} 個はそこで加えられたものを含み、そこでの見え方のまま復元されます
 This film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made. {0} DNGs that hold a tone curve are developed as this version develops them; those made in 0.4 had the curve taken out of the light above white there: {1}	このフィルムには書き込んだバージョンの記録がありません（属性なしでコピーされたか、8 より前のバージョン 0.4 の「別名で保存」や「複製」、または別のプログラムで書き直されました）。それが書かれた場所で加えられたものは、このバージョンが加えたものと区別できません。トーンカーブを含む {0} 個の DNG はこのバージョンの方法で現像されます。0.4 で加えられたものは、そこではカーブが白より上の光から取り除かれていました：{1}
 This film has no note of the version that wrote it (a copy without its attributes, or written anew by a version before 8, 0.4, with Save As or Duplicate, or by another program), and what was made where it was written cannot be told from what this version made. {0} photos of albums size their perspective and effects by the photo, as this version does; those placed in 0.4 went by the frame of their album there: {1}	このフィルムには書き込んだバージョンの記録がありません（属性なしでコピーされたか、8 より前のバージョン 0.4 の「別名で保存」や「複製」、または別のプログラムで書き直されました）。それが書かれた場所で加えられたものは、このバージョンが加えたものと区別できません。アルバムの {0} 枚の写真は、このバージョンと同じく、パースペクティブと効果を写真自体に合わせます。0.4 で置かれたものは、そこではアルバムのフレームに合わせていました：{1}
+This unsaved work may have been made by an older Pounce (0.4, or 0.5.0) and is shown as this version shows it: {0} DNGs in it look otherwise in 0.4, which took their tone curve out of the light above white: {1}	この未保存の作業は以前の Pounce（0.4 または 0.5.0）で作られた可能性があり、このバージョンの見え方で表示されます：その中の {0} 個の DNG は、トーンカーブを白より上の光から取り除いていた 0.4 では見え方が異なります：{1}
+This unsaved work may have been made by an older Pounce (0.4, or 0.5.0) and is shown as this version shows it: {0} photos in it look otherwise in 0.4, where perspective and effects went by the frame of their album: {1}	この未保存の作業は以前の Pounce（0.4 または 0.5.0）で作られた可能性があり、このバージョンの見え方で表示されます：その中の {0} 枚の写真は、遠近と効果がアルバムのフレームに従っていた 0.4 では見え方が異なります：{1}
 {0} recordings that this version showed as fisheyes were given another projection by a version before 8 (0.4), which counts now: {1}	このバージョンで魚眼として表示していた {0} 個の素材に、8 より前のバージョン（0.4）で別の投影が設定され、今はそれが有効です：{1}
 its right eye, media {0}, is not in the project (a version before 8, 0.4, does not know pairs and may have removed it there): this recording is shown in both eyes	右目の素材 {0} がプロジェクトにありません（8 より前のバージョン 0.4 はペアを知らず、そこで削除された可能性があります）：この素材を両目に表示します
+Face Age	顔の年齢
+Face 1	顔 1
+Face 2	顔 2
+Face 3	顔 3
+Face 4	顔 4
+This changes how old real people look. Use it only with their consent, and do not pass the picture off as unchanged: the content credentials of a film say that a model changed the apparent age of faces.	これは実在の人物の見た目の年齢を変えます。本人の同意がある場合にだけ使い、変更していない映像として見せないでください。フィルムのコンテンツ認証情報には、顔の見た目の年齢がモデルによって変更されたことが記されます。
+{0} is a network for something else	{0} は別の用途のネットワークです
+The project uses no network for the age of faces: faces keep their age	プロジェクトは顔の年齢のネットワークを使っていません：顔の年齢は変わりません
+The network {0} for the age of faces cannot be used: faces keep their age	顔の年齢のネットワーク {0} を使用できません：顔の年齢は変わりません
+There is no network for the age of faces on this Mac: install one that somebody gave, then add the effect	この Mac には顔の年齢のネットワークがありません：誰かが提供したものをインストールしてから、エフェクトを追加してください
+Text to say	読み上げるテキスト
+Say at playhead	再生ヘッドで読み上げ
+Said: {name}	読み上げました：{name}
+Change the Voice of the Chosen Clips	選択したクリップの声を変換
+Into	新しい声
+The voice of {n} clips was changed	{n} 個のクリップの声を変換しました
+No voice that another one is turned into is on this Mac: Networks › Install a network…	この Mac には変換先の声がありません：ネットワーク › ネットワークをインストール…
+Choose clips of sound on the timeline first	先にタイムラインでサウンドのクリップを選択してください
+Write what is said first	先に話す内容を書いてください
+Consents	同意
+Whose voice	誰の声
+Day they agreed	同意した日
+What for	用途
+They agreed	本人が同意
+Write Down	記録
+{who} agreed on {when}: {what}	{who} が {when} に同意：{what}
+{who} did not agree ({when}): {what}	{who} は同意しませんでした（{when}）：{what}
+{who} did not agree ({when}): not used in any project on this Mac	{who} は同意しませんでした（{when}）：この Mac のどのプロジェクトでも使用しません
+{who}: agreement taken back, not used in any project on this Mac	{who}：同意は撤回されました。この Mac のどのプロジェクトでも使用しません
+Take back the record of {who}	{who} の記録を撤回
+A voice that is a real person's speaks only with their word, written down here by you	実在の人物の声は、本人の同意をここに記録した場合にのみ使われます
+The credentials of a movie say that a model made or changed the voice	動画のコンテンツ認証情報には、声がモデルで生成または変換されたことが記されます
+{name} (voice of {who})	{name}（{who} の声）
+Speak text…	テキストを読み上げ…
+Say again	もう一度読み上げ
+Change voice…	声を変換…
+Voice consents…	声の同意…
+Choose one clip that was said from a text	テキストから読み上げたクリップを 1 つ選択してください
+Say again in its place	元の位置でもう一度読み上げ
+There is nothing to say	話す内容がありません
+The text is too long to be said at once	テキストが長すぎて一度に読み上げられません
+The voice of macOS did not finish	macOS の声が最後まで読み上げませんでした
+The voice said nothing	声は何も読み上げませんでした
+The voice of macOS did not answer	macOS の声が応答しませんでした
+The voices of macOS speak in the application only	macOS の声はアプリケーションの中でのみ話します
+This macOS has no voices that speak	この macOS には話す声がありません
+The voice of macOS does not say it	macOS の声はこれを読み上げません
+The voice is not on this Mac	この声はこの Mac にありません
+There is no sound to change	変換する音がありません
+The pitch cannot be changed	音高を変更できません
+The package does not say rightly what it is	パッケージの自己説明が正しくありません
+The package does not say whose voice it is	パッケージに誰の声かが書かれていません
+Pounce has no network of its own for this	Pounce にはこのための内蔵ネットワークがありません
+There is no network for this on this Mac	この Mac にはこのためのネットワークがありません
+Write whose voice it is, the day they agreed and what for first	先に誰の声か、同意した日、用途を書いてください
+Assistant	アシスタント
+Assistant panel	アシスタントパネル
+New conversation	新しい会話
+Stop the assistant	アシスタントを停止
+Undo what the assistant did	アシスタントの操作を取り消す
+Message	メッセージ
+Say what you want done	したいことを書いてください
+§chat.send	送信
+§chat.stop	停止
+Return sends, ⇧Return is a new line	Return で送信、⇧Return で改行
+Earlier conversations	以前の会話
+This project has no earlier conversations	このプロジェクトに以前の会話はありません
+Choose the program…	プログラムを選択…
+What shall we do?	何をしましょうか？
+Cut the pauses out of this interview	このインタビューの間を詰めて
+Match these shots to the first one	これらのショットを最初のショットに合わせて
+Make a one-minute cut of the best moments	いい場面で1分の動画にまとめて
+Add subtitles to this video	この動画に字幕を付けて
+Pick the sharpest photo of each burst	連写ごとに一番シャープな写真を選んで
+Give these photos the look of the first one	これらの写真を1枚目と同じ雰囲気にして
+Bring the voices to the same loudness	声の大きさをそろえて
+Let Claude see this frame	このフレームを Claude に見せる
+Leave out: {what}	含めない：{what}
+Before you begin	始める前に
+The assistant runs Claude Code, which you have installed on this Mac, and works in the open project.	アシスタントは、この Mac にインストールされた Claude Code を実行し、開いているプロジェクトで作業します。
+Sent to Claude: what you type, names and other text of the project, transcripts, and single frames when Claude looks at them.	Claude に送られるもの：入力した内容、プロジェクト内の名前などの文字、文字起こし、Claude が確認するときの静止フレーム。
+Your footage itself is not uploaded.	素材そのものはアップロードされません。
+Usage counts on your own Claude plan or account.	使用量はご自身の Claude のプランまたはアカウントに加算されます。
+Agree and begin	同意して始める
+On your Claude plan	Claude のプランで使用中
+Billed to your API account	API アカウントに課金されます
+Billed to your cloud account	クラウドのアカウントに課金されます
+On paid credits beyond your plan	プラン外の有料クレジットを使用中
+Pounce cannot tell how this is billed	課金方法を確認できません
+This would be billed to an API key or a Console account, not to your Claude plan.	これは Claude のプランではなく、API キーまたは Console アカウントに課金されます。
+This would be billed to an account with a cloud provider, not to your Claude plan.	これは Claude のプランではなく、クラウド事業者のアカウントに課金されます。
+Your plan is used up. Going on would use paid credits.	プランの使用枠を使い切りました。続けると有料クレジットを使用します。
+Claude Code does not say that this counts on your Claude plan. It may go to another service that Claude Code is set to use, and be billed there.	これが Claude のプランに含まれるとは Claude Code から示されていません。Claude Code に設定された別のサービスに送られ、そこで課金されることがあります。
+Nothing was sent.	何も送信していません。
+Not now	今はしない
+Go on all the same	それでも続ける
+Starting…	起動中…
+Working…	作業中…
+Stopping…	停止中…
+No connection. Trying again…	接続がありません。再試行中…
+The assistant is working in another project	アシスタントは別のプロジェクトで作業中です
+The conversation goes on. What was said before is kept by Claude Code and not shown here.	会話の続きです。以前の内容は Claude Code に保存されていて、ここには表示されません。
+Undone	取り消しました
+Stopped	停止しました
+Looked at the project	プロジェクトを確認
+The assistant is not working	アシスタントは作業していません
+The assistant has changed nothing	アシスタントによる変更はありません
+Open this address?	このアドレスを開きますか？
+Claude Code is not installed on this Mac.	この Mac に Claude Code がインストールされていません。
+The assistant needs it. Install it, sign in, and come back.	アシスタントに必要です。インストールしてサインインし、ここに戻ってください。
+Get Claude Code	Claude Code を入手
+That program is not Claude Code.	選択したプログラムは Claude Code ではありません。
+This version of Claude Code cannot be used here. Update it and try again.	このバージョンの Claude Code は使用できません。アップデートしてからもう一度お試しください。
+You are not signed in to Claude Code.	Claude Code にサインインしていません。
+Sign in in Terminal, then come back and try again.	ターミナルでサインインしてから、ここに戻ってもう一度お試しください。
+Sign in in Terminal	ターミナルでサインイン
+The limit of your plan is reached.	プランの上限に達しました。
+It is free again at {time}.	{time} に再開できます。
+Claude cannot be reached. Is this Mac online?	Claude に接続できません。この Mac はオンラインですか？
+Claude is overloaded at the moment.	Claude は現在混み合っています。
+Claude Code ended unexpectedly.	Claude Code が予期せず終了しました。
+Pounce cannot read what Claude Code writes. An update of either may help.	Claude Code の出力を読み取れません。どちらかのアップデートで直る場合があります。
+Claude Code no longer has this conversation.	この会話は Claude Code に残っていません。
+Claude Code could not reach Pounce.	Claude Code から Pounce に接続できませんでした。
+Claude Code would have more here than the commands of Pounce ({tool}), so it was not used.	Claude Code が Pounce のコマンド以外のツール（{tool}）を持つことになるため、使用しませんでした。
+Claude Code says: {said}	Claude Code からのメッセージ：{said}
+Only the person at this Mac talks with the assistant	アシスタントと会話できるのは、この Mac の使用者だけです
+Nobody is asked about that now	今は確認待ちのものはありません
+The assistant is still working: stop it first	アシスタントが作業中です。先に停止してください
+This project does not have that conversation	このプロジェクトにその会話はありません
+There is nothing to send	送信する内容がありません
+A message has at most {0} letters	メッセージは {0} 文字までです
+Too much is selected: select less	選択が多すぎます。減らしてください
+Agree first to what goes to Claude	先に Claude に送られる内容に同意してください
+The assistant did nothing there	アシスタントはそこで何もしていません
+The assistant did that in another project. Open it to undo that	その操作は別のプロジェクトで行われました。そのプロジェクトを開いて取り消してください
+There is nothing left of it to undo	取り消すものは残っていません
+The assistant runs Claude Code, a program of another maker, once you have agreed to that; it connects to Claude. Get Claude Code opens code.claude.com in your browser.	同意すると、アシスタントは他社製のプログラム Claude Code を実行し、それが Claude に接続します。「Claude Code を入手」はブラウザで code.claude.com を開きます。
+Assistant in the window	ウインドウのアシスタント
+Split at {at}	{at} で分割
+Split in {n} places	{n} か所で分割
+Removed {what}	{what} を削除
+Removed {n} parts, {s} in all	{n} か所を削除（合計 {s}）
+Removed a pause of {s}	間を {s} 削除
+Removed {n} pauses, {s} in all	間を {n} か所削除（合計 {s}）
+Removed filler words, {s} in all	フィラーを削除（合計 {s}）
+Added {what}	{what} を追加
+Added {what} at {at}	{at} に {what} を追加
+Imported {what}	{what} を読み込み
+Moved {what}	{what} を移動
+Moved {what} to {at}	{what} を {at} に移動
+Trimmed {what}	{what} をトリム
+Changed {what}	{what} を変更
+{kind} “{name}”	{kind}「{name}」
+subtitle	字幕
+{n} titles	タイトル {n} 個
+{n} subtitles	字幕 {n} 件
+{n} markers	マーカー {n} 個
+{n} transitions	トランジション {n} 個
+{n} effects	エフェクト {n} 個
+Only the person at this Mac changes a record of consent	同意の記録を変更できるのはこの Mac の利用者だけです
+This Mac cannot keep web pages from the network: HTML graphics and panels are not drawn	この Mac では Web ページをネットワークから隔離できません：HTML グラフィックとパネルは描画されません
+{0} holds no template of a graphic	{0} にグラフィックのテンプレートがありません
+The template of a graphic is damaged	グラフィックのテンプレートが破損しています
+The template of a graphic was changed: add it again	グラフィックのテンプレートが変更されました：もう一度追加してください
+Write a 7.1.4 bed (ADM)…	7.1.4 ベッドを書き出す（ADM）…
+Write a 22.2 bed (ADM)…	22.2 ベッドを書き出す（ADM）…
+Import Dolby Vision metadata…	Dolby Vision メタデータを読み込む…
+Save Dolby Vision metadata…	Dolby Vision メタデータを保存…
+{name} uses media in other folders: link them?	{name} はほかのフォルダのメディアを使っています。リンクしますか？
+The draft names files in these folders:	下書きは次のフォルダのファイルを参照しています：
+Link media	メディアをリンク
+Leave offline	オフラインのままにする
+The timeline has no Dolby Vision metadata	タイムラインに Dolby Vision メタデータがありません
+JianYing or CapCut draft	JianYing・CapCut の下書き
+stickers	ステッカー
+groups of clips	クリップのグループ
+media outside of the folder of the draft: not looked for	下書きのフォルダ外のメディア：検索していません
+{0} is a project of {1}: export the movie there, its captions as SRT, and import those	{0} は {1} のプロジェクトです：そちらでムービーを書き出し、字幕は SRT で書き出してから読み込んでください
+{0} is a document of Affinity: export it there as PSD (with its layers), PDF, SVG or TIFF, and import that	{0} は Affinity の書類です：そちらで PSD（レイヤー付き）、PDF、SVG、TIFF のいずれかに書き出し、そのファイルを読み込んでください
+The draft {0} is encrypted: export its captions (SRT) and the movie where it was made, and import those	下書き {0} は暗号化されています：作成したアプリで字幕（SRT）とムービーを書き出し、読み込んでください
+{0} is a draft: import it as a timeline	{0} は下書きです：タイムラインとして読み込んでください
+The draft is damaged	下書きが壊れています
+This is no draft of JianYing or CapCut	JianYing や CapCut の下書きではありません
+The draft is too large	下書きが大きすぎます
+{0} is no project of another program	{0} はほかのアプリのプロジェクトではありません
+Only a timeline is linked to a project of another program	ほかのアプリのプロジェクトに関連付けられるのはタイムラインだけです
+{0} is no Dolby Vision metadata	{0} は Dolby Vision メタデータではありません
+{0} is too large to be kept in the project	{0} は大きすぎてプロジェクトに保存できません
+Dolby Vision metadata are only handed on: making and trimming them needs Dolby's own tools	Dolby Vision メタデータはそのまま渡すだけです：作成と調整には Dolby のツールが必要です
+Dolby Vision metadata are brought or taken away, not both	Dolby Vision メタデータは読み込むか取り除くかのどちらかです
+{0} has no Dolby Vision metadata	{0} に Dolby Vision メタデータがありません
+Dolby Vision metadata are saved as an .xml file	Dolby Vision メタデータは .xml ファイルに保存します
+The metadata count {0} frames a second, the timeline {1}	メタデータは毎秒 {0} フレーム、タイムラインは {1} です
+The metadata are of {0} frames, the timeline has {1}	メタデータは {0} フレーム分、タイムラインは {1} フレームです
+Tapes are not recorded: render a master file, which carries the timecode	テープには記録できません：タイムコード付きのマスターファイルを書き出してください
+This console is not driven: desks that speak Mackie Control, HUI, MIDI or OSC are	このコンソールには対応していません：Mackie Control、HUI、MIDI、OSC に対応した機器を使えます
+{0} is {1}, which is not decoded here: use a recording in ProRes or in the camera's log	{0} は {1} で、ここではデコードできません：ProRes またはカメラの Log 収録を使ってください
+The sound of {0} is {1}, which is not decoded: make WAV or FLAC of it, and import that	{0} の音声は {1} で、デコードできません：WAV か FLAC に変換してから読み込んでください
+The sound is {0}, which is not decoded: make WAV or FLAC of it, and import that	音声は {0} で、デコードできません：WAV か FLAC に変換してから読み込んでください
+Exported from	書き出し元
+Dolby Vision metadata	Dolby Vision メタデータ
+The decoder describes the recording wrongly ({0})	デコーダが収録を正しく説明していません（{0}）
+A layout is chosen for a file that is written	レイアウトは書き出すファイルに対して選びます
+{0} is no layout of loudspeakers: {1}	{0} はスピーカー配置ではありません：{1}
+Replay	リプレイ
+Show how it is done	やり方を見る
+Step {n} of {all}	ステップ {n} / {all}
+Speed of the replay	リプレイの速度
+Picture before, while held	押している間は前の画像
+Try it yourself	自分でやってみる
+Just watch	見るだけ
+Back to your project as you left it	元のままのプロジェクトに戻る
+A copy of the project: nothing here is kept	プロジェクトのコピー：ここでの変更は残りません
+The same for {n} more	ほか {n} 件も同じ
+The same way for {n} more	ほか {n} 件も同じやり方
+{n} more changes	ほか {n} 件の変更
+Not done: {what}	実行されず：{what}
+Undone later	後で取り消し
+Done outside of the project; it is not done again here	プロジェクトの外で実行済み。ここでは繰り返しません
+Only by command: it is there for programs.	コマンドのみ：プログラム用です。
+Only by command: it works on files or this Mac.	コマンドのみ：ファイルまたはこの Mac に対する操作です。
+Only by command: there is no control for it.	コマンドのみ：画面上に操作部はありません。
+Look for “{name}” in the command palette.	コマンドパレットで「{name}」を検索してください。
+The history does not go back so far: this step cannot be shown	履歴がそこまで残っていないため、このステップは表示できません
+It was undone and something else done: this step cannot be shown	取り消されて別の操作に置き換わったため、このステップは表示できません
+The history says otherwise now: this step cannot be shown	履歴の内容が変わったため、このステップは表示できません
+Nothing of this can be shown any more	表示できるものはもうありません
+Getting the replay ready	リプレイを準備中
+That was all of it	これで全部です
+An agent asks you something	エージェントが確認を求めています
+Not in a replay: leave it first	リプレイ中はできません。先に終了してください
+Your turn	あなたの番です
+That is it	できました
+{what} is {now}, not yet {want}	{what}は {now} です。目標は {want}
+Something else changed: {what}. Undo takes it back	別のものが変わりました：{what}。取り消しで戻せます
+Not quite the same yet	まだ少し違います
+Show me	見せて
+Step back	前のステップ
+Step forward	次のステップ
+Show where agents work	エージェントの作業箇所を表示
+What agents change is marked where you see it	エージェントの変更箇所が画面上に示されます
+Replay what an agent did	エージェントの操作をリプレイ
+Only of what an agent did since Pounce was started	Pounce の起動後にエージェントが行った操作のみ
+A replay is not saved	リプレイは保存されません
+No agent has done anything in this project	このプロジェクトでエージェントはまだ何もしていません
+Your turn: {what}	あなたの番：{what}
+Menu {menu}	メニュー「{menu}」
+red	赤
+green	緑
+blue	青
+overall	全体
+Watch how it was done	やり方を見る
+As in Claude Code	Claude Code と同じ
+§chat.model	モデル
+§chat.effort	思考の深さ
+§chat.e_low	低
+§chat.e_medium	中
+§chat.e_high	高
+§chat.e_xhigh	かなり高
+§chat.e_max	最高
+{name} cannot be used with your account. It is as before again.	お使いのアカウントでは {name} を使えません。前の設定に戻しました。
+{name}, which Claude Code is set to, cannot be used with your account. Choose another model below.	Claude Code で設定されている {name} は、お使いのアカウントでは使えません。下で別のモデルを選んでください。
+Thinking	思考の深さ
+Very high	かなり高
+Highest	最高
+There is no such model	そのモデルはありません
+Press {name}	「{name}」を押す
+Press {key} ({name})	{key} を押す（{name}）
+Choose {name} in the menu {menu}	メニュー「{menu}」で「{name}」を選ぶ
+Open the tab {name}	「{name}」タブを開く
+Choose {name}	「{name}」を選ぶ
+Click the clip {name}	クリップ「{name}」をクリック
+Click the node {name}	ノード「{name}」をクリック
+Set {name} to {value}	「{name}」を {value} にする
+Change {name}	「{name}」を変える
+Drag the {name} here	{name}をここへドラッグ
+Drag its edge until it fits	端をドラッグして大きさを合わせる
+circle	円
+rectangle	四角
+Shortcut	ショートカット
+Hold the number and drag sideways, or double-click it and type	数字を押したまま左右にドラッグ、またはダブルクリックして入力
+Hold the dot in the middle and drag	中央の点を押したままドラッグ
+Hold the slider and drag	スライダーを押したままドラッグ
+Hold the fader and drag	フェーダーを押したままドラッグ
+A mask: {name}	マスクを追加：{name}
+A mask for “{what}”: {name}	「{what}」にマスクを追加：{name}
+Hold B to see it as it was before	B を押している間は元の画像
+Next	下一步	次へ
+Back	上一步	前へ
+You asked: {what}	あなたの依頼：{what}
+This is what was done	行ったこと
+Watch it again	もう一度見る
+Play by itself	自動で再生
+Colour is changed on this page	色はこのページで調整します
+Sound is mixed on this page	音はこのページで調整します
+Films are cut on this page	編集はこのページで行います
+Photos are edited on this page	写真はこのページで編集します
+Films are exported on this page	書き出しはこのページで行います
+Footage is brought in on this page	素材はこのページで読み込みます
+What comes next changes this clip alone	この先の操作はこのクリップだけを変えます
+What comes next happens in this node	この先の調整はこのノードに入ります
+A node is one layer of changes. A new one keeps the mask apart from the rest	ノードは調整の層です。新しく足せば、ほかの調整に影響しません
+It can be switched off at any time, and the picture is as it was	いつでもオフにでき、画像は元に戻ります
+All masks are in here	マスクはすべてここにあります
+Bright and dark parts, each by itself	明るい部分と暗い部分を別々に調整
+Chooses a part of the picture by its colour	色で画像の一部を選びます
+Lets a mask go along with what moves	動くものにマスクを追わせます
+First the shape of the mask	まずマスクの形を選びます
+A circle comes onto the picture. Only what is inside of it will change	画像に円が出ます。変わるのはその中だけです
+A rectangle comes onto the picture. Only what is inside of it will change	画像に四角が出ます。変わるのはその中だけです
+Press inside of it, hold, and let go where it belongs	中を押したまま動かし、その場所で離します
+It need not be exact: its edge is made soft next	正確でなくて大丈夫。次に縁をぼかします
+The softer the edge, the less one sees where the change ends	縁が柔らかいほど、直した跡が目立ちません
+Only what is inside of the mask changes	変わるのはマスクの中だけです
+Brighter or darker	明るく、または暗く
+This would go to {host}, which Claude Code is set to use, and may be billed there. It is not your Claude plan.	内容は Claude Code に設定された {host} に送られ、そこで課金されることがあります。Claude のプランではありません。
+Through {host}	{host} 経由
+Another project is open. The assistant works in {1}	別のプロジェクトが開いています。アシスタントは {1} で作業しています
+Go back to an earlier state	以前の状態に戻す
+The assistant does not operate the window	アシスタントはウインドウを操作しません
+Write the next message	次のメッセージを入力
+§chat.queue	順番待ち
+Waiting messages	待機中のメッセージ
+Send now	今すぐ送信
+§chat.change	編集
+§chat.sooner	上へ
+§chat.unqueue	取り除く
+Stopped. Waiting messages are not sent	停止しました。待機中のメッセージは送信されません
+Waiting messages are sent when this is solved	解決したら待機中のメッセージを送信します
+Waiting messages were held while you were elsewhere	離れている間、待機中のメッセージは保留されました
+§chat.go_on	続ける
+Go on	続ける
+{0} messages wait already	すでに {0} 件のメッセージが待機中です
+That message is no longer waiting	そのメッセージはもう待機していません
+A shape with corners comes onto the picture. Its points can be dragged	角のある形が出ます。点はドラッグできます
+A round outline comes onto the picture. Its points can be dragged	丸い輪郭が出ます。点はドラッグできます
+Strong on one side, and less and less towards the other	片側が強く、反対側へ向かって弱くなります
+Pounce finds the people in the clip and follows them	Pounce がクリップ内の人物を見つけて追います
+Pounce finds what stands out in the clip and follows it	Pounce がクリップ内の目立つものを見つけて追います
+Pounce finds the sky	Pounce が空を見つけます
+By how near things are, guessed from the picture	画像から推定した遠近で選びます
+Then click the person or thing that you mean	続けて、選びたい人や物をクリックします
+Adds to the mask what it has missed	抜けた部分をマスクに足します
+Takes out of the mask what does not belong to it	余分な部分をマスクから消します
+The mask follows what is under it, to the end of the clip	マスクが下のものを追います（クリップの最後まで）
+The mask follows what is under it, back to the beginning of the clip	マスクが下のものを追います（クリップの先頭まで）
+The mask follows what is under it, through the whole clip	マスクがクリップ全体で下のものを追います
+It works beside the other nodes	ほかのノードと並んで働きます
+It lies over the other nodes	ほかのノードの上に重なります
+It changes what lies outside of the mask before it	前のマスクの外側を変えます
+It works before the node that is chosen	選んだノードの前で働きます
+Undo brings it back	取り消せば元に戻ります
+What comes after it moves up	後ろのクリップが詰まります
+A first balance of light and colour to go on from	明るさと色をまず自動で整えます
+Looks that are ready to use are in here	すぐ使えるルックはここにあります
+Colours, each by itself	色ごとに別々に調整
+Sharper, softer, less noise	シャープ、ぼかし、ノイズ除去
+The whole look at once	ルック全体を一度に適用
+The eyedropper chooses the colour that you click	スポイトでクリックした色を選びます
+A mask changes one part of the photo by itself	マスクは写真の一部だけを変えます
+Adds another part to the mask	マスクに部分を足します
+Takes a part out of the mask	マスクから部分を除きます
+Leaves only where both are	重なる部分だけを残します
+Pounce finds it in the photo by itself	Pounce が写真から自動で見つけます
+You paint the mask yourself	自分でマスクを塗ります
+What has the colour that you choose	選んだ色の部分
+What is as bright as you choose	選んだ明るさの部分
+Brightness and contrast are in here	明るさとコントラストはここにあります
+Colours are in here	色はここにあります
+Sharpness and noise are in here	シャープネスとノイズはここにあります
+Cropping and straightening are in here	切り抜きと傾き補正はここにあります
+What disturbs is taken away in here	邪魔なものはここで消せます
+Then paint over what is to go	続けて、消したいものの上を塗ります
+Finds people in the background and takes them away	背景の人を見つけて消します
+Finds dust on the sensor and takes it away	センサーのほこりを見つけて消します
+Finds red eyes and mends them	赤目を見つけて直します
+Light and colour to go on from	明るさと色をまず自動で整えます
+Effects of the clip are added here	クリップのエフェクトはここで追加します
+What comes next happens there	次の操作はこの位置で行います
+One clip becomes two	1 つのクリップが 2 つになります
+Shorter or longer; no footage is lost	短くも長くもでき、素材は失われません
+One picture goes over into the next	映像が次の映像へ移り変わります
+At every cut at once	すべての編集点に一度に追加
+A mark to find the place again	あとで見つけるための目印
+Here it has this value; at another place it can have another one	ここではこの値、別の位置では別の値にできます
+Words on the picture	画面に文字を入れます
+What is said, as words on the picture	話していることを画面に表示
+Pounce listens and writes the subtitles	Pounce が聞き取って字幕を書きます
+Faster or slower	速く、または遅く
+Takes out the shaking of the camera	カメラの揺れを取り除きます
+It waits in the queue until it is rendered	書き出すまでキューで待ちます
+How far bright and dark are apart	明暗の差
+How strong the colours are	色の鮮やかさ
+Warmer or cooler	暖かく、または冷たく
+The brightest parts	最も明るい部分
+The dark parts	暗い部分
+The dark parts, and their colour	暗い部分とその色
+What is neither bright nor dark, and its colour	明るくも暗くもない部分とその色
+The bright parts, and their colour	明るい部分とその色
+Up is brighter, down is darker	上げると明るく、下げると暗く
+The lower, the more one sees through it	低いほど透けます
+Larger or smaller	大きく、または小さく
+Louder or quieter	大きく、または小さく
+Put the playhead at {time}	再生ヘッドを {time} に置く
+Type “{text}”	「{text}」と入力
+Drag the clip here	クリップをここへドラッグ
+Drag the edge of the clip here	クリップの端をここへドラッグ
+Click here in the picture	画像のここをクリック
+Paint along this line	この線に沿って塗る
+Drag its points onto this line	点をこの線の上へドラッグ
+Double-click {name}	「{name}」をダブルクリック
+Click the mask {name}	マスク「{name}」をクリック
+Press the diamond beside {name}	「{name}」の横のひし形を押す
+Drag from here to there	ここからそこまでドラッグ
+Click the photo {name}	写真「{name}」をクリック
+What comes next changes this photo	この先の操作はこの写真を変えます
+What comes after it follows, and no gap is left	後ろのクリップも動き、すき間は残りません
+Every white point can be dragged	白い点はどれもドラッグできます
+Take hold of it just inside of its edge, below the name	端の少し内側、名前の下をつかみます
+Take hold of the strip with the name, just inside of the edge	名前の帯を、端の少し内側でつかみます
+Take hold of it at its name	名前の部分をつかみます
+Only the result is shown: how to do this by hand is not taught yet	結果だけを表示：手作業のやり方はまだありません
+Yours can come out a little different	結果は少し違うことがあります
+Click the track {name}	トラック「{name}」をクリック
+The agent tried this, and it was refused	エージェントが試しましたが、できませんでした
+Allow speech recognition?	音声認識を許可しますか？
+Speech recognition is off for Pounce	Pounceの音声認識がオフです
+{l} is not on this Mac	このMacには{l}がありません
+{who} wants to turn {what} into text, which needs speech recognition. The sound is processed only on this Mac.	{who} が{what}を文字に起こそうとしています。音声認識の許可が必要です。音声はこのMac上でのみ処理されます。
+Turning {what} into text needs speech recognition. The sound is processed only on this Mac.	{what}を文字に起こすには音声認識の許可が必要です。音声はこのMac上でのみ処理されます。
+After Allow, macOS asks once more.	「許可」を押すと、macOSがもう一度確認します。
+It was refused before. Switch Pounce on in System Settings › Privacy & Security › Speech Recognition.	以前に拒否されています。システム設定 › プライバシーとセキュリティ › 音声認識でPounceをオンにしてください。
+Whoever manages this Mac, or Screen Time, forbids it.	このMacの管理者またはスクリーンタイムによって禁止されています。
+{who} wants to turn {what} into text in {l}, which is not installed on this Mac.	{who} が{what}を{l}で文字に起こそうとしていますが、この言語はこのMacにインストールされていません。
+Turning {what} into text in {l} needs that language, which is not installed on this Mac.	{what}を{l}で文字に起こすにはこの言語が必要ですが、このMacにはインストールされていません。
+Open System Settings › Keyboard › Dictation, switch Dictation on, click Edit beside Languages and choose {l}. macOS then downloads it.	システム設定 › キーボード › 音声入力を開き、音声入力をオンにして、「言語」の横の「編集」をクリックし、{l}を選んでください。macOSがダウンロードします。
+Installed, and could be used instead: {list}.	インストール済みで代わりに使える言語：{list}。
+“{name}”	「{name}」
+{n} recordings	{n}個の素材
+Open System Settings	システム設定を開く
+use speech recognition	音声認識の使用
+Nobody speaks in {what}	{what}には発話がありません
+Somebody speaks in {what}, but nothing was understood in {l}: choose another language	{what}には発話がありますが、{l}では聞き取れませんでした。別の言語を選んでください
+The person is being asked	ユーザーに確認しています
+Tell them what it is for, go on with something else, and repeat the same call: it finds their answer.	用途を伝え、ほかの作業を進めてから、同じ呼び出しを繰り返してください。回答が得られます。
+This is not what the project says it is: it stays where it is	プロジェクトの記載と内容が違うため、元の場所に残しました
+This is a link to another file: it stays where it is	別のファイルへのリンクのため、元の場所に残しました

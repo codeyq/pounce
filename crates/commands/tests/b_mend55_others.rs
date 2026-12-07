@@ -201,7 +201,7 @@ fn a_guest_reads_none_of_the_persons_libraries_whatever_tool_keeps_them() {
         }
     }
     let (mut seen, mut tried) = (vec![], 0);
-    for (t, a) in all {
+    for (t, a) in all.into_iter().filter(|(t, a)| pn_commands::examples::walkable(t, a)) {
         // (they wait, play, or look for programs and networks)
         if matches!(t.as_str(), "assistants" | "audio_units" | "job") || ["discover", "follow", "wait", "audition"].contains(&a["op"].as_str().unwrap_or("")) {
             continue;

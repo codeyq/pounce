@@ -934,6 +934,7 @@ pub(crate) fn follow_copy(old: &Clip, c: &mut Clip) {
 /// than once means its first copy.
 pub fn follow_copies(mut pairs: Vec<(&Clip, &mut Clip)>) {
     crate::edit::gapless::follow_copies(&mut pairs);
+    over_copies(&mut pairs);
     if !pairs.iter().any(|(_, c)| linked(c)) {
         return;
     }
@@ -969,6 +970,22 @@ pub fn follow_copies(mut pairs: Vec<(&Clip, &mut Clip)>) {
         }
     }
 }
+/// Titles that were made over clips, and were copied with them: each is over the copy.
+fn over_copies(pairs: &mut [(&Clip, &mut Clip)]) {
+    if !pairs.iter().any(|(_, c)| over_one(c)) {
+        return;
+    }
+    let mut now = HashMap::new();
+    pairs.iter().for_each(|(old, c)| drop(now.entry(old.id).or_insert(c.id)));
+    for d in pairs.iter_mut().filter_map(|(_, c)| c.data.as_mut()) {
+        if let Some(to) = now.get(&d.over) {
+            Arc::make_mut(d).over = *to
+        }
+    }
+}
+fn over_one(c: &Clip) -> bool {
+    c.data.as_ref().is_some_and(|d| d.over != 0)
+}
 /// Its tracks have new numbers: what listens to one listens to the same.
 pub(crate) fn follow_tracks(s: &mut Sequence, now: &HashMap<Id, Id>) {
     let to = |w: Who| match w {
@@ -987,7 +1004,7 @@ pub(crate) fn follow_tracks(s: &mut Sequence, now: &HashMap<Id, Id>) {
 }
 /// The same for a whole timeline that was copied; `before`: its clips as they were, in the order of `tracks`.
 pub(crate) fn follow_timeline(before: &[ClipRef], s: &mut Sequence) {
-    if !before.iter().any(|c| linked(c) || c.connected.to != 0) {
+    if !before.iter().any(|c| linked(c) || c.connected.to != 0 || over_one(c)) {
         return;
     }
     let clips = s.tracks_mut().flat_map(|t| &mut Arc::make_mut(t).clips).map(Arc::make_mut);

@@ -32,6 +32,8 @@ pub struct EditOpts<'a> {
     pub vertical: bool,
     /// A password (`TextField::secret`): nothing is copied or cut out of it, as out of a password field of macOS, and what is edited is noted secret.
     pub secret: bool,
+    /// A message (`TextField::sends`): Return sends it and ⇧Return makes a new line; the field keeps the keyboard.
+    pub sends: bool,
 }
 impl Default for EditOpts<'_> {
     fn default() -> Self {
@@ -49,6 +51,7 @@ impl Default for EditOpts<'_> {
             caret: None,
             vertical: false,
             secret: false,
+            sends: false,
         }
     }
 }
@@ -78,6 +81,8 @@ pub struct EditOut {
     pub height: f32,
     /// Composition in progress.
     pub composing: bool,
+    /// Return in a message.
+    pub sent: bool,
     /// What is selected while editing (bytes).
     pub sel: std::ops::Range<usize>,
     /// Copied or cut in this pass: place in the text as it was, and the text.
@@ -379,6 +384,7 @@ impl Ui {
             acted = true;
             e.insert(&t, None);
         }
+        let shift = self.mods().shift() || self.input.peek_key().is_some_and(|k| k.mods.shift());
         let cmd = self.input.take_edit().or_else(|| {
             let k = self.input.peek_key()?;
             let c = match (k.key, k.mods) {
@@ -392,7 +398,12 @@ impl Ui {
             self.input.take(k.mods, k.key);
             Some(c)
         });
-        let cmd = cmd.map(|c| if o.vertical { in_columns(c) } else { c });
+        let mut cmd = cmd.map(|c| if o.vertical { in_columns(c) } else { c });
+        // (the input method has its Return first: it ends what is being composed)
+        if o.sends && cmd == Some(EditCmd::Newline) && e.marked.is_none() && !shift {
+            out.sent = true;
+            cmd = None
+        }
         let before = e.sel();
         // with nothing left to take back in a refused text, undo and redo are those of the project
         let outer = match cmd {
@@ -695,6 +706,7 @@ pub struct TextField<'a> {
     right: f32,
     held: bool,
     secret: bool,
+    sends: Option<&'a mut bool>,
     a: Attr<'a>,
 }
 crate::attrs!(TextField);
@@ -715,11 +727,17 @@ impl<'a> TextField<'a> {
             right: 0.0,
             held: false,
             secret: false,
+            sends: None,
             a: Attr { place: Place::Fill, ..Default::default() },
         }
     }
     pub fn placeholder(mut self, s: &'a str) -> Self {
         self.placeholder = s;
+        self
+    }
+    /// A message: Return sends it (`sent`) and the field keeps the keyboard, ⇧Return makes a new line. While something is composed, Return is the input method's.
+    pub fn sends(mut self, sent: &'a mut bool) -> Self {
+        self.sends = Some(sent);
         self
     }
     /// A password: what is typed is the person's alone, masked wherever the window is read from outside (`Node::secret`).
@@ -824,6 +842,7 @@ impl<'a> TextField<'a> {
             keep: self.keep,
             select_all: !self.multiline,
             secret: self.secret,
+            sends: self.sends.is_some(),
             ..Default::default()
         };
         #[derive(Default)]
@@ -835,6 +854,9 @@ impl<'a> TextField<'a> {
         }
         let (mut resp, out) = ui.edit_box(id, inner, rect(r.x, r.y, r.w - self.right, r.h), text, &o);
         resp.rect = r;
+        if let Some(sent) = self.sends {
+            *sent = out.sent
+        }
         if !self.readonly {
             ui.typed_text(id, r, self.label.text, text, out.editing && !out.commit && !out.cancel, out.commit && !out.cancel, self.held);
         }

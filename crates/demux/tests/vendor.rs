@@ -162,6 +162,20 @@ fn dji_cameras() {
     let i = probe("DJI_0006_D.MP4", &dji(10, T709, &[], &[], &[&too, &bx(b"dbcm", &[&u32s(&[2])])]), &[]);
     is(&i, "dlog2", 0.69..0.75, &["dbcm=2"]);
     assert_eq!((m(&i, "camera.make"), m(&i, "camera.model")), ("DJI", "OsmoPocket4P"));
+    // the same number on a Pocket 4, which has no D-Log2: D-Log, unsure, and it says what else it may be. The name of the curve, where there is one, is believed
+    let body = |product: &str, mode: u64| cat(&[&pmsg(1, &[&pmsg(1, &[&pmsg(1, &[b"dvtm_osmo_pocket_4.proto"]), &pmsg(10, &[product.as_bytes()])])]), &pmsg(2, &[&pmsg(2, &[&pmsg(3, &[&pint(1, mode)])])])]);
+    let numbers = |tool: &str, product: &str, keys: &[(&str, &str)]| probe("DJI_0022_D.MP4", &dji(10, T709, &body(product, 2), keys, &[&ilst_text(&[(b"\xa9too", tool)]), &bx(b"dbcm", &[&u32s(&[2])])]), &[]);
+    let i = numbers("DJI OsmoPocket4", "Osmo Pocket 4", &[]);
+    is(&i, "dlog-dgamut", 0.5..0.6, &["dbcm=2 (D-Log)", "colour mode 2 (D-Log)", "a Pocket 4 has no D-Log2", "set the input to D-Log2"]);
+    let i = numbers("DJI OsmoPocket4P", "Osmo Pocket 4P", &[]);
+    is(&i, "dlog2", 0.69..0.75, &["dbcm=2 (D-Log2)"]);
+    assert!(!i.color_reason.contains("has no D-Log2"), "{}", i.color_reason);
+    // (one name of the 4P is enough)
+    is(&numbers("DJI OsmoPocket4P", "Osmo Pocket 4", &[]), "dlog2", 0.69..0.75, &["dbcm=2 (D-Log2)"]);
+    is(&numbers("DJI OsmoPocket4", "Osmo Pocket 4", &[("com.dji.camera.CameraModel", "PP-041")]), "dlog2", 0.69..0.75, &["dbcm=2 (D-Log2)"]);
+    let i = numbers("DJI OsmoPocket4", "Osmo Pocket 4", &[("com.dji.camera.ColorGammaSxS", "D-Log2")]);
+    is(&i, "dlog2", 0.69..0.75, &["ColorGammaSxS=D-Log2", "dbcm=2 (D-Log2)"]);
+    assert!(!i.color_reason.contains("has no D-Log2"), "{}", i.color_reason);
     // Pocket 4 without any profile evidence: say so
     let i = probe("DJI_0007_D.MP4", &dji(10, T709, &[], &[], &[&ilst_text(&[(b"\xa9too", "DJI OsmoPocket4")])]), &[]);
     is(&i, "rec709", 0.2..0.4, &["does not say which colour mode", "(Normal or D-Log)"]);

@@ -120,6 +120,7 @@ pub(super) fn presets(app: &App, a: &Args) -> Result<Value> {
             check(&values)?;
             let p = kept::Preset { name: a.need("name")?.trim().into(), values };
             kept::save(&p, a.bool("overwrite") == Some(true))?;
+            crate::makers::library_kept("Ingest Presets", &crate::makers::entry(&p.values), &[]);
             json!({"name": p.name, "values": p.values})
         }
         "ingest_remove" => {
@@ -188,6 +189,8 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         crate::scopes::admit(app, set, &named, c.actor)?
     }
     let left = std::sync::Mutex::new(vec![]);
+    // (how its recordings look is of whoever made the preset, and of whoever brings them in with it)
+    crate::makers::library_used("Ingest Presets", &crate::makers::entry(&preset.values));
     let then = |p: &mut Project, ids: &[Id]| -> Result<()> {
         let home = bin(p, &place);
         let names: std::collections::HashMap<Id, String> = p.bins.iter().map(|b| (b.id, b.name.clone())).collect();
@@ -197,12 +200,14 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             if home != 0 {
                 m.bin = home
             }
+            let was = m.clone();
             for r in &rules {
                 let around = Around { bin: names.get(&m.bin).map_or("", String::as_str), offline: m.offline, ..Default::default() };
                 if r.text.is_empty() || r.query.matches(m, &around) {
                     r.on(m, &mut out)?
                 }
             }
+            pn_model::by_ai::came_in(&was, m);
         }
         color::settle(p);
         *left.lock().unwrap_or_else(|e| e.into_inner()) = out;

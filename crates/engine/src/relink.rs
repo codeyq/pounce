@@ -129,7 +129,9 @@ pub fn search(p: &Project, missing: &[Id], folders: &[PathBuf], timecode: bool, 
     let mut names: HashMap<String, Vec<Id>> = HashMap::new();
     let mut sizes: HashMap<u64, Vec<Id>> = HashMap::new();
     for m in missing.iter().filter_map(|i| p.media.get(i)) {
-        names.entry(sys::nfc(file_name(&m.path)).to_lowercase()).or_default().push(m.id);
+        // (one that only a document named has no place, and the name that it had there)
+        let called = if m.path.is_empty() { &m.name } else { &m.path };
+        names.entry(sys::nfc(file_name(called)).to_lowercase()).or_default().push(m.id);
         if m.imported().fingerprint != 0 && m.imported().file_size > 0 {
             sizes.entry(m.imported().file_size).or_default().push(m.id);
         }

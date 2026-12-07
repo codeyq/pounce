@@ -189,6 +189,7 @@ fn what_cannot_be_is_said() {
         (json!({"part": "sky"}), "no sky was found"),
         (json!({"part": "people"}), "nobody was recognised"),
         (json!({"part": "lips"}), "no face"),
+        (json!({"part": "hair"}), "no hair was found"),
         (json!({"part": "person"}), "where the person is"),
         (json!({"part": "color"}), "where the colour is seen"),
         (json!({"part": "brush"}), "the stroke"),
@@ -325,6 +326,55 @@ fn the_edge_behind_a_thing_goes_on() {
     // nothing stands out on a lawn
     let e = d.f.no("photo", json!({"op": "repair", "ids": [d.clips[0]], "points": [[0.2, 0.8]], "radius": 0.03, "whole": true}));
     assert!(e.contains("stands out"), "{e}");
+}
+/// An evening sky, of other colours to each side, with twigs before it that a stroke goes over: it goes on behind them from what is around, without an edge and without a twig,
+/// as it is in a photo that has none, and so it is when the photo is developed, where a little difference of colours becomes much.
+#[test]
+fn a_sky_goes_on_behind_twigs() {
+    fn sky(x: f32, y: f32) -> [f32; 3] {
+        let cloud = 0.015 * ((x * 7.0 + y * 3.0).sin() + (y * 9.0 - x * 2.0).cos());
+        [0.26 + 0.55 * x + 0.06 * y + cloud, 0.42 + 0.2 * x + 0.05 * y + cloud, 0.72 - 0.25 * x + cloud]
+    }
+    let grain = |x: f32, y: f32| ((x * 7698.0 + y * 4126.0).sin() * 43758.547).fract() * 0.01;
+    let twig = |x: f32, y: f32| x < 0.5 && ((((x * 1.5 + y * 0.5 + 0.03 * (y * 19.0).sin()) * 11.0).fract() - 0.5).abs() < 0.04 || (((y - x * 0.4 + 0.03 * (x * 23.0).sin()) * 9.0).fract() - 0.5).abs() < 0.03);
+    let d = desk("twigs", 2, &move |i, x, y| if i == 0 && twig(x, y) { [0.16, 0.13, 0.12] } else { sky(x, y).map(|v| v + grain(x, y)) });
+    d.photo(json!({"op": "repair", "ids": [d.clips[0]], "points": [[0.12, 0.14], [0.36, 0.14], [0.36, 0.3], [0.12, 0.3], [0.12, 0.4], [0.36, 0.4]], "radius": 0.11, "soft": 0.1, "whole": false}));
+    // how far it is off from the other photo, on the whole and at most
+    let off = || {
+        let v = d.out();
+        let (mut worst, mut sum, mut n) = (0f32, 0.0, 0.0);
+        // (means over 9 pixels a side: the grain is another one)
+        for y in (40..176).step_by(6) {
+            for x in (60..228).step_by(6) {
+                let mean = |i: &Image| { let mut s = [0f32; 3]; (0..81).for_each(|k| { let p = i.px[(y + k / 9 - 4) * W + x + k % 9 - 4]; (0..3).for_each(|c| s[c] += p[c] / 81.0) }); s };
+                let (a, b) = (mean(&v[0]), mean(&v[1]));
+                let e = (0..3).map(|c| (a[c] - b[c]).abs()).fold(0.0, f32::max);
+                (worst, sum, n) = (worst.max(e), sum + e, n + 1.0);
+                assert!(v[0].px[y * W + x][1] > b[1] - 0.12, "a twig at {x}, {y}")
+            }
+        }
+        (sum / n, worst)
+    };
+    // the same without what says that it is plain: with the colours that are copied
+    let copied = || {
+        let id: u64 = d.clips[0].trim_start_matches("clip:").parse().unwrap();
+        let fx = d.f.app.project().sequences.values().find_map(|s| s.clip(id).cloned()).unwrap().fx[0].clone();
+        let mut spots: Value = serde_json::from_str(fx.params.text("spots")).unwrap();
+        assert!(spots[0]["patches"].as_object_mut().unwrap().remove("plain").is_some(), "nothing is plain");
+        d.f.call("param_set", json!({"timeline": "A", "target": format!("fx:{}", fx.id), "values": {"spots": spots.to_string()}}));
+        let o = off();
+        d.f.undo();
+        o
+    };
+    for (what, values, most) in [("as it is", json!({}), 0.015), ("developed", json!({"exposure": -0.3, "contrast": 40, "saturation": 20}), 0.04)] {
+        if what == "developed" {
+            d.photo(json!({"op": "edit", "ids": d.clips, "values": values}));
+        }
+        let (now, with) = (off(), copied());
+        println!("{what}: off by {now:?}, with the colours that are copied by {with:?}");
+        assert!(now.0 < most && now.1 < most * 4.0, "{what}: it is off by {} on the whole and {} at most", now.0, now.1);
+        assert!(now.0 < with.0 * 0.7, "{what}: off by {} on the whole, with the colours that are copied by {}", now.0, with.0)
+    }
 }
 /// A stroke over a good part of somebody takes all of them, unless it is said that only that part is meant.
 #[test]

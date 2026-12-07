@@ -81,7 +81,6 @@ pub struct Gpu {
     /// Libraries, pipelines and kernels that some thread makes right now.
     making: [once::Once; 3],
     samplers: [Retained<ProtocolObject<dyn MTLSamplerState>>; 3],
-    pub(crate) tex_cache: pixbuf::TexCache,
 }
 /// Samplers bound by index.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -194,7 +193,6 @@ impl Gpu {
             compute_psos: Mutex::default(),
             making: Default::default(),
             samplers: [sampler(true, false)?, sampler(false, false)?, sampler(true, true)?],
-            tex_cache: pixbuf::TexCache::new(&device)?,
             device,
         })
     }
@@ -207,17 +205,12 @@ impl Gpu {
     pub fn allocated(&self) -> u64 {
         self.device.currentAllocatedSize() as u64
     }
-    /// Free pooled resources unused for this long (seconds) and surfaces that are no longer mapped. Happens by itself every second; 0 under
+    /// Free pooled resources unused for this long (seconds). Happens by itself every second; 0 under
     /// memory pressure. Returns whether there will be something to look at again.
     pub fn trim(&self, idle: f32) -> bool {
-        self.tex_cache.flush();
         self.main.pool.trim(idle);
         self.background.pool.trim(idle);
-        self.main.pool_bytes() + self.background.pool_bytes() > 0 || self.tex_cache.stale()
-    }
-    /// Pictures of decoders that nobody needs any more are given back now. (Otherwise within a second.)
-    pub fn flush_surfaces(&self) {
-        self.tex_cache.flush()
+        self.main.pool_bytes() + self.background.pool_bytes() > 0
     }
     pub(crate) fn sampler(&self, s: Samp) -> &ProtocolObject<dyn MTLSamplerState> {
         &self.samplers[s as usize]

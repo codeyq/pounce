@@ -65,16 +65,16 @@ fn a_full_beard_is_hair_and_no_skin() {
     ];
     let mut bad = wrong("skin", &of(&p, Subject::Skin), &p, &skin);
     bad.extend(wrong("face skin", &of(&p, Subject::FaceSkin), &p, &skin));
-    // (hair is soft at its edges and where it is thin: the beard is asked to be as much hair as the hair on the head)
+    // (hair is soft at its edges and where it is thin: the beard is asked to be hair nearly as much as the hair on the head is)
     let hair = of(&p, Subject::Hair);
     let head = [[0.681, 0.167], [0.694, 0.167], [0.739, 0.242]].iter().map(|q| around(&hair, *q, &p)).sum::<f32>() / 3.0;
     let beard = [("moustache", [0.667, 0.325]), ("beard at the chin", [0.675, 0.379]), ("beard at the right jaw", [0.642, 0.358]), ("beard at the left jaw", [0.714, 0.346])];
-    let none = [("forehead", [0.675, 0.2125]), ("cheek under the right eye", [0.647, 0.296]), ("sweatshirt under the beard", [0.722, 0.421]), ("sweatshirt", [0.75, 0.525])];
+    let none = [("forehead", [0.675, 0.2125]), ("cheek under the right eye", [0.647, 0.296]), ("sweatshirt under the beard", [0.722, 0.421]), ("sweatshirt", [0.75, 0.525]), ("wall above the head", [0.664, 0.125]), ("frame of the window behind the ear", [0.7514, 0.345])];
     let b: Vec<(&str, f32)> = beard.iter().map(|(n, q)| (*n, around(&hair, *q, &p))).collect();
     let n: Vec<(&str, f32)> = none.iter().map(|(n, q)| (*n, around(&hair, *q, &p))).collect();
     println!("hair: on the head {head:.2}, beard {b:?}, none {n:?}");
     assert!(head > 0.3, "{head}");
-    bad.extend(b.iter().filter(|x| x.1 < 0.8 * head).map(|x| format!("hair {}: {:.2} of {head:.2}", x.0, x.1)));
+    bad.extend(b.iter().filter(|x| x.1 < 0.8 * head).map(|x| format!("hair {}: {:.2} (on the head {head:.2})", x.0, x.1)));
     bad.extend(n.iter().filter(|x| x.1 > 0.15).map(|x| format!("hair {}: {:.2}", x.0, x.1)));
     // (drawn too, where PN_VISION_OUT says)
     wrong("hair", &hair, &p, &[]);

@@ -94,6 +94,16 @@ fn side(app: &App, s: &str) -> Result<Side> {
         }
     })
 }
+/// The agents who made the grade of a clip, or that of a still.
+fn makers(app: &App, s: &str) -> Result<Vec<String>> {
+    let (what, of) = s.split_once('@').unwrap_or((s, "now"));
+    let p = project(app, of)?;
+    let id = what.split_once(':').and_then(|x| x.1.split('/').next()).and_then(|n| n.trim().parse::<Id>().ok()).unwrap_or(0);
+    Ok(match what.starts_with("still:") {
+        true => pn_model::copies::of_still(&p, id),
+        false => p.sequences.values().find_map(|q| q.clip(id)).map(|c| crate::makers::agents_of(&c.by_ai, &["colour"])).unwrap_or_default(),
+    })
+}
 /// (what it is, its value, the kind and place of a difference of it)
 fn value(s: &Side) -> Result<(Value, Value)> {
     Ok(match s {
@@ -120,6 +130,10 @@ fn compare(app: &App, a: &Args) -> Result<Value> {
     if a.str("as") == Some("json") {
         let mut p = about;
         (p["from"], p["to"], p["change"]) = (json!(hash(&u)), json!(hash(&v)), steps::diff(&u, &v));
+        let by = if matches!(y, Side::Grade(..)) { makers(app, a.str("b").unwrap_or(""))? } else { vec![] };
+        if !by.is_empty() {
+            p["by"] = json!(by)
+        }
         o["patch"] = p;
     }
     Ok(o)
@@ -135,7 +149,7 @@ fn changed(v: Value, patch: &Value, what: &str) -> Result<Value> {
 }
 fn apply(app: &App, a: &Args) -> Result<Out> {
     let patch = a.get("patch").filter(|p| p.is_object()).context("'patch' is required: the difference that compare(as=json) gives")?.clone();
-    const KNOWN: [&str; 5] = ["of", "at", "from", "to", "change"];
+    const KNOWN: [&str; 6] = ["of", "at", "from", "to", "change", "by"];
     if let Some(k) = patch.as_object().into_iter().flatten().map(|x| x.0).find(|k| !KNOWN.contains(&k.as_str())) {
         bail!("patch: there is no '{k}'; it has {}", KNOWN.join(", "))
     }
@@ -144,6 +158,8 @@ fn apply(app: &App, a: &Args) -> Result<Out> {
         Some("project") => {
             ensure!(a.get("to").is_none(), "to is for a difference of grades");
             let new = project_of(changed(content(&p)?, &patch, "the project")?)?;
+            // (a difference that changes a record of whose voice may be used is the person's to apply)
+            pn_model::decisions::check(&p, &Project { uuid: p.uuid.clone(), consents: new.consents.clone(), ..Default::default() })?;
             let (_, info) = app.mutate(a, "Apply difference", |q| {
                 let (keep, home, ui) = (q.snapshots.clone(), q.handoffs.clone(), q.ui.clone());
                 crate::versions::bring_back(q, new);
@@ -173,6 +189,8 @@ fn apply(app: &App, a: &Args) -> Result<Out> {
             let (now, nodes, windows) = counted(&now);
             let new: Grade = serde_json::from_value(changed(serde_json::to_value(&now)?, &patch, &format!("the grade of clip:{id}"))?).context("patch: this is no grade any more")?;
             let sid = seq.id;
+            // (it is also of whoever made the grade that it leads to)
+            pn_model::by_ai::made_with(&patch["by"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(str::to_string)).collect::<Vec<_>>());
             let (_, info) = app.mutate(a, "Apply difference", |p| {
                 // the nodes that are there keep their numbers, those that come get new ones
                 let count = new.nodes.len();

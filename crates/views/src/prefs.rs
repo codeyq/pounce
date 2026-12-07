@@ -19,6 +19,7 @@ pub const STRINGS: &[Entry] = &[
     ("prefs.units", "An Audio Unit is a program of another maker. Where an effect uses one, it runs in a process of its own and may open connections itself.", "音频单元是其他厂商的程序。有效果用到它时，它在独立的进程里运行，并可能自行联网。"),
     ("prefs.pages", "These hosts are opened in your browser, and only when you press a button that says so (official LUTs of camera makers):", "只有按下相应的按钮（相机厂商官方 LUT 的获取途径）时，才会在浏览器里打开下列网站："),
     ("prefs.releases", "Release page opens github.com in your browser. With Look for new versions switched on, the list of releases at api.github.com is read, once a week at most.", "“发布页面”会在浏览器中打开 github.com。开启“检查新版本”后，最多每周读取一次 api.github.com 上的发布列表。"),
+    ("prefs.assistant", "The assistant runs Claude Code, a program of another maker, once you have agreed to that; it connects to Claude. Get Claude Code opens code.claude.com in your browser.", "在你同意之后，助手会运行其他厂商的程序 Claude Code，由它连接 Claude。“获取 Claude Code”会在浏览器中打开 code.claude.com。"),
     ("prefs.version", "Version {v}", "版本 {v}"),
     ("prefs.licences", "Licences", "许可证"),
     ("prefs.licences_tip", "The licence of Pounce and those of the parts it is made of, in the text editor", "在文本编辑器中打开 Pounce 及其所含组件的许可证"),
@@ -659,8 +660,9 @@ impl Prefs {
     pub fn load() -> Prefs {
         let p = Self::path();
         let Ok(s) = std::fs::read_to_string(&p) else { return Prefs::default() };
-        match serde_json::from_str(&s) {
-            Ok(x) => x,
+        match serde_json::from_str::<Prefs>(&s) {
+            // (what programs may do, as it was kept up to 0.5.0: read once, one program in a line from then on)
+            Ok(x) => Prefs { agent_scopes: pn_commands::scopes::in_lines(&x.agent_scopes).unwrap_or(x.agent_scopes.clone()), ..x },
             Err(e) => {
                 logw!("settings", "cannot read {}: {e}", p.display());
                 let _ = sys::rename_new(&p, &pn_engine::job::free_path(&p.with_extension("damaged.json")));
@@ -780,6 +782,11 @@ impl Prefs {
         if d.id == "audio_outputs" {
             Self::fits(self.output(), &x)?
         }
+        // (kept with one program in a line: no name is cut out of a text)
+        let x = match x {
+            Val::S(s) if d.id == "agent_scopes" => Val::S(pn_commands::scopes::in_lines(&s).unwrap_or(s)),
+            x => x,
+        };
         (d.set)(self, x);
         Ok(())
     }
@@ -1209,6 +1216,7 @@ pub fn body(ui: &mut Ui, s: &mut Session) {
         crate::recipes::section(ui, s);
         crate::plugs::section(ui, s);
         crate::nets::section(ui, s);
+        crate::voices::section(ui, s);
         crate::keyboard::section(ui, s);
         crate::ingest_presets::section(ui, s);
         crate::workspaces::section(ui, s);
@@ -1238,6 +1246,7 @@ fn privacy(ui: &mut Ui) {
     ui.scope("privacy", |ui| {
         pad(ui, "prefs.no_network", t.text_1);
         pad(ui, "prefs.units", t.text_1);
+        pad(ui, "prefs.assistant", t.text_1);
         pad(ui, "prefs.pages", t.text_3);
         for h in pn_engine::looks::hosts() {
             let r = ui.alloc_fill(20.0);

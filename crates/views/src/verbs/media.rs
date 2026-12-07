@@ -9,6 +9,7 @@ use crate::tasks::{Task, TaskState};
 use parking_lot::Mutex;
 use pn_base::Id;
 use pn_commands::{Ctx, bound::Here};
+use pn_engine::natives;
 use pn_model::*;
 use pn_ui::prelude::{CmdPhase, Id as WidgetId, OpenPanel, PanelChoice, PopupOpts, SavePanel, Side, TextField, Ticket, Toast, ToastKind, Ui, rect, tr, trf};
 use serde_json::{Value, json};
@@ -26,6 +27,8 @@ enum Ask {
     Proxy(Id),
     Lut,
     Interchange,
+    /// Metadata of Dolby Vision.
+    Dolby,
     Subtitles,
     /// A corrected document of what is said in this recording.
     Transcript(Id),
@@ -84,6 +87,8 @@ pub enum After {
     Relinked(Id),
     /// A document of that name was read: what came otherwise, or not at all, is said.
     Read(String),
+    /// A draft was looked at: its media in other folders are asked about, then it is read.
+    Draft(String),
     /// A document of that name was written: what is in it otherwise, or not at all, is said.
     Written(String, Against),
 }
@@ -277,9 +282,11 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.enable("media.verifyCopies", some(listed(s).is_some(), "reason.no_list"));
     ui.cmds.enable("media.show", some(shown_paths(s).next().is_some(), "reason.nothing_selected"));
     let tl = some(s.seq().is_some(), "reason.no_timeline");
-    for id in ["timeline.save", "subtitle.import", "subtitle.save"] {
+    for id in ["timeline.save", "timeline.dolbyImport", "subtitle.import", "subtitle.save"] {
         ui.cmds.enable(id, tl);
     }
+    let dolby = s.seq().is_some_and(|q| q.dolby.is_some());
+    ui.cmds.enable("timeline.dolbySave", if s.seq().is_none() { tl } else { some(dolby, "reason.no_dolby") });
     ui.cmds.enable("subtitle.ofFile", if s.seq().is_none() { tl } else { some(with_words(s).is_some(), "reason.no_subtitles_inside") });
     let heard = s.seq().is_some_and(|q| q.audio.iter().any(|t| !t.muted && t.clips.iter().any(|c| c.enabled)));
     ui.cmds.enable("timeline.turnover", if s.seq().is_none() { tl } else { some(heard, "reason.no_sound_heard") });
@@ -409,7 +416,7 @@ fn import_as(s: &mut Session, ui: &mut Ui, paths: Vec<String>, bin: Id, run: boo
     let ext = |p: &String| pn_base::file_ext(p).to_ascii_lowercase();
     let (luts, rest): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| LUTS.contains(&ext(p).as_str()));
     let (bins, rest): (Vec<String>, Vec<String>) = rest.into_iter().partition(|p| BINS.contains(&ext(p).as_str()));
-    let (docs, media): (Vec<String>, Vec<String>) = rest.into_iter().partition(|p| TIMELINES.contains(&ext(p).as_str()) || SUBTITLES.contains(&ext(p).as_str()));
+    let (docs, media): (Vec<String>, Vec<String>) = rest.into_iter().partition(|p| document(p));
     if !luts.is_empty() {
         let label = format!("{} · {}", ui.cmds.label("lut.import"), luts.len());
         background(s, ui, &label, "lut", "lut", json!({"op": "import", "paths": luts}));
@@ -442,6 +449,11 @@ fn import_as(s: &mut Session, ui: &mut Ui, paths: Vec<String>, bin: Id, run: boo
     let after = After::Imported(s.sel.to_vec());
     s.media.importing = Some(background_then(s, ui, &label, "import", "media_import", a, after));
 }
+/// No medium: a timeline, captions, a draft, the project of another program.
+pub fn document(path: &str) -> bool {
+    let (ext, p) = (pn_base::file_ext(path).to_ascii_lowercase(), std::path::Path::new(path));
+    TIMELINES.contains(&ext.as_str()) || SUBTITLES.contains(&ext.as_str()) || natives::draft(p).is_some() || natives::native(p).is_some() && p.is_file()
+}
 fn import_bin(s: &mut Session, ui: &mut Ui, path: String, parent: Id) {
     let label = format!("{} · {}", ui.cmds.label("bin.import"), pn_base::file_stem(&path));
     let mut a = json!({"op": "import", "path": &path, "label": label});
@@ -451,7 +463,55 @@ fn import_bin(s: &mut Session, ui: &mut Ui, path: String, parent: Id) {
     let name = pn_base::file_name(&path).to_string();
     background_then(s, ui, &label, "import", "bin_file", a, After::Bins(name));
 }
+/// The folders that a question names one by one.
+const NAMED: usize = 6;
+/// A draft says where its media lie: those outside of its folder are linked when the person says so.
+fn draft(s: &mut Session, ui: &mut Ui, path: String, out: &Value) {
+    let folders: Vec<String> = out["outside"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    if folders.is_empty() {
+        return read(s, ui, path, vec![]);
+    }
+    let name = pn_base::file_name(&path).to_string();
+    let mut list: Vec<String> = folders.iter().take(NAMED).map(|f| pn_base::with_tilde(f)).collect();
+    if folders.len() > NAMED {
+        list.push(format!("(+{})", folders.len() - NAMED));
+    }
+    let other = path.clone();
+    s.win.ask.push_back(crate::win::Ask {
+        key: "draft.outside",
+        secret: String::new(),
+        title: trf("draft.outside", &[("name", &name)]),
+        body: format!("{}\n{}", tr("draft.outside_body").text, list.join("\n")),
+        safe: tr("draft.leave").text.into(),
+        proceed: tr("draft.link").text.into(),
+        then: Box::new(move |s, ui| read(s, ui, path, folders)),
+        otherwise: Some(Box::new(move |s, ui| read(s, ui, other, vec![]))),
+        cancel: Some(Box::new(|_, _| {})),
+    });
+}
+fn read(s: &mut Session, ui: &mut Ui, path: String, search: Vec<String>) {
+    let name = pn_base::file_name(&path).to_string();
+    let label = format!("{} · {name}", ui.cmds.label("timeline.import"));
+    let mut a = json!({"op": "import", "path": path, "label": label});
+    if !search.is_empty() {
+        a["search"] = json!(search)
+    }
+    background_then(s, ui, &label, "import", "interchange", a, After::Read(name));
+}
+/// Metadata of Dolby Vision, for the timeline.
+fn dolby(s: &mut Session, ui: &mut Ui, path: String) {
+    let label = format!("{} · {}", ui.cmds.label("timeline.dolbyImport").trim_end_matches('…'), pn_base::file_name(&path));
+    background_then(s, ui, &label, "import", "color_manage", json!({"op": "dolby", "path": path, "label": label}), After::Told);
+}
 fn interchange(s: &mut Session, ui: &mut Ui, path: String) {
+    if natives::dolby(std::path::Path::new(&path)) {
+        return dolby(s, ui, path);
+    }
+    if natives::draft(std::path::Path::new(&path)).is_some() {
+        let label = format!("{} · {}", ui.cmds.label("timeline.import"), pn_base::file_name(&path));
+        background_then(s, ui, &label, "import", "interchange", json!({"op": "import", "path": path, "dry_run": true}), After::Draft(path));
+        return;
+    }
     let subs = SUBTITLES.contains(&pn_base::file_ext(&path).to_ascii_lowercase().as_str());
     let id = if subs { "subtitle.import" } else { "timeline.import" };
     let label = format!("{} · {}", ui.cmds.label(id), pn_base::file_name(&path));
@@ -538,6 +598,7 @@ fn finished(s: &mut Session, ui: &mut Ui) {
                 s.toast(ui, Toast::new(ToastKind::Ok, trf("transcript.corrected", &[("n", &n("changed")), ("all", &n("words"))])));
             }
             After::Read(name) => _ = differs(s, ui, &name, &out, Against::File),
+            After::Draft(path) => draft(s, ui, path, &out),
             After::Written(name, what) => {
                 if !differs(s, ui, &name, &out, what) && what == Against::Grade {
                     s.toast(ui, Toast::new(ToastKind::Ok, trf("grade.saved_to", &[("path", &name)])));
@@ -619,7 +680,12 @@ fn imported(s: &mut Session, ui: &mut Ui, out: &Value, before: &[Obj]) {
     if let Some(f) = failed.first() {
         let name = pn_base::file_name(f["path"].as_str().unwrap_or("")).to_string();
         let more = if failed.len() > 1 { format!(" (+{})", failed.len() - 1) } else { String::new() };
-        s.toast(ui, Toast::new(ToastKind::Error, format!("{name}{more}: {}", f["error"].as_str().unwrap_or(""))));
+        s.toast(ui, Toast::new(ToastKind::Error, format!("{name}{more}: {}", crate::said::why(f["error"].as_str().unwrap_or("")))));
+    }
+    // sound that nothing here decodes is said where it comes in
+    for x in out["no_sound_decoder"].as_array().into_iter().flatten().take(3) {
+        let text = format!("the sound of {} is {}", x["name"].as_str().unwrap_or(""), x["why"].as_str().unwrap_or(""));
+        s.toast(ui, Toast::new(ToastKind::Warn, crate::said::why(&text)));
     }
     // what is taken for a clip is one, and what only may be one is asked about
     for l in out["lapses"].as_array().into_iter().flatten().filter(|l| l["one_clip"] == true) {
@@ -717,6 +783,7 @@ fn asks(s: &mut Session, ui: &mut Ui) {
                 background(s, ui, &label, "lut", "lut", json!({"op": "import", "paths": v}));
             }
             Ask::Interchange | Ask::Subtitles => interchange(s, ui, first),
+            Ask::Dolby => dolby(s, ui, first),
             Ask::Script => {
                 let label = format!("{} · {}", ui.cmds.label("transcript.alignScript"), pn_base::file_name(&first));
                 background(s, ui, &label, "subtitle", "transcript", json!({"op": "align_script", "script": first, "label": label}));
@@ -788,6 +855,10 @@ fn asks(s: &mut Session, ui: &mut Ui) {
                 p = PathBuf::from(format!("{}.aaf", p.to_string_lossy()))
             }
             background(s, ui, &label, "save", "interchange", json!({"op": "export", "format": "daw", "path": p, "reference": "queue", "overwrite": true}));
+            continue;
+        }
+        if id == "timeline.dolbySave" {
+            background(s, ui, &label, "save", "color_manage", json!({"op": "dolby", "to": p, "overwrite": true}));
             continue;
         }
         if id == "timeline.shotFolder" {
@@ -1218,7 +1289,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         }
         "timeline.import" | "subtitle.import" => {
             let subs = id == "subtitle.import";
-            let o = OpenPanel::file().types(if subs { &SUBTITLES } else { &TIMELINES });
+            // (a draft is a folder, or the document in it; projects of other programs are answered with what to export there)
+            let others = || natives::NATIVES.iter().flat_map(|n| n.exts).copied();
+            let types: Vec<&str> = if subs { SUBTITLES.to_vec() } else { TIMELINES.iter().copied().chain(["json"]).chain(others()).collect() };
+            let o = OpenPanel { directories: !subs, ..OpenPanel::file().types(&types) };
             let t = ui.plat.open_panel(o);
             s.media.asks.push((if subs { Ask::Subtitles } else { Ask::Interchange }, t, s.app.here()));
         }
@@ -1246,6 +1320,15 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let name = format!("{} VFX", s.seq().map(|q| q.name.clone()).unwrap_or_default());
             let t = ui.plat.save_panel(SavePanel { title: ui.cmds.label(id), name, ..Default::default() });
             s.media.saves.push(("timeline.shotFolder", 0, t, s.app.here()));
+        }
+        "timeline.dolbyImport" => {
+            let t = ui.plat.open_panel(OpenPanel::file().types(&["xml"]));
+            s.media.asks.push((Ask::Dolby, t, s.app.here()));
+        }
+        "timeline.dolbySave" => {
+            let name = s.seq().and_then(|q| q.dolby.as_ref().map(|d| d.name.clone())).unwrap_or_default();
+            let t = ui.plat.save_panel(SavePanel { title: ui.cmds.label(id), name, extensions: vec!["xml".into()], ..Default::default() });
+            s.media.saves.push(("timeline.dolbySave", 0, t, s.app.here()));
         }
         "timeline.turnover" => {
             let name = format!("{}.aaf", s.seq().map(|q| q.name.clone()).unwrap_or_default());

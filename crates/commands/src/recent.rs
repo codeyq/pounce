@@ -142,6 +142,10 @@ impl Recents {
             });
         }
     }
+    /// None is kept of it (it was locked).
+    pub(crate) fn no_picture(&self, path: &str) {
+        self.change(|v| v.iter_mut().filter(|r| r.path == path).for_each(|r| r.poster.clear()))
+    }
     /// A picture of the project, as JPEG.
     pub fn picture(&self, path: &str, jpeg: &[u8]) -> Result<()> {
         if !self.list().iter().any(|r| r.path == path) {

@@ -319,6 +319,27 @@ impl Ui {
         let a = self.state::<MenuState>(id).anchor;
         self.menu_popup(id, a, Side::Below, a.w, &menu())
     }
+    /// The menu of a button is open, as if it had been pressed (a lesson shows it).
+    pub fn open_menu_of(&mut self, button: Id, at: Rect) {
+        let id = button.child("menu");
+        if !self.popup_open(id) {
+            self.open_menu_at(id, button, at)
+        }
+    }
+    /// An item of the menus that are open is lit, also one in a menu of an item, which opens (a lesson points at it). None: none any more.
+    pub fn show_item(&mut self, id: Option<&str>) {
+        if self.m.shown.as_deref() != id {
+            self.m.shown = id.map(Into::into);
+            self.m.shown_in.clear()
+        }
+    }
+    /// The item whose menu it is in.
+    pub fn item_in(&self) -> &str {
+        &self.m.shown_in
+    }
+    pub fn menu_of_open(&self, button: Id) -> bool {
+        self.popup_open(button.child("menu"))
+    }
     /// Draw an open menu popup. Commands run by themselves, other ids are returned.
     pub fn menu_popup(&mut self, id: Id, anchor: Rect, side: Side, min_w: f32, menu: &Menu) -> Option<String> {
         if !self.popup_open(id) {
@@ -485,6 +506,22 @@ impl Ui {
                 }
             } else if !over_menu && !st.keyboard && moved && deepest {
                 st.hi = None;
+            }
+            // What a lesson points at.
+            if let Some(want) = ui.m.shown.clone() {
+                let within = |m: &Menu| m.items.iter().any(|x| x.id == want);
+                if let Some(i) = rows.iter().position(|r| r.item.id == want || r.item.sub.as_ref().is_some_and(|m| within(m))) {
+                    (st.hi, st.keyboard) = (Some(i), true);
+                    if max_scroll > 0.0 {
+                        st.scroll = show(i, st.scroll);
+                    }
+                    if rows[i].item.id != want {
+                        ui.m.shown_in = rows[i].item.text.clone();
+                        if st.open_sub != Some(i) {
+                            open_sub(ui, id, &mut st, i)
+                        }
+                    }
+                }
             }
             // Keyboard.
             if deepest {

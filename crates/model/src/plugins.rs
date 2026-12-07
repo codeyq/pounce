@@ -46,9 +46,21 @@ pub fn find(id: &str) -> Option<&'static ParamSchema> {
 fn key(id: &str, kind: Kind) -> String {
     if kind == Kind::Effect { id.into() } else { format!("{}#{id}", kind.word()) }
 }
-/// The table of an OpenFX plug-in as a transition or a generator.
+/// Ids of HTML graphics (OGraf templates) begin with this: generators whose tables come from their manifest.
+pub const OGRAF: &str = "ograf:";
+static FINDER: OnceLock<fn(&str) -> bool> = OnceLock::new();
+/// Who makes the table of an HTML graphic that is not known yet (from the library of graphics: pn-media).
+pub fn set_finder(f: fn(&str) -> bool) {
+    let _ = FINDER.set(f);
+}
+/// The table of an OpenFX plug-in as a transition or a generator; that of an HTML graphic.
 pub fn find_as(id: &str, kind: Kind) -> Option<&'static ParamSchema> {
-    table().read().unwrap_or_else(|e| e.into_inner()).get(&key(id, kind)).copied()
+    let k = key(id, kind);
+    let found = table().read().unwrap_or_else(|e| e.into_inner()).get(&k).copied();
+    if found.is_some() || kind != Kind::Generator || !id.starts_with(OGRAF) || !FINDER.get().is_some_and(|f| f(id)) {
+        return found;
+    }
+    table().read().unwrap_or_else(|e| e.into_inner()).get(&k).copied()
 }
 /// Every OpenFX plug-in that is an effect, a transition or a generator.
 pub fn openfx(kind: Kind) -> Vec<&'static ParamSchema> {
@@ -100,7 +112,9 @@ pub fn register_defs(kind: Kind, id: &str, name: &str, mut defs: Vec<ParamDef>) 
     let name = keep(name);
     let s: &'static ParamSchema = Box::leak(Box::new(ParamSchema { id: keep(id), en: name, zh: name, category: "plugin", defs: Vec::leak(defs), flags: 0 }));
     t.insert(k, s);
-    OPENFX.store(true, std::sync::atomic::Ordering::Release);
+    if id.starts_with(OFX) {
+        OPENFX.store(true, std::sync::atomic::Ordering::Release);
+    }
     s
 }
 fn called_by() -> &'static RwLock<HashMap<usize, &'static [&'static str]>> {
@@ -127,6 +141,24 @@ pub fn choice(d: &ParamDef, said: &str) -> Option<&'static str> {
 /// A string that lives as long as the tables (names of parameters of plug-ins).
 pub fn kept(s: &str) -> &'static str {
     keep(s)
+}
+fn texts() -> &'static RwLock<HashMap<usize, &'static str>> {
+    static T: OnceLock<RwLock<HashMap<usize, &'static str>>> = OnceLock::new();
+    T.get_or_init(Default::default)
+}
+/// A text of a plug-in that is `text` while nothing was set (a field of an HTML graphic: its manifest says it). Its id is one of `kept`.
+pub fn with_text(d: ParamDef, text: &str) -> ParamDef {
+    if d.ty == ParamType::Str && !text.is_empty() {
+        texts().write().unwrap_or_else(|e| e.into_inner()).insert(d.id.as_ptr() as usize, keep(text));
+    }
+    d
+}
+/// What a text is while nothing was set: "" but where a plug-in says another (`with_text`).
+pub fn text_default(d: &ParamDef) -> &'static str {
+    if d.ty != ParamType::Str {
+        return "";
+    }
+    texts().read().unwrap_or_else(|e| e.into_inner()).get(&(d.id.as_ptr() as usize)).copied().unwrap_or("")
 }
 fn def(p: &PluginParam) -> ParamDef {
     let name = keep(&p.name);

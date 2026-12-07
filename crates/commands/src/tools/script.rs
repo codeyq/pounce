@@ -6,9 +6,9 @@ use std::time::Duration;
 
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "script", title: "Scripts", zh: "脚本", core: false, ro: false, destr: false, idem: false, ops: &["run", "list", "get", "save", "remove", "review", "stop", "client", "examples", "intents", "intent"],
-            desc: "Scripts in Python and JavaScript over the same commands: pounce.timeline.create(name=\"A\") in Python, pounce.timeline.create({name: \"A\"}) in JavaScript; a command without operations is called itself (pounce.project_get()); args holds what was given; the value of the last line is the result; print (console.log) is kept. Off until the person at this Mac has switched scripts on (Settings > Connections). JavaScript has the commands and nothing else: no files, no network. Python can do whatever its person can. op=run(lang, code or name, args?, timeout seconds=600): what an agent runs, and nobody has reviewed on this Mac as it is, the window asks the person about, with its text; without a window it is refused. Its commands are called in the name and with the rights of whoever runs it ; list ; get(name) ; save(name, lang, code, note?, overwrite?) ; remove(name) ; review(lang, code | name): the person finds it good ; stop(run?) ends what runs ; client(lang, path, overwrite?) writes pounce.py or pounce.js for programs outside of Pounce (over MCP; they are agents) ; examples ; intents what links, AppleScript and Shortcuts can ask for ; intent(name, args) does one. Links are pounce://intent/go_to?time=01:00:05:00 (setting links).",
-            schema: || obj(json!({"lang": en(&["python", "javascript"], "Language."), "code": st("The script."), "name": st("Script of the library, or intent."), "args": free("What the script finds in args; of an intent."), "timeout": num("Seconds, up to 3600."), "note": st("What it is for."), "run": int("stop: which (list)."), "path": st("File of the client."), "overwrite": boolean("Replace what is there.")})), run }.into(),
+        D { name: "script", title: "Scripts", zh: "脚本", core: false, ro: false, destr: false, idem: false, ops: &["run", "list", "get", "save", "remove", "review", "stop", "client", "examples", "intents", "intent", "panel_install", "panels", "panel_remove"],
+            desc: "Scripts in Python and JavaScript over the same commands: pounce.timeline.create(name=\"A\") in Python, pounce.timeline.create({name: \"A\"}) in JavaScript; a command without operations is called itself (pounce.project_get()); args holds what was given; the value of the last line is the result; print (console.log) is kept. Off until the person at this Mac has switched scripts on (Settings > Connections). JavaScript has the commands and nothing else: no files, no network. Python can do whatever its person can. op=run(lang, code or name, args?, timeout seconds=600): what an agent runs, and nobody has reviewed on this Mac as it is, the window asks the person about, with its text; without a window it is refused. Its commands are called in the name and with the rights of whoever runs it ; list ; get(name) ; save(name, lang, code, note?, overwrite?) ; remove(name) ; review(lang, code | name): the person finds it good ; stop(run?) ends what runs ; client(lang, path, overwrite?) writes pounce.py or pounce.js for programs outside of Pounce (over MCP; they are agents) ; examples ; intents what links, AppleScript and Shortcuts can ask for ; intent(name, args) does one. Links are pounce://intent/go_to?time=01:00:05:00 (setting links). panel_install(path, overwrite?): a folder with pounce-panel.json {name, entry: an HTML page, permissions: {tools: [names], scopes: [read, edit, render, files, delete]}}, by the person alone; its page calls pounce.call(tool, args) as the agent 'panel NAME', held to its manifest and to the person's scopes; it has no network and no file outside its folder ; panels ; panel_remove(name).",
+            schema: || obj(json!({"lang": en(&["python", "javascript"], "Language."), "code": st("The script."), "name": st("Script of the library, intent, or panel (panel_remove)."), "args": free("What the script finds in args; of an intent."), "timeout": num("Seconds, up to 3600."), "note": st("What it is for."), "run": int("stop: which (list)."), "path": st("File of the client; panel_install: the panel's folder."), "overwrite": boolean("Replace what is there.")})), run }.into(),
     ]
 }
 /// The text of a call: its own, or that of the library.
@@ -124,6 +124,28 @@ fn may(app: &App, c: &Ctx, lang: Lang, code: &str, args: &Value, typed: bool) ->
 fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let dry = app.rehearsing(a);
     Ok(match a.op() {
+        // panels of others (script-panels)
+        "panel_install" => {
+            app.through(Door::Scripts)?;
+            // (a rehearsal says what the call would do: of somebody else than the person, nothing)
+            crate::panels::may_install(app, c)?;
+            let path = abs_path(a.need("path")?);
+            if dry {
+                let f = pn_media::web::panel::Folder::read(&path)?;
+                return Ok(json!({"dry_run": true, "done": false, "would": format!("the panel '{}' is installed", f.manifest.name)}).into());
+            }
+            crate::panels::install(app, c, &path, a.bool("overwrite") == Some(true))?.into()
+        }
+        "panels" => crate::panels::list().into(),
+        "panel_remove" => {
+            let name = a.need("name")?;
+            crate::panels::may_remove(app, c)?;
+            if dry {
+                crate::panels::find(name)?;
+                return Ok(json!({"dry_run": true, "done": false, "would": format!("the panel '{name}' is removed")}).into());
+            }
+            crate::panels::remove(app, c, name)?.into()
+        }
         "run" => {
             let (lang, code, name) = text(a)?;
             app.through(Door::Scripts)?;
@@ -160,7 +182,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 .map(|k| match k {
                     Ok(k) => {
                         let lang = Lang::parse(&k.lang).unwrap_or(Lang::Python);
-                        json!({"name": k.name, "lang": k.lang, "note": k.note, "by": k.by, "lines": k.code.lines().count(), "reviewed": good(lang, &k.code), "hash": scripts::hash(lang, &k.code)})
+                        json!({"name": k.name, "lang": k.lang, "note": k.note, "by": crate::activity::shown(&k.by), "lines": k.code.lines().count(), "reviewed": good(lang, &k.code), "hash": scripts::hash(lang, &k.code)})
                     }
                     Err(e) => json!({"problem": e}),
                 })
@@ -274,7 +296,7 @@ impl App {
         self.through(Door::Links)?;
         let a: Value = if args.trim().is_empty() { json!({}) } else { serde_json::from_str(args).context("the arguments are no JSON")? };
         ensure!(a.is_object(), "the arguments are an object: {{\"time\": \"01:00:05:00\"}}");
-        let actor = if program.is_empty() { "agent:AppleScript".to_string() } else { format!("agent:AppleScript of {}", program.replace('+', " ")) };
+        let actor = if program.is_empty() { "agent:AppleScript".to_string() } else { format!("agent:AppleScript of {}", crate::doors::name_of(program, 200)) };
         let c = Ctx { actor: &actor, ..Ctx::none() };
         let (tool, args) = match what {
             "intent" => intents::find(name.trim())?.call(a.as_object().context("arguments")?)?,

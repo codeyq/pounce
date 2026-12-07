@@ -312,8 +312,8 @@ fn tokens(s: &str) -> Vec<Tok> {
 /// Codecs of media, as they are written.
 pub const CODECS: &[&str] = &[
     "aac", "ac3", "ac4", "aes3_d10", "aic", "alac", "alaw", "amr", "apac", "apv", "arriraw", "av1", "braw", "canon_raw", "cineform", "cinemadng", "dnxhd", "dts", "dv", "eac3", "ffv1", "flac", "h264", "hap", "hevc", "iamf", "ima4", "image", "jpeg2000",
-    "legacy_video", "mjpeg", "mp2", "mp3", "mpeg1", "mpeg2", "mpeg4", "mpegh", "mulaw", "opus", "pcm", "png", "prores_422", "prores_422_hq", "prores_422_lt", "prores_422_proxy", "prores_4444", "prores_4444_xq", "prores_raw", "prores_raw_hq",
-    "qtrle", "raw_video", "truehd", "unknown", "usac", "uyvy", "v210", "vorbis", "vp8", "vp9", "vvc", "xocn", "yuyv",
+    "legacy_video", "mjpeg", "mp2", "mp3", "mpeg1", "mpeg2", "mpeg4", "mpegh", "mulaw", "opus", "pcm", "phantom_cine", "png", "prores_422", "prores_422_hq", "prores_422_lt", "prores_422_proxy", "prores_4444", "prores_4444_xq", "prores_raw", "prores_raw_hq",
+    "qtrle", "raw_video", "truehd", "unknown", "usac", "uyvy", "v210", "varicam_raw", "vorbis", "vp8", "vp9", "vvc", "xocn", "yuyv",
 ];
 /// Some codec can be meant by this.
 pub fn codec_known(v: &str) -> bool {

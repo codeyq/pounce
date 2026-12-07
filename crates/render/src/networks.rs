@@ -6,19 +6,41 @@ use pn_vision::nets::{self, For};
 pub(crate) fn of(p: &Project, f: For) -> Result<nets::Chosen> {
     nets::get(f, p.networks.get(f.id()).map(|n| &*n.sha256))
 }
-/// Pictures that were made with other networks are others. Empty: the project has Pounce's own.
+/// Pictures that were made with other networks are others. Empty: the project has Pounce's own, and none for the age of faces.
 pub(crate) fn versions(p: &Project) -> Vec<u64> {
-    nets::FOR.into_iter().filter(|f| p.networks.contains_key(f.id())).map(|f| of(p, f).map_or(0, |n| n.version)).collect()
+    let mut v: Vec<u64> = nets::OWN.into_iter().filter(|f| p.networks.contains_key(f.id())).map(|f| of(p, f).map_or(0, |n| n.version)).collect();
+    // (where the one for the age of faces is not on this Mac, faces keep their age)
+    if p.networks.contains_key(For::FaceAge.id()) {
+        v.push(face_age(p).map_or(0, |n| n.version))
+    }
+    v
+}
+/// The network for the age of faces that the project uses, as it is on this Mac; why there is none, with what helps. Pounce has none of its own.
+pub(crate) fn face_age(p: &Project) -> Result<std::sync::Arc<pn_vision::face_age::Net>, String> {
+    let Some(n) = p.networks.get(For::FaceAge.id()) else {
+        return Err("the project uses no network for the age of faces, so faces keep their age: model(op=install, path=its package) brings one to this Mac, model(op=use, id=its id) uses it; Pounce has none of its own and downloads none".into());
+    };
+    pn_vision::face_age::of(&n.sha256).map_err(|why| format!("the network {} for the age of faces cannot be used ({why}), so faces keep their age: model(op=install, path=its package) brings it to this Mac", n.name))
 }
 /// Why another network stands for the one that was chosen, and what to do about it.
 pub fn instead(p: &Project, f: For) -> Option<String> {
-    let n = p.networks.get(f.id())?;
+    if f == For::FaceAge {
+        return face_age(p).err();
+    }
+    let n = p.networks.get(f.id()).filter(|_| f.has_own())?;
     let why = of(p, f).ok()?.instead?;
     Some(format!("the network {} cannot be used ({why}): Pounce's own stands in for it. model(op=install, path=its package) brings it to this Mac, model(op=use, id={}) leaves it", n.name, nets::own_id(f)))
 }
 /// What an effect (or the node of a composition of its name) asks a network for.
 pub fn by_effect(kind: &str, p: &ParamSet) -> Option<For> {
     (kind.trim_start_matches("fx.") == "detail_recovery" && !p.is_default("method")).then_some(For::Detail)
+}
+/// The same, also of purposes that Pounce has no network of its own for (the age of faces).
+pub fn asked(kind: &str, p: &ParamSet) -> Option<For> {
+    if kind.trim_start_matches("fx.") == "face_age" {
+        return Some(For::FaceAge);
+    }
+    by_effect(kind, p)
 }
 /// The same of a node of a grade.
 pub fn by_node(n: &Node) -> Option<For> {

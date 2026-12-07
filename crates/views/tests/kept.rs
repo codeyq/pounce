@@ -205,6 +205,28 @@ fn background_work_is_listed_and_waits_visibly() {
     assert!(t.cancelled());
     t.finish(Ok(()));
 }
+/// play-background-tasks: everything was paused (from a message of the Mac's health, by an agent): the list of jobs says so, and lets all of it go on.
+#[test]
+fn what_is_paused_altogether_goes_on_from_the_list() {
+    let mut r = Rig::new("paused", Lang::En);
+    let b = r.sh.s.app.engine.background.clone();
+    let t = b.start(pace::Class::Analysis, "Scene cuts", false);
+    t.progress(0.4, "C0001.MP4");
+    r.until("the task is shown", |r| r.node("/jobs").is_some_and(|n| n.value.contains("40 %")));
+    r.click("/jobs");
+    assert!(r.node("/go_on").is_none());
+    b.pause_all(true);
+    r.until("that it is paused is shown", |r| r.node("/go_on").is_some_and(|n| n.label == "Resume background work"));
+    r.click("/go_on");
+    assert!(!b.all_paused());
+    r.until("the button goes", |r| r.node("/go_on").is_none());
+    // and so does pressing a line of it
+    b.pause_all(true);
+    r.settle();
+    r.click(&format!("task:{}", t.id()));
+    assert!(!b.all_paused() && !t.paused());
+    t.finish(Ok(()));
+}
 /// play-render-cache: what is the subject says where pictures are kept: an effect, a node of a grade, a track; nothing: the marks, as ever.
 #[test]
 fn what_is_chosen_says_where() {

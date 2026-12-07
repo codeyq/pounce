@@ -1,5 +1,5 @@
-//! play-ndi by SRT: a program of others (ffmpeg with libsrt) calls on loopback and gets the programme, each picture with its time; while the person renders, the stream
-//! has no encoder and goes on with its clock and its sound. What needs the hardware encoder is run through tools/qa/encoder.py alone.
+//! play-ndi by SRT: a program of others (ffmpeg with libsrt) calls on loopback and gets the programme, each picture with its time; a render of pictures
+//! does not hold it up (one that works with the encoder does: `export::tests::what_stands_still_has_nothing_in_the_encoder`). What needs the hardware encoder is run through tools/qa/encoder.py alone.
 use pn_base::*;
 use pn_engine::Engine;
 use pn_engine::export::{ExportSettings, Kind as Export};
@@ -76,9 +76,10 @@ fn window(e: &Arc<Engine>, secs: f64) -> std::thread::JoinHandle<()> {
 fn times(said: &str) -> Vec<f64> {
     said.lines().filter(|l| l.contains("pts_time:")).filter_map(|l| l.split("pts_time:").nth(1)?.split_whitespace().next()?.parse().ok()).collect()
 }
-/// Without the encoder (a lock that cannot be had: every attempt at it is an error): while a render of the person runs it is not asked for at all.
+/// A render that has no encoder leaves it to the stream, which asks for it at once (a lock that cannot be had: every attempt at it is an error), and goes on with
+/// its clock where it gets none.
 #[test]
-fn a_render_has_the_encoder_and_the_stream_waits() {
+fn a_render_of_pictures_leaves_the_encoder_to_the_stream() {
     let e = engine(4);
     e.live.start(Kind::Srt, Plan { height: 720, ..Plan::default() }).unwrap();
     let st = e.live.status()[0].clone();
@@ -109,7 +110,7 @@ fn a_render_has_the_encoder_and_the_stream_waits() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(running, "the render was over before it was looked at");
     assert_eq!(e.live.watched(), 0);
-    assert!(now.waits && now.error.is_empty() && now.pictures == 0 && now.sessions == 0, "{now:?}");
+    assert!(!now.waits && (now.sessions > 0 || now.error.contains("POUNCE_ENCODER_LOCK")), "{now:?}");
     assert!(said.contains("Input #0, mpegts"), "the stream went on with its clock: {said}");
 }
 /// The programme as a program of others sees it: pictures at the rate of the timeline, each with its time.

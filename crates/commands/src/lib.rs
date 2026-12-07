@@ -26,6 +26,7 @@ mod diff_comp;
 pub mod difference;
 pub mod empties;
 pub mod by_network;
+pub mod chat;
 mod cost;
 pub mod control;
 pub mod doors;
@@ -47,6 +48,7 @@ pub mod key_pick;
 pub mod nearest;
 pub mod others;
 pub mod part;
+pub mod permit;
 pub mod printer;
 pub mod question;
 pub mod recent;
@@ -57,12 +59,16 @@ mod reasons;
 pub mod review_service;
 pub mod refused;
 mod rehearse;
+pub mod replay;
 pub mod remote;
+mod returns;
 pub mod scan;
 pub mod pattern;
 pub mod rights;
 pub mod rolling;
+pub mod panels;
 pub mod scopes;
+pub mod secrets;
 pub mod scripts;
 mod sound_file;
 mod ripple;
@@ -131,6 +137,8 @@ pub struct App {
     /// `keyframe op=auto`.
     pub(crate) auto_key: std::sync::atomic::AtomicBool,
     clipboard: Mutex<Value>,
+    /// Photos whose white balance Auto gave.
+    pub white_autos: tools::photo_white::Autos,
     last_notes: Mutex<Vec<String>>,
     /// The commit that the application is built from; empty when it does not say.
     pub commit: std::sync::OnceLock<&'static str>,
@@ -163,10 +171,16 @@ pub struct App {
     pub(crate) jobs_by: Mutex<std::collections::BTreeMap<String, String>>,
     /// Scripts that run.
     pub scripts: scripts::Scripts,
+    /// Pages of panels that are open (script-panels).
+    pub panels: parking_lot::Mutex<Vec<panels::Open>>,
+    /// The assistant in the window.
+    pub chat: chat::Chat,
     /// The folder that this Mac renders for, and what does so (`tools::deliver`).
     pub(crate) node: Mutex<Option<(std::path::PathBuf, std::result::Result<pn_engine::farm::Worker, std::time::Instant>)>>,
     /// What hooks did and have to show.
     pub hooks: hooks::Hooks,
+    /// Projects of other programs that somebody asked for.
+    pub returns: returns::Returns,
     /// This application, for what goes on behind a call.
     pub(crate) me: std::sync::OnceLock<std::sync::Weak<App>>,
     /// What programs may do at all (`scopes`): by the settings of this Mac, and of this session.
@@ -184,6 +198,8 @@ pub struct App {
     pub(crate) nests: Mutex<pn_model::by_track::ByTrack<bool>>,
     /// OpenFX plug-ins that have yet to hear of a person's edits.
     pub(crate) hears: Arc<Mutex<tools::openfx::Waiting>>,
+    /// What the person asks of the replay of a run (`replay`).
+    pub replay: replay::Wishes,
 }
 thread_local! {
     static BATCH: RefCell<Option<Project>> = const { RefCell::new(None) };
@@ -324,6 +340,7 @@ impl App {
             activity: Default::default(),
             auto_key: Default::default(),
             clipboard: Mutex::new(Value::Null),
+            white_autos: Default::default(),
             last_notes: Mutex::default(),
             commit: Default::default(),
             rights: Mutex::default(),
@@ -338,7 +355,10 @@ impl App {
             updates: Default::default(),
             control: Default::default(),
             hooks: Default::default(),
+            returns: Default::default(),
             scripts: Default::default(),
+            panels: Default::default(),
+            chat: Default::default(),
             node: Default::default(),
             known: Default::default(),
             jobs_by: Default::default(),
@@ -352,8 +372,13 @@ impl App {
             lit: Mutex::default(),
             nests: Mutex::default(),
             hears,
+            replay: Default::default(),
         });
         let _ = app.me.set(Arc::downgrade(&app));
+        // (a copy to look at follows nothing that goes on outside of it)
+        if app.is_copy() {
+            return app;
+        }
         app.hook_up();
         // versions that come into the renders of a shot folder are placed by themselves (comp-io)
         let w = Arc::downgrade(&app);
@@ -540,6 +565,10 @@ impl App {
     }
     /// Several operations as one undo entry on a draft; nothing is committed when one fails.
     pub fn batch<R>(&self, a: &Args, label: &str, f: impl FnOnce() -> Result<R>) -> Result<(R, Value)> {
+        // (what the calls of it take of others is of the step that it becomes: `by_ai::made_with`, `copies`)
+        pn_model::by_ai::on_a_draft(|| self.batched(a, label, f))
+    }
+    fn batched<R>(&self, a: &Args, label: &str, f: impl FnOnce() -> Result<R>) -> Result<(R, Value)> {
         let dry = DRY.get() || a.bool("dry_run") == Some(true);
         if let Some(before) = BATCH.with(|b| b.borrow().clone()) {
             // a rehearsal inside of a batch that is meant
@@ -629,12 +658,15 @@ impl App {
     /// The project as it would be after a command, without changing anything (hover previews, G-81).
     pub fn draft_call(&self, ctx: &Ctx, tool: &str, args: Value) -> Result<(Out, ProjectRef)> {
         let base = self.engine.doc.snapshot();
-        let (o, p) = self.on_draft(&base, || self.call(ctx, tool, args))?;
+        let (o, p) = pn_model::by_ai::on_a_draft(|| self.on_draft(&base, || self.call(ctx, tool, args)))?;
         Ok((o, Arc::new(p)))
     }
     /// A command inside a drag: it runs on the state before the gesture and its result is shown at once; `doc.gesture_commit` makes it one
     /// undo step, `doc.gesture_cancel` takes it back. A failing command leaves the last good state in place.
     pub fn gesture_call(&self, ctx: &Ctx, tool: &str, args: Value) -> Result<Out> {
+        pn_model::by_ai::on_a_draft(|| self.dragged(ctx, tool, args))
+    }
+    fn dragged(&self, ctx: &Ctx, tool: &str, args: Value) -> Result<Out> {
         let base = self.engine.doc.gesture_base().context("no gesture is open")?;
         let kept = tools::macros::recording().then(|| args.clone());
         // (what an agent drags in the window is the agent's, as its call is: the step is noted here, where the draft is put in)
@@ -696,7 +728,10 @@ impl App {
             self.engine.doc.refresh_soon(Looked::Glance, LOOK)
         }
         // from here on, also while somebody is asked whether it may
-        let _project = outer.then(|| bound::enter(&self.engine.doc));
+        // (what the assistant does is about the film in which the person spoke to it)
+        let of = (outer && ctx.actor == chat::ACTOR).then(|| self.chat.enters(self, tool, &args)).transpose()?;
+        let _project = outer.then(|| bound::enter(&self.engine.doc, of.as_ref().and_then(|o| o.1.clone())));
+        let entered = bound::opened();
         // what names of colour spaces mean
         let _spaces = outer.then(|| pn_color::own::here(pn_engine::spaces::names(&self.engine.doc.snapshot(), ctx.actor != "person")));
         // (asked only where something is called as a plug-in is)
@@ -704,7 +739,14 @@ impl App {
         let plugs = (outer && args_name_plug(&args)).then(|| args.clone());
         // (programs of custom nodes that a call writes as it is given them are its caller's own)
         let wrote = (outer && find(tool).is_some_and(|t| !t.read_only)).then(|| (self.project(), args.clone()));
-        let r = self.call_inner(ctx, tool, args);
+        let r = match of {
+            None => self.call_inner(ctx, tool, args),
+            Some((turn, _)) => {
+                let (r, made) = pn_model::steps_made(|| self.call_inner(ctx, tool, args));
+                self.chat.did(self, turn, made, r.is_ok() && bound::opened() != entered);
+                r.map(chat::pictures_alone)
+            }
+        };
         if let (Some((before, a)), Ok(_)) = (&wrote, &r) {
             tools::comp_code::written(self, ctx, before, &self.project(), a)
         }
@@ -797,6 +839,7 @@ impl App {
         };
         // (before anybody is asked about it)
         doors::in_this_version(t.name, a.raw())?;
+        chat::admits(ctx.actor, t.name, a.raw())?;
         // whoever calls, and everybody who has set up what calls
         if DEPTH.get() == 0 && ctx.actor.strip_prefix("agent:").is_some_and(|c| c.starts_with(remote::PREFIX)) {
             remote::know(self, &ctx.actor[6..]);
@@ -804,6 +847,7 @@ impl App {
         let behind: Vec<String> = self.activity.behind(ctx.actor).into_iter().map(|w| format!("agent:{w}")).collect();
         std::iter::once(ctx.actor).chain(behind.iter().map(String::as_str)).try_for_each(|who| scopes::admit(self, t, &a, who))?;
         there::admit(self, t, &a, ctx.actor)?;
+        replay::admit(self, t, &a)?;
         let dry = DRY.get() || a.bool("dry_run") == Some(true);
         if !dry {
             rolling::admit(self, ctx, t.name, a.raw())?
@@ -866,10 +910,11 @@ impl App {
             }
             (ctx.progress)(f, note)
         };
-        // a copy of a camera card waits for nobody
-        let paced = t.name != "media_ingest";
+        // a copy of a camera card waits for nobody; one that is in the list of background work can be paused there
+        let (paced, listed) = (t.name != "media_ingest", ctx.actor != "person");
         let cancelled = || match &task {
-            Some(k) => (ctx.cancelled)() || k.cancelled() || (paced && !if waited { k.while_played(ctx.cancelled) } else { k.go_on(ctx.cancelled) }),
+            Some(k) if !paced => (ctx.cancelled)() || k.cancelled() || (listed && !k.unless_paused(ctx.cancelled)),
+            Some(k) => (ctx.cancelled)() || k.cancelled() || !if waited { k.while_played(ctx.cancelled) } else { k.go_on(ctx.cancelled) },
             None => (ctx.cancelled)(),
         };
         let own = Ctx { progress: &progress, cancelled: &cancelled, actor: ctx.actor };
@@ -896,7 +941,15 @@ impl App {
             // and its files go where whoever asks for it may put some (`ground`)
             // (what is undone with a step writes none)
             let hand = if t.read_only || App::on_a_draft() { ground::now() } else { files::hand(self, ctx.actor, !behind.is_empty()) };
-            let r = pn_model::fence::within(fence, || pn_model::acting_as(ctx.actor, || ground::by(hand, || ground::of_agent(if ctx.actor.starts_with("agent:") || !behind.is_empty() { self.session } else { 0 }, || pn_model::by_ai::behind(&agents_behind, || pn_model::by_ai::with(by_network::of(t.name, &a), || (t.run)(self, &own, &a)))))));
+            let r = pn_model::fence::within(fence, || pn_model::acting_as(ctx.actor, || ground::by(hand, || ground::of_agent(if ctx.actor.starts_with("agent:") || !behind.is_empty() { self.session } else { 0 }, || pn_model::by_ai::behind(&agents_behind, || pn_model::by_ai::with(by_network::of(t.name, &a), || {
+                // (what it makes of files of the library that it names is also of the agents who made them: `makers`)
+                // (and what is kept in the library is also of those who made what it is made of)
+                if !t.read_only {
+                    makers::named_in(a.raw());
+                    makers::kept_of(self, t.name, a.raw())
+                }
+                (t.run)(self, &own, &a)
+            }))))));
             if let (Some(was), Ok(_), Some(now)) = (&was, &r, was.is_some().then(|| self.replacing()).flatten()) {
                 tools::render_written(self, ctx, was.as_deref(), &now)
             }
@@ -1101,7 +1154,7 @@ fn args_name_plug(v: &Value) -> bool {
     }
 }
 /// (can be rehearsed, can be taken back together with a batch). Commands that only change the project can do both.
-fn reach(tool: &str, a: &Args) -> (bool, bool) {
+pub(crate) fn reach(tool: &str, a: &Args) -> (bool, bool) {
     if let Some(r) = tools::outside(tool, a.op()) {
         return r;
     }
@@ -1111,7 +1164,7 @@ fn reach(tool: &str, a: &Args) -> (bool, bool) {
         ("project", "merge") if a.str("a").is_none_or(|x| x == "now") => (true, true),
         ("project", "merge" | "revert" | "seal") => (true, false),
         ("history", "undo" | "revert") if a.get("actor").is_some() || a.op() == "revert" => (true, false),
-        ("history", "log") | ("collab", "list" | "changes" | "follow") => (true, true),
+        ("history", "log" | "runs" | "steps") | ("collab", "list" | "changes" | "follow") => (true, true),
         ("fx", "install" | "uninstall" | "review" | "seal" | "new") => (true, false),
         ("collab", _) | ("recipe", "setup" | "start" | "next" | "stop" | "export" | "eval") => (false, false),
         ("media_import", _) | ("assistants", "connect" | "disconnect") => (true, false),
@@ -1126,7 +1179,7 @@ fn reach(tool: &str, a: &Args) -> (bool, bool) {
         | ("color_manage", "register" | "unregister" | "keep")
         | ("render_preset", "save" | "update" | "remove" | "restore" | "export" | "import")
         | ("audio_record", "start" | "stop" | "cancel" | "allow")
-        | ("audio_process", "bounce" | "field_mix" | "separate")
+        | ("audio_process", "bounce" | "field_mix" | "separate" | "tts" | "convert")
         | ("audio_bus", "objects")
         | ("sound_library", "index" | "tag" | "forget" | "audition" | "stop")
         | ("lut", "import" | "export" | "convert" | "remove" | "restore")
@@ -1150,7 +1203,7 @@ fn reach(tool: &str, a: &Args) -> (bool, bool) {
         // what would be copied is counted
         ("media_ingest", _) => (true, false),
         ("light_report", _) if a.get("path").is_some() => (false, false),
-        ("color_manage", "hdr10plus" | "hdrvivid") if a.get("to").is_some() => (false, false),
+        ("color_manage", "hdr10plus" | "hdrvivid" | "dolby") if a.get("to").is_some() => (false, false),
         ("conform", "report") if a.get("path").is_some() => (false, false),
         ("ui_control", _) => (false, true),
         // a command of the interface

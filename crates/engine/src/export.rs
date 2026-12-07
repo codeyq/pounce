@@ -806,6 +806,17 @@ pub enum Eyes {
     TopBottom,
     Anaglyph,
 }
+impl ExportSettings {
+    /// What it writes may be coded by the hardware (work that its caller does, as photos, has the settings of a movie: it may).
+    fn on_encoder(&self) -> bool {
+        use VideoCodec::*;
+        match self.kind {
+            Kind::Movie => !matches!(self.codec, Av1 | Av1Ten | Vp9 | Vp9Ten | Jpeg2000 | Htj2k) && !self.codec.is_vc3(),
+            Kind::ImageSequence | Kind::Still => self.image_format == ImageFormat::Heic,
+            Kind::AudioOnly | Kind::Animation => false,
+        }
+    }
+}
 pub fn writes_eyes(s: &ExportSettings) -> bool {
     s.eyes == Eyes::Shown && s.kind == Kind::Movie && matches!(s.codec, VideoCodec::Hevc | VideoCodec::Hevc10) && s.alpha == Alpha::None && !s.passes_twice()
 }
@@ -1370,7 +1381,7 @@ pub struct JobStatus {
     /// Nobody waits for it (proxies): it lets others go first, and waits while somebody plays.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub background: bool,
-    /// It waits while somebody plays or records ("pause on foreground activity"); `render op=resume` lets it go on meanwhile.
+    /// It waits while somebody plays or records ("pause on foreground activity") or everything is paused; `render op=resume` lets it go on meanwhile.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held: Option<crate::background::Why>,
     /// The chapters of what it renders, from its beginning, as the timeline had them when it was queued (`chapters`). Of this session.
@@ -1418,16 +1429,23 @@ struct Ctl {
     rests: AtomicBool,
     /// What a person does in the foreground.
     front: Arc<Front>,
+    /// How fast proxies may go.
+    pace: Arc<crate::background::Own>,
     /// The person let it go on while they play or record.
     through: AtomicBool,
+    /// The person let it go on while everything is paused: which pause that was (`Front::paused`).
+    let_by: AtomicU64,
+    /// It stands still at this moment, with nothing in an encoder: nobody has to wait for it.
+    still: AtomicBool,
     /// What it waits for at this moment.
     held: Mutex<Option<crate::background::Why>>,
 }
-/// What a person does in the foreground (plays, records): renders of the queue wait for it ("at low priority; pause on foreground activity"), unless
-/// the person lets one go on (`Exporter::pause` off). Told by the engine (`background::connect`); nobody tells it: nothing waits.
+/// What a person does in the foreground (plays, records), and whether all work in the background is paused: renders of the queue wait for it ("at low priority; pause on
+/// foreground activity"), unless the person lets one go on (`Exporter::pause` off). Told by the engine (`background::connect`); nobody tells it: nothing waits.
 #[derive(Default)]
 pub(crate) struct Front {
     now: Mutex<Option<Arc<dyn Fn() -> Option<crate::background::Why> + Send + Sync>>>,
+    paused: Mutex<Option<Arc<dyn Fn() -> u64 + Send + Sync>>>,
     ex: Mutex<std::sync::Weak<Exporter>>,
 }
 impl Front {
@@ -1435,15 +1453,34 @@ impl Front {
         let f = self.now.lock().clone();
         f.and_then(|f| f())
     }
+    /// The number of the pause of everything that lasts; 0: there is none.
+    fn paused(&self) -> u64 {
+        let f = self.paused.lock().clone();
+        f.map_or(0, |f| f())
+    }
 }
 impl Ctl {
+    /// What it stands still for by itself: everything is paused, or somebody plays or records; not where the person let this one go on.
+    fn kept(&self) -> Option<crate::background::Why> {
+        let all = self.front.paused();
+        if all != 0 && self.let_by.load(Acquire) != all {
+            return Some(crate::background::Why::Paused);
+        }
+        // (one that nobody waits for goes by its pace)
+        if self.background.load(Acquire) || self.through.load(Acquire) { None } else { self.front.now() }
+    }
+    fn stands_while(&self, f: impl FnOnce()) {
+        self.still.store(true, Release);
+        f();
+        self.still.store(false, Release)
+    }
     /// Waits while paused, while the Mac sleeps and while a person plays or records; an error when cancelled. One that has frames in an encoder waits only
     /// where it has given them back (`stand`): no long wait, cancel or quit finds a compression session with frames in flight (docs/WORKING.md 1).
     fn check(&self) -> Result<()> {
         let t = Instant::now();
         if !self.encodes.load(Acquire) {
             self.wait()
-        } else if self.background.load(Acquire) && pace::get(pace::Class::Proxies) != pace::Pace::Hold {
+        } else if self.background.load(Acquire) && self.pace.get(pace::Class::Proxies) != pace::Pace::Hold {
             // (a gentle pace is a short rest between two pictures; one that holds them back is waited for where nothing is in the encoder)
             self.breathe()
         }
@@ -1461,25 +1498,30 @@ impl Ctl {
         self.yield_to_front();
         if self.pause.load(Acquire) {
             self.rests.store(true, Release);
-            while self.pause.load(Acquire) && !self.cancel.load(Acquire) {
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            self.stands_while(|| {
+                while self.pause.load(Acquire) && !self.cancel.load(Acquire) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
             self.rests.store(false, Release)
         }
         if self.background.load(Acquire) {
-            self.breathe()
+            if self.pace.get(pace::Class::Proxies) == pace::Pace::Hold {
+                self.stands_while(|| self.breathe())
+            } else {
+                self.breathe()
+            }
         }
     }
     fn breathe(&self) {
-        pace::breathe(pace::Class::Proxies, &|| self.cancelled() || self.hurry.load(Acquire));
+        self.pace.breathe(pace::Class::Proxies, &|| self.cancelled() || self.hurry.load(Acquire));
     }
     /// It would stand still now (`check`): the Mac sleeps, it is paused, a person plays or records, or (nobody waits for it) its pace holds it back. Asked
     /// once a picture.
     fn stands(&self) -> bool {
         let background = self.background.load(Acquire);
-        let front = || !background && !self.through.load(Acquire) && self.front.now().is_some();
-        let held_back = || background && !self.hurry.load(Acquire) && pace::get(pace::Class::Proxies) == pace::Pace::Hold;
-        !self.cancelled() && (self.asleep.load(Acquire) || self.pause.load(Acquire) || held_back() || front())
+        let held_back = || background && !self.hurry.load(Acquire) && self.pace.get(pace::Class::Proxies) == pace::Pace::Hold;
+        !self.cancelled() && (self.asleep.load(Acquire) || self.pause.load(Acquire) || held_back() || self.kept().is_some())
     }
     /// With nothing in an encoder any more: stands still for as long as `check` would.
     fn stand(&self) {
@@ -1487,15 +1529,13 @@ impl Ctl {
         self.wait();
         self.idle.fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
     }
-    /// While a person plays or records, a render of the queue stands still between two frames (proxies wait by their pace); what it waits for is told.
+    /// While a person plays or records, or everything is paused, a render of the queue stands still between two frames (proxies wait by their pace); what it waits for is told.
     fn yield_to_front(&self) {
-        if self.background.load(Acquire) {
-            return;
-        }
         loop {
             // (the Mac that sleeps is looked after by `rest`)
-            let free = self.through.load(Acquire) || self.cancelled() || self.asleep.load(Acquire);
-            let w = if free { None } else { self.front.now() };
+            let free = self.cancelled() || self.asleep.load(Acquire);
+            let w = if free { None } else { self.kept() };
+            self.still.store(w.is_some(), Release);
             if std::mem::replace(&mut *self.held.lock(), w) != w {
                 if let Some(x) = self.front.ex.lock().upgrade() {
                     x.tell()
@@ -1510,9 +1550,11 @@ impl Ctl {
     /// Until the Mac is awake again.
     fn rest(&self) {
         self.rests.store(true, Release);
-        while self.asleep.load(Acquire) && !self.cancel.load(Acquire) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        self.stands_while(|| {
+            while self.asleep.load(Acquire) && !self.cancel.load(Acquire) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
         self.rests.store(false, Release)
     }
 }
@@ -1538,12 +1580,31 @@ struct Job {
     work: Option<Work>,
 }
 impl Job {
+    fn works(&self) -> bool {
+        self.st.state == JobState::Running && !self.ctl.still.load(Acquire)
+    }
     /// Its state, with what it waits for at this moment.
     fn status(&self) -> JobStatus {
         let mut st = self.st.clone();
-        st.held = (st.state == JobState::Running && !st.paused).then(|| *self.ctl.held.lock()).flatten();
+        use crate::background::Why;
+        st.held = match st.state {
+            _ if st.paused => None,
+            // (one that nobody waits for waits by its pace, before it is begun too)
+            JobState::Queued | JobState::Running if st.background => self.ctl.pace.held(pace::Class::Proxies).filter(|_| !self.ctl.hurry.load(Acquire)).or(*self.ctl.held.lock()),
+            JobState::Running => *self.ctl.held.lock(),
+            _ => None,
+        };
         if let (Some(w), true) = (st.held, st.waiting.is_empty()) {
-            st.waiting = format!("waits while {}; render op=resume lets it go on meanwhile", if w == crate::background::Why::Recording { "something is recorded" } else { "somebody plays" })
+            let why = match w {
+                Why::Recording => "while something is recorded",
+                Why::Playing => "while somebody plays",
+                Why::Paused => "while the work in the background is paused",
+                Why::Hot => "until this Mac is cooler",
+                Why::Battery => "until this Mac has its power supply",
+                Why::LowPower => "while this Mac saves energy",
+                Why::Rendering | Why::Other => "for what is wanted more",
+            };
+            st.waiting = format!("waits {why}{}", if st.background { "" } else { "; render op=resume lets it go on meanwhile" })
         }
         st
     }
@@ -1712,6 +1773,7 @@ fn told(j: &Job, when: Around, work: bool) -> Vec<String> {
 }
 /// Is called before a job begins (which waits for it) and after it ended; with the names of its hooks, and whether it was cancelled meanwhile.
 pub type AroundJob = Arc<dyn Fn(Around, &JobStatus, &str, &dyn Fn() -> bool) + Send + Sync>;
+type Gently = (Arc<crate::background::Own>, Option<Arc<dyn Fn() + Send + Sync>>);
 pub struct Exporter {
     doc: Arc<Document>,
     frames: Arc<FrameServer>,
@@ -1736,6 +1798,8 @@ pub struct Exporter {
     /// Jobs that have ended, or run, and whose end nobody was told of yet.
     untold: AtomicU64,
     front: Arc<Front>,
+    /// How fast what nobody waits for may go, and who is told that there is some.
+    gently: Mutex<Gently>,
 }
 /// Work that is not in a project's queue (proxies) is numbered from here.
 const OWN: Id = 1 << 32;
@@ -1761,12 +1825,21 @@ impl Exporter {
             around: Mutex::default(),
             untold: AtomicU64::new(0),
             front: Arc::default(),
+            gently: Mutex::default(),
         })
+    }
+    /// How fast what nobody waits for (proxies) may go; `begun` is called when there is some.
+    pub(crate) fn set_pace(&self, pace: Arc<crate::background::Own>, begun: impl Fn() + Send + Sync + 'static) {
+        *self.gently.lock() = (pace, Some(Arc::new(begun)))
     }
     /// What a person does in the foreground, which renders of the queue wait for (None: nothing); `pause` off lets a job go on meanwhile.
     pub fn set_front(self: &Arc<Self>, f: impl Fn() -> Option<crate::background::Why> + Send + Sync + 'static) {
         *self.front.now.lock() = Some(Arc::new(f));
         *self.front.ex.lock() = Arc::downgrade(self)
+    }
+    /// Who says whether everything is paused (`Front::paused`).
+    pub fn set_paused(&self, f: impl Fn() -> u64 + Send + Sync + 'static) {
+        *self.front.paused.lock() = Some(Arc::new(f))
     }
     /// Who is called around jobs.
     pub fn set_around(&self, f: AroundJob) {
@@ -2009,7 +2082,7 @@ impl Exporter {
             "" | "person" => {}
             who => what += &format!(" · {who}"),
         }
-        let ctl = Ctl { background: background.into(), asleep: self.asleep.clone(), front: self.front.clone(), ..Default::default() };
+        let ctl = Ctl { background: background.into(), asleep: self.asleep.clone(), front: self.front.clone(), pace: self.gently.lock().0.clone(), ..Default::default() };
         life::commit(|| {
             if !background {
                 // the one that is being made can only be finished
@@ -2034,6 +2107,13 @@ impl Exporter {
             past.1.remove(&id);
         }
         drop(past);
+        if background {
+            // (it is looked at how fast it may go before it is begun)
+            let begun = self.gently.lock().1.clone();
+            if let Some(f) = begun {
+                f()
+            }
+        }
         self.kick();
         self.tell();
         Ok(id)
@@ -2047,7 +2127,7 @@ impl Exporter {
             if k.project.is_empty() { None } else { q.iter().position(|x| x.id == k.id).map(|i| (i, q[i].held)) }
         };
         let g = self.jobs.lock();
-        let hold = pace::get(pace::Class::Proxies) == pace::Pace::Hold;
+        let hold = self.gently.lock().0.get(pace::Class::Proxies) == pace::Pace::Hold;
         let ready = || {
             g.iter().filter(|(k, j)| {
                 j.st.state == JobState::Queued && !j.st.paused && !(j.st.background && hold) && !queue(k, j).is_some_and(|x| x.1)
@@ -2423,6 +2503,14 @@ impl Exporter {
     pub fn list_by(&self) -> Vec<(JobStatus, String)> {
         self.jobs.lock().values().map(|j| (j.status(), j.by.clone())).collect()
     }
+    /// Something is rendered at this moment. (What stands still, because somebody plays or records or it is paused, leaves the Mac to others.)
+    pub fn works(&self) -> bool {
+        self.jobs.lock().values().any(Job::works)
+    }
+    /// And it may be in the hardware encoder.
+    pub fn encodes(&self) -> bool {
+        self.jobs.lock().values().any(|j| j.works() && j.set.on_encoder())
+    }
     /// The job being rendered.
     pub fn current(&self) -> Option<JobStatus> {
         self.jobs.lock().values().find(|j| j.st.state == JobState::Running).map(Job::status)
@@ -2477,6 +2565,10 @@ impl Exporter {
         }
         self.cv.notify_all();
     }
+    /// Nothing starts any more.
+    pub fn is_closed(&self) -> bool {
+        self.closing.load(Acquire)
+    }
     /// `close`, then waits until the encoder has let go of every frame and the partial file is gone. A process that ends with frames in the
     /// hardware encoder can take the machine down (docs/WORKING.md). False when `limit` passed first.
     pub fn shutdown(&self, limit: std::time::Duration) -> bool {
@@ -2511,17 +2603,20 @@ impl Exporter {
         self.asleep.store(false, Release);
         self.kick()
     }
-    /// Stop writing for a while, or go on. A job that waits lets the others pass. Going on while somebody plays or records: it goes on meanwhile.
+    /// Stop writing for a while, or go on. A job that waits lets the others pass. Going on while somebody plays or records, or everything is paused: it goes on meanwhile.
     pub fn pause(self: &Arc<Self>, id: Id, on: bool) -> bool {
         let k = self.key(id);
-        let front = if on { None } else { self.front.now() };
+        let (front, all) = if on { (None, 0) } else { (self.front.now(), self.front.paused()) };
         let mut g = self.jobs.lock();
         let Some(j) = g.get_mut(&k).filter(|j| j.st.live()) else { return false };
         j.ctl.pause.store(on, Release);
         let was = std::mem::replace(&mut j.st.paused, on);
-        let through = !on && !j.st.background && (front.is_some() || j.ctl.held.lock().is_some()) && !j.ctl.through.swap(true, AcqRel);
+        let mine = !on && !j.st.background;
+        let for_front = front.is_some() || j.ctl.held.lock().is_some_and(|w| w != crate::background::Why::Paused);
+        let through = mine && for_front && !j.ctl.through.swap(true, AcqRel);
+        let let_by = mine && all != 0 && j.ctl.let_by.swap(all, AcqRel) != all;
         drop(g);
-        if was != on || through {
+        if was != on || through || let_by {
             self.log(&k, if on { What::Paused } else { What::Resumed }, if through { THROUGH } else { "" })
         }
         self.kick();
@@ -3446,7 +3541,7 @@ mod tests {
             }
         }
         let x = &e.exporter;
-        for how in ["plays", "records", "paused", "asleep", "paused, then asleep"] {
+        for how in ["plays", "records", "everything is paused", "paused", "asleep", "paused, then asleep"] {
             let f = d.join(format!("{}.mov", how.replace([',', ' '], "")));
             let seen = Arc::new(Mutex::new(Seen2::default()));
             RECORDERS.lock().push((f.clone(), seen.clone()));
@@ -3454,10 +3549,12 @@ mod tests {
             let j = x.add_snapshot(p.clone(), seq.clone(), &f, s, false).unwrap();
             let done = || x.status(j).map_or(0, |s| s.frames_done);
             until(&format!("{how}: pictures"), &|| done() >= 12);
+            assert!(x.works() && x.encodes(), "{how}: it has the encoder");
             let flying = || seen.lock().flying;
             match how {
                 "plays" => *front.lock() = Some(Why::Playing),
                 "records" => *front.lock() = Some(Why::Recording),
+                "everything is paused" => e.background.pause_all(true),
                 "paused" => assert!(x.pause(j, true)),
                 "asleep" => assert!(x.rest(Duration::from_secs(20)), "it did not stand still before the Mac sleeps"),
                 _ => {
@@ -3475,9 +3572,12 @@ mod tests {
             let st = x.status(j).unwrap();
             assert_eq!(flying(), 0, "{how}: it stands still with {} pictures in the encoder: {st:?}", flying());
             assert!(seen.lock().rests > 0);
+            // (who waits for a render that has the encoder waits no longer: a stream)
+            assert!(!x.works() && !x.encodes(), "{how}: it stands still, and is said to work");
             match how {
                 "plays" => assert_eq!(st.held, Some(Why::Playing)),
                 "records" => assert_eq!(st.held, Some(Why::Recording)),
+                "everything is paused" => assert_eq!(st.held, Some(Why::Paused)),
                 _ => {}
             }
             // cancelled meanwhile: what it ends has nothing in it
@@ -3485,17 +3585,17 @@ mod tests {
             until("it ends", &|| x.status(j).is_some_and(|s| !s.live()));
             assert_eq!(seen.lock().cancelled, Some(0), "{how}");
             *front.lock() = None;
+            e.background.pause_all(false);
             x.wake()
         }
         std::fs::remove_dir_all(&d).unwrap();
     }
     /// A proxy (nobody waits for it) that the pace of proxies holds back stands still where it has given its encoder back everything (`stands`, then the drain
-    /// of `pictures`), not between two pictures of it (`check` does not wait then). (The pace is of the process, and other tests of it may hold proxies back too:
-    /// only what holds them is set here, by a name of this test, and taken back.)
+    /// of `pictures`), not between two pictures of it (`check` does not wait then).
     #[test]
     fn a_proxy_that_its_pace_holds_back_gives_its_encoder_back_first() {
         let c = Arc::new(Ctl { background: true.into(), encodes: true.into(), ..Default::default() });
-        pace::set(0xB53, pace::Class::Proxies, pace::Pace::Hold);
+        c.pace.set(pace::Class::Proxies, (pace::Pace::Hold, Some(crate::background::Why::Hot)));
         let stands = c.stands();
         let (tx, rx) = std::sync::mpsc::channel();
         let k = c.clone();
@@ -3503,7 +3603,7 @@ mod tests {
         let went_on = rx.recv_timeout(Duration::from_secs(3)).ok();
         // (one that waited there is let go, so that the test ends)
         c.hurry.store(true, Release);
-        pace::set(0xB53, pace::Class::Proxies, pace::Pace::Free);
+        c.pace.set(pace::Class::Proxies, (pace::Pace::Free, None));
         assert!(stands, "the pace holds it back, and it would go on drawing pictures");
         assert_eq!(went_on, Some(true), "it waited between two pictures, with its pictures in the encoder");
     }

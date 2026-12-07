@@ -15,6 +15,8 @@ pub struct Said {
     pub text: String,
     pub confidence: f32,
     pub speaker: u32,
+    /// `Word::estimated`.
+    pub estimated: bool,
     /// Clip of this timeline (for compound clips: the compound clip).
     pub clip: Id,
     pub track: Id,
@@ -66,7 +68,7 @@ fn of_clip(p: &Project, t: &Track, c: &Clip, depth: u32, out: &mut Vec<Said>) {
                 }
                 let Some((start, end)) = place(w.start, w.end) else { continue };
                 let (text, confidence, speaker) = (w.text.clone(), w.confidence, w.speaker);
-                out.push(Said { start, end, text, confidence, speaker, clip: c.id, track: t.id, media: c.media, stream: c.stream, word: i })
+                out.push(Said { start, end, text, confidence, speaker, estimated: w.estimated, clip: c.id, track: t.id, media: c.media, stream: c.stream, word: i })
             }
         }
         ClipKind::Compound | ClipKind::Multicam if depth > 0 => {
@@ -114,6 +116,7 @@ pub fn of_transcript(media: Id, t: &Transcript) -> Vec<Said> {
         text: w.text.clone(),
         confidence: w.confidence,
         speaker: w.speaker,
+        estimated: w.estimated,
         clip: 0,
         track: 0,
         media,

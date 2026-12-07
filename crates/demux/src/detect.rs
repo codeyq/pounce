@@ -166,7 +166,17 @@ pub fn detect(c: &Container, path: &Path) -> Detected {
         x if x.contains("709") || x.contains("normal") => f.add2("rec709", 0.97, 0.95, "Normal", -1, format!("DJI ColorGammaSxS={}", m("com.dji.camera.ColorGammaSxS"))),
         x => f.add("rec709", 0.3, "", format!("DJI ColorGammaSxS={x} is unknown")),
     }
+    // The Osmo Pocket 4 has D-Log, the Pocket 4P D-Log2 besides (DJI's specifications; camera-formats.md 1.3). Of a file of a Pocket 4 that has a number and no name of
+    // its curve, the 2 that is D-Log2 on a 4P says D-Log, as in DJI's own list of colour modes. Nothing but that number says it: unsure
+    let unnamed = m("com.dji.camera.ColorGammaSxS").is_empty() && m("x.dji.color_md").is_empty();
+    let called = ["camera.model", "encoder", "x.dji.model_code", "com.dji.camera.CameraModel", "x.dji.proto"].map(|k| m(k).to_ascii_lowercase().replace([' ', '-', '_'], ""));
+    let is = |w: &str| called.iter().any(|c| c.contains(w));
+    let dlog_alone = unnamed && is("pocket4") && !is("pocket4p") && !is("pp041");
+    if dlog_alone && [m("x.dji.dbcm"), m("x.dji.mode")].contains(&"2") {
+        f.note("a Pocket 4 has no D-Log2; if this is of a Pocket 4P, set the input to D-Log2");
+    }
     match m("x.dji.dbcm") {
+        "2" if dlog_alone => f.add2("dlog-dgamut", 0.93, 0.5, "D-Log", -1, "DJI dbcm=2 (D-Log)"),
         "5" => f.add2("dlog-dgamut", 0.93, 0.85, "D-Log", -1, "DJI dbcm=5 (D-Log)"),
         "2" => f.add2("dlog2", 0.93, 0.7, "D-Log2", -1, "DJI dbcm=2 (D-Log2)"),
         _ => {}
@@ -188,6 +198,7 @@ pub fn detect(c: &Container, path: &Path) -> Detected {
         match n {
             0 => f.add("rec709", if bits > 8 { 0.5 } else { 0.85 }, "Normal", format!("DJI metadata ({proto}): default colour mode")),
             1 => f.add("rec709", 0.75, "D-Cinelike", format!("DJI metadata ({proto}): D-Cinelike (flat Rec.709 look)")),
+            2 if dlog_alone => f.add2("dlog-dgamut", 0.6, 0.5, "D-Log", -1, format!("DJI metadata ({proto}): colour mode 2 (D-Log)")),
             2 if pocket4 => f.add("dlog2", 0.6, "D-Log2", format!("DJI metadata ({proto}): colour mode 2 (D-Log2 on Pocket 4)")),
             22 if pocket4 => f.add("dlog-dgamut", 0.6, "D-Log", format!("DJI metadata ({proto}): colour mode 22 (D-Log on Pocket 4)")),
             2 => f.add2("dlog-dgamut", 0.92, 0.85, "D-Log", -1, format!("DJI metadata ({proto}): D-Log")),

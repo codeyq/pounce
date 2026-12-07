@@ -139,7 +139,7 @@ pub fn sentences(t: &Transcript) -> Vec<Range<usize>> {
 pub fn said(m: &MediaItem, t: &Transcript, r: Range<usize>) -> Vec<Said> {
     let one = |i: usize| {
         let w = &t.words[i];
-        Said { start: w.start, end: w.end, text: w.text.clone(), confidence: w.confidence, speaker: w.speaker, clip: 0, track: 0, media: m.id, stream: t.stream, word: i }
+        Said { start: w.start, end: w.end, text: w.text.clone(), confidence: w.confidence, speaker: w.speaker, estimated: w.estimated, clip: 0, track: 0, media: m.id, stream: t.stream, word: i }
     };
     r.map(one).collect()
 }

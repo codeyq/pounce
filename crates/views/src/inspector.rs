@@ -300,6 +300,23 @@ impl Inspector {
         }
         self.menu(ui, out.header_resp.id.child("ctx"));
     }
+    /// Nothing hides a row, and the subject is brought into view (a replay).
+    pub(crate) fn show_row(&mut self) {
+        (self.finding, self.modified) = (false, false);
+        self.find.clear();
+        self.shown.clear();
+    }
+    /// The tab of the desk in which a parameter of a node is.
+    pub(crate) fn open_for(&mut self, id: &str) {
+        self.desk.open_for(id)
+    }
+    pub(crate) fn set_tabs(&mut self, t: (usize, usize)) {
+        self.desk.set_tabs(t)
+    }
+    /// One of its tabs after the other.
+    pub(crate) fn try_tab(&mut self, n: usize) {
+        self.desk.try_tab(n)
+    }
     fn menu(&mut self, ui: &mut Ui, id: Id) {
         let pinned = !pins::all(ui).is_empty();
         let m = || {

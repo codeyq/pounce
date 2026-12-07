@@ -1198,6 +1198,7 @@ const DO_NOT: &[&str] = &[
     "project_manager",
     "bin_file",
     "assistants",
+    "chat",
     "project_template",
     "media_location",
     "media_usage",

@@ -146,7 +146,7 @@ fn as_premiere_writes_it() {
     assert_eq!((s.audio.len(), s.audio[0].clips.len(), s.audio[1].clips.len()), (2, 1, 1));
     assert!(s.audio[0].clips[0].link != 0 && s.audio[0].clips[0].link == s.audio[1].clips[0].link);
     assert_eq!((r.unresolved.len(), r.unresolved[0].name.as_str()), (1, "missing.mov"));
-    assert_eq!(s.video[0].clips[3].note, "hello\nagain");
+    assert_eq!(s.video[0].clips[3].note, "hello\nagain\nVFX: none", "what is no word of a list is somebody's");
     let lost = p.media_item(r.unresolved[0].media).unwrap();
     assert_eq!(
         (lost.info.start_tc, f(lost.info.duration), lost.offline),
@@ -154,7 +154,7 @@ fn as_premiere_writes_it() {
         "the range used is kept with its timecode"
     );
     assert!(
-        r.warnings.iter().any(|w| w.what.contains("no frame rate")) && r.warnings.iter().any(|w| w.what.contains("comments without")),
+        r.warnings.iter().any(|w| w.what.contains("no frame rate")) && !r.warnings.iter().any(|w| w.what.contains("comments")),
         "{:?}",
         r.warnings
     );

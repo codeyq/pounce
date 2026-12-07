@@ -83,8 +83,65 @@ pub fn packing(pkl: &Element, v: &mut Vec<String>) {
     }
     says(pkl, "IssueDate", &moment, "a date and time", of, bare, v);
 }
-/// The type that a packing list has for a file (ST 429-8 6.7; Interop writes more behind it). Playlists are text/xml: by that they are found (ST 2067-2; Photon refuses a package in
-/// which nothing is).
+/// An output profile list (ST 2067-100:2014: Table 2, 5.2.9, 5.2.10, Table 5, 7, 8, Annex B) of the composition `cpl`, where that is at hand.
+pub fn profile(of: &str, opl: &Element, cpl: Option<&Element>, v: &mut Vec<String>) {
+    if namespace(opl) != "http://www.smpte-ra.org/schemas/2067-100/2014" {
+        v.push(format!("{of} is none: its namespace is '{}' (ST 2067-100)", namespace(opl)))
+    }
+    for name in ["Id", "CompositionPlaylistId"] {
+        says(opl, name, &|t| crate::Id::parse(t).is_some(), "a UUID", of, false, v)
+    }
+    says(opl, "IssueDate", &moment, "a date and time", of, false, v);
+    let list = |name: &str, item: &'static str| opl.child(name).map(|l| l.all(item).collect::<Vec<_>>());
+    let (aliases, macros) = (list("AliasList", "Alias"), list("MacroList", "Macro"));
+    for (name, there) in [("AliasList", aliases.is_some()), ("MacroList", macros.as_ref().is_some_and(|m| !m.is_empty()))] {
+        if !there {
+            v.push(format!("{of} has no {name}"))
+        }
+    }
+    let (aliases, macros) = (aliases.unwrap_or_default(), macros.unwrap_or_default());
+    let names: Vec<String> = macros.iter().map(|m| m.text_of("Name")).collect();
+    for (i, n) in names.iter().enumerate() {
+        if !n.starts_with(|c: char| c.is_ascii_alphabetic()) || !n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            v.push(format!("{of}: '{n}' is no name of a macro"))
+        }
+        if names[..i].contains(n) {
+            v.push(format!("{of} has two macros that are called '{n}'"))
+        }
+    }
+    if macros.len() > 1 && macros.iter().any(|m| m.child("Preset").is_some()) {
+        v.push(format!("{of} has a preset beside other macros"))
+    }
+    let words: Vec<&str> = aliases.iter().map(|a| a.text.trim()).collect();
+    for (i, w) in words.iter().enumerate().filter(|(i, w)| words[..*i].contains(w)) {
+        v.push(format!("{of}: the alias '{w}' is there twice, also as number {}", i + 1))
+    }
+    let mut all = vec![];
+    if let Some(c) = cpl {
+        c.walk(&mut all)
+    }
+    let tracks: Vec<crate::Id> = all.iter().filter_map(|e| crate::Id::parse(&e.child("TrackId")?.text)).collect();
+    // what a handle means has to be there; what a macro takes was made by one before it (parts of a virtual track, as its channels, are of other standards)
+    let mut handle = |h: &str, before: usize| {
+        let there = match h.split_once('/') {
+            Some(("macros", r)) => names[..before].iter().any(|n| r.split('/').next() == Some(n)),
+            Some(("alias", r)) => words.contains(&r),
+            Some(("cpl", r)) if cpl.is_some() => r.strip_prefix("virtual-tracks/").is_none_or(|t| crate::Id::parse(t.split('/').next().unwrap_or(t)).is_some_and(|t| tracks.contains(&t))),
+            _ => true,
+        };
+        if !there {
+            v.push(format!("{of}: '{h}' is the handle of nothing that is there"))
+        }
+    };
+    aliases.iter().for_each(|a| handle(a.attr("handle").unwrap_or("alias/"), names.len()));
+    for (i, m) in macros.iter().enumerate() {
+        let mut parts = vec![];
+        m.walk(&mut parts);
+        parts.iter().filter(|e| e.name == "Handle").for_each(|e| handle(e.text.trim(), i))
+    }
+}
+/// The type that a packing list has for a file (ST 429-8 6.7; Interop writes more behind it). Playlists and output profile lists are text/xml: by that they are found (ST 2067-2,
+/// ST 2067-100 4.4; Photon refuses a package in which nothing is).
 pub fn kind(path: &str, a: &Element, playlist: bool, v: &mut Vec<String>) {
     let want: &[&str] = match path.rsplit_once('.').map(|x| x.1) {
         Some("mxf") => &["application/mxf", "application/x-smpte-mxf"],

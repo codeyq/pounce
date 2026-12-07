@@ -62,6 +62,8 @@ pub const STRINGS: &[Entry] = &[
     ("item.items", "Items", "项目数"),
     ("item.clips", "Clips", "片段数"),
     ("item.tracks", "Tracks", "轨道"),
+    ("item.came", "Exported from", "导出自"),
+    ("item.dolby", "Dolby Vision metadata", "杜比视界元数据"),
     ("item.preset", "Size preset", "尺寸预设"),
     ("item.custom", "Custom", "自定"),
     ("item.pixels", "Pixel preset", "像素预设"),
@@ -303,7 +305,7 @@ fn codec_name(id: &str) -> String {
         "prores_raw_hq" => "ProRes RAW HQ".into(),
         "aac" => "AAC".into(),
         x if x.starts_with("pcm") => x.to_uppercase().replace('_', " "),
-        x => x.to_uppercase(),
+        x => pn_media::adapters::slot(x).map_or_else(|| x.to_uppercase(), |s| s.name.into()),
     }
 }
 /// Known names of metadata; everything else is listed with its own.
@@ -786,6 +788,12 @@ fn timeline(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
                     let n = |v: &Vec<TrackRef>| v.len();
                     g.fact(ui, "tracks", tr("item.tracks").text, &format!("V{}  A{}  S{}", n(&q.video), n(&q.audio), n(&q.subs)));
                     g.fact(ui, "clips", tr("item.clips").text, &q.tracks().map(|t| t.clips.len()).sum::<usize>().to_string());
+                    if let Some(c) = &q.came {
+                        g.fact(ui, "came", tr("item.came").text, &format!("{} · {}", c.project, c.program));
+                    }
+                    if let Some(d) = &q.dolby {
+                        g.fact(ui, "dolby", tr("item.dolby").text, &d.name);
+                    }
                 }
             });
         }
