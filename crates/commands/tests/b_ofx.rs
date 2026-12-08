@@ -36,8 +36,22 @@ fn no(app: &Arc<App>, tool: &str, a: Value, why: &str) {
 fn heard_file() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ofx-heard-{}", std::process::id()))
 }
+/// What is blocked is blocked for the whole process: a test that has a plug-in blocked, by hand or by a crash, runs while no other one does.
+static BLOCKS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+type Turn = std::sync::RwLockReadGuard<'static, ()>;
 /// A timeline of 64×64 with a clip of bars, and the folder of the test plug-ins.
-fn film() -> (Home, Arc<App>, String) {
+fn film() -> ((Home, Turn), Arc<App>, String) {
+    let turn = BLOCKS.read().unwrap_or_else(|e| e.into_inner());
+    let (home, app, clip) = film_of();
+    ((home, turn), app, clip)
+}
+/// The same for a test in which something is blocked.
+fn film_alone() -> ((Home, std::sync::RwLockWriteGuard<'static, ()>), Arc<App>, String) {
+    let turn = BLOCKS.write().unwrap_or_else(|e| e.into_inner());
+    let (home, app, clip) = film_of();
+    ((home, turn), app, clip)
+}
+fn film_of() -> (Home, Arc<App>, String) {
     let exe = std::env::current_exe().unwrap();
     pn_media::ofx::set_helper(exe, &["--exact", "helper", "--test-threads=1", "-q"], &[("POUNCE_OFX_BE_HELPER", "1"), ("POUNCE_TEST_HEARD", heard_file().to_str().unwrap())]);
     let home = Home::new();
@@ -119,7 +133,7 @@ fn comes(what: &str, mut is: impl FnMut() -> bool) {
 /// A still that is saved has the effect, also one inside of a compound; where the plug-in may not run nothing is saved, and the plug-in is named.
 #[test]
 fn a_still_has_its_effect_or_is_not_saved() {
-    let (_h, app, clip) = film();
+    let (_h, app, clip) = film_alone();
     let dir = scratch("still");
     let save = |name: &str, more: Value| {
         let mut a = json!({"op": "frame", "at": ["1s"], "path": dir.join(name)});
@@ -225,7 +239,7 @@ fn whole_numbers_are_effects_too() {
 /// A generator of a plug-in is a clip like those of Pounce, a transition stands on a cut; what may not run is named by the check before a render.
 #[test]
 fn generators_and_transitions_of_plug_ins() {
-    let (_h, app, clip) = film();
+    let (_h, app, clip) = film_alone();
     let o = ok(&app, "place", json!({"source": {"kind": "generator", "generator": "ofx:app.pounce.test.makes", "duration": 4}, "mode": "append"}));
     let made = o["video"][0].as_str().unwrap_or_else(|| panic!("{o}")).to_string();
     assert!(near(pixel(&app, 5.0, [32, 32]).0, [0.5, 0.25, 0.125], 0.01), "{:?}", pixel(&app, 5.0, [32, 32]));
@@ -309,12 +323,9 @@ fn a_filter_takes_a_second_picture() {
     no(&app, "media_set", json!({"op": "remove", "ids": [m]}), "used");
     std::fs::remove_dir_all(&dir).unwrap();
 }
-/// What is blocked is blocked for the whole process: those that crash the same plug-in take turns.
-static CRASHES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[test]
 fn a_crash_leaves_the_picture_says_why_and_blocks() {
-    let _turn = CRASHES.lock().unwrap_or_else(|e| e.into_inner());
-    let (_h, app, clip) = film();
+    let (_h, app, clip) = film_alone();
     let (before, _) = pixel(&app, 1.0, [4, 32]);
     add(&app, &clip, "crash");
     let (after, o) = pixel(&app, 1.0, [4, 32]);
@@ -425,7 +436,7 @@ fn a_pass_through_at_4k_costs() {
 /// What a picture is called by the caches changes with whether its plug-in may run: one that was kept without the effect is not shown when it is allowed again.
 #[test]
 fn what_is_kept_follows_the_block() {
-    let (_h, app, clip) = film();
+    let (_h, app, clip) = film_alone();
     let before = pixel(&app, 1.0, [0, 63]).0;
     add(&app, &clip, "params");
     let name = |app: &Arc<App>| {
@@ -444,8 +455,7 @@ fn what_is_kept_follows_the_block() {
 /// A film is not delivered without an effect that it has: a render whose plug-in crashes, or is blocked, fails and names it.
 #[test]
 fn a_render_does_not_leave_a_plug_in_out() {
-    let _turn = CRASHES.lock().unwrap_or_else(|e| e.into_inner());
-    let (_h, app, clip) = film();
+    let (_h, app, clip) = film_alone();
     pn_media::ofx::allow("app.pounce.test.crash");
     add(&app, &clip, "crash");
     let out = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ofx-render-{}", std::process::id()));

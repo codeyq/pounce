@@ -74,6 +74,17 @@ impl K {
         }
         e
     }
+    /// The person installs a panel that may call these, with every scope.
+    fn panel(&self, name: &str, tools: &[&str]) {
+        pn_commands::doors::with_all();
+        self.app.doors.set(&[pn_commands::doors::Door::Panels]);
+        let d = self._home.path().join("a panel");
+        std::fs::create_dir_all(&d).unwrap();
+        let scopes: Vec<&str> = pn_commands::scopes::ALL.iter().map(|s| s.id()).collect();
+        std::fs::write(d.join("pounce-panel.json"), json!({"name": name, "entry": "index.html", "permissions": {"tools": tools, "scopes": scopes}}).to_string()).unwrap();
+        std::fs::write(d.join("index.html"), "<!doctype html><html><body></body></html>").unwrap();
+        self.ok("script", json!({"op": "panel_install", "path": d}));
+    }
     fn last_of_ann(&self) -> Option<bool> {
         self.app.project().consents.iter().rev().find(|c| c.who == "Ann Example").map(|c| c.agreed)
     }
@@ -140,8 +151,9 @@ fn no_move_of_an_agent_in_the_history_changes_the_persons_word() {
     k.held("agent:helper", "history", json!({"op": "jump", "index": 0}));
     k.held("agent:helper", "history", json!({"op": "revert", "index": here}));
     k.held("agent:helper", "history", json!({"op": "undo", "actor": "person"}));
-    // a program of the command line, and a panel, as an agent
+    // a program of the command line, and a panel that the person gave all that there is, as an agent
     k.held("cli", "history", json!({"op": "undo"}));
+    k.panel("Markers", &["history"]);
     k.held("agent:panel Markers", "history", json!({"op": "jump", "index": here - 1}));
     assert!(!speaks(&k, "agent:helper") && k.last_of_ann() == Some(false));
     // what an agent does after the person's no it takes back as before; a jump of it past a step of the person that is no decision goes, noted (b-mend55)

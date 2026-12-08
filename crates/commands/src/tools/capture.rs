@@ -1,15 +1,16 @@
 //! Recording the screen, windows, cameras, microphones and the sound of the system as a command.
 use super::*;
 use crate::doors::Door;
+use crate::permit::{self, Thing};
 use pn_engine::capture::{self, Phase, Plan};
 use pn_media::VideoCodec;
 use pn_media::capture as eye;
 
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "capture", title: "Screen and camera recording", zh: "录屏与摄像头录制", core: false, ro: false, destr: false, idem: false, ops: &["state", "devices", "allow", "record", "stop", "cancel", "live_grade", "tape_out"],
-            desc: "Records the screen, a window, cameras, a microphone and the sound of the system at once, each into a file of its own, in sync to the sample and to half a frame, into the bin Recordings or onto the timeline. Off until the person at this Mac has switched it on (Settings > Connections: capture); only the person begins a recording, never an agent. op=state (phase, seconds, frames, what came of the last one) ; devices what there is, and what macOS allows (nothing is opened, nobody is asked; windows are listed where the screen may be recorded) ; allow(what=screen|camera|microphone) the person is asked by macOS ; record(sources=[\"display:1\", \"window:12\", \"camera:...\", \"microphone\" or \"microphone:<device>\", \"system\"], to=bin|timeline, at=playhead, rate=30 (25, 29.97, 30, 50, 59.94, 60; cameras and capture sticks alone also 23.976, 24), format=1920x1080 (of cameras and sticks: op=devices lists their sizes and rates), timecode=clock (the time of day: drop frame at 29.97 and 59.94)|01:00:00:00 (of the first frame; 01:00:00;00 drop frame), codec=hevc|h264, name) ; stop ends it and takes it into the project: one undo step, the files stay ; cancel nothing of it is kept. Up to four pictures at once. The files lie beside the project in Recordings. live_grade(action=start, source=camera:<id>) a camera or a capture stick is the clip of a timeline Live grade as long as it goes on, graded like any clip; action=freeze(on) holds the picture ; snapshot puts a still of the moment on that timeline with the same grade ; lut(path) writes the grade of the clip as a LUT ; hear(device) the input that is named is heard (none is opened unnamed), on=false no more ; stop ends it, also when its timeline was undone ; state. Only the person begins it. tape_out says what takes the place of a tape, which is not recorded.",
-            schema: || obj(json!({"sources": strs("What is recorded."), "to": en(&["bin", "timeline"], "Where it goes."), "at": time_s(), "rate": num("Frames per second."), "codec": en(&["hevc", "h264", "av1"], "Codec of the pictures."), "name": st("Name of the files."), "format": st("Of cameras and capture sticks: width x height, one that op=devices lists."), "timecode": st("clock (time of day), or the time code of the first frame."), "what": en(&["screen", "camera", "microphone"], "allow."), "timeline": tl_s(), "action": en(&["start", "freeze", "snapshot", "lut", "hear", "stop", "state"], "live_grade: what is done (default state)."), "source": st("live_grade: camera:<id>."), "on": boolean("live_grade freeze, hear: on or off."), "device": st("live_grade hear: the input device that is heard (audio_record op=devices); none without it."), "path": st("live_grade lut: the file (.cube)."), "overwrite": boolean("Replace a file that is there.")})), run }.into(),
+        D { name: "capture", title: "Screen and camera recording", zh: "录屏与摄像头录制", core: false, ro: false, destr: false, idem: false, ops: &["state", "devices", "allow", "record", "stop", "cancel", "live_grade", "tether", "cards", "deck", "batch", "tape_out", "mark", "replay"],
+            desc: "Records the screen, a window, cameras, a microphone and the sound of the system at once, each into a file of its own, in sync to the sample and to half a frame, into the bin Recordings or onto the timeline. Off until the person at this Mac has switched it on (Settings > Connections: capture); only the person begins a recording, never an agent. op=state (phase, seconds, frames, what came of the last one) ; devices what there is, and what macOS allows (nothing is opened, nobody is asked; windows are listed where the screen may be recorded) ; allow(what=screen|camera|microphone) the person is asked by macOS ; record(sources=[\"display:1\", \"window:12\", \"camera:...\", \"microphone\" or \"microphone:<device>\", \"system\"], to=bin|timeline, at=playhead, rate=30 (25, 29.97, 30, 50, 59.94, 60; cameras and capture sticks alone also 23.976, 24), format=1920x1080 (of cameras and sticks: op=devices lists their sizes and rates), timecode=clock (the time of day: drop frame at 29.97 and 59.94)|01:00:00:00 (of the first frame; 01:00:00;00 drop frame), codec=hevc|h264, name) ; stop ends it and takes it into the project: one undo step, the files stay ; cancel nothing of it is kept. Up to four pictures at once. The files lie beside the project in Recordings. live_grade(action=start, source=camera:<id>) a camera or a capture stick is the clip of a timeline Live grade as long as it goes on, graded like any clip; action=freeze(on) holds the picture ; snapshot puts a still of the moment on that timeline with the same grade ; lut(path) writes the grade of the clip as a LUT ; hear(device) the input that is named is heard (none is opened unnamed), on=false no more ; stop ends it, also when its timeline was undone ; state. Only the person begins it. tether(action): a camera on a cable (PTP) is used from here: start(source?, folder?, album? | new_album?, name?, preset?) connects it, what it takes comes into the album as photo(op=follow) says, called as name says, with the values of preset ; state its settings with their choices (shutter, aperture, iso, compensation, white_balance, focus, program), battery, how many pictures came ; set(setting, value) ; focus(steps: near below 0, far above; without steps the camera focuses by itself) ; live(on) what it sees is in the viewer (Sony cameras in the mode PC Remote) ; shoot takes a picture ; stop. Only the person connects it, shows what it sees and takes pictures. cards: plug-ins of capture cards (pounce_card.h) in the folder Capture Cards, and their inputs, which are sources like cameras (camera:card:...) ; cards(action=look) runs those that the person at this Mac allows (action=allow, refuse; id = its file). deck(source, action=play|stop|rewind|forward|cue|record, timecode) drives the deck or camera behind an input, end lets it go, state. batch(source, list=[{name, in, out, reel}] or path to a table, an ALE or an EDL, preroll, handles, codec, action=start) cues, plays and records every place of a tape, frame for frame, into files with its timecode and reel ; tape by tape where the list names several: it waits (does=tape, reel) until the person has put in the next one and said so (action=tape) ; stop ; state. Only the person does these. tape_out says what takes the place of a tape, which is not recorded. Replays of what several cameras recorded, or are still recording (a multicam timeline of files that grow): mark(multicam?, at?, back? seconds, name?) marks a moment on their clock, without at where they have come to ; replay(multicam?, marks?: markers or times (default: all that mark made), angles?: in order, before=4, after=2 seconds around it, speed=50 %, stinger?: media:7, a movie laid over each cut, transparent where it is, else transition=push|none|..., name=Replays) makes slow-motion clips of every angle, one after the other, at the end of that timeline. Nothing goes on air.",
+            schema: || obj(json!({"sources": strs("What is recorded."), "to": en(&["bin", "timeline"], "Where it goes."), "at": time_s(), "rate": num("Frames per second."), "codec": en(&["hevc", "h264", "av1"], "Codec of the pictures."), "name": st("Name of the files; tether: with {name}, {date}, {time}, {camera}, {counter:4}; mark: of the mark; replay: of the timeline."), "format": st("Of cameras and capture sticks: width x height, one that op=devices lists."), "timecode": st("clock (time of day), or the time code of the first frame."), "what": en(&["screen", "camera", "microphone"], "allow."), "timeline": tl_s(), "action": en(&["start", "freeze", "snapshot", "lut", "hear", "stop", "state", "set", "focus", "live", "shoot", "look", "allow", "refuse", "play", "rewind", "forward", "cue", "record", "end", "tape"], "live_grade, tether, cards, deck, batch: what is done (default state)."), "id": st("cards allow, refuse: the plug-in."), "list": objs("batch: [{name, in, out, reel}], in and out as time codes."), "preroll": num("batch: seconds that the tape plays before (default 5)."), "handles": int("batch: frames more on each side."), "source": st("live_grade: camera:<id>; deck, batch: an input of cards; tether: the name of a camera (default the one that is connected)."), "setting": en(&pn_engine::tether::SETTINGS, "tether set."), "value": st("tether set: one of its choices, as state says them."), "steps": int("tether focus: steps to what is far, below 0 to what is near; without it by itself."), "folder": st("tether: where the pictures go."), "album": st("tether: the album that they come into."), "new_album": st("tether: the name of a new one."), "preset": free("tether: values of photo(op=edit) that every picture gets, e.g. {look, exposure}."), "on": boolean("live_grade freeze, hear, tether live: on or off."), "device": st("live_grade hear: the input device that is heard (audio_record op=devices); none without it."), "path": st("live_grade lut: the file (.cube); batch: the list."), "multicam": st("mark, replay: the multicam timeline (default: the one that is open, or the only one)."), "clip": st("mark, replay: a multicam clip instead."), "back": num("mark: so many seconds before where the cameras have come to."), "marks": json!({"type": "array", "items": {"type": ["string", "number"]}, "description": "replay: marker:12, names of markers, or times."}), "angles": json!({"type": "array", "items": {"type": ["string", "integer"]}, "description": "replay: which, in order (from 0, or names; default all)."}), "before": num("replay: seconds before the moment (4)."), "after": num("replay: seconds after it (2)."), "speed": num("replay: percent (50)."), "stinger": st("replay: media:7, a movie over each cut."), "transition": st("replay: in place of a stinger (push; none)."), "overwrite": boolean("Replace a file that is there.")})), run }.into(),
     ]
 }
 /// One of `rates` (those of cameras, or of screens: `capture::RATES`), with why where it is none.
@@ -19,6 +20,13 @@ fn rate(x: f64, rates: &[(i32, i32)]) -> Result<FrameRate> {
         .map(|r| FrameRate::new(r.0, r.1))
         .find(|r| (r.fps() - x).abs() < 0.01)
         .with_context(|| format!("rate: {}, not {x} (a screen from 25 on: below a picture could be farther than 20 ms from its sound)", rates.iter().map(|r| FrameRate::new(r.0, r.1).to_string()).collect::<Vec<_>>().join(", ")))
+}
+fn codec(a: &Args) -> VideoCodec {
+    match a.str("codec").unwrap_or("hevc") {
+        "h264" => VideoCodec::H264,
+        "av1" => VideoCodec::Av1,
+        _ => VideoCodec::Hevc,
+    }
 }
 fn status(app: &App) -> Value {
     let s = app.engine.capture.status();
@@ -45,34 +53,28 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let fake = cap.fakes().is_some();
             json!({
                 "on": app.doors.open(Door::Capture), "screens": m["screens"], "windows": m["windows"], "cameras": m["cameras"], "microphones": mics, "system": true,
-                "allowed": {"screen": fake || !cap.silent() && eye::may_see_screen(), "camera": if fake { json!("granted") } else { json!(eye::camera_permission()) }, "microphone": if fake { json!("granted") } else { json!(pn_audio::device::input::permission()) }}
+                "allowed": {"screen": (fake || !cap.silent()) && permit::device_permission(app, Thing::Screen, fake) == "granted", "camera": permit::device_permission(app, Thing::Camera, fake), "microphone": permit::device_permission(app, Thing::Microphone, fake)}
             })
         }
         "allow" => {
             app.through(Door::Capture)?;
             ensure!(crate::doors::person(app, c), "macOS asks the person who sits at this Mac: in the window");
             ensure!(!cap.silent(), "recording is off here: devices are not used (POUNCE_AUDIO=null)");
-            match a.need("what")? {
-                "screen" => json!({"screen": eye::ask_for_screen(), "note": "macOS asks; after a yes in System Settings the application has to be opened again"}),
-                "camera" => {
-                    eye::ask_for_camera();
-                    json!({"camera": eye::camera_permission()})
-                }
-                _ => {
-                    pn_audio::device::input::request_permission(|_| {});
-                    json!({"microphone": pn_audio::device::input::permission()})
-                }
-            }
+            let (what, t) = match a.need("what")? {
+                "screen" => ("screen", Thing::Screen),
+                "camera" => ("camera", Thing::Camera),
+                _ => ("microphone", Thing::Microphone),
+            };
+            permit::device(app, c, t, cap.fakes().is_some())?;
+            let mut o = json!({});
+            o[what] = json!(permit::device_permission(app, t, cap.fakes().is_some()));
+            o
         }
         "record" => {
             app.through(Door::Capture)?;
             ensure!(crate::doors::person(app, c), "only the person at this Mac begins a recording, in the window; an agent or a program cannot, nor ask for it. Nothing was recorded");
-            let mut plan = Plan { pictures: vec![], microphone: None, system: false, rate: rate(a.f64("rate").unwrap_or(30.0), &eye::RATES)?, codec: VideoCodec::Hevc, dir: super::record::sound_dir(app, "Recordings"), name: a.str("name").unwrap_or("Recording").trim().to_string(), at: None, format: None, timecode: None, drop_frame: false };
-            plan.codec = match a.str("codec").unwrap_or("hevc") {
-                "h264" => VideoCodec::H264,
-                "av1" => VideoCodec::Av1,
-                _ => VideoCodec::Hevc,
-            };
+            let mut plan = Plan { pictures: vec![], microphone: None, system: false, rate: rate(a.f64("rate").unwrap_or(30.0), &eye::RATES)?, codec: VideoCodec::Hevc, dir: super::record::sound_dir(app, "Recordings"), name: a.str("name").unwrap_or("Recording").trim().to_string(), at: None, format: None, timecode: None, gate: None, reel: String::new(), drop_frame: false, opened: None };
+            plan.codec = codec(a);
             for s in a.strings("sources") {
                 match s.split_once(':').map_or((s.as_str(), ""), |x| x) {
                     ("microphone", uid) => {
@@ -120,6 +122,14 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                     (plan.timecode, plan.drop_frame) = (Some(at), drop)
                 }
             }
+            // (nobody is asked for a rehearsal, nor where nothing could be recorded)
+            if !dry && !cap.silent() && !cap.busy() {
+                let screen = plan.system || plan.pictures.iter().any(|p| !p.starts_with("camera:"));
+                let camera = plan.pictures.iter().any(|p| p.starts_with("camera:"));
+                for (t, _) in [(Thing::Screen, screen), (Thing::Camera, camera), (Thing::Microphone, plan.microphone.is_some())].into_iter().filter(|x| x.1) {
+                    permit::device(app, c, t, cap.fakes().is_some())?
+                }
+            }
             if a.str("to") == Some("timeline") {
                 let seq = app.seq(a)?;
                 let at = a.time("at", app, &seq)?.unwrap_or_else(|| app.playhead(&seq));
@@ -131,7 +141,13 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             cap.start(plan)?;
             json!({"phase": cap.status().phase})
         }
+        "mark" => return super::replays::mark(app, a),
+        "replay" => return super::replays::build(app, a),
         "live_grade" => super::live_grade::run(app, c, a)?,
+        "tether" => super::tether::run(app, c, a)?,
+        "cards" => super::cards::cards(app, c, a)?,
+        "deck" => super::cards::deck(app, c, a)?,
+        "batch" => super::cards::batch(app, c, a, |rate| Plan { pictures: vec![], microphone: None, system: false, rate, codec: codec(a), dir: super::record::sound_dir(app, "Recordings"), name: String::new(), at: None, format: None, timecode: None, gate: None, reel: String::new(), drop_frame: rate.has_drop_frame(), opened: None })?,
         "stop" => {
             ensure!(cap.busy(), "no screen or camera is being recorded");
             crate::doors::ends_recording(app, c, "")?;

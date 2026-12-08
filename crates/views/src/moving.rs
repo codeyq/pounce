@@ -322,6 +322,13 @@ impl About {
                 let sc = schemas::title();
                 Some(About::Titles(ids("title:"), part(&sc.defs[sc.find(id)?])?))
             }
+            // the style of subtitle tracks, on the subtitle that is nearest
+            "track" => {
+                let d = schemas::title().def(id)?;
+                let of = |t: &&str| if let Some(Obj::Track(i)) = s.object_at(t) { crate::inspector::title::spoken(s, i) } else { None };
+                let subs: Vec<Id> = targets.iter().filter_map(of).collect();
+                Some(About::Titles(subs, part(d)?))
+            }
             "generator" => Some(About::Generator(ids("generator:"))),
             "fx" => match s.object_at(first)? {
                 Obj::Fx(c, f) if s.is_video(c) => Some(About::Fx(c, f)),

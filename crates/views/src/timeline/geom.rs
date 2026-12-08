@@ -114,6 +114,7 @@ pub fn letter(k: TrackKind) -> &'static str {
     }
 }
 /// Everything the passes of a frame agree on.
+#[derive(Clone)]
 pub struct Geom {
     pub panel: Rect,
     pub corner: Rect,
@@ -252,6 +253,13 @@ impl Geom {
             let part = self.part(l.kind);
             p.y >= l.r.y && p.y < l.r.b() && p.y >= part.y && p.y < part.b()
         })
+    }
+    /// From where to where a track is seen, with what lies below its clips.
+    pub fn seen_row(&self, k: TrackKind, index: usize) -> Option<(f32, f32)> {
+        let l = self.lanes.iter().find(|l| l.kind == k && l.index == index)?;
+        let low = if l.drawer.h > 0.0 { l.drawer.b() } else { l.auto.last().map_or(l.r.b(), |a| a.1.b()) };
+        let part = self.part(k);
+        Some((l.r.y.max(part.y), low.min(part.b())))
     }
     /// The lane at a height, its automation lanes and keyframe rows included: where something from outside lands.
     pub fn lane_with(&self, p: Vec2) -> Option<usize> {

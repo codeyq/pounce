@@ -17,8 +17,10 @@ use pn_base::*;
 use pn_model::*;
 pub(crate) use place::Places;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// What the document of a draft is called in its folder.
 const FILES: [&str; 2] = ["draft_content.json", "draft_info.json"];
@@ -177,6 +179,8 @@ struct Scope<'v> {
     size: (u32, u32),
     depth: usize,
     links: Id,
+    /// Drafts inside of it that were texts, by where their material lies in `root`: one that many clips show is read once.
+    texts: RefCell<HashMap<*const Value, Rc<Value>>>,
 }
 struct Reader<'a, 'b> {
     imp: &'a mut Import<'b>,
@@ -200,7 +204,7 @@ impl Reader<'_, '_> {
                 }
             }
         }
-        let mut s = Scope { root: v, materials, size, depth, links: 0 };
+        let mut s = Scope { root: v, materials, size, depth, links: 0, texts: Default::default() };
         let mut d = Draft { seq: Sequence { name: name.into(), rate: rate.unwrap_or(self.imp.rate), width: size.0, height: size.1, ..Default::default() }, ..Default::default() };
         let (mut above, mut sounds) = (vec![], vec![]);
         for t in list(v, "tracks") {
@@ -430,8 +434,8 @@ impl Reader<'_, '_> {
         let own;
         let inner = match inner.as_str() {
             Some(t) => {
-                own = serde_json::from_str::<Value>(t).unwrap_or(Value::Null);
-                &own
+                own = s.texts.borrow_mut().entry(m).or_insert_with(|| Rc::new(serde_json::from_str(t).unwrap_or(Value::Null))).clone();
+                &*own
             }
             None => inner,
         };

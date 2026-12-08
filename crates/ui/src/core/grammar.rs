@@ -26,6 +26,8 @@ pub const KEY_ZOOM: f32 = 1.5;
 pub const AUTOSCROLL_EDGE: f32 = 24.0;
 pub const AUTOSCROLL_MIN: f32 = 200.0;
 pub const AUTOSCROLL_MAX: f32 = 1200.0;
+/// So far towards an edge something is dragged that means to scroll there.
+pub const AUTOSCROLL_TOWARDS: f32 = 12.0;
 /// Closed containers under a drag open after this.
 pub const SPRING_OPEN: f32 = 0.6;
 pub const TOOLTIP: f64 = 0.5;

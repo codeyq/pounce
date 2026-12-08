@@ -58,8 +58,8 @@ fn a_previewed_effect_is_the_applied_one() {
         t.away();
         t.frames(6);
         let bare = rest(&mut t);
-        // (face_age is added where a network for it is on this Mac, and looked at there)
-        for sc in schemas::VIDEO_FX.iter().filter(|sc| sc.id != "face_age") {
+        // (face_age and style_transfer are added where a network for them is on this Mac, and looked at there)
+        for sc in schemas::VIDEO_FX.iter().filter(|sc| sc.id != "face_age" && sc.id != "style_transfer") {
             // the second picture for some of them
             if k == 1 && n % 4 != 0 {
                 n += 1;

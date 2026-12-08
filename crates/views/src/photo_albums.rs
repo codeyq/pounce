@@ -231,7 +231,7 @@ fn menu(ui: &mut Ui, s: &mut Session, id: Id, of: Option<Key>, asked: &str) {
         if of.is_some() {
             m = m.sep().item("remove", tr("albums.remove").text).icon("trash")
         }
-        m = m.sep().cmds(&["photo.merge", "photo.group", "photo.auto", "photo.export", "photo.follow", "media.import"]).named(tr("albums.import").text);
+        m = m.sep().cmds(&["photo.merge", "photo.group", "photo.auto", "photo.export", "photo.follow", "photo.tether", "media.import"]).named(tr("albums.import").text);
         if matches!(of, Some(Key::Album(_))) {
             m = m.sep().item("write", tr("albums.write").text).item("read", tr("albums.read").text)
         }

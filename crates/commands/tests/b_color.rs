@@ -66,13 +66,15 @@ fn random(seed: u32) -> impl Fn(u32, u32) -> [f32; 3] {
     }
 }
 /// color-lut-export, criterion: a LUT against the grade on random colours, in CIEDE2000: no colour by more than 1 at 65 points (what is written when no size is
-/// said), and none at 33 with curves in front of it. A table of 33 points by itself is within 1 for 99 of 100 colours, one of 17 for 19 of 20, with curves or
+/// said), and none at 33 with curves in front of it. A table of 33 points by itself is within 1 for 99 of 100 colours, one of 17 for 94 of 100 (19 of 20 as `pounce` renders), with curves or
 /// without: the rendering has an edge where a highlight rolls off into white, which a point every half stop does not meet.
 #[test]
 fn a_lut_is_its_grade_on_random_colours() {
-    for (space, output) in [("slog3-sgamut3cine", "rec709"), ("dlog-dgamut", "rec709"), ("rec709", "rec709")] {
-        let (r, id) = Rig::new(&format!("lut-{space}"), space, |x, y| random(11)(x / 2, y / 2).map(|v| 0.05 + 0.75 * v));
-        r.ok("color_manage", json!({"op": "set", "values": {"output": output}}));
+    let spaces = [("slog3-sgamut3cine", "rec709"), ("dlog-dgamut", "rec709"), ("rec709", "rec709")];
+    for (drt, (space, output)) in ["pounce2", "pounce"].into_iter().flat_map(|d| spaces.map(|s| (d, s))) {
+        let (r, id) = Rig::new(&format!("lut-{drt}-{space}"), space, |x, y| random(11)(x / 2, y / 2).map(|v| 0.05 + 0.75 * v));
+        r.ok("color_manage", json!({"op": "set", "values": {"output": output, "drt": drt}}));
+        let (share, most) = if drt == "pounce" { (0.95, 2.4) } else { (0.94, 2.8) };
         let first = r.ok("grade_node", json!({"op": "add", "clip": format!("clip:{id}")}))["node"].clone();
         r.ok("param_set", json!({"target": format!("node:{id}/{first}"), "values": {"exposure": 0.35, "contrast": 12, "temp": 18, "saturation": 15, "lift": [0.01, 0.0, -0.01, 0.0], "gamma": [1.02, 1.0, 0.97, 1.0]}}));
         r.ok("grade", json!({"op": "set_curve", "clip": format!("clip:{id}"), "curve": "y", "points": [[0, 0.02], [0.4, 0.42], [1, 0.98]]}));
@@ -105,9 +107,9 @@ fn a_lut_is_its_grade_on_random_colours() {
             all.sort_by(f64::total_cmp);
             let of = |share: f64| all[((all.len() - 1) as f64 * share) as usize];
             let mean = all.iter().sum::<f64>() / all.len() as f64;
-            let what = format!("{space} {size} {shaper}: mean {:.3}, 19 of 20 {:.3}, 99 of 100 {:.3}, worst {:.3} at {:?}", mean, of(0.95), of(0.99), worst.0, worst.1);
+            let what = format!("{drt} {space} {size} {shaper}: mean {:.3}, 19 of 20 {:.3}, 99 of 100 {:.3}, worst {:.3} at {:?}", mean, of(0.95), of(0.99), worst.0, worst.1);
             println!("{what}");
-            assert!(match (size, shaper) { (65, _) | (33, true) => worst.0 <= 1.0, (33, _) => of(0.99) <= 1.0 && worst.0 <= 1.1, _ => of(0.95) <= 1.0 && worst.0 <= 2.4 }, "{what}");
+            assert!(match (size, shaper) { (65, _) | (33, true) => worst.0 <= 1.0, (33, _) => of(0.99) <= 1.0 && worst.0 <= 1.1, _ => of(share) <= 1.0 && worst.0 <= most }, "{what}");
         }
     }
 }

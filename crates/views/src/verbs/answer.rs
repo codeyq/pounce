@@ -120,9 +120,11 @@ fn edits(id: &str) -> bool {
 /// After a command: its answer.
 pub fn after(s: &mut Session, ui: &mut Ui, id: &str, b: Before) {
     let doc = s.app.engine.doc.clone();
-    if doc.position().1 != b.serial {
+    let now = doc.snapshot();
+    // (a job of photos comes into the queue by no step)
+    if doc.position().1 != b.serial || now.queue.len() > b.p.queue.len() {
         if s.page == b.page {
-            announce(s, ui, id, &b, &doc.snapshot());
+            announce(s, ui, id, &b, &now);
         }
         return;
     }
@@ -201,9 +203,10 @@ fn announce(s: &mut Session, ui: &mut Ui, id: &str, before: &Before, b: &Project
         return;
     }
     let Some(p) = unseen(s, ui, id, a, b) else { return };
-    let Some(label) = s.app.engine.doc.undo_label() else { return };
+    let doc = &s.app.engine.doc;
+    let Some(what) = (if doc.position().1 != before.serial { doc.undo_label().map(|l| crate::history::localise(&l)) } else { Some(ui.cmds.label(id)) }) else { return };
     s.win.result = Some(p);
-    let (what, show) = (crate::history::localise(&label), tr("answer.show").text);
+    let show = tr("answer.show").text;
     if s.notices.len() > before.notices {
         // it was named already: one action, one toast
         return ui.act_on_toast(show, "result.show");

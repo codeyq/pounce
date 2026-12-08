@@ -276,7 +276,12 @@ fn wav(r: Reader, w64: bool) -> Result<Container> {
         (0xff, 8) => 126 << 16 | 8,
         _ => a.layout_tag,
     };
+    // (DTS for players that know nothing of it: called PCM, and noise to whoever believes that)
+    if tag == 1 && (ch, bits) == (2, 16) && dts_inside(&r.read_some(dp + silent(&r, dp, dn), dn.min(1 << 16) as usize)) {
+        tag = DTS[0]
+    }
     let (codec, fourcc): (&str, [u8; 4]) = match tag {
+        x if DTS.contains(&x) => ("dts", *b"dtsc"),
         1 | 3 => ("pcm", if tag == 3 { *b"fl32" } else { *b"sowt" }),
         6 => ("alaw", *b"alaw"),
         7 => ("mulaw", *b"ulaw"),
@@ -326,6 +331,24 @@ fn wav(r: Reader, w64: bool) -> Result<Container> {
     Ok(c)
 }
 
+/// What sound in DTS is called in WAV and AVI (WAVE_FORMAT_DTS and WAVE_FORMAT_DTS2 of mmreg.h).
+pub const DTS: [u16; 2] = [8, 0x2001];
+/// Stereo of 16 bits holds frames of DTS: the words that begin one (ETSI TS 102 114: 16 bits in either order, or 14 in each word of 16) come again after as many bytes as a
+/// frame plays, a multiple of 32 samples.
+fn dts_inside(b: &[u8]) -> bool {
+    const BEGINS: [[u8; 4]; 3] = [[0xfe, 0x7f, 0x01, 0x80], [0x7f, 0xfe, 0x80, 0x01], [0xff, 0x1f, 0x00, 0xe8]];
+    BEGINS.iter().any(|w| {
+        let next = |from: usize| b.get(from..).and_then(|b| find(b, w)).map(|i| from + i);
+        let Some((x, y)) = next(0).and_then(|x| Some((x, next(x + 4)?))) else { return false };
+        (512..=1 << 14).contains(&(y - x)) && (y - x).is_multiple_of(128) && b.get(2 * y - x..).is_some_and(|b| b.starts_with(w))
+    })
+}
+/// How much of the sound that begins at `at` is silence, in whole samples of stereo; 0 where all that is looked at (six minutes) is.
+fn silent(r: &Reader, at: u64, n: u64) -> u64 {
+    const LOOK: u64 = 64 << 20;
+    let parts = (0..n.min(LOOK)).step_by(1 << 20);
+    parts.filter_map(|o| Some(o + r.read_some(at + o, (n - o).min(1 << 20) as usize).iter().position(|b| *b != 0)? as u64)).next().unwrap_or(0) & !3
+}
 // ------------------------------------------------------------------ AIFF
 fn ext80(b: &[u8]) -> f64 {
     let e = be16(b, 0) & 0x7fff;

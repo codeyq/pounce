@@ -87,6 +87,8 @@ impl Held {
 struct Cb {
     out: Arc<dyn Output>,
     held: parking_lot::Mutex<Held>,
+    /// Of a constant rate.
+    rein: Option<parking_lot::Mutex<super::held::Rein>>,
 }
 /// Creation and teardown of sessions never overlap within a process; the value is when the last teardown ended.
 static GATE: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
@@ -111,6 +113,10 @@ unsafe extern "C-unwind" fn on_encoded(
             // SAFETY: valid sample buffer for the duration of the callback; we take our own reference.
             let sb = unsafe { CFRetained::retain(p) };
             let sync = is_sync(&sb);
+            if let Some(r) = &cb.rein {
+                // SAFETY: plain getters of a valid sample buffer.
+                r.lock().came(unsafe { sb.data_buffer().map_or(0, |b| b.data_length()) } as f64 * 8.0)
+            }
             Ok(Encoded { sb, frame: frame as i64, sync })
         }
         _ if status == 0 && info.contains(VTEncodeInfoFlags::FrameDropped) => Err(kVTVideoEncoderMalfunctionErr),
@@ -476,7 +482,12 @@ impl Encoder {
     pub fn begin(s: &WriterSettings, out: Arc<dyn Output>, turn: Option<Turn>, without: &'static [&'static str]) -> Result<Encoder> {
         let format = input_format(s);
         let attrs = pn_gpu::pixel_attributes(format, Some((s.width, s.height)));
-        let cb = Box::into_raw(Box::new(Cb { out, held: Default::default() }));
+        let rein = match coding(s).rate {
+            // (of two passes the first one is written nowhere)
+            RateControl::Constant { bits, buffer } if !s.codec.is_prores() && !s.two_passes => Some(super::held::Rein::new(bits as f64, s.rate.fps(), buffer).into()),
+            _ => None,
+        };
+        let cb = Box::into_raw(Box::new(Cb { out, held: Default::default(), rein }));
         let mut p: *mut VTCompressionSession = std::ptr::null_mut();
         let quiet = gate();
         // SAFETY: constant key; all references valid for the call; cb outlives the session.
@@ -698,6 +709,7 @@ impl Encoder {
             // SAFETY: tagging a buffer we own with constant keys; stops VideoToolbox from converting colors.
             unsafe { pb.cf().set_attachment(k, v.as_ref(), CVAttachmentMode::ShouldPropagate) }
         }
+        self.rein_in();
         held.lock().flying.push((frame, pb.clone()));
         // SAFETY: valid session and buffer, retained until the callback; the frame number is passed by value.
         let r = unsafe { self.s.encode_frame(pb.cf(), pts, dur, None, frame as *mut c_void, std::ptr::null_mut()) };
@@ -707,6 +719,13 @@ impl Encoder {
             drop(free);
         }
         check(r, &format!("encoding frame {frame}"))
+    }
+    /// An encoder that is ahead of a constant rate is asked for less, until it is not.
+    fn rein_in(&self) {
+        // SAFETY: cb lives as long as self.
+        let Some(b) = unsafe { &(*self.cb).rein }.as_ref().and_then(|r| r.lock().ask()) else { return };
+        // SAFETY: a constant key; the session may be told another rate between two frames.
+        let _ = self.set("constant bit rate", unsafe { kVTCompressionPropertyKey_ConstantBitRate }, cfnum(b).as_ref(), false);
     }
     /// Submits both pictures of a frame: the layer of the left eye is the one that everybody sees.
     pub fn encode_eyes(&self, frame: i64, left: &PixelBuffer, right: &PixelBuffer, pts: CMTime, dur: CMTime) -> Result<()> {
@@ -737,6 +756,7 @@ impl Encoder {
             check(CMTaggedBufferGroup::create(None, tags.as_opaque(), pics.as_opaque(), NonNull::from(&mut p)), "joining two pictures")?;
             own(p).context("no group of pictures")?
         };
+        self.rein_in();
         held.lock().flying.push((frame, left.clone()));
         held.lock().flying.push((frame ^ OTHER, right.clone()));
         // SAFETY: valid session and group; its buffers are retained until the callback.

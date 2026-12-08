@@ -43,6 +43,10 @@ pub const STRINGS: &[Entry] = &[
     ("speech.done", "{n} words transcribed", "已转写 {n} 个词"),
     ("speech.silent", "Nobody speaks in {what}", "{what}中没有人说话"),
     ("speech.foreign", "Somebody speaks in {what}, but nothing was understood in {l}: choose another language", "{what}中有人说话，但按{l}没有听懂，请换一种语言"),
+    ("speech.done_in", "{n} words transcribed · {l}", "已转写 {n} 个词 · {l}"),
+    ("speech.mixed", "In {what} {l} and {m} are spoken; it was written down as {l}", "{what}里有{l}和{m}，已按{l}转写"),
+    ("speech.doubtful", "{what} hardly sounds like {l}: choose another language", "{what}听起来不太像{l}，请换一种语言"),
+    ("speech.another", "{what} is probably in {l}, which is not on this Mac", "{what}可能是{l}，本机还没有安装"),
     ("speech.speakers", "{n} speakers", "{n} 位说话人"),
     ("speech.captions", "{n} subtitles made", "已生成 {n} 条字幕"),
     ("speech.pauses", "{n} pauses shortened", "已缩短 {n} 处停顿"),
@@ -158,16 +162,14 @@ pub fn listening(ui: &mut Ui) -> Option<Task> {
 fn media(s: &Session) -> Vec<Id> {
     let mut v = s.ids(Kind::Media);
     if v.is_empty() {
+        // (asked in every frame, and all clips may be chosen: the sound is looked up, once for a link)
+        let mut links = std::collections::HashSet::<Id, crate::session::IdBuild>::default();
         for c in s.target_clips().into_iter().filter(|c| c.kind == ClipKind::Media) {
             // a picture stands for the sound that is linked to it
-            let linked = s
-                .seq()
-                .into_iter()
-                .flat_map(|q| &q.audio)
-                .flat_map(|t| &t.clips)
-                .filter(|k| c.link != 0 && k.link == c.link)
-                .map(|k| k.media);
-            v.extend(linked.chain([c.media]))
+            if c.link != 0 && links.insert(c.link) {
+                v.extend(s.sound_of(c.link).into_iter().filter_map(|i| s.clip_ref(i)).map(|k| k.media))
+            }
+            v.push(c.media)
         }
     }
     let mut seen = std::collections::HashSet::new();
@@ -210,7 +212,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         err("speech.no_transcript")
     };
     ui.cmds.enable("transcript.speakers", e);
-    let one = heard_one(s).is_some();
+    let one = heard_among(s, v).is_some();
     ui.cmds.enable("transcript.load", if one { Ok(()) } else if any { err("speech.one_recording") } else { err("speech.no_transcript") });
     ui.cmds.enable("transcript.save", if one || any && s.seq().is_some() { Ok(()) } else { err("speech.no_transcript") });
     let e = match known.map(|k| k.permission) {
@@ -240,7 +242,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     for id in ["subtitle.snap", "subtitle.pull", "subtitle.push"] {
         ui.cmds.enable(id, need(n > 0, "speech.one_subtitle"))
     }
-    let linked = s.seq().is_some_and(|q| meant_subtitles(s).iter().any(|c| q.clip(*c).is_some_and(|c| q.links_clips(c.link))));
+    let linked = subs && any_linked(s);
     ui.cmds.enable("subtitle.link", need(true, ""));
     ui.cmds.enable("subtitle.unlink", need(linked, "speech.not_linked"));
     ui.cmds.enable("subtitle.toTitles", need(true, ""));
@@ -256,25 +258,37 @@ fn meant_subtitles(s: &Session) -> Vec<Id> {
     }
     s.seq().into_iter().flat_map(|q| &q.subs).filter(|t| !t.locked).flat_map(|t| &t.clips).map(|c| c.id).collect()
 }
+/// Some of the subtitles that are meant hang on clips. (Asked in every frame, and a film has thousands of both: they are gone through once each.)
+fn any_linked(s: &Session) -> bool {
+    let Some(q) = s.seq() else { return false };
+    let chosen = chosen_subtitles(s);
+    let mut links: std::collections::HashSet<Id, crate::session::IdBuild> = chosen.iter().filter_map(|i| s.clip_ref(*i)).map(|c| c.link).collect();
+    if chosen.is_empty() {
+        links.extend(q.subs.iter().filter(|t| !t.locked).flat_map(|t| &t.clips).map(|c| c.link))
+    }
+    links.remove(&0);
+    !links.is_empty() && q.video.iter().chain(&q.audio).flat_map(|t| &t.clips).any(|c| links.contains(&c.link))
+}
 /// Titles on tracks of pictures that are selected.
 fn chosen_titles(s: &Session) -> Vec<Id> {
-    let Some(q) = s.seq() else { return vec![] };
     let of = |o: &Obj| match o {
-        Obj::Clip(id) => q.video.iter().flat_map(|t| &t.clips).find(|c| c.id == *id).filter(|c| c.kind == ClipKind::Title).map(|c| c.id),
+        Obj::Clip(id) => s.track_of(*id).filter(|(t, c)| t.kind == TrackKind::Video && c.kind == ClipKind::Title).map(|x| x.1.id),
         _ => None,
     };
     s.sel.iter().filter_map(of).collect()
 }
 /// The one recording that is meant and has a transcript.
 fn heard_one(s: &Session) -> Option<Id> {
-    let v: Vec<Id> = media(s).into_iter().filter(|m| s.f.p.media.get(m).is_some_and(|m| m.heard().next().is_some())).collect();
+    heard_among(s, media(s))
+}
+fn heard_among(s: &Session, of: Vec<Id>) -> Option<Id> {
+    let v: Vec<Id> = of.into_iter().filter(|m| s.f.p.media.get(m).is_some_and(|m| m.heard().next().is_some())).collect();
     if let [one] = v[..] { Some(one) } else { None }
 }
 /// Subtitles that are selected.
 fn chosen_subtitles(s: &Session) -> Vec<pn_base::Id> {
-    let Some(q) = s.seq() else { return vec![] };
     let of = |o: &Obj| match o {
-        Obj::Clip(id) => q.subs.iter().any(|t| t.index_of(*id).is_some()).then_some(*id),
+        Obj::Clip(id) => s.track_of(*id).filter(|(t, _)| t.kind == TrackKind::Subtitle).map(|x| x.1.id),
         _ => None,
     };
     s.sel.iter().filter_map(of).collect()
@@ -283,14 +297,27 @@ fn chosen_subtitles(s: &Session) -> Vec<pn_base::Id> {
 fn heard(o: &Value) -> Toast {
     let all: Vec<&Value> = o["transcripts"].as_array().into_iter().flatten().collect();
     let n: u64 = all.iter().filter_map(|t| t["words"].as_u64()).sum();
-    let done = trf("speech.done", &[("n", &n.to_string())]);
+    let name = |v: &Value| pn_speech::Language::find(v.as_str().unwrap_or("")).map(|l| pn_ui::i18n::pick(&l.en, &l.zh).to_string()).unwrap_or_default();
+    // (the language that was found out, where it is one)
+    let found: std::collections::BTreeSet<&str> = all.iter().filter(|t| t["auto"].is_object()).filter_map(|t| t["language"].as_str()).collect();
+    let done = match found.first().filter(|_| found.len() == 1) {
+        Some(l) => trf("speech.done_in", &[("n", &n.to_string()), ("l", &name(&json!(l)))]),
+        None => trf("speech.done", &[("n", &n.to_string())]),
+    };
     let mut why = vec![];
-    for (reason, key) in [("not_understood", "speech.foreign"), ("no_speech", "speech.silent")] {
-        let of: Vec<&Value> = all.iter().copied().filter(|t| t["reason"] == reason).collect();
+    type Is = fn(&Value) -> bool;
+    let kinds: [(Is, &'static str); 5] = [
+        (|t| t["reason"] == "not_understood", "speech.foreign"),
+        (|t| t["reason"] == "no_speech", "speech.silent"),
+        (|t| t["reason"] == "another_language", "speech.another"),
+        (|t| t["auto"]["doubtful"] == true && t["reason"].is_null(), "speech.doubtful"),
+        (|t| t["auto"]["mixed"].is_string() && t["reason"].is_null(), "speech.mixed"),
+    ];
+    for (is, key) in kinds {
+        let of: Vec<&Value> = all.iter().copied().filter(|t| is(t)).collect();
         let Some(first) = of.first() else { continue };
         let names: Vec<String> = of.iter().map(|t| t["name"].as_str().unwrap_or("").to_string()).collect();
-        let l = pn_speech::Language::find(first["language"].as_str().unwrap_or("")).map(|l| pn_ui::i18n::pick(&l.en, &l.zh).to_string()).unwrap_or_default();
-        why.push(trf(key, &[("what", crate::permit::recordings(&names).trim()), ("l", &l)]))
+        why.push(trf(key, &[("what", crate::permit::recordings(&names).trim()), ("l", &name(&first["language"])), ("m", &name(&first["auto"]["mixed"]))]))
     }
     if why.is_empty() {
         return Toast::new(ToastKind::Ok, done);
@@ -299,6 +326,12 @@ fn heard(o: &Value) -> Toast {
         why.insert(0, done)
     }
     Toast::new(ToastKind::Warn, why.join(" · "))
+}
+/// Recordings are listened to again, in this language, in place of what was written down in that one.
+pub fn again(s: &mut Session, ui: &mut Ui, media: &[Id], stream: u32, language: &str, instead: &str) {
+    let name = ui.cmds.label("transcript.create");
+    let ids: Vec<String> = media.iter().map(|m| format!("media:{m}")).collect();
+    work(s, ui, &name, "subtitle", "transcribe", json!({"op": "create", "ids": ids, "stream": stream, "language": language, "instead": instead, "label": name}), heard)
 }
 /// Runs a command in the background; `say` makes a message of what it answers.
 fn work(
@@ -321,7 +354,7 @@ fn work(
                 Ok(())
             }
             Err(_) if t.cancelled() => Ok(()),
-            Err(e) if format!("{e:#}").contains(crate::permit::OWN_NO) => Ok(()),
+            Err(e) if crate::permit::is_own(&format!("{e:#}")) => Ok(()),
             Err(e) => {
                 said.lock().push(Toast::new(ToastKind::Error, format!("{e:#}")));
                 Err(e)

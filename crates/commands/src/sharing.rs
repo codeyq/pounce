@@ -83,6 +83,9 @@ pub(crate) fn told(app: &App) -> Value {
     let Some(s) = doc.shared() else { return Value::Null };
     let present: Vec<Value> = s.present().iter().map(|p| json!({"who": p.who.to_string(), "name": p.who.name, "host": p.who.host, "me": p.me, "at": p.at, "since_unix": p.who.since})).collect();
     let mut o = json!({"present": present, "locks": s.locks(&app.project()).iter().map(held).collect::<Vec<_>>()});
+    if let how @ 1.. = app.along.how.load(std::sync::atomic::Ordering::Acquire) {
+        o["live"] = json!(if how == GOES { "what others save comes in, and what is made here goes to them, by themselves" } else { "what others save comes in by itself" })
+    }
     let news = s.news();
     if !news.is_empty() {
         o["news"] = json!(news)
@@ -92,6 +95,113 @@ pub(crate) fn told(app: &App) -> Value {
         o["note"] = json!("others have saved: collab(op=refresh) brings it in; project(op=save) does it by itself")
     }
     o
+}
+// ------------------------------------------------------------------ live
+/// What others save comes in by itself.
+pub const COMES: u8 = 1;
+/// And what is made here goes to them by itself.
+pub const GOES: u8 = 2;
+/// How far a film that is shared goes along with the others by itself (collab-live): nothing of it, `COMES`, `GOES`.
+#[derive(Default)]
+pub struct Along {
+    how: std::sync::atomic::AtomicU8,
+    runs: std::sync::atomic::AtomicBool,
+}
+/// How often it is looked whether others have saved, and how long nothing has to have been done here before it goes to them.
+const LOOK: std::time::Duration = std::time::Duration::from_millis(500);
+const STILL: std::time::Duration = std::time::Duration::from_secs(2);
+/// And how long what was undone waits to be redone before what others have saved comes in.
+const REDO: std::time::Duration = std::time::Duration::from_secs(30);
+impl Along {
+    /// What others save comes in by itself.
+    pub fn on(&self) -> bool {
+        self.how.load(std::sync::atomic::Ordering::Acquire) > 0
+    }
+}
+impl App {
+    /// A film that is shared goes along with the others from now on (0: no more). Nothing that is open is decided by it: what both changed waits for somebody's word, as
+    /// with a save; nothing comes in while something is dragged, nor for half a minute while what was undone can be redone (which it costs). What was undone goes to the others as what
+    /// was done does.
+    pub fn along(&self, how: u8) {
+        use std::sync::atomic::Ordering::*;
+        if self.along.how.swap(how, AcqRel) == how && (how == 0 || self.along.runs.load(Acquire)) {
+            return;
+        }
+        let Some(me) = self.me.get().cloned().filter(|_| how > 0 && self.engine.doc.shared().is_some()) else { return };
+        if self.along.runs.swap(true, AcqRel) {
+            return;
+        }
+        sys::spawn("pounce.along", sys::Qos::Utility, move || {
+            // (what was refused, as it was: not tried again and again)
+            let (mut no, mut not_saved) = (None, None);
+            let mut since = (0, std::time::Instant::now());
+            loop {
+                std::thread::sleep(LOOK);
+                let Some(app) = me.upgrade() else { return };
+                let (doc, how) = (&app.engine.doc, app.along.how.load(Acquire));
+                if how == 0 || doc.shared().is_none() {
+                    app.along.runs.store(false, Release);
+                    // (one that was joined in this very moment)
+                    if app.along.how.load(Acquire) == 0 || doc.shared().is_none() || app.along.runs.swap(true, AcqRel) {
+                        return;
+                    }
+                }
+                let rev = doc.revision();
+                if since.0 != rev {
+                    since = (rev, std::time::Instant::now())
+                }
+                if doc.gesture_base().is_some() {
+                    continue;
+                }
+                let now = doc.changed_on_disk();
+                // (what was undone goes to the others where nothing has to come in first)
+                if now.is_some() && doc.can_redo() && since.1.elapsed() < REDO {
+                    continue;
+                }
+                let goes = how == GOES && doc.dirty() && since.1.elapsed() >= STILL && not_saved != Some(rev);
+                if let Some(now) = now {
+                    let at = Some((rev, now));
+                    if no != at {
+                        no = match doc.refresh(&|_| None) {
+                            Ok(r) if r.open.is_empty() => None,
+                            Ok(_) => at,
+                            Err(e) => {
+                                logd!("sharing", "{e:#}");
+                                // (somebody saves at the moment)
+                                if e.to_string().contains("at the moment") { None } else { at }
+                            }
+                        }
+                    }
+                } else if goes {
+                    let a = pn_model::acting_as("cli", || doc.save(None));
+                    not_saved = a.err().map(|e| {
+                        logw!("sharing", "{e:#}");
+                        rev
+                    })
+                }
+            }
+        });
+    }
+}
+/// The film that is open is shared, and goes along with the others.
+pub(crate) fn join(app: &App, a: &Args) -> Result<Value> {
+    let doc = &app.engine.doc;
+    doc.share(a.str("name").unwrap_or(""))?;
+    doc.watch_shared();
+    // (in the window what is made here is saved by itself when the person has said so in the settings)
+    app.along(if app.prefs.read().is_some() { COMES } else { GOES });
+    Ok(json!({"joined": doc.path(), "sharing": told(app), "note": "what others save comes in by itself, and what is made here goes to them a moment after it; what both changed at once waits for collab(op=refresh, prefer or resolve). Undo takes back your own steps and nobody else's. collab(op=leave) ends it"}))
+}
+/// What is made here is saved, what was locked is free, and nothing comes or goes by itself any more; the others go on.
+pub(crate) fn leave(app: &App, c: &Ctx) -> Result<Value> {
+    let doc = &app.engine.doc;
+    let (s, path) = (shared(app)?, doc.path());
+    if doc.dirty() {
+        app.call(c, "project", json!({"op": "save"})).map_err(|e| anyhow!("{e:#}. You have not left: what you made is not with the others yet"))?;
+    }
+    let unlocked = s.unlock_all();
+    app.along(0);
+    Ok(json!({"left": path, "unlocked": unlocked, "others": s.present().iter().filter(|p| !p.me).count(), "note": "what you made is with the others. The film is still open here, and shared: project(op=close) closes it, collab(op=join) goes along again"}))
 }
 fn rows(l: &[Conflict]) -> Vec<Value> {
     l.iter().map(|c| json!({"key": key(c), "text": c.text})).collect()
@@ -108,10 +218,16 @@ pub(crate) fn run(app: &App, a: &Args) -> Result<Value> {
         "share" => {
             doc.share(a.str("name").unwrap_or(""))?;
             doc.watch_shared();
-            json!({"shared": doc.path(), "sharing": told(app), "note": "whoever opens this file with Pounce from now on has it open with you; it stays in this folder, which all of them see. What others save comes in with collab(op=refresh) and with every save; undo does not go behind it"})
+            let mut o = json!({"shared": doc.path(), "sharing": told(app), "note": "whoever opens this file with Pounce from now on has it open with you; it stays in this folder, which all of them see. What others save comes in with collab(op=refresh) and with every save; undo does not go behind it"});
+            // (a folder that a service keeps in step is no storage that all of them see at once)
+            if let Some(k) = doc.path().and_then(|p| pn_model::synced::keeper(&p)) {
+                o["warning"] = json!(format!("{k} brings what is saved to the others when it comes to it: two may save at once, and locks are seen late. Copies that come of it: collab(op=cloud)"))
+            }
+            o
         }
         "unshare" => {
             doc.stop_sharing()?;
+            app.along(0);
             json!({"shared": false})
         }
         "lock" => {

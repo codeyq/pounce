@@ -221,8 +221,9 @@ impl Document {
             let h = self.hist.lock();
             h.may_change()?;
             ensure!(!h.file.path.is_empty(), "the project was never saved: there is nothing to go back to");
-            let at = h.v.iter().position(|e| e.serial == h.base).and_then(|n| h.v[n].p.as_ref());
-            ensure!(h.pending.is_none() && at.zip(h.saved.as_ref()).is_some_and(|(p, s)| !differs(p, s)), "the state that was saved is not in the history");
+            // (with the jobs that it has when somebody goes there)
+            let at = h.v.iter().position(|e| e.serial == h.base).and_then(|n| Some(h.with_jobs(h.v[n].version, h.v[n].p.as_ref()?)));
+            ensure!(h.pending.is_none() && at.as_ref().zip(h.saved.as_ref()).is_some_and(|(p, s)| !differs(p, s)), "the state that was saved is not in the history");
         }
         self.go(expect, true, |h| h.v.iter().position(|e| e.serial == h.base).filter(|n| *n != h.pos))
     }

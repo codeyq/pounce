@@ -151,6 +151,56 @@ fn taken(b: &Buf, f: Fmt, out: &mut [[f32; 4]]) -> Result<()> {
     }
     Ok(())
 }
+/// Pixels from which on a picture that `render_rows` draws is large.
+pub const LARGE: u64 = 8_000_000;
+/// Bytes of the strips that `render_rows` draws, and of each of the two that are on their way out.
+const STRIP: usize = 16 << 20;
+/// Draws a picture for a file some rows at a time, where that can be (`Renderer::before_last`), and gives them away as `read_rows` does: bit for bit those of the whole
+/// picture, which is never there. In 32 bits a channel that is a gigabyte of 60 megapixels. None: it has to be drawn whole.
+pub fn render_rows(q: &Queue, plan: &Plan, frames: &dyn Frames, format: Fmt, part: [u32; 4], take: &mut dyn FnMut(usize, &[[f32; 4]])) -> Result<Option<RenderInfo>> {
+    if format != fmt::RGBA32F {
+        return Ok(None);
+    }
+    // (a large one that looks around itself works in pictures that are several times as large: one after the other, as the GPU does no two at a time)
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = (plan.opts.w as u64 * plan.opts.h as u64 > LARGE && Renderer::global().works_in_pictures(plan)).then(|| ONE.lock());
+    let mut cmd = q.cmd("render_image");
+    cmd.thrifty(HELD);
+    let Some((last, info)) = Renderer::global().before_last(&mut cmd, plan, frames, format, q)? else { return Ok(None) };
+    cmd.commit().wait()?;
+    // (what it went through on its way)
+    q.shrink_pool(HELD);
+    let ([x, y, w, h], (across, _)) = (part, plan.size());
+    // (strips begin at even rows, and are no higher than the picture)
+    let first = y & !1;
+    let rows = y + h - first;
+    let n = (STRIP as u32 / (across.max(1) * 16) & !1).clamp(2, rows.next_multiple_of(2).max(2));
+    let strips = rows.div_ceil(n);
+    let tex = q.drawn(across, n, format);
+    let bufs: Vec<Buf> = (0..strips.min(2)).map(|_| q.buffer(n as usize * w as usize * 16)).collect();
+    // the rows of the frame that the strip k has of the part
+    let of = |k: u32| ((first + k * n).max(y), (first + (k + 1) * n).min(y + h));
+    let draw = |k: u32| {
+        let (from, to) = of(k);
+        let mut cmd = q.cmd("render_image");
+        last.draw(&mut cmd, first + k * n, &tex);
+        cmd.copy_part_to_buffer(&tex, [x, from - (first + k * n), w, to - from], &bufs[k as usize % 2]);
+        cmd.commit()
+    };
+    let mut next = (strips > 0).then(|| draw(0));
+    for k in 0..strips {
+        let now = next.take();
+        // (the next one is drawn while this one is taken over)
+        next = (k + 1 < strips).then(|| draw(k + 1));
+        now.map_or(Ok(Default::default()), |f| f.wait())?;
+        let (from, to) = of(k);
+        bufs[k as usize % 2].view::<[f32; 4], _>(0, (to - from) as usize * w as usize, |px| take((from - y) as usize, px))
+    }
+    // (what the last pass was made of is idle now, and may be as large as the photo)
+    drop((last, tex, bufs));
+    q.shrink_pool(HELD);
+    Ok(Some(info))
+}
 /// Render a plan to a CPU image synchronously (stills, MCP frames, tests).
 pub fn render_image(q: &Queue, plan: &Plan, frames: &dyn Frames) -> Result<(Image, RenderInfo)> {
     render_image_in(q, plan, frames, fmt::RGBA16F)

@@ -113,6 +113,14 @@ const ATTRS: [(&str, &str, bool); 14] = [
     ("input", "obj.input", false),
     ("speed", "obj.speed", false),
 ];
+/// What is ticked when attributes are pasted.
+pub(crate) fn ticked() -> Vec<String> {
+    ATTRS.iter().filter(|a| a.2).map(|a| a.0.to_string()).collect()
+}
+/// What attributes are called.
+pub(crate) fn attribute_names(v: &[String]) -> Vec<String> {
+    ATTRS.iter().filter(|a| v.iter().any(|x| x == a.0)).map(|a| tr(a.1).text.to_string()).collect()
+}
 const KEYS: [(&str, &str); 3] = [("with", "obj.keys_with"), ("only", "obj.keys_only"), ("without", "obj.keys_without")];
 /// The choice of attributes while its popover is open.
 struct Chosen {
@@ -766,7 +774,7 @@ fn run_verb(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         crate::photo_crop::end(ui, s);
         return true;
     }
-    let v = s.subjects();
+    let v = crate::photo_keys::subjects(s, id);
     match id {
         "clip.byNumber" => {
             if super::numbers::mine(&v) {
@@ -806,6 +814,9 @@ fn run_verb(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     }
     let kind = v.first().map(Obj::kind);
     if matches!(v.first(), Some(Obj::CompNode(..))) && crate::comp::verb(s, ui, id, &v) {
+        return true;
+    }
+    if crate::photo_repair::verb(s, ui, id, &v) {
         return true;
     }
     if grade::clipboard(s, ui, id, &v) {
@@ -868,6 +879,11 @@ fn run_verb(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             Obj::Clip(i) => match clip(s, *i) {
                 Some(c) if c.is_nested() => drop(s.run(ui, "timeline", json!({"op": "activate", "timeline": format!("timeline:{}", c.sequence)}))),
                 Some(c) if c.kind == ClipKind::Title => crate::viewer::text::edit(ui, s, *i, None),
+                // a photo is looked at by itself
+                _ if s.photo_of(*i).is_some() => {
+                    s.viewer.tiles = Default::default();
+                    crate::photo_grid::come_to(s, *i)
+                }
                 _ => ui.run("go.source"),
             },
             Obj::Transition(i, e) => ui.choose_subject(&format!("transition:{i}.{}.duration", e.id())),
@@ -1732,7 +1748,7 @@ fn track_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj], label: String) 
         "object.reset" => {
             let mut calls = vec![];
             for t in &list {
-                let mut m = nulls(&t.audio, schemas::track_audio());
+                let mut m = if t.kind == TrackKind::Subtitle { nulls(&t.style, schemas::title()) } else { nulls(&t.audio, schemas::track_audio()) };
                 if t.height > 0.0 {
                     m.insert("height".into(), Value::Null);
                 }
@@ -1879,6 +1895,8 @@ fn paste(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj]) {
             }
             open(ui, Pop::Onto(Chosen { clips, on, keys: 0, serial: None, label, remove: false, photo: q.album }));
         }
+        // photos come into the album; which of them are there already is said
+        (Some("clips"), _) if q.album => crate::photo_copy::put_in(s, ui, &q, &c, &name),
         (Some("clips"), _) => {
             // the lowest copied track of each kind lands on the first target track of the kind that has auto-select: one row decides where placing and
             // pasting land (A-21), auto-select takes tracks out of it

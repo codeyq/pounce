@@ -748,6 +748,10 @@ impl Scopes {
             let id = ui.make_id(("line", k));
             let hit = if across { rect(plot.x, p - 5.0, plot.w, 10.0) } else { rect(p - 5.0, plot.y, 10.0, plot.h) };
             let o = ui.interact(hit, id, Sense::CLICK | Sense::DRAG | Sense::VALUE).cursor(ui, if across { Cursor::ResizeV } else { Cursor::ResizeH });
+            if o.double_clicked && let Some(d) = Setup::default().lines.get(k) {
+                set.lines[k] = *d;
+                ui.repaint();
+            }
             let up = ui.nudged(id) * 0.01;
             if up != 0.0 {
                 set.lines[k] = ((set.lines[k] + up).clamp(0.0, 1.0) * 1000.0).round() / 1000.0;

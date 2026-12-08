@@ -11,8 +11,12 @@ const PAUSE: f64 = 60.0;
 pub const MOST: usize = 60;
 /// Equal ones in a row from here on are told as one and the rest.
 const ALIKE: usize = 3;
-/// A batch is opened into at most so many steps.
+/// As many that got other values each are told one by one; more of them are told as the first and the rest.
+const OTHERS: usize = 6;
+/// A batch is opened into at most so many steps as it is; from there on those that come in turn are gathered, as calls are.
 const OPENED: usize = 12;
+/// Parts of a batch that name what others made are done from its beginning each time: so many at the most.
+const NAMING: usize = 24;
 
 /// A call as the log has it.
 #[derive(Clone, Debug)]
@@ -194,11 +198,41 @@ fn values(v: &Value) -> Value {
         v => v.clone(),
     }
 }
+/// What a call says by itself. (A mark is what it is called.)
+fn worth(tool: &str, a: &Value) -> Value {
+    let mut v = values(a);
+    if tool == "marker" && a["name"].is_string() {
+        v["name"] = a["name"].clone()
+    }
+    v
+}
 /// Before they are gathered.
 struct One {
     step: Step,
     form: String,
     worth: Value,
+}
+/// The same value of the same thing that was set several times in a row is one step: to what it came to. (Who looks at what they did, and does it again.)
+fn corrected(v: Vec<One>) -> Vec<One> {
+    let sets = |o: &One| o.step.tool == "param_set" || matches!(o.step.op.as_str(), "set" | "edit" | "set_curve");
+    let bare = |a: &Value| match a {
+        Value::Object(o) => Value::Object(o.iter().filter(|(k, _)| !matches!(k.as_str(), "values" | "value" | "points" | "label" | "expect_rev")).map(|(k, x)| (k.clone(), x.clone())).collect()),
+        x => x.clone(),
+    };
+    let mut out: Vec<One> = vec![];
+    for o in v {
+        let again = out.last().is_some_and(|l| sets(l) && l.form == o.form && l.step.fate == Fate::Done && o.step.fate == Fate::Done && l.step.part.is_none() && o.step.part.is_none() && (l.step.args.get("values"), o.step.args.get("values")) != (None, None) && bare(&l.step.args) == bare(&o.step.args));
+        match (out.last_mut().filter(|_| again), &o.step.states) {
+            (Some(l), Ok((_, after))) if l.step.states.is_ok() => {
+                let before = l.step.states.as_ref().map(|s| s.0.clone()).map_err(|g| *g);
+                let calls = [l.step.calls.clone(), o.step.calls.clone()].concat();
+                let states = before.map(|b| (b, after.clone()));
+                *l = One { step: Step { calls, states, ..o.step.clone() }, ..o }
+            }
+            _ => out.push(o),
+        }
+    }
+    out
 }
 /// Equal ones are gathered: those that come in turn (a, b, a, b …) as well. `form`: what makes them equal.
 fn gathered(v: Vec<One>, form: impl Fn(&One) -> String) -> Vec<One> {
@@ -208,7 +242,9 @@ fn gathered(v: Vec<One>, form: impl Fn(&One) -> String) -> Vec<One> {
     while i < v.len() {
         // how many times the next 1 to 4 come again: the most of them are told at once
         let times = |p: usize| (1..).take_while(|k| i + (k + 1) * p <= forms.len() && forms[i..i + p] == forms[i + k * p..i + (k + 1) * p]).count() + 1;
-        let best = (1..=4).filter(|p| i + p <= v.len()).map(|p| (p, times(p))).filter(|(_, t)| *t >= ALIKE).max_by_key(|(p, t)| ((t - 1) * p, usize::MAX - p));
+        // (what is the same for all of them; what each has its own value of only where there are many)
+        let same = |p: usize, t: usize| (p..t * p).all(|k| v[i + k].as_ref().zip(v[i + k % p].as_ref()).is_some_and(|(a, b)| a.worth == b.worth));
+        let best = (1..=4).filter(|p| i + p <= v.len()).map(|p| (p, times(p))).filter(|(p, t)| *t >= ALIKE && (t * p > OTHERS || same(*p, *t))).max_by_key(|(p, t)| ((t - 1) * p, usize::MAX - p));
         let Some((p, t)) = best else {
             out.extend(v[i].take());
             i += 1;
@@ -340,7 +376,7 @@ pub fn steps(app: &App, run: &Run) -> Vec<Step> {
     for o in all.iter_mut().filter(|o| matches!(o.step.fate, Fate::Failed | Fate::Outside) && o.step.states.is_err()) {
         o.step.states = Ok((first.clone(), first.clone()))
     }
-    let mut all = gathered(all, |o| o.form.clone());
+    let mut all = gathered(corrected(all), |o| o.form.clone());
     // still too long to be watched: by the operation, then by the command, then neighbours
     let by: [fn(&One) -> String; 2] = [|o| format!("{} {} {}", o.step.tool, o.step.op, o.step.fate.id()), |o| format!("{} {}", o.step.tool, o.step.fate.id())];
     for f in by {
@@ -377,7 +413,7 @@ fn halved(v: Vec<Step>) -> Vec<Step> {
 fn one(step: Step) -> One {
     // (what failed is told once for all that failed alike)
     let form = format!("{} {}", form(&step.tool, &step.args), step.fate.id());
-    One { form, worth: values(&step.args), step }
+    One { form, worth: worth(&step.tool, &step.args), step }
 }
 /// It did something though the project is as it was: files, renders, settings, the library.
 fn outside(c: &Call) -> bool {
@@ -391,6 +427,10 @@ fn opened(run: &Run, whole: Step) -> Vec<One> {
     let ops: Vec<(String, Value)> = whole.args["ops"].as_array().into_iter().flatten().filter_map(|o| Some(unwrapped(o["tool"].as_str()?.to_string(), o["args"].clone()))).collect();
     let Ok((before, after)) = whole.states.clone() else { return vec![one(whole)] };
     let forms: Vec<String> = ops.iter().map(|(t, a)| form(t, a)).collect();
+    // (each with a value of its own is another thing, unless there are too many of them)
+    let own: Vec<String> = ops.iter().zip(&forms).map(|((t, a), f)| format!("{f} {}", worth(t, a))).collect();
+    let others = |f: &String| forms.iter().zip(&own).filter(|x| x.0 == f).map(|x| x.1).collect::<std::collections::BTreeSet<_>>().len();
+    let forms: Vec<String> = forms.iter().zip(&own).map(|(f, o)| if others(f) <= OTHERS { o.clone() } else { f.clone() }).collect();
     // (where the next group of equal ones begins)
     let mut ends: Vec<usize> = vec![];
     for i in 1..=ops.len() {
@@ -401,26 +441,33 @@ fn opened(run: &Run, whole: Step) -> Vec<One> {
             ends.push(i)
         }
     }
-    if ops.len() < 2 || forms.iter().all(|f| *f == forms[0]) && ops.len() == 2 || ends.len() < 2 || ends.len() > OPENED || whole.args.to_string().len() > 200_000 {
+    // (several things of which each is named by what others before it made: "$0.video.0")
+    let naming = whole.args["ops"].to_string().contains("\"$");
+    // (two that get the same are chosen together)
+    let pair = ops.len() == 2 && forms[0] == forms[1] && matches!(ops[0].0.as_str(), "param_set" | "fade" | "speed" | "edit" | "track");
+    if ops.len() < 2 || pair || ends.len() < 2 || ends.len() > if naming { NAMING } else { MOST } || whole.args.to_string().len() > 200_000 {
         return vec![one(whole)];
     }
-    // the first part alone, the first two … on a copy of what was there before it; the last is compared with what is there
+    // the first part, the next one … on a copy of what was there before it; the last is compared with what is there
     let copy = App::copy_of(&before);
-    let mut states = vec![];
-    for n in &ends {
-        if *n == ops.len() {
-            states.push(after.clone());
-            break;
-        }
+    let mut states: Vec<ProjectRef> = vec![];
+    for (k, n) in ends.iter().enumerate() {
+        let (from, at) = match k.checked_sub(1).filter(|_| !naming) {
+            Some(j) => (ends[j], states[j].clone()),
+            None => (0, before.clone()),
+        };
         let mut a = whole.args.clone();
-        a["ops"] = json!(whole.args["ops"].as_array().map(|v| &v[..*n]));
-        match again(&copy, run, &before, "batch", a) {
+        a["ops"] = json!(whole.args["ops"].as_array().map(|v| &v[from..*n]));
+        match again(&copy, run, &at, "batch", a) {
             Some(p) => states.push(p),
             None => return vec![one(whole)],
         }
     }
-    if !again(&copy, run, &before, "batch", whole.args.clone()).is_some_and(|p| same(&p, &after)) {
-        return vec![one(whole)];
+    // (in parts an agent leaves other marks of whose work it is)
+    let bare = pn_model::by_ai::without;
+    match states.last_mut() {
+        Some(l) if same(&bare(l), &bare(&after)) => *l = after,
+        _ => return vec![one(whole)],
     }
     let total = ends.len();
     let mut from = 0;
@@ -431,11 +478,10 @@ fn opened(run: &Run, whole: Step) -> Vec<One> {
         let many = n - from;
         // (the first of equal ones stands before it; the second of two is told like the first)
         let rest = from > 0 && forms[from] == forms[from - 1] && many > 1;
-        let alike = rest && ops[from..n].iter().all(|o| values(&o.1) == values(&ops[from - 1].1));
+        let alike = rest && ops[from..n].iter().all(|o| worth(&o.0, &o.1) == worth(&ops[from - 1].0, &ops[from - 1].1));
         let step = Step { op: args["op"].as_str().unwrap_or("").into(), tool, args, more: if rest || many > 1 { many } else { 0 }, alike, part: Some((k + 1, total)), states: Ok((at.clone(), state.clone())), label: String::new(), ..whole.clone() };
-        // (it is gathered already: nothing joins it)
-        let form = format!("part {} {k} {}", whole.calls[0], step.tool);
-        v.push(One { form, worth: Value::Null, step });
+        // (of a few each is told; what is gathered already is joined by nothing)
+        v.push(if total > OPENED && step.more == 0 { one(step) } else { One { form: format!("part {} {k} {}", whole.calls[0], step.tool), worth: Value::Null, step } });
         (from, at) = (n, state);
     }
     v
@@ -517,6 +563,8 @@ pub enum Wish {
     /// The run (empty: the last one), and the call or the step that it begins with.
     /// `asked`: what somebody asked for, in their own words (the conversation has them).
     Open { run: String, call: Option<Which>, step: usize, asked: String },
+    /// How a command of the interface is used, or a parameter is set (its address), shown on a copy without an agent having done it.
+    How { command: String, addr: String },
     Step(usize),
     Play(bool),
     Next,

@@ -11,6 +11,7 @@ mod geom;
 mod gfx;
 pub(crate) use gfx::warm;
 mod ghost;
+pub mod hand;
 mod head;
 mod health;
 mod hit;
@@ -299,6 +300,8 @@ pub struct Timeline {
     blocks: Vec<(Rect, Color)>,
     strip: Strip,
     aimed: Aimed,
+    /// A drag that is taught.
+    pub hand: hand::Hand,
 }
 /// Tracks whose height goes back to the default.
 pub struct ResetHeights(pub Vec<Id>);
@@ -476,6 +479,9 @@ impl Timeline {
             g = Geom::frame(ui, area, laid, &s.tl, &self.views);
             ui.relayout();
         }
+        if self.hand.brings() {
+            self.bring_rows(ui, s, laid, &mut g)
+        }
         self.navigate(ui, s, &seq, &mut g);
         g.place(laid, &s.tl, &self.views);
         // what the pointer does
@@ -513,6 +519,7 @@ impl Timeline {
         self.keyrows.sync(ui, &s.f.p, &shown, &mut self.views);
         let mut g = Geom::frame(ui, area, &shown, &s.tl, &self.views);
         g.place(&shown, &s.tl, &self.views);
+        self.show_hand(ui, s, &g);
         self.paint(ui, s, &shown, &g);
         self.scrollbars(ui, s, &shown, &g);
         self.drawer_bars(ui, &g);
@@ -521,8 +528,8 @@ impl Timeline {
         self.menus(ui, s);
         self.film.end(ui);
         self.waves.end(ui);
-        if self.waves.pending() && !self.waves.working() {
-            ui.repaint_after(0.3);
+        if (self.waves.pending() || self.waves.stuck()) && !self.waves.working() {
+            ui.repaint_after(if self.waves.pending() { 0.3 } else { 2.0 });
         }
     }
     /// The two frames of an edge that is the subject (6.8); a drag shows its own.

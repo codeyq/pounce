@@ -1,6 +1,6 @@
 //! WebVTT: cue settings, the standard classes, simple `::cue` styles, voices.
 use super::parts::{Look, Rich, hex_color, parse_color, pieces, report_runs};
-use super::{BOLD, Cue, CueList, clock, no_empty_lines, parse_clock, report_style, set, set_f, value};
+use super::{BOLD, Cue, CueList, clock, no_empty_lines, parse_clock, report_style, report_weights, set, set_f, value};
 use crate::notes::Notes;
 use crate::text;
 use pn_base::*;
@@ -59,8 +59,8 @@ pub(super) fn read(s: &str, list: &mut CueList, notes: &mut Notes) -> Result<()>
         if l.italic {
             set_f(&mut list.style, "italic", 1.0);
         }
-        if l.bold {
-            set_f(&mut list.style, "weight", BOLD);
+        if l.bold || l.weight.is_some() {
+            set_f(&mut list.style, "weight", l.weight.unwrap_or(BOLD));
         }
         if let Some(c) = l.color {
             set(&mut list.style, "color", c);
@@ -219,7 +219,10 @@ fn css(s: &str, styles: &mut BTreeMap<String, Look>, notes: &mut Notes) {
                 match (k.trim(), v.trim()) {
                     ("color", v) => l.color = parse_color(v),
                     ("font-style", v) => l.italic = v == "italic",
-                    ("font-weight", v) => l.bold = v == "bold" || v.parse::<f32>().is_ok_and(|w| w >= BOLD),
+                    ("font-weight", v) => {
+                        l.weight = v.parse::<f32>().ok().filter(|w| (1.0..=1000.0).contains(w));
+                        l.bold = v == "bold" || l.weight.is_some_and(|w| w >= BOLD)
+                    }
                     (k, _) => notes.dropped(&format!("style property '{k}'"), sel),
                 }
             }
@@ -229,6 +232,9 @@ fn css(s: &str, styles: &mut BTreeMap<String, Look>, notes: &mut Notes) {
 pub(super) fn write(list: &CueList, plain: bool, notes: &mut Notes) -> String {
     report_style(list, if plain { &[] } else { &CARRIED }, notes);
     report_runs(list, if plain { &[] } else { &["weight", "italic", "color", "underline"] }, notes);
+    if !plain {
+        report_weights(list, false, notes);
+    }
     let mut out = String::from("WEBVTT");
     if !list.title.is_empty() {
         out.push_str(&format!(" - {}", list.title.replace(['\n', '\r'], " ").replace("-->", "→")));
@@ -248,7 +254,7 @@ pub(super) fn write(list: &CueList, plain: bool, notes: &mut Notes) -> String {
         let base: Vec<String> = [
             (!list.style.is_default("color")).then(|| format!("color: #{}", hex_color(&value(&list.style, "color")))),
             (value(&list.style, "italic")[0] > 0.5).then(|| "font-style: italic".into()),
-            (!list.style.is_default("weight") && value(&list.style, "weight")[0] >= BOLD).then(|| "font-weight: bold".into()),
+            Some(value(&list.style, "weight")[0]).filter(|w| *w != value(&ParamSet::default(), "weight")[0]).map(|w| if w == BOLD { "font-weight: bold".into() } else { format!("font-weight: {w}") }),
         ]
         .into_iter()
         .flatten()
@@ -289,6 +295,11 @@ pub(super) fn write(list: &CueList, plain: bool, notes: &mut Notes) -> String {
             let look = list.look(c);
             if !look.is_default("position") || !look.is_default("valign") {
                 let p = value(&look, "position");
+                // (a place is a part of the picture: WebVTT, 3.5, percentages)
+                if p[..2].iter().any(|v| !(0.0..=1.0).contains(v)) {
+                    notes.approximated("caption positions outside of the picture: written at its edge", c.start.clock());
+                }
+                let p = [p[0].clamp(0.0, 1.0), p[1].clamp(0.0, 1.0)];
                 let anchor = ["start", "center", "end"][value(&look, "valign")[0] as usize % 3];
                 head.push_str(&format!(" line:{}%,{anchor} position:{}%", pct(p[1]), pct(p[0])));
             }

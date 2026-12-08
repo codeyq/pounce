@@ -31,6 +31,8 @@ pub const STRINGS: &[Entry] = &[
     ("grid.fold_all", "Fold groups", "折叠分组"),
     ("grid.unfold_all", "Unfold groups", "展开分组"),
     ("grid.stars", "At least {n} stars", "{n} 星以上"),
+    ("grid.star", "At least 1 star", "1 星以上"),
+    ("grid.filter", "Filter and order", "筛选和排序"),
     ("grid.kept", "Not rejected", "未弃用"),
     ("grid.edited", "Edited", "已调整"),
     ("grid.unedited", "Not edited", "未调整"),
@@ -280,13 +282,18 @@ pub fn cell(ui: &mut Ui, s: &Session, q: &Sequence, x: &Shot, p: &Photo, r: Rect
         let w = (ui.draw.text.width(&n, N10).ceil() + 20.0).min(photo.w);
         let b = rect(photo.r() - w - 4.0, photo.y + 4.0, w, 16.0);
         let id = ui.make_id("fold");
-        let o = ui.interact(b, id, Sense::CLICK);
+        // (of the photo that is chosen it is reached by keys, as what stands in a chosen row of a list)
+        let place = b.inset2(-2.0, -2.0);
+        let o = ui.interact(place, id, if lit { Sense::CLICK | Sense::CONTROL } else { Sense::CLICK });
         ui.draw.rrect(b, R2, veil(if o.hovered { 0.85 } else { 0.6 }));
         ui.draw.icon(rect(b.x + 3.0, b.y, 12.0, b.h), "group", 10.0, t.text_1);
         ui.draw.text_in(rect(b.x + 15.0, b.y, b.w - 18.0, b.h), &n, N10, t.text_1, Align::Right);
+        if o.focused && ui.focus_ring(id) {
+            ui.ring(b, R2)
+        }
         let name = trf("grid.fold", &[("n", &n)]);
         ui.tooltip(&o, &name, None, None);
-        ui.node(id, "fold", b, Role::Button, &name, |_| {});
+        ui.node(id, "fold", place, Role::Button, &name, |_| {});
         pressed = o.clicked.then_some(Press::Fold)
     }
     if p.bracket > 1 && crate::photo_merge::offer(ui, photo, p.bracket) {
@@ -342,9 +349,15 @@ pub fn said(ui: &mut Ui, m: &MediaItem, mut line: Rect, over: bool, lit: bool) -
         ui.draw.text_in(line.cut_r(w), &text, N10, ink, Align::Right);
     }
     if line.w > 40.0 {
-        ui.draw.text_elided(line, &m.name, T10, if lit { t.text_2 } else { t.text_4 }, Align::Left, Elide::Middle);
+        let (name, from) = short_name(&m.name, line.w, |x| ui.draw.text.width(x, T10).ceil());
+        ui.draw.text_elided(line, name, T10, if lit { t.text_2 } else { t.text_4 }, Align::Left, from);
     }
     pressed
+}
+/// A name as it stands below a photo: what tells photos apart is its number, so where there is no room for all of it, it is without what kind of file it is, and then its end.
+fn short_name(name: &str, room: f32, mut width: impl FnMut(&str) -> f32) -> (&str, Elide) {
+    let stem = name.rsplit_once('.').map_or(name, |x| x.0);
+    if width(name) <= room { (name, Elide::End) } else { (stem, Elide::Start) }
 }
 fn stars_fit(room: f32, n: i8) -> bool {
     n as f32 * 11.0 <= room
@@ -365,13 +378,15 @@ pub fn strip(shots: &mut Shots, ui: &mut Ui, s: &mut Session, q: &SequenceRef, a
     let v = view(ui).clone();
     let on = !v.ask.text.trim().is_empty() || v.ask.order.len() > 5 || v.ask.reverse || v.all;
     let (chosen, text) = (RefCell::<Option<String>>::default(), RefCell::new(v.ask.text.clone()));
-    let offer = menu(&s.f.p, q, &v);
+    // (it goes through all photos: made while it is open)
+    let (p, asked) = (s.f.p.clone(), v.clone());
+    let offer = move || menu(&p, q, &asked);
     let s = RefCell::new(s);
     let body = Panel::new("shots", tr("menu.photos")).tools(|ui| {
         crate::photo_out::button(ui, &mut s.borrow_mut(), q.id);
         IconButton::cmd("photo.group").show(ui);
-        let b = IconButton::new("filter", tr("shots.filter")).on(on).show(ui);
-        if let Some(c) = ui.menu_button(&b, move || offer) {
+        let b = IconButton::new("filter", Caption::keyed("shots.filter", tr("grid.filter").text)).on(on).show(ui);
+        if let Some(c) = ui.menu_button(&b, offer) {
             *chosen.borrow_mut() = Some(c)
         }
         if area.w > 700.0 {
@@ -545,10 +560,10 @@ pub fn tag(s: &mut Session, ui: &mut Ui, v: &[ClipRef], values: serde_json::Valu
 }
 /// The next photo of the order that is shown, or the first one of the next set. False: what is open is no album.
 pub fn go(s: &mut Session, ui: &mut Ui, dir: i32, sets: bool) -> bool {
-    let Some(q) = s.seq().filter(|q| q.album).cloned() else { return false };
     if crate::photo_card::go(ui, s, if sets { 10 * dir } else { dir }) {
         return true;
     }
+    let Some(q) = s.seq().filter(|q| q.album).cloned() else { return false };
     if !sets && crate::photo_survey::go(s, ui, dir) {
         return true;
     }
@@ -578,6 +593,10 @@ pub fn go(s: &mut Session, ui: &mut Ui, dir: i32, sets: bool) -> bool {
     if let Some(c) = all.get(to.max(0) as usize).filter(|_| to >= 0) {
         s.push_back();
         s.reach(c.id);
+        // (the value that was in use goes along with the arrows up and down: here it is the photo that is gone to, and the keys are its)
+        if s.sub.iter().all(|o| o.kind() == Kind::Param) {
+            s.sub.clear()
+        }
         ui.relayout()
     }
     true
@@ -588,7 +607,8 @@ pub fn menu(p: &Project, q: &Sequence, v: &View) -> Menu {
     let mut stars = Menu::new();
     for n in (1..=5).rev() {
         let t = format!("rating:>={n}");
-        stars = stars.item(&t, &trf("grid.stars", &[("n", &n.to_string())])).checked(has(&t))
+        let name = if n == 1 { tr("grid.star").to_string() } else { trf("grid.stars", &[("n", &n.to_string())]) };
+        stars = stars.item(&t, &name).checked(has(&t))
     }
     let mut labels = Menu::new();
     let photos = || q.video.iter().flat_map(|t| &t.clips).filter_map(|c| p.media.get(&c.media));

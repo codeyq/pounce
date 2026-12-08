@@ -51,7 +51,9 @@ pub(crate) const REFUSED: &[Line] = &[
     ("links go in a circle: {}", "Links go in a circle: {0}", "链接形成循环：{0}"),
     ("{}.{} depends on itself", "{0}.{1} depends on itself", "{0}.{1} 依赖自身"),
     // what it follows
-    ("unknown parameter '{}' in {}", "{1} has no parameter {0}", "{1} 没有参数 {0}"),
+    ("unknown parameter '{}' in {}", "There is no parameter {0} here", "这里没有参数 {0}"),
+    ("unknown parameter '{}' for {}", "There is no parameter {0} here", "这里没有参数 {0}"),
+    ("unknown parameter(s) {} for this target. {}", "There is no parameter {0} here", "这里没有参数 {0}"),
     ("there is no parameter '{}'", "There is no parameter {0}", "没有参数 {0}"),
     ("{} has no parameters here: it has what is heard and played", "{0} has no parameters: it has what is heard and played", "{0} 没有参数，只有所听和所演奏的内容"),
     ("{} alone is no value", "{0} alone is no value", "单独的 {0} 不是数值"),

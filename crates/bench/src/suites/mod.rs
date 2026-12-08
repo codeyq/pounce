@@ -21,6 +21,8 @@ mod media;
 #[cfg(feature = "model")]
 mod model;
 #[cfg(feature = "views")]
+mod hand;
+#[cfg(feature = "views")]
 mod pages;
 #[cfg(feature = "render")]
 mod plan;
@@ -69,7 +71,10 @@ pub fn all() -> Suite {
     #[cfg(feature = "ui")]
     ui::add(&mut s);
     #[cfg(feature = "views")]
-    pages::add(&mut s);
+    {
+        pages::add(&mut s);
+        hand::add(&mut s);
+    }
     system::add(&mut s);
     s
 }

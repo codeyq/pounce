@@ -18,6 +18,8 @@ pub(crate) struct PopupRec {
     pub seen: u64,
     /// The request of an agent that has opened it; 0: none.
     pub by: u32,
+    /// A right press opened it.
+    pub asked: bool,
 }
 #[derive(Default)]
 struct PopState {
@@ -123,7 +125,7 @@ impl Ui {
         let parent = self.m.layers[self.cur_layer() as usize].popup;
         let keep = self.m.popups.iter().position(|p| p.id == parent).map_or(0, |i| i + 1);
         self.m.popups.truncate(keep);
-        self.m.popups.push(PopupRec { id, owner, menu, seen: self.pass_no, by: self.m.doer.whose(self.frame_no()) });
+        self.m.popups.push(PopupRec { id, owner, menu, seen: self.pass_no, by: self.m.doer.whose(self.frame_no()), asked: self.m.asked });
         self.m.opened_in = self.pass_no;
         self.m.tip.hide();
         self.remove_state::<PopState>(id);
@@ -138,7 +140,7 @@ impl Ui {
     pub(crate) fn open_popup_over(&mut self, id: Id, of: Id) {
         let keep = self.m.popups.iter().position(|p| p.id == of).map_or(0, |i| i + 1);
         self.m.popups.truncate(keep);
-        self.m.popups.push(PopupRec { id, owner: Id::NONE, menu: true, seen: self.pass_no, by: self.m.doer.whose(self.frame_no()) });
+        self.m.popups.push(PopupRec { id, owner: Id::NONE, menu: true, seen: self.pass_no, by: self.m.doer.whose(self.frame_no()), asked: self.m.asked });
         self.m.opened_in = self.pass_no;
         self.m.tip.hide();
         self.remove_state::<PopState>(id);
@@ -197,7 +199,7 @@ impl Ui {
             return;
         }
         let busy = self.m.active.is_some_and(|a| a.dragging) || self.m.dnd.is_some() || self.m.composing || self.m.doer.taking;
-        if !busy && self.input.take(Mods::NONE, Key::Escape) {
+        if !busy && !self.card_takes_esc() && self.input.take(Mods::NONE, Key::Escape) {
             self.m.escaped = self.m.popups.pop().map_or(Id::NONE, |p| p.id);
             self.relayout = true;
         }
@@ -489,7 +491,11 @@ impl Ui {
             self.m.tip.blocked = q.id;
             return;
         }
-        // Never over what the widget opened.
+        // Never over a card (C-59), and never over what the widget opened.
+        if self.m.point.card.0 && q.z < self.m.point.card_z {
+            self.m.tip.shown = false;
+            return;
+        }
         let under = |l: &super::LayerRec| !l.popup.is_none() && l.win == q.win && l.z > q.z && l.block.overlaps(&q.rect);
         if tip.pressed == q.id || self.m.popups.iter().any(|p| p.owner == q.id) || self.m.layers.iter().any(under) {
             self.m.tip.shown = false;
@@ -643,6 +649,12 @@ impl Toast {
         self
     }
 }
+/// The person wants to know more of what a toast says (C-59): posted to the application.
+#[derive(Clone, Debug)]
+pub struct AskToast {
+    pub text: String,
+    pub rect: Rect,
+}
 pub(crate) struct ToastRec {
     t: Toast,
     left: f32,
@@ -722,7 +734,9 @@ impl Ui {
             let act_w = rec.t.action.as_ref().map_or(0.0, |a| self.draw.text.width(&a.0, T11.weight(600)) + 20.0 + 8.0);
             let tw = self.draw.text.width(&rec.t.text, T11);
             let (h, lead) = if rec.t.picture.is_some() { (48.0, 64.0) } else { (36.0, 16.0) };
-            let beside = 10.0 + lead + 6.0 + 8.0 + act_w + 22.0 + 7.0;
+            // what went wrong can be asked about
+            let asks = !self.menu_end.is_empty() && matches!(rec.t.kind, ToastKind::Warn | ToastKind::Error);
+            let beside = 10.0 + lead + 6.0 + 8.0 + act_w + 22.0 + 7.0 + if asks { 24.0 } else { 0.0 };
             let w = (beside + tw.ceil()).min(560.0).min(screen.w - 24.0);
             // (what is too long for one line has several: it is read to its end)
             let lines = self.draw.text.wrap(&rec.t.text, T11, (w - beside + 1.0).max(40.0));
@@ -768,6 +782,17 @@ impl Ui {
                     remove.push(i);
                     if rec.t.until_next {
                         ui.m.given = None;
+                    }
+                }
+                if asks {
+                    c.cut_r(2.0);
+                    let b = c.cut_r(22.0).centered(22.0, 22.0);
+                    let name = ui.cmds.label(ui.menu_end);
+                    let o = ui.mini_button(b, "comment", &name, 14.0);
+                    ui.tooltip(&o, &name, None, None);
+                    if o.clicked {
+                        ui.post(AskToast { text: rec.t.text.clone(), rect: r });
+                        ui.relayout()
                     }
                 }
                 if let Some((label, cmd)) = &rec.t.action {

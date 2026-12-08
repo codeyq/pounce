@@ -16,6 +16,7 @@ pub const STRINGS: &[Entry] = &[
     ("copy.masks", "Masks", "蒙版"),
     ("copy.frame", "Frame", "构图"),
     ("copy.repair", "Repair", "修复"),
+    ("copy.there", "Already in this album. To paste its settings: {key}", "照片已在此相册中。粘贴它的设置：{key}"),
     ("copy.none_before", "There is no photo before it", "前面没有照片"),
 ];
 /// The groups of settings of `photo op=paste`, what they are called, and whether they go along at first.
@@ -87,6 +88,27 @@ pub fn take(s: &mut Session, ui: &mut Ui, from: &ClipRef) {
     }
     let label = trf("shots.grade_of", &[("name", &from.name), ("who", &who(&v))]);
     s.run(ui, "photo", json!({"op": "paste", "from": format!("clip:{}", from.id), "ids": addrs(&v), "alone": crate::photo_desk::alone(s), "label": label}));
+}
+/// Copied photos come into an album, and are chosen then. One that is there already stays: whoever copied it for its settings is told how they are pasted.
+pub fn put_in(s: &mut Session, ui: &mut Ui, q: &Sequence, copied: &Value, name: &str) {
+    let media = copied["clips"].as_array().into_iter().flatten().filter_map(|c| c["clip"]["media"].as_u64());
+    let ids: Vec<String> = media.filter(|m| s.f.p.media.get(m).is_some_and(|m| m.info.is_still())).map(|m| format!("media:{m}")).collect();
+    if ids.is_empty() {
+        return ui.set_hint(tr("here.film").text);
+    }
+    let has = |m: &String| q.video.iter().flat_map(|t| &t.clips).any(|c| *m == format!("media:{}", c.media));
+    if ids.iter().all(has) {
+        let key = ui.cmds.shortcut("object.pasteOnto").map_or_else(|| ui.cmds.label("object.pasteOnto"), |k| k.label());
+        return ui.set_hint(&trf("copy.there", &[("key", &key)]));
+    }
+    let who = trf("grid.photos", &[("n", &ids.len().to_string())]);
+    if let Some(o) = s.run(ui, "photo", json!({"op": "album", "album": format!("timeline:{}", q.id), "ids": ids, "apart": s.prefs.photo_apart, "plain": true, "label": format!("{name} · {who}")})) {
+        let made: Vec<_> = o.json["added"].as_array().into_iter().flatten().filter_map(|x| pn_commands::id_of(&x["clip"])).collect();
+        if let Some(c) = made.first() {
+            s.reach(*c)
+        }
+        s.sel.set(made.into_iter().map(Obj::Clip))
+    }
 }
 /// Second ones of photos; they are chosen then. False: what is open is no album.
 pub fn double(s: &mut Session, ui: &mut Ui, q: &Sequence, clips: &[String], label: &str) -> bool {

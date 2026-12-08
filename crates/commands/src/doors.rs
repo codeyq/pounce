@@ -17,13 +17,18 @@ pub enum Door {
     Nodes,
     /// The picture and the sound of the viewer for people elsewhere.
     Streams,
+    /// Pages of others that the person has installed, shown as panels of the window (`panels`).
+    Panels,
+    /// Programs of others that make pictures, films and sound, or hand a film to a service (`providers`). It has no switch: each of them is allowed by itself.
+    Providers,
 }
 use Door::*;
-pub const ALL: [Door; 9] = [Surfaces, Osc, Scripts, Links, Hooks, Capture, Remote, Nodes, Streams];
+/// Those that have a switch.
+pub const ALL: [Door; 10] = [Surfaces, Osc, Scripts, Links, Hooks, Capture, Remote, Nodes, Streams, Panels];
 impl Door {
     /// The setting (Settings › Connections).
     pub fn id(self) -> &'static str {
-        ["control_surfaces", "osc", "scripts", "links", "hooks", "capture", "mcp_remote", "render_nodes", "streams"][self as usize]
+        ["control_surfaces", "osc", "scripts", "links", "hooks", "capture", "mcp_remote", "render_nodes", "streams", "panels", "providers"][self as usize]
     }
     pub fn of(setting: &str) -> Option<Door> {
         // (every name that a setting answers to: mcp.remote, control.surfaces)
@@ -32,10 +37,26 @@ impl Door {
         ALL.into_iter().find(|d| d.id() == s)
     }
     pub fn name(self) -> &'static str {
-        ["Control surfaces", "OSC", "Scripts", "Links and AppleScript", "Hooks", "Screen and camera recording", "Remote agents", "Rendering for other Macs", "Remote monitoring and SRT"][self as usize]
+        ["Control surfaces", "OSC", "Scripts", "Links and AppleScript", "Hooks", "Screen and camera recording", "Remote agents", "Rendering for other Macs", "Remote monitoring and SRT", "Extensions", "Providers"][self as usize]
     }
     pub fn name_zh(self) -> &'static str {
-        ["控制设备", "OSC", "脚本", "链接与 AppleScript", "触发动作", "录屏与摄像头录制", "远程智能体", "为其他 Mac 渲染", "远程监看与 SRT"][self as usize]
+        ["控制设备", "OSC", "脚本", "链接与 AppleScript", "触发动作", "录屏与摄像头录制", "远程智能体", "为其他 Mac 渲染", "远程监看与 SRT", "扩展", "生成服务"][self as usize]
+    }
+    /// What it lets in, in a sentence: said where it is switched on. (English, Chinese)
+    pub fn lets(self) -> (&'static str, &'static str) {
+        match self {
+            Surfaces => ("Buttons, faders and wheels of devices at this Mac operate Pounce.", "连接到这台 Mac 的设备可以用按键、推子和转轮操作 Pounce。"),
+            Osc => ("Programs on this Mac can operate the controls of Pounce.", "这台 Mac 上的程序可以操作 Pounce 的控件。"),
+            Scripts => ("Scripts that you run can use every command; those in Python can do anything that you can on this Mac.", "你运行的脚本可以使用所有命令；Python 脚本可以做你在这台 Mac 上能做的任何事。"),
+            Links => ("Other programs can ask Pounce to do something; of a link you are asked first.", "其他程序可以要求 Pounce 执行操作；由链接提出的会先询问你。"),
+            Hooks => ("Runs programs and calls addresses that you have reviewed, around renders and projects.", "在渲染前后以及打开、存储项目时，运行你审核过的程序、访问你审核过的网址。"),
+            Capture => ("Pounce can record the screen, cameras and microphones of this Mac.", "Pounce 可以录制这台 Mac 的屏幕、摄像头和麦克风。"),
+            Remote => ("This Mac listens on the network; only devices whose code you type get in.", "这台 Mac 会在网络上监听；只有由你输入代码的设备才能接入。"),
+            Nodes => ("This Mac renders what other Macs put into the shared folder.", "这台 Mac 会渲染其他 Mac 放入共享文件夹的任务。"),
+            Streams => ("People elsewhere can be shown the picture and the sound of the viewer.", "可以让其他地方的人看到、听到查看器的画面和声音。"),
+            Panels => ("Pages that others have made run in Pounce, with the commands that you agree to.", "他人制作的页面会在 Pounce 中运行，并使用你同意的命令。"),
+            Providers => ("Programs of others that you allow make pictures, films and sound.", "你允许的他人程序可以生成图片、影片和声音。"),
+        }
     }
     fn bit(self) -> u32 {
         1 << self as u32
@@ -44,9 +65,14 @@ impl Door {
 /// **What this version does not have.** Shut for everybody and whatever the settings say: nothing goes through them, the commands that need them refuse, and the
 /// interface has no switch for them. What somebody has from before (scripts, hooks, pairings, names of devices) stays in its file, is not run and is not deleted.
 /// A door that is to be had again is taken out of here, and there is no other place.
-pub const HELD: &[Door] = &[Scripts, Hooks, Remote];
+///
+/// Every door that ever stood here opens by the person's hand of after that, and not by what their settings say from before (`prefs.rs` of the window keeps those
+/// switches under names that no earlier version has written): one that is put here anew gets another such name when it is taken out again.
+pub const HELD: &[Door] = &[Panels, Providers];
 /// The same of OSC that comes from other devices of the network. That of this Mac is there.
-const HELD_NETWORK: bool = true;
+const HELD_NETWORK: bool = false;
+/// What devices of the network that may send OSC come to, in a sentence. (English, Chinese)
+pub const NETWORK_LETS: (&str, &str) = ("Anyone on the same network can pretend to be one of these devices.", "同一网络中的任何人都可能冒充这些设备。");
 static ALL_THERE: AtomicBool = AtomicBool::new(false);
 /// **For tests of what is held back:** from here on this process has all of it, as a version would that does not hold it back. Tests that start the program say
 /// `POUNCE_HELD=there` to it, which only a build with debug assertions listens to. Nothing else calls this (tests/b_mend38.rs looks).
@@ -86,9 +112,12 @@ pub fn held_setting(id: &str) -> bool {
 pub fn held_call(tool: &str, op: &str) -> Option<Door> {
     let d = match (tool, op) {
         ("script", "intents" | "intent") => return None,
+        ("script", "panel_install" | "panels" | "panel_remove") => Panels,
         ("script", _) => Scripts,
         ("hook", _) => Hooks,
         ("remote", _) => Remote,
+        // (the networks of this Mac are there)
+        ("model", op) if tools::generate::OPS.contains(&op) => Providers,
         _ => return None,
     };
     held(d).then_some(d)
@@ -277,6 +306,10 @@ fn made_by(app: &App, actor: &str) -> String {
         who => who.into(),
     }
 }
+/// Who calls, as `maker` would say it: for what is only told, and made by nobody.
+pub(crate) fn who(app: &App, c: &Ctx) -> String {
+    made_by(app, c.actor)
+}
 /// What somebody (`old`) has made, and another one (`new`) has changed: the person's hand in it takes nothing from what an agent or a file has brought, and an
 /// agent's makes it theirs as well.
 pub(crate) fn both(old: &str, new: &str) -> String {
@@ -339,7 +372,7 @@ impl App {
     /// Refused while it is off, with where it is switched on.
     pub fn through(&self, d: Door) -> Result<()> {
         ensure!(!held(d), "{} are not in this version of Pounce. Nothing was done", d.name());
-        ensure!(self.doors.open(d), "{} {} off on this Mac (Settings > Connections, setting {}). Only the person at this Mac switches it on. Nothing was done", d.name(), if matches!(d, Scripts | Hooks | Surfaces | Remote | Links) { "are" } else { "is" }, d.id());
+        ensure!(self.doors.open(d), "{} {} off on this Mac (Settings > Connections, setting {}). Only the person at this Mac switches it on. Nothing was done", d.name(), if matches!(d, Scripts | Hooks | Surfaces | Remote | Links | Panels) { "are" } else { "is" }, d.id());
         Ok(())
     }
 }

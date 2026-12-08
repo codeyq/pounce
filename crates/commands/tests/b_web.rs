@@ -290,7 +290,9 @@ fn agent(k: &K, who: &str, args: Value) -> String {
 fn a_panel_is_installed_by_the_person_and_runs_in_the_sandbox_as_an_agent_of_its_own() {
     pn_commands::doors::with_all();
     let k = kit();
-    k.app.doors.set(&[pn_commands::doors::Door::Scripts]);
+    k.app.doors.set(&[pn_commands::doors::Door::Panels]);
+    // (what is typed at the terminal here is the person's word)
+    k.app.allow("review").unwrap();
     // an agent cannot install one, nor rehearse it (a rehearsal says what the call would do)
     let sneaky = panel_folder("Sneaky", &["marker"], &["read", "edit"]);
     for dry in [false, true] {
@@ -342,7 +344,9 @@ fn a_panel_is_installed_by_the_person_and_runs_in_the_sandbox_as_an_agent_of_its
 fn what_a_panel_may_not_do_is_refused_with_words() {
     pn_commands::doors::with_all();
     let k = kit();
-    k.app.doors.set(&[pn_commands::doors::Door::Scripts]);
+    k.app.doors.set(&[pn_commands::doors::Door::Panels]);
+    // (what is typed at the terminal here is the person's word)
+    k.app.allow("review").unwrap();
     k.call("script", json!({"op": "panel_install", "path": panel_folder("Looks", &["project_get", "marker", "batch"], &["read"]), "overwrite": true}));
     pn_commands::panels::open(&k.app, "Looks", [300, 200], 1.0).unwrap();
     let ask = |tool: &str, args: Value| -> String {
@@ -409,7 +413,9 @@ fn a_field_that_is_not_given_is_the_template_s_and_no_change() {
 fn the_sample_panel_lists_markers_at_the_window_s_times_and_is_sharp_at_two_pixels_a_point() {
     pn_commands::doors::with_all();
     let k = kit();
-    k.app.doors.set(&[pn_commands::doors::Door::Scripts]);
+    k.app.doors.set(&[pn_commands::doors::Door::Panels]);
+    // (what is typed at the terminal here is the person's word)
+    k.app.allow("review").unwrap();
     let s = k.seq();
     k.call("param_set", json!({"target": format!("timeline:{}", s.id), "values": {"start_timecode": "01:00:00:00"}}));
     k.call("marker", json!({"op": "add", "at": "1.6s", "name": "Later"}));

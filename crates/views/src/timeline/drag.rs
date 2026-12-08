@@ -331,6 +331,10 @@ impl Drag {
     pub fn is_move(&self) -> bool {
         matches!(self.what, What::Move { .. })
     }
+    /// The track that a clip lies on which is dragged as a whole: which of those before the drag.
+    pub fn own_track(&self) -> Option<(SequenceRef, TrackKind, usize)> {
+        if let What::Move { kind, index, .. } = self.what { Some((self.base.clone(), kind, index)) } else { None }
+    }
     /// Name of the undo step.
     fn label(&self) -> String {
         let name = |id: Id| self.base.clip(id).map(|c| crate::objects::clip_name(c).to_string()).unwrap_or_default();
@@ -854,12 +858,15 @@ impl Drag {
         // the track under the pointer
         let count = self.base.list(kind).len();
         let p = ui.input.mouse;
-        let lane = g.lanes.iter().find(|l| l.kind == kind && p.y >= l.r.y && p.y < l.r.b());
+        // (one that is seen; beyond the edge of those that are it is the last of them, until they are scrolled)
+        let part = g.part(kind);
+        let y = if kind == TrackKind::Audio { p.y.min(part.b() - 1.0) } else { p.y.max(part.y) };
+        let lane = g.lanes.iter().find(|l| l.kind == kind && y >= l.r.y && y < l.r.b() && y >= part.y && y < part.b());
         let locked_axis = self.carry.lock == Some(true);
         if !locked_axis {
             if let Some(l) = lane {
                 self.dtrack = l.index as i32 - index as i32;
-            } else if kind == TrackKind::Video && p.y < g.top && p.y >= g.video.y - 40.0 || kind == TrackKind::Audio && p.y >= g.bottom {
+            } else if kind == TrackKind::Video && p.y < g.top && p.y >= g.video.y - 40.0 && g.top >= part.y - 0.5 || kind == TrackKind::Audio && p.y >= g.bottom && g.bottom <= part.b() + 0.5 {
                 self.dtrack = count as i32 - index as i32;
             }
         }
@@ -868,7 +875,7 @@ impl Drag {
         let highest = moved.iter().filter(|x| x.kind == kind && x.explicit).map(|x| x.index).max().unwrap_or(0) as i32;
         self.new_track = highest + self.dtrack >= count as i32;
         let to = lane.filter(|_| !locked_axis);
-        self.insert = to.is_some_and(|l| l.insert_band(p.y)) && !self.new_track;
+        self.insert = to.is_some_and(|l| l.insert_band(y)) && !self.new_track;
         if df == 0 && self.dtrack == 0 && !self.copy {
             (self.insert, self.between) = (false, false);
             self.rest(s);

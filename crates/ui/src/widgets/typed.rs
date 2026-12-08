@@ -168,7 +168,7 @@ impl Ui {
     /// For what comes without an event (an agent's request): an open field settles first. None: ask again in the next pass. Some(false): what
     /// is typed is refused, the field stays open.
     pub fn settle_first(&mut self) -> Option<bool> {
-        if self.m.typing_was.is_none() {
+        if self.m.typing_was.is_none() || self.writes_card(self.m.typing_was) {
             return Some(true);
         }
         match self.m.settling {
@@ -182,7 +182,7 @@ impl Ui {
     }
     /// Let an open field settle in the next pass.
     pub fn settle_soon(&mut self) {
-        if self.typing() && self.m.settling == 0 {
+        if self.typing() && self.m.settling == 0 && !self.writes_card(self.typing_id()) {
             self.m.settling = 1;
             self.relayout();
             self.repaint();
@@ -442,7 +442,7 @@ impl Ui {
                 }
             }
         }
-        if id.is_none() || !events.iter().any(|e| self.ends_typing(id, e)) {
+        if id.is_none() || self.writes_card(id) || !events.iter().any(|e| self.ends_typing(id, e)) {
             return;
         }
         let press = events.iter().find_map(|e| if let Event::MouseDown { pos, .. } = e { Some(*pos) } else { None });

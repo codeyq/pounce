@@ -75,14 +75,14 @@ fn earlier_files_open_and_settle() {
     assert!(n >= 2, "{n} fixtures");
 }
 /// Every field has the minor version that it came with: what the types have and the published version before had not stands in the row of that version in
-/// the table of earlier forms. (`fields-1.8.txt`: `foreign::field_names` of the version that wrote 1.8.)
+/// the table of earlier forms. (`fields-1.9.txt`: `foreign::field_names` of the version that wrote 1.9.)
 #[test]
 fn every_new_field_has_its_version() {
     let doc = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/PROJECT_FORMAT.md")).unwrap();
     let now = pn_model::foreign::field_names();
     let list = |v: &str| std::fs::read_to_string(Path::new(DIR).join(format!("fields-{v}.txt"))).unwrap();
     // what the version after it had, or what there is now
-    for (v, after) in [("1.6", Some("1.7")), ("1.7", Some("1.8")), ("1.8", None)] {
+    for (v, after) in [("1.6", Some("1.7")), ("1.7", Some("1.8")), ("1.8", Some("1.9")), ("1.9", None)] {
         let row = doc.lines().find(|l| l.starts_with(&format!("| {v} |"))).unwrap_or_else(|| panic!("a row of {v}"));
         let said: std::collections::BTreeSet<&str> = row.split('|').nth(2).unwrap().split('`').skip(1).step_by(2).collect();
         let (before, then) = (list(v), after.map(list));
@@ -93,7 +93,7 @@ fn every_new_field_has_its_version() {
         let none: Vec<&&str> = said.iter().filter(|n| !now.contains(*n)).collect();
         assert!(none.is_empty(), "fields that are not there: {none:?}");
     }
-    assert_eq!(pn_model::FORMAT_MINOR, 9, "a list and a row of the version that was published");
+    assert_eq!(pn_model::FORMAT_MINOR, 10, "a list and a row of the version that was published");
 }
 #[test]
 #[ignore = "writes the names of the fields that there are: FIELDS=file"]

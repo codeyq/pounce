@@ -55,7 +55,7 @@ fn a_change_of_one_is_a_change_of_all() {
     let d = desk("together");
     let clips = d.album(&day());
     d.f.call("photo", json!({"op": "group", "album": "A"}));
-    let state = serde_json::to_string(&*d.f.app.project()).unwrap();
+    let state = d.state();
     let o = d.f.call("photo", json!({"op": "edit", "ids": [clips[1]], "values": look}));
     assert_eq!(o["changed_with_their_group"], json!([clips[0], clips[2], clips[3]]));
     let check = |name: &str, changed: &[usize]| {
@@ -68,7 +68,7 @@ fn a_change_of_one_is_a_change_of_all() {
     check("group", &[0, 1, 2, 3]);
     // one step back, and everything is as it was
     d.f.undo();
-    assert_eq!(serde_json::to_string(&*d.f.app.project()).unwrap(), state);
+    assert_eq!(d.state(), state);
     let o = d.f.call("photo", json!({"op": "edit", "ids": [clips[1]], "alone": true, "values": look}));
     assert!(o.get("changed_with_their_group").is_none(), "{o}");
     check("alone", &[1]);
@@ -240,7 +240,7 @@ fn effects_by_one_number() {
     d.f.call("photo", json!({"op": "group", "album": "A"}));
     let was = d.out("was");
     for k in ["dehaze", "clarity", "texture", "vignette", "grain", "black_and_white"] {
-        let state = serde_json::to_string(&*d.f.app.project()).unwrap();
+        let state = d.state();
         d.f.call("photo", json!({"op": "edit", "ids": [clips[1]], "values": {k: 80}}));
         for (i, x) in d.out(k).iter().enumerate() {
             let a = apart(&x.0, &was[i].0);
@@ -250,7 +250,7 @@ fn effects_by_one_number() {
         assert!(apart(&d.out(&format!("{k} none"))[1].0, &was[1].0) < 0.002, "{k} at 0");
         d.f.undo();
         d.f.undo();
-        assert_eq!(serde_json::to_string(&*d.f.app.project()).unwrap(), state, "{k}");
+        assert_eq!(d.state(), state, "{k}");
     }
     d.f.call("photo", json!({"op": "edit", "ids": [clips[1]], "alone": true, "values": {"black_and_white": 100}}));
     let now = d.out("alone");

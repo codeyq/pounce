@@ -680,6 +680,8 @@ pub fn outlines(ui: &mut Ui, cx: &Cx, vis: &[Vis], b: &mut Batch) {
     let t = ui.theme;
     let hair = ui.draw.hair();
     let linked = super::drag::linked(ui, cx.s);
+    // (what the effect that is chosen in the browser is for)
+    let meant: Vec<Obj> = cx.s.chosen_for().cloned().collect();
     for v in vis {
         let k = round(&v.r);
         let l = &cx.g.lanes[v.lane];
@@ -699,7 +701,7 @@ pub fn outlines(ui: &mut Ui, cx: &Cx, vis: &[Vis], b: &mut Batch) {
             } else {
                 ui.draw.dashed_rect(v.r, hair, t.sel_edge, 4.0, 3.0, 0.0);
             }
-        } else if cx.owner == Some(v.c.id) {
+        } else if cx.owner == Some(v.c.id) || meant.contains(&Obj::Clip(v.c.id)) {
             ui.draw.stroke(v.r, k, hair, t.sel_edge);
         }
         if cx.hover == Some(v.c.id) && v.r.w >= 10.0 {

@@ -135,7 +135,7 @@ pub(crate) static TITLE: [ParamDef; tt::COUNT] = [
     v2("shadow_offset", "Shadow Offset", "阴影偏移", [0., 4.], [-500., 500.], [-50., 50.], "pt", "shadow"),
     f("shadow_blur", "Shadow Blur", "阴影模糊", 12., [0., 300.], [0., 60.], "pt", "shadow"),
     col("shadow_color", "Shadow Colour", "阴影颜色", [0., 0., 0., 0.6], "shadow"),
-    on("box", "Background Box", "背景框", false, "box"),
+    on("box", "Background Box", "底框", false, "box"),
     col("box_color", "Background Colour", "背景颜色", [0., 0., 0., 0.6], "box"),
     v2("box_pad", "Background Padding", "背景边距", [28., 14.], [0., 1000.], [0., 100.], "pt", "box"),
     f("box_radius", "Background Radius", "背景圆角", 8., [0., 500.], [0., 60.], "pt", "box"),

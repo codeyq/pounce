@@ -506,7 +506,11 @@ fn what_a_project_needs() {
 /// Analyses are found by what a recording contains: they come along when they are asked for, and are known where the project is restored.
 #[test]
 fn analyses_go_along() {
-    let Some(k) = film("analyses") else { return };
+    // (a recording that no other test of this process has: they share a cache)
+    let (Some(mov), Some(mp4)) = (movie(), movie2()) else { return };
+    let own = scratch("analyses-own").join("own.mov");
+    std::fs::write(&own, [&std::fs::read(mov).unwrap()[..], b"\0\0\0\x10freeanalyses"].concat()).unwrap();
+    let Some(k) = film_of("analyses", &own, &mp4) else { return };
     let m = k.p().media.values().find(|m| m.path.ends_with("A001.mov")).unwrap().clone();
     let masks = cache_dir().join("masks");
     std::fs::create_dir_all(&masks).unwrap();
@@ -515,9 +519,9 @@ fn analyses_go_along() {
     let _ = std::fs::remove_file(masks.join(&name));
     std::fs::write(masks.join(&name), b"mask").unwrap();
     let (a, b) = (k.dir.join("Plain"), k.dir.join("With"));
-    k.ok("project_package", json!({"op": "archive", "path": a}));
-    assert!(!a.join("Caches").exists(), "only when asked for");
-    k.ok("project_package", json!({"op": "archive", "path": b, "caches": true}));
+    k.ok("project_package", json!({"op": "archive", "path": a, "caches": false}));
+    assert!(!a.join("Caches").exists(), "not when they are not wanted");
+    k.ok("project_package", json!({"op": "archive", "path": b}));
     assert_eq!(std::fs::read(b.join("Caches/masks").join(&name)).unwrap(), b"mask");
     std::fs::remove_file(masks.join(&name)).unwrap();
     // a list that names other places is not followed
@@ -696,7 +700,10 @@ fn an_archive_loses_nothing() {
     let r = k.ok("project_package", json!({"op": "restore", "path": d, "to": to, "discard": true}));
     assert_eq!(r["offline"], json!([]), "{r}");
     let now = k.p();
-    assert_eq!(now.snapshots, before.snapshots);
+    // (what they hold names its files in the archive: they are gone back to below)
+    let named = |p: &pn_model::Project| p.snapshots.iter().map(|s| pn_model::Snapshot { state: Default::default(), hash: String::new(), ..s.clone() }).collect::<Vec<_>>();
+    assert_eq!(named(&now), named(&before));
+    assert_eq!(pn_model::named::readable(&now.snapshots).len(), 2);
     assert_eq!((&now.notes, &now.vars, &now.ui, &now.lut_dirs, &now.draft, &now.uuid), (&before.notes, &before.vars, &before.ui, &before.lut_dirs, &before.draft, &before.uuid));
     let comments = |p: &pn_model::Project| p.active().unwrap().comments.clone();
     assert_eq!(comments(&now), comments(&before));
@@ -706,6 +713,7 @@ fn an_archive_loses_nothing() {
     // a named state can be gone back to
     k.ok("snapshot", json!({"op": "restore", "id": "First cut"}));
     assert!(k.p().active().unwrap().markers.is_empty());
+    assert!(k.p().media.values().all(|m| !m.offline && Path::new(&m.path).starts_with(&to)) && k.pictures(&FRAMES) == pictures);
     k.ok("history", json!({"op": "undo"}));
     // restore points and the log of agents came along
     assert_eq!(points(&now), kept);

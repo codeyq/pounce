@@ -109,6 +109,10 @@ fn of(k: &str) -> Option<(&'static str, usize, f32)> {
     let param = COLOURS.iter().find(|x| x.0 == c)?.1;
     OF.iter().find(|o| o.0 == what).map(|o| (param, o.1, o.2))
 }
+/// The vector of the node that keeps a colour of the mixer, and the place in it.
+pub fn place(k: &str) -> Option<(&'static str, usize)> {
+    of(k).map(|x| (x.0, x.1))
+}
 pub fn is(k: &str) -> bool {
     k == BALANCE || of(k).is_some()
 }

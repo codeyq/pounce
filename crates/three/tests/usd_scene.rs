@@ -276,6 +276,9 @@ def Scope "L"
   <surfacematerial name="Odd" type="material"><input name="surfaceshader" type="surfaceshader" nodename="S2" /></surfacematerial>
   <standard_surface name="S3" type="surfaceshader"><input name="base_color" type="color3" nodegraph="NG" output="out" /></standard_surface>
   <surfacematerial name="Graph" type="material"><input name="surfaceshader" type="surfaceshader" nodename="S3" /></surfacematerial>
+  <noise2d name="n" type="color3" />
+  <standard_surface name="S4" type="surfaceshader"><input name="base_color" type="color3" nodename="n" /></standard_surface>
+  <surfacematerial name="Noise" type="material"><input name="surfaceshader" type="surfaceshader" nodename="S4" /></surfacematerial>
 </materialx>
 "#;
     std::fs::write(dir.join("m.mtlx"), m).unwrap();
@@ -301,6 +304,14 @@ def Mesh "O"
     int[] faceVertexIndices = [0, 1, 2]
     rel material:binding = </Graph>
 }
+def Mesh "P"
+{
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    rel material:binding = </Noise>
+}
+def Material "Noise" (references = @m.mtlx@</MaterialX/Materials/Noise>) {}
 def Material "First" (references = @m.mtlx@) {}
 def Material "Odd" (references = @m.mtlx@</MaterialX/Materials/Odd>) {}
 def Material "Graph" (references = @m.mtlx@</MaterialX/Materials/Graph>) {}
@@ -310,8 +321,11 @@ def Material "Graph" (references = @m.mtlx@</MaterialX/Materials/Graph>) {}
     let first = surface(&c, "First");
     assert!(near3([first.color[0], first.color[1], first.color[2]], [0.1, 0.2, 0.3]) && first.metal == 1.0 && near3(first.glow, [2.0; 3]), "{first:?}");
     assert!(near(surface(&c, "Odd").color[0], 0.18) && c.notes.iter().any(|n| n.contains("ND_toon_surface_surfaceshader")), "{:?}", c.notes);
+    // a graph that computes: by one where nothing else is said
+    let graph = surface(&c, "Graph");
+    assert!(near3([graph.color[0], graph.color[1], graph.color[2]], [0.5, 0.25, 1.0]), "{graph:?}");
     // (a node that is not read is said, and its input stands at its default)
-    assert!(near(surface(&c, "Graph").color[0], 0.8) && c.notes.iter().any(|n| n.contains("ND_multiply_color3")), "{:?}", c.notes);
+    assert!(near(surface(&c, "Noise").color[0], 0.8) && c.notes.iter().any(|n| n.contains("ND_noise2d_color3")), "{:?}", c.notes);
     assert!(c.beside.iter().any(|f| f.ends_with("m.mtlx")));
     std::fs::remove_dir_all(&dir).unwrap();
 }

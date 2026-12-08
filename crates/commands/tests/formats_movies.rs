@@ -362,11 +362,12 @@ fn a_constant_rate_is_that_of_every_second() {
             // what the job says is what another program reads
             let (least, most) = s.iter().fold((f64::INFINITY, 0.0f64), |m, x| (m.0.min(*x), m.1.max(*x)));
             assert!((of("least") - least).abs() < 0.01 * mbit && (of("most") - most).abs() < 0.01 * mbit, "{codec} {ext}: {} and {s:.2?}", r["rate"]);
-            // at ten megabits it is kept. At two, a tenth of a bit for a pixel of noise, the encoder of H.264 goes a third over it and that of H.265 up to a sixth, differently from run to run
-            // (measured, macOS 27.0.1; the other ways to ask for a rate go farther): the job says so
+            // at ten megabits it is kept. At two, a tenth of a bit for a pixel of noise, it is kept on the whole; where something else begins the encoder is up to a second and a half (H.264), up to one
+            // (H.265) ahead of it, differently from run to run (measured, macOS 27): the job says so
             let held = s.iter().all(|m| m / mbit < 1.3) && (0.85..1.25).contains(&noise) && of("ahead") <= pn_media::AHEAD * 1.05;
-            let (most_over, most_ahead) = if codec == "h264" { (1.45, 3.5) } else { (1.3, 1.4) };
-            if if mbit > 5.0 { !held } else { noise > most_over || of("ahead") > most_ahead } {
+            let most_ahead = if codec == "h264" { 1.8 } else { 1.2 };
+            let mean = s.iter().sum::<f64>() / s.len() as f64 / mbit;
+            if if mbit > 5.0 { !held } else { mean > 1.1 || of("ahead") > most_ahead } {
                 bad.push(format!("{codec} {ext} {mbit}: {s:.2?}, noise {noise:.3}, {}", r["rate"]));
             }
         }

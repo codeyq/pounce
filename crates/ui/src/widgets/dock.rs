@@ -351,6 +351,12 @@ fn node(
                     kids[i + 1].0 = b - d;
                     ui.relayout();
                 }
+                // as two panels come beside each other: each has a half (G-31)
+                if o.double_clicked {
+                    let half = (kids[i].0 + kids[i + 1].0) * 0.5;
+                    (kids[i].0, kids[i + 1].0) = (half, half);
+                    ui.relayout();
+                }
                 ui.node(id, (path, i), g, Role::Splitter, if horizontal { tr("ui.splitter_h") } else { tr("ui.splitter_v") }.text, |nd| {
                     nd.hit(hit);
                     nd.min_hit = 7.0;

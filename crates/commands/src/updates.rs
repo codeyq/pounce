@@ -210,7 +210,7 @@ impl Updates {
 
 // ------------------------------------------------------------------ the way back
 /// Large, or made anew by itself.
-const NOT_KEPT: &[&str] = &["Projects", "Autosave", "Unsaved", "Posters", "Stills", "Sound", "Proofs", "Logs", "Cache", "Caches"];
+const NOT_KEPT: &[&str] = &["Projects", "Autosave", "Unsaved", "Posters", "Stills", "Sound", "Tethered", "Proofs", "Logs", "Cache", "Caches"];
 const BEFORE: &str = "Before ";
 /// What the library was before this version wrote into it for the first time, if it is there.
 pub fn before() -> Option<PathBuf> {

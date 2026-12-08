@@ -3,6 +3,11 @@
 "NSScreenCaptureUsageDescription" = "录制屏幕到素材箱";
 "NSLocalNetworkUsageDescription" = "连接已允许的 OSC 设备与远程智能体";
 "NSMicrophoneUsageDescription" = "录制旁白和声音到时间线";
+"NSDesktopFolderUsageDescription" = "打开和存储你在 Pounce 中使用的文件";
+"NSDocumentsFolderUsageDescription" = "打开和存储你在 Pounce 中使用的文件";
+"NSDownloadsFolderUsageDescription" = "打开和存储你在 Pounce 中使用的文件";
+"NSRemovableVolumesUsageDescription" = "打开和存储你在 Pounce 中使用的文件";
+"NSNetworkVolumesUsageDescription" = "打开和存储你在 Pounce 中使用的文件";
 "NSMotionUsageDescription" = "用耳机听声场时，随头部转动声音";
 "Pounce Project" = "Pounce 项目";
 "Media" = "媒体";

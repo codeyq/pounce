@@ -357,17 +357,24 @@ impl Activity {
         }
         Ok(())
     }
-    /// The person is asked for something of macOS, whoever calls (`permit`). Without a window there is nobody to ask, and a rehearsal asks nobody.
-    pub(crate) fn lacks(&self, ctx: &Ctx, what: &[String], lack: permit::Lack, say: String) -> Result<()> {
-        let Some(g) = self.gate.read().clone().filter(|_| !DRY.get()) else { bail!("{say}") };
-        let who = match ctx.actor.strip_prefix("agent:") {
+    /// Who calls, by name; empty: the person at this Mac.
+    pub(crate) fn caller(&self, ctx: &Ctx) -> String {
+        match ctx.actor.strip_prefix("agent:") {
             Some(w) => w.to_string(),
             None => self.driver().unwrap_or(if ctx.actor == "person" { String::new() } else { ctx.actor.into() }),
-        };
-        (ctx.progress)(0.0, "the person at this Mac is being asked");
+        }
+    }
+    /// The person is asked for something of macOS, whoever calls (`permit`). Without a window there is nobody to ask, and a rehearsal asks nobody. `wait`: for the answer.
+    pub(crate) fn lacks(&self, ctx: &Ctx, mut want: permit::Want, wait: bool) -> Result<()> {
+        let Some(g) = self.gate.read().clone().filter(|_| !DRY.get()) else { bail!("{}", want.say) };
+        want.who = self.caller(ctx);
+        want.job = find(TOOL.get()).is_some_and(|t| t.slow());
+        if wait {
+            (ctx.progress)(0.0, "the person at this Mac is being asked")
+        }
         // (nobody could answer while the window waits, and a batch holds up the edits of others)
-        let wait = *self.window.lock() != Some(std::thread::current().id()) && BATCH.with(|b| b.borrow().is_none());
-        g.lacks(&permit::Want { who, what: what.to_vec(), lack, say }, wait, ctx.cancelled)
+        let wait = wait && *self.window.lock() != Some(std::thread::current().id()) && BATCH.with(|b| b.borrow().is_none());
+        g.lacks(&want, wait, ctx.cancelled)
     }
     /// What the gate would say; None = there is no window that could ask.
     pub(crate) fn state(&self, client: &str, right: rights::Right) -> Option<&'static str> {

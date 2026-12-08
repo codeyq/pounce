@@ -51,12 +51,9 @@ impl Document {
         // (a state that was put on the disk is read back; what cannot be read is lost already, and the one before it is kept)
         let mut state = None;
         for i in (h.pos + 1..h.v.len()).rev() {
-            if let Some(p) = &h.v[i].p {
-                state = Some(p.clone());
-                break;
-            }
-            if let Some(p) = h.v[i].away.as_ref().and_then(|a| h.past.unpack(a).ok()) {
-                state = Some(p);
+            let e = &h.v[i];
+            if let Some(p) = e.p.clone().or_else(|| e.away.as_ref().and_then(|a| h.past.unpack(a).ok())) {
+                state = Some(h.with_jobs(e.version, &p));
                 break;
             }
         }

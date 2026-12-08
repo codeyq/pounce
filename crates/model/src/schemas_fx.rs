@@ -507,6 +507,7 @@ static FACE: [ParamDef; 20] = [
 ];
 /// fx-face-age: how much older (above 0) or younger each face that is found looks, by its place in the list of faces (`pn_vision::landmarks`: 1 is the largest
 /// over the clip). The network is a package that a person gave (`pn_vision::nets::For::FaceAge`); Pounce has none of its own.
+static STYLE_TRANSFER: [ParamDef; 3] = [pct("stability", "Temporal Stability", "时间稳定性", 60., "style"), on("keep_colors", "Keep Colours", "保留原色", false, "style"), MIX];
 static FACE_AGE: [ParamDef; 6] = [
     bi("face_1", "Face 1", "人脸 1", 0., "face"), bi("face_2", "Face 2", "人脸 2", 0., "face"), bi("face_3", "Face 3", "人脸 3", 0., "face"), bi("face_4", "Face 4", "人脸 4", 0., "face"), SHOW_MASK, MIX,
 ];
@@ -638,4 +639,5 @@ pub static VIDEO_FX: &[ParamSchema] = table! {
     "optics_reflections", "Lens Reflections", "镜头反射", "light", 0, REFLECTIONS;
     "retouch", "Retouch", "修饰", "restore", 0, RETOUCH;
     "face_age", "Face Age", "面部年龄", "restore", 0, FACE_AGE;
+    "style_transfer", "Style Transfer", "风格迁移", "art", TEMPORAL, STYLE_TRANSFER;
 };

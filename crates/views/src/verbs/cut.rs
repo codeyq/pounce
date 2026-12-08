@@ -32,6 +32,8 @@ pub const STRINGS: &[Entry] = &[
     ("cut.not_multicam", "Not a multicam clip", "不是多机位片段"),
     ("cut.no_angle", "The clip has no angle {n}", "片段没有机位 {n}"),
     ("cut.no_such_track", "There is no track {n}", "没有轨道 {n}"),
+    ("cut.no_picture", "The source has no picture", "源素材没有画面"),
+    ("cut.no_sound", "The source has no sound", "源素材没有声音"),
     ("cut.no_replace", "No clip to replace at the playhead", "播放头处没有可替换的片段"),
     ("cut.still", "A still has no speed", "静止图像没有速度"),
     ("cut.hold", "hold the key and drag", "按住此键拖动"),
@@ -592,9 +594,21 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
             }
         }
     }
-    let src: Why = if sources(s).is_empty() { why("reason.no_source") } else { Ok(()) };
+    let list = sources(s);
+    let src: Why = if list.is_empty() { why("reason.no_source") } else { Ok(()) };
     for id in ["place.insert", "place.nearest", "place.overwrite", "place.append", "place.onTop"] {
         ui.cmds.enable(id, src);
+    }
+    // (of one kind alone: what the source has none of is not offered)
+    let items = list.iter().filter_map(|x| match x {
+        Part::Arg(a) => a["media"].as_str().and_then(pn_commands::parse_id).and_then(|i| s.f.p.media.get(&i)),
+        Part::File(_) => s.source.file.as_ref(),
+    });
+    let (seen, heard) = items.fold((true, true), |x, m| (x.0 && m.info.has_video(), x.1 && m.info.has_audio()));
+    for (ids, there, reason) in [(PICTURE, seen, "cut.no_picture"), (SOUND, heard, "cut.no_sound")] {
+        for id in ids {
+            ui.cmds.enable(id, src.and(if there { Ok(()) } else { why(reason) }));
+        }
     }
     ui.cmds.enable("place.fit", src.and(tl).and(if range { Ok(()) } else { why("cut.no_range") }));
     for id in ["place.replace", "place.rippleOverwrite"] {
@@ -841,6 +855,12 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "clip.flipH" | "clip.flipV" => {
             let p = if id == "clip.flipH" { "flip_h" } else { "flip_v" };
             let v = targets(s);
+            if s.page == crate::session::Page::Photo {
+                let on = s.target_clip().is_some_and(|c| c.video.float(schemas::clip_video(), p, c.key_origin) > 0.5);
+                let name = ui.cmds.label(id);
+                crate::photo_crop::set(s, ui, json!({p: !on}), &name);
+                return true;
+            }
             let on = v.first().is_some_and(|c| c.video.float(schemas::clip_video(), p, Time::ZERO) > 0.5);
             let l = label(ui, id, &v);
             s.run(ui, "param_set", json!({"targets": addrs(&v), "values": {p: !on}, "label": l}));
@@ -1083,8 +1103,20 @@ fn spec(x: &Value) -> Option<pn_model::edit::SourceSpec> {
     }
     Some(s)
 }
+/// What places only the picture of the source, and only its sound.
+pub const PICTURE: [&str; 4] = ["place.insertPicture", "place.overwritePicture", "place.appendPicture", "place.onTopPicture"];
+pub const SOUND: [&str; 4] = ["place.insertSound", "place.overwriteSound", "place.appendSound", "place.onTopSound"];
+/// Only the picture of the source, or only its sound: the command that places both, and what stays out.
+fn alone(id: &str) -> (&str, Option<&'static str>) {
+    match (id.strip_suffix("Picture"), id.strip_suffix("Sound")) {
+        (Some(id), _) => (id, Some("audio")),
+        (_, Some(id)) => (id, Some("video")),
+        _ => (id, None),
+    }
+}
 fn place(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
-    let mode = match id {
+    let (both, out) = alone(id);
+    let mode = match both {
         "place.insert" => "insert",
         "place.nearest" => "nearest_insert",
         "place.overwrite" => "overwrite",
@@ -1101,7 +1133,10 @@ fn place(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
         return true;
     }
     let l = named(ui, id, &source_name(s));
-    let list: Vec<Value> = src.iter().map(|p| if let Part::Arg(v) = p { v.clone() } else { Value::Null }).collect();
+    let mut list: Vec<Value> = src.iter().map(|p| if let Part::Arg(v) = p { v.clone() } else { Value::Null }).collect();
+    if let Some(k) = out {
+        list.iter_mut().for_each(|x| x[k] = json!(false))
+    }
     let mut a = match aim(s, mode, list) {
         Ok(a) => a,
         Err(e) => {
@@ -1152,6 +1187,7 @@ pub fn put(s: &mut Session, ui: &mut Ui, id: &str, a: Value, sources: usize) {
 pub fn import_then_place(s: &Session, ui: &mut Ui, name: String, parts: Vec<Part>, args: Value, new_audio: Option<usize>) -> Ticket<Vec<Id>> {
     let ticket = Ticket::new();
     let (app, t2, here) = (s.app.clone(), ticket.clone(), s.app.here());
+    let say = super::media::say_unheard(s, here.clone());
     // both steps are of the project that is open now
     s.tasks.spawn(name, "import", ui.waker(), move |_| app.for_project(&here, || {
         let ctx = Ctx { actor: "person", ..Ctx::none() };
@@ -1164,6 +1200,7 @@ pub fn import_then_place(s: &Session, ui: &mut Ui, name: String, parts: Vec<Part
                 Part::Arg(v) => v,
                 Part::File(f) => {
                     let o = app.call(&ctx, "media_import", json!({"paths": [f.to_string_lossy()]}))?;
+                    say(&o.json);
                     match imported(&o.json) {
                         Some(id) => json!({"media": format!("media:{id}")}),
                         None => continue,

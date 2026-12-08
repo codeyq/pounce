@@ -18,9 +18,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
         D { name: "media_set", title: "Edit media items", zh: "修改媒体", core: false, ro: false, destr: true, idem: true, ops: &["set", "mark", "transform", "trash", "restore", "trash_empty", "remove", "duplicate", "order", "bin_create", "bin_set", "bin_rename", "bin_remove", "bin_move", "bin_auto"],
             desc: "op=set(ids, values:{name,label,rating(-1 rejects),notes,keywords, meta:{scene,shot,take,camera,reel,comments,keywords,field:<name of one's own>}, custom:{<field of media_table op=define>: value}, audio_map ([2,1]: the channel of the file at every place, 0 = none; \"\" = as it is), color_space,range(auto|video|full),exposure,proxy_path, growing (a file still being written: its length and pictures follow it), alpha(auto|ignore|straight|premultiplied), par (pixel aspect, 0 = file's; 1.33 desqueezes anamorphic), rotation (degrees clockwise, on top of the file's: 0, 90, 180, 270), start_timecode (hh:mm:ss:ff, \"\" = file's), sequence_rate, part (PSD layer, PDF page), long_side (vector graphics, px), sound_field (auto|ambix|fuma|n3d: what sound of 4, 9 or 16 channels is, where its file does not say it), raw:{space,exposure,temperature,tint,highlights,noise,sharpness,lens,size}}); mark(ids, in, out, sound_in?, sound_out?: marks of the sound where they are others) source marks (empty string clears); transform(ids, mode=managed|lut|bypass|inherit, lut?, lut_input?, lut_mix?, look?, look_mix?) how these items reach the screen, stronger than the camera rule (color_manage rule_set); trash(ids: media, timelines, bins with all they hold) puts them into the Trash bin, timelines keep the clips, restore(ids, bin?) takes them out again, trash_empty removes for good what is in the Trash and not used elsewhere; remove(ids, force) removes from the project (force also deletes timeline clips); order(ids, by: places | before: id | after: id) manual order of media inside a bin, or of bins among their neighbours; duplicate(ids: media, timelines, bins with all they hold, bin?) adds second items of the same files with their own metadata, marks and colour; bin_create(name, parent, query?) (a bin with a query is a smart bin showing every match of the search language), bin_set(bin, name?, parent?, label?, query?, enabled?) (a disabled bin is left out of searches and smart bins), bin_rename(bin,name), bin_remove(bin) keeps its contents one level up; bin_move(ids, bin) moves media, timelines and bins; bin_auto(kinds: camera, date, space, rate, keyword, person (who speaks, by name), content, quality, people, unused, offline; default all) makes smart bins by what there is, again only for what is new.",
             schema: || obj(json!({"ids": strs("media ids (timelines and bins too for bin_move)"), "values": free("Properties to change."), "in": st("Source in (seconds or frames)."), "out": st("Source out."), "sound_in": st("Source in of its sound, where it is another."), "sound_out": st("Source out of its sound."), "force": boolean("Remove even when used."), "bin": st("Bin id."), "by": int("Places, negative = towards the start."), "before": st("media id"), "after": st("media id"), "enabled": boolean("Bin takes part in searches and smart bins."), "name": st("Bin name."), "parent": st("Parent bin id."), "query": st("Search of a smart bin."), "kinds": strs("bin_auto: camera, date, space, rate, keyword, person, content, quality, people, unused, offline."), "label": st("Undo label; with bin_set the label color goes into color."), "color": st("Label color of a bin."), "mode": en(&["managed", "lut", "bypass", "inherit"], "Transform mode."), "lut": st("LUT path or builtin:<id>."), "lut_input": st("Space the LUT expects: auto, native or an id."), "lut_output": st("Space the LUT emits."), "lut_mix": num("0..1"), "look": st("Creative look."), "look_mix": num("0..1")})), run: set }.into(),
-        D { name: "media_relink", title: "Relink media", zh: "重新链接媒体", core: false, ro: false, destr: false, idem: true, ops: &["list", "suggest", "auto", "set"],
-            desc: "Find missing media. op=list shows offline items, and those whose file is another recording now than the one imported (replaced; set with the same path takes it as it is); suggest(folders?, ids?) looks for files without changing anything (by default around the other media, the project and on other volumes) and scores them; evidence of a match: content (the file that was imported, whatever it is called), size (name and size, for items from before contents were remembered), timecode (another file recorded at the same time: first timecode other than 0, rate, length, reel), name, other_content (same name, another recording); auto(folders?) relinks what is certain (content, size; with match=timecode what was recorded at the same time, whatever it is called; with loose any name); set(id, path) points one item to a file. What is linked is probed: another recording brings its own length, rate, size, colour and sound, and the answer says what is different. not_searched: folders that could not be read.",
-            schema: || obj(json!({"folders": strs("Folders to search recursively."), "ids": strs("Only these items."), "id": st("media id"), "path": st("New file path."), "match": en(&["content", "timecode"], "timecode: every media file in the folders is opened, and files of other names that were recorded at the same time are found (auto: taken)."), "loose": boolean("Accept files of which only the name agrees.")})), run: relink }.into(),
+        D { name: "media_relink", title: "Relink media", zh: "重新链接媒体", core: false, ro: false, destr: false, idem: true, ops: &["list", "suggest", "auto", "set", "along"],
+            desc: "Find missing media. op=list shows offline items, and those whose file is another recording now than the one imported (replaced; set with the same path takes it as it is); suggest(folders?, ids?) looks for files without changing anything (by default around the other media, the project and on other volumes) and scores them; evidence of a match: content (the file that was imported, whatever it is called), size (name and size, for items from before contents were remembered), timecode (another file recorded at the same time: first timecode other than 0, rate, length, reel), name, other_content (same name, another recording); auto(folders?) relinks what is certain (content, size; with match=timecode what was recorded at the same time, whatever it is called; with loose any name); set(id, path) points one item to a file. What is linked is probed: another recording brings its own length, rate, size, colour and sound, and the answer says what is different. not_searched: folders that could not be read. along: files that stay on this Mac when the film is packed, archived or copied, because they are not those that it was made with as far as it knows; only the person lets them go along, in the window.",
+            schema: || obj(json!({"folders": strs("Folders to search recursively."), "ids": strs("Only these items."), "id": st("media id"), "path": st("New file path."), "paths": strs("along: files that the person lets go along."), "match": en(&["content", "timecode"], "timecode: every media file in the folders is opened, and files of other names that were recorded at the same time are found (auto: taken)."), "loose": boolean("Accept files of which only the name agrees.")})), run: relink }.into(),
         D { name: "media_browse", title: "Browse disks and looks", zh: "浏览磁盘与风格", core: false, ro: true, destr: false, idem: true, ops: &["volumes", "list", "info", "luts", "suggest"],
             desc: "What there is to import. op=volumes: disks with free space, network volumes, camera cards ; list(path, deep?) a folder: folders, media files with size and date, what is imported already; camera folder structures (DCIM, M4ROOT, CLIPS001 ...) show their clips ; info(path) codec, size, rate, camera, color space with evidence, without importing ; luts: LUT files of the library and other applications with the camera space they expect; origin=content: byte for byte the file its maker published (known by checksum), name: only named like the maker's, its content is unknown ; suggest(ids? media | space, camera?) LUTs for a camera, best first, and where a missing official LUT is offered and belongs.",
             schema: || obj(json!({"path": st("Folder or file."), "deep": boolean("Everything below, without folders."), "text": st("Filter by name."), "ids": strs("media ids"), "space": st("Color space id."), "camera": st("Camera model."), "limit": int("Max entries (default 200).")})), run: browse }.into(),
@@ -68,6 +68,10 @@ fn watch(app: &App, a: &Args) -> Result<Out> {
         return Ok(told(app).into());
     }
     ensure!(path.is_dir(), "{} is no folder", path.display());
+    if let Some(why) = pn_engine::import::way_round(&path).filter(|_| pn_engine::natives::folder(&path)) {
+        app.returns.asked(&path);
+        bail!("{why}")
+    }
     let bin = a.get("bin").map_or(Ok(0), |v| place_of(&app.project(), v))?;
     if a.bool("dry_run") != Some(true) {
         app.engine.watched.begin(app.engine.doc.opened(), &path, bin);
@@ -88,7 +92,7 @@ fn import(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let bin = a.get("bin").map_or(Ok(0), |v| place_of(&app.project(), v))?;
     (c.progress)(0.0, "probing");
     // (a project of another program: what is exported there is linked to it when it comes)
-    a.strings("paths").iter().map(|p| abs_path(p)).filter(|p| p.is_file()).for_each(|p| app.returns.asked(&p));
+    a.strings("paths").iter().map(|p| abs_path(p)).filter(|p| pn_engine::natives::lies(p)).for_each(|p| app.returns.asked(&p));
     let dry = a.bool("dry_run") == Some(true);
     let w = Watch { progress: &|n, all, name| (c.progress)(n as f64 / all.max(1) as f64, name), cancelled: c.cancelled, dry, opened: bound::opened(), soon: c.actor == "person", ..Watch::none() };
     let rate = a.get("rate").map(|v| crate::reasons::frame_rate(&v.as_str().map_or_else(|| v.to_string(), str::to_string), "rate")).transpose()?;
@@ -184,10 +188,20 @@ fn imported(app: &App, rep: &pn_engine::import::ImportReport) -> Value {
         o["no_sound_decoder"] = json!(unheard.iter().take(20).map(|x| json!({"name": x.0, "why": x.1})).collect::<Vec<_>>());
         notes.extend(unheard.iter().take(3).map(|(n, w)| format!("the sound of {n} is {w}")))
     }
+    let unlike: Vec<(&str, &str)> = rep.imported.iter().filter_map(|i| p.media.get(i)).filter_map(|m| Some((&m.name[..], pn_media::not_exact(&m.info)?))).collect();
+    if !unlike.is_empty() {
+        o["not_exact"] = json!(unlike.iter().take(20).map(|x| json!({"name": x.0, "why": x.1})).collect::<Vec<_>>());
+        notes.extend(unlike.iter().take(3).map(|(n, w)| format!("{n} is {w}")))
+    }
     if !rep.skipped.is_empty() {
         o["skipped"] = json!({"count": rep.skipped.len(), "folders": rep.skipped.iter().take(20).map(|x| json!({"path": x.0, "is": x.1})).collect::<Vec<_>>()});
-        let names: Vec<&str> = rep.skipped.iter().map(|x| file_name(&x.0)).collect();
-        notes.push(format!("{} folder{} left out: {}; a folder that is named itself is read", names.len(), if names.len() == 1 { " is" } else { "s are" }, few(&names)))
+        // (a project of another program in the folder that was brought: what to export there)
+        let (others, rest): (Vec<&str>, Vec<&str>) = rep.skipped.iter().map(|x| x.0.as_str()).partition(|p| pn_engine::natives::folder(std::path::Path::new(p)));
+        notes.extend(others.iter().take(3).filter_map(|p| pn_engine::natives::way_round(std::path::Path::new(p))));
+        let names: Vec<&str> = rest.iter().map(|p| file_name(p)).collect();
+        if !names.is_empty() {
+            notes.push(format!("{} folder{} left out: {}; a folder that is named itself is read", names.len(), if names.len() == 1 { " is" } else { "s are" }, few(&names)))
+        }
     }
     if !alike.is_empty() {
         o["alike"] = json!(alike.iter().map(|(a, b, n, f)| json!({"first": a, "last": b, "count": n, "folder": f})).collect::<Vec<_>>());
@@ -495,7 +509,10 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 }
             }
             if has("color") {
-                o["color"] = json!({"detected": m.info.color_space, "curve": closed::said(m, &p.resolve_pipeline(None, Some(m))), "reason": m.info.color_reason, "confidence": m.info.color_confidence, "override": m.color_space_override, "range": m.range_override, "exposure": m.exposure, "own_transform": m.pipeline, "pipeline": p.resolve_pipeline(None, Some(m))})
+                o["color"] = json!({"detected": m.info.color_space, "curve": closed::said(m, &p.resolve_pipeline(None, Some(m))), "reason": m.info.color_reason, "confidence": m.info.color_confidence, "override": m.color_space_override, "range": m.range_override, "exposure": m.exposure, "own_transform": m.pipeline, "pipeline": p.resolve_pipeline(None, Some(m))});
+                if crate::doubt::unsure(m) {
+                    o["color"]["likely"] = super::color::likely_json(m)
+                }
             }
             if !m.mattes.is_empty() {
                 // by what it lies beside it: both clocks, numbers, the first frames or frames that were given
@@ -1320,6 +1337,25 @@ fn relink(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let (v, missed) = find(&ids);
             Ok(json!({"offline": ids.len(), "candidates": v, "not_searched": told(&missed)}).into())
         }
+        "along" => {
+            use pn_engine::carry::{here, looked};
+            let stay: Vec<(Id, PathBuf)> = looked::staying(&p).into_iter().filter(|x| only.is_empty() || only.contains(&x.0)).collect();
+            if a.get("paths").is_none() {
+                // (what no item of the pool is has none: a watermark, a sound of a room)
+                let one = |(id, f): &(Id, PathBuf)| match p.media.get(id) {
+                    Some(m) => json!({"id": mid(*id), "name": m.name, "path": f}),
+                    None => json!({"path": f}),
+                };
+                return Ok(json!({"stay": stay.iter().map(one).collect::<Vec<_>>()}).into());
+            }
+            ensure!(crate::files::by_hand(app) && !DRY.get(), "which files go along with a film of which it does not know them is said by the person at this Mac, in the window (File > Files That Stay Behind)");
+            let named: Vec<PathBuf> = a.strings("paths").iter().map(|f| abs_path(f)).collect();
+            if let Some(f) = named.iter().find(|f| !stay.iter().any(|x| x.1 == **f)) {
+                bail!("{} is not one of the files that stay behind", f.display())
+            }
+            here::let_along(&named)?;
+            Ok(json!({"along": named}).into())
+        }
         "set" => {
             let (id, path) = (a.id("id")?, abs_path(a.need("path")?));
             let m = p.media.get(&id).cloned().with_context(|| format!("no media:{id}"))?;
@@ -1538,6 +1574,12 @@ pub(super) fn ingest(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
 pub(super) fn ingest_as(app: &App, c: &Ctx, a: &Args, how: &How) -> Result<Out> {
     // (`media_manage op=clone` only copies)
     let import = a.op() != "clone" && a.bool("import").unwrap_or(true);
+    // a folder that is the project of another program is no card: what to export there is said, as where it is imported
+    let library = |f: &std::path::Path| pn_engine::import::way_round(f).filter(|_| pn_engine::natives::folder(f));
+    if import && let Some((f, why)) = a.strings("paths").iter().map(|f| abs_path(f)).find_map(|f| library(&f).map(|w| (f, w))) {
+        app.returns.asked(&f);
+        bail!("{why}")
+    }
     let to = abs_path(a.need("to")?);
     let bin = a.get("bin").map_or(Ok(0), |v| place_of(&app.project(), v))?;
     let verify = a.str("verify").and_then(Verify::parse).unwrap_or_default();
@@ -1652,6 +1694,13 @@ pub(super) fn ingest_as(app: &App, c: &Ctx, a: &Args, how: &How) -> Result<Out> 
     if import {
         // only what was asked for: folders as a whole, single files without their companions
         let media: Vec<String> = rep.copied.iter().chain(&rep.existing).filter(|f| matches!(files::kind_of(f), files::EntryKind::Video | files::EntryKind::Audio | files::EntryKind::Image)).cloned().collect();
+        // (a library that lay on the card is copied as it is, and nothing of its insides comes into the pool)
+        let of = |f: &String| std::path::Path::new(f).ancestors().skip(1).take_while(|d| d.starts_with(&folder)).find_map(|d| library(d).map(|w| (d.to_path_buf(), w)));
+        let (others, media): (Vec<String>, Vec<String>) = media.into_iter().partition(|f| of(f).is_some());
+        let others: std::collections::BTreeMap<PathBuf, String> = others.iter().filter_map(of).collect();
+        if let Some(l) = o["failed"].as_array_mut() {
+            l.extend(others.iter().map(|(f, why)| json!({"path": f, "error": why})))
+        }
         if !media.is_empty() {
             let r = pn_engine::import::import_watched(
                 &app.engine.doc,

@@ -179,6 +179,7 @@ impl Shell {
         self.ready = true;
         ui.cmds.register(registry::CMDS);
         ui.demos = Some(crate::demos::of);
+        ui.menu_end = "assistant.ask";
         ui.cmds.register(verbs::view::HIDDEN);
         crate::extensions::register(ui);
         // what the palette and the libraries look names up by
@@ -245,6 +246,7 @@ impl Shell {
         }
         self.s.begin_frame();
         self.s.told(ui);
+        crate::point::film(&mut self.s, &mut self.chat);
         if !self.stage {
             document::frame(&mut self.s, ui);
             crate::health::frame(&mut self.s, ui);
@@ -303,6 +305,7 @@ impl Shell {
         crate::writing::frame(&mut self.s, ui);
         document::questions(&mut self.s, ui);
         if !self.stage {
+            crate::permit::opened(&mut self.s);
             crate::permit::question(&mut self.s, ui);
         }
         leave::overlay(&self.s, ui);
@@ -317,6 +320,7 @@ impl Shell {
             ui.set_hint(tr("reason.nothing_there").text);
         }
         verbs::dispatch(&mut self.s, ui);
+        crate::point::frame(&mut self.s, &mut self.chat, ui);
         if let Some(id) = ui.menu_lit().map(str::to_string) {
             self.s.hover_verb(ui, &id);
         }
@@ -420,17 +424,17 @@ impl Shell {
             return;
         }
         let seen = self.s.end_preview();
-        let w = &mut self.s.win;
         if seen {
             // a preview is over: that is one step
-        } else if w.keys != keyboard::Overlay::Off {
-            w.keys = keyboard::Overlay::Off;
+        } else if self.s.win.keys != keyboard::Overlay::Off {
+            self.s.win.keys = keyboard::Overlay::Off;
         } else if crate::desk::tracker::take_back(ui) {
-        } else if w.cinema {
+        } else if crate::calibrate::escape(&mut self.s, ui) {
+        } else if self.s.win.cinema {
             verbs::view::set_cinema(&mut self.s, ui, false);
-        } else if self.s.sel.is_empty() && self.s.sub.is_empty() && self.s.win.drawer != [false; 2] {
+        } else if self.s.nothing_chosen() && self.s.win.drawer != [false; 2] {
             self.s.win.drawer = [false; 2];
-        } else if self.s.sel.is_empty() && self.s.sub.is_empty() && self.s.win.max.is_some() {
+        } else if self.s.nothing_chosen() && self.s.win.max.is_some() {
             self.s.win.max = None;
         } else {
             return;
@@ -1023,13 +1027,17 @@ impl Shell {
         let left = 1.5 - (now - self.cinema.moved);
         let mut band = r;
         let band = band.cut_b(48.0);
-        let shown = left > 0.0 || ui.over(band);
+        // (photos have no time)
+        let time = self.s.page != Page::Photo;
+        let shown = left > 0.0 || time && ui.over(band);
         if shown {
             if left > 0.0 {
                 ui.repaint_after(left as f32 + 0.01);
             }
-            ui.draw.rect(band, t.plate);
-            bars::transport(&mut self.s, ui, band);
+            if time {
+                ui.draw.rect(band, t.plate);
+                bars::transport(&mut self.s, ui, band);
+            }
         } else {
             ui.cursor(Cursor::Hidden);
         }
@@ -1214,6 +1222,8 @@ impl Shell {
     pub fn quit(&mut self, ui: &mut Ui) {
         // the person has already been asked (may_quit); the window closes when the encoder has let go
         self.s.app.engine.exporter.close();
+        // (a camera that is still connected, whatever way this came: what it took ends with the process)
+        self.s.app.engine.tether.end();
         if self.s.real {
             let looked = self.s.app.engine.doc.untouched() == Some(pn_model::Unsaved::Older);
             if !self.s.files.read_only && !self.s.f.p.path.is_empty() && self.s.files.unsaved() && self.s.prefs.autosave && !looked {

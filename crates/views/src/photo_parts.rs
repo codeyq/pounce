@@ -65,6 +65,7 @@ pub const STRINGS: &[Entry] = &[
     ("part.erase", "Erase", "擦除"),
     ("part.finding", "Finding: {name}", "正在识别：{name}"),
     ("part.nothing_in", "Nothing was found in {n} of the photos", "其中 {n} 张照片里没有找到"),
+    ("part.reset", "Reset the mask's settings", "重置蒙版的设置"),
 ];
 const FOUND: [&str; 5] = ["sky", "subject", "background", "people", "near"];
 const FACE: [&str; 8] = ["face_skin", "skin", "eyes", "brows", "lips", "teeth", "hair", "clothes"];
@@ -137,7 +138,7 @@ fn chips_of(s: &Session, c: &Clip) -> Vec<Chip> {
     v
 }
 /// The node that changes all of a photo, or of its set.
-fn whole(s: &Session, c: &Clip, owner: Num) -> Num {
+pub(crate) fn whole(s: &Session, c: &Clip, owner: Num) -> Num {
     let first = |g: &pn_model::Grade| g.nodes.iter().find(|n| !parts::is_mask(n) && n.label.is_empty()).or(g.nodes.iter().find(|n| !parts::is_mask(n))).map(|n| n.id);
     match s.f.p.groups.iter().find(|g| g.id == owner) {
         Some(g) => g.post.as_deref().and_then(first).unwrap_or(0),
@@ -152,21 +153,18 @@ pub(crate) fn by_itself(s: &Session, owner: Num) -> bool {
 /// changes alone. A mask is changed where there is the same one: the sky, the same person, what was drawn where it is a copy.
 pub fn changed(s: &Session, owner: Num, node: Num) -> Vec<Obj> {
     let mut v = vec![Obj::Node(owner, node)];
-    let alone = by_itself(s, owner);
+    let alone = by_itself(s, owner) || crate::photo_desk::alone(s);
     let mask = s.node(owner, node).is_some_and(parts::is_mask);
+    // (asked in every frame, and all photos of an album may be chosen)
+    let mut has: std::collections::HashSet<Num, crate::session::IdBuild> = [owner].into_iter().collect();
     for c in s.target_clips() {
         let k = s.set_node(&c).filter(|_| !alone).map_or(c.id, |g| g.0);
-        let has = |k: Num, v: &[Obj]| v.iter().any(|o| matches!(o, Obj::Node(x, _) if *x == k));
-        if has(k, &v) || !s.is_video(c.id) {
-            continue;
-        }
-        if !mask {
-            v.push(Obj::Node(k, whole(s, &c, k)));
+        if has.contains(&k) || !s.is_video(c.id) {
             continue;
         }
         // (a photo of a set may have the mask by itself)
-        let one = [k, c.id].into_iter().find_map(|k| Some((k, parts::same_in(&s.f.p, owner, node, k)?)));
-        if let Some((k, n)) = one.filter(|x| !has(x.0, &v)) {
+        let one = if mask { [k, c.id].into_iter().find_map(|k| Some((k, parts::same_in(&s.f.p, owner, node, k)?))) } else { Some((k, whole(s, &c, k))) };
+        if let Some((k, n)) = one.filter(|x| has.insert(x.0)) {
             v.push(Obj::Node(k, n))
         }
     }
@@ -218,10 +216,31 @@ pub fn is_whole(s: &Session) -> bool {
 }
 /// The photo itself is meant, not the part of it that was changed last. Whether its set changes with it stays.
 pub fn up(s: &mut Session) {
-    let of = s.target_node().map(|t| t.0).filter(|k| by_itself(s, *k));
-    match of.and_then(|k| s.clip_ref(k).cloned()) {
-        Some(c) => s.set_sub(Obj::Node(c.id, whole(s, &c, c.id))),
-        None => s.sub.clear(),
+    s.sub.clear()
+}
+/// All of a photo: of its set, or of it alone, as it was lit.
+fn all_of(s: &Session, c: &Clip) -> Obj {
+    let owner = s.set_node(c).filter(|_| !s.is_apart(c)).map_or(c.id, |n| n.0);
+    Obj::Node(owner, whole(s, c, owner))
+}
+/// What is the same in another photo that is gone to: the value that is in use, of its set or of it alone as it is lit, or the same mask. None: all of it.
+pub fn same(s: &Session, o: &Obj, c: &Clip) -> Option<Obj> {
+    let (k, n) = s.node_of(o)?;
+    let mask = s.node(k, n).is_some_and(parts::is_mask);
+    let to = match all_of(s, c) {
+        Obj::Node(t, _) if !mask && t == k => (k, n),
+        _ if mask && k == c.group => (k, n),
+        _ if mask => [c.id, c.group].into_iter().filter(|t| *t != 0).find_map(|t| Some((t, parts::same_in(&s.f.p, k, n, t)?)))?,
+        Obj::Node(t, w) => (t, w),
+        _ => return None,
+    };
+    match o {
+        _ if to == (k, n) => Some(o.clone()),
+        Obj::Param(a) | Obj::Point(a, _) | Obj::Key(a, _) if a.starts_with("node:") => {
+            let tail = a.find('.').map(|i| a[i..].split('[').next().unwrap_or(""))?;
+            Some(Obj::Param(format!("{}{tail}", s.node_addr(to.0, to.1)).into()))
+        }
+        _ => mask.then_some(Obj::Node(to.0, to.1)),
     }
 }
 /// These windows are all that a mask of a photo has.
@@ -274,6 +293,7 @@ fn take_results(ui: &mut Ui, s: &mut Session) {
                 if let Some(n) = v["found_nothing_in"].as_array().map(Vec::len) {
                     ui.toast(Toast::new(ToastKind::Info, trf("part.nothing_in", &[("n", &n.to_string())])))
                 }
+                crate::photo_repair::made(ui, s, &v);
                 chosen(ui, s, &v)
             }
             Ok(_) => {}
@@ -316,7 +336,7 @@ fn meet(ui: &mut Ui, s: &Session, owner: Num, node: Num) {
     if chosen.len() < 2 || BUSY.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    let alone = by_itself(s, owner);
+    let alone = by_itself(s, owner) || crate::photo_desk::alone(s);
     let mut there: Vec<Num> = chosen.iter().flat_map(|c| [s.set_node(c).filter(|_| !alone).map_or(c.id, |g| g.0), c.id]).filter(|k| *k != owner).collect();
     there.dedup();
     let who = parts::strangers(&s.f.p, owner, node, &there);
@@ -395,7 +415,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &Clip, whole: &mut Rect) {
     r.cut_t(4.0);
     let r = &mut r;
     ui.scope("parts", |ui| {
-        who(ui, s, c, r.cut_t(dim::CTL_S));
+        who(ui, s, c, r.cut_t(dim::CTL));
         r.cut_t(6.0);
         chips(ui, s, c, r.cut_t(dim::CTL_S));
         r.cut_t(6.0);
@@ -423,7 +443,7 @@ fn who(ui: &mut Ui, s: &mut Session, c: &Clip, r: Rect) {
     let choices = [Choice::new("set", &all), alone];
     // (a photo that differs from its set says so at the left of "This photo")
     let dot = rect(r.x + r.w * 0.5 + 6.0, r.y, 16.0, r.h);
-    let mut at = s.target_node().is_some_and(|t| by_itself(s, t.0)) as usize;
+    let mut at = crate::photo_desk::alone(s) as usize;
     let before = at;
     Segmented::new(cap("part.who"), &choices).at(r).show(ui, &mut at);
     crate::photo_versions::dot(ui, s, c, dot);
@@ -431,6 +451,8 @@ fn who(ui: &mut Ui, s: &mut Session, c: &Clip, r: Rect) {
         return;
     }
     let owner = if at == 0 { group } else { c.id };
+    // (it stays so until somebody goes to a photo of another group)
+    s.apart = if at == 0 { vec![] } else { chosen.iter().map(|c| c.group).filter(|g| *g != 0).collect() };
     // a found part of the set goes on as one of this photo alone
     let lit = s.target_node().and_then(|(k, n)| s.node(k, n)).filter(|n| at == 1 && parts::is_mask(n)).and_then(|n| n.windows.first()).map(parts::kind);
     if let Some(what) = lit.filter(|w| FOUND.contains(w) || FACE.contains(w)) {
@@ -439,6 +461,10 @@ fn who(ui: &mut Ui, s: &mut Session, c: &Clip, r: Rect) {
     }
     s.set_sub(Obj::Node(owner, whole(s, c, owner)));
     ui.relayout();
+}
+/// What a mask of the photo that is looked at is called where they all stand.
+pub(crate) fn chip_name(s: &Session, owner: Num, node: Num) -> Option<String> {
+    chips_of(s, &*s.target_clip()?).into_iter().find(|x| (x.owner, x.node) == (owner, node)).map(|x| x.name)
 }
 fn chips(ui: &mut Ui, s: &mut Session, c: &Clip, mut r: Rect) {
     let Some((owner, at)) = s.target_node() else { return };
@@ -450,8 +476,16 @@ fn chips(ui: &mut Ui, s: &mut Session, c: &Clip, mut r: Rect) {
     let b = r.cut_r(ui.draw.text.width(new, T11.weight(500)).ceil() + 36.0);
     r.cut_r(4.0);
     let o = Button::new(cap("part.new")).icon("plus").small().at(b).show(ui);
-    if let Some(k) = ui.menu_button(&o, || menu(None)) {
-        begin(ui, s, c, alone, None, &k)
+    // (the chosen mask without what it changes: R is the crop tool)
+    let mask = list.iter().find(|x| (x.owner, x.node) == (owner, at));
+    let more = || if mask.is_some() { menu(None).sep().item("reset", tr("part.reset").text).icon("reset") } else { menu(None) };
+    match (ui.menu_button(&o, more), mask) {
+        (Some(k), Some(x)) if k == "reset" => {
+            let ops: Vec<Value> = changed(s, owner, at).iter().map(|o| json!({"tool": "grade", "args": {"op": "reset", "node": s.addr(o)}})).collect();
+            s.run(ui, "batch", json!({"ops": ops, "label": format!("{} · {}", tr("part.reset").text, x.name)}));
+        }
+        (Some(k), _) => begin(ui, s, c, alone, None, &k),
+        _ => {}
     }
     let width = |ui: &mut Ui, t: &str| ui.draw.text.width(t, T11).ceil() + 18.0;
     let all = tr("part.whole").text;
@@ -459,7 +493,7 @@ fn chips(ui: &mut Ui, s: &mut Session, c: &Clip, mut r: Rect) {
     let mut pick = None;
     let lit = !list.iter().any(|x| (x.owner, x.node) == (owner, at));
     if Button::new(cap("part.whole")).small().on(lit).at(r.cut_l(w)).show(ui).clicked {
-        pick = Some((owner, whole(s, c, owner)))
+        pick = if let Obj::Node(k, n) = all_of(s, c) { Some((k, n)) } else { None }
     }
     let mut rest: Vec<&Chip> = vec![];
     // of a set it is said in how many of its photos it was found

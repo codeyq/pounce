@@ -37,9 +37,10 @@ impl Given {
 fn states(n: &str) -> bool {
     n.starts_with('.') && [".lock", ".saves", ".backups", ".shared"].iter().any(|e| n.ends_with(e))
 }
-/// A hidden name that is none of those which Pounce gives itself: what is not finished yet, the states beside a project.
+/// A hidden name that is none of those which Pounce gives itself: what is not finished yet, the states beside a project, the note beside a template of a graphic (which every archive and package has
+/// that holds one).
 fn hidden(n: &str) -> bool {
-    n.starts_with('.') && !states(n) && !n.starts_with(".pounce-") && ![".part", ".staging-", ".removed"].iter().any(|m| n.contains(m))
+    n.starts_with('.') && n != ".mark" && !states(n) && !n.starts_with(".pounce-") && ![".part", ".staging-", ".removed"].iter().any(|m| n.contains(m))
 }
 thread_local!(static NOW: RefCell<Hand> = const { RefCell::new(Hand::Nobody) });
 thread_local!(static AGENT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });

@@ -65,9 +65,9 @@ struct DrtU {
     float4 luma;              // luminance weights of the display gamut, lead of green on the way of blues to white
     float4 ts;                // g, t1, s2, m2
     float4 clip;              // shoulder of a camera that clips: display code at `from`, slope per stop, bend, stops
-    float peak; float scale; uint light; /* what `drt_convert` is given: LIGHT_… */ uint mode; /* 0 none, 1 rendering, 2 one that keeps the hue, 3 ACES 2.0 (`toDisplay` goes to AP1) */ float hlgInvGamma; /* with `power.y`: its share */ float shoulder; float from; /* light where the shoulder of a camera begins, 0: none */ float clipped; /* light at which it clips */ TF outTf;
+    float peak; float scale; uint light; /* what `drt_convert` is given: LIGHT_… */ uint mode; /* 0 none, 1 rendering, 2 one that keeps the hue, 3 ACES 2.0 (`toDisplay` goes to AP1), 4 one that keeps the hue of colourful light */ float hlgInvGamma; /* with `power.y`: its share */ float shoulder; float from; /* light where the shoulder of a camera begins, 0: none */ float clipped; /* light at which it clips */ TF outTf;
     float4 power;             // x: power of the light before the curve (1: none), what it is about is in ts.z (mode 3: about 0.18); yzw: a photograph in HDR (pn_color::Above): light where it begins (0: none), display code there, slope per stop
-    float3x3 hueOf, shown;    // mode 2: linear node RGB and linear display RGB -> cones of OKLab; mode 3: linear RGB of the output -> of the gamut it is limited to, and back
+    float3x3 hueOf, shown;    // mode 2: linear node RGB and linear display RGB -> cones of OKLab; mode 3: linear RGB of the output -> of the gamut it is limited to, and back; mode 4: linear node RGB -> linear display RGB -> cones
 };
 enum { LIGHT_CODED = 0 /* whatever the encoding means by 1 */, LIGHT_DISPLAY = 1 /* 1 = 203 nits on the display */, LIGHT_HLG = 2 /* HLG scene light, 1 = its reference white */, LIGHT_EXPANDED = 3 /* SDR, ts: the scales of BT.2446 A, reference white */, LIGHT_TO_SDR = 4 /* HDR for SDR, ts: peak, reference white, HLG */ };
 // scene light -> nits, without the shoulder of a camera
@@ -114,6 +114,38 @@ inline float3 hue_kept(constant DrtU& u, float3 lin, float3 o) {
     for (int i = 0; i < 20; i++) { float m = 0.5f * (lo + hi); float3 v = 1.0f + m * (k1 + m * (k2 + m * k3)); if (all(v >= 0.0f) && all(v <= top)) lo = m; else hi = m; }
     float s = length(c) / l / max(lo, 1e-9f); if (s > 0.9f) s = 0.9f + 0.1f * (1.0f - exp(-(s - 0.9f) / 0.1f)); s *= lo;
     return saturate(cube * (1.0f + s * (k1 + s * (k2 + s * k3))));
+}
+// mode 4 (pn_color::Vivid): the hue of light, and how colourful it is
+inline float3 vivid_of(constant DrtU& u, float3 lin) {
+    float3 d = u.hueOf * lin; float top = max3(d.x, d.y, d.z); if (top <= 0.0f) return float3(0);
+    d /= top; float3 p = ok_roots(u.shown * (0.5f * (d + sqrt(d * d + 1e-4f)))); float2 h = float2(dot(OK_A, p), dot(OK_B, p)); float c = dot(h, h), l = dot(OK_L, p);
+    if (c <= 0.0144f * l * l) return float3(0); float n = rsqrt(c); return float3(h * n, smoothstep(0.12f, 0.22f, c * n / l));
+}
+// a picture `o` with the lightness and the chroma that it has, turned to the hue `v.xy` by `v.z`; what is then outside of the display goes towards grey
+inline float3 vivid_turned(constant DrtU& u, float3 o, float3 v) {
+    float3 q = ok_roots(u.shown * o); float l = dot(OK_L, q); float2 c = float2(dot(OK_A, q), dot(OK_B, q)); float far = length(c); if (!(l > 1e-6f) || far <= 1e-6f * l) return o;
+    float2 h = mix(c, v.xy * far, v.z); h *= far / (l * max(length(h), 1e-6f * far));
+    float3 k = 1.0f + (float3(0.3963377774f, -0.1055613458f, -0.0894841775f) * h.x + float3(0.2158037573f, -0.0638541728f, -1.2914855480f) * h.y); k *= k * k;
+    float3 x = u.shown[0], y = u.shown[1], z = u.shown[2], rx = cross(y, z), ry = cross(z, x), rz = cross(x, y); float d = 1.0f / dot(x, rx), grey = l * l * l;
+    float3 p = float3(dot(rx, k), dot(ry, k), dot(rz, k)) * d - 1.0f;
+    float f = -min3(p.x, p.y, p.z); f = f > 0.9f ? (1.0f - 0.1f * exp((0.9f - f) * 10.0f)) / f : 1.0f; f = min(f, 1.0f / max(max3(p.x, p.y, p.z) / max(1.0f / grey - 1.0f, 1e-6f), 1.0f));
+    return saturate(grey * (1.0f + p * f));
+}
+// `drt_render` of the default look, in which colourful light keeps its hue and goes to white later. Most of a picture is neither colourful nor near the edge of the display and is
+// not asked: there is no colourful light whose darkest channel is less than 0.36 below the brightest (X'Y'Z': 0.2).
+inline float3 vivid_render(constant DrtU& u, float3 lin) {
+    float3 d = u.toDisplay * lin; float a = max3(d.x, d.y, d.z);
+    if (a <= 0.0f) return float3(0);
+    float3 e = (a - d) / a, v = float3(0); float m = max3(e.x, e.y, e.z);
+    if (m > (u.luma.x > 0.0f ? 0.36f : 0.2f)) v = vivid_of(u, lin);
+    if (m > u.rgc.w) e = rgc_compress(e, u.rgc.w, u.rgc.xyz);
+    float3 n = max(1.0f - e, 0.0f);
+    float b = saturate(n.z - max(n.x, n.y)); b *= b * b; n.y += u.look.w * b;
+    float4 y = tonescale(u, float4(a * n, a)) / u.peak; float t = min(y.w, 1.0f), w = t * t * t; if (v.z > 0.0f) w *= pow(w, v.z);
+    float3 hp = n * t; hp += (t - hp) * float3(w, w + u.luma.w * b * (sqrt(w) - w), w);
+    float3 o = mix(hp, y.xyz, u.look.x * t / max(t + u.look.z, 1e-9f));
+    if (u.from > 0.0f && a > u.from) { float s = camera_shoulder(u, a); o *= s / t; o += (s - o) * smoothstep(0.75f, 0.98f, min3(d.x, d.y, d.z) / u.clipped); }
+    o = saturate(o); return v.z > 0.0f ? vivid_turned(u, o, float3(v.xy, v.z * (1.0f - smoothstep(0.5f, 1.0f, t)))) : o;
 }
 // display nits -> HLG scene light with the luminance-based inverse OOTF (BT.2100)
 inline float3 hlg_scene(constant DrtU& u, float3 nits) { float3 e = max(nits, 0.0f) / u.peak; float y = max(dot(e, u.luma.xyz), 1e-7f); return e * pow(y, u.hlgInvGamma - 1.0f); }
@@ -176,6 +208,13 @@ inline float3 drt_apply(constant DrtU& d, float3 lin) {
     float3 nits = drt_render(d, lin); if (d.mode == 2) nits = hue_kept(d, lin, nits); nits *= d.power.y > 0.0f ? d.scale * above_white(d, lin) : d.peak;
     if (d.outTf.kind == TF_PQ) return nits_to_pq(nits);
     if (d.outTf.kind == TF_HLG) { float3 e = hlg_scene(d, nits); return hlg_oetf(e / max(max3(e.x, e.y, e.z), 1.0f)); } // saturated light reaches less than white
+    return tf_encode(d.outTf.kind, d.outTf.k, nits / d.scale);
+}
+// the same of mode 4, in programs of their own: what others render by does not carry it along
+inline float3 vivid_apply(constant DrtU& d, float3 lin) {
+    float3 nits = vivid_render(d, lin) * (d.power.y > 0.0f ? d.scale * above_white(d, lin) : d.peak);
+    if (d.outTf.kind == TF_PQ) return nits_to_pq(nits);
+    if (d.outTf.kind == TF_HLG) { float3 e = hlg_scene(d, nits); return hlg_oetf(e / max(max3(e.x, e.y, e.z), 1.0f)); }
     return tf_encode(d.outTf.kind, d.outTf.k, nits / d.scale);
 }
 // approximate inverse of the rendering for display-referred material entering a scene-referred node: per-channel inverse tonescale

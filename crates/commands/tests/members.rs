@@ -245,6 +245,8 @@ const EXEMPT: &[(&str, &str)] = &[
     ("media_analyze", "names"),
     // parameters of nodes, and words of its own (b_photo: values_are_checked)
     ("photo", "values"),
+    // the same for what a camera on a cable takes (b_probe_tethered: what_cannot_be_done_says_why)
+    ("capture", "preset"),
     // any word is the name of a field of the template, which the command looks for; what each is the template says (b_web: fields_are_parameters_with_keyframes_and_undo)
     ("title", "fields"),
     // members of actions of graphics, each of a type, and nothing else (b_web: actions_are_when_it_comes_goes_and_does_what_it_offers)
@@ -520,10 +522,11 @@ fn arguments_of_several_types_take_those() {
         }
     }
     // a new one needs its values here (motion_track needs footage: a_plane_is_followed_behind_what_covers_it, in comp_track.rs; render.photos needs photos:
-    // photos_are_a_job_of_the_queue and the_new_job_of_an_album_is_one_of_photos, in photo_queue.rs)
+    // photos_are_a_job_of_the_queue and the_new_job_of_an_album_is_one_of_photos, in photo_queue.rs; capture.marks and capture.angles need cameras:
+    // marks_of_cameras_that_still_record_become_replays and what_cannot_be_done_is_said, in b_others_replay.rs)
     let (shape, merge) = prepared(&app);
     let mine = several(shape, merge);
-    let known: BTreeSet<String> = mine.iter().map(|x| format!("{}.{}", x.0, x.1)).chain(["keyframe.value", "place.source", "place.sources", "motion_track.occluder", "render.photos"].map(String::from)).collect();
+    let known: BTreeSet<String> = mine.iter().map(|x| format!("{}.{}", x.0, x.1)).chain(["keyframe.value", "place.source", "place.sources", "motion_track.occluder", "render.photos", "capture.marks", "capture.angles"].map(String::from)).collect();
     assert_eq!(met, known);
     let mut bad = vec![];
     for (tool, arg, base, good, wrong) in &mine {

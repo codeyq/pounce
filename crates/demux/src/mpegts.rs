@@ -63,7 +63,7 @@ struct Au { off: u64, size: u64, pts: Option<i64>, dts: Option<i64>, key: bool, 
 const TAIL: u32 = 8;
 /// Two fields are one picture.
 fn join_fields(p: &Pid, aus: &mut Vec<Au>) {
-    if p.es != Es::Avc {
+    if !matches!(p.es, Es::Avc | Es::Mpeg2) {
         return;
     }
     let mut n = 0;
@@ -98,8 +98,9 @@ struct Stream {
     want: usize,
     /// Timestamps waiting for the next access unit.
     pending: Option<(Option<i64>, Option<i64>, bool)>,
-    /// MPEG-2: slices seen since the last picture header. Audio: bytes of the current frame still to come.
+    /// MPEG-2: slices seen since the last picture header.
     slices: bool,
+    /// Audio: bytes of the current frame still to come.
     need: u64,
     out: Vec<Au>,
     first_head: Vec<u8>,
@@ -191,23 +192,27 @@ impl Stream {
             }
             Es::Mpeg2 => {
                 if let Some(i) = find(&self.head, &[0, 0, 1, 0]) {
-                    let ty = be16(&self.head, i + 4) >> 3 & 7;
+                    let x = be16(&self.head, i + 4);
+                    let ty = x >> 3 & 7;
                     (a.key, a.b) = (ty == 1, ty == 3);
+                    // (two fields of one picture have the same temporal_reference: Rec. ITU-T H.262, 6.3.9)
+                    (a.field, a.frame_num) = (self.mpeg2_field(), x as u32 >> 6);
                 }
                 a.idr = find(&self.head, &[0, 0, 1, 0xb8]).is_some_and(|i| self.head.get(i + 7).is_some_and(|b| b & 0x40 != 0));
             }
             _ => (a.key, a.idr) = (true, true),
         }
     }
-    fn mpeg2_field(&self) -> bool {
+    /// Which field a picture of MPEG-2 is (picture_structure: Rec. ITU-T H.262, 6.3.10), 0 for a whole one.
+    fn mpeg2_field(&self) -> u8 {
         let mut h = &self.head[..];
         while let Some(i) = find(h, &[0, 0, 1, 0xb5]) {
             h = &h[i + 4..];
             if h.first().is_some_and(|b| b >> 4 == 8) {
-                return h.get(2).is_some_and(|b| b & 3 != 3);
+                return h.get(2).map_or(0, |b| b & 3) % 3;
             }
         }
-        false
+        0
     }
     fn pos_back(&self, pos: u64, i: usize, k: usize) -> u64 { if k <= i { pos + (i - k) as u64 } else { self.last[4 - (k - i).min(4)] } }
     /// Elementary stream bytes at file position `pos`.
@@ -233,11 +238,7 @@ impl Stream {
                             Es::Hevc => b >> 1 & 63 == 35,
                             _ => {
                                 let hdr = matches!(b, 0xb3 | 0xb8 | 0);
-                                let s = hdr && (self.slices || self.cur.is_none()) && !(b == 0 && self.cur.is_some() && self.mpeg2_field() && !self.head.is_empty() && self.need == 0);
-                                if hdr && self.slices && !s {
-                                    // second field picture
-                                    self.need = 1;
-                                }
+                                let s = hdr && (self.slices || self.cur.is_none());
                                 if hdr {
                                     self.slices = false;
                                 }
@@ -253,7 +254,6 @@ impl Stream {
                             if self.done {
                                 return;
                             }
-                            self.need = 0;
                             let off = self.pos_back(pos, i, 3);
                             self.open(off, es);
                             self.head.extend_from_slice(&[0, 0, 1]);
@@ -409,6 +409,13 @@ fn sections(b: &[u8], (size, first): (usize, usize), pid: u16, mut f: impl FnMut
         }
     }
 }
+/// The stream is sound in DTS: what its first PES packets hold begins with the words that begin a frame of it (ETSI TS 102 114: the core, and the extension
+/// substream that HD and Express have alone).
+fn dts(b: &[u8], (size, first): (usize, usize), pid: u16) -> bool {
+    const BEGINS: [[u8; 4]; 2] = [[0x7f, 0xfe, 0x80, 0x01], [0x64, 0x58, 0x20, 0x25]];
+    let units = b.get(first..).unwrap_or(&[]).chunks(size).filter_map(|p| packet(p).filter(|x| x.0 == pid && x.1 && x.3 < 188).map(|x| &p[x.3..188]));
+    units.filter_map(|d| d.get(pes(d)?.0..)?.first_chunk::<4>()).take(16).any(|w| BEGINS.contains(w))
+}
 fn program(b: &[u8], layout: (usize, usize)) -> Vec<Pid> {
     let mut pmts = vec![];
     sections(b, layout, 0, |s| {
@@ -459,6 +466,9 @@ fn program(b: &[u8], layout: (usize, usize)) -> Vec<Pid> {
                     6 if &reg == b"HEVC" => (Es::Hevc, "hevc", Kind::Video),
                     0x82 | 0x85 | 0x86 if hdmv => (Es::Other, "dts", Kind::Audio),
                     0x83 => (Es::Other, "truehd", Kind::Audio),
+                    // (what others call it differs from broadcast to broadcast, and one of the numbers means something else there: it is known by how it begins)
+                    6 if desc == 0x7b => (Es::Other, "dts", Kind::Audio),
+                    6 | 0x80.. if dts(b, layout, pid) => (Es::Other, "dts", Kind::Audio),
                     _ => (Es::Other, "data", Kind::Other),
                 };
                 if out.iter().all(|p| p.pid != pid) {
@@ -730,7 +740,9 @@ fn begin(r: &Reader, layout: (usize, usize), packets: u64) -> Result<Begun> {
     for i in (0..pids.len()).filter(|i| all[*i]) {
         join_fields(&pids[i], &mut one[i].out);
         join_fields(&pids[i], &mut many[i].out);
-        modes[i] = many[i].out.len() > one[i].out.len() + 1;
+        let (one, many) = (one[i].out.len(), many[i].out.len());
+        // (a picture of MPEG-2 may lie in several packets too)
+        modes[i] = many > one + 1 || pids[i].es == Es::Mpeg2 && one > many + 1;
     }
     // a part that begins between two key frames has to know that its pictures are fields
     let sps: Vec<Option<codec::Sps>> = one.into_iter().zip(many).map(|(a, b)| a.sps.or(b.sps)).collect();

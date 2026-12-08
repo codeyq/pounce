@@ -21,6 +21,8 @@ pub const STRINGS: &[Entry] = &[
     ("item.created", "Created", "创建时间"),
     ("item.firmware", "Firmware", "固件"),
     ("item.unread", "Pictures not read", "未读取的画面"),
+    ("item.reader", "Read by", "读取方式"),
+    ("item.reader_extension", "{name} (media extension)", "{name}（媒体扩展）"),
     ("item.profile", "Picture profile", "图片配置"),
     ("item.recording", "Recording format", "录制格式"),
     ("item.picture", "Picture", "画面"),
@@ -116,6 +118,8 @@ pub const STRINGS: &[Entry] = &[
     ("size.close", "close-up", "特写"),
     ("size.extreme_close", "extreme close-up", "大特写"),
     ("item.heard", "Heard", "听到的内容"),
+    ("item.exact", "Accuracy", "精确度"),
+    ("item.not_exact", "Small squares may differ a little; make ProRes of it where that counts", "小方块可能略有出入；要求精确时请先转为 ProRes"),
     ("item.unheard", "Not heard", "未播放"),
     ("item.unheard_chain", "Other parts of this chained file: {what}", "串接文件中的其他部分：{what}"),
     ("item.priming", "Codec padding", "编码填充"),
@@ -196,9 +200,10 @@ fn media(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
     if g.on(Tab::Video) && video {
         lut_rows(p);
         let one = objs.len() == 1;
-        g.group(ui, s, p, "color", Head::new("media/color"), &[], |g, ui, _, _| {
+        g.group(ui, s, p, "color", Head::new("media/color"), &[], |g, ui, s, _| {
             if one {
                 evidence(g, ui, &m);
+                doubt(g, ui, s, &m);
             }
         });
         // only what applies to the file has rows: alpha, pixel aspect, the rate of a sequence, layers and pages, camera RAW
@@ -276,10 +281,22 @@ fn evidence(g: &mut Grid, ui: &mut Ui, m: &MediaItem) {
     let certain = match () {
         _ if !m.color_space_override.is_empty() => tr("colour.chosen").text.to_string(),
         _ if i.color_confidence <= 0.0 => "—".into(),
-        _ if i.color_confidence < 0.75 => format!("{} · {certain}", tr("item.uncertain")),
+        _ if i.color_confidence < pn_commands::doubt::UNSURE => format!("{} · {certain}", tr("item.uncertain")),
         _ => certain,
     };
     g.fact(ui, "certain", "", &certain);
+}
+/// What else it may be, where that is uncertain.
+fn doubt(g: &mut Grid, ui: &mut Ui, s: &mut Session, m: &std::sync::Arc<MediaItem>) {
+    if !g.plain(tr("item.uncertain").text) {
+        return;
+    }
+    let w = ui.avail().w - 2.0 * dim::PAD;
+    let h = crate::doubt::height(ui, s, m, w);
+    if h > 0.0 {
+        let r = ui.alloc_fill(h).inset2(dim::PAD, 0.0);
+        crate::doubt::show(ui, s, r, m);
+    }
 }
 fn bytes(n: u64) -> String {
     match n {
@@ -506,7 +523,14 @@ fn sights(g: &mut Grid, ui: &mut Ui, s: &mut Session, m: &MediaItem) {
     }
 }
 /// Of no use to people.
-const HIDDEN: &[&str] = &["ftyp", "video_level", "major_brand", "compatible_brands", "sound.kind", "sound.heard", "sound.unheard", "sound.priming", "video.dynamic_hdr"];
+const HIDDEN: &[&str] = &["ftyp", "video_level", "major_brand", "compatible_brands", "sound.kind", "sound.heard", "sound.unheard", "sound.priming", "video.dynamic_hdr", "video.not_exact", "reader"];
+/// Who reads a file that Pounce does not read itself: macOS, or a media extension by its name (media `imp/avf.rs`).
+fn reader(v: &str) -> String {
+    match v.strip_suffix(" (a media extension)") {
+        Some(name) => trf("item.reader_extension", &[("name", name)]),
+        None => v.replace("AVFoundation", "macOS"),
+    }
+}
 /// The formats of dynamic HDR metadata by the names of their standards.
 fn dynamic(ids: &str) -> String {
     let name = |id: &str| pn_model::dynamic_hdr::Kind::ALL.iter().find(|k| k.id() == id).map_or(id.to_string(), |k| k.name().to_string());
@@ -566,6 +590,7 @@ pub fn facts(g: &mut Grid, ui: &mut Ui, m: &MediaItem, in_clip: bool) {
             ("bitrate", "item.bitrate", if v.bitrate > 0.0 { format!("{:.0} Mb/s", v.bitrate / 1e6) } else { String::new() }),
             // what its first picture carries (color_manage op=hdr10plus | hdrvivid reads every one)
             ("dynamic", "item.dynamic", dynamic(i.meta.get("video.dynamic_hdr").map_or("", String::as_str))),
+            ("exact", "item.exact", if i.meta.contains_key("video.not_exact") { tr("item.not_exact").text.to_string() } else { String::new() }),
         ];
         section(g, ui, &key("picture"), tr("item.picture").text, in_clip, &rows);
     }
@@ -602,6 +627,7 @@ pub fn facts(g: &mut Grid, ui: &mut Ui, m: &MediaItem, in_clip: bool) {
         let rows = [
             ("name", "item.file", pn_base::file_name(&m.path).to_string()),
             ("container", "item.container", i.container.to_uppercase()),
+            ("reader", "item.reader", i.meta.get("reader").map_or(String::new(), |v| reader(v))),
             ("duration", "item.duration", r.timecode(r.to_frame(dur), false)),
             ("timecode", "item.timecode", i.start_tc.map(|f| r.timecode(f, i.drop_frame)).unwrap_or_default()),
             ("reel", "item.reel", i.reel.clone()),
@@ -1056,20 +1082,23 @@ fn strip(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params) {
 fn track(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
     let sound: Vec<Obj> = objs.iter().filter(|o| matches!(o, Obj::Track(i) if s.seq().and_then(|q| q.track(*i)).is_some_and(|t| t.kind == TrackKind::Audio))).cloned().collect();
     let mut own = Params::own(s, objs, |d| d.group != "routing" || objs.len() > 1 && matches!(d.id, "format" | "automation"));
+    let words = |o: &Obj| if let Obj::Track(i) = o { s.seq()?.track(*i).filter(|t| t.kind == TrackKind::Subtitle).map(|t| t.id) } else { None };
+    let subs: Vec<pn_base::Id> = objs.iter().filter_map(words).collect();
+    let captions = !subs.is_empty() && subs.len() == objs.len();
     let mut st = if sound.len() == objs.len() { Params::table(s, &sound, Table::Main, |_| true) } else { None };
-    for p in [&mut own, &mut st].into_iter().flatten() {
+    // (what they say is each one's own)
+    let mut style = if captions { Params::table(s, objs, Table::Main, |d| d.id != "text") } else { None };
+    for p in [&mut own, &mut st, &mut style].into_iter().flatten() {
         p.with_ui(ui);
     }
     {
-        let mut sets: Vec<&mut Params> = [&mut own, &mut st].into_iter().flatten().collect();
+        let mut sets: Vec<&mut Params> = [&mut own, &mut st, &mut style].into_iter().flatten().collect();
         pinned(g, ui, s, &mut sets);
     }
     if let Some(p) = &mut own {
         all_groups(g, ui, s, p, "track");
     }
-    let words = |o: &Obj| if let Obj::Track(i) = o { s.seq()?.track(*i).filter(|t| t.kind == TrackKind::Subtitle).map(|t| t.id) } else { None };
-    let subs: Vec<pn_base::Id> = objs.iter().filter_map(words).collect();
-    if !subs.is_empty() && subs.len() == objs.len() {
+    if captions {
         let shown = subs.iter().filter_map(|t| super::title::spoken(s, *t)).collect();
         super::title::looks(g, ui, s, &subs, shown);
     }
@@ -1079,6 +1108,9 @@ fn track(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
             g.fact(ui, "duration", tr("item.duration").text, &q.rate.timecode(q.rate.to_frame(t.end()), q.drop_frame));
         }
         fx::picture(g, ui, s, &Obj::Track(*i));
+    }
+    if let Some(p) = &mut style {
+        super::title::style(g, ui, s, p);
     }
     if g.on(Tab::Audio) {
         match &sound[..] {
@@ -1098,7 +1130,7 @@ fn track(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
             }
         }
     }
-    for p in [own, st].into_iter().flatten() {
+    for p in [own, st, style].into_iter().flatten() {
         p.apply(ui, s);
     }
 }
@@ -1326,5 +1358,10 @@ mod tests {
         assert_eq!(priming("decoder 529, encoder 576 and 1105"), "1105 samples before and 576 behind, taken off");
         assert!(priming("decoder 529, encoder unknown").starts_with("529 samples of the decoder taken off; what the encoder added is not in the file"));
         assert_eq!(priming("else"), "else");
+    }
+    #[test]
+    fn who_reads_a_file_is_told_in_words() {
+        crate::strings::register();
+        assert_eq!((reader("AVFoundation"), reader("Acme Raw (a media extension)")), ("macOS".to_string(), "Acme Raw (media extension)".to_string()));
     }
 }

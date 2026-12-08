@@ -1092,8 +1092,12 @@ pub fn file_stem_of(j: &RenderJob, p: &Project, s: &Sequence) -> String {
 }
 /// Where a job writes.
 pub fn output_path(j: &RenderJob, p: &Project, s: &Sequence) -> PathBuf {
+    output_path_at(j, p, s, &crate::naming::now())
+}
+/// The same with the date and the time of `now` (`naming::stem_at`).
+pub fn output_path_at(j: &RenderJob, p: &Project, s: &Sequence, now: &str) -> PathBuf {
     let own = || pn_model::places::folder(p, &p.folders.renders).filter(|_| j.params.text("location").is_empty());
-    own().unwrap_or_else(|| location(j)).join(format!("{}.{}", file_stem_of(j, p, s), extension(&j.params)))
+    own().unwrap_or_else(|| location(j)).join(format!("{}.{}", crate::naming::stem_at(j, p, s, now), extension(&j.params)))
 }
 /// The files that a job writes under a path: of OP-Atom the sound that lies beside the pictures too.
 pub fn files_at(path: &Path, set: &ExportSettings, seq: &Sequence) -> Vec<PathBuf> {
@@ -1307,6 +1311,8 @@ fn chapters(s: &Sequence, set: &ExportSettings, (a, b): (Time, Time), tc: &dyn F
 pub fn constant_rate(mbps: f64) -> String {
     format!("in MP4 and MOV a constant rate is a cap: no passage is to take more than {mbps} Mb/s (with a buffer of {} s), flat ones take less, because these files hold no stuffing (ISO/IEC 14496-15)", pn_media::AHEAD)
 }
+/// What becomes of `best_quality` beside a constant rate (`ExportSettings::rate_first`).
+pub const RATE_FIRST: &str = "best_quality has no effect with rate_control=constant: the rate is kept, and an encoder that looks ahead for quality does not keep it; rate_control=variable lets it";
 /// Why a movie of two passes is not begun.
 pub fn one_pass(codec: &str, why: &str) -> String {
     format!("the encoder of this Mac does not take two passes of {codec} with these settings ({why}); turn two_passes off, or choose another codec")
@@ -1367,6 +1373,9 @@ pub fn quick_check(p: &Project, j: &RenderJob) -> Vec<Finding> {
         let mut f = Finding::new("constant_rate", Level::Info, constant_rate(set.bitrate_mbps));
         f.names = vec![format!("{} Mb/s", set.bitrate_mbps)];
         out.push(f);
+    }
+    if set.best_quality && set.rate_first() {
+        out.push(Finding::new("best_quality", Level::Warning, RATE_FIRST.into()));
     }
     if let Some(s) = sequence(p, j) {
         if let Err(e) = pn_model::roles::there(s, &set.roles) {

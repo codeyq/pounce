@@ -443,8 +443,8 @@ const TOOLKIT: &[Entry] = &[
     ("ui.kind_param", "Parameter", "参数"),
     (
         "ui.hint_value",
-        "Drag to change · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to type",
-        "拖动修改 · ⇧ 精细 · ⌘ 步进 · ⌥ 副本 · 双击输入",
+        "Drag · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to type",
+        "拖动 · ⇧ 精细 · ⌘ 步进 · ⌥ 副本 · 双击输入",
     ),
     ("ui.hint_label", "Click to choose · ⌥-drag to copy the value · double-click to type", "点按选中 · ⌥ 拖动拷贝数值 · 双击输入"),
     ("ui.reset_size", "Reset size", "重置大小"),

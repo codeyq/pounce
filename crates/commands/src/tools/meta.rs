@@ -33,7 +33,7 @@ fn server(app: &App, c: &Ctx) -> Value {
     let mut may = json!({"allowed": [], "asked": [], "refused": []});
     let mut put = |state: &str, what: &str| may[state].as_array_mut().unwrap().push(json!(what));
     let client = c.actor.strip_prefix("agent:");
-    for r in crate::rights::ALL {
+    for r in crate::rights::there() {
         // the person and the terminal decide on their own
         put(client.map_or("allowed", |n| crate::rights::state(app, n, r)), r.id());
     }
@@ -115,7 +115,7 @@ fn schema(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let _ = app;
     Ok(match a.need("kind")? {
         "tools" => json!({"tools": tools::there().filter(|x| hit(x.name) || hit(x.desc)).map(|x| json!({"name": x.name, "title": x.title, "title_zh": x.title_zh, "ops": x.ops, "core": x.core})).collect::<Vec<_>>()}),
-        "tool" => { let n = a.need("id")?; let x = find(n).filter(|t| !crate::doors::held_tool(t.name)).with_context(|| format!("unknown tool '{n}'. Similar: {}. schema_get(kind=tools, text=...) searches names and descriptions.", nearest(n, tools::there().map(|t| t.name)).join(", ")))?; with(json!({"name": x.name, "description": x.desc, "input_schema": x.input_schema(), "listed": x.core || x.name == "command_run", "examples": crate::examples::of(x.name)}), listed::about_arguments(x)) }
+        "tool" => { let n = a.need("id")?; let x = tools::there().find(|t| t.name == n).with_context(|| format!("unknown tool '{n}'. Similar: {}. schema_get(kind=tools, text=...) searches names and descriptions.", nearest(n, tools::there().map(|t| t.name)).join(", ")))?; with(json!({"name": x.name, "description": x.desc, "input_schema": x.input_schema(), "listed": x.core || x.name == "command_run", "examples": crate::examples::of(x.name)}), listed::about_arguments(x)) }
         "params" => full(match a.need("id")? { "clip_video" => schemas::clip_video(), "clip_audio" => schemas::clip_audio(), "node" => schemas::node(), "window" => schemas::window(), "title" => schemas::title(), "track_audio" => schemas::track_audio(), "mixer" => schemas::layer(), "transform_node" => schemas::transform_node(), x => bail!("unknown parameter table '{x}'. Tables: clip_video, clip_audio, node, window, title, track_audio, mixer, transform_node; of effects: schema_get(kind=effect, id=...)") }),
         "effects" => json!({"video": list(schemas::all_video_fx().collect()), "audio": list(schemas::AUDIO_FX.iter().collect())}),
         // one id may name a video and an audio effect (noise_reduction): both are shown, each with where it applies
@@ -142,7 +142,9 @@ fn schema(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
 fn coverage(id: &str) -> Result<Value> {
     let items: Vec<Value> = serde_json::from_str(include_str!("../../../../docs/roadmap.json"))?;
     let tested: Vec<Value> = serde_json::from_str(include_str!("../../../../docs/qa/coverage.json"))?;
-    let mine: Vec<&Value> = items.iter().filter(|i| i["milestone"] == id || i["id"] == id).collect();
+    // (what this version holds back is none of its items)
+    let held = |i: &&Value| i["mcp"].as_array().is_some_and(|l| !l.is_empty() && l.iter().all(|m| m["params"].as_str().and_then(|p| p.split([',', ' ']).find_map(|x| x.trim().strip_prefix("op="))).is_some_and(|op| crate::doors::held_call(m["tool"].as_str().unwrap_or(""), op).is_some())));
+    let mine: Vec<&Value> = items.iter().filter(|i| i["milestone"] == id || i["id"] == id).filter(|i| !held(i)).collect();
     ensure!(!mine.is_empty(), "'{id}' is neither a milestone (M1 to M12) nor an item of the roadmap");
     let verbs = |i: &Value| -> Vec<String> {
         let all = i["mcp"].as_array().into_iter().flatten().filter_map(|m| m["tool"].as_str());

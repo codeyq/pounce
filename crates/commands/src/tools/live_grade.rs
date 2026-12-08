@@ -2,6 +2,7 @@
 //! freeze, snapshot (a still on the same timeline with the same grade), LUT (the grade of the clip as a file, for a monitor or a box), hear (its sound).
 use super::*;
 use crate::doors::Door;
+use crate::permit::{self, Thing};
 use pn_model::edit::{PlaceMode, SourceSpec, place};
 
 /// How long the clip of the input is, and a snapshot.
@@ -19,6 +20,7 @@ fn free(dir: &std::path::Path, base: &str) -> std::path::PathBuf {
 fn state(app: &App) -> Value {
     let p = app.project();
     match app.engine.live_in.status() {
+        Some(s) if !s.ended.is_empty() => json!({"on": true, "source": s.source, "error": s.ended, "poster": s.path, "clip": live_clip(app).map(|(_, c)| cid(c)), "timeline": live_clip(app).and_then(|(q, _)| p.seq(q).map(|s| s.name.clone()))}),
         Some(s) => json!({"on": true, "source": s.source, "frozen": s.frozen, "heard": s.heard, "pictures": s.pictures, "seconds": s.seconds, "poster": s.path,
             "clip": live_clip(app).map(|(_, c)| cid(c)), "timeline": live_clip(app).and_then(|(q, _)| p.seq(q).map(|s| s.name.clone()))}),
         None => json!({"on": false}),
@@ -42,6 +44,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Value> {
             ensure!(source.starts_with("camera:"), "source: a camera or a capture stick, camera:<id> (capture op=devices)");
             let cap = &app.engine.capture;
             ensure!(!cap.silent(), "inputs are off here: devices are not used (POUNCE_AUDIO=null)");
+            permit::device(app, c, Thing::Camera, cap.fakes().is_some())?;
             let dir = super::record::sound_dir(app, "Live");
             pn_base::ground::folder(&dir)?;
             let poster = free(&dir, &format!("Live {}", stamp()));
@@ -126,6 +129,9 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Value> {
                 _ => {
                     ensure!(person, "only the person at this Mac opens an input, in the window. Nothing was opened");
                     let cap = &app.engine.capture;
+                    if !cap.silent() && a.str("device").is_some_and(|d| !d.trim().is_empty()) {
+                        permit::device(app, c, Thing::Microphone, cap.fakes().is_some())?
+                    }
                     live.hear(Some(a.str("device").unwrap_or("")), cap.fakes().as_ref())?
                 }
             }

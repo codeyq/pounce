@@ -283,6 +283,8 @@ fn refused_before() {
         let (head, body) = t.asked();
         assert!(head == "Speech recognition is off for Pounce" && body.contains(word) && body.contains("Claude wants"), "{head} {body}");
         assert!(t.opened().is_empty());
+        // (it waits for them to come back from there: tests/b_hearing.rs)
+        t.sh.s.agent.permits.hurry(Duration::from_millis(1500));
         t.press("Open System Settings");
         let e = t.end(c).unwrap_err();
         assert!(e.contains("was asked") && e.contains("has opened System Settings") && code(&e) == "not_allowed", "{e}");
@@ -320,6 +322,7 @@ fn a_language_that_is_not_there() {
         mac.says(Access::Allowed);
         let (h, body) = t.asked();
         assert!(h == head && parts.iter().all(|p| body.contains(p)), "{h}: {body}");
+        t.sh.s.agent.permits.hurry(Duration::from_millis(1500));
         t.press(open);
         let e = t.end(c).unwrap_err();
         assert!(e.contains("zh-Hans") && e.contains("language=en would do now") && e.contains("was asked"), "{e}");

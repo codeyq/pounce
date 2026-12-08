@@ -22,6 +22,60 @@ impl Held {
         self.ahead <= AHEAD * 1.05
     }
 }
+/// Holds an encoder to a constant rate. One that goes over what it is asked for does so in proportion (measured, macOS 27: H.264 by a third at a tenth of a bit a pixel): so much less is asked of
+/// it, and less still as it is ahead of the rate, counting what is inside of it on the way.
+pub struct Rein {
+    bits: f64,
+    each: f64,
+    buffer: f64,
+    over: f64,
+    /// The share of the rate that is asked for, and that was when each picture inside of the encoder was given to it.
+    asked: f64,
+    inside: std::collections::VecDeque<f64>,
+    /// What came out and is not counted yet: what is asked for with a picture goes by those up to `INSIDE` before it, however soon the others came.
+    came: std::collections::VecDeque<f64>,
+    /// What comes out for what was asked for.
+    makes: f64,
+}
+/// How much less is asked for when the buffer is full; at least so much of the rate is asked for; how fast it learns what the encoder makes, and the most that it believes.
+/// (Measured on the encoder of an M4 Pro, macOS 27: of seven settings these kept 2 and 10 Mb/s of noise, gradients and zone plates closest.)
+const PULL: f64 = 1.5;
+const LEAST: f64 = 0.1;
+const LEARNS: f64 = 0.01;
+const MAKES: f64 = 2.0;
+/// Pictures that such an encoder has inside at once: it hears of what it made soon.
+pub const INSIDE: usize = 5;
+impl Rein {
+    /// `bits` a second, pictures a second, seconds of the buffer.
+    pub fn new(bits: f64, fps: f64, buffer: f64) -> Rein {
+        Rein { bits, each: bits / fps.max(1e-3), buffer, over: 0.0, asked: 1.0, inside: Default::default(), came: Default::default(), makes: 1.0 }
+    }
+    /// A picture came out of the encoder, of so many bits.
+    pub fn came(&mut self, bits: f64) {
+        self.came.push_back(bits)
+    }
+    fn count(&mut self, bits: f64) {
+        self.over = (self.over + bits - self.each).max(0.0);
+        let share = self.inside.pop_front().unwrap_or(self.asked);
+        self.makes = (self.makes + LEARNS * (bits / (share * self.each) - self.makes)).clamp(1.0, MAKES)
+    }
+    /// A picture is about to be given to it. What is asked for from it on; None: what was asked for before.
+    pub fn ask(&mut self) -> Option<i64> {
+        while let Some(x) = self.came.front().copied().filter(|_| self.inside.len() >= INSIDE) {
+            self.came.pop_front();
+            self.count(x)
+        }
+        // where it will be when what is inside has come out
+        let over = self.inside.iter().fold(self.over, |o, share| (o + (share * self.makes - 1.0) * self.each).max(0.0));
+        let share = ((1.0 - PULL * over / (self.bits * self.buffer).max(1.0)) / self.makes).clamp(LEAST, 1.0);
+        let other = (share - self.asked).abs() >= 0.02 || share == 1.0 && self.asked < 1.0;
+        if other {
+            self.asked = share
+        }
+        self.inside.push_back(self.asked);
+        other.then(|| (self.bits * share).round() as i64)
+    }
+}
 /// Of the first picture track of a movie.
 pub fn held(path: &Path, bits: u64, rate: FrameRate) -> Result<Held> {
     let c = pn_demux::open(path)?;
@@ -54,6 +108,35 @@ fn of(sizes: impl Iterator<Item = u64>, bits: u64, fps: f64) -> Option<Held> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// An encoder that makes a third more than it is asked for, and hears of it five pictures later, is held to the rate and its buffer; one that keeps the rate is asked for nothing else.
+    #[test]
+    fn an_encoder_that_goes_over_is_reined_in() {
+        for (more, first) in [(1.36, 1.0), (1.36, 6.0), (1.1, 1.0), (1.0, 1.0)] {
+            let (bits, fps) = (2e6, 25.0);
+            let film = |held: bool| {
+                let mut r = Rein::new(bits, fps, AHEAD);
+                let (mut ask, mut way, mut out, mut said) = (bits, std::collections::VecDeque::new(), vec![], 0);
+                for n in 0..400 {
+                    if let Some(a) = r.ask().filter(|_| held) {
+                        ask = a as f64;
+                        said += 1
+                    }
+                    way.push_back(ask / fps * more * if n == 0 { first } else { 1.0 });
+                    if way.len() > INSIDE {
+                        let x: f64 = way.pop_front().unwrap();
+                        r.came(x);
+                        out.push((x / 8.0) as u64)
+                    }
+                }
+                (of(out.into_iter(), bits as u64, fps).unwrap(), said)
+            };
+            let ((bare, _), (held, said)) = (film(false), film(true));
+            assert!(held.kept(), "{more} {first}: {held:?}, by itself {bare:?}");
+            assert_eq!((said > 0, bare.kept()), (more > 1.0, more == 1.0), "{more} {first}: {said}");
+            // and it is not held below the rate
+            assert!(held.mean > 0.93 * 2.0, "{held:?}");
+        }
+    }
     const K: u64 = 1000;
     /// Seconds of 25 pictures of one size each, KB: what is asked is 8 Mb/s, 40 KB a picture.
     fn film(seconds: &[u64]) -> Held {

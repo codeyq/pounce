@@ -190,6 +190,12 @@ pub const ROW: f32 = 40.0;
 /// Picture of a row: the smallest at which a blur is told from another (A11 of the appearance review).
 pub const PICTURE: (f32, f32) = (64.0, 36.0);
 impl Library {
+    /// What is looked for in one of the lists, as if it were typed.
+    pub fn find(&mut self, tab: &str, text: String) {
+        if let Some(w) = ALL.into_iter().find(|w| w.key() == tab) {
+            self.search.insert(w, text);
+        }
+    }
     pub fn ui(&mut self, ui: &mut Ui, s: &mut Session, pv: &mut Previews, area: Rect, what: What) {
         let mut r = area;
         self.closed.load(ui, "browser/closed");

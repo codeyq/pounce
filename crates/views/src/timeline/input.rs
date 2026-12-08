@@ -310,7 +310,7 @@ impl Timeline {
         self.press = Some(press);
     }
     /// What a press on the body of a clip selects; what is left for its release.
-    fn pressed_on(s: &mut Session, seq: &SequenceRef, h: &hit::Hit, mode: grammar::SelMode) -> Option<(Obj, grammar::SelMode)> {
+    pub(super) fn pressed_on(s: &mut Session, seq: &SequenceRef, h: &hit::Hit, mode: grammar::SelMode) -> Option<(Obj, grammar::SelMode)> {
         if !matches!(h.part, Part::Body | Part::Slip | Part::Slide) {
             return None;
         }

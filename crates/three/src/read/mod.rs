@@ -9,6 +9,7 @@ pub mod dual;
 pub mod fbx;
 pub mod gltf;
 pub mod mtlx;
+pub mod net;
 pub mod obj;
 pub mod ply;
 pub mod usd;
@@ -469,6 +470,8 @@ pub enum Source {
     File(PathBuf),
     /// Its bytes; what kind they are is in them.
     Bytes(std::sync::Arc<Vec<u8>>),
+    /// What a network of nodes makes of other pictures of the file and of places on the surface: numbers as they are, colours as light.
+    Made(std::sync::Arc<net::Net>),
 }
 #[derive(Clone, Debug, Default)]
 pub struct Asset {

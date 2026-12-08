@@ -541,7 +541,10 @@ impl Overview<'_> {
             let hx = if left { win.x } else { win.r() - 5.0 };
             let hr = rect(hx, r.y, 5.0, r.h);
             let hid = ui.id_of(key);
-            let ho = ui.interact(hr.inset2(-3.0, 0.0), hid, Sense::DRAG).at_edge(ui).cursor(ui, Cursor::ResizeH);
+            let ho = ui.interact(hr.inset2(-3.0, 0.0), hid, Sense::CLICK | Sense::DRAG).at_edge(ui).cursor(ui, Cursor::ResizeH);
+            if ho.double_clicked {
+                moved(ui, 0.0, len)
+            }
             if ho.dragging {
                 let d = ho.total.x as f64 / k;
                 // the hand has the end that is seen: what lies outside of the strip is not eaten first

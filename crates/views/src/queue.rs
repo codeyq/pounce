@@ -67,6 +67,7 @@ pub const STRINGS: &[Entry] = &[
     ("queue.running", "The job is being rendered; cancel it to change it", "任务正在渲染，取消后才能修改"),
     ("queue.not_prores", "ProRes has a fixed bit rate", "ProRes 的码率是固定的"),
     ("queue.by_rate", "The bit rate decides while it is not 0", "码率不为 0 时由码率决定"),
+    ("queue.by_constant", "Has no effect with a constant rate: the rate is kept", "恒定码率下不起作用：以码率为准"),
     ("queue.two_passes", "Needs an average bit rate and no alpha", "需要平均码率，且没有透明通道"),
     ("queue.mark_unread", "The watermark {name} cannot be read: nothing was written without it", "无法读取水印 {name}，未写入缺少水印的文件"),
     ("queue.only_movie", "Only for movies", "仅用于影片"),
@@ -578,6 +579,7 @@ impl<'a> Source<'a> {
             "bitrate_mbps" | "quality" | "all_intra" | "gop_secs" | "b_frames" | "rate_control" | "best_quality" | "two_passes" | "profile" | "level" | "parallel" if self.set.codec.is_vc3() => "queue.not_vc3",
             "two_passes" if !(pn_engine::export::ExportSettings { two_passes: true, ..self.set.clone() }).passes_twice() => "queue.two_passes",
             "quality" if self.set.bitrate_mbps > 0.0 => "queue.by_rate",
+            "best_quality" if self.set.rate_first() => "queue.by_constant",
             "image_format" if !images => "queue.only_images",
             "exr_compression" | "exr_float" if !images || self.set.image_format != pn_media::ImageFormat::Exr => "queue.only_images",
             "size" | "fit" | "rate" | "color_space" | "full_range" | "excursions" | "peak_nits" | "tag_primaries" | "tag_transfer" | "tag_matrix" | "bypass_grades" | "burn_subtitles" | "burn_timecode" | "sidecar" | "alpha" | "watermark" | "matte_of" if k == Output::AudioOnly => "queue.no_picture",
@@ -791,7 +793,7 @@ pub fn log_said(l: &Line) -> String {
         pn_engine::export::THROUGH => tr("queue.log.through").text.into(),
         pn_engine::export::UNBEGUN => tr("queue.log.unbegun").text.into(),
         t if matches!(l.what, What::Warning) => warning_said(t),
-        t if matches!(l.what, What::Failed) => crate::said::error(t).unwrap_or_else(|| t.into()),
+        t if matches!(l.what, What::Failed) => crate::said::told(t),
         t => crate::said::find(LOG, t, str::to_string).unwrap_or_else(|| t.into()),
     }
 }
@@ -808,7 +810,7 @@ pub fn warning_said(w: &str) -> String {
     if w.starts_with("not taken over: ") {
         return crate::not_taken::said(w);
     }
-    crate::said::error(w).unwrap_or_else(|| w.into())
+    crate::said::told(w)
 }
 /// The log of a job as text: its name, then a line per line.
 pub fn log_text(s: &Session, id: Id) -> String {
@@ -1104,6 +1106,7 @@ pub fn finding_text(f: &Finding) -> String {
         }
         "two_passes" if f.level == Grade::Error => "check.two_passes",
         "constant_rate" if !names.is_empty() => "check.constant_rate",
+        "best_quality" => "check.best_quality",
         "behind" => "check.behind",
         "damaged" => if f.level == Grade::Error { "check.damaged" } else { "check.concealed" },
         "range" if names.contains(pick(", ", "、")) => {
@@ -1218,6 +1221,7 @@ pub const CHECKS: &[Entry] = &[
     ("queue.constant", "Constant: the rate is a cap. MP4 and MOV hold no stuffing, so flat passages take less; none is to take more (with a buffer of half a second)", "恒定：码率为上限。MP4 和 MOV 不含填充数据，平坦的段落会低于该码率；任何段落都不应超过它（缓冲为半秒）"),
     ("queue.rate_held", "Constant rate of {v} Mb/s: the seconds of the file take {a} to {b} Mb/s", "恒定码率 {v} Mb/s：文件各秒为 {a} 至 {b} Mb/s"),
     ("queue.over", "The encoder went over the constant rate: up to {b} Mb/s in a second, {v} were asked for", "编码器超出了恒定码率：单秒最高 {b} Mb/s，要求为 {v} Mb/s"),
+    ("check.best_quality", "Highest quality has no effect with a constant rate: the rate is kept. For the highest quality, set Rate control to Variable.", "恒定码率下“最高质量”不起作用：以码率为准。如需最高质量，请将“码率控制”设为“可变”。"),
     ("check.two_passes", "{names}: the encoder of this Mac does not take two passes with these settings. Turn Two passes off, or choose another codec.", "{names}：这台 Mac 的编码器不支持以这些设置进行两遍编码，请关闭“两遍编码”，或选择其他编码"),
     ("check.depth", "{names}: 8 bit show bands in HDR. Choose a codec with 10 bit.", "{names}：8 位 HDR 会出现色带，请选择 10 位编码"),
     ("check.space", "About {a} needed, {b} free on the volume", "约需 {a}，磁盘剩余 {b}"),
@@ -1652,7 +1656,11 @@ impl Queue {
                 s.run(ui, "render", json!({"op": "move", "job": addr, "index": 0}));
             }
             Some("draft") => {
-                let v = j.params.to_view(schemas::job(), None);
+                let mut v = j.params.to_view(schemas::job(), None);
+                // (hooks that somebody else has named for it are not named by whoever uses its settings)
+                if !pn_commands::tools::hooks_of_person(&s.app, id) {
+                    v.as_object_mut().and_then(|m| m.remove("hooks"));
+                }
                 s.run(ui, "render", json!({"op": "set", "job": "job:0", "preset": j.preset, "values": v, "label": tr("queue.to_draft").text}));
                 s.sel.replace(Obj::Job(0));
             }
@@ -1798,6 +1806,8 @@ fn paste(s: &mut Session, ui: &mut Ui, label: &str) {
     let mut ops = vec![];
     for j in c["jobs"].as_array().into_iter().flatten() {
         let mut a = json!({"op": "add", "start": false, "values": j["values"], "name": j["name"], "settings": {}});
+        // (what lies on the clipboard anybody can have put there: the person names the hooks of a job, and no text does)
+        a["values"].as_object_mut().and_then(|m| m.remove("hooks"));
         if let Some(p) = j["preset"].as_str().filter(|p| !p.is_empty()) {
             a["preset"] = json!(p);
         }

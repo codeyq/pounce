@@ -150,6 +150,11 @@ impl Origins {
             }
         }
     }
+    /// Everything that was given here is known there: that one was made from this one, as far as numbers tell it.
+    pub fn within(&self, there: &Origins) -> bool {
+        let end = |k: usize| self.runs.get(k + 1).map_or(self.known, |r| r.first);
+        self.runs.iter().enumerate().filter(|(k, r)| r.of != 0 && end(*k) > r.first).all(|(k, r)| there.number((r.of, r.from + (end(k) - r.first - 1))).is_some())
+    }
     /// Below this number both say the same of every number.
     fn fork(&self, other: &Origins) -> Id {
         let n = self.runs.iter().zip(other.runs.iter()).take_while(|(a, b)| a == b).count();
@@ -174,21 +179,50 @@ impl Origins {
             self.note(at + by, next + by, of, from)
         }
     }
-    /// What is noted there of these numbers (every one `by` higher than there) and not here: those of another state that came.
-    pub(crate) fn learn(&mut self, there: &Origins, first: Id, end: Id, by: Id) {
+    /// What is noted there of these numbers (every one `by` higher than there) and not here: those of another state that came. `own`: numbers of things that are here, of which what is
+    /// noted stays (a number that nothing has there, of a save, says nothing of them).
+    pub(crate) fn learn(&mut self, there: &Origins, first: Id, end: Id, by: Id, own: &std::collections::BTreeSet<Id>) {
         for (at, next, o) in there.parts(first, end) {
             let Some((of, from)) = o else { continue };
-            // (some of them may be known, and others not)
-            let mut new = vec![(from, from + (next - at))];
-            for (k, r) in self.runs.iter().enumerate().filter(|x| x.1.of == of) {
-                let end = self.runs.get(k + 1).map_or(self.known, |r| r.first);
-                let (a, b) = (r.from, r.from + end.saturating_sub(r.first));
-                new = new.into_iter().flat_map(|(x, y)| [(x, y.min(a)), (x.max(b), y)]).filter(|(x, y)| x < y).collect()
-            }
-            for (x, y) in new {
-                self.lay(at + by + (x - from), at + by + (y - from), of, x)
+            for (x, y) in self.unknown(of, from, from + (next - at)) {
+                let (mut a, b) = (at + by + (x - from), at + by + (y - from));
+                for n in own.range(a..b).copied().chain([b]).collect::<Vec<_>>() {
+                    if a < n {
+                        self.lay(a, n, of, a - by - at + from)
+                    }
+                    a = n + 1
+                }
             }
         }
+    }
+    /// Of the numbers that `of` gave from `a` up to `b`, those of which nothing is noted here.
+    fn unknown(&self, of: u64, a: Id, b: Id) -> Vec<(Id, Id)> {
+        // (some of them may be known, and others not)
+        let mut new = vec![(a, b)];
+        for (k, r) in self.runs.iter().enumerate().filter(|x| x.1.of == of) {
+            let end = self.runs.get(k + 1).map_or(self.known, |r| r.first);
+            let (a, b) = (r.from, r.from + end.saturating_sub(r.first));
+            new = new.into_iter().flat_map(|(x, y)| [(x, y.min(a)), (x.max(b), y)]).filter(|(x, y)| x < y).collect()
+        }
+        new
+    }
+    /// Whatever is noted there and not here is noted behind all that is, under numbers that nothing has (`next` is the first): what was given is known, and nothing that is here is called
+    /// otherwise by it. The first number that is free then.
+    fn hear(&mut self, there: &Origins, next: Id) -> Id {
+        let mut next = next.max(self.known);
+        for (at, end, o) in there.parts(1, there.known) {
+            let Some((of, from)) = o else { continue };
+            for (x, y) in self.unknown(of, from, from + (end - at)) {
+                self.lay(next, next + (y - x), of, x);
+                next += y - x
+            }
+        }
+        next
+    }
+    /// The highest number that `of` has given, as far as is noted.
+    fn highest(&self, of: u64) -> Option<Id> {
+        let end = |k: usize| self.runs.get(k + 1).map_or(self.known, |r| r.first);
+        self.runs.iter().enumerate().filter(|(k, r)| r.of == of && end(*k) > r.first).map(|(k, r)| r.from + (end(k) - r.first) - 1).max()
     }
     /// The numbers from `first` up to `end` are of `of`, whatever was noted of them.
     pub(crate) fn lay(&mut self, first: Id, end: Id, of: u64, from: Id) {
@@ -251,6 +285,35 @@ impl Project {
     /// The state that is edited has numbers below this one: one that is not was not given yet, or was undone.
     pub fn given(&self) -> Id {
         if self.lane.end == 0 { self.next_id } else { self.lane.below }
+    }
+    /// With what an earlier state of the same opening noted of its numbers, also of things that were undone since: whoever still has one of those has that thing, and no other.
+    pub(crate) fn knows(&mut self, there: &Project) {
+        self.knows_of(&there.origins);
+        self.next_id = self.next_id.max(there.next_id)
+    }
+    /// The numbers from `first` on that things have, and of which nothing is noted, are of `giver`: those and no others (where several share a film, others give numbers there too).
+    pub(crate) fn gave(&mut self, first: Id, giver: u64) {
+        for n in crate::ways::numbers_of(self).range(first..).copied().collect::<Vec<_>>() {
+            if self.origins.of(n).is_none() {
+                self.origins.lay(n, n + 1, giver, n)
+            }
+        }
+    }
+    /// With what was noted of numbers elsewhere in this opening.
+    fn knows_of(&mut self, there: &Origins) {
+        self.origins.learn(there, 1, there.end(), 0, &Default::default())
+    }
+    /// With the numbers of saves of this opening (`synced`), which no state of its history has: things that were made or brought in since may have the same numbers as they.
+    pub(crate) fn hears_of(&mut self, there: &Origins) {
+        self.next_id = self.origins.hear(there, self.next_id)
+    }
+    /// A number is given for a save (`synced`): this save is told from every other one.
+    pub(crate) fn saved_by(&mut self, giver: u64) -> Origin {
+        let at = self.next_id.max(self.origins.end());
+        let n = self.origins.highest(giver).map_or(at, |h| at.max(h + 1));
+        self.origins.lay(at, at + 1, giver, n);
+        self.next_id = at + 1;
+        (giver, n)
     }
     /// Things of an older state come back, whose numbers are below `next`.
     pub fn come_back(&mut self, next: Id) {

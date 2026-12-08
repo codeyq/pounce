@@ -345,6 +345,35 @@ struct Open {
     from: Option<IpAddr>,
     who: Option<String>,
     peer: Weak<Peer>,
+    made: Instant,
+}
+/// Connections from the network at one time: all of them, of one address, and those that have shown no token yet.
+const FROM_NETWORK: usize = 64;
+const OF_ADDRESS: usize = 12;
+const STRANGERS: usize = 32;
+/// One more from there has room, or is made room for: whoever has shown no token yet holds no more than half of the places, and of those that hold them the address that has most
+/// gives its oldest to whoever comes. So strangers, however many connections they hold, do not keep a device of the person out.
+fn room(all: &mut HashMap<u64, Open>, from: IpAddr) -> bool {
+    let of = |all: &HashMap<u64, Open>, ip: Option<IpAddr>| all.values().filter(|o| o.from == ip).count();
+    if all.len() >= FROM_NETWORK || of(all, Some(from)) >= OF_ADDRESS {
+        return false;
+    }
+    let strange = |o: &Open| o.who.is_none();
+    if all.values().filter(|o| strange(o)).count() < STRANGERS {
+        return true;
+    }
+    let mut most: HashMap<Option<IpAddr>, usize> = HashMap::new();
+    all.values().filter(|o| strange(o)).for_each(|o| *most.entry(o.from).or_default() += 1);
+    let Some((&ip, &n)) = most.iter().max_by_key(|x| *x.1) else { return true };
+    // (who holds as many as anybody waits for their own)
+    if most.get(&Some(from)).is_some_and(|m| *m >= n) {
+        return false;
+    }
+    let Some(oldest) = all.iter().filter(|(_, o)| strange(o) && o.from == ip).min_by_key(|(_, o)| o.made).map(|x| *x.0) else { return false };
+    if let Some(o) = all.remove(&oldest) {
+        (o.close)()
+    }
+    true
 }
 #[derive(Clone)]
 struct Session {
@@ -431,7 +460,13 @@ impl Shared {
     /// A connection that was accepted: served on a thread of its own until it ends.
     pub(crate) fn take(self: &Arc<Self>, s: Box<dyn Net>, close: Box<dyn Fn() + Send>, from: Option<IpAddr>) {
         let n = self.next.fetch_add(1, Ordering::AcqRel);
-        self.conns.lock().insert(n, Open { close, from, who: None, peer: Weak::new() });
+        {
+            let mut all = self.conns.lock();
+            if from.is_some_and(|ip| !room(&mut all, ip)) {
+                return close();
+            }
+            all.insert(n, Open { close, from, who: None, peer: Weak::new(), made: Instant::now() });
+        }
         self.sweep();
         let sh = self.clone();
         let ok = spawn("mcp-http-conn", move || {
@@ -573,7 +608,8 @@ impl Conn<'_> {
     }
     /// One request and its response. `Ok(true)`: keep the connection.
     fn one(&mut self) -> Result<bool, Gone> {
-        let mut end = Instant::now() + self.sh.cfg.idle_timeout;
+        // (from the network, whoever has shown no token is not waited for)
+        let mut end = Instant::now() + if self.sh.gate.is_some() && self.who.is_none() { self.sh.cfg.head_timeout } else { self.sh.cfg.idle_timeout };
         let mut started = false;
         if self.buf.is_empty() {
             self.buf.shrink_to(1 << 20);
@@ -1002,4 +1038,44 @@ fn reason(status: u16) -> &'static str {
         (505, "HTTP Version Not Supported"),
     ];
     R.iter().find(|r| r.0 == status).map_or("Error", |r| r.1)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Strangers of a few addresses hold as many connections as they can: a device of the person comes in, and what is paired stays.
+    #[test]
+    fn strangers_do_not_keep_a_device_out() {
+        use std::sync::atomic::AtomicUsize;
+        let ip = |i: u8| IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, i));
+        let closed = Arc::new(AtomicUsize::new(0));
+        let mut all: HashMap<u64, Open> = HashMap::new();
+        let mut n = 0;
+        let mut come = |all: &mut HashMap<u64, Open>, i: u8, who: Option<&str>| {
+            let ok = room(all, ip(i));
+            if ok {
+                n += 1;
+                let c = closed.clone();
+                all.insert(n, Open { close: Box::new(move || _ = c.fetch_add(1, Ordering::SeqCst)), from: Some(ip(i)), who: who.map(str::to_string), peer: Weak::new(), made: Instant::now() });
+            }
+            ok
+        };
+        assert!(come(&mut all, 200, Some("remote Pad")), "paired, and at work");
+        for _ in 0..12 {
+            (1..=6).for_each(|i| _ = come(&mut all, i, None));
+        }
+        let strange = |all: &HashMap<u64, Open>| all.values().filter(|o| o.who.is_none()).count();
+        assert_eq!(strange(&all), STRANGERS, "half of the places, and no more");
+        // another device of the person, and another one behind it
+        let before = closed.load(Ordering::SeqCst);
+        assert!(come(&mut all, 201, None) && come(&mut all, 202, None));
+        assert_eq!((strange(&all), closed.load(Ordering::SeqCst)), (STRANGERS, before + 2), "whoever had most gave one");
+        for i in [200, 201, 202] {
+            assert!(all.values().any(|o| o.from == Some(ip(i))), "{i} is there");
+        }
+        // who has most waits, and one address has a dozen at most
+        let most = (1..=6).max_by_key(|i| all.values().filter(|o| o.from == Some(ip(*i))).count()).unwrap();
+        assert!(!come(&mut all, most, None));
+        let mut few: HashMap<u64, Open> = HashMap::new();
+        assert_eq!((0..20).filter(|_| come(&mut few, 9, None)).count(), OF_ADDRESS);
+    }
 }

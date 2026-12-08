@@ -3,6 +3,7 @@ mod cutting;
 #[path = "../../media/tests/common/dng.rs"]
 mod dng;
 use cutting::*;
+use pn_model::Project;
 use pn_media::{Image, ImageFormat};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -76,8 +77,6 @@ impl Desk {
     }
     fn out(&self, name: &str) -> Vec<Image> {
         let o = self.f.call("photo", json!({"op": "export", "album": "A", "folder": self.dir.join(name), "format": "png", "space": "srgb", "metadata": "none", "overwrite": true}));
-        // (it is a job of the render queue: it is taken out again, so that the project and its history are as they were)
-        self.f.undo();
         o["photos"].as_array().unwrap().iter().map(|p| pn_media::load_image(Path::new(p["path"].as_str().unwrap())).unwrap()).collect()
     }
 }
@@ -113,7 +112,9 @@ fn a_place_without_colour() {
             let l = warm.map(|v| v * 0.75);
             let d = if raw { Desk::raws(&format!("{name}-raw"), &[l, l]) } else { Desk::jpegs(&format!("{name}-jpeg"), &[l, l]) };
             d.group();
-            let state = serde_json::to_string(&*d.f.app.project()).unwrap();
+            // (but for the jobs of the exports)
+            let state = || serde_json::to_string(&Project { queue: vec![], next_id: 0, origins: Default::default(), ..(*d.f.app.project()).clone() }).unwrap();
+            let before = state();
             let was = colour(patch(&d.out("was")[0], at(3, false)));
             assert!(was > 0.08, "{name}, raw {raw}: there is a cast: {was}");
             let o = d.edit(0, json!({"white_balance": at(3, false)}));
@@ -127,7 +128,7 @@ fn a_place_without_colour() {
             }
             assert_eq!(o["white_balance"][0].get("kelvin").is_some(), raw, "{o}");
             d.f.undo();
-            assert_eq!(serde_json::to_string(&*d.f.app.project()).unwrap(), state);
+            assert_eq!(state(), before);
         }
     }
 }

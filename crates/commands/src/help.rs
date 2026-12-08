@@ -104,7 +104,7 @@ pub fn operation(tool: &str, op: &str) -> &'static str {
 pub fn page(id: &str, l: Lang) -> Result<Page> {
     let (k, n) = id.split_once(':').unwrap_or(("command", id));
     let found = match k {
-        "command" => crate::find(n).filter(|t| !crate::doors::held_tool(t.name)).map(|t| command(t, l)),
+        "command" => tools::there().find(|t| t.name == n).map(|t| command(t, l)),
         "effect" => schemas::video_fx(n).map(|s| parameters(k, s, l)),
         "sound" => schemas::audio_fx(n).map(|s| parameters(k, s, l)),
         "transition" => schemas::transition(n).map(|s| parameters(k, s, l)),

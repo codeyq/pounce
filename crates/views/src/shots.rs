@@ -116,6 +116,8 @@ pub struct Shots {
     pics: HashMap<Id, (u64, Tex)>,
     /// The clip that was brought into view last.
     shown: Id,
+    /// One that is brought into view next, whatever is current (a lesson asks for it).
+    pub sought: Option<Id>,
     /// The press in progress is on the cell that was the selection before it.
     on_current: bool,
     /// The state of an album that the cells were made for.
@@ -173,7 +175,8 @@ impl Shots {
         self.list = Some(((q.clone(), Filter::All, Order::Record, Some(p.clone())), shots, total));
         self.album = Some((p.clone(), q.id, v.clone()))
     }
-    fn filter_menu(&self, p: &Project, q: &Sequence, filter: &Filter, order: Order) -> Menu {
+    /// (It goes through all clips: made while it is open.)
+    fn filter_menu(p: &Project, q: &Sequence, filter: &Filter, order: Order) -> Menu {
         let item = |m: Menu, id: &str, key: &'static str, f: Filter| m.item(id, tr(key).text).checked(*filter == f);
         let mut m = item(Menu::new(), "all", "shots.all", Filter::All);
         m = item(m, "ungraded", "shots.ungraded", Filter::Ungraded);
@@ -243,20 +246,25 @@ impl Shots {
             return photo_grid::strip(self, ui, s, &q, area);
         }
         self.album = None;
+        if s.page == crate::session::Page::Photo {
+            Panel::new("shots", tr("menu.photos")).show(ui, area, |_| {});
+            return;
+        }
         let order = order(ui);
         if let Some(q) = &seq {
             self.update(&s.f.p, q, &s.strip, order);
         }
         let (n, total) = self.list.as_ref().map_or((0, 0), |l| (l.1.len(), l.2));
         let text = if n == total { total.to_string() } else { format!("{n}/{total}") };
-        let menu = seq.as_ref().map(|q| self.filter_menu(&s.f.p, q, &s.strip, order)).unwrap_or_default();
+        let (p, q, filter) = (s.f.p.clone(), seq.clone(), s.strip.clone());
+        let menu = move || q.map(|q| Shots::filter_menu(&p, &q, &filter, order)).unwrap_or_default();
         let on = s.strip != Filter::All || order != Order::Record;
         let chosen: RefCell<Option<String>> = RefCell::default();
         let wide = area.w >= 100.0;
         Panel::new("shots", tr("panel.shots"))
             .tools(|ui| {
                 let b = IconButton::new("filter", tr("shots.filter")).on(on).show(ui);
-                if let Some(c) = ui.menu_button(&b, move || menu) {
+                if let Some(c) = ui.menu_button(&b, menu) {
                     *chosen.borrow_mut() = Some(c);
                 }
                 if wide {
@@ -315,8 +323,9 @@ impl Shots {
         let (tw, th, row) = if across { beside(body, shape) } else { measure(body, shots.len(), shape) };
         let mut sel = s.sel.clone();
         // a look was pressed: it is for the photos that are chosen, and they are seen to be
-        if !s.photos_before().is_empty() {
-            sel.set(s.photos_before().iter().map(|c| Obj::Clip(*c)));
+        let before = s.photos_before();
+        if !before.is_empty() {
+            sel.set(before.iter().map(|c| Obj::Clip(*c)));
             (sel.lead, sel.anchor) = (None, sel.iter().next().cloned())
         }
         let find = |o: &Obj| keys.iter().position(|k| k == o);
@@ -337,7 +346,7 @@ impl Shots {
         let mut items = Items::begin(ui, "items", body, &mut sel, &range, ItemsOpts { scroll, verbs: own, nav, ..Default::default() });
         // the current clip stays in view
         let lead = s.target_clip().map_or(0, |c| c.id);
-        let reveal = (lead != self.shown && lead != 0).then(|| find(&Obj::Clip(lead))).flatten();
+        let reveal = self.sought.take().and_then(|c| find(&Obj::Clip(c))).or_else(|| (lead != self.shown && lead != 0).then(|| find(&Obj::Clip(lead))).flatten());
         if reveal.is_some() || lead == 0 {
             self.shown = lead;
         }

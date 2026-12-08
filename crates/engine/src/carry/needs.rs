@@ -24,6 +24,15 @@ impl MediaUse {
         let v = self.ranges.iter().map(|(a, b)| ((*a - handle).max(Time::ZERO), (*b + handle).min(end))).filter(|(a, b)| a < b).collect();
         join(v)
     }
+    /// With what something else uses of it.
+    pub fn also(&mut self, o: &MediaUse) {
+        self.clips += o.clips;
+        self.timelines.extend(&o.timelines);
+        for (a, b) in [(&mut self.ranges, &o.ranges), (&mut self.shown, &o.shown)] {
+            a.extend(b);
+            *a = join(std::mem::take(a))
+        }
+    }
     pub fn total(&self) -> Time {
         Time(self.ranges.iter().map(|(a, b)| (*b - *a).0).sum())
     }
@@ -196,7 +205,7 @@ fn add(out: &mut BTreeMap<Id, MediaUse>, p: &Project, timeline: Id, c: &Clip, be
         add(out, p, timeline, o, before, after);
     }
 }
-/// Files a media item consists of: one, all pictures of a sequence, or all pieces of a recording (and sound beside it).
+/// Files a media item consists of: one, all pictures of a sequence, all pieces of a recording (and sound beside it), an animation and the pictures that it shows.
 pub fn files_of(m: &MediaItem) -> Vec<PathBuf> {
     let p = PathBuf::from(&m.path);
     if m.info.container == "image_sequence" {
@@ -206,20 +215,172 @@ pub fn files_of(m: &MediaItem) -> Vec<PathBuf> {
     }
     let mut v = vec![p.clone()];
     v.extend(pn_media::others(&p));
+    v.extend(pn_media::pictures_beside(&p).0);
     v
 }
-/// The same files with their names in a folder of their own. Cards that know their pieces by folders (AVCHD, P2) keep these.
-pub fn layout(m: &MediaItem) -> Vec<(PathBuf, PathBuf)> {
-    let v = files_of(m);
-    let dir = Path::new(&m.path).parent().unwrap_or(Path::new("/")).to_path_buf();
-    let by_folder = v.len() > 1 && dir.file_name().and_then(|d| d.to_str()).is_some_and(|d| ["STREAM", "VIDEO"].contains(&d.to_ascii_uppercase().as_str()));
-    let root = if by_folder { dir.parent().unwrap_or(&dir).to_path_buf() } else { dir };
-    v.into_iter()
-        .map(|f| {
-            let rel = f.strip_prefix(&root).map(Path::to_path_buf).unwrap_or_else(|_| PathBuf::from(f.file_name().unwrap_or_default()));
-            (f, rel)
-        })
-        .collect()
+/// What a card has of a recording in another folder than its picture (P2: CONTENTS/VIDEO/0001AB.MXF and CONTENTS/CLIP/0001AB.XML; `pn_demux::vendor` reads it there).
+fn described(p: &Path) -> Option<PathBuf> {
+    let dir = p.parent().filter(|d| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("VIDEO")))?;
+    Some(dir.parent()?.join("CLIP").join(format!("{}.XML", file_stem(&p.to_string_lossy())))).filter(|f| f.is_file())
+}
+/// All files of one recording of the pool: whoever takes it to another place takes these.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Recording {
+    /// The folder that all of its own lie in, or below.
+    pub root: PathBuf,
+    /// Its own, each with its name below that.
+    pub files: Vec<(PathBuf, PathBuf)>,
+    /// They are read together by their names, and by how they lie: in another place they have a folder of their own, in which each is called as it is.
+    pub together: bool,
+    /// What cameras wrote beside each of them, the same.
+    pub beside: Vec<(PathBuf, PathBuf)>,
+    /// What of it is not there, and what lies beside it and could not be looked at: each in words.
+    pub missed: Vec<String>,
+}
+/// `sidecars`: with what cameras wrote beside its files. The small copy of it that the film names goes by itself.
+pub fn recording(m: &MediaItem, sidecars: bool) -> Recording {
+    recording_in(&mut Default::default(), m, sidecars)
+}
+/// The same, of many of them.
+pub fn recording_in(known: &mut crate::files::Beside, m: &MediaItem, sidecars: bool) -> Recording {
+    let (main, sequence) = (Path::new(&m.path), m.info.container == "image_sequence");
+    let mut files = files_of(m);
+    let dir = main.parent().unwrap_or(Path::new("/")).to_path_buf();
+    // the files that it was read of when it was imported (`pn_demux::spans`): where the first is gone, nothing else leads to them
+    let mut missed = vec![];
+    let was = ["segments", "sound_files"].into_iter().filter_map(|k| m.imported().meta.get(k)).flat_map(|v| v.split(", ")).filter(|n| !n.is_empty() && *n == file_name(n));
+    for n in was {
+        if files.iter().any(|f| f.file_name().is_some_and(|x| x == n)) {
+            continue;
+        }
+        match [dir.join(n), dir.with_file_name("AUDIO").join(n)].into_iter().find(|f| f.is_file()) {
+            Some(f) => files.push(f),
+            None => missed.push(format!("{n} is a part of the recording, and is not there")),
+        }
+    }
+    let mut r = Recording { missed, together: sequence || files.len() > 1, ..Default::default() };
+    // cards that know their pieces by folders (AVCHD, P2) keep these
+    let card = dir.file_name().and_then(|d| d.to_str()).is_some_and(|d| ["STREAM", "VIDEO"].contains(&d.to_ascii_uppercase().as_str()));
+    let more = described(main).filter(|_| sidecars && !sequence);
+    r.together |= more.is_some();
+    r.root = if card && r.together && !sequence { dir.parent().unwrap_or(&dir).to_path_buf() } else { dir };
+    let below = |f: &Path| f.strip_prefix(&r.root).map(Path::to_path_buf).unwrap_or_else(|_| PathBuf::from(f.file_name().unwrap_or_default()));
+    r.files = files.into_iter().map(|f| (below(&f), f)).map(|(rel, f)| (f, rel)).collect();
+    r.beside.extend(more.map(|f| (below(&f), f)).map(|(rel, f)| (f, rel)));
+    r.missed.extend(pn_media::pictures_beside(main).1.into_iter().map(|n| format!("{n} is a picture that the animation shows, and is not there")));
+    // (a sequence has thousands of pictures, and nothing beside them)
+    for (f, rel) in r.files.iter().filter(|_| sidecars && !sequence) {
+        // (of one that is not there that is said, and that is all)
+        if !f.exists() {
+            continue;
+        }
+        let (side, missed) = crate::files::companions_in(known, f);
+        r.missed.extend(missed.into_iter().map(|x| x.1));
+        for s in side {
+            let known = s == Path::new(&m.proxy_path) || r.files.iter().chain(&r.beside).any(|x| x.0 == s);
+            if let Some(n) = s.file_name().filter(|_| !known) {
+                let rel = rel.with_file_name(n);
+                r.beside.push((s, rel))
+            }
+        }
+    }
+    r
+}
+/// The same of what a film names besides its pool (`places`): the file, with whatever is read because it is (the parts of a model, the tables of a configuration, every picture of a run). Nothing of what is
+/// only written there, or looked for.
+pub fn behind(k: Place, s: &str) -> Recording {
+    let at = Path::new(s);
+    let one = |f: &Path| vec![(f.to_path_buf(), PathBuf::from(f.file_name().unwrap_or_default()))];
+    let beside: Vec<PathBuf> = match k {
+        Place::Media | Place::Proxy | Place::Package | Place::LutFolder | Place::Render | Place::Written => return Recording::default(),
+        Place::Lut | Place::Picture | Place::Response | Place::Data => return Recording { root: at.parent().map(PathBuf::from).unwrap_or_default(), files: one(at), ..Default::default() },
+        Place::Model => pn_render::three::assets::load(at).map(|l| l.asset.files()).unwrap_or_default(),
+        Place::Config => pn_color::ocio::Config::open(s).map(|c| c.files()).unwrap_or_default().into_iter().filter(|f| f != at).collect(),
+        Place::Deep => pn_model::places::frames(s),
+    };
+    let root = at.parent().and_then(|p| p.canonicalize().ok()).unwrap_or_default();
+    let mut r = Recording { root, together: true, ..Default::default() };
+    // (a run of pictures is called by its pattern)
+    if k != Place::Deep || !s.contains('#') {
+        r.files = one(at)
+    }
+    for f in beside {
+        let sub = f.parent().and_then(|p| p.canonicalize().ok()).and_then(|p| p.strip_prefix(&r.root).ok().map(PathBuf::from)).unwrap_or_default();
+        let rel = sub.join(f.file_name().unwrap_or_default());
+        r.files.push((f, rel))
+    }
+    r
+}
+/// Every file that a film has a use for: its recordings with what lies beside them, their small copies, whatever else it names (`behind`); and what a named state of it has that it has not itself any more.
+/// Whoever takes a file away asks here first.
+pub fn all_files(p: &Project) -> BTreeSet<PathBuf> {
+    let mut out = BTreeSet::new();
+    let mut known = crate::files::Beside::default();
+    let mut take = |out: &mut BTreeSet<PathBuf>, p: &Project, of: &dyn Fn(&MediaItem) -> bool| {
+        for m in p.media.values().filter(|m| of(m)) {
+            let r = recording_in(&mut known, m, true);
+            out.extend(r.files.into_iter().chain(r.beside).map(|f| f.0));
+            if places::is_file_name(&m.proxy_path) {
+                out.insert(m.proxy_path.clone().into());
+            }
+        }
+        for (k, s) in list(p).into_keys() {
+            out.extend(behind(k, &s).files.into_iter().map(|f| f.0))
+        }
+    };
+    take(&mut out, p, &|_| true);
+    // (a recording that the film has is found for its states where the film has it: `named::film`)
+    for f in named::films(p).into_iter().flatten() {
+        take(&mut out, &f, &|m| !p.media.get(&m.id).is_some_and(|o| o.imported().fingerprint == m.imported().fingerprint))
+    }
+    out
+}
+/// Recordings in whose pictures something was measured that the film shows: outlines that were followed (masks), how the camera shook. It lies in the cache of this Mac (`package::CACHES`).
+pub fn measured(p: &Project) -> [BTreeSet<Id>; 2] {
+    let [mut masks, mut steady] = [BTreeSet::new(), BTreeSet::new()];
+    let clips = p.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).chain(p.media.values().flat_map(|m| m.original.iter().chain(&m.photo)));
+    for c in clips {
+        if c.grade.iter().chain(&c.versions).any(|g| g.nodes.iter().any(|n| n.windows.iter().any(|w| w.outline.is_some()))) {
+            masks.insert(c.media);
+        }
+        steady.extend(c.stabilization.as_ref().map(|_| c.media));
+        steady.extend(c.takes.iter().filter(|t| t.stabilization.is_some()).map(|t| t.media))
+    }
+    for m in p.media.values().filter(|m| m.grades.iter().any(|g| g.nodes.iter().any(|n| n.windows.iter().any(|w| w.outline.is_some())))) {
+        masks.insert(m.id);
+    }
+    [masks, steady]
+}
+/// What a film draws or plays with that is installed on each Mac and goes along with no film: plug-ins of other makers and of Pounce's kind, networks that somebody gave. By their names, with
+/// what each is.
+pub fn installed(p: &Project) -> Vec<(String, &'static str)> {
+    fn kinds(v: &serde_json::Value, out: &mut BTreeSet<String>) {
+        use serde_json::Value::*;
+        match v {
+            Object(o) => o.iter().for_each(|(k, v)| match v {
+                String(s) if matches!(k.as_str(), "kind" | "fx" | "type" | "generator") => {
+                    let s = s.trim_start_matches("fx.").trim_start_matches("gen.");
+                    if [plugins::AU, plugins::OFX, plugins::VST3, plug::PLUG].iter().any(|h| s.starts_with(h)) {
+                        out.insert(s.into());
+                    }
+                }
+                v => kinds(v, out),
+            }),
+            Array(a) => a.iter().for_each(|v| kinds(v, out)),
+            _ => {}
+        }
+    }
+    let mut found = BTreeSet::new();
+    // (found in what the film says, as `along::keys`: no place can be forgotten)
+    if let Ok(v) = serde_json::to_value(Project { snapshots: vec![], ui: serde_json::Value::Null, ..p.clone() }) {
+        kinds(&v, &mut found)
+    }
+    let name = |k: &str| match k {
+        k if plugins::hosted(k) => pn_audio::au::known(k).map(|x| x.component.name.clone()),
+        k => plug::find(k).map(|x| x.package.manifest.id.clone()),
+    };
+    let plug_ins = found.iter().map(|k| (name(k).filter(|n| !n.is_empty()).unwrap_or_else(|| k.clone()), "a plug-in"));
+    plug_ins.chain(p.networks.values().map(|n| (n.name.clone(), "a network"))).collect()
 }
 #[derive(Clone, Debug, Default)]
 pub struct Needs {

@@ -18,6 +18,8 @@ pub enum Drt {
     Aces2,
     /// The brightness and the colourfulness of `Pounce`, with the hue of the light.
     Hue,
+    /// `Pounce`, but colourful light keeps its hue and more of its colour. What new projects begin with.
+    Pounce2,
 }
 impl Drt {
     pub fn parse(s: &str) -> Drt {
@@ -27,6 +29,7 @@ impl Drt {
             "aces" => Drt::Aces,
             "aces2" => Drt::Aces2,
             "hue" => Drt::Hue,
+            "pounce2" => Drt::Pounce2,
             _ => Drt::Pounce,
         }
     }
@@ -263,6 +266,8 @@ pub struct DrtParams {
     pub out: ColorSpace,
     /// A rendering that gives every colour the hue of its light back.
     pub hue: Option<HueOf>,
+    /// One that does so with colourful light alone.
+    pub vivid: Option<Vivid>,
     /// Against that of the look.
     pub contrast: f64,
     /// ACES 2.0: `to_display` goes to AP1.
@@ -346,6 +351,62 @@ impl HueOf {
         at(x * lo).map(|p| (p * cube).clamp(0.0, 1.0))
     }
 }
+/// What `Pounce2` does with colourful light: the picture has its hue (OKLab, as in `HueOf`) and goes to white later. What is brighter than white paper has more and more of
+/// the hue that `Pounce` gives it. Light that is not colourful is as in `Pounce`, to the bit: greys, skin, most of a sky.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Vivid {
+    /// Linear node RGB -> linear RGB of the display -> cones.
+    pub light: Mat3,
+    pub shown: Mat3,
+}
+/// Colourful is light by its chroma per lightness: not at all up to the first (skin has 0.05 to 0.12), wholly from the second on (the orange of a chart has 0.22).
+pub const VIVID: [f64; 2] = [0.12, 0.22];
+/// From this light of the display on (1: its peak; white paper is there) the hue comes nearer to that of `Pounce`, which it has at the peak.
+pub const VIVID_NEAR: f64 = 0.5;
+/// How much more the power of its way to white is then.
+pub const VIVID_LATER: f64 = 3.0;
+/// A channel has at least about half of this share of the brightest one: what the display cannot show has the hue of what it shows instead.
+pub const VIVID_FLOOR: f64 = 0.01;
+/// From this share of the way from grey to what the display can show on, colours come nearer to it without reaching it.
+pub const VIVID_KNEE: f64 = 0.9;
+fn smooth(x: f64) -> f64 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+impl Vivid {
+    fn new(from: Gamut, out: Gamut) -> Vivid {
+        Vivid { light: from.to(out), shown: HueOf::new(out, out).shown }
+    }
+    /// The hue of light (a direction) and how colourful it is, 0 to 1.
+    fn of(&self, light: [f64; 3]) -> ([f64; 2], f64) {
+        let d = self.light.apply(light);
+        let top = d[0].max(d[1]).max(d[2]);
+        if top <= 0.0 {
+            return ([0.0; 2], 0.0);
+        }
+        let floor = |x: f64| 0.5 * (x + (x * x + VIVID_FLOOR * VIVID_FLOOR).sqrt());
+        let [l, a, b] = OPPONENTS.apply(self.shown.apply(d.map(|x| floor(x / top))).map(f64::cbrt));
+        let c = a.hypot(b);
+        let x = (c / l - VIVID[0]) / (VIVID[1] - VIVID[0]);
+        if x > 0.0 { ([a / c, b / c], smooth(x)) } else { ([0.0; 2], 0.0) }
+    }
+    /// `o` (display linear 0..1) with the lightness and the chroma that it has, turned to `hue` by `share`; what is then outside of the display goes towards grey.
+    fn turned(&self, o: [f64; 3], hue: [f64; 2], share: f64) -> [f64; 3] {
+        let [l, a, b] = OPPONENTS.apply(self.shown.apply(o).map(f64::cbrt));
+        let c = a.hypot(b);
+        if l <= 1e-6 || c <= 1e-6 * l {
+            return o;
+        }
+        let (x, y) = (a / c + (hue[0] - a / c) * share, b / c + (hue[1] - b / c) * share);
+        let s = c / l / x.hypot(y).max(1e-6);
+        let p = self.shown.inverse().apply(std::array::from_fn(|i| (1.0 + s * (ROOTS[0][i] * x + ROOTS[1][i] * y)).powi(3)));
+        let (grey, room) = (l * l * l, (1.0 / (l * l * l) - 1.0).max(1e-6));
+        let far = p.iter().fold(0.0f64, |m, p| m.max(1.0 - p));
+        let k = if far > VIVID_KNEE { (1.0 - (1.0 - VIVID_KNEE) * (-(far - VIVID_KNEE) / (1.0 - VIVID_KNEE)).exp()) / far } else { 1.0 };
+        let k = k.min(1.0 / p.iter().fold(1.0f64, |m, p| m.max((p - 1.0) / room)));
+        p.map(|p| (grey * (1.0 + (p - 1.0) * k)).clamp(0.0, 1.0))
+    }
+}
 /// Smooth distance compression exponent.
 pub const RGC_POWER: f64 = 1.2;
 fn compress(d: f64, thr: f64, scale: f64) -> f64 {
@@ -392,10 +453,11 @@ impl DrtParams {
         let green = ch.blue.0 * (d - compress(d, ch.threshold, rgc_scale[0]));
         let ts = Tonescale::with(peak, ch.contrast, ch.mid_nits);
         let hue = (drt == Drt::Hue).then(|| HueOf::new(from, out.gamut));
+        let vivid = (drt == Drt::Pounce2).then(|| Vivid::new(from, out.gamut));
         let aces = (drt == Drt::Aces2).then(|| Aces2::of(peak, out.gamut));
         let to_display = if aces.is_some() { from.to(Gamut::Ap1) } else { to_display };
         let scale = if hdr { HDR_WHITE_NITS } else { 100.0 };
-        let p = DrtParams { drt, to_display, rgc_scale, ch, green, ts, peak, scale, out, hue, contrast: 1.0, aces, above: None };
+        let p = DrtParams { drt, to_display, rgc_scale, ch, green, ts, peak, scale, out, hue, vivid, contrast: 1.0, aces, above: None };
         p.white(HDR_WHITE_NITS)
     }
     /// Colours stay in `limit`, which the gamut of the output holds (ACES 2.0 alone: its output transforms are made for one).
@@ -460,8 +522,11 @@ impl DrtParams {
         let blue = (n[2] - n[0].max(n[1])).clamp(0.0, 1.0).powi(3);
         n[1] += self.green * blue;
         let t = (self.ts.plain(a) / self.peak).min(1.0);
-        let w = t.powf(ch.white_power);
-        let w = [w, w + ch.blue.1 * blue * (t * t.sqrt() - w), w];
+        let (hue, vivid) = self.vivid.map_or(([0.0; 2], 0.0), |x| x.of(v));
+        let w = t.powf(ch.white_power + VIVID_LATER * vivid);
+        // (of `t³` that is `t √t`, to the bit)
+        let soon = if vivid > 0.0 { w.sqrt() } else { t * t.sqrt() };
+        let w = [w, w + ch.blue.1 * blue * (soon - w), w];
         let k = ch.per_channel * t / (t + ch.toe).max(1e-9);
         // a camera's shoulder is brightness alone: hue and purity are those of the light, the same for every camera
         let top = (self.ts.fwd(a) / self.peak).min(1.0);
@@ -478,9 +543,10 @@ impl DrtParams {
             let o = (hp + (pc - hp) * k) * gain;
             (o + (top - o) * all).clamp(0.0, 1.0)
         });
-        match &self.hue {
-            Some(h) => h.kept(v, o),
-            None => o,
+        match (&self.hue, &self.vivid) {
+            (Some(h), _) => h.kept(v, o),
+            (_, Some(x)) if vivid > 0.0 => x.turned(o, hue, vivid * (1.0 - smooth((t - VIVID_NEAR) / (1.0 - VIVID_NEAR)))),
+            _ => o,
         }
     }
     /// linear node RGB -> light of the display.
@@ -681,7 +747,7 @@ mod tests {
     #[test]
     fn neutral_and_monotone() {
         for (o, pk) in [("rec709", 100.0), ("pq", 1000.0), ("hlg", 1000.0), ("display-p3", 100.0)] {
-            for d in [Drt::Pounce, Drt::Filmic, Drt::Aces] {
+            for d in [Drt::Pounce, Drt::Pounce2, Drt::Filmic, Drt::Aces] {
                 let p = DrtParams::new(d, Gamut::DavinciWide, space(o), pk);
                 let mut last = -1.0;
                 for i in 0..200 {
@@ -875,8 +941,8 @@ mod tests {
     /// Every colour stays within the codes of the display, also where HLG has less room than PQ (bright saturated light).
     #[test]
     fn nothing_leaves_the_display() {
-        for d in [Drt::Pounce, Drt::Filmic, Drt::Aces] {
-            for (out, peak) in [("rec709", 100.0), ("display-p3", 100.0), ("pq", 400.0), ("pq", 4000.0), ("hlg", 1000.0), ("hlg", 400.0)] {
+        for d in [Drt::Pounce, Drt::Pounce2, Drt::Filmic, Drt::Aces] {
+            for (out, peak) in [("rec709", 100.0), ("display-p3", 100.0), ("dcdm", 100.0), ("pq", 400.0), ("pq", 4000.0), ("hlg", 1000.0), ("hlg", 400.0)] {
                 let p = DrtParams::new(d, Gamut::DavinciWide, space(out), peak);
                 for i in 0..4096 {
                     let c = [i & 15, i >> 4 & 15, i >> 8].map(|k| if k == 0 { -0.1 } else { 0.001 * 2f64.powf(k as f64) });
@@ -897,14 +963,16 @@ mod tests {
     }
     #[test]
     fn bright_saturated_goes_toward_white() {
-        let p = DrtParams::new(Drt::Pounce, Gamut::Rec2020, space("rec709"), 100.0);
         let sat = |v: [f64; 3]| {
             let (a, b) = (v[0].max(v[1]).max(v[2]), v[0].min(v[1]).min(v[2]));
             (a - b) / a
         };
-        for c in [[1.0, 0.05, 0.05], [0.05, 1.0, 0.05], [0.05, 0.05, 1.0], [1.0, 0.6, 0.05]] {
-            let (a, b) = (p.apply(c.map(|x| x * 0.5)), p.apply(c.map(|x| x * 60.0)));
-            assert!(sat(b) < sat(a) * 0.9, "{c:?} {a:?} {b:?}");
+        for d in [Drt::Pounce, Drt::Pounce2] {
+            let p = DrtParams::new(d, Gamut::Rec2020, space("rec709"), 100.0);
+            for c in [[1.0, 0.05, 0.05], [0.05, 1.0, 0.05], [0.05, 0.05, 1.0], [1.0, 0.6, 0.05]] {
+                let (a, b) = (p.apply(c.map(|x| x * 0.5)), p.apply(c.map(|x| x * 60.0)));
+                assert!(sat(b) < sat(a) * 0.9, "{d:?} {c:?} {a:?} {b:?}");
+            }
         }
     }
 }

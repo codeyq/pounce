@@ -19,6 +19,9 @@ struct Book {
     /// Which device of another machine was behind a name when it last did something here.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     devices: BTreeMap<String, String>,
+    /// Pictures of films that agents made something of, which were saved: how long the file is and its mark (`glimpse`), the agents' names and when.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pictures: BTreeMap<String, (Vec<String>, u64)>,
 }
 fn file() -> PathBuf {
     support_dir().join("Makers.json")
@@ -49,6 +52,10 @@ fn change(f: impl FnOnce(&mut Book) -> bool) -> Result<()> {
             let Some(k) = b.texts.iter().filter(|x| self::own(&x.1.0) == own).min_by_key(|x| x.1.1).map(|x| x.0.clone()) else { break };
             b.texts.remove(&k);
         }
+    }
+    while b.pictures.len() > MOST {
+        let Some(k) = b.pictures.iter().min_by_key(|x| x.1.1).map(|x| x.0.clone()) else { break };
+        b.pictures.remove(&k);
     }
     std::fs::create_dir_all(support_dir())?;
     write_atomic(&file(), &serde_json::to_vec_pretty(&b)?)
@@ -170,11 +177,16 @@ pub const LIBRARY: &[(&str, &str)] = &[
     ("Programs", "by: who wrote a program of a custom node (pn_engine::code)"),
     ("Makers.json", "the book itself"),
     ("Voices.json", "by: what the person said about voices of real people, which nobody else writes; what speaks is noted where it speaks"),
+    ("Providers", "by: programs that the person has put on this Mac and allowed, which nobody else does; what one of them makes says who made it"),
+    ("Providers.json", "by: what the person has allowed of them, and what was spent for whom"),
+    ("Provider runs", "no film: what a provider is given and gives while it runs; what comes of it says who made it"),
+    (".Providers.lock", "no film: held while Providers.json is written"),
     // what reaches no film, of the person's own
     ("Keywords.json", "no film: words that media are found by"),
     ("Settings Presets", "no film: settings of the application"),
     ("settings.json", "no film: settings of the application"),
     ("SharedBins.json", "no film: places of media shared between projects; what is used of them is the media's"),
+    ("Calibrations", "no film: what the displays of this Mac do, as they were measured (the LUT of one is for a display, in LUTs)"),
     ("Speakers.json", "no film: names of speakers that transcripts know"),
     ("sounds.json", "no film: sounds of the library that the person heard"),
     ("Folders.json", "no film: folders that agents may reach"),
@@ -188,8 +200,12 @@ pub const LIBRARY: &[(&str, &str)] = &[
     ("Assistant", "no film: the assistant of the window: what the person agreed to, its conversations by name"),
     ("mcp-token", "no film: the key of the connection of agents"),
     ("Remote", "no film: devices that are paired"),
+    ("Along.json", "no film: files that the person lets go along with films, and those that somebody chose for one"),
+    ("Capture Cards", "no film: plug-ins for the inputs of video cards: what comes through them is recorded by the person"),
+    ("Video Outputs", "no film: plug-ins for the outputs of video cards: they show it"),
     ("Networks", "no film: networks installed on this Mac; what one makes is noted by the network (by_network)"),
     ("Panels", "no film: panels of others"),
+    ("Agreed panels.json", "no film: what the person has agreed to for each of them"),
     ("Graphics", "no film: HTML graphics installed; a template of them is used by name and its fields are the clip's"),
     ("Proofs", "no film: LUTs made for proofs on this Mac"),
     // what is of projects, not of the library
@@ -201,6 +217,7 @@ pub const LIBRARY: &[(&str, &str)] = &[
     ("Stills", "of projects: stills of projects without a file"),
     ("stills", "of projects: stills"),
     ("Sound", "of projects: recordings of projects without a file"),
+    ("Tethered", "of projects: photographs of a camera that could not be written into their folder yet"),
     ("Renders", "of projects: renders"),
     ("Handoffs", "of projects: hand-offs"),
     ("Posters", "of projects: their pictures in lists"),
@@ -243,9 +260,16 @@ pub(crate) fn library_used(store: &str, text: &[u8]) {
         pn_model::by_ai::made_with(&agents)
     }
 }
+/// The person has kept this thing of the library, and nobody else.
+pub(crate) fn library_own(store: &str, text: &[u8]) -> bool {
+    of(&at(store, &plain::mark(text))).is_some_and(|by| own(&by))
+}
 /// The agents who made a thing of the library (names without "agent:").
 pub(crate) fn library_agents(store: &str, text: &[u8]) -> Vec<String> {
-    let Some(by) = of(&at(store, &plain::mark(text))) else { return vec![] };
+    agents_by(store, &plain::mark(text))
+}
+fn agents_by(store: &str, mark: &str) -> Vec<String> {
+    let Some(by) = of(&at(store, mark)) else { return vec![] };
     by.strip_prefix("agent:").map(|w| activity::each(w).filter(|n| !n.starts_with(doors::IMPORTED)).map(str::to_string).collect()).unwrap_or_default()
 }
 /// A thing of the library that is one entry of a file of several (a preset of a list), by what it holds: its keys in their order, whatever order it was
@@ -273,16 +297,25 @@ pub(crate) fn taken_of(c: &pn_model::Clip, group: Option<&pn_model::GradeGroup>,
 pub(crate) fn agents_of(ai: &pn_model::by_ai::ByAi, kinds: &[&str]) -> Vec<String> {
     ai.iter().filter(|(_, w)| kinds.iter().any(|k| w.contains(*k))).map(|(a, _)| a.clone()).collect()
 }
-/// Files of the library that a call names (a LUT, a look, a template by its path; "lut:" and a path), and colour spaces of the library by their
-/// names: what it makes of them is also of the agents who made them (`file_used`), wherever the call names them.
-pub(crate) fn named_in(args: &Value) {
+/// Files of the library that a call names (a LUT, a look, a template by its path; "lut:" and a path), files anywhere that a look or an edit went into
+/// (`comes_back`), and colour spaces of the library by their names: what it makes of them is also of the agents who made them (`file_used`), wherever
+/// the call names them.
+pub(crate) fn named_in(tool: &str, args: &Value) {
     let root = support_dir();
     let spaces = pn_engine::spaces::library();
+    // (what lies where it writes is replaced, and nothing is taken of it)
+    let written = files::by_role(tool, args["op"].as_str().unwrap_or(""), args, &|r| matches!(r, files::Role::Write(_) | files::Role::Render));
     let mut f = |s: &str| {
         if let Some(o) = spaces.spaces.iter().find(|o| sys::same_name(&o.id, s) || o.marked() == s) {
             return file_used("Color Spaces", &pn_engine::spaces::file_of(&o.id));
         }
         let s = s.strip_prefix("lut:").unwrap_or(s);
+        if s.starts_with(['/', '~']) {
+            let at = abs_path(s);
+            if comes_back(&at) && !written.contains(&at) {
+                file_used(FILE, &at)
+            }
+        }
         let Some(rest) = s.starts_with('/').then(|| std::path::Path::new(s).strip_prefix(&root).ok()).flatten() else { return };
         let store = rest.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
         if LIBRARY.iter().any(|l| l.0 == store && l.1.starts_with("kept")) && std::path::Path::new(s).is_file() {
@@ -342,11 +375,173 @@ pub(crate) fn kept_of(app: &App, tool: &str, args: &Value) {
     }
     pn_model::by_ai::made_with(&who)
 }
+// ------------------------------------------------------------------ files that looks and edits go by
+/// Where the book keeps files that a command wrote for whoever asked for it, by what they hold, wherever they lie and whatever they are called.
+const FILE: &str = "a file";
+/// A file by which a look or an edit leaves a project and comes into another one (or the same): a LUT, a correction, a template, a macro of a composition, a timeline, captions.
+fn comes_back(f: &std::path::Path) -> bool {
+    let e = file_ext(&f.to_string_lossy());
+    let is = |x: &str| x == e;
+    pn_color::lut_text::FILES.into_iter().chain(["cdl", "cc", "ccc", "amf"]).chain(files::TEMPLATE.iter().chain(files::MACRO).copied()).any(is) || pn_interchange::FORMATS.iter().any(|x| x.import && x.exts.iter().copied().any(is))
+}
+/// A command wrote this file (`files::put`). What an agent wrote, and what is made of what an agent made (the commands say it with `by_ai::made_with`
+/// before they write: `look_of`, `film_of`), is also theirs where it comes back.
+pub(crate) fn wrote(f: &std::path::Path) {
+    if comes_back(f) && (pn_model::actor().starts_with("agent:") || !pn_model::by_ai::agents_behind().is_empty()) {
+        file_kept(FILE, f, &[])
+    }
+    let who = pn_model::by_ai::agents_behind();
+    if is_picture(f) && !who.is_empty() {
+        picture_kept(f, who)
+    }
+}
+fn is_picture(f: &std::path::Path) -> bool {
+    let e = file_ext(&f.to_string_lossy());
+    // (photos are written as AVIF too, and those that are made of others as DNG)
+    files::PICTURES.contains(&e.as_str()) || matches!(e.as_str(), "avif" | "dng")
+}
+/// What a picture is known by: how long its file is, and its ends. (Of a thousand that are brought in none is read for it whose length is not that of one that was kept.)
+fn glimpse(f: &std::path::Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const END: u64 = 64 << 10;
+    let (mut r, n) = bounded::open(f).ok()?;
+    let mut b = vec![];
+    r.by_ref().take(END).read_to_end(&mut b).ok()?;
+    r.seek(SeekFrom::Start(n.saturating_sub(END).max(END.min(n)))).ok()?;
+    r.take(END).read_to_end(&mut b).ok()?;
+    Some(format!("{n}:{}", plain::mark(&b)))
+}
+/// A picture of what these agents made was saved.
+fn picture_kept(f: &std::path::Path, mut who: Vec<String>) {
+    let Some(k) = glimpse(f) else { return };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let r = change(|b| {
+        who.extend(b.pictures.get(&k).map(|x| x.0.clone()).unwrap_or_default());
+        who.sort();
+        who.dedup();
+        b.pictures.insert(k.clone(), (who, now));
+        true
+    });
+    if let Err(e) = r {
+        logw!("makers", "{}: {e:#}", f.display())
+    }
+}
+/// The agents of whose work a medium that comes in is a picture (`by_ai::files_are_known_by`).
+pub(crate) fn of_picture(m: &pn_model::MediaItem) -> Vec<String> {
+    let (b, f) = (read(), std::path::Path::new(&m.path));
+    if b.pictures.is_empty() || !is_picture(f) {
+        return vec![];
+    }
+    let known = |n: u64| {
+        let long = format!("{n}:");
+        b.pictures.range(long.clone()..).next().is_some_and(|x| x.0.starts_with(&long))
+    };
+    let of = |f: &std::path::Path| glimpse(f).and_then(|k| b.pictures.get(&k)).map(|x| x.0.clone()).unwrap_or_default();
+    // (pictures that are numbered one after the other come in as one recording)
+    let run = match m.info.pictures() {
+        pn_model::Pictures::Run { first, frames, .. } => pn_base::numbered::Numbered::any(f).map(|n| (n, first..first + frames as i64)),
+        _ => None,
+    };
+    let Some((n, run)) = run else { return if known(m.info.file_size) { of(f) } else { vec![] } };
+    let mut who: Vec<String> = run.map(|k| n.path(k)).filter(|f| f.metadata().is_ok_and(|m| known(m.len()))).flat_map(|f| of(&f)).collect();
+    who.sort();
+    who.dedup();
+    who
+}
+/// Runs what saves frames of a timeline: they are also of the agents who made something that is seen in them.
+pub(crate) fn frames_of<R>(app: &App, q: &pn_model::Sequence, at: &[Time], f: impl FnOnce() -> R) -> R {
+    let p = app.project();
+    let mut who: Vec<String> = at.iter().flat_map(|t| pn_model::by_ai::read(&p, q, (*t, *t + q.rate.frame_dur()), &mut |_, _| {})).map(|x| x.0).collect();
+    who.sort();
+    who.dedup();
+    pn_model::by_ai::behind(&who, f)
+}
+/// Runs what writes photos of albums into a file: they are also of the agents who made something that is seen in them.
+pub(crate) fn photos_of<'a, R>(p: &pn_model::Project, list: impl IntoIterator<Item = (&'a pn_model::Sequence, &'a pn_model::Clip)>, f: impl FnOnce() -> R) -> R {
+    let mut who: Vec<String> = list.into_iter().flat_map(|(q, c)| in_photo(p, q, c)).collect();
+    who.sort();
+    who.dedup();
+    pn_model::by_ai::behind(&who, f)
+}
+/// Runs what makes a photo of others (several in one, one with less noise, one that is larger) and writes it: it is of the agent who asks for it, and of those who made one of the others. (It is made of their files: who
+/// edited one in its album has made nothing of that.)
+pub(crate) fn made_of<'a, R>(p: &pn_model::Project, photos: impl IntoIterator<Item = &'a pn_model::Clip>, f: impl FnOnce() -> R) -> R {
+    let mut who: Vec<String> = photos.into_iter().filter_map(|c| p.media.get(&c.media)).flat_map(|m| m.by_ai.keys().cloned()).collect();
+    who.extend(pn_model::actor().strip_prefix("agent:").map(String::from));
+    who.sort();
+    who.dedup();
+    pn_model::by_ai::behind(&who, f)
+}
+/// The agents who made something that is seen in a photo as its album shows it. Who put it into an album, made that or arranged it, or named the photo, has made nothing of it.
+fn in_photo(p: &pn_model::Project, q: &pn_model::Sequence, c: &pn_model::Clip) -> Vec<String> {
+    let t = tiles::middle(q, c);
+    let read = |p: &pn_model::Project, q: &pn_model::Sequence| pn_model::by_ai::read(p, q, (t, t + q.rate.frame_dur()), &mut |_, _| {}).into_iter().filter(|x| !matches!(x.1.as_str(), "speed" | "sound" | "names")).map(|x| x.0).collect::<Vec<_>>();
+    if read(p, q).is_empty() {
+        return vec![];
+    }
+    const SEEN: &[&str] = &["picture", "colour", "effects", "text"];
+    let only = |ai: &mut pn_model::by_ai::ByAi, kinds: &[&str]| ai.retain(|_, w| {
+        w.retain(|k| kinds.contains(&k.as_str()));
+        !w.is_empty()
+    });
+    let (mut p, mut q) = (p.clone(), q.clone());
+    only(&mut p.by_ai, SEEN);
+    // (an album has no size of its own, and no time: of the album as a whole its look is seen)
+    only(&mut q.by_ai, &["colour", "effects"]);
+    q.audio.clear();
+    for t in q.video.iter_mut() {
+        let t = Arc::make_mut(t);
+        only(&mut t.by_ai, SEEN);
+        t.clips.iter_mut().filter(|k| k.id == c.id).for_each(|k| only(&mut Arc::make_mut(k).by_ai, SEEN))
+    }
+    read(&p, &q)
+}
+/// The call takes the captions of these tracks: what it makes of them is also of the agents who wrote some.
+pub(crate) fn captions_of(q: &pn_model::Sequence, tracks: &[pn_base::Id]) {
+    let of = q.subs.iter().filter(|t| tracks.contains(&t.id));
+    let who = of.flat_map(|t| std::iter::once(&t.by_ai).chain(t.clips.iter().map(|c| &c.by_ai))).flat_map(|ai| ai.keys().cloned()).collect::<Vec<_>>();
+    pn_model::by_ai::made_with(&who)
+}
+/// The call takes the LUT that lies here, by its name or its path.
+pub(crate) fn lut_used(f: &std::path::Path) {
+    file_used(FILE, f);
+    if f.starts_with(support_dir().join("LUTs")) {
+        file_used("LUTs", f)
+    }
+}
+/// The call takes the look of a clip (its own, that of its group and of its recording): what it makes of it is also of the agents who made that.
+pub(crate) fn look_of(p: &pn_model::Project, c: &pn_model::Clip) {
+    let group = p.groups.iter().find(|g| c.group != 0 && g.id == c.group).map(|g| &g.by_ai);
+    let all = [Some(&c.by_ai), group, p.media.get(&c.media).map(|m| &m.by_ai)];
+    let mut who: Vec<String> = all.into_iter().flatten().flat_map(|ai| agents_of(ai, &["colour", "effects"])).collect();
+    // (and whose values it follows by expressions)
+    who.extend(pn_model::by_ai::follows(p, c).into_iter().filter(|x| matches!(x.1, "colour" | "effects")).map(|x| x.0));
+    pn_model::by_ai::made_with(&who)
+}
+/// The call takes a timeline as it is cut: what it makes of it is also of every agent who made something of it.
+pub(crate) fn film_of(p: &pn_model::Project, q: &pn_model::Sequence) {
+    let film = pn_model::by_ai::read(p, q, (Time::ZERO, q.duration()), &mut |_, _| {});
+    pn_model::by_ai::made_with(&film.into_iter().map(|x| x.0).collect::<Vec<_>>())
+}
 /// The same of a file of the library, by what it holds now.
 pub(crate) fn file_used(store: &str, f: &std::path::Path) {
-    if let Ok(b) = pn_base::bounded::read(f, 64 << 20) {
-        library_used(store, &b)
+    if let Some(m) = marked(f) {
+        pn_model::by_ai::made_with(&agents_by(store, &m))
     }
+}
+/// The mark of what a file holds. (A LUT whose strength is dragged is named by every call of the drag: it is read once, until it is another one.)
+fn marked(f: &std::path::Path) -> Option<String> {
+    static KEPT: Mutex<Vec<(PathBuf, Seen, String)>> = Mutex::new(vec![]);
+    let now = Seen::of(f)?;
+    if let Some(k) = KEPT.lock().iter().find(|k| k.0 == f && k.1 == now) {
+        return Some(k.2.clone());
+    }
+    let m = plain::mark(&pn_base::bounded::read(f, 64 << 20).ok()?);
+    let mut k = KEPT.lock();
+    k.retain(|x| x.0 != f);
+    k.truncate(31);
+    k.insert(0, (f.to_path_buf(), now, m.clone()));
+    Some(m)
 }
 pub(crate) fn file_kept(store: &str, f: &std::path::Path, of: &[String]) {
     if let Ok(b) = pn_base::bounded::read(f, 64 << 20) {

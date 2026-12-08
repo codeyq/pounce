@@ -18,6 +18,7 @@ pub mod layout;
 pub mod persist;
 pub mod pasteboard;
 pub mod platform;
+pub mod point;
 pub mod popup;
 pub mod select;
 pub mod speak;
@@ -88,6 +89,8 @@ pub(crate) struct LayerRec {
     pub win: WindowId,
     /// The grip of a splitter: handles at the edge of a panel keep their area (`Response::at_edge`).
     pub grip: bool,
+    /// The card beside what is pointed at (`Ui::card_layer`).
+    pub card: bool,
 }
 /// Everything that survives between passes.
 pub(crate) struct Mem {
@@ -200,6 +203,7 @@ pub(crate) struct Mem {
     /// Parameters that are drawn now go with the pointer.
     pub fleeting: bool,
     pub ask: control::Ask,
+    pub point: point::Point,
     /// Pass in which a popover was opened last.
     pub opened_in: u64,
     /// What was typed and taken over last, and what a command would not take.
@@ -239,6 +243,11 @@ pub(crate) struct Mem {
     pub autoscroll: bool,
     /// Rect the enclosing scroll area should show.
     pub reveal: Option<Rect>,
+    /// What is to come into view where it is told of; a row of a list by the end of the list's path.
+    pub brought: Id,
+    pub brought_row: Option<(String, usize)>,
+    /// What the row or card that is being painted is, for its node.
+    pub item_addr: Option<String>,
     /// Controls that act on the first click into an inactive window.
     pub first_click: Vec<(WindowId, Rect)>,
     /// Further windows.
@@ -331,6 +340,7 @@ impl Mem {
             asked: false,
             fleeting: false,
             ask: Default::default(),
+            point: Default::default(),
             opened_in: 0,
             taken: None,
             reopen: None,
@@ -355,6 +365,9 @@ impl Mem {
             answering: 0,
             autoscroll: false,
             reveal: None,
+            brought: Id::NONE,
+            brought_row: None,
+            item_addr: None,
             first_click: vec![],
             windows: vec![],
             moving: false,
@@ -376,6 +389,8 @@ pub struct Subject(pub String);
 pub struct Ui {
     /// What commands do, shown in their tooltips.
     pub demos: Option<fn(&str) -> Option<&'static Demo>>,
+    /// The command at the end of every menu that a right press opens; none: "".
+    pub menu_end: &'static str,
     /// Painting. Coordinates are points.
     pub draw: Painter,
     pub input: Input,
@@ -426,6 +441,8 @@ pub(crate) const OVERLAY: i32 = 1;
 pub(crate) const Z_POPUP: i32 = 100;
 pub(crate) const Z_MODAL: i32 = 1000;
 pub(crate) const Z_PALETTE: i32 = 2000;
+/// The card beside what is pointed at, while it has the keyboard.
+pub(crate) const Z_CARD: i32 = 3000;
 pub(crate) const Z_TOAST: i32 = 5000;
 pub(crate) const Z_TIP: i32 = 6000;
 pub(crate) const Z_GHOST: i32 = 5500;
@@ -436,6 +453,7 @@ impl Ui {
         cmds.register(grammar::CMDS);
         Ui {
             demos: None,
+            menu_end: "",
             draw: Painter::new(),
             input: Input::default(),
             theme: Theme::get(ThemeOpts::default()),
@@ -528,6 +546,8 @@ impl Ui {
         let n = batches.len();
         for (i, (by, mut b)) in batches.into_iter().enumerate() {
             if by == 0 {
+                self.point_events(&mut b);
+                self.point_settles(f);
                 self.hand_ends(&mut b, f)
             }
             self.done_by(by, &b, f);
@@ -544,6 +564,7 @@ impl Ui {
             self.out.repaint = true;
         }
         self.touch_waits();
+        self.point_waits();
         self.m.moving = self.out.repaint;
         self.close_windows();
     }
@@ -565,6 +586,7 @@ impl Ui {
             self.input.key = Some(input::KeyEvent { key: Key::Escape, mods: Mods::NONE, repeat: false });
         }
         self.listen();
+        self.begin_point();
         self.input.pointer = (self.input.mouse, self.input.inside);
         std::mem::swap(&mut self.m.hits, &mut self.m.hits_prev);
         std::mem::swap(&mut self.m.layers, &mut self.m.layers_prev);
@@ -622,15 +644,17 @@ impl Ui {
         self.reasons.clear();
         self.panels.clear();
         let full = rect(0.0, 0.0, self.size.x, self.size.y);
-        self.m.layers.push(LayerRec { z: 0, block: full, modal: false, popup: Id::NONE, win: WindowId::MAIN, grip: false });
+        self.m.layers.push(LayerRec { z: 0, block: full, modal: false, popup: Id::NONE, win: WindowId::MAIN, grip: false, card: false });
         self.layer_stack.push(0);
         self.regions.push(Region::new(full, Dir::Col, self.default_gap));
         self.begin_interact();
+        self.begin_card();
         self.begin_popups();
         self.begin_answers();
         self.begin_commands();
         self.point_into(WindowId::MAIN);
         f(self);
+        self.end_card();
         self.end_commands();
         self.end_cols();
         self.end_overlays();
@@ -994,7 +1018,7 @@ impl Ui {
     /// Run `f` in a new layer above lower z. `block` stops the pointer; `modal` blocks the whole window.
     pub(crate) fn layer<R>(&mut self, z: i32, block: Rect, modal: bool, popup: Id, f: impl FnOnce(&mut Ui) -> R) -> R {
         let idx = self.m.layers.len() as u16;
-        self.m.layers.push(LayerRec { z, block, modal, popup, win: self.win, grip: false });
+        self.m.layers.push(LayerRec { z, block, modal, popup, win: self.win, grip: false, card: false });
         self.layer_stack.push(idx);
         let old = self.draw.push_layer(z);
         let full = self.screen();
@@ -1090,7 +1114,7 @@ impl Ui {
     // ---------------------------------------------------------------- automation tree
     /// Report a widget. `f` fills in details and only runs when the tree is being recorded.
     pub fn node(&mut self, id: Id, key: impl IdKey, r: Rect, role: Role, label: &str, f: impl FnOnce(&mut Node)) {
-        if !self.record && !self.m.asked {
+        if !self.recording() {
             return;
         }
         let mut path = self.path.clone();
@@ -1108,6 +1132,12 @@ impl Ui {
             path.push_str(&format!("~{n}"));
         }
         let visible = r.intersect(&self.draw.clip_rect());
+        if self.m.brought == id && !id.is_none() {
+            self.m.brought = Id::NONE;
+            if visible != r && self.scrolls() {
+                self.reveal(r)
+            }
+        }
         let mut node = Node::new(id, path, role, label, r, visible);
         node.layer = self.cur_layer();
         node.win = self.win;
@@ -1122,13 +1152,34 @@ impl Ui {
         }
         self.m.nodes.push(node);
     }
+    /// What has this id in the tree comes into view, in what scrolls around it. (While the tree is recorded.)
+    pub fn bring(&mut self, id: Id) {
+        self.m.brought = id;
+        self.relayout()
+    }
+    /// The same of a row that is not built while it is out of sight: the end of the path of its list ("windows/list/rows"), and which it is.
+    pub fn bring_row(&mut self, list: &str, row: usize) {
+        self.m.brought_row = Some((list.into(), row));
+        self.relayout()
+    }
+    /// While a row or a card of a collection is painted: the address of what it stands for.
+    pub fn item_is(&mut self, addr: impl FnOnce() -> String) {
+        if self.recording() {
+            self.m.item_addr = Some(addr())
+        }
+    }
+    /// The row that is to come into view, if it is of the list that is built now.
+    pub(crate) fn brought_row(&mut self) -> Option<usize> {
+        let own = self.m.brought_row.as_ref().is_some_and(|(p, _)| self.path.ends_with(p.as_str()));
+        self.m.brought_row.take_if(|_| own).map(|x| x.1)
+    }
     /// Tree of the last pass (empty unless recording).
     pub fn tree(&self) -> &Tree {
         &self.m.tree
     }
     /// The automation tree is being recorded: build what is scrolled out of view too.
     pub fn recording(&self) -> bool {
-        self.record
+        self.record || self.m.asked || self.m.point.places || self.pointing()
     }
     /// Record the automation tree from the next pass on.
     pub fn set_recording(&mut self, on: bool) {

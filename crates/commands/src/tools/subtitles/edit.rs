@@ -599,6 +599,8 @@ pub(super) fn export(app: &App, a: &Args) -> Result<Out> {
     for (p, _) in &files {
         crate::files::allowed(app, p, a.bool("overwrite") == Some(true))?
     }
+    // (what comes back by them is also of those who wrote them)
+    crate::makers::captions_of(&seq, &ts);
     let mut out = vec![];
     for (p, (bytes, notes)) in &files {
         crate::files::put(app, a, p, bytes)?;

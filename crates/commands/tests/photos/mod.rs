@@ -81,11 +81,14 @@ impl Desk {
         let o = self.f.call("photo", json!({"op": "album", "name": "A", "ids": ids}));
         o["added"].as_array().unwrap().iter().map(|c| c["clip"].as_str().unwrap().to_string()).collect()
     }
+    /// The project, but for the jobs of what was exported, which stay when an edit is undone.
+    pub fn state(&self) -> String {
+        let p = pn_model::Project { queue: vec![], next_id: 0, origins: Default::default(), ..(*self.f.app.project()).clone() };
+        serde_json::to_string(&p).unwrap()
+    }
     /// Every photo of the album as it is exported in sRGB, and its mean light.
     pub fn out(&self, name: &str) -> Vec<(Image, f32)> {
         let o = self.f.call("photo", json!({"op": "export", "album": "A", "folder": self.dir.join(name), "format": "png", "space": "srgb", "metadata": "none"}));
-        // (it is a job of the render queue: it is taken out again, so that the project and its history are as they were)
-        self.f.undo();
         o["photos"].as_array().unwrap().iter().map(|p| {
             let i = pn_media::load_image(Path::new(p["path"].as_str().unwrap())).unwrap();
             let mean = i.px.iter().map(|p| pn_color::Transfer::Srgb.decode(p[1] as f64)).sum::<f64>() / i.px.len() as f64;

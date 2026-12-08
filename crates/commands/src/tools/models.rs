@@ -4,15 +4,31 @@ use pn_vision::nets::{self, For, Given, Package};
 
 /// What files of packages are called.
 pub const ENDING: &str = nets::ENDING;
+/// The networks; and what is made by providers, as long as this version has them (`doors::HELD`).
+const NETWORKS: &str = "Networks on this Mac, and which the project uses. op=list: those that come with Pounce and those that people gave: what each is for, whose it is, size, SHA-256, licence, whether it runs on this Mac and is used, and those that the project asks for and that are not here ; check(id?) reads the numbers again and says whether they are what they were, with the text of the licence ; install(path, overwrite?) puts a package (.pouncenet, one file; how one is made: write), or a Core ML model that makes a picture of a picture (.mlmodel: a style for the effect style_transfer), into the library: one that was changed, has no licence or is for something else is refused; another one of its id stays, with overwrite=true it is kept aside ; use(id) the project uses it, undoable (that of Pounce: its id) ; remove(id) keeps a package aside, Pounce's own stands in for it ; write(id, path) one as a package, for another Mac. Nothing is downloaded: there is no place that networks are loaded from.";
+const WITH_PROVIDERS: &str = "Networks on this Mac, and which the project uses. op=list: those that come with Pounce and those that people gave: what each is for, whose it is, size, SHA-256, licence, whether it runs on this Mac and is used, and those that the project asks for and that are not here ; check(id?) reads the numbers again and says whether they are what they were, with the text of the licence ; install(path, overwrite?) puts a package (.pouncenet, one file; how one is made: write), or a Core ML model that makes a picture of a picture (.mlmodel: a style for the effect style_transfer), into the library: one that was changed, has no licence or is for something else is refused; another one of its id stays, with overwrite=true it is kept aside ; use(id) the project uses it, undoable (that of Pounce: its id) ; remove(id) keeps a package aside, Pounce's own stands in for it ; write(id, path) one as a package, for another Mac. Nothing is downloaded: there is no place that networks are loaded from. Pictures, films, music and sounds from words, and more of a clip than was recorded, are made by providers: programs that the person has put on this Mac and allowed, with their own key and at their cost; Pounce has none of its own. providers(id?) which there are, what each makes, for how much, what it sends where ; generate(kind: extend|image|video|music|sfx, prompt, provider?, dur?, size?, seed?, at?, track?: onto the timeline, else into the bin Generated; kind=extend: clip, edge=tail|head, dur: frames or room tone beyond its recording, as handles, prompt may be left out; cost: as dry_run=true told it, or nothing is made): the person is asked, with what it costs and what leaves this Mac. Every clip of it says who made it. provider_add(path: a folder with provider.json), provider_allow(id, hash, per_day?: what it may spend in a day without asking), provider_key(id, key), provider_remove(id): only the person at this Mac, never an agent.";
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![D {
-        name: "model", title: "Networks", zh: "模型管理", core: false, ro: false, destr: false, idem: false, ops: &["list", "check", "install", "use", "remove", "write"],
-        desc: "Networks on this Mac, and which the project uses. op=list: those that come with Pounce and those that people gave: what each is for, whose it is, size, SHA-256, licence, whether it runs on this Mac and is used, and those that the project asks for and that are not here ; check(id?) reads the numbers again and says whether they are what they were, with the text of the licence ; install(path, overwrite?) puts a package (.pouncenet, one file; how one is made: write) into the library: one that was changed, has no licence or is for something else is refused; another one of its id stays, with overwrite=true it is kept aside ; use(id) the project uses it, undoable (that of Pounce: its id) ; remove(id) keeps a package aside, Pounce's own stands in for it ; write(id, path) one as a package, for another Mac. Nothing is downloaded: there is no place that networks are loaded from.",
-        schema: || obj(json!({"id": st("Id of a network (op=list)."), "path": st("Package to install, or to write."), "overwrite": boolean("Replace an existing file.")})),
+        name: "model", title: "Networks", zh: "模型管理", core: false, ro: false, destr: false, idem: false, ops: &["list", "check", "install", "use", "remove", "write", "providers", "provider_add", "provider_allow", "provider_key", "provider_remove", "generate"],
+        desc: WITH_PROVIDERS,
+        schema: || obj(json!({"id": st("Id of a network (op=list) or of a provider."), "path": st("Package to install, or to write; provider_add: the folder."), "overwrite": boolean("Replace an existing file."), "kind": en(&super::generate::KINDS, "generate: what."), "prompt": st("generate: in words."), "provider": st("generate: which (default: the first that makes it)."), "dur": dur_s("generate: how long."), "size": json!({"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "generate: width and height (default: those of the timeline)."}), "seed": int("generate: the same number, the same result, where the provider can."), "cost": st("generate: what it costs, as dry_run=true told it (\"0.25 USD\", \"unknown\")."), "clip": st("extend: the clip."), "edge": en(&["tail", "head"], "extend: which end (tail)."), "at": time_s(), "track": st("generate: V2, A1..."), "timeline": tl_s(), "hash": st("provider_allow: the mark of what was read."), "per_day": num("provider_allow: what it may spend in a day without the person being asked (0)."), "key": secret("provider_key: the key; without it the key is taken away.")})),
         run,
     }.into()]
 }
-fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
+/// The command as this version tells of it where it holds providers back.
+pub(super) fn networks() -> ToolDef {
+    D {
+        name: "model", title: "Networks", zh: "模型管理", core: false, ro: false, destr: false, idem: false, ops: &["list", "check", "install", "use", "remove", "write"],
+        desc: NETWORKS,
+        schema: || obj(json!({"id": st("Id of a network (op=list)."), "path": st("Package to install, or to write."), "overwrite": boolean("Replace an existing file.")})),
+        run,
+    }
+    .into()
+}
+fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
+    if super::generate::OPS.contains(&a.op()) {
+        return super::generate::run(app, c, a);
+    }
     let dry = a.bool("dry_run") == Some(true);
     Ok(match a.op() {
         "install" => {
@@ -142,6 +158,7 @@ fn what(f: For) -> &'static str {
         For::FaceAge => "the effect face_age (apparent age of faces)",
         For::Speech => "audio_process op=tts, voice=its id",
         For::Voice => "audio_process op=convert, voice=its id",
+        For::Style => "the effect style_transfer",
     }
 }
 fn list(app: &App) -> Value {

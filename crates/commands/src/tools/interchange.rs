@@ -326,6 +326,11 @@ fn interchange(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 crate::nested::captions_told(&app.project(), &seq, seq.subs.iter().map(|t| t.clips.len()).sum(), "interchange op=export")?;
             }
             let (files, notes, told) = made(app, a, &seq, f, &want, &path)?;
+            // (what comes back by it is also of those who made this film)
+            match captions {
+                true => crate::makers::captions_of(&seq, &track.map_or_else(|| seq.subs.iter().map(|t| t.id).collect(), |t| vec![t])),
+                false => crate::makers::film_of(&app.project(), &seq),
+            }
             let dir = path.parent().context("path needs a folder")?;
             let overwrite = a.bool("overwrite").unwrap_or(false);
             let named: Vec<(std::path::PathBuf, &Vec<u8>)> = named(&path, dir, files.iter().map(|x| &*x.0).collect()).into_iter().zip(files.iter().map(|x| &x.1)).collect();

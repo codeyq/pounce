@@ -6,7 +6,7 @@ Photos are chosen, developed and rendered on the Photo page (`⌘6`), in the sam
 
 ## Albums
 
-- Photos of the project that are in no album yet come into All photos when you open the page. **Import photos**, below the albums, brings more.
+- Photos of the project that are in no album yet come into All photos when you open the page. **Import photos** brings more; you can also drop photos onto the page.
 - A photo is the same in every album: what you change in one is changed in all. Rejected in an album it is rejected there only; rejected in the Pool it is rejected in all albums. Taken out of an album and put back, it is as you left it.
 - A photo that you place in a film comes as it is on the Photo page, and what you change there afterwards is seen in the film too, until you change that clip in the film: from then on it is the film's. A cropped photo fills the frame as a photo of that shape would. Where it lies in the frame and when are always the film's.
 - Camera RAW and the JPEG or HEIC that the camera wrote beside it are one photo. Settings › Appearance › RAW and JPEG are two photos shows both.
@@ -40,6 +40,17 @@ Connect the camera and let the transfer program of its maker store the photos in
 - While another open project is in front, its photos wait and come when you go back. If the folder goes away (the card is pulled out), Pounce says so, and photos come again when it is back.
 - Choose **Shoot into an album…** again to stop; closing the project stops it too. Photos that were in the folder before are left out. A project that is open to be looked at takes no photos.
 
+### Connect a camera
+
+**Connect camera** (File menu) uses a camera on a USB cable from the Photo page. Screen and camera recording has to be on in the settings, and no program of the camera's maker may be using it. Set the camera to the mode for computers (Sony: PC Remote).
+
+1. Choose what the files are called (`{name}`, `{date}`, `{time}`, `{camera}`, `{counter:4}`; empty: as the camera names them) and a look that every photo gets, then **Connect**.
+2. Set shutter, aperture, ISO, exposure compensation, white balance and focus. What the camera has in its own hands is greyed out.
+3. **Live view** shows in the viewer what the camera sees. The buttons beside it focus nearer, by itself, and farther.
+4. **Take photo**, or the button of the camera. Photos come into the open album as above. One that cannot be written into its folder is kept and written as soon as it can be; the panel says how many are. Disconnecting the camera, or quitting Pounce, first fetches what it has taken. While another project is open, photos stay in their folder; they come into the album when the first project is open again.
+
+Live view and focusing from here work with Sony cameras that speak Camera Control PTP 3 (2020 and later). Other cameras take photos and have the settings that they offer by the standard (PTP). None of it has been tried with a real camera yet. Only you can connect a camera, see through it and take a photo.
+
 ## Looking and choosing
 
 The strip below (Photos) has all photos of the album. The filter in its header chooses by stars, label, camera, lens, edited or not, and has the order; the search takes the same words as that of the Pool, and also `edited:yes`, `group:yes` and `album:paris`. Flags (menu of a photo, Flags) are colours, as many as you like; they are set and cleared for all chosen photos, and the strip and the grid show them at the top left of a photo.
@@ -63,22 +74,28 @@ To choose among photos of the same thing, show them beside each other (`⌥C`):
 | `⌥C` | The chosen photos, or the group, beside each other |
 | `Z` | The photo at 100 %, at the pointer; again shows it whole |
 | `C` | Compare with the photo as it came in |
+| `P` | Hide all edits; again shows them |
 | `H` | The mask that is chosen |
 | `;` | The settings of the photo before the first chosen one, onto all chosen photos |
 | `⌘C` `⌥⌘V` | Copy the settings, and paste them onto the chosen photos; you are asked which. `↩` pastes, `⎋` takes it back |
+| `⌘C` `⌘V` | Copy photos, and put them into another album |
 | `⌘D` | A second copy of the photo, which is developed by itself |
 | `V` | A new version of the look; `⇧V` `⌥V` go through them |
 | `R` | Crop by hand; again ends it, the crop stays |
 | `⌥⌘R` | Back to the camera's picture: the photo as it came in |
-| `⌘E` | Render again what was rendered last |
+| `⇥` | The next slider |
+| `⌘E` | Render again what was rendered last; the first time it shows the settings |
 | `⌥6` | While soft proof is on: colours that are lost |
 | `⌘P` | Print |
+
+Keys for film, such as playing, cutting and placing, do nothing on this page. The line at the bottom says so, and names the key for photos where there is one.
 
 ## Groups
 
 Photos of one burst can be developed as one. **Group photos that belong together** (header of the strip) finds photos that were taken one after the other, of the same thing, in the same light. Or choose photos and take Make one group from their menu. A group of photos is what a group of clips is on the Edit and Colour pages: they share one grade.
 
-- At the top of the Inspector you choose what a change is for: the **Group** or **This photo**. Every photo that changes has a line below it.
+- At the top of the Inspector you choose what a change is for: the **Group** or **This photo**. It stays as you set it while you go through the photos of the group. Every photo that changes has a line below it. With This photo chosen, what the group gives stands small beside the name of a slider.
+- A look from **Looks**, pasted settings and Auto go to what you chose there too. A look that you saved goes to the chosen photos.
 - A crop, a repair and what is said of a photo are of the photos that are chosen, not of their groups.
 - Where the camera changed its exposure within a group, that is evened first.
 - The number on the first photo folds the group.
@@ -132,7 +149,7 @@ A mask limits a change to a part of the photo. Press **+ Mask** and choose:
 | Drawn | Brush, gradient, ellipse |
 | By value | Colour range, light range |
 
-- The sliders now change this part, texture, clarity, dehaze, sharpening, noise reduction and grain too; Whole photo goes back to all of it.
+- The sliders now change this part, texture, clarity, dehaze, sharpening, noise reduction and grain too; Whole photo goes back to all of it. **Reset the mask's settings**, at the end of + Mask, takes back what the chosen mask changes.
 - `+`, `−` and `∩` add a part to the mask, take one out, or keep only where both are. A range can only narrow a mask or be taken out of it.
 - Amount, Edge and Invert are below; Paint and Erase mend what was found.
 - A chosen gradient has handles in the photo: at both ends, at its middle, and one that turns it.
@@ -142,7 +159,7 @@ A mask limits a change to a part of the photo. Press **+ Mask** and choose:
 
 ## Repair
 
-Choose **Remove**, **Heal**, **Clone** or **Red eye**, press Paint over it, and press a spot or paint over a thing. `[` and `]` change the size. What was repaired stands in a list and as an outline in the photo: drag it, switch it off, delete it, or press Another result. A stroke over a good part of a thing, or over the head of somebody, removes all of it. If some of it stays, **Remove all of it** takes the rest as well. Where so much is replaced that it mostly leaves traces, the list says how much of the photo it is.
+Choose **Remove**, **Heal**, **Clone** or **Red eye**, press Paint over it, and press a spot or paint over a thing. `[` and `]` change the size. What was repaired stands in a list and as an outline in the photo: drag it, switch it off, delete it, or press Another result. What you just painted is chosen: `⌫` removes it, `D` switches it off. A stroke over a good part of a thing, or over the head of somebody, removes all of it. If some of it stays, **Remove all of it** takes the rest as well. Where so much is replaced that it mostly leaves traces, the list says how much of the photo it is.
 
 **Find dust** repairs the same place in every photo of the group. With **Show spots** they stand out. **Find red eyes** and **Find people in the background** look in the chosen photos.
 
@@ -162,7 +179,7 @@ What moved is taken from one of the photos. The new photo is a DNG beside the or
 
 ## Rendering
 
-The button at the right end of the strip's header, and **Render photos…** in the menu of a photo, show the settings; **Render n photos…** asks for the folder and puts a job of the chosen photos, or of all that are shown, into the render queue, the same queue as films. It is rendered in its turn: the Deliver page shows it as a card with the number of photos, the folder and how far it is, and its Inspector shows what it writes, which can be changed while it waits. `D` holds it, as any job. `⌘E` queues the last one again, into the same folder.
+The button at the right end of the strip's header, and **Render photos…** in the menu of a photo, show the settings; **Render n photos…** asks for the folder and puts a job of the chosen photos, or of all that are shown, into the render queue, the same queue as films. It is rendered in its turn: the Deliver page shows it as a card with the number of photos, the folder and how far it is, and its Inspector shows what it writes, which can be changed while it waits. `D` holds it, as any job. `⌘E` queues the last one again, into the same folder. Undo leaves the queue alone: `⌘Z` after that takes back your last change of a photo, and the job stays.
 
 - Presets: Full size; For the web, 2048 px; Small, 1200 px; For printing, 16 bit. Save as preset keeps your own.
 - Formats: JPEG, HEIC, AVIF, PNG, TIFF 16 and 8 bit, OpenEXR. A JPEG or HEIC of an HDR photo shows its light on HDR displays and is an ordinary picture everywhere else; HEIC, AVIF, PNG and TIFF can also be HDR PQ or HLG. Also the size, quality, colour space, sharpening for screens or paper, and a watermark.

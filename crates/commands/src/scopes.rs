@@ -227,6 +227,19 @@ pub fn nobody_knows(e: &str) -> bool {
 /// Who decides about limits.
 const WHOSE: &str = "The person decides about that (Settings > Agent; without a window pounce mcp --scopes and --folders). Nothing was done";
 const GUEST: &str = "A device of another machine sees what belongs to the project, unless it was paired to write files (Settings > Remote agents). Nothing was done";
+const GUEST_PANEL: &str = "A panel that was not given files sees what belongs to the project. Nothing was done";
+/// Why an agent sees what belongs to the project and nothing else of this Mac: a device of another machine that was not given files, a panel that was not, what nobody knows
+/// who has made it. None: it is no guest.
+fn guest(app: &App, client: &str) -> Option<&'static str> {
+    if crate::remote::limit(app, client).is_some_and(|s| !s.contains(&Files)) || crate::doors::is_unknown(client) {
+        return Some(GUEST);
+    }
+    crate::panels::permit(client).filter(|p| p.guest()).map(|_| GUEST_PANEL)
+}
+/// What an agent may do because of what it is: of a device of another machine what it was paired for, of a panel what the person has agreed to.
+fn given(app: &App, client: &str) -> Option<BTreeSet<Scope>> {
+    crate::remote::limit(app, client).or_else(|| crate::panels::permit(client).map(|p| p.scopes))
+}
 /// What a device of another machine that was not given files (a guest) may know and do: tools, and their operations, that tell of the open project and change it.
 /// **Everything else is refused**, whatever it is called, a command that is added too: until somebody has thought about it and put it here. What a call needs
 /// besides (`needed`) and which files it may name (`fence`) is asked for as of every agent. Not here: the person's other projects, settings, hooks, devices and
@@ -378,8 +391,9 @@ pub(crate) fn fence(app: &App, actor: &str) -> Option<Arc<pn_model::fence::Fence
     let (set, session) = (app.limits.read().clone(), app.session_limits.read().clone());
     // a device of another machine that was not given files sees what belongs to the project, and nothing else of this Mac
     // (so does what nobody knows who has made it)
-    let guest = crate::remote::limit(app, client).is_some_and(|s| !s.contains(&Files)) || crate::doors::is_unknown(client);
-    if set.folders.is_empty() && session.folders.is_empty() && !guest {
+    // (and a panel that was not)
+    let guest = guest(app, client);
+    if set.folders.is_empty() && session.folders.is_empty() && guest.is_none() {
         return None;
     }
     let p = app.project();
@@ -387,13 +401,11 @@ pub(crate) fn fence(app: &App, actor: &str) -> Option<Arc<pn_model::fence::Fence
     let own = [support_dir().join("LUTs"), support_dir().join("Stills").join(&p.uuid), support_dir().join("Sound")];
     let own = if p.path.is_empty() { &own[..] } else { &own[..2] };
     let folders = set.with(&session, client).1;
-    if !guest {
-        return Some(Arc::new(pn_model::fence::Fence::new(&folders, own, WHOSE)));
-    }
+    let Some(words) = guest else { return Some(Arc::new(pn_model::fence::Fence::new(&folders, own, WHOSE))) };
     // (both, where the person has limited agents to folders as well)
     let of = |folders| Limits { by: vec![], folders };
     let folders = of(folders).with(&of(of_project(&p)), client).1;
-    Some(Arc::new(pn_model::fence::Fence::new(&folders, own, GUEST)))
+    Some(Arc::new(pn_model::fence::Fence::new(&folders, own, words)))
 }
 /// Those of everybody who stands behind a call: what one of them may not reach is not reached.
 pub(crate) fn fences<'a>(app: &App, who: impl Iterator<Item = &'a str>) -> Option<Arc<pn_model::fence::Fence>> {
@@ -407,10 +419,14 @@ pub fn allowed(app: &App, actor: &str, tool: &str, args: &Value) -> Result<()> {
 /// Before a call of an agent runs.
 pub(crate) fn admit(app: &App, t: &ToolDef, a: &Args, actor: &str) -> Result<()> {
     let Some(client) = actor.strip_prefix("agent:") else { return Ok(()) };
+    // (a panel: the commands that the person has agreed to, wherever the call comes from)
+    if let Some(p) = crate::panels::permit(client) {
+        p.admits(client, t.name)?
+    }
     let (set, session) = (app.limits.read().clone(), app.session_limits.read().clone());
     // (of another machine: what it was paired for)
     let unknown = crate::doors::is_unknown(client);
-    let paired = if unknown { Some(LEAST.into_iter().collect()) } else { crate::remote::limit(app, client) };
+    let paired = if unknown { Some(LEAST.into_iter().collect()) } else { given(app, client) };
     if set.is_empty() && session.is_empty() && paired.is_none() {
         return Ok(());
     }
@@ -429,10 +445,10 @@ pub(crate) fn admit(app: &App, t: &ToolDef, a: &Args, actor: &str) -> Result<()>
         }
     }
     // (a device that may write files is no guest: `fence`. What it makes or changes is held to its scopes and rights, as that of every agent)
-    if crate::remote::limit(app, client).is_some_and(|s| !s.contains(&Files))
+    if let (Some(words), false) = (guest(app, client), unknown)
         && let Some(w) = not_for_guests(t.name, a.raw())
     {
-        bail!("not allowed: {w} tells of this Mac and the person, not of the project. {GUEST}")
+        bail!("not allowed: {w} tells of this Mac and the person, not of the project. {words}")
     }
     if let Some(f) = fence(app, actor) {
         // whoever has the hand in the window goes wherever a person goes
@@ -453,7 +469,7 @@ pub(crate) fn of(app: &App, client: Option<&str>) -> Value {
     let Some(c) = client else { return json!({"scopes": ALL.map(Scope::id)}) };
     let (set, session) = (app.limits.read().clone(), app.session_limits.read().clone());
     let (scopes, folders) = set.with(&session, c);
-    let scopes = match (scopes, crate::remote::limit(app, c)) {
+    let scopes = match (scopes, given(app, c)) {
         (Some(a), Some(b)) => Some(a.intersection(&b).copied().collect()),
         (a, b) => a.or(b),
     };

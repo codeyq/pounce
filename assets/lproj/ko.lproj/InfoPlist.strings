@@ -3,6 +3,11 @@
 "NSScreenCaptureUsageDescription" = "화면을 빈에 녹화합니다";
 "NSLocalNetworkUsageDescription" = "허용된 OSC 기기와 원격 에이전트를 연결합니다";
 "NSMicrophoneUsageDescription" = "내레이션과 소리를 타임라인에 녹음합니다";
+"NSDesktopFolderUsageDescription" = "Pounce에서 사용하는 파일을 열고 저장합니다";
+"NSDocumentsFolderUsageDescription" = "Pounce에서 사용하는 파일을 열고 저장합니다";
+"NSDownloadsFolderUsageDescription" = "Pounce에서 사용하는 파일을 열고 저장합니다";
+"NSRemovableVolumesUsageDescription" = "Pounce에서 사용하는 파일을 열고 저장합니다";
+"NSNetworkVolumesUsageDescription" = "Pounce에서 사용하는 파일을 열고 저장합니다";
 "NSMotionUsageDescription" = "헤드폰으로 음장을 들을 때 머리 움직임에 맞춰 소리를 회전합니다";
 "Pounce Project" = "Pounce 프로젝트";
 "Media" = "미디어";

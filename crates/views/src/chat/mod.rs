@@ -48,7 +48,7 @@ pub const STRINGS: &[Entry] = &[
     // the notice
     ("chat.notice", "Before you begin", "开始之前"),
     ("chat.notice1", "The assistant runs Claude Code, which you have installed on this Mac, and works in the open project.", "助手会运行你在本机安装的 Claude Code，并在打开的项目中操作。"),
-    ("chat.notice2", "Sent to Claude: what you type, names and other text of the project, transcripts, and single frames when Claude looks at them.", "会发送给 Claude：你输入的内容、项目中的名称等文字、转写文本，以及 Claude 需要查看的单帧画面。"),
+    ("chat.notice2", "Sent to Claude: what you type and point at, names and other text of the project, transcripts, and single frames when Claude looks at them.", "会发送给 Claude：你输入和指出的内容、项目中的名称等文字、转写文本，以及 Claude 需要查看的单帧画面。"),
     ("chat.notice3", "Your footage itself is not uploaded.", "不会上传素材本身。"),
     ("chat.notice4", "Usage counts on your own Claude plan or account.", "用量计入你自己的 Claude 订阅或账户。"),
     ("chat.agree", "Agree and begin", "同意并开始"),
@@ -219,6 +219,20 @@ struct About {
     what: &'static str,
     shown: String,
     is: Value,
+    /// The frame of something else than of the playhead: a timeline or a recording, and the second of it.
+    of: Option<(String, Option<f64>)>,
+}
+impl About {
+    fn new(what: &'static str, shown: String, is: Value) -> About {
+        About { what, shown, is, of: None }
+    }
+    fn sent(self) -> Value {
+        let mut v = json!({"what": self.what, "shown": self.shown, "is": self.is});
+        if let Some((of, secs)) = self.of {
+            (v["of"], v["seconds"]) = (json!(of), json!(secs))
+        }
+        v
+    }
 }
 /// The column.
 pub struct Column {
@@ -318,6 +332,115 @@ impl Column {
         s.run(ui, "chat", a);
         self.at = None;
         ui.repaint()
+    }
+    // ---------------------------------------------------------------- for the card of what is pointed at (C-59)
+    /// Something can be said to it: the program is there and the person has agreed.
+    pub(crate) fn able(&mut self, s: &Session) -> bool {
+        if self.at.is_none_or(|a| a.elapsed() > Duration::from_secs(3)) {
+            self.look = Arc::new(s.app.chat.look(&s.app.engine.doc.uuid()));
+            self.at = Some(Instant::now())
+        }
+        self.look.program.is_some() && self.look.agreed
+    }
+    /// What was written elsewhere goes on in the field of the column.
+    pub(crate) fn begin(&mut self, s: &mut Session, text: &str) {
+        if self.text.trim().is_empty() {
+            self.text = text.into()
+        } else {
+            self.text = format!("{}\n{text}", self.text.trim_end())
+        }
+        s.win.chat.focus = !s.driven
+    }
+    /// What the person has written in the field, which goes on elsewhere.
+    pub(crate) fn take_text(&mut self) -> String {
+        std::mem::take(&mut self.text)
+    }
+    /// A message about what is pointed at: its turn, or the number that it waits by.
+    pub(crate) fn ask(&mut self, s: &mut Session, ui: &mut Ui, text: &str) -> Option<(Option<u64>, u64)> {
+        if s.driven {
+            ui.held_back(HAND);
+            return None;
+        }
+        let about: Vec<Value> = self.about(s, ui, true).into_iter().map(About::sent).collect();
+        let o = s.run(ui, "chat", json!({"op": "send", "text": text, "about": about}))?;
+        self.at = None;
+        self.without.clear();
+        self.stick = true;
+        Some((o.json["turn"].as_u64(), o.json["waits"].as_u64().unwrap_or(0)))
+    }
+    /// What goes with a question of the card besides what is pointed at, in words.
+    pub(crate) fn along(&self, s: &Session, ui: &Ui) -> String {
+        let mut v = self.about(s, ui, true);
+        v.retain(|a| a.what != "pointed");
+        // (a picture is the most that goes)
+        v.sort_by_key(|a| a.what != "frame");
+        let v: Vec<String> = v.into_iter().map(|a| a.shown).collect();
+        if v.is_empty() { String::new() } else { trf("point.along", &[("what", &v.join(" · "))]) }
+    }
+    /// What came of a message, in a few lines: the turn that it is by now, and how high all of it is.
+    pub(crate) fn brief(&mut self, s: &mut Session, ui: &mut Ui, r: Rect, sent: &crate::point::Sent) -> (Option<u64>, f32) {
+        self.refresh(s, ui);
+        let look = self.look.clone();
+        let said = |i: &&Arc<Item>| matches!(&i.what, What::Said { text, .. } if *text == sent.text);
+        let turn = sent.turn.or_else(|| if look.queue.iter().any(|m| m.n == sent.waits) { None } else { look.items.iter().rev().find(said).map(|i| i.turn) });
+        let of: Vec<Arc<Item>> = look.items.iter().filter(|i| turn == Some(i.turn) && !matches!(i.what, What::Said { .. })).cloned().collect();
+        let runs = look.phase != Phase::Idle && turn.is_some() && look.turn == turn;
+        let requests: Vec<agent::Request> = s.agent.waiting().into_iter().filter(|q| q.client == chat::NAME).collect();
+        let id = ui.id_of("answer");
+        if runs {
+            // (the end is kept in sight while it is written)
+            ui.scroll_state(id).y = 1e9
+        }
+        ScrollArea::vertical("answer").pad(0.0).gap(0.0).show(ui, r, |ui| {
+            if turn.is_none() {
+                note(ui, "waits", tr("point.waits").text)
+            }
+            let mut next = 0;
+            while next < of.len() {
+                next += self.item(ui, s, &of[next..], &look.items)
+            }
+            for q in &requests {
+                agent::request(s, ui, q)
+            }
+            if runs {
+                self.busy(ui, &look)
+            } else if look.phase == Phase::Idle {
+                if let Some(p) = look.asks {
+                    self.pays(ui, s, p)
+                } else if let Some(p) = &look.problem {
+                    self.problem(ui, s, p)
+                }
+            }
+            let calls = turn.and_then(|t| calls(&look.items, t)).filter(|_| !runs);
+            let mut acts = vec![];
+            if turn.is_some_and(|t| self.left.2.get(&t).is_some_and(|n| *n > 0)) && !runs {
+                acts.push(("undo", "undo", tr("chat.undo")))
+            }
+            if calls.is_some() {
+                acts.push(("replay", "play", tr("chat.replay")))
+            }
+            acts.push(("open", "comment", tr("point.open")));
+            match (row(ui, -6.0, &acts), turn) {
+                (Some(_), _) if s.driven => ui.held_back(HAND),
+                (Some("undo"), Some(t)) => undo(s, ui, t),
+                (Some("open"), _) => {
+                    s.win.point.close();
+                    self.stick = true;
+                    show(ui, true)
+                }
+                (Some(_), Some(t)) => {
+                    if let Some(c) = calls {
+                        crate::replay::show_turn(s, c.0, c, &asked(&look.items, t));
+                        s.win.point.close()
+                    }
+                }
+                _ => {}
+            }
+        });
+        if look.phase != Phase::Idle {
+            ui.repaint_after(0.1)
+        }
+        (turn, ui.scroll_state(id).ch as f32)
     }
     pub fn ui(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {
         self.refresh(s, ui);
@@ -895,25 +1018,39 @@ impl Column {
         (self.place, self.at, s.win.chat.focus) = (Some(i), None, true);
         ui.relayout()
     }
-    /// What goes with the next message.
-    fn about(&self, s: &Session, ui: &Ui) -> Vec<About> {
+    /// What goes with the next message. `card`: one of the card of what is pointed at.
+    fn about(&self, s: &Session, ui: &Ui, card: bool) -> Vec<About> {
         let mut v = vec![];
         let page = ui.cmds.label(&format!("page.{}", s.page.id())).to_string();
-        v.push(About { what: "page", shown: short(&page, 24), is: json!(s.page.id()) });
+        v.push(About::new("page", short(&page, 24), json!(s.page.id())));
         let sel: Vec<(String, String)> = s.sel.iter().map(|o| (s.addr(o), s.name(o))).collect();
         if let Some(first) = sel.first() {
             let shown = if sel.len() == 1 { short(&first.1, 28) } else { trf("chat.about_sel", &[("n", &sel.len().to_string())]) };
             let list: Vec<Value> = sel.iter().take(30).map(|(a, n)| json!({"address": a, "name": short(n, 120)})).collect();
-            v.push(About { what: "selection", shown, is: json!({"count": sel.len(), "objects": list}) });
+            v.push(About::new("selection", shown, json!({"count": sel.len(), "objects": list})));
         }
         if let Some(q) = s.seq().filter(|_| s.page != Page::Photo) {
             let at = timecode(q, s.f.t);
-            v.push(About { what: "playhead", shown: at.clone(), is: json!({"at": at, "timeline": format!("timeline:{}", q.id), "name": short(&q.name, 120)}) });
+            v.push(About::new("playhead", at.clone(), json!({"at": at, "timeline": format!("timeline:{}", q.id), "name": short(&q.name, 120)})));
             if self.frame {
-                v.push(About { what: "frame", shown: tr("chat.about_frame").text.into(), is: json!(at) })
+                v.push(About::new("frame", tr("chat.about_frame").text.into(), json!(at)))
             }
         }
+        // (a place in the picture is seen in the frame that it was pointed at in)
+        if let Some(w) = s.win.point.when().filter(|_| card || s.win.point.tags) {
+            v.retain(|a| a.what != "frame");
+            let mut a = About::new("frame", tr("chat.about_frame").text.into(), json!(w.said));
+            a.of = Some((w.of.clone(), w.secs));
+            v.push(a)
+        }
+        // what was left out stays out, wherever it is asked
         v.retain(|a| !self.without.contains(a.what));
+        if card || s.win.point.tags {
+            let shown: Vec<String> = s.win.point.picks.iter().enumerate().map(|(i, p)| format!("{}{}", s.win.point.number(i), short(&p.thing().name, 24))).collect();
+            if !shown.is_empty() {
+                v.insert(0, About::new("pointed", shown.join(" "), json!(s.win.point.data())))
+            }
+        }
         v
     }
     fn composer(&mut self, ui: &mut Ui, s: &mut Session, r: Rect) {
@@ -926,10 +1063,10 @@ impl Column {
         }
         // what is meant by "this"
         let chips = b.cut_t(20.0);
-        let about = self.about(s, ui);
+        let about = self.about(s, ui, false);
         let mut x = chips.x;
-        let can = s.seq().is_some() && s.page != Page::Photo && !self.frame;
-        let room = chips.w - if can { 26.0 } else { 0.0 };
+        let can = s.seq().is_some() && s.page != Page::Photo && !about.iter().any(|a| a.what == "frame");
+        let room = chips.w - if can { 48.0 } else { 24.0 };
         ui.push_scope("about");
         for a in &about {
             let w = ui.draw.text.width(&a.shown, T10).ceil() + 32.0;
@@ -953,8 +1090,10 @@ impl Column {
             if o.clicked {
                 if s.driven {
                     ui.held_back(HAND)
-                } else if a.what == "frame" {
+                } else if a.what == "frame" && self.frame {
                     self.frame = false
+                } else if a.what == "pointed" {
+                    s.win.point.forget()
                 } else {
                     self.without.insert(a.what);
                 }
@@ -962,7 +1101,9 @@ impl Column {
             }
             x += w + 4.0
         }
-        if can && IconButton::new("image", Caption::keyed("add_frame", tr("chat.add_frame").text)).small().at(rect(chips.r() - 22.0, chips.y - 1.0, 22.0, 22.0)).show(ui).clicked {
+        // (something of the window is pointed at)
+        IconButton::cmd("assistant.point").small().at(rect(chips.r() - 22.0, chips.y - 1.0, 22.0, 22.0)).show(ui);
+        if can && IconButton::new("image", Caption::keyed("add_frame", tr("chat.add_frame").text)).small().at(rect(chips.r() - 46.0, chips.y - 1.0, 22.0, 22.0)).show(ui).clicked {
             if s.driven { ui.held_back(HAND) } else { self.frame = true }
         }
         ui.pop_scope();
@@ -1086,7 +1227,7 @@ impl Column {
         if s.driven {
             return ui.held_back(HAND);
         }
-        let about: Vec<Value> = self.about(s, ui).into_iter().map(|a| json!({"what": a.what, "shown": a.shown, "is": a.is})).collect();
+        let about: Vec<Value> = self.about(s, ui, false).into_iter().map(About::sent).collect();
         let mut a = json!({"op": "send", "text": self.text.trim(), "about": about});
         if let Some(i) = self.place {
             a["place"] = json!(i)
@@ -1095,6 +1236,8 @@ impl Column {
             self.place = None;
             self.text.clear();
             self.without.clear();
+            s.win.point.tags = false;
+            s.win.point.close();
             (self.frame, self.stick, self.at) = (false, true, None);
             s.win.chat.focus = true
         }
@@ -1272,6 +1415,9 @@ fn efforts(look: &Look) -> Option<Menu> {
 fn open_link(s: &mut Session, ui: &mut Ui, to: String) {
     if s.driven {
         return ui.held_back(HAND);
+    }
+    if to.starts_with("pounce:") {
+        return crate::point::lead::lead(s, ui, &to);
     }
     s.win.ask.push_back(crate::win::Ask {
         key: "link",

@@ -73,7 +73,7 @@ DJI 的低分辨率副本（LRF）和其他相机放在旁边的副本，画面�
 | Nikon N-RAW（NEV）与 R3D NE | 同上。请用相机的 H.265、ProRes 或 N-Log 录制 |
 | RED R3D | 同上 |
 | ARRIRAW、Canon Cinema RAW Light、X-OCN、VariCam RAW、Phantom Cine | 需要厂商的解码器，Pounce 没有。请用 ProRes 或相机的 Log 录制 |
-| DNxHR 4:2:0、Motion JPEG B、AVI 里的 RLE 与 Y800 | 还没做；打开时会写明 |
+| DNxHR 4:2:0、Motion JPEG B、AVI 里的 RLE | 还没做；打开时会写明 |
 | CineForm RAW 与 3D | 还没做 |
 | DVCPRO HD | Pounce 没有解码器；Apple 的专业视频格式或系统媒体扩展可能提供 |
 | 带 B 帧、四分之一像素运动或 MPEG 量化的 MPEG-4（DivX、Xvid） | 没有解码器；打开时拒绝并说明原因 |

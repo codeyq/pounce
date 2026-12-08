@@ -28,10 +28,14 @@ pub const STRINGS: &[Entry] = &[
     ("leave.quit_title", "Quit while {name} is being written?", "正在写入 {name}，仍要退出？"),
     ("leave.quit_body", "{n} unfinished file(s) will be lost: {list}", "{n} 个未完成的文件会丢失：{list}"),
     ("leave.keep", "Keep rendering", "继续渲染"),
+    ("leave.archive_title", "Quit while the project is being archived?", "项目正在归档，仍要退出？"),
+    ("leave.archive_body", "The archive is not finished, and nothing of it is kept: {list}", "归档尚未完成，退出后不会保留：{list}"),
+    ("leave.archive_keep", "Keep archiving", "继续归档"),
     ("leave.quit", "Quit", "退出"),
     ("leave.closing", "Finishing …", "正在收尾 …"),
     ("leave.writing", "Writing the project", "正在写入项目"),
     ("leave.encoder", "Ending the render", "正在结束渲染"),
+    ("leave.camera", "Fetching the last photos from the camera", "正在从相机取回最后几张照片"),
     ("leave.elsewhere", "In use on {host}, opened read-only", "项目正被 {host} 使用，只读打开"),
     ("leave.cannot", "Cannot save to {path}: {reason}", "无法存储到 {path}：{reason}"),
     ("leave.copy", "Save a copy", "存储副本"),
@@ -71,6 +75,8 @@ pub enum To {
 enum State {
     #[default]
     Idle,
+    /// Quitting: what a camera on a cable took comes first, as when it is disconnected.
+    Camera(Receiver<()>),
     /// What is recorded comes to its end (`recorded`).
     Recorded,
     /// A question is on screen.
@@ -93,8 +99,11 @@ pub struct Leaving {
     /// What was answered about the first in the queue: leave without saving; let renders be lost.
     drop: bool,
     renders: bool,
+    archives: bool,
     /// What is recorded does not come to its end, and is not waited for any more.
     records: bool,
+    /// The camera was let go.
+    camera: bool,
     /// Quitting since.
     since: Option<Instant>,
     /// How long quitting waits for a disk (tests: not at all); None = `QUIT`.
@@ -138,7 +147,9 @@ pub fn may_quit(s: &mut Session, ui: &mut Ui) -> bool {
     }
     let idle = s.win.leave.queue.is_empty() && s.win.ask.is_empty();
     let rendering = s.app.engine.exporter.list().iter().any(|j| j.state == JobState::Running);
-    if idle && !rendering && !s.app.engine.recording() && !s.files.busy() && (s.files.read_only || !s.open || !s.app.engine.doc.dirty()) {
+    let camera = s.app.engine.tether.status().is_some();
+    let archiving = !s.tasks.of(crate::along::ICON).is_empty();
+    if idle && !rendering && !archiving && !camera && !s.app.engine.recording() && !s.files.busy() && (s.files.read_only || !s.open || !s.app.engine.doc.dirty()) {
         return true;
     }
     go(s, ui, To::Quit);
@@ -179,7 +190,7 @@ fn cancel(s: &mut Session, ui: &mut Ui) {
 fn done(s: &mut Session) {
     let l = &mut s.win.leave;
     l.queue.pop_front();
-    (l.state, l.drop, l.renders, l.records) = (State::Idle, false, false, false);
+    (l.state, l.drop, l.renders, l.archives, l.records, l.camera) = (State::Idle, false, false, false, false, false);
 }
 /// Once per pass.
 pub fn step(s: &mut Session, ui: &mut Ui) {
@@ -188,6 +199,15 @@ pub fn step(s: &mut Session, ui: &mut Ui) {
             if let Some(to) = s.win.leave.queue.front().cloned() {
                 begin(s, ui, to);
             }
+        }
+        State::Camera(rx) => {
+            // (it ends by itself: `Tether::end`. The window goes on meanwhile, so that what comes is in its album before the project is saved)
+            if let Err(std::sync::mpsc::TryRecvError::Empty) = rx.try_recv() {
+                s.win.leave.state = State::Camera(rx);
+                return ui.repaint_after(0.05);
+            }
+            (s.win.leave.since, s.win.leave.camera) = (None, true);
+            step(s, ui)
         }
         State::Recorded => {
             let on = s.win.leave.queue.front().is_some_and(|to| recorded(s, to));
@@ -235,7 +255,8 @@ pub fn step(s: &mut Session, ui: &mut Ui) {
             }
         }
         State::Ending(gone, rx) => {
-            if gone.load(Ordering::Acquire) && (rx.try_recv().is_ok() || s.win.leave.late()) {
+            let archiving = !s.tasks.of(crate::along::ICON).is_empty() && !s.win.leave.late();
+            if gone.load(Ordering::Acquire) && !archiving && (rx.try_recv().is_ok() || s.win.leave.late()) {
                 ui.plat.quit();
                 // the process ends now; the overlay stays until then
                 s.win.leave.state = State::Going(rx);
@@ -252,6 +273,21 @@ fn recorded(s: &Session, to: &To) -> bool {
     if *to == To::Quit { s.app.engine.recording() } else { s.app.engine.voice.busy() }
 }
 fn begin(s: &mut Session, ui: &mut Ui, to: To) {
+    if to == To::Quit && !s.win.leave.camera && s.app.engine.tether.status().is_some() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (app, here, wake) = (s.app.clone(), s.app.here(), ui.waker());
+        sys::spawn("pounce.camera", sys::Qos::UserInitiated, move || {
+            let c = pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() };
+            if let Err(e) = app.for_project(&here, || app.call(&c, "capture", serde_json::json!({"op": "tether", "action": "stop"}))) {
+                logw!("leave", "{e:#}")
+            }
+            app.engine.tether.end();
+            let _ = tx.send(());
+            wake.wake()
+        });
+        (s.win.leave.state, s.win.leave.since) = (State::Camera(rx), Some(Instant::now()));
+        return ui.repaint_after(0.05);
+    }
     // (before it is known what there is to save)
     if recorded(s, &to) && !s.win.leave.records {
         match to {
@@ -295,6 +331,30 @@ fn begin(s: &mut Session, ui: &mut Ui, to: To) {
         });
         s.win.leave.state = State::Asked;
         return;
+    }
+    if to == To::Quit && !s.win.leave.archives {
+        let busy = s.tasks.of(crate::along::ICON);
+        if !busy.is_empty() {
+            let list = busy.iter().map(|t| format!("{} ({:.0} %)", t.name(), t.fraction().unwrap_or(0.0) * 100.0)).collect::<Vec<_>>().join(", ");
+            s.win.ask.push_back(Ask {
+                key: "leave",
+                secret: String::new(),
+                title: tr("leave.archive_title").text.into(),
+                body: trf("leave.archive_body", &[("list", &list)]),
+                safe: tr("leave.archive_keep").text.into(),
+                proceed: tr("leave.quit").text.into(),
+                then: Box::new(|s, ui| {
+                    // (what was copied is taken away again)
+                    s.tasks.of(crate::along::ICON).iter().for_each(|t| t.cancel());
+                    (s.win.leave.state, s.win.leave.archives) = (State::Idle, true);
+                    step(s, ui);
+                }),
+                otherwise: Some(Box::new(cancel)),
+                cancel: None,
+            });
+            s.win.leave.state = State::Asked;
+            return;
+        }
     }
     if to == To::Quit && !s.win.leave.renders {
         let busy: Vec<_> = s.app.engine.exporter.list().into_iter().filter(|j| j.state == JobState::Running).collect();
@@ -377,6 +437,7 @@ pub fn overlay(s: &Session, ui: &mut Ui) {
         return;
     }
     let what = tr(match s.win.leave.state {
+        State::Camera(_) => "leave.camera",
         State::Recorded => "open.rec",
         State::Ending(..) => "leave.encoder",
         _ => "leave.writing",

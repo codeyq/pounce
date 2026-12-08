@@ -53,7 +53,7 @@ pub fn stand_in(p: &ProjectRef, seq: &SequenceRef, of: &[Missing], large: bool) 
             continue;
         }
         // (as light, so that what is done to the photo does the same to it; another rendering than Pounce's own makes another picture of that light)
-        let (how, space) = match (matches!(p.color.drt.as_str(), "" | "pounce" | "hue"), large) {
+        let (how, space) = match (matches!(p.color.drt.as_str(), "" | "pounce" | "pounce2" | "hue"), large) {
             (true, false) => (pn_media::AS_LIGHT, "davinci-intermediate"),
             (true, true) => (pn_media::AS_LIGHT_LARGE, "davinci-intermediate"),
             (false, false) => (pn_media::AS_SHOWN, "srgb"),
@@ -245,37 +245,48 @@ pub fn most_at_once() -> (usize, u64, u64) {
 /// Makes things on several threads and takes them on this one, in their order; `take` is given what waits for the next one. What is made is never more than
 /// `at_once` ahead of what was taken.
 pub fn in_turn<T: Send>(n: usize, at_once: usize, make: &(dyn Fn(usize) -> Result<T> + Sync), cancelled: &(dyn Fn() -> bool + Sync), take: impl FnMut(usize, &mut dyn FnMut() -> Result<T>) -> Result<()>) -> Result<()> {
-    in_turn_within(n, at_once, (u64::MAX, &|_| 0), make, cancelled, take)
+    in_turn_within(n, at_once, &Within { most: u64::MAX, making: &|_| 0, beside: &|_| 0, made: &|_| 0 }, &|k, _| make(k), cancelled, take)
 }
-/// The same, where each thing takes memory while it is made (`within.1`): those that are made at a time take no more than `within.0` together. One that takes more
-/// is made alone; they are begun in their order, so that a large one waits until there is room for it, and those after it wait for it.
+/// The memory that things take which are made several at a time.
+pub struct Within<'a, T> {
+    /// All of them together at the most.
+    pub most: u64,
+    /// One while it is made, until whoever makes it says that it takes less from there on.
+    pub making: &'a (dyn Fn(usize) -> u64 + Sync),
+    /// What one of those takes beside that which are made at a time when this one is begun, never two of them at once.
+    pub beside: &'a (dyn Fn(usize) -> u64 + Sync),
+    /// One that is there, until it was taken.
+    pub made: &'a (dyn Fn(&T) -> u64 + Sync),
+}
+/// The same, where they take memory: no more than `within.most` together, those that are made and those that wait to be taken. One that takes more is made alone; they are
+/// begun in their order, so that a large one waits until there is room for it, and those after it wait for it. `make` is given what it says how much memory is left to it with.
 pub fn in_turn_within<T: Send>(
     n: usize,
     at_once: usize,
-    within: (u64, &(dyn Fn(usize) -> u64 + Sync)),
-    make: &(dyn Fn(usize) -> Result<T> + Sync),
+    within: &Within<T>,
+    make: &(dyn Fn(usize, &dyn Fn(u64)) -> Result<T> + Sync),
     cancelled: &(dyn Fn() -> bool + Sync),
     mut take: impl FnMut(usize, &mut dyn FnMut() -> Result<T>) -> Result<()>,
 ) -> Result<()> {
     if n < 2 {
-        return (0..n).try_for_each(|k| take(k, &mut || make(k)));
+        return (0..n).try_for_each(|k| take(k, &mut || make(k, &|_| ())));
     }
     struct State<T> {
         next: usize,
         taken: usize,
         over: bool,
-        made: std::collections::BTreeMap<usize, Result<T>>,
-        /// What is being made, and the memory that it takes.
+        made: std::collections::BTreeMap<usize, (Result<T>, u64)>,
+        /// What is being made, and the memory that it takes and that what is there takes.
         making: usize,
         held: u64,
     }
-    let (most, weight) = within;
+    let (most, weight) = (within.most, within.making);
     let st = (Mutex::new(State { next: 0, taken: 0, over: false, made: Default::default(), making: 0, held: 0 }), parking_lot::Condvar::new());
     let work = || loop {
         let (k, w) = {
             let mut g = st.0.lock();
-            let mut known: Option<(usize, u64)> = None;
-            let (k, w) = loop {
+            let mut known: Option<(usize, (u64, u64))> = None;
+            let (k, (w, beside)) = loop {
                 if g.over || g.next >= n {
                     return;
                 }
@@ -283,9 +294,9 @@ pub fn in_turn_within<T: Send>(
                 if k < g.taken + at_once {
                     let need = match known {
                         Some((j, w)) if j == k => w,
-                        _ => known.insert((k, weight(k))).1,
+                        _ => known.insert((k, (weight(k), (within.beside)(k)))).1,
                     };
-                    if g.making == 0 || g.held.saturating_add(need) <= most {
+                    if g.held == 0 || g.held.saturating_add(need.0).saturating_add(need.1) <= most {
                         break (k, need);
                     }
                 }
@@ -293,14 +304,23 @@ pub fn in_turn_within<T: Send>(
             };
             (g.next, g.making, g.held) = (k + 1, g.making + 1, g.held.saturating_add(w));
             AT_ONCE.fetch_max(g.making, Relaxed);
-            if g.making > 1 { HELD.fetch_max(g.held, Relaxed) } else { ALONE.fetch_max(g.held, Relaxed) };
+            if g.making > 1 { &HELD } else { &ALONE }.fetch_max(g.held.saturating_add(beside), Relaxed);
             (k, w)
         };
+        // (never more than it was begun with: those beside it were begun by that)
+        let now = std::cell::Cell::new(w);
+        let takes = |less: u64| {
+            let (was, less) = (now.get(), less.min(now.get()));
+            now.set(less);
+            st.0.lock().held -= was - less;
+            st.1.notify_all()
+        };
         // (a thread that goes down says so: nobody waits for what it was making)
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pn_gpu::autorelease(|| if cancelled() { Err(anyhow!("cancelled")) } else { make(k) }))).unwrap_or_else(|_| Err(anyhow!("internal error")));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pn_gpu::autorelease(|| if cancelled() { Err(anyhow!("cancelled")) } else { make(k, &takes) }))).unwrap_or_else(|_| Err(anyhow!("internal error")));
+        takes(r.as_ref().map_or(0, |r| (within.made)(r)));
         let mut g = st.0.lock();
-        (g.making, g.held) = (g.making - 1, g.held.saturating_sub(w));
-        g.made.insert(k, r);
+        g.making -= 1;
+        g.made.insert(k, (r, now.get()));
         drop(g);
         st.1.notify_all()
     };
@@ -319,17 +339,24 @@ pub fn in_turn_within<T: Send>(
         let _over = Over(&end);
         (0..at_once.min(n)).for_each(|_| drop(sys::spawn_in(s, "pn.photo.out", sys::Qos::UserInitiated, work)));
         (0..n).try_for_each(|k| {
-            take(k, &mut || {
+            let mut had = 0;
+            let r = take(k, &mut || {
                 let mut g = st.0.lock();
                 loop {
-                    if let Some(r) = g.made.remove(&k) {
-                        g.taken = k + 1;
+                    if let Some((r, held)) = g.made.remove(&k) {
+                        (g.taken, had) = (k + 1, held);
                         st.1.notify_all();
                         return r;
                     }
                     st.1.wait(&mut g)
                 }
-            })
+            });
+            // (whoever took it has done with it)
+            if had > 0 {
+                st.0.lock().held -= had;
+                st.1.notify_all()
+            }
+            r
         })
     })
 }
@@ -480,7 +507,7 @@ mod tests {
         ends(|| {
             let weight = |k: usize| if k % 5 == 3 { 9 } else { 2 };
             let (making, held, most) = (AtomicUsize::new(0), AtomicU64::new(0), AtomicUsize::new(0));
-            let make = |k: usize| {
+            let make = |k: usize, _: &dyn Fn(u64)| {
                 let (m, h) = (making.fetch_add(1, Ordering::SeqCst) + 1, held.fetch_add(weight(k), Ordering::SeqCst) + weight(k));
                 assert!(m == 1 || h <= 10, "{m} at a time with {h}");
                 most.fetch_max(m, Ordering::SeqCst);
@@ -490,7 +517,7 @@ mod tests {
             };
             let _ = most_at_once();
             let mut v = vec![];
-            in_turn_within(20, 4, (10, &weight), &make, &|| false, |k, made| {
+            in_turn_within(20, 4, &Within { most: 10, making: &weight, beside: &|_| 0, made: &|_| 0 }, &make, &|| false, |k, made| {
                 assert_eq!(made()?, k);
                 v.push(k);
                 Ok(())
@@ -498,6 +525,74 @@ mod tests {
             assert_eq!(v, (0..20).collect::<Vec<_>>());
             let (at_once, counted, _) = most_at_once();
             assert!(most.load(Ordering::SeqCst) >= 3 && at_once >= 3 && at_once <= 4 && counted <= 10, "{} {at_once} {counted}", most.load(Ordering::SeqCst));
+        })
+    }
+    /// Things of which each takes nearly all there is: the next one begins beside one that said that it takes less from there on, and not before.
+    #[test]
+    fn one_that_takes_less_makes_room() {
+        ends(|| {
+            for says in [true, false] {
+                let (begun, light) = (AtomicUsize::new(0), AtomicUsize::new(0));
+                let make = |k: usize, takes: &dyn Fn(u64)| {
+                    // (all before it say so before it begins)
+                    assert!(begun.fetch_add(1, Ordering::SeqCst) == light.load(Ordering::SeqCst), "it begins too soon");
+                    std::thread::sleep(Duration::from_millis(10));
+                    light.fetch_add(1, Ordering::SeqCst);
+                    if says {
+                        takes(2);
+                        // until the next one has begun
+                        let t = Instant::now();
+                        while k < 4 && begun.load(Ordering::SeqCst) < k + 2 {
+                            ensure!(t.elapsed() < LONG / 4, "there is room, and nobody begins");
+                            std::thread::sleep(Duration::from_millis(1))
+                        }
+                    }
+                    Ok(k)
+                };
+                let mut v = vec![];
+                in_turn_within(5, 3, &Within { most: 10, making: &|_| 8, beside: &|_| 0, made: &|_| 0 }, &make, &|| false, |_, made| { v.push(made()?); Ok(()) }).unwrap();
+                assert_eq!(v, (0..5).collect::<Vec<_>>());
+            }
+        })
+    }
+    /// What one of them takes beside the rest has room too, once, whichever it is.
+    #[test]
+    fn one_of_them_takes_more() {
+        ends(|| {
+            for (beside, at_once) in [(0, 3), (3, 2), (4, 2), (5, 1), (50, 1)] {
+                let (making, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+                let make = |k: usize, _: &dyn Fn(u64)| {
+                    most.fetch_max(making.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(15));
+                    making.fetch_sub(1, Ordering::SeqCst);
+                    Ok(k)
+                };
+                let mut v = vec![];
+                in_turn_within(12, 4, &Within { most: 10, making: &|_| 3, beside: &|_| beside, made: &|_| 0 }, &make, &|| false, |_, made| { v.push(made()?); Ok(()) }).unwrap();
+                // (on a Mac that has no time one of them may come too late to be beside the others)
+                let n = most.load(Ordering::SeqCst);
+                assert!(v == (0..12).collect::<Vec<_>>() && n <= at_once && n + 1 >= at_once, "{n} at a time beside {beside}, {v:?}");
+            }
+        })
+    }
+    /// One that is there takes memory until whoever takes it has done with it: those after it wait so long.
+    #[test]
+    fn what_waits_to_be_taken_takes_memory() {
+        ends(|| {
+            let (there, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            let make = |k: usize, _: &dyn Fn(u64)| {
+                most.fetch_max(there.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                Ok(k)
+            };
+            let mut v = vec![];
+            in_turn_within(12, 4, &Within { most: 10, making: &|_| 4, beside: &|_| 0, made: &|_| 4 }, &make, &|| false, |_, made| {
+                v.push(made()?);
+                std::thread::sleep(Duration::from_millis(20));
+                there.fetch_sub(1, Ordering::SeqCst);
+                Ok(())
+            }).unwrap();
+            assert_eq!(v, (0..12).collect::<Vec<_>>());
+            assert_eq!(most.load(Ordering::SeqCst), 2, "of four bytes each, of ten");
         })
     }
     /// One that cannot be made ends it, with those before it taken; so does one that brings its thread down, and nobody waits for it.

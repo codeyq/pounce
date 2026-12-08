@@ -60,8 +60,14 @@ const TABS: [(&str, &str, &str); 9] = [
     ("transcript", "browser.transcript", "subtitle"),
     ("sounds", "sounds.title", "music"),
 ];
+/// What a tab is called.
+pub fn tab_title(key: &str) -> &'static str {
+    TABS.iter().find(|t| t.0 == key).map_or("", |t| tr(t.1).text)
+}
 /// Ask the browser to show a tab ("pool", "looks", …).
 pub struct ShowTab(pub &'static str);
+/// Look for something in a list of the browser: its tab, and what is typed into its field.
+pub struct Find(pub &'static str, pub String);
 #[derive(Default)]
 pub struct Browser {
     cat: catalog::Catalog,
@@ -150,6 +156,10 @@ impl Browser {
         }
         for t in ui.drain::<ShowTab>() {
             self.tab = TABS.iter().position(|x| x.0 == t.0).unwrap_or(self.tab);
+        }
+        for f in ui.drain::<Find>() {
+            self.tab = TABS.iter().position(|x| x.0 == f.0).unwrap_or(self.tab);
+            self.library.find(f.0, f.1)
         }
         if !ui.drain::<crate::gallery::ShowStills>().is_empty() {
             self.tab = TABS.iter().position(|x| x.0 == "looks").unwrap_or(self.tab);

@@ -35,20 +35,22 @@ pub fn under(stem: &str, name: &str, new: &str) -> String {
 /// Names that are in a folder.
 #[derive(Clone, Debug, Default)]
 pub struct Taken(BTreeSet<String>);
+/// What every way of writing a name has in common: file systems do not tell "A" from "a", nor a letter with its accent in one sign from the same in two.
+pub(crate) fn alike(name: &str) -> String {
+    sys::nfc(&sys::nfc(name).to_lowercase()).into_owned()
+}
 impl Taken {
     pub fn insert(&mut self, name: &str) -> bool {
-        self.0.insert(name.to_lowercase())
+        self.0.insert(alike(name))
     }
     pub fn has(&self, name: &str) -> bool {
-        self.0.contains(&name.to_lowercase())
+        self.0.contains(&alike(name))
     }
     /// Those that would be taken for something of a recording.
     pub fn of(&self, stem: &str) -> impl Iterator<Item = &str> {
-        let s = stem.to_lowercase();
-        self.0.range(s.clone()..).take_while(move |n| n.starts_with(&s)).map(|n| &**n).filter({
-            let s = stem.to_string();
-            move |n| belongs(&s, n)
-        })
+        let s = alike(stem);
+        let stem = s.clone();
+        self.0.range(s.clone()..).take_while(move |n| n.starts_with(&s)).map(|n| &**n).filter(move |n| belongs(&stem, n))
     }
     /// The first name that nothing has, and all of `names` (the first is the recording, the others lie beside it) under it.
     pub fn together(&mut self, names: &[String]) -> Vec<String> {

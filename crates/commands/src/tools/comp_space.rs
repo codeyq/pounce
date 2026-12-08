@@ -337,9 +337,33 @@ pub(super) fn export_scene(app: &App, a: &Args) -> Result<Out> {
         asset.parts.push(Part { name: "Camera".into(), steps: steps(places), camera: Some(lens), ..Default::default() });
     }
     ensure!(!asset.parts.is_empty(), "{} holds nothing that can be written", n.title());
+    // pictures on surfaces, in a folder beside it: each called by what it shows, so that none is ever written over another one
+    let mut beside: Vec<(PathBuf, Vec<u8>)> = vec![];
+    let folder = path.with_file_name(format!("{}_pictures", path.file_stem().map_or("scene".into(), |x| x.to_string_lossy().into_owned())));
+    for (i, x) in first.pictures.iter().enumerate() {
+        let of = asset.surfaces.iter().find_map(|s| s.pictures.iter().position(|t| t.as_ref().is_some_and(|t| t.picture == i)).map(|k| (s.name.clone(), k)));
+        let (surface, slot) = of.unwrap_or_default();
+        let img = x.image();
+        let bytes = pn_media::encode_image(&img, pn_media::ImageFormat::Png16, 1.0)?;
+        let word: String = surface.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(40).collect();
+        let what = ["colour", "roughness", "metal", "height", "normals", "glow", "coverage"][slot.min(6)];
+        let file = folder.join(format!("{word}_{what}_{}.png", &pn_engine::hash::sha256(&bytes)[..8]));
+        asset.pictures.push(read::Source::File(file.clone()));
+        beside.push((file, bytes))
+    }
+    if seen.iter().any(|x| x.pictures.iter().map(|p| p.key).ne(first.pictures.iter().map(|p| p.key))) {
+        notes.push("pictures on surfaces are written as they are at the first frame".into())
+    }
     let aspect = s.width as f64 / s.height.max(1) as f64;
     let name = n.title().to_string();
     let (text, said) = write::scene(&asset, &name, rate, aspect, path.parent());
+    crate::files::may_put(app, a, &path)?;
+    if !beside.is_empty() {
+        pn_base::ground::folder(&folder)?
+    }
+    for (f, b) in beside.iter().filter(|x| !x.0.exists()) {
+        crate::files::put(app, a, f, b)?
+    }
     crate::files::put(app, a, &path, text.as_bytes())?;
     notes.extend(said);
     notes.sort();
@@ -347,6 +371,9 @@ pub(super) fn export_scene(app: &App, a: &Args) -> Result<Out> {
     let things = asset.parts.iter().filter(|p| !p.bodies.is_empty()).count();
     let lights = asset.parts.iter().filter(|p| p.light.is_some()).count();
     let mut o = json!({"path": path, "things": things, "triangles": triangles, "materials": asset.surfaces.len(), "lights": lights, "camera": first.camera.is_some(), "frames": frames, "unit_px": UNIT, "up": "y"});
+    if !beside.is_empty() {
+        o["pictures"] = json!(beside.iter().map(|x| &x.0).collect::<Vec<_>>())
+    }
     if !notes.is_empty() {
         o["warnings"] = json!(notes)
     }

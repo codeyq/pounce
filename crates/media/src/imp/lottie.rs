@@ -53,6 +53,22 @@ fn known(p: &Path) -> bool {
 fn head(p: &Path) -> Option<Vec<u8>> {
     pn_base::bounded::head(p, HEAD).ok()
 }
+/// Pictures that an animation shows and that lie beside its file; and those that do not, as it calls them. (One that is an archive has its own in it.)
+pub fn pictures(p: &Path) -> (Vec<PathBuf>, Vec<String>) {
+    let Some(film) = Some(p).filter(|p| is_lottie(p)).and_then(|p| Film::open(p, 1).ok()).filter(|f| f.zip.is_none()) else { return (vec![], vec![]) };
+    let Some((dir, home)) = p.parent().and_then(|d| Some((d, std::fs::canonicalize(d).ok()?))) else { return (vec![], vec![]) };
+    let (mut there, mut gone) = (vec![], vec![]);
+    for f in film.a.files() {
+        // (as `load` finds them)
+        match lottie::beside(f).map(|n| dir.join(n)).filter(|x| std::fs::canonicalize(x).is_ok_and(|r| r.is_file() && r.starts_with(&home))) {
+            Some(x) => there.push(x),
+            None => gone.push(f.to_string()),
+        }
+    }
+    there.sort();
+    there.dedup();
+    (there, gone)
+}
 /// An animation and the pictures it shows.
 pub struct Film {
     pub a: Animation,

@@ -43,7 +43,8 @@ fn every_kind(d: &Path) -> Option<Project> {
         std::fs::copy(from, d.join(n)).unwrap();
         d.join(n).to_string_lossy().into_owned()
     };
-    let mut p = Project { name: "Film".into(), ..Default::default() };
+    // (the film lies with them: what it knows by its place alone is its own)
+    let mut p = Project { name: "Film".into(), path: d.join("Film.pounce").to_string_lossy().into(), ..Default::default() };
     let mut m = pn_engine::import::item(&PathBuf::from(copy(&mov, "a.mov"))).unwrap();
     m.proxy_path = copy(&mov, "a_proxy.mov");
     m.pipeline = ColorPipeline { mode: PipelineMode::Lut, lut: written(d, "media.cube", CUBE).to_string_lossy().into(), ..Default::default() };

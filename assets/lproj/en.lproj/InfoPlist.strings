@@ -3,6 +3,11 @@
 "NSScreenCaptureUsageDescription" = "Records the screen into the bin";
 "NSLocalNetworkUsageDescription" = "Connects the OSC devices and remote agents that were allowed";
 "NSMicrophoneUsageDescription" = "Records voice-over and sound onto the timeline";
+"NSDesktopFolderUsageDescription" = "Opens and saves the files that you use in Pounce";
+"NSDocumentsFolderUsageDescription" = "Opens and saves the files that you use in Pounce";
+"NSDownloadsFolderUsageDescription" = "Opens and saves the files that you use in Pounce";
+"NSRemovableVolumesUsageDescription" = "Opens and saves the files that you use in Pounce";
+"NSNetworkVolumesUsageDescription" = "Opens and saves the files that you use in Pounce";
 "NSMotionUsageDescription" = "Turns a sound field with your head while you listen on headphones";
 "Pounce Project" = "Pounce Project";
 "Media" = "Media";

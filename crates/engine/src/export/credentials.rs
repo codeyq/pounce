@@ -32,6 +32,9 @@ fn more(p: &Project, of: by_ai::Of, add: &mut dyn FnMut(&str, &str)) {
             if let Some(who) = aged(p, &c.fx).or_else(|| group.and_then(|g| aged(p, &g.fx))) {
                 add(&who, "age")
             }
+            if let Some(who) = styled(p, c.fx.iter().chain(group.into_iter().flat_map(|g| &g.fx))) {
+                add(&who, "style")
+            }
             // frames that the system's processors make (`pn_render::fx::ml`): between frames where the clip is not at its own speed, larger where it is enlarged
             let v = pn_model::schemas::clip_video();
             let slow = c.speed != 1.0 || !c.remap.is_empty();
@@ -47,6 +50,9 @@ fn more(p: &Project, of: by_ai::Of, add: &mut dyn FnMut(&str, &str)) {
             let fx = on.iter().flat_map(|t| t.fx.iter().chain(&t.afx)).chain(seq.buses.iter().filter(|b| !b.muted).flat_map(|b| &b.afx)).chain(&seq.master_fx).chain(&seq.fx);
             for (who, what) in nets(seq.grade.iter(), fx) {
                 add(who, what)
+            }
+            if let Some(who) = styled(p, on.iter().flat_map(|t| &t.fx).chain(&seq.fx)) {
+                add(&who, "style")
             }
         }
     }
@@ -103,7 +109,7 @@ pub fn of_job(p: &Project, seq: &Sequence, (a, b): (Time, Time), job: &by_ai::By
 /// How an action is called there, and the source type of what came of it (C2PA 2.5, Table 4; the digital source types of IPTC,
 /// cv.iptc.org/newscodes/digitalsourcetype: "algorithmicallyEnhanced", minor changes; "trainedAlgorithmicMedia", made by a trained model;
 /// "compositeWithTrainedAlgorithmicMedia", of which a part was made by one).
-const ACTIONS: [(&str, &str, &str, &str); 14] = [
+const ACTIONS: [(&str, &str, &str, &str); 17] = [
     ("cut", "c2pa.edited", "Chosen, placed and cut", ENHANCED),
     ("speed", "c2pa.changedSpeed", "Speed", ENHANCED),
     ("picture", "c2pa.edited", "Place, size and movement of the picture", ENHANCED),
@@ -118,12 +124,20 @@ const ACTIONS: [(&str, &str, &str, &str); 14] = [
     // (aud-voice-tools, fx-face-age: what a model made of a person)
     ("speech", "c2pa.created", "Speech made from text by a voice of a model", "trainedAlgorithmicMedia"),
     ("voice_converted", "c2pa.edited", "A voice turned into another one by a model", "compositeWithTrainedAlgorithmicMedia"),
+    ("style", "c2pa.edited", "Pictures in a style that a model makes", "compositeWithTrainedAlgorithmicMedia"),
+    // (ai-gen-media, ai-gen-extend: what a provider made)
+    ("generated", "c2pa.created", "Made from words by a model", "trainedAlgorithmicMedia"),
+    ("extended", "c2pa.edited", "Frames or sound beyond the recording, made by a model", "compositeWithTrainedAlgorithmicMedia"),
     ("age", "c2pa.edited", "The apparent age of real faces changed by a model", "compositeWithTrainedAlgorithmicMedia"),
 ];
 const ENHANCED: &str = "algorithmicallyEnhanced";
 /// Who changes the apparent age of faces in a clip that has the effect for it: the network that the project uses for it.
 fn aged(p: &Project, fx: &[Effect]) -> Option<String> {
     fx.iter().any(|e| e.enabled && e.kind == "face_age").then(|| format!("{} (network of face age)", p.networks.get("face_age").map_or("no network", |n| n.name.as_str())))
+}
+/// Whose style pictures have that have the effect for it.
+fn styled<'a>(p: &Project, mut fx: impl Iterator<Item = &'a Effect>) -> Option<String> {
+    fx.any(|e| e.enabled && e.kind == "style_transfer").then(|| format!("{} (style transfer)", p.networks.get("style").map_or("no model", |n| n.name.as_str())))
 }
 /// The credentials of a movie of this job. None: they are off.
 pub(super) fn wanted(p: &Project, seq: &Sequence, span: (Time, Time), s: &ExportSettings, film: &dyn Fn(Time) -> Time) -> Option<Wanted> {

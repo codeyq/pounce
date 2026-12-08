@@ -32,6 +32,9 @@ pub fn open(path: &Path, stream: u32) -> Result<Box<dyn Source>> {
     match source::open(path) {
         Ok(Opened { c, data }) => {
             let t = c.nth(Kind::Audio, stream).with_context(|| format!("{} has no audio stream {stream}", path.display()))?.clone();
+            if let Some(why) = crate::unheard_of(&t.codec) {
+                return Err(MediaError::new(Fault::Decoder, why).into());
+            }
             if t.samples.is_empty() {
                 let elementary = if c.format == "avi" { source::elementary(path, stream)? } else { path.into() };
                 return Ok(match mpeg(&elementary) {
@@ -672,6 +675,8 @@ const MP3_LATE: i64 = pn_demux::MPEG_LATE;
 // ------------------------------------------------------------------ container tracks
 enum Codec {
     Pcm(PcmFormat),
+    /// Inside of the pictures of DV; the second two channels.
+    Dv(bool),
     Packets(Converter),
     Surround(Surround),
     /// Pounce's own.
@@ -711,6 +716,7 @@ impl TrackSource {
         let a = t.audio.clone().context("not an audio track")?;
         let (codec, rate, channels) = match pcm_format(&t.codec, &a) {
             Some(p) => (Codec::Pcm(p), a.sample_rate, a.channels.max(1)),
+            None if t.codec == "dv" => (Codec::Dv(a.cookie == [1]), a.sample_rate, 2),
             None if t.codec == "vorbis" => {
                 let h = pn_vorbis::laced(&a.cookie).context("Vorbis without its headers")?;
                 let s = pn_vorbis::Setup::new(h[0], h[2]).map_err(|e| anyhow!(MediaError::new(Fault::Damaged, format!("Vorbis: {e}"))))?;
@@ -848,6 +854,22 @@ impl TrackSource {
         if let Some(per) = self.dv {
             self.lost_in_dv(at, &mut x, f.channels, per);
         }
+        self.place(at, &x, out);
+        self.scratch = x;
+        Ok(())
+    }
+    fn dv(&mut self, second: bool, out: &mut Vec<f32>) -> Result<()> {
+        let s = self.t.samples[self.i];
+        let (d, _) = self.read(self.i, 1)?;
+        self.i += 1;
+        let mut x = std::mem::take(&mut self.scratch);
+        x.clear();
+        if super::dv::read(&d, second, self.rate, &mut x).is_none() {
+            x.resize(s.dur as usize * 2, 0.0);
+            self.damaged_at("a picture of DV says nothing of its sound", s.pts, s.dur as usize)?
+        }
+        // (a picture has a sample or two more or less than its time: they go on from one to the next, unless some are missing)
+        let at = if (s.pts - self.written).abs() <= self.rate as i64 / 50 { self.written } else { s.pts };
         self.place(at, &x, out);
         self.scratch = x;
         Ok(())
@@ -1099,7 +1121,7 @@ impl TrackSource {
                 let (f, cookie) = packet_format(&self.t, &AudioDesc { cookie, ..self.t.audio.clone().context("not an audio track")? })?;
                 *c = Converter::new(&f, &cookie)?
             }
-            Codec::Pcm(_) => {}
+            Codec::Pcm(_) | Codec::Dv(_) => {}
         }
         Ok(())
     }
@@ -1119,7 +1141,7 @@ impl TrackSource {
         self.next_at = None;
         let mut x = vec![];
         match &mut self.codec {
-            Codec::Pcm(_) => return Ok(()),
+            Codec::Pcm(_) | Codec::Dv(_) => return Ok(()),
             Codec::Vorbis(v) => v.reset(),
             Codec::Surround(s) => s.end(&mut x),
             Codec::Packets(c) => c.end(&mut x),
@@ -1153,6 +1175,7 @@ impl Source for TrackSource {
         if self.i < self.t.samples.len() {
             match self.codec {
                 Codec::Pcm(f) => self.pcm(f, out)?,
+                Codec::Dv(second) => self.dv(second, out)?,
                 Codec::Packets(_) | Codec::Vorbis(_) | Codec::Surround(_) => self.packets(out)?,
             }
         } else {

@@ -206,6 +206,8 @@ pub struct Watched {
     /// What was imported or there before, by folder: under another name in it, it is no other recording.
     known: Mutex<HashMap<PathBuf, std::collections::HashSet<Same>>>,
     running: AtomicBool,
+    /// Held while what came is taken in, with what is done with it then.
+    taking: Mutex<()>,
 }
 /// Recordings and pictures in a folder, with their sizes and when they were changed.
 fn there(folder: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
@@ -297,6 +299,10 @@ impl Watched {
         let n = l.len();
         l.retain(|x| path.is_some_and(|p| x.0.path != p));
         n - l.len()
+    }
+    /// The look at the folders that is under way is through, with all that is done with what came; false: it takes longer than `most`.
+    pub fn settled(&self, most: Duration) -> bool {
+        self.taking.try_lock_for(most).is_some()
     }
     /// What is there in a folder that is watched and has not come yet, and why.
     pub fn waiting(&self, path: &Path) -> Vec<(PathBuf, Why)> {
@@ -530,6 +536,7 @@ pub fn of_project(e: &Engine, path: &Path) -> Option<u64> {
 }
 /// Imports what is whole now; what cannot be read is tried again when it has changed. What came.
 pub fn poll(e: &Engine, now: Instant, rest: Duration) -> Vec<Id> {
+    let _taking = e.watched.taking.lock();
     let mut came = vec![];
     // folders of returns that are watched anew: what is in them is told once, whoever takes it sees what it holds already
     let fresh: Vec<PathBuf> = {

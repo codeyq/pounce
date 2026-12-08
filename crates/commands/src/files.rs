@@ -79,6 +79,7 @@ pub const PATHS: &[PathArg] = &[
     p("media_set", &[], "values.proxy_path", Refer),
     p("media_relink", &[], "folders", Read),
     p("media_relink", &[], "path", Refer),
+    p("media_relink", &["along"], "paths", Read),
     p("media_browse", &[], "path", Read),
     p("media_ingest", &[], "paths", Read),
     p("media_ingest", &[], "to", Into),
@@ -101,6 +102,7 @@ pub const PATHS: &[PathArg] = &[
     p("color_manage", &[], "values.monitor_lut.viewer", Refer),
     p("color_manage", &[], "values.monitor_lut.feed", Refer),
     p("color_manage", &[], "values.monitor_lut.scopes", Refer),
+    p("color_manage", &[], "values.monitor_lut.output", Refer),
     p("color_manage", &["hdr10plus", "hdrvivid", "dolby"], "path", Read),
     p("color_manage", &["hdr10plus"], "to", Write(JSON)),
     p("color_manage", &["hdrvivid", "dolby"], "to", Write(&["xml"])),
@@ -138,6 +140,8 @@ pub const PATHS: &[PathArg] = &[
     p("photo", &["export", "sidecar_write", "merge", "denoise", "enlarge"], "folder", Into),
     p("photo", &["incoming"], "folder", Read),
     p("photo", &["ingest"], "paths", Read),
+    p("capture", &["tether"], "folder", Into),
+    p("capture", &["batch"], "path", Read),
     p("photo", &["ingest"], "to", Into),
     p("photo", &["take_over"], "path", Read),
     p("photo", &["take_over", "follow"], "folder", Read),
@@ -147,7 +151,8 @@ pub const PATHS: &[PathArg] = &[
     // (a text, or the path of a picture)
     p("photo", &["export"], "watermark", Refer),
     p("openfx", &["look"], "bundle", Read),
-    p("model", &["install"], "path", Read),
+    p("model", &["install", "provider_add"], "path", Read),
+    p("collab", &["cloud"], "copy", Read),
     p("model", &["write"], "path", Write(&["pouncenet"])),
     p("openfx", &["folders"], "folders", Refer),
     p("qc", &["scan", "flash", "verify"], "path", Read),
@@ -180,6 +185,7 @@ pub const PATHS: &[PathArg] = &[
     p("param_set", &[], "values.viewer_lut", Refer),
     p("param_set", &[], "values.feed_lut", Refer),
     p("param_set", &[], "values.scopes_lut", Refer),
+    p("param_set", &[], "values.output_lut", Refer),
     p("interchange", &["import"], "path", Read),
     p("interchange", &["import"], "search", Read),
     p("interchange", &["import"], "of", Refer),
@@ -226,8 +232,12 @@ pub const PATHS: &[PathArg] = &[
     p("media_search", &[], "like", Read),
     p("bin_file", &["export"], "path", Write(BIN)),
     p("bin_file", &["import", "contents"], "path", Read),
+    p("immersive", &["author"], "path", Read),
     p("device", &["export"], "path", Write(JSON)),
     p("device", &["import"], "path", Read),
+    p("device", &["calibrate"], "path", Write(LISTS)),
+    p("device", &["calibrate"], "readings", Read),
+    p("device", &["calibrate"], "folder", Into),
     // (a program of the person's; only they say which)
     p("chat", &["choose"], "path", Refer),
     p("hook", &["set"], "path", Refer),
@@ -347,6 +357,7 @@ pub(crate) fn writes(app: &App, tool: &str, args: &Value) -> bool {
     PATHS.iter().filter(|x| x.tool == tool && (x.ops.is_empty() || x.ops.contains(&op))).any(|x| named(&x)) || matches!((tool, op), ("project", "save" | "save_as" | "save_copy" | "archive" | "seal") | ("media_ingest", _) | ("still_export", "markers" | "clips" | "times"))
         // (a cover that it proposes, beside the movie)
         || (tool, op) == ("deliver", "upload")
+        || (tool, op) == ("review", "sync") && args["service"].is_string()
 }
 /// The name of a file that is written: with only one ending it may be left out.
 pub(crate) fn ended(f: PathBuf, exts: &[&str]) -> PathBuf {
@@ -560,6 +571,11 @@ fn read_from(tool: &str, op: &str, args: &Value) -> Vec<PathBuf> {
     let all = mine.flat_map(|x| values(x, args).into_iter().filter(|s| !s.trim().is_empty()).map(of).collect::<Vec<_>>());
     all.chain(mentioned(tool, args)).map(|s| abs_path(&s)).collect()
 }
+/// Files and folders that a call opens: what it reads, and the folders that it writes into.
+pub(crate) fn reached(tool: &str, op: &str, args: &Value) -> Vec<PathBuf> {
+    let files = by_role(tool, op, args, &|r| matches!(r, Write(_) | Render)).into_iter().filter_map(|f| f.parent().map(Path::to_path_buf));
+    read_from(tool, op, args).into_iter().chain(files).chain(by_role(tool, op, args, &|r| r == Into)).collect()
+}
 /// Before a command runs: every file it names is one it may write, and what it reads is a file or a folder (a pipe is waited for without an end, and a device
 /// has none).
 pub(crate) fn admit(app: &App, t: &ToolDef, a: &Args) -> Result<()> {
@@ -640,6 +656,7 @@ pub(crate) fn put_by(app: &App, a: &Args, f: &Path, make: impl FnOnce(Write) -> 
     })?;
     o.commit_exactly()?;
     remember(app, f);
+    makers::wrote(f);
     Ok(())
 }
 /// Puts a file that a command made aside where it belongs, as `put` writes one: whole or not at all, and nothing that was not agreed to is replaced. (A
@@ -817,7 +834,7 @@ mod tests {
         "bottom", "cells", "colors", "curve", "curve_in", "curve_out", "duration", "find", "gap", "gaps", "keep", "left", "length", "longer", "post", "pre", "ratio", "right", "segments", "shorter", "smooth", "sort",
         "source_at", "step", "top", "transition", "transition_length", "trim_ends",
         "report", "also", "sections", "bundle", "keywords", "range", "sound_in", "sound_out",
-        "glossary", "known", "provider",
+        "glossary", "known", "provider", "instead",
         "filter", "frame", "shared", "def", "thumbnail", "min", "of", "marker",
         "anyway", "hash", "jump", "section", "chart", "display",
         "code", "mark", "page", "script",
@@ -840,6 +857,14 @@ mod tests {
         "actions",
         // (which model answers in the assistant's column, and how much it thinks: names)
         "model", "effort",
+        // (what a provider is to make, in words, and what that costs; where a version is reviewed: the name of a provider or of a service)
+        "prompt", "cost", "service",
+        // (moments for replays; what lies over their cuts: media of the project)
+        "marks", "stinger",
+        // (a copy of a film that a service made beside it, which has its role above)
+        "copy",
+        // (readings of a probe, which have their role above; places of a tape)
+        "readings", "list",
     ];
     /// Names that are paths wherever they stand: every command with one says what it is for.
     const ALWAYS: &[&str] = &["path", "paths", "folder", "folders", "file", "files", "dir", "dirs", "volume", "search", "lut", "look"];
@@ -928,6 +953,8 @@ mod tests {
             ("panels.rs", "fs::write(", 1),
             ("panels.rs", "fs::rename(", 1),
             ("panels.rs", "remove_dir_all(", 3),
+            // (what the person has agreed to for each of them, in Pounce's own folder)
+            ("panels.rs", "write_atomic(", 1),
             ("recent.rs", "remove_file(", 1),
             ("recent.rs", "write_atomic(", 2),
             ("steps.rs", "OpenOptions", 2),
@@ -946,6 +973,17 @@ mod tests {
             ("tools/library.rs", "write_output(", 2),
             ("tools/macros.rs", "rename_new(", 1),
             ("tools/macros.rs", "write_own(", 1),
+            // (Pounce's own: which copies of a film were brought in)
+            ("cloud.rs", "write_atomic(", 1),
+            // (Pounce's own: providers as the person has read them, what they are given and give while they run, what they may and have spent)
+            ("providers.rs", "File::create(", 1),
+            ("providers.rs", "fs::copy(", 1),
+            ("providers.rs", "fs::rename(", 2),
+            ("providers.rs", "fs::write(", 2),
+            ("providers.rs", "remove_dir_all(", 1),
+            ("providers.rs", "write_atomic(", 1),
+            // (what a provider made: new names in the folder Generated beside the project)
+            ("tools/generate.rs", "Output::clone_of(", 1),
             ("tools/manage.rs", "remove_file(", 1),
             ("tools/manager.rs", "rename_new(", 4),
             ("tools/manager.rs", "write_atomic(", 2),
@@ -992,22 +1030,23 @@ mod tests {
             ("tools/vision/mask.rs", "remove_file(", 1),
             // (the picture of a wipe: a new name)
             ("tools/vision/wipe.rs", "write_output(", 1),
-            ("versions.rs", "sys::copy_file(", 1),
             ("versions.rs", "fs::rename(", 1),
-            ("versions.rs", "remove_dir(", 1),
             // (and the file of the steps of a project that is locked)
             ("versions.rs", "remove_file(", 2),
-            ("versions.rs", "rename_new(", 2),
+            ("versions.rs", "rename_new(", 1),
             ("updates.rs", "fs::copy(", 1),
             ("updates.rs", "rename_new(", 1),
             // (Pounce's own: the time of a look for new versions, and the mark of the version that has run, also when what the one before left could not be kept)
             ("updates.rs", "write_atomic(", 3),
-            ("versions.rs", "serialize::prepare(", 1),
             ("versions.rs", "write_atomic(", 3),
             ("tools/settings_files.rs", "write_own(", 1),
             ("tools/comp.rs", "write_own(", 1),
             ("tools/plug.rs", "write_own(", 2),
             ("tools/comp_more.rs", "write_own(", 1),
+            // (displays: readings, LUTs and what was removed, in the library)
+            ("calibration.rs", "rename_new(", 2),
+            ("calibration.rs", "write_own(", 2),
+            ("tools/calibrate.rs", "write_own(", 2),
         ];
         let calls = ["fs::write(", "File::create(", "OpenOptions", "write_atomic(", "write_output(", "write_own(", "Output::create(", "Output::own(", "Output::clone_of(", "fs::rename(", "fs::copy(", "sys::copy_file(", "save_image(", "write_wav(", "save_project(", "create_writer(", "serialize::prepare(", "rename_new(", "rename_exclusive(", "remove_file(", "remove_dir(", "remove_dir_all("];
         let mut files = vec![root.clone()];
@@ -1104,6 +1143,7 @@ mod tests {
             ("snapshot", _) => json!({"id": "guarded"}),
             ("bin_file", _) => json!({"bin": "guarded"}),
             ("macro", _) => json!({"name": "guarded"}),
+            ("device", "calibrate") => json!({"action": "report", "name": "guarded"}),
             ("device", _) => json!({"profile": "guarded"}),
             ("script", _) => json!({"lang": "python"}),
             ("library", "export") => json!({"keys": [pn_engine::library::shelf().own.iter().find(|o| o.name == "guarded").map(|o| o.key())]}),
@@ -1262,6 +1302,9 @@ mod tests {
             ("media_set", json!({"op": "bin_create", "name": "guarded"})),
             ("media_manage", json!({"op": "ingest_save", "name": "guarded", "values": {}, "overwrite": true})),
             ("device", json!({"op": "midi_map", "control": "midi:*/cc/1/16", "command": "play", "profile": "guarded"})),
+            ("device", json!({"op": "calibrate", "action": "start", "name": "guarded"})),
+            ("device", json!({"op": "calibrate", "action": "read", "xyz": [95.0, 100.0, 108.0]})),
+            ("device", json!({"op": "calibrate", "action": "stop"})),
             ("macro", json!({"op": "set", "name": "guarded", "steps": [{"tool": "project_get", "args": {}}]})),
             ("recipe", json!({"op": "save", "recipe": {"recipe": 1, "id": "guarded", "version": "1", "name": {"en": "x", "zh": ""}, "about": {"en": "", "zh": ""}, "params": [], "steps": [{"id": "m", "about": "x", "tool": "project_get", "args": {}}]}})),
         ] {

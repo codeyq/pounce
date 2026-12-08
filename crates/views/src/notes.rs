@@ -179,7 +179,7 @@ pub fn locked(s: &mut Session, path: &Path, reason: &str) -> bool {
     if !again && !reason.contains("is not in the keychain of this Mac") {
         return false;
     }
-    let wrong = again.then(|| crate::said::error(reason).unwrap_or_else(|| reason.to_string()));
+    let wrong = again.then(|| crate::said::told(reason));
     s.win.notes.locked = Some(Locked { path: path.into(), code: String::new(), tried: false, wrong });
     s.win.notes.ask = Some(Which::Locked);
     true

@@ -52,6 +52,7 @@ pub mod detail;
 pub mod enlarge;
 pub mod faces;
 pub mod face_age;
+pub mod style;
 pub mod features;
 mod fit;
 pub mod framed;

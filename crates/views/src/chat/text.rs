@@ -20,7 +20,7 @@ pub enum Kind {
 pub enum Style {
     Bold,
     Code,
-    /// An address of the web, whole.
+    /// An address of the web, whole; or a place in the window ("pounce:…").
     Link(String),
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -220,7 +220,8 @@ fn inline(s: &str) -> (String, Vec<(Range<usize>, Style)>) {
         {
             let a = out.len();
             out.push_str(&text);
-            if let Some(to) = address(&to) {
+            // (or a place in the window, which a press lights up)
+            if let Some(to) = address(&to).or_else(|| crate::point::lead::place(&to)) {
                 push(&mut spans, &mut bold, a..out.len(), Style::Link(to))
             }
             i += 1 + n;
@@ -389,7 +390,7 @@ impl Page {
                             ui.node(id, ("link", n * 10_000 + k * 100 + j), hit, Role::Link, &p.text, |x| {
                                 x.value(to.clone());
                             });
-                            ui.tooltip(&o, to, None, None);
+                            ui.tooltip(&o, if to.starts_with("pounce:") { tr("chat.show").text } else { to }, None, None);
                             if o.clicked {
                                 pressed = Some(to.clone())
                             }
@@ -472,6 +473,11 @@ mod tests {
             let all = links(no);
             assert!(all.iter().all(|l| !l.contains('@') && !l.contains("script") && l != "http://"), "{no}: {all:?}");
             assert!(all.len() <= usize::from(no.contains('\u{202e}')), "{no}: {all:?}");
+        }
+        // a place in the window is one, and nothing that only looks like it
+        assert_eq!(links("drag [Exposure](pounce:node:7/1.exposure) or press [Split](pounce:cut.split)"), ["pounce:node:7/1.exposure", "pounce:cut.split"]);
+        for no in ["[x](pounce://run)", "[x](pounce:)", "[x](pounce:/x)", "[x](pounce:a b)", "[x](pounce:a?b=c)", "[x](POUNCE:a)", "[x](pounce:a%20b)"] {
+            assert_eq!(links(no), Vec::<String>::new(), "{no}");
         }
         // a picture is not loaded, nor is it a link
         let p = parse("![a cat](https://tracker.example/pixel.png) <img src=https://tracker.example/2.png>");

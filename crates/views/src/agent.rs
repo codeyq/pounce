@@ -70,8 +70,22 @@ pub const STRINGS: &[Entry] = &[
     ("agent.c_recipe", "run a recipe that nobody has reviewed on this Mac", "运行本机尚未审核的工作流"),
     ("agent.c_plugin", "use a plug-in that nobody has reviewed on this Mac", "使用本机尚未审核的插件"),
     ("agent.c_place", "write into a folder that agents have not been given", "写入尚未交给智能体使用的文件夹"),
-    ("agent.c_system", "use speech recognition", "使用语音识别"),
+    ("agent.c_system", "use something that macOS has to allow", "使用需要 macOS 授权的功能"),
     ("agent.c_record", "record the microphone", "用麦克风录音"),
+    ("agent.c_provider", "have a provider make this, at your cost", "让生成服务制作内容，费用由你承担"),
+    ("agent.p_what", "{name}: {what}. Cost: {cost}", "{name}：{what}。费用：{cost}"),
+    ("agent.p_frames", "{n} more frames of {of}", "为“{of}”补 {n} 帧画面"),
+    ("agent.p_tone", "{s} s more sound of {of}", "为“{of}”补 {s} 秒声音"),
+    ("agent.p_image", "a picture, {w} × {h}", "一张图片，{w} × {h}"),
+    ("agent.p_video", "a video of {s} s, {w} × {h}", "一段 {s} 秒的视频，{w} × {h}"),
+    ("agent.p_music", "music of {s} s", "一段 {s} 秒的音乐"),
+    ("agent.p_sfx", "a sound of {s} s", "一段 {s} 秒的音效"),
+    ("agent.p_review", "a version for review, and its comments", "送审一个版本并同步批注"),
+    ("agent.p_words", "It gets these words: {words}", "它会得到这段文字：{words}"),
+    ("agent.p_of", "It gets a part of {of}", "它会得到“{of}”的一部分"),
+    ("agent.p_movie", "It gets the movie {movie}", "它会得到影片 {movie}"),
+    ("agent.p_to", "It says that it sends this to {to}", "它声明会发送到 {to}"),
+    ("agent.p_unknown", "unknown", "未知"),
     ("agent.record_what", "Pounce records the microphone; your answer holds until Pounce quits", "Pounce 会用麦克风录音；你的回答在退出 Pounce 前有效"),
     ("agent.recording", "Recording", "录音中"),
     ("agent.records", "{who} records the microphone", "{who} 正在用麦克风录音"),
@@ -138,10 +152,12 @@ pub enum Class {
     Place,
     /// Something of macOS that Pounce has not been given (`permit`).
     System,
+    /// A provider runs, at the person's cost: asked for every time, whatever the rights say, with what it makes, for how much, and what it gets.
+    Provider,
 }
 impl Class {
     fn words(self) -> &'static str {
-        tr(["agent.c_interface", "agent.c_project", "agent.c_files", "agent.c_settings", "agent.c_recipe", "agent.c_plugin", "agent.c_script", "agent.c_record", "agent.c_place", "agent.c_system"][self as usize]).text
+        tr(["agent.c_interface", "agent.c_project", "agent.c_files", "agent.c_settings", "agent.c_recipe", "agent.c_plugin", "agent.c_script", "agent.c_record", "agent.c_place", "agent.c_system", "agent.c_provider"][self as usize]).text
     }
 }
 /// A call that waits for an answer.
@@ -394,7 +410,7 @@ impl Desk {
     }
     /// Asked about every time, whatever the rights say.
     fn always(class: Class) -> bool {
-        matches!(class, Class::Settings | Class::Recipe | Class::Plugin | Class::Script | Class::Record)
+        matches!(class, Class::Settings | Class::Recipe | Class::Plugin | Class::Script | Class::Record | Class::Provider)
     }
     /// The settings allow agents everything but settings.
     fn allows(&self) -> bool {
@@ -510,7 +526,7 @@ impl Desk {
     }
 }
 fn en(c: Class) -> &'static str {
-    ["operate the interface", "open or close projects", "replace files on disk", "change settings that belong to the person", "run a recipe that nobody has reviewed on this Mac", "use a plug-in that nobody has reviewed on this Mac", "run a script that nobody has reviewed on this Mac", "record the microphone", "write into folders that agents have not been given", "use what macOS has not given to Pounce"][c as usize]
+    ["operate the interface", "open or close projects", "replace files on disk", "change settings that belong to the person", "run a recipe that nobody has reviewed on this Mac", "use a plug-in that nobody has reviewed on this Mac", "run a script that nobody has reviewed on this Mac", "record the microphone", "write into folders that agents have not been given", "use what macOS has not given to Pounce", "have a provider make something at the person's cost"][c as usize]
 }
 /// Who asks, as a person reads it: what came in a file has the name of what was in it.
 pub fn who(client: &str) -> String {
@@ -540,8 +556,32 @@ fn will(n: &pn_commands::rights::Need) -> Option<String> {
         What::Lock(f) => trf("agent.unlocks", &[("name", &path(f))]),
         What::Disk(d) => trf("agent.f_eject", &[("path", &pn_base::plain::shown(d))]),
         // (they have questions of their own)
-        What::Held(..) | What::Microphone | What::Folder(..) => return None,
+        What::Held(..) | What::Microphone | What::Folder(..) | What::Provider(..) => return None,
     })
+}
+/// What a provider makes, for how much, and what it gets, in the language of the window: all that the person has to know before they say yes.
+pub fn provider_words(x: &pn_commands::providers::Asked) -> String {
+    let say = pn_base::plain::shown;
+    let size = x.size.unwrap_or_default();
+    let (w, h) = (size.0.to_string(), size.1.to_string());
+    let of = say(&x.of);
+    let what = match (x.kind.as_str(), x.frames) {
+        ("review", _) => tr("agent.p_review").text.to_string(),
+        (_, Some(n)) => trf("agent.p_frames", &[("n", &n.to_string()), ("of", &of)]),
+        ("extend", _) => trf("agent.p_tone", &[("s", &x.seconds), ("of", &of)]),
+        ("image", _) => trf("agent.p_image", &[("w", &w), ("h", &h)]),
+        ("video", _) => trf("agent.p_video", &[("s", &x.seconds), ("w", &w), ("h", &h)]),
+        ("music", _) => trf("agent.p_music", &[("s", &x.seconds)]),
+        _ => trf("agent.p_sfx", &[("s", &x.seconds)]),
+    };
+    let cost = if x.cost == "unknown" { tr("agent.p_unknown").text } else { &x.cost };
+    let mut v = vec![trf("agent.p_what", &[("name", &say(&x.name)), ("what", &what), ("cost", cost)])];
+    for (key, k, t) in [("agent.p_words", "words", &x.words), ("agent.p_of", "of", &x.of), ("agent.p_movie", "movie", &x.movie), ("agent.p_to", "to", &x.to)] {
+        if !t.is_empty() {
+            v.push(trf(key, &[(k, &say(t))]))
+        }
+    }
+    v.join("\n")
 }
 /// The calls that a call consists of, as they will be read.
 fn parts(tool: &str, a: &Value) -> Vec<(String, Value)> {
@@ -733,6 +773,7 @@ fn class_for(r: pn_commands::rights::Right) -> Class {
         pn_commands::rights::Right::TakeOver => Class::Project,
         pn_commands::rights::Right::Record => Class::Record,
         pn_commands::rights::Right::Place => Class::Place,
+        pn_commands::rights::Right::Provider => Class::Provider,
         _ => Class::Files,
     }
 }
@@ -795,7 +836,8 @@ impl Gate for Guard {
         // (whoever lets agents ask for nothing is not asked by them)
         pn_base::ensure!(w.who.is_empty() || !self.desk.refuses(), "{}. This Mac does not allow agents to ask for it; the person can change it in Settings › Agent", w.say);
         let waker = self.desk.waker.lock().clone();
-        self.desk.permits.ask(w, wait, &|| waker.wake(), cancelled)
+        let asks = || self.app.upgrade().is_some_and(|a| pn_commands::permit::undecided(&a, &w.lack));
+        self.desk.permits.ask(w, wait, &asks, &|| waker.wake(), cancelled)
     }
     fn admit(&self, op: &Op, args: &Value, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<()> {
         self.know(&op.client);
@@ -855,6 +897,12 @@ impl Gate for Guard {
             let shown = folders.iter().map(one).collect::<Vec<_>>().join("\n");
             self.desk.ask_for(op, Class::Place, &shown, false, folders.iter().map(|n| n.1.place()).collect(), cancelled)?
         }
+        // a provider at the person's cost: each run, with what it makes and what leaves this Mac
+        for n in &op.about.needs {
+            if let pn_commands::rights::What::Provider(x) = &n.1.what {
+                self.desk.ask(op, Class::Provider, &provider_words(x), true, cancelled)?
+            }
+        }
         // a recipe that nobody has reviewed here: by its name, with what it does; the answer is the person's review of exactly this text
         if let Some(app) = self.app.upgrade() {
             for r in pn_commands::tools::unread_recipes(&app, op.tool, args) {
@@ -878,7 +926,7 @@ impl Gate for Guard {
             app.through(pn_commands::doors::Door::Scripts)?;
             let n = u.code.chars().count() + u.given.chars().count();
             pn_base::ensure!(n <= LETTERS, "the script is too long to be shown with the question ({n} letters): keep it with script(op=save), and the person reviews it in Settings, Scripts. Nothing was done");
-            let mut what = trf("agent.script", &[("name", &u.name), ("lang", u.lang.id()), ("what", tr(if u.lang == pn_commands::scripts::Lang::Python { "agent.script_python" } else { "agent.script_js" }).text), ("code", &pn_base::plain::shown(&u.code))]);
+            let mut what = trf("agent.script", &[("name", &pn_base::plain::line(&u.name)), ("lang", u.lang.id()), ("what", tr(if u.lang == pn_commands::scripts::Lang::Python { "agent.script_python" } else { "agent.script_js" }).text), ("code", &pn_base::plain::shown(&u.code))]);
             if !u.given.is_empty() {
                 what += &format!("\n{}", trf("agent.given", &[("given", &pn_base::plain::shown(&u.given))]))
             }
@@ -1481,11 +1529,12 @@ mod tests {
             app.call(&ctx, "app_info", json!({"topic": "server"})).unwrap().json["rights"].clone()
         };
         let of = |v: &Value, k: &str| v[k].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect::<Vec<_>>();
-        let all: Vec<String> = pn_commands::rights::ALL.iter().map(|r| r.id().to_string()).collect();
+        let all: Vec<String> = pn_commands::rights::there().map(|r| r.id().to_string()).collect();
         assert_eq!(of(&may(), "asked"), [all.clone(), vec!["settings".into()]].concat());
-        // "allow" is not the microphone
+        // "allow" is neither the microphone nor the person's money
         desk.set_rights(1);
-        assert!(of(&may(), "allowed") == all[..all.len() - 1] && of(&may(), "asked") == ["record", "settings"]);
+        let (own, free): (Vec<String>, Vec<String>) = all.iter().cloned().partition(|r| r == "record" || r == "provider");
+        assert!(of(&may(), "allowed") == free && of(&may(), "asked") == [own, vec!["settings".into()]].concat());
         desk.set_rights(2);
         assert_eq!(of(&may(), "refused").len(), all.len() + 1);
         desk.set_rights(0);

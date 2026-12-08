@@ -309,10 +309,28 @@ pub struct Listener {
     port: u16,
     young: Young,
 }
-/// Connections whose handshake is not over, and since when.
-type Young = Arc<Mutex<Vec<(Instant, std::sync::Weak<Inner>)>>>;
+/// Connections whose handshake is not over, the oldest first: since when, and from where.
+type Young = Arc<Mutex<Vec<(Instant, std::sync::Weak<Inner>, String)>>>;
 /// So many at once.
 const YOUNG: usize = 64;
+/// Of so many that say nothing (where each comes from, the oldest first), the one that gives its place to whoever comes from `new`: the oldest of the address that has most, with the new
+/// one counted. So whoever opens connections and says nothing keeps nobody out but itself.
+fn gives_way(from: &[&str], new: &str) -> Option<usize> {
+    let many = |a: &str| from.iter().filter(|x| **x == a).count() + usize::from(a == new);
+    let most = from.iter().map(|a| many(a)).max()?;
+    from.iter().position(|a| many(a) == most)
+}
+/// The address at the other end.
+fn address(c: Obj) -> String {
+    // SAFETY: a connection that the caller holds; what comes back is ours.
+    unsafe {
+        let e = Nw(net::nw_connection_copy_endpoint(c));
+        let a = net::nw_endpoint_copy_address_string(e.0);
+        let peer = if a.is_null() { String::new() } else { CStr::from_ptr(a).to_string_lossy().into_owned() };
+        libc::free(a.cast());
+        peer
+    }
+}
 fn ptr<F: ?Sized>(b: &RcBlock<F>) -> Block {
     RcBlock::as_ptr(b) as Block
 }
@@ -360,18 +378,21 @@ impl Listener {
             let of = young.clone();
             let came = RcBlock::new(move |c: Obj| {
                 let on = on.clone();
+                let c = Nw(net::nw_retain(c));
+                let peer = address(c.0);
                 let mut y = lock(&of);
                 y.retain(|x| x.1.strong_count() > 0);
-                let c = Nw(net::nw_retain(c));
-                if y.len() >= YOUNG {
-                    // (it was never started: it goes)
-                    return net::nw_connection_cancel(c.0);
+                if y.len() >= YOUNG && let Some(k) = gives_way(&y.iter().map(|x| &*x.2).collect::<Vec<_>>(), &peer) {
+                    if let Some(i) = y.remove(k).1.upgrade() {
+                        net::nw_connection_cancel(i.c.0)
+                    }
                 }
                 let of = of.clone();
-                y.push((Instant::now(), Stream::accept(c, move |s| {
+                let it = Stream::accept(c, peer.clone(), move |s| {
                     lock(&of).retain(|x| !std::sync::Weak::ptr_eq(&x.1, &Arc::downgrade(&s.i)));
                     on(s)
-                })))
+                });
+                y.push((Instant::now(), it, peer))
             });
             net::nw_listener_set_new_connection_handler(l.0, ptr(&came));
             net::nw_listener_start(l.0);
@@ -452,15 +473,11 @@ pub struct Stream {
 }
 const MOST: u32 = 256 << 10;
 impl Stream {
-    fn accept(c: Nw, on: impl FnOnce(Stream) + Send + 'static) -> std::sync::Weak<Inner> {
+    fn accept(c: Nw, peer: String, on: impl FnOnce(Stream) + Send + 'static) -> std::sync::Weak<Inner> {
         // SAFETY: as in `Listener::start`.
         unsafe {
             let q = queue(c"pounce.tls.connection");
             net::nw_connection_set_queue(c.0, q.0);
-            let e = Nw(net::nw_connection_copy_endpoint(c.0));
-            let a = net::nw_endpoint_copy_address_string(e.0);
-            let peer = if a.is_null() { String::new() } else { CStr::from_ptr(a).to_string_lossy().into_owned() };
-            libc::free(a.cast());
             let i = Arc::new(Inner { c, _queue: q, b: Mutex::default(), cv: Condvar::new(), peer });
             let weak = Arc::downgrade(&i);
             let young = weak.clone();
@@ -627,6 +644,17 @@ mod tests {
         let c = Identity::make(&["localhost".into()], 1_800_000_000, 800).unwrap();
         assert!(Identity::load(&c.key, &a.certificate).is_err() && c.fingerprint() != a.fingerprint());
         assert!(a.pem().starts_with("-----BEGIN CERTIFICATE-----\nMI"));
+    }
+    /// The address that holds most of the places gives its oldest, whoever comes; with one address for all (a router stands between), the oldest of all.
+    #[test]
+    fn who_says_nothing_makes_room() {
+        let greedy: Vec<&str> = std::iter::once("10.0.0.2").chain(std::iter::repeat_n("10.0.0.9", 62)).chain(["10.0.0.3"]).collect();
+        assert_eq!(gives_way(&greedy, "10.0.0.4"), Some(1), "somebody new");
+        assert_eq!(gives_way(&greedy, "10.0.0.2"), Some(1), "the device that came first has its place still");
+        assert_eq!(gives_way(&greedy, "10.0.0.9"), Some(1), "its own");
+        assert_eq!(gives_way(&["a", "b", "c"], "d"), Some(0), "all have as many: the oldest");
+        assert_eq!(gives_way(&["a", "b", "c"], "c"), Some(2), "a second one takes the place of its own first one");
+        assert_eq!(gives_way(&[], "a"), None);
     }
     #[test]
     fn known_digest() {

@@ -432,7 +432,10 @@ impl Timeline {
         if y > part.y + 5.0 && y <= part.b() + 0.5 {
             let head = if l.kind == TrackKind::Audio { g.audio_head } else { g.video_head };
             let r = rect(head.x, y - 5.0, part.r() - head.x, 5.0);
-            let o = ui.interact(r, id, Sense::DRAG).cursor(ui, Cursor::ResizeV);
+            let o = ui.interact(r, id, Sense::CLICK | Sense::DRAG).cursor(ui, Cursor::ResizeV);
+            if o.double_clicked {
+                keys.own_height(ui, l.id)
+            }
             ui.node(id, format!("keyrows.split.{}", l.label()), r, Role::Splitter, tr("keyrows.height").text, |n| n.min_hit = 5.0);
             let pulled = ui.edge(id, r);
             if pulled != 0.0 {

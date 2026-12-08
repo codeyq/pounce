@@ -221,9 +221,11 @@ impl Views {
             let x = cell.x + cell.w * v.line.x;
             let grab = rect(x - 6.0, cell.y, 12.0, cell.h);
             let id = ui.make_id("line");
-            let o = ui.interact(grab, id, Sense::DRAG);
+            let o = ui.interact(grab, id, Sense::CLICK | Sense::DRAG);
             ui.draw.line(vec2(x, cell.y), vec2(x, cell.b()), 1.0, t.sel_edge);
-            if o.held {
+            if o.double_clicked {
+                s.viewer.nodes.views[i].line.x = WipeLine::default().x
+            } else if o.dragging {
                 s.viewer.nodes.views[i].line.x = ((ui.input.mouse.x - cell.x) / cell.w).clamp(0.0, 1.0)
             }
             ui.node(id, "nview.line", grab, Role::Slider, tr("nview.split").text, |n| {

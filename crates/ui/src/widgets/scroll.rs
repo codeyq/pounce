@@ -375,7 +375,7 @@ impl<'a> VirtualList<'a> {
             ui.pop_scope();
         }
         ui.draw.pop_clip();
-        if let Some(i) = self.reveal {
+        if let Some(i) = ui.brought_row().filter(|i| *i < self.count).or(self.reveal) {
             let ry = r.y + (i as f64 * self.row_h as f64 + self.pad as f64 - y) as f32;
             ui.reveal(rect(r.x, ry, 1.0, self.row_h));
         }

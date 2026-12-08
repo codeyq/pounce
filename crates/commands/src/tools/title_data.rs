@@ -10,6 +10,8 @@ use std::path::Path;
 pub(super) const OPS: [&str; 5] = ["from_csv", "from_clips", "data", "data_update", "data_release"];
 /// Encodings of tables: what is found, and those that can be said.
 pub(super) const ENCODINGS: &[&str] = &["auto", "utf8", "utf16le", "utf16be", "gb18030", "big5", "shift_jis", "euc_jp", "euc_kr", "windows1252"];
+/// Endings of tables.
+const TABLES: [&str; 5] = ["csv", "tsv", "tab", "txt", "text"];
 const MAX_ROWS: usize = 2000;
 const MAX_BYTES: u64 = 16 << 20;
 /// Of a mapping: what is no parameter of the title.
@@ -393,7 +395,22 @@ fn from_csv(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         o["empty_rows"] = json!(empty)
     }
     t.say(&mut o);
+    chosen(app, &path);
     Ok(o.into())
+}
+/// Somebody has named this table for this film.
+fn chosen(app: &App, path: &Path) {
+    if !DRY.get() && !App::on_a_draft() {
+        pn_engine::carry::here::chosen(&app.project(), path)
+    }
+}
+/// Tables that titles of a timeline (these, or all) are filled from, and that neither lie with the film nor were chosen on this Mac: the person is asked before they are read.
+pub fn strange(p: &Project, seq: &Sequence, clips: Option<&[Id]>) -> Vec<String> {
+    let of = |c: &&ClipRef| clips.is_none_or(|v| v.contains(&c.id));
+    let mut v: Vec<String> = seq.video.iter().flat_map(|t| &t.clips).filter(of).filter_map(|c| c.data.as_ref()).map(|d| d.path.clone()).filter(|f| Path::new(f).is_absolute() && TABLES.contains(&file_ext(f).as_str()) && !pn_engine::carry::here::is_its_own(p, Path::new(f))).collect();
+    v.sort();
+    v.dedup();
+    v
 }
 /// A title over each of these clips, filled with what is known of it.
 fn from_clips(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
@@ -519,6 +536,10 @@ fn update(app: &App, a: &Args) -> Result<Out> {
             } else {
                 // (a project that came from another Mac)
                 ensure!(Path::new(&path).is_absolute(), "where {path} lies is not known: say path");
+                // (whoever wrote the film: what it calls a table is one by its name, else the words of any file would come into it)
+                ensure!(a.get("path").is_some() || TABLES.contains(&file_ext(&path).as_str()), "{path} is no table by its name ({}): say path", TABLES.join(", "));
+                // (and one that the film alone names holds words of this Mac that nobody has chosen for it)
+                ensure!(a.get("path").is_some() || pn_engine::carry::here::is_its_own(&p, Path::new(&path)), "{path} does not lie with the film, and nobody has chosen it on this Mac: its words would come into the film. Say path, if it is meant");
                 let t = tables.entry((path.clone(), encoding.clone())).or_insert_with(|| Table::read(Path::new(&path), &encoding).map_err(|e| format!("{e:#}")));
                 let t = t.as_ref().map_err(|e| anyhow!("{e}"))?;
                 Some((t, t.find(&d)?))
@@ -541,6 +562,9 @@ fn update(app: &App, a: &Args) -> Result<Out> {
             Ok(n) => new.push(n),
             Err(e) => missing.push(json!({"clip": cid(c.id), "why": format!("{e:#}")})),
         }
+    }
+    if let Some(g) = given.as_ref().filter(|_| !new.is_empty() || same > 0) {
+        chosen(app, g)
     }
     let o = json!({"updated": new.iter().map(|c| cid(c.id)).collect::<Vec<_>>(), "same": same, "left": missing});
     if new.is_empty() {

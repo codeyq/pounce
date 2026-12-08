@@ -129,10 +129,10 @@ impl PanelId {
             Viewer => "viewer.cinema",
         }
     }
-    /// This version has it (`pn_commands::doors::HELD`): panels of others are scripts, and while scripts are held back the panel and its
+    /// This version has it (`pn_commands::doors::HELD`): while panels of others are held back the panel and its
     /// command are not offered anywhere, as the sections of the application's Inspector are not (outside.rs).
     pub fn offered(self) -> bool {
-        self != Extensions || !pn_commands::doors::held(pn_commands::doors::Door::Scripts)
+        self != Extensions || !pn_commands::doors::held(pn_commands::doors::Door::Panels)
     }
     /// Its side on every page (G-94).
     pub fn side(self) -> Where {

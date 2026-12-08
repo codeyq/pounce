@@ -128,8 +128,18 @@ fn bits(set: &ExportSettings) -> u32 {
 fn clean(s: &str, slash: bool) -> String {
     s.chars().map(|c| if matches!(c, ':' | '\\' | '\0') || (c == '/' && !slash) || c.is_control() { '_' } else { c }).collect()
 }
+/// The date and the time of now, as `stem_at` takes it.
+pub fn now() -> String {
+    sys::local_time(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64))
+}
+/// At no time: the name of a job as it is, whatever the clock says.
+pub const NO_TIME: &str = "0000-00-00 00:00:00";
 /// File name of a job without its extension, its words replaced. "/" in the pattern makes folders below the place of the job.
 pub fn stem(j: &RenderJob, p: &Project, s: &Sequence) -> String {
+    stem_at(j, p, s, &now())
+}
+/// The same with the date and the time of `now`.
+pub fn stem_at(j: &RenderJob, p: &Project, s: &Sequence, now: &str) -> String {
     // (the folder of a film package is called like its film's number: "Package Format" of its specification)
     if crate::job::extension(&j.params) == "itmsp" && !j.params.text("store_title").trim().is_empty() {
         return clean(j.params.text("store_title").trim(), false);
@@ -139,12 +149,10 @@ pub fn stem(j: &RenderJob, p: &Project, s: &Sequence) -> String {
     let mut name = clean(pattern, true);
     if name.contains('{') {
         let set = ExportSettings::from_params(&j.params).unwrap_or_default();
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-        let now = sys::local_time(now);
         for t in TOKENS {
             let at = format!("{{{t}}}");
             if name.contains(&at) {
-                if let Some(v) = word(t, j, p, s, &set, &now) {
+                if let Some(v) = word(t, j, p, s, &set, now) {
                     // names of projects and timelines are no folders
                     name = name.replace(&at, &clean(&v, false));
                 }
@@ -158,7 +166,7 @@ pub fn stem(j: &RenderJob, p: &Project, s: &Sequence) -> String {
         for k in fields(p) {
             let at = format!("{{{k}}}");
             if name.contains(&at)
-                && let Some(v) = word(k, j, p, s, &set, &now)
+                && let Some(v) = word(k, j, p, s, &set, now)
             {
                 name = name.replace(&at, &clean(&v, false));
             }

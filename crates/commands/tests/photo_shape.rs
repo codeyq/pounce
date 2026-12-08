@@ -21,8 +21,6 @@ fn an_album_of_another_shape_shows_the_same_photo() {
     d.f.call("photo", json!({"op": "album", "name": "B", "ids": m, "size": [1440, 2160]}));
     let one = |album: &str, what: &str| -> Image {
         let o = d.f.call("photo", json!({"op": "export", "album": album, "folder": d.dir.join(format!("{what}-{album}")), "format": "png", "space": "srgb", "metadata": "none"}));
-        // (it is a job of the render queue: it is taken out again, so that the project and its history are as they were)
-        d.f.undo();
         let p = o["photos"].as_array().unwrap().iter().find(|p| p["media"] == json!(m[1])).unwrap();
         pn_media::load_image(Path::new(p["path"].as_str().unwrap())).unwrap()
     };

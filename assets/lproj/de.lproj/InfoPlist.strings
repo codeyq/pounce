@@ -3,6 +3,11 @@
 "NSScreenCaptureUsageDescription" = "Nimmt den Bildschirm in die Ablage auf";
 "NSLocalNetworkUsageDescription" = "Verbindet die erlaubten OSC-Geräte und entfernten Agenten";
 "NSMicrophoneUsageDescription" = "Nimmt Sprecherton und Ton in die Timeline auf";
+"NSDesktopFolderUsageDescription" = "Öffnet und sichert die Dateien, die Sie in Pounce verwenden";
+"NSDocumentsFolderUsageDescription" = "Öffnet und sichert die Dateien, die Sie in Pounce verwenden";
+"NSDownloadsFolderUsageDescription" = "Öffnet und sichert die Dateien, die Sie in Pounce verwenden";
+"NSRemovableVolumesUsageDescription" = "Öffnet und sichert die Dateien, die Sie in Pounce verwenden";
+"NSNetworkVolumesUsageDescription" = "Öffnet und sichert die Dateien, die Sie in Pounce verwenden";
 "NSMotionUsageDescription" = "Dreht ein Klangfeld mit Ihrem Kopf, während Sie über Kopfhörer hören";
 "Pounce Project" = "Pounce-Projekt";
 "Media" = "Medium";

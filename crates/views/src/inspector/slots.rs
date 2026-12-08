@@ -172,14 +172,14 @@ fn data(g: &mut Grid, ui: &mut Ui, s: &mut Session, c: &pn_model::ClipRef) {
             s.hover_choice(ui, items[h].text, "data.encoding", "title", put(h), None)
         }
         if o.changed && i != was {
-            s.run(ui, "title", put(i));
+            crate::writing::update(s, ui, put(i));
         }
     }
     let mut r = ui.alloc_fill(28.0).inset2(dim::PAD, 0.0);
     let clip = format!("clip:{}", c.id);
     let b = r.cut_l(86.0).mid_strip(dim::CTL);
     if Button::new(Caption::keyed("update", tr("data.update").text)).unavailable(g.reason.as_deref()).at(b).show(ui).clicked {
-        s.run(ui, "title", json!({"op": "data_update", "clips": [clip], "label": format!("{} · {}", tr("data.update").text, c.name)}));
+        crate::writing::update(s, ui, json!({"op": "data_update", "clips": [clip], "label": format!("{} · {}", tr("data.update").text, c.name)}));
     }
     r.cut_l(6.0);
     let b = r.cut_l(86.0).mid_strip(dim::CTL);

@@ -419,10 +419,26 @@ impl Viewer {
         u.mode[0] = 0;
         u.map = [1.0, 1.0, -clip[0] as f32, -clip[1] as f32];
         let key = (rect.map(f32::to_bits), clip);
-        let sl = &mut self.slots[slot];
+        let sl = &self.slots[slot];
         if let Some(c) = sl.scaled.as_ref().filter(|c| c.src.ptr_eq(&s.tex) && c.key == key) {
             return Ok((c.out.clone(), u));
         }
+        let out = self.scale(slot, cmd, q, &s.tex, rect, clip)?;
+        self.slots[slot].scaled = Some(Scaled { src: s.tex.clone(), key, out: out.clone() });
+        Ok((out, u))
+    }
+    /// The whole of a picture on so many pixels, at any scale; itself where it has them.
+    pub(crate) fn scaled(&mut self, cmd: &mut Cmd, q: &Queue, src: &Tex, w: u32, h: u32) -> Result<Tex> {
+        if (src.width(), src.height()) == (w, h) {
+            return Ok(src.clone());
+        }
+        self.scale(0, cmd, q, src, [0.0, 0.0, w as f32, h as f32], [0, 0, w as i32, h as i32])
+    }
+    /// Separable Lanczos-3 of the pixels `clip` (left, top, right, bottom) of a target in which the picture lies at `rect`.
+    fn scale(&mut self, slot: usize, cmd: &mut Cmd, q: &Queue, tex: &Tex, rect: [f32; 4], clip: [i32; 4]) -> Result<Tex> {
+        let (sw, sh) = (tex.width(), tex.height());
+        let (kx, ky) = (rect[2] / sw as f32, rect[3] / sh as f32);
+        let sl = &mut self.slots[slot];
         let (cw, ch) = ((clip[2] - clip[0]) as u32, (clip[3] - clip[1]) as u32);
         let mut axis = |i: usize, src: u32, origin: f32, length: f32, start: i32, count: u32| -> Axis {
             let key = [src, origin.to_bits(), length.to_bits(), start as u32, count];
@@ -440,7 +456,7 @@ impl Viewer {
         let v = axis(1, sh, rect[1], rect[3], clip[1], ch);
         let mid = q.texture(cw, sh, fmt::RGBA16F);
         let out = q.texture(cw, ch, fmt::RGBA16F);
-        for (src, dst, a, vert) in [(&s.tex, &mid, &h, 0i32), (&mid, &out, &v, 1)] {
+        for (src, dst, a, vert) in [(tex, &mid, &h, 0i32), (&mid, &out, &v, 1)] {
             let (along, across) = if vert == 1 { (dst.height(), dst.width()) } else { (dst.width(), dst.height()) };
             let texels = (GROUP as f32 * if vert == 1 { 1.0 / ky } else { 1.0 / kx }).ceil() as usize + a.taps + 1;
             let shared = texels * 8 <= GROUP_MEMORY;
@@ -460,8 +476,7 @@ impl Viewer {
                 }
             });
         }
-        sl.scaled = Some(Scaled { src: s.tex.clone(), key, out: out.clone() });
-        Ok((out, u))
+        Ok(out)
     }
     /// Record resampling and collect everything `Prepared::encode` needs for a target of this format and size.
     pub fn prepare(

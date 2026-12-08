@@ -319,10 +319,38 @@ pub struct Seen {
     pub camera: Option<Camera>,
     /// Of the materials of the things.
     pub surfaces: Vec<pn_three::read::Surface>,
+    /// Pictures on them, as files have them: colours in codes of sRGB, everything else as it is.
+    pub pictures: Vec<SeenPicture>,
     /// Light from everywhere that surroundings give.
     pub sky: Option<[f64; 3]>,
     /// What is not said as it is.
     pub notes: Vec<String>,
+}
+#[derive(Clone, Debug)]
+pub struct SeenPicture {
+    /// Which it is, from moment to moment.
+    pub key: u64,
+    /// The numbers as they are drawn: light where it is of colours.
+    image: Arc<pn_media::Image>,
+    colours: bool,
+    /// Linear light of sRGB's primaries of that of the picture.
+    to: [[f32; 3]; 3],
+}
+impl SeenPicture {
+    pub(crate) fn new(key: u64, image: Arc<pn_media::Image>, colours: bool, to: [[f32; 3]; 3]) -> SeenPicture {
+        SeenPicture { key, image, colours, to }
+    }
+    pub fn image(&self) -> pn_media::Image {
+        let code = |c: &[f32; 4]| -> [f32; 4] {
+            if !self.colours {
+                return *c;
+            }
+            let light: [f32; 3] = std::array::from_fn(|i| (0..3).map(|k| self.to[i][k] * c[k]).sum());
+            let [r, g, b] = light.map(|v| Transfer::Srgb.encode(v.clamp(0.0, 1.0) as f64) as f32);
+            [r, g, b, c[3]]
+        };
+        pn_media::Image { w: self.image.w, h: self.image.h, px: self.image.px.iter().map(code).collect(), color_space: "srgb".into() }
+    }
 }
 #[derive(Clone, Debug)]
 pub struct SeenThing {

@@ -332,6 +332,13 @@ pub(crate) fn tab_key(n: usize) -> &'static str {
         Some(k) => SECOND[k.min(SECOND.len() - 1)].key(),
     }
 }
+/// What it is called.
+pub(crate) fn tab_title(n: usize) -> &'static str {
+    match tab_key(n) {
+        "looks" => tr("browser.looks").text,
+        k => STRINGS.iter().find(|e| e.0.strip_prefix("desk.") == Some(k)).map_or("", |e| tr(e.0).text),
+    }
+}
 pub(crate) fn tab_named(key: &str) -> Option<usize> {
     (0..LEFT + SECOND.len()).find(|n| tab_key(*n) == key)
 }
@@ -771,11 +778,23 @@ impl Desk {
             self.bays[0] = i
         }
     }
+    /// The curve that is edited ("r", "hue_sat").
+    pub(crate) fn show_curve(&mut self, key: &str) {
+        if let Some(i) = curves::TONE.iter().position(|t| t.1 == key) {
+            self.curves.channel = i
+        } else if let Some(i) = curves::HUE.iter().position(|h| h.1 == key) {
+            self.curves.hue = i
+        }
+    }
     /// The tabs that are open in both bays.
     pub(crate) fn set_tabs(&mut self, (left, right): (usize, usize)) {
         self.loaded = true;
         self.try_tab(left);
         self.try_tab(right)
+    }
+    /// The sides of a soft mask are set each by itself.
+    pub(crate) fn sides_apart(&mut self, on: bool) {
+        self.windows.linked = !on
     }
     /// The n-th of all tabs of both bays.
     pub(crate) fn try_tab(&mut self, n: usize) {

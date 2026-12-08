@@ -51,6 +51,8 @@ With the window open you are asked: Allow once, Allow for session or Deny. The q
 pounce mcp --allow replace,move
 ```
 
+**"This".** An agent can read which page you are on, what is selected, where the playhead is, and what you [pointed at](assistant.md#point-at-something) last.
+
 **In the window** an agent that may operate the interface presses and types as you do, but not where you are asked something, and it answers no question. What it has typed and not entered, a menu that it has opened and the place of the keyboard are gone with your next key or press.
 
 **The microphone** has an answer of its own: when an assistant wants to record for the first time, you allow it or refuse it for this assistant, until Pounce quits. While it records, the agent button at the top of the window says Recording; the panel says which assistant it is, and Stop ends it. There you can also change the answer. Settings, Agent, Recording the microphone refuses it to all of them. Allow in the settings does not include it, and without a window it has to be named: `pounce mcp --allow record`.

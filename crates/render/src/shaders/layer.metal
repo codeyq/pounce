@@ -62,6 +62,7 @@ struct LayerU {
     float3x3 lookIn, lookOut; // looks on HDR outputs: light of the output (1 = 203 nits) <-> linear Rec.709, 1 = paper white
     float4 stay, staySoft;    // a crop that stays in the frame: l, t, r, b in output pixels; width of its soft edge in x; y: pixels of the picture per pixel of the frame that it is sized in (0: it is not); zw: where the part of the frame begins that is drawn
     float3x3 apToNode;        // with FC_BITS & 131072: linear AP1 -> linear node gamut (srcToNode goes to AP1)
+    uint4 strip;              // x: the row of the target that the first one of what is drawn into is (`LayerDraw::encode_rows`); y: the image of the source alpha has it alone
 };
 enum { SRC_YUV = 0, SRC_YUVA = 1, SRC_RGBA = 2, SRC_BAYER = 3, SRC_DST = 4, SRC_NODE = 5, SRC_SNAP = 6 /* processed copy of the target */, SRC_MOVED = 7 /* the same, moved: t1 is what was moved, t2 how much of every point it covers */ };
 enum { OUT_NONE = 0, OUT_DRT = 1, OUT_LUT = 2, OUT_CONVERT = 3 };
@@ -553,7 +554,7 @@ constant uint FC_TAPS [[function_constant(1)]];
 constant uint FC_OUT [[function_constant(2)]];
 constant uint FC_BLEND [[function_constant(3)]];
 constant uint FC_NODE_TF [[function_constant(5)]];
-constant uint FC_BITS [[function_constant(6)]];   // 1 convert source to node space, 2 has look, 4 has nodes, 8 identity transform, 32 lut output conversion, 64 blend with a second frame, 128 transform motion blur, 256 lens distortion, 512 coverage stored with the node image, 1024 graph output carries alpha, 2048 stabilised, 4096 display light into a scene-referred output, 8192 look on an HDR output, 16384 half float target, 32768 crop that stays, 65536 rendering by ACES 2.0, 131072 light compressed into AP1, 524288 stabilised by recorded turns
+constant uint FC_BITS [[function_constant(6)]];   // 1 convert source to node space, 2 has look, 4 has nodes, 8 identity transform, 32 lut output conversion, 64 blend with a second frame, 128 transform motion blur, 256 lens distortion, 512 coverage stored with the node image, 1024 graph output carries alpha, 2048 stabilised, 4096 display light into a scene-referred output, 8192 look on an HDR output, 16384 half float target, 32768 crop that stays, 65536 rendering by ACES 2.0, 131072 light compressed into AP1, 524288 stabilised by recorded turns, 1048576 a rendering that keeps the hue of colourful light
 
 // Looks are made for SDR pictures: on HDR outputs they see the display light up to paper white in Rec.709 gamma 2.4. What is brighter keeps its
 // ratio to that, what is outside Rec.709 its distance.
@@ -677,7 +678,7 @@ inline float3 to_node(float3 v, constant LayerU& u) {
 
 // light rendered for the display, and the way back
 //@@OCIO@@
-inline float3 rendered(constant LayerU& u, constant float* aces, float3 l) { if (FC_BITS & 262144) return ocio_run(aces + u.drt.light, u.drt, aces, l); return FC_BITS & 65536 ? aces2_apply(u.drt, aces, l) : drt_apply(u.drt, l); }
+inline float3 rendered(constant LayerU& u, constant float* aces, float3 l) { if (FC_BITS & 262144) return ocio_run(aces + u.drt.light, u.drt, aces, l); if (FC_BITS & 1048576) return vivid_apply(u.drt, l); return FC_BITS & 65536 ? aces2_apply(u.drt, aces, l) : drt_apply(u.drt, l); }
 inline float3 unrendered(constant LayerU& u, constant float* aces, float3 l) { return FC_BITS & 65536 ? u.fromDisplay * aces2_unrender(u.drt, aces, saturate(l)) : drt_inverse(u.drt, u.fromDisplay, l); }
 
 struct FOut { float4 c [[color(0)]]; };
@@ -715,12 +716,12 @@ fragment FOut layer_fs(VOut in [[stage_in]], float4 dst [[color(0)]], constant L
     }
     float3 v = to_node(c.rgb, u);
 #ifdef EXT_OPS
-    if (u.ext2.z) { float4 s = imgs[u.ext2.z - 1].read(uint2(in.pos.xy)); a *= s.a; }
+    if (u.ext2.z) { float4 s = imgs[u.ext2.z - 1].read(uint2(in.pos.xy) + uint2(0, u.strip.x)); a *= u.strip.y ? s.r : s.a; }
 #endif
     if (FC_BITS & 4) {
         float4 r[16]; r[0] = float4(v, 1);
 #ifdef EXT_OPS
-        uint2 px = uint2(in.pos.xy);
+        uint2 px = uint2(in.pos.xy) + uint2(0, u.strip.x);
 #endif
         float4 o = grade_program(r, fuv, u, nodes, ops, FC_NODE_TF, wins, pts, cv, luts IMG_ARG); v = o.rgb;
         if (FC_BITS & 1024) a *= o.w;

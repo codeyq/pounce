@@ -1944,7 +1944,7 @@ Drag the line to move band {n}: all six are in use	ラインをドラッグし�
 Drag the line to pull a point out of it · ⌥-click sets a point where the pointer is	線をドラッグしてポイントを引き出します · ⌥クリックでポインタの位置にポイントを設定します
 Drag the line to pull band {n} out of it, ⌥-click sets it	ラインをドラッグしてバンド{n}を引き出します、⌥クリックで設定
 Drag to a parameter to follow it	パラメーターにドラッグして追従
-Drag to change · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to type	ドラッグで変更 · ⇧ 微調整 · ⌘ ステップ · ⌥ コピー · ダブルクリックで入力
+Drag · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to type	ドラッグ · ⇧ 微調整 · ⌘ ステップ · ⌥ コピー · ダブルクリックで入力
 Drag to move the edit · ⇧ careful	ドラッグで編集点を移動 · ⇧ 精密
 Drag to trim · hold T: what follows moves along · ⇧ careful	ドラッグでトリム · Tを押したまま：後続も移動 · ⇧ 精密
 Drag: draw · Esc: leave	ドラッグ：描画 · Esc：終了
@@ -2627,6 +2627,7 @@ Hard	ハード
 Hard light	ハードライト
 Harmonics	倍音数
 Has a proxy	プロキシあり
+Has no effect with a constant rate: the rate is kept	固定レートでは効果がありません：レートが優先されます
 Hatch Angle	ハッチングの角度
 Hatch Spacing	ハッチングの間隔
 Hatching	ハッチング
@@ -2678,6 +2679,7 @@ High shelf	ハイシェルフ
 High soft	高ソフト
 Highest in 5 s	5 秒間の最大
 Highest quality	最高品質
+Highest quality has no effect with a constant rate: the rate is kept. For the highest quality, set Rate control to Variable.	固定レートでは「最高品質」は効果がありません：レートが優先されます。最高品質にするには、「レート制御」を「可変」にしてください。
 Highlight	ハイライト
 Highlight Boost	ハイライトブースト
 Highlight Colour	ハイライトのカラー
@@ -4002,9 +4004,20 @@ Where the sky is	空の場所
 Noise of photos	写真のノイズ
 Noise of film	動画のノイズ
 It is not on this Mac	この Mac にありません
+animation of captions	字幕のアニメーション
+both changed the order	双方が順番を変更しました
+both moved it, to different places	双方が別の位置に移動しました
+both moved it, to different tracks	双方が別のトラックに移動しました
+both put something in the same place	双方が同じ位置に配置しました
+captions that are not shown	表示されない字幕
+captions that are pictures	画像の字幕
 captions that come later: there is no time to send them before	遅れて表示される字幕：事前に送る時間がありません
 captions too short to be sent	短すぎて送れない字幕
+captions whose region is not there	領域が表示されない字幕
+changed here, deleted by the other	こちらで変更、相手が削除
 codes that are none	無効なコード
+deleted here, changed by the other	こちらで削除、相手が変更
+each put something else in its place	双方が別のものに置き換えました
 iTT	iTT
 letters that closed captions do not have	クローズドキャプションにない文字
 letters that the STL table does not have	STL の文字表にない文字
@@ -4012,6 +4025,9 @@ lines of a caption from the fifth on	字幕の 5 行目以降
 lines of more than 32 letters: broken	32 文字を超える行：折り返し
 lines of more than 36 letters: teletext cuts them	36 文字を超える行：文字放送では切れます
 lines without a time code	タイムコードのない行
+one cut or joined it, the other trimmed it	一方が分割または結合し、もう一方がトリムしました
+put behind the end at {1}; the timeline is {2} frames longer now	末尾より後の{1}に配置。タイムラインは{2}フレーム長くなりました
+put behind the end at {1}; the timeline is {2} frames shorter now	末尾より後の{1}に配置。タイムラインは{2}フレーム短くなりました
 subtitle tracks from the third on (closed captions hold two)	3 つ目以降の字幕トラック（クローズドキャプションは 2 つまで）
 time codes are those of the timeline	タイムコードはタイムラインのものとして読み取り
 times: written in 25 frames a second	時間：毎秒 25 フレームで書き出し
@@ -4028,7 +4044,9 @@ Damaged	破損
 Neural	AI
 Nothing is downloaded: a network comes as a file	何もダウンロードしません。ネットワークはファイルで追加します
 Pounce's own stands in for it	代わりに Pounce 付属のものを使用
+{0} here, {1} there	こちらは{0}、相手は{1}
 {0} of a correction has to be three numbers	補正の{0}は3つの数値でなければなりません
+{0} s ({1} frames)	{0}秒（{1}フレーム）
 {name} is in the library	{name} をライブラリに追加しました
 Install a network…	ネットワークをインストール…
 Use {name} in this project	このプロジェクトで {name} を使用
@@ -5029,6 +5047,8 @@ Picture {0} of {1} cannot be read	{1}の画像{0}を読み込めません
 Pictures	画像
 Pictures and edit points move by whole frames	映像と編集点はフレーム単位で動きます
 Pictures not read	読み込めない映像
+Read by	読み込み方法
+{name} (media extension)	{name}（メディア拡張）
 Pictures of the timeline in their places	タイムラインの映像が正しい位置にある
 Pictures of {0}	{0}の画像
 Pictures of {name} are missing, replaced, or cannot be read	{name} のフレームが欠落しているか、置き換えられたか、読み込めません
@@ -5403,6 +5423,7 @@ Recording format	記録フォーマット
 Recording is not available: the audio engine has no input yet	録音は使用できません：オーディオエンジンにまだ入力がありません
 Recording is off here: sound devices are not used	ここでは録音はオフです。サウンドデバイスは使用されません
 Recording the microphone	マイクでの録音
+Recordings of the same camera that are as uncertain	同じカメラの、同じく不確かな素材
 Recover highlights	ハイライトを回復
 Rectangle	長方形
 Rectangle Shape	長方形シェイプ
@@ -8747,7 +8768,6 @@ Without proxy	プロキシなし
 Without the timeline's watermark	タイムラインの透かしなし
 Without this node	このノードなし
 Without {name}	{name}なし
-Without {n} kinds of things (missing media, LUT files, pictures of stills, fonts)	{n}種類のものを除く（見つからないメディア、LUTファイル、スチルの画像、フォント）
 Word	単語
 Word Colour	単語のカラー
 Word by word	1語ずつ
@@ -8957,12 +8977,14 @@ caption lines counted in lines: placed by height	行数で指定された字幕�
 caption placement '{0}'	字幕の配置「{0}」
 caption placement '{}'	字幕の配置「{}」
 caption places: written as top or bottom	字幕の位置：上または下として書き出し
+caption positions outside of the picture: written at its edge	画面の外にある字幕の位置：画面の端として書き出し
 caption positions: written as one of nine places	字幕の位置：9か所のいずれかとして書き出し
 caption shadows: written as an even, hard offset	字幕の影：均一でハードなオフセットとして書き出し
 caption style 'size' of all captions	すべての字幕の字幕スタイル「size」
 caption style '{0}'	字幕スタイル「{0}」
 caption style '{}'	字幕スタイル「{}」
 caption times	字幕の時間
+caption weights: written as bold or plain	字幕の太さ：太字または標準として書き出し
 captions before the timeline	タイムラインより前の字幕
 captions before zero	ゼロより前の字幕
 captions of a hidden track are meant	非表示トラックの字幕を対象とみなす
@@ -9543,6 +9565,7 @@ recorded tracks of multicam clips: the first one is written	マルチカムク�
 reel	リール
 reference white	リファレンスホワイト
 regions not measured in percent, cells or pixels	パーセント、セル、ピクセルのいずれでも指定されていないリージョン
+positions of regions that are none	無効なリージョンの位置
 remove	取り除く
 removed	取り除き
 rename	名前を変更
@@ -9674,6 +9697,8 @@ the MXF descriptor says the levels of video range, the stream full range	MXFデ�
 the caches are on it	キャッシュがあります
 the clip holds light up to {n} × white: {d} of what is bright in it	クリップには白の{n}倍までの明るさがあります：明部の{d}
 the clip is disabled	クリップが無効です
+the colour '{}'	色「{}」
+the colour '{0}'	色「{0}」
 the colour space of its JP2 header ({0})	JP2 ヘッダの色空間（{0}）
 the copies lie on the disk that they were made from and are gone when it is erased	コピーはコピー元と同じディスク上にあり、ディスクを消去すると失われます
 the disk does not answer	ディスクが応答しません
@@ -12303,7 +12328,6 @@ Let Claude see this frame	このフレームを Claude に見せる
 Leave out: {what}	含めない：{what}
 Before you begin	始める前に
 The assistant runs Claude Code, which you have installed on this Mac, and works in the open project.	アシスタントは、この Mac にインストールされた Claude Code を実行し、開いているプロジェクトで作業します。
-Sent to Claude: what you type, names and other text of the project, transcripts, and single frames when Claude looks at them.	Claude に送られるもの：入力した内容、プロジェクト内の名前などの文字、文字起こし、Claude が確認するときの静止フレーム。
 Your footage itself is not uploaded.	素材そのものはアップロードされません。
 Usage counts on your own Claude plan or account.	使用量はご自身の Claude のプランまたはアカウントに加算されます。
 Agree and begin	同意して始める
@@ -12500,12 +12524,10 @@ Click the node {name}	ノード「{name}」をクリック
 Set {name} to {value}	「{name}」を {value} にする
 Change {name}	「{name}」を変える
 Drag the {name} here	{name}をここへドラッグ
-Drag its edge until it fits	端をドラッグして大きさを合わせる
 circle	円
 rectangle	四角
 Shortcut	ショートカット
 Hold the number and drag sideways, or double-click it and type	数字を押したまま左右にドラッグ、またはダブルクリックして入力
-Hold the dot in the middle and drag	中央の点を押したままドラッグ
 Hold the slider and drag	スライダーを押したままドラッグ
 Hold the fader and drag	フェーダーを押したままドラッグ
 A mask: {name}	マスクを追加：{name}
@@ -12644,7 +12666,6 @@ What comes after it follows, and no gap is left	後ろのクリップも動き�
 Every white point can be dragged	白い点はどれもドラッグできます
 Take hold of it just inside of its edge, below the name	端の少し内側、名前の下をつかみます
 Take hold of the strip with the name, just inside of the edge	名前の帯を、端の少し内側でつかみます
-Take hold of it at its name	名前の部分をつかみます
 Only the result is shown: how to do this by hand is not taught yet	結果だけを表示：手作業のやり方はまだありません
 Yours can come out a little different	結果は少し違うことがあります
 Click the track {name}	トラック「{name}」をクリック
@@ -12657,6 +12678,7 @@ Turning {what} into text needs speech recognition. The sound is processed only o
 After Allow, macOS asks once more.	「許可」を押すと、macOSがもう一度確認します。
 It was refused before. Switch Pounce on in System Settings › Privacy & Security › Speech Recognition.	以前に拒否されています。システム設定 › プライバシーとセキュリティ › 音声認識でPounceをオンにしてください。
 Whoever manages this Mac, or Screen Time, forbids it.	このMacの管理者またはスクリーンタイムによって禁止されています。
+{space} for {n} more from this camera	このカメラの他の{n}件にも{space}を適用
 {who} wants to turn {what} into text in {l}, which is not installed on this Mac.	{who} が{what}を{l}で文字に起こそうとしていますが、この言語はこのMacにインストールされていません。
 Turning {what} into text in {l} needs that language, which is not installed on this Mac.	{what}を{l}で文字に起こすにはこの言語が必要ですが、このMacにはインストールされていません。
 Open System Settings › Keyboard › Dictation, switch Dictation on, click Edit beside Languages and choose {l}. macOS then downloads it.	システム設定 › キーボード › 音声入力を開き、音声入力をオンにして、「言語」の横の「編集」をクリックし、{l}を選んでください。macOSがダウンロードします。
@@ -12669,5 +12691,740 @@ Nobody speaks in {what}	{what}には発話がありません
 Somebody speaks in {what}, but nothing was understood in {l}: choose another language	{what}には発話がありますが、{l}では聞き取れませんでした。別の言語を選んでください
 The person is being asked	ユーザーに確認しています
 Tell them what it is for, go on with something else, and repeat the same call: it finds their answer.	用途を伝え、ほかの作業を進めてから、同じ呼び出しを繰り返してください。回答が得られます。
+{what} does not sound like {u}. It is probably in {l}, which is not installed on this Mac.	{what}は{u}ではないようです。おそらく{l}ですが、この言語はこのMacにインストールされていません。
+Pounce goes on by itself when it is there.	準備ができると、Pounceは自動的に続行します。
+Pounce goes on by itself as soon as it may.	許可されると、Pounceは自動的に続行します。
+Allow the microphone?	マイクの使用を許可しますか？
+The microphone is off for Pounce	Pounceのマイクがオフです
+{who} wants to record, which needs the microphone.	{who} が録音しようとしています。マイクの許可が必要です。
+Recording needs the microphone.	録音にはマイクの許可が必要です。
+It was refused before. Switch Pounce on in System Settings › Privacy & Security › Microphone, then record again.	以前に拒否されています。システム設定 › プライバシーとセキュリティ › マイクでPounceをオンにしてから、もう一度録音してください。
+Allow the camera?	カメラの使用を許可しますか？
+The camera is off for Pounce	Pounceのカメラがオフです
+This needs the camera.	この操作にはカメラの許可が必要です。
+It was refused before. Switch Pounce on in System Settings › Privacy & Security › Camera, then begin again.	以前に拒否されています。システム設定 › プライバシーとセキュリティ › カメラでPounceをオンにしてから、もう一度始めてください。
+Allow recording of the screen?	画面の収録を許可しますか？
+Recording the screen or the sound of the Mac needs a permission of macOS.	画面またはMacの音声の収録には、macOSの許可が必要です。
+Switch Pounce on in System Settings › Privacy & Security › Screen & System Audio Recording, then open Pounce again.	システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音でPounceをオンにし、Pounceを開き直してください。
+Whoever manages this Mac, or Screen Time, does not allow it.	このMacの管理者またはスクリーンタイムによって許可されていません。
+macOS does not let Pounce into {place}	macOSがPounceに{place}へのアクセスを許可していません
+{who} wants to use {what} there.	{who} がそこにある{what}を使おうとしています。
+{what} is there.	{what}はそこにあります。
+{n} media of this project are there.	このプロジェクトの素材{n}個がそこにあります。
+Switch it on for Pounce in System Settings › Privacy & Security › Files & Folders.	システム設定 › プライバシーとセキュリティ › ファイルとフォルダで、Pounceに許可してください。
+the Desktop	デスクトップ
+Documents	書類
+Downloads	ダウンロード
+iCloud	iCloud
+the disk “{name}”	ディスク「{name}」
+use something that macOS has to allow	macOSの許可が必要な機能の使用
+{l} (automatic)	{l}（自動）
+Use {l}	{l}に変更
+{n} words · about {t} s	{n}語 · 約{t} s
+Its time is estimated	時間は推定です
+The times of these words are estimated · listen to the cut	これらの単語の時間は推定です · 編集点を聴いて確認してください
+{n} words transcribed · {l}	{n}語を文字起こししました · {l}
+In {what} {l} and {m} are spoken; it was written down as {l}	{what}では{l}と{m}が話されています。{l}で文字に起こしました
+{what} hardly sounds like {l}: choose another language	{what}は{l}ではないようです。別の言語を選んでください
+{what} is probably in {l}, which is not on this Mac	{what}はおそらく{l}ですが、このMacにはありません
+Display calibration	ディスプレイキャリブレーション
+Colours on	カラーの表示先
+Other display	別のディスプレイ
+Show colours	カラーを表示
+No other display shows the picture: switch it on first	別のディスプレイに画像が表示されていません。先にオンにしてください
+Measure {n} of {of}: {name}	測定 {n}/{of}：{name}
+Check {n} of {of}: {name}	確認 {n}/{of}：{name}
+All {of} are read	{of} 色すべて読み取り済み
+X Y Z in cd/m²	X Y Z（cd/m²）
+Three numbers: X, Y and Z in cd/m²	3つの数値：X、Y、Z（cd/m²）
+Previous colour	前のカラー
+Next colour	次のカラー
+Read file…	ファイルを読み込む…
+Readings of a measuring program	測定ソフトの測定値
+Save colours…	カラーを保存…
+Make LUT	LUTを作成
+White, black and red, green and blue are read first	先に白、黒、赤、緑、青を読み取ってください
+Use in the viewer	ビューアで使用
+Use on the other display	別のディスプレイで使用
+Save report…	レポートを保存…
+Print report…	レポートをプリント…
+the person at this Mac prints, not an agent's gestures: device(op=calibrate, action=report) writes a PDF	プリントはこのMacのユーザーが行います。エージェントの操作では行えません：device(op=calibrate, action=report) でPDFを書き出せます
+Before: ΔE {mean}, most {max}	調整前：ΔE {mean}、最大 {max}
+With the LUT: ΔE {mean}, most {max}	LUT使用時：ΔE {mean}、最大 {max}
+Continue {name}	{name} を続ける
+Report of {name}…	{name} のレポート…
+Connect camera	カメラを接続
+Switch on Screen and camera recording first	先に「画面とカメラの収録」をオンにしてください
+only the person at this Mac uses a camera, in the window	カメラを使えるのは、このMacのユーザーがウインドウで操作する場合だけです
+As the camera names them	カメラのファイル名のまま
+As the photo before	前の写真と同じ
+{name} · {n} %	{name} · {n}%
+Live view	ライブビュー
+This camera does not show what it sees	このカメラはライブビューに対応していません
+Focus nearer	ピントを手前へ
+Focus farther	ピントを奥へ
+Autofocus	オートフォーカス
+This camera does not focus by steps from here	このカメラはここから段階的にピントを合わせられません
+Take photo	撮影
+The camera has it in its own hands now	現在はカメラ側で制御されています
+ISO	ISO
+Measured	測定値
+Macro	マクロ
+Aperture priority	絞り優先
+Shutter priority	シャッター優先
+Creative	クリエイティブ
+Action	スポーツ
+Portrait	ポートレート
+Bulb	バルブ
+camera	カメラ
+deck	デッキ
+Look for capture cards	キャプチャカードを探す
+A capture card needs a plug-in for it in the folder Capture Cards	キャプチャカードには、Capture Cardsフォルダに専用のプラグインが必要です
+Batch capture…	バッチキャプチャ…
+Places of the tape (table, ALE, EDL)	テープの位置（表、ALE、EDL）
+Batch capture: {n} of {of}	バッチキャプチャ：{n}/{of}
+Batch capture: {n} of {of} recorded	バッチキャプチャ：{of} 件中 {n} 件を収録
+only the person at this Mac drives a deck, in the window	デッキを操作できるのは、このMacのユーザーがウインドウで操作する場合だけです
+Save LUT…	LUTを保存…
+A display is calibrated for SDR, and the output of the project is {0}	ディスプレイはSDR用に調整します。プロジェクトの出力は {0} です
+A reading is X, Y and Z in cd/m², from 0 to 30000	測定値は X、Y、Z（cd/m²、0〜30000）です
+White, black and steps of red, green and blue have to be read first	先に白、黒と、赤・緑・青の各段階を読み取ってください
+White and black are read alike: is the probe on the colour?	白と黒の測定値がほぼ同じです。センサーはカラーの上にありますか？
+Red, green and blue are read alike: is the probe on the colour?	赤、緑、青の測定値がほぼ同じです。センサーはカラーの上にありますか？
+The readings do not fit together	測定値が互いに一致しません
+The file does not say how bright white is	ファイルに白の輝度がありません
+The file has no readings that are understood: R, G, B and X, Y, Z	ファイルに認識できる測定値がありません：R、G、B と X、Y、Z が必要です
+The file has too many readings	ファイルの測定値が多すぎます
+Reading {0} has no number for {1}	測定値 {0} に {1} の数値がありません
+The file has no reading of white	ファイルに白の測定値がありません
+The file has no reading of {0}	ファイルに {0} の測定値がありません
+There is no calibration {0}	キャリブレーション {0} はありません
+There is a calibration {0} already	キャリブレーション {0} はすでにあります
+{0} is no calibration	{0} はキャリブレーションではありません
+Pounce reads no probe by itself: type what it says, or read the file of its program	Pounceはセンサーを直接読み取りません。測定値を入力するか、測定ソフトのファイルを読み込んでください
+No display is being calibrated	調整中のディスプレイはありません
+With this white the display has up to {1} cd/m²	この白色点ではディスプレイの最大輝度は {1} cd/m² です
+{0} has no LUT yet	{0} にはまだLUTがありません
+{0} was made for {1}, and the output of the project is {2}	{0} は {1} 用ですが、プロジェクトの出力は {2} です
+A report is a .pdf, .html, .csv, .tsv or .json	レポートの形式は .pdf、.html、.csv、.tsv、.json です
+Only you can remove a calibration	キャリブレーションを削除できるのはあなただけです
+No colour is shown	カラーは表示されていません
+White has not been read yet	白はまだ読み取られていません
+A camera is connected already	カメラはすでに接続されています
+No camera is connected: switch it on, connect its cable, and choose its mode for computers	カメラが接続されていません。電源を入れ、ケーブルをつなぎ、コンピュータ接続モードにしてください
+No camera is connected	カメラが接続されていません
+The camera is not connected any more	カメラの接続が切れました
+The camera does not answer	カメラが応答しません
+The camera took no photo	カメラは撮影しませんでした
+Cameras are used in the window of Pounce	カメラはPounceのウインドウで使用します
+This macOS cannot use cameras	このmacOSではカメラを使用できません
+{0} cannot be used now	{0} は現在使用できません
+The camera cannot be used now	カメラは現在使用できません
+The camera is not ready: connect it again	カメラの準備ができていません。もう一度接続してください
+This camera is too old to be used from here	このカメラは古いため、ここからは使用できません
+This camera has no live view here	このカメラはここではライブビューに対応していません
+The camera has no live view now	現在カメラのライブビューは使えません
+The camera is not understood	カメラを認識できません
+The camera does not have that	カメラにその項目はありません
+The camera does not take that value	カメラはその値を受け付けません
+This camera focuses when it takes a photo	このカメラは撮影時にピントを合わせます
+The camera found nothing to focus on	カメラはピントを合わせられませんでした
+The camera does not do that from here	カメラのその操作はここからはできません
+A photo did not come whole	写真が完全に転送されませんでした
+The camera keeps photos on its card alone: set Still Image Save Destination to PC	カメラは写真をカードだけに保存します。静止画の保存先をPCに設定してください
+The camera does not do that now	カメラは現在その操作を受け付けません
+Only you can connect a camera	カメラを接続できるのはあなただけです
+Only you can show what a camera sees	カメラの映像を表示できるのはあなただけです
+Only you can take a photo	撮影できるのはあなただけです
+The input is not there: look for capture cards first	入力がありません。先にキャプチャカードを探してください
+{0} is open in another size or rate	{0} は別のサイズまたはレートで開かれています
+{0} does not have that size at that rate	{0} はそのサイズとレートに対応していません
+{0} gives {1} pictures per second	{0} は毎秒 {1} フレームです
+There is no deck behind this input	この入力にデッキは接続されていません
+The deck does not do that	デッキはその操作に対応していません
+The deck did not come to the place	デッキが指定位置に到達しませんでした
+The tape did not come to the end of the place	テープが指定範囲の終わりに達しませんでした
+Only you can drive a deck	デッキを操作できるのはあなただけです
+Only you can do that	それができるのはあなただけです
+A batch is being recorded already	バッチキャプチャを実行中です
+No batch is being recorded	実行中のバッチキャプチャはありません
+The list has no places: Name, In, Out, Reel	リストに位置がありません：Name、In、Out、Reel
+{0} ends before it begins	{0} は開始より前に終わっています
+It is no plug-in of a capture card	キャプチャカードのプラグインではありません
+It is a plug-in for another version	別のバージョン用のプラグインです
+The input cannot be opened	入力を開けません
+The input ended	入力が終了しました
+The plug-in of the card failed	カードのプラグインでエラーが起きました
+Plug-ins cannot be loaded here	ここではプラグインを読み込めません
+{0} speaks a protocol that Pounce does not know: learn its keys one by one	{0} はPounceが対応していないプロトコルを使用しています。キーを1つずつ学習させてください
+Reading {0} cannot be used	測定値 {0} は使用できません
+Press ••• and choose {name}	•••を押して「{name}」を選ぶ
+Hold ⌘ and click {name} too	⌘を押したまま「{name}」もクリック
+Hold ⌘ and click {n} more clips	⌘を押したまま、ほかの{n}個のクリップもクリック
+Click {name} in the pool	プールの「{name}」をクリック
+Put the playhead of the source at {time}	ソースの再生ヘッドを {time} に置く
+Hold {key} and drag from here to there	{key} を押したまま、ここからそこまでドラッグ
+Drag the cut here	カット点をここへドラッグ
+Hold {key} and drag the clip sideways	{key} を押したまま、クリップを左右にドラッグ
+Hold {key} and drag the clip here	{key} を押したまま、クリップをここへドラッグ
+Drag the clip here, between the others	クリップをここへドラッグして間に入れる
+Drag {name} here	「{name}」をここへドラッグ
+Or in the menu {menu}	メニュー「{menu}」からもできます
+Or put the playhead at {time} and press {key}	再生ヘッドを {time} に置いて {key} を押しても同じです
+Pull {name} like this	「{name}」をこの形にする
+Let go in the upper third of the track: what is there makes room	トラックの上から 3 分の 1 で離すと、後ろのクリップが場所を空けます
+It is found by its name: type it into the field above the list	リストの上の検索欄に名前を入力すると見つかります
+A small window opens: press Paste in it	小さなウインドウが開くので「ペースト」を押します
+A small window opens: leave only {what} ticked, then press Paste	小さなウインドウで{what}だけにチェックを残し、「ペースト」を押します
+Let go when its beginning is in its place	先頭の位置を合わせてから離します
+It is in the viewer then	ビューアに表示されます
+What comes next changes this whole track	この先の操作はトラック全体を変えます
+What comes next is done to all of them	この先の操作はすべてに効きます
+Everything on these tracks from here to there is chosen	これらのトラックの、ここからそこまでが選ばれます
+One clip gets longer by as much as the other gets shorter	片方が伸びた分、もう片方が縮みます
+The clip stays where it is; another part of the footage is seen in it	位置と長さはそのままで、見える部分だけが変わります
+The clips beside it get longer and shorter by as much	前後のクリップが同じだけ伸び縮みします
+From this picture on	この画から
+Up to this picture	この画まで
+The marks have done their work	マークはもう要りません
+What is between the two marks goes, and what comes after it moves up	2 つのマークの間が消え、後ろが詰まります
+What is between the two marks goes, and leaves a gap	2 つのマークの間が消え、隙間が残ります
+Everything that is there is cut, on all tracks	そこにあるものが全トラックで切れます
+It goes behind the last clip	最後のクリップの後ろに付きます
+It goes in at the playhead, and what comes after it makes room	再生ヘッドの位置に入り、後ろは場所を空けます
+It takes the place of what is at the playhead	再生ヘッドの位置にあるものと置き換わります
+It goes onto a free track at the playhead, and everything else stays	再生ヘッドの位置の空いたトラックに入り、ほかはそのまま残ります
+Only tracks whose name is lit get something	名前が光っているトラックにだけ入ります
+Then it can be pasted elsewhere	別の場所にペーストできます
+It comes in at the playhead	再生ヘッドの位置に入ります
+The others get what this clip has	ほかのクリップも同じようになります
+All footage of the film is in here	素材はすべてここにあります
+Effects are in here	エフェクトはここにあります
+Transitions are in here	トランジションはここにあります
+Pounce finds every pause and shortens it	Pounce がすべての間を見つけて短くします
+The size of the picture is set here	画面サイズはここで変えます
+Wide, upright or square	横長、縦長、正方形
+Less than 100 % is slow motion	100 % より小さいとスローになります
+It comes slowly	ゆっくり現れます
+It goes slowly	ゆっくり消えます
+Click the transition {name}	トランジション「{name}」をクリック
+Switch on {name}	「{name}」をオンにする
+Press Esc when it is written	入力し終えたら Esc を押します
+Video outputs	ビデオ出力
+A video card (SDI, HDMI) needs a plug-in for it in the folder Video Outputs	ビデオカード（SDI、HDMI）には、Video Outputsフォルダに専用のプラグインが必要です
+{name} is a program of another maker: it runs when you allow it	{name}は他社のプログラムです。許可すると実行されます
+Do not allow	許可しない
+Format of {name}	{name}のフォーマット
+Show the picture on {name}	{name}に映像を表示
+{name} · {format} · {signal}	{name}・{format}・{signal}
+{n} frames were late	{n}フレームが遅延しました
+This output cannot tell the display that the picture is HDR: set the display to {signal}	この出力はHDRであることをディスプレイに伝えられません。ディスプレイを{signal}に設定してください
+Video output LUT	ビデオ出力LUT
+Style Transfer	スタイル変換
+Temporal Stability	時間的安定性
+Keep Colours	元の色を保持
+The plug-in {0} does not work: {1}	プラグイン{0}が動作しません：{1}
+There is no video output: put the plug-in of the card into the folder Video Outputs and allow it	ビデオ出力がありません。カードのプラグインをVideo Outputsフォルダに入れて許可してください
+There is no video output {0}	ビデオ出力{0}はありません
+Only you allow a plug-in of a video card: in the settings	ビデオカードのプラグインを許可できるのはあなただけです：設定で行います
+There is no plug-in {0} in the folder	フォルダにプラグイン{0}がありません
+The plug-in {0} is not allowed: allow it in the settings	プラグイン{0}は許可されていません。設定で許可してください
+The helper program of Pounce is missing	Pounceのヘルパープログラムがありません
+The plug-in failed	プラグインでエラーが発生しました
+{0} has no format {1}	{0}にフォーマット{1}はありません
+{0} has no formats	{0}にはフォーマットがありません
+It is no plug-in for a video output	ビデオ出力用のプラグインではありません
+The plug-in is for another version of Pounce	プラグインは別のバージョンのPounce用です
+The plug-in does not say why	プラグインは理由を示していません
+macOS finds no pictures in it	macOSは映像を見つけられません
+This is no model of Core ML	Core MLのモデルではありません
+The model wants {0} besides a picture: it is no style	このモデルは画像のほかに{0}を必要とします。スタイルには使えません
+The model does not make a picture of a picture: it is no style	画像から画像を作るモデルではないため、スタイルには使えません
+A style keeps the size of the picture, this model does not	スタイルは画像のサイズを保ちますが、このモデルは保ちません
+The model takes pictures of {0} x {1} pixels: {2} to {3} a side are possible	このモデルの画像は{0} x {1}ピクセルです。一辺は{2}～{3}まで使えます
+The file needs a name of letters or digits	ファイル名には文字か数字が必要です
+Core ML is not on this Mac	このMacにはCore MLがありません
+Core ML does not take the model	Core MLはこのモデルを受け付けません
+The model cannot be kept: {0}	モデルを保存できません：{0}
+The model failed	モデルでエラーが発生しました
+The model gives no picture	モデルが画像を返しません
+The project uses no model for style transfer: the picture is as it was	プロジェクトはスタイル変換のモデルを使っていないため、映像は元のままです
+The model {0} for style transfer cannot be used: the picture is as it was	スタイル変換のモデル{0}は使えないため、映像は元のままです
+There is no model for style transfer on this Mac: install one (.mlmodel), then add the effect	このMacにはスタイル変換のモデルがありません。モデル（.mlmodel）をインストールしてからエフェクトを追加してください
+{0} is not connected any more	{0}は接続されていません
+Providers	プロバイダ
+Pounce has no model for pictures, films or music. A provider is a program of somebody else that makes them, with your own key and at your cost; it may use the network. Nothing of it runs before you have read and allowed it	Pounceには画像、動画、音楽を作るモデルがありません。プロバイダはほかの人が作ったプログラムで、あなたの鍵と費用でそれらを作り、ネットワークを使うことがあります。内容を読んで許可するまで何も実行されません
+Add a provider…	プロバイダを追加…
+Read {name} below, then allow it	下の {name} を読んでから許可してください
+Not allowed yet	まだ許可されていません
+Changed or damaged	変更または破損しています
+I have read it: allow	内容を読みました：許可
+{name} was removed	{name} を取り除きました
+Says it sends to	送信先（申告）
+Says it sends	送信内容（申告）
+Spent today	今日の費用
+A key is in the keychain; type another one to replace it	鍵はキーチェーンにあります。別の鍵を入力すると置き換わります
+Keep in keychain	キーチェーンに保存
+The key of {name} is in the keychain	{name} の鍵をキーチェーンに保存しました
+Per day without asking	確認なしの1日の上限
+Files of the provider	プロバイダのファイル
+More of the chosen clip	選択したクリップを延長
+Sound effect	効果音
+In words	言葉で説明
+Where	位置
+After its end	末尾の後
+Before its beginning	先頭の前
+Make for {cost}	{cost} で作成
+Generating	生成中
+Write what is made first	先に作る内容を書いてください
+Choose one clip on the timeline first	先にタイムラインでクリップを1つ選択してください
+What it costs is being looked up	費用を確認しています
+providers are added, allowed and paid by the person's own hand	プロバイダの追加、許可、支払いは本人の操作に限ります
+The film is kept in step by {name}.	この作品は {name} が同期しています。
+The film lies in no folder that a known service keeps in step.	この作品は既知のサービスが同期するフォルダにありません。
+Recordings in the cloud: {n}, {size}. Without a network they stay there, and their clips show proxies.	クラウドにある素材：{n}、{size}。ネットワークがない間はそのまま残り、クリップはプロキシを表示します。
+Recordings on their way: {n}.	受信中の素材：{n}。
+Recordings that are not here: {n}.	ここにない素材：{n}。
+Recordings outside of the folder: {n}, {size}. Others do not have them.	フォルダの外にある素材：{n}、{size}。ほかの人は持っていません。
+Copies from two computers writing at once: {n}. Bringing them in needs no network.	2台のコンピュータが同時に書き込んでできたコピー：{n}。取り込みにネットワークは不要です。
+All recordings are here.	すべての素材がここにあります。
+Files in the cloud	クラウドのファイル
+Let these files go along with the project?	これらのファイルをプロジェクトに含めますか？
+{folder}: {names}	{folder}：{names}
+Leave here	ここに残す
+Let go along	含める
+Every file goes along with the project	すべてのファイルがプロジェクトに含まれます
+Files that go along from now on: {n}	今後含まれるファイル：{n} 件
+Files that stay behind	残るファイル
+Fill titles from “{name}”?	「{name}」でタイトルを入力しますか？
+The project names this table, which does not lie with it and was not chosen on this Mac. Its words come into the project.	プロジェクトがこの表を指定していますが、プロジェクトのフォルダになく、この Mac で選択されたものでもありません。表の文字がプロジェクトに入ります。
+Manual, reversed	マニュアル（逆）
+Camera's own {n}	カメラ独自 {n}
+The camera was connected for “{film}”. While another project is open, its photos lie in their folder and come into no album	カメラは「{film}」のために接続されました。別のプロジェクトを開いている間、写真はフォルダに置かれ、アルバムには入りません
+Put in tape {reel}	テープ {reel} を入れてください
+Tape is in	テープを入れました
+Pre-roll, seconds	プリロール（秒）
+Handles, frames	ハンドル（フレーム）
+Only you can change the calibration {0}	キャリブレーション {0} を変更できるのはあなただけです
+A photo did not come whole. What came is in {2}	写真が 1 枚完全に届きませんでした。届いた分は {2} にあります
+{0} could not be written into its folder. It is kept in {2} and comes into the folder as soon as it can	{0} をフォルダに書き込めませんでした。{2} に保管され、書き込めるようになりしだいフォルダに入ります
+{0} could not be written: there is no room on this Mac. Make room: until then it is kept in memory, and the camera keeps the others	{0} を書き込めませんでした：この Mac に空きがありません。空きを作ってください。それまではメモリに保持され、ほかの写真はカメラに残ります
+Several cameras are connected: choose one	複数のカメラが接続されています。1 台を選んでください
+The camera was connected for another project: its photos come into no album	カメラは別のプロジェクトのために接続されました。写真はアルバムに入りません
+No batch waits for a tape	テープを待っている一括キャプチャはありません
+Only you can say that a tape is in	テープを入れたことを確認できるのはあなただけです
+Another project was opened: it was not recorded	別のプロジェクトが開かれたため、録画されませんでした
+The input gives {0} now and was opened for {1}: look for capture cards again	入力は現在 {0} ですが、{1} で開かれています。キャプチャカードを探し直してください
+{0} cannot be allowed: {1}	{0} は許可できません：{1}
+The folder {0} cannot be read	フォルダ {0} を読み込めません
+There are too many files in the folder or where its links lead: put the plug-in itself there, with what it needs	フォルダ内またはリンク先のファイルが多すぎます。プラグイン本体と必要なファイルをフォルダに入れてください
+There is more than a gigabyte in the folder or where its links lead	フォルダ内またはリンク先が 1 GB を超えています
+{0} speaks {1}, which Pounce knows: nothing has to be mapped	{0} は Pounce が対応する {1} を使います。割り当ては不要です
+{0} is not connected, or control surfaces are switched off	{0} が接続されていないか、コントロールサーフェスがオフです
+{0} does not lie with the project and was not chosen on this Mac	{0} はプロジェクトのフォルダになく、この Mac で選択されたものでもありません
+Only you can let files go along	ファイルを含められるのはあなただけです
+{0} does not stay behind	{0} は残るファイルではありません
+Download {size}	{size} をダウンロード
+Bring in the copies	コピーを取り込む
+The copies are in the film	コピーを作品に取り込みました
+A copy could not be brought in: it is not all here yet, or nobody knows where it parted from the film. Work together › Merge with file joins it by hand	取り込めないコピーがあります。まだ全部届いていないか、作品とどこで分かれたかが分かりません。「共同作業 › ファイルとマージ」で手動で取り込めます
+No provider on this Mac makes this	これを作れるプロバイダがこのMacにありません
+The provider {0} is not on this Mac	プロバイダ {0} はこのMacにありません
+Read the provider {0} and allow it first	先にプロバイダ {0} を読んで許可してください
+The provider {0} does not make this	プロバイダ {0} はこれを作れません
+The provider {0} makes at most {1} s at once	プロバイダ {0} が一度に作れるのは {1} 秒までです
+The provider {0} was changed: read it again	プロバイダ {0} が変更されました。もう一度読んでください
+Providers are added and allowed by your own hand	プロバイダの追加と許可はご自身の操作に限ります
+{0} is no recording that can be extended	{0} は延長できる素材ではありません
+{0} has a speed ramp: take it off first	{0} には速度ランプがあります。先に外してください
+{0} has {1} s more of its own recording there: pull its edge	{0} にはそこに元の素材がまだ {1} 秒あります。端をドラッグしてください
+{0} is a still: pull its edge	{0} は静止画です。端をドラッグしてください
+{0} has pixels that are not square and cannot be extended	{0} はピクセルが正方形でないため延長できません
+At most {1} frames are made at once	一度に作れるのは {1} フレームまでです
+The words are too long: up to {0} letters	文が長すぎます。{0} 文字までです
+What the provider {0} made does not fit; it lies in {2}	プロバイダ {0} の結果は条件に合わないため {2} に置きました
+The provider {0} did not end within {1} s	プロバイダ {0} は {1} 秒以内に終わりませんでした
+The provider {0} wants you to sign in again	プロバイダ {0} にもう一度サインインしてください
+The provider {0} did not make it: {1}	プロバイダ {0} は作れませんでした：{1}
+Nothing came of it: {1}	結果がありません：{1}
+A provider is a folder with the file provider.json	プロバイダは provider.json を含むフォルダです
+The file provider.json cannot be read	provider.json を読み込めません
+The file provider.json is not as it has to be: {0}	provider.json が正しくありません：{0}
+{0} is a link: a provider is a folder of files	{0} はリンクです。プロバイダは通常のファイルだけのフォルダです
+The folder has more than {0} files	フォルダのファイルが {0} 個を超えています
+The folder has more than {1} MB, or cannot be read	フォルダが {1} MBを超えているか、読み込めません
+The program {0} is not in the folder	プログラム {0} がフォルダにありません
+None of the marked moments is recorded	マークした時点はどれも収録されていません
+The cameras have recorded up to {1}	カメラの収録は {1} までです
+The tracks of {0} are locked	{0} のトラックはロックされています
+{0} is {1} s long: a stinger has up to 10 s	{0} は {1} 秒です。スティンガーは10秒までです
+What lies in the cloud has changed: look again	クラウドの内容が変わりました。もう一度確認してください
+This step was undone already	この手順はすでに取り消されています
+have a provider make this, at your cost	あなたの費用でプロバイダに作らせる
+{name}: {what}. Cost: {cost}	{name}：{what}。費用：{cost}
+{n} more frames of {of}	{of} の続き {n} フレーム
+{s} s more sound of {of}	{of} の音の続き {s} 秒
+a picture, {w} × {h}	画像1枚、{w} × {h}
+a video of {s} s, {w} × {h}	{s} 秒の動画、{w} × {h}
+music of {s} s	{s} 秒の音楽
+a sound of {s} s	{s} 秒の音
+a version for review, and its comments	レビュー用のバージョンとコメント
+It gets these words: {words}	渡す言葉：{words}
+It gets a part of {of}	渡す内容：{of} の一部
+It gets the movie {movie}	渡す動画：{movie}
+It says that it sends this to {to}	送信先（申告）：{to}
+What others save comes in by itself	ほかの人が保存した変更は自動で取り込まれます
+A provider that you have put on this Mac and allowed is a program of another maker; it may open connections itself, with your key, when you have it make something.	このMacに追加して許可したプロバイダはほかのメーカーのプログラムです。何かを作らせるとき、あなたの鍵で自ら接続することがあります。
+Mark for replay	リプレイ用にマーク
+Build replays	リプレイを作成
+Generate from words…	言葉から生成…
+There is no multicam clip in this project	このプロジェクトにはマルチカムクリップがありません
+Mark a moment for replay first	先にリプレイする時点をマークしてください
+{name} is marked	{name} をマークしました
+Replays at the end of the timeline {name}: {n}	タイムライン {name} の末尾に加えたリプレイ：{n}
+This list has no comments with their times	このリストには時刻付きのコメントがありません
+Choose the movie that people are to look at	確認してもらうムービーを選んでください
+Choose a folder or a service, not both	フォルダかサービスのどちらか一方を選んでください
+Choose a folder that others see, or a service	ほかの人が見られるフォルダ、またはサービスを選んでください
+No provider for this service is allowed on this Mac	このサービスに使えるプロバイダはこのMacで許可されていません
+Accuracy	正確さ
+Small squares may differ a little; make ProRes of it where that counts	小さな四角がわずかに異なることがあります。正確さが必要なら ProRes に変換してください
+{0}: small squares of the picture may look a little different, because macOS does not read this MPEG-2 exactly. Where that counts, make ProRes of it and import that	{0}：macOS はこの MPEG-2 を完全に正確には読み取れないため、画面の小さな四角がわずかに違って見えることがあります。正確さが必要なら ProRes に変換してから読み込んでください
+DTS is not written: deliver the sound as PCM, and hand that to a licensed encoder	DTS は書き出せません：音声を PCM で納品し、ライセンスを受けたエンコーダーに渡してください
+upright lines from left to right: they stand from right to left	左から右へ並ぶ縦書きの行：右から左へ表示します
+Develop	写真を調整
+Tag photos	写真にタグ付け
+New mask	新規マスク
+Change mask	マスクを変更
+Edit media	メディアを編集
+{n} more in the same way, each with something else	ほか {n} 件も同じやり方で、内容はそれぞれ異なります
+Drag the handle at the right to the dashed line	右の点を破線までドラッグ
+Drag the handle at the bottom to the dashed line	下の点を破線までドラッグ
+Drag the handle at the left to the dashed line	左の点を破線までドラッグ
+Drag the handle at the top to the dashed line	上の点を破線までドラッグ
+Drag the handle at the corner to that of the dashed line	右下の角の点を破線の角までドラッグ
+Press Return when it fits	合ったら Return を押します
+Drag the dial below the wheel sideways, or double-click the first number below it and type	ホイールの下のダイヤルを左右にドラッグするか、下の最初の数値をダブルクリックして入力します
+Type this:	次の文字を入力：
+Click the effect {name}	エフェクト「{name}」をクリック
+Hold ⌘ and click {n} more transitions	⌘を押したまま、ほかの{n}個のトランジションもクリック
+Click on the line to make a point, then drag it into the ring: {points}	線をクリックして点を作り、丸の中までドラッグします：{points}
+Take hold of it at its name, and let go in the lower part of the track	名前の部分をつかみ、トラックの下のほうで放します
+Take hold of it exactly where the two clips meet, at the height of their names	名前の高さで、2 つのクリップのちょうど境目をつかみます
+Hold the dot in the middle and drag, or double-click the numbers below and type	中央の点を押したままドラッグするか、下の数値をダブルクリックして入力します
+Picture and sound go apart: each can be chosen by itself	映像と音声が分かれ、別々に選べます
+With nothing chosen it works on all tracks	何も選ばなければ、すべてのトラックに効きます
+It need not be exact	ぴったりでなくても大丈夫です
+Then width and height can be set each by itself	幅と高さを別々に調整できます
+All of the photo is seen, with handles at its edges	写真全体が表示され、四辺にドラッグできる点が出ます
+Let go higher up, and the others make room for it instead	上のほうで放すと、間に入ってほかのクリップが押し出されます
+Let go above the top track: it gets a track of its own	一番上のトラックより上で放すと、新しいトラックができます
+Let go below the lowest track: it gets a track of its own	一番下のトラックより下で放すと、新しいトラックができます
+Hold the button of the mouse down all the way	マウスのボタンを押したまま、矢印の先まで動かして放します
+An effect for the whole track	トラック全体にエフェクトをかけます
+Press Return when it is written	書き終えたら Return を押します
+Hold ⌘ and click {n} more photos	⌘を押したまま、ほかの{n}枚の写真もクリック
+Double-click the numbers below the wheel and type; from the left: overall, red, green, blue	ホイールの下の数値をダブルクリックして入力します。左から全体、赤、緑、青です
+What comes next changes only this colour of the photo	次の操作は写真の中のこの色だけを変えます
+Capture cards	キャプチャカード
 This is not what the project says it is: it stays where it is	プロジェクトの記載と内容が違うため、元の場所に残しました
 This is a link to another file: it stays where it is	別のファイルへのリンクのため、元の場所に残しました
+Only what is outside of the mask changes	変わるのはマスクの外だけです
+The mask is turned round: what is inside of it stays as it is, and all around it changes	マスクが反転します。中はそのままで、外側が変わります
+It comes onto the picture; it is turned round in a moment	画面に形が現れます。このあと反転します
+All that come after it on the track are chosen with it	同じトラックの後ろにあるものもすべて選ばれます
+With this off, each side is set by itself	オフにすると、各辺を個別に調整できます
+The clips that it was made of lie on the timeline again	中のクリップがタイムラインに戻ります
+Several things at once	まとめて行った操作
+What is inside of it does not belong to the mask any more	この中はマスクから外れます
+What comes next changes this part of the photo	次の操作は写真のこの部分を変えます
+Press the colour, and type it into the small window	色をクリックし、開いた小さな画面に入力します
+Open it and choose from the list	開いて一覧から選びます
+It is a program. Once you allow it, it can do whatever you can on this Mac: read, change and send your files	これはプログラムです。許可すると、このMacであなたにできることは何でもできます：ファイルの読み取り、変更、送信
+{x} a second	1秒あたり{x}
+{0} is no table by its name	{0}は名前からすると表ではありません
+There is no service {0}	サービス{0}はありません
+{0} is no movie	{0}はムービーではありません
+All subtitles of the track change, and new ones have it too	トラックの字幕がすべて変わり、新しい字幕にも反映されます
+Insert picture only	映像のみ挿入
+Overwrite with picture only	映像のみ上書き
+Append picture only	映像のみ末尾に追加
+Place picture only on top	映像のみ上に配置
+Insert sound only	音声のみ挿入
+Overwrite with sound only	音声のみ上書き
+Append sound only	音声のみ末尾に追加
+Place sound only on top	音声のみ上に配置
+Picture only	映像のみ
+Sound only	音声のみ
+The source has no picture	ソースに映像がありません
+The source has no sound	ソースに音声がありません
+Its picture comes in, without its sound	映像だけが入り、音声は入りません
+Its sound comes in, without its picture	音声だけが入り、映像は入りません
+There is no parameter {0} here	ここにパラメーター {0} はありません
+The log says why	理由はログにあります
+frames	フレーム
+seconds	秒
+pixels	ピクセル
+The job cannot be read: nothing was allowed	ジョブを読み取れません：何も許可されていません
+A piece of it is damaged	一部が破損しています
+A code table of it is damaged	符号表が破損しています
+A picture is {0} by {1}, where the file says {2} by {3}	画像は {0} x {1} ですが、ファイルでは {2} x {3} です
+There is no coder for JPEG 2000	JPEG 2000 のエンコーダーがありません
+The header of the movie is damaged	ムービーのヘッダーが破損しています
+A message cannot be read	メッセージを読み取れません
+What the library knows of a graphic is damaged	ライブラリ内のグラフィックの記録が破損しています
+The picture of frame {0} is damaged: start from another one	フレーム {0} の画像が破損しています。別のフレームから始めてください
+The recording is incomplete, or the file is damaged	録画が不完全か、ファイルが破損しています
+A table of the camera profile is damaged	カメラプロファイルの表が破損しています
+The tone curve of the camera profile is damaged	カメラプロファイルのトーンカーブが破損しています
+The style of a subtitle track has no keyframes: one subtitle has them	字幕トラックのスタイルにキーフレームは設定できません。個々の字幕には設定できます
+Every subtitle has a text of its own	テキストは字幕ごとに異なります
+Colours are shown in the viewer or on the feed	色はビューアかビデオ出力に表示されます
+0 (as the file says), or 0.1 to 4	0（ファイルに従う）または 0.1～4
+This is not a number of frames	有効なフレーム数ではありません
+The main output has no {0}	メイン出力に {0} はありません
+{0} has no variant {2}	{0} にバリアント {2} はありません
+Buttons, faders and wheels of devices at this Mac operate Pounce.	このMacに接続したデバイスのボタン、フェーダー、ホイールでPounceを操作できます。
+Programs on this Mac can operate the controls of Pounce.	このMacのプログラムがPounceのコントロールを操作できます。
+Scripts that you run can use every command; those in Python can do anything that you can on this Mac.	実行したスクリプトはすべてのコマンドを使えます。Pythonのスクリプトは、あなたがこのMacでできることをすべて実行できます。
+Other programs can ask Pounce to do something; of a link you are asked first.	ほかのプログラムがPounceに操作を依頼できます。リンクの場合は先に確認します。
+Runs programs and calls addresses that you have reviewed, around renders and projects.	レンダリングの前後やプロジェクトを開く・保存するときに、確認済みのプログラムを実行し、確認済みのアドレスを呼び出します。
+Pounce can record the screen, cameras and microphones of this Mac.	PounceがこのMacの画面、カメラ、マイクを収録できます。
+This Mac listens on the network; only devices whose code you type get in.	このMacはネットワークで待ち受けます。コードを入力したデバイスだけが接続できます。
+This Mac renders what other Macs put into the shared folder.	このMacは、ほかのMacが共有フォルダに入れたものをレンダリングします。
+People elsewhere can be shown the picture and the sound of the viewer.	ビューアの映像と音声を、離れた場所の人に見せることができます。
+Pages that others have made run in Pounce, with the commands that you agree to.	ほかの人が作ったページが、あなたが同意したコマンドを使ってPounceの中で動きます。
+Programs of others that you allow make pictures, films and sound.	許可したほかの人のプログラムが、画像、映像、音声を作成します。
+Anyone on the same network can pretend to be one of these devices.	同じネットワークにいる人なら誰でも、これらのデバイスになりすますことができます。
+Stop {name}	{name}を停止
+New hook	新規フック
+Shows a notification	通知を表示
+Plays a sound	サウンドを再生
+Runs a program	プログラムを実行
+Calls a web address	Webアドレスを呼び出す
+Before a render	レンダリング前
+After a render	レンダリング後
+When a render fails	レンダリング失敗時
+When a render is cancelled	レンダリングのキャンセル時
+When a project is opened	プロジェクトを開いたとき
+When a project is saved	プロジェクトを保存したとき
+Choose a program	プログラムを選択
+Web address	Webアドレス
+For every render, also of agents	エージェントのものも含め、すべてのレンダリングで実行
+Add hook	フックを追加
+Type a name	名前を入力してください
+There is a hook of this name	同じ名前のフックがあります
+Choose the program that it runs	実行するプログラムを選択してください
+Type the address that it calls	呼び出すアドレスを入力してください
+{name} ({from}) waits: type its code only if {to} may work on this Mac. The key is sent there	{name}（{from}）が待機中：キーは{to}に送信されます。このMacでの作業をそこに許可する場合だけコードを入力してください
+Refuse all	すべて拒否
+It may also render, write files and delete, and read every file and setting of this Mac	レンダリング、ファイルの書き込みと削除、このMacのすべてのファイルと設定の読み取りも許可
+{name} was asked to end and goes on: Stop ends it for good	{name}は停止の要求に応じず実行中です：停止を押すと強制終了します
+Replace the script {name}?	スクリプト{name}を置き換えますか？
+The script that is kept under this name is replaced by the one in the console. This cannot be undone.	この名前で保存されているスクリプトは、コンソールのスクリプトに置き換えられます。この操作は取り消せません。
+Move a control that sends OSC	OSCを送信するコントロールを動かしてください
+From OSC instead	代わりにOSCから
+Extensions are off on this Mac	このMacでは拡張がオフです
+Panels of others run only while extensions are on	ほかの人のパネルは拡張がオンの間だけ動作します
+Install the panel {name}?	パネル{name}をインストールしますか？
+Install	インストール
+Somebody else has made it. In Pounce it can: {what}.	ほかの人が作ったパネルです。Pounceでできること：{what}。
+The installed one cannot: {what}.	インストール済みのものにはできないこと：{what}。
+Commands: {tools}	コマンド：{tools}
+see the project	プロジェクトの表示
+change the project	プロジェクトの変更
+read and write files of this Mac	このMacのファイルの読み書き
+delete clips, media and files	クリップ、メディア、ファイルの削除
+show its page	ページの表示
+It was changed since you installed it: install it again	インストール後に変更されました：もう一度インストールしてください
+render	レンダリング
+The panel {0} is busy	パネル{0}は処理中です
+The panel {0} was changed since you installed it: install it again	パネル{0}はインストール後に変更されました：もう一度インストールしてください
+The panel {0} was changed meanwhile	パネル{0}はその間に変更されました
+The folder of {0} was changed meanwhile: choose it again	{0}のフォルダはその間に変更されました：もう一度選択してください
+It was stopped	停止しました
+It was asked to end and goes on (process {0})	終了を要求しましたが、実行中です（プロセス{0}）
+Its turn came too late: it was not run	順番が遅すぎたため実行しませんでした
+Too many hooks wait already: it was not run	待機中のフックが多すぎるため実行しませんでした
+Somebody else named it for this job: it is left out	ほかの人がこのジョブに指定したため、除外しました
+{0} is no address of one device (192.168.1.20)	{0}は1台のデバイスのアドレスではありません（192.168.1.20）
+The script does not listen and goes on (process {1}): stop it once more to end it for good	スクリプトが応答せず実行中です（プロセス{1}）：もう一度停止すると強制終了します
+Examples	例
+Ask the assistant…	アシスタントに聞く…
+Point at something	何かを指し示す
+Sent to Claude: what you type and point at, names and other text of the project, transcripts, and single frames when Claude looks at them.	Claude に送られるもの：入力した内容と指し示したもの、プロジェクト内の名前などの文字、文字起こし、Claude が確認するときの静止フレーム。
+Ask, or say what you want…	質問するか、したいことを書く…
+Click what you mean · ⇧-click adds one · ↑ ↓ larger, smaller · Esc ends	対象をクリック · ⇧クリックで追加 · ↑ ↓ で大きく、小さく · Esc で終了
+Open the conversation	会話を開く
+Now {value}	現在 {value}
+default {value}	初期値 {value}
+from {from} to {to}	{from} から {to} まで
+The assistant is not set up yet. Return leads there.	アシスタントはまだ設定されていません。Return キーで設定に進みます。
+Open a project to ask the assistant.	アシスタントに聞くには、プロジェクトを開いてください。
+Write {n} into the message	{n} をメッセージに入れる
+It comes after what the assistant is doing now	アシスタントが今の作業を終えたあとになります
+Part of the window	ウィンドウの一部
+Menu entry	メニュー項目
+Panel	パネル
+This spot	この位置
+This area	この範囲
+A setting of {what} {name}.	{what}「{name}」の設定です。
+In {panel}: {does}	{panel}内：{does}
+Everything that goes into the film: footage, effects, titles, looks.	作品に使うもの全部：素材、エフェクト、タイトル、ルック。
+Shows the film at the playhead, or the footage that is chosen.	再生ヘッドの位置の映像、または選んだ素材を表示します。
+All settings of what is chosen.	選んだものの設定がすべてあります。
+The film from left to right. Clips lie on tracks, and the upper ones cover the lower ones.	作品を左から右へ並べたもの。クリップはトラックに置かれ、上のものが下のものを隠します。
+The shots of the film in a row: click one to work on it.	作品のショットが並んでいます。クリックするとそのショットを編集できます。
+The grade of the shot, in layers that follow each other.	ショットのグレード。順につながる層でできています。
+Measures the picture: how bright it is, and which colours it has.	映像を測ります。明るさと色がわかります。
+How values change over time.	値が時間とともにどう変わるか。
+How loud every track is, and what its sound goes through.	各トラックの音量と、音にかかる処理。
+How loud the film is on the whole, and how loud it may be.	作品全体の音の大きさと、許される大きさ。
+How loud it is right now.	今の音の大きさ。
+What is to be rendered, and how far it is.	レンダーするものと、その進み具合。
+Every step that was done, and can be undone.	行った操作の一覧。取り消すことができます。
+Makes a first cut out of the footage.	素材から最初の編集を作ります。
+Panels that others have made.	ほかの人が作ったパネル。
+A piece of footage, sound or text in the film.	作品の中の、映像、音声、文字のひと区切り。
+A photo of the album. Whatever is changed, its file stays as it is.	アルバムの写真。何を変えても、元のファイルはそのままです。
+A row of the timeline, on which clips lie.	タイムラインの一段。クリップを置きます。
+One cut of the film.	作品の編集のひとつ。
+A file of the project. It stays where it is; the film only uses it.	プロジェクトのファイル。元の場所に置いたまま使います。
+A folder for footage inside of the project.	プロジェクトの中の、素材用フォルダ。
+One layer of changes to the picture. It can be switched off at any time.	映像への調整の一層。いつでもオフにできます。
+A mask: what its node does happens only where the mask is.	マスク：ノードの調整は、マスクのある所だけに効きます。
+An effect. It can be switched off or removed at any time.	エフェクト。いつでもオフにしたり外したりできます。
+How one clip goes over into the next.	クリップから次のクリップへの移り変わり。
+A value is fixed here. Between two keyframes it goes from one to the other.	ここで値が決まっています。2つのキーフレームの間で、値が移り変わります。
+Time with nothing on this track.	このトラックに何もない時間。
+Where a clip begins or ends. Drag it, and the clip gets longer or shorter.	クリップの始まりか終わり。ドラッグすると長さが変わります。
+A frame that was kept, to compare with. Its grade can be used again.	比べるために残したフレーム。そのグレードは再利用できます。
+A look that is ready to use.	すぐに使えるルック。
+Something to be rendered, with its settings.	レンダーするものと、その設定。
+The sound of several tracks comes together here.	複数のトラックの音がここに集まります。
+All that belongs to your film, in one file.	作品のすべてが、1つのファイルに入っています。
+One of several grades of this shot.	このショットの、いくつかあるグレードのひとつ。
+Something that was done.	行った操作。
+Drag it to give one side more room.	ドラッグすると、片側を広げられます。
+Something can be typed here.	ここに入力できます。
+Shows another part of the panel.	パネルの別の部分を表示します。
+Switches this on or off.	オンとオフを切り替えます。
+A place in the picture. Say what should happen here.	映像の中の位置。ここをどうしたいか書いてください。
+A part of the picture. Say what should happen here.	映像の一部。ここをどうしたいか書いてください。
+Why can't I use this?	なぜ使えないの？
+What do I have to do first?	先に何をすればいい？
+Why did that not work?	なぜできなかったの？
+Find another way	別の方法でやって
+What does it do here?	ここでは何をしている？
+Set it for me	ちょうどよく調整して
+What would happen here?	押すとどうなる？
+Do it for me	代わりにやって
+Match the shot before	前のショットに合わせて
+Make it look better	もっときれいにして
+Make it steadier	手ぶれを抑えて
+Clean up the voice	声をきれいにして
+As loud as the others	ほかと同じ音量に
+Cut out the pauses	間を切り詰めて
+Make it easier to read	読みやすくして
+Check the spelling	つづりを確認して
+The same for similar photos	似た写真にも同じように
+What is in it?	何が入っている？
+Find the best moments	いちばん良い場面を探して
+Close the gaps	間隔を詰めて
+Quieter music under speech	話し声の間は音楽を小さく
+What does it change here?	ここで何を変えている？
+The same for the next shots	次のショットにも同じように
+Weaker	もっと弱く
+Make it one minute long	1分にまとめて
+What could be better?	どこを良くできる？
+Which settings are right?	どの設定がいい？
+What does it say about this picture?	この映像について何がわかる？
+Put right what is wrong	おかしい所を直して
+Make this brighter	ここを明るくして
+Cut this out	これを切り抜いて
+Take this away	これを消して
+Make this unrecognisable	ここをぼかして隠して
+What can I do here?	ここで何ができる？
+For renders that you name it for	指定したレンダリングで実行
+Some letters of this script cannot be seen, or turn the text around:	このスクリプトには、見えない文字や文字の向きを変える文字が含まれています：
+{name} is running	{name}を実行中
+What the script has started does not listen and goes on: stop it once more to end it for good	スクリプトが起動したプログラムが応答せず実行中です：もう一度停止すると強制終了します
+The name is too long, or has something in it that cannot be seen	名前が長すぎるか、見えない文字が含まれています
+Only for film, not for photos	動画専用で、写真には使えません
+Only for film. {what}: {key}	動画専用です。{what}：{key}
+No photos yet	写真はまだありません
+in the menu of the photo	写真のメニュー
+Reject a photo	写真を不採用にする
+Take the photo back	不採用を取り消す
+Take the stars off	星を外す
+Stars	星
+Before and after	補正前と補正後
+Photos beside each other	写真を並べて表示
+The photo at 100 %	写真を100 %で表示
+Choose more photos	写真を追加で選択
+Masks of photos	写真のマスク
+Show mask	マスクを表示
+Hide all edits	すべての調整を隠す
+All edits are hidden. {key} shows them again	すべての調整を隠しています。{key} でまた表示します
+All edits are shown	すべての調整を表示しています
+All edits are shown again, so that your change can be seen	変更が見えるように、すべての調整をまた表示しました
+Edits hidden	調整は非表示
+Clipping warning	白とび・黒つぶれ警告
+Drop photos here, or import them	写真をここにドロップするか、読み込んでください
+Choose an album	アルバムを選択
+Group {v}	グループ {v}
+At least 1 star	星 1 以上
+Filter and order	絞り込みと並び順
+Already in this album. To paste its settings: {key}	このアルバムにあります。設定をペースト：{key}
+Claude is also told: {what}	Claude にも伝わる内容：{what}
+A ready-made title, in which you write your own words.	文字を書き換えて使う、できあいのタイトルです。
+Effects that you have kept as a preset.	プリセットとして保存したエフェクトです。
+Drag it onto the timeline to use it; a double-click shows it first	タイムラインにドラッグして使います。ダブルクリックで先に確認できます
+A double-click opens it	ダブルクリックで開きます
+Drag it onto a clip; a double-click puts it on the one that is chosen	クリップにドラッグします。ダブルクリックで選択中のクリップに適用します
+Drag it to where two clips meet	2 つのクリップのつなぎ目にドラッグします
+Drag it onto the timeline; a double-click puts it at the playhead	タイムラインにドラッグします。ダブルクリックで再生ヘッドの位置に置きます
+Your albums, and looks for photos.	アルバムと、写真に使えるルックです。
+Shows the photo that is chosen.	選択した写真を表示します。
+The photos of the album in a row: click one to work on it.	アルバムの写真が並びます。クリックするとその写真を編集できます。
+What was changed in the photo, in layers that follow each other.	写真への調整を、順に重なる層で示します。
+Column	列
+A column of the list. Click it to sort the list by it.	リストの列です。クリックするとその列で並べ替えます。
+An album of photos.	写真のアルバムです。
+Not in it: {names}	含まれていないもの：{names}
+Not everything is in the archive	アーカイブに含まれていないものがあります
+The archive does not have these. Keep the originals:	次のものはアーカイブに含まれていません。元のファイルを保管してください：
+A project can come from somebody else and name any file of this Mac. So these files stay here when the project is archived, packed or copied, until you let them go along.	プロジェクトはほかの人が作ったもので、この Mac の任意のファイルを指していることがあります。そのため、許可するまでは、プロジェクトをアーカイブ、パッケージ化、コピーしてもこれらのファイルはここに残ります。
+Changed since the project had them, or only ever named by it:	プロジェクトで使われた後に変更されたか、名前だけが記録されているもの：
+Known to the project by their place alone:	プロジェクトが場所だけを知っているもの：
+It has changed since the project had it, or was only named by it: it stays on this Mac (File, Files that stay behind)	プロジェクトで使われた後に変更されたか、名前だけが記録されています。この Mac に残ります（ファイル > 残るファイル）
+The project knows it by its place alone: it stays on this Mac (File, Files that stay behind)	プロジェクトは場所だけを知っています。この Mac に残ります（ファイル > 残るファイル）
+It is a folder that is read where it lies	元の場所で読み込まれるフォルダです
+It is a plug-in: install it on the other Mac	プラグインです。もう一方の Mac にインストールしてください
+It is a network: install it on the other Mac	ニューラルネットワークです。もう一方の Mac にインストールしてください
+Fetching the last photos from the camera	カメラから最後の写真を取り込み中
+Not in their folder yet: {n}	まだフォルダにない写真：{n} 枚
+They could not be written into {folder}. They are kept on this Mac and come into the folder as soon as it can be written.	{folder} に書き込めませんでした。写真はこの Mac に保管され、書き込めるようになるとフォルダに移ります。
+{n} photos of the camera could not be written into {folder}. They are kept on this Mac, and come there when it can be written and Pounce is opened or the camera is connected.	カメラの写真 {n} 枚を {folder} に書き込めませんでした。この Mac に保管され、書き込めるようになってから Pounce を開くかカメラを接続すると移ります。
+And for every project	すべてのプロジェクトにも
+{0}, a part of the recording, is missing	収録の一部である {0} が見つかりません
+The photo is not removed while repairing: no repair is chosen	修復中は写真を削除しません：修復が選択されていません
+Reset the mask's settings	マスクの設定をリセット
+In the archive it has {0} files, here {1}	アーカイブではファイルが {0} 個、ここでは {1} 個です
+In the archive it is read as another recording than here	アーカイブでは、ここと別の収録として読み込まれます
+It cannot be read in the archive	アーカイブ内では読み込めません
+It is not where the project looks for it in the archive	アーカイブ内で、プロジェクトが探す場所にありません
+It is stabilized again on the other Mac	もう一方の Mac でスタビライズし直します
+Its masks are measured again on the other Mac	マスクはもう一方の Mac で解析し直します
+Keep archiving	アーカイブを続ける
+Quit while the project is being archived?	プロジェクトのアーカイブ中に終了しますか？
+Something else has the name {0} there	そこには {0} という名前の別のものがあります
+The archive has {0} of its {1} files	アーカイブにあるファイルは {1} 個のうち {0} 個です
+The archive is not finished, and nothing of it is kept: {list}	アーカイブは完了していません。途中のものは残りません：{list}
+The project names this file, but not as media	プロジェクトにこのファイルの名前がありますが、メディアとしてではありません
+The project was not archived	プロジェクトはアーカイブされませんでした
+The template of this graphic is not in the archive	このグラフィックのテンプレートはアーカイブにありません
+This snapshot cannot be restored from the archive	このスナップショットはアーカイブから復元できません
+This snapshot is damaged: the files that only it uses are not in the archive	このスナップショットは破損しています。これだけが使うファイルはアーカイブにありません
+{0}, a picture of the animation, is missing	アニメーションの画像 {0} が見つかりません
+The finished archive could not be opened, and nothing of it was kept	完成したアーカイブを開けなかったため、何も残していません

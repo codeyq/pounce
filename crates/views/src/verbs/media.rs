@@ -67,6 +67,8 @@ pub enum After {
     Corrected,
     /// Select what was imported.
     Imported(Vec<Obj>),
+    /// What was imported on its way to the timeline: sound that nothing here decodes is said.
+    Heard,
     /// The same of photos: what was picked lies where it was put until it is copied.
     Picked(Vec<Obj>, pn_ui::core::Picked),
     /// Select the bins that came in the file of that name, and say what did not.
@@ -310,7 +312,8 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let v = s.subjects();
     if v.first().is_some_and(|o| matches!(o.kind(), Kind::File | Kind::Bin | Kind::Media | Kind::Lut | Kind::Preset | Kind::Timeline)) {
         for id in OWN_VERBS {
-            let r = available(s, id, &v);
+            // (on the Photo page some of them mean the photo in the viewer)
+            let r = if crate::photo_keys::subjects(s, id) == v { available(s, id, &v) } else { Ok(()) };
             ui.cmds.enable(id, r.as_ref().map(|_| ()).map_err(|e| e.as_str()));
         }
     }
@@ -350,13 +353,8 @@ fn conformable(s: &Session) -> Vec<Conform> {
 }
 /// The recordings among the clips that are meant; a picture and the sound linked to it are one.
 fn subclip_clips(s: &Session) -> Vec<ClipRef> {
-    let mut out: Vec<ClipRef> = vec![];
-    for c in s.target_clips().into_iter().filter(|c| c.kind == ClipKind::Media) {
-        if c.link == 0 || !out.iter().any(|o| o.link == c.link && o.media == c.media) {
-            out.push(c)
-        }
-    }
-    out
+    let mut seen = std::collections::HashSet::new();
+    s.target_clips().into_iter().filter(|c| c.kind == ClipKind::Media && (c.link == 0 || seen.insert((c.link, c.media)))).collect()
 }
 fn needs_proxy(m: &MediaItem) -> bool {
     m.info.has_video() && !m.info.is_still() && m.proxy().is_empty()
@@ -452,7 +450,7 @@ fn import_as(s: &mut Session, ui: &mut Ui, paths: Vec<String>, bin: Id, run: boo
 /// No medium: a timeline, captions, a draft, the project of another program.
 pub fn document(path: &str) -> bool {
     let (ext, p) = (pn_base::file_ext(path).to_ascii_lowercase(), std::path::Path::new(path));
-    TIMELINES.contains(&ext.as_str()) || SUBTITLES.contains(&ext.as_str()) || natives::draft(p).is_some() || natives::native(p).is_some() && p.is_file()
+    TIMELINES.contains(&ext.as_str()) || SUBTITLES.contains(&ext.as_str()) || natives::draft(p).is_some() || natives::lies(p)
 }
 fn import_bin(s: &mut Session, ui: &mut Ui, path: String, parent: Id) {
     let label = format!("{} · {}", ui.cmds.label("bin.import"), pn_base::file_stem(&path));
@@ -542,7 +540,7 @@ pub fn background_then(s: &mut Session, ui: &mut Ui, label: &str, icon: &'static
         if !t.cancelled() {
             done.lock().push(Done { after, out, here });
         }
-        r.map(drop)
+        r.map(drop).or_else(|e| if crate::permit::is_own(&format!("{e:#}")) { Ok(()) } else { Err(e) })
     })
 }
 fn finished(s: &mut Session, ui: &mut Ui) {
@@ -563,6 +561,8 @@ fn finished(s: &mut Session, ui: &mut Ui) {
         }
         let out = match d.out {
             Ok(o) => o,
+            // (their own answer to a question)
+            Err(e) if crate::permit::is_own(&e) => continue,
             Err(e) => {
                 s.toast(ui, Toast::new(ToastKind::Error, crate::said::why(&e)));
                 continue;
@@ -622,6 +622,7 @@ fn finished(s: &mut Session, ui: &mut Ui) {
                 }
             }
             After::Told => told(s, ui, &out),
+            After::Heard => unheard(s, ui, &out),
             After::Nothing | After::Ejected(_) => {}
         }
         s.app.engine.looks.refresh(&s.f.p);
@@ -649,6 +650,24 @@ fn timecode_read(s: &mut Session, ui: &mut Ui, out: &Value) {
             0 => Toast::new(ToastKind::Ok, text),
             g => Toast::new(ToastKind::Warn, format!("{text} · {}", trf("media.ltc_gaps", &[("n", &g.to_string())]))),
         });
+    }
+}
+/// Sound that nothing here decodes, and pictures that are not quite what was recorded, are said where they come in.
+fn unheard(s: &mut Session, ui: &mut Ui, out: &Value) {
+    for (key, of) in [("no_sound_decoder", "the sound of "), ("not_exact", "")] {
+        for x in out[key].as_array().into_iter().flatten().take(3) {
+            let text = format!("{of}{} is {}", x["name"].as_str().unwrap_or(""), x["why"].as_str().unwrap_or(""));
+            s.toast(ui, Toast::new(ToastKind::Warn, crate::said::why(&text)));
+        }
+    }
+}
+/// Says later, from another thread, what is to be said of an import of the project `here`.
+pub fn say_unheard(s: &Session, here: Here) -> impl Fn(&Value) + Send + 'static {
+    let done = s.media.done.clone();
+    move |out| {
+        if !out["no_sound_decoder"].is_null() || !out["not_exact"].is_null() {
+            done.lock().push(Done { after: After::Heard, out: Ok(out.clone()), here: here.clone() })
+        }
     }
 }
 fn imported(s: &mut Session, ui: &mut Ui, out: &Value, before: &[Obj]) {
@@ -682,11 +701,7 @@ fn imported(s: &mut Session, ui: &mut Ui, out: &Value, before: &[Obj]) {
         let more = if failed.len() > 1 { format!(" (+{})", failed.len() - 1) } else { String::new() };
         s.toast(ui, Toast::new(ToastKind::Error, format!("{name}{more}: {}", crate::said::why(f["error"].as_str().unwrap_or("")))));
     }
-    // sound that nothing here decodes is said where it comes in
-    for x in out["no_sound_decoder"].as_array().into_iter().flatten().take(3) {
-        let text = format!("the sound of {} is {}", x["name"].as_str().unwrap_or(""), x["why"].as_str().unwrap_or(""));
-        s.toast(ui, Toast::new(ToastKind::Warn, crate::said::why(&text)));
-    }
+    unheard(s, ui, out);
     // what is taken for a clip is one, and what only may be one is asked about
     for l in out["lapses"].as_array().into_iter().flatten().filter(|l| l["one_clip"] == true) {
         let (n, name) = (l["count"].as_u64().unwrap_or(0).to_string(), pn_base::file_name(l["first"].as_str().unwrap_or("")).to_string());

@@ -13,6 +13,9 @@ pub(crate) fn versions(p: &Project) -> Vec<u64> {
     if p.networks.contains_key(For::FaceAge.id()) {
         v.push(face_age(p).map_or(0, |n| n.version))
     }
+    if let Some(n) = p.networks.get(For::Style.id()) {
+        v.push(pn_vision::style::version(&n.sha256))
+    }
     v
 }
 /// The network for the age of faces that the project uses, as it is on this Mac; why there is none, with what helps. Pounce has none of its own.
@@ -22,10 +25,20 @@ pub(crate) fn face_age(p: &Project) -> Result<std::sync::Arc<pn_vision::face_age
     };
     pn_vision::face_age::of(&n.sha256).map_err(|why| format!("the network {} for the age of faces cannot be used ({why}), so faces keep their age: model(op=install, path=its package) brings it to this Mac", n.name))
 }
+/// The style that the project uses, as it is on this Mac; why there is none, with what helps. Pounce has none of its own.
+pub(crate) fn style(p: &Project) -> Result<std::sync::Arc<pn_vision::style::Style>, String> {
+    let Some(n) = p.networks.get(For::Style.id()) else {
+        return Err("the project uses no model for style transfer, so the picture is as it was: model(op=install, path=a .mlmodel file) brings one to this Mac, model(op=use, id=its id) uses it; Pounce has none of its own and downloads none".into());
+    };
+    pn_vision::style::of(&n.sha256).map_err(|why| format!("the model {} for style transfer cannot be used ({why}), so the picture is as it was: model(op=install, path=its file) brings it to this Mac", n.name))
+}
 /// Why another network stands for the one that was chosen, and what to do about it.
 pub fn instead(p: &Project, f: For) -> Option<String> {
     if f == For::FaceAge {
         return face_age(p).err();
+    }
+    if f == For::Style {
+        return style(p).err();
     }
     let n = p.networks.get(f.id()).filter(|_| f.has_own())?;
     let why = of(p, f).ok()?.instead?;
@@ -39,6 +52,9 @@ pub fn by_effect(kind: &str, p: &ParamSet) -> Option<For> {
 pub fn asked(kind: &str, p: &ParamSet) -> Option<For> {
     if kind.trim_start_matches("fx.") == "face_age" {
         return Some(For::FaceAge);
+    }
+    if kind.trim_start_matches("fx.") == "style_transfer" {
+        return Some(For::Style);
     }
     by_effect(kind, p)
 }

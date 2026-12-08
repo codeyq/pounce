@@ -18,6 +18,7 @@ const DOORS: &[(fn(&str) -> bool, &str)] = &[
     (|l| l.contains("live.status()"), "the code of the page and the passphrase of SRT"),
     (|l| l.contains(".http()"), "the token of the endpoint of agents"),
     (typed, "a field where a password, a code or a key is typed"),
+    (|l| l.contains("[\"does\"]") || l.contains("n.url"), "the address that a hook of the person calls, which is a key"),
     (|l| l.contains(".secret(") || l.contains("secret_pair("), "a mark"),
 ];
 /// Names of secrets.
@@ -77,7 +78,16 @@ const PLACES: &[(&str, &str, Is)] = &[
     ("views/src/outside.rs", r#"TextField::new(Caption::keyed("pair-code""#, Marked(".secret().at(field.inset2(10.0, 5.0))")),
     ("views/src/outside.rs", "s.win.outside.code", Marked(".secret().at(field.inset2(10.0, 5.0))")),
     ("views/src/outside.rs", "(self.code", Plain("what is typed in the field of the pairing code, kept and taken back after an agent's hand: drawn only in that field")),
+    // the address that a hook of the person calls: whoever has it writes there in their name (agents are told where it is, `hooks::place`)
+    ("views/src/outside.rs", r#"h["does"]"#, Marked(r#"secret_line(ui, "does", &name"#)),
+    ("views/src/outside.rs", "n.value(text).secret(secret)", Marked("fn secret_line(")),
+    ("views/src/outside.rs", r#"TextField::new(Caption::keyed("url", tr("hooks.url")"#, Marked(r#".placeholder("https://").secret()"#)),
+    ("views/src/outside.rs", "n.url.trim()", Plain("whether one was typed, and what is given to the command: drawn nowhere")),
+    // a provider (held back): the files that it brings, in which some keep a key of their own, and its key, typed by the person
+    ("views/src/providers.rs", "n.value(text.clone()).secret(text.clone())", Marked("n.value(text.clone()).secret(text.clone())")),
+    ("views/src/providers.rs", r#"TextField::new(Caption::keyed("key", tr("providers.key")"#, Marked(".secret().at(b).show(ui, &mut s.win.providers.key)")),
     // texts that are named so and are no secrets
+    ("views/src/viewer/patch.rs", "p.code", Plain("the colour that a display is measured with, as codes of the output")),
     ("views/src/outside.rs", r#"o["code"].as_str()"#, Plain("the text of a script that the person keeps: a program, shown to whoever may read scripts")),
     ("views/src/outside.rs", r#"TextField::new(Caption::keyed("code", tr("script.code")"#, Plain("the text of a script: a program")),
     ("views/src/outside.rs", r#"TextField::new(Caption::keyed("timecode""#, Plain("the time code of a recording")),

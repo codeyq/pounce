@@ -150,6 +150,11 @@ pub fn look_of(style: &ParamSet) -> Option<&'static str> {
     LOOKS.iter().find(|l| same(l.1)).map(|l| l.0)
 }
 
+/// A pair of languages whose look was changed stands on each other again.
+pub(crate) fn restack(p: &mut Project, seq: Id, changed: &[Id]) -> Result<()> {
+    make::restack(p, seq, changed)
+}
+
 // ------------------------------------------------------------------ shared
 /// Subtitle tracks that are meant: `track`, else all of them.
 fn tracks(a: &Args, seq: &Sequence) -> Result<Vec<TrackRef>> {
@@ -284,6 +289,10 @@ fn language_of(t: &Track) -> String {
 fn put(ps: &mut ParamSet, id: &str, v: &Value) -> Result<()> {
     let s = schemas::title();
     value::set(ps, s, id, v, None, None)?;
+    // (null: what lies under it)
+    if v.is_null() {
+        return Ok(());
+    }
     if ps.is_default(id)
         && let Some(d) = s.def(id).filter(|_| id != "text")
     {

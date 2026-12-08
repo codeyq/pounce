@@ -76,9 +76,12 @@ fn cut(r: Rect, hole: Rect, out: &mut Vec<Rect>) {
 }
 /// A control with its name beside it.
 fn row(r: &Replay, ui: &Ui, a: Rect) -> Rect {
-    let set = matches!(r.now().map(|m| &m.act), Some(Act::Set(_)));
+    // (of several numbers in a row one is lit, and not the row)
+    let set = !r.single && matches!(r.now().map(|m| &m.act), Some(Act::Set(_) | Act::Develop(_) | Act::Pick { .. }));
     let has = |n: &&Node| n.role == Role::Group && n.rect.contains(vec2(a.cx(), a.cy())) && n.rect.h <= a.h + 12.0 && n.rect.w <= 420.0 && n.visible.w > 0.0;
-    ui.tree().nodes.iter().filter(|_| set).filter(has).map(|n| n.visible).min_by(|x, y| (x.w * x.h).total_cmp(&(y.w * y.h))).map_or(a, |n| both(n, a))
+    // (a row of several values is none of one)
+    let others = |g: &&Node| !r.at_addr.is_empty() && ui.tree().nodes.iter().any(|n| matches!(n.role, Role::Number | Role::Slider | Role::Knob | Role::Dropdown) && !n.addr.is_empty() && n.addr != r.at_addr && n.visible.w > 0.0 && g.rect.contains(n.visible.center()));
+    ui.tree().nodes.iter().filter(|_| set).filter(has).filter(|g| !others(g)).map(|n| n.visible).min_by(|x, y| (x.w * x.h).total_cmp(&(y.w * y.h))).map_or(a, |n| both(n, a))
 }
 /// What is pressed is lit and the rest is darker; what is dragged shows where to. Gives what the card keeps clear of.
 fn marks(r: &Replay, ui: &mut Ui, window: Rect) -> Option<Rect> {
@@ -89,12 +92,12 @@ fn marks(r: &Replay, ui: &mut Ui, window: Rect) -> Option<Rect> {
         None => r.aim.map(|a| row(r, ui, a)),
     }
     // (what is only shown asks nobody to press anything)
-    .filter(|_| !r.now().is_some_and(|m| m.told || m.act == Act::Whole))
+    .filter(|_| !r.now().is_some_and(|m| m.told || matches!(m.act, Act::Whole | Act::Others(_))))
     .map(|a| grown(a, 5.0).intersect(&window));
     let picture = r.inner.as_ref().and_then(|i| i.s.win.rect_of(PanelId::Viewer));
     // the picture is seen wherever it changes
     let seen = match r.now().map(|m| &m.act) {
-        Some(Act::Set(_) | Act::Drag(_) | Act::Look(_) | Act::Item(_) | Act::Press(_) | Act::At(_) | Act::Type(..) | Act::Spot(_) | Act::Stroke(_) | Act::Draw(_) | Act::Outline(_) | Act::Whole) => matches!(r.phase, Phase::Run | Phase::Rest | Phase::Wait) || drag.is_some(),
+        Some(Act::Set(_) | Act::Develop(_) | Act::Pick { .. } | Act::Invert(_) | Act::Drag(_) | Act::Look(_) | Act::Item(_) | Act::Press(_) | Act::At(_) | Act::Type(..) | Act::Spot(_) | Act::Stroke(_) | Act::Draw(_) | Act::Crop(..) | Act::Outline(_) | Act::Take(..) | Act::Onto(_) | Act::Others(_) | Act::Key(_) | Act::Whole) => matches!(r.phase, Phase::Run | Phase::Rest | Phase::Wait) || drag.is_some(),
         _ => false,
     } || r.before || r.phase == Phase::End;
     let dark = match r.phase {
@@ -103,8 +106,9 @@ fn marks(r: &Replay, ui: &mut Ui, window: Rect) -> Option<Rect> {
         _ => 0.62,
     };
     let mut left = vec![window];
-    let holes = [lit.filter(|_| r.phase != Phase::Set && r.phase != Phase::End), picture.filter(|_| seen)];
-    for h in holes.into_iter().flatten() {
+    let on = |x: &Rect| r.phase != Phase::Set && r.phase != Phase::End && x.w > 0.0;
+    let holes: Vec<Rect> = [lit.filter(on), picture.filter(|_| seen)].into_iter().flatten().chain(r.others(ui).into_iter().filter(on)).collect();
+    for h in holes {
         let mut v = vec![];
         left.iter().for_each(|x| cut(*x, h, &mut v));
         left = v
@@ -129,12 +133,20 @@ fn marks(r: &Replay, ui: &mut Ui, window: Rect) -> Option<Rect> {
     if drag.is_none() {
         ui.draw.stroke(grown(a, 1.5), R6, 3.0, lit_ink);
     }
+    // (everything that is clicked)
+    for x in r.others(ui) {
+        ui.draw.stroke(grown(x, 1.5), R6, 3.0, lit_ink)
+    }
     ui.node(Id::NONE, "here", a, Role::Image, tr("replay.your_turn").text, |_| {});
     // what it will be like; where the hand begins, its way, where it ends
     if let Some(p) = &drag {
         match &p.ghost {
             Ghost::Round(x) => ellipse(ui, *x, lit_ink),
             Ghost::Box(x) => ui.draw.dashed_rect(*x, 2.5, lit_ink, 7.0, 5.0, 0.0),
+            Ghost::Curve(v, own) => {
+                ui.draw.polyline_ex(v, 2.5, &|_| lit_ink, false, Some((7.0, 5.0, 0.0)));
+                own.iter().for_each(|p| ui.draw.ring(*p, 8.0, 2.5, lit_ink))
+            }
             Ghost::Line(v, closed) => ui.draw.polyline_ex(v, 2.5, &|_| lit_ink, *closed, Some((7.0, 5.0, 0.0))),
         }
         if let (Some(first), [.., q, e]) = (p.way.first(), p.way.as_slice())
@@ -155,7 +167,7 @@ fn marks(r: &Replay, ui: &mut Ui, window: Rect) -> Option<Rect> {
     if let Some(c) = r.card.as_ref().filter(|c| !c.numbers.is_empty() && drag.is_none()) {
         let w = ui.draw.text.width(&c.numbers, N13).ceil() + 20.0;
         let mut b = rect(a.cx() - w / 2.0, a.b() + 20.0, w, 26.0);
-        if b.b() > window.b() - 4.0 {
+        if b.b() > window.b() - 4.0 || r.role == Some(Role::Wheel) {
             b.y = a.y - 8.0 - b.h
         }
         b.x = b.x.clamp(window.x + 4.0, (window.r() - w - 4.0).max(window.x + 4.0));
@@ -238,22 +250,29 @@ fn card(r: &mut Replay, ui: &mut Ui, window: Rect, lit: Option<Rect>) {
     let ah = asked.as_ref().map_or(0.0, |s| ui.draw.text.wrap_limited(s, T12, w - 2.0 * PAD, 3).height + 18.0);
     let oh = ui.draw.text.wrap_limited(&order, of, inner, 3).height;
     let how = if r.says.right { String::new() } else { c.how.clone() };
-    let hh = if how.is_empty() { 0.0 } else { ui.draw.text.wrap_limited(&how, T12, inner, 3).height + 6.0 };
+    // (words that are typed stand there to their end)
+    let lines = if matches!(r.now().map(|m| &m.act), Some(Act::Type(..))) { 14 } else { 3 };
+    let hh = if how.is_empty() { 0.0 } else { ui.draw.text.wrap_limited(&how, T12, inner, lines).height + 6.0 };
+    let or = if r.says.right { String::new() } else { c.or.clone() };
+    let orh = if or.is_empty() { 0.0 } else { ui.draw.text.wrap_limited(&or, T12, inner, 3).height + 6.0 };
     let kh = if c.key.is_some() && !r.says.right { 24.0 } else { 0.0 };
     let wh = if why.is_empty() { 0.0 } else { ui.draw.text.wrap_limited(&why, T12, inner, 4).height + 6.0 };
     let rough = if c.rough && !r.says.right { tr("replay.may_differ").text } else { "" };
     let rh = if rough.is_empty() { 0.0 } else { ui.draw.text.wrap_limited(rough, T11, inner, 2).height + 6.0 };
-    let h = PAD + ah + oh.max(NO - 8.0) + kh + hh + wh + rh + PAD;
-    let picture = r.inner.as_ref().and_then(|i| i.s.win.rect_of(PanelId::Viewer)).filter(|_| matches!(r.now().map(|m| &m.act), Some(Act::Set(_))));
+    let h = PAD + ah + oh.max(NO - 8.0) + kh + hh + orh + wh + rh + PAD;
+    let picture = r.inner.as_ref().and_then(|i| i.s.win.rect_of(PanelId::Viewer)).filter(|_| matches!(r.now().map(|m| &m.act), Some(Act::Set(_) | Act::Develop(_) | Act::Pick { .. })));
+    // (everything that is clicked stays free)
+    let others = r.others(ui);
+    let keep: Vec<Rect> = picture.into_iter().chain(others.iter().copied()).collect();
     let (b, arrow) = match lit {
-        Some(a) => beside(a, (w, h), window, picture.as_slice()),
+        Some(a) => beside(others.iter().fold(a, |x, o| both(x, *o)), (w, h), window, &keep),
         // (what is in the menu bar is above the window)
         None if matches!(r.now().map(|m| &m.act), Some(Act::Press(Some(_)))) => (rect((window.x + 96.0).min(window.r() - w - 12.0), window.y + 52.0, w, h), None),
         None => (rect(window.cx() - w / 2.0, window.cy() - h / 2.0, w, h), None),
     };
     // (who listens is told each of them once: how far it is, what to do, where, by which key, what it is good for)
     let key = c.key.map(|k| k.label()).unwrap_or_default();
-    let said: Vec<String> = [asked.clone().unwrap_or_default(), count(r), order.clone(), c.numbers.clone(), r.under.join(" › "), key, how.clone(), why.clone(), rough.to_string()].into_iter().filter(|s| !s.is_empty()).collect();
+    let said: Vec<String> = [asked.clone().unwrap_or_default(), count(r), order.clone(), c.numbers.clone(), r.under.join(" › "), key, how.clone(), or.clone(), why.clone(), rough.to_string()].into_iter().filter(|s| !s.is_empty()).collect();
     ui.node(Id::NONE, "line", b, Role::Toast, &said.join(". "), |_| {});
     // (what came of it is looked at)
     if r.phase == Phase::Rest && !r.says.right {
@@ -295,8 +314,13 @@ fn card(r: &mut Replay, ui: &mut Ui, window: Rect, lit: Option<Rect>) {
     }
     if !how.is_empty() {
         x.cut_t(6.0);
-        ui.draw.text_wrapped(x, &how, T12, t.text_1, Align::Left, 3);
+        ui.draw.text_wrapped(x, &how, T12, t.text_1, Align::Left, lines);
         x.cut_t(hh - 6.0);
+    }
+    if !or.is_empty() {
+        x.cut_t(6.0);
+        ui.draw.text_wrapped(x, &or, T12, t.text_1, Align::Left, 3);
+        x.cut_t(orh - 6.0);
     }
     if !why.is_empty() {
         x.cut_t(6.0);
@@ -508,8 +532,8 @@ fn bar(r: &mut Replay, sh: &mut Shell, ui: &mut Ui, s: Rect) {
     let mut l = rect(b.x, cy - 12.0, (mx - b.x - 16.0).max(0.0), 24.0);
     ui.draw.text_in(l.cut_l(w.min(l.w)), &at, N18, t.text_1, Align::Left);
     l.cut_l(14.0);
-    // (what was done, as it is told everywhere; to whoever does it themselves, what to do)
-    if let Some(what) = r.line().map(|w| w.done.clone().filter(|_| !r.follow).unwrap_or_else(|| w.what.clone())).filter(|_| l.w > 60.0 && r.phase != Phase::End) {
+    // (what was done, as it is told everywhere; what to do is on the card)
+    if let Some(what) = r.line().map(|w| w.done.clone().unwrap_or_else(|| w.what.clone())).filter(|_| l.w > 60.0 && r.phase != Phase::End) {
         ui.draw.text_elided(l, &what, T12, t.text_2, Align::Left, Elide::End);
     }
 }

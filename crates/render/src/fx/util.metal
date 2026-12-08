@@ -1,4 +1,5 @@
 // Small conversions used by the effect framework.
+kernel void ut_alpha(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], uint2 g [[thread_position_in_grid]]) { o.write(float4(t.read(g).a), g); }
 kernel void ut_premul(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], texture2d<float> w [[texture(5)]], constant float4& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
     float a = u.x > 0.5f ? saturate(w.read(g).a) : 1.0f; o.write(float4(t.read(g).rgb * a, a), g);
 }

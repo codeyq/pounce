@@ -182,3 +182,45 @@ fn lights_of_a_usd_file_are_drawn_as_it_says() {
     assert!(tr[2] > tl[2] * 1.8, "+x, its brighter half, on the right: {tl:?} {tr:?}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// What a network of MaterialX computes is what is drawn: a ramp across a wall that fills the frame, times a colour, mixed with another by a ramp from above to below, as the light that
+/// the wall gives, measured at places of the picture.
+#[test]
+fn a_network_of_materialx_is_drawn_as_it_computes() {
+    let d = temp("net");
+    std::fs::write(
+        d.join("m.mtlx"),
+        r#"<?xml version="1.0"?><materialx version="1.38">
+        <ramplr name="across" type="color3"><input name="valuel" type="color3" value="0.9, 0.1, 0.1" /><input name="valuer" type="color3" value="0.1, 0.1, 0.9" /></ramplr>
+        <multiply name="half" type="color3"><input name="in1" type="color3" nodename="across" /><input name="in2" type="color3" value="0.5, 1, 0.5" /></multiply>
+        <ramptb name="down" type="float"><input name="valuet" type="float" value="1" /><input name="valueb" type="float" value="0" /></ramptb>
+        <mix name="both" type="color3"><input name="fg" type="color3" nodename="half" /><input name="bg" type="color3" value="0.2, 0.6, 0.2" /><input name="mix" type="float" nodename="down" /></mix>
+        <standard_surface name="S" type="surfaceshader"><input name="base" type="float" value="0" /><input name="specular" type="float" value="0" /><input name="emission" type="float" value="1" /><input name="emission_color" type="color3" nodename="both" /></standard_surface>
+        <surfacematerial name="M" type="material"><input name="surfaceshader" type="surfaceshader" nodename="S" /></surfacematerial></materialx>"#,
+    )
+    .unwrap();
+    // (a camera that sees 2 tan(θ/2) of its distance in height: the wall is as large)
+    let (far, high) = (4.0, 4.0 * 15.2908 / 22.0);
+    let (y, x) = (high / 2.0, high / 2.0 * W as f64 / H as f64);
+    std::fs::write(
+        d.join("w.usda"),
+        format!("#usda 1.0\n(\n    defaultPrim = \"W\"\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\ndef Xform \"W\"\n{{\n    def Mesh \"Wall\"\n    {{\n        point3f[] points = [(-{x}, -{y}, 0), ({x}, -{y}, 0), ({x}, {y}, 0), (-{x}, {y}, 0)]\n        int[] faceVertexCounts = [4]\n        int[] faceVertexIndices = [0, 1, 2, 3]\n        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = \"vertex\")\n        uniform token subdivisionScheme = \"none\"\n        rel material:binding = </W/M>\n    }}\n    def Material \"M\" (references = @m.mtlx@</MaterialX/Materials/M>) {{}}\n    def Camera \"Eye\"\n    {{\n        float focalLength = 22\n        float verticalAperture = 15.2908\n        float horizontalAperture = 27.1836\n        double3 xformOp:translate = (0, 0, {far})\n        uniform token[] xformOpOrder = [\"xformOp:translate\"]\n    }}\n}}\n"),
+    )
+    .unwrap();
+    let (pic, said) = drawn(&d.join("w.usda"), json!({}), 16);
+    assert!(said.is_empty(), "{said:?}");
+    let mut worst = 0f64;
+    for py in [20usize, 60, 90, 120, 160] {
+        for px in [20usize, 100, 160, 220, 300] {
+            let (u, v) = ((px as f64 + 0.5) / W as f64, 1.0 - (py as f64 + 0.5) / H as f64);
+            let ramp = [0.9 + (0.1 - 0.9) * u, 0.1, 0.1 + (0.9 - 0.1) * u];
+            let want: [f64; 3] = std::array::from_fn(|k| ramp[k] * [0.5, 1.0, 0.5][k] * v + [0.2, 0.6, 0.2][k] * (1.0 - v));
+            let got = light(&pic, px, py);
+            let off = (0..3).map(|k| (got[k] - want[k]).abs()).fold(0.0, f64::max);
+            worst = worst.max(off);
+            assert!(off < 0.01, "at {px}, {py}: {got:?}, not {want:?}")
+        }
+    }
+    println!("{worst:.4} at most");
+    std::fs::remove_dir_all(&d).unwrap();
+}

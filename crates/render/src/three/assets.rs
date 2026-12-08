@@ -10,6 +10,9 @@ use std::sync::OnceLock;
 /// Longest side of a picture on a surface, and pixels of one that is made smaller for it.
 const SIDE: u32 = 4096;
 const PIXELS: usize = 8192 * 8192;
+/// Longest side of a picture that a network of nodes makes, and the side of one that is made of places alone.
+const MADE: u32 = 2048;
+const RAMP: u32 = 512;
 /// Bytes of a picture's file.
 const FILE: u64 = 256 << 20;
 /// Bytes that all pictures of a file may be: many are smaller ones.
@@ -112,10 +115,33 @@ fn load_now(key: &(PathBuf, String)) -> Result<Arc<Loaded>> {
 fn bytes(s: &Source) -> Result<Arc<Vec<u8>>> {
     Ok(match s {
         Source::Bytes(b) => b.clone(),
+        // (made where it is drawn: no file of it is ever read)
+        Source::Made(_) => Arc::default(),
         Source::File(p) => {
             ensure!(std::fs::metadata(p)?.len() <= FILE, "'{}' is too large", p.display());
             Arc::new(pn_base::bounded::read(p, FILE)?)
         }
+    })
+}
+/// A picture at a place of a surface (v upwards), between its points, as it lies there and goes on at its edges.
+fn at(p: &Image, t: &read::Tex, uv: [f64; 2]) -> [f64; 4] {
+    let (u, v) = (uv[0], 1.0 - uv[1]);
+    let place = |r: [f64; 3], wrap: u8| {
+        let x = r[0] * u + r[1] * v + r[2];
+        match wrap {
+            0 => x.rem_euclid(1.0),
+            1 => 1.0 - (x.rem_euclid(2.0) - 1.0).abs(),
+            _ => x.clamp(0.0, 1.0),
+        }
+    };
+    let (x, y) = (place(t.map[0], t.wrap[0]) * p.w as f64 - 0.5, place(t.map[1], t.wrap[1]) * p.h as f64 - 0.5);
+    let point = |i: f64, n: u32, wrap: u8| if wrap == 0 { i.rem_euclid(n as f64) as usize } else { i.clamp(0.0, n as f64 - 1.0) as usize };
+    let (fx, fy) = (x - x.floor(), y - y.floor());
+    let of = |i: f64, j: f64| p.px[point(y.floor() + j, p.h, t.wrap[1]) * p.w as usize + point(x.floor() + i, p.w, t.wrap[0])];
+    let c = [of(0.0, 0.0), of(1.0, 0.0), of(0.0, 1.0), of(1.0, 1.0)];
+    std::array::from_fn(|k| {
+        let c = c.map(|v| v[k] as f64);
+        (c[0] * (1.0 - fx) + c[1] * fx) * (1.0 - fy) + (c[2] * (1.0 - fx) + c[3] * fx) * fy
     })
 }
 /// Half as large, the mean of four.
@@ -136,6 +162,9 @@ impl Loaded {
     pub(crate) fn picture(&self, i: usize, light: bool) -> Option<&Arc<Image>> {
         self.pictures.get(i)?[light as usize]
             .get_or_init(|| {
+                if let Source::Made(n) = &self.asset.pictures[i] {
+                    return Some(Arc::new(self.made(n)));
+                }
                 let b = bytes(&self.asset.pictures[i]).ok()?;
                 let mut img = pn_media::stored_image(&b, PIXELS).ok()?;
                 while img.w.max(img.h) > self.side {
@@ -147,6 +176,38 @@ impl Loaded {
                 Some(Arc::new(img))
             })
             .as_ref()
+    }
+    /// What a network makes of its pictures and of places on the surface, point by point, as large as the largest of them.
+    fn made(&self, n: &read::net::Net) -> Image {
+        let mut of: HashMap<(usize, bool), Arc<Image>> = HashMap::new();
+        n.pictures(&mut |t, light| {
+            // (a network is made of files alone)
+            if !matches!(self.asset.pictures.get(t.picture), Some(Source::Made(_)))
+                && let Some(p) = self.picture(t.picture, light)
+            {
+                of.insert((t.picture, light), p.clone());
+            }
+        });
+        let most = |f: &dyn Fn(&Image) -> u32| of.values().map(|p| f(p)).max();
+        let side = self.side.min(MADE);
+        let (w, h) = (most(&|p| p.w).unwrap_or(RAMP).clamp(1, side), most(&|p| p.h).unwrap_or(RAMP).clamp(1, side));
+        let sample = |t: &read::Tex, light: bool, uv: [f64; 2]| of.get(&(t.picture, light)).map_or([0.0; 4], |p| at(p, t, uv));
+        let mut px = vec![[0f32; 4]; (w * h) as usize];
+        let rows = (h as usize).div_ceil(std::thread::available_parallelism().map_or(4, |n| n.get()).min(8)).max(1);
+        std::thread::scope(|s| {
+            for (k, part) in px.chunks_mut(rows * w as usize).enumerate() {
+                let sample = &sample;
+                s.spawn(move || {
+                    for (i, c) in part.iter_mut().enumerate() {
+                        let (x, y) = (i % w as usize, k * rows + i / w as usize);
+                        let v = n.at([(x as f64 + 0.5) / w as f64, 1.0 - (y as f64 + 0.5) / h as f64], sample);
+                        let a = if v.1 == 4 { v.0[3] } else { 1.0 };
+                        *c = [v.0[0] as f32, v.0[1] as f32, v.0[2] as f32, a as f32]
+                    }
+                });
+            }
+        });
+        Image { w, h, px, color_space: String::new() }
     }
     /// Pictures that cannot be shown.
     pub fn missing(&self) -> usize {

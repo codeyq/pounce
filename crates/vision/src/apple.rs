@@ -17,6 +17,7 @@ use pn_gpu::{PixelBuffer, autorelease};
 use serde::{Deserialize, Serialize};
 use std::ptr::NonNull;
 
+pub(crate) mod coreml;
 pub mod processor;
 pub mod sounds;
 

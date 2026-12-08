@@ -210,6 +210,12 @@ fn same(a: &Project, b: &Project) -> bool {
     };
     plain(a) == plain(b)
 }
+/// Whose word the hooks of its jobs are goes with a film that Pounce writes elsewhere.
+fn hooks_along(app: &App, was: Option<&Project>, to: &Path) {
+    if let (Some(was), Ok(now)) = (was, pn_model::serialize::load_project(to)) {
+        super::render_carried(app, was, &now)
+    }
+}
 fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     Ok(match a.op() {
         "library_add" => {
@@ -268,6 +274,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 return Ok(json!({"would_rename": p, "to": to, "name": name}).into());
             }
             let along = Moving::of(&p);
+            let was = pn_model::serialize::load_project(&p).ok();
             if to != p {
                 sys::rename_new(&p, &to).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { anyhow!("{} is there already", to.display()) } else { anyhow!("{}: {}", p.display(), pn_engine::walk::why(&e)) })?;
             }
@@ -287,6 +294,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let r = named();
             states_along(along, &p, &to);
             let whole = r?;
+            hooks_along(app, was.as_ref(), &to);
             app.recent.moved(&p.to_string_lossy(), &to.to_string_lossy());
             let mut o = json!({"renamed": to, "from": p, "name": name});
             if !whole {
@@ -308,6 +316,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
             q.path = to.to_string_lossy().into_owned();
             put(app, &q, &to)?;
+            hooks_along(app, pn_model::serialize::load_project(&p).ok().as_ref(), &to);
             json!({"duplicate": to})
         }
         op @ ("move" | "copy") => {
@@ -341,6 +350,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 output::unmake(&to);
                 bail!("the project in {} is not the same; nothing was changed", dir.display());
             }
+            hooks_along(app, pn_model::serialize::load_project(&p).ok().as_ref(), &to);
             let mut o = json!({(if moving { "moved" } else { "copied" }): to, "from": p, "offline_media": back.media.values().filter(|m| m.offline).count(), "was_offline": q.media.values().filter(|m| m.offline).count()});
             if moving {
                 ensure!(pn_base::bounded::read(&p, pn_base::bounded::PROJECT)? == before, "{} changed meanwhile; it was copied, not moved", p.display());

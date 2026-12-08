@@ -117,6 +117,7 @@ pub(super) fn export(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
     for (b, _) in beside.iter().chain(&look).filter(|x| !there(&x.0, &x.1)) {
         crate::files::may_put(app, a, b)?
     }
+    crate::makers::look_of(&p, &c);
     crate::files::put(app, a, &path, &amf::write(&f))?;
     for (key, x) in [("input_file", &beside), ("look_file", &look)] {
         if let Some((b, text)) = x {

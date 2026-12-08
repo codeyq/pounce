@@ -87,6 +87,14 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params, objs: &[
     if let Some(i) = one.filter(|i| s.is_video(*i)) {
         characters(g, ui, s, i);
     }
+    groups(g, ui, s, p, one);
+}
+/// The style of whole subtitle tracks: the sections of a title. New subtitles have it too.
+pub fn style(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params) {
+    g.plain_group(ui, s, p, "text", Head::new("title/text"));
+    groups(g, ui, s, p, None);
+}
+fn groups(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params, one: Option<Id>) {
     const GROUPS: [(&str, bool); 18] = [
         ("layout", false),
         ("fill", true),
@@ -333,6 +341,10 @@ pub fn spoken(s: &Session, track: Id) -> Option<Id> {
     let t = s.seq()?.track(track)?;
     let away = |c: &ClipRef| if c.contains(s.f.t) { Time::ZERO } else { (c.start - s.f.t).abs().min((c.end() - s.f.t).abs()) };
     t.clips.iter().min_by_key(|c| away(c)).map(|c| c.id)
+}
+/// What the list of caption styles calls one of Pounce's own; the name of the list.
+pub(crate) fn look_called(look: &str) -> Option<(&'static str, &'static str)> {
+    pn_commands::tools::subtitle_looks().any(|k| k == look).then(|| (tr("title.look").text, tr(look_name(look)).text))
 }
 fn look_name(look: &str) -> &'static str {
     match look {

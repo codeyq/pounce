@@ -216,6 +216,8 @@ struct Pull {
 }
 /// The kept axis of a drag, for the thin line that shows it: row, level or upright, frame and value of the place it goes through.
 type Shown = Option<(usize, bool, f64, f32)>;
+/// Height of a graph that is opened.
+const GRAPH: f32 = 96.0;
 const LEFT: f32 = 136.0;
 const RULER: f32 = 18.0;
 /// Radius of the head of the playhead.
@@ -515,7 +517,7 @@ impl<'a> KeyLanes<'a> {
                 .show(ui)
                 .clicked
             {
-                acts.push(KeyAct::Graph(ri, if open { None } else { Some(96.0) }));
+                acts.push(KeyAct::Graph(ri, if open { None } else { Some(GRAPH) }));
             }
         }
         match &row.param {
@@ -567,8 +569,11 @@ impl<'a> KeyLanes<'a> {
             }
             let hid = ui.id_of(("height", ri));
             let grip = rect(rr.x, rr.b() - 3.0, LEFT, 6.0);
-            let o = ui.interact(grip, hid, Sense::DRAG).cursor(ui, crate::core::Cursor::ResizeV);
+            let o = ui.interact(grip, hid, Sense::CLICK | Sense::DRAG).cursor(ui, crate::core::Cursor::ResizeV);
             let pulled = ui.edge(hid, grip);
+            if o.double_clicked && h != GRAPH {
+                acts.push(KeyAct::Graph(ri, Some(GRAPH)));
+            }
             if o.dragging && o.delta.y != 0.0 || pulled != 0.0 {
                 acts.push(KeyAct::Graph(ri, Some((h + if pulled != 0.0 { pulled } else { o.delta.y }).clamp(64.0, 320.0))));
             }

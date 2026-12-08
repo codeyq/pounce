@@ -35,8 +35,6 @@ fn album(d: &Desk, p: &Path, name: &str) -> String {
 /// What a photo looks like, as it is exported.
 fn seen(d: &Desk, clip: &str) -> Image {
     let o = call(d, json!({"op": "export", "ids": [clip], "folder": d.dir.join("out"), "format": "png", "space": "srgb", "metadata": "none", "overwrite": true}));
-    // (it is a job of the render queue: it is taken out again, so that the project and its history are as they were)
-    d.f.undo();
     pn_media::load_image(Path::new(o["photos"][0]["path"].as_str().unwrap())).unwrap()
 }
 /// The mean of a spot of it.

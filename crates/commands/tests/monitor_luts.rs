@@ -44,9 +44,9 @@ fn nothing_that_is_rendered_is_another() {
     film(&k);
     let (a, b) = (cube(&k, "a.cube"), cube(&k, "b.cube"));
     let (files, rest) = (rendered(&k, 0), others(&k, 0));
-    k.ok("color_manage", json!({"op": "set", "values": {"monitor_lut": {"viewer": a, "feed": b, "scopes": a}}}));
+    k.ok("color_manage", json!({"op": "set", "values": {"monitor_lut": {"viewer": a, "feed": b, "scopes": a, "output": b}}}));
     let p = k.app.project();
-    assert_eq!([&p.color.viewer_lut, &p.color.feed_lut, &p.color.scopes_lut], [&a, &b, &a]);
+    assert_eq!([&p.color.viewer_lut, &p.color.feed_lut, &p.color.scopes_lut, &p.color.output_lut], [&a, &b, &a, &b]);
     assert!(rendered(&k, 1) == files, "the files of a render");
     assert_eq!(others(&k, 1), rest);
     // one of them goes, and they are written with the project
@@ -59,9 +59,9 @@ fn nothing_that_is_rendered_is_another() {
     assert_eq!(q, p.color);
     assert_eq!(k.ok("color_manage", json!({"op": "get"}))["settings"]["scopes_lut"], json!(a));
     // the same by the parameters of the project
-    k.ok("param_set", json!({"target": "project", "values": {"viewer_lut": b, "feed_lut": ""}}));
+    k.ok("param_set", json!({"target": "project", "values": {"viewer_lut": b, "feed_lut": "", "output_lut": a}}));
     let p = k.app.project();
-    assert_eq!([&*p.color.viewer_lut, &*p.color.feed_lut, &*p.color.scopes_lut], [&*b, "", &*a]);
+    assert_eq!([&*p.color.viewer_lut, &*p.color.feed_lut, &*p.color.scopes_lut, &*p.color.output_lut], [&*b, "", &*a, &*a]);
     // a file that goes away holds up no render
     std::fs::remove_file(&b).unwrap();
     assert!(rendered(&k, 2) == files);
@@ -74,9 +74,9 @@ fn what_is_refused_says_why() {
     for (v, says) in [
         (json!({"viewer": "/nowhere/x.cube"}), "x.cube"),
         (json!({"viewer": "builtin:nothing"}), "nothing"),
-        (json!({"speaker": ""}), "viewer, feed, scopes"),
-        (json!({"output": ""}), "no hardware output"),
-        (json!("builtin:nothing"), "viewer?, feed?, scopes?"),
+        (json!({"speaker": ""}), "viewer, feed, scopes, output"),
+        (json!({"output": "/nowhere/y.cube"}), "y.cube"),
+        (json!("builtin:nothing"), "viewer?, feed?, scopes?, output?"),
         (json!({"viewer": 3}), "viewer"),
     ] {
         let e = k.no("color_manage", json!({"op": "set", "values": {"monitor_lut": v}}));

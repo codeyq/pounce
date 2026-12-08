@@ -29,6 +29,10 @@ pub const STRINGS: &[Entry] = &[
     ("mc.dynamic", "Dynamic trim", "动态修剪"),
     ("mc.dynamic_hint", "{n} frames · K or release T: trim here · Esc: leave as it was", "{n} 帧 · K 或松开 T：修剪到此 · Esc：保持原样"),
     ("mc.dynamic_start", "Hold T and press J or L: the edit moves while it plays", "按住 T 并按 J 或 L：边播放边移动剪辑点"),
+    ("mc.no_cameras", "There is no multicam clip in this project", "项目中没有多机位片段"),
+    ("mc.no_marks", "Mark a moment for replay first", "请先标记要回放的时刻"),
+    ("mc.marked", "{name} is marked", "已标记 {name}"),
+    ("mc.replays", "Replays at the end of the timeline {name}: {n}", "{n} 段回放已加到时间线“{name}”末尾"),
     ("mc.voice_found", "{n} cuts found: see the Inspector", "找到 {n} 个切点：见检查器"),
 ];
 type Why = Result<(), &'static str>;
@@ -128,13 +132,46 @@ fn media(s: &Session) -> Vec<Arc<MediaItem>> {
 }
 /// Clips that are selected by hand, their linked sound left out.
 fn pictures(s: &Session) -> Vec<ClipRef> {
-    let mut out: Vec<ClipRef> = vec![];
-    for c in s.target_clips() {
-        if c.link == 0 || !out.iter().any(|x| x.link == c.link) {
-            out.push(c);
-        }
+    let mut seen = std::collections::HashSet::<Id, crate::session::IdBuild>::default();
+    s.target_clips().into_iter().filter(|c| c.link == 0 || seen.insert(c.link)).collect()
+}
+/// The cameras that replays are made of: the multicam timeline that is open, that of the multicam clip under the hand or the playhead, or the only one.
+fn cameras(s: &Session) -> Option<SequenceRef> {
+    if let Some(q) = s.seq().filter(|q| q.multicam) {
+        return Some(q.clone());
     }
-    out
+    if let Some(q) = target(s).and_then(|c| s.f.p.seq(c.sequence).cloned()).filter(|q| q.multicam) {
+        return Some(q);
+    }
+    let mut all = s.f.p.sequences.values().filter(|q| q.multicam);
+    all.next().filter(|_| all.next().is_none()).cloned()
+}
+/// A moment is marked where the playhead is on the clock of the cameras (without one there: where their files have come to); or what is marked becomes replays.
+fn replay(s: &mut Session, ui: &mut Ui, build: bool) {
+    let Some(q) = cameras(s) else { return ui.set_hint(tr("mc.no_cameras").text) };
+    let mut a = json!({"op": if build { "replay" } else { "mark" }, "multicam": format!("timeline:{}", q.id)});
+    if build {
+        // (a movie that can be seen through, chosen in the pool)
+        if let [m] = &media(s)[..]
+            && m.info.video.first().is_some_and(|v| v.alpha)
+            && !m.info.is_still()
+        {
+            a["stinger"] = json!(format!("media:{}", m.id))
+        }
+        if let Some(o) = s.run(ui, "capture", a) {
+            let n = o.json["replays"].as_array().map_or(0, Vec::len).to_string();
+            s.toast(ui, Toast::new(ToastKind::Ok, trf("mc.replays", &[("n", &n), ("name", o.json["name"].as_str().unwrap_or(""))])))
+        }
+        return;
+    }
+    if s.seq().is_some_and(|x| x.id == q.id) {
+        a["at"] = json!(format!("{}f", q.rate.to_frame(s.f.t)))
+    } else if let Some(c) = target(s).filter(|c| c.sequence == q.id && s.f.t >= c.start && s.f.t < c.end()) {
+        a["at"] = json!(format!("{}f", q.rate.to_frame(c.source_time(s.f.t))))
+    }
+    if let Some(o) = s.run(ui, "capture", a) {
+        s.toast(ui, Toast::new(ToastKind::Ok, trf("mc.marked", &[("name", o.json["name"].as_str().unwrap_or(""))])))
+    }
 }
 /// Commands that say how many angles the grid has.
 const GRID: [(&str, u8); 6] = [("multicam.gridAll", 0), ("multicam.grid2", 2), ("multicam.grid4", 4), ("multicam.grid9", 9), ("multicam.grid16", 16), ("multicam.grid25", 25)];
@@ -161,6 +198,9 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     for id in ["multicam.voice", "multicam.flatten", "multicam.resync"] {
         ui.cmds.enable(id, when(mc.is_some(), "cut.not_multicam"));
     }
+    let cams = cameras(s);
+    ui.cmds.enable("multicam.markReplay", when(cams.is_some(), "mc.no_cameras"));
+    ui.cmds.enable("multicam.replays", cams.map_or(when(false, "mc.no_cameras"), |q| when(q.markers.iter().any(|m| !m.off), "mc.no_marks")));
     ui.cmds.enable("multicam.follow", when(mc.is_some(), "cut.not_multicam"));
     ui.cmds.enable("multicam.ownGrade", when(mc.is_some(), "cut.not_multicam"));
     let inner = mc.as_ref().and_then(|c| s.f.p.seq(c.sequence)).cloned();
@@ -279,6 +319,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let l = label(ui, id, &v);
             s.run(ui, "multicam", json!({"op": "flatten", "clips": v.iter().map(|c| addr(c.id)).collect::<Vec<_>>(), "label": l}));
         }
+        "multicam.markReplay" | "multicam.replays" => replay(s, ui, id == "multicam.replays"),
         "multicam.resync" => {
             if let Some(c) = target(s) {
                 sync::open(s, ui, "multicam.resync", c.name.clone(), What::Again { clip: c.id });

@@ -72,7 +72,10 @@ pub mod thumbs;
 pub mod library;
 pub mod live;
 pub mod live_in;
+pub mod deck;
+pub mod tether;
 pub mod variables;
+pub mod video_out;
 pub mod versions;
 pub mod watched;
 pub mod spaces;
@@ -126,8 +129,13 @@ pub struct Engine {
     pub capture: capture::Capture,
     /// The picture and the sound for people elsewhere.
     pub live: live::Live,
+    pub video_out: video_out::VideoOut,
     /// A live input that is graded.
     pub live_in: live_in::LiveIn,
+    /// A camera that is used from here.
+    pub tether: tether::Tether,
+    /// A deck behind a capture card.
+    pub decks: deck::Decks,
     pub thumbs: Arc<thumbs::Thumbs>,
     pub files: files::Files,
     pub looks: looks::Looks,
@@ -245,8 +253,11 @@ impl Engine {
             chase: chase::Chaser::default(),
             foley: foley::Foley::new(doc.clone(), sound.clone(), playback.clone()),
             capture: capture::Capture::new(doc.clone(), sound.clone()),
+            tether: Default::default(),
+            decks: Default::default(),
             live_in: live_in::LiveIn::new(frames.clone(), [playback.clone(), source.clone()], sound.clone()),
             live: live::Live::new([playback.clone(), source.clone()], sound.clone(), exporter.clone()),
+            video_out: video_out::VideoOut::new([playback.clone(), source.clone()], sound.clone()),
             playback,
             source,
             exporter,
@@ -302,7 +313,10 @@ impl Engine {
     /// Ends everything this engine does; nothing new starts afterwards. Safe to call twice.
     pub fn shutdown(&self, keep: bool) {
         self.live.stop(None);
+        self.video_out.stop();
         self.live_in.stop();
+        self.tether.end();
+        self.decks.end();
         self.exporter.close();
         self.background.shutdown();
         self.cache.shutdown();
@@ -374,8 +388,8 @@ impl Engine {
     /// The same for who needs some rows at a time: `take` gets the number of the first one, and their pixels.
     pub fn picture_rows(&self, plan: &Plan, format: pn_gpu::Fmt, part: [u32; 4], take: &mut dyn FnMut(usize, &[[f32; 4]])) -> Result<(RenderInfo, Vec<frames::FrameFault>)> {
         let mut next = 0;
+        let q = &gpu().background;
         anew(|| {
-            let (t, info, lacks) = self.texture(plan, format)?;
             // (a picture is the same the second time: rows that were taken are not given again)
             let mut give = |from: usize, px: &[[f32; 4]]| {
                 if from >= next {
@@ -383,11 +397,24 @@ impl Engine {
                     next = from + 1
                 }
             };
-            read_rows(&gpu().background, &t, part, &mut give)?;
+            let ((t, info), lacks) = self.collected(plan, &mut |frames, once| {
+                // (in 32 bits a channel it is for a file: the whole picture is never there, where that can be)
+                if format == pn_gpu::fmt::RGBA32F && let Some(info) = render_rows(q, plan, frames, format, part, &mut give)? {
+                    return Ok((None, info));
+                }
+                let (t, info) = render_texture(q, plan, frames, format, once)?;
+                Ok((Some(t), info))
+            })?;
+            t.map_or(Ok(()), |t| read_rows(q, &t, part, &mut give))?;
             Ok((info, lacks))
         })
     }
     fn texture(&self, plan: &Plan, format: pn_gpu::Fmt) -> Result<(pn_gpu::Tex, RenderInfo, Vec<frames::FrameFault>)> {
+        let ((t, info), lacks) = self.collected(plan, &mut |frames, once| render_texture(&gpu().background, plan, frames, format, once))?;
+        Ok((t, info, lacks))
+    }
+    /// What is drawn of the frames of a plan, which are read for it, and what it lacks. `draw` is told whether it is a photo for a file.
+    fn collected<T>(&self, plan: &Plan, draw: &mut dyn FnMut(&dyn pn_render::Frames, bool) -> Result<T>) -> Result<(T, Vec<frames::FrameFault>)> {
         // a photo for a file is developed for this: neither it nor the engine that made it waits to be looked at again
         let once = plan.seq.album && plan.opts.exact;
         let new: Vec<&Need> = plan.needs.iter().filter(|n| once && !self.frames.at_hand(n)).collect();
@@ -395,13 +422,13 @@ impl Engine {
         if once {
             pn_media::forget_engines()
         }
-        let (t, info) = render_texture(&gpu().background, plan, &self.frames.lookup(&set), format, once)?;
+        let t = draw(&self.frames.lookup(&set), once)?;
         let lacks = self.frames.lacking(plan, &set);
         drop(set);
         if once {
             new.into_iter().for_each(|n| self.frames.forget(n))
         }
-        Ok((t, info, lacks))
+        Ok((t, lacks))
     }
     /// Frame size that fits inside (w, h) with the sequence aspect.
     pub fn fit_size(seq: &Sequence, w: u32, h: u32) -> (u32, u32) {

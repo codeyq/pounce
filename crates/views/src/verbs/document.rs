@@ -28,7 +28,7 @@ pub const STRINGS: &[Entry] = &[
     ("doc.apart", "What stood in the file is kept among its versions", "文件中原有的内容已保留在版本中"),
     ("doc.moved", "The project's file was moved: {path} is the project now", "项目文件已被移动：现在的项目文件是 {path}"),
     ("doc.archived", "Archived to {name}", "已归档到 {name}"),
-    ("doc.archived_without", "Without {n} kinds of things (missing media, LUT files, pictures of stills, fonts)", "有 {n} 类内容未包含（缺失的媒体、LUT 文件、静帧画面、字体）"),
+    ("doc.archived_without", "Not in it: {names}", "未包含：{names}"),
     ("doc.archive", "Archive {name}", "归档 {name}"),
     ("doc.importing", "Import {n} files", "导入 {n} 个文件"),
     ("doc.no_project", "No project is open", "没有打开的项目"),
@@ -81,10 +81,12 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     // a removal from the library stands between the steps of the project
     let (last, next) = (super::taken::last(s, ui), super::taken::next(s, ui));
     ui.cmds.enable("edit.undo", if doc.can_undo() || doc.undo_stops() || last.is_some() { Ok(()) } else { Err(tr("reason.no_undo").text) });
-    ui.cmds.enable("edit.redo", if doc.can_redo() || next.is_some() { Ok(()) } else { Err(tr("reason.no_redo").text) });
-    let l = last.or(doc.undo_label()).map(|l| trf("doc.undo_of", &[("label", &l)]));
+    // (from under what others have saved, where they have: `pn_commands::undo`)
+    let (undo, redo) = pn_commands::undo::labels(&doc, "person");
+    ui.cmds.enable("edit.redo", if redo.is_some() || next.is_some() { Ok(()) } else { Err(tr("reason.no_redo").text) });
+    let l = last.or(undo.map(|l| history::localise(&l))).map(|l| trf("doc.undo_of", &[("label", &l)]));
     ui.cmds.set_label("edit.undo", l.as_deref());
-    let l = next.or(doc.redo_label()).map(|l| trf("doc.redo_of", &[("label", &l)]));
+    let l = next.or(redo.map(|l| history::localise(&l))).map(|l| trf("doc.redo_of", &[("label", &l)]));
     ui.cmds.set_label("edit.redo", l.as_deref());
     let open = if s.open { Ok(()) } else { Err(tr("doc.no_project").text) };
     for id in [
@@ -93,6 +95,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         "project.close",
         "project.versions",
         "project.archive",
+        crate::along::CMD,
         "timeline.new",
         "media.import",
         "media.importSequence",
@@ -109,6 +112,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.enable("project.revert", if s.files.read_only || doc.reading() { Err(tr("doc.read_only").text) } else { filed("doc.no_file") });
     ui.cmds.enable("project.seal", if doc.reading() { Err(tr("doc.read_only").text) } else { filed("doc.no_file") });
     ui.cmds.set_on("project.seal", s.f.p.sealed.is_some());
+    ui.cmds.enable("project.cloud", filed("doc.no_file"));
     ui.cmds.enable("project.merge", if doc.reading() { Err(tr("doc.read_only").text) } else { open });
     let shared = doc.shared().is_some();
     ui.cmds.enable("project.share", if doc.reading() { Err(tr("doc.read_only").text) } else { filed("doc.no_file") });
@@ -129,6 +133,12 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
 /// Once per pass: what happened on disk, with the project and with renders.
 pub fn frame(s: &mut Session, ui: &mut Ui) {
     agent::frame(s);
+    // a film that is shared goes along with the others from when it is opened or shared: who lets Pounce save by itself has what others save by itself as well
+    let shared = s.app.engine.doc.shared().map(|x| x.film().to_path_buf());
+    if shared != s.win.along {
+        s.app.along(if shared.is_some() && s.prefs.autosave { pn_commands::sharing::COMES } else { 0 });
+        s.win.along = shared
+    }
     // what is said of a step is not said any more when it was undone
     let at = s.app.engine.doc.position();
     if at != s.win.step {
@@ -171,6 +181,9 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
     crate::plugs::frame(s, ui);
     crate::nets::frame(s, ui);
     crate::voices::frame(s, ui);
+    crate::providers::frame(s, ui);
+    crate::cloud::frame(s, ui);
+    crate::along::frame(s, ui);
     crate::macros::frame(s, ui);
     crate::surfaces::frame(s, ui);
     crate::outside::frame(s, ui);
@@ -295,7 +308,7 @@ fn panels(s: &mut Session, ui: &mut Ui) {
                 None => keep.push(win::Panel::SaveCopy(t, here)),
             },
             win::Panel::Archive(t, here) => match t.poll() {
-                Some(Some(p)) if s.meant(ui, &here) => archive(s, ui, p),
+                Some(Some(p)) if s.meant(ui, &here) => crate::along::look(s, ui, Some(p)),
                 Some(_) => {}
                 None => keep.push(win::Panel::Archive(t, here)),
             },
@@ -334,7 +347,7 @@ fn panels(s: &mut Session, ui: &mut Ui) {
             win::Panel::Extension(t) => match t.poll() {
                 Some(v) => {
                     if let Some(d) = v.first() {
-                        crate::extensions::chosen(s, ui, d, false)
+                        crate::extensions::chosen(s, ui, d)
                     }
                 }
                 None => keep.push(win::Panel::Extension(t)),
@@ -384,12 +397,6 @@ fn seal(s: &mut Session, ui: &mut Ui) {
         cancel: None,
     });
 }
-/// What stands against it, in words: the first ones.
-fn conflicts(v: &Value) -> String {
-    let l: Vec<String> = v.as_array().into_iter().flatten().take(6).map(|c| format!("{} {}", c["key"].as_str().unwrap_or(""), c["text"].as_str().unwrap_or(""))).collect();
-    let more = v.as_array().map_or(0, Vec::len).saturating_sub(l.len());
-    if more > 0 { format!("{}\n{}", l.join("\n"), trf("merge.more", &[("n", &more.to_string())])) } else { l.join("\n") }
-}
 /// The changes of others come in; where both changed a thing somebody says whose holds.
 fn refresh(s: &mut Session, ui: &mut Ui, prefer: Option<&str>) {
     let mut a = json!({"op": "refresh"});
@@ -402,7 +409,7 @@ fn refresh(s: &mut Session, ui: &mut Ui, prefer: Option<&str>) {
             key: "merge",
             secret: String::new(),
             title: tr("merge.both").text.into(),
-            body: conflicts(&o.json["conflicts"]),
+            body: crate::both::changed(&s.f.p, &o.json["conflicts"]),
             safe: tr("merge.mine").text.into(),
             proceed: tr("merge.theirs").text.into(),
             then: Box::new(|s, ui| refresh(s, ui, Some("theirs"))),
@@ -426,7 +433,7 @@ fn merge(s: &mut Session, ui: &mut Ui, base: &Path, other: &Path, prefer: Option
             key: "merge",
             secret: String::new(),
             title: tr("merge.both").text.into(),
-            body: conflicts(&o.json["conflicts"]),
+            body: crate::both::changed(&s.f.p, &o.json["conflicts"]),
             safe: tr("merge.mine").text.into(),
             proceed: tr("merge.theirs").text.into(),
             then: Box::new(move |s, ui| merge(s, ui, &b1, &o1, Some("b"))),
@@ -510,7 +517,7 @@ fn event(s: &mut Session, ui: &mut Ui, e: FileEvent) {
             if let Some(t) = crate::notes::refused(s, &path, &reason, older) {
                 return s.toast(ui, t);
             }
-            let reason = crate::said::error(&reason).unwrap_or(reason);
+            let reason = crate::said::told(&reason);
             let t = trf("doc.cannot_open", &[("name", &short(&path)), ("reason", &reason)]);
             s.toast(ui, person(ToastKind::Error, t));
         }
@@ -562,21 +569,40 @@ fn event(s: &mut Session, ui: &mut Ui, e: FileEvent) {
         FileEvent::ArchiveFailed(e) => s.toast(ui, person(ToastKind::Error, e)),
     }
 }
-fn archive(s: &mut Session, ui: &mut Ui, dir: PathBuf) {
+pub fn archive(s: &mut Session, ui: &mut Ui, dir: PathBuf) {
     let (app, here) = (s.app.clone(), s.app.here());
     let name = trf("doc.archive", &[("name", &s.f.p.name)]);
-    s.tasks.spawn(name, "archive", ui.waker(), move |t| {
-        let progress = |f: f64, m: &str| t.progress(f as f32, m);
-        let cancelled = || t.cancelled();
-        let c = pn_commands::Ctx { progress: &progress, cancelled: &cancelled, actor: "person" };
-        let o = app.for_project(&here, || app.call(&c, "project", json!({"op": "archive", "path": dir.to_string_lossy()})))?;
-        // it stays in the list of tasks with what is not in it
-        let n = o.json["warnings"].as_array().map_or(0, Vec::len);
-        if n > 0 {
-            t.progress(1.0, &trf("doc.archived_without", &[("n", &n.to_string())]))
+    let (lacks, failed, known) = (s.win.stay.lacks.clone(), s.win.stay.failed.clone(), crate::along::known(s));
+    s.tasks.spawn(name, crate::along::ICON, ui.waker(), move |t| {
+        let (to, of) = (dir.clone(), here.clone());
+        let r = made(t, app, here, dir, lacks, known);
+        // (a row in the list of tasks, which is closed, is not enough)
+        if let Err(e) = r.as_ref()
+            && !t.cancelled()
+        {
+            *failed.lock() = Some((of, to, format!("{e:#}")))
         }
-        Ok(())
+        r
     });
+}
+type Lacks = std::sync::Arc<parking_lot::Mutex<Option<(PathBuf, Vec<(String, String)>)>>>;
+fn made(t: &crate::tasks::Task, app: std::sync::Arc<pn_commands::App>, here: pn_commands::bound::Here, dir: PathBuf, lacks: Lacks, known: impl Fn(&(String, String)) -> bool) -> Result<()> {
+    let progress = |f: f64, m: &str| t.progress(f as f32, m);
+    let cancelled = || t.cancelled();
+    let c = pn_commands::Ctx { progress: &progress, cancelled: &cancelled, actor: "person" };
+    let o = app.for_project(&here, || app.call(&c, "project", json!({"op": "archive", "path": dir.to_string_lossy()})))?;
+    // it stays in the list of tasks with the names of what is not in it; files are told in a question of their own
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let left: Vec<(String, String)> = o.json["left_out"].as_array().into_iter().flatten().map(|l| (text(&l["what"]), text(&l["why"]))).collect();
+    let names: Vec<String> = left.iter().map(|l| l.0.clone()).chain(o.json["fonts"].as_array().into_iter().flatten().map(text)).collect();
+    if !names.is_empty() {
+        t.progress(1.0, &trf("doc.archived_without", &[("names", &crate::along::some(&names))]))
+    }
+    let left: Vec<(String, String)> = left.into_iter().filter(|l| !known(l)).collect();
+    if !left.is_empty() {
+        *lacks.lock() = Some((dir, left))
+    }
+    Ok(())
 }
 // ------------------------------------------------------------------ opening
 /// An empty project at once, after the open one was left.
@@ -618,14 +644,10 @@ pub fn open_files(s: &mut Session, ui: &mut Ui, paths: Vec<PathBuf>) {
     if list.is_empty() {
         return;
     }
-    let (app, here) = (s.app.clone(), s.app.here());
-    let n = list.len();
-    s.tasks.spawn(trf("doc.importing", &[("n", &n.to_string())]), "import", ui.waker(), move |t| {
-        let progress = |f: f64, m: &str| t.progress(f as f32, m);
-        let cancelled = || t.cancelled();
-        let c = pn_commands::Ctx { progress: &progress, cancelled: &cancelled, actor: "person" };
-        app.for_project(&here, || app.call(&c, "media_import", json!({"paths": list}))).map(drop)
-    });
+    // (what comes is told and chosen as after a drop into the pool: a file that did not come, sound that nothing here decodes)
+    let label = trf("doc.importing", &[("n", &list.len().to_string())]);
+    let after = super::media::After::Imported(s.sel.to_vec());
+    super::media::background_then(s, ui, &label, "import", "media_import", json!({"paths": list}), after);
 }
 // ------------------------------------------------------------------ questions
 /// The blocking question that is first in line (C-15).
@@ -773,6 +795,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         id if id.starts_with("macro.") => return crate::macros::run(s, ui, id),
         "capture.record" | crate::outside::LIVE => return crate::outside::run(s, ui, id),
         id if id.starts_with("surface.") || id == "connections.show" => return crate::surfaces::run(s, ui, id),
+        crate::calibrate::SHOW => crate::calibrate::show(s, ui),
         "timecode.show" => {
             s.win.pop = Some(crate::win::Pop::Timecode);
             ui.repaint();
@@ -830,7 +853,8 @@ impl Session {
             return;
         }
         let doc = self.app.engine.doc.clone();
-        let label = if redo { doc.redo_label() } else { doc.undo_label() }.unwrap_or_default();
+        let (back, forward) = pn_commands::undo::labels(&doc, "person");
+        let label = if redo { forward } else { back }.map(|l| history::localise(&l)).unwrap_or_default();
         let (_, serial) = doc.position();
         let before = doc.snapshot();
         if self.run(ui, "history", json!({"op": if redo { "redo" } else { "undo" }})).is_none() {

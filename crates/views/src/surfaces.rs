@@ -17,6 +17,8 @@ pub const STRINGS: &[Entry] = &[
     ("surface.none", "Click a parameter, then learn a control", "点按一个参数，然后学习控制"),
     ("surface.no_param", "Click a parameter first", "请先点按一个参数"),
     ("surface.learning", "Move a control", "请转动或按下一个控制"),
+    ("surface.learning_osc", "Move a control that sends OSC", "请转动或按下一个发送 OSC 的控制"),
+    ("surface.osc_instead", "From OSC instead", "改用 OSC"),
     ("surface.stop", "Stop learning", "停止学习"),
     ("surface.remove", "Remove {name}", "移除 {name}"),
     ("surface.speaks", "{name} speaks", "{name} 的协议"),
@@ -35,6 +37,8 @@ pub const STRINGS: &[Entry] = &[
     // what goes through Screen and camera recording (hooks::CAPTURE_WORDS)
     ("open.recording", "recording", "录制中"),
     ("open.live_grade", "live grade", "实时调色"),
+    ("open.camera", "camera", "联机相机"),
+    ("open.deck", "deck", "录机"),
 ];
 /// What the window keeps of it.
 #[derive(Default)]
@@ -143,7 +147,7 @@ impl Hand for Window<'_> {
         Ok(())
     }
     fn said(&mut self, text: &str) {
-        let text = crate::said::error(text).unwrap_or_else(|| text.to_string());
+        let text = crate::said::told(text);
         self.s.toast(self.ui, Toast::new(ToastKind::Info, text))
     }
 }
@@ -233,15 +237,22 @@ fn learnable(a: &str) -> bool {
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
     match id {
         "connections.show" => crate::bars::show_setting(s, ui, "control_surfaces"),
-        "surface.learn" if s.app.control.learning() => {
-            s.app.control.forget_learn();
-        }
+        // a desk is taught by a desk, and by nothing that a program sends: OSC is asked for (where both are on, by the next press)
         "surface.learn" => {
+            let (desk, both) = (s.app.doors.open(Door::Surfaces), s.app.doors.open(Door::Surfaces) && s.app.doors.open(Door::Osc));
+            let osc = match s.app.control.learns_osc() {
+                Some(osc) if osc || !both => {
+                    s.app.control.forget_learn();
+                    return true;
+                }
+                Some(_) => true,
+                None => !desk,
+            };
             let a = ui.subject().split('@').next().unwrap_or("").to_string();
-            let osc = !s.app.doors.open(Door::Surfaces);
             if s.run(ui, "device", json!({"op": if osc { "osc_map" } else { "midi_map" }, "learn": true, "param": a})).is_some() {
-                let stop = tr("surface.stop").text;
-                s.toast(ui, Toast::new(ToastKind::Info, tr("surface.learning").text).action(stop, "surface.learn"))
+                let next = tr(if both && !osc { "surface.osc_instead" } else { "surface.stop" }).text;
+                let text = tr(if osc { "surface.learning_osc" } else { "surface.learning" }).text;
+                s.toast(ui, Toast::new(ToastKind::Info, text).action(next, "surface.learn"))
             }
         }
         _ => return false,
@@ -297,7 +308,7 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
                 s.win.surfaces.seen = None
             }
         }
-        let problem = d["problem"].as_str().map(|p| crate::said::error(p).unwrap_or_else(|| p.into()));
+        let problem = d["problem"].as_str().map(|p| crate::said::told(p));
         let text = problem.map_or(plain.to_string(), |p| format!("{plain} · {p}"));
         ui.draw.text_elided(b, &text, T11, t.text_1, Align::Left, Elide::End);
         ui.node(Id::NONE, ("device", name), r, Role::Row, plain, |_| {});
@@ -353,7 +364,9 @@ pub fn open_words(s: &Session) -> Vec<(Door, String)> {
 fn through(words: &str) -> String {
     let known = |w: &str| match pn_commands::hooks::CAPTURE_WORDS.iter().position(|x| *x == w) {
         Some(0) => tr("open.recording").text.to_string(),
-        Some(_) => tr("open.live_grade").text.to_string(),
+        Some(1) => tr("open.live_grade").text.to_string(),
+        Some(2) => tr("open.camera").text.to_string(),
+        Some(_) => tr("open.deck").text.to_string(),
         None => w.to_string(),
     };
     words.split(", ").map(known).collect::<Vec<_>>().join(pn_ui::i18n::pick(", ", "，"))
@@ -401,6 +414,6 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
     });
 }
 /// Every switch of the table is one of the settings (a test holds it).
-pub fn all() -> [Door; 9] {
+pub fn all() -> [Door; doors::ALL.len()] {
     doors::ALL
 }

@@ -65,7 +65,6 @@ pub(crate) const REFUSED: &[Line] = &[
     ("{} is a text: it has no moves that could be recorded", "A text has no moves", "文字没有动作"),
     ("{} is off: switch it on first", "The parameter is off: switch it on first", "参数已关闭，请先打开"),
     // LUTs of monitors
-    ("monitor_lut: there is no hardware output; {}", "There is no hardware output", "没有硬件输出"),
     // a node that clips share
     ("{} mixes what is connected to it, which is of its own graph: {}", "A mixer is of its own graph: correctors, effects and transforms are shared", "混合节点属于各自的节点图：只能共享校正、效果和变换节点"),
     ("{} has a parameter that is linked to something of its clip: {}", "A parameter of the node is linked: remove the link first", "节点有参数链接到其片段，请先移除链接"),

@@ -76,6 +76,7 @@ pub mod roles;
 pub mod samples;
 pub mod score;
 pub mod seen;
+pub mod synced;
 pub mod saves;
 pub mod sealed;
 pub mod schemas;

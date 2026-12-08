@@ -302,7 +302,7 @@ fn ttml_as_found() {
         (1.0, [1.0, 1.0, 0.0, 1.0], "Georgia")
     );
     let top = &l.cues[2].style;
-    assert_eq!((float(top, "weight"), float(top, "valign"), shown(top, "position")[..2].to_vec()), (700.0, 0.0, vec![0.5, 0.05]));
+    assert_eq!((float(top, "weight"), float(top, "valign"), shown(top, "position")[..2].to_vec()), (700.0, 0.0, vec![0.1, 0.05]));
     assert_eq!((float(&l.cues[3].style, "align"), float(&l.cues[3].style, "box")), (0.0, 1.0));
     // what a part of it has is a part's
     let red = &l.cues[3].runs;
@@ -454,5 +454,38 @@ fn style_of_the_track() {
             "{f:?}: {all:?}\n{}",
             String::from_utf8_lossy(&bytes)
         );
+    }
+}
+/// A weight of all captions is kept where a format has a word for it (a number in the style of WebVTT); elsewhere, and of one caption alone, it is written as bold or plain, which is
+/// said. A place outside of the picture, which WebVTT has not, is at its edge, and that is said too.
+#[test]
+fn weights_and_places_that_a_format_does_not_have() {
+    let s = schemas::title();
+    let through = |style: &ParamSet, own: &ParamSet, f: Format| {
+        let cue = Cue { start: ms(1000), end: ms(2000), text: "one".into(), style: own.clone(), ..Default::default() };
+        let (bytes, said) = subtitle::write(&CueList { cues: vec![cue], style: style.clone(), ..Default::default() }, f, &ExportOptions::default()).unwrap();
+        let (got, _) = subtitle::parse(&bytes, f, &ImportOptions::default()).unwrap();
+        let mut look = got.style.clone();
+        look.merge(&got.cues[0].style);
+        (look, said)
+    };
+    let none = ParamSet::default();
+    for f in [Format::Srt, Format::Vtt, Format::Ttml, Format::Itt, Format::Imsc, Format::EbuTt, Format::EbuTtD] {
+        for (w, word) in [(500.0, true), (700.0, true), (300.0, false), (507.0, false), (900.0, false)] {
+            let mut style = ParamSet::default();
+            style.set_f(s, "weight", w).unwrap();
+            for (all, own) in [(&style, &none), (&none, &style)] {
+                let (look, said) = through(all, own, f);
+                let kept = word || f == Format::Vtt && std::ptr::eq(all, &style);
+                assert_eq!((has(&said, "caption weights"), float(&look, "weight") == w), (!kept, kept), "{f:?} {w}: {said:?}");
+                assert_eq!(float(&look, "weight") >= 700.0, w >= 700.0, "{f:?} {w}");
+            }
+        }
+    }
+    for (at, edge) in [([1.2, 0.5], Some([1.0, 0.5])), ([0.25, 1.0], None), ([-0.1, -0.2], Some([0.0, 0.0]))] {
+        let mut style = ParamSet::default();
+        style.set(s, "position", [at[0], at[1], 0.0, 0.0], None).unwrap();
+        let (look, said) = through(&style, &none, Format::Vtt);
+        assert_eq!((shown(&look, "position")[..2].to_vec(), has(&said, "outside of the picture")), (edge.unwrap_or(at).to_vec(), edge.is_some()), "{said:?}");
     }
 }

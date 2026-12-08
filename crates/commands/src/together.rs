@@ -382,7 +382,8 @@ pub fn rebased<R>(app: &App, a: &Args, label: &str, f: impl Fn() -> Result<R>) -
         }
         let mut late = false;
         let done = doc.edit_in(bound::opened(), None, a.label(label), "", |p| {
-            if !p.is_as(&base) {
+            // (the revision and not the state: what came and went again has given numbers, which would be given once more)
+            if doc.revision() != rev {
                 late = true;
                 bail!("late")
             }
@@ -455,6 +456,9 @@ pub(crate) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             json!({"reserved": show(&l), "rev": app.engine.doc.revision(), "note": "Edits of other agents to these objects are refused while it lasts; every edit you make to them renews it. Release it when you are done: collab(op=release). A person is never refused; you are told at your next call."})
         }
         "follow" => crate::events::run(app, c, a)?,
+        "join" => crate::sharing::join(app, a)?,
+        "leave" => crate::sharing::leave(app, c)?,
+        "cloud" => crate::cloud::run(app, c, a)?,
         "share" | "unshare" | "lock" | "unlock" | "refresh" | "say" => crate::sharing::run(app, a)?,
         "release" => {
             let id = a.i64("lease").and_then(|i| u64::try_from(i).ok());

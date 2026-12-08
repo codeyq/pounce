@@ -351,6 +351,7 @@ impl Gizmos {
             parts.push((OscPart::Rotate, disc));
         }
         out.busy = parts.iter().any(|(_, r)| r.hovered || r.held);
+        out.open = parts.iter().any(|(_, r)| r.double_clicked);
         let sz = self.map.size;
         out.edit = drive(
             ui,

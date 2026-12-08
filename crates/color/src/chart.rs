@@ -2,6 +2,9 @@
 use crate::matrix::*;
 use crate::space::Gamut;
 
+#[path = "chart_sg.rs"]
+mod sg;
+
 /// A chart of patches in rows, the first at the top left of the chart as it is printed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chart {
@@ -25,15 +28,17 @@ const CLASSIC_2005: [[f64; 3]; 24] = [
     [28.778, 14.179, -50.297], [55.261, -38.342, 31.370], [42.101, 53.378, 28.190], [81.733, 4.039, 79.819], [51.935, 49.986, -14.574], [51.038, -28.631, -28.638],
     [96.539, -0.425, 1.186], [81.257, -0.638, -0.335], [66.766, -0.734, -0.504], [50.867, -0.153, -0.270], [35.656, -0.421, -1.231], [20.461, -0.079, -0.973],
 ];
-pub const CHARTS: [&str; 2] = ["colorchecker", "colorchecker_2005"];
+pub const CHARTS: [&str; 4] = ["colorchecker", "colorchecker_2005", "colorchecker_sg", "colorchecker_sg_2005"];
 impl Chart {
     pub fn named(id: &str) -> Option<Chart> {
-        let lab = match id {
-            "colorchecker" => CLASSIC,
-            "colorchecker_2005" => CLASSIC_2005,
+        let (cols, lab) = match id {
+            "colorchecker" => (6, &CLASSIC[..]),
+            "colorchecker_2005" => (6, &CLASSIC_2005[..]),
+            "colorchecker_sg" => (14, &sg::SG[..]),
+            "colorchecker_sg_2005" => (14, &sg::SG_2005[..]),
             _ => return None,
         };
-        Some(Chart { id: id.into(), cols: 6, lab: lab.to_vec() })
+        Some(Chart { id: id.into(), cols, lab: lab.to_vec() })
     }
     pub fn rows(&self) -> usize {
         self.lab.len().div_ceil(self.cols.max(1))

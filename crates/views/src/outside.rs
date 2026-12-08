@@ -20,8 +20,10 @@ pub const STRINGS: &[Entry] = &[
     ("away.print", "Certificate", "证书"),
     ("away.code", "Code that the device shows", "设备上显示的代码"),
     ("away.waits", "{name} ({from}) waits: type its code", "{name}（{from}）等待配对：请输入其代码"),
+    ("away.waits_to", "{name} ({from}) waits: type its code only if {to} may work on this Mac. The key is sent there", "{name}（{from}）等待配对：密钥将发送到 {to}，仅当允许它在这台 Mac 上工作时才输入代码"),
+    ("away.refuse_all", "Refuse all", "全部拒绝"),
     ("away.edit", "It may edit", "允许编辑"),
-    ("away.more", "It may also render, write files and delete", "允许渲染、写入文件和删除"),
+    ("away.more", "It may also render, write files and delete, and read every file and setting of this Mac", "还允许渲染、写入文件和删除，以及读取这台 Mac 上的所有文件和设置"),
     ("away.refuse", "Refuse {name}", "拒绝 {name}"),
     ("away.forget", "Remove {name}", "移除 {name}"),
     ("away.paired", "{name} is paired", "{name} 已配对"),
@@ -35,6 +37,33 @@ pub const STRINGS: &[Entry] = &[
     ("hooks.test", "Try {name}", "试运行 {name}"),
     ("hooks.failed", "Hook {name}: {why}", "触发动作 {name}：{why}"),
     ("hooks.ran", "{name} ran", "{name} 已运行"),
+    ("hooks.stop", "Stop {name}", "停止 {name}"),
+    ("hooks.new", "New hook", "新建触发动作"),
+    ("hooks.name", "Name", "名称"),
+    ("hooks.kind", "What it does", "执行的操作"),
+    ("hooks.notify", "Shows a notification", "显示通知"),
+    ("hooks.sound", "Plays a sound", "播放声音"),
+    ("hooks.script", "Runs a program", "运行程序"),
+    ("hooks.web", "Calls a web address", "访问网址"),
+    ("hooks.when", "When", "时机"),
+    ("hooks.before", "Before a render", "渲染前"),
+    ("hooks.after", "After a render", "渲染后"),
+    ("hooks.fails", "When a render fails", "渲染失败时"),
+    ("hooks.cancelled", "When a render is cancelled", "渲染取消时"),
+    ("hooks.opened", "When a project is opened", "打开项目时"),
+    ("hooks.saved", "When a project is saved", "存储项目时"),
+    ("hooks.tone", "Sound", "声音"),
+    ("hooks.file", "Program", "程序"),
+    ("hooks.choose", "Choose a program", "选择程序"),
+    ("hooks.url", "Web address", "网址"),
+    ("hooks.all", "For every render, also of agents", "用于所有渲染，包括智能体的渲染"),
+    ("hooks.named", "For renders that you name it for", "用于你指定的渲染"),
+    ("hooks.projects", "And for every project", "并用于所有项目"),
+    ("hooks.add", "Add hook", "添加触发动作"),
+    ("hooks.need_name", "Type a name", "请输入名称"),
+    ("hooks.taken", "There is a hook of this name", "已有同名的触发动作"),
+    ("hooks.need_file", "Choose the program that it runs", "请选择要运行的程序"),
+    ("hooks.need_url", "Type the address that it calls", "请输入要访问的网址"),
     ("script.title", "Scripts", "脚本"),
     ("script.off", "Switch on scripts to run one", "开启脚本后即可运行"),
     ("script.lang", "Language", "语言"),
@@ -47,6 +76,13 @@ pub const STRINGS: &[Entry] = &[
     ("script.remove", "Remove {name}", "移除 {name}"),
     ("script.running", "Running", "正在运行"),
     ("script.not", "Not reviewed here", "本机未审核"),
+    ("script.hides", "Some letters of this script cannot be seen, or turn the text around:", "此脚本含有看不见或会改变文字方向的字符："),
+    ("script.runs", "{name} is running", "{name} 正在运行"),
+    ("script.examples", "Examples", "示例"),
+    ("script.goes_on", "{name} was asked to end and goes on: Stop ends it for good", "{name} 未响应停止请求，仍在运行：再次停止将强制结束"),
+    ("script.replace", "Replace the script {name}?", "替换脚本 {name}？"),
+    ("script.replace_body", "The script that is kept under this name is replaced by the one in the console. This cannot be undone.", "以此名称保留的脚本将被控制台中的脚本替换。此操作无法撤销。"),
+    ("script.replace_do", "Replace", "替换"),
     ("capture.title", "Screen and camera recording", "录屏与摄像头录制"),
     ("capture.off", "Switch on screen and camera recording to record", "开启录屏与摄像头录制后即可录制"),
     ("capture.mic", "Microphone", "麦克风"),
@@ -69,6 +105,7 @@ pub const STRINGS: &[Entry] = &[
     ("livegrade.freeze", "Freeze", "定格"),
     ("livegrade.snapshot", "Snapshot", "快照"),
     ("livegrade.end", "End", "结束"),
+    ("livegrade.lut", "Save LUT…", "存储 LUT…"),
     ("farm.title", "Rendering for other Macs", "为其他 Mac 渲染"),
     ("farm.off", "Switch on Rendering for other Macs and choose its shared folder to see its jobs", "开启“为其他 Mac 渲染”并选择共享文件夹后即可查看其任务"),
     ("farm.none", "No jobs in the shared folder", "共享文件夹中没有任务"),
@@ -88,12 +125,26 @@ pub const STRINGS: &[Entry] = &[
     ("link.more", "Another link asked for something and was not done: open it again when you want it", "另一个链接也提出了请求，未执行；需要时请重新打开它"),
     ("link.bad", "This link is not understood", "无法识别此链接"),
 ];
+/// A hook that the person is about to make here.
+#[derive(Clone, Default, PartialEq)]
+struct NewHook {
+    /// Places in `KINDS` and `EVENTS` of `pn_commands::hooks`, and in the list of sounds.
+    kind: usize,
+    when: usize,
+    sound: usize,
+    name: String,
+    path: String,
+    url: String,
+    all: bool,
+}
 type Answer = (&'static str, Value, std::result::Result<Value, String>);
 #[derive(Default)]
 pub struct Outside {
     done: Arc<Mutex<Vec<Answer>>>,
     away: Value,
     away_seen: Option<Instant>,
+    /// When the person was last told that a device waits.
+    away_told: Option<Instant>,
     /// Something about what is open is another.
     stale: Arc<std::sync::atomic::AtomicBool>,
     code: String,
@@ -101,9 +152,15 @@ pub struct Outside {
     more: bool,
     hooks: Value,
     hooks_seen: Option<Instant>,
+    new_hook: NewHook,
+    /// The program of a new hook is chosen.
+    hook_file: Option<Ticket<Vec<std::path::PathBuf>>>,
     log_seen: u64,
     scripts: Value,
     scripts_seen: Option<Instant>,
+    /// Panels of others that are installed.
+    pub(crate) panels: Value,
+    pub(crate) panels_seen: Option<Instant>,
     /// 0 JavaScript, 1 Python.
     lang: usize,
     text: String,
@@ -132,19 +189,42 @@ pub struct Outside {
     /// Jobs of the shared folder that this Mac renders for (`deliver op=nodes`), and when they were asked for.
     farm: Value,
     farm_seen: Option<Instant>,
+    /// Capture cards and their decks.
+    pub cards: crate::cards::Cards,
+    /// Where the LUT of a live grade goes.
+    lut: Option<Ticket<Option<std::path::PathBuf>>>,
+}
+/// How long nobody is told again that a device waits.
+const AWAY_REST: std::time::Duration = std::time::Duration::from_secs(60);
+/// A device that waits to be paired: what it calls itself, where it is, and where the key goes.
+fn waits_words(w: &Value) -> String {
+    let of = |k: &str| pn_base::plain::line(w[k].as_str().unwrap_or(""));
+    let (name, from, to) = (of("name"), of("from"), of("key_goes_to"));
+    if to.is_empty() || to == from { trf("away.waits", &[("name", &name), ("from", &from)]) } else { trf("away.waits_to", &[("name", &name), ("from", &from), ("to", &to)]) }
 }
 /// How long no link is asked about after two were refused.
 const LINK_REST: std::time::Duration = std::time::Duration::from_secs(60);
-/// What is typed and chosen here, and becomes something by the person's next press: a script in the console, the code and the rights of a device, what is recorded.
-type Drafts = ((String, bool, bool, usize, String, String, std::collections::BTreeSet<String>, bool), (String, String));
+/// What is typed and chosen here, and becomes something by the person's next press: a script in the console, the code and the rights of a device, what is recorded, a new hook.
+type Drafts = ((String, bool, bool, usize, String, String, std::collections::BTreeSet<String>, bool), (String, String, NewHook));
 impl Outside {
+    /// What there is to record is asked for again.
+    pub fn look_again(&mut self) {
+        self.devices_seen = None
+    }
     fn drafts(&self) -> Drafts {
-        ((self.code.clone(), self.edit, self.more, self.lang, self.text.clone(), self.name.clone(), self.chosen.clone(), self.onto), (self.timecode.clone(), self.heard.clone()))
+        ((self.code.clone(), self.edit, self.more, self.lang, self.text.clone(), self.name.clone(), self.chosen.clone(), self.onto), (self.timecode.clone(), self.heard.clone(), self.new_hook.clone()))
+    }
+    /// What a device may is said for one device: the next one is asked about anew.
+    fn next_device(&mut self) {
+        (self.edit, self.more) = (true, false);
+        if let Some(d) = &mut self.before {
+            (d.0.1, d.0.2) = (true, false)
+        }
     }
     /// What an agent has put here is gone with the person's next key or press (`Ui::hand_ends`), also what it has taken over itself.
     pub fn by_hand(&mut self, hand: bool, ends: bool) {
         match self.before.take_if(|_| ends) {
-            Some(d) => ((self.code, self.edit, self.more, self.lang, self.text, self.name, self.chosen, self.onto), (self.timecode, self.heard)) = d,
+            Some(d) => ((self.code, self.edit, self.more, self.lang, self.text, self.name, self.chosen, self.onto), (self.timecode, self.heard, self.new_hook)) = d,
             None if hand && self.before.is_none() => self.before = Some(self.drafts()),
             None => {}
         }
@@ -175,19 +255,20 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
         let w = ui.waker();
         s.app.hooks.set_waker(move || w.wake());
         s.win.outside.edit = true;
+        s.win.outside.new_hook.when = 1;
         let stale = s.win.outside.stale.clone();
         s.app.doors.listen(move || stale.store(true, std::sync::atomic::Ordering::Release));
         s.win.outside.stale.store(true, std::sync::atomic::Ordering::Release)
     }
     for (title, body) in s.app.hooks.notices() {
-        let title = crate::said::error(&title).unwrap_or(title);
+        let title = crate::said::told(&title);
         ui.plat.notify(&title, &body)
     }
     let seen = s.win.outside.log_seen;
     if s.app.hooks.count() != seen {
         let log = s.app.hooks.log();
         for r in log.iter().filter(|r| r.n > seen && !r.ok) {
-            let why = crate::said::error(&r.error).unwrap_or_else(|| r.error.clone());
+            let why = crate::said::told(&r.error);
             let text = trf("hooks.failed", &[("name", &r.hook), ("why", &why)]);
             s.toast(ui, Toast::new(ToastKind::Warn, text))
         }
@@ -211,9 +292,17 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
         match (tool, &*op, r) {
             ("remote", "state", Ok(o)) => {
                 let waits = |v: &Value| v["waiting"].as_array().map_or(0, Vec::len);
-                if waits(&o) > waits(&s.win.outside.away) {
+                // (those for whom something was ticked are gone)
+                let asks = |v: &Value| v["waiting"].as_array().into_iter().flatten().map(|w| w["request"].clone()).collect::<Vec<_>>();
+                let before = asks(&s.win.outside.away);
+                if !asks(&o).iter().any(|r| before.contains(r)) {
+                    s.win.outside.next_device()
+                }
+                // (whoever is in the network says what stands here: once a minute, however many ask)
+                if waits(&o) > waits(&s.win.outside.away) && s.win.outside.away_told.is_none_or(|t| t.elapsed() > AWAY_REST) {
+                    s.win.outside.away_told = Some(Instant::now());
                     for w in o["waiting"].as_array().into_iter().flatten().rev().take(1) {
-                        let text = trf("away.waits", &[("name", w["name"].as_str().unwrap_or("")), ("from", w["from"].as_str().unwrap_or(""))]);
+                        let text = waits_words(w);
                         let act = ui.cmds.label("connections.show");
                         s.toast(ui, Toast::new(ToastKind::Info, text).action(&act, "connections.show"))
                     }
@@ -248,6 +337,10 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
                 ui.relayout()
             }
             ("capture", "live_grade", Ok(_)) => ui.relayout(),
+            ("capture", op @ ("cards" | "deck" | "batch"), Ok(o)) => {
+                s.win.outside.devices_seen = s.win.outside.devices_seen.filter(|_| op != "cards");
+                crate::cards::answered(s, ui, op, &a, &o)
+            }
             ("capture", "stop", Ok(o)) => {
                 recorded(s, ui, &o);
                 s.win.outside.capture_seen = None;
@@ -255,7 +348,18 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
                 ui.relayout()
             }
             ("hook", "list", Ok(o)) => s.win.outside.hooks = o,
+            ("hook", "set", Ok(_)) => {
+                s.win.outside.new_hook = NewHook { when: 1, ..Default::default() };
+                s.win.outside.hooks_seen = None;
+                ui.relayout()
+            }
             ("script", "list", Ok(o)) => s.win.outside.scripts = o,
+            ("script", "panels", Ok(o)) => {
+                if s.win.outside.panels != o {
+                    s.win.outside.panels = o;
+                    ui.relayout()
+                }
+            }
             ("script", "get", Ok(o)) => {
                 s.win.outside.lang = (o["lang"] == "python") as usize;
                 s.win.outside.text = o["code"].as_str().unwrap_or("").into();
@@ -268,9 +372,18 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
                 match r {
                     Ok(o) if !o["result"].is_null() => l.push(format!("= {}", o["result"])),
                     Ok(_) => {}
-                    Err(e) => l.push(format!("! {}", crate::said::error(&e).unwrap_or(e))),
+                    Err(e) => l.push(format!("! {}", crate::said::told(&e))),
                 }
                 drop(l);
+                ui.relayout()
+            }
+            ("device", "video_out", Ok(o)) => {
+                // (what is on is not asked which devices there are besides it)
+                let mut o = o;
+                if o.get("devices").is_none() {
+                    o["devices"] = s.win.cards.said["devices"].take()
+                }
+                s.win.cards.said = o;
                 ui.relayout()
             }
             ("deliver", "nodes" | "retry", Ok(o)) => {
@@ -286,10 +399,34 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
                     ask(s, ui, "deliver", json!({"op": "retry", "id": id, "folder": s.prefs.render_folder}))
                 }
             }
-            (tool, _, Err(e)) if op == "state" || op == "list" || op == "nodes" => logw!("outside", "{tool}: {e}"),
+            // one of this name is kept already: replacing it is asked, it cannot be undone (I-4)
+            ("script", "save", Err(e)) if a["overwrite"] != true && e.contains("(overwrite=true replaces it)") => {
+                let name = a["name"].as_str().unwrap_or("").to_string();
+                let mut a = a;
+                a["overwrite"] = json!(true);
+                s.win.ask.push_back(Ask {
+                    key: "script",
+                    secret: String::new(),
+                    title: trf("script.replace", &[("name", &name)]),
+                    body: tr("script.replace_body").text.into(),
+                    safe: tr("ui.cancel").text.into(),
+                    proceed: tr("script.replace_do").text.into(),
+                    then: Box::new(move |s, ui| {
+                        // (not by the hand of an agent: the question was the person's)
+                        if s.app.activity.operated_by().is_empty() {
+                            ask(s, ui, "script", a)
+                        }
+                    }),
+                    otherwise: None,
+                    cancel: None,
+                });
+                ui.relayout()
+            }
+            (tool, _, Err(e)) if op == "state" || op == "list" || op == "nodes" || op == "panels" => logw!("outside", "{tool}: {e}"),
             (tool, _, Err(e)) => s.refused(ui, tool, None, &e),
             (_, "approve", Ok(o)) => {
                 s.win.outside.code.clear();
+                s.win.outside.next_device();
                 s.win.outside.stale.store(true, std::sync::atomic::Ordering::Release);
                 let text = trf("away.paired", &[("name", o["paired"].as_str().unwrap_or(""))]);
                 s.toast(ui, Toast::new(ToastKind::Ok, text))
@@ -301,7 +438,7 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
                 }
             }
             _ => {
-                (s.win.outside.hooks_seen, s.win.outside.scripts_seen) = (None, None);
+                (s.win.outside.hooks_seen, s.win.outside.scripts_seen, s.win.outside.away_seen, s.win.outside.panels_seen) = (None, None, None, None);
                 s.win.outside.stale.store(true, std::sync::atomic::Ordering::Release);
                 ui.relayout()
             }
@@ -379,6 +516,22 @@ pub(crate) fn line(ui: &mut Ui, key: &str, text: &str, c: Color) {
     Label::new(text).wrap(0).color(c).at(r).show(ui);
     ui.node(pn_ui::prelude::Id::NONE, key, r, Role::Text, text, |_| {});
 }
+/// The same of something of which a part is for the eyes of the person alone.
+fn secret_line(ui: &mut Ui, key: &str, name: &str, text: &str, secret: &str, c: Color) {
+    let w = ui.avail().w - 20.0;
+    let h = ui.draw.text.wrap(text, T11, w).height;
+    let r = ui.alloc_fill(h + 6.0);
+    let r = rect(r.x + 10.0, r.y + 3.0, w, h);
+    ui.draw.text_wrapped(r, text, T11, c, Align::Left, 0);
+    ui.node(pn_ui::prelude::Id::NONE, key, r, Role::Text, name, |n| {
+        n.value(text).secret(secret);
+    });
+}
+/// What of the address that a hook calls is a key: whoever has it writes there in the person's name (`hooks::place` is the rest). A few letters are none.
+fn key_of(url: &str) -> String {
+    let at = url.find("://").and_then(|i| url[i + 3..].find(['/', '?', '#']).map(|k| i + 3 + k));
+    at.map(|i| pn_base::plain::line(&url[i..])).filter(|k| k.len() > 8).unwrap_or_default()
+}
 /// Jobs of the shared folder that this Mac renders for, with their state; one that a file of more than one name stopped has Allow beside it, which only
 /// the person's hand presses (as `deliver op=node_add allow` is the person's alone).
 fn farm(ui: &mut Ui, s: &mut Session) {
@@ -443,7 +596,7 @@ fn in_folder(f: &str, dir: &str) -> String {
     let real = std::fs::canonicalize(dir).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
     [dir.trim_end_matches('/'), real.trim_end_matches('/')].iter().filter(|d| !d.is_empty()).find_map(|d| f.strip_prefix(*d).and_then(|r| r.strip_prefix('/'))).unwrap_or(f).to_string()
 }
-fn due(t: &mut Option<Instant>) -> bool {
+pub(crate) fn due(t: &mut Option<Instant>) -> bool {
     let go = t.is_none_or(|t| t.elapsed().as_secs_f32() > 2.0);
     if go {
         *t = Some(Instant::now())
@@ -463,9 +616,13 @@ pub fn sections(ui: &mut Ui, s: &mut Session) {
     if !held(Door::Scripts) {
         scripts(ui, s)
     }
+    if !held(Door::Panels) {
+        crate::extensions::section(ui, s)
+    }
     farm(ui, s);
     // what somebody has switched on before is not gone without a word
-    let set: Vec<Door> = s.prefs.doors().into_iter().filter(|d| HELD.contains(d) && held(*d)).collect();
+    let (now, before) = (s.prefs.doors(), &s.prefs.unknown);
+    let set: Vec<Door> = HELD.iter().copied().filter(|d| held(*d) && (now.contains(d) || before.get(d.id()) == Some(&json!(true)))).collect();
     if !set.is_empty() && Section::new(tr("held.title")).addr("app/held").persist("app/held").show(ui).open {
         let t = ui.theme;
         for d in set {
@@ -489,7 +646,7 @@ fn recorded(s: &mut Session, ui: &mut Ui, o: &Value) {
         s.refused(ui, "capture", None, e)
     }
     for l in o["lost"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        let why = crate::said::error(l).unwrap_or_else(|| l.to_string());
+        let why = crate::said::told(l);
         s.toast(ui, Toast::new(ToastKind::Warn, trf("capture.lost", &[("why", &why)])))
     }
     s.win.outside.told = made
@@ -586,6 +743,7 @@ fn capture(ui: &mut Ui, s: &mut Session) {
     if live_grading(s) {
         live_on(ui, s)
     }
+    let batch = crate::cards::batch(ui, s);
     if recording(s) {
         if due(&mut s.win.outside.capture_seen) {
             ask(s, ui, "capture", json!({"op": "state"}))
@@ -595,6 +753,10 @@ fn capture(ui: &mut Ui, s: &mut Session) {
         line(ui, "capture.time", &text, t.err);
         ui.row(28.0, |ui| {
             ui.space(10.0);
+            // (of a batch one place would end, and the next begin: the batch is ended above)
+            if batch {
+                return;
+            }
             if Button::new(tr("capture.stop")).show(ui).clicked {
                 ask(s, ui, "capture", json!({"op": "stop"}))
             }
@@ -607,6 +769,9 @@ fn capture(ui: &mut Ui, s: &mut Session) {
             line(ui, &format!("capture.{}", x.source), &format!("{} · {}{lost}", x.source, x.frames), if x.lost > 0 { t.warn } else { t.text_2 })
         }
         ui.repaint_after(0.5);
+        return ui.space(6.0);
+    }
+    if batch {
         return ui.space(6.0);
     }
     if due(&mut s.win.outside.devices_seen) {
@@ -635,6 +800,8 @@ fn capture(ui: &mut Ui, s: &mut Session) {
         Checkbox::new(tr("capture.to")).show(ui, &mut s.win.outside.onto);
     });
     timecode(ui, s);
+    let one = one_camera(&s.win.outside);
+    crate::cards::ui(ui, s, one.as_deref());
     for (what, state, key) in [("screen", d["allowed"]["screen"] == true, "capture.ask_screen"), ("camera", d["allowed"]["camera"] == "granted", "capture.ask_camera")] {
         if !state {
             ui.row(26.0, |ui| {
@@ -659,7 +826,7 @@ fn capture(ui: &mut Ui, s: &mut Session) {
     ui.space(6.0);
 }
 /// A name and what goes beside it, in a row of the section.
-fn beside(ui: &mut Ui, name: &str) -> pn_base::Rect {
+pub(crate) fn beside(ui: &mut Ui, name: &str) -> pn_base::Rect {
     let t = ui.theme;
     let r = ui.alloc_fill(28.0);
     ui.draw.text_elided(rect(r.x + 10.0, r.y, 104.0, r.h), name, T11, t.text_2, Align::Left, Elide::End);
@@ -730,10 +897,28 @@ fn live_on(ui: &mut Ui, s: &mut Session) {
         if Button::new(Caption::keyed("live_grade.snapshot", tr("livegrade.snapshot").text)).ghost().show(ui).clicked {
             ask(s, ui, "capture", json!({"op": "live_grade", "action": "snapshot"}))
         }
+        if Button::new(Caption::keyed("live_grade.lut", tr("livegrade.lut").text)).ghost().show(ui).clicked {
+            let p = SavePanel { title: tr("livegrade.lut").text.trim_end_matches('…').into(), name: "Live.cube".into(), extensions: vec!["cube".into()], ..Default::default() };
+            s.win.outside.lut = Some(ui.plat.save_panel(p));
+            ui.repaint_after(0.1)
+        }
         if Button::new(Caption::keyed("live_grade.end", tr("livegrade.end").text)).show(ui).clicked && !s.driven {
             ask(s, ui, "capture", json!({"op": "live_grade", "action": "stop"}))
         }
     });
+    if let Some(p) = s.win.outside.lut.take() {
+        match p.poll() {
+            Some(Some(f)) => ask(s, ui, "capture", json!({"op": "live_grade", "action": "lut", "path": f, "overwrite": true})),
+            Some(None) => {}
+            None => {
+                s.win.outside.lut = Some(p);
+                ui.repaint_after(0.1)
+            }
+        }
+    }
+    if !st.ended.is_empty() {
+        line(ui, "livegrade.ended", &crate::said::told(&st.ended), t.err)
+    }
     heard(ui, s, Some(st.heard));
     ui.repaint_after(1.0);
 }
@@ -742,9 +927,13 @@ fn away(ui: &mut Ui, s: &mut Session) {
     if !Section::new(tr("away.title")).addr("app/away").persist("app/away").closed(true).show(ui).open {
         return;
     }
-    if !s.app.doors.open(Door::Remote) {
+    let on = s.app.doors.open(Door::Remote);
+    if !on {
         line(ui, "away.off", tr("away.off").text, t.text_3);
-        return ui.space(6.0);
+        // (what is paired is seen, and taken off, while nothing is open to it)
+        if due(&mut s.win.outside.away_seen) {
+            ask(s, ui, "remote", json!({"op": "state"}))
+        }
     }
     let o = s.win.outside.away.clone();
     for (key, k) in [("away.address", "url"), ("away.print", "fingerprint")] {
@@ -753,18 +942,29 @@ fn away(ui: &mut Ui, s: &mut Session) {
         }
     }
     let waiting: Vec<Value> = o["waiting"].as_array().cloned().unwrap_or_default();
+    let waiting = if on { waiting } else { vec![] };
     for w in &waiting {
-        let (name, from) = (w["name"].as_str().unwrap_or(""), w["from"].as_str().unwrap_or(""));
-        let r = ui.alloc_fill(26.0);
+        let name = w["name"].as_str().unwrap_or("");
+        // (all of it is read: where the key goes stands in it)
+        let text = waits_words(w);
+        let h = ui.draw.text.wrap(&text, T11, ui.avail().w - 38.0).height;
+        let r = ui.alloc_fill((h + 10.0).max(26.0));
         let mut b = rect(r.x + 10.0, r.y, r.w - 16.0, r.h);
         let x = b.cut_r(22.0);
         let no = trf("away.refuse", &[("name", name)]);
-        if IconButton::new("close", Caption::keyed(&format!("refuse.{}", w["request"].as_str().unwrap_or("")), &no)).at(x).show(ui).clicked && !s.driven {
+        if IconButton::new("close", Caption::keyed(&format!("refuse.{}", w["request"].as_str().unwrap_or("")), &no)).at(rect(x.x, x.y + 2.0, 22.0, 22.0)).show(ui).clicked && !s.driven {
             ask(s, ui, "remote", json!({"op": "refuse", "request": w["request"]}))
         }
-        let text = trf("away.waits", &[("name", name), ("from", from)]);
-        ui.draw.text_elided(b, &text, T11, t.warn, Align::Left, Elide::Middle);
+        Label::new(&text).wrap(0).color(t.warn).at(rect(b.x, b.y + 5.0, b.w, h)).show(ui);
         ui.node(pn_ui::prelude::Id::NONE, ("waits", name), r, Role::Row, &text, |_| {});
+    }
+    if waiting.len() > 1 {
+        ui.row(28.0, |ui| {
+            ui.space(10.0);
+            if Button::new(tr("away.refuse_all")).ghost().show(ui).clicked && !s.driven {
+                waiting.iter().for_each(|w| ask(s, ui, "remote", json!({"op": "refuse", "request": w["request"]})))
+            }
+        });
     }
     // (one that nobody paired in time is not there any more)
     if !waiting.is_empty() && due(&mut s.win.outside.away_seen) {
@@ -779,11 +979,12 @@ fn away(ui: &mut Ui, s: &mut Session) {
         let go = f.ended && enter && !code.trim().is_empty();
         s.win.outside.code = code;
         for (key, more) in [("away.edit", false), ("away.more", true)] {
-            ui.row(24.0, |ui| {
-                ui.space(10.0);
-                let o = &mut s.win.outside;
-                Checkbox::new(tr(key)).show(ui, if more { &mut o.more } else { &mut o.edit });
-            });
+            // (all of it is read)
+            let w = ui.avail().w - 20.0;
+            let h = Checkbox::height(ui, tr(key).text, w);
+            let r = ui.alloc_fill(h + 2.0);
+            let o = &mut s.win.outside;
+            Checkbox::new(tr(key)).wrap(w).at(rect(r.x + 10.0, r.y + 1.0, w, h)).show(ui, if more { &mut o.more } else { &mut o.edit });
         }
         if go && !s.driven {
             let mut scopes = vec!["read"];
@@ -830,9 +1031,11 @@ fn hooks(ui: &mut Ui, s: &mut Session) {
     if list.is_empty() {
         line(ui, "hooks.none", tr("hooks.none").text, t.text_3)
     }
+    let running = s.app.hooks.running();
     for (i, h) in list.iter().enumerate() {
         let name = h["name"].as_str().unwrap_or("").to_string();
         let does = h["does"].as_str().unwrap_or("");
+        let key = key_of(h["url"].as_str().unwrap_or(""));
         let events = h["on"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
         ui.scope(("hook", i), |ui| {
             let r = ui.alloc_fill(26.0);
@@ -842,19 +1045,36 @@ fn hooks(ui: &mut Ui, s: &mut Session) {
             if IconButton::new("trash", Caption::keyed("remove", &no)).at(x).show(ui).clicked {
                 ask(s, ui, "hook", json!({"op": "remove", "name": name}))
             }
-            if on && h["runs"] == true {
+            if running.contains(&name) {
+                let x = b.cut_r(22.0);
+                let stop = trf("hooks.stop", &[("name", &name)]);
+                if IconButton::new("stop", Caption::keyed("stop", &stop)).at(x).show(ui).clicked && !s.driven {
+                    ask(s, ui, "hook", json!({"op": "stop", "name": name}))
+                }
+            } else if on && h["runs"] == true {
                 let x = b.cut_r(22.0);
                 let go = trf("hooks.test", &[("name", &name)]);
                 if IconButton::new("play", Caption::keyed("test", &go)).at(x).show(ui).clicked && !s.driven {
                     ask(s, ui, "hook", json!({"op": "test", "name": name}))
                 }
             }
-            ui.draw.text_elided(b, &name, T11, t.text_1, Align::Left, Elide::End);
+            ui.draw.text_elided(b, &pn_base::plain::line(&name), T11, t.text_1, Align::Left, Elide::End);
             let id = ui.make_id("row");
             ui.node(id, "row", r, Role::Row, &name, |n| {
-                n.value(does.to_string());
+                n.value(if key.is_empty() { does.to_string() } else { does.replace(&key, "/…") });
             });
-            line(ui, "does", &format!("{events}: {does}"), t.text_2);
+            match key.is_empty() {
+                true => line(ui, "does", &format!("{events}: {does}"), t.text_2),
+                false => secret_line(ui, "does", &name, &format!("{events}: {does}"), &key, t.text_2),
+            }
+            // (for which renders is part of what is found good)
+            if events.contains("render.") {
+                let all = h["all_jobs"] == true;
+                line(ui, "for", tr(if all { "hooks.all" } else { "hooks.named" }).text, if all && h["runs"] != true { t.warn } else { t.text_2 });
+                if events.contains("project.") {
+                    line(ui, "projects", tr("hooks.projects").text, t.text_2)
+                }
+            }
             if h["runs"] != true {
                 line(ui, "not", tr("hooks.not").text, t.warn);
                 // what the person finds good is what they have read here (its hash goes with the answer)
@@ -870,7 +1090,125 @@ fn hooks(ui: &mut Ui, s: &mut Session) {
             }
         });
     }
+    let taken: Vec<&str> = list.iter().filter_map(|h| h["name"].as_str()).collect();
+    ui.scope("new_hook", |ui| new_hook(ui, s, &taken));
     ui.space(6.0);
+}
+/// The person makes a hook: what they choose here is theirs, and needs no review.
+fn new_hook(ui: &mut Ui, s: &mut Session, taken: &[&str]) {
+    use pn_commands::hooks::{EVENTS, KINDS, sounds};
+    let t = ui.theme;
+    line(ui, "title", tr("hooks.new").text, t.text_2);
+    let mut n = s.win.outside.new_hook.clone();
+    let words = |keys: &[&'static str]| keys.iter().map(|k| Choice::new(k, tr(k).text)).collect::<Vec<_>>();
+    let at = beside(ui, tr("hooks.name").text);
+    TextField::new(Caption::keyed("name", tr("hooks.name").text)).at(at).show(ui, &mut n.name);
+    let at = beside(ui, tr("hooks.when").text);
+    let when = words(&["hooks.before", "hooks.after", "hooks.fails", "hooks.cancelled", "hooks.opened", "hooks.saved"]);
+    Dropdown::new(Caption::keyed("when", tr("hooks.when").text), &when).at(at).show(ui, &mut n.when);
+    let at = beside(ui, tr("hooks.kind").text);
+    let kinds = words(&["hooks.notify", "hooks.sound", "hooks.script", "hooks.web"]);
+    Dropdown::new(Caption::keyed("kind", tr("hooks.kind").text), &kinds).at(at).show(ui, &mut n.kind);
+    let (kind, event) = (KINDS[n.kind.min(KINDS.len() - 1)], EVENTS[n.when.min(EVENTS.len() - 1)]);
+    let tones = if kind == "sound" { sounds() } else { vec![] };
+    match kind {
+        "sound" => {
+            let at = beside(ui, tr("hooks.tone").text);
+            let all: Vec<Choice> = tones.iter().map(|x| Choice::new(x, x)).collect();
+            Dropdown::new(Caption::keyed("sound", tr("hooks.tone").text), &all).at(at).show(ui, &mut n.sound);
+        }
+        "script" => {
+            let at = beside(ui, tr("hooks.file").text);
+            let name = if n.path.is_empty() { format!("{}…", tr("hooks.choose").text) } else { pn_base::plain::line(pn_base::file_name(&n.path)) };
+            let o = Button::new(Caption::keyed("choose", &name)).ghost().at(at).show(ui);
+            if !n.path.is_empty() {
+                ui.tooltip(&o, &pn_base::plain::line(&n.path), None, None)
+            }
+            // (not by the hand of an agent: which program runs is the person's to say)
+            if o.clicked && !s.driven {
+                s.win.outside.hook_file = Some(ui.plat.open_panel(OpenPanel::file().title(tr("hooks.choose").text)))
+            }
+        }
+        "webhook" => {
+            let at = beside(ui, tr("hooks.url").text);
+            TextField::new(Caption::keyed("url", tr("hooks.url").text)).placeholder("https://").secret().at(at).show(ui, &mut n.url);
+        }
+        _ => {}
+    }
+    if let Some(p) = s.win.outside.hook_file.take() {
+        match p.poll() {
+            Some(f) => {
+                if let Some(f) = f.first() {
+                    n.path = f.to_string_lossy().into_owned()
+                }
+            }
+            None => {
+                s.win.outside.hook_file = Some(p);
+                ui.repaint_after(0.1)
+            }
+        }
+    }
+    let render = event.starts_with("render.");
+    if render {
+        ui.row(24.0, |ui| {
+            ui.space(10.0);
+            Checkbox::new(tr("hooks.all")).show(ui, &mut n.all);
+        });
+    }
+    let name = n.name.trim().to_string();
+    let why = match kind {
+        _ if name.is_empty() => Some("hooks.need_name"),
+        _ if taken.contains(&&*name) => Some("hooks.taken"),
+        "script" if n.path.is_empty() => Some("hooks.need_file"),
+        "webhook" if n.url.trim().is_empty() => Some("hooks.need_url"),
+        _ => None,
+    };
+    let mut go = false;
+    ui.row(28.0, |ui| {
+        ui.space(10.0);
+        go = Button::new(tr("hooks.add")).unavailable(why.map(|w| tr(w).text)).show(ui).clicked && why.is_none() && !s.driven
+    });
+    // (the list above is a moment old: one that somebody has made meanwhile is not changed from here)
+    if go && pn_commands::hooks::all().is_ok_and(|l| l.iter().any(|h| h.name == name)) {
+        go = false;
+        s.win.outside.hooks_seen = None;
+        s.toast(ui, Toast::new(ToastKind::Warn, tr("hooks.taken").text))
+    }
+    if go {
+        // (all of it: nothing is left to what stands there under this name)
+        let new = pn_commands::hooks::Hook::default();
+        let mut a = json!({"op": "set", "name": name, "kind": kind, "on": [event], "all_jobs": n.all && render, "args": [], "timeout": new.timeout, "retries": new.retries});
+        match kind {
+            "script" => a["path"] = json!(n.path),
+            "webhook" => a["url"] = json!(n.url.trim()),
+            "sound" => a["sound"] = json!(tones.get(n.sound)),
+            _ => {}
+        }
+        ask(s, ui, "hook", a)
+    }
+    if n != s.win.outside.new_hook {
+        s.win.outside.new_hook = n;
+        ui.relayout()
+    }
+}
+/// The lines of a script in which something is not seen, or changes how the rest is read: their numbers, with it written out. (The end of a line as Windows writes it is none.)
+fn hides(text: &str) -> Vec<(usize, String)> {
+    if !text.chars().any(pn_base::plain::hidden) {
+        return vec![];
+    }
+    const LINES: usize = 20;
+    let hidden = |l: &str| l.chars().position(pn_base::plain::hidden);
+    let mut v: Vec<(usize, String)> = text
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .enumerate()
+        .filter_map(|(i, l)| hidden(l).map(|at| (i + 1, pn_base::plain::shown(&l.chars().skip(at.saturating_sub(80)).take(400).collect::<String>()))))
+        .take(LINES + 1)
+        .collect();
+    if v.len() > LINES {
+        v[LINES].1 = "…".into()
+    }
+    v
 }
 fn scripts(ui: &mut Ui, s: &mut Session) {
     let t = ui.theme;
@@ -894,11 +1232,19 @@ fn scripts(ui: &mut Ui, s: &mut Session) {
     let mut text = std::mem::take(&mut s.win.outside.text);
     TextField::new(Caption::keyed("code", tr("script.code").text)).multiline(4.0, 16.0).placeholder("pounce.project_get()").show(ui, &mut text);
     s.win.outside.text = text;
+    // what is read here is what runs: what cannot be seen in it is said, before it is run
+    let hides = hides(&s.win.outside.text);
+    if !hides.is_empty() {
+        line(ui, "hides", tr("script.hides").text, t.warn);
+        for (n, l) in &hides {
+            line(ui, &format!("hides.{n}"), &format!("{n}: {l}"), t.text_1)
+        }
+    }
     let running = s.win.outside.running;
     ui.row(28.0, |ui| {
         ui.space(10.0);
         if running {
-            if Button::new(tr("script.stop")).show(ui).clicked {
+            if Button::new(tr("script.stop")).show(ui).clicked && !s.driven {
                 s.app.scripts.stop(None, &|_| true);
             }
             let (r, text) = (ui.alloc_fill(22.0), tr("script.running").text);
@@ -910,11 +1256,23 @@ fn scripts(ui: &mut Ui, s: &mut Session) {
             ask(s, ui, "script", a)
         }
     });
+    // whatever runs, whoever has begun it, is seen here until it is over, and is stopped here (what runs in the console alone is by its own Stop)
+    let (all, deaf) = (s.app.scripts.list(), s.app.scripts.go_on());
+    for (n, name) in all.iter().filter(|r| deaf.contains(r) || !(running && all.len() == 1)) {
+        let goes_on = deaf.iter().any(|d| d.0 == *n);
+        line(ui, &format!("goes_on.{n}"), &trf(if goes_on { "script.goes_on" } else { "script.runs" }, &[("name", &pn_base::plain::line(name))]), if goes_on { t.warn } else { t.text_2 });
+        ui.row(28.0, |ui| {
+            ui.space(10.0);
+            if Button::new(Caption::keyed(&format!("end.{n}"), tr("script.stop").text)).small().show(ui).clicked && !s.driven {
+                ask(s, ui, "script", json!({"op": "stop", "run": n}))
+            }
+        });
+    }
     let lines = s.win.outside.lines.lock().clone();
     let from = lines.len().saturating_sub(60);
     for (i, l) in lines[from..].iter().enumerate() {
         let c = if l.starts_with("! ") { t.err } else if l.starts_with("= ") { t.text_1 } else { t.text_2 };
-        line(ui, &format!("out.{i}"), l, c)
+        line(ui, &format!("out.{i}"), &pn_base::plain::shown(l), c)
     }
     let field = ui.alloc_fill(32.0);
     let enter = ui.input.peek_key().is_some_and(|k| k.key == Key::Enter);
@@ -923,7 +1281,7 @@ fn scripts(ui: &mut Ui, s: &mut Session) {
     s.win.outside.name = name;
     if f.ended && enter && !s.driven && !s.win.outside.name.trim().is_empty() && !s.win.outside.text.trim().is_empty() {
         let o = &s.win.outside;
-        let a = json!({"op": "save", "name": o.name.trim(), "lang": langs[o.lang].key, "code": o.text, "overwrite": true});
+        let a = json!({"op": "save", "name": o.name.trim(), "lang": langs[o.lang].key, "code": o.text});
         ask(s, ui, "script", a)
     }
     let list: Vec<Value> = s.win.outside.scripts["scripts"].as_array().cloned().unwrap_or_default();
@@ -958,10 +1316,26 @@ fn scripts(ui: &mut Ui, s: &mut Session) {
                 ask(s, ui, "script", json!({"op": "get", "name": name}))
             }
             let note = if seen { k["lang"].as_str().unwrap_or("").to_string() } else { format!("{} · {}", k["lang"].as_str().unwrap_or(""), tr("script.not").text) };
-            ui.draw.text_elided(b, &format!("{name} · {note}"), T11, if seen { t.text_1 } else { t.warn }, Align::Left, Elide::End);
+            ui.draw.text_elided(b, &format!("{} · {note}", pn_base::plain::line(&name)), T11, if seen { t.text_1 } else { t.warn }, Align::Left, Elide::End);
             ui.node(hit, "row", r, Role::Row, &name, |n| {
                 n.value(note.clone());
             });
+        });
+    }
+    // those that come with Pounce: a click puts one into the console
+    line(ui, "script.examples", tr("script.examples").text, t.text_2);
+    for (name, lang, _) in pn_commands::scripts::EXAMPLES {
+        let r = ui.alloc_fill(24.0);
+        let b = rect(r.x + 10.0, r.y, r.w - 16.0, r.h);
+        let hit = ui.make_id(("example", name));
+        let o = ui.interact(b, hit, Sense::CLICK);
+        if o.clicked {
+            ask(s, ui, "script", json!({"op": "get", "name": name}))
+        }
+        let note = langs.iter().find(|l| l.key == lang.id()).map_or("", |l| l.text);
+        ui.draw.text_elided(b, &format!("{name} · {note}"), T11, t.promote_if(t.text_2, o.hovered), Align::Left, Elide::End);
+        ui.node(hit, ("example", name), r, Role::Row, name, |n| {
+            n.value(note);
         });
     }
     ui.space(6.0);
@@ -970,6 +1344,18 @@ fn scripts(ui: &mut Ui, s: &mut Session) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_hides_in_a_script() {
+        assert!(hides("x = 1\r\nprint('调色 é')\t\r\n").is_empty());
+        assert_eq!(hides("a\nb = 1 # \u{202e}x\r\n"), [(2, "b = 1 # [U+202E]x".to_string())]);
+        // (a line of its own for Python, and for JavaScript)
+        assert_eq!(hides("# fine\rimport os"), [(1, "# fine[U+000D]import os".to_string())]);
+        assert_eq!(hides("// fine\u{2028}x()")[0].1, "// fine[U+2028]x()");
+        let long = format!("{}\u{200b}{}", "x".repeat(9000), "y".repeat(9000));
+        assert!(hides(&long)[0].1.contains("[U+200B]") && hides(&long)[0].1.len() < 600);
+        let many = hides(&"\u{200b}\n".repeat(90));
+        assert_eq!((many.len(), &*many[20].1), (21, "…"));
+    }
     /// The time code that the field took goes to the recording; what is still typed and was refused does not, nor anything while the field is empty.
     #[test]
     fn the_time_code_that_was_taken_goes_to_the_recording() {

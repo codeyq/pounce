@@ -5,18 +5,20 @@ use crate::hooks::{self, EVENTS, Hook, KINDS};
 
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "hook", title: "Hooks", zh: "触发动作", core: false, ro: false, destr: false, idem: false, ops: &["list", "set", "remove", "review", "test", "log"],
-            desc: "What this Mac does by itself around renders and with projects. Off until the person at this Mac has switched hooks on (Settings > Connections). op=list ; set(name, on, kind, all_jobs=false, timeout seconds (10), retries (0)): kind notify | sound(sound) | script(path, args: it gets the JSON of the event on its input, and POUNCE_EVENT, POUNCE_FILE (the file that the render writes or has written, of several the first one; job.files has all), POUNCE_JOB; POUNCE_SCRIPT is where it lies, what runs is a copy of what was reviewed) | webhook(url: with TLS, or of this Mac; the JSON is posted) ; on: render.before (the render waits for it, at most its time), render.after, render.failed, render.cancelled, project.opened, project.saved ; remove(name) ; review(name, hash): a person has read it and finds it good, as it is now, its script included; what an agent makes does nothing before that, and an agent cannot review ; test(name) runs it once with a job of nothing, by the person alone ; log what they did. A job names its hooks: render(op=add, settings={hooks: [\"notify\", \"upload\"]}); only those that the person has named for a job run (of an agent's job notify and sound alone); notify and sound are there by themselves; all_jobs=true is for every job. A hook that fails, or does not end in time, is logged and never holds up or fails a render. The JSON: {event, at, pounce, job: {id, name, path, files, state, project, frames, seconds, bytes, error, warnings}} or {.., project: {name, path}}.",
+        D { name: "hook", title: "Hooks", zh: "触发动作", core: false, ro: false, destr: false, idem: false, ops: &["list", "set", "remove", "review", "test", "stop", "log"],
+            desc: "What this Mac does by itself around renders and with projects. Off until the person at this Mac has switched hooks on (Settings > Connections). op=list ; set(name, on, kind, all_jobs=false, timeout seconds (10), retries (0)): kind notify | sound(sound) | script(path, args: it gets the JSON of the event on its input, and POUNCE_EVENT, POUNCE_FILE (the file that the render writes or has written, of several the first one; job.files has all), POUNCE_JOB; POUNCE_SCRIPT is where it lies, what runs is a copy of what was reviewed) | webhook(url: with TLS, or of this Mac; the JSON is posted) ; on: render.before (the render waits for it, at most its time), render.after, render.failed, render.cancelled, project.opened, project.saved ; remove(name) ; review(name, hash): a person has read it and finds it good, as it is now, its script included; what an agent makes does nothing before that, and an agent cannot review ; test(name) runs it once with a job of nothing, by the person alone ; stop(name?) asks what runs to end, by the person alone (as switching hooks off does) ; log what they did. A job names its hooks: render(op=add, settings={hooks: [\"notify\", \"upload\"]}); only those that the person has named for a job run (of an agent's job notify and sound alone), whatever it was made from: a draft, a preset, a copy or a project in which somebody else has named others is taken without them; notify and sound are there by themselves; all_jobs=true is for every job. A hook that fails, or does not end in time, is logged and never holds up or fails a render. The JSON: {event, at, pounce, job: {id, name, path, files, state, project, frames, seconds, bytes, error, warnings}} or {.., project: {name, path}}.",
             schema: || obj(json!({"name": st("Hook."), "on": json!({"type": "array", "items": {"type": "string", "enum": EVENTS}, "description": "Events."}), "kind": en(&KINDS, "What it does."), "all_jobs": boolean("Every job, also one that does not name it."), "path": st("Script."), "args": strs("Arguments of the script."), "url": st("Address of the web."), "sound": st("Sound of the system (Glass, Ping, ...)."), "timeout": num("Seconds that it has."), "retries": int("Further attempts when it fails."), "hash": st("review: of what was read (list).")})), run }.into(),
     ]
 }
-fn shown(h: &Hook) -> Value {
-    let mut o = serde_json::to_value(h).unwrap_or_default();
+/// `whole`: for the person. Agents are told where an address is, and not the rest of it, which is a key (one that has given it knows it, and one that changes a hook of the person
+/// is not told it by that).
+fn shown(h: &Hook, whole: bool) -> Value {
+    let mut o = told(h, whole);
     let held = h.held();
     let (hash, text) = h.read();
     if let Some(m) = o.as_object_mut() {
         m.shift_remove("reviewed");
-        m.insert("does".into(), json!(h.what()));
+        m.insert("does".into(), json!(if whole { h.what() } else { h.what_of_it() }));
         m.insert("hash".into(), json!(hash));
         m.insert("runs".into(), json!(held.is_none()));
         if let Some(w) = held {
@@ -27,6 +29,10 @@ fn shown(h: &Hook) -> Value {
         }
     }
     o
+}
+fn told(h: &Hook, whole: bool) -> Value {
+    let h = if whole { h.clone() } else { Hook { url: hooks::place(&h.url), ..h.clone() } };
+    serde_json::to_value(h).unwrap_or_default()
 }
 /// The person at this Mac, in the window or at the terminal, has read exactly this and finds it good.
 pub(super) fn reviewer(app: &App, c: &Ctx, token: &str) -> bool {
@@ -39,16 +45,22 @@ pub fn token(h: &Hook) -> String {
 fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let dry = app.rehearsing(a);
     let mut all = hooks::all()?;
+    let whole = crate::makers::own(&crate::doors::who(app, c));
     let find = |all: &[Hook]| -> Result<usize> {
         let n = a.need("name")?.trim();
         all.iter().position(|h| h.name == n).with_context(|| format!("there is no hook '{n}'. There are: {}", if all.is_empty() { "none".into() } else { all.iter().map(|h| h.name.as_str()).collect::<Vec<_>>().join(", ") }))
     };
     Ok(match a.op() {
-        "list" => json!({"on": app.doors.open(Door::Hooks), "hooks": all.iter().map(shown).collect::<Vec<_>>(), "events": EVENTS}),
+        "list" => json!({"on": app.doors.open(Door::Hooks), "hooks": all.iter().map(|h| shown(h, whole)).collect::<Vec<_>>(), "running": app.hooks.running(), "events": EVENTS}),
         "set" => {
             let name = a.need("name")?.trim().to_string();
             let old = all.iter().position(|h| h.name == name);
-            let mut h = old.map_or_else(|| Hook { name: name.clone(), ..Default::default() }, |i| all[i].clone());
+            let person = crate::doors::person(app, c);
+            let was = old.map(|i| all[i].clone());
+            let says = ["path", "url", "kind"].iter().any(|k| a.get(k).is_some());
+            // what the person makes is what they say here: one of that name that somebody else has made, and that they have not found good, has no part in it (its arguments, its time)
+            let read = |o: &Hook| crate::makers::own(&o.by) || !o.harmless() && o.held().is_none();
+            let mut h = was.clone().filter(|o| !(person && says) || read(o)).unwrap_or_else(|| Hook { name: name.clone(), ..Default::default() });
             if let Some(k) = a.str("kind") {
                 h.kind = k.into()
             }
@@ -82,18 +94,16 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             if h.kind == "script" {
                 ensure!(std::fs::metadata(&h.path).is_ok_and(|m| m.is_file()), "{} is no file", h.path)
             }
-            let person = crate::doors::person(app, c);
-            // what the person makes is what the person has read: not what somebody else has made and they change the time of
-            let was = old.map(|i| all[i].clone());
-            let says = was.as_ref().is_none_or(|o| crate::makers::own(&o.by) || o.held().is_none()) || ["path", "url", "kind"].iter().any(|k| a.get(k).is_some());
+            // (what the person has read: not what somebody else has made and they change the time of)
+            let says = says || was.as_ref().is_none_or(|o| crate::makers::own(&o.by) || o.held().is_none());
             let by = crate::doors::maker(app, c);
             h.by = if says { by } else { crate::doors::both(&h.by, &by) };
             if person && says {
                 h.reviewed = h.hash()
             }
-            let out = shown(&h);
+            let out = shown(&h, whole);
             if dry {
-                return Ok(json!({"dry_run": true, "done": false, "undoable": false, "would": format!("hook '{name}' is {}: it {}", if old.is_some() { "changed" } else { "made" }, h.what())}).into());
+                return Ok(json!({"dry_run": true, "done": false, "undoable": false, "would": format!("hook '{name}' is {}: it {}", if old.is_some() { "changed" } else { "made" }, if whole { h.what() } else { h.what_of_it() })}).into());
             }
             match old {
                 Some(i) => all[i] = h,
@@ -109,7 +119,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
             let h = all.remove(i);
             hooks::store(all)?;
-            json!({"removed": h.name, "back": h})
+            json!({"removed": h.name, "back": told(&h, whole)})
         }
         "review" => {
             let i = find(&all)?;
@@ -124,7 +134,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 return Ok(json!({"dry_run": true, "done": false, "undoable": false, "would": format!("hook '{}' is reviewed as it is now", h.name)}).into());
             }
             all[i].reviewed = h.hash();
-            let o = shown(&all[i]);
+            let o = shown(&all[i], true);
             hooks::store(all)?;
             json!({"hook": o})
         }
@@ -137,6 +147,10 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 return Ok(json!({"dry_run": true, "done": false, "undoable": false, "would": format!("hook '{}' {}", h.name, h.what())}).into());
             }
             serde_json::to_value(app.hook_test(&h))?
+        }
+        "stop" => {
+            crate::doors::ends(app, c, "this hook", "")?;
+            json!({"stopped": if dry { 0 } else { app.hooks.stop(a.str("name").map(str::trim)) }, "dry_run": dry})
         }
         _ => json!({"log": app.hooks.log().into_iter().rev().take(100).collect::<Vec<_>>()}),
     }

@@ -1,5 +1,6 @@
 //! The tab Repair of the Photo page (docs/design/photo-page.md, 4.3): what takes things away, and everything that was repaired, one row each, drawn in the photo.
 use crate::desk::cap;
+use crate::objects::Obj;
 use crate::photo_brush::{self, Tool};
 use crate::photo_parts;
 use crate::session::Session;
@@ -33,13 +34,13 @@ pub const STRINGS: &[Entry] = &[
     ("repair.n", "{n} repaired", "已修复 {n} 处"),
     ("repair.photo", "This photo", "只这张"),
     ("repair.set", "Every photo of the group", "整个分组"),
+    ("repair.no_photo", "The photo is not removed while repairing: no repair is chosen", "修复时不会移除照片：没有选中修复"),
 ];
 const HOW: [(&str, &str); 4] = [("remove", "repair.remove"), ("heal", "repair.heal"), ("clone", "repair.clone"), ("red_eye", "repair.red_eye")];
 
 #[derive(Default)]
 struct State {
     how: usize,
-    chosen: Option<u32>,
     /// The tab is open: what was repaired is drawn in the photo.
     open: f64,
     drag: Option<(u32, bool, Vec2)>,
@@ -64,6 +65,54 @@ fn lines(ui: &mut Ui, clip: u64, p: &Spot, aspect: f32) -> Lines {
 }
 fn id() -> Id {
     Id::new("photo.repair")
+}
+/// What a place that was repaired is called: its number and what was done there.
+pub(crate) fn name(c: &Clip, i: u32) -> String {
+    photo_repair::of(c).iter().find(|s| s.id == i).map_or(String::new(), |s| format!("{i}  {}", word(s)))
+}
+/// The one that is chosen in this photo.
+fn lit(s: &Session, c: &Clip) -> Option<u32> {
+    match s.sub.lead.as_ref().or_else(|| s.sub.iter().last()) {
+        Some(Obj::Spot(k, i)) if *k == c.id => Some(*i),
+        _ => None,
+    }
+}
+/// What was just repaired is chosen, as long as nobody chose something else meanwhile.
+pub(crate) fn made(ui: &mut Ui, s: &mut Session, v: &Value) {
+    let Some(c) = s.target_clip() else { return };
+    let own = v["repaired"].as_array().into_iter().flatten().find(|x| x["photo"] == json!(format!("clip:{}", c.id)));
+    let free = s.sub.is_empty() || photo_parts::is_whole(s) || s.sub.iter().all(|o| matches!(o, Obj::Spot(..) | Obj::Param(_)));
+    let now = ui.time();
+    if let Some([one]) = own.and_then(|x| x["spots"].as_array()).map(|v| &v[..])
+        && free
+        && ui.state::<State>(id()).open >= now
+        && let Some(i) = one.as_u64()
+    {
+        s.set_sub(Obj::Spot(c.id, i as u32));
+        ui.relayout()
+    }
+}
+/// Why ⌫ takes nothing away: somebody repairs, and no repair is chosen. The photo is not what they mean.
+pub(crate) fn keeps_the_photo(ui: &mut Ui, s: &Session) -> Option<&'static str> {
+    let on = s.page == crate::session::Page::Photo && photo_brush::armed(ui) == Some(Tool::Repair);
+    (on && !s.sub.iter().any(|o| matches!(o, Obj::Spot(..)))).then(|| tr("repair.no_photo").text)
+}
+/// ⌫ and D of a repair. (Everything else has no meaning for it.)
+pub(crate) fn verb(s: &mut Session, ui: &mut Ui, verb: &str, v: &[Obj]) -> bool {
+    let Some(Obj::Spot(k, i)) = v.first() else { return false };
+    let Some((c, p)) = s.clip_ref(*k).cloned().and_then(|c| photo_repair::of(&c).into_iter().find(|p| p.id == *i).map(|p| (c, p))) else { return false };
+    let more = match verb {
+        "object.remove" | "object.removeClose" => json!({"spot": i, "remove_it": true}),
+        "object.enable" => json!({"spot": i, "off": !p.off}),
+        _ => {
+            ui.set_hint(&format!("{}: {} {}", ui.cmds.label(verb), tr("reason.not_for").text, tr("repair.repair").text));
+            return true;
+        }
+    };
+    let mut a = call(s, &c, more);
+    a["label"] = json!(format!("{} · {}", ui.cmds.label(verb), word(&p)));
+    s.run(ui, "photo", a);
+    true
 }
 fn word(s: &Spot) -> String {
     let k = if s.dust { "repair.dust" } else { match s.how { How::Remove => "repair.remove", How::Heal => "repair.heal", How::Clone => "repair.clone", How::RedEye => "repair.red_eye" } };
@@ -127,7 +176,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &Clip, r: Rect) {
         let row = ui.alloc_fill(26.0);
         let text = if list.is_empty() { tr("repair.none").text.to_string() } else { trf("repair.n", &[("n", &list.len().to_string())]) };
         ui.draw.text_in(row, &text, T11, ui.theme.text_2, Align::Left);
-        let chosen = ui.state::<State>(id()).chosen;
+        let chosen = lit(s, c);
         for p in &list {
             let mut row = ui.alloc_fill(dim::CTL_S);
             let on = chosen == Some(p.id);
@@ -136,7 +185,8 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &Clip, r: Rect) {
             let key = format!("spot.{}", p.id);
             let text = format!("{}  {}", p.id, word(p));
             if crate::photo_desk::line(ui, &key, &text, on, row).clicked {
-                ui.state::<State>(id()).chosen = (!on).then_some(p.id)
+                s.set_sub(Obj::Spot(c.id, p.id));
+                ui.relayout()
             }
             if Button::new(Caption::keyed(&format!("{key}.on"), "")).icon(if p.off { "eye_off" } else { "eye" }).small().ghost().at(eye).show(ui).clicked {
                 let a = call(s, c, json!({"spot": p.id, "off": !p.off, "label": word(p)}));
@@ -189,7 +239,7 @@ pub fn in_photo(ui: &mut Ui, s: &mut Session, pic: &Pic) {
     let map = pic.map();
     let screen = |p: [f32; 2]| { let a = apply(&frame, p.map(f64::from)); map.to_screen(vec2(a[0] as f32 * pic.size.x, a[1] as f32 * pic.size.y)) };
     let high = { let (a, b) = (screen([0.5, 0.0]), screen([0.5, 1.0])); (b.x - a.x).hypot(b.y - a.y) };
-    let chosen = ui.state::<State>(id()).chosen;
+    let chosen = lit(s, &c);
     let area = pic.visible();
     let busy = photo_brush::armed(ui).is_some();
     let ring = |c: Vec2, r: f32| -> Vec<Vec2> { (0..40).map(|i| (i as f32 / 40.0 * std::f32::consts::TAU).sin_cos()).map(|(y, x)| vec2(c.x + x * r, c.y + y * r)).collect() };
@@ -240,12 +290,12 @@ pub fn in_photo(ui: &mut Ui, s: &mut Session, pic: &Pic) {
         for (source, at) in parts {
             let hit = rect(at.x - r, at.y - r, r * 2.0, r * 2.0).intersect(&area);
             let o = ui.interact(hit, Id::new(format!("photo.spot.{}.{source}", p.id)), Sense::CLICK | Sense::DRAG).cursor(ui, Cursor::Grab);
-            if o.clicked {
-                ui.state::<State>(id()).chosen = Some(p.id)
+            if o.pressed && chosen != Some(p.id) {
+                s.set_sub(Obj::Spot(c.id, p.id));
+                ui.relayout()
             }
             if o.held && o.delta != vec2(0.0, 0.0) {
                 let st = ui.state::<State>(id());
-                st.chosen = Some(p.id);
                 let was = st.drag.filter(|d| (d.0, d.1) == (p.id, source)).map_or(vec2(0.0, 0.0), |d| d.2);
                 st.drag = Some((p.id, source, was + o.delta));
                 ui.repaint();

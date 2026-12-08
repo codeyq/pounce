@@ -49,7 +49,7 @@ A preset is a start: every setting can be changed. Save as render preset keeps y
 
 Not written: VC-3 as RGB, of 12 bits or interlaced. Frames are never sent to a service.
 
-**Rate.** Set a bit rate, or 0 and a quality. Rate control is variable or constant. Known: H.264 with a constant rate does not reach the rate in very flat pictures, because MP4 allows no filling, and at a very low rate may go over it; the job says so. Two passes are of H.264 and H.265, and need an average bit rate and no alpha; where the encoder of a Mac refuses them, the job says why. AV1 and VP9 take many times as long as H.264 and H.265. Several encoders at once and two passes are off unless you ask for them; several encoders were tried on a Mac with one only.
+**Rate.** Set a bit rate, or 0 and a quality. Rate control is variable or constant; with a constant rate, Highest quality has no effect. Known: H.264 with a constant rate does not reach the rate in very flat pictures, because MP4 allows no filling, and at a very low rate may go over it; the job says so. Two passes are of H.264 and H.265, and need an average bit rate and no alpha; where the encoder of a Mac refuses them, the job says why. AV1 and VP9 take many times as long as H.264 and H.265. Several encoders at once and two passes are off unless you ask for them; several encoders were tried on a Mac with one only.
 
 **Copy what is untouched.** With this setting (Advanced) pictures that nothing has changed are copied from recordings of the same codec, size, rate and colours as they are, and only the rest is encoded: single pictures of ProRes and all-intra files, whole groups of pictures of H.264 and H.265. It works with MOV and MP4 of H.264, H.265 and ProRes; groups that need the one before them are copied behind it. A recording that was cut and goes on behind the cut is one; what is burned in is encoded with its group alone. Sound is always encoded. The job says how many were copied and why others were not.
 
@@ -164,11 +164,11 @@ pounce call deliver '{"op":"credentials","path":"film.mp4"}'
 
 ## A platform
 
-Select a finished job and choose **Upload to a platform…**: title, text with chapters, and the movie are in hand to copy. Open takes you to the page of YouTube, Bilibili, Vimeo or TikTok, where you sign in and choose the movie. Pounce sends nothing.
+Select a finished job and choose **Upload to a platform…**: title, text with chapters, and the movie are in hand to copy. Open takes you to the page of YouTube, Bilibili, Vimeo, TikTok, Frame.io or Dropbox Replay, where you sign in and choose the movie. Pounce sends nothing.
 
 ## Comments of others
 
-`review` with `sync` keeps comments, answers and what is settled in step with people who see a shared folder, and puts the newest version there. Hosted review services are not connected.
+`review` with `sync` keeps comments, answers and what is settled in step with people who see a shared folder, and puts the newest version there. `review` with `import` reads the list of comments (CSV) that Frame.io, Dropbox Replay and Vimeo let you download.
 
 ```sh
 pounce call review '{"op":"sync","folder":"/Volumes/Film/Review","movie":["cut 3.mp4"]}' -p film.pounce
@@ -276,8 +276,9 @@ Shot folder for VFX (menu File, Save, or menu of the timeline, Check and deliver
 
 ## Archive, packages, backups
 
-- **Archive project** (menu File): a folder with the project and its media that opens as it is. With handles only the used parts of movies are kept.
+- **Archive project** (menu File): a folder with the project and all the files that it and its snapshots use: media with every file of a recording, proxies, LUTs, stills, pictures, sounds, models and tables, and what was analysed for masks and stabilization. Every copy is compared with its original, and the folder opens as it is. What is not in it (a file that is missing, fonts, plug-ins) is named. By command, with `handles`, only the used parts of movies are kept.
 - A **package** (`.pouncepkg`) is the same as one file, with or without media or with proxies, for passing on. It leaves out what says something about you and your Mac.
+- A project can come from somebody else and name any file of your Mac. So a file that has changed since the project had it, or that the project or an imported timeline only names, stays behind. **Archive project** names such files and asks; **Files that stay behind** (menu File) does so at any time. Only you can let them go along.
 - Both hold checksums; `verify` says what is damaged and `restore` brings everything back that is intact.
 
 ```sh

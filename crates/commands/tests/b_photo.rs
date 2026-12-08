@@ -43,8 +43,6 @@ impl Desk {
         let mut a = json!({"op": "export", "folder": d, "format": "png", "space": "srgb", "metadata": "none"});
         a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         let o = self.f.call("photo", a);
-        // (it is a job of the render queue: it is taken out again, so that the project and its history are as they were)
-        self.f.undo();
         (pn_media::load_image(Path::new(o["photos"][0]["path"].as_str().unwrap())).unwrap(), o)
     }
 }

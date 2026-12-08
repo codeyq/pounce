@@ -196,7 +196,6 @@ fn map_feed(f: &mut crate::Feed, up: Up) {
         up(&mut s.bus);
     }
 }
-/// Shows every id of a project to `up`: the one list of the places where ids stand (`every_id_moves` looks for forgotten ones).
 /// The tracks that a strip listens to, which are named by their ids.
 fn map_duck(p: &mut ParamSet, up: Up) {
     for (k, _) in crate::duck::LISTENS {
@@ -206,16 +205,42 @@ fn map_duck(p: &mut ParamSet, up: Up) {
         }
     }
 }
+/// What an item of the pool names: the clip that it was rendered from, sound that was recorded with it, mattes, the right eye.
+fn map_item(m: &mut MediaItem, up: Up) {
+    m.original.iter_mut().chain(&mut m.photo).for_each(|c| map_clip(c, up));
+    m.synced.iter_mut().for_each(|s| up(&mut s.media));
+    m.mattes.iter_mut().for_each(|s| up(&mut s.media));
+    m.decode.right_eye.iter_mut().for_each(|r| up(&mut r.media));
+}
+/// Media that something of the film names besides its pool, and what those name themselves: found by the one list of the places where ids stand.
+pub fn named_media(p: &Project) -> std::collections::BTreeSet<Id> {
+    let found = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let see = |id: &mut Id| {
+        if p.media.contains_key(id) {
+            found.borrow_mut().insert(*id);
+        }
+    };
+    map_ids(&mut Project { media: Default::default(), ..p.clone() }, &see);
+    let mut asked = std::collections::BTreeSet::new();
+    loop {
+        let next: Vec<Id> = found.borrow().difference(&asked).copied().collect();
+        if next.is_empty() {
+            return found.into_inner();
+        }
+        for id in next {
+            asked.insert(id);
+            map_item(&mut MediaItem::clone(&p.media[&id]), &see)
+        }
+    }
+}
+/// Shows every id of a project to `up`: the one list of the places where ids stand (`every_id_moves` looks for forgotten ones).
 pub(crate) fn map_ids(p: &mut Project, up: Up) {
     let fresh = p.up_to_date();
     for mut m in std::mem::take(&mut p.media).into_inner().into_values() {
         changed(&mut m, |m| {
             up(&mut m.id);
             up(&mut m.bin);
-            m.original.iter_mut().chain(&mut m.photo).for_each(|c| map_clip(c, up));
-            m.synced.iter_mut().for_each(|s| up(&mut s.media));
-            m.mattes.iter_mut().for_each(|s| up(&mut s.media));
-            m.decode.right_eye.iter_mut().for_each(|r| up(&mut r.media));
+            map_item(m, up)
         });
         p.media.insert(m.id, m);
     }
@@ -272,12 +297,7 @@ pub fn redirect_media(p: &mut Project, to: &BTreeMap<Id, Id>) {
         }
     };
     for m in p.media.values_mut() {
-        changed(m, |m| {
-            m.original.iter_mut().chain(&mut m.photo).for_each(|c| map_clip(c, &up));
-            m.synced.iter_mut().for_each(|s| up(&mut s.media));
-            m.mattes.iter_mut().for_each(|s| up(&mut s.media));
-            m.decode.right_eye.iter_mut().for_each(|r| up(&mut r.media));
-        });
+        changed(m, |m| map_item(m, &up));
     }
     for s in p.sequences.values_mut() {
         changed(s, |s| s.tracks_mut().for_each(|t| changed(t, |t| t.clips.iter_mut().for_each(|c| map_clip(c, &up)))));

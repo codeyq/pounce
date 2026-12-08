@@ -51,7 +51,14 @@ fn delete(app: &App, a: &Args) -> Result<Out> {
     let close = a.bool("close").unwrap_or(true);
     let (took, info) = app.mutate(a, "Delete words", |p| timeline::take_out(p, seq.id, &what, close))?;
     let said: String = timeline::runs(&w, &v).into_iter().map(|r| timeline::text(&w[r])).collect::<Vec<_>>().join(" … ");
-    Ok(with(with(info, taken(&seq, &took)), json!({"words": v.len(), "text": said.chars().take(300).collect::<String>()})).into())
+    Ok(with(with(with(info, taken(&seq, &took)), json!({"words": v.len(), "text": said.chars().take(300).collect::<String>()})), guessed(&w, &v)).into())
+}
+/// What is said of cuts that may go through a word.
+fn guessed(w: &[Said], chosen: &[usize]) -> Value {
+    match timeline::guessed(w, chosen) {
+        0 => json!({}),
+        n => json!({"estimated_cuts": n, "say": format!("{n} of these cuts lie between words whose times are estimated, and may go through one: have the person listen, or take whole sentences")}),
+    }
 }
 fn shift(app: &App, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;
@@ -117,7 +124,8 @@ fn shift(app: &App, a: &Args) -> Result<Out> {
         // a pause in front of the part comes along
         ed::paste_clips(p, seq.id, &load, to + (first - x), ed::PlaceMode::Insert, 0)
     })?;
-    Ok(with(info, json!({"clips": clips.into_iter().map(cid).collect::<Vec<_>>(), "text": timeline::text(&w[r.clone()]).chars().take(300).collect::<String>()})).into())
+    let all: Vec<usize> = r.clone().collect();
+    Ok(with(with(info, json!({"clips": clips.into_iter().map(cid).collect::<Vec<_>>(), "text": timeline::text(&w[r.clone()]).chars().take(300).collect::<String>()})), guessed(&w, &all)).into())
 }
 /// Source range of a span: words, or seconds.
 fn source(p: &Project, m: &Arc<MediaItem>, v: &Value, stream: Option<u32>, handle: Time) -> Result<(Time, Time)> {
@@ -237,7 +245,11 @@ fn fillers(app: &App, a: &Args) -> Result<Out> {
     };
     let what: Vec<(Time, Time, Vec<Id>, String)> =
         timeline::parts(&seq, &w, &chosen).into_iter().map(|(x, y, t)| (x, y, t, said(x, y))).collect();
-    carry_out(app, a, &seq, "Remove fillers", &what, list)
+    let mut o = carry_out(app, a, &seq, "Remove fillers", &what, list)?;
+    if a.str("action") != Some("mark") {
+        o.json = with(o.json, guessed(&w, &chosen))
+    }
+    Ok(o)
 }
 fn pauses(app: &App, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;

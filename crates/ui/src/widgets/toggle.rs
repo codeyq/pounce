@@ -85,12 +85,22 @@ impl<'a> Toggle<'a> {
 pub struct Checkbox<'a> {
     cap: Caption<'a>,
     mixed: bool,
+    wide: Option<f32>,
     a: Attr<'a>,
 }
 crate::attrs!(Checkbox);
 impl<'a> Checkbox<'a> {
     pub fn new(cap: impl Into<Caption<'a>>) -> Self {
-        Checkbox { cap: cap.into(), mixed: false, a: Attr::default() }
+        Checkbox { cap: cap.into(), mixed: false, wide: None, a: Attr::default() }
+    }
+    /// No wider than this: its words go over as many lines as they need.
+    pub fn wrap(mut self, width: f32) -> Self {
+        self.wide = Some(width);
+        self
+    }
+    /// How high it is then.
+    pub fn height(ui: &mut Ui, text: &str, width: f32) -> f32 {
+        (ui.draw.text.wrap(text, T11, width - 20.0).height + 6.0).max(dim::CTL)
     }
     pub fn mixed(mut self, on: bool) -> Self {
         self.mixed = on;
@@ -98,14 +108,16 @@ impl<'a> Checkbox<'a> {
     }
     pub fn show(self, ui: &mut Ui, on: &mut bool) -> Response {
         let t = ui.theme;
-        let tw = ui.draw.text.width(self.cap.text, T11).ceil();
-        let (r, id) = ui.begin_ctl(&self.a, self.cap.key, 20.0 + tw, dim::CTL);
+        let tw = self.wide.map_or_else(|| ui.draw.text.width(self.cap.text, T11).ceil(), |w| w - 20.0);
+        let h = self.wide.map_or(dim::CTL, |w| Checkbox::height(ui, self.cap.text, w));
+        let (r, id) = ui.begin_ctl(&self.a, self.cap.key, 20.0 + tw, h);
         let mut o = ui.interact(r, id, Sense::BUTTON);
         if o.clicked {
             *on = self.mixed || !*on;
             o.edit();
         }
-        let b = rect(r.x, (r.cy() - 7.0).round(), 14.0, 14.0);
+        // (beside its first line)
+        let b = rect(r.x, (if h > dim::CTL { r.y + dim::CTL / 2.0 } else { r.cy() } - 7.0).round(), 14.0, 14.0);
         let lit = *on && !self.mixed;
         mark_box(ui, b, R2, &o, lit || self.mixed);
         let ink = if o.unavailable {
@@ -120,13 +132,12 @@ impl<'a> Checkbox<'a> {
         } else if self.mixed {
             ui.draw.rect(rect(b.x + 3.0, b.y + 6.0, 8.0, 2.0), if o.unavailable { t.text_4 } else { t.text_1 });
         }
-        ui.draw.text_in(
-            rect(b.r() + 6.0, r.y, r.r() - b.r() - 6.0, r.h),
-            self.cap.text,
-            T11,
-            if o.unavailable { t.text_4 } else { t.text_1 },
-            Align::Left,
-        );
+        let (at, words) = (rect(b.r() + 6.0, r.y, r.r() - b.r() - 6.0, r.h), if o.unavailable { t.text_4 } else { t.text_1 });
+        if h > dim::CTL {
+            ui.draw.text_wrapped(rect(at.x, at.y + 3.0, at.w, at.h - 6.0), self.cap.text, T11, words, Align::Left, usize::MAX);
+        } else {
+            ui.draw.text_in(at, self.cap.text, T11, words, Align::Left);
+        }
         let mixed = self.mixed;
         ui.end_ctl(&self.a, &o, self.cap.key, self.cap.text, Role::Checkbox, false, |n| {
             n.flag(Flags::CHECKED, lit).flag(Flags::MIXED, mixed);

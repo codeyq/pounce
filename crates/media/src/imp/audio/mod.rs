@@ -1,5 +1,6 @@
 //! Audio assets: background conform of one stream to f32 at the requested rate, cached on disk, readable while it grows.
 mod decode;
+pub mod dv;
 pub use decode::opus_head;
 mod resample;
 mod store;

@@ -58,12 +58,12 @@ fn aside(p: &Path) -> Option<&'static str> {
         return Some("a folder of the system");
     }
     // folders that are one document or program for people, with pictures and sounds of their own in them
-    const PACKAGES: [&str; 34] = [
-        "app", "appex", "bundle", "framework", "plugin", "kext", "component", "vst", "vst3", "aaxplugin", "pkg", "mpkg", "saver", "prefpane", "photoslibrary", "photolibrary", "migratedphotolibrary", "aplibrary", "imovielibrary", "imovieproject", "rcproject",
-        "fcpbundle", "theater", "tvlibrary", "musiclibrary", "lrdata", "lrlibrary", "cocatalog", "logicx", "band", "dvdmedia", "sparsebundle", "backupbundle", "rtfd",
+    const PACKAGES: [&str; 29] = [
+        "app", "appex", "bundle", "framework", "plugin", "kext", "component", "vst", "vst3", "aaxplugin", "pkg", "mpkg", "saver", "prefpane", "photoslibrary", "photolibrary", "migratedphotolibrary", "aplibrary",
+        "theater", "tvlibrary", "musiclibrary", "lrdata", "lrlibrary", "cocatalog", "band", "dvdmedia", "sparsebundle", "backupbundle", "rtfd",
     ];
     let ext = file_ext(&name);
-    if PACKAGES.contains(&ext.as_str()) && name.len() > ext.len() + 1 {
+    if (PACKAGES.contains(&ext.as_str()) || crate::natives::FOLDERS.contains(&ext.as_str())) && name.len() > ext.len() + 1 {
         return Some("a package of an application");
     }
     // small pictures that cameras make of their recordings
@@ -267,11 +267,19 @@ pub fn import_watched(doc: &Document, paths: &[String], bin: Id, roots: &[PathBu
 }
 /// `import_watched` that says what numbered pictures are.
 pub fn import_numbers(doc: &Document, paths: &[String], bin: Id, roots: &[PathBuf], label: &str, how: crate::lapse::Numbers, w: &Watch) -> Result<ImportReport> {
-    let (files, missed, skipped) = names(paths, w.cancelled);
+    // a folder that is the project of another program is one document: what to export there is said, and nothing of its insides comes
+    let (others, paths): (Vec<String>, Vec<String>) = paths.iter().cloned().partition(|p| crate::natives::folder(&abs_path(p)));
+    let others: Vec<(String, String)> = others.iter().map(|p| abs_path(p)).filter_map(|p| Some((p.to_string_lossy().into_owned(), way_round(&p)?))).collect();
+    ensure!(others.is_empty() || !paths.is_empty(), "could not import: {}", others.iter().map(|f| format!("{}: {}", f.0, f.1)).collect::<Vec<_>>().join("; "));
+    let (files, mut missed, skipped) = names(&paths, w.cancelled);
+    missed.extend(others);
     let files: Vec<PathBuf> = files.into_iter().map(|f| f.0).collect();
     ensure!(!(w.cancelled)(), "cancelled; nothing was imported");
     if files.is_empty() {
-        let why = missed.iter().map(|m| format!("{}: {}", m.0, m.1)).chain(skipped.iter().map(|m| format!("{}: {}, which is left out of folders", m.0, m.1))).collect::<Vec<_>>().join("; ");
+        let why = missed.iter().map(|m| format!("{}: {}", m.0, m.1)).chain(skipped.iter().map(|m| match way_round(Path::new(&m.0)).filter(|_| crate::natives::folder(Path::new(&m.0))) {
+            Some(way) => format!("{}: {way}", m.0),
+            None => format!("{}: {}, which is left out of folders", m.0, m.1),
+        })).collect::<Vec<_>>().join("; ");
         bail!("nothing to import in {}{}", paths.join(", "), if why.is_empty() { String::new() } else { format!(" ({why})") });
     }
     let mut rep = ImportReport { failed: missed, skipped, ..Default::default() };
@@ -355,7 +363,7 @@ pub fn import_numbers(doc: &Document, paths: &[String], bin: Id, roots: &[PathBu
         for (f, asked, r) in results {
             match r {
                 Ok(m) => items.push((f, asked, MediaItem { bin, ..m })),
-                Err(e) => rep.failed.push((f.to_string_lossy().into_owned(), crate::natives::instead(&f).filter(|_| f.is_file()).unwrap_or_else(|| format!("{e:#}")))),
+                Err(e) => rep.failed.push((f.to_string_lossy().into_owned(), crate::natives::instead(&f).filter(|_| f.is_file() || crate::natives::folder(&f)).unwrap_or_else(|| format!("{e:#}")))),
             }
         }
         if items.is_empty() {
@@ -655,10 +663,11 @@ mod tests {
             let of = r.skipped.iter().find(|x| d.join(f).starts_with(&x.0)).unwrap_or_else(|| panic!("{f} is not named"));
             assert_eq!(of.1, what, "{f}");
         }
-        // named itself: read; a folder with nothing else says why there is nothing
+        // named itself: read, unless it is the project of another program; a folder with nothing else says why there is nothing
         let doc = Document::new(Project::default());
-        let r = import(&doc, &[s(&d.join("Cut.fcpbundle")), s(&d.join("$RECYCLE.BIN"))], 0, false).unwrap();
-        assert_eq!((r.imported.len(), r.skipped.len()), (2, 0));
+        let r = import(&doc, &[s(&d.join("Pictures/Photos Library.photoslibrary")), s(&d.join("$RECYCLE.BIN")), s(&d.join("Cut.fcpbundle"))], 0, false).unwrap();
+        assert_eq!((r.imported.len(), r.skipped.len(), r.failed.len()), (2, 0, 1));
+        assert!(r.failed[0].0.ends_with("Cut.fcpbundle") && r.failed[0].1.contains("only Final Cut Pro reads"), "{:?}", r.failed);
         let e = import(&Document::new(Project::default()), &[s(&d.join("Tools"))], 0, false).unwrap_err().to_string();
         assert!(e.contains("Player.app") && e.contains("a package of an application"), "{e}");
     }

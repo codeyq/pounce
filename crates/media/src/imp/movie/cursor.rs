@@ -1,6 +1,6 @@
 //! Decode cursors: a VideoToolbox session and the position it has reached.
 use super::super::cf::FormatDesc;
-use super::super::{image, jpegs};
+use super::super::{image, jpegs, mpeg2};
 use super::super::nal::{self, Codec};
 use super::super::vt::{Data, Decoder, SampleBuf};
 use super::*;
@@ -277,6 +277,10 @@ impl Inner {
             }
             match &*self.t.runs[r].codec {
                 "mjpeg" => match jpegs::whole(data.bytes()) {
+                    std::borrow::Cow::Owned(d) => Data::from_vec(d),
+                    _ => data,
+                },
+                "mpeg2" => match mpeg2::fields(data.bytes(), self.t.desc.chroma) {
                     std::borrow::Cow::Owned(d) => Data::from_vec(d),
                     _ => data,
                 },

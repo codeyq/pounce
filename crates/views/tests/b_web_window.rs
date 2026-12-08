@@ -177,7 +177,7 @@ fn a_panel_of_others_runs_in_the_window_sandboxed() {
     call(&app, "timeline", json!({"op": "create", "name": "t", "rate": "25", "size": [320, 180]}));
 
     // ---- held back: offered nowhere
-    assert!(doors::held(Door::Scripts), "the test begins where this version holds scripts back");
+    assert!(doors::held(Door::Panels), "the test begins where this version holds panels back");
     let mut r = Rig::new(app.clone());
     for id in ["panel.extensions", "extensions.install"] {
         assert!(r.h.ui.cmds.get(id).is_some_and(|d| d.hidden), "{id} is in the palette");
@@ -193,7 +193,7 @@ fn a_panel_of_others_runs_in_the_window_sandboxed() {
 
     // ---- scripts there and on
     doors::with_all();
-    app.doors.set(&[Door::Scripts]);
+    app.doors.set(&[Door::Panels]);
     helper();
     let mut r = Rig::new(app.clone());
     assert!(!r.h.ui.cmds.get("panel.extensions").unwrap().hidden);
@@ -204,6 +204,8 @@ fn a_panel_of_others_runs_in_the_window_sandboxed() {
     // the person installs the sample in the window
     r.h.platform().open_answers.push_back(vec![Path::new(ROOT).join("assets/panels/markers")]);
     r.press_cmd("extensions.install");
+    r.until("what it may do is asked about", |r| r.h.tree().nodes.iter().any(|n| n.label == "Install the panel Markers?"));
+    r.run("click extension/Install");
     r.until("the sample is installed", |_| call(&app, "script", json!({"op": "panels"}))["panels"][0]["name"] == "Markers");
     // its page, drawn by the helper, inside the panel (its background is #1f1f1f, the panel's #1e1e1e)
     r.until("the page's picture in the panel", |r| {
@@ -237,6 +239,8 @@ fn a_panel_of_others_runs_in_the_window_sandboxed() {
     // ---- keys: what is typed while the page has them is the page's
     r.h.platform().open_answers.push_back(vec![typing_panel(d)]);
     r.press_cmd("extensions.install");
+    r.until("the question about Typing", |r| r.h.tree().nodes.iter().any(|n| n.label == "Install the panel Typing?"));
+    r.run("click extension/Install");
     r.until("the page of Typing", |r| r.page().is_some() && r.h.tree().nodes.iter().any(|n| n.path.ends_with("extensions/page") && n.label == "Typing") && r.colour([0x1f, 0x1f, 0x1f]).0 > 1000);
     let page = r.page().unwrap();
     // (away from the marker of the panel: M there would name it, not add one)
@@ -255,7 +259,7 @@ fn a_panel_of_others_runs_in_the_window_sandboxed() {
 
     // ---- scripts off on this Mac: the panel says so, with the place to switch them on, and the pages go
     app.doors.set(&[]);
-    r.until("scripts are off, in the panel", |r| r.said("Scripts are off on this Mac"));
+    r.until("scripts are off, in the panel", |r| r.said("Extensions are off on this Mac"));
     assert!(r.h.tree().nodes.iter().any(|n| n.command == "connections.show" && n.path.contains("extensions")), "{}", r.h.dump());
     let t = Instant::now();
     while !pn_commands::panels::open_ones(&app).is_empty() {
@@ -265,7 +269,7 @@ fn a_panel_of_others_runs_in_the_window_sandboxed() {
     drop(r);
 
     // ---- a display of two pixels a point: the page is drawn at them, a pixel of the page is one of the display (not a square of four)
-    app.doors.set(&[Door::Scripts]);
+    app.doors.set(&[Door::Panels]);
     let mut r = Rig::at(app.clone(), 1728.0, 1117.0, 2.0);
     r.run("command panel.extensions");
     r.until("the page of Markers", |r| r.h.tree().nodes.iter().any(|n| n.path.ends_with("extensions/page") && n.label == "Markers"));

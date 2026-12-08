@@ -660,6 +660,8 @@ pub use imp::patch;
 /// Pictures of a recording as they are coded.
 pub use imp::{Copyable, Packet};
 pub use imp::same_language;
+/// What macOS makes of the pictures of a movie: projection, eyes, lenses.
+pub use imp::immersive::read_by_system;
 /// Subtitles of one language: times from the beginning of the movie.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextTrack {
@@ -948,6 +950,8 @@ pub mod adapters;
 mod imp;
 pub mod ofx;
 pub mod pressure;
+pub mod video_out;
+pub mod allowed;
 pub mod web;
 /// Sound that is being conformed in the background, and how far it is (0..1).
 pub fn conforming() -> Vec<(std::path::PathBuf, f32)> {
@@ -1022,6 +1026,8 @@ pub fn mark_growing(path: &Path, i: &mut MediaInfo) {
 pub fn still(path: &Path, info: &MediaInfo) -> bool {
     imp::ident::still(path, info)
 }
+/// A key of `MediaInfo::meta`: why the pictures of a file are not shown exactly as they were recorded ("dual prime": `imp/mpeg2.rs`).
+pub const NOT_EXACT: &str = "video.not_exact";
 /// Probe any supported file (movies through pn-demux, stills, image sequences "shot.%04d.exr" / first frame, audio files), with AVFoundation as fallback for exotic containers.
 pub fn probe(path: &Path) -> Result<MediaInfo> {
     imp::probe_as(path, &Decode::default())
@@ -1067,6 +1073,10 @@ pub fn cues(path: &Path, stream: u32) -> Result<Vec<(Time, Time, String)>> {
 /// "segments", "sound_files").
 pub fn others(path: &Path) -> Vec<std::path::PathBuf> {
     pn_demux::spans::spans(path).files().into_iter().filter(|p| p != path).collect()
+}
+/// Pictures that an animation (Lottie) shows and that lie beside its file: they are read with it. And those that are not there, as it calls them.
+pub fn pictures_beside(path: &Path) -> (Vec<std::path::PathBuf>, Vec<String>) {
+    imp::pictures_beside(path)
 }
 /// Numbered pictures: the runs among files, and the first picture of the run that one belongs to.
 pub use imp::{run_of, runs};
@@ -1160,6 +1170,10 @@ pub fn unheard_of(codec: &str) -> Option<String> {
         _ => return None,
     };
     Some(format!("sound in {name}, for which there is no decoder: make WAV or FLAC of it, of all its channels, where there is one, and import that file"))
+}
+/// Why the pictures of a file are not shown exactly as they were recorded, and what helps. None: they are.
+pub fn not_exact(i: &MediaInfo) -> Option<&'static str> {
+    i.meta.contains_key(NOT_EXACT).then_some("MPEG-2 in fields that macOS does not read exactly (dual prime): small squares of its pictures may look a little different. Where that counts, make ProRes of it with another program, and import that file")
 }
 /// Can this Mac develop RAW photographs of a camera ("NIKON Z f", "ILCE-7RM5")?
 pub fn develops(model: &str) -> bool {
@@ -1329,11 +1343,13 @@ pub struct Said {
 pub fn encode_said(img: Image, f: ImageFormat, quality: f32, said: Option<&Said>, gain: Option<&Gain>) -> Result<Vec<u8>> {
     imp::encode_said(img, f, quality, said, gain)
 }
-pub use imp::{Gain, Rows};
+pub use imp::{Bytes, Gain, Rows};
 /// A picture as AVIF, ten bits deep, by an encoder of the processor. Its space is one that a file can name (sRGB, Display P3, PQ, HLG).
 pub fn encode_avif(img: &Image, quality: f32) -> Result<Vec<u8>> {
     imp::encode_avif(img, quality)
 }
+/// What develops camera RAW keeps less memory for the next photo: a program says so before it does anything else.
+pub use imp::sparing;
 /// Engines of camera RAW that were kept for the same photo to be developed once more go.
 pub fn forget_engines() {
     imp::forget_engines()
@@ -1722,12 +1738,19 @@ pub mod live {
     pub use crate::imp::live::{Vp9, frame_of};
 }
 /// Recording the screen, windows and cameras (hw-screen-capture): what is there, whether macOS lets it be recorded, and its pictures as they come.
+pub mod card;
+/// Cameras on a cable (photo-tether).
+pub mod still_camera {
+    pub use crate::imp::still_camera::{StillCamera, find, stop_looking};
+}
 pub mod capture {
     pub use crate::imp::eye::{RATES, Stream, ask_for_camera, ask_for_screen, camera, camera_as, camera_permission, cameras, displays, may_see_screen, screen, windows};
     /// One picture, and the host time (ns) at which it was there.
     #[derive(Clone)]
     pub struct Picture {
         pub host: u64,
+        /// The frame of its time code, where it has one (capture cards).
+        pub timecode: Option<i64>,
         /// 4:2:0 of 8 bits, video range.
         pub pixels: crate::PixelBuffer,
     }

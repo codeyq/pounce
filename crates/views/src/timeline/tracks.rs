@@ -164,6 +164,10 @@ impl TrackViews {
     pub fn set_height(&mut self, ui: &mut Ui, t: &Track, h: f32) {
         self.put(ui, t, |v| v.height = Some(h.clamp(H_MIN, H_MAX).round()));
     }
+    /// As high as it comes.
+    pub fn own_height(&mut self, ui: &mut Ui, t: &Track) {
+        self.put(ui, t, |v| v.height = None);
+    }
     pub fn reset(&mut self, ui: &mut Ui, t: &Track) {
         self.put(ui, t, |v| *v = View { model: t.height, ..Default::default() });
     }

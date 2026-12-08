@@ -20,6 +20,55 @@ pub struct Nav {
     limits: Option<Limits>,
     /// Where the thumb of a scrollbar is held.
     grab: Option<f32>,
+    /// What is dragged, at the edges.
+    reach: Option<Reach>,
+}
+/// **What is dragged scrolls only where it is meant to** (G-39): it has gone towards that edge since it was taken hold of. Tracks scroll a moment after that, and never while the pointer is over the
+/// track that the clip lies on: a clip that is dragged along its own track stays there, wherever it was taken hold of.
+#[derive(Copy, Clone, Debug)]
+pub(super) struct Reach {
+    /// As far up and to the left, and as far down and to the right, as it has been.
+    least: Vec2,
+    most: Vec2,
+    /// So long at an edge at which tracks are scrolled.
+    at_edge: f32,
+}
+impl Reach {
+    pub fn new(p: Vec2) -> Reach {
+        Reach { least: p, most: p, at_edge: 0.0 }
+    }
+    /// How far the view goes in this time, in points: along the time, the tracks above the divider (more: further down) and those below it (more: further up). `tracks`: they scroll as well; `own`: from where
+    /// to where the track lies that the clip is on.
+    pub fn by(&mut self, g: &Geom, p: Vec2, dt: f32, tracks: bool, own: Option<(f32, f32)>) -> [f32; 3] {
+        self.least = vec2(self.least.x.min(p.x), self.least.y.min(p.y));
+        self.most = vec2(self.most.x.max(p.x), self.most.y.max(p.y));
+        let (e, far) = (grammar::AUTOSCROLL_EDGE, grammar::AUTOSCROLL_TOWARDS);
+        let (back, on) = (self.most.x - p.x, p.x - self.least.x);
+        // (at the very edge, which may be that of the display, there is no further)
+        let on = on >= far || on > 1.0 && p.x >= g.video.r() - 2.0;
+        let back = back >= far || back > 1.0 && p.x <= g.video.x + 2.0;
+        let x = if on { depth(p.x - (g.video.r() - e)) } else { 0.0 } - if back { depth(g.video.x + e - p.x) } else { 0.0 };
+        let mut y = [0.0; 2];
+        if tracks && p.x > g.video.x && own.is_none_or(|(a, b)| p.y < a || p.y >= b) {
+            let up = self.most.y - p.y >= far;
+            let down = p.y - self.least.y >= far;
+            if up {
+                y[0] -= depth(g.video.y + e - p.y);
+                y[1] -= if p.y < g.divider.cy() { 0.0 } else { depth(g.audio.y + e - p.y) }
+            }
+            if down {
+                y[1] += depth(p.y - (g.audio.b() - e));
+                y[0] += if p.y < g.divider.cy() { depth(p.y - (g.video.b() - e)) } else { 0.0 }
+            }
+        }
+        let waits = y != [0.0; 2] && self.at_edge < grammar::HOLD;
+        self.at_edge = if y == [0.0; 2] { 0.0 } else { self.at_edge + dt };
+        if waits { [x * dt, 0.0, 0.0] } else { [x * dt, y[0] * dt, y[1] * dt] }
+    }
+    /// It is at an edge, and nothing has come of it yet.
+    pub fn waits(&self) -> bool {
+        self.at_edge > 0.0
+    }
 }
 #[derive(Copy, Clone, PartialEq)]
 struct Limits {
@@ -59,6 +108,18 @@ pub fn zoom_to(s: &mut Session, scale: f64) {
     let t = s.tl.t(x);
     s.tl.scale = scale;
     s.tl.origin = (t - Time::from_secs(x as f64 / scale)).max(Time::ZERO);
+}
+/// Along the time, by points.
+pub(super) fn scroll_time(s: &mut Session, dx: f32) -> bool {
+    let to = (s.tl.origin + Time::from_secs(dx as f64 / s.tl.scale)).max(Time::ZERO);
+    std::mem::replace(&mut s.tl.origin, to) != to
+}
+/// The tracks above the divider by so much further down, those below it by so much further up.
+pub(super) fn scroll_tracks(s: &mut Session, g: &Geom, dy: [f32; 2]) -> bool {
+    let to = ((s.tl.scroll_video - dy[0]).clamp(0.0, g.scroll_room(true)), (s.tl.scroll_audio + dy[1]).clamp(0.0, g.scroll_room(false)));
+    let was = (s.tl.scroll_video, s.tl.scroll_audio);
+    (s.tl.scroll_video, s.tl.scroll_audio) = to;
+    was != to
 }
 fn depth(d: f32) -> f32 {
     if d <= 0.0 { 0.0 } else { grammar::AUTOSCROLL_MIN + (grammar::AUTOSCROLL_MAX - grammar::AUTOSCROLL_MIN) * (d / grammar::AUTOSCROLL_EDGE).min(1.0) }
@@ -201,31 +262,29 @@ impl Timeline {
             self.nav.size = None;
         }
         // drags at the edges
-        if (dragging || dnd) && ui.dt() > 0.0 {
+        if !(dragging || dnd) {
+            self.nav.reach = None
+        } else if ui.dt() > 0.0 {
             let p = ui.input.mouse;
-            let e = grammar::AUTOSCROLL_EDGE;
-            let dx = depth(p.x - (g.video.r() - e)) - depth(g.video.x + e - p.x);
-            if dx != 0.0 && (dragging || p.x > g.video.x) {
-                let d = dx as f64 * ui.dt() as f64 / s.tl.scale;
-                s.tl.origin = (s.tl.origin + Time::from_secs(d)).max(Time::ZERO);
+            let tracks = self.band.is_some() || self.keyrows.input.busy() || dnd || self.drag.as_ref().is_some_and(|d| d.is_move());
+            let own = self.drag.as_ref().and_then(|d| d.own_track()).and_then(|(base, kind, index)| {
+                g.place(&base, &s.tl, &self.views);
+                g.seen_row(kind, index)
+            });
+            let start = self.drag.as_ref().map_or(p, |d| d.press);
+            let r = self.nav.reach.get_or_insert_with(|| Reach::new(start));
+            let [dx, a, b] = r.by(g, p, ui.dt(), tracks, own);
+            if dx != 0.0 && (dragging || p.x > g.video.x) && scroll_time(s, dx) {
                 ui.repaint();
                 ui.relayout();
             }
-            let vertical = self.band.is_some() || self.keyrows.input.busy() || dnd || self.drag.as_ref().is_some_and(|d| d.is_move());
-            if vertical && p.x > g.video.x {
-                let (up, down) = (depth(g.video.y + e - p.y), depth(p.y - (g.audio.b() - e)));
-                let mid = if p.y < g.divider.cy() { (depth(p.y - (g.video.b() - e)), 0.0) } else { (0.0, depth(g.audio.y + e - p.y)) };
-                dy[0] += (mid.0 - up) * ui.dt();
-                dy[1] += (down - mid.1) * ui.dt();
-                if dy != [0.0; 2] {
-                    ui.repaint();
-                }
+            dy[0] += a;
+            dy[1] += b;
+            if r.waits() {
+                ui.repaint();
             }
         }
-        let (rv, ra) = (g.scroll_room(true), g.scroll_room(false));
-        let (sv, sa) = ((s.tl.scroll_video - dy[0]).clamp(0.0, rv), (s.tl.scroll_audio + dy[1]).clamp(0.0, ra));
-        if (sv, sa) != (s.tl.scroll_video, s.tl.scroll_audio) {
-            (s.tl.scroll_video, s.tl.scroll_audio) = (sv, sa);
+        if scroll_tracks(s, g, dy) {
             ui.moved();
             ui.relayout();
         }

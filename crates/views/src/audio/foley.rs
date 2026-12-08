@@ -112,7 +112,7 @@ pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {
     let flipped = Toggle::new(Caption::keyed("on", tr("foley.on").text)).bare().at(rect(r.x, r.y, 40.0, r.h)).show(ui, &mut on).changed;
     if mine || st.played > 0 {
         let r = ui.alloc_fill(20.0).inset2(10.0, 0.0);
-        let text = if st.error.is_empty() { trf("foley.played", &[("n", &st.played.to_string()), ("m", &st.laid.len().to_string())]) } else { crate::said::error(&st.error).unwrap_or(st.error.clone()) };
+        let text = if st.error.is_empty() { trf("foley.played", &[("n", &st.played.to_string()), ("m", &st.laid.len().to_string())]) } else { crate::said::told(&st.error) };
         ui.draw.text_elided(r, &text, T11, if st.error.is_empty() { t.text_3 } else { t.err }, Align::Left, Elide::End);
         ui.node(pn_ui::prelude::Id::NONE, "played", r, Role::Text, &text, |_| {});
     }

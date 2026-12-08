@@ -45,10 +45,14 @@ fn shown(drt: &str, out: &str, peak: f32, light: &[C]) -> Vec<C> {
     shown_with(drt, 1.0, out, peak, light)
 }
 fn shown_with(drt: &str, contrast: f32, out: &str, peak: f32, light: &[C]) -> Vec<C> {
+    shown_by(drt, contrast, out, peak, light, |_| {})
+}
+fn shown_by(drt: &str, contrast: f32, out: &str, peak: f32, light: &[C], more: impl FnOnce(&mut Setup)) -> Vec<C> {
     let di = |l: f64| if l > 0.00262409 { ((l + 0.0075).log2() + 7.0) * 0.07329248 } else { l * 10.44426855 };
     let (w, h) = (128usize, light.len().div_ceil(16) * 8);
     let mut s = Setup::space(w as u32, h as u32, "davinci-intermediate");
     (s.p.color.output, s.p.color.peak_nits, s.p.color.drt, s.p.color.contrast) = (out.into(), peak, drt.into(), contrast);
+    more(&mut s);
     let (p, q) = s.build();
     let mut pic = Pic::new(w, h);
     for y in 0..h {
@@ -159,12 +163,92 @@ fn ramps_rise() {
         let m = xyz(prim);
         for c in [[1.0, 1.0, 1.0], [1.0, 0.2, 0.1], [0.2, 1.0, 0.3], [0.1, 0.3, 1.0], [1.0, 0.8, 0.1], [0.6, 0.4, 0.3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]] {
             let ramp: Vec<C> = (0..=240).map(|i| mul(&from709, c.map(|x| x * 0.18 * (i as f64 / 12.0 - 10.0).exp2()))).collect();
-            let (mut last, mut at) = ([0.0f64; 3], 0.0f64);
-            for (i, v) in shown("hue", out, peak as f32, &ramp).into_iter().enumerate() {
-                let l = oklch(mul(&m, v.map(|x| lit(out, peak, x))))[0];
-                assert!(l >= at - 1e-3, "{out}: {c:?} at {i}: lightness {l} after {at}");
-                assert!((0..3).all(|k| v[k] >= last[k] - 2e-3), "{out}: {c:?} at {i}: {v:?} after {last:?}");
-                (last, at) = (v, l);
+            for drt in ["hue", "pounce2"] {
+                let (mut last, mut at) = ([0.0f64; 3], 0.0f64);
+                for (i, v) in shown(drt, out, peak as f32, &ramp).into_iter().enumerate() {
+                    let l = oklch(mul(&m, v.map(|x| lit(out, peak, x))))[0];
+                    assert!(l >= at - 1e-3, "{drt} {out}: {c:?} at {i}: lightness {l} after {at}");
+                    assert!((0..3).all(|k| v[k] >= last[k] - 2e-3), "{drt} {out}: {c:?} at {i}: {v:?} after {last:?}");
+                    (last, at) = (v, l);
+                }
+            }
+        }
+    }
+}
+/// The rendering of new projects (tests/vivid.rs of `pn_color` has its formula): as the GPU draws it colourful light has its hue up to white paper, and the shader that does not ask
+/// what is hardly coloured leaves no step: colours of every kind beside the formula, also in X'Y'Z', where little colour is far from grey.
+#[test]
+fn colourful_light_keeps_its_hue() {
+    let wide = xyz(WIDE);
+    let back = inverse(&wide);
+    let mut light: Vec<C> = vec![];
+    let from2020 = mm(&back, &xyz(BT2020));
+    for h in 0..36 {
+        for s in [0.1, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.6, 0.75, 0.9, 1.0] {
+            let f = |n: f64| {
+                let k = (n + h as f64 / 6.0) % 6.0;
+                1.0 - s * k.min(4.0 - k).clamp(0.0, 1.0)
+            };
+            let c = [f(5.0), f(3.0), f(1.0)];
+            light.extend([0.05, 0.5, 4.0].map(|k| mul(&from2020, c.map(|x| x * k))));
+        }
+    }
+    for (out, peak) in [("rec709-g24", 100.0), ("display-p3", 100.0), ("pq", 1000.0), ("hlg", 1000.0), ("dcdm", 100.0)] {
+        let far = |drt: &str| {
+            let p = pn_color::DrtParams::new(pn_color::Drt::parse(drt), pn_color::Gamut::DavinciWide, pn_color::space(out), peak).white(203.0);
+            let mut worst = (0.0f64, [0.0; 3], [0.0; 3], [0.0; 3]);
+            for (l, c) in light.iter().zip(shown(drt, out, peak as f32, &light)) {
+                let want = p.apply(*l);
+                let d = (0..3).map(|k| (c[k] - want[k]).abs()).fold(0.0, f64::max);
+                if d > worst.0 {
+                    worst = (d, *l, c, want)
+                }
+            }
+            worst
+        };
+        // (what half floats of the source leave of them)
+        let (worst, was) = (far("pounce2"), far("pounce").0);
+        println!("{out}: {:.5}, pounce {was:.5}", worst.0);
+        assert!(worst.0 < 5e-3 && worst.0 < 2.0 * was + 1e-3, "{out}: {:?} is {:?}, the formula has {:?}", worst.1, worst.2, worst.3);
+    }
+    // (primaries, their mixtures and the chart, up to a stop over grey: 0.36 is below white paper)
+    let light: Vec<C> = colours().into_iter().take(9 * 30).collect();
+    for (out, peak, prim) in OUTS {
+        let m = xyz(prim);
+        let far = |drt: &str| {
+            let mut worst = 0.0f64;
+            for (k, (l, c)) in light.iter().zip(shown(drt, out, peak as f32, &light)).enumerate() {
+                let (is, of) = (oklch(mul(&m, c.map(|v| lit(out, peak, v)))), oklch(mul(&wide, *l)));
+                // (of BT.709, colourful)
+                if is[1] > 0.03 && of[1] > 0.22 * of[0] && (k % 30 >= 12 || k % 30 % 2 == 0) {
+                    worst = worst.max(apart(is[2], of[2]))
+                }
+            }
+            worst
+        };
+        let (new, old) = (far("pounce2"), far("pounce"));
+        println!("{out} {peak}: {new:.2} degrees, it was {old:.2}");
+        assert!(new < 2.5 && old > 1.5 * new, "{out} {peak}: {new:.2} degrees, it was {old:.2}");
+    }
+}
+/// The same as a node of a grade: a transform with tone mapping renders as the output does.
+#[test]
+fn a_transform_node_renders_as_the_project_does() {
+    use pn_model::*;
+    let light = colours();
+    for (out, peak) in [("rec709-g24", 100.0f32), ("pq", 1000.0)] {
+        for drt in ["pounce2", "pounce"] {
+            let direct = shown(drt, out, peak, &light);
+            let by_node = shown_by(drt, 1.0, out, peak, &light, |s| {
+                let mut n = Node { id: 5, kind: NodeType::Transform, ..Default::default() };
+                n.params.set_text("in_space", "davinci-intermediate");
+                n.params.set_text("out_space", out);
+                n.params.set_json(schemas::transform_node(), "tone_map", &serde_json::json!("drt"), None).unwrap();
+                let pipeline = ColorPipeline { mode: PipelineMode::Bypass, ..Default::default() };
+                s.clip.grade = Some(std::sync::Arc::new(Grade { output: 5, nodes: vec![n], pipeline, ..Default::default() }));
+            });
+            for ((l, a), b) in light.iter().zip(&direct).zip(&by_node) {
+                assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-3), "{drt} {out}: {l:?} is {b:?} by the node, {a:?} by the output");
             }
         }
     }
@@ -173,7 +257,7 @@ fn ramps_rise() {
 #[test]
 fn the_gpu_is_the_formula() {
     let light = colours();
-    for (drt, k) in [("hue", 1.0), ("pounce", 1.0), ("filmic", 1.0), ("aces", 1.0), ("pounce", 1.3), ("filmic", 0.75), ("aces", 1.25), ("hue", 0.6)] {
+    for (drt, k) in [("pounce2", 1.0), ("pounce2", 1.2), ("hue", 1.0), ("pounce", 1.0), ("filmic", 1.0), ("aces", 1.0), ("pounce", 1.3), ("filmic", 0.75), ("aces", 1.25), ("hue", 0.6)] {
         for (out, peak, _) in OUTS {
             let p = pn_color::DrtParams::new(pn_color::Drt::parse(drt), pn_color::Gamut::DavinciWide, pn_color::space(out), peak).contrast(k as f64).white(203.0);
             let mut worst = (0.0f64, [0.0; 3], [0.0; 3], [0.0; 3]);

@@ -326,7 +326,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let kept = app.engine.doc.autosave().context("the open project cannot be kept (save it or make room); nothing was done")?;
             app.engine.playback.pause();
             app.engine.frames.close_all();
-            app.engine.doc.reset(Project { name: format!("Task {}", t.task), ..Default::default() });
+            app.engine.doc.reset(Project { name: format!("Task {}", t.task), ..Project::for_new() });
             crate::bound::moved_on(&app.engine.doc);
             // the start is nobody's work
             let sub = Ctx { progress: c.progress, cancelled: c.cancelled, actor: "cli" };

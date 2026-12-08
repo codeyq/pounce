@@ -59,7 +59,7 @@ Do not open the same project in two versions of Pounce at once. A newer version 
 9. [Audio](audio.md): the mixer, sound fields, plug-ins, recording, timecode
 10. [Photos](photos.md): albums, developing, masks, merging
 11. [Deliver](deliver.md): rendering, packages, checking, other programs, archives
-12. [Connections](connections.md): control surfaces, OSC, links
+12. [Connections](connections.md): control surfaces, OSC, links, scripts, hooks, remote agents
 13. [Assistant](assistant.md): saying what you want done
 14. [Agents](agents.md): the MCP server
 15. [Replay](replay.md): watch what an agent did, and try it yourself
@@ -80,9 +80,9 @@ Then the start panel: New project (`⌘N`), Open project (`⌘O`), a demo projec
 
 Several projects can be open at the same time. Open beside (menu File) keeps the open project in memory; the list beside the name of the project, or Next open project, changes to another one with its undo history, at once. What is copied in the Pool (media, timelines, bins) or on a timeline (clips) can be pasted in another project.
 
-Open read-only looks at a project: nothing in it can be changed, its file is not written, and the bar says so. Revert to saved goes back to what the file holds; Redo brings the changes back, unless somebody else has written the file meanwhile. Lock with the keychain encrypts the file of a project, its older states, the copies of its timelines, its unsaved work and the log of what agents called, those of before too; the key lies in your keychain. Keep the code that is shown: it opens the project on another Mac. What was rendered, saved elsewhere or archived is not encrypted.
+Open read-only looks at a project: nothing in it can be changed, its file is not written, and the bar says so. Revert to saved goes back to what the file holds; Redo brings the changes back, unless somebody else has written the file meanwhile. Lock with the keychain encrypts the file of a project, its older states, the copies of its timelines, its unsaved work and the log of what agents called, those of before too; the key lies in your keychain. Keep the code that is shown: it opens the project on another Mac. An archive of it is encrypted too. What was rendered or packed for others is not.
 
-Permissions are asked for when they are first needed: the microphone for recording, the screen and cameras for recording them, speech recognition for transcripts, notifications for finished work. macOS itself may ask before Pounce reads the Desktop, Documents, Downloads or a removable disk.
+Permissions are asked for in the window when they are first needed: the microphone for recording, the screen and cameras for recording them, speech recognition for transcripts. macOS then asks once more. If you refused one before, the question opens the page of System Settings where it is switched on. macOS itself may ask before Pounce reads the Desktop, Documents, Downloads or a removable disk, and for notifications of finished work.
 
 **Theme** (Settings, Appearance): Dark, Light, or System, which follows macOS. The pages Colour and Photo, the viewer, scopes, graphs and clips are dark in every theme, so that pictures are judged beside grey.
 
@@ -106,7 +106,9 @@ A finger need not hit a small control exactly. A pen, also on a tablet, draws at
 
 ## Working together
 
-Share with other computers (menu File, Work together) lets several computers open the same project file at the same time; it lies on storage that all of them see. A mark beside the name of the project lists who has it open, what is locked, and whether others have saved. Keep from others locks the selected bins, timelines, media or clips: nobody else can change them until they are free again or that computer is gone for a minute. What somebody changed before they were locked is not lost: it is asked about like any other change. Bring in changes of others, and every save, merges what others have saved. Where both changed the same value Pounce asks which one holds, and writes nothing before that; what does not hold is kept as a state of the project, and the panel History brings it back. Undo takes back your own steps and leaves those of others.
+Share with other computers (menu File, Work together) lets several computers open the same project file at the same time; it lies on storage that all of them see. A mark beside the name of the project lists who has it open, what is locked, and whether others have saved. Keep from others locks the selected bins, timelines, media or clips: nobody else can change them until they are free again or that computer is gone for a minute. What somebody changed before they were locked is not lost: it is asked about like any other change. Bring in changes of others, and every save, merges what others have saved. Where both changed the same value Pounce asks which one holds, and writes nothing before that; what does not hold is kept as a state of the project, and the panel History brings it back. Undo takes back your own steps and leaves those of others. With Autosave on, what others save comes in by itself, and what you do goes to them a moment later.
+
+**In a cloud folder** (iCloud Drive, Dropbox and the like) the service carries the project file, and may do so late. Files in the cloud (menu File, Work together) says which recordings are here, which lie in the cloud and how large they are, and which only you have. Where two computers wrote the project at the same time the service leaves a copy beside it: Files in the cloud brings the copy in, object by object, and asks where both changed the same value.
 
 Merge with file brings two copies of a project together that went their own ways: choose the other file, then the state that both come from (a copy or a version of before). What only one of them changed is taken; what both changed is listed, and you decide whose holds. The order of tracks, effects and other lists counts as one such value.
 

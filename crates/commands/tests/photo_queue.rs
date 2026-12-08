@@ -1,5 +1,5 @@
-//! Photos are rendered as jobs of the one render queue: queued, rendered in turn, waited for, cancelled, held, undone in one step and kept in the file of the
-//! project; `photo op=export` is the same job, waited for.
+//! Photos are rendered as jobs of the one render queue: queued, rendered in turn, waited for, cancelled, held and kept in the file of the project;
+//! `photo op=export` is the same job, waited for. Neither is a step: undo takes back the last edit, and the job stays.
 mod cutting;
 mod photos;
 use photos::*;
@@ -70,18 +70,16 @@ fn photos_are_a_job_of_the_queue() {
     assert_eq!(queue(&d).len(), n);
 }
 #[test]
-fn a_job_of_photos_waits_is_cancelled_held_and_undone() {
+fn a_job_of_photos_waits_is_cancelled_and_held() {
     let d = desk("pq-turn");
     let clips = d.album(&[USUAL, Taken { at: 5, scene: 1, ..USUAL }]);
     let ex = &d.f.app.engine.exporter;
     let to = d.dir.join("held");
-    // undo of the add is one step
-    let before = queue(&d).len();
     let o = d.f.call("render", json!({"op": "add", "photos": "A", "values": {"format": "png"}, "path": to, "start": false}));
     assert_eq!(o["started"], false);
     assert!(queue(&d)[0].photos.as_ref().unwrap().clips.is_empty(), "an album: what it has when the job runs");
-    d.f.undo();
-    assert_eq!(queue(&d).len(), before, "one step");
+    d.f.call("render", json!({"op": "remove", "job": o["job"]}));
+    assert!(queue(&d).is_empty());
     // the Mac rests: a job that is begun waits, and is cancelled while it waits; nothing is written
     assert!(ex.rest(Duration::from_secs(5)));
     let o = d.f.call("render", json!({"op": "add", "photos": [clips[0]], "values": {"format": "png"}, "path": d.dir.join("cancelled")}));
@@ -168,4 +166,62 @@ fn export_goes_through_the_queue_and_answers_as_before() {
     assert_eq!(d.f.call("job", json!({"op": "get", "job": o["job"]}))["state"], "done");
     // and says no as before
     assert!(d.f.no("photo", json!({"op": "export", "album": "A", "folder": to, "format": "png"})).contains("overwrite=true"));
+}
+/// Seen by the owner: after an export ⌘Z took the job out of the queue, and not the last edit back.
+#[test]
+fn undo_after_an_export_takes_back_the_edit_and_leaves_the_job() {
+    let d = desk("pq-undo");
+    let clips = d.album(&[USUAL, Taken { at: 5, scene: 1, ..USUAL }]);
+    let doc = &d.f.app.engine.doc;
+    let edit = |v: f64| drop(d.f.call("photo", json!({"op": "edit", "ids": [clips[0]], "values": {"exposure": v}, "label": format!("Exposure {v}")})));
+    // what the photo is, and the jobs that are there
+    let now = || -> (String, Vec<String>) {
+        let p = d.f.app.project();
+        let looks = p.sequences.values().filter(|s| s.album).map(|s| serde_json::to_string(&**s).unwrap()).collect();
+        (looks, p.queue.iter().map(|j| format!("job:{}", j.id)).collect())
+    };
+    let steps = || doc.history().len();
+    let was = now();
+    edit(1.0);
+    let one = now();
+    edit(2.0);
+    let (two, n) = (now(), steps());
+    assert!(was.0 != one.0 && one.0 != two.0);
+    // exported, queued, queued by an agent: three jobs, and no step
+    let a = d.f.call("photo", json!({"op": "export", "ids": [clips[0]], "folder": d.dir.join("a"), "format": "png"}));
+    let b = d.f.call("render", json!({"op": "add", "photos": [clips[0]], "values": {"format": "png"}, "path": d.dir.join("b")}));
+    let agent = pn_commands::Ctx { progress: &|_, _| {}, cancelled: &|| false, actor: "agent:t" };
+    let c = d.f.app.call(&agent, "render", json!({"op": "add", "photos": [clips[1]], "values": {"format": "png"}, "path": d.dir.join("c"), "start": false})).unwrap().json;
+    let jobs: Vec<String> = [&a, &b, &c].iter().map(|o| o["job"].as_str().unwrap().to_string()).collect();
+    assert_eq!((steps(), doc.undo_label().as_deref()), (n, Some("Exposure 2")));
+    assert_eq!(wait(&d, &b["job"])["state"], "done");
+    // undo is of the edits, and the jobs stay; redo as well
+    for (back, looks) in [(true, &one), (true, &was), (false, &one), (false, &two), (true, &one)] {
+        d.f.call("history", json!({"op": if back { "undo" } else { "redo" }}));
+        assert_eq!(now(), (looks.0.clone(), jobs.clone()));
+    }
+    assert_eq!(d.f.call("job", json!({"op": "get", "job": a["job"]}))["state"], "done");
+    // the jobs are in the file, and those who open it have them
+    let f = d.dir.join("album.pounce");
+    d.f.call("project", json!({"op": "save_as", "path": f}));
+    assert!(!doc.dirty());
+    let other = pn_commands::App::new(pn_engine::Engine::new());
+    other.engine.doc.open(&f).unwrap();
+    assert_eq!(other.project().queue, d.f.app.project().queue);
+    // an export after that is something to save
+    d.f.call("photo", json!({"op": "export", "ids": [clips[0]], "folder": d.dir.join("d"), "format": "png"}));
+    assert!(doc.dirty());
+    // a job is removed by a step, and that is undone
+    d.f.call("render", json!({"op": "remove", "job": jobs[0]}));
+    assert_eq!(queue(&d).len(), 3);
+    d.f.undo();
+    assert_eq!((queue(&d).len(), now().0), (4, one.0.clone()));
+    // a rehearsal queues nothing; among the calls of a batch it is part of the step that they are
+    let n = steps();
+    d.f.call("render", json!({"op": "add", "photos": [clips[0]], "values": {"format": "png"}, "path": d.dir.join("e"), "start": false, "dry_run": true}));
+    assert_eq!((queue(&d).len(), steps()), (4, n));
+    d.f.call("batch", json!({"ops": [{"tool": "render", "args": {"op": "add", "photos": [clips[0]], "values": {"format": "png"}, "path": d.dir.join("f"), "start": false}}]}));
+    assert_eq!((queue(&d).len(), doc.undo_label().is_some_and(|l| l != "Exposure 1")), (5, true));
+    d.f.undo();
+    assert_eq!(queue(&d).len(), 4);
 }

@@ -167,7 +167,13 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
     let mut made: Vec<(Id, PathBuf, Option<(Time, Time)>)> = vec![];
     // with what each file was before it was copied: another one under its name is not removed
     let mut originals: Vec<(Id, Vec<(PathBuf, Same)>)> = vec![];
-    let mut by_path: std::collections::HashMap<PathBuf, PathBuf> = Default::default();
+    // (a run of pictures is called by one of them, which may be an item by itself: that is another thing)
+    let mut by_path: std::collections::HashMap<(PathBuf, String), PathBuf> = Default::default();
+    let read = |j: &Job| (j.from.clone(), format!("{:?}", p.media[&j.media].pictures()));
+    // what a file of one folder and name is called there
+    let mut stems: std::collections::HashMap<(PathBuf, String), String> = Default::default();
+    let mut sided: std::collections::HashSet<PathBuf> = Default::default();
+    let stem_of = |f: &Path| (f.parent().map(PathBuf::from).unwrap_or_default(), file_stem(&f.to_string_lossy()).to_lowercase());
     let mut stopped = false;
     let mut kept: Vec<PathBuf> = vec![];
     for j in &jobs {
@@ -179,7 +185,7 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
         let start = done;
         (c.progress)(done as f64 / total as f64, &m.name);
         done = start + j.size;
-        if let Some(to) = by_path.get(&j.from) {
+        if let Some(to) = by_path.get(&read(j)) {
             made.push((j.media, to.clone(), None));
             continue;
         }
@@ -190,13 +196,16 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
         let seen = needs::files_of(m).into_iter().map(|f| same(&f).map(|s| (f, s))).collect::<Option<Vec<_>>>();
         let mut odd = vec![];
         let r = (|| -> Result<PathBuf> {
-            let files = needs::files_of(m);
+            // (as an archive and a package have it: `needs::recording`)
+            let needs::Recording { files, beside, missed, together, .. } = needs::recording(m, a.bool("sidecars").unwrap_or(true));
             // (whoever wrote the film: what it calls a recording is one, before anything of it is copied)
-            files.iter().try_for_each(|f| looked::at(Is::Recording(m), f).with_context(|| f.display().to_string()))?;
-            if files.len() > 1 {
+            files.iter().try_for_each(|(f, _)| looked::at(Is::Recording(m), f).with_context(|| f.display().to_string()))?;
+            odd.extend(missed);
+            let beside: Vec<(PathBuf, PathBuf)> = beside.into_iter().filter(|(s, _)| looked::at(Is::Beside, s).map_err(|e| odd.push(format!("{}: {e:#}", s.display()))).is_ok()).collect();
+            if together {
                 let sub = dir.join(names.give("", file_stem(&m.path)));
                 let mut named = sub.join(file_name(&m.path));
-                for (f, rel) in needs::layout(m) {
+                for (f, rel) in files.into_iter().chain(beside) {
                     let x = std::fs::metadata(&f).map_err(|e| anyhow!("{}: {}", f.display(), pn_engine::walk::why(&e)))?;
                     let to = sub.join(rel);
                     pn_base::ground::folder(to.parent().context("no folder")?)?;
@@ -212,13 +221,14 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
                 return Ok(named);
             }
             // what cameras wrote beside it goes with it under its name, also when that is another one there
-            let side: Vec<PathBuf> = if a.bool("sidecars").unwrap_or(true) {
-                pn_engine::files::sidecars(&j.from).into_iter().filter(|s| *s != Path::new(&m.proxy_path) && looked::at(Is::Beside, s).map_err(|e| odd.push(format!("{}: {e:#}", s.display()))).is_ok()).collect()
-            } else {
-                vec![]
-            };
+            let with = stems.get(&stem_of(&j.from)).cloned();
+            // (what lies beside both is there with the first)
+            let side: Vec<PathBuf> = beside.into_iter().map(|s| s.0).filter(|s| with.is_none() || !sided.contains(s)).collect();
             let all: Vec<String> = std::iter::once(file_name(&m.path).to_string()).chain(side.iter().map(|s| s.file_name().unwrap_or_default().to_string_lossy().into_owned())).collect();
-            let given = names.give_together("", &all);
+            // (camera RAW and the picture beside it are one photo by their name: they have one there)
+            let given = with.and_then(|s| names.give_under("", &all, &s));
+            let given = given.unwrap_or_else(|| names.give_together("", &all));
+            stems.entry(stem_of(&j.from)).or_insert_with(|| file_stem(&given[0]).to_string());
             let to = dir.join(&given[0]);
             match j.cut {
                 Some(part) => trim::write(&j.from, &to, part, &mut |f| {
@@ -238,14 +248,15 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
             for (s, n) in side.iter().zip(&given[1..]) {
                 let x = std::fs::metadata(s)?;
                 folder::copy_file(s, &dir.join(n), (x.len(), x.modified()?), true, &mut buf, &w, &mut |_| {})?;
-                worn(s, &dir.join(n))
+                worn(s, &dir.join(n));
+                sided.insert(s.clone());
             }
             Ok(to)
         })();
         failed.extend(odd.into_iter().map(|e| json!({"media": mid(j.media), "name": m.name, "error": e})));
         match r {
             Ok(to) => {
-                by_path.insert(j.from.clone(), to.clone());
+                by_path.insert(read(j), to.clone());
                 made.push((j.media, to, j.cut));
                 // a part is no copy: the rest is nowhere else
                 match seen.filter(|_| j.cut.is_none()) {
@@ -292,10 +303,11 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
         info = life::part(|| app.mutate(a, if going { "Move media" } else { "Consolidate media" }, &link))?
             .1;
     }
-    let mut removed = vec![];
+    let (mut removed, mut in_use) = (vec![], vec![]);
     if going {
         let linked: Vec<Id> = infos.iter().map(|i| i.0).collect();
-        let here = app.project();
+        // whatever the film has another use for: as a picture of a run, a piece of a recording, a watermark, in a named state
+        let used: std::collections::HashSet<(u64, u64)> = needs::all_files(&app.project()).iter().filter_map(|f| id_of_file(f)).collect();
         for (id, files) in originals.iter().filter(|o| linked.contains(&o.0)) {
             for (f, was) in files {
                 life::part(life::check)?;
@@ -303,8 +315,8 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
                     failed.push(json!({"media": mid(*id), "error": format!("{} was copied and linked, but not removed: it is another file now", f.display())}));
                     continue;
                 }
-                // somebody else in this project still needs it
-                if here.media.values().any(|m| Path::new(&m.path) == f || Path::new(&m.proxy_path) == f) {
+                if id_of_file(f).is_some_and(|i| used.contains(&i)) {
+                    in_use.push(f.clone());
                     continue;
                 }
                 match std::fs::remove_file(f) {
@@ -328,9 +340,18 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
             o["originals_stay"] = json!(kept);
             o["note"] = json!("of these only a part was copied (handles): the originals stay where they are");
         }
+        if !in_use.is_empty() {
+            o["in_use"] = json!(in_use);
+            o["in_use_note"] = json!("these were copied and stay where they are as well: something else in this project uses them (another item, a run of pictures, a recording of several files, a picture in a title, a snapshot)");
+        }
         o["undo"] = json!("undo links the old places again, where the files are no more: media_relink(op=auto, folders=[the new folder]) or redo");
     }
     Ok(with(info, o))
+}
+/// Which file it is, whatever it is called.
+fn id_of_file(f: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(f).ok().map(|x| (x.dev(), x.ino()))
 }
 /// What a file has besides its bytes goes with it: tags and comments of the Finder, its icon, who may read it, when it was made.
 fn worn(from: &Path, to: &Path) {

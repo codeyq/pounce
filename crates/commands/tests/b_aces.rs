@@ -90,7 +90,7 @@ fn a_project_works_by_aces() {
     assert_eq!((r.color().working.as_str(), r.color().output.as_str(), r.color().peak_nits), ("acescc", "pq", 1000.0));
     r.set(json!({"version": 2.0}));
     r.set(json!({"science": "pounce"}));
-    assert_eq!((r.color().working.as_str(), r.color().drt.as_str()), ("davinci-intermediate", "pounce"));
+    assert_eq!((r.color().working.as_str(), r.color().drt.as_str()), ("davinci-intermediate", "pounce2"));
     // every output: what it sets is read back as it
     let listed = r.ok("color_manage", json!({"op": "spaces"}))["aces_outputs"].as_array().unwrap().clone();
     assert_eq!(listed.len(), aces_outputs::OUTPUTS.len());

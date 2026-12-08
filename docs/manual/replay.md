@@ -28,7 +28,9 @@ It stands at the first step until you go on.
 
 One thing that an agent did can be several steps by hand: a mask is opening the Colour page, choosing the clip, adding the shape, dragging it into place and softening its edge. At the end a card lists what was done.
 
-A long run is told shortly. What only reads is left out. Steps that are alike are shown once, then "The same for 59 more". A step that failed, was undone, or wrote a file says so.
+Cutting, placing footage from the pool, moving and trimming, titles and subtitles, transitions, effects, speed, keyframes, levels, grading and masks are all taught this way. So are photos: light and colour, masks, straightening and cropping. Where a key does the same as a drag, the card names it. Clips that were changed alike are chosen together.
+
+A long run is told shortly. What only reads is left out. Steps that are alike are shown once, then "The same for 59 more"; so are the cuts of a step that made many, such as taking out pauses. A value that was set several times in a row is shown as what it came to. A step that failed, was undone, or wrote a file says so.
 
 Some steps have no control in the window. They say "Only by command", and what to look for in the command palette (`⌘K`). Others show only the result, because the same keys could change more of your film than the agent did. What Pounce finds in the picture, or a hand draws, can come out a little different when you do it; the card says so.
 

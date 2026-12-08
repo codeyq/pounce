@@ -168,7 +168,7 @@ pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {
     }
     let free: Vec<Id> = open_buses(&q, id).into_iter().filter(|b| f.sends.iter().all(|x| x.bus != *b)).collect();
     let names: Vec<(String, String)> = free.iter().map(|b| (format!("bus:{b}"), bus_name(&q, *b))).collect();
-    let press = Button::new(tr("route.add_send").text).icon("plus").at(b).show(ui);
+    let press = Button::new(Caption::keyed("add_send", tr("route.add_send").text)).icon("plus").at(b).show(ui);
     if let Some(x) = ui.menu_button(&press, || {
         let mut m = Menu::new();
         for (v, n) in &names {
@@ -289,7 +289,7 @@ fn links(ui: &mut Ui, s: &mut Session, q: &Sequence, id: Id, addr: &str) {
     let chosen: Vec<String> = s.sel.iter().filter(|o| strip_id(o).is_some_and(|i| i != 0)).map(|o| s.addr(o)).collect();
     let r = row(ui, tr("route.linked").text);
     let words = if mine.is_empty() { tr("route.no_group").text.to_string() } else { mine.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", ") };
-    let press = Button::new(&words).at(r).show(ui);
+    let press = Button::new(Caption::keyed("links", &words)).at(r).show(ui);
     let picked = ui.menu_button(&press, || {
         let mut m = Menu::new().item("new", tr("route.new_link").text).unavailable((chosen.len() < 2).then(|| tr("route.need_two").text));
         for l in &q.linked {

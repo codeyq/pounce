@@ -377,7 +377,7 @@ fn a_speed_that_ripples_says_so() {
 #[test]
 fn only_what_can_be_dragged_says_drag() {
     let mut r = Rig::new(Page::Edit);
-    for (lang, drag) in [(pn_ui::i18n::Lang::En, "Drag to change"), (pn_ui::i18n::Lang::Zh, "拖动修改")] {
+    for (lang, drag) in [(pn_ui::i18n::Lang::En, "Drag ·"), (pn_ui::i18n::Lang::Zh, "拖动 ·")] {
         pn_ui::i18n::set_thread_lang(Some(lang));
         r.choose(&Obj::Clip(12), &None);
         let row = r.node("opacity", |n| n.reset && n.role == Role::Group && n.addr == "clip:12.opacity").rect;

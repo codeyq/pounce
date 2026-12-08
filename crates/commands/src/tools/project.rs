@@ -154,7 +154,7 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
             // closing leaves an empty project without a place
             let path = a.str("path").filter(|_| a.op() == "new").map(project_path).transpose()?;
-            let mut p = Project { name: a.str("name").unwrap_or("Untitled").into(), ..Default::default() };
+            let mut p = Project { name: a.str("name").unwrap_or("Untitled").into(), ..Project::for_new() };
             templates::begin(&mut p);
             if let Some(r) = a.str("rate") { p.default_rate = crate::reasons::frame_rate(r, "rate")? }
             if let Some(s) = a.get("size") { set_default_frame(&mut p, Some(size_of(s)?), None)? }
@@ -363,6 +363,7 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
             pn_model::serialize::save_project(&p, &path)?;
             pn_model::saves::copied(&p.uuid, &doc.uuid());
+            super::render_carried(app, &doc.snapshot(), &p);
             crate::files::remember_of(app, &path, Some(doc.snapshot().uuid.clone()));
             app.met.lock().insert(path.clone());
             through(&to, &path, json!({"saved": path}))
@@ -404,9 +405,7 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         "archive" => {
             let (p, media) = (doc.snapshot(), a.bool("media").unwrap_or(true));
-            let (file, n, bytes) = versions::archive(&p, &abs_path(a.need("path")?), media, c)?;
-            versions::not_archived(&p, media).into_iter().for_each(crate::value::warn);
-            json!({"archived": file, "files": n, "bytes": bytes})
+            packages::archived(&p, &abs_path(a.need("path")?), media, c)?
         }
         "activate" => together_files::activated(app, a)?,
         "opened" => json!({"projects": together_files::list(app)}),
@@ -756,8 +755,11 @@ pub(super) fn retime(s: &mut Sequence, r: FrameRate) {
     }
 }
 fn history(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
+    if let Some(o) = crate::undo::beside_others(app, a)? {
+        return Ok(o);
+    }
     match a.op() {
-        "undo" if a.get("actor").is_some() || app.engine.doc.undo_stops() => return crate::undo::take_back(app, a),
+        "undo" if a.get("actor").is_some() => return crate::undo::take_back(app, a),
         "revert" => return crate::undo::take_back(app, a),
         "log" => return crate::audit::log(app, a),
         "export_log" => return crate::audit::export(app, a),
@@ -853,7 +855,8 @@ fn history(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             return Ok(list.into());
         }
     }
-    let mut o = json!({"steps": done, "rev": doc.revision(), "diff": diff::project(&before, &doc.snapshot()), "undo": doc.undo_label(), "redo": doc.redo_label()});
+    let (undo, redo) = crate::undo::labels(doc, c.actor);
+    let mut o = json!({"steps": done, "rev": doc.revision(), "diff": diff::project(&before, &doc.snapshot()), "undo": undo, "redo": redo});
     // which steps, and whose they were
     for (k, l) in [("undone", &gone), ("redone", &back)] {
         if !l.is_empty() {

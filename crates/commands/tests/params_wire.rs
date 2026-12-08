@@ -7,6 +7,9 @@ use pn_model::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+#[path = "common/style_model.rs"]
+mod style_model;
+
 struct Kit {
     app: Arc<App>,
     /// What can be addressed, one of each kind, and of every effect, transition and generator.
@@ -49,6 +52,9 @@ fn kit() -> Kit {
     let ages = ages(&_home);
     let mut k = Kit { app, targets: vec![], three: vec![], _home };
     k.ok("model", json!({"op": "install", "path": ages}));
+    // (and style transfer by a model)
+    let style = style_model::file(k._home.path());
+    k.ok("model", json!({"op": "install", "path": style}));
     let (v, a) = (format!("clip:{}", placed[0].video[0]), format!("clip:{}", placed[0].audio[0]));
     k.three = placed[1..].iter().map(|x| format!("clip:{}", x.video[0])).collect();
     let mut t = vec![v.clone(), a.clone(), format!("media:{media}"), "project".into(), format!("timeline:{s}"), "master".into(), "track:V1".into(), "track:A1".into(), "job:0".into()];
@@ -172,8 +178,8 @@ const REFUSED: &[(&str, &str)] = &[
 // (texture, clarity, dehaze and grain of two nodes)
 // (credentials and encryption of a job, and the name that its credentials say)
 // (the right eye's alignment and floating windows of a clip are of a timeline of both eyes: not offered in a flat one; the apparent age of four faces, its mask, its mix and whether it is on)
-const SET: usize = 1856;
-const NO_OTHER_VALUE: usize = 112;
+const SET: usize = 1860;
+const NO_OTHER_VALUE: usize = 113;
 impl Kit {
     /// What a target is, for the lists.
     fn sort(&self, t: &str) -> String {
@@ -370,7 +376,7 @@ fn texts_files_and_addresses_are_set_and_read() {
             (_, "keywords") => vec!["sea, rain".into()],
             ("job", "color_space") => vec!["rec709".into(), "p3d65".into(), "srgb".into()],
             (_, "color_space") => vec!["nlog".into()],
-            (_, "lut" | "look" | "path" | "viewer_lut" | "feed_lut" | "scopes_lut") => vec![cube.clone()],
+            (_, "lut" | "look" | "path" | "viewer_lut" | "feed_lut" | "scopes_lut" | "output_lut") => vec![cube.clone()],
             (_, "lut_input" | "lut_output" | "in_space" | "out_space" | "node_space") => vec!["rec709".into(), "linear".into(), "srgb".into()],
             (_, "proxy") => vec![file("a.png")],
             (_, "start_timecode") => vec!["10:00:00:00".into()],

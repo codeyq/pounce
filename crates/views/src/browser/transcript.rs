@@ -49,6 +49,11 @@ pub const STRINGS: &[pn_ui::i18n::Entry] = &[
     ("transcript.taken", "There is somebody called that: merge into them instead", "已有同名说话人:请改用“合并到”"),
     ("transcript.language", "Language", "语言"),
     ("transcript.auto", "Language: automatic", "语言:自动"),
+    ("transcript.found", "{l} (automatic)", "{l}（自动）"),
+    ("transcript.use", "Use {l}", "改用{l}"),
+    ("transcript.about_s", "{n} words · about {t} s", "{n} 个词 · 约 {t} 秒"),
+    ("transcript.estimated", "Its time is estimated", "时间为估算"),
+    ("transcript.listen", "The times of these words are estimated · listen to the cut", "这些词的时间是估算的 · 请听一下剪切处"),
     ("transcript.no_panel", "No words are chosen in the transcript", "文本中没有选中的词"),
 ];
 /// Show the fillers of the timeline before they are removed.
@@ -65,6 +70,8 @@ struct Text {
     /// Media that is shown, 0 = the timeline.
     media: Id,
     names: Vec<(Range<usize>, String)>,
+    /// The recordings that say it, with their streams.
+    of: Vec<(Id, u32)>,
 }
 enum Line {
     /// Paragraph: first word.
@@ -107,7 +114,7 @@ pub struct Transcripts {
 /// The language that recordings are listened to in: found out, or one of those on this Mac.
 fn language(ui: &mut Ui, r: Rect) {
     let all = speech::languages(ui);
-    if all.len() < 2 {
+    if all.is_empty() {
         return;
     }
     let mut items = vec![Choice::new("auto", tr("transcript.auto").text)];
@@ -139,7 +146,7 @@ impl Transcripts {
         let w = Segmented::width(ui, &names);
         let mut what = self.what;
         if w + 66.0 <= b.w {
-            Segmented::new("show", &names).at(b.cut_l(w)).show(ui, &mut what);
+            Segmented::new(Caption::keyed("show", tr("index.show").text), &names).at(b.cut_l(w)).show(ui, &mut what);
         } else {
             Dropdown::new(Caption::keyed("show", tr("transcript.show").text), &names)
                 .at(b.cut_l((b.w * 0.5).min(120.0)))
@@ -186,6 +193,7 @@ impl Transcripts {
             // something else was selected
             self.clear()
         }
+        self.tongue(ui, s, &mut r);
         self.filler_bar(ui, s, &words, &mut r);
         self.whose(ui, s, &mut r);
         let mut hits = self.found(&words);
@@ -256,10 +264,65 @@ impl Transcripts {
             if same && self.chosen_of == self.text.as_ref().map_or(0, |t| t.key) {
                 self.chosen_of = key
             }
-            self.text = Some(Text { key, words: Arc::new(words), media, names });
+            let mut of: Vec<(Id, u32)> = words.iter().map(|w| (w.media, w.stream)).collect();
+            of.sort_unstable();
+            of.dedup();
+            self.text = Some(Text { key, words: Arc::new(words), media, names, of });
             self.lines = None
         }
         self.text.as_ref().is_some_and(|t| !t.words.is_empty())
+    }
+    /// The language that is written here: of recordings for which it was found out (`language=auto`), or of the one that is shown. Another one is one press, and listens
+    /// again.
+    fn tongue(&mut self, ui: &mut Ui, s: &mut Session, r: &mut Rect) {
+        let Some(x) = self.text.as_ref().filter(|_| speech::listening(ui).is_none()) else { return };
+        let opened = s.app.engine.doc.opened();
+        let now = |m: Id, st: u32| s.f.p.media.get(&m).and_then(|m| m.transcript(st)).map(|t| t.language.clone());
+        let mut found: Vec<pn_commands::tools::As> = x.of.iter().filter_map(|(m, st)| s.app.heard_as.of(opened, *m, *st)).filter(|a| now(a.media, a.stream).as_ref() == Some(&a.language)).collect();
+        // (those that were listened to last, and are in one language)
+        found.sort_by_key(|a| std::cmp::Reverse(a.call));
+        if let Some(f) = found.first().cloned() {
+            found.retain(|a| (a.call, a.stream, &a.language) == (f.call, f.stream, &f.language))
+        }
+        let auto = !found.is_empty();
+        let (of, stream, language, next) = match (found.first(), x.of.first()) {
+            (Some(f), _) => (found.iter().map(|a| a.media).collect::<Vec<_>>(), f.stream, f.language.clone(), f.next.clone()),
+            (None, Some((m, st))) if x.media != 0 => (vec![*m], *st, now(*m, *st).unwrap_or_default(), None),
+            _ => return,
+        };
+        let name = |l: &pn_speech::Language| pn_ui::i18n::pick(&l.en, &l.zh).to_string();
+        // (in the language of the interface as it is now)
+        let others: Vec<(String, String)> = speech::languages(ui).into_iter().filter(|l| l.0 != language).map(|(id, n)| { let n = pn_speech::Language::find(&id).map_or(n, |l| name(&l)); (id, n) }).collect();
+        let Some(l) = pn_speech::Language::find(&language).filter(|_| !others.is_empty()) else { return };
+        let mut row = r.cut_t(28.0).inset2(6.0, 3.0);
+        ui.push_scope("tongue");
+        let mut take = None;
+        if auto {
+            if IconButton::new("close", tr("ui.close")).at(row.cut_r(21.0)).show(ui).clicked {
+                found.iter().for_each(|a| s.app.heard_as.forget(opened, a.media, a.stream));
+                ui.repaint()
+            }
+            row.cut_r(4.0);
+            let other = others.iter().find(|o| Some(&o.0) == next.as_ref()).unwrap_or(&others[0]);
+            let text = trf("transcript.use", &[("l", &other.1)]);
+            let w = (ui.draw.text.width(&text, T11.weight(500)) + 20.0).ceil().min(row.w * 0.6);
+            if Button::new(Caption::keyed("use", &text)).at(row.cut_r(w)).show(ui).clicked {
+                take = Some(other.0.clone())
+            }
+            row.cut_r(4.0);
+        }
+        let name = name(&l);
+        let name = if auto { trf("transcript.found", &[("l", &name)]) } else { name };
+        let mut items = vec![Choice::new(&language, &name)];
+        items.extend(others.iter().map(|o| Choice::new(&o.0, &o.1)));
+        let mut i = 0;
+        if Dropdown::new(Caption::keyed("language", tr("transcript.language").text), &items).at(row).show(ui, &mut i).changed && i > 0 {
+            take = Some(others[i - 1].0.clone())
+        }
+        ui.pop_scope();
+        if let Some(l) = take {
+            speech::again(s, ui, &of, stream, &l, &language)
+        }
     }
     /// Whose words are shown, where several people speak.
     fn whose(&mut self, ui: &mut Ui, s: &mut Session, r: &mut Rect) {
@@ -602,6 +665,8 @@ impl Transcripts {
                         }
                         let p = (word.confidence * 100.0).round();
                         ui.tooltip(&o, &trf("transcript.unsure", &[("p", &p.to_string())]), None, None);
+                    } else if word.estimated {
+                        ui.tooltip(&o, tr("transcript.estimated").text, None, None);
                     }
                     if here == Some(i) {
                         ui.draw.rect(rect(b.x, b.b() - 2.0, b.w, 2.0), t.accent);
@@ -801,7 +866,9 @@ impl Transcripts {
         let n: usize = picked.iter().map(|r| r.len()).sum();
         let info = if n > 0 {
             let secs: f64 = picked.iter().map(|r| (words[r.end - 1].end - words[r.start].start).secs()).sum();
-            trf("transcript.chosen", &[("n", &n.to_string()), ("t", &num!("{secs:.1}"))])
+            // (an end of it lies where nobody knows for sure)
+            let about = timeline::guessed(words, &picked.iter().cloned().flatten().collect::<Vec<_>>()) > 0;
+            trf(if about { "transcript.about_s" } else { "transcript.chosen" }, &[("n", &n.to_string()), ("t", &num!("{secs:.1}"))])
         } else if !self.search.trim().is_empty() {
             let about = self.hits.as_ref().is_some_and(|h| h.2);
             trf(if about { "transcript.about" } else { "transcript.hits" }, &[("n", &hits.len().to_string())])
@@ -879,7 +946,10 @@ impl Transcripts {
             for (id, close) in [("object.remove", false), ("object.removeClose", true)] {
                 if ui.command(id) {
                     let label = of(ui.cmds.label(id));
-                    if s.run(ui, "transcript", json!({"op": "delete", "words": ranges, "close": close, "label": label})).is_some() {
+                    if let Some(o) = s.run(ui, "transcript", json!({"op": "delete", "words": ranges, "close": close, "label": label})) {
+                        if o.json["estimated_cuts"].as_u64().is_some() {
+                            s.say(ui, tr("transcript.listen").text)
+                        }
                         self.clear();
                         return;
                     }

@@ -12,6 +12,7 @@ use crate::{guard, lock, saves, serialize};
 use arc_swap::ArcSwap;
 use parking_lot::Mutex;
 pub mod copy;
+mod queued;
 pub mod shared;
 mod shelf;
 mod undone;
@@ -141,6 +142,10 @@ struct Hist {
     free: Option<Id>,
     /// Its place in a film that is shared.
     lane: std::ops::Range<Id>,
+    /// Jobs that came into the queue by no step (`queued`): states whose version is below the number have them too.
+    came: Vec<(u64, crate::queue::Came)>,
+    /// The first state as it was before they came into it.
+    begun: Option<ProjectRef>,
 }
 /// What belongs to the open file and this machine, not to the project: never undone, never part of a comparison of work. Published
 /// snapshots carry a copy for their readers (`Project::path`, `uuid`, a name taken from the file, `MediaItem::offline`).
@@ -185,6 +190,12 @@ struct Session {
     from: Option<PathBuf>,
     /// The step that brought a version back.
     restored: Option<u64>,
+    /// What is noted of numbers in what it saved last (`synced`): those of its saves among them.
+    saves: Option<crate::origins::Origins>,
+    /// The mark of the film that this opening went on from (`synced::keep_base`).
+    found: Option<String>,
+    /// Copies of the film that were brought in (`synced`), and by which step: no save has said so yet.
+    joined: Vec<(u64, Vec<u8>)>,
     /// A copy of a thing that is kept: what is known of the film that it is of.
     begun: Option<Begun>,
     /// It was opened to be looked at.
@@ -384,7 +395,7 @@ impl Hist {
                 saved: (saved || older).then(|| p.clone()),
                 pending,
                 drag: None,
-                file, before_agent: None, theirs: false, own: false, past: Past::new(limits), known: Default::default(), looked: Default::default(), giver: crate::origins::new_origin(), free: None, lane: 0..0 },
+                file, before_agent: None, theirs: false, own: false, past: Past::new(limits), known: Default::default(), looked: Default::default(), giver: crate::origins::new_origin(), free: None, lane: 0..0, came: vec![], begun: None },
             p,
         )
     }
@@ -428,7 +439,10 @@ impl Hist {
         }
         if s.lane.end == 0 || lane.end == 0 {
             // (as they follow each other; a draft that was made elsewhere may have some that were given already)
-            if p.next_id > base.next_id {
+            if p.next_id > base.next_id && self.file.shared.is_some() {
+                // (a state that was put in the place of this one: steps that were taken back, a version of before)
+                p.gave(base.next_id, self.giver)
+            } else if p.next_id > base.next_id {
                 if !again && self.free.is_some_and(|n| base.next_id < n) {
                     self.giver = crate::origins::new_origin()
                 }
@@ -447,6 +461,7 @@ impl Hist {
             }
         }
         match more {
+            true if self.file.shared.is_some() => p.gave(s.next, self.giver),
             true => p.origins.lay_rest(s.next, p.next_id, self.giver),
             false => p.next_id = base.next_id.max(lane.below).max(if end > s.lane.next { end } else { 0 }),
         }
@@ -488,7 +503,7 @@ impl Hist {
     }
     /// Nobody has changed what was read from a thing that is kept, and that is there as it was.
     fn as_found(&self) -> bool {
-        self.steps().is_empty() && self.file.seen.as_ref().is_some_and(|t| t.intact())
+        self.steps().is_empty() && self.came.is_empty() && self.file.seen.as_ref().is_some_and(|t| t.intact())
     }
     /// The step is one of those that are not in the file.
     fn after(&self, serial: u64) -> bool {
@@ -505,7 +520,7 @@ impl Hist {
         let mut who: std::collections::BTreeSet<String> = steps.iter().map(|e| e.actor.clone()).filter(|a| !a.is_empty()).collect();
         let t = self.file.taken.as_ref();
         who.extend(t.into_iter().flat_map(|t| t.who.iter().cloned()));
-        (steps.len() as u64 + t.map_or(0, |t| t.edits), who)
+        ((steps.len() + self.jobs_unsaved()) as u64 + t.map_or(0, |t| t.edits), who)
     }
     /// Somebody changed something, or went to another state.
     fn touched(&mut self, actor: &str) {
@@ -1075,7 +1090,7 @@ impl Drop for Document {
 }
 impl Default for Document {
     fn default() -> Self {
-        Self::new(Project::default())
+        Self::new(Project::for_new())
     }
 }
 impl Document {
@@ -1517,6 +1532,8 @@ impl Document {
             if let Some(b) = (n + 1..=from).rev().find(|i| h.v[*i].barrier()) {
                 bail!("what others have saved came in with step {b}: undo does not go behind it. history(op=revert, index) takes back single steps of before")
             }
+            // (jobs that came into the queue by no step stay in it)
+            h.jobs_come(n);
             // (the person's decisions are theirs, wherever in the history somebody else goes)
             crate::decisions::check(h.cur(), h.v[n].p.as_deref().context("the state")?)?;
             if self.guard.get().is_some() && h.file.shared.is_some() {
@@ -1643,14 +1660,15 @@ impl Document {
     /// The same; Err: why it cannot be given. A state that cannot be read back is no step any more.
     pub fn state_at(&self, pos: usize) -> Result<ProjectRef> {
         let (past, away, serial, version) = {
-            let h = self.hist.lock();
-            let e = h.v.get(pos).context("the history changed meanwhile: list it again")?;
-            if let Some(p) = &e.p {
-                return Ok(p.clone());
+            let mut h = self.hist.lock();
+            ensure!(pos < h.v.len(), "the history changed meanwhile: list it again");
+            if let Some(p) = h.looked_at(pos) {
+                return Ok(p);
             }
+            let e = &h.v[pos];
             // (the same object as long as somebody looks at it)
             if let Some(p) = h.looked.iter().find(|l| l.0 == e.version) {
-                return Ok(h.file.stamped(&p.1));
+                return Ok(h.with_jobs(e.version, &h.file.stamped(&p.1)));
             }
             (h.past.clone(), e.away.clone().context("it is nowhere")?, e.serial, e.version)
         };
@@ -1660,11 +1678,8 @@ impl Document {
                 if !Arc::ptr_eq(&h.past, &past) {
                     return Ok(p);
                 }
-                let p = h.file.stamped(&p);
-                h.looked.push_back((version, p.clone()));
-                while h.looked.len() > 2 {
-                    h.looked.pop_front();
-                }
+                let p = h.with_jobs(version, &h.file.stamped(&p));
+                h.keep_looked(version, &p);
                 Ok(p)
             }
             Err(e) => {
@@ -1681,16 +1696,19 @@ impl Document {
     }
     /// The same, only looked at: one that cannot be read back is None, and stays in the history until somebody goes there.
     pub fn peek_at(&self, pos: usize) -> Option<ProjectRef> {
-        let (past, away) = {
-            let h = self.hist.lock();
-            let e = h.v.get(pos)?;
-            if let Some(p) = &e.p {
-                return Some(p.clone());
+        let (past, away, version) = {
+            let mut h = self.hist.lock();
+            if pos >= h.v.len() {
+                return None;
             }
-            (h.past.clone(), e.away.clone()?)
+            if let Some(p) = h.looked_at(pos) {
+                return Some(p);
+            }
+            (h.past.clone(), h.v[pos].away.clone()?, h.v[pos].version)
         };
         let p = past.unpack(&away).ok()?;
-        Some(self.hist.lock().file.stamped(&p))
+        let h = self.hist.lock();
+        Some(if Arc::ptr_eq(&h.past, &past) { h.with_jobs(version, &h.file.stamped(&p)) } else { p })
     }
     /// Whether a project in the history has no name of its own.
     pub fn any_unnamed(&self) -> bool {
@@ -1778,7 +1796,12 @@ impl Document {
             if h.v[0].serial != serial || h.drag.is_some() {
                 return false;
             }
-            let entry = |s: Step| Entry { at: s.at, actor: s.actor, ..Entry::new(Arc::new(s.p), &s.label, "") };
+            // (jobs that have come meanwhile are in these as well)
+            let came: Vec<_> = h.came.iter().map(|c| c.1.clone()).collect();
+            let entry = |mut s: Step| {
+                came.iter().for_each(|c| _ = c.put(&mut s.p));
+                Entry { at: s.at, actor: s.actor, ..Entry::new(Arc::new(s.p), &s.label, "") }
+            };
             let n = past.len();
             if n > 0 {
                 (h.v[0].label, h.v[0].actor, h.v[0].at) = (own.label, own.actor, own.at)
@@ -1794,6 +1817,7 @@ impl Document {
             }
             h.rejoin(v);
             h.pos += n;
+            h.begun = None;
             h.mark();
             self.bump()
         };
@@ -1887,7 +1911,10 @@ impl Document {
     /// Where its file is now.
     pub fn whereabouts(&self) -> Whereabouts {
         let (path, disk) = self.file();
-        disk.filter(|_| !path.as_os_str().is_empty()).map_or(Whereabouts::There, |d| d.whereabouts(&path))
+        match disk.filter(|_| !path.as_os_str().is_empty()).map_or(Whereabouts::There, |d| d.whereabouts(&path)) {
+            Whereabouts::Gone(None) => self.shared().and_then(|s| s.renamed(&path)).map_or(Whereabouts::Gone(None), Whereabouts::Moved),
+            w => w,
+        }
     }
     fn file(&self) -> (PathBuf, Option<Disk>) {
         let h = self.hist.lock();
@@ -1927,7 +1954,7 @@ impl Document {
     /// The file is not the one that was read or written here last: what happened.
     pub fn changed_on_disk(&self) -> Option<String> {
         let (path, disk) = self.file();
-        let path = match disk.as_ref()?.whereabouts(&path) {
+        let path = match disk.as_ref().map(|_| self.whereabouts())? {
             Whereabouts::Moved(to) | Whereabouts::Aside { at: to, .. } => to,
             _ => path,
         };
@@ -2268,6 +2295,31 @@ impl Document {
             file.uuid = new_uuid()
         }
         let mut out = Project::clone(&snap);
+        // (in a folder that a service keeps in step: where this one and others parted can be told later)
+        let mut noted = None;
+        if same && shared.is_none() && crate::synced::keeper(&path).is_some() {
+            // (an opening goes on from what it found: once)
+            let first = self.hist.lock().file.saves.is_none();
+            let found = if first { crate::synced::keep_base(&path, &self.opening()) } else { Ok(None) };
+            let changed = self.changed_on_disk().is_some();
+            let mut h = self.hist.lock();
+            match found {
+                // (what lies there is what this was made from: neither what others wrote and is replaced, nor what an older state was opened in place of)
+                Ok(Some(m)) if !changed && !h.file.apart && h.file.taken.is_none() => h.file.found = Some(m),
+                Ok(_) => {}
+                Err(e) => logw!("document", "{}: {e}", path.display()),
+            }
+            let giver = h.giver;
+            if let Some(was) = &h.file.saves {
+                out.hears_of(was)
+            }
+            // (what was undone since is in none of it)
+            let (here, later) = std::mem::take(&mut h.file.joined).into_iter().partition(|j: &(u64, Vec<u8>)| h.v.iter().take(h.pos + 1).any(|e| e.serial == j.0));
+            h.file.joined = later;
+            let here: Vec<Vec<u8>> = Vec::into_iter(here).map(|j: (u64, Vec<u8>)| j.1).collect();
+            noted = Some((out.saved_by(giver), h.file.found.clone(), here));
+            h.file.saves = Some(out.origins.clone())
+        }
         (out.path, out.uuid, out.name) = (file.path.clone(), file.uuid.clone(), file.name(&out.name));
         let file_uuid = file.uuid.clone();
         // what stands there was not what this was made from: it is not one of the states that make room
@@ -2288,6 +2340,11 @@ impl Document {
             Err(_) if turn.as_ref().is_some_and(|t| !t.still()) => return Err(serialize::Meanwhile.into()),
             r => r?,
         };
+        if let Some((save, found, joined)) = noted
+            && let Err(e) = crate::synced::note(&path, &self.opening(), found.as_deref(), save, file_now.bytes(), &joined)
+        {
+            logw!("document", "{}: {e}", path.display())
+        }
         // (a save of those who share it: the film as it is written lies beside it first, for whoever has not seen it, and it says that it is going to be that)
         let copy = match (&shared, &turn) {
             (Some(_), Some(t)) if !t.still() => return Err(serialize::Meanwhile.into()),
@@ -2354,6 +2411,9 @@ impl Document {
             h.before_agent = Some(None)
         }
         (h.file.path, h.file.uuid, h.file.disk, h.file.reading) = (file.path, file.uuid, disk, false);
+        if !same {
+            (h.file.saves, h.file.found) = (None, None)
+        }
         // what was taken up from others is in the file
         (h.base, h.file.of) = (serial, None);
         let taken = h.file.taken.take();
@@ -2419,6 +2479,24 @@ impl Document {
     /// Up to where.
     pub fn kept_rev(&self) -> u64 {
         self.hist.lock().file.safe
+    }
+    /// The film with the numbers of its saves, which no state of its history has (`synced`), and the hashes of what it is made from: the file that it was read from or written to last,
+    /// copies that were brought in.
+    pub fn for_joining(&self) -> (Project, Vec<u64>) {
+        let h = self.hist.lock();
+        let mut p = Project::clone(h.cur());
+        if let Some(was) = &h.file.saves {
+            p.hears_of(was)
+        }
+        let file = h.file.disk.as_ref().map(|d| d.seen().hash).filter(|_| !h.file.apart && h.file.taken.is_none());
+        let joined = h.file.joined.iter().filter(|j| h.v.iter().take(h.pos + 1).any(|e| e.serial == j.0)).map(|j| hash64(&j.1, 0));
+        (p, file.into_iter().chain(joined).collect())
+    }
+    /// A copy of the film (its bytes) was brought in by the step that is the last one now: the next save says so (`synced`).
+    pub fn joined(&self, copy: Vec<u8>) {
+        let mut h = self.hist.lock();
+        let at = h.v[h.pos].serial;
+        h.file.joined.push((at, copy))
     }
     /// The name of this opening, for what else is kept of it.
     pub fn opening(&self) -> String {

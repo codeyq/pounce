@@ -428,7 +428,7 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     let reorder = !s.codec.is_prores() && !s.all_intra;
     let many = s.split.map_or(1, |x| x.lanes.max(1) as usize);
     // (an encoder of the processor has its own queue, and waits with the next picture where that is full)
-    let limit = if s.codec.is_soft() { usize::MAX / 2 } else if reorder { 16 * many } else { 8 * many };
+    let limit = if s.codec.is_soft() { usize::MAX / 2 } else if s.constant && s.bitrate > 0 && !s.multi_pass && !s.two_passes { super::held::INSIDE * many } else if reorder { 16 * many } else { 8 * many };
     let sh = Arc::new(Shared { st: Mutex::new(Flow { limit, ..Default::default() }), cv: Condvar::new(), tx });
     let make: Make = {
         let (sh, s) = (sh.clone(), s.clone());

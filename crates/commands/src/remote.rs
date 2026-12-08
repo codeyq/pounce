@@ -22,12 +22,19 @@ pub struct Waiting {
     pub from: String,
     pub scopes: Vec<String>,
     pub seconds_left: u64,
+    /// The host that the key to this Mac is sent to; empty: the device that asks.
+    pub to: String,
 }
 /// The server for agents of other machines.
 pub trait RemoteHost: Send + Sync {
     /// Address, fingerprint of the certificate, the file of it; none while it does not listen.
     fn place(&self) -> Option<(String, String, String)>;
+    /// Those that are paired, while it listens: what they may do, they may then.
     fn devices(&self) -> Vec<Paired>;
+    /// The same while it does not listen as well: to be seen, and to be taken off.
+    fn kept(&self) -> Vec<Paired> {
+        self.devices()
+    }
     fn waiting(&self) -> Vec<Waiting>;
     fn approve(&self, code: &str, scopes: &[String]) -> Result<String>;
     fn refuse(&self, id: &str) -> bool;

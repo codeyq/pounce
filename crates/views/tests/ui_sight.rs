@@ -3,7 +3,7 @@ mod reach;
 use pn_ui::prelude::*;
 use pn_ui::theme::{Theme, ThemeOpts};
 use pn_views::prefs::SCALES;
-use pn_views::{Obj, PAGES, Page};
+use pn_views::{Obj, Page};
 use reach::{H, Rig, W};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,8 +19,8 @@ fn texts_have_their_contrast() {
         let p = pn_views::prefs::Prefs { contrast, ..r.sh.s.prefs.clone() };
         r.sh.s.set_prefs(p);
         r.settle();
-        for page in PAGES {
-            r.page(page);
+        for (page, album) in reach::stops::stops() {
+            r.stop(page, album);
             for clip in [false, true] {
                 r.none();
                 if clip {
@@ -35,7 +35,7 @@ fn texts_have_their_contrast() {
                 let Rig { sh, h, .. } = &mut r;
                 texts += h.texts_drawn(&mut |ui: &mut Ui| sh.ui(ui)).iter().filter(|t| t.visible.w > 1.0).count();
                 for v in h.consistency_audit(&mut |ui: &mut Ui| sh.ui(ui)).into_iter().filter(|v| v.rule == "8.1" || v.rule == "2.15") {
-                    bad.insert(format!("{} (increased: {}) {v}", page.id(), contrast == 1));
+                    bad.insert(format!("{} (increased: {}) {v}", reach::stops::name(page, album), contrast == 1));
                 }
             }
         }

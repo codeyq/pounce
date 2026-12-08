@@ -89,8 +89,10 @@ def commands():
         raise SystemExit(f"{REGISTRY}: read {len(rows)} of {text.count(' cmd(')} commands")
     # what this version holds back is offered nowhere (doors::HELD, views extensions.rs)
     held = re.search(r"pub const HELD: &\[Door\] = &\[([^\]]*)\]", open(DOORS, encoding="utf-8").read())
-    if held and "Scripts" in held[1]:
+    if held and "Panels" in held[1]:
         rows = [r for r in rows if r[0] not in ("panel.extensions", "extensions.install")]
+    if held and "Providers" in held[1]:
+        rows = [r for r in rows if r[0] != "media.generate"]
     return rows
 
 
@@ -153,6 +155,8 @@ def page(lang, rows):
     for i, en, cn in HELD:
         r = by[i]
         w(f"| {' '.join(code(k) for k in r[3])} | {cell(name(r))} | {cn if zh else en} |")
+    # (held alone: they are no key of a command)
+    w(f"| `⌥⌘` | {cell(name(by['assistant.point']))} | {'框出并写明指针下的内容，点一下即可询问' if zh else 'What is under the pointer is framed and named; a click asks about it'} |")
     n = 0
     for gi, (first, en, cn) in enumerate(GROUPS):
         a = next(i for i, r in enumerate(rows) if r[0] == first)

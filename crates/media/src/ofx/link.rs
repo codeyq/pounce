@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 /// The plug-in crashed or does not answer: its helper is ended.
 #[derive(Clone, Debug)]
-pub(super) struct Gone(pub String);
+pub(crate) struct Gone(pub String);
 impl std::fmt::Display for Gone {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -22,7 +22,7 @@ impl std::error::Error for Gone {}
 pub(super) fn gone(e: &AnyError) -> Option<&Gone> {
     e.downcast_ref()
 }
-pub(super) struct Link {
+pub(crate) struct Link {
     s: UnixStream,
     /// (Option only to end it away from whoever lets it go)
     child: Option<Child>,
@@ -75,8 +75,11 @@ fn words(s: std::process::ExitStatus) -> String {
 }
 impl Link {
     pub fn start() -> Result<Link> {
+        Link::of(helper()?)
+    }
+    /// A helper that is started so.
+    pub fn of(mut c: std::process::Command) -> Result<Link> {
         let (mine, its) = UnixStream::pair()?;
-        let mut c = helper()?;
         // (what plug-ins print goes nowhere, unless one asks to see it)
         let say = std::env::var_os("POUNCE_OFX_STDERR").is_some();
         c.stdin(Stdio::from(OwnedFd::from(its))).stdout(Stdio::null()).stderr(if say { Stdio::inherit() } else { Stdio::null() });
@@ -103,10 +106,10 @@ impl Link {
         if let Some(d) = &self.dead {
             return Err(d.clone().into());
         }
-        self.s.set_read_timeout(Some(wait))?;
-        self.s.set_write_timeout(Some(wait))?;
         let began = Instant::now();
-        let r = wire::send(&mut self.s, a, fds).and_then(|()| self.answered(wait, work)).and_then(|()| wire::receive(&mut self.s));
+        // (a socket whose other end is closed takes no limits: "invalid argument")
+        let limits = self.s.set_read_timeout(Some(wait)).and_then(|()| self.s.set_write_timeout(Some(wait))).map_err(AnyError::from);
+        let r = limits.and_then(|()| wire::send(&mut self.s, a, fds)).and_then(|()| self.answered(wait, work)).and_then(|()| wire::receive(&mut self.s));
         match r {
             Ok((v, _)) => wire::answer(v),
             Err(e) => {
@@ -186,6 +189,17 @@ impl Drop for Link {
 mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
+    /// One that crashed while nobody asked it anything crashed all the same, and is asked nothing more.
+    #[test]
+    fn a_crash_between_two_questions_is_one() {
+        let (mine, its) = UnixStream::pair().unwrap();
+        let mut c = std::process::Command::new("/bin/sh").args(["-c", "kill -USR1 $$"]).stdin(Stdio::from(OwnedFd::from(its))).spawn().unwrap();
+        let pid = c.id();
+        assert!(ended(&mut c, Duration::from_secs(20)).is_some());
+        let mut l = Link { s: mine, child: Some(c), pid, dead: None };
+        let e = l.ask(&serde_json::json!({"op": "x"}), &[], Duration::from_secs(5)).unwrap_err();
+        assert!(e.to_string().contains("crashed (signal 30") && gone(&e).is_some() && l.dead(), "{e:#}");
+    }
     /// How a helper ended is said in words (the kinds of ends that leave reports of the system are not made here: tests crash by a signal that leaves none).
     #[test]
     fn how_it_ended_is_said() {

@@ -45,14 +45,14 @@ fn colour(c: &[f32; 4]) -> u8 {
 /// Lines of 32 letters at most, broken at spaces.
 fn broken(line: Vec<Cell>) -> Vec<Vec<Cell>> {
     let mut out = vec![];
-    let mut rest = line;
+    let mut rest = &line[..];
     while rest.len() > COLS {
         let cut = (1..=COLS).rev().find(|i| rest[*i].c == ' ').unwrap_or(COLS);
-        let tail = rest.split_off(cut);
-        out.push(rest);
-        rest = tail.into_iter().skip_while(|c| c.c == ' ').collect();
+        out.push(rest[..cut].to_vec());
+        rest = &rest[cut..];
+        rest = &rest[rest.iter().take_while(|c| c.c == ' ').count()..];
     }
-    out.push(rest);
+    out.push(rest.to_vec());
     out
 }
 /// The column of a line.
@@ -265,5 +265,20 @@ fn report(told: &pn_cea::Told, v: &[Caption], rate: FrameRate, notes: &mut Notes
     }
     for i in &told.gone {
         notes.dropped("captions too short to be sent", rate.from_frame(v[*i].from).clock());
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A line without end (a damaged file): its pieces take the room of what is in them, not each that of the whole line.
+    #[test]
+    fn a_line_without_end_is_broken_in_its_own_room() {
+        let cells = |s: &str| s.chars().map(|c| Cell { c, ..Default::default() }).collect::<Vec<_>>();
+        let words = |v: &[Vec<Cell>]| v.iter().map(|r| r.iter().map(|c| c.c).collect::<String>()).collect::<Vec<_>>();
+        let v = broken(cells(&"{\\an".repeat(5_000)));
+        assert!(v.len() == 625 && v.iter().all(|r| r.len() == COLS && r.capacity() <= 2 * COLS), "{} {:?}", v.len(), v.iter().map(|r| r.capacity()).max());
+        assert_eq!(words(&v).concat(), "{\\an".repeat(5_000));
+        assert_eq!(words(&broken(cells("what is said here is longer   than a line of it"))), ["what is said here is longer  ", "than a line of it"]);
+        assert_eq!(words(&broken(cells("short"))), ["short"]);
     }
 }

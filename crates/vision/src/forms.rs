@@ -99,6 +99,7 @@ impl Form {
                 let b = self.bands as usize;
                 Ok((b * b + b) * 2)
             }
+            For::Style => bail!("a style is a model of Core ML, which has no form"),
             For::FilmNoise | For::Detail => {
                 ensure!(self.is_empty(), "a network for {} has no form of its own: all of them are alike", f.id());
                 Ok(f.bytes())

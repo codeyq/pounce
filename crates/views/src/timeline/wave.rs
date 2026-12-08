@@ -34,12 +34,15 @@ pub struct Made {
     data: Data,
     /// The audio was conformed up to the end of the chunk.
     complete: bool,
+    /// So much of it was.
+    ready: i64,
 }
 struct Chunk {
     slot: usize,
     used: u64,
     complete: bool,
     made: f64,
+    ready: i64,
 }
 enum Asset {
     Opening,
@@ -51,6 +54,8 @@ struct Sound {
     stream: u32,
     asset: Asset,
 }
+/// **What does not come is not waited for**: a sound of which nothing more was conformed for so long (its disk was pulled out, it cannot be decoded) is looked after now and then.
+pub(super) const STUCK: f64 = 10.0;
 /// Frames of a bin.
 pub fn bin(level: i32) -> f64 {
     LEVEL0 as f64 * 4f64.powi(level)
@@ -106,7 +111,7 @@ fn make(k: &Key, a: Arc<dyn AudioAsset>) -> Made {
         }
     }
     data.resize(SLOT, [0; 4]);
-    Made { data, complete }
+    Made { data, complete, ready }
 }
 /// Part of a chunk to draw.
 #[derive(Copy, Clone, Debug)]
@@ -137,6 +142,7 @@ pub struct Waves {
     ask_open: Vec<(u32, (Arc<MediaItem>, u32))>,
     asks: Vec<(Key, Arc<dyn AudioAsset>)>,
     pending: bool,
+    stuck: bool,
     /// How many of the sounds that were made again are known here.
     renewed: usize,
     pub spectra: super::spectra::Spectra,
@@ -148,6 +154,7 @@ impl Waves {
         self.asks.clear();
         self.ask_open.clear();
         self.pending = false;
+        self.stuck = false;
         self.spectra.begin(self.now);
         let rate = pn_audio::PlayerConfig::default().rate;
         if self.assets.as_ref().is_none_or(|a| !Arc::ptr_eq(a, assets)) {
@@ -193,7 +200,7 @@ impl Waves {
             let Some(slot) = slot else { continue };
             let buf = self.buf.get_or_insert_with(|| gpu().main.buffer(SLOTS * SLOT * 8));
             buf.write(slot * SLOT * 8, &m.data);
-            self.chunks.insert(k, Chunk { slot, used: self.frame, complete: m.complete, made: self.now });
+            self.chunks.insert(k, Chunk { slot, used: self.frame, complete: m.complete, made: self.now, ready: m.ready });
         }
     }
     /// A free slot; the least recently used one when all are taken (never one shown in the last frames: the GPU may still read it).
@@ -219,6 +226,10 @@ impl Waves {
     /// Something visible is still being read or conformed.
     pub fn pending(&self) -> bool {
         self.pending || self.spectra.pending()
+    }
+    /// Something visible is not there, and has not gone on for a while.
+    pub fn stuck(&self) -> bool {
+        self.stuck || self.spectra.stuck()
     }
     pub fn asset(&self, i: u32) -> Option<Arc<dyn AudioAsset>> {
         match self.sounds.get(i as usize).map(|s| &s.asset) {
@@ -271,6 +282,7 @@ impl Waves {
             return;
         }
         let a = a.clone();
+        let ready = a.ready();
         let level = level_for(spp.abs(), a.peak_levels() as i32 + 1);
         let b = bin(level);
         let (from, to) = (s0.min(s0 + spp * n), s0.max(s0 + spp * n));
@@ -281,7 +293,8 @@ impl Waves {
             let stale = match self.chunks.get_mut(&key) {
                 Some(c) => {
                     c.used = self.frame;
-                    !c.complete && self.now - c.made > 0.3
+                    // (what is made again without more of the sound is what it was)
+                    !c.complete && c.ready != ready && self.now - c.made > 0.3
                 }
                 None => true,
             };
@@ -290,7 +303,9 @@ impl Waves {
                 self.pending = true;
             }
             let Some(c) = self.chunks.get(&key) else { continue };
-            self.pending |= !c.complete;
+            let gone_on = self.now - c.made < STUCK;
+            self.pending |= !c.complete && gone_on;
+            self.stuck |= !c.complete && !gone_on;
             // pixels that start in this chunk
             let (x0, x1) = ((chunk * BINS) as f64 * b, ((chunk + 1) * BINS) as f64 * b);
             let (p0, p1) = if spp > 0.0 { ((x0 - s0) / spp, (x1 - s0) / spp) } else { ((x1 - s0) / spp, (x0 - s0) / spp) };
@@ -348,5 +363,59 @@ mod tests {
             let rms = (sq / k).sqrt();
             assert!((rms - 0.3536).abs() < 0.02, "{level} {rms}");
         }
+    }
+    /// What is looked at for so long: how often something was asked to be made.
+    fn look(w: &mut Waves, hl: &mut pn_ui::prelude::Headless, assets: &Arc<MediaAssets>, m: &Arc<MediaItem>, secs: f32) -> usize {
+        let (p, mut asked, mut out) = (Project::default(), 0, vec![]);
+        for _ in 0..(secs / 0.35) as usize {
+            hl.step(0.35, &mut |ui| {
+                w.begin(ui, assets, &p);
+                if let Some((i, ..)) = w.sound(m, 0) {
+                    out.clear();
+                    w.pieces(i, 0, 0.0, 512.0, 800.0, &mut out)
+                }
+                asked += w.asks.len();
+                w.end(ui)
+            });
+            let t = std::time::Instant::now();
+            while w.working() {
+                assert!(t.elapsed().as_secs() < 20, "it is not made");
+                std::thread::sleep(std::time::Duration::from_millis(1))
+            }
+        }
+        asked
+    }
+    /// **A sound that does not come costs nothing**: one that cannot be opened (the disk was pulled out, nothing decodes it) is made once, not several times a second for as long as it is in sight, and
+    /// the window rests. One that comes at last is there at last.
+    #[test]
+    fn what_does_not_come_is_not_made_again() {
+        static SOUND: std::sync::OnceLock<Arc<MemAsset>> = std::sync::OnceLock::new();
+        let audio = AudioStream { channels: 1, sample_rate: 48_000, codec: "pcm".into(), duration: Time::SECOND * 60, ..Default::default() };
+        let info = MediaInfo { audio: vec![audio], duration: Time::SECOND * 60, ..Default::default() };
+        let m = Arc::new(MediaItem { id: 7, name: "a".into(), path: "/nowhere/a.wav".into(), info, ..Default::default() });
+        // it cannot be opened, and that is found out when it is asked for already
+        let assets = Arc::new(MediaAssets::opening_with(|_, _, _| {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            bail!("it cannot be opened")
+        }));
+        let (mut w, mut hl) = (Waves::default(), pn_ui::prelude::Headless::new(400.0, 300.0, 1.0));
+        assert!(look(&mut w, &mut hl, &assets, &m, 4.0) >= 4, "what is in sight is asked for");
+        assert!(w.pending(), "and waited for");
+        assert_eq!(look(&mut w, &mut hl, &assets, &m, 60.0), 0, "once");
+        assert!(!w.pending() && w.stuck(), "the window rests");
+        // it comes late, and in parts
+        let x = SOUND.get_or_init(|| Arc::new(MemAsset::mono(48_000, vec![0.5; 48_000 * 60])));
+        x.set_ready(0);
+        let assets = Arc::new(MediaAssets::opening_with(|_, _, _| Ok(SOUND.get().unwrap().clone() as Arc<dyn AudioAsset>)));
+        let mut w = Waves::default();
+        look(&mut w, &mut hl, &assets, &m, 20.0);
+        assert_eq!(look(&mut w, &mut hl, &assets, &m, 20.0), 0);
+        x.set_ready(48_000 * 2);
+        assert!(look(&mut w, &mut hl, &assets, &m, 2.0) >= 4, "more of it is there");
+        assert!(w.pending(), "it goes on");
+        x.set_ready(48_000 * 60);
+        assert!(look(&mut w, &mut hl, &assets, &m, 2.0) >= 3, "all of it is there");
+        assert!(!w.pending() && !w.stuck() && w.chunks.values().all(|c| c.complete));
+        assert_eq!(look(&mut w, &mut hl, &assets, &m, 20.0), 0);
     }
 }

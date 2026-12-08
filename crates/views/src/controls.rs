@@ -24,7 +24,7 @@ struct Asked(Node);
 fn menu_id() -> Id {
     Id::new("control.menu")
 }
-fn kind(r: Role) -> &'static str {
+pub(crate) fn kind(r: Role) -> &'static str {
     tr(match r {
         Role::Button | Role::Link => "control.button",
         Role::Toggle | Role::Checkbox | Role::Radio | Role::Switch => "control.toggle",

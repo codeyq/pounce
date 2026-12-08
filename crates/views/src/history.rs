@@ -97,6 +97,12 @@ pub fn who(actor: &str) -> (&'static str, String) {
 /// Words the command layer uses for steps that nobody named: agents and scripts.
 const WORDS: &[(&str, &str)] = &[
     ("Add to queue", "加入队列"),
+    ("Develop", "调整照片"),
+    ("Tag photos", "标记照片"),
+    ("New mask", "新建蒙版"),
+    ("Change mask", "修改蒙版"),
+    ("Edit media", "修改素材"),
+    ("Move to bin", "移到素材箱"),
     ("Join the group", "加入分组"),
     ("Leave the group", "离开分组"),
     ("Answer", "回复批注"),
@@ -313,6 +319,12 @@ pub fn localise(l: &str) -> String {
         word(&rest).map_or(rest.clone(), str::to_string)
     };
     format!("{h} {r}")
+}
+/// The same where all of it has words in that language.
+pub fn known(l: &str) -> Option<String> {
+    let z = localise(l);
+    let left = |w: &str| z.split_whitespace().any(|x| x == w);
+    (pn_ui::i18n::lang() == Lang::En || !l.is_ascii() || !l.split([' ', ':', '_', ',']).filter(|w| w.len() > 1).any(left)).then_some(z)
 }
 /// Name of a step as it stands in lists: agents are named first (7.6).
 pub fn step_name(e: &HistoryItem) -> String {

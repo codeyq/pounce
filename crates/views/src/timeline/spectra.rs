@@ -41,10 +41,13 @@ pub struct Made {
     pub px: Vec<u8>,
     /// The sound was there up to its end.
     pub complete: bool,
+    /// So much of it was there.
+    pub ready: i64,
 }
 /// BGRA of a tile.
 pub fn make(k: &Key, a: &Arc<dyn AudioAsset>) -> Made {
     let (h, ch) = (hop(k.level), a.channels().max(1) as usize);
+    let ready = a.ready();
     // short windows where it is looked at closely: what happens is seen when, else which tone it is
     let n = (4 * h as usize).next_power_of_two().clamp(1024, 4096);
     let mut an = Analyzer::new(n, a.sample_rate());
@@ -72,15 +75,17 @@ pub fn make(k: &Key, a: &Arc<dyn AudioAsset>) -> Made {
         }
     }
     let end = (first + COLS as i64 * h + n as i64).min(a.frames());
-    Made { px, complete: a.ready() >= end }
+    Made { px, complete: ready >= end, ready }
 }
 struct Tile {
     tex: Tex,
     used: u64,
     complete: bool,
     made: f64,
+    /// So much of the sound was conformed.
+    ready: i64,
 }
-type Work = Latest<Key, Arc<dyn AudioAsset>, (Tex, bool)>;
+type Work = Latest<Key, Arc<dyn AudioAsset>, (Tex, bool, i64)>;
 #[derive(Default)]
 pub struct Spectra {
     work: Option<Work>,
@@ -89,6 +94,7 @@ pub struct Spectra {
     frame: u64,
     now: f64,
     pending: bool,
+    stuck: bool,
 }
 impl Spectra {
     pub fn begin(&mut self, now: f64) {
@@ -96,14 +102,15 @@ impl Spectra {
         self.now = now;
         self.asks.clear();
         self.pending = false;
+        self.stuck = false;
         let done = self.work.as_ref().map(Latest::results).unwrap_or_default();
-        for (k, (tex, complete)) in done {
+        for (k, (tex, complete, ready)) in done {
             if self.tiles.len() >= KEPT
                 && let Some(old) = self.tiles.iter().filter(|t| t.1.used + 4 < self.frame).min_by_key(|t| t.1.used).map(|t| *t.0)
             {
                 self.tiles.remove(&old);
             }
-            self.tiles.insert(k, Tile { tex, used: self.frame, complete, made: self.now });
+            self.tiles.insert(k, Tile { tex, used: self.frame, complete, made: self.now, ready });
         }
     }
     pub fn end(&mut self, waker: Waker) {
@@ -113,7 +120,7 @@ impl Spectra {
         let work = self.work.get_or_insert_with(|| {
             Latest::new("pounce.spectra", 2, waker, |k: &Key, a: Arc<dyn AudioAsset>| {
                 let m = make(k, &a);
-                (gpu().main.texture_from(COLS as u32, ROWS as u32, fmt::BGRA8, &m.px), m.complete)
+                (gpu().main.texture_from(COLS as u32, ROWS as u32, fmt::BGRA8, &m.px), m.complete, m.ready)
             })
         });
         work.submit(std::mem::take(&mut self.asks));
@@ -124,6 +131,9 @@ impl Spectra {
     }
     pub fn pending(&self) -> bool {
         self.pending
+    }
+    pub fn stuck(&self) -> bool {
+        self.stuck
     }
     /// What lies in `r`, whose left edge is sample `s0` and whose device pixels are `spp` samples each (negative: backwards).
     pub fn draw(&mut self, ui: &mut Ui, r: Rect, (asset, channel): (u32, u32), a: &Arc<dyn AudioAsset>, s0: f64, spp: f64, strength: f32) {
@@ -143,7 +153,7 @@ impl Spectra {
             let stale = match self.tiles.get_mut(&key) {
                 Some(t) => {
                     t.used = self.frame;
-                    !t.complete && self.now - t.made > 0.3
+                    !t.complete && t.ready != a.ready() && self.now - t.made > 0.3
                 }
                 None => true,
             };
@@ -152,7 +162,9 @@ impl Spectra {
                 self.pending = true;
             }
             let Some(t) = self.tiles.get(&key) else { continue };
-            self.pending |= !t.complete;
+            let gone_on = self.now - t.made < super::wave::STUCK;
+            self.pending |= !t.complete && gone_on;
+            self.stuck |= !t.complete && !gone_on;
             // where it lies, cut to what is asked for
             let x = |s: f64| ((s - s0) / spp).clamp(0.0, n);
             let (a0, a1) = ((tile as f64 * span).max(from), ((tile + 1) as f64 * span).min(to));

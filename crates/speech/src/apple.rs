@@ -350,6 +350,9 @@ impl Recogniser for Apple {
     fn installed(&self, l: &Language) -> State {
         installed(l)
     }
+    fn preferred(&self) -> Vec<String> {
+        spell::preferred()
+    }
     fn languages(&self) -> Vec<Language> {
         let have = locales();
         Language::all().into_iter().filter(|l| have.contains(&l.locale)).collect()

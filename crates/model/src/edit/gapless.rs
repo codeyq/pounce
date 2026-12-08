@@ -134,7 +134,7 @@ fn primary(s: &Sequence) -> HashSet<Id> {
     out
 }
 /// The content of a clip is another one at the same place: both of its ends are later in it, or both earlier (a slip).
-fn slipped(was: &Clip, now: &Clip) -> bool {
+pub(crate) fn slipped(was: &Clip, now: &Clip) -> bool {
     let (a, b) = (now.key_origin - was.key_origin, (now.key_origin + now.dur) - (was.key_origin + was.dur));
     a.0 != 0 && b.0 != 0 && (a.0 > 0) == (b.0 > 0)
 }
@@ -177,9 +177,9 @@ pub(crate) fn runs_otherwise(was: &Clip, now: &Clip) -> bool {
     let same = was.speed == now.speed && was.reverse == now.reverse && was.remap == now.remap;
     !same && now.has_source() && of(was) == of(now) && !was.freeze && !now.freeze
 }
-/// Where what was shown at a time of a clip is shown in what it is now.
-pub(crate) fn shown_at(was: &Clip, now: &Clip, t: Time) -> Time {
-    super::retime::now_at(was, now, t)
+/// Where what lay over [from, to) of a clip lies in what it is now.
+pub(crate) fn carried(was: &Clip, now: &Clip, from: Time, to: Time) -> (Time, Time) {
+    super::retime::carried(was, now, from, to)
 }
 /// The parts that there are of every clip that the primary storyline had before.
 struct Parts {
@@ -590,12 +590,16 @@ fn last(e: &mut Ed, them: Vec<(Id, Time, ClipRef)>) -> Result<()> {
             continue;
         }
         c.dur = dur;
-        let (from, k) = (c.start, dur.0 as f64 / was.dur.0.max(1) as f64);
-        if !was.words.is_empty() {
-            super::ripple::words_at(c, &was, |t| from + (t - was.start).mul_f64(k))
-        }
+        words_last(c, &was)
     }
     Ok(())
+}
+/// The words of a caption that is shorter or longer now.
+pub(crate) fn words_last(c: &mut Clip, was: &Clip) {
+    let (from, k) = (c.start, c.dur.0 as f64 / was.dur.0.max(1) as f64);
+    if !was.words.is_empty() {
+        super::ripple::words_at(c, was, |t| from + (t - was.start).mul_f64(k))
+    }
 }
 /// What each clip is connected to: what it hangs on, else what lies under it; what belongs to the primary storyline is connected to nothing.
 fn connect_to(s: &mut Sequence, main: &HashSet<Id>, hangs: &HashMap<Id, Id>) {

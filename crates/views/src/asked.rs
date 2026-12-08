@@ -59,7 +59,10 @@ fn set(id: &str, v: &Value) -> String {
         None => (word(id).replace('.', " "), value(v)),
     };
     let text = if text.trim().is_empty() { tr("asked.nothing").text.into() } else { pn_base::plain::shown(&text) };
-    trf("asked.set", &[("name", &name), ("value", &text)])
+    let words = trf("asked.set", &[("name", &name), ("value", &text)]);
+    // what it lets in is said here as it is where the person sets it
+    let lets = if pn_commands::doors::lets_in(id, v).is_some() { prefs::lets(id) } else { "" };
+    if lets.is_empty() { words } else { format!("{words}\n{lets}") }
 }
 fn settings(a: &Value) -> Option<String> {
     let v = a["values"].as_object().filter(|v| !v.is_empty())?;

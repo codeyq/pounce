@@ -31,7 +31,7 @@ fn a_configuration_is_read_used_and_taken_away() {
     let hidden: Vec<&Value> = c["spaces"].as_array().unwrap().iter().filter(|s| s["inactive"] == true).collect();
     assert!(hidden.len() == 1 && hidden[0]["name"] == "Hidden", "{c}");
     let p = k.p();
-    assert_eq!((p.color.ocio.as_str(), p.color.drt.as_str(), p.color.output.as_str()), (config().to_str().unwrap(), "pounce", before.color.output.as_str()));
+    assert_eq!((p.color.ocio.as_str(), p.color.drt.as_str(), p.color.output.as_str()), (config().to_str().unwrap(), "pounce2", before.color.output.as_str()));
     let o = k.ok("color_manage", json!({"op": "ocio", "text": "acescc"}));
     assert_eq!(names(&o["contains"]["spaces"]), ["ACEScct"]);
     // the folder of it does as well, and the first view of the first display is what is not said
@@ -40,7 +40,7 @@ fn a_configuration_is_read_used_and_taken_away() {
     let p = k.p();
     assert_eq!((p.color.drt.as_str(), p.color.output.as_str()), ("ocio", "srgb"));
     k.app.engine.doc.undo();
-    assert_eq!(k.p().color.drt, "pounce");
+    assert_eq!(k.p().color.drt, "pounce2");
     k.app.engine.doc.redo();
     // another view, another display, looks of one's own
     k.ok("color_manage", json!({"op": "ocio", "view": "ACES 1.0 warm", "looks": "Corrected"}));
@@ -61,7 +61,7 @@ fn a_configuration_is_read_used_and_taken_away() {
     // taken away
     k.ok("color_manage", json!({"op": "ocio", "config": ""}));
     let p = k.p();
-    assert_eq!((p.color.ocio.as_str(), p.color.ocio_view.as_str(), p.color.drt.as_str()), ("", "", "pounce"));
+    assert_eq!((p.color.ocio.as_str(), p.color.ocio_view.as_str(), p.color.drt.as_str()), ("", "", "pounce2"));
     let e = k.no("color_manage", json!({"op": "set", "values": {"drt": "ocio"}}));
     assert!(e.contains("needs a view"), "{e}");
     let e = k.no("param_set", json!({"target": "project", "values": {"drt": "ocio"}}));

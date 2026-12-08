@@ -48,6 +48,8 @@ COLOUR = [
 
 # interfaces that Pounce speaks with programs of others, written after the headers that declare them: name, where, for what, the file of its licence in assets/licenses
 INTERFACES = [
+    ("sony-camera-ptp 0.2.0", "https://crates.io/crates/sony-camera-ptp", "the codes and the order of questions of Sony's Camera Control PTP, read", "sony-camera-ptp.txt"),
+    ("image-capture 0.1.0", "https://crates.io/crates/image-capture", "what the two parts of an answer of ImageCaptureCore to a PTP command are, read", "image-capture.txt"),
     ("VST 3 SDK 3.8.1", "https://github.com/steinbergmedia/vst3sdk", "the interfaces of VST3 plug-ins (tables of methods, ids, structures and constants of pluginterfaces) and the format of .vstpreset files", "vst3-sdk.txt"),
     ("OpenFX", "https://github.com/AcademySoftwareFoundation/openfx", "the binary interface of OpenFX 1.5 that plug-ins are hosted by (its headers, written again in Rust and in the C of the plug-ins of the tests; the tests build its examples, which are part of the source and not of the program) and the names of the colourspaces of its native configuration", "openfx.txt"),
 ]

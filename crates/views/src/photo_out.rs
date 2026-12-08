@@ -38,7 +38,6 @@ pub const STRINGS: &[Entry] = &[
     ("out.same_name", "As the photo", "与照片同名"),
     ("out.no_mark", "None", "无"),
     ("out.queued", "{n} photos are in the render queue", "{n} 张照片已加入渲染队列"),
-    ("out.first", "Render photos once: then this writes them again", "先渲染一次照片，之后可用此命令再次渲染"),
 ];
 const KEPT: &str = "photo.out";
 const SIZES: [u32; 5] = [0, 4096, 2560, 2048, 1200];
@@ -288,7 +287,7 @@ pub fn again(s: &mut Session, ui: &mut Ui) -> bool {
     if known {
         to(s, ui, &dir, q, true)
     } else {
-        ui.set_hint(tr("out.first").text);
+        // (how they are written is asked the first time)
         ui.run("photo.export")
     }
     true

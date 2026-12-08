@@ -152,7 +152,10 @@ pub(crate) fn sources(s: &Session) -> Vec<(Obj, Table, String)> {
             }
         }
         (Kind::Track, o) => {
-            v.push((o.clone(), Table::Main, String::new()));
+            // (the style of subtitles has no keyframes)
+            if !matches!(o, Obj::Track(i) if q.track(*i).is_some_and(|t| t.kind == TrackKind::Subtitle)) {
+                v.push((o.clone(), Table::Main, String::new()));
+            }
             if let Obj::Track(i) = o {
                 for e in q.track(*i).iter().flat_map(|t| t.afx.iter()) {
                     v.push((Obj::Fx(0, e.id), Table::Main, fx_schema(&e.kind).map(schema_name).unwrap_or("").into()));

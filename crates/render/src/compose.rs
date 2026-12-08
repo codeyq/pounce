@@ -158,7 +158,7 @@ impl Renderer {
                     flush(cmd, &mut run, target, &mut clear, &mut info);
                     self.adjust(cmd, &env, l, target, &mut info)?;
                 }
-                Some(d) => run.extend(self.encoded(plan, d, target, &mut info)?),
+                Some(d) => run.extend(self.encoded(plan, d, plan.frame_of(target), target.format(), &mut info)?),
             }
         }
         if let Some(t) = &texts {
@@ -191,18 +191,31 @@ impl Renderer {
             crate::eyes::window(cmd, plan, target, q, w)?;
             info.passes += 1
         }
-        for n in &plan.needs {
-            let f = frames.frame(n);
-            if f.as_ref().is_none_or(|f| f.concealed) {
-                info.lacks.push(Lack { clip: n.clip, media: n.media, t: n.t, concealed: f.as_ref().map(|f| f.index) })
-            }
-            if let Some(f) = f {
-                cmd.keep(f)
+        told(cmd, plan, frames, &mut info);
+        Ok(info)
+    }
+    /// All but the last pass of a frame, where that is one pass that begins with an empty frame, and nothing looks at what it draws: it is drawn some rows at a time then as well
+    /// as whole (`LastPass`). None: it takes the whole frame, and nothing was drawn.
+    pub(crate) fn before_last(&self, cmd: &mut Cmd, plan: &Plan, frames: &dyn Frames, format: Fmt, q: &Queue) -> Result<Option<(LastPass, RenderInfo)>> {
+        let o = &plan.opts;
+        let one = plan.pair.is_none() && plan.window.is_none() && plan.ends.is_none() && o.cut.is_none() && of_timeline(plan).is_none() && sizing::output_of(&plan.seq, plan.t).is_none();
+        let plain = |i: &Item| matches!(i, Item::Layer(l) if !matches!(l.content, Content::Adjustment) && !fx::needs_below(l));
+        if !one || !plan.items.iter().all(plain) {
+            return Ok(None);
+        }
+        let _p = perf::scope("render.encode");
+        let env = Env { plan, frames, q, below: None };
+        let mut info = RenderInfo { complete: true, ..Default::default() };
+        let mut draws = vec![];
+        for it in &plan.items {
+            let Item::Layer(l) = it else { continue };
+            if let Some(d) = self.draw(cmd, &env, l, None, &mut info)? {
+                draws.extend(self.encoded(plan, d, (o.w, o.h), format, &mut info)?)
             }
         }
-        info.layers = plan.items.len() as u32;
-        info.jit &= info.interpreted == 0;
-        Ok(info)
+        told(cmd, plan, frames, &mut info);
+        info.passes += 1;
+        Ok(Some((LastPass { draws, clear: if o.transparent { [0.0; 4] } else { [0.0, 0.0, 0.0, 1.0] } }, info)))
     }
     /// What has accumulated, with the grade of the timeline where that is one draw more.
     #[allow(clippy::too_many_arguments)]
@@ -282,11 +295,11 @@ impl Renderer {
         Ok(Some(Draw::Layer(l, p, program)))
     }
     /// What goes into the compositing pass. None: nothing (visible).
-    fn encoded(&self, plan: &Plan, d: Draw, target: &Tex, info: &mut RenderInfo) -> Result<Option<LayerDraw>> {
+    fn encoded(&self, plan: &Plan, d: Draw, size: (u32, u32), format: Fmt, info: &mut RenderInfo) -> Result<Option<LayerDraw>> {
         match d {
-            Draw::Layer(l, p, program) => self.layer_draw(plan, l, &p, program, target, (l.opacity, l.blend), info),
+            Draw::Layer(l, p, program) => self.layer_draw_in(plan, l, &p, program, size, format, (l.opacity, l.blend), info),
             Draw::Tex { tex, rest, opacity, blend } => {
-                self.layer_draw(plan, &rest, &Prepared::picture(plan, tex), Program::none(), target, (opacity, blend), info)
+                self.layer_draw_in(plan, &rest, &Prepared::picture(plan, tex), Program::none(), size, format, (opacity, blend), info)
             }
             Draw::Snapshot(_) => Ok(None),
         }
@@ -359,7 +372,7 @@ impl Renderer {
                     None => {}
                     Some(Draw::Snapshot(l)) => self.adjust(cmd, env, l, &t, info)?,
                     Some(d) => {
-                        let d = self.encoded(plan, d, &t, info)?;
+                        let d = self.encoded(plan, d, plan.frame_of(&t), t.format(), info)?;
                         cmd.render("transition side", &[Target::keep(&t)], |e| d.iter().for_each(|d| d.encode(e)));
                         info.passes += 1
                     }
@@ -393,7 +406,7 @@ impl Renderer {
             None => (l, kind::SNAP, vec![tex]),
         };
         let Some(set) = self.setup(plan, at, &Prepared::dst(plan), w, h) else { return Ok(()) };
-        let d = self.drawable(plan, Setup { kind, tex, ..set }, Program::none(), l.opacity, l.blend, target, info)?;
+        let d = self.drawable(plan, Setup { kind, tex, ..set }, Program::none(), l.opacity, l.blend, target.format(), info)?;
         cmd.render("adjustment", &[Target::keep(target)], |e| d.encode(e));
         info.passes += 1;
         Ok(())
@@ -420,6 +433,13 @@ impl Renderer {
         let Some(g) = l.grade.as_ref().filter(|_| grades_on(plan)) else { return false };
         // large graphs may not fit one program
         l.kept_node.is_some() || grade::may_be_staged(g, l.graded.1) || (g.nodes.len() > 12 && self.compile(plan, l, &mut RenderInfo::default()).graph.is_some())
+    }
+    /// On its way to the last pass a frame is in pictures of its own: it has effects, or a grade that looks around itself.
+    pub(crate) fn works_in_pictures(&self, plan: &Plan) -> bool {
+        plan.items.iter().any(|i| match i {
+            Item::Layer(l) => l.clip.fx.iter().any(|f| f.enabled) || self.staged(plan, l),
+            Item::Transition { .. } => true,
+        })
     }
     /// A layer with the first `upto` effects of its stack. None: nothing to show (yet), or an adjustment layer.
     pub(crate) fn processed(&self, cmd: &mut Cmd, env: &Env, l: &Layer, upto: usize, info: &mut RenderInfo) -> Result<Option<Picture>> {
@@ -541,7 +561,7 @@ impl Renderer {
                 if !shown {
                     set.unshown()
                 }
-                Some(self.drawable(plan, set, program, 1.0, 0, &tex, info)?)
+                Some(self.drawable(plan, set, program, 1.0, 0, tex.format(), info)?)
             }
             None => None,
         };
@@ -723,17 +743,31 @@ impl Renderer {
         look: (f32, u32),
         info: &mut RenderInfo,
     ) -> Result<Option<LayerDraw>> {
-        let (w, h) = plan.frame_of(target);
+        self.layer_draw_in(plan, l, p, program, plan.frame_of(target), target.format(), look, info)
+    }
+    /// The same into a target of this size and format.
+    #[allow(clippy::too_many_arguments)]
+    fn layer_draw_in(
+        &self,
+        plan: &Plan,
+        l: &Layer,
+        p: &Prepared,
+        program: Program,
+        (w, h): (u32, u32),
+        format: Fmt,
+        look: (f32, u32),
+        info: &mut RenderInfo,
+    ) -> Result<Option<LayerDraw>> {
         let set = match self.setup(plan, l, p, w, h) {
             // a stencil cuts everywhere, also where (and when) there is nothing of it
             Some(set) if look.1 >= STENCIL => Some(Setup { scissor: [0, 0, w, h], ..set }),
             None if look.1 >= STENCIL => {
-                return self.drawable(plan, Setup::nowhere(w, h), Program::none(), look.0, look.1, target, info).map(Some);
+                return self.drawable(plan, Setup::nowhere(w, h), Program::none(), look.0, look.1, format, info).map(Some);
             }
             set => set,
         };
         let Some(set) = set else { return Ok(None) };
-        self.drawable(plan, set, program, look.0, look.1, target, info).map(Some)
+        self.drawable(plan, set, program, look.0, look.1, format, info).map(Some)
     }
     pub(crate) fn compile(&self, plan: &Plan, l: &Layer, info: &mut RenderInfo) -> grade::Compiled {
         let Some(g) = l.grade.as_ref().filter(|_| grades_on(plan)) else { return Default::default() };
@@ -745,6 +779,34 @@ impl Renderer {
         info.warnings.append(&mut c.warnings);
         c
     }
+}
+/// The last pass of a frame (`Renderer::before_last`).
+pub(crate) struct LastPass {
+    draws: Vec<LayerDraw>,
+    clear: [f64; 4],
+}
+impl LastPass {
+    /// Draws the rows of the frame from this one on, an even one, as many as the target has.
+    pub fn draw(&self, cmd: &mut Cmd, first: u32, target: &Tex) {
+        cmd.render("composite", &[Target::clear(target, self.clear)], |e| {
+            pn_base::fault::point("render.pass");
+            self.draws.iter().for_each(|d| d.encode_rows(e, first, target.height()))
+        })
+    }
+}
+/// What a frame that was drawn lacks; what it was made of stays until the GPU has drawn it.
+fn told(cmd: &mut Cmd, plan: &Plan, frames: &dyn Frames, info: &mut RenderInfo) {
+    for n in &plan.needs {
+        let f = frames.frame(n);
+        if f.as_ref().is_none_or(|f| f.concealed) {
+            info.lacks.push(Lack { clip: n.clip, media: n.media, t: n.t, concealed: f.as_ref().map(|f| f.index) })
+        }
+        if let Some(f) = f {
+            cmd.keep(f)
+        }
+    }
+    info.layers = plan.items.len() as u32;
+    info.jit &= info.interpreted == 0
 }
 /// What is drawn over everything with the grade of the timeline.
 pub(crate) fn of_timeline(plan: &Plan) -> Option<Layer> {

@@ -21,6 +21,10 @@ Nothing is heard and no window is opened while tests run: set `POUNCE_AUDIO=null
 
 The hardware video encoder is used by one process at a time. Programs that would use it take a lock first (`POUNCE_ENCODER_LOCK` names its file). Set it to a path that does not exist and nothing encodes: then tests that need the encoder fail or are skipped, and the others run. Tests that need it are marked `#[ignore]` with that reason. Encoding from several processes at once was followed by a kernel panic on macOS 27.0.1; please do not do it.
 
+## Plug-ins of video cards
+
+`crates/media/include/pounce_card.h` is the interface of a plug-in that brings the inputs of a capture card, and the deck behind them, into Pounce; `crates/media/include/pounce_video_out.h` is that of one for its outputs. Both are plain C, described in the file; `crates/media/tests/card/sim.c` and `crates/media/tests/video_out/driver.c` are small ones without a card. A plug-in runs in a process of its own, after the person has allowed exactly that file.
+
 ## Layers
 
 `unsafe` is allowed in the crates `base` (its `sys` module), `lock`, `gpu`, `media`, `audio` (its device module), the shell and text of `ui`, the text module of `render` and the Apple part of `vision`. The other crates forbid it.

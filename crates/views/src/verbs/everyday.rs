@@ -218,6 +218,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     crate::photo_merge::enable(s, ui);
     crate::photo_moved::enable(s, ui);
     crate::photo_follow::enable(s, ui);
+    crate::photo_tether::enable(s, ui);
     ui.cmds.enable("still.markers", if markers { Ok(()) } else { Err(tr("day.no_markers").text) });
     let source = s.source.media != 0 && s.source.media != FILE_ID && s.source.media != REEL_ID && s.source.media != LINE_ID;
     ui.cmds.enable("place.replaceSync", if source { Ok(()) } else { Err(tr("day.not_source").text) });
@@ -306,6 +307,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     let mine = ["pan.", "crop.", "pip.", "collage.", "ramp.", "flag.", "sound.", "photo.merge"].iter().any(|p| id.starts_with(p))
         || crate::photo_moved::ALL.contains(&id)
         || id == crate::photo_follow::ID
+        || id == crate::photo_tether::ID
         || matches!(id, "photo.denoise" | "photo.enlarge" | "clip.fitFill" | "gap.mark" | "gap.fill" | "gap.fillSpeed" | "go.timeline" | "go.uses" | "play.scrub" | "viewer.bypassGrades" | "viewer.bypassEffects" | "viewer.bypassComps" | "viewer.look" | "viewer.leftEye" | "viewer.rightEye" | "viewer.sideBySide" | "viewer.topBottom" | "viewer.anaglyph" | "clip.alignEyes" | "media.pairEyes" | "clip.splitLayers" | "media.album" | "photo.export" | "photo.print" | "photo.group" | "photo.auto" | "photo.camera" | "still.markers" | "place.replaceSync" | "timeline.byName" | "timeline.byTimecode" | "timeline.handles");
     if !mine || !super::acts(phase) {
         return false;
@@ -438,6 +440,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         }
         _ if crate::photo_moved::ALL.contains(&id) => crate::photo_moved::run(s, ui, id),
         crate::photo_follow::ID => crate::photo_follow::run(s, ui),
+        crate::photo_tether::ID => crate::photo_tether::run(s, ui),
         _ if id.starts_with("photo.merge") || crate::photo_merge::OF_ONE.iter().any(|o| o.0 == id) => crate::photo_merge::run(s, ui, id),
         "still.markers" | "photo.export" => {
             let Some(q) = s.seq().map(|q| q.id) else { return true };
@@ -449,6 +452,18 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let t = ui.plat.open_panel(OpenPanel { title: name.clone(), prompt: name, extensions: vec![], directories: true, files: false, multiple: false, dir: None, choice: None });
             ui.state::<Folder>(pn_ui::prelude::Id::new("everyday.folder")).0 = Some((t, q, album));
             ui.repaint_after(0.1);
+        }
+        _ if id.starts_with("crop.r") && s.page == crate::session::Page::Photo => {
+            let shape = match id {
+                "crop.r239" => "2.39:1",
+                "crop.r185" => "1.85:1",
+                "crop.r43" => "4:3",
+                "crop.r11" => "1:1",
+                _ => "9:16",
+            };
+            let v = if id == "crop.reset" { json!({"crop": [0, 0, 1, 1]}) } else { json!({"aspect": shape}) };
+            let name = ui.cmds.label(id);
+            crate::photo_crop::set(s, ui, v, &name)
         }
         "crop.reset" => {
             call(s, ui, "crop", json!({"op": "reset", "clips": addrs(&pics)}), &pics);

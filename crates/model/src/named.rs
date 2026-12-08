@@ -1,10 +1,12 @@
 //! States of a project that were given a name (`Project::snapshots`), as they lie in its file: a chain, each the difference to the one before it, the first one whole.
 //! Two sides that each have some come together here, so that a save of one who shares a film loses none of the others.
 use crate::merge3::{self, Ctx};
-use crate::Snapshot;
+use crate::places::{Rule, Rules};
+use crate::{MediaItem, Project, Snapshot};
 use pn_base::*;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Arc;
 
 /// What turns `a` into `b`; Null = nothing.
@@ -188,4 +190,89 @@ pub(crate) fn join(base: &[Snapshot], ours: &[Snapshot], theirs: &[Snapshot], c:
         }
     }
     Ok(made_of(want, theirs, ours))
+}
+/// What a state holds: the film without its states, its way home and what belongs to the session.
+pub fn content(p: &Project) -> Result<Value> {
+    Ok(alone(crate::serialize::project_value(p)?))
+}
+fn alone(mut v: Value) -> Value {
+    if let Some(o) = v.as_object_mut() {
+        for k in ["snapshots", "handoffs", "ui"] {
+            o.shift_remove(k);
+        }
+    }
+    v
+}
+/// The folder that the film lies in.
+fn folder(p: &Project) -> Option<&Path> {
+    Path::new(&p.path).parent().filter(|_| !p.path.is_empty())
+}
+/// The same as it is kept in the film: what lies with that is named from there too, as in its file, so that it is found again where the folder has moved to.
+pub fn kept(p: &Project) -> Result<Value> {
+    Ok(alone(crate::serialize::value_at(p, folder(p))?))
+}
+/// The film that a state of `p` holds (`readable`), with what it names where that is now.
+pub fn film(p: &Project, mut v: Value) -> Result<Project> {
+    v["format"] = json!("pounce");
+    // (in an archive a state names its files from where the film lies)
+    let mut q = crate::serialize::project_from_str(&v.to_string(), folder(p))?;
+    as_here(p, &mut q);
+    Ok(q)
+}
+/// The same of all of them, as far as they can be read.
+pub fn films(p: &Project) -> Vec<Result<Project>> {
+    readable(&p.snapshots).into_iter().map(|v| film(p, v)).collect()
+}
+/// A state names its files where they lay when it was kept. What is not there any more lies where the film has the same recording now, or beside others of its folder that the film has found elsewhere.
+fn as_here(p: &Project, q: &mut Project) {
+    let same = |a: &MediaItem, b: &MediaItem| match (a.imported().fingerprint, b.imported().fingerprint) {
+        (0, _) | (_, 0) => file_name(&a.path) == file_name(&b.path),
+        (x, y) => x == y,
+    };
+    let missing = |m: &MediaItem| !m.lies_there();
+    let found: Vec<(Id, String, String)> = q
+        .media
+        .values()
+        .filter(|m| missing(m))
+        .filter_map(|m| p.media.get(&m.id).filter(|o| o.path != m.path && same(o, m) && !missing(o)).map(|o| (m.id, m.path.clone(), o.path.clone())))
+        .collect();
+    let mut moved: BTreeMap<String, String> = BTreeMap::new();
+    for (_, old, new) in &found {
+        if let Some((a, b)) = went(old, new) {
+            moved.entry(a).or_insert(b);
+        }
+    }
+    let rules = Rules { map: moved.into_iter().map(|(from, to)| Rule { from, to }).collect() };
+    for (id, _, new) in found {
+        let proxy = p.media.get(&id).map(|o| o.proxy_path.clone()).filter(|x| !x.is_empty() && Path::new(x).exists());
+        if let Ok(m) = q.media_mut(id) {
+            m.path = new;
+            if !Path::new(&m.proxy_path).exists()
+                && let Some(x) = proxy
+            {
+                m.proxy_path = x
+            }
+        }
+    }
+    if !rules.is_empty() {
+        crate::places::rename(q, |k, s| if k.read() && !crate::places::there(k, s) { rules.find(k, s) } else { None });
+    }
+    for m in q.media.values_mut() {
+        let there = m.lies_there();
+        if m.offline == there {
+            Arc::make_mut(m).offline = !there
+        }
+    }
+}
+/// The folder that something went from and the one that it went to: the first in which both places differ, from behind.
+fn went(old: &str, new: &str) -> Option<(String, String)> {
+    let (mut a, mut b) = (Path::new(old).parent()?, Path::new(new).parent()?);
+    while let (Some(x), Some(y)) = (a.file_name(), b.file_name()) {
+        if x != y {
+            break;
+        }
+        (a, b) = (a.parent()?, b.parent()?)
+    }
+    let root = |p: &Path| p.parent().is_none();
+    (!root(a) && !root(b) && a != b && a.is_absolute()).then(|| (a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned()))
 }

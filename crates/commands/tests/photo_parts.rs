@@ -40,8 +40,6 @@ impl Desk {
     }
     fn out(&self) -> Vec<Image> {
         let o = self.photo(json!({"op": "export", "album": "A", "folder": self.f.dir.join("out"), "format": "png", "space": "srgb", "metadata": "none", "overwrite": true}));
-        // (it is a job of the render queue: it is taken out again, so that the project and its history are as they were)
-        self.f.undo();
         o["photos"].as_array().unwrap().iter().map(|p| pn_media::load_image(Path::new(p["path"].as_str().unwrap())).unwrap()).collect()
     }
 }
@@ -393,7 +391,7 @@ fn a_stroke_is_a_hint() {
     let pn_vision::heal::Thing { mask: who, under: covered, .. } = pn_vision::heal::thing(&p, &s, None).unwrap().expect("somebody");
     println!("{covered} of them is under the stroke");
     assert!((0.32..0.58).contains(&covered), "{covered}");
-    let out = || { let o = d.photo(json!({"op": "export", "ids": [c], "folder": d.f.dir.join("hint"), "format": "png", "space": "srgb", "metadata": "none", "overwrite": true})); d.f.undo(); pn_media::load_image(Path::new(o["photos"][0]["path"].as_str().unwrap())).unwrap() };
+    let out = || { let o = d.photo(json!({"op": "export", "ids": [c], "folder": d.f.dir.join("hint"), "format": "png", "space": "srgb", "metadata": "none", "overwrite": true})); pn_media::load_image(Path::new(o["photos"][0]["path"].as_str().unwrap())).unwrap() };
     let was = out();
     // what of them is well outside of the stroke
     let line = |q: [f32; 2]| stroke.windows(2).map(|s| { let (a, b) = (s[0].map(|v| v as f32), s[1].map(|v| v as f32)); let k = (((q[0] - a[0]) * (b[0] - a[0]) * 1.78 + (q[1] - a[1]) * (b[1] - a[1])) / ((b[0] - a[0]).powi(2) * 1.78 + (b[1] - a[1]).powi(2)).max(1e-9)).clamp(0.0, 1.0); ((q[0] - a[0] - k * (b[0] - a[0])) * 1.333).hypot(q[1] - a[1] - k * (b[1] - a[1])) }).fold(f32::MAX, f32::min);

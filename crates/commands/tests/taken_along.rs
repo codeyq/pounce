@@ -74,7 +74,7 @@ fn a1_an_archive_says_what_is_not_in_it() {
     let out = |n: &str| f.dir.join(n);
     let o = f.ok("project", json!({"op": "archive", "path": out("whole")}));
     assert!(said(&o).is_empty() && o["files"] == 1, "{o}");
-    // a LUT in a node, one as an effect, a recording that is gone, a sequence with a hole, a still, a font
+    // a LUT in a node, one as an effect, a recording that is gone, a sequence with a hole, a still, a font (LUTs and pictures of stills are in it: b-mend69)
     let cube = "LUT_3D_SIZE 2\n".to_string() + &(0..8).map(|i| format!("{} {} {}\n", i & 1, i >> 1 & 1, i >> 2)).collect::<String>();
     for n in ["node.cube", "effect.cube", "group.cube"] {
         std::fs::write(f.dir.join(n), &cube).unwrap();
@@ -94,26 +94,28 @@ fn a1_an_archive_says_what_is_not_in_it() {
             f.ok("project_get", json!({}));
         }
         let o = f.ok("project", json!({"op": "archive", "path": out(name)}));
-        assert!(o["files"] == 10, "{o}");
-        says(&o, &["1 media is not there", "gone.png", gone.as_str(), "1 picture of", shot.as_str(), "node.cube", "effect.cube", "2 LUT files", "the picture of 1 still", "Menlo"]);
+        assert!(o["files"] == 13, "{o}");
+        says(&o, &["gone.png", "s.0005.png", "Menlo"]);
+        let there = |p: &str| out(name).join(p).is_file();
+        assert!(there("LUTs/node.cube") && there("LUTs/effect.cube") && std::fs::read_dir(out(name).join("Stills")).unwrap().count() == 1, "{o}");
     }
     let o = f.ok("project", json!({"op": "archive", "path": out("bare"), "media": false}));
-    says(&o, &["media are not in it, as asked (3)", "2 LUT files"]);
+    says(&o, &["media are not in it, as asked (3)", "Menlo"]);
     // one that is known not to be there, whatever lies at its place
     let mut p = (*f.app.project()).clone();
     let id: Id = gone[6..].parse().unwrap();
     picture(&f.dir.join("in/gone.png"), 0.9);
     Arc::make_mut(p.media.get_mut(&id).unwrap()).offline = true;
     f.app.engine.doc.reset(p);
-    let left = pn_commands::versions::not_archived(&f.app.project(), true);
-    assert!(left.iter().any(|w| w.contains("gone.png")), "{left:?}");
+    let o = f.ok("project", json!({"op": "archive", "path": out("another")}));
+    says(&o, &["gone.png"]);
     // what was archived opens, with what is there
     let app = App::new(Engine::new());
     ok(&app, "project", json!({"op": "open", "path": out("now").join("along.pounce")}));
     assert!(app.project().media.values().filter(|m| m.path.contains("/now/")).count() == 2);
     // a person's archive is the same, and tells the same
     let o = run_as(&f.app, "person", "project", json!({"op": "archive", "path": out("person")})).unwrap();
-    says(&o, &["gone.png", "node.cube"]);
+    says(&o, &["gone.png", "Menlo"]);
 }
 // ------------------------------------------------------------------ A2
 const CAPTIONS: [&str; 8] = ["srt", "vtt", "ass", "ttml", "itt", "sbv", "lrc", "text"];

@@ -110,10 +110,14 @@ pub struct Win {
     pub ask: VecDeque<Ask>,
     /// The assistant's column.
     pub chat: crate::chat::Seat,
+    /// What the person points at.
+    pub point: crate::point::Point,
     /// Questions of agents were shown in this pass.
     pub asked: bool,
     /// Questions for something of macOS that were shown as cards in this pass (`permit`).
     pub permits: Vec<u64>,
+    /// The project whose media were looked at for what macOS keeps from Pounce (`Document::opened`).
+    pub media_seen: u64,
     pub panels: Vec<Panel>,
     /// What was last said about the place of the cache.
     pub cache_note: Option<pn_base::cache::Note>,
@@ -165,6 +169,8 @@ pub struct Win {
     pub surfaces: crate::surfaces::Surfaces,
     pub timecode: crate::timecode::Timecode,
     pub outside: crate::outside::Outside,
+    /// Outputs of video cards, as the section of the settings knows them.
+    pub cards: crate::video_out::Cards,
     /// Presets of an ingest.
     pub ingest: crate::ingest_presets::Ingest,
     /// The list of recipes in the application's Inspector.
@@ -173,6 +179,11 @@ pub struct Win {
     pub plugs: crate::plugs::Plugs,
     pub nets: crate::nets::Nets,
     pub voices: crate::voices::Voices,
+    pub providers: crate::providers::Providers,
+    pub cloud: crate::cloud::Cloud,
+    pub stay: crate::along::Along,
+    /// The shared film that goes along with the others by itself (`App::along`).
+    pub along: Option<std::path::PathBuf>,
     /// Panels for the render presets.
     pub job_presets: crate::render_presets::Panels,
     pub hand_over: crate::hand_over::Panels,

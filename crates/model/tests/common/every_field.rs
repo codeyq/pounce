@@ -147,7 +147,7 @@ fn settings(p: &mut Project, s: Id) {
     p.raw = Develop { exposure: -50, ..Default::default() };
     p.burn = [("burn_top".to_string(), "{clip}".to_string())].into();
     (p.color.gamut_limit, p.color.white, p.color.sdr_to_hdr, p.color.hdr_to_sdr, p.color.gamut_compress) = ("p3".into(), "d60".into(), "expand".into(), "bt2408".into(), true);
-    (p.color.viewer_lut, p.color.feed_lut, p.color.scopes_lut) = ("/l/a.cube".into(), "/l/b.cube".into(), "/l/c.cube".into());
+    (p.color.viewer_lut, p.color.feed_lut, p.color.scopes_lut, p.color.output_lut) = ("/l/a.cube".into(), "/l/b.cube".into(), "/l/c.cube".into(), "/l/d.cube".into());
     (p.color.broadcast_safe, p.color.broadcast_show) = ("preferred".into(), true);
     let (parent, id) = (p.bins[0].id, p.new_id());
     p.bins.push(Bin { id, parent, name: "smart".into(), query: "x".into(), trash: true, off: true, order: 4, ..Default::default() });

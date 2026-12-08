@@ -1,6 +1,6 @@
 //! TTML and what is made of it: iTunes Timed Text, DFXP, IMSC 1.1 (text), EBU-TT and EBU-TT-D. Styles, regions, spans, all time expressions.
 use super::parts::{Look, Rich, hex_color, parse_color, pieces, report_runs};
-use super::{BOLD, Cue, CueList, clock, report_speakers, report_style, set, set_f, value};
+use super::{BOLD, Cue, CueList, clock, report_speakers, report_style, report_weights, set, set_f, value};
 use crate::exact::{bounded, from_units};
 use crate::notes::Notes;
 use crate::xml::{self, Element, Node, parse_f64};
@@ -9,7 +9,7 @@ use pn_model::ParamSet;
 use std::cell::Cell;
 use std::collections::HashMap;
 
-const CARRIED: [&str; 10] = ["font", "size", "weight", "italic", "color", "position", "align", "valign", "box", "box_color"];
+const CARRIED: [&str; 11] = ["font", "size", "weight", "italic", "color", "position", "align", "valign", "direction", "box", "box_color"];
 /// The size that captions have: 100 % (one cell) where the picture has this many rows of cells.
 const SIZE: f32 = 46.0;
 const ROWS: f32 = 24.0;
@@ -29,15 +29,18 @@ struct Timing {
 }
 impl Timing {
     fn of(root: &Element, fallback: FrameRate) -> Timing {
-        let frames = root.get("frameRate").and_then(|f| f.parse::<i32>().ok()).filter(|f| (1..=1000).contains(f));
+        // (a whole number by the standard; "29.97" is found too)
+        let frames = root.get("frameRate").and_then(FrameRate::parse).filter(|r| crate::build::sane_rate(*r));
         let mult = root.get("frameRateMultiplier").and_then(|m| {
             let mut w = m.split([' ', ':']).filter_map(|x| x.parse::<i32>().ok());
             Some((w.next().filter(|n| *n > 0)?, w.next().filter(|d| *d > 0)?))
         });
         let (n, d) = mult.unwrap_or((1, 1));
-        let rate = frames.and_then(|f| Some(FrameRate::new(f.checked_mul(n)?, d))).filter(|r| crate::build::sane_rate(*r));
+        let rate = frames.and_then(|f| Some(FrameRate::new(f.num.checked_mul(n)?, f.den.checked_mul(d)?))).filter(|r| crate::build::sane_rate(*r));
         let g = |r: FrameRate| crate::exact::gcd(r.num as u64, r.den as u64) as i32;
-        let rate = rate.map_or(fallback, |r| FrameRate::new(r.num / g(r), r.den / g(r)));
+        // (999 1000 is how iTunes Timed Text writes 1000 1001: both are the rate of NTSC, which alone drops frames)
+        let ntsc = |r: FrameRate| FrameRate::from_f64(r.fps()).filter(|s| s.is_ntsc());
+        let rate = rate.map_or(fallback, |r| ntsc(r).unwrap_or(FrameRate::new(r.num / g(r), r.den / g(r))));
         // (TTML 1, 6.2.12: a tick is a part of a frame where a frame rate is said and no tick rate, else a second)
         let parts = root.get("subFrameRate").and_then(|t| t.parse::<i64>().ok()).filter(|t| (1..=1000).contains(t)).unwrap_or(1);
         let ticks = root.get("tickRate").and_then(|t| t.parse::<i64>().ok()).filter(|t| (1..=1_000_000_000).contains(t)).map(|t| (t, 1));
@@ -93,8 +96,16 @@ type Attrs = HashMap<String, String>;
 struct Sheet {
     styles: HashMap<String, Attrs>,
     regions: HashMap<String, Attrs>,
+    /// What holds where nothing else is said (TTML 2, 8.1.1: `initial`).
+    initial: Attrs,
+    /// When regions are there, as they say it (TTML 1, 9.3.2: begin, dur and end of a region).
+    times: HashMap<String, [Option<String>; 3]>,
 }
-const STYLING: [&str; 13] = [
+const STYLING: [&str; 17] = [
+    "writingMode",
+    "display",
+    "visibility",
+    "position",
     "ruby",
     "color",
     "backgroundColor",
@@ -111,9 +122,12 @@ const STYLING: [&str; 13] = [
 ];
 impl Sheet {
     fn of(root: &Element) -> Sheet {
-        let mut s = Sheet { styles: HashMap::new(), regions: HashMap::new() };
+        let mut s = Sheet { styles: HashMap::new(), regions: HashMap::new(), initial: Attrs::new(), times: HashMap::new() };
         let head =
             |name: &str| root.child("head").and_then(|h| h.child(name)).map(|l| l.elements().collect::<Vec<_>>()).unwrap_or_default();
+        for e in head("styling").into_iter().filter(|e| e.name == "initial") {
+            s.initial.extend(s.attrs(e))
+        }
         // later styles may build on earlier ones
         for e in head("styling").into_iter().filter(|e| e.name == "style") {
             let a = s.attrs(e);
@@ -128,6 +142,7 @@ impl Sheet {
             }
             if let Some(id) = e.get("id") {
                 s.regions.insert(id.into(), a);
+                s.times.insert(id.into(), ["begin", "end", "dur"].map(|k| e.get(k).map(str::to_string)));
             }
         }
         s
@@ -209,8 +224,11 @@ pub(super) fn read_as(bytes: &[u8], itt: bool, rate: Option<FrameRate>, list: &m
     list.labels = (timing.smpte && begins.is_none()).then_some((timing.rate, list.drop));
     let measure = Measure::of(&root, &sheet, itt);
     let mut r = Reader { timing, sheet, list, notes, measure };
-    let attrs = r.sheet.attrs(body);
-    r.block(body, Time::ZERO, None, &attrs, body.get("region"));
+    let mut attrs = r.sheet.initial.clone();
+    attrs.extend(r.sheet.attrs(body));
+    // (white space: what is said around something holds in it, XML 1.0, 2.10)
+    let around = Within { attrs: &attrs, region: body.get("region"), keep: keeps(body, keeps(&root, false)) };
+    r.block(body, Time::ZERO, None, around);
     if r.timing.counted.get() && !stated {
         r.notes.assumed("times in frames without a frame rate: 30 per second, as TTML says", "");
     }
@@ -233,6 +251,17 @@ struct Around {
     end: Option<Time>,
     now: Option<Time>,
 }
+/// What holds in something for what is around it: its look, its region, whether white space is kept.
+#[derive(Copy, Clone)]
+struct Within<'a> {
+    attrs: &'a Attrs,
+    region: Option<&'a str>,
+    keep: bool,
+}
+/// White space is kept in it as it is (xml:space).
+fn keeps(e: &Element, around: bool) -> bool {
+    e.get("space").map_or(around, |s| s == "preserve")
+}
 /// Its parts come one after the other.
 fn in_a_row(e: &Element) -> bool {
     e.get("timeContainer") == Some("seq")
@@ -245,16 +274,20 @@ impl Reader<'_> {
         Some((a, [time("end")?.map(|t| start + t), time("dur")?.map(|d| a + d), end].into_iter().flatten().min()))
     }
     /// `body`, `div` and `p`; times count from the parent's start, or from the end of what is before it where they come one after the other. It ends at the answer.
-    fn block(&mut self, e: &Element, start: Time, end: Option<Time>, attrs: &Attrs, region: Option<&str>) -> Time {
+    fn block(&mut self, e: &Element, start: Time, end: Option<Time>, Within { attrs, region, keep }: Within) -> Time {
         let Some((a, b)) = self.when(e, start, end) else {
             self.notes.dropped("captions with times that are not times", e.get("begin").unwrap_or(""));
             return start;
         };
         if e.name != "p" {
             let (mut from, mut last) = (a, a);
+            // (pictures instead of words: SMPTE ST 2052-1 and the image profile of IMSC)
+            if e.name == "div" && (e.get("backgroundImage").is_some() || e.child("image").is_some()) {
+                self.notes.dropped("captions that are pictures", &a.clock())
+            }
             for c in e.elements().filter(|c| ["div", "p"].contains(&c.name.as_str())) {
                 let inner = inside(attrs.clone(), self.sheet.attrs(c));
-                let over = self.block(c, from, b, &inner, c.get("region").or(region));
+                let over = self.block(c, from, b, Within { attrs: &inner, region: c.get("region").or(region), keep: keeps(c, keep) });
                 last = last.max(over);
                 if in_a_row(e) {
                     from = over
@@ -263,29 +296,47 @@ impl Reader<'_> {
             return b.unwrap_or(last);
         }
         let at = a.clock();
-        let placed = region.and_then(|r| self.sheet.regions.get(r)).cloned().unwrap_or_default();
-        let all = inside(placed.clone(), attrs.clone());
+        let mut placed = self.sheet.initial.clone();
+        placed.extend(region.and_then(|r| self.sheet.regions.get(r)).cloned().unwrap_or_default());
+        let mut own = attrs.clone();
+        // (what is only an initial value does not go before what the region says)
+        own.retain(|k, v| self.sheet.initial.get(k) != Some(v) || !placed.contains_key(k));
+        let all = inside(placed.clone(), own);
+        if all.get("display").is_some_and(|d| d == "none") || all.get("visibility").is_some_and(|d| d == "hidden") || placed.get("display").is_some_and(|d| d == "none") {
+            self.notes.dropped("captions that are not shown", &at);
+            return b.unwrap_or(a);
+        }
+        self.known(&all, &at);
+        // a region is there from when to when it says: what is in it is seen then
+        let mine = region.and_then(|r| self.sheet.times.get(r)).cloned().unwrap_or_default().map(|t| t.and_then(|t| self.timing.parse(&t)));
+        let (opens, shuts) = (mine[0].unwrap_or_default(), [mine[1], mine[2].map(|d| mine[0].unwrap_or_default() + d)].into_iter().flatten().min());
         let mut moments = vec![];
         let last = self.moments(e, Around { start: a, end: b, now: None }, &mut moments);
         let Some(end) = b.or(Some(last)).filter(|b| *b > a) else {
             self.notes.dropped("captions without an end", &at);
             return a;
         };
-        moments.retain(|t| *t > a && *t < end);
-        moments.extend([a, end]);
+        let (full, seen) = ((a, end), (a.max(opens), shuts.map_or(end, |s| s.min(end))));
+        if seen.0 >= seen.1 {
+            self.notes.dropped("captions whose region is not there", &at);
+            return end;
+        }
+        moments.retain(|t| *t > seen.0 && *t < seen.1);
+        moments.extend([seen.0, seen.1]);
         moments.sort();
         moments.dedup();
         if moments.len() > MOST_PARTS {
             self.notes.dropped("times inside a caption", &at);
-            moments = vec![a, end];
+            moments = vec![seen.0, seen.1];
         }
+        debug_assert!(full.0 <= seen.0 && seen.1 <= full.1);
         let first = self.list.cues.len();
         let parts = moments.len() > 2 || last > a;
         for w in moments.windows(2) {
             let mut c = Cue { start: w[0], end: w[1], ..Default::default() };
             let mut rich = Rich::default();
             let own = look(&all, &Look::default(), &self.measure);
-            self.inline(e, &own, e.get("space") == Some("preserve"), Around { start: a, end: b, now: Some(w[0]).filter(|_| parts) }, &mut rich);
+            self.inline(e, &own, keep, Around { start: a, end: b, now: Some(w[0]).filter(|_| parts) }, &mut rich);
             rich.finish(&mut c);
             if c.text.trim().is_empty() {
                 continue;
@@ -337,6 +388,7 @@ impl Reader<'_> {
                     rich.push(&format!("{}{words}{}", if lead { " " } else { "" }, if trail { " " } else { "" }), own);
                 }
                 Node::Element(c) => match c.name.as_str() {
+                    "set" | "animate" => self.notes.dropped("animation of captions", &around.start.clock()),
                     "br" => {
                         while rich.text.ends_with(' ') && !preserve {
                             rich.text.pop();
@@ -353,6 +405,7 @@ impl Reader<'_> {
                         }
                         let around = Around { start: begins, end: ends, ..around };
                         let a = self.sheet.attrs(c);
+                        self.known(&a, &around.start.clock());
                         let mut l = look(&a, own, &self.measure);
                         match a.get("ruby").map(String::as_str) {
                             // the reading of what stands beside it, in the same container
@@ -360,11 +413,17 @@ impl Reader<'_> {
                             Some("container") => l.ruby = self.reading(c),
                             _ => {}
                         }
-                        self.inline(c, &l, c.get("space").map_or(preserve, |s| s == "preserve"), around, rich);
+                        self.inline(c, &l, keeps(c, preserve), around, rich);
                     }
                     _ => {}
                 },
             }
+        }
+    }
+    /// Colours that nothing is made of are said.
+    fn known(&mut self, a: &Attrs, at: &str) {
+        for c in ["color", "backgroundColor"].iter().filter_map(|k| a.get(*k)).filter(|c| parse_color(c).is_none()) {
+            self.notes.dropped(&format!("the colour '{}'", crate::notes::clip(c, 24)), at)
         }
     }
     /// The reading inside of a container of ruby.
@@ -377,12 +436,6 @@ impl Reader<'_> {
         e.elements().map(one).collect::<String>().trim().into()
     }
     fn place(&mut self, a: &Attrs, region: &Attrs, s: &mut ParamSet, at: &str) {
-        let get = |k: &str| a.get(k).map(String::as_str);
-        match get("textAlign") {
-            Some("left" | "start") => set_f(s, "align", 0.0),
-            Some("right" | "end") => set_f(s, "align", 2.0),
-            _ => {}
-        }
         let pair = |k: &str| {
             let (x, y) = region.get(k)?.trim().split_once(char::is_whitespace)?;
             Some((self.measure.part(x, 0)?, self.measure.part(y.trim(), 1)?))
@@ -390,8 +443,55 @@ impl Reader<'_> {
         if region.contains_key("origin") && pair("origin").is_none() {
             self.notes.dropped("regions not measured in percent, cells or pixels", at);
         }
-        let Some((x, y)) = pair("origin") else { return };
+        // (TTML 2, 10.2.33: a position says where in what is left around the region it lies)
+        let by_position = || {
+            let size = pair("extent").unwrap_or((1.0, 1.0));
+            let (x, y) = position(region.get("position")?, &self.measure)?;
+            let of = |p: Lies, w: f32| match p {
+                Lies::Share(s) => s * (1.0 - w),
+                Lies::From(d) => d,
+                Lies::Before(d) => 1.0 - w - d,
+            };
+            Some((of(x, size.0), of(y, size.1)))
+        };
+        let place = pair("origin").or_else(by_position);
+        if place.is_none() && region.contains_key("position") {
+            self.notes.dropped("positions of regions that are none", at);
+        }
+        let mode = region.get("writingMode").map_or("lrtb", |m| m);
+        let (upright, back) = (matches!(mode, "tbrl" | "tblr" | "tb"), matches!(mode, "rltb" | "rl"));
+        // (TTML 1, 8.2.22: where nothing is said, a line begins at the start of its region; without one it lies where captions are)
+        let along = match a.get("textAlign").map(String::as_str).or(Some("start").filter(|_| place.is_some() || upright)) {
+            Some("left") => Some(0.0),
+            Some("start") => Some(if back { 2.0 } else { 0.0 }),
+            Some("right") => Some(2.0),
+            Some("end") => Some(if back { 0.0 } else { 2.0 }),
+            _ => None,
+        };
+        let (x, y) = place.unwrap_or_default();
         let (w, h) = pair("extent").unwrap_or((1.0 - x, 1.0 - y));
+        // lines from top to bottom: along them is down, and the first of them stands at the right, or at the left
+        if upright {
+            let along = along.unwrap_or(1.0);
+            let across = match (region.get("displayAlign").map_or("before", |d| d), mode) {
+                ("center", _) => 1.0,
+                ("after", "tblr") | ("before", "tbrl" | "tb") => 2.0,
+                _ => 0.0,
+            };
+            if mode == "tblr" {
+                self.notes.approximated("upright lines from left to right: they stand from right to left", at)
+            }
+            set_f(s, "direction", 1.0);
+            set_f(s, "valign", along);
+            set_f(s, "align", across);
+            return set(s, "position", [x + w * across / 2.0, y + h * along / 2.0, 0.0, 0.0]);
+        }
+        if let Some(v) = along {
+            set_f(s, "align", v)
+        }
+        if place.is_none() {
+            return;
+        }
         let (valign, py) = match region.get("displayAlign").map_or("before", |d| d) {
             "after" => (2.0, y + h),
             "center" => (1.0, y + h / 2.0),
@@ -409,6 +509,66 @@ impl Reader<'_> {
         set_f(s, "valign", valign);
         set(s, "position", [px, py, 0.0, 0.0]);
     }
+}
+/// Where a region lies: a share of the room that it leaves, so far from the edge at the left or the top, or from the other one.
+#[derive(Copy, Clone)]
+enum Lies {
+    Share(f32),
+    From(f32),
+    Before(f32),
+}
+/// A position (TTML 2): one or two of left, center, right, top, bottom and lengths, or edges with how far it is from them: "center top 10%", "right 5% bottom 10%".
+fn position(v: &str, m: &Measure) -> Option<(Lies, Lies)> {
+    let w: Vec<&str> = v.split_whitespace().collect();
+    let one = |s: &str, axis: usize| match s {
+        "left" | "top" => Some(Lies::Share(0.0)),
+        "center" => Some(Lies::Share(0.5)),
+        "right" | "bottom" => Some(Lies::Share(1.0)),
+        s if s.ends_with('%') => m.part(s, axis).map(Lies::Share),
+        s => m.part(s, axis).map(Lies::From),
+    };
+    let across = |s: &str| !matches!(s, "top" | "bottom");
+    match w[..] {
+        [x] if across(x) => Some((one(x, 0)?, Lies::Share(0.5))),
+        [y] => Some((Lies::Share(0.5), one(y, 1)?)),
+        // (words may stand the other way round)
+        [y, x] if !across(y) || matches!(x, "left" | "right") => Some((one(x, 0)?, one(y, 1)?)),
+        [x, y] => Some((one(x, 0)?, one(y, 1)?)),
+        [_, _, _] | [_, _, _, _] => edges(&w, m),
+        _ => None,
+    }
+}
+/// A position of three or four parts: two edges, or an edge and "center", in either order; at least one of them with how far it is from it.
+fn edges(w: &[&str], m: &Measure) -> Option<(Lies, Lies)> {
+    let (mut at, mut centers) = ([None; 2], 0);
+    let mut rest = w.iter().copied().peekable();
+    while let Some(word) = rest.next() {
+        let (axis, far) = match word {
+            "center" => {
+                centers += 1;
+                continue;
+            }
+            "left" => (0, false),
+            "right" => (0, true),
+            "top" => (1, false),
+            "bottom" => (1, true),
+            _ => return None,
+        };
+        let lies = match rest.next_if(|n| !matches!(*n, "left" | "right" | "top" | "bottom" | "center")) {
+            None => Lies::Share(if far { 1.0 } else { 0.0 }),
+            // (a share is of the room that the region leaves, from that edge)
+            Some(d) => match (m.part(d, axis)?, d.ends_with('%')) {
+                (v, true) => Lies::Share(if far { 1.0 - v } else { v }),
+                (v, false) if far => Lies::Before(v),
+                (v, false) => Lies::From(v),
+            },
+        };
+        if at[axis].replace(lies).is_some() {
+            return None;
+        }
+    }
+    let middle = |v: Option<Lies>| v.unwrap_or(Lies::Share(0.5));
+    (centers == at.iter().filter(|a| a.is_none()).count()).then(|| (middle(at[0]), middle(at[1])))
 }
 fn look(a: &Attrs, under: &Look, m: &Measure) -> Look {
     let get = |k: &str| a.get(k).map(String::as_str);
@@ -540,7 +700,11 @@ fn of_part(r: &pn_model::rich::TextRun, kind: Kind) -> Own {
 }
 pub(super) fn write(list: &CueList, kind: Kind, notes: &mut Notes) -> Vec<u8> {
     let itt = kind == Kind::Itt;
-    report_style(list, if itt { &["weight", "italic", "color", "position", "align", "valign"] } else { &CARRIED }, notes);
+    // (the colour of a box is that of the ground behind the letters, and where there is no box there is none)
+    let boxed = value(&list.style, "box")[0] > 0.5 || list.cues.iter().any(|c| value(&list.look(c), "box")[0] > 0.5);
+    let carried: Vec<&str> = CARRIED.into_iter().filter(|id| boxed || *id != "box_color").collect();
+    report_style(list, if itt { &["weight", "italic", "color", "position", "align", "valign"] } else { &carried }, notes);
+    report_weights(list, true, notes);
     let mut parts = vec!["weight", "italic", "color", "underline", "highlight"];
     if !itt {
         parts.extend(["font", "size"]);
@@ -579,9 +743,9 @@ pub(super) fn write(list: &CueList, kind: Kind, notes: &mut Notes) -> Vec<u8> {
     if kind == Kind::Imsc {
         root.set("ttp:contentProfiles", "http://www.w3.org/ns/ttml/profile/imsc1.1/text");
     }
-    let mut regions: Vec<Region> = vec![Region { id: "bottom".into(), x: 0.0, y: 1.0, w: 1.0, valign: 2.0 }];
+    let mut regions: Vec<Region> = vec![Region { id: "bottom".into(), x: 0.0, y: 1.0, w: 1.0, valign: 2.0, upright: None }];
     if itt {
-        regions.push(Region { id: "top".into(), x: 0.0, y: 0.0, w: 1.0, valign: 0.0 });
+        regions.push(Region { id: "top".into(), x: 0.0, y: 0.0, w: 1.0, valign: 0.0, upright: None });
     }
     let mut styles = Styles::default();
     let mut div = Element::new("div");
@@ -601,12 +765,14 @@ pub(super) fn write(list: &CueList, kind: Kind, notes: &mut Notes) -> Vec<u8> {
         p.set("end", time(c.end));
         let look = list.look(c);
         let mut of_line: Own = vec![];
-        let placed = ["position", "valign", "align"].iter().any(|id| !look.is_default(id));
+        let placed = ["position", "valign", "align", "direction"].iter().any(|id| !look.is_default(id));
         if placed || kind.ebu() {
             p.set("region", if placed { region(&look, &mut regions, itt, c, notes) } else { "bottom".into() });
         }
         let align = value(&look, "align")[0] as u8;
-        if !itt && matches!(align, 0 | 2) {
+        if !itt && value(&look, "direction")[0] > 0.5 {
+            of_line.push(("tts:textAlign", ["start", "center", "end"][(value(&look, "valign")[0] as usize).min(2)].into()));
+        } else if !itt && matches!(align, 0 | 2) {
             of_line.push(("tts:textAlign", if align == 0 { "left" } else { "right" }.into()));
         }
         styles.set(kind, &mut p, &of_line);
@@ -712,6 +878,7 @@ pub(super) fn write(list: &CueList, kind: Kind, notes: &mut Notes) -> Vec<u8> {
     let layout = regions.iter().map(|r| {
         let (display, origin, extent) = r.place();
         let e = Element::new("region").attr("xml:id", &r.id).attr("tts:origin", origin).attr("tts:extent", extent).attr("tts:displayAlign", display);
+        let e = if r.upright.is_some() { e.attr("tts:writingMode", "tbrl") } else { e };
         if kind.named() { e.attr("tts:overflow", "visible") } else { e.attr("tts:textAlign", "center") }
     });
     let mut metadata = Element::new("metadata");
@@ -742,6 +909,8 @@ struct Region {
     y: f32,
     w: f32,
     valign: f32,
+    /// Its lines run from top to bottom: whether the first stands at its left (0), in its middle or at its right.
+    upright: Option<u8>,
 }
 impl Region {
     /// Where its lines are, its origin and its extent.
@@ -749,9 +918,9 @@ impl Region {
         // (a region never reaches over the edge, whatever is rounded)
         let pct = |v: f32| (v as f64 * 1e4).round() / 100.0;
         let pair = |a: f64, b: f64| format!("{a}% {b}%");
-        let Region { x, y, w, valign, .. } = self;
+        let Region { x, y, w, valign, upright, .. } = self;
         let wide = pct(*w).min(((100.0 - pct(*x)) * 100.0).round() / 100.0);
-        match (self.id.as_str(), *valign as u8) {
+        let (display, origin, extent) = match (self.id.as_str(), *valign as u8) {
             ("bottom", _) => ("after", "0% 85%".to_string(), "100% 15%".to_string()),
             ("top", _) => ("before", "0% 0%".into(), "100% 15%".into()),
             (_, 0) => ("before", pair(pct(*x), pct(*y)), pair(wide, ((100.0 - pct(*y)) * 100.0).round() / 100.0)),
@@ -760,7 +929,8 @@ impl Region {
                 ("center", pair(pct(*x), pct(y - half)), pair(wide, pct(2.0 * half)))
             }
             _ => ("after", pair(pct(*x), 0.0), pair(wide, pct(*y))),
-        }
+        };
+        (upright.map_or(display, |a| ["after", "center", "before"][a.min(2) as usize]), origin, extent)
     }
 }
 /// The region of a place; iTunes has top and bottom only.
@@ -780,7 +950,11 @@ fn region(s: &ParamSet, regions: &mut Vec<Region>, itt: bool, c: &Cue, notes: &m
             ((p[0] - w / 2.0).max(0.0), w)
         }
     };
-    let new = Region { id: String::new(), x, y: p[1], w, valign };
+    let upright = (value(s, "direction")[0] > 0.5).then(|| match value(s, "align")[0] as u8 {
+        3 => 0,
+        a => a,
+    });
+    let new = Region { id: String::new(), x, y: p[1], w, valign, upright };
     let known = regions[1..].iter().find(|r| Region { id: String::new(), ..(*r).clone() } == new).map(|r| r.id.clone());
     known.unwrap_or_else(|| {
         let id = format!("r{}", regions.len());

@@ -269,18 +269,21 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let off = s.app.engine.cache.mode() == Mode::Off;
     ui.cmds.enable("cache.mark", if off { Err(tr("kept.off_reason").text) } else { seq });
     ui.cmds.enable("cache.unmark", seq);
-    let of = kept_by_itself(s);
+    // (in every frame, and thousands of clips may be chosen: their names are made only where some are kept)
+    let (of, video) = (parts(s), s.target_clips());
     let some = match () {
-        _ if of.is_empty() => Err(tr("kept.no_part").text),
+        _ if of.is_empty() && (s.sel.is_empty() || video.is_empty()) => Err(tr("kept.no_part").text),
         _ if behind(s, &of) => Err(tr("kept.behind").text),
         _ => Ok(()),
     };
     ui.cmds.enable("cache.keep", if off { Err(tr("kept.off_reason").text) } else { some });
     // (only what is kept by itself can be let go)
     let kept = s.seq().and_then(|q| s.app.engine.cache.parts_of(&s.f.p.uuid, q.id));
-    let held = kept.is_some_and(|k| k.iter().any(|x| of.contains(&named(s, *x).0)));
+    let held = kept.filter(|k| !k.is_empty()).is_some_and(|k| {
+        let of = kept_by_itself(s);
+        k.iter().any(|x| of.contains(&named(s, *x).0))
+    });
     ui.cmds.enable("cache.letGo", if held { Ok(()) } else { some.and(Err(tr("kept.none_alone").text)) });
-    let video: Vec<pn_model::ClipRef> = s.target_clips();
     let none = if video.is_empty() { Err(tr("reason.no_clip").text) } else { Ok(()) };
     ui.cmds.enable("clip.renderInPlace", none);
     let was = video.iter().any(|c| rendered(s, c));

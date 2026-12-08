@@ -31,6 +31,7 @@ pub const STRINGS: &[Entry] = &[
     ("bar.shared_alone", "Nobody else has it open", "没有其他人打开"),
     ("bar.shared_locks", "Kept from others", "已锁定"),
     ("bar.shared_news", "Others have saved changes", "他人已存储更改"),
+    ("bar.shared_live", "What others save comes in by itself", "他人存储的更改会自动合入"),
     ("bar.projects", "Open projects", "打开的项目"),
     ("bar.autosave", "Saved by itself {n} s after the last change", "最后一次更改 {n} 秒后自动存储"),
     ("bar.journaled", "Every change is in the journal", "每次更改都已写入日志"),
@@ -245,7 +246,8 @@ impl Bars {
         // ---------------------------------------------------------------- what there is to show
         let project = s.name(&Obj::Project);
         let seq = s.seq().cloned();
-        let timeline = seq.as_ref().map_or(tr("bar.no_timeline").text.to_string(), |q| q.name.clone());
+        let none = if s.page == crate::session::Page::Photo { "photo.no_album" } else { "bar.no_timeline" };
+        let timeline = seq.as_ref().map_or(tr(none).text.to_string(), |q| q.name.clone());
         let pipe = pipeline_text(s);
         let hdr = is_hdr(s);
         // (photos stand still)
@@ -494,9 +496,9 @@ impl Bars {
         let extra = match o {
             Obj::Project => {
                 Menu::new()
-                    .cmds(&["project.settings", "project.save", "project.saveCopy", "project.revert", "project.versions", "project.archive", "project.seal", "audio.consents"])
+                    .cmds(&["project.settings", "project.save", "project.saveCopy", "project.revert", "project.versions", "project.archive", "project.along", "project.seal", "audio.consents"])
                     .cmds(&["ocio.config", "ocio.cg", "ocio.studio", "ocio.none"])
-                    .sub(format!("{}##menu.shared", tr("menu.shared").text), Menu::new().cmds(&["project.merge", "project.share", "project.refresh"]))
+                    .sub(format!("{}##menu.shared", tr("menu.shared").text), Menu::new().cmds(&["project.merge", "project.share", "project.refresh", "project.cloud"]))
                     .sep()
                     .cmds(&["project.new", "project.open", "project.openBeside", "project.openReadOnly", "project.next", "project.close"])
             }
@@ -539,7 +541,7 @@ impl Bars {
             ui.draw.rrect(r, R3, t.bg_hover);
         }
         ui.draw.icon(r, "chevron_down", 10.0, if o.hovered { t.text_1 } else { t.text_3 });
-        let name = ui.cmds.label("timeline.open");
+        let name = if s.page == crate::session::Page::Photo { tr("photo.albums").to_string() } else { ui.cmds.label("timeline.open") };
         ui.node(id, "timelines", r, Role::Button, &name, |n| {
             n.command = "timeline.open".into();
         });
@@ -561,13 +563,20 @@ impl Bars {
         ui.space(4.0);
         let p = s.f.p.clone();
         let gone = p.trashed_bins();
-        let mut v: Vec<_> = p.sequences.values().filter(|q| !gone.contains(&q.bin) && fuzzy(&self.find, &q.name).is_some()).cloned().collect();
+        // (the Photo page opens albums alone)
+        let photo = s.page == crate::session::Page::Photo;
+        let mut v: Vec<_> = p.sequences.values().filter(|q| !gone.contains(&q.bin) && (q.album || !photo) && fuzzy(&self.find, &q.name).is_some()).cloned().collect();
         v.sort_by(|a, b| a.name.cmp(&b.name));
         if v.is_empty() {
             let r = ui.alloc_fill(32.0);
             ui.draw.text_in(
                 r,
-                tr(if p.sequences.is_empty() { "bar.no_timeline" } else { "ui.no_results" }).text,
+                tr(match () {
+                    _ if photo && !p.sequences.values().any(|q| q.album) => "photo.no_album",
+                    _ if p.sequences.is_empty() => "bar.no_timeline",
+                    _ => "ui.no_results",
+                })
+                .text,
                 T11,
                 t.text_3,
                 Align::Center,
@@ -586,9 +595,10 @@ impl Bars {
             }
             let mut c = r.inset2(6.0, 0.0);
             let ic = c.cut_l(16.0);
-            ui.draw.icon(ic, if on { "check" } else { "timeline" }, 12.0, if on { t.accent } else { t.text_3 });
+            ui.draw.icon(ic, if on { "check" } else if q.album { "gallery" } else { "timeline" }, 12.0, if on { t.accent } else { t.text_3 });
             c.cut_l(4.0);
-            let len = q.rate.timecode(q.frame_count(), q.drop_frame);
+            // (an album has photos, no length)
+            let len = if q.album { q.video.iter().map(|t| t.clips.len()).sum::<usize>().to_string() } else { q.rate.timecode(q.frame_count(), q.drop_frame) };
             let lw = ui.draw.text.width(&len, N10).ceil();
             let lr = c.cut_r(lw);
             ui.draw.text_in(lr, &len, N10, t.text_3, Align::Right);
@@ -601,10 +611,12 @@ impl Bars {
                 go = Some(q.id);
             }
         });
-        ui.separator();
-        ui.row(24.0, |ui| {
-            Button::cmd("timeline.new").ghost().show(ui);
-        });
+        if !photo {
+            ui.separator();
+            ui.row(24.0, |ui| {
+                Button::cmd("timeline.new").ghost().show(ui);
+            });
+        }
         if let Some(i) = go {
             s.run(ui, "timeline", json!({"op": "activate", "timeline": format!("timeline:{i}")}));
             ui.close_popups();
@@ -796,7 +808,13 @@ impl Bars {
     fn hint(&mut self, s: &mut Session, ui: &mut Ui, at: Rect, right: f32) {
         let t = ui.theme;
         let mut hr = rect(at.x, at.y, (right - at.x).max(0.0), at.h);
-        let mut path: Vec<String> = s.path().iter().map(|o| crate::inspector::header::element(s, o)).collect();
+        // (a node of a photo is the whole photo or a mask)
+        let photo = s.page == crate::session::Page::Photo;
+        let named = |o: &Obj| match o {
+            Obj::Node(k, n) if photo => s.node(*k, *n).map_or(String::new(), crate::photo_parts::node_name),
+            o => crate::inspector::header::element(s, o),
+        };
+        let mut path: Vec<String> = s.path().iter().map(named).collect();
         // several targets are counted here as in the Inspector
         if let (Some(p), Some(k)) = (path.first_mut(), s.path().first().map(|o| o.kind())) {
             let n = s.sel.iter().filter(|o| o.kind() == k).count();
@@ -815,7 +833,8 @@ impl Bars {
             // (what nothing else is said beside has all of the room; what is said beside it has the room that it needs, and the subject what is left of
             // 45 %, cut at its end: none where that would show nothing)
             let said = ui.hint().to_string();
-            let need = ui.draw.text.width(&said, T11).ceil();
+            // (with the button behind an answer)
+            let need = ui.draw.text.width(&said, T11).ceil() + if ui.said().is_some() { 26.0 } else { 0.0 };
             let most = if said.is_empty() { hr.w } else { (hr.w - need).min(hr.w * 0.45) };
             let w = (ui.draw.text.width(&left, T11).ceil() + 16.0).min(most);
             if w >= 40.0 {
@@ -824,7 +843,24 @@ impl Bars {
                 ui.draw.text_elided(c, &left, T11, t.text_2, Align::Left, Elide::End);
             }
         }
-        let hint = ui.hint().to_string();
+        let mut hint = ui.hint().to_string();
+        // (a hint of what the pointer is on says as much as there is room for, whole: "Exposure · Drag · ⇧ careful")
+        while ui.said().is_none() && ui.draw.text.width(&hint, T11).ceil() > hr.w {
+            let Some(i) = hint.rfind(" · ").filter(|i| hint[..*i].contains(" · ")) else { break };
+            hint.truncate(i)
+        }
+        // what answered a command (why nothing was done) can be asked about (C-59)
+        // (where what is said leaves room for it)
+        let w = ui.draw.text.width(&hint, T11).ceil();
+        if ui.said().is_some() && w + 26.0 <= hr.w && !s.app.is_copy() {
+            let name = ui.cmds.label("assistant.ask");
+            let b = rect(hr.x + w + 2.0, hr.cy() - 11.0, 22.0, 22.0);
+            IconButton::new("comment", Caption::keyed("hint.ask", name.as_str())).small().at(b).show(ui);
+            // (a press ends the answer before anything is drawn: `point::frame`)
+            s.win.point.said = Some((b, hint.clone()))
+        } else if ui.input.pressed.is_none() {
+            s.win.point.said = None
+        }
         ui.draw.text_elided(hr, &hint, T11, t.text_3, Align::Left, Elide::End);
         ui.node(Id::new("hint"), "hint", whole, Role::Text, &left, |n| {
             n.value(hint.clone());
@@ -1170,6 +1206,8 @@ fn shared_pop(s: &mut Session, ui: &mut Ui) {
     }
     if s.app.engine.doc.changed_on_disk().is_some() {
         note(ui, tr("bar.shared_news").text);
+    } else if s.app.along.on() {
+        note(ui, tr("bar.shared_live").text);
     }
     ui.row(22.0, |ui| {
         Button::cmd("project.refresh").show(ui);

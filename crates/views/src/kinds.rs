@@ -87,12 +87,19 @@ const BESIDE: &[(Kind, &[&str])] = &[
     (Kind::Track, &["track.add"]),
     (Kind::Timeline, &["timeline.new", "mark.in", "mark.out", "mark.extent", "mark.clear", "marker.add", "marker.next", "marker.prev"]),
     (Kind::Node, &["grade.saveLut"]),
+    (
+        Kind::Media,
+        &[
+            "place.insert", "place.overwrite", "place.append", "place.onTop", "place.insertPicture", "place.overwritePicture", "place.appendPicture", "place.onTopPicture", "place.insertSound", "place.overwriteSound",
+            "place.appendSound", "place.onTopSound",
+        ],
+    ),
     (Kind::Still, &["grade.match"]),
     (Kind::Lut, &["media.show"]),
     (Kind::File, &["media.import", "media.show"]),
     (Kind::Param, &["keyframe.prev", "keyframe.next", "param.expression"]),
     // the menu of the mark in the top bar
-    (Kind::App, &["project.new", "project.open", "project.save", "project.saveCopy", "project.versions", "project.archive", "project.close", "app.settings", "app.help", "app.about"]),
+    (Kind::App, &["project.new", "project.open", "project.save", "project.saveCopy", "project.versions", "project.archive", "project.along", "project.close", "app.settings", "app.help", "app.about"]),
 ];
 /// Commands that have a key or a gesture and say nothing as an entry of a menu.
 fn keyed(d: &CmdDef) -> bool {
@@ -146,6 +153,8 @@ pub fn offered(s: &Session, o: &Obj) -> Vec<&'static str> {
             let picture = ["media.scenes", "media.sceneSubclips", "media.sceneTimeline", "media.quality", "media.bestFrames", "media.look", "media.album", "media.transcode", "media.proxies", "media.proxyAttach", "media.proxyRemove"];
             let sound = p.media.get(i).is_some_and(|m| m.info.has_audio());
             v.retain(|id| (video || !picture.contains(id)) && (sound || !matches!(*id, "media.renewSound" | "media.openObjects" | "media.listen" | "media.ltc" | "media.takes")));
+            // (picture or sound alone: of what has both)
+            v.retain(|id| video && sound || !crate::verbs::cut::PICTURE.contains(id) && !crate::verbs::cut::SOUND.contains(id));
         }
         Obj::Bin(i) => {
             if p.bins.iter().any(|b| b.id == *i && b.trash) {

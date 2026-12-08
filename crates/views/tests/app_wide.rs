@@ -170,7 +170,7 @@ fn settings_come_back_through_a_file() {
     assert!(left.is_empty(), "{left:?}");
     // (those that this version holds back behind its doors are not listed)
     let names: Vec<&str> = before.iter().filter(|d| d["consent"] == true).filter_map(|d| d["id"].as_str()).collect();
-    let mine = ["cache_dir", "autosave", "point_minutes", "points_newest", "points_hours", "points_days", "points_weeks", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http", "agent_port", "control_surfaces", "osc", "osc_port", "links", "capture", "streams", "updates", "render_nodes", "render_folder"];
+    let mine = ["cache_dir", "autosave", "point_minutes", "points_newest", "points_hours", "points_days", "points_weeks", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http", "agent_port", "control_surfaces", "osc", "osc_port", "osc_hosts", "scripts", "links", "hooks", "capture", "streams", "updates", "mcp_remote", "mcp_remote_port", "render_nodes", "render_folder"];
     assert_eq!((theirs, names), (mine.len(), mine.to_vec()));
     call_as(&app, "cli", "prefs", json!({"op": "import", "path": f}));
     assert_eq!(get(), before, "export, reset, import is what it was");
@@ -429,7 +429,7 @@ fn the_history_says_who_and_goes_there() {
     let p = row(&r, two).path;
     r.run(&format!("rclick {p}"));
     let menu = r.all(|n| n.role == Role::MenuItem);
-    assert_eq!(menu.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(), ["Go to this step", "Take back this step alone", "Show how it is done", "Copy address", "Command palette"]);
+    assert_eq!(menu.iter().map(|n| n.label.as_str()).collect::<Vec<_>>(), ["Go to this step", "Take back this step alone", "Show how it is done", "Copy address", "Command palette", "Ask the assistant…"]);
     r.run("click popup/history.take_back");
     let names = |r: &Rig| r.sh.s.seq().unwrap().markers.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&r), ["one", "three"], "{:?}", r.toasts());
@@ -576,7 +576,7 @@ impl Rig {
         if verbs != order {
             fault(format!("verbs {verbs:?}"))
         }
-        let frame = ["object.why", "object.address", "app.palette", "object.solo"];
+        let frame = ["object.why", "object.address", "app.palette", "assistant.ask", "object.solo"];
         let mut got: Vec<&str> = v.iter().map(|e| e.0.as_str()).filter(|id| !VERBS.contains(id) && !frame.contains(id)).collect();
         got.sort();
         let twice: Vec<&str> = got.windows(2).filter(|w| w[0] == w[1]).map(|w| w[0]).collect();

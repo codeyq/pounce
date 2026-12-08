@@ -112,6 +112,10 @@ pub trait Recogniser: Send + Sync {
     fn installed(&self, language: &Language) -> State {
         self.state(language)
     }
+    /// Languages that the person at this Mac reads, the first one first, as the system names them ("zh-Hans-CN").
+    fn preferred(&self) -> Vec<String> {
+        vec![]
+    }
 }
 
 // ------------------------------------------------------------------ stretches
@@ -166,7 +170,7 @@ pub fn transcribe(
     Ok(done.heard)
 }
 /// The parts of a window that are not silent, and where the next window begins: in the longest pause near the end of this one.
-fn stretches(x: &[f32], rate: u32, last: bool) -> (Vec<(usize, usize)>, usize) {
+pub(crate) fn stretches(x: &[f32], rate: u32, last: bool) -> (Vec<(usize, usize)>, usize) {
     let sec = |s: f64| (s * rate as f64) as usize;
     // everything that is not silent: who is a voice and what is not, the recogniser knows better
     let quiet = activity::silence(x, rate, &activity::SilenceOpts { min_silence: 0.3, min_sound: 0.1, pad: 0.1, threshold: None });
@@ -232,6 +236,22 @@ fn refine(heard: &mut [Heard], x: &[f32], rate: u32, start: f64) {
         }
     }
 }
+/// More characters than a word of a script without spaces has: it is a sentence.
+const SENTENCE: usize = 8;
+/// What has no spaces in it: at the marks in it, and a sentence character by character, as one that is typed is (`text::tokens`).
+fn unspaced(p: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![String::new()];
+    for (i, c) in p.char_indices() {
+        // (not before what closes: 「見て！」と)
+        let more = p[i + c.len_utf8()..].chars().next().is_some_and(|n| n.is_alphanumeric() || "“‘「『（《〈【".contains(n));
+        out.last_mut().expect("one").push(c);
+        if matches!(c, '。' | '，' | '！' | '？' | '；' | '：' | '、') && more {
+            out.push(String::new())
+        }
+    }
+    let long = |p: &str| p.chars().filter(|c| crate::text::solid(*c) && c.is_alphanumeric()).count() > SENTENCE;
+    out.into_iter().flat_map(|p| if long(&p) { crate::text::tokens(&p) } else { vec![p] }).collect()
+}
 /// Heard words as words of a transcript. What the recogniser gives as one may be several ("left to", at times a whole sentence, with one start and one end): each is a
 /// word of its own then, with its share of the time by its length, and says that its times are estimated.
 pub fn words(heard: &[Heard]) -> Vec<Word> {
@@ -240,13 +260,12 @@ pub fn words(heard: &[Heard]) -> Vec<Word> {
     for h in heard {
         // (a space that holds together what it parts is in a word: 12\u{202f}000, ça\u{a0}!)
         let gap = |c: char| c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{202f}' | '\u{2007}');
-        let parts: Vec<&str> = h.text.split(gap).filter(|p| !p.is_empty()).collect();
         // (a mark that stands alone belongs to the word before it)
         let mut each: Vec<String> = vec![];
-        for p in parts {
+        for p in h.text.split(gap).filter(|p| !p.is_empty()).flat_map(unspaced) {
             match each.last_mut() {
                 Some(l) if !p.chars().any(char::is_alphanumeric) => *l = format!("{l} {p}"),
-                _ => each.push(p.into()),
+                _ => each.push(p),
             }
         }
         // a millisecond is the least that a word has
@@ -267,43 +286,6 @@ pub fn words(heard: &[Heard]) -> Vec<Word> {
         }
     }
     out
-}
-/// Which of the languages is spoken: each listens to the same half minute of speech and says how sure it is.
-pub fn detect(r: &dyn Recogniser, read: Read, frames: i64, rate: u32, candidates: &[Language], ctl: &Ctl) -> Result<Language> {
-    let ready: Vec<&Language> = candidates.iter().filter(|l| r.state(l) == State::Ready).collect();
-    match ready[..] {
-        [] => {
-            let first = candidates.first().context("no language to listen to")?;
-            bail!("{}", r.state(first).say(&first.en))
-        }
-        [one] => return Ok(one.clone()),
-        _ => {}
-    }
-    // the first stretch with speech
-    let window = (30.0 * rate as f64) as i64;
-    let mut at = 0;
-    while at < frames {
-        ctl.check()?;
-        let x = read(at, window.min(frames - at) as usize)?;
-        let (parts, _) = stretches(&x, rate, true);
-        if let Some((a, b)) = parts.into_iter().max_by_key(|p| p.1 - p.0).filter(|p| p.1 - p.0 > rate as usize) {
-            let mut best: Option<(f64, &Language)> = None;
-            for l in &ready {
-                let heard = r.recognise(
-                    &Request { samples: &x[a..b], rate, start: (at as f64 + a as f64) / rate as f64, language: l, hints: &[] },
-                    ctl,
-                )?;
-                // sure of much of it: a recogniser of the wrong language finds few words and doubts them
-                let sure: f64 = heard.iter().map(|h| h.confidence as f64 * (h.end - h.start)).sum();
-                if best.is_none_or(|b| sure > b.0) {
-                    best = Some((sure, l))
-                }
-            }
-            return best.map(|b| b.1.clone()).context("no speech found");
-        }
-        at += window
-    }
-    bail!("no speech found")
 }
 
 #[cfg(test)]
@@ -371,6 +353,15 @@ mod tests {
         // one word is one word, also with a mark apart; what has no room for several stays as it is
         assert_eq!(said[8..], [("你好。", 7.0, 7.5, false), ("Really ?", 8.0, 8.5, false), ("a b c", 9.0, 9.001, false), ("12\u{202f}000", 10.0, 11.0, false), ("ça\u{a0}!", 11.0, 12.0, false)]);
         assert!(w.windows(2).all(|p| p[0].end <= p[1].start) && w.iter().all(|w| w.end > w.start && w.confidence == 0.7));
+        // Chinese: at its marks, and a sentence by its characters; a word of it, a name and a saying stay
+        let of = |t: &str| words(&[h(0.0, 4.0, t)]).into_iter().map(|w| (w.text, w.estimated)).collect::<Vec<_>>();
+        let all = |l: &[&str]| l.iter().map(|t| (t.to_string(), l.len() > 1)).collect::<Vec<_>>();
+        assert_eq!(of("大家好，今天讲分数。"), all(&["大家好，", "今天讲分数。"]));
+        assert_eq!(of("我们开了一整夜的车。"), all(&["我", "们", "开", "了", "一", "整", "夜", "的", "车。"]));
+        assert_eq!(of("我们用Rust写了这个剪辑软件"), all(&["我", "们", "用", "Rust", "写", "了", "这", "个", "剪", "辑", "软", "件"]));
+        for one in ["「見て！」と", "阿卜杜拉齐兹", "三人行必有我师", "好的。", "“好”，", "Really?"] {
+            assert_eq!(of(one), all(&[one]), "{one}");
+        }
     }
     #[test]
     fn silence_and_unbroken_speech() {
@@ -416,24 +407,5 @@ mod tests {
             assert!(e.contains(word), "{e}");
             assert!(r.asked().is_empty());
         }
-    }
-    #[test]
-    fn the_language_that_is_surer_wins() {
-        let x = voice(40.0, &[(5.0, 12.0)]);
-        let read = |a: i64, n: usize| Ok(x[a as usize..(a as usize + n).min(x.len())].to_vec());
-        let h = |c: f32| {
-            (0..10)
-                .map(|i| Heard { start: 5.0 + i as f64 * 0.6, end: 5.5 + i as f64 * 0.6, text: "x".into(), confidence: c })
-                .collect::<Vec<_>>()
-        };
-        let mut r = Script::new("en", h(0.3));
-        r.add("zh-Hans", h(0.9));
-        let all = [en(), Language::find("zh").unwrap(), Language::find("ja").unwrap()];
-        assert_eq!(detect(&r, &read, x.len() as i64, RATE, &all, &Ctl::NONE).unwrap().id, "zh-Hans");
-        assert_eq!(detect(&r, &read, x.len() as i64, RATE, &all[..1], &Ctl::NONE).unwrap().id, "en");
-        assert!(detect(&r, &read, x.len() as i64, RATE, &all[2..], &Ctl::NONE).is_err());
-        let quiet = voice(40.0, &[]);
-        let read = |a: i64, n: usize| Ok(quiet[a as usize..(a as usize + n).min(quiet.len())].to_vec());
-        assert!(detect(&r, &read, 40 * RATE as i64, RATE, &all, &Ctl::NONE).unwrap_err().to_string().contains("no speech"));
     }
 }

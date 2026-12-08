@@ -24,9 +24,6 @@ fn list(d: &Desk, more: Value) -> Value {
     more.as_object().unwrap().iter().for_each(|(k, v)| a[k] = v.clone());
     d.f.call("photo", a)
 }
-fn state(d: &Desk) -> String {
-    serde_json::to_string(&*d.f.app.project()).unwrap()
-}
 #[test]
 fn photos_are_found_and_put_in_order() {
     let d = desk("find");
@@ -76,7 +73,7 @@ fn settings_go_to_other_photos_and_their_sets() {
     d.f.undo();
     d.f.call("photo", json!({"op": "edit", "ids": [clips[3]], "values": look}));
     d.f.call("photo", json!({"op": "edit", "ids": [clips[3]], "values": {"crop": [0.0, 0.0, 0.5, 0.5]}}));
-    let before = state(&d);
+    let before = d.state();
     let o = d.f.call("photo", json!({"op": "paste", "ids": [clips[1]], "from": clips[3]}));
     assert_eq!(o["changed_with_their_group"], json!([clips[0], clips[2]]), "{o}");
     let now = d.out("pasted");
@@ -89,7 +86,7 @@ fn settings_go_to_other_photos_and_their_sets() {
     }
     assert_eq!((now[1].0.w, now[3].0.w), (600, 300), "the crop stays where it was made");
     d.f.undo();
-    assert_eq!(state(&d), before, "one step");
+    assert_eq!(d.state(), before, "one step");
     // groups of settings: the light alone
     d.f.call("photo", json!({"op": "paste", "ids": [clips[4]], "from": clips[3], "what": ["light"]}));
     let p = d.f.app.project();
@@ -138,11 +135,11 @@ fn photos_go_back_to_how_they_came_in() {
     d.f.call("photo", json!({"op": "edit", "album": "A", "values": {"exposure": 0.5, "grain": 50, "highlights": 30}}));
     d.f.call("photo", json!({"op": "edit", "ids": [clips[1]], "alone": true, "values": {"contrast": 30}}));
     d.f.call("photo", json!({"op": "edit", "ids": [clips[1]], "values": {"straighten": 5}}));
-    let before = state(&d);
+    let before = d.state();
     d.f.call("photo", json!({"op": "reset", "ids": [clips[1]], "what": ["frame"]}));
     assert_eq!(d.out("frame")[1].0.w, 600);
     d.f.undo();
-    assert_eq!(state(&d), before);
+    assert_eq!(d.state(), before);
     d.f.call("photo", json!({"op": "reset", "album": "A"}));
     d.f.call("photo", json!({"op": "reset", "ids": [clips[1]], "alone": true}));
     for (i, x) in d.out("now").iter().enumerate() {

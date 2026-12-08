@@ -110,7 +110,7 @@ impl Index {
         let mut what = self.what;
         // with room for what narrows the list and for the search behind it, whichever list it is
         if w + 160.0 <= b.w {
-            Segmented::new("show", &names).at(b.cut_l(w)).show(ui, &mut what);
+            Segmented::new(Caption::keyed("show", tr("index.show").text), &names).at(b.cut_l(w)).show(ui, &mut what);
         } else {
             Dropdown::new(Caption::keyed("show", tr("index.show").text), &names).at(b.cut_l((b.w * 0.5).min(120.0))).show(ui, &mut what);
         }

@@ -155,7 +155,11 @@ fn param(p: &Project, seq: &Sequence, t: &Target, id: &str, time: Time) -> Optio
         let d = &s.defs[i];
         // (in the number that is spoken, G-52a)
         let json_of = |x: &[f32; 4]| pn_model::spoken::show_value(s.id, d, &value_json(d, x));
-        let mut v = vec![at("default", if d.ty == ParamType::Str { json!("") } else { json_of(&d.def) }, "")];
+        // (of subtitles: what lies under their own values)
+        let under = crate::tools::params::under(seq, t).filter(|u| u.find(id).is_some());
+        let usual = under.as_ref().map_or(d.def, |u| u.get(s, i, kt));
+        let words = under.as_ref().map_or("", |u| u.text(id));
+        let mut v = vec![at("default", if d.ty == ParamType::Str { json!(words) } else { json_of(&usual) }, "")];
         if let Some(x) = ps.find(id) {
             let off = ps.is_off(id);
             match x.keys.as_ref().filter(|k| !k.is_empty()) {

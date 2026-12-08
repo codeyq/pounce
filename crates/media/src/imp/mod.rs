@@ -27,6 +27,7 @@ mod gain;
 mod icc;
 mod inks;
 pub mod ident;
+pub mod immersive;
 mod image;
 mod intra;
 mod j2c;
@@ -38,6 +39,7 @@ mod jpegs;
 mod light;
 pub(crate) mod layers;
 mod movie;
+mod mpeg2;
 mod nal;
 mod pages;
 pub use pages::Pages;
@@ -51,6 +53,7 @@ mod soft;
 mod source;
 mod stamp;
 mod stills;
+pub mod still_camera;
 mod tga;
 mod thumb;
 mod track;
@@ -73,6 +76,11 @@ use std::sync::{OnceLock, Weak};
 use track::FileId;
 
 pub fn probe_as(p: &Path, d: &Decode) -> Result<MediaInfo> {
+    let mut m = probed(p, d)?;
+    mpeg2::told(p, &mut m);
+    Ok(m)
+}
+fn probed(p: &Path, d: &Decode) -> Result<MediaInfo> {
     // from now on it is known when the file is touched
     let _ = ident::stamp(p);
     if let Some(a) = crate::adapters::of(p) {
@@ -203,7 +211,7 @@ fn open_stills(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<dyn Video
 pub use audio::{conforming, forget as forget_audio};
 pub use image::focal;
 pub use light::{Dng, Light, MERGED, at_a_glance, dng, dng_to, light};
-pub use lottie::is_lottie;
+pub use lottie::{is_lottie, pictures as pictures_beside};
 pub use vector::is_vector;
 pub use crypto::{CryptoLayer, Cryptomatte, cryptomatte};
 pub use exr_read::deep;
@@ -307,10 +315,11 @@ pub fn encode_said(img: Image, f: ImageFormat, quality: f32, said: Option<&Said>
 pub use avif::encode as encode_avif;
 pub use gain::Gain;
 pub use inks::{darkest, from_profile, paler, to_profile};
-pub use image::Rows;
+pub use image::{Bytes, Rows};
 pub fn forget_engines() {
     raw::forget_all()
 }
+pub use raw::sparing;
 pub fn preview(path: &Path, max: u32) -> Result<Image> {
     image::preview(path, max)
 }

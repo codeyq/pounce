@@ -62,11 +62,37 @@ pub(crate) fn need_consent<'a>(app: &App, c: &Ctx, changes: impl Iterator<Item =
 fn host(app: &App) -> Result<std::sync::Arc<dyn PrefsHost>> {
     app.prefs.read().clone().context("settings are not available here: this process runs without the application")
 }
+/// Who can come to Pounce.
+fn listens(app: &App) -> String {
+    use crate::doors::Door;
+    let on = |d| app.doors.open(d);
+    let here = "for agents on this Mac, when the person allows it";
+    let mut l = vec![];
+    if on(Door::Remote) {
+        l.push("on the network, for devices that the person has paired (remote agents)")
+    }
+    if on(Door::Osc) && app.control.on_network() {
+        l.push("on the network, for OSC of the devices that the person has named")
+    } else if on(Door::Osc) {
+        l.push("for OSC of programs on this Mac")
+    }
+    if on(Door::Streams) && app.engine.live.on() {
+        l.push("on the network, for people who are shown the viewer")
+    }
+    if l.is_empty() { format!("only {here}") } else { format!("{here}; {}", l.join("; ")) }
+}
 /// What the network sees of Pounce. It is the same with and without a window.
 fn network(app: &App) -> Value {
     // what the person has set up, and nothing else
     let hosts: std::collections::BTreeSet<String> = if app.doors.open(crate::doors::Door::Hooks) { crate::hooks::all().unwrap_or_default().iter().filter(|h| h.kind == "webhook").filter_map(|h| crate::hooks::host(&h.url).ok()).filter(|h| !h.1).map(|h| h.0).collect() } else { Default::default() };
-    json!({"connects_to": hosts, "open": app.doors.now().iter().map(|d| json!({"setting": d.0.id(), "now": d.1})).collect::<Vec<_>>(), "listens": "only for agents on this Mac, when the person allows it", "opens_in_browser_when_a_button_is_pressed": pn_engine::looks::hosts()})
+    // (a provider is a program of its own: where it goes is what its writer says)
+    let there = !crate::doors::held(crate::doors::Door::Providers);
+    let others: Vec<Value> = if !there { vec![] } else { crate::providers::list().unwrap_or_default().iter().filter(|k| k.allowed).filter_map(|k| k.provider.as_ref().ok()).map(|p| json!({"provider": p.manifest.id, "says_it_sends_to": plain::name(&p.manifest.to, 100)})).collect() };
+    let mut o = json!({"connects_to": hosts, "open": app.doors.now().iter().map(|d| json!({"setting": d.0.id(), "now": d.1})).collect::<Vec<_>>(), "listens": listens(app), "opens_in_browser_when_a_button_is_pressed": pn_engine::looks::hosts()});
+    if there {
+        o["programs_of_others_that_may"] = json!(others)
+    }
+    o
 }
 fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let of_network = a.op() == "get" && a.strings("keys").iter().any(|k| k == "network");

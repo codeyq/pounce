@@ -1944,7 +1944,7 @@ Drag the line to move band {n}: all six are in use	Faites glisser la ligne pour 
 Drag the line to pull a point out of it · ⌥-click sets a point where the pointer is	Faites glisser la ligne pour en tirer un point · ⌥-clic place un point sous le pointeur
 Drag the line to pull band {n} out of it, ⌥-click sets it	Faites glisser la ligne pour en tirer la bande {n}, ⌥-clic la définit
 Drag to a parameter to follow it	Faire glisser sur un paramètre pour le suivre
-Drag to change · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to type	Faire glisser pour modifier · ⇧ précis · ⌘ par pas · ⌥ copie · double-clic pour saisir
+Drag · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to type	Glisser · ⇧ précis · ⌘ par pas · ⌥ copie · double-clic pour saisir
 Drag to move the edit · ⇧ careful	Glisser pour déplacer le point de montage · ⇧ précis
 Drag to trim · hold T: what follows moves along · ⇧ careful	Glisser pour ajuster · maintenir T : la suite se déplace aussi · ⇧ précis
 Drag: draw · Esc: leave	Glisser : dessiner · Esc : quitter
@@ -2627,6 +2627,7 @@ Hard	Dur
 Hard light	Lumière crue
 Harmonics	Harmoniques
 Has a proxy	A un proxy
+Has no effect with a constant rate: the rate is kept	Sans effet avec un débit constant : le débit est tenu
 Hatch Angle	Angle des hachures
 Hatch Spacing	Espacement des hachures
 Hatching	Hachures
@@ -2678,6 +2679,7 @@ High shelf	Plateau haut
 High soft	Douceur haute
 Highest in 5 s	Max. sur 5 s
 Highest quality	Qualité maximale
+Highest quality has no effect with a constant rate: the rate is kept. For the highest quality, set Rate control to Variable.	« Qualité maximale » est sans effet avec un débit constant : le débit est tenu. Pour la qualité maximale, réglez « Contrôle du débit » sur « Variable ».
 Highlight	Hautes lumières
 Highlight Boost	Renfort des hautes lumières
 Highlight Colour	Couleur des hautes lumières
@@ -4002,9 +4004,20 @@ Where the sky is	Où est le ciel
 Noise of photos	Bruit des photos
 Noise of film	Bruit de la vidéo
 It is not on this Mac	Il n'est pas sur ce Mac
+animation of captions	animation de sous-titres
+both changed the order	les deux ont changé l’ordre
+both moved it, to different places	les deux l’ont déplacé, à des endroits différents
+both moved it, to different tracks	les deux l’ont déplacé, sur des pistes différentes
+both put something in the same place	les deux ont placé quelque chose au même endroit
+captions that are not shown	sous-titres non affichés
+captions that are pictures	sous-titres en images
 captions that come later: there is no time to send them before	sous-titres en retard : pas le temps de les envoyer avant
 captions too short to be sent	sous-titres trop courts pour être envoyés
+captions whose region is not there	sous-titres dont la région n’est pas affichée
+changed here, deleted by the other	modifié ici, supprimé par l’autre
 codes that are none	codes non valides
+deleted here, changed by the other	supprimé ici, modifié par l’autre
+each put something else in its place	chacun l’a remplacé par autre chose
 iTT	iTT
 letters that closed captions do not have	lettres absentes des sous-titres codés
 letters that the STL table does not have	lettres absentes de la table STL
@@ -4012,6 +4025,9 @@ lines of a caption from the fifth on	lignes d’un sous-titre à partir de la ci
 lines of more than 32 letters: broken	lignes de plus de 32 lettres : coupées
 lines of more than 36 letters: teletext cuts them	lignes de plus de 36 lettres : le télétexte les coupe
 lines without a time code	lignes sans timecode
+one cut or joined it, the other trimmed it	l’un l’a coupé ou raccordé, l’autre l’a ajusté
+put behind the end at {1}; the timeline is {2} frames longer now	placé après la fin, à {1} ; la timeline est plus longue de {2} images
+put behind the end at {1}; the timeline is {2} frames shorter now	placé après la fin, à {1} ; la timeline est plus courte de {2} images
 subtitle tracks from the third on (closed captions hold two)	pistes de sous-titres à partir de la troisième (les sous-titres codés en ont deux)
 time codes are those of the timeline	les timecodes sont ceux de la timeline
 times: written in 25 frames a second	temps : écrits à 25 images par seconde
@@ -4028,7 +4044,9 @@ Damaged	Endommagé
 Neural	IA
 Nothing is downloaded: a network comes as a file	Rien n'est téléchargé : un réseau arrive sous forme de fichier
 Pounce's own stands in for it	Celui de Pounce le remplace
+{0} here, {1} there	{0} ici, {1} là-bas
 {0} of a correction has to be three numbers	{0} d’une correction doit être trois nombres
+{0} s ({1} frames)	{0} s ({1} images)
 {name} is in the library	{name} est dans la bibliothèque
 Install a network…	Installer un réseau…
 Use {name} in this project	Utiliser {name} dans ce projet
@@ -5029,6 +5047,8 @@ Picture {0} of {1} cannot be read	L’image {0} de {1} ne peut pas être lue
 Pictures	Images
 Pictures and edit points move by whole frames	Les images et les points de montage se déplacent par images entières
 Pictures not read	Images non lues
+Read by	Lu par
+{name} (media extension)	{name} (extension multimédia)
 Pictures of the timeline in their places	Images de la timeline à leur place
 Pictures of {0}	Images {0}
 Pictures of {name} are missing, replaced, or cannot be read	Des images de {name} sont manquantes, remplacées ou illisibles
@@ -5403,6 +5423,7 @@ Recording format	Format d’enregistrement
 Recording is not available: the audio engine has no input yet	Enregistrement indisponible : le moteur audio n’a pas encore d’entrée
 Recording is off here: sound devices are not used	L’enregistrement est désactivé ici : les périphériques audio ne sont pas utilisés
 Recording the microphone	Enregistrer avec le micro
+Recordings of the same camera that are as uncertain	Prises de la même caméra tout aussi incertaines
 Recover highlights	Récup. hautes lum.
 Rectangle	Rectangle
 Rectangle Shape	Forme rectangle
@@ -8747,7 +8768,6 @@ Without proxy	Sans proxy
 Without the timeline's watermark	Sans le filigrane de la timeline
 Without this node	Sans ce nœud
 Without {name}	Sans {name}
-Without {n} kinds of things (missing media, LUT files, pictures of stills, fonts)	Sans {n} types d’éléments (médias manquants, fichiers LUT, images des images fixes, polices)
 Word	Mot
 Word Colour	Couleur par mot
 Word by word	Mot à mot
@@ -8957,12 +8977,14 @@ caption lines counted in lines: placed by height	lignes de sous-titres comptées
 caption placement '{0}'	placement de sous-titre « {0} »
 caption placement '{}'	placement de sous-titre « {} »
 caption places: written as top or bottom	positions de sous-titres : écrites en haut ou en bas
+caption positions outside of the picture: written at its edge	positions de sous-titres hors de l’image : écrites à son bord
 caption positions: written as one of nine places	positions de sous-titres : écrites comme l’une de neuf positions
 caption shadows: written as an even, hard offset	ombres de sous-titres : écrites comme un décalage net et uniforme
 caption style 'size' of all captions	style de sous-titres « size » de tous les sous-titres
 caption style '{0}'	style de sous-titres « {0} »
 caption style '{}'	style de sous-titres « {} »
 caption times	instants des sous-titres
+caption weights: written as bold or plain	graisses de sous-titres : écrites en gras ou en normal
 captions before the timeline	sous-titres avant la timeline
 captions before zero	sous-titres avant zéro
 captions of a hidden track are meant	sous-titres d’une piste masquée : pris en compte
@@ -9543,6 +9565,7 @@ recorded tracks of multicam clips: the first one is written	pistes enregistrées
 reel	bobine
 reference white	blanc de référence
 regions not measured in percent, cells or pixels	régions non mesurées en pourcentage, en cellules ni en pixels
+positions of regions that are none	positions de régions non valides
 remove	retirer
 removed	retiré
 rename	renommer
@@ -9674,6 +9697,8 @@ the MXF descriptor says the levels of video range, the stream full range	le desc
 the caches are on it	les caches s’y trouvent
 the clip holds light up to {n} × white: {d} of what is bright in it	le clip contient de la lumière jusqu’à {n} × blanc : {d} de ce qui y est clair
 the clip is disabled	le clip est désactivé
+the colour '{}'	la couleur « {} »
+the colour '{0}'	la couleur « {0} »
 the colour space of its JP2 header ({0})	l’espace colorimétrique de son en-tête JP2 ({0})
 the copies lie on the disk that they were made from and are gone when it is erased	les copies se trouvent sur le disque dont elles proviennent et sont perdues lorsqu’il est effacé
 the disk does not answer	le disque ne répond pas
@@ -12301,7 +12326,6 @@ Let Claude see this frame	Montrer cette image à Claude
 Leave out: {what}	Ne pas inclure : {what}
 Before you begin	Avant de commencer
 The assistant runs Claude Code, which you have installed on this Mac, and works in the open project.	L’assistant lance Claude Code, que vous avez installé sur ce Mac, et travaille dans le projet ouvert.
-Sent to Claude: what you type, names and other text of the project, transcripts, and single frames when Claude looks at them.	Envoyé à Claude : ce que vous tapez, les noms et autres textes du projet, les transcriptions et des images isolées quand Claude les regarde.
 Your footage itself is not uploaded.	Vos rushes ne sont pas envoyés.
 Usage counts on your own Claude plan or account.	L’utilisation compte sur votre propre forfait ou compte Claude.
 Agree and begin	Accepter et commencer
@@ -12498,12 +12522,10 @@ Click the node {name}	Cliquez sur le nœud « {name} »
 Set {name} to {value}	Réglez « {name} » sur {value}
 Change {name}	Modifiez « {name} »
 Drag the {name} here	Faites glisser {name} ici
-Drag its edge until it fits	Faites glisser le bord jusqu’à la bonne taille
 circle	le cercle
 rectangle	le rectangle
 Shortcut	Raccourci
 Hold the number and drag sideways, or double-click it and type	Maintenez le nombre et glissez sur le côté, ou double-cliquez et saisissez
-Hold the dot in the middle and drag	Maintenez le point au centre et glissez
 Hold the slider and drag	Maintenez le curseur et glissez
 Hold the fader and drag	Maintenez le fader et glissez
 A mask: {name}	Un masque : {name}
@@ -12642,7 +12664,6 @@ What comes after it follows, and no gap is left	Ce qui suit se déplace avec lui
 Every white point can be dragged	Chaque point blanc peut être déplacé
 Take hold of it just inside of its edge, below the name	Saisissez-le juste à l’intérieur du bord, sous le nom
 Take hold of the strip with the name, just inside of the edge	Saisissez la bande du nom, juste à l’intérieur du bord
-Take hold of it at its name	Saisissez-le par son nom
 Only the result is shown: how to do this by hand is not taught yet	Seulement le résultat : la façon de le faire à la main n’est pas encore montrée
 Yours can come out a little different	Le vôtre peut être un peu différent
 Click the track {name}	Cliquez sur la piste « {name} »
@@ -12655,6 +12676,7 @@ Turning {what} into text needs speech recognition. The sound is processed only o
 After Allow, macOS asks once more.	Après Autoriser, macOS demande encore une fois.
 It was refused before. Switch Pounce on in System Settings › Privacy & Security › Speech Recognition.	Elle a été refusée auparavant. Activez Pounce dans Réglages Système › Confidentialité et sécurité › Reconnaissance vocale.
 Whoever manages this Mac, or Screen Time, forbids it.	L’administrateur de ce Mac ou Temps d’écran l’interdit.
+{space} for {n} more from this camera	{space} pour {n} autres de cette caméra
 {who} wants to turn {what} into text in {l}, which is not installed on this Mac.	{who} veut transcrire {what}. La langue ({l}) n’est pas installée sur ce Mac.
 Turning {what} into text in {l} needs that language, which is not installed on this Mac.	Transcrire {what} nécessite la langue ({l}), qui n’est pas installée sur ce Mac.
 Open System Settings › Keyboard › Dictation, switch Dictation on, click Edit beside Languages and choose {l}. macOS then downloads it.	Ouvrez Réglages Système › Clavier › Dictée, activez Dictée, cliquez sur Modifier à côté de Langues et choisissez {l}. macOS la télécharge ensuite.
@@ -12667,5 +12689,740 @@ Nobody speaks in {what}	Personne ne parle dans {what}
 Somebody speaks in {what}, but nothing was understood in {l}: choose another language	Quelqu’un parle dans {what}, mais rien n’a été compris en {l} : choisissez une autre langue
 The person is being asked	La personne est en train d’être interrogée
 Tell them what it is for, go on with something else, and repeat the same call: it finds their answer.	Dites à quoi cela sert, continuez avec autre chose et répétez le même appel : il trouvera la réponse.
+{what} does not sound like {u}. It is probably in {l}, which is not installed on this Mac.	{what} ne ressemble pas à : {u}. La langue est probablement : {l}, qui n’est pas installée sur ce Mac.
+Pounce goes on by itself when it is there.	Pounce continue tout seul dès que c’est prêt.
+Pounce goes on by itself as soon as it may.	Pounce continue tout seul dès qu’il y est autorisé.
+Allow the microphone?	Autoriser le micro ?
+The microphone is off for Pounce	Le micro est désactivé pour Pounce
+{who} wants to record, which needs the microphone.	{who} souhaite enregistrer et a besoin du micro.
+Recording needs the microphone.	Le micro est nécessaire pour enregistrer.
+It was refused before. Switch Pounce on in System Settings › Privacy & Security › Microphone, then record again.	Il a été refusé auparavant. Activez Pounce dans Réglages Système › Confidentialité et sécurité › Micro, puis recommencez l’enregistrement.
+Allow the camera?	Autoriser la caméra ?
+The camera is off for Pounce	La caméra est désactivée pour Pounce
+This needs the camera.	La caméra est nécessaire pour cela.
+It was refused before. Switch Pounce on in System Settings › Privacy & Security › Camera, then begin again.	Elle a été refusée auparavant. Activez Pounce dans Réglages Système › Confidentialité et sécurité › Caméra, puis recommencez.
+Allow recording of the screen?	Autoriser l’enregistrement de l’écran ?
+Recording the screen or the sound of the Mac needs a permission of macOS.	Enregistrer l’écran ou le son du Mac nécessite une autorisation de macOS.
+Switch Pounce on in System Settings › Privacy & Security › Screen & System Audio Recording, then open Pounce again.	Activez Pounce dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et des sons du système, puis rouvrez Pounce.
+Whoever manages this Mac, or Screen Time, does not allow it.	L’administrateur de ce Mac ou Temps d’écran ne l’autorise pas.
+macOS does not let Pounce into {place}	macOS empêche Pounce d’utiliser {place}
+{who} wants to use {what} there.	{who} souhaite utiliser {what}, qui s’y trouve.
+{what} is there.	{what} s’y trouve.
+{n} media of this project are there.	{n} médias de ce projet s’y trouvent.
+Switch it on for Pounce in System Settings › Privacy & Security › Files & Folders.	Activez-le pour Pounce dans Réglages Système › Confidentialité et sécurité › Fichiers et dossiers.
+the Desktop	le Bureau
+Documents	Documents
+Downloads	Téléchargements
+iCloud	iCloud
+the disk “{name}”	le disque « {name} »
+use something that macOS has to allow	utiliser quelque chose que macOS doit autoriser
+{l} (automatic)	{l} (automatique)
+Use {l}	Utiliser : {l}
+{n} words · about {t} s	{n} mots · environ {t} s
+Its time is estimated	Sa durée est estimée
+The times of these words are estimated · listen to the cut	Les temps de ces mots sont estimés · écoutez la coupe
+{n} words transcribed · {l}	{n} mots transcrits · {l}
+In {what} {l} and {m} are spoken; it was written down as {l}	Dans {what}, on parle {l} et {m} ; la transcription est en {l}
+{what} hardly sounds like {l}: choose another language	{what} ne ressemble guère à : {l}. Choisissez une autre langue
+{what} is probably in {l}, which is not on this Mac	{what} est probablement en {l}, qui n’est pas sur ce Mac
+Display calibration	Étalonnage de l’écran
+Colours on	Couleurs sur
+Other display	Autre écran
+Show colours	Afficher les couleurs
+No other display shows the picture: switch it on first	Aucun autre écran n’affiche l’image : activez-le d’abord
+Measure {n} of {of}: {name}	Mesure {n} sur {of} : {name}
+Check {n} of {of}: {name}	Contrôle {n} sur {of} : {name}
+All {of} are read	Les {of} sont lues
+X Y Z in cd/m²	X Y Z en cd/m²
+Three numbers: X, Y and Z in cd/m²	Trois nombres : X, Y et Z en cd/m²
+Previous colour	Couleur précédente
+Next colour	Couleur suivante
+Read file…	Lire un fichier…
+Readings of a measuring program	Lectures d’un logiciel de mesure
+Save colours…	Enregistrer les couleurs…
+Make LUT	Créer la LUT
+White, black and red, green and blue are read first	Le blanc, le noir, le rouge, le vert et le bleu sont lus d’abord
+Use in the viewer	Utiliser dans le visualiseur
+Use on the other display	Utiliser sur l’autre écran
+Save report…	Enregistrer le rapport…
+Print report…	Imprimer le rapport…
+the person at this Mac prints, not an agent's gestures: device(op=calibrate, action=report) writes a PDF	C’est la personne devant ce Mac qui imprime, pas les gestes d’un agent : device(op=calibrate, action=report) écrit un PDF
+Before: ΔE {mean}, most {max}	Avant : ΔE {mean}, maximum {max}
+With the LUT: ΔE {mean}, most {max}	Avec la LUT : ΔE {mean}, maximum {max}
+Continue {name}	Continuer {name}
+Report of {name}…	Rapport de {name}…
+Connect camera	Connecter un appareil photo
+Switch on Screen and camera recording first	Activez d’abord « Enregistrement de l’écran et des caméras »
+only the person at this Mac uses a camera, in the window	seule la personne devant ce Mac utilise un appareil photo, dans la fenêtre
+As the camera names them	Comme l’appareil les nomme
+As the photo before	Comme la photo précédente
+{name} · {n} %	{name} · {n} %
+Live view	Visée en direct
+This camera does not show what it sees	Cet appareil ne montre pas ce qu’il voit
+Focus nearer	Mise au point plus près
+Focus farther	Mise au point plus loin
+Autofocus	Mise au point automatique
+This camera does not focus by steps from here	Cet appareil ne fait pas la mise au point par paliers d’ici
+Take photo	Prendre une photo
+The camera has it in its own hands now	C’est l’appareil qui le règle pour l’instant
+ISO	ISO
+Measured	Mesuré
+Macro	Macro
+Aperture priority	Priorité au diaphragme
+Shutter priority	Priorité à l’obturateur
+Creative	Créatif
+Action	Action
+Portrait	Portrait
+Bulb	Pose B
+camera	appareil photo
+deck	magnétoscope
+Look for capture cards	Rechercher des cartes d’acquisition
+A capture card needs a plug-in for it in the folder Capture Cards	Une carte d’acquisition a besoin de son module dans le dossier Capture Cards
+Batch capture…	Acquisition par lot…
+Places of the tape (table, ALE, EDL)	Passages de la bande (tableau, ALE, EDL)
+Batch capture: {n} of {of}	Acquisition par lot : {n} sur {of}
+Batch capture: {n} of {of} recorded	Acquisition par lot : {n} sur {of} enregistrés
+only the person at this Mac drives a deck, in the window	seule la personne devant ce Mac commande un magnétoscope, dans la fenêtre
+Save LUT…	Enregistrer la LUT…
+A display is calibrated for SDR, and the output of the project is {0}	Un écran s’étalonne en SDR, et la sortie du projet est {0}
+A reading is X, Y and Z in cd/m², from 0 to 30000	Une lecture est X, Y et Z en cd/m², de 0 à 30000
+White, black and steps of red, green and blue have to be read first	Il faut d’abord lire le blanc, le noir et des paliers de rouge, vert et bleu
+White and black are read alike: is the probe on the colour?	Le blanc et le noir sont lus pareils : la sonde est-elle sur la couleur ?
+Red, green and blue are read alike: is the probe on the colour?	Le rouge, le vert et le bleu sont lus pareils : la sonde est-elle sur la couleur ?
+The readings do not fit together	Les lectures ne concordent pas
+The file does not say how bright white is	Le fichier ne dit pas la luminosité du blanc
+The file has no readings that are understood: R, G, B and X, Y, Z	Le fichier n’a pas de lectures reconnues : R, G, B et X, Y, Z
+The file has too many readings	Le fichier a trop de lectures
+Reading {0} has no number for {1}	La lecture {0} n’a pas de nombre pour {1}
+The file has no reading of white	Le fichier n’a pas de lecture du blanc
+The file has no reading of {0}	Le fichier n’a pas de lecture de {0}
+There is no calibration {0}	Il n’y a pas d’étalonnage {0}
+There is a calibration {0} already	Il y a déjà un étalonnage {0}
+{0} is no calibration	{0} n’est pas un étalonnage
+Pounce reads no probe by itself: type what it says, or read the file of its program	Pounce ne lit pas de sonde lui-même : saisissez ce qu’elle dit, ou lisez le fichier de son logiciel
+No display is being calibrated	Aucun écran n’est en cours d’étalonnage
+With this white the display has up to {1} cd/m²	Avec ce blanc, l’écran atteint {1} cd/m²
+{0} has no LUT yet	{0} n’a pas encore de LUT
+{0} was made for {1}, and the output of the project is {2}	{0} a été fait pour {1}, et la sortie du projet est {2}
+A report is a .pdf, .html, .csv, .tsv or .json	Un rapport est un .pdf, .html, .csv, .tsv ou .json
+Only you can remove a calibration	Vous seul pouvez supprimer un étalonnage
+No colour is shown	Aucune couleur n’est affichée
+White has not been read yet	Le blanc n’a pas encore été lu
+A camera is connected already	Un appareil photo est déjà connecté
+No camera is connected: switch it on, connect its cable, and choose its mode for computers	Aucun appareil photo n’est connecté : allumez-le, branchez le câble et choisissez son mode ordinateur
+No camera is connected	Aucun appareil photo n’est connecté
+The camera is not connected any more	L’appareil photo n’est plus connecté
+The camera does not answer	L’appareil photo ne répond pas
+The camera took no photo	L’appareil n’a pas pris de photo
+Cameras are used in the window of Pounce	Les appareils photo s’utilisent dans la fenêtre de Pounce
+This macOS cannot use cameras	Ce macOS ne peut pas utiliser d’appareils photo
+{0} cannot be used now	{0} ne peut pas être utilisé maintenant
+The camera cannot be used now	L’appareil photo ne peut pas être utilisé maintenant
+The camera is not ready: connect it again	L’appareil photo n’est pas prêt : reconnectez-le
+This camera is too old to be used from here	Cet appareil est trop ancien pour être utilisé d’ici
+This camera has no live view here	Cet appareil n’a pas de visée en direct ici
+The camera has no live view now	L’appareil n’a pas de visée en direct pour l’instant
+The camera is not understood	L’appareil photo n’est pas compris
+The camera does not have that	L’appareil n’a pas cela
+The camera does not take that value	L’appareil n’accepte pas cette valeur
+This camera focuses when it takes a photo	Cet appareil fait la mise au point à la prise de vue
+The camera found nothing to focus on	L’appareil n’a rien trouvé pour faire la mise au point
+The camera does not do that from here	L’appareil ne fait pas cela d’ici
+A photo did not come whole	Une photo n’est pas arrivée entière
+The camera keeps photos on its card alone: set Still Image Save Destination to PC	L’appareil garde les photos sur sa carte seule : réglez la destination des photos sur PC
+The camera does not do that now	L’appareil ne fait pas cela maintenant
+Only you can connect a camera	Vous seul pouvez connecter un appareil photo
+Only you can show what a camera sees	Vous seul pouvez montrer ce que voit un appareil photo
+Only you can take a photo	Vous seul pouvez prendre une photo
+The input is not there: look for capture cards first	L’entrée n’est pas là : recherchez d’abord les cartes d’acquisition
+{0} is open in another size or rate	{0} est ouvert dans une autre taille ou cadence
+{0} does not have that size at that rate	{0} n’a pas cette taille à cette cadence
+{0} gives {1} pictures per second	{0} donne {1} images par seconde
+There is no deck behind this input	Il n’y a pas de magnétoscope derrière cette entrée
+The deck does not do that	Le magnétoscope ne fait pas cela
+The deck did not come to the place	Le magnétoscope n’est pas arrivé au passage
+The tape did not come to the end of the place	La bande n’est pas arrivée à la fin du passage
+Only you can drive a deck	Vous seul pouvez commander un magnétoscope
+Only you can do that	Vous seul pouvez le faire
+A batch is being recorded already	Un lot est déjà en cours d’enregistrement
+No batch is being recorded	Aucun lot n’est en cours d’enregistrement
+The list has no places: Name, In, Out, Reel	La liste n’a pas de passages : Name, In, Out, Reel
+{0} ends before it begins	{0} finit avant de commencer
+It is no plug-in of a capture card	Ce n’est pas un module de carte d’acquisition
+It is a plug-in for another version	C’est un module pour une autre version
+The input cannot be opened	L’entrée ne peut pas être ouverte
+The input ended	L’entrée s’est arrêtée
+The plug-in of the card failed	Le module de la carte a échoué
+Plug-ins cannot be loaded here	Les modules ne peuvent pas être chargés ici
+{0} speaks a protocol that Pounce does not know: learn its keys one by one	{0} parle un protocole que Pounce ne connaît pas : apprenez ses touches une à une
+Reading {0} cannot be used	La lecture {0} ne peut pas être utilisée
+Press ••• and choose {name}	Cliquez sur ••• et choisissez « {name} »
+Hold ⌘ and click {name} too	Maintenez ⌘ et cliquez aussi sur « {name} »
+Hold ⌘ and click {n} more clips	Maintenez ⌘ et cliquez sur {n} autres clips
+Click {name} in the pool	Cliquez sur « {name} » dans le pool de médias
+Put the playhead of the source at {time}	Placez la tête de lecture de la source à {time}
+Hold {key} and drag from here to there	Maintenez {key} et faites glisser d’ici à là
+Drag the cut here	Faites glisser la coupe ici
+Hold {key} and drag the clip sideways	Maintenez {key} et faites glisser le clip latéralement
+Hold {key} and drag the clip here	Maintenez {key} et faites glisser le clip ici
+Drag the clip here, between the others	Faites glisser le clip ici, entre les autres
+Drag {name} here	Faites glisser « {name} » ici
+Or in the menu {menu}	Ou dans le menu « {menu} »
+Or put the playhead at {time} and press {key}	Ou placez la tête de lecture à {time} et appuyez sur {key}
+Pull {name} like this	Donnez cette forme à « {name} »
+Let go in the upper third of the track: what is there makes room	Relâchez dans le tiers supérieur de la piste : le reste fait de la place
+It is found by its name: type it into the field above the list	Pour le trouver, saisissez son nom dans le champ au-dessus de la liste
+A small window opens: press Paste in it	Une petite fenêtre s’ouvre : cliquez sur Coller
+A small window opens: leave only {what} ticked, then press Paste	Une petite fenêtre s’ouvre : ne laissez coché que {what}, puis cliquez sur Coller
+Let go when its beginning is in its place	Relâchez quand son début est à sa place
+It is in the viewer then	Il apparaît alors dans la visionneuse
+What comes next changes this whole track	La suite modifie toute la piste
+What comes next is done to all of them	La suite s’applique à tous
+Everything on these tracks from here to there is chosen	Tout ce qui se trouve sur ces pistes, d’ici à là, est choisi
+One clip gets longer by as much as the other gets shorter	Un clip s’allonge d’autant que l’autre raccourcit
+The clip stays where it is; another part of the footage is seen in it	Le clip reste en place ; une autre partie des rushes y apparaît
+The clips beside it get longer and shorter by as much	Les clips voisins s’allongent et raccourcissent d’autant
+From this picture on	À partir de cette image
+Up to this picture	Jusqu’à cette image
+The marks have done their work	Les marques ne servent plus
+What is between the two marks goes, and what comes after it moves up	Ce qui est entre les deux marques disparaît et la suite avance
+What is between the two marks goes, and leaves a gap	Ce qui est entre les deux marques disparaît et laisse un vide
+Everything that is there is cut, on all tracks	Tout ce qui s’y trouve est coupé, sur toutes les pistes
+It goes behind the last clip	Il se place après le dernier clip
+It goes in at the playhead, and what comes after it makes room	Il s’insère à la tête de lecture et la suite fait de la place
+It takes the place of what is at the playhead	Il remplace ce qui se trouve à la tête de lecture
+It goes onto a free track at the playhead, and everything else stays	Il va sur une piste libre à la tête de lecture ; tout le reste est conservé
+Only tracks whose name is lit get something	Seules les pistes dont le nom est allumé reçoivent quelque chose
+Then it can be pasted elsewhere	Il peut ensuite être collé ailleurs
+It comes in at the playhead	Il arrive à la tête de lecture
+The others get what this clip has	Les autres reçoivent ce que ce clip possède
+All footage of the film is in here	Tous les rushes sont ici
+Effects are in here	Les effets sont ici
+Transitions are in here	Les transitions sont ici
+Pounce finds every pause and shortens it	Pounce trouve chaque pause et la raccourcit
+The size of the picture is set here	La taille de l’image se règle ici
+Wide, upright or square	Horizontal, vertical ou carré
+Less than 100 % is slow motion	Moins de 100 %, c’est un ralenti
+It comes slowly	Il apparaît peu à peu
+It goes slowly	Il disparaît peu à peu
+Click the transition {name}	Cliquez sur la transition « {name} »
+Switch on {name}	Activez « {name} »
+Press Esc when it is written	Appuyez sur Échap une fois le texte saisi
+Video outputs	Sorties vidéo
+A video card (SDI, HDMI) needs a plug-in for it in the folder Video Outputs	Une carte vidéo (SDI, HDMI) a besoin de son module dans le dossier Video Outputs
+{name} is a program of another maker: it runs when you allow it	{name} est un programme d’un autre éditeur : il s’exécute quand vous l’autorisez
+Do not allow	Ne pas autoriser
+Format of {name}	Format de {name}
+Show the picture on {name}	Afficher l’image sur {name}
+{name} · {format} · {signal}	{name} · {format} · {signal}
+{n} frames were late	{n} images en retard
+This output cannot tell the display that the picture is HDR: set the display to {signal}	Cette sortie ne peut pas signaler à l’écran que l’image est HDR : réglez l’écran sur {signal}
+Video output LUT	LUT de la sortie vidéo
+Style Transfer	Transfert de style
+Temporal Stability	Stabilité temporelle
+Keep Colours	Conserver les couleurs
+The plug-in {0} does not work: {1}	Le module {0} ne fonctionne pas : {1}
+There is no video output: put the plug-in of the card into the folder Video Outputs and allow it	Aucune sortie vidéo : placez le module de la carte dans le dossier Video Outputs et autorisez-le
+There is no video output {0}	Il n’y a pas de sortie vidéo {0}
+Only you allow a plug-in of a video card: in the settings	Vous seul autorisez le module d’une carte vidéo : dans les réglages
+There is no plug-in {0} in the folder	Il n’y a pas de module {0} dans le dossier
+The plug-in {0} is not allowed: allow it in the settings	Le module {0} n’est pas autorisé : autorisez-le dans les réglages
+The helper program of Pounce is missing	Le programme auxiliaire de Pounce manque
+The plug-in failed	Le module a échoué
+{0} has no format {1}	{0} n’a pas de format {1}
+{0} has no formats	{0} n’a aucun format
+It is no plug-in for a video output	Ce n’est pas un module de sortie vidéo
+The plug-in is for another version of Pounce	Le module est destiné à une autre version de Pounce
+The plug-in does not say why	Le module ne dit pas pourquoi
+macOS finds no pictures in it	macOS n’y trouve pas d’images
+This is no model of Core ML	Ce n’est pas un modèle Core ML
+The model wants {0} besides a picture: it is no style	Le modèle demande {0} en plus d’une image : ce n’est pas un style
+The model does not make a picture of a picture: it is no style	Le modèle ne transforme pas une image en image : ce n’est pas un style
+A style keeps the size of the picture, this model does not	Un style conserve la taille de l’image, pas ce modèle
+The model takes pictures of {0} x {1} pixels: {2} to {3} a side are possible	Le modèle utilise des images de {0} x {1} pixels : de {2} à {3} par côté sont possibles
+The file needs a name of letters or digits	Le nom du fichier doit contenir des lettres ou des chiffres
+Core ML is not on this Mac	Core ML n’est pas sur ce Mac
+Core ML does not take the model	Core ML n’accepte pas le modèle
+The model cannot be kept: {0}	Le modèle ne peut pas être conservé : {0}
+The model failed	Le modèle a échoué
+The model gives no picture	Le modèle ne donne pas d’image
+The project uses no model for style transfer: the picture is as it was	Le projet n’utilise aucun modèle de transfert de style : l’image reste telle quelle
+The model {0} for style transfer cannot be used: the picture is as it was	Le modèle {0} de transfert de style est inutilisable : l’image reste telle quelle
+There is no model for style transfer on this Mac: install one (.mlmodel), then add the effect	Aucun modèle de transfert de style sur ce Mac : installez-en un (.mlmodel), puis ajoutez l’effet
+{0} is not connected any more	{0} n’est plus connecté
+Providers	Fournisseurs
+Pounce has no model for pictures, films or music. A provider is a program of somebody else that makes them, with your own key and at your cost; it may use the network. Nothing of it runs before you have read and allowed it	Pounce n’a pas de modèle pour les images, les films ou la musique. Un fournisseur est un programme d’un tiers qui les produit, avec votre propre clé et à vos frais ; il peut utiliser le réseau. Rien ne s’exécute avant que vous l’ayez lu et autorisé
+Add a provider…	Ajouter un fournisseur…
+Read {name} below, then allow it	Lisez {name} ci-dessous, puis autorisez-le
+Not allowed yet	Pas encore autorisé
+Changed or damaged	Modifié ou endommagé
+I have read it: allow	Je l’ai lu : autoriser
+{name} was removed	{name} a été retiré
+Says it sends to	Déclare envoyer à
+Says it sends	Déclare envoyer
+Spent today	Dépensé aujourd’hui
+A key is in the keychain; type another one to replace it	Une clé est dans le trousseau ; saisissez-en une autre pour la remplacer
+Keep in keychain	Garder dans le trousseau
+The key of {name} is in the keychain	La clé de {name} est dans le trousseau
+Per day without asking	Par jour sans demander
+Files of the provider	Fichiers du fournisseur
+More of the chosen clip	Prolonger le clip choisi
+Sound effect	Effet sonore
+In words	En mots
+Where	Où
+After its end	Après sa fin
+Before its beginning	Avant son début
+Make for {cost}	Créer pour {cost}
+Generating	Création en cours
+Write what is made first	Écrivez d’abord ce qui doit être créé
+Choose one clip on the timeline first	Choisissez d’abord un clip dans la timeline
+What it costs is being looked up	Recherche du coût
+providers are added, allowed and paid by the person's own hand	les fournisseurs sont ajoutés, autorisés et payés par la personne elle-même
+The film is kept in step by {name}.	Le film est synchronisé par {name}.
+The film lies in no folder that a known service keeps in step.	Le film n’est dans aucun dossier synchronisé par un service connu.
+Recordings in the cloud: {n}, {size}. Without a network they stay there, and their clips show proxies.	Enregistrements dans le nuage : {n}, {size}. Sans réseau ils y restent, et leurs clips montrent les proxys.
+Recordings on their way: {n}.	Enregistrements en cours d’arrivée : {n}.
+Recordings that are not here: {n}.	Enregistrements absents : {n}.
+Recordings outside of the folder: {n}, {size}. Others do not have them.	Enregistrements hors du dossier : {n}, {size}. Les autres ne les ont pas.
+Copies from two computers writing at once: {n}. Bringing them in needs no network.	Copies dues à deux ordinateurs écrivant en même temps : {n}. Les intégrer ne demande pas de réseau.
+All recordings are here.	Tous les enregistrements sont ici.
+Files in the cloud	Fichiers dans le nuage
+Let these files go along with the project?	Joindre ces fichiers au projet ?
+{folder}: {names}	{folder} : {names}
+Leave here	Laisser ici
+Let go along	Joindre
+Every file goes along with the project	Tous les fichiers sont joints au projet
+Files that go along from now on: {n}	Fichiers joints à partir de maintenant : {n}
+Files that stay behind	Fichiers qui restent ici
+Fill titles from “{name}”?	Remplir les titres avec « {name} » ?
+The project names this table, which does not lie with it and was not chosen on this Mac. Its words come into the project.	Le projet indique ce tableau, qui n’est pas à côté de lui et n’a pas été choisi sur ce Mac. Son texte entre dans le projet.
+Manual, reversed	Manuel, inversé
+Camera's own {n}	Propre à l’appareil {n}
+The camera was connected for “{film}”. While another project is open, its photos lie in their folder and come into no album	L’appareil a été connecté pour « {film} ». Tant qu’un autre projet est ouvert, ses photos restent dans leur dossier et n’entrent dans aucun album
+Put in tape {reel}	Insérez la bande {reel}
+Tape is in	La bande est insérée
+Pre-roll, seconds	Pré-roll, secondes
+Handles, frames	Poignées, images
+Only you can change the calibration {0}	Vous seul pouvez modifier le calibrage {0}
+A photo did not come whole. What came is in {2}	Une photo n’est pas arrivée entière. Ce qui est arrivé se trouve dans {2}
+{0} could not be written into its folder. It is kept in {2} and comes into the folder as soon as it can	{0} n’a pas pu être écrit dans son dossier. Il est conservé dans {2} et ira dans le dossier dès que possible
+{0} could not be written: there is no room on this Mac. Make room: until then it is kept in memory, and the camera keeps the others	{0} n’a pas pu être écrit : il n’y a plus de place sur ce Mac. Libérez de la place : d’ici là, il reste en mémoire et l’appareil garde les autres
+Several cameras are connected: choose one	Plusieurs appareils sont connectés : choisissez-en un
+The camera was connected for another project: its photos come into no album	L’appareil a été connecté pour un autre projet : ses photos n’entrent dans aucun album
+No batch waits for a tape	Aucune capture par lot n’attend de bande
+Only you can say that a tape is in	Vous seul pouvez dire qu’une bande est insérée
+Another project was opened: it was not recorded	Un autre projet a été ouvert : non enregistré
+The input gives {0} now and was opened for {1}: look for capture cards again	L’entrée donne maintenant {0} et a été ouverte pour {1} : recherchez à nouveau les cartes d’acquisition
+{0} cannot be allowed: {1}	{0} ne peut pas être autorisé : {1}
+The folder {0} cannot be read	Le dossier {0} ne peut pas être lu
+There are too many files in the folder or where its links lead: put the plug-in itself there, with what it needs	Il y a trop de fichiers dans le dossier ou là où mènent ses liens : placez-y le module lui-même, avec ce dont il a besoin
+There is more than a gigabyte in the folder or where its links lead	Il y a plus d’un gigaoctet dans le dossier ou là où mènent ses liens
+{0} speaks {1}, which Pounce knows: nothing has to be mapped	{0} utilise {1}, que Pounce connaît : rien n’est à affecter
+{0} is not connected, or control surfaces are switched off	{0} n’est pas connecté, ou les surfaces de contrôle sont désactivées
+{0} does not lie with the project and was not chosen on this Mac	{0} n’est pas à côté du projet et n’a pas été choisi sur ce Mac
+Only you can let files go along	Vous seul pouvez joindre des fichiers
+{0} does not stay behind	{0} ne reste pas ici
+Download {size}	Télécharger {size}
+Bring in the copies	Intégrer les copies
+The copies are in the film	Les copies sont dans le film
+A copy could not be brought in: it is not all here yet, or nobody knows where it parted from the film. Work together › Merge with file joins it by hand	Une copie n’a pas pu être intégrée : elle n’est pas encore entière, ou l’on ne sait pas où elle s’est séparée du film. Travail collaboratif › Fusionner avec un fichier la joint à la main
+No provider on this Mac makes this	Aucun fournisseur sur ce Mac ne crée cela
+The provider {0} is not on this Mac	Le fournisseur {0} n’est pas sur ce Mac
+Read the provider {0} and allow it first	Lisez et autorisez d’abord le fournisseur {0}
+The provider {0} does not make this	Le fournisseur {0} ne crée pas cela
+The provider {0} makes at most {1} s at once	Le fournisseur {0} crée au plus {1} s à la fois
+The provider {0} was changed: read it again	Le fournisseur {0} a été modifié : relisez-le
+Providers are added and allowed by your own hand	Vous ajoutez et autorisez vous-même les fournisseurs
+{0} is no recording that can be extended	{0} n’est pas un enregistrement prolongeable
+{0} has a speed ramp: take it off first	{0} a une courbe de vitesse : retirez-la d’abord
+{0} has {1} s more of its own recording there: pull its edge	{0} a encore {1} s d’enregistrement à cet endroit : tirez son bord
+{0} is a still: pull its edge	{0} est une image fixe : tirez son bord
+{0} has pixels that are not square and cannot be extended	{0} a des pixels non carrés et ne peut pas être prolongé
+At most {1} frames are made at once	Au plus {1} images sont créées à la fois
+The words are too long: up to {0} letters	Le texte est trop long : {0} caractères au plus
+What the provider {0} made does not fit; it lies in {2}	Ce que le fournisseur {0} a créé ne convient pas ; c’est dans {2}
+The provider {0} did not end within {1} s	Le fournisseur {0} n’a pas terminé en {1} s
+The provider {0} wants you to sign in again	Le fournisseur {0} demande de vous reconnecter
+The provider {0} did not make it: {1}	Le fournisseur {0} ne l’a pas créé : {1}
+Nothing came of it: {1}	Rien n’en est sorti : {1}
+A provider is a folder with the file provider.json	Un fournisseur est un dossier avec le fichier provider.json
+The file provider.json cannot be read	Le fichier provider.json est illisible
+The file provider.json is not as it has to be: {0}	Le fichier provider.json n’est pas conforme : {0}
+{0} is a link: a provider is a folder of files	{0} est un lien : un fournisseur est un dossier de fichiers
+The folder has more than {0} files	Le dossier contient plus de {0} fichiers
+The folder has more than {1} MB, or cannot be read	Le dossier dépasse {1} Mo ou est illisible
+The program {0} is not in the folder	Le programme {0} n’est pas dans le dossier
+None of the marked moments is recorded	Aucun des moments marqués n’est enregistré
+The cameras have recorded up to {1}	Les caméras ont enregistré jusqu’à {1}
+The tracks of {0} are locked	Les pistes de {0} sont verrouillées
+{0} is {1} s long: a stinger has up to 10 s	{0} dure {1} s : un stinger dure 10 s au plus
+What lies in the cloud has changed: look again	Le contenu du nuage a changé : regardez à nouveau
+This step was undone already	Cette étape est déjà annulée
+have a provider make this, at your cost	faire créer ceci par un fournisseur, à vos frais
+{name}: {what}. Cost: {cost}	{name} : {what}. Coût : {cost}
+{n} more frames of {of}	{n} images de plus de {of}
+{s} s more sound of {of}	{s} s de son de plus de {of}
+a picture, {w} × {h}	une image, {w} × {h}
+a video of {s} s, {w} × {h}	une vidéo de {s} s, {w} × {h}
+music of {s} s	musique de {s} s
+a sound of {s} s	un son de {s} s
+a version for review, and its comments	une version à valider et ses commentaires
+It gets these words: {words}	Il reçoit ces mots : {words}
+It gets a part of {of}	Il reçoit une partie de {of}
+It gets the movie {movie}	Il reçoit le film {movie}
+It says that it sends this to {to}	Il déclare l’envoyer à {to}
+What others save comes in by itself	Ce que les autres enregistrent arrive tout seul
+A provider that you have put on this Mac and allowed is a program of another maker; it may open connections itself, with your key, when you have it make something.	Un fournisseur que vous avez ajouté et autorisé sur ce Mac est un programme d’un tiers ; il peut ouvrir lui-même des connexions, avec votre clé, quand vous lui faites créer quelque chose.
+Mark for replay	Marquer pour le replay
+Build replays	Créer les replays
+Generate from words…	Générer à partir de mots…
+There is no multicam clip in this project	Il n’y a pas de clip multicam dans ce projet
+Mark a moment for replay first	Marquez d’abord un moment pour le replay
+{name} is marked	{name} est marqué
+Replays at the end of the timeline {name}: {n}	Replays à la fin de la timeline {name} : {n}
+This list has no comments with their times	Cette liste ne contient pas de commentaires avec leur temps
+Choose the movie that people are to look at	Choisissez le film à faire visionner
+Choose a folder or a service, not both	Choisissez un dossier ou un service, pas les deux
+Choose a folder that others see, or a service	Choisissez un dossier visible par les autres, ou un service
+No provider for this service is allowed on this Mac	Aucun fournisseur pour ce service n’est autorisé sur ce Mac
+Accuracy	Précision
+Small squares may differ a little; make ProRes of it where that counts	De petits carrés peuvent différer un peu ; convertissez-le en ProRes si cela compte
+{0}: small squares of the picture may look a little different, because macOS does not read this MPEG-2 exactly. Where that counts, make ProRes of it and import that	{0} : de petits carrés de l’image peuvent paraître un peu différents, car macOS ne lit pas ce MPEG-2 exactement. Si cela compte, convertissez-le en ProRes, puis importez ce fichier
+DTS is not written: deliver the sound as PCM, and hand that to a licensed encoder	Le DTS n’est pas écrit : livrez le son en PCM et confiez-le à un encodeur sous licence
+upright lines from left to right: they stand from right to left	lignes verticales de gauche à droite : elles sont affichées de droite à gauche
+Develop	Régler les photos
+Tag photos	Étiqueter les photos
+New mask	Nouveau masque
+Change mask	Modifier le masque
+Edit media	Modifier le média
+{n} more in the same way, each with something else	{n} autres de la même façon, chacun avec un contenu différent
+Drag the handle at the right to the dashed line	Faites glisser le point de droite jusqu’à la ligne pointillée
+Drag the handle at the bottom to the dashed line	Faites glisser le point du bas jusqu’à la ligne pointillée
+Drag the handle at the left to the dashed line	Faites glisser le point de gauche jusqu’à la ligne pointillée
+Drag the handle at the top to the dashed line	Faites glisser le point du haut jusqu’à la ligne pointillée
+Drag the handle at the corner to that of the dashed line	Faites glisser le point du coin jusqu’au coin de la ligne pointillée
+Press Return when it fits	Appuyez sur Retour quand c’est bon
+Drag the dial below the wheel sideways, or double-click the first number below it and type	Faites glisser latéralement la molette sous la roue, ou double-cliquez sur le premier nombre en dessous et saisissez-le
+Type this:	Saisissez ceci :
+Click the effect {name}	Cliquez sur l’effet {name}
+Hold ⌘ and click {n} more transitions	Maintenez ⌘ et cliquez sur {n} autres transitions
+Click on the line to make a point, then drag it into the ring: {points}	Cliquez sur la ligne pour créer un point, puis faites-le glisser dans le cercle : {points}
+Take hold of it at its name, and let go in the lower part of the track	Saisissez-le par son nom et relâchez-le dans le bas de la piste
+Take hold of it exactly where the two clips meet, at the height of their names	Saisissez-la exactement à la jonction des deux clips, à hauteur de leurs noms
+Hold the dot in the middle and drag, or double-click the numbers below and type	Maintenez le point au centre et glissez, ou double-cliquez sur les nombres en dessous et saisissez-les
+Picture and sound go apart: each can be chosen by itself	L’image et le son se séparent : chacun se choisit seul
+With nothing chosen it works on all tracks	Sans sélection, cela agit sur toutes les pistes
+It need not be exact	Inutile d’être exact
+Then width and height can be set each by itself	La largeur et la hauteur se règlent alors séparément
+All of the photo is seen, with handles at its edges	Toute la photo s’affiche, avec des points à faire glisser sur ses bords
+Let go higher up, and the others make room for it instead	Relâché plus haut, les autres lui font de la place
+Let go above the top track: it gets a track of its own	Relâchez-le au-dessus de la piste du haut : il aura sa propre piste
+Let go below the lowest track: it gets a track of its own	Relâchez-le sous la piste du bas : il aura sa propre piste
+Hold the button of the mouse down all the way	Gardez le bouton de la souris enfoncé tout du long
+An effect for the whole track	Un effet pour toute la piste
+Press Return when it is written	Appuyez sur Retour une fois le texte saisi
+Hold ⌘ and click {n} more photos	Maintenez ⌘ et cliquez sur {n} autres photos
+Double-click the numbers below the wheel and type; from the left: overall, red, green, blue	Double-cliquez sur les nombres sous la roue et saisissez-les ; de gauche à droite : global, rouge, vert, bleu
+What comes next changes only this colour of the photo	La suite ne modifie que cette couleur de la photo
+Capture cards	Cartes d’acquisition
 This is not what the project says it is: it stays where it is	Ce n’est pas ce qu’indique le projet : il reste où il est
 This is a link to another file: it stays where it is	C’est un lien vers un autre fichier : il reste où il est
+Only what is outside of the mask changes	Seul l’extérieur du masque change
+The mask is turned round: what is inside of it stays as it is, and all around it changes	Le masque est inversé : l’intérieur reste tel quel, tout ce qui l’entoure change
+It comes onto the picture; it is turned round in a moment	La forme apparaît sur l’image ; elle sera inversée ensuite
+All that come after it on the track are chosen with it	Tout ce qui suit sur la piste est choisi aussi
+With this off, each side is set by itself	Désactivé, chaque côté se règle séparément
+The clips that it was made of lie on the timeline again	Les clips qu’il contenait reviennent sur la timeline
+Several things at once	Plusieurs choses à la fois
+What is inside of it does not belong to the mask any more	L’intérieur ne fait plus partie du masque
+What comes next changes this part of the photo	La suite modifie cette partie de la photo
+Press the colour, and type it into the small window	Cliquez sur la couleur et saisissez-la dans la petite fenêtre
+Open it and choose from the list	Ouvrez-le et choisissez dans la liste
+It is a program. Once you allow it, it can do whatever you can on this Mac: read, change and send your files	C’est un programme. Une fois autorisé, il peut faire sur ce Mac tout ce que vous pouvez faire : lire, modifier et envoyer vos fichiers
+{x} a second	{x} par seconde
+{0} is no table by its name	{0} n’est pas un tableau d’après son nom
+There is no service {0}	Il n’y a pas de service {0}
+{0} is no movie	{0} n’est pas un film
+All subtitles of the track change, and new ones have it too	Tous les sous-titres de la piste changent, et les nouveaux l’auront aussi
+Insert picture only	Insérer l’image seule
+Overwrite with picture only	Écraser avec l’image seule
+Append picture only	Ajouter l’image seule à la fin
+Place picture only on top	Placer l’image seule au-dessus
+Insert sound only	Insérer le son seul
+Overwrite with sound only	Écraser avec le son seul
+Append sound only	Ajouter le son seul à la fin
+Place sound only on top	Placer le son seul au-dessus
+Picture only	Image seule
+Sound only	Son seul
+The source has no picture	La source n’a pas d’image
+The source has no sound	La source n’a pas de son
+Its picture comes in, without its sound	L’image arrive, sans le son
+Its sound comes in, without its picture	Le son arrive, sans l’image
+There is no parameter {0} here	Il n’y a pas de paramètre {0} ici
+The log says why	La raison est dans le journal
+frames	images
+seconds	secondes
+pixels	pixels
+The job cannot be read: nothing was allowed	Impossible de lire la tâche : rien n’a été autorisé
+A piece of it is damaged	Une partie est endommagée
+A code table of it is damaged	Une table de codes est endommagée
+A picture is {0} by {1}, where the file says {2} by {3}	Une image fait {0} × {1}, le fichier indique {2} × {3}
+There is no coder for JPEG 2000	Il n’y a pas d’encodeur JPEG 2000
+The header of the movie is damaged	L’en-tête du film est endommagé
+A message cannot be read	Un message est illisible
+What the library knows of a graphic is damaged	La fiche d’un graphique dans la bibliothèque est endommagée
+The picture of frame {0} is damaged: start from another one	L’image {0} est endommagée : partez d’une autre
+The recording is incomplete, or the file is damaged	L’enregistrement est incomplet ou le fichier endommagé
+A table of the camera profile is damaged	Une table du profil de caméra est endommagée
+The tone curve of the camera profile is damaged	La courbe tonale du profil de caméra est endommagée
+The style of a subtitle track has no keyframes: one subtitle has them	Le style d’une piste de sous-titres n’a pas d’images clés : un sous-titre en a
+Every subtitle has a text of its own	Chaque sous-titre a son propre texte
+Colours are shown in the viewer or on the feed	Les couleurs s’affichent dans le visualiseur ou sur la sortie vidéo
+0 (as the file says), or 0.1 to 4	0 (selon le fichier), ou de 0,1 à 4
+This is not a number of frames	Ce n’est pas un nombre d’images
+The main output has no {0}	La sortie principale n’a pas de {0}
+{0} has no variant {2}	{0} n’a pas de variante {2}
+Buttons, faders and wheels of devices at this Mac operate Pounce.	Les boutons, faders et molettes des appareils de ce Mac commandent Pounce.
+Programs on this Mac can operate the controls of Pounce.	Les programmes de ce Mac peuvent manipuler les commandes de Pounce.
+Scripts that you run can use every command; those in Python can do anything that you can on this Mac.	Les scripts que vous exécutez peuvent utiliser toutes les commandes ; ceux en Python peuvent faire tout ce que vous pouvez faire sur ce Mac.
+Other programs can ask Pounce to do something; of a link you are asked first.	D’autres programmes peuvent demander à Pounce de faire quelque chose ; pour un lien, on vous demande d’abord.
+Runs programs and calls addresses that you have reviewed, around renders and projects.	Exécute des programmes et appelle des adresses que vous avez vérifiés, autour des rendus et des projets.
+Pounce can record the screen, cameras and microphones of this Mac.	Pounce peut enregistrer l’écran, les caméras et les micros de ce Mac.
+This Mac listens on the network; only devices whose code you type get in.	Ce Mac écoute sur le réseau ; seuls les appareils dont vous saisissez le code peuvent entrer.
+This Mac renders what other Macs put into the shared folder.	Ce Mac fait le rendu de ce que d’autres Mac déposent dans le dossier partagé.
+People elsewhere can be shown the picture and the sound of the viewer.	L’image et le son de la visionneuse peuvent être montrés à des personnes ailleurs.
+Pages that others have made run in Pounce, with the commands that you agree to.	Des pages faites par d’autres s’exécutent dans Pounce, avec les commandes que vous acceptez.
+Programs of others that you allow make pictures, films and sound.	Les programmes d’autrui que vous autorisez créent des images, des films et du son.
+Anyone on the same network can pretend to be one of these devices.	N’importe qui sur le même réseau peut se faire passer pour l’un de ces appareils.
+Stop {name}	Arrêter {name}
+New hook	Nouveau déclencheur
+Shows a notification	Affiche une notification
+Plays a sound	Joue un son
+Runs a program	Exécute un programme
+Calls a web address	Appelle une adresse web
+Before a render	Avant un rendu
+After a render	Après un rendu
+When a render fails	Quand un rendu échoue
+When a render is cancelled	Quand un rendu est annulé
+When a project is opened	Quand un projet est ouvert
+When a project is saved	Quand un projet est enregistré
+Choose a program	Choisir un programme
+Web address	Adresse web
+For every render, also of agents	Pour tous les rendus, y compris ceux des agents
+Add hook	Ajouter le déclencheur
+Type a name	Saisissez un nom
+There is a hook of this name	Un déclencheur porte déjà ce nom
+Choose the program that it runs	Choisissez le programme qu’il exécute
+Type the address that it calls	Saisissez l’adresse qu’il appelle
+{name} ({from}) waits: type its code only if {to} may work on this Mac. The key is sent there	{name} ({from}) attend : saisissez son code seulement si {to} peut travailler sur ce Mac. La clé y est envoyée
+Refuse all	Tout refuser
+It may also render, write files and delete, and read every file and setting of this Mac	Il peut aussi faire des rendus, écrire des fichiers, supprimer, et lire tous les fichiers et réglages de ce Mac
+{name} was asked to end and goes on: Stop ends it for good	{name} a été prié de s’arrêter et continue : Arrêter y met fin pour de bon
+Replace the script {name}?	Remplacer le script {name} ?
+The script that is kept under this name is replaced by the one in the console. This cannot be undone.	Le script conservé sous ce nom est remplacé par celui de la console. Cette action est irréversible.
+Move a control that sends OSC	Actionnez une commande qui envoie de l’OSC
+From OSC instead	Plutôt depuis l’OSC
+Extensions are off on this Mac	Les extensions sont désactivées sur ce Mac
+Panels of others run only while extensions are on	Les panneaux d’autrui ne fonctionnent que lorsque les extensions sont activées
+Install the panel {name}?	Installer le panneau {name} ?
+Install	Installer
+Somebody else has made it. In Pounce it can: {what}.	Quelqu’un d’autre l’a créé. Dans Pounce, il peut : {what}.
+The installed one cannot: {what}.	Celui qui est installé ne peut pas : {what}.
+Commands: {tools}	Commandes : {tools}
+see the project	voir le projet
+change the project	modifier le projet
+read and write files of this Mac	lire et écrire des fichiers de ce Mac
+delete clips, media and files	supprimer des plans, des médias et des fichiers
+show its page	afficher sa page
+It was changed since you installed it: install it again	Il a changé depuis son installation : installez-le à nouveau
+render	faire des rendus
+The panel {0} is busy	Le panneau {0} est occupé
+The panel {0} was changed since you installed it: install it again	Le panneau {0} a changé depuis son installation : installez-le à nouveau
+The panel {0} was changed meanwhile	Le panneau {0} a changé entre-temps
+The folder of {0} was changed meanwhile: choose it again	Le dossier de {0} a changé entre-temps : choisissez-le à nouveau
+It was stopped	Il a été arrêté
+It was asked to end and goes on (process {0})	Il a été prié de s’arrêter et continue (processus {0})
+Its turn came too late: it was not run	Son tour est venu trop tard : il n’a pas été exécuté
+Too many hooks wait already: it was not run	Trop de déclencheurs attendent déjà : il n’a pas été exécuté
+Somebody else named it for this job: it is left out	Quelqu’un d’autre l’a indiqué pour cette tâche : il est omis
+{0} is no address of one device (192.168.1.20)	{0} n’est pas l’adresse d’un appareil (192.168.1.20)
+The script does not listen and goes on (process {1}): stop it once more to end it for good	Le script ne répond pas et continue (processus {1}) : arrêtez-le encore une fois pour y mettre fin
+Examples	Exemples
+Ask the assistant…	Demander à l’assistant…
+Point at something	Désigner quelque chose
+Sent to Claude: what you type and point at, names and other text of the project, transcripts, and single frames when Claude looks at them.	Envoyé à Claude : ce que vous tapez et désignez, les noms et autres textes du projet, les transcriptions et des images isolées quand Claude les regarde.
+Ask, or say what you want…	Posez une question ou dites ce que vous voulez…
+Click what you mean · ⇧-click adds one · ↑ ↓ larger, smaller · Esc ends	Cliquez sur ce que vous voulez · ⇧-clic ajoute · ↑ ↓ plus grand, plus petit · Esc termine
+Open the conversation	Ouvrir la conversation
+Now {value}	Actuellement {value}
+default {value}	par défaut {value}
+from {from} to {to}	de {from} à {to}
+The assistant is not set up yet. Return leads there.	L’assistant n’est pas encore configuré. La touche Retour y mène.
+Open a project to ask the assistant.	Ouvrez un projet pour interroger l’assistant.
+Write {n} into the message	Écrire {n} dans le message
+It comes after what the assistant is doing now	Ce sera après ce que l’assistant fait en ce moment
+Part of the window	Partie de la fenêtre
+Menu entry	Élément de menu
+Panel	Panneau
+This spot	Cet endroit
+This area	Cette zone
+A setting of {what} {name}.	Un réglage de {what} {name}.
+In {panel}: {does}	Dans {panel} : {does}
+Everything that goes into the film: footage, effects, titles, looks.	Tout ce qui entre dans le film : rushes, effets, titres, looks.
+Shows the film at the playhead, or the footage that is chosen.	Montre le film à la tête de lecture, ou les rushes choisis.
+All settings of what is chosen.	Tous les réglages de ce qui est choisi.
+The film from left to right. Clips lie on tracks, and the upper ones cover the lower ones.	Le film de gauche à droite. Les clips sont sur des pistes, ceux du haut couvrent ceux du bas.
+The shots of the film in a row: click one to work on it.	Les plans du film à la suite : cliquez sur l’un d’eux pour le travailler.
+The grade of the shot, in layers that follow each other.	L’étalonnage du plan, en couches qui se suivent.
+Measures the picture: how bright it is, and which colours it has.	Mesure l’image : sa luminosité et ses couleurs.
+How values change over time.	Comment les valeurs changent au fil du temps.
+How loud every track is, and what its sound goes through.	Le volume de chaque piste et ce que traverse son audio.
+How loud the film is on the whole, and how loud it may be.	Le niveau sonore de tout le film, et celui qui est permis.
+How loud it is right now.	Le niveau sonore en ce moment.
+What is to be rendered, and how far it is.	Ce qui doit être rendu, et où cela en est.
+Every step that was done, and can be undone.	Chaque étape effectuée, qui peut être annulée.
+Makes a first cut out of the footage.	Fait un premier montage à partir des rushes.
+Panels that others have made.	Panneaux créés par d’autres.
+A piece of footage, sound or text in the film.	Un morceau d’image, de son ou de texte dans le film.
+A photo of the album. Whatever is changed, its file stays as it is.	Une photo de l’album. Quoi qu’on change, son fichier reste intact.
+A row of the timeline, on which clips lie.	Une rangée de la timeline, où se placent les clips.
+One cut of the film.	Un montage du film.
+A file of the project. It stays where it is; the film only uses it.	Un fichier du projet. Il reste où il est ; le film ne fait que l’utiliser.
+A folder for footage inside of the project.	Un dossier de rushes dans le projet.
+One layer of changes to the picture. It can be switched off at any time.	Une couche de modifications de l’image. Elle peut être désactivée à tout moment.
+A mask: what its node does happens only where the mask is.	Un masque : ce que fait son nœud n’agit que là où se trouve le masque.
+An effect. It can be switched off or removed at any time.	Un effet. Il peut être désactivé ou retiré à tout moment.
+How one clip goes over into the next.	Comment un clip passe au suivant.
+A value is fixed here. Between two keyframes it goes from one to the other.	Une valeur est fixée ici. Entre deux images clés, elle passe de l’une à l’autre.
+Time with nothing on this track.	Durée sans rien sur cette piste.
+Where a clip begins or ends. Drag it, and the clip gets longer or shorter.	Là où un clip commence ou finit. Faites glisser, et le clip s’allonge ou raccourcit.
+A frame that was kept, to compare with. Its grade can be used again.	Une image conservée pour comparer. Son étalonnage peut resservir.
+A look that is ready to use.	Un look prêt à l’emploi.
+Something to be rendered, with its settings.	Quelque chose à rendre, avec ses réglages.
+The sound of several tracks comes together here.	Le son de plusieurs pistes se rejoint ici.
+All that belongs to your film, in one file.	Tout ce qui fait votre film, dans un seul fichier.
+One of several grades of this shot.	L’un des étalonnages de ce plan.
+Something that was done.	Quelque chose qui a été fait.
+Drag it to give one side more room.	Faites glisser pour donner plus de place à un côté.
+Something can be typed here.	On peut taper ici.
+Shows another part of the panel.	Affiche une autre partie du panneau.
+Switches this on or off.	L’active ou le désactive.
+A place in the picture. Say what should happen here.	Un endroit de l’image. Dites ce qui doit s’y passer.
+A part of the picture. Say what should happen here.	Une partie de l’image. Dites ce qui doit s’y passer.
+Why can't I use this?	Pourquoi ne puis-je pas l’utiliser ?
+What do I have to do first?	Que dois-je faire d’abord ?
+Why did that not work?	Pourquoi cela n’a-t-il pas marché ?
+Find another way	Trouve un autre moyen
+What does it do here?	Que fait-il ici ?
+Set it for me	Règle-le pour moi
+What would happen here?	Que se passerait-il ici ?
+Do it for me	Fais-le pour moi
+Match the shot before	Accorde-le au plan précédent
+Make it look better	Rends-le plus beau
+Make it steadier	Rends-le plus stable
+Clean up the voice	Nettoie la voix
+As loud as the others	Au même niveau que les autres
+Cut out the pauses	Coupe les pauses
+Make it easier to read	Rends-le plus lisible
+Check the spelling	Vérifie l’orthographe
+The same for similar photos	Pareil pour les photos semblables
+What is in it?	Que contient-il ?
+Find the best moments	Trouve les meilleurs moments
+Close the gaps	Comble les espaces
+Quieter music under speech	Musique plus basse sous la voix
+What does it change here?	Que change-t-il ici ?
+The same for the next shots	Pareil pour les plans suivants
+Weaker	Plus faible
+Make it one minute long	Réduis-le à une minute
+What could be better?	Que peut-on améliorer ?
+Which settings are right?	Quels réglages conviennent ?
+What does it say about this picture?	Que dit-il de cette image ?
+Put right what is wrong	Corrige ce qui ne va pas
+Make this brighter	Éclaircis cet endroit
+Cut this out	Détoure ceci
+Take this away	Enlève ceci
+Make this unrecognisable	Rends ceci méconnaissable
+What can I do here?	Que puis-je faire ici ?
+For renders that you name it for	Pour les rendus où vous l’indiquez
+Some letters of this script cannot be seen, or turn the text around:	Certains caractères de ce script sont invisibles ou inversent le texte :
+{name} is running	{name} est en cours d’exécution
+What the script has started does not listen and goes on: stop it once more to end it for good	Ce que le script a lancé ne répond pas et continue : arrêtez-le encore une fois pour y mettre fin
+The name is too long, or has something in it that cannot be seen	Le nom est trop long ou contient quelque chose d’invisible
+Only for film, not for photos	Seulement pour les films, pas pour les photos
+Only for film. {what}: {key}	Seulement pour les films. {what} : {key}
+No photos yet	Pas encore de photos
+in the menu of the photo	dans le menu de la photo
+Reject a photo	Refuser une photo
+Take the photo back	Reprendre la photo
+Take the stars off	Retirer les étoiles
+Stars	Étoiles
+Before and after	Avant et après
+Photos beside each other	Photos côte à côte
+The photo at 100 %	La photo à 100 %
+Choose more photos	Choisir plus de photos
+Masks of photos	Masques des photos
+Show mask	Afficher le masque
+Hide all edits	Masquer toutes les retouches
+All edits are hidden. {key} shows them again	Toutes les retouches sont masquées. {key} les affiche de nouveau
+All edits are shown	Toutes les retouches sont affichées
+All edits are shown again, so that your change can be seen	Toutes les retouches sont de nouveau affichées, pour que la modification se voie
+Edits hidden	Retouches masquées
+Clipping warning	Alerte d’écrêtage
+Drop photos here, or import them	Déposez des photos ici, ou importez-les
+Choose an album	Choisissez un album
+Group {v}	Groupe {v}
+At least 1 star	Au moins 1 étoile
+Filter and order	Filtre et ordre
+Already in this album. To paste its settings: {key}	Déjà dans cet album. Coller ses réglages : {key}
+Claude is also told: {what}	Claude saura aussi : {what}
+A ready-made title, in which you write your own words.	Un titre tout prêt dans lequel vous écrivez vos propres mots.
+Effects that you have kept as a preset.	Des effets que vous avez enregistrés comme préréglage.
+Drag it onto the timeline to use it; a double-click shows it first	Faites-le glisser sur la timeline pour l’utiliser ; un double-clic le montre d’abord
+A double-click opens it	Un double-clic l’ouvre
+Drag it onto a clip; a double-click puts it on the one that is chosen	Faites-le glisser sur un clip ; un double-clic l’applique à celui qui est sélectionné
+Drag it to where two clips meet	Faites-le glisser à la jonction de deux clips
+Drag it onto the timeline; a double-click puts it at the playhead	Faites-le glisser sur la timeline ; un double-clic le place à la tête de lecture
+Your albums, and looks for photos.	Vos albums et des styles pour les photos.
+Shows the photo that is chosen.	Affiche la photo sélectionnée.
+The photos of the album in a row: click one to work on it.	Les photos de l’album en ligne : cliquez sur l’une d’elles pour la travailler.
+What was changed in the photo, in layers that follow each other.	Les modifications de la photo, en couches successives.
+Column	Colonne
+A column of the list. Click it to sort the list by it.	Une colonne de la liste. Cliquez pour trier selon elle.
+An album of photos.	Un album de photos.
+Not in it: {names}	N’y figurent pas : {names}
+Not everything is in the archive	L’archive n’est pas complète
+The archive does not have these. Keep the originals:	L’archive ne contient pas ces éléments. Conservez les originaux :
+A project can come from somebody else and name any file of this Mac. So these files stay here when the project is archived, packed or copied, until you let them go along.	Un projet peut venir de quelqu’un d’autre et désigner n’importe quel fichier de ce Mac. Ces fichiers restent donc ici quand le projet est archivé, empaqueté ou copié, tant que vous ne les joignez pas.
+Changed since the project had them, or only ever named by it:	Modifiés depuis que le projet les a eus, ou seulement nommés par lui :
+Known to the project by their place alone:	Connus du projet par leur seul emplacement :
+It has changed since the project had it, or was only named by it: it stays on this Mac (File, Files that stay behind)	Il a changé depuis que le projet l’a eu, ou le projet l’a seulement nommé : il reste sur ce Mac (Fichier, Fichiers qui restent)
+The project knows it by its place alone: it stays on this Mac (File, Files that stay behind)	Le projet n’en connaît que l’emplacement : il reste sur ce Mac (Fichier, Fichiers qui restent)
+It is a folder that is read where it lies	C’est un dossier lu sur place
+It is a plug-in: install it on the other Mac	C’est un module : installez-le sur l’autre Mac
+It is a network: install it on the other Mac	C’est un réseau : installez-le sur l’autre Mac
+Fetching the last photos from the camera	Récupération des dernières photos de l’appareil
+Not in their folder yet: {n}	Pas encore dans leur dossier : {n}
+They could not be written into {folder}. They are kept on this Mac and come into the folder as soon as it can be written.	Impossible de les écrire dans {folder}. Elles sont conservées sur ce Mac et rejoignent le dossier dès qu’on peut y écrire.
+{n} photos of the camera could not be written into {folder}. They are kept on this Mac, and come there when it can be written and Pounce is opened or the camera is connected.	{n} photos de l’appareil n’ont pas pu être écrites dans {folder}. Elles sont conservées sur ce Mac et y arrivent quand on peut y écrire, à l’ouverture de Pounce ou à la connexion de l’appareil.
+And for every project	Et pour chaque projet
+{0}, a part of the recording, is missing	{0}, qui fait partie de l’enregistrement, est introuvable
+The photo is not removed while repairing: no repair is chosen	La photo n’est pas retirée pendant la réparation : aucune réparation n’est choisie
+Reset the mask's settings	Réinitialiser les réglages du masque
+In the archive it has {0} files, here {1}	Dans l’archive il a {0} fichiers, ici {1}
+In the archive it is read as another recording than here	Dans l’archive il est lu comme un autre enregistrement qu’ici
+It cannot be read in the archive	Il ne peut pas être lu dans l’archive
+It is not where the project looks for it in the archive	Dans l’archive, il n’est pas là où le projet le cherche
+It is stabilized again on the other Mac	Il est stabilisé à nouveau sur l’autre Mac
+Its masks are measured again on the other Mac	Ses masques sont analysés à nouveau sur l’autre Mac
+Keep archiving	Poursuivre l’archivage
+Quit while the project is being archived?	Quitter pendant l’archivage du projet ?
+Something else has the name {0} there	Autre chose porte déjà le nom {0} à cet endroit
+The archive has {0} of its {1} files	L’archive contient {0} de ses {1} fichiers
+The archive is not finished, and nothing of it is kept: {list}	L’archive n’est pas terminée et rien n’en est gardé : {list}
+The project names this file, but not as media	Le projet nomme ce fichier, mais pas comme média
+The project was not archived	Le projet n’a pas été archivé
+The template of this graphic is not in the archive	Le modèle de ce graphique n’est pas dans l’archive
+This snapshot cannot be restored from the archive	Cet instantané ne peut pas être restauré depuis l’archive
+This snapshot is damaged: the files that only it uses are not in the archive	Cet instantané est endommagé : les fichiers qu’il est seul à utiliser ne sont pas dans l’archive
+{0}, a picture of the animation, is missing	{0}, une image de l’animation, est introuvable
+The finished archive could not be opened, and nothing of it was kept	L’archive terminée n’a pas pu être ouverte et rien n’en a été gardé

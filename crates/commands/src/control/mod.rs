@@ -153,7 +153,18 @@ struct Learn {
     profile: String,
     page: String,
     until: Instant,
+    /// From OSC, and not from a desk: a datagram, which any program can send, takes nothing that a desk is taught, nor the other way round.
+    osc: bool,
+    /// Addresses that came when it was asked for, and when they came last: what goes on without a rest comes by itself, and is not what somebody moves.
+    noise: BTreeMap<String, Instant>,
 }
+impl Learn {
+    fn takes(&mut self, osc: bool, control: &str) -> bool {
+        self.osc == osc && self.noise.get_mut(control).is_none_or(|t| std::mem::replace(t, Instant::now()).elapsed() >= NOISE)
+    }
+}
+/// What comes again within this time comes without a rest.
+const NOISE: Duration = Duration::from_millis(1500);
 struct Gesture {
     label: String,
     /// By target and parameter: the value as it is set.
@@ -167,6 +178,8 @@ struct Inner {
     devices: BTreeMap<String, Device>,
     learn: Option<Learn>,
     learnt: Option<Binding>,
+    /// Addresses of OSC that came lately, and when.
+    heard: VecDeque<(String, Instant)>,
     bank: usize,
     gesture: Option<Gesture>,
     /// Values that a device set a moment ago: nothing is sent back to the control meanwhile.
@@ -231,6 +244,9 @@ const REST: Duration = Duration::from_millis(400);
 const ECHO: Duration = Duration::from_millis(250);
 /// Addresses of OSC that need no mapping begin so (`known_address`); what the controls of a desk are called that need none (`built_in`).
 const KNOWN: &str = "osc:/pounce/";
+/// What is answered, and never asked: with an error, with the time code.
+const ERROR: &str = "/pounce/error";
+const TIMECODE: &str = "/pounce/timecode";
 const BUILT_IN: [&str; 23] = ["fader", "knob", "knob_press", "mute", "solo", "select", "rec", "wheel", "bank", "channel", "play", "stop", "rewind", "forward", "to_start", "to_end", "record", "cycle", "undo", "save", "marker", "auto", "touch"];
 impl Surfaces {
     /// Something came: whoever draws the window looks.
@@ -402,11 +418,16 @@ impl Surfaces {
     pub fn kept(&self) -> Result<File> {
         File::load()
     }
-    /// The next control that is moved gets this binding.
-    pub fn learn(&self, binding: Binding, profile: &str, page: &str, time: Duration) {
+    /// The next control that is moved gets this binding: of a desk, or (`osc`) an address of OSC.
+    pub fn learn(&self, binding: Binding, profile: &str, page: &str, time: Duration, osc: bool) {
         let mut m = self.m.lock();
-        m.learn = Some(Learn { binding, profile: profile.into(), page: page.into(), until: Instant::now() + time });
+        let noise = m.heard.iter().filter(|h| h.1.elapsed() < NOISE).cloned().collect();
+        m.learn = Some(Learn { binding, profile: profile.into(), page: page.into(), until: Instant::now() + time, osc, noise });
         m.learnt = None
+    }
+    /// Something is taught at this moment: by OSC (true), or by a desk.
+    pub fn learns_osc(&self) -> Option<bool> {
+        self.m.lock().learn.as_ref().filter(|l| l.until > Instant::now()).map(|l| l.osc)
     }
     pub fn forget_learn(&self) -> bool {
         self.m.lock().learn.take().is_some()
@@ -631,8 +652,8 @@ impl Surfaces {
             // a release teaches nothing
             let learn = m.learn.take().filter(|l| l.until > Instant::now());
             let mut learnt = None;
-            if let Some(l) = learn {
-                if i == In::Pressed(false) {
+            if let Some(mut l) = learn {
+                if i == In::Pressed(false) || !l.takes(false, &control) {
                     m.learn = Some(l)
                 } else {
                     learnt = Some(l)
@@ -1010,6 +1031,10 @@ impl Surfaces {
     }
     // -------------------------------------------------------------- OSC and lines
     fn osc(&self, app: &App, hand: &mut dyn Hand, msg: osc::Message, from: Option<SocketAddr>) {
+        // what somebody else answers is no call: two that answer each other would never end (another Pounce that names this one, a program that sends back what it does not know)
+        if msg.address == ERROR || msg.address == TIMECODE && !msg.args.is_empty() {
+            return;
+        }
         let control = format!("osc:{}", msg.address);
         let page = hand.page();
         let bindings: Vec<Binding> = {
@@ -1017,7 +1042,13 @@ impl Surfaces {
             m.seen.retain(|v| v["control"] != control.as_str());
             m.seen.push_front(json!({"control": control, "value": msg.args.iter().map(|a| a.number().map_or_else(|| json!(a.text()), |n| json!(n))).collect::<Vec<_>>()}));
             m.seen.truncate(12);
-            if let Some(l) = m.learn.take().filter(|l| l.until > Instant::now()) {
+            m.learn = m.learn.take().filter(|l| l.until > Instant::now());
+            let taught = m.learn.take_if(|l| l.takes(true, &control));
+            m.heard.retain(|h| h.0 != control && h.1.elapsed() < NOISE);
+            m.heard.push_back((control.clone(), Instant::now()));
+            let more = m.heard.len().saturating_sub(64);
+            m.heard.drain(..more);
+            if let Some(l) = taught {
                 drop(m);
                 let mut b = l.binding.clone();
                 b.control = control.clone();
@@ -1064,7 +1095,7 @@ impl Surfaces {
         if let Err(e) = r {
             let words = format!("{e:#}");
             self.m.lock().problem = format!("{control}: {words}");
-            self.answer(from, "/pounce/error", vec![osc::Arg::S(format!("{}: {words}", msg.address))])
+            self.answer(from, ERROR, vec![osc::Arg::S(format!("{}: {words}", msg.address))])
         }
     }
     fn answer(&self, to: Option<SocketAddr>, address: &str, args: Vec<osc::Arg>) {
@@ -1097,7 +1128,7 @@ impl Surfaces {
             }
             ["timecode"] => {
                 let (tc, _) = self.where_now(app)?;
-                self.answer(from, "/pounce/timecode", vec![osc::Arg::S(tc)]);
+                self.answer(from, TIMECODE, vec![osc::Arg::S(tc)]);
                 Ok(())
             }
             ["strip", n, what @ ("volume" | "pan")] => {

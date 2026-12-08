@@ -84,7 +84,7 @@ pub(super) fn print(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     })?;
     let s = Sheet { title: a.str("title").unwrap_or("").into(), cols, rows, paper: page, margin: margin * MM, tiles, ..Default::default() };
     let bytes = sheet::write(&s)?;
-    crate::files::put(app, a, &path, &bytes)?;
+    crate::makers::photos_of(&p, list.iter().map(|x| (&*x.0, &*x.1)), || crate::files::put(app, a, &path, &bytes))?;
     let mm = page.map(|v| round(v / MM, 1));
     Ok(json!({"path": path, "photos": list.len(), "pages": list.len().div_ceil(cols * rows), "paper_mm": mm, "bytes": bytes.len()}).into())
 }

@@ -106,9 +106,15 @@ impl RemoteHost for Mcp {
         let s = self.state();
         s.remote.as_ref().map(|r| r.1.devices()).unwrap_or_default().into_iter().map(|d| Paired { id: d.id, name: d.name, from: d.from, scopes: d.scopes, paired: d.paired, used: d.used }).collect()
     }
+    fn kept(&self) -> Vec<Paired> {
+        if self.state().remote.is_some() {
+            return self.devices();
+        }
+        pn_mcp::kept_devices(&remote_dir()).into_iter().map(|d| Paired { id: d.id, name: d.name, from: d.from, scopes: d.scopes, paired: d.paired, used: d.used }).collect()
+    }
     fn waiting(&self) -> Vec<Waiting> {
         let s = self.state();
-        s.remote.as_ref().map(|r| r.1.requests()).unwrap_or_default().into_iter().map(|d| Waiting { id: d.id, name: d.name, from: d.from, scopes: d.scopes, seconds_left: d.seconds_left }).collect()
+        s.remote.as_ref().map(|r| r.1.requests()).unwrap_or_default().into_iter().map(|d| Waiting { id: d.id, name: d.name, from: d.from, scopes: d.scopes, seconds_left: d.seconds_left, to: d.to }).collect()
     }
     fn approve(&self, code: &str, scopes: &[String]) -> Result<String> {
         self.state().remote.as_ref().context("it does not listen")?.1.approve(code, scopes)
@@ -117,7 +123,13 @@ impl RemoteHost for Mcp {
         self.state().remote.as_ref().is_some_and(|r| r.1.refuse(id))
     }
     fn forget(&self, id: &str) -> bool {
-        self.state().remote.as_ref().is_some_and(|r| r.1.forget(id))
+        match &self.state().remote {
+            Some(r) => r.1.forget(id),
+            None => pn_mcp::forget_kept(&remote_dir(), id).unwrap_or_else(|e| {
+                logw!("mcp", "{id}: {e:#}");
+                false
+            }),
+        }
     }
 }
 impl Mcp {
@@ -131,10 +143,11 @@ impl Mcp {
             Some(p) if s.remote.as_ref().is_some_and(|r| r.0 == p) => {}
             Some(p) => {
                 s.remote = None;
-                let mut name = sys::host_name();
-                if !name.contains('.') {
-                    name += ".local"
-                }
+                // (the Mac's own name, and not what the network calls it: the person gives this address to a device)
+                let name = match sys::local_name() {
+                    n if n.is_empty() => "localhost".to_string(),
+                    n => format!("{n}.local"),
+                };
                 let r = Remote::start(&self.srv, RemoteConfig { host: "0.0.0.0".into(), port: p, names: vec![name], dir: remote_dir(), http: HttpConfig::default() })?;
                 let (url, w) = (r.url().to_string(), self.app.clone());
                 r.listen(move || {

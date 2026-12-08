@@ -234,7 +234,8 @@ fn every_effect_is_limited_by_a_mask_and_by_a_key() {
     let c = center(14);
     let (mut seen, mut still) = (0, vec![]);
     // (a node has no other moments: `other_moments_are_for_the_clip`)
-    for s in schemas::VIDEO_FX.iter().filter(|s| !MOMENTS.contains(&s.id)) {
+    // (style transfer asks for a model that a person brings: commands/b_raw7_style)
+    for s in schemas::VIDEO_FX.iter().filter(|s| !MOMENTS.contains(&s.id) && s.id != "style_transfer") {
         let full = shot(Some(s.id), &none);
         if max_diff(&full, &bare) < 0.01 {
             still.push(s.id)

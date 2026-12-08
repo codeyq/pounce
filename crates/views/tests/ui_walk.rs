@@ -1,5 +1,6 @@
 //! The whole window walked through: what every control is called, whom the keyboard reaches, which panel shows what is chosen, whose menu opens (ui-shell,
 //! ui-input, ui-accessibility).
+mod stops;
 use pn_commands::{App, Ctx};
 use pn_engine::Engine;
 use pn_ui::prelude::*;
@@ -75,26 +76,19 @@ impl Rig {
         }
     }
     fn page(&mut self, p: Page) {
+        self.stop(p, false)
+    }
+    /// A page, of the film or with an album of photos.
+    fn stop(&mut self, p: Page, album: bool) {
+        stops::open(&self.sh, &self._home, album);
         self.h.ui.run(&format!("page.{}", p.id()));
         self.settle();
     }
     fn clip(&self, i: usize) -> u64 {
-        self.sh.s.seq().unwrap().video[0].clips[i].id
+        stops::here(&self.sh).video[0].clips[i].id
     }
-    /// What is worked on, one after the other, by what it is called.
     fn subjects(&self) -> Vec<(&'static str, Option<Obj>)> {
-        let q = self.sh.s.seq().unwrap();
-        vec![
-            ("nothing", None),
-            ("a clip", Some(Obj::Clip(self.clip(0)))),
-            ("a title", q.video.last().unwrap().clips.first().map(|c| Obj::Clip(c.id))),
-            ("a track", Some(Obj::Track(q.video[0].id))),
-            ("a sound track", Some(Obj::Track(q.audio[0].id))),
-            ("a marker", q.markers.first().map(|m| Obj::Marker(m.id))),
-            ("the timeline", Some(Obj::Timeline(q.id))),
-            ("the project", Some(Obj::Project)),
-            ("the application", Some(Obj::App)),
-        ]
+        stops::subjects(&self.sh)
     }
     /// Every section of the inspector is open.
     fn open(&mut self) {
@@ -160,8 +154,8 @@ fn every_control_has_a_name() {
     let mut names: BTreeMap<String, [BTreeSet<String>; 7]> = BTreeMap::new();
     for lang in Lang::ALL {
         let mut r = Rig::new(lang);
-        for page in PAGES {
-            r.page(page);
+        for (page, album) in stops::stops() {
+            r.stop(page, album);
             for (what, o) in r.subjects() {
                 r.choose(&o);
                 r.open();
@@ -212,8 +206,8 @@ fn tab_goes_through_every_panel() {
     let mut r = Rig::new(Lang::En);
     let mut bad = vec![];
     let mut panels = 0;
-    for page in PAGES {
-        r.page(page);
+    for (page, album) in stops::stops() {
+        r.stop(page, album);
         let o = Some(Obj::Clip(r.clip(0)));
         r.choose(&o);
         r.run("key escape");
@@ -304,8 +298,8 @@ fn the_slit_is_where_the_subject_is() {
     let mut r = Rig::new(Lang::En);
     let (mut marked, mut plain) = (0, 0);
     let mut said: BTreeMap<(&str, &str), Vec<String>> = BTreeMap::new();
-    for page in PAGES {
-        r.page(page);
+    for (page, album) in stops::stops() {
+        r.stop(page, album);
         for (what, o) in r.subjects() {
             r.choose(&o);
             let px = r.picture();
@@ -328,7 +322,7 @@ fn the_slit_is_where_the_subject_is() {
                 if shows { marked += 1 } else { plain += 1 }
             }
             let shows: Vec<String> = panels.iter().filter(|n| r.h.ui.shows_subject(n.id)).map(|n| n.path.clone()).collect();
-            said.insert((page.id(), what), shows);
+            said.insert((stops::name(page, album), what), shows);
         }
     }
     let of = |page: &'static str, what: &'static str| said[&(page, what)].join(" ");
@@ -565,6 +559,10 @@ impl Rig {
         let still = |n: &Node| !matches!(n.role, Role::Meter | Role::Timecode | Role::Ruler) && !n.path.ends_with("/viewer/draft") && !n.path.ends_with("/viewer/dropped") && !n.path.ends_with("/viewer/format") && !["bottom/gpu", "bottom/cache", "bottom/disk", "bottom/dropped", "bottom/popup/", "bottom/hint", "toast.", "media/locations/places/rows/"].iter().any(|x| n.path.starts_with(x));
         let flags = [Flags::CHECKED, Flags::SELECTED, Flags::EXPANDED, Flags::UNAVAILABLE, Flags::OFF, Flags::MIXED];
         let mut v: Vec<String> = self.h.tree().nodes.iter().filter(|n| still(n)).map(|n| format!("{} {:?} '{}' '{}' {:?}", n.path, n.role, n.label, n.value, flags.map(|f| n.flags.has(f)))).collect();
+        // (where the photos of this window lie)
+        let own = self._home.path();
+        let own = [own.to_string_lossy().into_owned(), own.file_name().unwrap().to_string_lossy().into_owned()];
+        v.iter_mut().for_each(|x| *x = x.replace(&own[0], "").replace(&own[1], ""));
         v.sort();
         v.push(format!("project {}", serde_json::to_string(&self.sh.s.seq().map(|q| (**q).clone())).unwrap()));
         v.push(format!("playing {}", self.sh.s.player().is_playing()));
@@ -572,7 +570,7 @@ impl Rig {
         v
     }
     /// As it was before: nothing open, nothing plays, the clip is chosen.
-    fn back(&mut self, page: Page) {
+    fn back(&mut self, page: Page, album: bool) {
         self.h.ui.close_popups();
         self.h.ui.set_focus(pn_ui::core::Id::NONE, false);
         if self.sh.s.player().is_playing() {
@@ -580,7 +578,7 @@ impl Rig {
         }
         self.run("mouse 0 0");
         if self.sh.s.page != page {
-            self.page(page);
+            self.stop(page, album);
         }
         self.sh.s.place_playhead(pn_base::Time::ZERO, false);
         let o = Some(Obj::Clip(self.clip(0)));
@@ -588,21 +586,21 @@ impl Rig {
     }
 }
 /// What is not pressed here: it asks the system for a file or a window, listens to a microphone, or computes by itself.
-const NOT_PRESSED: [&str; 14] = ["media.folder", "media.import", "copy-to", "/choose", "job.add", "window.second", "audio.analyse", "normalise", "/arm", "place_hint", "no-favourites/add", "scope.window", "preset", "top/agent"];
+const NOT_PRESSED: [&str; 15] = ["photo.group", "media.folder", "media.import", "copy-to", "/choose", "job.add", "window.second", "audio.analyse", "normalise", "/arm", "place_hint", "no-favourites/add", "scope.window", "preset", "top/agent"];
 /// (ui-accessibility) Every control of every page works by keys: what a press does, Space does.
 #[test]
 fn every_control_works_by_keys() {
     let mut bad = vec![];
     let mut n = 0;
-    for page in PAGES {
+    for (page, album) in stops::stops() {
         let mut got: Vec<Vec<(String, Vec<String>)>> = vec![];
         for keys in [false, true] {
             let mut r = Rig::new(Lang::En);
-            r.page(page);
-            r.back(page);
+            r.stop(page, album);
+            r.back(page, album);
             let pressed = |n: &Node| control(n) && matches!(n.role, Role::Button | Role::Toggle | Role::Checkbox | Role::Switch | Role::Tab | Role::Dropdown);
             // (the Inspector of a clip is the same on every page)
-            let here = |n: &Node| page == Page::Edit || !n.path.contains("/inspector/body/");
+            let here = |n: &Node| page == Page::Edit || album || !n.path.contains("/inspector/body/");
             // (the disks come when they are found)
             let list: Vec<String> = r.h.tree().nodes.iter().filter(|n| pressed(n) && here(n) && !n.path.starts_with("media/locations/places/rows/∕") && !n.path.ends_with("/link") && !NOT_PRESSED.iter().any(|x| n.path.contains(x))).map(|n| n.path.clone()).collect();
             let mut out = vec![];
@@ -623,7 +621,7 @@ fn every_control_works_by_keys() {
                 r.h.ui.set_focus(pn_ui::core::Id::NONE, false);
                 r.settle();
                 out.push((p, r.state()));
-                r.back(page);
+                r.back(page, album);
             }
             got.push(out);
         }
@@ -667,10 +665,10 @@ fn every_value_is_set_by_keys() {
     let (mut n, mut fields) = (0, 0);
     for (page, tab) in TABS {
         r.page(page);
-        r.back(page);
+        r.back(page, false);
         if !tab.is_empty() {
             r.run(&format!("click {tab}"));
-            r.back(page);
+            r.back(page, false);
         }
         let list: Vec<Node> = r.h.tree().nodes.iter().filter(|n| control(n) && matches!(n.role, Role::Slider | Role::Knob | Role::Fader | Role::Wheel | Role::Color | Role::Number | Role::Field)).cloned().collect();
         for x in list {
@@ -721,7 +719,7 @@ fn every_value_is_set_by_keys() {
                     while r.sh.s.app.engine.doc.position().0 > label && r.sh.s.app.engine.doc.undo() {}
                 }
             }
-            r.back(page);
+            r.back(page, false);
         }
     }
     assert!(n > 100 && fields > 200, "{n} {fields}");
@@ -734,7 +732,7 @@ fn the_way_goes_on_out_of_view() {
     r.page(Page::Edit);
     let mut way = vec![];
     for recorded in [true, false] {
-        r.back(Page::Edit);
+        r.back(Page::Edit, false);
         r.settle();
         r.h.ui.set_recording(recorded);
         for _ in 0..3 {
@@ -764,7 +762,7 @@ fn the_way_goes_on_out_of_view() {
 fn a_group_keeps_its_place() {
     let mut r = Rig::new(Lang::En);
     r.page(Page::Edit);
-    r.back(Page::Edit);
+    r.back(Page::Edit, false);
     let first = |r: &mut Rig| {
         for _ in 0..200 {
             r.run("key tab");

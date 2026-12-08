@@ -116,6 +116,40 @@ fn several_at_a_time_within_a_quarter_of_the_memory() {
     assert!(counted <= quarter, "{counted} of {quarter}");
     assert!(gb <= counted.max(alone) as f64 / 1e9, "{gb:.2} GB, counted with {:.2}, one alone with {:.2}", counted as f64 / 1e9, alone as f64 / 1e9);
 }
+/// Twenty photos of ten cameras, as their cameras showed them, are written with no more than this, the program and all: on a Mac of 16 GB (POUNCE_MEMORY_GB=16) with a quarter of it.
+#[test]
+#[ignore = "needs media/photos"]
+fn twenty_photos_of_ten_cameras() {
+    let _turn = TURN.lock().unwrap();
+    let d = desk("memory-twenty");
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media/photos");
+    let mut all: Vec<PathBuf> = std::fs::read_dir(&from).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_file()).collect();
+    all.sort();
+    assert_eq!(all.len(), 10);
+    let files: Vec<PathBuf> = ["A", "B"].iter().flat_map(|k| all.iter().map(move |f| (k, f))).map(|(k, f)| {
+        let p = d.dir.join(format!("{k}_{}", f.file_name().unwrap().to_string_lossy()));
+        std::fs::copy(f, &p).unwrap();
+        p
+    }).collect();
+    let o = d.f.call("media_import", json!({"paths": files}));
+    let ids: Vec<&str> = o["imported"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    let o = d.f.call("photo", json!({"op": "album", "name": "A", "ids": ids}));
+    let c: Vec<String> = o["added"].as_array().unwrap().iter().map(|c| c["clip"].as_str().unwrap().into()).collect();
+    d.f.call("photo", json!({"op": "auto", "ids": c}));
+    let small = pn_base::sys::physical_memory() < 30 << 30;
+    let mut bad = vec![];
+    for (format, limit) in [("jpeg", 5.5), ("tiff", 6.5)] {
+        let limit = if small { pn_base::sys::physical_memory() as f64 / 4e9 } else { limit };
+        pn_media::cache::clear();
+        std::thread::sleep(Duration::from_millis(4500));
+        let was = now() as f64 / 1e9;
+        let (gb, s) = most(|| export(&d, &c, json!({"format": format})));
+        println!("twenty photos as {format}: {:.2} GB in all ({was:.2} before), {s:.2} s", gb + was);
+        if gb + was > limit { bad.push(format!("{format}: {:.2} GB, more than {limit}", gb + was)) }
+        std::fs::remove_dir_all(d.dir.join("out")).unwrap()
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
 /// What each setting needs by itself. ONE: {"clarity": 20}.
 #[test]
 #[ignore = "a measurement; needs media/photos"]

@@ -175,8 +175,8 @@ fn a_program_that_asks_gets_one_recording() {
 fn every_place_that_opens_an_input_is_known() {
     const PLACES: &[(&str, &str, usize)] = &[
         ("audio/src/record.rs", "Input::open(", 1),
-        ("commands/src/tools/capture.rs", "request_permission(", 1),
-        ("commands/src/tools/record.rs", "request_permission(", 1),
+        // after the person's own press on Allow (views::permit), and nowhere else
+        ("commands/src/permit.rs", "request_permission(", 1),
         ("commands/src/tools/record.rs", "v.start(plan)", 1),
         // capture op=record
         ("engine/src/capture.rs", "Recorder::open(", 2),

@@ -40,6 +40,7 @@ pub const STRINGS: &[Entry] = &[
     ("pipe.media", "Media", "媒体"),
     ("pipe.clip", "Clip", "片段"),
     ("pipe.n_clips", "{n} clips", "{n} 个片段"),
+    ("pipe.drt_pounce2", "Pounce 2", "Pounce 2"),
     ("pipe.drt_pounce", "Pounce", "Pounce"),
     ("pipe.drt_filmic", "Filmic", "胶片"),
     ("pipe.drt_aces", "ACES tone", "ACES 影调"),
@@ -201,6 +202,14 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
         ui.tooltip(&o, &why, None, None);
     }
     ui.node(id, "evidence", e, Role::Text, &why, |_| {});
+    // what else it may be (a clip that is read in a way of its own is in no doubt)
+    let w = ui.avail().w - 24.0;
+    let h = if c.input.space.is_empty() { crate::doubt::height(ui, s, &m, w) } else { 0.0 };
+    if h > 0.0 {
+        let mut r = ui.alloc_fill(h);
+        r.cut_l(24.0);
+        crate::doubt::show(ui, s, r, &m);
+    }
     // ---------------------------------------------------------------- exposure
     // the parameter of the item, with its range and its unit
     let [lo, hi] = pn_model::limits::EXPOSURE;
@@ -289,7 +298,7 @@ fn chain(ui: &mut Ui, ys: &[f32]) {
     }
 }
 fn project_steps(s: &mut Session, ui: &mut Ui, ys: &mut Vec<f32>, p: &Project, part: Part) {
-    let d = pn_model::ColorSettings::default();
+    let d = pn_model::ColorSettings::for_new();
     let same = |a: &str, b: &str| pn_color::find_space(a).map(|x| x.id) == pn_color::find_space(b).map(|x| x.id);
     let level = |is: bool| if is { Level::Default.name() } else { Level::Project.name() };
     let (key, name, cur, at) = match part {
@@ -298,7 +307,7 @@ fn project_steps(s: &mut Session, ui: &mut Ui, ys: &mut Vec<f32>, p: &Project, p
         Part::Output => ("output", tr("pipe.output"), p.color.output.clone(), level(same(&p.color.output, &d.output))),
     };
     let items: Vec<Choice> = match part {
-        Part::Drt => [("pounce", "pipe.drt_pounce"), ("filmic", "pipe.drt_filmic"), ("aces", "pipe.drt_aces"), ("aces2", "pipe.drt_aces2"), ("hue", "pipe.drt_hue"), ("none", "pipe.drt_none"), ("ocio", "pipe.drt_ocio")]
+        Part::Drt => [("pounce2", "pipe.drt_pounce2"), ("pounce", "pipe.drt_pounce"), ("filmic", "pipe.drt_filmic"), ("aces", "pipe.drt_aces"), ("aces2", "pipe.drt_aces2"), ("hue", "pipe.drt_hue"), ("none", "pipe.drt_none"), ("ocio", "pipe.drt_ocio")]
             .iter()
             // (a view of a configuration, where there is one)
             .filter(|x| x.0 != "ocio" || !p.color.ocio_view.is_empty())
@@ -351,7 +360,7 @@ fn ocio_view(s: &mut Session, ui: &mut Ui, ys: &mut Vec<f32>, p: &Project) {
         let label = format!("{} · {}", name.text, p.name);
         match i.checked_sub(1).and_then(|i| views.get(i)) {
             Some(v) => s.run(ui, "color_manage", json!({"op": "ocio", "display": v.0, "view": v.1, "label": label})),
-            None => s.run(ui, "color_manage", json!({"op": "set", "values": {"drt": "pounce"}, "label": label})),
+            None => s.run(ui, "color_manage", json!({"op": "set", "values": {"drt": pn_model::ColorSettings::for_new().drt}, "label": label})),
         };
     }
 }

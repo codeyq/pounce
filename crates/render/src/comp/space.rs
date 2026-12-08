@@ -873,6 +873,13 @@ impl<'a> Build<'a, '_> {
         let gain = self.white().max(1e-6);
         let mut notes = vec![];
         let names: HashMap<u32, String> = made.by_node.iter().filter_map(|((s, node), m)| Some((*m, self.scopes.get(*s)?.graph.node(*node)?.title().to_string()))).collect();
+        // pictures of files that lie on them, each once
+        let gamut = self.of.space.space.gamut;
+        let back = gamut.to(Gamut::Rec709);
+        let column = |k: usize| back.apply(std::array::from_fn(|i| if i == k { 1.0 } else { 0.0 }));
+        let cols = [column(0), column(1), column(2)];
+        let to: [[f32; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|k| if gamut == Gamut::Rec709 { (i == k) as u8 as f32 } else { cols[k][i] as f32 }));
+        let mut pictures: Vec<three::SeenPicture> = vec![];
         let surfaces = made
             .mats
             .iter()
@@ -902,8 +909,29 @@ impl<'a> Build<'a, '_> {
                     notes.push("shadow catchers and projections are written as grey surfaces".to_string());
                     s.color = [0.5, 0.5, 0.5, 1.0]
                 }
-                if m.t0.iter().chain(&m.t1).any(|t| *t >= 0) {
-                    notes.push("pictures on surfaces are not written: their surfaces are as their numbers say".to_string())
+                use pn_three::read::{COLOR, COVER, GLOW, HEIGHT, METAL, NORMAL, ROUGH, Tex};
+                for (t, slot) in m.t0.into_iter().zip([COLOR, ROUGH, METAL, HEIGHT]).chain(m.t1.into_iter().zip([NORMAL, GLOW, COVER])).filter(|x| x.0 >= 0) {
+                    let Some(Picture { from: From_::File(image, name), part: [0.0, 0.0, 1.0, 1.0], .. }) = made.pictures.get((t & 0xff) as usize).filter(|_| t & three::OWN_EDGES != 0) else {
+                        notes.push("pictures of the composition on surfaces are not written: their surfaces are as their numbers say".to_string());
+                        continue;
+                    };
+                    let picture = match pictures.iter().position(|p| p.key == *name) {
+                        Some(i) => i,
+                        None => {
+                            pictures.push(three::SeenPicture::new(*name, image.clone(), matches!(slot, COLOR | GLOW), to));
+                            pictures.len() - 1
+                        }
+                    };
+                    let row = |r: [f32; 4]| [r[0] as f64, r[1] as f64, r[2] as f64];
+                    let map = match () {
+                        _ if t & three::MAP_A != 0 => [row(m.pj[0]), row(m.pj[1])],
+                        _ if t & three::MAP_B != 0 => [row(m.pj[2]), row(m.p0)],
+                        _ => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                    };
+                    s.pictures[slot] = Some(Tex { picture, channel: (t >> 8 & 15) as u8, map, wrap: [(t >> 12 & 3) as u8, (t >> 14 & 3) as u8], second: t & three::SECOND != 0 });
+                    if slot == NORMAL {
+                        s.normals = m.b[1] as f64
+                    }
                 }
                 s
             })
@@ -938,7 +966,7 @@ impl<'a> Build<'a, '_> {
         }
         notes.sort();
         notes.dedup();
-        Some(three::Seen { things, lights, camera: got.cam, surfaces, sky: got.sky.map(|s| [0, 1, 2].map(|k| (s.0.color[k] / gain) as f64)), notes })
+        Some(three::Seen { things, lights, camera: got.cam, surfaces, pictures, sky: got.sky.map(|s| [0, 1, 2].map(|k| (s.0.color[k] / gain) as f64)), notes })
     }
     /// What is looked at alone: a thing, a light, a camera, a material.
     pub(super) fn looked_at_alone(&mut self, scope: usize, id: Id, t: Time) -> Option<Vid> {

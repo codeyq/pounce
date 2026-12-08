@@ -21,7 +21,7 @@ Effects of sound are in [Audio](audio.md), transitions in [Editing in depth](edi
 | Blur | Gaussian, box, directional, radial, zoom, motion vector, lens blur, tilt shift, soft focus, synthetic focus |
 | Sharpen | Sharpen, unsharp mask, detail recovery, motion deblur |
 | Stylize | Mosaic, chromatic aberration, edge detect, posterize, mirror, invert, glitch, scanlines, kaleidoscope, threshold, JPEG damage, emboss, prism, surface graphic |
-| Artistic | Pencil, watercolor, abstraction, halftone, dither |
+| Artistic | Pencil, watercolor, abstraction, halftone, dither, style transfer |
 | Light | Glow, light rays, sky gradient, diffusion filter, lens flare, aperture diffraction, lens reflections, atmospheric haze, sky replacement, relight |
 | Film | Halation, film grain, vignette, film look, old film, VHS tape |
 | Time | Echo, smear, stop motion, time displacement |
@@ -57,6 +57,7 @@ The depth is a **guess from the pictures**: what moves more when the camera move
 - **Surface Graphic**: Follow a surface, then click its four corners. It is followed as a mesh that bends, through the whole clip. Drop a medium on the effect: it lies on the surface, hidden by what passes before it. Show Mesh shows how it lies. What is too even to be followed is refused.
 - **Sky Replacement**: Find the sky first; it is found on this Mac, also with clouds, at dusk and through an opening. Show Mask shows what was found. The new sky is made (colours, clouds) or a composition; the foreground takes its light. An outline that follows the picture takes the sky along.
 - **Face Retouch**: Find the faces first (with the recognition of macOS). Skin, forehead, cheeks, eyes, lips, teeth, and the shape of the face. Nothing beyond the face changes.
+- **Style Transfer**: the picture in the style of a model of your own: a Core ML model that makes a picture of a picture (`.mlmodel`; Create ML, which comes with Xcode, makes one from a painting). Bring it with Settings, Networks, Install a network…; without one the effect is not added, and Pounce has none of its own. The model sees the whole frame at its own size, so that the strokes of one for 512 pixels are coarse in 4K. Temporal Stability takes what it makes of the two frames on each side along the motion, so that the style does not flicker; Keep Colours changes only how bright things are. A project uses one style at a time. The content credentials of the film say that a model did it.
 - **Face Age**: how old each face looks, by a network for it that somebody gave you (Settings, Networks, Install a network…). Pounce has none of its own and downloads none; without one the effect is not added. Find the faces first. Each face (up to four; Face 1 is the largest) has its own slider, from −100 (younger) to 100 (older); Show Mask shows each face in a colour of its own. Nothing beyond the faces changes. Where it is first added to a clip, the window reminds you to change how real people look only with their consent; the content credentials of the film say that a model did it. Not tried with a real network of ages: none comes with Pounce.
 - **Relight**: up to three lights, as a picture or as a matte. The form of things is a **guess**: people and things from their outlines, the rest from the depth, which is guessed where the recording has none of its own. Press Guess the form first.
 
@@ -144,7 +145,7 @@ pounce call fx '{"op":"add","target":"clip:8","type":"ofx:com.example.blur"}' -p
 
 Neural NR of a node and Detail Recovery use small networks that come with Pounce and run on this Mac. Settings, Networks lists them, with what each is for, its licence and its size.
 
-- **Install a network** takes a package (`.pouncenet`) that somebody gives you. One that was changed, or has no licence, is refused. The check mark uses it in the project that is open.
+- **Install a network** takes a package (`.pouncenet`) that somebody gives you, or a Core ML model for Style Transfer (`.mlmodel`). One that was changed, or has no licence, is refused. The check mark uses it in the project that is open.
 - A project that asks for a network this Mac does not have is shown with Pounce's own; the viewer and the render say so. A job with Stop if something is missing (Advanced) is not rendered then.
 - Nothing is downloaded. To carry one to another Mac: `pounce call model '{"op": "write", "id": "…", "path": "…"}'`.
 

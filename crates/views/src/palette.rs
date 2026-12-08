@@ -131,7 +131,7 @@ struct Item {
 }
 #[derive(Default)]
 struct Cache {
-    stamp: (u64, usize, Option<u64>, pn_ui::i18n::Lang),
+    stamp: (u64, usize, Option<u64>, pn_ui::i18n::Lang, Page),
     items: Vec<Item>,
     /// Clips and media, thousands of them, are known by their pinyin too: worked out when somebody types Latin letters.
     latin: bool,
@@ -488,7 +488,7 @@ impl Palette {
     /// True when they are others than before.
     fn items(&mut self, s: &Session, ui: &Ui, scope: Scope) -> bool {
         let node = s.target_node().map(|n| n.0 << 24 ^ n.1);
-        let stamp = (s.f.rev, ui.cmds.len(), node, pn_ui::i18n::lang());
+        let stamp = (s.f.rev, ui.cmds.len(), node, pn_ui::i18n::lang(), s.page);
         if !self.cache.items.is_empty() && self.cache.stamp == stamp {
             return false;
         }
@@ -700,7 +700,7 @@ impl Palette {
     /// Parameters of the target: clip, its node, its sound, the track or timeline that is selected.
     fn parameters(&self, s: &Session, v: &mut Vec<Item>) {
         let mut add = |addr: String, sc: &'static ParamSchema, place: &str| {
-            for d in sc.defs.iter().filter(|d| (d.ty != ParamType::Str || d.id == "text") && d.group != pn_model::plugins::SECRET) {
+            for d in sc.defs.iter().filter(|d| (d.ty != ParamType::Str || d.id == "text" && !addr.starts_with("track:")) && d.group != pn_model::plugins::SECRET) {
                 let n = param_name(d);
                 let full = format!("{addr}.{}", d.id);
                 let g = if d.group.is_empty() { place.to_string() } else { format!("{place} · {}", group_name(d.group)) };
@@ -719,7 +719,8 @@ impl Palette {
             Some(Obj::Track(i)) => {
                 let a = s.addr(&Obj::Track(*i));
                 let n = s.name(&Obj::Track(*i));
-                add(a, schemas::track_audio(), &n);
+                let words = s.seq().and_then(|q| q.track(*i)).is_some_and(|t| t.kind == pn_model::TrackKind::Subtitle);
+                add(a, if words { schemas::title() } else { schemas::track_audio() }, &n);
             }
             _ => {
                 let Some(c) = s.target_clip() else { return };
@@ -732,9 +733,14 @@ impl Palette {
                             add(if n == 0 { format!("node:{k}/1") } else { format!("node:{k}/{n}") }, schemas::node(), &name);
                         }
                     }
-                    add(format!("clip:{}", c.id), schemas::clip_video(), crate::objects::clip_name(&c));
+                    // (where a photo lies in the frame of its album is nothing that is seen)
+                    if s.page != Page::Photo {
+                        add(format!("clip:{}", c.id), schemas::clip_video(), crate::objects::clip_name(&c));
+                    }
                 }
-                add(format!("clip:{}", c.id), schemas::clip_audio(), crate::objects::clip_name(&c));
+                if s.page != Page::Photo {
+                    add(format!("clip:{}", c.id), schemas::clip_audio(), crate::objects::clip_name(&c));
+                }
                 if c.kind == pn_model::ClipKind::Title {
                     add(format!("title:{}", c.id), schemas::title(), crate::objects::clip_name(&c));
                 }
@@ -817,8 +823,14 @@ impl Palette {
             }
             let reason = unavailable(s, ui, &it.what);
             // nothing typed: the commands of the target come first
-            if low.is_empty() && reason.is_none() && matches!(&it.what, What::Cmd(id) if target.iter().any(|g| id.starts_with(g))) {
-                sc += 100;
+            match &it.what {
+                // (of photos, and none of film)
+                what if low.is_empty() && s.page == Page::Photo => match if let What::Cmd(id) = what { crate::photo_keys::offered(ui, id) } else { None } {
+                    Some(n) => sc += if reason.is_none() { n } else { 0 },
+                    None => continue,
+                },
+                What::Cmd(id) if low.is_empty() && reason.is_none() && target.iter().any(|g| id.starts_with(g)) => sc += 100,
+                _ => {}
             }
             rows.push(Row { score: sc, class, item: i, reason, head: false, val });
         }
@@ -848,7 +860,7 @@ impl Palette {
         }
         self.rows = rows;
         // a time or a calculation is a row of its own
-        if let (Some('@') | None, Some(q2)) = (prefix, s.seq()) {
+        if let (Some('@') | None, Some(q2)) = (prefix, s.seq().filter(|q| !q.album)) {
             if (q.contains(':') && !address) || (prefix == Some('@') && !q.is_empty()) {
                 if let Some(t) = time_of(s, q) {
                     let f = q2.rate.to_frame(t);
@@ -1269,6 +1281,7 @@ impl Palette {
 /// Why it cannot be used now.
 fn unavailable(s: &Session, ui: &Ui, what: &What) -> Option<String> {
     match what {
+        What::Fx(_) | What::Transition(_) | What::Generator(_) | What::Title(_) | What::Time(_) if s.page == Page::Photo => crate::photo_keys::why_not(s),
         What::Fx(k) | What::Transition(k) | What::Generator(k) if crate::plugs::why_not(k).is_some() => crate::plugs::why_not(k),
         What::Cmd(id) => ui.cmds.reason(id).map(str::to_string),
         What::Fx(_) | What::Look(_) | What::Transition(_) if s.target_clip().is_none() => Some(s.no_target().into()),
@@ -1357,7 +1370,7 @@ fn def_of(addr: &str, id: &str) -> Option<&'static ParamDef> {
         "clip" => [schemas::clip_video(), schemas::clip_audio()],
         "node" => [schemas::node(), schemas::node()],
         "title" => [schemas::title(), schemas::title()],
-        "track" => [schemas::track_audio(), schemas::track_audio()],
+        "track" => [schemas::track_audio(), schemas::title()],
         _ => return None,
     };
     t.into_iter().find_map(|s| s.defs.iter().find(|d| d.id == id))
@@ -1366,6 +1379,11 @@ fn def_of(addr: &str, id: &str) -> Option<&'static ParamDef> {
 pub fn go_object(s: &mut Session, ui: &mut Ui, o: &Obj) {
     match o {
         Obj::Timeline(i) => {
+            // an album is seen on the Photo page alone, and a film everywhere else (G-13)
+            let album = s.f.p.seq(*i).is_some_and(|q| q.album);
+            if album != (s.page == Page::Photo) {
+                crate::verbs::view::go_page(s, ui, if album { Page::Photo } else { Page::Edit })
+            }
             s.run(ui, "timeline", json!({"op": "activate", "timeline": format!("timeline:{i}")}));
         }
         Obj::Media(_) | Obj::Bin(_) | Obj::Still(_) => {

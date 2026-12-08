@@ -23,7 +23,7 @@ Use managed colour or a LUT, as you like it, by project, by camera, by media ite
 
 ## Camera logs
 
-Pounce reads the recording format from what the camera wrote into the file and says by what evidence and how sure it is. Below a certainty of 0.6 the chip has a warning; set the Input yourself then, for the clip or for all media of this camera.
+Pounce reads the recording format from what the camera wrote into the file and says by what evidence and how sure it is. Below a certainty of 0.6 the chip has a warning. Where it is below 0.75, the spaces that this camera is likely to have recorded in stand below what was recognised, in the pipeline and in the Inspector of the media item: rest the pointer on one to see it in the viewer, press it to set it. If other recordings of the camera are as uncertain, a button below them sets those too, in the same undo step. Any other space is in the list Input.
 
 | Camera | Formats | How they are converted |
 |---|---|---|
@@ -62,7 +62,19 @@ Hover a LUT, or go through the list with `↑` `↓`, to see it on the picture. 
 
 Save as LUT writes the camera conversion and the grade of a clip as a `.cube` or `.clf`; Save as LUT for log monitoring writes one for a monitor that converts by itself. Windows, keys and effects that depend on the place in the picture cannot be in a LUT. A table has 17, 33 or 65 points; with 17 the colours of a strong grade can be a little off.
 
-**LUTs for looking** (Inspector of the project: Viewer LUT, Clean feed LUT, Scopes LUT) are seen in the viewers, in the picture on another display or in the scopes alone. They are never in files, and numbers that agents read are without them.
+**LUTs for looking** (Inspector of the project: Viewer LUT, Clean feed LUT, Scopes LUT, Video output LUT) are seen in the viewers, in the picture on another display, in the scopes or at the output of a video card alone. They are never in files, and numbers that agents read are without them.
+
+### Calibrating a display
+
+**Display calibration** (Window menu) makes a LUT that brings a display to the output of the project: Rec.709 (BT.1886), Rec.2020, P3 or sRGB. You need a probe and its program; Pounce reads no probe by itself.
+
+1. Choose where the colours are shown (the viewer, or the picture on another display) and how many, then **Show colours**. They are shown without any LUT.
+2. Put the probe on the colour. Type what it says, `X Y Z` in cd/m², and press Return: the next colour follows. Or measure with your program and use **Read file…** (CGATS, or a table with R, G, B and X, Y, Z or Y, x, y). **Save colours…** writes all colours as 16-bit PNG files and lists.
+3. **Make LUT**. Then other colours are shown with the LUT: read these too.
+4. **Use in the viewer**, or **Use on the other display**. Like all LUTs for looking it is never in files.
+5. **Save report…** or **Print report…**: for every colour what was wanted, what was read, and the difference (ΔE2000).
+
+Every reading is kept; a calibration goes on where it was. `Esc` takes the colour out of the viewer. Colours that the display cannot show stay as near as they can be. HDR outputs are not calibrated.
 
 ## Nodes
 
@@ -122,7 +134,7 @@ In the viewer: False colour (`⌥3`), Focus peaking (`⌥4`), Zebra (`⌥5`), Ga
 
 - **Stills**: `G` grabs the picture with its grade. They are in Looks. Press a still to see its grade on the clip; double-press makes it the reference. `C` compares, `⇧C` changes the kind of wipe, `⇧G` and `⌥G` go through the stills.
 - **Match reference** brings the clip towards the reference; look at the result. The middle of two pictures of different scenes is not a meaningful aim.
-- **Match colour chart** finds a ColorChecker in the picture of the selected clip and sets a node in front of the others that makes its patches what they are. `pounce call grade '{"op":"chart",...}'` also takes its corners, another white, a display, or the numbers of another chart. A chart that is very small in the frame is not found by itself. **Match colour chart as shown** does it for what the output of the project shows: of a camera as it is rendered, of a movie that was made for a display as it is converted. The clip gets the look "Colour chart" too, which brings bright colours where no grade can; a clip that has a look of its own keeps it, and the answer says so. Light that is brighter on one side of the chart is allowed for.
+- **Match colour chart** finds a ColorChecker Classic or Digital SG in the picture of the selected clip and sets a node in front of the others that makes its patches what they are. `pounce call grade '{"op":"chart",...}'` also takes its corners, another white, a display, or the numbers of another chart. A chart that is very small in the frame is not found by itself. **Match colour chart as shown** does it for what the output of the project shows: of a camera as it is rendered, of a movie that was made for a display as it is converted. The clip gets the look "Colour chart" too, which brings bright colours where no grade can; a clip that has a look of its own keeps it, and the answer says so. Light that is brighter on one side of the chart is allowed for.
 - **Versions** of a grade: `V` makes one, `⇧V` and `⌥V` go through them. A version can be shared by clips.
 - **Memories**: `⌥⇧1` to `⌥⇧9` store the grade, `⇧1` to `⇧9` apply it.
 - Save as look keeps a grade for all projects; Save CDL and Import CDL exchange primaries; several nodes are written as one CDL where that says all of them.
@@ -134,12 +146,15 @@ The display transform turns scene light into what a display can show. It is chos
 
 | Name | What it is |
 |---|---|
-| Pounce | The default: a soft shoulder and a path to white. Like every rendering with a path to white it turns the hue of very saturated colours a little |
+| Pounce 2 | What new projects have: a soft shoulder and a path to white. Saturated colours keep their hue until they come near white |
+| Pounce | The same, but saturated colours turn: oranges towards red, for example. Projects of version 0.6.0 and before have it and keep it |
 | Filmic | More contrast (1.32 instead of 1.15) |
 | ACES tone | The tone curve of ACES 2.0, the same for every camera, with the colours of Pounce |
 | ACES 2.0 | The output transform of ACES 2.0. The pipeline then lists its outputs by name (ACES output) |
-| True hue | Lightness and chroma of the default, the hue of the light (at most 1 degree off) |
+| True hue | Lightness and chroma of Pounce, the hue of the light also near white (at most 1 degree off) |
 | None | No rendering: the working space is only converted |
+
+Version 0.6.0 and before show a project with Pounce 2 as Pounce, and say so; the setting stays in the file.
 
 The project setting `contrast` changes the contrast of the rendering (1 is that of its look). The film looks in the list of looks are models and not measurements of any film.
 
@@ -157,7 +172,7 @@ The project setting `contrast` changes the contrast of the rendering (1 is that 
 
 Remove OpenColorIO configuration takes it away; the rendering of Pounce comes back. A view can render the project when the configuration says which of its spaces is ACES (the role `aces_interchange`).
 
-Transforms of files are read of every kind that OpenColorIO 2 reads: cube, 3dl, spi1d, spi3d, spimtx, cc, ccc, cdl, clf, ctf, csp, cub, hdl, lut, itx, look, vf, mga and ICC profiles of a matrix and curves (icc, icm, pf). The grading transforms primary, tone and RGB curve are read; the hue curve is not, and says so. The way into ADX10 and ADX16 of the Studio configuration is not made (a table over every half float is not turned round). Files are read from the folder of the configuration (or the archive) alone, from the folders of its search path where it has one. Where a picture has to come back from the display, as for titles and graphics, the rendering of Pounce stands in for the view. A file of the configuration that has changed is read when the configuration is opened again. The configuration is not in an archive of the project: without it pictures are rendered otherwise, and the viewer and the finished job say so.
+Transforms of files are read of every kind that OpenColorIO 2 reads: cube, 3dl, spi1d, spi3d, spimtx, cc, ccc, cdl, clf, ctf, csp, cub, hdl, lut, itx, look, vf, mga and ICC profiles of a matrix and curves (icc, icm, pf). The grading transforms primary, tone and RGB curve are read; the hue curve is not, and says so. The way into ADX10 and ADX16 of the Studio configuration is not made (a table over every half float is not turned round). Files are read from the folder of the configuration (or the archive) alone, from the folders of its search path where it has one. Where a picture has to come back from the display, as for titles and graphics, the rendering of Pounce stands in for the view. A file of the configuration that has changed is read when the configuration is opened again. An archive of the project holds the configuration with its files. Where it is missing, pictures are rendered otherwise, and the viewer and the finished job say so.
 
 ## Grades of another edit
 
@@ -216,7 +231,7 @@ A camera or a capture stick can be graded while it plays, as a clip (`capture op
 
 - Freeze holds the picture; once more lets it go on.
 - Snapshot puts a still of the moment on the same timeline, after the clip, with the same grade. It looks exactly as the live picture did. One step of undo takes it back.
-- LUT writes the grade of the clip as a `.cube` file, for a monitor or a LUT box.
+- Save LUT… writes the grade of the clip as a `.cube` file, for a monitor or a LUT box.
 - Hear plays the sound of the input that you name through the output (`device`, one that `audio_record op=devices` lists; the stick's own sound is one of them). Without a name no input is opened.
 - End: the clip shows the first moment again; the stills stay.
 

@@ -32,16 +32,29 @@ fn calls() -> Vec<Value> {
         json!({"op": "go_on"}),
     ]
 }
+/// The person installs a panel that may do everything which a panel can be given, the assistant's command and those that call others among it.
+fn panel(app: &App, home: &Home, name: &str) {
+    doors::with_all();
+    app.doors.set(&[doors::Door::Panels]);
+    let d = home.path().join("a panel");
+    std::fs::create_dir_all(&d).unwrap();
+    let scopes: Vec<&str> = pn_commands::scopes::ALL.iter().map(|s| s.id()).collect();
+    std::fs::write(d.join("pounce-panel.json"), json!({"name": name, "entry": "index.html", "permissions": {"tools": ["chat", "command_run", "batch"], "scopes": scopes}}).to_string()).unwrap();
+    std::fs::write(d.join("index.html"), "<!doctype html><html><body></body></html>").unwrap();
+    by(app, "person", "script", json!({"op": "panel_install", "path": d})).unwrap();
+}
 #[test]
 fn nobody_but_the_person_talks_to_the_assistant() {
     let home = Home::new();
     let app = app();
+    panel(&app, &home, "Markers");
     let kept = || std::fs::read_to_string(home.path().join("Assistant/assistant.json")).ok();
     for who in ["agent:claude", "agent:Assistant", "agent:panel Markers", "cli", "agent:AppleScript"] {
         for a in calls() {
             for (tool, args) in [("chat", a.clone()), ("command_run", json!({"id": "chat", "args": a})), ("batch", json!({"ops": [{"tool": "chat", "args": a}]}))] {
                 let e = by(&app, who, tool, args.clone()).unwrap_err();
-                assert!(e.contains("the person's alone") || e.contains("batch"), "{who} {tool} {args}: {e}");
+                // (a panel calls nothing through another tool, whatever it was given)
+                assert!(e.contains("the person's alone") || e.contains("batch") || who.contains("panel") && tool != "chat" && e.contains("calls tools one by one"), "{who} {tool} {args}: {e}");
             }
         }
         // what there is may be asked

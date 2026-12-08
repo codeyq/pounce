@@ -5,15 +5,21 @@ use pn_model::schemas::SPHERE;
 use pn_render::{EYES, Plan, RenderOpts};
 
 pub(super) fn tools() -> Vec<ToolDef> {
-    vec![D { name: "immersive", title: "Immersive video", zh: "沉浸式视频", core: false, ro: false, destr: false, idem: true, ops: &["view", "viewer", "reframe", "turn", "place", "off", "stereo", "align", "pair", "patch", "get"],
-        desc: "360 video (equirectangular) and spatial video (both eyes). op=view(at?, yaw, pitch, fov, eye?, width?) shows what a 360 timeline has in a direction, as a flat picture, and changes nothing; of a timeline of both eyes the eye left, right, or both: side_by_side, top_bottom (each eye as wide or as high as width), anaglyph (red of the left, green and blue of the right one), difference ; viewer(on, yaw, pitch, fov, eye: left|right|side_by_side|top_bottom|anaglyph|difference|off) turns that of the app to there, or back to everything around, shows an eye or both ; reframe(clips, yaw, pitch, roll, fov, at?) makes 360 clips a flat view (degrees: to the right, up, clockwise, how wide); with at (a time) the values are keys there, so that the view moves ; turn(clips, yaw, pitch, roll, at?) turns everything around in a 360 timeline ; place(clips, yaw, pitch, roll, fov, at?) puts flat clips, titles and pictures into a 360 timeline in a direction, as wide as fov ; off(clips) pictures again ; stereo(clips, convergence, swap, up, roll, size, window_left, window_right, at?) both eyes of clips of a timeline of both: convergence in % of the width (positive: nearer), swap; the right eye brought to the left one: up % of the height, roll degrees clockwise, size %; floating windows: [top, bottom] % of the width black at the left border of the left eye and at the right one of the right eye ; align(clips, at?, converge?) measures how the right eye lies against the left one at a moment and sets up, roll and size so that it lies on it (with converge=true the convergence too, so that the middle depth is on the screen), says how deep the picture is ; pair(left, right?, offset?) two recordings of media (media:<id>) as one of both eyes: the right eye of the left one, offset frames later (default: by their timecodes), without right no longer ; patch(clips, yaw?, pitch?, fov?) a place of everything around to be covered (default the nadir, 60 degrees wide): what these clips show there becomes a flat timeline of its own (as many pixels a degree as the timeline), put back where it was on a track above them; what is put over it in that timeline (paint, a title, a picture, effects) covers the place, the rest stays as it was ; get(clips). A timeline is 360 or has both eyes by timeline(op=settings, values: {sphere: true} or {stereo: true}); {vr180: true} the half in front, as wide as high; renders of it say so in the file. What a file is, when it does not say it: media_set values.projection (equirect, half_equirect, fisheye, flat) and fisheye_fov (degrees its circle sees; two circles side by side in a picture twice as wide as high are the eyes).",
-        schema: || obj(json!({"clips": clips_s(), "at": time_s(), "yaw": num("Degrees to the right."), "pitch": num("Degrees up."), "roll": num("Degrees clockwise."), "fov": num("Width of the view or of what is placed, 5..170 degrees."), "eye": en(&["left", "right", "side_by_side", "top_bottom", "anaglyph", "difference", "off"], "view, viewer: what is shown of a timeline of both eyes; off: what a flat picture shows."), "on": boolean("viewer: false shows everything around again."), "width": int("view: pixels (default 1280)."), "format": en(&["jpeg", "png"], "view: of the picture."), "convergence": num("stereo: % of the width, -10..10."), "swap": boolean("stereo: the eyes change places."), "up": num("stereo: % of the height that the right eye is moved up, -10..10."), "size": num("stereo: % that the right eye is made larger, -10..10."), "window_left": nums("stereo: [top, bottom] % of the width, 0..20."), "window_right": nums("stereo: [top, bottom] % of the width, 0..20."), "converge": boolean("align: the convergence too."), "left": st("pair: the recording of the left eye, media:<id>."), "right": st("pair: that of the right eye; none: not paired any more."), "offset": num("pair: frames of the left one that the right one is later."), "timeline": tl_s()})), run }.into()]
+    vec![D { name: "immersive", title: "Immersive video", zh: "沉浸式视频", core: false, ro: false, destr: false, idem: true, ops: &["view", "viewer", "reframe", "turn", "place", "off", "stereo", "align", "pair", "patch", "get", "author"],
+        desc: "360 video (equirectangular) and spatial video (both eyes). op=view(at?, yaw, pitch, fov, eye?, width?) shows what a 360 timeline has in a direction, as a flat picture, and changes nothing; of a timeline of both eyes the eye left, right, or both: side_by_side, top_bottom (each eye as wide or as high as width), anaglyph (red of the left, green and blue of the right one), difference ; viewer(on, yaw, pitch, fov, eye: left|right|side_by_side|top_bottom|anaglyph|difference|off) turns that of the app to there, or back to everything around, shows an eye or both ; reframe(clips, yaw, pitch, roll, fov, at?) makes 360 clips a flat view (degrees: to the right, up, clockwise, how wide); with at (a time) the values are keys there, so that the view moves ; turn(clips, yaw, pitch, roll, at?) turns everything around in a 360 timeline ; place(clips, yaw, pitch, roll, fov, at?) puts flat clips, titles and pictures into a 360 timeline in a direction, as wide as fov ; off(clips) pictures again ; stereo(clips, convergence, swap, up, roll, size, window_left, window_right, at?) both eyes of clips of a timeline of both: convergence in % of the width (positive: nearer), swap; the right eye brought to the left one: up % of the height, roll degrees clockwise, size %; floating windows: [top, bottom] % of the width black at the left border of the left eye and at the right one of the right eye ; align(clips, at?, converge?) measures how the right eye lies against the left one at a moment and sets up, roll and size so that it lies on it (with converge=true the convergence too, so that the middle depth is on the screen), says how deep the picture is ; pair(left, right?, offset?) two recordings of media (media:<id>) as one of both eyes: the right eye of the left one, offset frames later (default: by their timecodes), without right no longer ; patch(clips, yaw?, pitch?, fov?) a place of everything around to be covered (default the nadir, 60 degrees wide): what these clips show there becomes a flat timeline of its own (as many pixels a degree as the timeline), put back where it was on a track above them; what is put over it in that timeline (paint, a title, a picture, effects) covers the place, the rest stays as it was ; get(clips). A timeline is 360 or has both eyes by timeline(op=settings, values: {sphere: true} or {stereo: true}); {vr180: true} the half in front, as wide as high; renders of it say so in the file. What a file is, when it does not say it: media_set values.projection (equirect, half_equirect, fisheye, flat) and fisheye_fov (degrees its circle sees; two circles side by side in a picture twice as wide as high are the eyes). ; author(path) what macOS reads in a movie for a headset: projection, eyes, the numbers of its lenses; without path: what a movie of the timeline would be, and what it still needs. How it looks in a headset is not verified.",
+        schema: || obj(json!({"clips": clips_s(), "at": time_s(), "yaw": num("Degrees to the right."), "pitch": num("Degrees up."), "roll": num("Degrees clockwise."), "fov": num("Width of the view or of what is placed, 5..170 degrees."), "eye": en(&["left", "right", "side_by_side", "top_bottom", "anaglyph", "difference", "off"], "view, viewer: what is shown of a timeline of both eyes; off: what a flat picture shows."), "on": boolean("viewer: false shows everything around again."), "width": int("view: pixels (default 1280)."), "format": en(&["jpeg", "png"], "view: of the picture."), "convergence": num("stereo: % of the width, -10..10."), "swap": boolean("stereo: the eyes change places."), "up": num("stereo: % of the height that the right eye is moved up, -10..10."), "size": num("stereo: % that the right eye is made larger, -10..10."), "window_left": nums("stereo: [top, bottom] % of the width, 0..20."), "window_right": nums("stereo: [top, bottom] % of the width, 0..20."), "converge": boolean("align: the convergence too."), "left": st("pair: the recording of the left eye, media:<id>."), "right": st("pair: that of the right eye; none: not paired any more."), "offset": num("pair: frames of the left one that the right one is later."), "path": st("author: a movie."), "timeline": tl_s()})), run }.into()]
 }
 fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     if a.op() == "pair" {
         return pair(app, a);
     }
+    if let (true, Some(path)) = (a.op() == "author", a.str("path")) {
+        return made(&abs_path(path));
+    }
     let seq = app.seq(a)?;
+    if a.op() == "author" {
+        return Ok(to_make(&seq).into());
+    }
     if a.op() == "view" {
         return view(app, a, &seq);
     }
@@ -390,4 +396,50 @@ fn view(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
     }
     view::told(&mut v, &pic);
     Ok(Out { json: v, images: vec![view::pack(&pic.image, a, format!("{} {}", seq.name, tc(seq, t)))?] })
+}
+/// What nobody has looked at.
+const UNVERIFIED: &str = "what macOS reads in the file; how it looks in a headset was not verified";
+/// What a movie is for a headset, as macOS reads it.
+fn made(path: &std::path::Path) -> Result<Out> {
+    ensure!(path.is_file(), "{} is not there", path.display());
+    let m = pn_media::read_by_system(path).with_context(|| path.display().to_string())?;
+    let word = |k: &str| m.get(k).and_then(Value::as_str);
+    let yes = |k: &str| m.get(k) == Some(&json!(true));
+    let projection = match word("ProjectionKind") {
+        None | Some("Rectilinear") => "flat",
+        Some("Equirectangular") => "360",
+        Some("HalfEquirectangular") => "vr180",
+        Some("ParametricImmersive") => "lens",
+        Some("AppleImmersiveVideo") => "apple_immersive",
+        Some(x) => x,
+    };
+    let eyes = match (yes("HasLeftStereoEyeView") && yes("HasRightStereoEyeView"), word("ViewPackingKind")) {
+        (false, _) => "one",
+        (true, Some("SideBySide")) => "side_by_side",
+        (true, Some("OverUnder")) => "top_bottom",
+        (true, _) => "both",
+    };
+    let sound: Vec<Value> = pn_media::probe(path).map_or(vec![], |i| i.audio.iter().map(|s| json!({"codec": s.codec, "channels": s.channels, "layout": s.layout})).collect());
+    let mut o = json!({"path": path, "projection": projection, "eyes": eyes, "sound": sound, "verified": false, "note": UNVERIFIED});
+    for (k, n) in [("HeroEye", "hero"), ("StereoCameraBaseline", "baseline_um"), ("HorizontalDisparityAdjustment", "disparity"), ("HorizontalFieldOfView", "field_of_view_mdeg"), ("CameraCalibrationDataLensCollection", "lenses")] {
+        if let Some(v) = m.get(k) {
+            o[n] = v.clone()
+        }
+    }
+    Ok(o.into())
+}
+/// What a movie of a timeline would be for a headset, and what is missing for it to be one.
+fn to_make(s: &Sequence) -> Value {
+    let projection = if s.sphere && s.vr180 { "vr180" } else if s.sphere { "360" } else { "flat" };
+    let mut missing: Vec<&str> = vec![];
+    if !s.sphere && !s.stereo {
+        missing.push("it is a flat timeline of one eye: timeline(op=settings, values: {sphere: true, vr180: true, stereo: true}) makes it one of the half in front, of both eyes")
+    }
+    let shape = if s.vr180 { s.width == s.height } else { s.width == 2 * s.height };
+    if s.sphere && !shape {
+        missing.push(if s.vr180 { "a movie of VR180 is as wide as high" } else { "a movie of everything around is twice as wide as high" })
+    }
+    let both = json!([{"codec": "hevc10", "eyes": "shown", "is": "one picture of each eye (MV-HEVC)"}, {"codec": "hevc10", "eyes": "side_by_side", "is": "both in one picture"}, {"codec": "hevc10", "eyes": "top_bottom", "is": "both in one picture"}]);
+    let render = if s.stereo { both } else { json!([{"codec": "hevc10"}]) };
+    json!({"timeline": format!("timeline:{}", s.id), "projection": projection, "eyes": if s.stereo { "both" } else { "one" }, "missing": missing, "render_settings": render, "verified": false})
 }

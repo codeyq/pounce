@@ -4,12 +4,24 @@ use crate::doors::Door;
 use crate::scripts::{self, EXAMPLES, Job, Kept, Lang, clients, intents};
 use std::time::Duration;
 
+macro_rules! scripts_do {
+    () => {
+        "Scripts in Python and JavaScript over the same commands: pounce.timeline.create(name=\"A\") in Python, pounce.timeline.create({name: \"A\"}) in JavaScript; a command without operations is called itself (pounce.project_get()); args holds what was given; the value of the last line is the result; print (console.log) is kept. Off until the person at this Mac has switched scripts on (Settings > Connections). JavaScript has the commands and nothing else: no files, no network. Python can do whatever its person can. op=run(lang, code or name, args?, timeout seconds=600): what an agent runs, and nobody has reviewed on this Mac as it is, the window asks the person about, with its text; without a window it is refused. Its commands are called in the name and with the rights of whoever runs it ; list ; get(name) ; save(name, lang, code, note?, overwrite?) ; remove(name) ; review(lang, code | name): the person finds it good ; stop(run?) ends what runs (one that was asked to end and goes on, for good) ; client(lang, path, overwrite?) writes pounce.py or pounce.js for programs outside of Pounce (over MCP; they are agents) ; examples ; intents what links, AppleScript and Shortcuts can ask for ; intent(name, args) does one. Links are pounce://intent/go_to?time=01:00:05:00 (setting links)."
+    };
+}
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "script", title: "Scripts", zh: "脚本", core: false, ro: false, destr: false, idem: false, ops: &["run", "list", "get", "save", "remove", "review", "stop", "client", "examples", "intents", "intent", "panel_install", "panels", "panel_remove"],
-            desc: "Scripts in Python and JavaScript over the same commands: pounce.timeline.create(name=\"A\") in Python, pounce.timeline.create({name: \"A\"}) in JavaScript; a command without operations is called itself (pounce.project_get()); args holds what was given; the value of the last line is the result; print (console.log) is kept. Off until the person at this Mac has switched scripts on (Settings > Connections). JavaScript has the commands and nothing else: no files, no network. Python can do whatever its person can. op=run(lang, code or name, args?, timeout seconds=600): what an agent runs, and nobody has reviewed on this Mac as it is, the window asks the person about, with its text; without a window it is refused. Its commands are called in the name and with the rights of whoever runs it ; list ; get(name) ; save(name, lang, code, note?, overwrite?) ; remove(name) ; review(lang, code | name): the person finds it good ; stop(run?) ends what runs ; client(lang, path, overwrite?) writes pounce.py or pounce.js for programs outside of Pounce (over MCP; they are agents) ; examples ; intents what links, AppleScript and Shortcuts can ask for ; intent(name, args) does one. Links are pounce://intent/go_to?time=01:00:05:00 (setting links). panel_install(path, overwrite?): a folder with pounce-panel.json {name, entry: an HTML page, permissions: {tools: [names], scopes: [read, edit, render, files, delete]}}, by the person alone; its page calls pounce.call(tool, args) as the agent 'panel NAME', held to its manifest and to the person's scopes; it has no network and no file outside its folder ; panels ; panel_remove(name).",
-            schema: || obj(json!({"lang": en(&["python", "javascript"], "Language."), "code": st("The script."), "name": st("Script of the library, intent, or panel (panel_remove)."), "args": free("What the script finds in args; of an intent."), "timeout": num("Seconds, up to 3600."), "note": st("What it is for."), "run": int("stop: which (list)."), "path": st("File of the client; panel_install: the panel's folder."), "overwrite": boolean("Replace what is there.")})), run }.into(),
+            desc: concat!(scripts_do!(), " panel_install(path, overwrite?, hash? the mark that dry_run says): a folder with pounce-panel.json {name, entry: an HTML page, permissions: {tools: [names], scopes: [read, edit, render, files, delete]}}, by the person alone, who agrees to that (setting panels); its page calls pounce.call(tool, args) as the agent 'panel NAME', held to its manifest and to the person's scopes, also in what it sets up for later; it has no network, and without the scope files it sees the files of the project and no others ; panels ; panel_remove(name)."),
+            schema: || obj(json!({"lang": en(&["python", "javascript"], "Language."), "code": st("The script."), "name": st("Script of the library, intent, or panel (panel_remove)."), "args": free("What the script finds in args; of an intent."), "timeout": num("Seconds, up to 3600."), "note": st("What it is for."), "run": int("stop: which (list)."), "path": st("File of the client; panel_install: the panel's folder."), "overwrite": boolean("Replace what is there."), "hash": st("panel_install: of what was read (dry_run: mark).")})), run }.into(),
     ]
+}
+/// The command as a version tells of it that has scripts, and holds panels of others back (`doors::HELD`).
+pub(super) fn without_panels() -> ToolDef {
+    D { name: "script", title: "Scripts", zh: "脚本", core: false, ro: false, destr: false, idem: false, ops: &["run", "list", "get", "save", "remove", "review", "stop", "client", "examples", "intents", "intent"],
+        desc: scripts_do!(),
+        schema: || obj(json!({"lang": en(&["python", "javascript"], "Language."), "code": st("The script."), "name": st("Script of the library, or intent."), "args": free("What the script finds in args; of an intent."), "timeout": num("Seconds, up to 3600."), "note": st("What it is for."), "run": int("stop: which (list)."), "path": st("File of the client."), "overwrite": boolean("Replace what is there.")})), run }
+    .into()
 }
 /// The text of a call: its own, or that of the library.
 fn text(a: &Args) -> Result<(Lang, String, String)> {
@@ -126,15 +138,13 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     Ok(match a.op() {
         // panels of others (script-panels)
         "panel_install" => {
-            app.through(Door::Scripts)?;
-            // (a rehearsal says what the call would do: of somebody else than the person, nothing)
-            crate::panels::may_install(app, c)?;
+            app.through(Door::Panels)?;
             let path = abs_path(a.need("path")?);
+            // (a rehearsal says what the call would do: of somebody else than the person, nothing)
             if dry {
-                let f = pn_media::web::panel::Folder::read(&path)?;
-                return Ok(json!({"dry_run": true, "done": false, "would": format!("the panel '{}' is installed", f.manifest.name)}).into());
+                return Ok(crate::panels::rehearsed(&crate::panels::may_install(app, c, &path)?).into());
             }
-            crate::panels::install(app, c, &path, a.bool("overwrite") == Some(true))?.into()
+            crate::panels::install(app, c, &path, a.bool("overwrite") == Some(true), a.str("hash"))?.into()
         }
         "panels" => crate::panels::list().into(),
         "panel_remove" => {
@@ -187,7 +197,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                     Err(e) => json!({"problem": e}),
                 })
                 .collect();
-            json!({"on": app.doors.open(Door::Scripts), "scripts": l, "running": app.scripts.list().into_iter().map(|r| json!({"run": r.0, "name": r.1})).collect::<Vec<_>>(), "python": scripts::python()})
+            json!({"on": app.doors.open(Door::Scripts), "scripts": l, "running": app.scripts.list().into_iter().map(|r| json!({"run": r.0, "name": r.1, "goes_on": app.scripts.go_on().contains(&r).then_some(true)})).collect::<Vec<_>>(), "python": scripts::python()})
         }
         "get" => {
             let asked = Args::new(json!({"name": a.need("name")?}))?;
@@ -201,6 +211,8 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "save" => {
             let lang = Lang::parse(a.need("lang")?)?;
             let k = Kept { name: a.need("name")?.trim().into(), lang: lang.id().into(), code: a.need("code")?.into(), note: a.str("note").unwrap_or("").into(), by: crate::doors::maker(app, c), ..Default::default() };
+            // (the person is asked by it, and reads it in the list: it is what it looks like)
+            ensure!(plain::name(&k.name, 60) == k.name, "name: up to 60 letters in one line, with nothing in it that is not seen");
             ensure!(!EXAMPLES.iter().any(|e| e.0 == k.name), "'{}' comes with Pounce; give another name", k.name);
             if dry {
                 return Ok(json!({"dry_run": true, "done": false, "undoable": false, "would": format!("the script '{}' is kept in the library", k.name)}).into());

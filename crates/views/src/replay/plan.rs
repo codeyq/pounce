@@ -21,11 +21,19 @@ pub enum To {
     Command(&'static str),
     /// A control by the end of its path.
     Path(String),
+    /// The diamond in the row of what has this address.
+    Diamond(String),
     Panel(PanelId),
     /// An item of an open menu, by its command or its word.
     Item(&'static str),
     /// A moment on the ruler.
     Time(Time),
+    /// From one moment to another.
+    Span(Time, Time),
+    /// A moment on a track.
+    OnTrack(Time, pn_base::Id),
+    /// A moment of the source that is in the viewer.
+    Source(Time),
     /// A place of the picture, 0..1 of it.
     Spot([f32; 2]),
 }
@@ -67,13 +75,17 @@ pub(super) fn home(c: &Change, q: Option<&Sequence>) -> (Page, PanelId) {
         Obj::Node(..) => (Page::Color, PanelId::Nodes),
         Obj::Window(..) | Obj::Still(_) => (Page::Color, PanelId::Inspector),
         Obj::Clip(_) if value && c.table == Table::Audio => (Page::Audio, PanelId::Inspector),
+        Obj::Clip(_) | Obj::Transition(..) if value && c.table == Table::Own => (Page::Edit, PanelId::Inspector),
         Obj::Clip(_) | Obj::Transition(..) | Obj::Fx(..) if value && !c.sound => (Page::Edit, PanelId::Inspector),
         Obj::Fx(..) if c.sound => (Page::Audio, PanelId::Inspector),
         Obj::Fx(..) => (Page::Edit, PanelId::Inspector),
+        // (the style of its subtitles)
+        Obj::Track(_) if value && !c.sound => (Page::Edit, PanelId::Inspector),
         Obj::Track(_) if value => (Page::Audio, PanelId::Mixer),
         Obj::Bus(_) | Obj::Send(_) | Obj::Group(_) => (Page::Audio, PanelId::Mixer),
         Obj::Media(_) | Obj::Bin(_) => (Page::Media, PanelId::Browser),
         Obj::Job(_) => (Page::Deliver, PanelId::Queue),
+        Obj::Marker(_) if value => (Page::Edit, PanelId::Inspector),
         Obj::Project => (Page::Edit, PanelId::Inspector),
         Obj::Timeline(_) if value => (Page::Edit, PanelId::Inspector),
         _ => (Page::Edit, PanelId::Timeline),
@@ -124,6 +136,8 @@ fn moment(before: &Project, after: &Project, l: &[Change]) -> Option<Time> {
             })
         }
         Obj::Marker(i) => a.markers.iter().find(|m| m.id == *i).map(|m| m.t),
+        // (one of the subtitles is seen)
+        Obj::Track(i) if matches!(c.what, What::Value(_)) && !c.sound => a.track(*i)?.clips.first().map(|k| k.start + Time(k.dur.0 / 2)),
         _ => None,
     })
 }
@@ -168,6 +182,8 @@ impl Plan {
             None => ways.iter().copied().find(|h| h.by_hand()),
         };
         let only = match (hand, ways.first()) {
+            // (several things in one call are what they are)
+            _ if step.tool == "batch" => None,
             (None, Some(Hand::Only(w))) => Some(*w),
             (None, None) => Some(Why::None),
             _ => None,
@@ -229,7 +245,8 @@ impl Plan {
         };
         let at = moment(before, after, &l);
         aims.retain(|a| !a.to.is_empty());
-        let done = if values.is_empty() && step.more == 0 { crate::deeds::line(&crate::deeds::of(before, after, &l, crate::deeds::Why::None)) } else { String::new() };
+        // (a compound that is taken apart is no clip that is removed)
+        let done = if (values.is_empty() || step.tool == "batch") && step.more == 0 && step.tool != "compound" { crate::deeds::line(&crate::deeds::of(before, after, &l, crate::deeds::Why::None)) } else { String::new() };
         // (what was pressed in the window can be pressed)
         let only = only.filter(|_| !step.pressed || aims.is_empty());
         Plan { page, panel: Some(panel), select, at, aims, changes: l, cmd, done, menu, only }
@@ -282,6 +299,8 @@ fn page_of(id: &str) -> Option<(Page, PanelId)> {
 fn rank(n: &Node) -> u8 {
     use Role::*;
     match n.role {
+        // (a small handle among others is harder to hit than the number beside it)
+        Slider if n.rect.w.max(n.rect.h) < 30.0 => 4,
         Wheel | Slider | Fader | Knob | Curve => 6,
         Number | Timecode | Dropdown | Toggle | Switch | Checkbox | Radio | Color | TextArea | Field => 5,
         Button | Tab | MenuItem | Link => 4,
@@ -294,24 +313,115 @@ fn rank(n: &Node) -> u8 {
 pub(super) fn spot(n: &Node) -> Rect {
     if n.role == Role::GridItem && n.path.contains("/timeline/") { n.rect } else { n.visible }
 }
-fn seen(n: &Node) -> bool {
+pub(super) fn seen(n: &Node) -> bool {
     n.win == WindowId::MAIN && n.visible.w >= 4.0 && n.visible.h >= 4.0
+}
+/// It is there, be it out of sight.
+fn built(n: &Node) -> bool {
+    n.win == WindowId::MAIN && n.rect.w >= 4.0 && n.rect.h >= 4.0
+}
+/// Of what lies in something that scrolls only an edge is seen, or nothing: less than somebody finds and hits. (The timeline scrolls by itself: `timeline/hand.rs`.)
+pub(super) fn peeps(n: &Node) -> bool {
+    const ENOUGH: f32 = 48.0;
+    // (places on a curve are told by all of it)
+    let less = |seen: f32, all: f32| seen < if n.role == Role::Curve { all - 1.0 } else { (0.8 * all).min(ENOUGH) };
+    !n.path.contains("/timeline/") && (less(n.visible.w, n.rect.w) || less(n.visible.h, n.rect.h))
+}
+/// The widest part of a row in which no button lies: whoever presses there presses the row.
+pub(super) fn clear(tree: &Tree, row: &Node, r: Rect) -> Rect {
+    if r.h > 40.0 || !matches!(row.role, Role::Row | Role::Group | Role::TreeItem) {
+        return r;
+    }
+    let inside = |n: &&Node| n.id != row.id && matches!(n.role, Role::Button | Role::Toggle | Role::Switch | Role::Checkbox | Role::Dropdown) && seen(n) && !n.path.starts_with("replay/") && r.contains(n.visible.center());
+    let mut l: Vec<(f32, f32)> = tree.nodes.iter().filter(inside).map(|n| (n.visible.x, n.visible.r())).collect();
+    l.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut at, mut best) = (r.x, (r.x, r.x));
+    for (a, b) in l.into_iter().chain([(r.r(), r.r())]) {
+        if a - at > best.1 - best.0 {
+            best = (at, a)
+        }
+        at = at.max(b)
+    }
+    if best.1 - best.0 >= 24.0 { Rect { x: best.0, w: best.1 - best.0, ..r } } else { r }
+}
+/// A path of something in a row of a list: the path of the list, and the row ("windows/list/rows/3/row.3").
+pub(super) fn row_in(path: &str) -> Option<(&str, usize)> {
+    let i = path.find("/rows/")? + 5;
+    Some((&path[..i], path[i + 1..].split('/').next()?.parse().ok()?))
+}
+/// What has to come into sight before somebody can press it.
+pub(super) fn veiled<'a>(tree: &'a Tree, to: &To, panel: Option<PanelId>) -> Option<&'a Node> {
+    find_of(tree, to, panel, &built).filter(|n| peeps(n))
 }
 /// Where it is on the screen: of several, the one in the panel that is meant (the desk has two).
 pub fn find<'a>(tree: &'a Tree, to: &To, panel: Option<PanelId>) -> Option<&'a Node> {
-    let within = |n: &Node| panel.is_some_and(|p| n.path.contains(&format!("/{}/", p.id())) || p == PanelId::Inspector && n.path.contains("/secondary"));
-    let best = |f: &dyn Fn(&Node) -> bool| tree.nodes.iter().filter(|n| seen(n) && f(n)).max_by_key(|n| (within(n), rank(n), (n.visible.w * n.visible.h) as u32 / 64));
+    find_of(tree, to, panel, &seen)
+}
+fn within(n: &Node, panel: Option<PanelId>) -> bool {
+    panel.is_some_and(|p| n.path.contains(&format!("/{}/", p.id())) || p == PanelId::Inspector && n.path.contains("/secondary"))
+}
+fn find_of<'a>(tree: &'a Tree, to: &To, panel: Option<PanelId>, there: &dyn Fn(&Node) -> bool) -> Option<&'a Node> {
+    let best = |f: &dyn Fn(&Node) -> bool| tree.nodes.iter().filter(|n| there(n) && f(n)).max_by_key(|n| (within(n, panel), rank(n), (n.visible.w * n.visible.h) as u32 / 64));
     match to {
         // (an editor of several parts, a curve or a wheel, has their addresses below that of the whole)
-        To::Addr(a) => best(&|n| n.addr == *a).or_else(|| a.contains('.').then(|| best(&|n| n.addr.strip_prefix(a.as_str()).is_some_and(|r| r.starts_with(['.', '['])))).flatten()),
-        To::Command(id) => best(&|n| n.command == *id && n.reason.is_empty() && !matches!(n.role, Role::Menu)),
+        // (the way to it that stands above the panel leads there, and sets nothing)
+        To::Addr(a) => {
+            // (a section that is only called like a value in it is not that value)
+            let id = a.rsplit('.').next().unwrap_or("");
+            let namesake = a.contains('.') && pn_model::schemas::title().def(id).is_some_and(|d| d.group == id && !crate::params::is_group_switch(d));
+            let own = |n: &Node| n.addr == *a && n.role != Role::Link && !(namesake && n.role == Role::Group && !n.reset);
+            let end = a.rsplit_once('.').map(|(_, id)| format!("/{id}/value"));
+            // (what is switched on: the sign in the head of its section or the switch in its row, and not the whole head or row, where a press does nothing)
+            let switch = |x: &Node| matches!(x.role, Role::Toggle | Role::Switch | Role::Checkbox);
+            let sign = |n: &'a Node| tree.nodes.iter().find(|x| there(x) && switch(x) && x.path.strip_suffix(if n.reset { "/value" } else { "/enable" }) == Some(n.path.as_str())).unwrap_or(n);
+            best(&own)
+                .map(|n| if a.contains('.') && n.role == Role::Group { sign(n) } else { n })
+                .or_else(|| a.contains('.').then(|| best(&|n| n.role != Role::Link && n.addr.strip_prefix(a.as_str()).is_some_and(|r| r.starts_with(['.', '['])))).flatten())
+                // (of several clips that are chosen the inspector has one)
+                .or_else(|| {
+                    ["clip:", "title:"].into_iter().find_map(|kind| {
+                        let (_, id) = a.strip_prefix(kind)?.split_once('.')?;
+                        best(&|n| n.role != Role::Link && n.path.contains("/inspector/") && n.addr.strip_prefix(kind).and_then(|x| x.split_once('.')).is_some_and(|x| x.1 == id))
+                    })
+                })
+                .or_else(|| end.and_then(|e| best(&|n| n.path.ends_with(&e) && n.path.contains("/inspector/"))))
+                .or_else(|| best(&|n| n.addr == *a && !(namesake && n.role == Role::Group && !n.reset)))
+        }
+        // (what is about the thing that is chosen is not what stands beside a part of it in the inspector)
+        To::Command(id) => best(&|n| n.command == *id && n.reason.is_empty() && !matches!(n.role, Role::Menu) && !(id.starts_with("object.") && (n.path.contains("/inspector/") || n.path.contains("/secondary")))),
         To::Path(p) => {
             let end = format!("/{}", p.trim_start_matches('/'));
             best(&|n| n.path == *p || n.path.ends_with(&end))
         }
+        // (more than one row can be called by the same name: an effect has a position too)
+        To::Diamond(a) => {
+            let row = find_of(tree, &To::Addr(a.clone()), panel, &built)?;
+            let key = format!("{}/key", row.path.rsplit_once('/')?.0);
+            best(&|n| n.path == key)
+        }
         To::Item(id) => best(&|n| n.role == Role::MenuItem && (n.command == *id || n.path.rsplit('/').next() == Some(*id))),
-        To::Panel(_) | To::Time(_) | To::Spot(_) => None,
+        To::Panel(_) | To::Time(_) | To::OnTrack(..) | To::Span(..) | To::Source(_) | To::Spot(_) => None,
     }
+}
+/// The numbers of a value that has `all` of them, each where it stands, seen or not. A row of several has one address; parts of a wheel, strips and rows of one side have each their own.
+pub(super) fn numbers<'a>(tree: &'a Tree, addr: &str, all: usize, panel: Option<PanelId>) -> Vec<Option<&'a Node>> {
+    let own = |n: &&Node| built(n) && !n.path.contains("/timeline/");
+    let dir = |n: &'a Node| n.path.rsplit_once('/').map_or("", |x| x.0);
+    let mut rows: Vec<(&str, Vec<&Node>)> = vec![];
+    for n in tree.nodes.iter().filter(own).filter(|n| n.role == Role::Number && n.addr == addr) {
+        match rows.iter_mut().find(|r| r.0 == dir(n)) {
+            Some(r) => r.1.push(n),
+            None => rows.push((dir(n), vec![n])),
+        }
+    }
+    if let Some(r) = rows.into_iter().filter(|r| r.1.len() == all).max_by_key(|r| (within(r.1[0], panel), seen(r.1[0]))) {
+        return r.1.into_iter().map(Some).collect();
+    }
+    let part = |k: usize| {
+        let a = format!("{addr}[{k}]");
+        tree.nodes.iter().filter(own).filter(|n| n.addr == a && matches!(n.role, Role::Number | Role::Slider)).max_by_key(|n| (within(n, panel), seen(n), rank(n)))
+    };
+    (0..all).map(part).collect()
 }
 fn page_name(p: Page) -> String {
     crate::registry::CMDS.iter().find(|c| c.id == format!("page.{}", p.id())).map(|c| c.name().to_string()).unwrap_or_default()
@@ -378,7 +488,14 @@ fn object_name(p: &Project, o: &Obj) -> String {
 fn title(step: &Step) -> String {
     // (text from a file or an agent is drawn as it is and no longer than a line)
     let own = pn_commands::find(&step.tool).map_or_else(|| step.tool.clone(), |t| pick(t.title, t.title_zh).to_string());
-    if step.op.is_empty() || step.label.is_empty() { own } else { crate::history::localise(&step.label) }
+    // (a name that has no words in this language is none for a person who reads it)
+    if step.op.is_empty() || step.label.is_empty() { own } else { crate::history::known(&step.label).unwrap_or(own) }
+}
+/// A refusal in another language than English that has words of the English one left in it.
+fn half_said(said: &str, e: &str) -> bool {
+    let words = |s: &str| -> Vec<String> { s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').filter(|w| w.len() > 1 && w.starts_with(|c: char| c.is_ascii_alphabetic())).map(str::to_lowercase).collect() };
+    let (a, b) = (words(said), words(e));
+    pn_ui::i18n::lang() != pn_ui::i18n::Lang::En && a.windows(3).any(|w| b.windows(3).any(|x| x == w))
 }
 pub fn words(ui: &Ui, step: &Step, plan: &Plan) -> Words {
     let mut w = Words { place: plan.place(), page_key: ui.cmds.shortcut(&format!("page.{}", plan.page.id())), ..Default::default() };
@@ -417,11 +534,22 @@ pub fn words(ui: &Ui, step: &Step, plan: &Plan) -> Words {
             let list = names.join(sep) + &if more > 0 { format!(" +{more}") } else { String::new() };
             // (a node is called by its number)
             w.of = name(values[0]);
-            if matches!(values[0].obj, Obj::Node(..)) && !w.of.is_empty() {
-                w.of = format!("{} {}", crate::objects::Kind::Node.name(), w.of)
+            if let Obj::Node(k, n) = values[0].obj
+                && !w.of.is_empty()
+            {
+                // (of a photo it is a mask, or the photo)
+                let photo = q.as_ref().filter(|q| q.album).and_then(|q| q.clip(k));
+                let masked = photo.and_then(|c| c.grade.as_ref()).and_then(|g| g.node(n)).is_some_and(pn_commands::tools::photo_parts::is_mask);
+                w.of = match photo {
+                    Some(c) if !masked => c.name.clone(),
+                    Some(_) => format!("{} {}", tr("part.new").text, w.of),
+                    None => format!("{} {}", crate::objects::Kind::Node.name(), w.of),
+                }
             }
             with(list, w.of.clone())
         }
+        None if step.tool == "batch" && !plan.done.is_empty() => plan.done.clone(),
+        None if step.tool == "batch" => tr("replay.several").text.into(),
         None => with(title(step), objects()),
     };
     if step.more > 0 {
@@ -429,7 +557,7 @@ pub fn words(ui: &Ui, step: &Step, plan: &Plan) -> Words {
         w.what = match (step.turns, step.alike) {
             (0, _) => trf("replay.and_more", &[("n", &n)]),
             (_, true) => trf("replay.same", &[("n", &n)]),
-            _ => trf("replay.same_way", &[("n", &n)]),
+            _ => trf("replay.same_other", &[("n", &n)]),
         };
     }
     if let Some(id) = plan.cmd.filter(|_| step.more == 0) {
@@ -445,7 +573,7 @@ pub fn words(ui: &Ui, step: &Step, plan: &Plan) -> Words {
     }
     w.note = match (step.fate, &step.states) {
         // (in words for a person; those that a refusal has for programs teach nobody anything)
-        (Fate::Failed, _) => Some(step.error.as_deref().map(|e| (crate::said::why(e), e)).filter(|(w, e)| w != e).map_or(tr("replay.refused").text.into(), |w| w.0)),
+        (Fate::Failed, _) => Some(step.error.as_deref().map(|e| (crate::said::why(e), e)).filter(|(w, e)| w != e && !half_said(w, e)).map_or(tr("replay.refused").text.into(), |w| w.0)),
         (_, Err(g)) => Some(tr(["replay.gone_old", "replay.gone_replaced", "replay.gone_other"][*g as usize]).text.into()),
         (Fate::Undone, _) => Some(tr("replay.undone").text.into()),
         _ if plan.only.is_some() => {

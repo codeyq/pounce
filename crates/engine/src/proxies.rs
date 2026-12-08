@@ -55,7 +55,7 @@ pub fn of_camera(path: &Path, info: &MediaInfo) -> Option<PathBuf> {
     beside(path).into_iter().find(|p| p.is_file() && pn_gpu::autorelease(|| pn_media::probe(p)).is_ok_and(|i| differs(info, &i).is_none()))
 }
 /// Names a copy may have.
-fn beside(path: &Path) -> Vec<PathBuf> {
+pub(crate) fn beside(path: &Path) -> Vec<PathBuf> {
     let (Some(dir), Some(stem)) = (path.parent(), path.file_stem().map(|s| s.to_string_lossy().into_owned())) else { return vec![] };
     let mut v = vec![];
     // DJI, GoPro (older)
@@ -265,7 +265,10 @@ pub fn generate(ex: &Arc<Exporter>, p: &Project, m: &MediaItem, codec: VideoCode
     Ok((ex.add_background(proj, seq, &path, settings(v, codec, h), replace)?, path))
 }
 pub fn optimised_file(m: &MediaItem) -> PathBuf {
-    optimised_folder().join(format!("{:016x}-{}.mov", m.info.fingerprint, m.info.file_size))
+    optimised_folder().join(optimised_name(m))
+}
+fn optimised_name(m: &MediaItem) -> String {
+    format!("{:016x}-{}.mov", m.info.fingerprint, m.info.file_size)
 }
 /// The file is still the one that was imported: its size and its ends, whatever its date says. One that is not there cannot have changed.
 fn unchanged(m: &MediaItem) -> bool {
@@ -291,11 +294,16 @@ pub fn optimise(ex: &Arc<Exporter>, p: &Project, m: &MediaItem) -> Result<(Id, P
 /// Optimised media that is there, for the plans of playback (`pn_render::optimised`); what was made of a file that has changed since is none.
 /// Whether something came or went.
 pub fn look(p: &Project) -> bool {
+    // (whenever something begins to play: the folder is read once, not asked for each of thousands of recordings)
+    let dir = optimised_folder();
+    let there: std::collections::HashSet<std::ffi::OsString> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.file_name()).collect();
     let map: HashMap<u64, String> = p
         .media
         .values()
-        .filter(|m| m.info.fingerprint != 0 && m.info.video.first().is_some_and(|v| !v.alpha))
-        .map(|m| (m, optimised_file(m)))
+        .filter(|m| !there.is_empty() && m.info.fingerprint != 0 && m.info.video.first().is_some_and(|v| !v.alpha))
+        .map(|m| (m, optimised_name(m)))
+        .filter(|(_, n)| there.contains(std::ffi::OsStr::new(n)))
+        .map(|(m, n)| (m, dir.join(n)))
         .filter(|(m, f)| f.is_file() && probed(f).is_ok_and(|i| differs(&filed(m).info, &i).is_none()) && unchanged(m))
         .map(|(m, f)| (m.info.fingerprint, f.to_string_lossy().into_owned()))
         .collect();

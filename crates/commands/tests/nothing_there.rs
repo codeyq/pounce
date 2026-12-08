@@ -1290,10 +1290,19 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
     ("fx", "media", "of the loaders of a template: b_comp_template.rs"),
     ("transition", "media", "of the loaders of a template: b_comp_template.rs"),
     ("capture", "to", "a choice"),
+    ("capture", "clip", "a multicam clip, which has to be one: b_others_replay.rs what_cannot_be_done_is_said"),
+    ("capture", "before", "seconds before a moment"),
+    ("capture", "after", "seconds after it"),
+    ("model", "clip", "a clip that a provider makes more of: b_others_providers.rs what_is_not_there"),
+    ("model", "track", "where what was made goes, looked at before anything is: b_others_providers.rs what_is_not_there"),
+    ("model", "at", "where what was made goes, also after the end of the timeline: b_others_providers.rs pictures_films_and_sounds_from_words"),
+    ("model", "key", "the key of a provider, a secret of the person's: b_others_providers.rs"),
     ("capture", "at", "recording is off in a test until the person begins it: b_capture.rs"),
     ("capture", "source", "a camera that is not there: live_grading.rs `a_snapshot_is_the_live_grade`"),
     ("audio_record", "group", "a choke group of the sampler, a number: b_midi.rs"),
     ("device", "source", "a choice"),
+    ("capture", "id", "a plug-in of a capture card: b_probe_cards.rs a_plug_in_is_run_when_the_person_allowed_exactly_that_file"),
+    ("device", "id", "an output of a video card, or a plug-in for one: b_raw7_video_out.rs a_device_that_fails_takes_nothing_with_it"),
     ("photo", "from", "a photo of an album: photo_library.rs"),
     ("photo", "to", "a photo or a set, which has to be one; a folder: photo_choose.rs"),
     ("photo", "node", "a colour of a photo: photo_develop.rs"),
@@ -1600,6 +1609,8 @@ fn ages(home: &Home) -> PathBuf {
     std::fs::write(&f, Package { manifest, is_for: For::FaceAge, numbers, licence }.write().unwrap()).unwrap();
     f
 }
+#[path = "common/style_model.rs"]
+mod style_model;
 /// Every tool, effect, transition and generator has an example, and it works as it stands; what a test cannot run takes its arguments.
 #[test]
 fn every_example_works() {
@@ -1612,6 +1623,9 @@ fn every_example_works() {
         // (the age of faces is changed by a network that somebody gave: this library has one)
         if args["type"] == "face_age" {
             run(&s.app(), "model", json!({"op": "install", "path": ages(&_home)})).unwrap();
+        }
+        if args["type"] == "style_transfer" {
+            run(&s.app(), "model", json!({"op": "install", "path": style_model::file(_home.path())})).unwrap();
         }
         n += 1;
         let out = s.dir.join("shown");

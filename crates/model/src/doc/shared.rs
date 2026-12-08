@@ -165,6 +165,9 @@ impl Shared {
         claims::sweep(&dir);
         Ok(s)
     }
+    pub fn film(&self) -> &Path {
+        &self.film
+    }
     /// Says that all of it is still meant; what it had and somebody else has now, or nobody. Who was not heard of for a while (asleep) is there again.
     pub fn beat(&self) -> Vec<String> {
         let there = self.presence.lock().as_ref().is_some_and(Claim::beat);
@@ -200,6 +203,15 @@ impl Shared {
         let v: serde_json::Value = serde_json::from_str(&claims::text_of(&self.dir.join(SAVED))?).ok()?;
         let h = |k: &str| v[k].as_str().and_then(|x| u64::from_str_radix(x, 16).ok());
         Some((h("hash")?, h("was")))
+    }
+    /// Where the film that was at `was` is now: one of those who share it has renamed it and saved it since, so that the file that was read here is no more. It lies beside its old
+    /// name, and holds what they saved last.
+    pub(super) fn renamed(&self, was: &Path) -> Option<PathBuf> {
+        let last = self.last_save()?.0;
+        let is = |f: &PathBuf| f.extension().is_some_and(|x| x == "pounce") && std::fs::symlink_metadata(f).is_ok_and(|m| m.is_file()) && pn_base::bounded::read(f, pn_base::bounded::PROJECT).is_ok_and(|b| hash64(&b, 0) == last);
+        let mut all = std::fs::read_dir(was.parent()?).ok()?.flatten().map(|e| e.path()).filter(is);
+        // (a copy of it beside it: nobody knows which)
+        all.next().filter(|_| all.next().is_none())
     }
     /// `own`: a save of this version.
     fn say_saved(&self, hash: u64, was: Option<u64>, own: bool) -> std::io::Result<()> {
@@ -238,6 +250,10 @@ impl Shared {
     /// A save of those who share it wrote this: it has put its copy beside the film before (something else puts none there).
     fn of_ours(&self, hash: u64) -> bool {
         std::fs::symlink_metadata(copy_of(&self.dir, hash)).is_ok_and(|m| m.is_file())
+    }
+    /// The film with this hash is what one of those who share it saved, the last time or before.
+    fn of_those(&self, hash: u64) -> bool {
+        self.last_save().is_some_and(|l| l.0 == hash || l.1 == Some(hash)) || self.of_ours(hash)
     }
     /// Under the turn: a save that did not come to its end, or two that wrote at once (somebody took the turn away from a sleeper), are told by what the film
     /// holds.
@@ -714,6 +730,16 @@ impl Document {
                 let base = from.clone().map(Arc::new).or_else(|| h.saved.clone()).context("what is open is not what the film holds (an older state, repaired work): save it under another name, or open the film again")?;
                 (h.cur().clone(), base, self.revision())
             };
+            // (those who share it have saved it: it was made from what it was before, as what is open here was, also where something was saved, undone and saved again)
+            let known = from.is_none() && strange.is_none() && s.of_those(disk.seen().hash);
+            let cur = match known && !ways::comes_from(&base, &cur) {
+                true => {
+                    let mut c = (*cur).clone();
+                    c.knows(&base);
+                    Arc::new(c)
+                }
+                false => cur,
+            };
             let of = |c: &Conflict| held.iter().find(|h| holds(&cur, &theirs, h, c));
             let refused = std::cell::RefCell::new(None);
             let who = |c: &Conflict| match (decide(c), of(c)) {
@@ -728,16 +754,17 @@ impl Document {
             // nothing of numbers, from the newest state that it can have been made from)
             let base = match strange {
                 Some(l) if ways::comes_from(l, &theirs) => l.clone(),
-                None if ways::comes_from(&base, &theirs) => base,
+                None if known || ways::comes_from(&base, &theirs) => base,
                 _ => s.made_from(&cur, &theirs).unwrap_or(base),
             };
-            if !(ways::comes_from(&base, &cur) && ways::comes_from(&base, &theirs)) {
+            if !known && !(ways::comes_from(&base, &cur) && ways::comes_from(&base, &theirs)) {
                 let film = self.path().unwrap_or_default();
                 return Err(NoCommonState(format!("what is in {} now does not come from what it was: an older copy, or another project, was put in its place. Nothing was written. project(op=save, overwrite=true) puts what is open there (what is there is kept), project(op=save_as) writes another file, project(op=open) reads it again", film.display())).into());
             }
             // (who does not bring in the snapshots of others has removed none: the film has lost them, and what is open here has not)
             let there = (strange.is_some() || !s.keeps_named(disk.seen().hash)).then(|| Project { snapshots: named::lent(&theirs.snapshots, &base.snapshots), ..theirs.clone() });
-            let mut j = ways::join_as(&base, &cur, there.as_ref().unwrap_or(&theirs), &who, strange.is_some())?;
+            let there = there.as_ref().unwrap_or(&theirs);
+            let mut j = if known { ways::join_known(&base, &cur, there, &who, false)? } else { ways::join_as(&base, &cur, there, &who, strange.is_some())? };
             if let Some(e) = refused.into_inner() {
                 bail!(e)
             }
@@ -766,10 +793,8 @@ impl Document {
                 let mut draft = j.p;
                 (draft.path, draft.uuid) = (cur.path.clone(), cur.uuid.clone());
                 h.file.stamp_edit(&cur, &mut draft);
-                let first = draft.origins.end().max(cur.next_id);
-                if draft.next_id > first {
-                    draft.origins.settle(first, draft.next_id, h.giver)
-                }
+                // (what joining them gave a number: a track for what lay over something. Not all below the next one that is free: others give theirs among those)
+                draft.gave(cur.next_id, h.giver);
                 // (what the film holds, in the numbers that its things have here)
                 let mut film = ways::in_numbers_of(&draft, &theirs);
                 (film.next_id, film.origins) = (draft.next_id, draft.origins.clone());
@@ -777,7 +802,7 @@ impl Document {
                 let next = h.file.stamped(&Arc::new(draft));
                 // (a place of one's own in which numbers were given that are not one's own is none any more)
                 let place = h.lane.clone();
-                if next.next_id != cur.next_id && ways::numbers_of(&next).range(place).any(|n| cur.origins.of(*n).is_none_or(|o| o.0 != h.giver)) {
+                if ways::numbers_of(&next).range(place).any(|n| cur.origins.of(*n).is_none_or(|o| o.0 != h.giver)) {
                     h.lane = 0..0
                 }
                 let saved = if differs(&cur, &base) { theirs } else { next.clone() };

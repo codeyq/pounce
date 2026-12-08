@@ -4,11 +4,13 @@
 use super::changes::{self, Change, What};
 use super::hands;
 use super::plan::{self, Plan, To};
+use super::ways;
 use crate::desk;
 use crate::layout::PanelId;
 use crate::objects::*;
 use crate::params::Table;
 use crate::session::Page;
+use crate::verbs::range::Range;
 use pn_base::{Id, Time};
 use pn_commands::replay::{Fate, Step};
 use pn_model::{Grade, Project, ProjectRef, Window, WindowType};
@@ -41,13 +43,46 @@ pub enum Act {
     /// Words are typed there.
     Type(&'static str, String, Option<Change>),
     Set(Change),
+    /// A value of a photo that is no parameter of one thing: its slider, its switch, its button.
+    Develop(super::photos::Develop),
+    /// A side of the crop of a photo is dragged, until it is so (parts of the photo).
+    Crop(super::Side, [f64; 4]),
     /// A shape in the viewer is dragged to its place, or to its size.
     Drag(Change),
+    /// A mask is turned round: all but it changes then.
+    Invert(Change),
+    /// Something of a list that is no parameter: the end of its path, its name and that of what is chosen, and the call that the list makes.
+    Pick { at: &'static str, name: &'static str, item: String, tool: &'static str, call: Value },
     /// A clip is dragged to its place, or by its edge.
     Carry(Id),
     Edge(Id),
     /// By its edge, at the strip with its name: what comes later follows.
     Ripple(Id),
+    /// The cut at its edge: what one clip gets the other loses.
+    Roll(Id),
+    /// What it shows goes to and fro in it; it goes to and fro between the others.
+    Slip(Id),
+    Slide(Id),
+    /// Dragged into the upper part of the track: the others make room.
+    Insert(Id),
+    /// Something of the pool or of another list of the browser is dragged to where this clip is then; true: the others make room.
+    Drop(Obj, Id, bool),
+    /// Attributes of what is on the clipboard are pasted onto what is chosen: which (none: those that are ticked anyway).
+    Onto(Vec<String>),
+    /// Other things are clicked with ⌘.
+    Also(Vec<Obj>),
+    /// The same is done to so many more: that is shown at once.
+    Others(usize),
+    /// A tab of the browser.
+    Browse(&'static str),
+    /// Something of the browser is double-clicked: its tab, its address.
+    Take(&'static str, String),
+    /// The playhead of a source.
+    Source(Time),
+    /// A stretch of time on tracks is drawn.
+    Range(Range),
+    /// A call, to see what it comes to: no hand does it.
+    Call(&'static str, Value),
     /// A place in the picture is pressed (0..1 of it).
     Spot([f32; 2]),
     /// A brush goes along there.
@@ -72,6 +107,24 @@ pub struct Scene {
     pub photo: &'static str,
     /// The button whose menu is open.
     pub menu: Option<&'static str>,
+    /// The tab of the browser; None: the one that is open.
+    pub browser: Option<&'static str>,
+    /// Where the source that is in the viewer is.
+    pub source: Option<Time>,
+    /// The stretch of time that is chosen.
+    pub range: Option<Range>,
+    /// A photo is cropped by hand.
+    pub crop: bool,
+    /// Width and height are set each by itself.
+    pub unlocked: bool,
+    /// The sides of a soft mask are set each by itself.
+    pub sides: bool,
+    /// The curve of brightness that is edited.
+    pub curve: &'static str,
+    /// The colour of the mixer of the Photo page that is lit; empty: whichever.
+    pub colour: &'static str,
+    /// The wheel of the Photo page that is seen; empty: whichever.
+    pub wheel: &'static str,
 }
 #[derive(Clone, Debug)]
 pub struct Move {
@@ -90,6 +143,19 @@ pub struct Move {
     pub states: Option<(ProjectRef, ProjectRef)>,
     /// With it the step is done.
     pub last: bool,
+    /// It is only tried out, all of it or nothing (`ways`).
+    pub tries: bool,
+    /// The playhead there and this command come to the same.
+    pub or: Option<(Time, &'static str)>,
+    /// What a hand comes to, where that looks the same as what the agent left and is something else (captions that have a value, or their track).
+    pub by_hand: Option<ProjectRef>,
+}
+impl Move {
+    /// Before it, and what a hand comes to.
+    pub fn goal(&self) -> Option<(ProjectRef, ProjectRef)> {
+        let (before, after) = self.states.clone()?;
+        Some((before, self.by_hand.clone().unwrap_or(after)))
+    }
 }
 
 // ------------------------------------------------------------------ the table
@@ -236,6 +302,10 @@ fn take_back(p: &mut Project, before: &Project, c: &Change) -> Option<()> {
                 (id, _) => x.params.reset(id),
             }
         }
+        (Obj::Window(owner, n, w), What::Value(_)) if c.inverts() => {
+            let old = window_of(before, &c.obj).is_some_and(|o| o.invert);
+            grade_mut(p, *owner)?.nodes.iter_mut().find(|x| x.id == *n)?.windows.iter_mut().find(|x| x.id == *w)?.invert = old
+        }
         (Obj::Window(owner, n, w), What::Value(id)) => {
             let old = window_of(before, &c.obj).cloned();
             let x = grade_mut(p, *owner)?.nodes.iter_mut().find(|x| x.id == *n)?.windows.iter_mut().find(|x| x.id == *w)?;
@@ -256,6 +326,24 @@ fn take_back(p: &mut Project, before: &Project, c: &Change) -> Option<()> {
             if sid == *owner { p.seq_mut(sid).ok()?.grade = g } else { p.clip_mut(sid, *owner).ok()?.grade = g }
             p.next_id = before.next_id
         }
+        (Obj::Fx(owner, f), What::Value(id)) => {
+            let old = find_fx(before.active()?, *f)?.params.clone();
+            let of = |l: &mut Vec<pn_model::Effect>| {
+                let e = l.iter_mut().find(|e| e.id == *f)?;
+                match old.find(id) {
+                    Some(_) => e.params.take(id, &old),
+                    None => e.params.reset(id),
+                }
+                Some(())
+            };
+            let x = p.clip_mut(sid, *owner).ok()?;
+            of(&mut x.fx).or_else(|| of(&mut x.afx))?
+        }
+        (Obj::Clip(i), What::Value(id)) if c.table == Table::Own && matches!(id.as_str(), "fade_in" | "fade_out") => {
+            let old = before.active()?.clip(*i)?.clone();
+            let x = p.clip_mut(sid, *i).ok()?;
+            if id == "fade_in" { x.fade_in = old.fade_in } else { x.fade_out = old.fade_out }
+        }
         (Obj::Clip(i), What::Value(id)) => {
             let old = before.active()?.clip(*i).map(|c| (**c).clone());
             let x = p.clip_mut(sid, *i).ok()?;
@@ -273,6 +361,14 @@ fn take_back(p: &mut Project, before: &Project, c: &Change) -> Option<()> {
             match from {
                 Some(f) if f.find(id).is_some() => to.take(id, f),
                 _ => to.reset(id),
+            }
+        }
+        (Obj::Track(i), What::Value(id)) if c.table == Table::Main && !c.sound => {
+            let old = before.active()?.track(*i)?.style.clone();
+            let x = &mut p.track_mut(sid, *i).ok()?.style;
+            match old.find(id) {
+                Some(_) => x.take(id, &old),
+                None => x.reset(id),
             }
         }
         _ => return None,
@@ -308,8 +404,8 @@ pub type Hand<'a> = &'a mut dyn FnMut(&Move) -> Tried;
 /// These commands can be tried out: they ask nothing, open nothing, find nothing and leave the clipboard alone.
 pub fn can_be_tried(id: &str) -> bool {
     const ALL: [&str; 8] = ["cut.", "gap.", "channels.", "crop.r", "flag.", "node.add", "object.nudge", "object.remove"];
-    const ONE: [&str; 20] = [
-        "trim.head", "trim.tail", "object.duplicate", "object.enable", "clip.reverse", "clip.freeze", "clip.link", "clip.swap", "clip.swapPrevious", "clip.flipH", "clip.flipV", "node.extract", "node.swap", "window.circle",
+    const ONE: [&str; 21] = [
+        "clip.decompose", "trim.head", "trim.tail", "object.duplicate", "object.enable", "clip.reverse", "clip.freeze", "clip.link", "clip.swap", "clip.swapPrevious", "clip.flipH", "clip.flipV", "node.extract", "node.swap", "window.circle",
         "window.rectangle", "window.polygon", "window.curve", "window.gradient", "window.convert", "track.add",
     ];
     ALL.iter().any(|p| id.starts_with(p)) || ONE.contains(&id)
@@ -342,8 +438,16 @@ fn plain_grade(g: &Arc<Grade>) -> Arc<Grade> {
 }
 /// A timeline without the numbers of its parts.
 fn plain(q: &pn_model::Sequence) -> pn_model::Sequence {
+    // (a grade that does nothing is none)
+    static NOTHING: OnceLock<Arc<Grade>> = OnceLock::new();
+    let nothing = NOTHING.get_or_init(|| plain_grade(&Arc::new(pn_model::edit::default_grade(&mut Project::default()))));
     let mut q = q.clone();
     let mut links: std::collections::HashMap<Id, Id> = [(0, 0)].into();
+    // (one that links nothing is none)
+    let mut of: std::collections::HashMap<Id, usize> = Default::default();
+    q.tracks().flat_map(|t| &t.clips).for_each(|c| *of.entry(c.link).or_default() += 1);
+    links.extend(of.into_iter().filter(|x| x.1 == 1).map(|x| (x.0, 0)));
+    let mut made: Id = 0;
     for t in q.video.iter_mut().chain(&mut q.audio).chain(&mut q.subs) {
         let mut x = (**t).clone();
         x.clips = x
@@ -351,15 +455,31 @@ fn plain(q: &pn_model::Sequence) -> pn_model::Sequence {
             .iter()
             .map(|c| {
                 let mut c = (**c).clone();
-                let n = links.len() as Id;
-                c.link = *links.entry(c.link).or_insert(n);
+                c.link = *links.entry(c.link).or_insert_with(|| {
+                    made += 1;
+                    made
+                });
                 (c.id, c.off_with) = (0, 0);
                 c.fx.iter_mut().chain(&mut c.afx).for_each(|f| f.id = 0);
-                c.grade = c.grade.as_ref().map(plain_grade);
+                c.grade = c.grade.as_ref().map(plain_grade).filter(|g| **g != **nothing);
+                // (what a track gives all of its captions they have)
+                if t.kind == pn_model::TrackKind::Subtitle {
+                    let mut p = t.style.clone();
+                    p.merge(&c.gen_params);
+                    c.gen_params = p
+                }
+                // (words are called by what they say, and what is made by what it is)
+                if c.kind != pn_model::ClipKind::Media || t.kind == pn_model::TrackKind::Subtitle {
+                    c.name = String::new()
+                }
                 Arc::new(c)
             })
             .collect();
         x.afx.iter_mut().for_each(|f| f.id = 0);
+        if t.kind == pn_model::TrackKind::Subtitle && !x.clips.is_empty() {
+            x.style = Default::default()
+        }
+        x.id = 0;
         *t = Arc::new(x)
     }
     q.markers.iter_mut().for_each(|m| m.id = 0);
@@ -367,12 +487,34 @@ fn plain(q: &pn_model::Sequence) -> pn_model::Sequence {
     q.grade = q.grade.as_ref().map(plain_grade);
     q
 }
-/// Two projects that look and sound the same: whatever numbers their parts have, what nodes and masks are called, and who it was (an agent's work is marked as such).
+/// The grade of a clip that does something.
+pub(super) fn graded(p: &Project, clip: Id) -> Option<Arc<Grade>> {
+    let q = plain(p.active()?);
+    let at = p.active()?.find(clip).map(|(t, i, _)| (t.id, i))?;
+    let n = p.active()?.tracks().position(|t| t.id == at.0)?;
+    q.tracks().nth(n)?.clips.get(at.1)?.grade.clone()
+}
+/// Two projects that look and sound the same: whatever numbers their parts have, what nodes, masks and words are called, which part of a source is marked, and who it was (an agent's work
+/// is marked as such).
 pub fn alike(a: &Project, b: &Project) -> bool {
+    // (timelines that nobody touched are the same)
+    let (mut a, mut b) = (a.clone(), b.clone());
+    let same: Vec<Id> = a.sequences.iter().filter(|(i, q)| b.sequences.get(i).is_some_and(|x| Arc::ptr_eq(q, x))).map(|(i, _)| *i).collect();
+    for i in same {
+        a.sequences.remove(&i);
+        b.sequences.remove(&i);
+    }
+    let (a, b) = (&a, &b);
     let strip = |p: &Project| {
         let mut p = pn_model::by_ai::without(p);
         p.next_id = 0;
         p.sequences.values_mut().for_each(|q| *q = Arc::new(plain(q)));
+        let marked: Vec<Id> = p.media.iter().filter(|(_, m)| m.mark_in.is_some() || m.mark_out.is_some()).map(|(i, _)| *i).collect();
+        for i in marked {
+            if let Some(m) = p.media.get(&i).cloned() {
+                p.media.insert(i, Arc::new(pn_model::MediaItem { mark_in: None, mark_out: None, ..(*m).clone() }));
+            }
+        }
         p
     };
     strip(a) == strip(b)
@@ -411,34 +553,82 @@ fn only_adds(step: &Step, l: &[Change], before: &Project) -> bool {
     hands::adds(&step.tool, &step.op) && about.len() <= 1 && !l.iter().any(|c| matches!(c.what, What::Removed | What::Moved))
 }
 // ------------------------------------------------------------------ making it
-struct Maker<'a> {
-    out: Vec<Move>,
-    now: Scene,
-    step: usize,
-    before: &'a ProjectRef,
-    after: &'a ProjectRef,
+pub(super) struct Maker<'a> {
+    pub out: Vec<Move>,
+    pub now: Scene,
+    pub step: usize,
+    pub before: &'a ProjectRef,
+    pub after: &'a ProjectRef,
+    /// It is the first of several like it.
+    pub part: bool,
 }
 impl Maker<'_> {
-    /// Something that is done, and comes to this.
-    fn comes_to(&mut self, act: Act, to: Vec<To>, then: ProjectRef) {
-        let p = self.stands();
-        self.out.push(Move { step: self.step, act, leads: false, told: false, rough: false, to, scene: self.now.clone(), states: Some((p, then)), last: false })
+    /// Something that is tried out from this state, towards what the agent left.
+    pub fn trial(&self, act: Act, from: ProjectRef) -> Move {
+        Move { step: self.step, act, leads: false, told: false, rough: false, to: vec![], scene: self.now.clone(), states: Some((from, self.after.clone())), last: false, tries: true, or: None, by_hand: None }
     }
-    fn stands(&self) -> ProjectRef {
+    /// These and no others are chosen: the first is clicked, the others with ⌘.
+    /// Where something is clicked.
+    pub fn click_at(&self, o: &Obj) -> To {
+        let q = self.stands().active().cloned();
+        match o {
+            Obj::Transition(i, e) => q.as_ref().and_then(|q| q.find(*i).map(|(t, _, c)| To::OnTrack(if *e == Edge::Head { c.start } else { c.end() }, t.id))).unwrap_or_else(|| To::Addr(o.addr(None))),
+            o => To::Addr(changes::object(q.as_deref(), o)),
+        }
+    }
+    pub fn choose_all(&mut self, v: &[Obj]) {
+        self.now.range = None;
+        let Some(first) = v.first() else {
+            self.now.select = vec![];
+            return;
+        };
+        if self.now.select != v {
+            self.now.panel = Some(if matches!(self.now.page, Page::Color | Page::Photo) { PanelId::Shots } else { PanelId::Timeline });
+            if self.now.select.first() != Some(first) || self.now.select.len() > 1 {
+                self.now.select = vec![];
+                let at = self.click_at(first);
+                self.lead(Act::Choose(first.clone()), vec![at]);
+                self.now.select = vec![first.clone()]
+            }
+            if v.len() > 1 {
+                let at = self.click_at(&v[1]);
+                self.lead(Act::Also(v[1..].to_vec()), vec![at])
+            }
+        }
+        self.now.select = v.to_vec()
+    }
+    pub fn playhead(&mut self, t: Time) {
+        self.now.panel = Some(PanelId::Timeline);
+        self.lead(Act::Playhead(t), vec![To::Time(t)]);
+        self.now.at = Some(t)
+    }
+    pub fn browse(&mut self, tab: &'static str) {
+        if self.now.browser != Some(tab) {
+            self.now.panel = Some(PanelId::Browser);
+            self.lead(Act::Browse(tab), vec![To::Path(format!("browser/tabs/{tab}")), To::Path("browser/tabs/more".into())]);
+            self.now.browser = Some(tab)
+        }
+    }
+    /// Something that is done, and comes to this.
+    pub fn comes_to(&mut self, act: Act, to: Vec<To>, then: ProjectRef) {
+        let p = self.stands();
+        self.out.push(Move { step: self.step, act, leads: false, told: false, rough: false, to, scene: self.now.clone(), states: Some((p, then)), last: false, tries: false, or: None, by_hand: None })
+    }
+    pub fn stands(&self) -> ProjectRef {
         self.out.last().filter(|m| m.step == self.step).and_then(|m| m.states.as_ref()).map_or(self.before, |s| &s.1).clone()
     }
     /// Something that only leads somewhere.
-    fn lead(&mut self, act: Act, to: Vec<To>) {
+    pub fn lead(&mut self, act: Act, to: Vec<To>) {
         let p = self.stands();
-        self.out.push(Move { step: self.step, act, leads: true, told: false, rough: false, to, scene: self.now.clone(), states: Some((p.clone(), p)), last: false })
+        self.out.push(Move { step: self.step, act, leads: true, told: false, rough: false, to, scene: self.now.clone(), states: Some((p.clone(), p)), last: false, tries: false, or: None, by_hand: None })
     }
     /// Something that is done: afterwards all is there but `left`.
     fn done(&mut self, act: Act, to: Vec<To>, left: &[Change]) {
         let p = self.stands();
         let then = without(self.before, self.after, left).unwrap_or_else(|| self.after.clone());
-        self.out.push(Move { step: self.step, act, leads: false, told: false, rough: false, to, scene: self.now.clone(), states: Some((p, then)), last: false })
+        self.out.push(Move { step: self.step, act, leads: false, told: false, rough: false, to, scene: self.now.clone(), states: Some((p, then)), last: false, tries: false, or: None, by_hand: None })
     }
-    fn page(&mut self, page: Page) {
+    pub fn page(&mut self, page: Page) {
         if self.now.page != page {
             self.now.panel = None;
             self.lead(Act::Page(page), vec![To::Command(PAGES[page as usize])]);
@@ -446,9 +636,15 @@ impl Maker<'_> {
         }
     }
     /// The clip, the node and what else is worked on.
-    fn choose(&mut self, want: &[Obj]) {
+    pub fn choose(&mut self, want: &[Obj]) {
         let q = self.before.active().cloned();
-        for o in want.iter().filter(|o| matches!(o, Obj::Clip(_) | Obj::Node(..) | Obj::Track(_))) {
+        for o in want.iter().filter(|o| matches!(o, Obj::Clip(_) | Obj::Node(..) | Obj::Track(_) | Obj::Transition(..))) {
+            // (one that was made a moment ago is chosen)
+            if let Obj::Transition(i, e) = o
+                && !q.as_ref().and_then(|q| q.clip(*i)).is_some_and(|c| if *e == Edge::Head { c.head.is_some() } else { c.tail.is_some() })
+            {
+                continue;
+            }
             // (what is chosen of a node is in the node)
             let inside = |x: &Obj| matches!((x, o), (Obj::Window(a, b, _), Obj::Node(c, d)) if (a, b) == (c, d)) || matches!((x, o), (Obj::Node(a, _) | Obj::Window(a, ..) | Obj::Fx(a, _), Obj::Clip(c)) if a == c);
             if self.now.select.iter().any(|x| x == o || inside(x)) || !plan::there(self.before, o) {
@@ -468,10 +664,16 @@ impl Maker<'_> {
             });
             if !alone {
                 let chip = match o {
+                    Obj::Transition(i, e) => q.as_ref().and_then(|q| q.find(*i).map(|(t, _, c)| To::OnTrack(if *e == Edge::Head { c.start } else { c.end() }, t.id))),
                     Obj::Node(_, n) if self.now.page == Page::Photo => Some(To::Path(format!("parts/part.{n}"))),
                     _ => None,
                 };
-                self.lead(Act::Choose(o.clone()), vec![chip.unwrap_or_else(|| To::Addr(changes::object(q.as_deref(), o)))])
+                let mut at = vec![chip.unwrap_or_else(|| To::Addr(changes::object(q.as_deref(), o)))];
+                // (masks of a photo for which there is no room are in a menu behind the others)
+                if matches!((o, self.now.page), (Obj::Node(..), Page::Photo)) {
+                    at.push(To::Path("parts/part.more".into()))
+                }
+                self.lead(Act::Choose(o.clone()), at)
             }
             match o {
                 Obj::Node(..) => self.now.select.push(o.clone()),
@@ -487,25 +689,159 @@ impl Maker<'_> {
             return;
         }
         self.now.panel = Some(PanelId::Inspector);
-        self.lead(Act::Tab(n), vec![To::Path(format!("{}/tabs/{}", if left { "inspector" } else { "secondary" }, desk::tab_key(n)))]);
+        // (one for which there is no room is in a menu behind the others)
+        let bay = if left { "inspector" } else { "secondary" };
+        self.lead(Act::Tab(n), vec![To::Path(format!("{bay}/tabs/{}", desk::tab_key(n))), To::Path(format!("{bay}/tabs/more"))]);
         if left { self.now.tabs.0 = n } else { self.now.tabs.1 = n }
     }
-    fn photo_tab(&mut self, t: Option<&'static str>) {
+    pub fn photo_tab(&mut self, t: Option<&'static str>) {
         if let Some(t) = t.filter(|t| self.now.page == Page::Photo && self.now.photo != *t) {
             self.now.panel = Some(PanelId::Inspector);
             self.lead(Act::PhotoTab(t), vec![To::Path(format!("photo.tabs/{t}"))]);
             self.now.photo = t
         }
     }
-    fn set(&mut self, c: &Change, left: &[Change]) {
+    /// What leads to the control of a value.
+    pub fn leads_to(&mut self, c: &Change) {
         let q = self.after.active().cloned();
         let (page, panel) = plan::home(c, q.as_deref());
         self.page(page);
+        if matches!(c.obj, Obj::Timeline(_)) && !self.now.select.contains(&c.obj) {
+            self.now.panel = None;
+            self.lead(Act::Press(Some("timeline.settings")), vec![To::Command("timeline.settings")])
+        }
+        // (one of several masks is clicked)
+        if let (Obj::Window(k, n, _), Page::Color) = (&c.obj, page)
+            && !self.now.select.contains(&c.obj)
+            && grade_of(&self.stands(), *k).and_then(|g| g.node(*n)).is_some_and(|x| x.windows.len() > 1)
+        {
+            self.choose(&[Obj::Clip(*k), Obj::Node(*k, *n)]);
+            let _ = self.shape(&c.obj);
+        }
         self.choose(&plan::shown_by(&c.obj));
         self.tab(tab_of(c));
         self.photo_tab(photo_tab(c));
-        self.now.panel = Some(panel);
+        self.unlock(c);
+        self.take_apart(c);
+        // (which of the four curves)
+        if let What::Value(id) = &c.what
+            && let Some(k) = id.strip_prefix("curves.").and_then(|k| ["channels/y", "channels/r", "channels/g", "channels/b"].into_iter().find(|x| x.strip_prefix("channels/") == Some(k)))
+            && self.now.curve != k
+        {
+            self.now.panel = Some(PanelId::Inspector);
+            self.lead(Act::At(k), vec![To::Path(k.into())]);
+            self.now.curve = k
+        }
+        self.now.panel = Some(panel)
+    }
+    /// Width and height that are locked together, and become two: the lock is opened.
+    fn unlock(&mut self, c: &Change) {
+        let of = |p: &Project| changes::value(p, c, Time::ZERO);
+        let (Obj::Clip(_), Table::Main, What::Value(id), Some(a), Some(b)) = (&c.obj, c.table, &c.what, of(&self.stands()), of(self.after)) else { return };
+        if id == "zoom" && !self.now.unlocked && (b[0] * a[1] - b[1] * a[0]).abs() > 1e-4 {
+            self.now.panel = Some(PanelId::Inspector);
+            self.lead(Act::At("zoom/ratio"), vec![To::Path("zoom/ratio".into())]);
+            self.now.unlocked = true
+        }
+    }
+    /// The sides of a mask that are soft together, and become soft each by itself: they are taken apart.
+    fn take_apart(&mut self, c: &Change) {
+        let What::Value(id) = &c.what else { return };
+        let ("softness", Some(_)) = changes::part_of(id) else { return };
+        let now = changes::value(&self.stands(), &Change { what: What::Value("softness".into()), ..c.clone() }, Time::ZERO);
+        // (where they differ each has its row anyway)
+        if !self.now.sides && now.is_some_and(|v| v.iter().all(|x| (x - v[0]).abs() < 1e-4)) {
+            const AT: &str = "windows/params/desk.link_soft";
+            self.now.panel = Some(PanelId::Inspector);
+            self.lead(Act::At(AT), vec![To::Path(AT.into())]);
+            self.now.sides = true
+        }
+    }
+    fn set(&mut self, c: &Change, left: &[Change]) {
+        let q = self.after.active().cloned();
+        let mut own = by_rows(&self.stands(), self.after, c);
+        let last = own.pop().unwrap_or_else(|| c.clone());
+        // (numbers in rows of their own: one after the other)
+        for x in own {
+            let Some(then) = with_part(&self.stands(), self.after, &x) else { continue };
+            self.leads_to(&x);
+            let at = vec![To::Addr(x.addr(q.as_deref()))];
+            self.comes_to(Act::Set(x), at, then)
+        }
+        let c = &last;
+        self.leads_to(c);
+        if c.inverts() {
+            let at = self.inverter(&c.obj);
+            return self.done(Act::Invert(c.clone()), at, left);
+        }
         self.done(Act::Set(c.clone()), vec![To::Addr(c.addr(q.as_deref())), To::Addr(changes::object(q.as_deref(), &c.obj))], left)
+    }
+}
+/// Values of which every number has a row of its own.
+const ROWS: [&str; 5] = ["softness", "matte_clean", "matte_clip", "qual_clean", "qual_clip"];
+/// A value as it is set: each number of it that changes, where each has its own row; else as it is.
+pub(super) fn by_rows(p: &Project, after: &Project, c: &Change) -> Vec<Change> {
+    let one = || {
+        let (Obj::Window(..) | Obj::Node(..), What::Value(id)) = (&c.obj, &c.what) else { return None };
+        let params = |p: &Project| match &c.obj {
+            Obj::Node(owner, n) => grade_of(p, *owner)?.node(*n).map(|n| n.params.clone()),
+            o => window_of(p, o).map(|w| w.params.clone()),
+        };
+        // (what moves is set where it is at that moment)
+        if !ROWS.contains(&id.as_str()) || params(p)?.animated(id) || params(after)?.animated(id) {
+            return None;
+        }
+        let (a, b) = (changes::value(p, c, Time::ZERO)?, changes::value(after, c, Time::ZERO)?);
+        let all = |v: &[f32; 4]| v.iter().all(|x| (x - v[0]).abs() < 1e-4);
+        // (sides that are soft together have one row)
+        if id == "softness" && all(&a) && all(&b) {
+            return None;
+        }
+        let v: Vec<Change> = (0..4).filter(|k| (a[*k] - b[*k]).abs() > 1e-5).map(|k| Change { what: What::Value(format!("{id}[{k}]")), ..c.clone() }).collect();
+        (!v.is_empty()).then_some(v)
+    };
+    one().unwrap_or_else(|| vec![c.clone()])
+}
+/// A state with one number of a value as it is in another.
+fn with_part(p: &ProjectRef, after: &ProjectRef, c: &Change) -> Option<ProjectRef> {
+    let What::Value(id) = &c.what else { return None };
+    let (id, Some(k)) = changes::part_of(id) else { return None };
+    let whole = Change { what: What::Value(id.into()), ..c.clone() };
+    let mut v = changes::value(p, &whole, Time::ZERO)?;
+    v[k] = changes::value(after, &whole, Time::ZERO)?[k];
+    let mut q = (**p).clone();
+    match &c.obj {
+        Obj::Node(owner, n) => {
+            let x = grade_mut(&mut q, *owner)?.nodes.iter_mut().find(|x| x.id == *n)?;
+            let of = x.schema();
+            x.params.set(of, id, v, None).ok()?
+        }
+        Obj::Window(owner, n, w) => grade_mut(&mut q, *owner)?.nodes.iter_mut().find(|x| x.id == *n)?.windows.iter_mut().find(|x| x.id == *w)?.params.set(pn_model::schemas::window(), id, v, None).ok()?,
+        _ => return None,
+    };
+    Some(Arc::new(q))
+}
+impl Maker<'_> {
+    /// The button that turns a mask round: in its line of the list of masks; of a photo below its name.
+    pub fn inverter(&self, o: &Obj) -> Vec<To> {
+        if self.now.page == Page::Photo {
+            return vec![To::Path("parts/part.invert".into())];
+        }
+        let Obj::Window(owner, n, w) = o else { return vec![] };
+        let at = [self.stands(), self.after.clone()].iter().find_map(|p| grade_of(p, *owner)?.nodes.iter().find(|x| x.id == *n)?.windows.iter().position(|x| x.id == *w)).unwrap_or(0);
+        vec![To::Path(format!("windows/list/rows/{at}/{at}/desk.invert"))]
+    }
+    /// The shape that is meant, in the list of the tab Windows.
+    pub fn shape(&mut self, o: &Obj) -> Option<()> {
+        let Obj::Window(a, b, id) = o else { return None };
+        if !self.now.select.contains(o) {
+            self.tab(desk::tab_named("windows"));
+            self.now.panel = Some(PanelId::Inspector);
+            let at = grade_of(&self.stands(), *a)?.nodes.iter().find(|x| x.id == *b)?.windows.iter().position(|w| w.id == *id)?;
+            self.lead(Act::Choose(o.clone()), vec![To::Path(format!("windows/list/rows/{at}/row.{at}")), To::Addr(o.addr(None))]);
+            self.now.select = vec![Obj::Clip(*a), o.clone()]
+        }
+        Some(())
     }
 }
 pub const PHOTO_TABS: [&str; 6] = ["photo.light", "photo.colour", "photo.detail", "photo.frame", "photo.repair", "photo.info"];
@@ -530,13 +866,13 @@ fn tab_of(c: &Change) -> Option<usize> {
         (Obj::Node(..), What::Value(id)) => match id.strip_prefix("curves.") {
             Some("y" | "r" | "g" | "b") => desk::tab_named("curves"),
             Some(_) => desk::tab_named("hue"),
-            None => desk::tab_for(id),
+            None => desk::tab_for(changes::part_of(id).0),
         },
         _ => None,
     }
 }
 /// So many values are set one after the other; the rest comes with the last.
-const VALUES: usize = 5;
+const VALUES: usize = 24;
 /// What the values of something new are, each as a change: they are set one after the other as well.
 fn of_new(p: &Project, l: &[Change]) -> Vec<Change> {
     let mut v = vec![];
@@ -548,7 +884,10 @@ fn of_new(p: &Project, l: &[Change]) -> Vec<Change> {
             }
             let order = ["points", "center", "size", "rotation", "softness", "opacity"];
             ids.sort_by_key(|id| order.iter().position(|o| o == id).unwrap_or(9));
-            v.extend(ids.into_iter().map(|id| Change { obj: c.obj.clone(), table: Table::Main, what: What::Value(id), sound: false }))
+            v.extend(ids.into_iter().map(|id| Change { obj: c.obj.clone(), table: Table::Main, what: What::Value(id), sound: false }));
+            if w.invert {
+                v.push(Change { obj: c.obj.clone(), table: Table::Own, what: What::Value(changes::INVERT.into()), sound: false })
+            }
         }
         if let (Obj::Clip(i), Some(q)) = (&c.obj, p.active())
             && let Some(k) = q.clip(*i).filter(|k| k.kind == pn_model::ClipKind::Title)
@@ -569,7 +908,7 @@ fn point(v: &Value) -> Option<[f32; 2]> {
         _ => Some([p[0].as_f64()? as f32, p.get(1)?.as_f64()? as f32]),
     }
 }
-fn points(v: &Value) -> Vec<[f32; 2]> {
+pub(super) fn points(v: &Value) -> Vec<[f32; 2]> {
     v.as_array().into_iter().flatten().filter_map(|p| point(p).or_else(|| point(&p["p"]))).collect()
 }
 /// What is meant: the clip, and the node of its grade.
@@ -624,6 +963,7 @@ fn follow(m: &mut Maker, step: &Step, plan: &Plan, row: &Row) -> Option<()> {
         takes[i] = std::mem::take(&mut free)
             .into_iter()
             .filter(|c| match (&c.what, said) {
+                _ if c.inverts() => true,
                 (What::Value(id), Some(v)) => v.contains_key(id.as_str()),
                 _ => !new(c),
             })
@@ -674,20 +1014,14 @@ fn follow(m: &mut Maker, step: &Step, plan: &Plan, row: &Row) -> Option<()> {
                     _ => return None,
                 };
                 let (a, b) = node?;
-                let o = Obj::Window(a, b, id);
-                if !m.now.select.contains(&o) {
-                    m.tab(desk::tab_named("windows"));
-                    m.now.panel = Some(PanelId::Inspector);
-                    let at = grade_of(m.before, a).and_then(|g| g.nodes.iter().find(|x| x.id == b)).and_then(|x| x.windows.iter().position(|w| w.id == id))?;
-                    m.lead(Act::Choose(o.clone()), vec![To::Path(format!("windows/list/rows/{at}/row.{at}")), To::Addr(o.addr(None))]);
-                    m.now.select = vec![Obj::Clip(a), o]
-                }
+                m.shape(&Obj::Window(a, b, id))?
             }
             Tok::Tab(n) => m.tab(Some(*n)),
             Tok::PhotoTab(t) => m.photo_tab(Some(t)),
             Tok::Look => {
                 let lut = l.iter().find_map(|c| match &c.obj {
-                    Obj::Node(a, b) => grade_of(m.after, *a)?.nodes.iter().find(|x| x.id == *b).map(|x| x.lut.clone()).filter(|x| !x.is_empty()),
+                    // (of the node, or of the clip)
+                    Obj::Node(a, b) => grade_of(m.after, *a)?.nodes.iter().find(|x| x.id == *b).map(|x| x.lut.clone()).filter(|x| !x.is_empty()).or_else(|| Some(grade_of(m.after, *a)?.pipeline.look.clone()).filter(|x| !x.is_empty())),
                     _ => None,
                 })?;
                 m.now.panel = Some(PanelId::Inspector);
@@ -702,10 +1036,9 @@ fn follow(m: &mut Maker, step: &Step, plan: &Plan, row: &Row) -> Option<()> {
                 }
             }
             Tok::Key => {
-                let c = l.iter().find(|c| matches!(c.what, What::Value(_)))?;
-                let What::Value(id) = &c.what else { return None };
+                let c = l.iter().find(|c| matches!((&c.obj, &c.what), (Obj::Clip(_), What::Value(_))))?;
                 m.now.panel = Some(PanelId::Inspector);
-                one(m, Act::Key(c.clone()), vec![To::Path(format!("{id}/key"))])
+                one(m, Act::Key(c.clone()), vec![To::Diamond(c.addr(q.as_deref()))])
             }
             Tok::Open(b) => {
                 m.now.panel = None;
@@ -776,7 +1109,8 @@ fn follow(m: &mut Maker, step: &Step, plan: &Plan, row: &Row) -> Option<()> {
                     // (a shape that is a circle or a box is dragged as a whole)
                     if window_of(m.after, &c.obj).is_some_and(|w| matches!(w.kind, WindowType::Circle | WindowType::Linear)) {
                         pic(m);
-                        m.done(Act::Drag(c.clone()), vec![To::Addr(c.obj.addr(None))], &l)
+                        m.done(Act::Drag(c.clone()), vec![To::Addr(c.obj.addr(None))], &l);
+                        by_sides(m, c)
                     } else {
                         m.set(c, &l)
                     }
@@ -795,6 +1129,29 @@ fn follow(m: &mut Maker, step: &Step, plan: &Plan, row: &Row) -> Option<()> {
         }
     }
     m.out.iter().any(|x| x.step == m.step).then_some(())
+}
+/// A size that gets wider or narrower by more than it gets higher or lower is dragged twice: by its right side, then by its lower one.
+fn by_sides(m: &mut Maker, c: &Change) {
+    let Some(i) = m.out.len().checked_sub(1) else { return };
+    let mid = || {
+        let (p, then) = m.out[i].states.clone().filter(|_| named(c, "size"))?;
+        let (Obj::Window(owner, n, w), a, b) = (&c.obj, changes::value(&p, c, Time::ZERO)?, changes::value(&then, c, Time::ZERO)?) else { return None };
+        let (x, y) = (b[0] / a[0].max(1e-4), b[1] / a[1].max(1e-4));
+        if (x - 1.0).abs() < 1e-3 || (y - 1.0).abs() < 1e-3 || (x / y.max(1e-4) - 1.0).abs() < 0.02 || window_of(&then, &c.obj)?.params.animated("size") {
+            return None;
+        }
+        let mut q = (*then).clone();
+        let k = grade_mut(&mut q, *owner)?.nodes.iter_mut().find(|x| x.id == *n)?.windows.iter_mut().find(|x| x.id == *w)?;
+        k.params.set(pn_model::schemas::window(), "size", [b[0], a[1], 0.0, 0.0], None).ok()?;
+        Some((p, Arc::new(q)))
+    };
+    if let Some((p, q)) = mid() {
+        let first = Move { states: Some((p, q.clone())), ..m.out[i].clone() };
+        if let Some(s) = &mut m.out[i].states {
+            s.0 = q
+        }
+        m.out.insert(i, first)
+    }
 }
 /// What was made is what is chosen then.
 fn chosen(m: &mut Maker, l: &[Change]) {
@@ -821,17 +1178,37 @@ fn outline(w: &Window) -> Vec<[f32; 2]> {
     }
 }
 /// The calls that a hand does in several goes. None: it is done in one.
-fn recipe(m: &mut Maker, step: &Step, plan: &Plan, hand: Hand) -> Option<()> {
+pub(super) fn recipe(m: &mut Maker, step: &Step, plan: &Plan, hand: Hand) -> Option<()> {
     let (n, now) = (m.out.len(), m.now.clone());
+    if pressed_by(step).is_some() {
+        if by_command(m, step, plan, hand).is_some() {
+            return Some(());
+        }
+        m.out.truncate(n);
+        m.now = now.clone()
+    }
     if !step.pressed && matches!((step.tool.as_str(), step.op.as_str()), ("edit", "delete" | "ripple_delete" | "lift" | "extract")) {
         if cut_out(m, hand).is_some() {
             return Some(());
         }
         m.out.truncate(n);
-        m.now = now
+        m.now = now.clone()
+    }
+    if super::photos::find(m, step, hand).is_some() {
+        return Some(());
+    }
+    m.out.truncate(n);
+    m.now = now;
+    // (what no control of the Photo page does)
+    if step.tool == "photo" && (matches!(step.op.as_str(), "edit" | "tag") || step.op == "mask" && step.args["invert"] == true) && !step.pressed {
+        return None;
     }
     let adds = only_adds(step, &plan.changes, m.before);
     let album = m.before.active().is_some_and(|q| q.album);
+    // (what adds something is proven where it can be; what stands in the table is taught all the same)
+    if adds && !step.pressed && ways::find(m, step, plan, hand).is_some() {
+        return Some(());
+    }
     let (n, now) = (m.out.len(), m.now.clone());
     for row in rows().iter().filter(|r| !step.pressed && r.fits(&step.tool, &step.op, &step.args, album)) {
         if follow(m, step, plan, row).is_some() && all_work(&mut m.out[n..], hand, adds) {
@@ -842,7 +1219,9 @@ fn recipe(m: &mut Maker, step: &Step, plan: &Plan, hand: Hand) -> Option<()> {
     }
     // values that have their controls, wherever they were set
     let own: Vec<Change> = plan.aims.iter().filter_map(|a| a.value.clone()).collect();
-    if !step.pressed && !own.is_empty() && own.len() == plan.aims.len() {
+    let all_aims = own.len() == plan.aims.len();
+    let own = all_values(plan).filter(|_| all_aims && !own.is_empty()).unwrap_or(own);
+    if !step.pressed && !own.is_empty() && all_aims {
         let fine = without(m.before, m.after, &own).is_some();
         for (i, c) in own.iter().enumerate() {
             let left: Vec<Change> = if fine && i + 1 < own.len() { own[i + 1..].to_vec() } else { vec![] };
@@ -859,11 +1238,31 @@ fn recipe(m: &mut Maker, step: &Step, plan: &Plan, hand: Hand) -> Option<()> {
     }
     m.out.truncate(n);
     m.now = now;
+    if !step.pressed && ways::find_or_begin(m, step, plan, hand).is_some() {
+        return Some(());
+    }
     if adds { by_place(m, step, plan) } else { None }
+}
+/// All that a call set, where it only set values: each object by itself, and on the Colour page tab by tab, so that nobody goes to and fro.
+fn all_values(plan: &Plan) -> Option<Vec<Change>> {
+    if plan.changes.len() > VALUES || plan.changes.iter().any(|c| !matches!(c.what, What::Value(_))) {
+        return None;
+    }
+    let mut v = plan.changes.clone();
+    let first = |c: &Change| plan.changes.iter().position(|x| x.obj == c.obj);
+    // (bright and dark before colours: the order in which somebody does it)
+    const ORDER: [&str; 12] = ["exposure", "contrast", "highlights", "shadows", "whites", "blacks", "lift", "gamma", "gain", "offset", "temp", "tint"];
+    let order = |c: &Change| if let What::Value(id) = &c.what { ORDER.iter().position(|o| o == id).unwrap_or(ORDER.len()) } else { ORDER.len() };
+    v.sort_by_key(|c| (first(c), tab_of(c), order(c)));
+    Some(v)
 }
 /// What only adds something is taught by its place: what leads there, and the button, the control or the panel.
 fn by_place(m: &mut Maker, step: &Step, plan: &Plan) -> Option<()> {
     let q = m.before.active().cloned();
+    // (an effect of a track or of the output is not one of the clip that is chosen)
+    if plan.changes.iter().any(|c| matches!(c.obj, Obj::Fx(0, _))) {
+        return None;
+    }
     let (clip, _) = meant(m, step, &plan.changes);
     let at = hands::of(&step.tool, &step.op).iter().find_map(|h| match h {
         hands::Hand::At(p, d, path) => Some((*p, *d, Some(*path))),
@@ -876,7 +1275,8 @@ fn by_place(m: &mut Maker, step: &Step, plan: &Plan) -> Option<()> {
         (Some(id), _) if can_be_tried(id) || reaches_far(id) => return None,
         (Some(id), _) => (plan.page, plan.panel, Act::Press(Some(id)), vec![Some(To::Command(id)), object]),
         (None, Some((p, d, Some(path)))) => (p, Some(d), Act::At(path), vec![Some(To::Path(path.into()))]),
-        (None, Some((p, d, None))) => (p, Some(d), Act::Press(None), vec![object, Some(To::Panel(d))]),
+        // (somewhere in a panel, and nobody knows at what: that teaches nothing)
+        (None, Some((p, d, None))) if object.is_some() => (p, Some(d), Act::Press(None), vec![object, Some(To::Panel(d))]),
         _ => return None,
     };
     m.page(page);
@@ -912,6 +1312,12 @@ fn anywhere(m: &Move, hand: Hand) -> bool {
     let end = m.states.as_ref().and_then(|s| s.0.active()).and_then(|q| q.tracks().flat_map(|t| &t.clips).map(|c| c.end()).max()).unwrap_or(Time::ZERO);
     [Time::ZERO, Time(end.0 / 3), Time(end.0 * 9 / 10)].into_iter().all(|t| works(&Move { scene: Scene { at: Some(t), ..m.scene.clone() }, ..m.clone() }, hand))
 }
+/// The argument of a step that says which command of the interface was pressed (`how.rs`): that is how it is done, before any other way.
+pub(super) const PRESSED: &str = "_pressed";
+fn pressed_by(step: &Step) -> Option<&'static str> {
+    let id = step.args[PRESSED].as_str()?;
+    crate::registry::CMDS.iter().chain(pn_ui::core::grammar::CMDS).map(|c| c.id).find(|c| *c == id)
+}
 /// A command of the interface does it, with one thing chosen and the playhead at its place: which of those that could do it, with what, and where, is tried out.
 fn by_command(m: &mut Maker, step: &Step, plan: &Plan, hand: Hand) -> Option<()> {
     let (clip, node) = meant(m, step, &plan.changes);
@@ -929,11 +1335,13 @@ fn by_command(m: &mut Maker, step: &Step, plan: &Plan, hand: Hand) -> Option<()>
         times.extend([y.end(), y.start, x.start + (x.dur - y.dur)].map(Some))
     }
     times.dedup();
-    for id in hands::of(&step.tool, &step.op).iter().filter_map(|h| if let hands::Hand::Cmd(id) = h { Some(*id) } else { None }).filter(|id| can_be_tried(id)) {
-        for sel in &chosen {
+    let known = hands::of(&step.tool, &step.op).iter().filter_map(|h| if let hands::Hand::Cmd(id) = h { Some(*id) } else { None });
+    for id in pressed_by(step).into_iter().chain(known).filter(|id| can_be_tried(id)) {
+        // (what is about a clip says which)
+        for sel in chosen.iter().filter(|s| !s.is_empty() || !id.starts_with("clip.")) {
             for at in &times {
                 let scene = Scene { page: plan.page, panel: plan.panel, select: sel.clone(), at: *at, menu: None, ..m.now.clone() };
-                let one = Move { step: m.step, act: Act::Press(Some(id)), leads: false, told: false, rough: false, to: vec![], scene, states: Some((m.before.clone(), m.after.clone())), last: false };
+                let one = Move { step: m.step, act: Act::Press(Some(id)), leads: false, told: false, rough: false, to: vec![], scene, states: Some((m.before.clone(), m.after.clone())), last: false, tries: false, or: None, by_hand: None };
                 if !works(&one, hand) {
                     continue;
                 }
@@ -962,8 +1370,12 @@ fn by_command(m: &mut Maker, step: &Step, plan: &Plan, hand: Hand) -> Option<()>
     }
     None
 }
+/// A clip got longer or shorter at its beginning.
+pub(super) fn by_head(x: &pn_model::Clip, y: &pn_model::Clip) -> bool {
+    y.src_in != x.src_in || y.start != x.start && y.end() == x.end()
+}
 /// A part of a clip was taken out: it is cut free at both ends, chosen and removed. (To remove the clip would take all of it.)
-fn cut_out(m: &mut Maker, hand: Hand) -> Option<()> {
+pub(super) fn cut_out(m: &mut Maker, hand: Hand) -> Option<()> {
     let (p, q) = (m.before.active()?.clone(), m.after.active()?.clone());
     // the clip that is shorter now, or of which only what comes behind the part is left (as a clip with another number)
     let of = |t: Id, c: &pn_model::Clip| q.track(t).and_then(|k| k.clips.iter().find(|y| p.clip(y.id).is_none() && (y.media, y.kind) == (c.media, c.kind) && y.start >= c.start && y.dur < c.dur).cloned());
@@ -999,7 +1411,7 @@ fn cut_out(m: &mut Maker, hand: Hand) -> Option<()> {
         m.lead(Act::Playhead(t), vec![To::Time(t)]);
         m.now.at = Some(t);
         m.now.select = vec![Obj::Clip(c.id)];
-        let press = |id: &'static str, p: &ProjectRef, scene: &Scene, step: usize| Move { step, act: Act::Press(Some(id)), leads: false, told: false, rough: false, to: vec![], scene: scene.clone(), states: Some((p.clone(), p.clone())), last: false };
+        let press = |id: &'static str, p: &ProjectRef, scene: &Scene, step: usize| Move { step, act: Act::Press(Some(id)), leads: false, told: false, rough: false, to: vec![], scene: scene.clone(), states: Some((p.clone(), p.clone())), last: false, tries: false, or: None, by_hand: None };
         let Tried::Came(then) = hand(&press("cut.split", &state, &m.now, m.step)) else { return None };
         m.comes_to(Act::Press(Some("cut.split")), vec![To::Command("cut.split")], then.clone());
         state = then
@@ -1010,7 +1422,7 @@ fn cut_out(m: &mut Maker, hand: Hand) -> Option<()> {
     let to = vec![To::Addr(changes::object(Some(state.active()?), &Obj::Clip(piece.id)))];
     m.lead(Act::Choose(Obj::Clip(piece.id)), to.clone());
     m.now.select = vec![Obj::Clip(piece.id)];
-    let Tried::Came(then) = hand(&Move { step: m.step, act: Act::Press(Some(cmd)), leads: false, told: false, rough: false, to: vec![], scene: m.now.clone(), states: Some((state.clone(), state.clone())), last: false }) else { return None };
+    let Tried::Came(then) = hand(&Move { step: m.step, act: Act::Press(Some(cmd)), leads: false, told: false, rough: false, to: vec![], scene: m.now.clone(), states: Some((state.clone(), state.clone())), last: false, tries: false, or: None, by_hand: None }) else { return None };
     if !alike(&then, m.after) {
         return None;
     }
@@ -1018,19 +1430,31 @@ fn cut_out(m: &mut Maker, hand: Hand) -> Option<()> {
     m.now.select = vec![];
     Some(())
 }
-/// The lesson of a run. It begins on the page `from`.
-pub fn of(steps: &[Step], plans: &[Plan], from: Page, hand: Hand) -> Vec<Move> {
-    let mut now = Scene { page: from, panel: None, select: vec![], at: None, tabs: (0, desk::LEFT), photo: PHOTO_TABS[0], menu: None };
+/// The lesson of a run. It begins on the page `from`. `unlocked`: width and height are set each by itself anyway.
+pub fn of(steps: &[Step], plans: &[Plan], from: Page, unlocked: bool, hand: Hand) -> Vec<Move> {
+    let mut now = Scene { page: from, panel: None, select: vec![], at: None, tabs: (0, desk::LEFT), photo: PHOTO_TABS[0], menu: None, browser: None, source: None, range: None, crop: false, unlocked, sides: false, curve: "channels/y", colour: "", wheel: "" };
     let mut out: Vec<Move> = vec![];
     for (i, (step, plan)) in steps.iter().zip(plans).enumerate() {
         let n = out.len();
-        let shown = step.states.as_ref().ok().filter(|_| step.more == 0 && plan.only.is_none() && matches!(step.fate, Fate::Done | Fate::Undone));
+        let done = step.states.as_ref().ok().filter(|_| step.more == 0 && matches!(step.fate, Fate::Done | Fate::Undone));
+        let shown = done.filter(|_| plan.only.is_none());
+        // what only a command does can come to something that a hand does as well
+        if let Some((before, after)) = done.filter(|_| plan.only.is_some()) {
+            let was = now.clone();
+            let mut m = Maker { out: std::mem::take(&mut out), now: now.clone(), step: i, before, after, part: false };
+            let ok = ways::find_or_begin(&mut m, step, plan, hand).is_some();
+            (out, now) = (m.out, m.now);
+            if !ok {
+                out.truncate(n);
+                now = was
+            }
+        }
         if let Some((before, after)) = shown {
             if let Some(t) = plan.at {
                 now.at = Some(t)
             }
             let was = now.clone();
-            let mut m = Maker { out: std::mem::take(&mut out), now: now.clone(), step: i, before, after };
+            let mut m = Maker { out: std::mem::take(&mut out), now: now.clone(), step: i, before, after, part: false };
             let ok = recipe(&mut m, step, plan, hand).is_some();
             (out, now) = (m.out, m.now);
             if !ok {
@@ -1043,7 +1467,7 @@ pub fn of(steps: &[Step], plans: &[Plan], from: Page, hand: Hand) -> Vec<Move> {
             let states = step.states.as_ref().ok().cloned();
             if let Some(panel) = plan.panel {
                 if let Some((before, after)) = shown {
-                    let mut m = Maker { out: std::mem::take(&mut out), now: now.clone(), step: i, before, after };
+                    let mut m = Maker { out: std::mem::take(&mut out), now: now.clone(), step: i, before, after, part: false };
                     m.page(plan.page);
                     (out, now) = (m.out, m.now)
                 }
@@ -1060,18 +1484,24 @@ pub fn of(steps: &[Step], plans: &[Plan], from: Page, hand: Hand) -> Vec<Move> {
                 _ if plan.cmd.is_some() && shown.is_some() => Act::Press(plan.cmd),
                 _ => Act::Whole,
             };
-            let one = Move { step: i, act, leads: false, told: false, rough: false, to, scene: now.clone(), states, last: true };
+            let one = Move { step: i, act, leads: false, told: false, rough: false, to, scene: now.clone(), states, last: true, tries: false, or: None, by_hand: None };
             // (what would come out otherwise by hand is shown, and nobody is told to do it)
             // (a command with what it needs chosen is in `by_command`)
-            let told = shown.is_some() && (matches!(one.act, Act::Press(_)) || !works(&one, hand) || !anywhere(&one, hand));
+            let told = done.is_some() && shown.is_none() || shown.is_some() && (matches!(one.act, Act::Press(_)) || step.tool == "photo" || !works(&one, hand) || !anywhere(&one, hand));
             out.push(if told { Move { act: Act::Whole, told, ..one } } else { one })
+        }
+        ways::freed(&mut out, n, hand);
+        for x in &mut out[n..] {
+            x.or = ways::by_key(x, hand)
         }
         if let Some(m) = out.last_mut() {
             m.last = true;
             m.leads = false;
             // to the last bit what the agent left
             if let (Some(s), Ok((_, after))) = (&mut m.states, &step.states) {
-                s.1 = after.clone()
+                let by_hand = matches!(&m.act, Act::Set(c) if changes::value(&s.1, c, Time::ZERO) != changes::value(after, c, Time::ZERO)) && !m.told && alike(&s.1, after);
+                let was = std::mem::replace(&mut s.1, after.clone());
+                m.by_hand = by_hand.then_some(was)
             }
         }
     }

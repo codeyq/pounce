@@ -71,9 +71,9 @@ After SMPTE ST 12-1 (drop frame), 47 CFR 15.119 (line 21), EBU Tech 3264 (STL) a
 | ProRes RAW, RAW HQ | the mosaic of the sensor, developed by the renderer into a log space or linear light (`raw_space`), on its own primaries or others (`raw_gamut`), with `raw_exposure`, `raw_iso`, `raw_temperature`, `raw_tint`, `raw_highlights`, `raw_demosaic`; measured with mosaics of known light, not yet with recordings | intra |
 | AV1, VP9 | 8/10-bit 4:2:0, by the chip of the Mac where it takes them; everything else (12-bit, 4:0:0, 4:2:2, 4:4:4, sizes that the chip refuses, a Mac without it) on the processor: dav1d 1.5.4 and filmcraft-vp9 0.9, every sample of the conformance streams (`pn-media`, `soft/tests.rs`); depth and chroma stay as they are | any; damage is marked from the refused picture to the next key frame |
 | MPEG-4 Simple Profile, MJPEG | 8-bit | any; MJPEG of whole pictures and of two fields in a sample, also without its tables (Motion JPEG B is not read) |
-| MPEG-2 (XDCAM, HDV, program and transport streams) | 8-bit 4:2:0 and 4:2:2, by the system | any, interlaced |
+| MPEG-2 (XDCAM, HDV, program and transport streams) | 8-bit 4:2:0 and 4:2:2, by the system | any, interlaced; some broadcasts in field pictures are not shown exactly (below) |
 | DV, DVCPRO, DVCPRO 50; DVCPRO HD | 8-bit 4:1:1, 4:2:0, 4:2:2, by the system; DVCPRO HD only where a decoder is installed (Apple's Pro Video Formats), else told: size, rate and fields are known | intra |
-| Uncompressed | MOV v210, 2vuy, yuvs; AVI v210, UYVY, YUY2, I420, YV12, RGB of 1, 2, 4 and 8 bits with a palette, 16 (5 5 5, or as masks say), 24 and 32: the codes as they are; RLE, Y800 and RGBA in AVI are named and refused | |
+| Uncompressed | MOV v210, 2vuy, yuvs; AVI v210, UYVY, YUY2, I420, YV12, grey (Y800), RGB of 1, 2, 4 and 8 bits with a palette, 16 (5 5 5, or as masks say), 24 and 32, RGBA (its alpha is not used): the codes as they are; RLE in AVI is named and refused | |
 | FFV1 | versions 0, 1 and 3, 8 to 16 bit, Y'CbCr 4:2:0, 4:2:2, 4:4:4, 4:1:1, 4:1:0 and grey, RGB; range coder with the default or its own table, Golomb Rice; slices and their parity; in MKV, MOV and AVI; by Pounce on the processor (RFC 9043), every sample as it is; the transparency plane is not shown; of 4:1:1 and 4:1:0 each colour sample is shown over the places that it covers | any |
 | DNxUncompressed | in MXF, by Pounce (SMPTE RDD 50:2019), the codes as they are: Y'CbCr 4:2:2 and 4:4:4 of 8, 10, 12 and 16 bits (y208, y210, y212, y216, y408, y410, y412, y416, and the 16-bit words y2p6, y4p6, y2p4, y4p4); RGB of 8, 10, 12 and 16 bits (rg08, rg10, rg12, rg16, rgp6, rgp4), of S2.14 (rgS1), of half floats and of floats (' rgh', ' rgf'); alpha of 8 and 16 bits as a component of its own (' a08', ' a16'). Refused when the file is opened, with the packing named: Y'CbCr of half floats, floats and S2.14, colours in planes of their own, alpha of runs (rl08, rl16). Read from generated files only | intra |
 | Photo-JPEG, TGA | by macOS; TGA of 24 and 32 bits (uncompressed and RLE) every sample as it is | intra |
@@ -104,6 +104,10 @@ Without a tag pictures of 720 lines or 1280 columns and more are BT.709, smaller
 with scan lines and tiles, none, RLE, ZIPS, ZIP, PIZ, PXR24, B44, B44A, DWAA and DWAB, whole numbers, half and float, several parts and
 layers (`part`, `media_get fields=layers`), data windows of any place, luminance and chroma; deep pictures are refused with words. It is written with
 none, RLE, ZIPS, ZIP, PIZ, DWAA or DWAB, half or float, as scan lines of one part, with timecode and rate.
+
+Known limit: MPEG-2 in field pictures that uses dual prime prediction (some broadcasts) is not decoded exactly by the system: small squares of the picture
+may look a little different. Pounce says so when such a file is imported and in the Inspector. Where it counts, convert the file to ProRes with another
+program first.
 
 Known limit: damage in MJPEG and MPEG-2 may show as wrong pictures without a mark. Their decoders say nothing about data that makes no sense, so
 nobody can know; the same holds for a few wrong bits in ProRes and for much in VP9. H.264, HEVC and AV1 are marked from the first picture on that

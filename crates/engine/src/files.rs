@@ -7,7 +7,7 @@ use pn_base::*;
 use pn_model::*;
 use serde::Serialize;
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
@@ -418,41 +418,66 @@ fn read(d: &Path, out: &mut Listing, alone: bool) {
         out.entries.push(Entry { path: path.to_string_lossy().into(), name: name.into(), kind, size: if md.is_dir() { 0 } else { md.len() }, modified, mark: pn_media::mark_of(&md) as i64 });
     }
 }
-/// Endings of what cameras write beside a clip.
-pub const BESIDE: &[&str] = &["xml", "lrf", "lrv", "srt", "thm", "xmp", "bim", "ppn", "cdl", "aae"];
-/// Files a camera writes beside a clip (metadata, low resolution copy, subtitles): they travel with it. And what kept them from being found.
-pub fn companions(clip: &Path) -> (Vec<std::path::PathBuf>, Vec<Missed>) {
-    let (Some(dir), Some(stem)) = (clip.parent(), clip.file_stem().map(|s| s.to_string_lossy().into_owned())) else { return (vec![], vec![]) };
-    let mut out = vec![];
-    let mut missed = vec![];
-    let mut told = |e: &std::io::Error| missed.push((dir.to_string_lossy().into_owned(), format!("what lies beside {} is unknown: {}", file_name(&clip.to_string_lossy()), why(e))));
-    match std::fs::read_dir(dir) {
-        Err(e) => told(&e),
-        Ok(rd) => {
-            for e in rd {
-                let e = match e {
-                    Ok(e) => e,
-                    Err(e) => {
-                        told(&e);
-                        continue;
-                    }
-                };
-                let p = e.path();
-                if p == clip {
+/// Endings of what cameras write beside a clip, and of logs of how they turned (`pn_demux::motion`).
+pub const BESIDE: &[&str] = &["xml", "lrf", "lrv", "srt", "thm", "xmp", "bim", "ppn", "cdl", "aae", "gcsv"];
+/// What lies in folders beside clips, each folder looked at once: one of photographs has twenty thousand of them.
+#[derive(Default)]
+pub struct Beside(HashMap<std::path::PathBuf, Folder>);
+#[derive(Default)]
+struct Folder {
+    /// By what they belong to: a clip without its ending, or with it.
+    of: HashMap<String, Vec<std::path::PathBuf>>,
+    /// What could not be looked at.
+    missed: Vec<String>,
+}
+impl Folder {
+    fn look(dir: &Path) -> Folder {
+        let mut f = Folder::default();
+        let rd = match std::fs::read_dir(dir) {
+            Ok(rd) => rd,
+            Err(e) => {
+                f.missed.push(why(&e));
+                return f;
+            }
+        };
+        for e in rd {
+            let e = match e {
+                Ok(e) => e,
+                Err(e) => {
+                    f.missed.push(why(&e));
                     continue;
                 }
-                let name = e.file_name().to_string_lossy().into_owned();
-                let ext = file_ext(&name);
-                let side = BESIDE.contains(&ext.as_str());
-                let s = file_stem(&name);
-                // Sony: C0001.MP4 + C0001M01.XML
-                let own = s == stem || s.strip_prefix(&stem).is_some_and(|r| r.len() == 3 && r.starts_with('M') && r[1..].bytes().all(|b| b.is_ascii_digit()));
-                if side && own && !name.starts_with('.') && !p.is_dir() {
-                    out.push(p);
-                }
+            };
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !BESIDE.contains(&file_ext(&name).as_str()) || name.starts_with('.') {
+                continue;
+            }
+            let p = e.path();
+            let s = file_stem(&name);
+            // Sony: C0001.MP4 + C0001M01.XML
+            let sony = s.len().checked_sub(3).filter(|k| s.is_char_boundary(*k)).map(|k| s.split_at(k)).filter(|(_, r)| r.starts_with('M') && r[1..].bytes().all(|b| b.is_ascii_digit()));
+            for of in [Some(s), sony.map(|x| x.0)].into_iter().flatten() {
+                f.of.entry(of.to_string()).or_default().push(p.clone())
             }
         }
+        f
     }
+    fn of(&self, name: &str) -> impl Iterator<Item = &std::path::PathBuf> {
+        self.of.get(name).into_iter().flatten()
+    }
+}
+/// Files a camera writes beside a clip (metadata, low resolution copy, subtitles): they travel with it. And what kept them from being found.
+pub fn companions(clip: &Path) -> (Vec<std::path::PathBuf>, Vec<Missed>) {
+    companions_in(&mut Beside::default(), clip)
+}
+pub fn companions_in(known: &mut Beside, clip: &Path) -> (Vec<std::path::PathBuf>, Vec<Missed>) {
+    let (Some(dir), Some(stem), Some(name)) = (clip.parent(), clip.file_stem(), clip.file_name()) else { return (vec![], vec![]) };
+    let (stem, name) = (stem.to_string_lossy(), name.to_string_lossy());
+    let f = known.0.entry(dir.into()).or_insert_with(|| Folder::look(dir));
+    let missed = f.missed.iter().map(|e| (dir.to_string_lossy().into_owned(), format!("what lies beside {name} is unknown: {e}"))).collect();
+    // (DSC_1.xmp of DSC_1.NEF, and DSC_1.NEF.xmp)
+    let long = f.of(&name).filter(|p| file_ext(&p.to_string_lossy()) == "xmp");
+    let mut out: Vec<std::path::PathBuf> = f.of(&stem).chain(long).filter(|p| *p != clip && !p.is_dir()).cloned().collect();
     // later pieces of a recording that lie beside its first
     out.extend(pn_media::others(clip).into_iter().filter(|p| p.parent() == Some(dir)));
     out.sort();

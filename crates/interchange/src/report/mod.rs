@@ -1,6 +1,7 @@
 //! Lists for people: events, shots, markers, comments, media, effects, music, as text, HTML, PDF or ALE. One table, several ways to write it; what is in a
 //! list is decided once (`lists`). Names of files, not their folders, unless paths are asked for.
 mod ale;
+pub mod calibration;
 mod html;
 pub mod lists;
 pub mod pdf;

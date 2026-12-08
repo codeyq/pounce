@@ -1300,6 +1300,48 @@
    "group": "Interaction"
   },
   {
+   "id": "hand.captions",
+   "metric": "instr.median",
+   "max": "40000000",
+   "reason": "29 M: 6,000 clips with 1,500 captions, the pointer over them. 172 M (22 ms a frame) when each caption was searched for in the whole film.",
+   "group": "Interaction"
+  },
+  {
+   "id": "hand.photos.all",
+   "metric": "instr.median",
+   "max": "42000000",
+   "reason": "32 M: all 2,000 photos of an album selected. 123 M when each was compared with each other one.",
+   "group": "Interaction"
+  },
+  {
+   "id": "hand.photos",
+   "metric": "instr.median",
+   "max": "6000000",
+   "reason": "4.4 M: the Photo page with an album of 2,000. 9.9 M when the menu of a button was made though it was shut.",
+   "group": "Interaction"
+  },
+  {
+   "id": "hand.move",
+   "metric": "instr.median",
+   "max": "28000000",
+   "reason": "21 M: a clip with its sound dragged in a film of 6,000 clips.",
+   "group": "Interaction"
+  },
+  {
+   "id": "hand.wheel",
+   "metric": "instr.median",
+   "max": "23000000",
+   "reason": "17.6 M: a wheel turned on the Colour page of a film of 6,000 clips; 21 M with a menu that was made though it was shut.",
+   "group": "Interaction"
+  },
+  {
+   "id": "model.edit.5k.param",
+   "metric": "instr.median",
+   "max": "330000",
+   "reason": "240 k; 596 k when every clip was asked whether it is a photo that came in.",
+   "group": "Interaction"
+  },
+  {
    "id": "format.zf-uhd60-hevc10.seek",
    "metric": "decoded.median",
    "max": "12",

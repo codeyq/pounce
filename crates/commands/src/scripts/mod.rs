@@ -34,11 +34,12 @@ pub const MOST: usize = 1 << 20;
 pub fn hash(lang: Lang, code: &str) -> String {
     plain::mark(format!("{}\n{code}", lang.id()).as_bytes())
 }
-/// A run of it by an agent: what it is given is a part of what is read.
+/// A run of it by an agent: what it is given is a part of what is read. (It begins as the mark of the text: what is known of the text is known of every run of it.)
 fn given(lang: Lang, code: &str, args: &Value) -> String {
     let args = if args.is_null() { json!({}) } else { args.clone() };
-    plain::mark(json!(["run", lang.id(), code, args]).to_string().as_bytes())
+    format!("{}{RUN}{}", hash(lang, code), plain::mark(args.to_string().as_bytes()))
 }
+const RUN: char = '.';
 /// What the person's answer is for: exactly this text, with exactly what it is given.
 pub fn token_with(lang: Lang, code: &str, args: &Value) -> String {
     format!("script {}", given(lang, code, args))
@@ -88,7 +89,7 @@ fn command(lang: Lang) -> Result<Command> {
         Lang::Python => {
             let mut c = Command::new(python().context("there is no Python on this Mac (python3 of python.org, or the developer tools of Apple)")?);
             // isolated: nothing of the folder it is started in, no settings of the environment
-            c.args(["-I", "-u", "-c"]).arg(format!("{}\n{}", clients::python_body(), include_str!("boot.py")));
+            c.args(["-I", "-c"]).arg(format!("{}\n{}", clients::python_body(), include_str!("boot.py")));
             c
         }
         Lang::JavaScript => {
@@ -116,6 +117,8 @@ pub struct Ran {
 #[derive(Default)]
 pub struct Scripts {
     running: Mutex<Vec<Running>>,
+    /// Of those, the ones that were asked to end and go on.
+    deaf: Mutex<Vec<u64>>,
     next: AtomicUsize,
     /// Texts that a link has shown, with who made them: known also when the library has nothing of that name any more.
     shown: Mutex<std::collections::BTreeMap<String, String>>,
@@ -127,7 +130,12 @@ impl Scripts {
     pub fn list(&self) -> Vec<(u64, String)> {
         self.running.lock().iter().map(|r| (r.0, r.1.clone())).collect()
     }
-    /// All of them, or one, of those that `may` be ended; how many were asked to.
+    /// Those that were asked to end and go on.
+    pub fn go_on(&self) -> Vec<(u64, String)> {
+        let deaf = self.deaf.lock().clone();
+        self.list().into_iter().filter(|r| deaf.contains(&r.0)).collect()
+    }
+    /// All of them, or one, of those that `may` be ended; how many were asked to. (One that was asked already and goes on is ended for good.)
     pub fn stop(&self, n: Option<u64>, may: &dyn Fn(&str) -> bool) -> usize {
         let r = self.running.lock();
         r.iter().filter(|x| n.is_none_or(|n| n == x.0) && may(&x.3[0])).map(|x| x.2.store(true, Ordering::Release)).count()
@@ -155,6 +163,20 @@ pub struct Job<'a> {
     pub args: Value,
     pub timeout: Duration,
 }
+/// A run in the list of those that run, as long as its process goes on.
+struct Listed {
+    app: Arc<App>,
+    n: u64,
+}
+impl Drop for Listed {
+    fn drop(&mut self) {
+        let mut r = self.app.scripts.running.lock();
+        r.retain(|x| x.0 != self.n);
+        let left = r.last().map_or(String::new(), |x| plain::line(&x.1));
+        drop(r);
+        self.app.doors.tell(Door::Scripts, &left)
+    }
+}
 /// Runs a script to its end; its calls are those of `c`, with the rights of whoever that is and of whoever wrote it (`by`, empty: whoever runs it). `said`: what it prints, as it comes.
 pub fn run(app: &App, c: &Ctx, by: &str, j: &Job, said: &(dyn Fn(&str) + Sync)) -> Result<Ran> {
     app.through(Door::Scripts)?;
@@ -163,28 +185,33 @@ pub fn run(app: &App, c: &Ctx, by: &str, j: &Job, said: &(dyn Fn(&str) + Sync)) 
     let t = Instant::now();
     let stop = Arc::new(AtomicBool::new(false));
     let n = app.scripts.next.fetch_add(1, Ordering::AcqRel) as u64 + 1;
+    let me = app.me.get().and_then(std::sync::Weak::upgrade).context("Pounce is ending")?;
     app.scripts.running.lock().push((n, j.name.into(), stop.clone(), [c.actor.into(), by.into()]));
-    app.doors.tell(Door::Scripts, j.name);
-    struct End<'a>(&'a App, u64);
-    impl Drop for End<'_> {
+    app.doors.tell(Door::Scripts, &plain::line(j.name));
+    let listed = Listed { app: me, n };
+    struct Deeper;
+    impl Drop for Deeper {
         fn drop(&mut self) {
-            let mut r = self.0.scripts.running.lock();
-            r.retain(|x| x.0 != self.1);
-            let left = r.last().map_or(String::new(), |x| x.1.clone());
-            drop(r);
-            self.0.doors.tell(Door::Scripts, &left);
             DEPTH.set(DEPTH.get() - 1)
         }
     }
     DEPTH.set(DEPTH.get() + 1);
-    let _end = End(app, n);
+    let _deeper = Deeper;
     use std::os::unix::process::CommandExt;
     let mut cmd = command(j.lang)?;
     cmd.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    // Python: what it prints, and what the programs print that it starts (boot.py). JavaScript starts none, and says what it prints
+    let said_on = if j.lang == Lang::Python { Some(std::io::pipe().context("the script cannot be started")?) } else { None };
+    if let Some((_, to)) = &said_on {
+        cmd.stderr(to.try_clone().context("the script cannot be started")?);
+    }
     let mut child = cmd.spawn().context("the script cannot be started")?;
-    let mut to = child.stdin.take().context("the script cannot be started")?;
+    // (with its end of that pipe)
+    drop(cmd);
+    let to = child.stdin.take().context("the script cannot be started")?;
     let from = child.stdout.take().context("the script cannot be started")?;
-    let (tx, rx) = std::sync::mpsc::channel::<Result<String, ()>>();
+    // (one line waits for its turn, and what comes behind it stays with the script: it fills its own memory, and not that of Pounce)
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Result<String, ()>>(1);
     std::thread::spawn(move || {
         let mut r = BufReader::new(from);
         loop {
@@ -201,48 +228,195 @@ pub fn run(app: &App, c: &Ctx, by: &str, j: &Job, said: &(dyn Fn(&str) + Sync)) 
         }
     });
     let mut out = Ran::default();
-    let mut printed = 0usize;
-    let ended = serve(app, c, by, j, &stop, &mut to, &rx, &mut out, &mut printed, said, t + j.timeout);
-    drop(to);
-    let over = end(&mut child, matches!(ended, Ok(true)));
-    out.ms = t.elapsed().as_millis() as u64;
-    if let Err(e) = ended {
-        out.error = format!("{e:#}")
-    } else if matches!(ended, Ok(false)) && out.error.is_empty() {
-        out.error = if over.is_empty() { "the script ended without saying so".into() } else { format!("the script ended: {over}") }
-    }
-    Ok(out)
-}
-/// Ok(true): it said that it is done.
-#[allow(clippy::too_many_arguments)]
-fn serve(app: &App, c: &Ctx, by: &str, j: &Job, stop: &AtomicBool, to: &mut ChildStdin, rx: &std::sync::mpsc::Receiver<Result<String, ()>>, out: &mut Ran, printed: &mut usize, said: &(dyn Fn(&str) + Sync), until: Instant) -> Result<bool> {
-    let put = |to: &mut ChildStdin, v: Value| -> std::io::Result<()> {
-        to.write_all(format!("{v}\n").as_bytes())?;
-        to.flush()
-    };
-    if put(to, json!({"code": j.code, "args": j.args, "name": j.name})).is_err() {
-        return Ok(false);
-    }
-    loop {
+    let printed = Printed { said, lines: Mutex::default() };
+    let until = t + j.timeout;
+    let go_on = || -> Result<()> {
         ensure!(!stop.load(Ordering::Acquire), "stopped");
         ensure!(!(c.cancelled)(), "cancelled");
         // it was switched off meanwhile
         app.through(Door::Scripts)?;
         ensure!(Instant::now() < until, "the script did not end within {} s and was stopped", j.timeout.as_secs_f64());
+        Ok(())
+    };
+    // (a command that it waits for ends with it)
+    let ends = || stop.load(Ordering::Acquire) || (c.cancelled)() || !app.doors.open(Door::Scripts) || Instant::now() >= until;
+    let c = &Ctx { progress: c.progress, cancelled: &ends, actor: c.actor };
+    let key = sys::unguessable::<16>().map(|b| format!("{b:02x}")).concat();
+    let (ended, over) = std::thread::scope(|s| {
+        // (what is printed is read whatever else goes on: nothing that prints waits for a command)
+        let _last = said_on.map(|(from, to)| {
+            let (printed, key) = (&printed, key.as_bytes());
+            s.spawn(move || printed.read(from, key));
+            Last { to, key }
+        });
+        let mut ended = serve(app, c, by, j, &key, Told::new(to), &rx, &mut out, &printed, &go_on);
+        drop(rx);
+        // it calls nothing any more and goes on: it has become another program (exec), which has the same time
+        while matches!(ended, Ok(false)) && matches!(child.try_wait(), Ok(None)) {
+            if let Err(e) = go_on() {
+                ended = Err(e)
+            }
+            std::thread::sleep(Duration::from_millis(10))
+        }
+        let over = end(&mut child, &ended);
+        (ended, over)
+    });
+    out.printed = printed.lines.into_inner().0;
+    out.ms = t.elapsed().as_millis() as u64;
+    let goes_on = over.is_none().then(|| if matches!(child.try_wait(), Ok(None)) { format!("it does not listen and goes on (process {})", child.id()) } else { format!("what it has started does not listen and goes on (process group {})", child.id()) });
+    if over.is_none() {
+        // it was asked once: once more, and it is ended
+        stop.store(false, Ordering::Release);
+        app.scripts.deaf.lock().push(n);
+        std::thread::spawn(move || stays(child, &stop, listed));
+    }
+    match (ended, goes_on) {
+        (Err(e), None) => out.error = format!("{e:#}"),
+        (Err(e), Some(what)) => out.error = format!("{}, but {what}. Stop it once more to end it for good", format!("{e:#}").trim_end_matches(STOPPED)),
+        // (a program of Python that ends with 0 has ended well, whatever way)
+        (Ok(false), _) if over.as_deref() == Some("") && j.lang == Lang::Python => {}
+        (Ok(false), _) if out.error.is_empty() => out.error = over.filter(|o| !o.is_empty()).map_or("the script ended without saying so".into(), |o| format!("the script ended: {o}")),
+        _ => {}
+    }
+    Ok(out)
+}
+/// What a script prints, and what the programs print that it has started.
+struct Printed<'a> {
+    said: &'a (dyn Fn(&str) + Sync),
+    /// The lines, and what they count for.
+    lines: Mutex<(Vec<String>, usize)>,
+}
+/// Letters of one line that are kept.
+const LETTERS: usize = 20_000;
+impl Printed<'_> {
+    fn line(&self, p: &str) {
+        let mut l = self.lines.lock();
+        // (a line takes its place, also without words)
+        l.1 = l.1.saturating_add(p.len() + LINE);
+        if l.1 < MOST {
+            l.0.push(p.into());
+            drop(l);
+            (self.said)(p)
+        } else if l.0.last().is_none_or(|x| x != "…") {
+            l.0.push("…".into())
+        }
+    }
+    /// The pipe, up to the line that Pounce itself says last (`Last`), or until nobody has it any more. What comes after that is read by nobody and holds up nobody.
+    fn read(&self, mut from: std::io::PipeReader, key: &[u8]) {
+        use std::io::Read;
+        let mut b = vec![0u8; 64 << 10];
+        // of the line that comes: its beginning, and in any case its last bytes
+        let (mut l, most) = (Vec::<u8>::new(), 4 * LETTERS);
+        let put = |l: &mut Vec<u8>, b: &[u8]| {
+            l.extend_from_slice(b);
+            // (what is written over what stood there before, as programs do that say how far they are)
+            if let Some(i) = l[..l.len().saturating_sub(1)].iter().rposition(|b| *b == b'\r') {
+                l.drain(..=i);
+            }
+            if l.len() > most + key.len() {
+                l.drain(most..l.len() - key.len());
+            }
+        };
+        let say = |l: &[u8]| {
+            if self.lines.lock().1 >= MOST {
+                return self.line("");
+            }
+            let l = l.strip_suffix(b"\r").unwrap_or(l);
+            self.line(&String::from_utf8_lossy(&l[..l.len().min(most)]).chars().take(LETTERS).collect::<String>())
+        };
+        while let Ok(n @ 1..) = from.read(&mut b) {
+            let mut rest = &b[..n];
+            while let Some(i) = rest.iter().position(|b| *b == b'\n') {
+                put(&mut l, &rest[..i]);
+                rest = &rest[i + 1..];
+                if let Some(text) = l.strip_suffix(key) {
+                    if !text.is_empty() {
+                        say(text)
+                    }
+                    std::thread::spawn(move || std::io::copy(&mut from, &mut std::io::sink()));
+                    return;
+                }
+                say(&l);
+                l.clear()
+            }
+            put(&mut l, rest)
+        }
+        if !l.is_empty() {
+            say(&l)
+        }
+    }
+}
+/// The end of what is printed, said by Pounce when the script is over: what it has started may have the pipe for as long as it likes. (Known by the mark that nobody has but Pounce and its script.)
+struct Last<'a> {
+    to: std::io::PipeWriter,
+    key: &'a [u8],
+}
+impl Drop for Last<'_> {
+    fn drop(&mut self) {
+        let _ = self.to.write_all(&[self.key, b"\n"].concat());
+    }
+}
+/// What is said of one that took too long, and is not so of one that goes on.
+const STOPPED: &str = " and was stopped";
+/// What a script is told, line by line, from a thread of its own: one that does not read holds up nobody but itself.
+struct Told {
+    to: std::sync::mpsc::Sender<String>,
+    done: std::sync::mpsc::Receiver<bool>,
+}
+impl Told {
+    fn new(mut pipe: ChildStdin) -> Told {
+        let (to, lines) = std::sync::mpsc::channel::<String>();
+        let (tx, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for l in lines {
+                let ok = pipe.write_all(l.as_bytes()).and_then(|()| pipe.flush()).is_ok();
+                if tx.send(ok).is_err() || !ok {
+                    return;
+                }
+            }
+        });
+        Told { to, done }
+    }
+    /// One line, until it was taken (true), or the script is gone (false), or `go_on` says no.
+    fn put(&self, v: Value, go_on: &dyn Fn() -> Result<()>) -> Result<bool> {
+        if self.to.send(format!("{v}\n")).is_err() {
+            return Ok(false);
+        }
+        loop {
+            match self.done.recv_timeout(Duration::from_millis(50)) {
+                Ok(ok) => return Ok(ok),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(false),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => go_on()?,
+            }
+        }
+    }
+}
+/// Ok(true): it said that it is done. `key`: the mark of what the script itself says; a line without it is something that was printed.
+#[allow(clippy::too_many_arguments)]
+fn serve(app: &App, c: &Ctx, by: &str, j: &Job, key: &str, to: Told, rx: &std::sync::mpsc::Receiver<Result<String, ()>>, out: &mut Ran, printed: &Printed, go_on: &dyn Fn() -> Result<()>) -> Result<bool> {
+    if !to.put(json!({"code": j.code, "args": j.args, "name": j.name, "key": key}), go_on)? {
+        return Ok(false);
+    }
+    loop {
+        go_on()?;
         let l = match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(Ok(l)) => l,
             Ok(Err(())) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(false),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
         };
-        let Ok(v) = serde_json::from_str::<Value>(&l) else { continue };
-        if let Some(p) = v["print"].as_str() {
-            *printed += p.len();
-            if *printed < MOST {
-                said(p);
-                out.printed.push(p.into())
-            } else if out.printed.last().is_none_or(|l| l != "…") {
-                out.printed.push("…".into())
+        let Some(v) = serde_json::from_str::<Value>(&l).ok().filter(|v| v["key"] == key) else {
+            // (the script itself said it, and it cannot be read: whoever waits for an answer has one. Its mark is shown to nobody)
+            if l.contains(key) {
+                if !to.put(json!({"error": "Pounce cannot read this call: it is no JSON, or longer than 16 MB", "unread": true, "n": null}), go_on)? {
+                    return Ok(false);
+                }
+                continue;
             }
+            printed.line(&l.trim_end_matches(['\r', '\n']).chars().take(LETTERS).collect::<String>());
+            continue;
+        };
+        if let Some(p) = v["print"].as_str() {
+            printed.line(p);
             continue;
         }
         if let Some(tool) = v["call"].as_str() {
@@ -254,10 +428,10 @@ fn serve(app: &App, c: &Ctx, by: &str, j: &Job, stop: &AtomicBool, to: &mut Chil
                 _ => app.activity.set_up("script", by, || app.call(c, tool, args)),
             };
             let a = match r {
-                Ok(o) => json!({"ok": o.json}),
-                Err(e) => json!({"error": format!("{e:#}")}),
+                Ok(o) => json!({"ok": o.json, "n": v["n"]}),
+                Err(e) => json!({"error": format!("{e:#}"), "n": v["n"]}),
             };
-            if put(to, a).is_err() {
+            if !to.put(a, go_on)? {
                 return Ok(false);
             }
             continue;
@@ -273,8 +447,16 @@ fn serve(app: &App, c: &Ctx, by: &str, j: &Job, stop: &AtomicBool, to: &mut Chil
         }
     }
 }
-/// Its process: it ends by itself, or is asked to (with what it started).
-fn end(c: &mut Child, well: bool) -> String {
+/// What a line that is printed counts for, besides its letters.
+const LINE: usize = 64;
+/// How long one that was asked to end has for it.
+const LISTENS: Duration = Duration::from_secs(3);
+fn signal(pid: u32, which: &str) {
+    let _ = Command::new("/bin/kill").args([which, &format!("-{pid}")]).stderr(Stdio::null()).stdout(Stdio::null()).status();
+}
+/// Its process: one that has said that it is done ends by itself; one that is to end (it was stopped, its time is over) is asked to, with all that it has started. How it ended; None:
+/// it, or something that it has started, does not listen and goes on.
+fn end(c: &mut Child, ended: &Result<bool>) -> Option<String> {
     let words = |s: std::process::ExitStatus| {
         use std::os::unix::process::ExitStatusExt;
         match (s.code(), s.signal()) {
@@ -284,24 +466,46 @@ fn end(c: &mut Child, well: bool) -> String {
             _ => String::new(),
         }
     };
-    let give = Instant::now() + if well { Duration::from_secs(2) } else { Duration::from_millis(100) };
-    let mut asked = false;
-    let last = Instant::now() + Duration::from_secs(10);
-    loop {
-        match c.try_wait() {
-            Ok(Some(s)) => return words(s),
-            Err(_) => return String::new(),
-            Ok(None) => {}
+    let over = |c: &mut Child| match c.try_wait() {
+        Ok(Some(s)) => Some(words(s)),
+        Err(_) => Some(String::new()),
+        Ok(None) => None,
+    };
+    let rest = || std::thread::sleep(Duration::from_millis(10));
+    if ended.is_ok() {
+        let give = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < give {
+            if let Some(w) = over(c) {
+                return Some(w);
+            }
+            rest()
         }
-        if Instant::now() >= give && !asked {
-            asked = true;
-            let _ = Command::new("/bin/kill").args(["-TERM", &format!("-{}", c.id())]).stderr(Stdio::null()).stdout(Stdio::null()).status();
-        }
-        if Instant::now() >= last {
-            return "it goes on".into();
-        }
-        std::thread::sleep(Duration::from_millis(10))
+    } else {
+        // (one that waits for what Pounce says has a moment to end in order. It is not looked at meanwhile: as long as nobody has, its number is its own, and that of its group)
+        std::thread::sleep(Duration::from_millis(100))
     }
+    signal(c.id(), "-TERM");
+    let asked = Instant::now();
+    while asked.elapsed() < LISTENS {
+        if let Some(w) = over(c)
+            && !sys::group_alive(c.id())
+        {
+            return Some(w);
+        }
+        rest()
+    }
+    None
+}
+/// One that was asked to end and goes on, or has left something that does: it stays in the list until that is over. Whoever stops it once more has seen that it does not listen, and ends it for good.
+fn stays(mut c: Child, stop: &AtomicBool, listed: Listed) {
+    logw!("scripts", "a script was asked to end and goes on (process {})", c.id());
+    while matches!(c.try_wait(), Ok(None)) || sys::group_alive(c.id()) {
+        if stop.swap(false, Ordering::AcqRel) {
+            signal(c.id(), "-KILL")
+        }
+        std::thread::sleep(Duration::from_millis(50))
+    }
+    listed.app.scripts.deaf.lock().retain(|n| *n != listed.n)
 }
 const MEMORY: u64 = 2 << 30;
 /// The other side of JavaScript: this process runs one script and ends (`pounce js-host`).
@@ -309,12 +513,15 @@ pub fn js_host() -> Result<()> {
     let mut first = String::new();
     std::io::stdin().lock().read_line(&mut first)?;
     let v: Value = serde_json::from_str(&first)?;
-    let send = |v: Value| {
+    let key = v["key"].clone();
+    let send = move |mut v: Value| {
+        v["key"] = key.clone();
         let mut o = std::io::stdout().lock();
         let _ = writeln!(o, "{v}").and_then(|_| o.flush());
     };
+    let (send, watch) = (&send, send.clone());
     let mut host = |q: &str| -> Result<String, String> {
-        let v: Value = serde_json::from_str(q).map_err(|e| e.to_string())?;
+        let v: Value = serde_json::from_str(q).ok().filter(Value::is_object).ok_or("this is no call")?;
         if v.get("print").is_some() {
             send(v);
             return Ok("null".into());
@@ -326,12 +533,16 @@ pub fn js_host() -> Result<()> {
             Ok(_) => Ok(l),
         }
     };
-    // it has no more of the Mac's memory than a script needs: this process is the script's alone, and ends with it
+    // it has no more of the Mac's memory than a script needs: this process is the script's alone, and ends with it; and with Pounce, which has started it
+    let (me, parent) = (std::process::id() as i32, sys::process_parent(std::process::id() as i32));
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_millis(50));
+            if sys::process_parent(me) != parent {
+                std::process::exit(0)
+            }
             if sys::process_use(std::process::id() as i32).is_some_and(|u| u.memory > MEMORY) {
-                send(json!({"error": format!("the script used more than {} GB of memory and was stopped", MEMORY >> 30)}));
+                watch(json!({"error": format!("the script used more than {} GB of memory and was stopped", MEMORY >> 30)}));
                 std::process::exit(0)
             }
         }
@@ -444,11 +655,12 @@ pub fn review(lang: Lang, code: &str) -> Result<()> {
 pub fn review_run(lang: Lang, code: &str, args: &Value) -> Result<()> {
     add(vec![hash(lang, code), given(lang, code, args)])
 }
+/// What was found good of this text, whatever it was given.
 fn unreview(lang: Lang, code: &str) -> Result<()> {
     let mut all = all_reviewed();
     let n = all.len();
-    let its = [hash(lang, code), given(lang, code, &Value::Null)];
-    all.retain(|h| !its.contains(h));
+    let its = hash(lang, code);
+    all.retain(|h| h.split(RUN).next() != Some(&*its));
     if all.len() == n { Ok(()) } else { keep_reviewed(all) }
 }
 /// Examples that come with Pounce.

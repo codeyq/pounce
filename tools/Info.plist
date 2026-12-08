@@ -7,8 +7,8 @@
   <key>CFBundleExecutable</key><string>pounce</string>
   <key>CFBundleIconFile</key><string>Pounce</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.6.0</string>
-  <key>CFBundleVersion</key><string>7</string>
+  <key>CFBundleShortVersionString</key><string>0.7.0</string>
+  <key>CFBundleVersion</key><string>8</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -22,6 +22,11 @@
   <key>NSLocalNetworkUsageDescription</key><string>Connects the OSC devices and remote agents that were allowed</string>
   <key>NSBonjourServices</key><array><string>_osc._udp</string></array>
   <key>NSMicrophoneUsageDescription</key><string>Records voice-over and sound onto the timeline</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Opens and saves the files that you use in Pounce</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Opens and saves the files that you use in Pounce</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Opens and saves the files that you use in Pounce</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>Opens and saves the files that you use in Pounce</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>Opens and saves the files that you use in Pounce</string>
   <key>NSMotionUsageDescription</key><string>Turns a sound field with your head while you listen on headphones</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>ja</string><string>ko</string><string>es</string><string>fr</string><string>de</string></array>

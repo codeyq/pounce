@@ -170,6 +170,7 @@ fn match_rates(ui: &mut Ui, s: &mut Session) {
 /// Menu of the button in the top bar: the window, and the picture on each display.
 pub fn menu(ui: &mut Ui, s: &mut Session, o: &Response) {
     let v: Vec<(Display, bool)> = others(s).into_iter().map(|d| { let on = feed_on(ui, &d); (d, on) }).collect();
+    let cards = crate::video_out::menu_items(s);
     let chosen = ui.context_menu(o, || {
         let mut m = Menu::new().cmd("window.second").sep();
         for (i, (d, on)) in v.iter().enumerate() {
@@ -186,12 +187,18 @@ pub fn menu(ui: &mut Ui, s: &mut Session, o: &Response) {
             m = m.sub(trf("displays.levels", &[("name", &d.name)]), l);
             m = m.item(&format!("rate.{i}"), trf("displays.match", &[("name", &d.name)])).checked(s.prefs.matches_rate(&key(d)));
         }
+        for (i, (_, name, on)) in cards.iter().enumerate() {
+            m = m.item(&format!("card.{i}"), trf("video_out.menu", &[("name", name)])).checked(*on);
+        }
         if v.is_empty() {
             m = m.cmd("viewer.feed");
         }
-        m.sep().cmds(&["viewer.cinema", "window.fullscreen"])
+        m.sep().cmds(&["viewer.cinema", "window.fullscreen", "display.calibrate"])
     });
     let Some(p) = chosen else { return };
+    if let Some((id, _, on)) = p.strip_prefix("card.").and_then(|i| i.parse::<usize>().ok()).and_then(|i| cards.get(i)) {
+        crate::video_out::menu_chosen(s, ui, id, *on);
+    }
     if let Some((d, on)) = p.strip_prefix("feed.").and_then(|i| i.parse::<usize>().ok()).and_then(|i| v.get(i)) {
         set_feed(ui, d, !on);
     }

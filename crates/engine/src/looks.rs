@@ -163,12 +163,17 @@ pub struct Upload {
     /// The presets that are made for it begin so.
     pub preset: &'static str,
 }
-pub const UPLOADS: [Upload; 4] = [
+pub const UPLOADS: [Upload; 6] = [
     Upload { id: "youtube", name: "YouTube", page: WebPage("https://studio.youtube.com/"), preset: "youtube" },
     Upload { id: "bilibili", name: "Bilibili", page: WebPage("https://member.bilibili.com/platform/upload/video/frame"), preset: "bilibili" },
     Upload { id: "vimeo", name: "Vimeo", page: WebPage("https://vimeo.com/upload"), preset: "vimeo" },
     Upload { id: "tiktok", name: "TikTok", page: WebPage("https://www.tiktok.com/upload"), preset: "tiktok" },
+    // places where people look at versions and write to them (collab-review-services): what is written there comes back as the list that they let one download
+    Upload { id: "frameio", name: "Frame.io", page: WebPage("https://app.frame.io/"), preset: "h264_1080" },
+    Upload { id: "dropbox_replay", name: "Dropbox Replay", page: WebPage("https://replay.dropbox.com/"), preset: "h264_1080" },
 ];
+/// Those of them where versions are reviewed.
+pub const REVIEWS: [&str; 3] = ["frameio", "dropbox_replay", "vimeo"];
 /// A host whose pages can be opened in the browser.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Host {
@@ -562,7 +567,7 @@ mod tests {
     #[test]
     fn the_pages_are_few_and_named() {
         let v = hosts();
-        assert_eq!(v.iter().map(|h| h.vendor).collect::<Vec<_>>(), ["Apple", "Bilibili", "DJI", "Nikon", "Sony", "TikTok", "Vimeo", "YouTube"]);
+        assert_eq!(v.iter().map(|h| h.vendor).collect::<Vec<_>>(), ["Apple", "Bilibili", "DJI", "Dropbox Replay", "Frame.io", "Nikon", "Sony", "TikTok", "Vimeo", "YouTube"]);
         for (x, page) in OFFICIAL.iter().filter_map(|x| x.page.map(|p| (x, p))) {
             assert!(page.url().starts_with(&format!("https://{}/", page.host())), "{}", page.url());
             assert_eq!(v.iter().filter(|h| h.host == page.host() && h.vendor == x.vendor && h.pages.contains(&page)).count(), 1, "{}", page.url());

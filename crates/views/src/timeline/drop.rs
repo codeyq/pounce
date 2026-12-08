@@ -227,6 +227,13 @@ impl Timeline {
         }
         self.drop = d;
     }
+    /// What is called when these are let go here.
+    pub(super) fn drop_at(&mut self, ui: &mut Ui, s: &mut Session, g: &Geom, d: &mut Drops, objs: &[Obj], p: Vec2) -> Option<(&'static str, Value)> {
+        let was = std::mem::replace(&mut ui.input.mouse, p);
+        self.aim(ui, s, g, d, objs);
+        ui.input.mouse = was;
+        d.live.as_ref().filter(|l| l.err.is_none()).and_then(|l| l.call.clone())
+    }
     /// Works out what a drop here would do.
     fn aim(&mut self, ui: &mut Ui, s: &mut Session, g: &Geom, d: &mut Drops, objs: &[Obj]) {
         let Some(seq) = s.seq().cloned() else { return };
@@ -329,8 +336,10 @@ impl Timeline {
         l.act = Act::Place { kind, index, insert };
         // the other kind goes to its own target tracks, or stays out
         let (tv, ta) = (target(seq, TrackKind::Video), target(seq, TrackKind::Audio));
-        let video = if kind == TrackKind::Video { index.or(Some(seq.video.len())) } else { tv };
-        let audio = if kind == TrackKind::Audio { index.or(Some(seq.audio.len())) } else { ta };
+        // (links are ignored while ⇧N is held: only the kind of the track comes in)
+        let alone = ui.quasimode("toggle.linked");
+        let video = if kind == TrackKind::Video { index.or(Some(seq.video.len())) } else { tv.filter(|_| !alone) };
+        let audio = if kind == TrackKind::Audio { index.or(Some(seq.audio.len())) } else { ta.filter(|_| !alone) };
         let sources: Vec<Value> = l
             .sources
             .iter()
@@ -348,7 +357,14 @@ impl Timeline {
             })
             .collect();
         if l.sources.iter().any(|x| x.video) && video.is_none() || l.sources.iter().any(|x| x.audio > 0) && audio.is_none() {
-            l.note = tr(if video.is_none() { "tl.video_out" } else { "tl.audio_out" }).text.into();
+            l.note = tr(match (alone, video.is_none()) {
+                (true, true) => "menu.sound_only",
+                (true, false) => "menu.picture_only",
+                (_, true) => "tl.video_out",
+                _ => "tl.audio_out",
+            })
+            .text
+            .into();
         }
         let mut args = json!({"sources": sources, "mode": if insert { "insert" } else { "overwrite" }, "at": format!("{}f", seq.rate.to_frame_round(l.at))});
         match (kind, index) {

@@ -42,15 +42,15 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip) {
     let mixed = |of: &dyn Fn(&Blur) -> i32| all(s, c).iter().any(|x| of(&now(s, x)) != of(&b));
     let (places, forms) = (mixed(&|b| b.at.is_some() as i32), mixed(&|b| b.blades));
     match choice(ui, "lens_blur_focus", name, &items, b.at.is_some() as usize, places) {
-        Some((0, phase)) => try_out(ui, s, c, phase, json!({"lens_blur_focus": "auto"}), name),
+        Some((0, phase)) => try_out(ui, s, c, name, items[0].text, phase, Some(json!({"lens_blur_focus": "auto"}))),
         // (where it is says a press on the photo)
-        Some((_, phase)) if phase.finishes() && phase != EditPhase::Cancel => {
-            s.pick.aim = Some(Aim::Focus);
-            if phase == EditPhase::End {
-                try_out(ui, s, c, EditPhase::Cancel, json!({}), name)
+        Some((_, phase)) => {
+            if phase.finishes() && phase != EditPhase::Cancel {
+                s.pick.aim = Some(Aim::Focus)
             }
+            try_out(ui, s, c, name, items[1].text, phase, None)
         }
-        _ => (),
+        None => (),
     }
     if let Some(p) = s.pick.take(&[Aim::Focus]) && let (Some(q), Some(m)) = (s.seq().cloned(), s.f.p.media.get(&c.media).cloned()) {
         let [x, y, w, h] = pn_commands::tools::photo_part(&q, c, &m);
@@ -62,7 +62,8 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip) {
     let items: Vec<Choice> = keys.iter().zip(&names).map(|(k, n)| Choice::new(k, n)).collect();
     let name = tr("photo.lens_blur_blades").text;
     if let Some((i, phase)) = choice(ui, "lens_blur_blades", name, &items, BLADES.iter().position(|n| *n == b.blades).unwrap_or(0), forms) {
-        try_out(ui, s, c, phase, json!({"lens_blur_blades": BLADES[i.min(BLADES.len() - 1)]}), name)
+        let i = i.min(BLADES.len() - 1);
+        try_out(ui, s, c, name, items[i].text, phase, Some(json!({"lens_blur_blades": BLADES[i]})))
     }
 }
 /// What is near and far in the photo that is looked at, where nobody found it yet.

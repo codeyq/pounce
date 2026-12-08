@@ -73,6 +73,10 @@ fn text(o: Obj) -> String {
     // SAFETY: an NSString, which a CFString is.
     unsafe { (*(o as *const CFString)).to_string() }
 }
+/// What an error says; None: there is none.
+pub(super) fn error_of(e: Obj) -> Option<String> {
+    (!e.is_null()).then(|| error(e))
+}
 fn error(e: Obj) -> String {
     if e.is_null() {
         return "it ended".into();
@@ -320,7 +324,7 @@ impl Eye {
             let Some(host) = host_ns(t) else { return };
             // (the system gives out another buffer for the next picture: this one is not written any more while it is kept)
             let pixels = PixelBuffer::from_cf(CFRetained::retain(img));
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (v.on)(Picture { host, pixels })));
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (v.on)(Picture { host, pixels, timecode: None })));
         }
     }
     fn heard(&self, b: &CMSampleBuffer) {

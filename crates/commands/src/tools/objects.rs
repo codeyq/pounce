@@ -32,7 +32,7 @@ const TRANSITIONS: &[&str] = &[
 ];
 const RANGE: &[&str] = &["auto", "video", "full"];
 const MODE: &[&str] = &["inherit", "managed", "lut", "bypass"];
-const DRT: &[&str] = &["pounce", "filmic", "aces", "aces2", "hue", "none", "ocio"];
+const DRT: &[&str] = &["pounce2", "pounce", "filmic", "aces", "aces2", "hue", "none", "ocio"];
 /// The first of each is stored as "" (`pn_model::colour_ids`).
 const GAMUT_LIMIT: &[&str] = &["none", "p3", "rec709"];
 /// Broadcast safe: off, or a range of `pn_color::legal::RANGES`.
@@ -170,7 +170,7 @@ pub(super) fn color_choice(key: &str) -> Option<&'static [&'static str]> {
         _ => return None,
     })
 }
-static PROJECT: [ParamDef; 43] = [
+static PROJECT: [ParamDef; 44] = [
     txt("name", "Name", "名称", "general"),
     txt("note", "Notes", "备注", "general"),
     txt("rate", "Frame rate of new timelines", "新时间线帧率", "defaults"),
@@ -194,6 +194,7 @@ static PROJECT: [ParamDef; 43] = [
     txt("viewer_lut", "Viewer LUT", "查看器 LUT", "color"),
     txt("feed_lut", "Clean feed LUT", "纯净画面 LUT", "color"),
     txt("scopes_lut", "Scopes LUT", "示波器 LUT", "color"),
+    txt("output_lut", "Video output LUT", "视频输出 LUT", "color"),
     ch("mode", "Pipeline", "管线", MODE, 1, "pipeline"),
     txt("lut", "LUT", "LUT", "pipeline"),
     txt("lut_input", "LUT input", "LUT 输入", "pipeline"),
@@ -510,6 +511,7 @@ pub fn get(p: &Project, seq: Option<&Sequence>, t: &Target, id: &str) -> Option<
             "viewer_lut" => json!(p.color.viewer_lut),
             "feed_lut" => json!(p.color.feed_lut),
             "scopes_lut" => json!(p.color.scopes_lut),
+            "output_lut" => json!(p.color.output_lut),
             "paper_white" => num(p.color.paper_white),
             "sdr_to_hdr" => stored(SDR_TO_HDR, &p.color.sdr_to_hdr),
             "hdr_to_sdr" => stored(HDR_TO_SDR, &p.color.hdr_to_sdr),
@@ -671,7 +673,7 @@ pub fn default_of(p: &Project, t: &Target, d: &ParamDef) -> Value {
         }
     }
     if let Target::Project = t {
-        let c = ColorSettings::default();
+        let c = ColorSettings::for_new();
         match d.id {
             "rate" => return json!(FrameRate::default().to_string()),
             "working" => return json!(c.working),
@@ -978,6 +980,7 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
             "viewer_lut" => p.color.viewer_lut = super::color::lut_id(text()?)?,
             "feed_lut" => p.color.feed_lut = super::color::lut_id(text()?)?,
             "scopes_lut" => p.color.scopes_lut = super::color::lut_id(text()?)?,
+            "output_lut" => p.color.output_lut = super::color::lut_id(text()?)?,
             "paper_white" => p.color.paper_white = x[0],
             "sdr_to_hdr" => p.color.sdr_to_hdr = to_store(SDR_TO_HDR, x[0]),
             "hdr_to_sdr" => p.color.hdr_to_sdr = to_store(HDR_TO_SDR, x[0]),

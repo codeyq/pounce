@@ -108,3 +108,39 @@ fn the_popover_queues_a_job_that_the_deliver_page_shows() {
     let has = |r: &Rig, t: &str| r.h.tree().nodes.iter().any(|n| n.label == t);
     assert!(has(&r, "Format") && has(&r, "Colour space") && has(&r, "Size"), "{}", r.h.dump());
 }
+/// `⌘Z` after that is of the photo: the last edit is taken back, and the job stays.
+#[test]
+fn undo_after_rendering_is_of_the_photo() {
+    let mut r = Rig::new("undo");
+    let to = r.dir.join("out");
+    r.h.platform().open_answers.push_back(vec![to.clone()]);
+    let looks = |r: &Rig| serde_json::to_string(&**r.sh.s.app.project().active().unwrap()).unwrap();
+    let jobs = |r: &Rig| r.sh.s.app.project().queue.len();
+    let clip = format!("clip:{}", r.sh.s.app.project().active().unwrap().video[0].clips[0].id);
+    let was = looks(&r);
+    r.call("photo", json!({"op": "edit", "ids": [clip], "values": {"exposure": 1}, "label": "Lighter"}));
+    r.settle();
+    let edited = looks(&r);
+    assert!(edited != was);
+    r.run("command photo.export");
+    r.press("Render this photo…");
+    for _ in 0..3 {
+        r.settle();
+    }
+    assert_eq!((jobs(&r), r.h.ui.cmds.label("edit.undo").as_str()), (1, "Undo Lighter"));
+    r.run("key cmd+z");
+    assert_eq!((looks(&r) == was, jobs(&r)), (true, 1));
+    r.run("key shift+cmd+z");
+    assert_eq!((looks(&r) == edited, jobs(&r)), (true, 1));
+    // the new job of the Deliver page, of photos: what has been done is not called nothing
+    r.call("render", json!({"op": "set", "job": "job:0", "photos": true, "preset": "small", "values": {"format": "png"}}));
+    r.call("param_set", json!({"target": "job:0", "values": {"location": r.dir.join("draft")}}));
+    r.sh.s.page = Page::Deliver;
+    r.settle();
+    r.run("command job.quick");
+    assert_eq!(jobs(&r), 2);
+    assert!(!r.h.ui.said().is_some_and(|s| s.0.contains("nothing")), "{:?}", r.h.ui.said());
+    for j in r.sh.s.app.project().queue.iter() {
+        r.call("job", json!({"op": "wait", "job": format!("job:{}", j.id), "timeout": 20}));
+    }
+}

@@ -278,7 +278,7 @@ fn the_rights_of_a_device_are_what_the_person_ticked() {
     r.sh.s.app.set_remote(Some(host.clone()));
     r.sh.s.app.doors.set(&[Door::Remote]);
     r.settle();
-    host.waiting.lock().unwrap().push(Waiting { id: "q".into(), name: "Studio".into(), from: "192.168.1.66".into(), scopes: vec!["read".into()], seconds_left: 250 });
+    host.waiting.lock().unwrap().push(Waiting { id: "q".into(), name: "Studio".into(), from: "192.168.1.66".into(), scopes: vec!["read".into()], seconds_left: 250, ..Default::default() });
     r.sh.s.app.doors.told();
     r.until("it is said", |r| r.said().iter().any(|t| t.contains("Studio")));
     r.section("away");

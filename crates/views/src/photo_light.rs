@@ -18,6 +18,15 @@ struct Kept {
     curves: curves::State,
     input: source::Input,
 }
+/// The curve that is shown next.
+fn sought(ui: &mut Ui) -> &mut Option<usize> {
+    ui.state(Id::new("photo.curve"))
+}
+/// This curve is edited from now on ("r"), and is there to be.
+pub(crate) fn show_curve(ui: &mut Ui, key: &str) {
+    ui.persist.set_bool("section/desk.curves", true);
+    *sought(ui) = curves::TONE.iter().position(|t| t.1 == key)
+}
 pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, r: Rect) {
     ScrollArea::vertical("photo").gap(0.0).show(ui, r, |ui| {
         // what a camera that stores RAW made of it, and what a screen has room for. (Both are of the whole photo: of a part there is neither.)
@@ -39,6 +48,9 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, r: Rect) {
             let r = ui.alloc_fill(side + 36.0).inset2(dim::PAD, 4.0);
             let id = ui.make_id("curves");
             let mut k = std::mem::take(ui.state::<Kept>(id));
+            if let Some(i) = sought(ui).take() {
+                k.curves.channel = i
+            }
             let input = k.input.get(ui, s);
             ui.scope("curves", |ui| curves::square(ui, s, c, &mut k.curves, &p, input.as_deref(), &nodes, r));
             *ui.state::<Kept>(id) = k;

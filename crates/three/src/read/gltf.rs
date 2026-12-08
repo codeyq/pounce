@@ -252,6 +252,7 @@ pub fn read(b: &[u8], dir: Option<&Path>) -> Result<Asset> {
             None => bail!("a buffer is not there"),
             Some(u) => match uri(dir, u)? {
                 Source::Bytes(b) => std::borrow::Cow::Owned(b.to_vec()),
+                Source::Made(_) => bail!("a buffer is not there"),
                 Source::File(p) => {
                     sum += std::fs::metadata(&p)?.len();
                     ensure!(sum <= BYTES, "larger than {} MB", BYTES >> 20);

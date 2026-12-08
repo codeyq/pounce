@@ -121,18 +121,13 @@ fn profile(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, m: &pn_model::Media
     let name = tr("photo.profile").text;
     let mixed = crate::photo_desk::all(s, c).iter().any(|x| pp::now(x).0 != now);
     if let Some((i, phase)) = choice(ui, "profile", name, &items, at, mixed) {
-        match items[i].key {
-            "import" if phase.finishes() && phase != EditPhase::Cancel => {
-                if phase == EditPhase::End {
-                    try_out(ui, s, c, EditPhase::Cancel, serde_json::json!({"profile": items[at].key}), name)
-                }
-                let t = ui.plat.open_panel(OpenPanel::file().types(&["dcp"]));
-                ui.state::<Asked>(asked()).0 = Some(t)
-            }
-            // (it is seen as it is while that line is lit)
-            "import" => try_out(ui, s, c, phase, serde_json::json!({"profile": items[at].key}), name),
-            k => try_out(ui, s, c, phase, serde_json::json!({"profile": k}), name),
+        let k = items[i].key;
+        if k == "import" && phase.finishes() && phase != EditPhase::Cancel {
+            let t = ui.plat.open_panel(OpenPanel::file().types(&["dcp"]));
+            ui.state::<Asked>(asked()).0 = Some(t)
         }
+        // (it is seen as it is while that line is lit)
+        try_out(ui, s, c, name, items[i].text, phase, (k != "import").then(|| serde_json::json!({"profile": k})))
     }
     let chosen = ui.state::<Asked>(asked()).0.as_ref().and_then(|t| t.poll());
     if let Some(p) = chosen {
@@ -177,7 +172,7 @@ fn look(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip) {
     if let Some((i, phase)) = choice(ui, "look", tr("photo.look").text, &items, at, mixed) {
         // (a file that is there already is named by where it lies)
         let k = if items[i].key == "file" { now.as_str() } else { items[i].key };
-        try_out(ui, s, c, phase, serde_json::json!({"look": k}), tr("photo.look").text)
+        try_out(ui, s, c, tr("photo.look").text, items[i].text, phase, Some(serde_json::json!({"look": k})))
     }
     if !now.is_empty() {
         let d = ParamDesc::float("look_amount", tr("photo.look_amount").text).range(0.0, 200.0).def(100.0).decimals(0).unit("%");
@@ -230,25 +225,17 @@ fn white(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, raw: Option<&pn_model
     if phase.finishes() && phase != EditPhase::Cancel {
         crate::photo_desk::all(s, c).iter().for_each(|x| s.app.white_autos.forget(&s.f.p, x.id))
     }
-    // as it is: what is chosen by itself is looked for in the background, when it is chosen
-    let still = match raw {
-        Some(m) if m.decode.raw.kelvin > 0 => serde_json::json!({"raw_temperature": m.decode.raw.kelvin, "raw_tint": m.decode.raw.tint as f32 / 10.0}),
-        Some(_) => serde_json::json!({"white_balance": "as_shot"}),
-        None => serde_json::json!({"temp": p.v("temp")[0], "tint": p.v("tint")[0]}),
-    };
     match items[i].key {
         "auto" if phase.finishes() && phase != EditPhase::Cancel => {
-            if phase == EditPhase::End {
-                try_out(ui, s, c, EditPhase::Cancel, still, name)
-            }
+            try_out(ui, s, c, name, items[i].text, EditPhase::Cancel, None);
             let a = serde_json::json!({"op": "edit", "ids": crate::photo_desk::ids(s, c), "alone": alone(s), "values": {"white_balance": "auto"}, "label": crate::photo_desk::step(s, c, alone(s), name)});
             // where nothing in it is surely grey it stays as shot: the command says why, and so does the page; the list reads Auto
             crate::verbs::grade::background_answer(s, ui, name, "eyedropper", "photo", a, |o| {
                 o["warnings"].as_array()?.iter().filter_map(|w| w.as_str()).find(|w| w.starts_with("white_balance:")).map(str::to_string)
             })
         }
-        "auto" | "own" => try_out(ui, s, c, phase, still, name),
-        k => try_out(ui, s, c, phase, serde_json::json!({"white_balance": k}), name),
+        // as it is: what is chosen by itself is looked for in the background, when it is chosen
+        k => try_out(ui, s, c, name, items[i].text, phase, (!matches!(k, "auto" | "own")).then(|| serde_json::json!({"white_balance": k}))),
     }
 }
 /// Light for which camera RAW is developed.
@@ -271,11 +258,26 @@ fn kelvin(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, m: &pn_model::MediaI
     let d = ParamDesc::float("raw_tint", names[1]).soft(-50.0, 50.0).hard(-150.0, 150.0).def(t).decimals(0);
     number(ui, s, c, &d, t_now, alone, "")
 }
+/// The colour of the mixer that is lit.
+fn lit_colour(ui: &mut Ui) -> &mut usize {
+    ui.state::<usize>(Id::new("photo.mixer.lit"))
+}
+/// The colour that a value of `photo op=edit` is of ("blue_hue": photo.blue).
+pub(crate) fn swatch(k: &str) -> Option<&'static str> {
+    values::place(k)?;
+    COLOURS.iter().map(|c| c.0).find(|c| c.strip_prefix("photo.") == k.split('_').next())
+}
+/// That colour is lit from now on.
+pub(crate) fn show_colour(ui: &mut Ui, s: &mut Session, name: &str) {
+    if let Some(i) = COLOURS.iter().position(|c| c.0 == name) {
+        crate::photo_point::put_out(ui, s);
+        *lit_colour(ui) = i
+    }
+}
 /// Eight colours, and those that were picked; the lit one has its values below.
 fn mixer(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, p: &mut Params, masked: bool, nodes: &[Obj]) {
     ui.space(6.0);
-    let id = ui.make_id("lit");
-    let mut lit = *ui.state::<usize>(id);
+    let mut lit = *lit_colour(ui);
     let mut line = ui.alloc_fill(28.0).inset2(dim::PAD, 0.0);
     let pipette = if masked { None } else { Some(line.cut_r(26.0)) };
     let w = (line.w / COLOURS.len() as f32).floor();
@@ -306,7 +308,7 @@ fn mixer(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, p: &mut Params, maske
             crate::photo_point::put_out(ui, s)
         }
     }
-    *ui.state::<usize>(id) = lit;
+    *lit_colour(ui) = lit;
     if let Some(r) = pipette
         && crate::photo_point::ui(ui, s, c, rect(r.x + 3.0, r.y, 20.0, 20.0))
     {
@@ -323,6 +325,11 @@ fn mixer(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, p: &mut Params, maske
 fn of_nodes(s: &Session, nodes: &[Obj], k: &str) -> Has {
     Has::of(nodes.iter().map(|o| if let Obj::Node(owner, n) = o { s.node(*owner, *n).and_then(|n| values::now(n, k)) } else { None }.unwrap_or(0.0) as f32))
 }
+/// What a node does to the eight colours, by the keys of their rows.
+pub(crate) fn mixed(n: &pn_model::Node) -> Vec<(String, f32)> {
+    let each = |(colour, param, _): &(&str, &str, u32)| [("hue", 2), ("saturation", 1), ("luminance", 0)].map(|(k, place)| (format!("{param}.{place}"), values::now(n, &format!("{}_{k}", colour.trim_start_matches("photo."))).unwrap_or(0.0) as f32));
+    COLOURS.iter().flat_map(each).collect()
+}
 /// One number of a vector of the colour slice.
 fn part(ui: &mut Ui, p: &mut Params, param: &str, name: &str, place: usize, way: f32, has: &Has) {
     let Some(i) = p.index(param) else { return };
@@ -331,7 +338,9 @@ fn part(ui: &mut Ui, p: &mut Params, param: &str, name: &str, place: usize, way:
     let addr = format!("{}[{place}]", p.value(i).addr);
     let d = ParamDesc::float(&key, name).range(-100.0, 100.0).def(0.0).decimals(0);
     let r = ui.alloc_fill(dim::ROW);
-    for a in ui.param_at(r, &d, &has.val().addr(&addr), ParamLook::Row) {
+    let acts = ui.param_at(r, &d, &has.val().addr(&addr), ParamLook::Row);
+    crate::photo_desk::of_group(ui, r, name, &key);
+    for a in acts {
         let set = |v: f32, by: Option<f32>, phase| {
             let (mut n, mut step) = (full, [0.0; 4]);
             n[place] = 0.0 + v * way;
@@ -346,16 +355,39 @@ fn part(ui: &mut Ui, p: &mut Params, param: &str, name: &str, place: usize, way:
         }
     }
 }
+/// The wheel that is seen.
+fn lit_wheel(ui: &mut Ui) -> &mut usize {
+    ui.state::<usize>(Id::new("photo.grading.lit"))
+}
+/// A value of the photo that one of the wheels sets.
+pub(crate) fn wheel(k: &str) -> Option<&'static str> {
+    WHEELS.iter().map(|w| w.1).find(|w| *w == k)
+}
+/// It is scrolled to when it is drawn next.
+fn sought_wheel(ui: &mut Ui) -> &mut bool {
+    ui.state::<bool>(Id::new("photo.grading.sought"))
+}
+/// That wheel is seen from now on, with the section that it is in and the numbers below it.
+pub(crate) fn show_wheel(ui: &mut Ui, id: &str) {
+    if let Some(i) = WHEELS.iter().position(|w| w.1 == id) {
+        ui.persist.set_bool("section/photo.grading", true);
+        *lit_wheel(ui) = i;
+        *sought_wheel(ui) = true
+    }
+}
 /// One wheel for shadows, midtones, highlights or everything.
 fn grading(ui: &mut Ui, p: &mut Params) {
     ui.space(6.0);
-    let id = ui.make_id("wheel");
-    let mut at = *ui.state::<usize>(id);
+    let mut at = *lit_wheel(ui);
     let items: Vec<Choice> = WHEELS.iter().map(|w| Choice::new(w.1, tr(w.0).text)).collect();
     let r = ui.alloc_fill(dim::CTL_S).inset2(dim::PAD, 0.0);
     Segmented::new(cap("photo.grading"), &items).at(r).show(ui, &mut at);
-    *ui.state::<usize>(id) = at;
+    *lit_wheel(ui) = at;
+    let top = r.y;
     let r = ui.alloc_fill(172.0).inset2(dim::PAD, 4.0);
+    if std::mem::take(sought_wheel(ui)) {
+        ui.reveal(rect(r.x, top, r.w, r.b() - top))
+    }
     let w = r.w.min(176.0);
     let cell = rect((r.cx() - w * 0.5).round(), r.y, w, r.h);
     crate::desk::show_acts(ui, p, WHEELS[at].1, None, |ui, d, v| {

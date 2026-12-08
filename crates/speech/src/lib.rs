@@ -3,6 +3,7 @@
 //! | Task | Entry points |
 //! |---|---|
 //! | May we listen, in which languages | [`recogniser`], [`Recogniser::state`], [`apple::ask`] |
+//! | Which language it is | [`which::choose`] |
 //! | Sound -> words | [`recognise::transcribe`], kept by [`store`] |
 //! | Spelling of a transcript | [`text::respell`] |
 //! | Words that are in no dictionary | [`spell`] |
@@ -36,6 +37,7 @@ pub mod store;
 pub mod takes;
 pub mod text;
 pub mod timeline;
+pub mod which;
 
 pub use language::Language;
 pub use recognise::{Access, Ctl, Heard, Recogniser, Request, State};

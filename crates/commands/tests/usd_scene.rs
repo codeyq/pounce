@@ -183,3 +183,70 @@ fn a_scene_is_written_and_drawn_again_the_same() {
     k.ok("comp", json!({"op": "export_3d", "comp": c, "node": render, "path": other, "dur": "2f"}));
     assert!(k.no("comp", json!({"op": "export_3d", "comp": c, "node": render, "path": other})).contains("overwrite"));
 }
+
+/// "Export": pictures on surfaces go along, in a folder beside the file, as they are drawn (also those that a network of MaterialX computes); drawn again from the files alone the
+/// scene is the same picture. Nothing that lies there is written over.
+#[test]
+fn pictures_on_surfaces_are_written_with_the_scene() {
+    let (k, c) = kit("usd-pictures");
+    // a wall of two halves: a picture as it is, and one that nodes compute; both tiled
+    let d = k.dir.join("in");
+    std::fs::create_dir_all(&d).unwrap();
+    let (w, h) = (64u32, 64u32);
+    let px = (0..w * h).map(|i| [((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32, if (i % w / 8 + i / w / 8) % 2 == 0 { 0.8 } else { 0.2 }, 1.0]).collect();
+    std::fs::write(d.join("p.png"), pn_media::encode_image(&Img { w, h, px, color_space: "srgb".into() }, pn_media::ImageFormat::Png16, 1.0).unwrap()).unwrap();
+    std::fs::write(
+        d.join("m.mtlx"),
+        r#"<?xml version="1.0"?><materialx version="1.38">
+        <tiledimage name="p" type="color3"><input name="file" type="filename" value="p.png" /><input name="uvtiling" type="vector2" value="2, 2" /></tiledimage>
+        <multiply name="half" type="color3"><input name="in1" type="color3" nodename="p" /><input name="in2" type="color3" value="1, 0.25, 0.5" /></multiply>
+        <extract name="one" type="float"><input name="in" type="color3" nodename="p" /><input name="index" type="integer" value="2" /></extract>
+        <standard_surface name="A" type="surfaceshader"><input name="base_color" type="color3" nodename="p" /><input name="specular" type="float" value="0" /></standard_surface>
+        <standard_surface name="B" type="surfaceshader"><input name="base_color" type="color3" nodename="half" /><input name="specular_roughness" type="float" nodename="one" /></standard_surface>
+        <surfacematerial name="Plain" type="material"><input name="surfaceshader" type="surfaceshader" nodename="A" /></surfacematerial>
+        <surfacematerial name="Computed" type="material"><input name="surfaceshader" type="surfaceshader" nodename="B" /></surfacematerial></materialx>"#,
+    )
+    .unwrap();
+    let wall = |name: &str, x: f64, m: &str| format!("    def Mesh \"{name}\"\n    {{\n        point3f[] points = [({x}, -1, 0), ({}, -1, 0), ({}, 1, 0), ({x}, 1, 0)]\n        int[] faceVertexCounts = [4]\n        int[] faceVertexIndices = [0, 1, 2, 3]\n        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = \"vertex\")\n        uniform token subdivisionScheme = \"none\"\n        rel material:binding = </W/{m}>\n    }}\n", x + 1.6, x + 1.6);
+    std::fs::write(
+        d.join("wall.usda"),
+        format!("#usda 1.0\n(\n    defaultPrim = \"W\"\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\ndef Xform \"W\"\n{{\n{}{}    def Material \"Plain\" (references = @m.mtlx@</MaterialX/Materials/Plain>) {{}}\n    def Material \"Computed\" (references = @m.mtlx@</MaterialX/Materials/Computed>) {{}}\n    def DistantLight \"Sun\"\n    {{\n        float inputs:intensity = 3\n        bool inputs:shadow:enable = false\n    }}\n    def Camera \"Eye\"\n    {{\n        float focalLength = 22\n        float verticalAperture = 15.2908\n        float horizontalAperture = 27.1836\n        double3 xformOp:translate = (0, 0, 3.2)\n        uniform token[] xformOpOrder = [\"xformOp:translate\"]\n    }}\n}}\n", wall("Left", -1.7, "Plain"), wall("Right", 0.1, "Computed")),
+    )
+    .unwrap();
+    let o = k.ok("comp", json!({"op": "import_3d", "comp": c, "path": d.join("wall.usda"), "values": {"fit": 0, "unit": 100, "camera": true, "lights": true}}));
+    let (model, render) = (node(&o["node"]), node(&o["drawn_by"]));
+    k.ok("param_set", json!({"target": format!("comp:{c}/{render}"), "values": {"samples": 64, "default_light": false}}));
+    let before = frame(&k, 0.0);
+    // the picture is there, two by two on either wall: red grows to the right in each of them; the green of the right one is a quarter (of light)
+    let m = |x: f64, y: f64| mean(&before, [x, y, x + 0.02, y + 0.03]);
+    assert!(m(0.23, 0.3)[0] > m(0.1, 0.3)[0] + 0.3 && m(0.43, 0.3)[0] > m(0.3, 0.3)[0] + 0.3, "{:?} {:?}", m(0.1, 0.3), m(0.23, 0.3));
+    let (a, b) = (m(0.38, 0.4), m(0.38 + 0.456, 0.4));
+    assert!(a[1] > 1.6 * b[1] && (a[0] - b[0]).abs() < 0.15, "{a:?} {b:?}");
+    let out = k.dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let path = out.join("wall.usda");
+    let o = k.ok("comp", json!({"op": "export_3d", "comp": c, "node": render, "path": path, "dur": "1f"}));
+    let files: Vec<PathBuf> = o["pictures"].as_array().unwrap_or_else(|| panic!("{o}")).iter().map(|x| PathBuf::from(x.as_str().unwrap())).collect();
+    assert_eq!(files.len(), 3, "{o}");
+    assert!(files.iter().all(|f| f.is_file() && f.parent() == Some(&*out.join("wall_pictures"))), "{files:?}");
+    assert!(!o["warnings"].to_string().contains("pictures"), "{o}");
+    // the files alone, elsewhere, without those that they were made of
+    let there = k.dir.join("elsewhere");
+    std::fs::rename(&out, &there).unwrap();
+    let a = read::load(&there.join("wall.usda")).unwrap();
+    assert!(a.pictures.len() == 3 && a.pictures.iter().all(|p| matches!(p, read::Source::File(f) if f.starts_with(&there))), "{:?} {:?}", a.pictures, a.notes);
+    k.ok("comp", json!({"op": "remove", "comp": c, "nodes": [model]}));
+    k.ok("comp", json!({"op": "import_3d", "comp": c, "path": there.join("wall.usda"), "values": {"fit": 0, "unit": 100, "camera": true, "lights": true}}));
+    let again = frame(&k, 0.0);
+    let (d, far) = differ(&before, &again, [0.0, 0.0, 1.0, 1.0], 0.04);
+    assert!(d < 0.004 && far < 0.004, "{d:.4} in the mean, {:.2} % more than 4 %", far * 100.0);
+    // once more, over it: the pictures are the same ones, and stay; a file of somebody in that folder too
+    let p = k.dir.join("more.usda");
+    k.ok("comp", json!({"op": "export_3d", "comp": c, "node": render, "path": p, "dur": "1f"}));
+    let mine = k.dir.join("more_pictures/mine.png");
+    std::fs::write(&mine, b"mine").unwrap();
+    let all = |d: &Path| std::fs::read_dir(d).unwrap().flatten().map(|e| (e.file_name(), e.metadata().unwrap().modified().unwrap())).collect::<std::collections::BTreeMap<_, _>>();
+    let was = all(&k.dir.join("more_pictures"));
+    k.ok("comp", json!({"op": "export_3d", "comp": c, "node": render, "path": p, "dur": "1f", "overwrite": true}));
+    assert_eq!(all(&k.dir.join("more_pictures")), was);
+}

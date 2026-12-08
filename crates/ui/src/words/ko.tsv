@@ -1944,7 +1944,7 @@ Drag the line to move band {n}: all six are in use	선을 드래그하여 밴드
 Drag the line to pull a point out of it · ⌥-click sets a point where the pointer is	선을 드래그하면 포인트가 생깁니다 · ⌥-클릭하면 포인터 위치에 포인트를 설정합니다
 Drag the line to pull band {n} out of it, ⌥-click sets it	선을 드래그하여 밴드 {n}을(를) 끌어내고, ⌥-클릭으로 설정합니다
 Drag to a parameter to follow it	파라미터로 드래그하여 따라가게 하기
-Drag to change · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to type	드래그하여 변경 · ⇧ 정밀 · ⌘ 단계 · ⌥ 복사본 · 이중 클릭하여 입력
+Drag · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to type	드래그 · ⇧ 정밀 · ⌘ 단계 · ⌥ 복사본 · 이중 클릭하여 입력
 Drag to move the edit · ⇧ careful	드래그하여 편집점 이동 · ⇧ 정밀
 Drag to trim · hold T: what follows moves along · ⇧ careful	드래그하여 트림 · T 누른 채: 뒤따르는 것도 함께 이동 · ⇧ 정밀
 Drag: draw · Esc: leave	드래그: 그리기 · Esc: 나가기
@@ -2627,6 +2627,7 @@ Hard	하드
 Hard light	하드 라이트
 Harmonics	배음 수
 Has a proxy	프록시 있음
+Has no effect with a constant rate: the rate is kept	고정 비트레이트에서는 효과가 없습니다: 비트레이트를 지킵니다
 Hatch Angle	해칭 각도
 Hatch Spacing	해칭 간격
 Hatching	해칭
@@ -2678,6 +2679,7 @@ High shelf	하이 셸프
 High soft	높음 부드러움
 Highest in 5 s	5 s 최고
 Highest quality	최고 품질
+Highest quality has no effect with a constant rate: the rate is kept. For the highest quality, set Rate control to Variable.	고정 비트레이트에서는 ‘최고 품질’이 효과가 없습니다: 비트레이트를 지킵니다. 최고 품질을 쓰려면 ‘비트 레이트 제어’를 ‘가변’으로 설정하세요.
 Highlight	하이라이트
 Highlight Boost	하이라이트 부스트
 Highlight Colour	하이라이트 색상
@@ -4002,9 +4004,20 @@ Where the sky is	하늘의 위치
 Noise of photos	사진 노이즈
 Noise of film	영상 노이즈
 It is not on this Mac	이 Mac에 없습니다
+animation of captions	자막 애니메이션
+both changed the order	양쪽이 순서를 바꿨습니다
+both moved it, to different places	양쪽이 서로 다른 위치로 옮겼습니다
+both moved it, to different tracks	양쪽이 서로 다른 트랙으로 옮겼습니다
+both put something in the same place	양쪽이 같은 위치에 배치했습니다
+captions that are not shown	표시되지 않는 자막
+captions that are pictures	이미지 자막
 captions that come later: there is no time to send them before	늦게 나타나는 자막: 미리 보낼 시간이 없습니다
 captions too short to be sent	너무 짧아 보낼 수 없는 자막
+captions whose region is not there	영역이 표시되지 않는 자막
+changed here, deleted by the other	여기서 변경, 상대가 삭제
 codes that are none	유효하지 않은 코드
+deleted here, changed by the other	여기서 삭제, 상대가 변경
+each put something else in its place	양쪽이 서로 다른 것으로 바꿨습니다
 iTT	iTT
 letters that closed captions do not have	폐쇄 자막에 없는 글자
 letters that the STL table does not have	STL 문자표에 없는 글자
@@ -4012,6 +4025,9 @@ lines of a caption from the fifth on	자막의 다섯째 줄부터
 lines of more than 32 letters: broken	32자를 넘는 줄: 줄바꿈
 lines of more than 36 letters: teletext cuts them	36자를 넘는 줄: 문자 방송에서 잘립니다
 lines without a time code	타임코드가 없는 줄
+one cut or joined it, the other trimmed it	한쪽은 자르거나 합치고 다른 쪽은 트림했습니다
+put behind the end at {1}; the timeline is {2} frames longer now	끝 뒤의 {1}에 배치됨. 타임라인이 {2}프레임 길어졌습니다
+put behind the end at {1}; the timeline is {2} frames shorter now	끝 뒤의 {1}에 배치됨. 타임라인이 {2}프레임 짧아졌습니다
 subtitle tracks from the third on (closed captions hold two)	셋째 자막 트랙부터(폐쇄 자막은 둘까지)
 time codes are those of the timeline	타임코드는 타임라인의 것으로 읽음
 times: written in 25 frames a second	시간: 초당 25프레임으로 기록
@@ -4028,7 +4044,9 @@ Damaged	손상됨
 Neural	AI
 Nothing is downloaded: a network comes as a file	아무것도 다운로드하지 않습니다. 네트워크는 파일로 추가됩니다
 Pounce's own stands in for it	Pounce의 것이 대신합니다
+{0} here, {1} there	여기 {0}, 상대 {1}
 {0} of a correction has to be three numbers	보정의 {0}은(는) 숫자 세 개여야 합니다
+{0} s ({1} frames)	{0}초({1}프레임)
 {name} is in the library	{name}을(를) 라이브러리에 추가함
 Install a network…	네트워크 설치…
 Use {name} in this project	이 프로젝트에서 {name} 사용
@@ -5029,6 +5047,8 @@ Picture {0} of {1} cannot be read	{1}의 {0}번 이미지를 읽을 수 없습�
 Pictures	이미지
 Pictures and edit points move by whole frames	이미지와 편집점은 프레임 단위로 움직입니다
 Pictures not read	읽지 않는 영상
+Read by	읽기 방법
+{name} (media extension)	{name}(미디어 확장 프로그램)
 Pictures of the timeline in their places	타임라인 영상이 제 위치에 있음
 Pictures of {0}	{0} 이미지
 Pictures of {name} are missing, replaced, or cannot be read	{name}의 일부 화면이 없거나, 교체되었거나, 읽을 수 없습니다
@@ -5403,6 +5423,7 @@ Recording format	녹화 포맷
 Recording is not available: the audio engine has no input yet	녹음을 사용할 수 없습니다: 오디오 엔진에 아직 입력이 없습니다
 Recording is off here: sound devices are not used	여기서는 녹음이 꺼져 있습니다. 사운드 장치를 사용하지 않습니다
 Recording the microphone	마이크 녹음
+Recordings of the same camera that are as uncertain	같은 카메라의 마찬가지로 불확실한 촬영본
 Recover highlights	하이라이트 복구
 Rectangle	사각형 마스크
 Rectangle Shape	사각형 셰이프
@@ -8747,7 +8768,6 @@ Without proxy	프록시 없음
 Without the timeline's watermark	타임라인 워터마크 제외
 Without this node	이 노드 제외
 Without {name}	{name} 제외
-Without {n} kinds of things (missing media, LUT files, pictures of stills, fonts)	{n}종류의 항목 제외(누락된 미디어, LUT 파일, 스틸 이미지, 서체)
 Word	단어별
 Word Colour	단어 색상
 Word by word	단어별 표시
@@ -8957,12 +8977,14 @@ caption lines counted in lines: placed by height	줄 수로 센 자막 줄: 높�
 caption placement '{0}'	자막 배치 ‘{0}’
 caption placement '{}'	자막 배치 ‘{}’
 caption places: written as top or bottom	자막 위치: 위쪽 또는 아래쪽으로 씀
+caption positions outside of the picture: written at its edge	화면 밖의 자막 위치: 화면 가장자리로 씀
 caption positions: written as one of nine places	자막 위치: 아홉 위치 중 하나로 씀
 caption shadows: written as an even, hard offset	자막 그림자: 고르고 선명한 오프셋으로 씀
 caption style 'size' of all captions	모든 자막의 자막 스타일 ‘size’
 caption style '{0}'	자막 스타일 ‘{0}’
 caption style '{}'	자막 스타일 ‘{}’
 caption times	자막 시간
+caption weights: written as bold or plain	자막 굵기: 굵게 또는 보통으로 씀
 captions before the timeline	타임라인 앞의 자막
 captions before zero	0 이전의 자막
 captions of a hidden track are meant	숨겨진 트랙의 자막으로 간주함
@@ -9543,6 +9565,7 @@ recorded tracks of multicam clips: the first one is written	멀티캠 클립의 
 reel	릴
 reference white	기준 화이트
 regions not measured in percent, cells or pixels	퍼센트, 셀, 픽셀로 측정하지 않은 영역
+positions of regions that are none	잘못된 영역 위치
 remove	제거
 removed	제거됨
 rename	이름 변경
@@ -9674,6 +9697,8 @@ the MXF descriptor says the levels of video range, the stream full range	MXF 디
 the caches are on it	캐시가 그 안에 있음
 the clip holds light up to {n} × white: {d} of what is bright in it	클립의 밝기는 최대 화이트의 {n}배: 밝은 부분의 {d}
 the clip is disabled	클립이 비활성화됨
+the colour '{}'	색상 ‘{}’
+the colour '{0}'	색상 ‘{0}’
 the colour space of its JP2 header ({0})	JP2 헤더의 색 공간({0})
 the copies lie on the disk that they were made from and are gone when it is erased	사본이 원본과 같은 디스크에 있어 디스크를 지우면 함께 사라집니다
 the disk does not answer	디스크가 응답하지 않음
@@ -12295,7 +12320,6 @@ Let Claude see this frame	Claude에게 이 프레임 보여 주기
 Leave out: {what}	제외: {what}
 Before you begin	시작하기 전에
 The assistant runs Claude Code, which you have installed on this Mac, and works in the open project.	어시스턴트는 이 Mac에 설치된 Claude Code를 실행하고, 열려 있는 프로젝트에서 작업합니다.
-Sent to Claude: what you type, names and other text of the project, transcripts, and single frames when Claude looks at them.	Claude에게 보내는 것: 입력한 내용, 프로젝트의 이름 등 텍스트, 받아쓰기, Claude가 확인할 때의 개별 프레임.
 Your footage itself is not uploaded.	영상 원본은 업로드되지 않습니다.
 Usage counts on your own Claude plan or account.	사용량은 본인의 Claude 요금제나 계정에 반영됩니다.
 Agree and begin	동의하고 시작
@@ -12492,12 +12516,10 @@ Click the node {name}	노드 “{name}” 클릭
 Set {name} to {value}	“{name}” 값을 {value}(으)로 맞추기
 Change {name}	“{name}” 바꾸기
 Drag the {name} here	{name} 여기로 드래그
-Drag its edge until it fits	가장자리를 드래그해 크기 맞추기
 circle	원을
 rectangle	사각형을
 Shortcut	단축키
 Hold the number and drag sideways, or double-click it and type	숫자를 누른 채 좌우로 드래그하거나 더블 클릭해 입력
-Hold the dot in the middle and drag	가운데 점을 누른 채 드래그
 Hold the slider and drag	슬라이더를 누른 채 드래그
 Hold the fader and drag	페이더를 누른 채 드래그
 A mask: {name}	마스크 추가: {name}
@@ -12636,7 +12658,6 @@ What comes after it follows, and no gap is left	뒤의 클립도 따라 움직�
 Every white point can be dragged	흰 점은 모두 드래그할 수 있습니다
 Take hold of it just inside of its edge, below the name	가장자리 바로 안쪽, 이름 아래를 잡으세요
 Take hold of the strip with the name, just inside of the edge	이름이 적힌 띠를 가장자리 바로 안쪽에서 잡으세요
-Take hold of it at its name	이름 부분을 잡으세요
 Only the result is shown: how to do this by hand is not taught yet	결과만 표시: 손으로 하는 방법은 아직 없습니다
 Yours can come out a little different	결과가 조금 다를 수 있습니다
 Click the track {name}	트랙 “{name}” 클릭
@@ -12649,6 +12670,7 @@ Turning {what} into text needs speech recognition. The sound is processed only o
 After Allow, macOS asks once more.	‘허용’을 누르면 macOS가 한 번 더 묻습니다.
 It was refused before. Switch Pounce on in System Settings › Privacy & Security › Speech Recognition.	이전에 거부되었습니다. 시스템 설정 › 개인정보 보호 및 보안 › 음성 인식에서 Pounce를 켜십시오.
 Whoever manages this Mac, or Screen Time, forbids it.	이 Mac의 관리자 또는 스크린 타임이 금지하고 있습니다.
+{space} for {n} more from this camera	이 카메라의 다른 {n}개에도 {space} 적용
 {who} wants to turn {what} into text in {l}, which is not installed on this Mac.	{who}이(가) {what}을(를) {l}(으)로 텍스트로 바꾸려 하지만, 이 언어가 이 Mac에 설치되어 있지 않습니다.
 Turning {what} into text in {l} needs that language, which is not installed on this Mac.	{what}을(를) {l}(으)로 텍스트로 바꾸려면 이 언어가 필요하지만, 이 Mac에 설치되어 있지 않습니다.
 Open System Settings › Keyboard › Dictation, switch Dictation on, click Edit beside Languages and choose {l}. macOS then downloads it.	시스템 설정 › 키보드 › 받아쓰기를 열어 받아쓰기를 켜고, ‘언어’ 옆의 ‘편집’을 클릭한 다음 {l}을(를) 선택하십시오. macOS가 다운로드합니다.
@@ -12661,5 +12683,740 @@ Nobody speaks in {what}	{what}에 말소리가 없습니다
 Somebody speaks in {what}, but nothing was understood in {l}: choose another language	{what}에 말소리가 있지만 {l}(으)로는 알아듣지 못했습니다. 다른 언어를 선택하십시오
 The person is being asked	사용자에게 묻고 있습니다
 Tell them what it is for, go on with something else, and repeat the same call: it finds their answer.	용도를 알리고 다른 작업을 계속한 다음 같은 호출을 반복하십시오. 답을 받게 됩니다.
+{what} does not sound like {u}. It is probably in {l}, which is not installed on this Mac.	{what}은(는) {u}이(가) 아닌 것 같습니다. 아마 {l}일 텐데, 이 Mac에 설치되어 있지 않습니다.
+Pounce goes on by itself when it is there.	준비되면 Pounce가 자동으로 계속합니다.
+Pounce goes on by itself as soon as it may.	허용되면 Pounce가 자동으로 계속합니다.
+Allow the microphone?	마이크 사용을 허용할까요?
+The microphone is off for Pounce	Pounce의 마이크가 꺼져 있습니다
+{who} wants to record, which needs the microphone.	{who}이(가) 녹음하려고 합니다. 마이크 권한이 필요합니다.
+Recording needs the microphone.	녹음하려면 마이크 권한이 필요합니다.
+It was refused before. Switch Pounce on in System Settings › Privacy & Security › Microphone, then record again.	이전에 거부되었습니다. 시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 Pounce를 켠 다음 다시 녹음하십시오.
+Allow the camera?	카메라 사용을 허용할까요?
+The camera is off for Pounce	Pounce의 카메라가 꺼져 있습니다
+This needs the camera.	이 작업에는 카메라 권한이 필요합니다.
+It was refused before. Switch Pounce on in System Settings › Privacy & Security › Camera, then begin again.	이전에 거부되었습니다. 시스템 설정 › 개인정보 보호 및 보안 › 카메라에서 Pounce를 켠 다음 다시 시작하십시오.
+Allow recording of the screen?	화면 녹화를 허용할까요?
+Recording the screen or the sound of the Mac needs a permission of macOS.	화면이나 Mac의 소리를 녹화하려면 macOS의 권한이 필요합니다.
+Switch Pounce on in System Settings › Privacy & Security › Screen & System Audio Recording, then open Pounce again.	시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 Pounce를 켠 다음 Pounce를 다시 여십시오.
+Whoever manages this Mac, or Screen Time, does not allow it.	이 Mac의 관리자 또는 스크린 타임이 허용하지 않습니다.
+macOS does not let Pounce into {place}	macOS가 Pounce의 {place} 접근을 허용하지 않습니다
+{who} wants to use {what} there.	{who}이(가) 그곳에 있는 {what}을(를) 사용하려고 합니다.
+{what} is there.	{what}이(가) 그곳에 있습니다.
+{n} media of this project are there.	이 프로젝트의 미디어 {n}개가 그곳에 있습니다.
+Switch it on for Pounce in System Settings › Privacy & Security › Files & Folders.	시스템 설정 › 개인정보 보호 및 보안 › 파일 및 폴더에서 Pounce에 허용하십시오.
+the Desktop	데스크탑
+Documents	문서
+Downloads	다운로드
+iCloud	iCloud
+the disk “{name}”	디스크 ‘{name}’
+use something that macOS has to allow	macOS의 허용이 필요한 기능 사용
+{l} (automatic)	{l}(자동)
+Use {l}	{l}로 변경
+{n} words · about {t} s	{n}단어 · 약 {t} s
+Its time is estimated	시간은 추정값입니다
+The times of these words are estimated · listen to the cut	이 단어들의 시간은 추정값입니다 · 편집점을 들어 보십시오
+{n} words transcribed · {l}	단어 {n}개 받아쓰기함 · {l}
+In {what} {l} and {m} are spoken; it was written down as {l}	{what}에서 {l}와(과) {m}이(가) 쓰입니다. {l}로 받아썼습니다
+{what} hardly sounds like {l}: choose another language	{what}은(는) {l}처럼 들리지 않습니다. 다른 언어를 선택하십시오
+{what} is probably in {l}, which is not on this Mac	{what}은(는) 아마 {l}일 텐데, 이 Mac에 없습니다
+Display calibration	디스플레이 캘리브레이션
+Colours on	색상 표시 위치
+Other display	다른 디스플레이
+Show colours	색상 표시
+No other display shows the picture: switch it on first	다른 디스플레이에 화면이 표시되지 않습니다. 먼저 켜십시오
+Measure {n} of {of}: {name}	측정 {n}/{of}: {name}
+Check {n} of {of}: {name}	확인 {n}/{of}: {name}
+All {of} are read	{of}개 모두 읽음
+X Y Z in cd/m²	X Y Z(cd/m²)
+Three numbers: X, Y and Z in cd/m²	숫자 세 개: X, Y, Z(cd/m²)
+Previous colour	이전 색상
+Next colour	다음 색상
+Read file…	파일 읽기…
+Readings of a measuring program	측정 프로그램의 측정값
+Save colours…	색상 저장…
+Make LUT	LUT 만들기
+White, black and red, green and blue are read first	흰색, 검정, 빨강, 초록, 파랑을 먼저 읽으십시오
+Use in the viewer	뷰어에서 사용
+Use on the other display	다른 디스플레이에서 사용
+Save report…	보고서 저장…
+Print report…	보고서 프린트…
+the person at this Mac prints, not an agent's gestures: device(op=calibrate, action=report) writes a PDF	프린트는 이 Mac의 사용자가 하며 에이전트의 동작으로는 할 수 없습니다: device(op=calibrate, action=report)로 PDF를 만들 수 있습니다
+Before: ΔE {mean}, most {max}	보정 전: ΔE {mean}, 최대 {max}
+With the LUT: ΔE {mean}, most {max}	LUT 사용 시: ΔE {mean}, 최대 {max}
+Continue {name}	{name} 계속
+Report of {name}…	{name} 보고서…
+Connect camera	카메라 연결
+Switch on Screen and camera recording first	먼저 ‘화면 및 카메라 녹화’를 켜십시오
+only the person at this Mac uses a camera, in the window	카메라는 이 Mac의 사용자가 윈도우에서만 사용합니다
+As the camera names them	카메라가 정한 이름
+As the photo before	이전 사진과 같게
+{name} · {n} %	{name} · {n}%
+Live view	라이브 뷰
+This camera does not show what it sees	이 카메라는 라이브 뷰를 제공하지 않습니다
+Focus nearer	초점을 가까이
+Focus farther	초점을 멀리
+Autofocus	자동 초점
+This camera does not focus by steps from here	이 카메라는 여기서 단계별로 초점을 맞출 수 없습니다
+Take photo	촬영
+The camera has it in its own hands now	지금은 카메라가 직접 제어합니다
+ISO	ISO
+Measured	측정
+Macro	매크로
+Aperture priority	조리개 우선
+Shutter priority	셔터 우선
+Creative	크리에이티브
+Action	액션
+Portrait	인물
+Bulb	벌브
+camera	카메라
+deck	데크
+Look for capture cards	캡처 카드 찾기
+A capture card needs a plug-in for it in the folder Capture Cards	캡처 카드에는 Capture Cards 폴더에 해당 플러그인이 필요합니다
+Batch capture…	일괄 캡처…
+Places of the tape (table, ALE, EDL)	테이프 위치(표, ALE, EDL)
+Batch capture: {n} of {of}	일괄 캡처: {n}/{of}
+Batch capture: {n} of {of} recorded	일괄 캡처: {of}개 중 {n}개 녹화됨
+only the person at this Mac drives a deck, in the window	데크는 이 Mac의 사용자가 윈도우에서만 조작합니다
+Save LUT…	LUT 저장…
+A display is calibrated for SDR, and the output of the project is {0}	디스플레이는 SDR용으로 보정하는데 프로젝트 출력은 {0}입니다
+A reading is X, Y and Z in cd/m², from 0 to 30000	측정값은 X, Y, Z(cd/m², 0~30000)입니다
+White, black and steps of red, green and blue have to be read first	흰색, 검정과 빨강·초록·파랑의 각 단계를 먼저 읽으십시오
+White and black are read alike: is the probe on the colour?	흰색과 검정의 측정값이 비슷합니다. 프로브가 색상 위에 있습니까?
+Red, green and blue are read alike: is the probe on the colour?	빨강, 초록, 파랑의 측정값이 비슷합니다. 프로브가 색상 위에 있습니까?
+The readings do not fit together	측정값이 서로 맞지 않습니다
+The file does not say how bright white is	파일에 흰색의 밝기가 없습니다
+The file has no readings that are understood: R, G, B and X, Y, Z	파일에 인식할 수 있는 측정값이 없습니다: R, G, B와 X, Y, Z가 필요합니다
+The file has too many readings	파일에 측정값이 너무 많습니다
+Reading {0} has no number for {1}	측정값 {0}에 {1}의 숫자가 없습니다
+The file has no reading of white	파일에 흰색의 측정값이 없습니다
+The file has no reading of {0}	파일에 {0}의 측정값이 없습니다
+There is no calibration {0}	캘리브레이션 {0}이(가) 없습니다
+There is a calibration {0} already	캘리브레이션 {0}이(가) 이미 있습니다
+{0} is no calibration	{0}은(는) 캘리브레이션이 아닙니다
+Pounce reads no probe by itself: type what it says, or read the file of its program	Pounce는 프로브를 직접 읽지 않습니다. 측정값을 입력하거나 측정 프로그램의 파일을 읽으십시오
+No display is being calibrated	보정 중인 디스플레이가 없습니다
+With this white the display has up to {1} cd/m²	이 화이트에서 디스플레이는 최대 {1} cd/m²입니다
+{0} has no LUT yet	{0}에는 아직 LUT가 없습니다
+{0} was made for {1}, and the output of the project is {2}	{0}은(는) {1}용인데 프로젝트 출력은 {2}입니다
+A report is a .pdf, .html, .csv, .tsv or .json	보고서 형식은 .pdf, .html, .csv, .tsv, .json입니다
+Only you can remove a calibration	캘리브레이션은 사용자만 제거할 수 있습니다
+No colour is shown	표시된 색상이 없습니다
+White has not been read yet	아직 흰색을 읽지 않았습니다
+A camera is connected already	카메라가 이미 연결되어 있습니다
+No camera is connected: switch it on, connect its cable, and choose its mode for computers	연결된 카메라가 없습니다. 전원을 켜고 케이블을 연결한 뒤 컴퓨터 연결 모드를 선택하십시오
+No camera is connected	연결된 카메라가 없습니다
+The camera is not connected any more	카메라 연결이 끊어졌습니다
+The camera does not answer	카메라가 응답하지 않습니다
+The camera took no photo	카메라가 촬영하지 않았습니다
+Cameras are used in the window of Pounce	카메라는 Pounce 윈도우에서 사용합니다
+This macOS cannot use cameras	이 macOS에서는 카메라를 사용할 수 없습니다
+{0} cannot be used now	지금은 {0}을(를) 사용할 수 없습니다
+The camera cannot be used now	지금은 카메라를 사용할 수 없습니다
+The camera is not ready: connect it again	카메라가 준비되지 않았습니다. 다시 연결하십시오
+This camera is too old to be used from here	이 카메라는 오래되어 여기서 사용할 수 없습니다
+This camera has no live view here	이 카메라는 여기서 라이브 뷰를 지원하지 않습니다
+The camera has no live view now	지금은 카메라의 라이브 뷰를 쓸 수 없습니다
+The camera is not understood	카메라를 인식할 수 없습니다
+The camera does not have that	카메라에 해당 항목이 없습니다
+The camera does not take that value	카메라가 그 값을 받지 않습니다
+This camera focuses when it takes a photo	이 카메라는 촬영할 때 초점을 맞춥니다
+The camera found nothing to focus on	카메라가 초점을 맞추지 못했습니다
+The camera does not do that from here	카메라의 그 동작은 여기서 할 수 없습니다
+A photo did not come whole	사진이 온전히 전송되지 않았습니다
+The camera keeps photos on its card alone: set Still Image Save Destination to PC	카메라가 사진을 카드에만 저장합니다. 정지 영상 저장 위치를 PC로 설정하십시오
+The camera does not do that now	카메라가 지금은 그 동작을 하지 않습니다
+Only you can connect a camera	카메라는 사용자만 연결할 수 있습니다
+Only you can show what a camera sees	카메라의 화면은 사용자만 표시할 수 있습니다
+Only you can take a photo	촬영은 사용자만 할 수 있습니다
+The input is not there: look for capture cards first	입력이 없습니다. 먼저 캡처 카드를 찾으십시오
+{0} is open in another size or rate	{0}이(가) 다른 크기나 속도로 열려 있습니다
+{0} does not have that size at that rate	{0}은(는) 그 크기와 속도를 지원하지 않습니다
+{0} gives {1} pictures per second	{0}은(는) 초당 {1}프레임입니다
+There is no deck behind this input	이 입력에는 데크가 없습니다
+The deck does not do that	데크가 그 동작을 지원하지 않습니다
+The deck did not come to the place	데크가 지정한 위치에 도달하지 못했습니다
+The tape did not come to the end of the place	테이프가 구간의 끝에 도달하지 못했습니다
+Only you can drive a deck	데크는 사용자만 조작할 수 있습니다
+Only you can do that	그것은 사용자만 할 수 있습니다
+A batch is being recorded already	이미 일괄 캡처 중입니다
+No batch is being recorded	진행 중인 일괄 캡처가 없습니다
+The list has no places: Name, In, Out, Reel	목록에 위치가 없습니다: Name, In, Out, Reel
+{0} ends before it begins	{0}이(가) 시작 전에 끝납니다
+It is no plug-in of a capture card	캡처 카드 플러그인이 아닙니다
+It is a plug-in for another version	다른 버전용 플러그인입니다
+The input cannot be opened	입력을 열 수 없습니다
+The input ended	입력이 끝났습니다
+The plug-in of the card failed	카드의 플러그인에 오류가 있습니다
+Plug-ins cannot be loaded here	여기서는 플러그인을 불러올 수 없습니다
+{0} speaks a protocol that Pounce does not know: learn its keys one by one	{0}은(는) Pounce가 모르는 프로토콜을 사용합니다. 키를 하나씩 학습시키십시오
+Reading {0} cannot be used	측정값 {0}을(를) 사용할 수 없습니다
+Press ••• and choose {name}	•••를 누르고 “{name}” 선택
+Hold ⌘ and click {name} too	⌘를 누른 채 “{name}”도 클릭
+Hold ⌘ and click {n} more clips	⌘를 누른 채 다른 클립 {n}개도 클릭
+Click {name} in the pool	풀에서 “{name}” 클릭
+Put the playhead of the source at {time}	소스의 재생 헤드를 {time}에 놓기
+Hold {key} and drag from here to there	{key}를 누른 채 여기서 저기까지 드래그
+Drag the cut here	컷 지점을 여기로 드래그
+Hold {key} and drag the clip sideways	{key}를 누른 채 클립을 좌우로 드래그
+Hold {key} and drag the clip here	{key}를 누른 채 클립을 여기로 드래그
+Drag the clip here, between the others	클립을 여기로 드래그해 사이에 끼우기
+Drag {name} here	“{name}”을(를) 여기로 드래그
+Or in the menu {menu}	메뉴 “{menu}”에서도 할 수 있습니다
+Or put the playhead at {time} and press {key}	재생 헤드를 {time}에 놓고 {key}를 눌러도 됩니다
+Pull {name} like this	“{name}”을(를) 이렇게 만들기
+Let go in the upper third of the track: what is there makes room	트랙 위쪽 3분의 1에서 놓으면 뒤의 클립이 자리를 비켜 줍니다
+It is found by its name: type it into the field above the list	목록 위 검색란에 이름을 입력하면 찾을 수 있습니다
+A small window opens: press Paste in it	작은 창이 열리면 “붙여넣기”를 누르세요
+A small window opens: leave only {what} ticked, then press Paste	작은 창에서 {what}만 선택해 두고 “붙여넣기”를 누르세요
+Let go when its beginning is in its place	시작 위치를 맞춘 다음 놓으세요
+It is in the viewer then	뷰어에 표시됩니다
+What comes next changes this whole track	이제부터는 트랙 전체가 바뀝니다
+What comes next is done to all of them	이제부터는 모두 함께 바뀝니다
+Everything on these tracks from here to there is chosen	이 트랙들에서 여기부터 저기까지가 선택됩니다
+One clip gets longer by as much as the other gets shorter	한쪽이 길어진 만큼 다른 쪽이 짧아집니다
+The clip stays where it is; another part of the footage is seen in it	위치와 길이는 그대로이고 보이는 부분만 바뀝니다
+The clips beside it get longer and shorter by as much	앞뒤 클립이 그만큼 늘고 줄어듭니다
+From this picture on	이 화면부터
+Up to this picture	이 화면까지
+The marks have done their work	이제 표시는 필요 없습니다
+What is between the two marks goes, and what comes after it moves up	두 표시 사이가 사라지고 뒤의 클립이 당겨집니다
+What is between the two marks goes, and leaves a gap	두 표시 사이가 사라지고 빈틈이 남습니다
+Everything that is there is cut, on all tracks	그 자리에 있는 모든 트랙의 클립이 잘립니다
+It goes behind the last clip	마지막 클립 뒤에 붙습니다
+It goes in at the playhead, and what comes after it makes room	재생 헤드 위치에 들어가고 뒤는 밀려납니다
+It takes the place of what is at the playhead	재생 헤드 위치에 있던 것을 대신합니다
+It goes onto a free track at the playhead, and everything else stays	재생 헤드 위치의 빈 트랙에 놓이고 나머지는 그대로입니다
+Only tracks whose name is lit get something	이름이 켜진 트랙에만 들어갑니다
+Then it can be pasted elsewhere	다른 곳에 붙여넣을 수 있습니다
+It comes in at the playhead	재생 헤드 위치에 들어갑니다
+The others get what this clip has	다른 클립도 이 클립처럼 됩니다
+All footage of the film is in here	모든 소재가 여기에 있습니다
+Effects are in here	효과가 여기에 있습니다
+Transitions are in here	트랜지션이 여기에 있습니다
+Pounce finds every pause and shortens it	Pounce가 모든 쉼을 찾아 줄입니다
+The size of the picture is set here	화면 크기는 여기서 바꿉니다
+Wide, upright or square	가로, 세로 또는 정사각형
+Less than 100 % is slow motion	100 %보다 작으면 슬로 모션입니다
+It comes slowly	천천히 나타납니다
+It goes slowly	천천히 사라집니다
+Click the transition {name}	트랜지션 “{name}” 클릭
+Switch on {name}	“{name}” 켜기
+Press Esc when it is written	다 입력했으면 Esc를 누르세요
+Video outputs	비디오 출력
+A video card (SDI, HDMI) needs a plug-in for it in the folder Video Outputs	비디오 카드(SDI, HDMI)에는 Video Outputs 폴더에 해당 플러그인이 필요합니다
+{name} is a program of another maker: it runs when you allow it	{name}은(는) 다른 제작자의 프로그램입니다. 허용하면 실행됩니다
+Do not allow	허용 안 함
+Format of {name}	{name}의 형식
+Show the picture on {name}	{name}에 화면 표시
+{name} · {format} · {signal}	{name} · {format} · {signal}
+{n} frames were late	{n}개 프레임이 늦었습니다
+This output cannot tell the display that the picture is HDR: set the display to {signal}	이 출력은 화면이 HDR임을 디스플레이에 알릴 수 없습니다. 디스플레이를 {signal}(으)로 설정하세요
+Video output LUT	비디오 출력 LUT
+Style Transfer	스타일 변환
+Temporal Stability	시간적 안정성
+Keep Colours	원래 색 유지
+The plug-in {0} does not work: {1}	플러그인 {0}이(가) 작동하지 않습니다: {1}
+There is no video output: put the plug-in of the card into the folder Video Outputs and allow it	비디오 출력이 없습니다. 카드의 플러그인을 Video Outputs 폴더에 넣고 허용하세요
+There is no video output {0}	비디오 출력 {0}이(가) 없습니다
+Only you allow a plug-in of a video card: in the settings	비디오 카드 플러그인은 본인만 설정에서 허용할 수 있습니다
+There is no plug-in {0} in the folder	폴더에 플러그인 {0}이(가) 없습니다
+The plug-in {0} is not allowed: allow it in the settings	플러그인 {0}이(가) 허용되지 않았습니다. 설정에서 허용하세요
+The helper program of Pounce is missing	Pounce의 도우미 프로그램이 없습니다
+The plug-in failed	플러그인에 오류가 발생했습니다
+{0} has no format {1}	{0}에는 형식 {1}이(가) 없습니다
+{0} has no formats	{0}에는 형식이 없습니다
+It is no plug-in for a video output	비디오 출력용 플러그인이 아닙니다
+The plug-in is for another version of Pounce	플러그인이 다른 버전의 Pounce용입니다
+The plug-in does not say why	플러그인이 이유를 알려 주지 않습니다
+macOS finds no pictures in it	macOS가 화면을 찾지 못합니다
+This is no model of Core ML	Core ML 모델이 아닙니다
+The model wants {0} besides a picture: it is no style	이 모델은 화면 외에 {0}이(가) 필요합니다. 스타일로 쓸 수 없습니다
+The model does not make a picture of a picture: it is no style	화면을 화면으로 바꾸는 모델이 아니어서 스타일로 쓸 수 없습니다
+A style keeps the size of the picture, this model does not	스타일은 화면 크기를 유지해야 하지만 이 모델은 그렇지 않습니다
+The model takes pictures of {0} x {1} pixels: {2} to {3} a side are possible	이 모델의 화면은 {0} x {1}픽셀입니다. 한 변은 {2}~{3}까지 가능합니다
+The file needs a name of letters or digits	파일 이름에 문자나 숫자가 필요합니다
+Core ML is not on this Mac	이 Mac에는 Core ML이 없습니다
+Core ML does not take the model	Core ML이 이 모델을 받아들이지 않습니다
+The model cannot be kept: {0}	모델을 저장할 수 없습니다: {0}
+The model failed	모델에 오류가 발생했습니다
+The model gives no picture	모델이 화면을 내놓지 않습니다
+The project uses no model for style transfer: the picture is as it was	프로젝트가 스타일 변환 모델을 사용하지 않아 화면이 그대로입니다
+The model {0} for style transfer cannot be used: the picture is as it was	스타일 변환 모델 {0}을(를) 사용할 수 없어 화면이 그대로입니다
+There is no model for style transfer on this Mac: install one (.mlmodel), then add the effect	이 Mac에 스타일 변환 모델이 없습니다. 모델(.mlmodel)을 설치한 다음 효과를 추가하세요
+{0} is not connected any more	{0}이(가) 더 이상 연결되어 있지 않습니다
+Providers	생성 서비스
+Pounce has no model for pictures, films or music. A provider is a program of somebody else that makes them, with your own key and at your cost; it may use the network. Nothing of it runs before you have read and allowed it	Pounce에는 이미지, 영상, 음악을 만드는 모델이 없습니다. 생성 서비스는 다른 사람이 만든 프로그램으로, 사용자의 키와 비용으로 만들며 네트워크를 사용할 수 있습니다. 읽고 허용하기 전에는 아무것도 실행되지 않습니다
+Add a provider…	생성 서비스 추가…
+Read {name} below, then allow it	아래에서 {name}을(를) 읽은 다음 허용하세요
+Not allowed yet	아직 허용되지 않음
+Changed or damaged	변경되었거나 손상됨
+I have read it: allow	읽었습니다: 허용
+{name} was removed	{name}이(가) 제거되었습니다
+Says it sends to	전송 대상(밝힌 내용)
+Says it sends	전송 내용(밝힌 내용)
+Spent today	오늘 사용한 비용
+A key is in the keychain; type another one to replace it	키체인에 키가 있습니다. 바꾸려면 다른 키를 입력하세요
+Keep in keychain	키체인에 보관
+The key of {name} is in the keychain	{name}의 키가 키체인에 있습니다
+Per day without asking	묻지 않고 쓸 하루 한도
+Files of the provider	생성 서비스의 파일
+More of the chosen clip	선택한 클립 연장
+Sound effect	효과음
+In words	글로 설명
+Where	위치
+After its end	끝 다음
+Before its beginning	시작 앞
+Make for {cost}	{cost}에 만들기
+Generating	생성 중
+Write what is made first	먼저 만들 내용을 쓰세요
+Choose one clip on the timeline first	먼저 타임라인에서 클립 하나를 선택하세요
+What it costs is being looked up	비용을 확인하는 중입니다
+providers are added, allowed and paid by the person's own hand	생성 서비스는 본인이 직접 추가하고 허용하고 결제합니다
+The film is kept in step by {name}.	이 작품은 {name}이(가) 동기화합니다.
+The film lies in no folder that a known service keeps in step.	이 작품은 알려진 서비스가 동기화하는 폴더에 있지 않습니다.
+Recordings in the cloud: {n}, {size}. Without a network they stay there, and their clips show proxies.	클라우드에 있는 원본: {n}, {size}. 네트워크가 없으면 그대로 남고, 클립은 프록시를 표시합니다.
+Recordings on their way: {n}.	받는 중인 원본: {n}.
+Recordings that are not here: {n}.	여기에 없는 원본: {n}.
+Recordings outside of the folder: {n}, {size}. Others do not have them.	폴더 밖에 있는 원본: {n}, {size}. 다른 사람에게는 없습니다.
+Copies from two computers writing at once: {n}. Bringing them in needs no network.	두 컴퓨터가 동시에 써서 생긴 사본: {n}. 가져오는 데 네트워크가 필요 없습니다.
+All recordings are here.	모든 원본이 여기에 있습니다.
+Files in the cloud	클라우드의 파일
+Let these files go along with the project?	이 파일들을 프로젝트에 포함할까요?
+{folder}: {names}	{folder}: {names}
+Leave here	여기에 두기
+Let go along	포함
+Every file goes along with the project	모든 파일이 프로젝트에 포함됩니다
+Files that go along from now on: {n}	이제부터 포함되는 파일: {n}개
+Files that stay behind	남는 파일
+Fill titles from “{name}”?	“{name}”(으)로 타이틀을 채울까요?
+The project names this table, which does not lie with it and was not chosen on this Mac. Its words come into the project.	프로젝트가 이 표를 지정하지만 프로젝트 폴더에 없고 이 Mac에서 선택한 것도 아닙니다. 표의 글자가 프로젝트에 들어갑니다.
+Manual, reversed	수동(반대)
+Camera's own {n}	카메라 고유 {n}
+The camera was connected for “{film}”. While another project is open, its photos lie in their folder and come into no album	카메라는 “{film}”용으로 연결되었습니다. 다른 프로젝트가 열려 있는 동안 사진은 폴더에만 저장되고 앨범에는 들어가지 않습니다
+Put in tape {reel}	테이프 {reel}을(를) 넣으세요
+Tape is in	테이프를 넣음
+Pre-roll, seconds	프리롤(초)
+Handles, frames	핸들(프레임)
+Only you can change the calibration {0}	캘리브레이션 {0}은(는) 본인만 변경할 수 있습니다
+A photo did not come whole. What came is in {2}	사진 한 장이 완전히 전송되지 않았습니다. 받은 부분은 {2}에 있습니다
+{0} could not be written into its folder. It is kept in {2} and comes into the folder as soon as it can	{0}을(를) 폴더에 쓸 수 없습니다. {2}에 보관되며 가능해지면 폴더에 들어갑니다
+{0} could not be written: there is no room on this Mac. Make room: until then it is kept in memory, and the camera keeps the others	{0}을(를) 쓸 수 없습니다. 이 Mac에 공간이 없습니다. 공간을 확보하세요. 그때까지 메모리에 보관되고 나머지는 카메라에 남습니다
+Several cameras are connected: choose one	여러 대의 카메라가 연결되어 있습니다. 하나를 선택하세요
+The camera was connected for another project: its photos come into no album	카메라가 다른 프로젝트용으로 연결되어 사진이 앨범에 들어가지 않습니다
+No batch waits for a tape	테이프를 기다리는 일괄 캡처가 없습니다
+Only you can say that a tape is in	테이프를 넣었다고 확인하는 것은 본인만 할 수 있습니다
+Another project was opened: it was not recorded	다른 프로젝트가 열려 녹화하지 않았습니다
+The input gives {0} now and was opened for {1}: look for capture cards again	입력이 현재 {0}이지만 {1}(으)로 열렸습니다. 캡처 카드를 다시 찾으세요
+{0} cannot be allowed: {1}	{0}을(를) 허용할 수 없습니다: {1}
+The folder {0} cannot be read	폴더 {0}을(를) 읽을 수 없습니다
+There are too many files in the folder or where its links lead: put the plug-in itself there, with what it needs	폴더나 링크가 가리키는 위치에 파일이 너무 많습니다. 플러그인 자체와 필요한 파일을 폴더에 넣으세요
+There is more than a gigabyte in the folder or where its links lead	폴더나 링크가 가리키는 위치가 1GB를 넘습니다
+{0} speaks {1}, which Pounce knows: nothing has to be mapped	{0}은(는) Pounce가 지원하는 {1}을(를) 사용하므로 지정할 필요가 없습니다
+{0} is not connected, or control surfaces are switched off	{0}이(가) 연결되지 않았거나 컨트롤 서피스가 꺼져 있습니다
+{0} does not lie with the project and was not chosen on this Mac	{0}은(는) 프로젝트 폴더에 없고 이 Mac에서 선택한 것도 아닙니다
+Only you can let files go along	파일을 포함하는 것은 본인만 할 수 있습니다
+{0} does not stay behind	{0}은(는) 남는 파일이 아닙니다
+Download {size}	{size} 다운로드
+Bring in the copies	사본 가져오기
+The copies are in the film	사본을 작품에 가져왔습니다
+A copy could not be brought in: it is not all here yet, or nobody knows where it parted from the film. Work together › Merge with file joins it by hand	가져오지 못한 사본이 있습니다. 아직 다 도착하지 않았거나 작품과 갈라진 지점을 알 수 없습니다. 협업 › 파일과 병합에서 직접 합칠 수 있습니다
+No provider on this Mac makes this	이 Mac에 이것을 만드는 생성 서비스가 없습니다
+The provider {0} is not on this Mac	생성 서비스 {0}이(가) 이 Mac에 없습니다
+Read the provider {0} and allow it first	먼저 생성 서비스 {0}을(를) 읽고 허용하세요
+The provider {0} does not make this	생성 서비스 {0}은(는) 이것을 만들지 않습니다
+The provider {0} makes at most {1} s at once	생성 서비스 {0}은(는) 한 번에 최대 {1}초를 만듭니다
+The provider {0} was changed: read it again	생성 서비스 {0}이(가) 변경되었습니다. 다시 읽으세요
+Providers are added and allowed by your own hand	생성 서비스는 직접 추가하고 허용해야 합니다
+{0} is no recording that can be extended	{0}은(는) 연장할 수 있는 원본이 아닙니다
+{0} has a speed ramp: take it off first	{0}에 속도 램프가 있습니다. 먼저 제거하세요
+{0} has {1} s more of its own recording there: pull its edge	{0}에는 그 자리에 원본이 {1}초 더 있습니다. 가장자리를 끌어 주세요
+{0} is a still: pull its edge	{0}은(는) 스틸입니다. 가장자리를 끌어 주세요
+{0} has pixels that are not square and cannot be extended	{0}은(는) 픽셀이 정사각형이 아니어서 연장할 수 없습니다
+At most {1} frames are made at once	한 번에 최대 {1}프레임을 만듭니다
+The words are too long: up to {0} letters	글이 너무 깁니다. 최대 {0}자입니다
+What the provider {0} made does not fit; it lies in {2}	생성 서비스 {0}의 결과가 맞지 않아 {2}에 두었습니다
+The provider {0} did not end within {1} s	생성 서비스 {0}이(가) {1}초 안에 끝나지 않았습니다
+The provider {0} wants you to sign in again	생성 서비스 {0}에 다시 로그인하세요
+The provider {0} did not make it: {1}	생성 서비스 {0}이(가) 만들지 못했습니다: {1}
+Nothing came of it: {1}	결과가 없습니다: {1}
+A provider is a folder with the file provider.json	생성 서비스는 provider.json 파일이 있는 폴더입니다
+The file provider.json cannot be read	provider.json 파일을 읽을 수 없습니다
+The file provider.json is not as it has to be: {0}	provider.json 파일이 올바르지 않습니다: {0}
+{0} is a link: a provider is a folder of files	{0}은(는) 링크입니다. 생성 서비스는 파일만 있는 폴더입니다
+The folder has more than {0} files	폴더에 파일이 {0}개보다 많습니다
+The folder has more than {1} MB, or cannot be read	폴더가 {1}MB보다 크거나 읽을 수 없습니다
+The program {0} is not in the folder	프로그램 {0}이(가) 폴더에 없습니다
+None of the marked moments is recorded	표시한 순간이 하나도 녹화되지 않았습니다
+The cameras have recorded up to {1}	카메라는 {1}까지 녹화했습니다
+The tracks of {0} are locked	{0}의 트랙이 잠겨 있습니다
+{0} is {1} s long: a stinger has up to 10 s	{0}의 길이는 {1}초입니다. 스팅어는 최대 10초입니다
+What lies in the cloud has changed: look again	클라우드의 내용이 바뀌었습니다. 다시 확인하세요
+This step was undone already	이 단계는 이미 취소되었습니다
+have a provider make this, at your cost	사용자 비용으로 생성 서비스에 맡기기
+{name}: {what}. Cost: {cost}	{name}: {what}. 비용: {cost}
+{n} more frames of {of}	{of}의 프레임 {n}개 추가
+{s} s more sound of {of}	{of}의 소리 {s}초 추가
+a picture, {w} × {h}	이미지 한 장, {w} × {h}
+a video of {s} s, {w} × {h}	{s}초 영상, {w} × {h}
+music of {s} s	{s}초 음악
+a sound of {s} s	{s}초 소리
+a version for review, and its comments	검토용 버전과 댓글
+It gets these words: {words}	전달되는 글: {words}
+It gets a part of {of}	전달되는 내용: {of}의 일부
+It gets the movie {movie}	전달되는 영상: {movie}
+It says that it sends this to {to}	전송 대상(밝힌 내용): {to}
+What others save comes in by itself	다른 사람이 저장한 내용이 자동으로 들어옵니다
+A provider that you have put on this Mac and allowed is a program of another maker; it may open connections itself, with your key, when you have it make something.	이 Mac에 추가하고 허용한 생성 서비스는 다른 제작사의 프로그램입니다. 무언가를 만들게 하면 사용자의 키로 직접 연결할 수 있습니다.
+Mark for replay	리플레이로 표시
+Build replays	리플레이 만들기
+Generate from words…	글로 생성…
+There is no multicam clip in this project	이 프로젝트에 멀티캠 클립이 없습니다
+Mark a moment for replay first	먼저 리플레이할 순간을 표시하세요
+{name} is marked	{name}을(를) 표시했습니다
+Replays at the end of the timeline {name}: {n}	타임라인 {name} 끝에 추가한 리플레이: {n}
+This list has no comments with their times	이 목록에는 시간이 있는 댓글이 없습니다
+Choose the movie that people are to look at	사람들이 볼 동영상을 선택하십시오
+Choose a folder or a service, not both	폴더와 서비스 중 하나만 선택하십시오
+Choose a folder that others see, or a service	다른 사람이 볼 수 있는 폴더 또는 서비스를 선택하십시오
+No provider for this service is allowed on this Mac	이 서비스에 쓸 수 있도록 허용된 제공자가 이 Mac에 없습니다
+Accuracy	정확도
+Small squares may differ a little; make ProRes of it where that counts	작은 사각형이 조금 다를 수 있습니다. 정확해야 한다면 ProRes로 변환하세요
+{0}: small squares of the picture may look a little different, because macOS does not read this MPEG-2 exactly. Where that counts, make ProRes of it and import that	{0}: macOS가 이 MPEG-2를 완전히 정확하게 읽지 못해 화면의 작은 사각형이 조금 다르게 보일 수 있습니다. 정확해야 한다면 ProRes로 변환한 뒤 가져오세요
+DTS is not written: deliver the sound as PCM, and hand that to a licensed encoder	DTS는 쓰지 않습니다: 사운드를 PCM으로 전달하고 라이선스가 있는 인코더에 넘기세요
+upright lines from left to right: they stand from right to left	왼쪽에서 오른쪽으로 놓인 세로줄: 오른쪽에서 왼쪽으로 표시됩니다
+Develop	사진 조정
+Tag photos	사진 태그 지정
+New mask	새 마스크
+Change mask	마스크 변경
+Edit media	미디어 편집
+{n} more in the same way, each with something else	나머지 {n}개도 같은 방법이며 내용은 각각 다릅니다
+Drag the handle at the right to the dashed line	오른쪽 점을 점선까지 드래그
+Drag the handle at the bottom to the dashed line	아래쪽 점을 점선까지 드래그
+Drag the handle at the left to the dashed line	왼쪽 점을 점선까지 드래그
+Drag the handle at the top to the dashed line	위쪽 점을 점선까지 드래그
+Drag the handle at the corner to that of the dashed line	오른쪽 아래 모서리 점을 점선 모서리까지 드래그
+Press Return when it fits	맞으면 Return을 누르세요
+Drag the dial below the wheel sideways, or double-click the first number below it and type	휠 아래 다이얼을 좌우로 드래그하거나 아래 첫 번째 숫자를 더블 클릭해 입력하세요
+Type this:	다음 글자를 입력하세요:
+Click the effect {name}	효과 ‘{name}’ 클릭
+Hold ⌘ and click {n} more transitions	⌘를 누른 채 다른 전환 {n}개도 클릭
+Click on the line to make a point, then drag it into the ring: {points}	선을 클릭해 점을 만들고 원 안으로 드래그하세요: {points}
+Take hold of it at its name, and let go in the lower part of the track	이름 부분을 잡고 트랙 아래쪽에서 놓으세요
+Take hold of it exactly where the two clips meet, at the height of their names	이름이 있는 높이에서 두 클립이 맞닿은 지점을 잡으세요
+Hold the dot in the middle and drag, or double-click the numbers below and type	가운데 점을 누른 채 드래그하거나 아래 숫자를 더블 클릭해 입력하세요
+Picture and sound go apart: each can be chosen by itself	영상과 소리가 분리되어 따로 선택할 수 있습니다
+With nothing chosen it works on all tracks	아무것도 선택하지 않으면 모든 트랙에 적용됩니다
+It need not be exact	정확하지 않아도 됩니다
+Then width and height can be set each by itself	그러면 너비와 높이를 따로 조정할 수 있습니다
+All of the photo is seen, with handles at its edges	사진 전체가 보이고 네 변에 드래그할 수 있는 점이 나타납니다
+Let go higher up, and the others make room for it instead	더 위에서 놓으면 사이에 끼어들어 다른 클립이 밀려납니다
+Let go above the top track: it gets a track of its own	맨 위 트랙보다 위에서 놓으면 새 트랙이 만들어집니다
+Let go below the lowest track: it gets a track of its own	맨 아래 트랙보다 아래에서 놓으면 새 트랙이 만들어집니다
+Hold the button of the mouse down all the way	마우스 버튼을 누른 채 화살표 끝까지 움직인 뒤 놓으세요
+An effect for the whole track	트랙 전체에 효과를 줍니다
+Press Return when it is written	다 쓰면 Return을 누르세요
+Hold ⌘ and click {n} more photos	⌘를 누른 채 다른 사진 {n}장도 클릭
+Double-click the numbers below the wheel and type; from the left: overall, red, green, blue	휠 아래 숫자를 더블 클릭해 입력하세요. 왼쪽부터 전체, 빨강, 초록, 파랑입니다
+What comes next changes only this colour of the photo	다음 작업은 사진에서 이 색만 바꿉니다
+Capture cards	캡처 카드
 This is not what the project says it is: it stays where it is	프로젝트에 적힌 내용과 다르므로 원래 위치에 둡니다
 This is a link to another file: it stays where it is	다른 파일을 가리키는 링크이므로 원래 위치에 둡니다
+Only what is outside of the mask changes	마스크 바깥쪽만 바뀝니다
+The mask is turned round: what is inside of it stays as it is, and all around it changes	마스크가 반전됩니다. 안쪽은 그대로이고 바깥쪽이 바뀝니다
+It comes onto the picture; it is turned round in a moment	화면에 모양이 나타납니다. 잠시 뒤에 반전합니다
+All that come after it on the track are chosen with it	같은 트랙에서 뒤에 있는 것도 모두 선택됩니다
+With this off, each side is set by itself	끄면 각 면을 따로 조정할 수 있습니다
+The clips that it was made of lie on the timeline again	안에 있던 클립이 타임라인으로 돌아옵니다
+Several things at once	한꺼번에 한 작업
+What is inside of it does not belong to the mask any more	이 안쪽은 마스크에서 빠집니다
+What comes next changes this part of the photo	이제부터 사진의 이 부분이 바뀝니다
+Press the colour, and type it into the small window	색을 클릭하고 열린 작은 창에 입력하세요
+Open it and choose from the list	열어서 목록에서 고르세요
+It is a program. Once you allow it, it can do whatever you can on this Mac: read, change and send your files	이것은 프로그램입니다. 허용하면 이 Mac에서 사용자가 할 수 있는 모든 일을 할 수 있습니다: 파일 읽기, 변경, 보내기
+{x} a second	초당 {x}
+{0} is no table by its name	{0}은(는) 이름으로 보아 표가 아닙니다
+There is no service {0}	{0} 서비스가 없습니다
+{0} is no movie	{0}은(는) 동영상이 아닙니다
+All subtitles of the track change, and new ones have it too	트랙의 자막이 모두 바뀌고 새 자막에도 적용됩니다
+Insert picture only	영상만 삽입
+Overwrite with picture only	영상만 덮어쓰기
+Append picture only	영상만 끝에 추가
+Place picture only on top	영상만 위에 배치
+Insert sound only	사운드만 삽입
+Overwrite with sound only	사운드만 덮어쓰기
+Append sound only	사운드만 끝에 추가
+Place sound only on top	사운드만 위에 배치
+Picture only	영상만
+Sound only	사운드만
+The source has no picture	소스에 영상이 없습니다
+The source has no sound	소스에 사운드가 없습니다
+Its picture comes in, without its sound	영상만 들어가고 사운드는 들어가지 않습니다
+Its sound comes in, without its picture	사운드만 들어가고 영상은 들어가지 않습니다
+There is no parameter {0} here	여기에는 파라미터 {0}이(가) 없습니다
+The log says why	이유는 로그에 있습니다
+frames	프레임
+seconds	초
+pixels	픽셀
+The job cannot be read: nothing was allowed	작업을 읽을 수 없습니다: 아무것도 허용되지 않았습니다
+A piece of it is damaged	일부가 손상되었습니다
+A code table of it is damaged	코드 표가 손상되었습니다
+A picture is {0} by {1}, where the file says {2} by {3}	이미지는 {0} x {1}이지만 파일에는 {2} x {3}로 되어 있습니다
+There is no coder for JPEG 2000	JPEG 2000 인코더가 없습니다
+The header of the movie is damaged	동영상 헤더가 손상되었습니다
+A message cannot be read	메시지를 읽을 수 없습니다
+What the library knows of a graphic is damaged	라이브러리의 그래픽 기록이 손상되었습니다
+The picture of frame {0} is damaged: start from another one	프레임 {0}의 이미지가 손상되었습니다: 다른 프레임에서 시작하세요
+The recording is incomplete, or the file is damaged	녹화가 불완전하거나 파일이 손상되었습니다
+A table of the camera profile is damaged	카메라 프로파일의 표가 손상되었습니다
+The tone curve of the camera profile is damaged	카메라 프로파일의 톤 커브가 손상되었습니다
+The style of a subtitle track has no keyframes: one subtitle has them	자막 트랙의 스타일에는 키프레임이 없습니다: 개별 자막에는 있습니다
+Every subtitle has a text of its own	자막마다 고유한 텍스트가 있습니다
+Colours are shown in the viewer or on the feed	색상은 뷰어나 비디오 출력에 표시됩니다
+0 (as the file says), or 0.1 to 4	0(파일에 따름) 또는 0.1~4
+This is not a number of frames	올바른 프레임 수가 아닙니다
+The main output has no {0}	메인 출력에 {0}이(가) 없습니다
+{0} has no variant {2}	{0}에 변형 {2}이(가) 없습니다
+Buttons, faders and wheels of devices at this Mac operate Pounce.	이 Mac에 연결된 장치의 버튼, 페이더, 휠로 Pounce를 조작합니다.
+Programs on this Mac can operate the controls of Pounce.	이 Mac의 프로그램이 Pounce의 컨트롤을 조작할 수 있습니다.
+Scripts that you run can use every command; those in Python can do anything that you can on this Mac.	실행한 스크립트는 모든 명령을 사용할 수 있으며, Python 스크립트는 이 Mac에서 사용자가 할 수 있는 모든 일을 할 수 있습니다.
+Other programs can ask Pounce to do something; of a link you are asked first.	다른 프로그램이 Pounce에 작업을 요청할 수 있으며, 링크는 먼저 확인합니다.
+Runs programs and calls addresses that you have reviewed, around renders and projects.	렌더링 전후와 프로젝트를 열거나 저장할 때, 검토한 프로그램을 실행하고 검토한 주소를 호출합니다.
+Pounce can record the screen, cameras and microphones of this Mac.	Pounce가 이 Mac의 화면, 카메라, 마이크를 녹화할 수 있습니다.
+This Mac listens on the network; only devices whose code you type get in.	이 Mac이 네트워크에서 연결을 기다리며, 코드를 입력해 준 장치만 들어올 수 있습니다.
+This Mac renders what other Macs put into the shared folder.	이 Mac이 다른 Mac이 공유 폴더에 넣은 작업을 렌더링합니다.
+People elsewhere can be shown the picture and the sound of the viewer.	다른 곳에 있는 사람에게 뷰어의 화면과 소리를 보여 줄 수 있습니다.
+Pages that others have made run in Pounce, with the commands that you agree to.	다른 사람이 만든 페이지가 사용자가 동의한 명령으로 Pounce에서 실행됩니다.
+Programs of others that you allow make pictures, films and sound.	허용한 다른 사람의 프로그램이 이미지, 영상, 소리를 만듭니다.
+Anyone on the same network can pretend to be one of these devices.	같은 네트워크의 누구나 이 장치 중 하나인 척할 수 있습니다.
+Stop {name}	{name} 중지
+New hook	새 훅
+Shows a notification	알림 표시
+Plays a sound	소리 재생
+Runs a program	프로그램 실행
+Calls a web address	웹 주소 호출
+Before a render	렌더링 전
+After a render	렌더링 후
+When a render fails	렌더링 실패 시
+When a render is cancelled	렌더링 취소 시
+When a project is opened	프로젝트를 열 때
+When a project is saved	프로젝트를 저장할 때
+Choose a program	프로그램 선택
+Web address	웹 주소
+For every render, also of agents	에이전트의 렌더링을 포함한 모든 렌더링
+Add hook	훅 추가
+Type a name	이름을 입력하세요
+There is a hook of this name	같은 이름의 훅이 있습니다
+Choose the program that it runs	실행할 프로그램을 선택하세요
+Type the address that it calls	호출할 주소를 입력하세요
+{name} ({from}) waits: type its code only if {to} may work on this Mac. The key is sent there	{name}({from})이(가) 기다리는 중: 키는 {to}(으)로 전송됩니다. 그곳이 이 Mac에서 작업해도 되는 경우에만 코드를 입력하세요
+Refuse all	모두 거부
+It may also render, write files and delete, and read every file and setting of this Mac	렌더링, 파일 쓰기와 삭제, 이 Mac의 모든 파일과 설정 읽기도 허용
+{name} was asked to end and goes on: Stop ends it for good	{name}이(가) 중지 요청에 응답하지 않고 계속 실행 중입니다: 중지를 누르면 강제로 종료합니다
+Replace the script {name}?	스크립트 {name}을(를) 바꾸시겠습니까?
+The script that is kept under this name is replaced by the one in the console. This cannot be undone.	이 이름으로 보관된 스크립트가 콘솔의 스크립트로 바뀝니다. 이 작업은 되돌릴 수 없습니다.
+Move a control that sends OSC	OSC를 보내는 컨트롤을 움직이세요
+From OSC instead	대신 OSC에서
+Extensions are off on this Mac	이 Mac에서 확장이 꺼져 있음
+Panels of others run only while extensions are on	다른 사람의 패널은 확장이 켜져 있을 때만 실행됩니다
+Install the panel {name}?	패널 {name}을(를) 설치하시겠습니까?
+Install	설치
+Somebody else has made it. In Pounce it can: {what}.	다른 사람이 만든 패널입니다. Pounce에서 할 수 있는 일: {what}.
+The installed one cannot: {what}.	설치된 패널이 할 수 없는 일: {what}.
+Commands: {tools}	명령: {tools}
+see the project	프로젝트 보기
+change the project	프로젝트 변경
+read and write files of this Mac	이 Mac의 파일 읽기와 쓰기
+delete clips, media and files	클립, 미디어, 파일 삭제
+show its page	페이지 표시
+It was changed since you installed it: install it again	설치한 뒤 변경되었습니다: 다시 설치하세요
+render	렌더링
+The panel {0} is busy	패널 {0}이(가) 사용 중입니다
+The panel {0} was changed since you installed it: install it again	패널 {0}이(가) 설치 후 변경되었습니다: 다시 설치하세요
+The panel {0} was changed meanwhile	패널 {0}이(가) 그사이 변경되었습니다
+The folder of {0} was changed meanwhile: choose it again	{0}의 폴더가 그사이 변경되었습니다: 다시 선택하세요
+It was stopped	중지되었습니다
+It was asked to end and goes on (process {0})	종료를 요청했지만 계속 실행 중입니다(프로세스 {0})
+Its turn came too late: it was not run	차례가 너무 늦어 실행하지 않았습니다
+Too many hooks wait already: it was not run	대기 중인 훅이 너무 많아 실행하지 않았습니다
+Somebody else named it for this job: it is left out	다른 사람이 이 작업에 지정하여 제외되었습니다
+{0} is no address of one device (192.168.1.20)	{0}은(는) 한 장치의 주소가 아닙니다(192.168.1.20)
+The script does not listen and goes on (process {1}): stop it once more to end it for good	스크립트가 응답하지 않고 계속 실행 중입니다(프로세스 {1}): 한 번 더 중지하면 강제로 종료합니다
+Examples	예제
+Ask the assistant…	어시스턴트에게 묻기…
+Point at something	가리키기
+Sent to Claude: what you type and point at, names and other text of the project, transcripts, and single frames when Claude looks at them.	Claude에게 보내는 것: 입력한 내용과 가리킨 것, 프로젝트의 이름 등 텍스트, 받아쓰기, Claude가 확인할 때의 개별 프레임.
+Ask, or say what you want…	묻거나 원하는 것을 말하세요…
+Click what you mean · ⇧-click adds one · ↑ ↓ larger, smaller · Esc ends	원하는 곳을 클릭 · ⇧클릭으로 추가 · ↑ ↓ 더 크게, 더 작게 · Esc로 종료
+Open the conversation	대화 열기
+Now {value}	현재 {value}
+default {value}	기본값 {value}
+from {from} to {to}	{from}부터 {to}까지
+The assistant is not set up yet. Return leads there.	어시스턴트가 아직 설정되지 않았습니다. Return 키를 누르면 설정으로 갑니다.
+Open a project to ask the assistant.	어시스턴트에게 물으려면 프로젝트를 여세요.
+Write {n} into the message	메시지에 {n} 넣기
+It comes after what the assistant is doing now	어시스턴트가 지금 하는 일이 끝난 뒤에 처리됩니다
+Part of the window	윈도우의 일부
+Menu entry	메뉴 항목
+Panel	패널
+This spot	이 지점
+This area	이 영역
+A setting of {what} {name}.	{what} {name}의 설정입니다.
+In {panel}: {does}	{panel} 안: {does}
+Everything that goes into the film: footage, effects, titles, looks.	영상에 들어가는 모든 것: 소스, 효과, 타이틀, 룩.
+Shows the film at the playhead, or the footage that is chosen.	재생헤드 위치의 영상이나 선택한 소스를 보여 줍니다.
+All settings of what is chosen.	선택한 것의 모든 설정입니다.
+The film from left to right. Clips lie on tracks, and the upper ones cover the lower ones.	영상이 왼쪽에서 오른쪽으로 펼쳐집니다. 클립은 트랙에 놓이고 위의 것이 아래 것을 덮습니다.
+The shots of the film in a row: click one to work on it.	영상의 샷이 나란히 있습니다. 하나를 클릭하면 작업할 수 있습니다.
+The grade of the shot, in layers that follow each other.	샷의 그레이드로, 차례로 이어지는 층입니다.
+Measures the picture: how bright it is, and which colours it has.	화면을 측정합니다. 밝기와 색을 알 수 있습니다.
+How values change over time.	값이 시간에 따라 바뀌는 모습입니다.
+How loud every track is, and what its sound goes through.	각 트랙의 음량과 소리가 거치는 처리입니다.
+How loud the film is on the whole, and how loud it may be.	영상 전체의 음량과 허용되는 음량입니다.
+How loud it is right now.	지금의 음량입니다.
+What is to be rendered, and how far it is.	렌더할 것과 진행 상황입니다.
+Every step that was done, and can be undone.	지금까지 한 모든 단계이며, 취소할 수 있습니다.
+Makes a first cut out of the footage.	소스로 첫 편집본을 만듭니다.
+Panels that others have made.	다른 사람이 만든 패널입니다.
+A piece of footage, sound or text in the film.	영상 속의 화면, 소리, 글자 한 토막입니다.
+A photo of the album. Whatever is changed, its file stays as it is.	앨범의 사진입니다. 무엇을 바꿔도 원본 파일은 그대로입니다.
+A row of the timeline, on which clips lie.	타임라인의 한 줄로, 클립이 놓입니다.
+One cut of the film.	영상의 한 편집본입니다.
+A file of the project. It stays where it is; the film only uses it.	프로젝트의 파일입니다. 원래 자리에 그대로 있고, 영상은 그것을 쓰기만 합니다.
+A folder for footage inside of the project.	프로젝트 안의 소스 폴더입니다.
+One layer of changes to the picture. It can be switched off at any time.	화면을 조정하는 한 층입니다. 언제든 끌 수 있습니다.
+A mask: what its node does happens only where the mask is.	마스크: 노드의 조정은 마스크가 있는 곳에만 적용됩니다.
+An effect. It can be switched off or removed at any time.	효과입니다. 언제든 끄거나 제거할 수 있습니다.
+How one clip goes over into the next.	한 클립에서 다음 클립으로 넘어가는 방식입니다.
+A value is fixed here. Between two keyframes it goes from one to the other.	여기서 값이 정해집니다. 두 키프레임 사이에서 값이 서서히 바뀝니다.
+Time with nothing on this track.	이 트랙에 아무것도 없는 구간입니다.
+Where a clip begins or ends. Drag it, and the clip gets longer or shorter.	클립의 시작이나 끝입니다. 드래그하면 길이가 바뀝니다.
+A frame that was kept, to compare with. Its grade can be used again.	비교하려고 남겨 둔 프레임입니다. 그 그레이드를 다시 쓸 수 있습니다.
+A look that is ready to use.	바로 쓸 수 있는 룩입니다.
+Something to be rendered, with its settings.	렌더할 작업과 그 설정입니다.
+The sound of several tracks comes together here.	여러 트랙의 소리가 여기에 모입니다.
+All that belongs to your film, in one file.	영상에 속한 모든 것이 한 파일에 있습니다.
+One of several grades of this shot.	이 샷의 여러 그레이드 중 하나입니다.
+Something that was done.	수행한 작업입니다.
+Drag it to give one side more room.	드래그하면 한쪽을 넓힐 수 있습니다.
+Something can be typed here.	여기에 입력할 수 있습니다.
+Shows another part of the panel.	패널의 다른 부분을 보여 줍니다.
+Switches this on or off.	켜거나 끕니다.
+A place in the picture. Say what should happen here.	화면 속의 한 지점입니다. 여기를 어떻게 하고 싶은지 말해 보세요.
+A part of the picture. Say what should happen here.	화면의 한 부분입니다. 여기를 어떻게 하고 싶은지 말해 보세요.
+Why can't I use this?	왜 사용할 수 없나요?
+What do I have to do first?	먼저 무엇을 해야 하나요?
+Why did that not work?	왜 안 됐나요?
+Find another way	다른 방법을 찾아 줘
+What does it do here?	여기서 어떤 역할을 하나요?
+Set it for me	알맞게 맞춰 줘
+What would happen here?	누르면 어떻게 되나요?
+Do it for me	대신 해 줘
+Match the shot before	앞 샷에 맞춰 줘
+Make it look better	더 보기 좋게 해 줘
+Make it steadier	흔들림을 줄여 줘
+Clean up the voice	목소리를 깨끗하게 해 줘
+As loud as the others	다른 클립과 같은 음량으로
+Cut out the pauses	쉬는 부분을 잘라 줘
+Make it easier to read	더 읽기 쉽게 해 줘
+Check the spelling	맞춤법을 확인해 줘
+The same for similar photos	비슷한 사진도 똑같이
+What is in it?	무엇이 들어 있나요?
+Find the best moments	가장 좋은 장면을 찾아 줘
+Close the gaps	빈 곳을 없애 줘
+Quieter music under speech	말할 때 음악을 작게
+What does it change here?	여기서 무엇을 바꾸나요?
+The same for the next shots	다음 샷들도 똑같이
+Weaker	더 약하게
+Make it one minute long	1분으로 줄여 줘
+What could be better?	무엇을 더 좋게 할 수 있나요?
+Which settings are right?	어떤 설정이 맞나요?
+What does it say about this picture?	이 화면에 대해 무엇을 알 수 있나요?
+Put right what is wrong	잘못된 것을 고쳐 줘
+Make this brighter	여기를 밝게 해 줘
+Cut this out	이것을 오려 줘
+Take this away	이것을 없애 줘
+Make this unrecognisable	여기를 알아볼 수 없게 가려 줘
+What can I do here?	여기서 무엇을 할 수 있나요?
+For renders that you name it for	지정한 렌더링에서 실행
+Some letters of this script cannot be seen, or turn the text around:	이 스크립트에는 보이지 않거나 글자 방향을 바꾸는 문자가 있습니다:
+{name} is running	{name} 실행 중
+What the script has started does not listen and goes on: stop it once more to end it for good	스크립트가 시작한 프로그램이 응답하지 않고 계속 실행 중입니다: 다시 중지하면 강제로 종료합니다
+The name is too long, or has something in it that cannot be seen	이름이 너무 길거나 보이지 않는 문자가 있습니다
+Only for film, not for photos	영상 전용이며 사진에는 쓸 수 없습니다
+Only for film. {what}: {key}	영상 전용입니다. {what}: {key}
+No photos yet	아직 사진이 없습니다
+in the menu of the photo	사진의 메뉴
+Reject a photo	사진 거부
+Take the photo back	사진 거부 취소
+Take the stars off	별 없애기
+Stars	별
+Before and after	조정 전과 후
+Photos beside each other	사진 나란히 보기
+The photo at 100 %	사진을 100 %로 보기
+Choose more photos	사진 더 선택
+Masks of photos	사진 마스크
+Show mask	마스크 보기
+Hide all edits	모든 조정 숨기기
+All edits are hidden. {key} shows them again	모든 조정을 숨겼습니다. {key} 키로 다시 표시합니다
+All edits are shown	모든 조정을 표시합니다
+All edits are shown again, so that your change can be seen	변경한 내용이 보이도록 모든 조정을 다시 표시합니다
+Edits hidden	조정 숨김
+Clipping warning	클리핑 경고
+Drop photos here, or import them	사진을 여기에 놓거나 가져오세요
+Choose an album	앨범을 선택하세요
+Group {v}	그룹 {v}
+At least 1 star	별 1개 이상
+Filter and order	필터 및 정렬
+Already in this album. To paste its settings: {key}	이미 이 앨범에 있습니다. 설정 붙여넣기: {key}
+Claude is also told: {what}	Claude에게 함께 전달됨: {what}
+A ready-made title, in which you write your own words.	원하는 글로 바꿔 쓰는 준비된 타이틀입니다.
+Effects that you have kept as a preset.	프리셋으로 저장해 둔 효과입니다.
+Drag it onto the timeline to use it; a double-click shows it first	타임라인으로 드래그해 사용하고, 두 번 클릭하면 먼저 볼 수 있습니다
+A double-click opens it	두 번 클릭하면 열립니다
+Drag it onto a clip; a double-click puts it on the one that is chosen	클립으로 드래그하세요. 두 번 클릭하면 선택한 클립에 적용됩니다
+Drag it to where two clips meet	두 클립이 만나는 곳으로 드래그하세요
+Drag it onto the timeline; a double-click puts it at the playhead	타임라인으로 드래그하세요. 두 번 클릭하면 재생헤드 위치에 놓입니다
+Your albums, and looks for photos.	앨범과 사진에 쓸 수 있는 룩입니다.
+Shows the photo that is chosen.	선택한 사진을 표시합니다.
+The photos of the album in a row: click one to work on it.	앨범의 사진이 한 줄로 놓입니다. 클릭하면 그 사진을 편집합니다.
+What was changed in the photo, in layers that follow each other.	사진에 적용한 조정을 차례로 쌓인 층으로 보여 줍니다.
+Column	열
+A column of the list. Click it to sort the list by it.	목록의 열입니다. 클릭하면 이 열로 정렬합니다.
+An album of photos.	사진 앨범입니다.
+Not in it: {names}	포함되지 않음: {names}
+Not everything is in the archive	보관본에 빠진 항목이 있습니다
+The archive does not have these. Keep the originals:	다음 항목은 보관본에 없습니다. 원본을 보관하세요:
+A project can come from somebody else and name any file of this Mac. So these files stay here when the project is archived, packed or copied, until you let them go along.	프로젝트는 다른 사람이 만든 것일 수 있고 이 Mac의 어떤 파일이든 가리킬 수 있습니다. 그래서 허용할 때까지 프로젝트를 보관, 패키징, 복사해도 이 파일들은 여기에 남습니다.
+Changed since the project had them, or only ever named by it:	프로젝트에서 사용한 뒤 변경되었거나 이름만 기록된 파일:
+Known to the project by their place alone:	프로젝트가 위치만 알고 있는 파일:
+It has changed since the project had it, or was only named by it: it stays on this Mac (File, Files that stay behind)	프로젝트에서 사용한 뒤 변경되었거나 이름만 기록되어 있어 이 Mac에 남습니다(파일 > 남는 파일)
+The project knows it by its place alone: it stays on this Mac (File, Files that stay behind)	프로젝트가 위치만 알고 있어 이 Mac에 남습니다(파일 > 남는 파일)
+It is a folder that is read where it lies	원래 위치에서 읽는 폴더입니다
+It is a plug-in: install it on the other Mac	플러그인입니다. 다른 Mac에 설치하세요
+It is a network: install it on the other Mac	신경망입니다. 다른 Mac에 설치하세요
+Fetching the last photos from the camera	카메라에서 마지막 사진을 가져오는 중
+Not in their folder yet: {n}	아직 폴더에 없음: {n}장
+They could not be written into {folder}. They are kept on this Mac and come into the folder as soon as it can be written.	{folder}에 쓸 수 없었습니다. 사진은 이 Mac에 보관되며 쓸 수 있게 되면 폴더로 옮겨집니다.
+{n} photos of the camera could not be written into {folder}. They are kept on this Mac, and come there when it can be written and Pounce is opened or the camera is connected.	카메라 사진 {n}장을 {folder}에 쓸 수 없었습니다. 이 Mac에 보관되며, 쓸 수 있게 된 뒤 Pounce를 열거나 카메라를 연결하면 옮겨집니다.
+And for every project	모든 프로젝트에도
+{0}, a part of the recording, is missing	녹화의 일부인 {0}이(가) 없습니다
+The photo is not removed while repairing: no repair is chosen	복구하는 동안에는 사진을 제거하지 않습니다: 선택된 복구가 없습니다
+Reset the mask's settings	마스크 설정 재설정
+In the archive it has {0} files, here {1}	보관본에는 파일이 {0}개, 여기에는 {1}개 있습니다
+In the archive it is read as another recording than here	보관본에서는 여기와 다른 녹화로 읽힙니다
+It cannot be read in the archive	보관본에서 읽을 수 없습니다
+It is not where the project looks for it in the archive	보관본에서 프로젝트가 찾는 위치에 없습니다
+It is stabilized again on the other Mac	다른 Mac에서 다시 안정화합니다
+Its masks are measured again on the other Mac	마스크는 다른 Mac에서 다시 분석합니다
+Keep archiving	계속 보관
+Quit while the project is being archived?	프로젝트를 보관하는 중입니다. 종료하시겠습니까?
+Something else has the name {0} there	그곳에 이름이 {0}인 다른 항목이 있습니다
+The archive has {0} of its {1} files	보관본에 파일 {1}개 중 {0}개가 있습니다
+The archive is not finished, and nothing of it is kept: {list}	보관이 끝나지 않았으며 아무것도 남지 않습니다: {list}
+The project names this file, but not as media	프로젝트에 이 파일의 이름이 있지만 미디어로 쓰이지는 않습니다
+The project was not archived	프로젝트가 보관되지 않았습니다
+The template of this graphic is not in the archive	이 그래픽의 템플릿이 보관본에 없습니다
+This snapshot cannot be restored from the archive	이 스냅숏은 보관본에서 복원할 수 없습니다
+This snapshot is damaged: the files that only it uses are not in the archive	이 스냅숏은 손상되었습니다. 이 스냅숏만 사용하는 파일은 보관본에 없습니다
+{0}, a picture of the animation, is missing	애니메이션의 이미지 {0}이(가) 없습니다
+The finished archive could not be opened, and nothing of it was kept	완성된 보관본을 열 수 없어 아무것도 남기지 않았습니다

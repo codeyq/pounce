@@ -291,6 +291,12 @@ pub fn panel(ui: &mut Ui, s: &mut Session, area: Rect, sub: &Subject) {
     r.cut_t(4.0);
     input_row(ui, s, &mut r, &m);
     evidence(ui, &mut r, &m, area.w);
+    let h = doubt_height(ui, s, &m, area.w);
+    if h > 0.0 {
+        let mut d = r.cut_t(h);
+        d.cut_l(label_w(d.w));
+        crate::doubt::show(ui, s, d, &m.items[0]);
+    }
     r.cut_t(6.0);
     // for whom
     let sid = ui.id_of("scope");
@@ -299,7 +305,7 @@ pub fn panel(ui: &mut Ui, s: &mut Session, area: Rect, sub: &Subject) {
         let one = if m.items.len() == 1 { tr("colour.items_1").text.to_string() } else { trf("colour.items_n", &[("n", &m.items.len().to_string())]) };
         let all = trf("colour.all", &[("space", &short_space(&k.space)), ("n", &m.peers.len().to_string())]);
         let mut i = ui.state::<Scope>(sid).0.unwrap_or(if m.level == Level::Media { 0 } else { 1 });
-        row(ui, &mut r, tr("colour.applies").text, |ui, b| Segmented::new("scope", &[Choice::new("items", &one), Choice::new("camera", &all)]).at(b).show(ui, &mut i));
+        row(ui, &mut r, tr("colour.applies").text, |ui, b| Segmented::new(Caption::keyed("scope", tr("colour.applies").text), &[Choice::new("items", &one), Choice::new("camera", &all)]).at(b).show(ui, &mut i));
         ui.state::<Scope>(sid).0 = Some(i);
         whole = i == 1;
     }
@@ -489,6 +495,10 @@ fn input_row(ui: &mut Ui, s: &mut Session, r: &mut Rect, m: &Model) {
     } else if let Some(i) = over.filter(|i| *i != cur) {
         s.hover_preview(ui, items[i].text, &format!("space/{}", items[i].key), "media_set", args(i));
     }
+}
+/// What else one recording may be in, where that is uncertain.
+fn doubt_height(ui: &mut Ui, s: &Session, m: &Model, w: f32) -> f32 {
+    if m.items.len() == 1 { crate::doubt::height(ui, s, &m.items[0], w - label_w(w)) } else { 0.0 }
 }
 fn card_unsure(m: &Model) -> bool {
     m.items.iter().any(|x| super::catalog::unsure(x))
@@ -696,8 +706,8 @@ pub fn popover(ui: &mut Ui, s: &mut Session, id: WidgetId, anchor: Rect, sub: &S
         return;
     }
     let lib = s.app.engine.looks.library(&s.f.p);
-    let h = height(s, sub, lib.as_deref(), 340.0) + 24.0 + 16.0;
     let Some(m) = Model::of(&s.f.p, sub) else { return ui.close_popup(id) };
+    let h = height(s, sub, lib.as_deref(), 340.0) + doubt_height(ui, s, &m, 340.0) + 24.0 + 16.0;
     let title = match (&m.key, m.items.len()) {
         (_, 1) => m.items[0].name.clone(),
         (Some(k), n) => format!("{} · {n}", super::catalog::camera_name(k)),

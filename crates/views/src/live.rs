@@ -70,7 +70,7 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
             line(ui, "live.left", &trf("live.left", &[("n", &st.left_out.to_string())]), t.text_3)
         }
         if !st.error.is_empty() {
-            line(ui, "live.error", &crate::said::error(&st.error).unwrap_or_else(|| st.error.clone()), t.err)
+            line(ui, "live.error", &crate::said::told(&st.error), t.err)
         }
         ui.row(28.0, |ui| {
             ui.space(10.0);

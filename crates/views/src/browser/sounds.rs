@@ -84,7 +84,7 @@ impl Sounds {
         if lib.roots.is_empty() {
             EmptyState { icon: "music", text: tr("sounds.empty").text, hint: "", cmds: &[] }.show(ui, r);
             let w = 160.0;
-            if Button::new(tr("sounds.add").text).icon("plus").at(rect((r.cx() - w * 0.5).round(), (r.cy() + 26.0).round(), w, 22.0)).show(ui).clicked {
+            if Button::new(Caption::keyed("add_folder", tr("sounds.add").text)).icon("plus").at(rect((r.cx() - w * 0.5).round(), (r.cy() + 26.0).round(), w, 22.0)).show(ui).clicked {
                 crate::verbs::media::ask_sounds(s, ui);
             }
             return;

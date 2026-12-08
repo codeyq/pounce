@@ -264,15 +264,21 @@ fn a_mask_goes_with_the_same_mask_of_the_others() {
     let was = soft(&r);
     r.run("drag parts/edge/slider 20 0 5");
     assert!(soft(&r)[0] != was[0] && soft(&r).iter().all(|s| *s == soft(&r)[0]), "{:?}", soft(&r));
-    // off, its values back, gone: in all of them, each time one step
+    // off and gone: in all of them, each time one step; R is the crop tool of the photo, and takes back nothing of a mask
     let on = |r: &Rig| (0..3).map(|i| r.masks(i)[0].enabled).collect::<Vec<_>>();
     r.run(&format!("click parts/part.{m}"));
     r.run("key d");
     assert_eq!(on(&r), [false; 3]);
     r.run("key d");
+    let (was, step) = (r.exposures(0), r.sh.s.app.engine.doc.position().0);
     r.run("key r");
-    assert_eq!(r.exposures(0), [0.0; 3]);
-    let step = r.sh.s.app.engine.doc.position().0;
+    assert!(pn_views::photo_crop::editing(&r.sh.s).is_some() && r.exposures(0) == was && was[0] != 0.0);
+    r.run("key r");
+    r.run(&format!("click parts/part.{m}"));
+    // (the menu of masks does)
+    r.run("click parts/part.new\nclick parts/popup/reset");
+    assert_eq!((r.exposures(0), r.sh.s.app.engine.doc.position().0), (vec![0.0; 3], step + 1));
+    let step = step + 1;
     r.run("key backspace");
     assert_eq!((0..3).map(|i| r.masks(i).len()).collect::<Vec<_>>(), [0, 1, 0]);
     assert_eq!(r.sh.s.app.engine.doc.position().0, step + 1);

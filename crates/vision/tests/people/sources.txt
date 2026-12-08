@@ -13,3 +13,13 @@ side_by_side.jpg: NASA, a part of image NHQ202305180016, https://images-assets.n
 bald.jpg: NASA, a part of image NHQ202305180017, https://images-assets.nasa.gov/image/NHQ202305180017/NHQ202305180017~orig.jpg (works of NASA are not subject to copyright in the United States)
 
 jaw.jpg: NASA, a part of image jsc2026e035015_alt, https://images-assets.nasa.gov/image/jsc2026e035015_alt/jsc2026e035015_alt~orig.jpg (works of NASA are not subject to copyright in the United States)
+
+long.jpg: NASA, a part of image deniz-burnham_51728159292_o, https://images-assets.nasa.gov/image/deniz-burnham_51728159292_o/deniz-burnham_51728159292_o~orig.jpg (works of NASA are not subject to copyright in the United States)
+
+tail.jpg: NASA, a part of image jsc2025e058846_alt, https://images-assets.nasa.gov/image/jsc2025e058846_alt/jsc2025e058846_alt~orig.jpg (works of NASA are not subject to copyright in the United States)
+
+over.jpg: NASA, a part of image jsc2025e041955 (a badge blurred), https://images-assets.nasa.gov/image/jsc2025e041955/jsc2025e041955~orig.jpg (works of NASA are not subject to copyright in the United States)
+
+curls.jpg: NASA, a part of image NHQ202009150005, https://images-assets.nasa.gov/image/NHQ202009150005/NHQ202009150005~orig.jpg (works of NASA are not subject to copyright in the United States)
+
+pale.jpg: NASA, a part of image jsc2007e097870, https://images-assets.nasa.gov/image/jsc2007e097870/jsc2007e097870~orig.jpg (works of NASA are not subject to copyright in the United States)

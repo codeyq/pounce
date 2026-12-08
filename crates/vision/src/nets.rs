@@ -25,14 +25,16 @@ pub enum For {
     Speech,
     /// A voice that another one is turned into (`audio_process op=convert`). Pounce has none of its own.
     Voice,
+    /// A style of pictures (the effect `style_transfer`): a model of Core ML (`style`). Pounce has none of its own.
+    Style,
 }
 /// Every purpose that a package may be for.
-pub const FOR: [For; 5] = [For::FilmNoise, For::Detail, For::FaceAge, For::Speech, For::Voice];
+pub const FOR: [For; 6] = [For::FilmNoise, For::Detail, For::FaceAge, For::Speech, For::Voice, For::Style];
 /// Those of them that Pounce has a network of its own for, which stands in where the chosen one is not there. Their networks are all alike.
 pub const OWN: [For; 2] = [For::FilmNoise, For::Detail];
 impl For {
     pub fn id(self) -> &'static str {
-        ["film_noise", "detail", "face_age", "speech", "voice"][self as usize]
+        ["film_noise", "detail", "face_age", "speech", "voice", "style"][self as usize]
     }
     /// Pounce has a network of its own for it.
     pub fn has_own(self) -> bool {
@@ -128,6 +130,12 @@ impl Package {
         ensure!(sha256(&text) == m.licence_sha256.to_lowercase(), "the package was changed after it was made: its licence is not the one that it says. {AGAIN}");
         let licence = String::from_utf8_lossy(&text).into_owned();
         ensure!(!licence.trim().is_empty() && !m.licence.trim().is_empty(), "the licence of the package is empty: nobody knows who may use it");
+        if is_for == For::Style {
+            // (a model of Core ML, as it came)
+            ensure!(m.form.is_empty(), "a style has no form: it is a model of Core ML");
+            crate::style::Spec::read(&numbers)?;
+            return Ok(Package { manifest: m, is_for, numbers, licence });
+        }
         let want = m.form.bytes(is_for).context("the package does not say rightly what it is")?;
         ensure!(numbers.len() == want, "a network for {} of this form has {want} bytes of numbers, this one {}", is_for.id(), numbers.len());
         ensure!(numbers.as_chunks::<2>().0.iter().all(|b| half::f16::from_le_bytes(*b).is_finite()), "the package has numbers that are none");
@@ -169,7 +177,17 @@ fn read_whole(p: &Path) -> Result<(Package, Vec<u8>)> {
     let n = std::fs::metadata(p).with_context(|| format!("cannot read {}", p.display()))?;
     ensure!(n.is_file() && n.len() <= MOST as u64, "{} is no package of a network", p.display());
     let b = pn_base::bounded::read(p, MOST as u64).with_context(|| format!("cannot read {}", p.display()))?;
+    // (a style as its program saves it)
+    if p.extension().is_some_and(|e| e.eq_ignore_ascii_case(crate::style::FILE)) {
+        let k = crate::style::package(&p.file_stem().unwrap_or_default().to_string_lossy(), b)?;
+        let b = k.write()?;
+        return Ok((k, b));
+    }
     Ok((Package::read(&b)?, b))
+}
+/// Where the system's versions of models lie.
+pub(crate) fn compiled() -> PathBuf {
+    dir().join("Compiled")
 }
 /// What is in a file.
 pub fn look(p: &Path) -> Result<Package> {
@@ -225,7 +243,7 @@ pub fn remove(id: &str) -> Result<PathBuf> {
 }
 /// What the network that comes with Pounce is called ("": there is none for it).
 pub fn own_id(f: For) -> &'static str {
-    ["pounce.film-noise", "pounce.detail", "", "", ""][f as usize]
+    ["pounce.film-noise", "pounce.detail", "", "", "", ""][f as usize]
 }
 /// One that comes with Pounce, as a package: to keep it, or to see what one looks like.
 pub fn own(f: For) -> Package {
@@ -269,6 +287,7 @@ static NETS: Mutex<Option<HashMap<(PathBuf, For, String), Made>>> = Mutex::new(N
 /// Packages are read again when they are asked for.
 pub fn forget() {
     *NETS.lock() = None;
+    crate::style::forget();
     crate::face_age::forget()
 }
 /// A network that was asked for.

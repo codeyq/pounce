@@ -345,7 +345,10 @@ impl Ui {
         if !self.popup_open(id) {
             return None;
         }
-        let chosen = self.menu_level(id, anchor, side, min_w, menu)?;
+        // what a right press opens ends with the same entry everywhere (C-59)
+        let asked = !self.menu_end.is_empty() && self.m.popups.iter().any(|p| p.id == id && p.asked);
+        let whole = asked.then(|| menu.clone().sep().cmd(self.menu_end));
+        let chosen = self.menu_level(id, anchor, side, min_w, whole.as_ref().unwrap_or(menu))?;
         self.close_popups();
         let (cid, run) = chosen;
         if run {

@@ -179,7 +179,7 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
     ui.row(22.0, |ui| {
         ui.space(10.0);
         if Button::new(tr("nets.install")).ghost().small().show(ui).clicked {
-            s.win.nets.panel = Some(ui.plat.open_panel(OpenPanel::file().types(&[pn_commands::tools::NETWORK_PACKAGE]).title(tr("nets.install").text.trim_end_matches('…'))))
+            s.win.nets.panel = Some(ui.plat.open_panel(OpenPanel::file().types(&[pn_commands::tools::NETWORK_PACKAGE, "mlmodel"]).title(tr("nets.install").text.trim_end_matches('…'))))
         }
     });
     ui.space(6.0);

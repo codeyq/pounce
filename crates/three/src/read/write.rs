@@ -166,9 +166,16 @@ pub fn scene(a: &Asset, name: &str, rate: f64, aspect: f64, dir: Option<&std::pa
                 ROUGH => [s.rough; 4],
                 METAL => [s.metal; 4],
                 COVER => [s.color[3]; 4],
+                // (normals lie from -1 to 1: UsdPreviewSurface Specification, UsdUVTexture)
+                NORMAL => [2.0 * s.normals, 2.0 * s.normals, 2.0, 1.0],
                 _ => [1.0; 4],
             };
-            let scale = if k != [1.0; 4] { format!("                float4 inputs:scale = {}\n", tuple(&k)) } else { String::new() };
+            let mut scale = if k != [1.0; 4] { format!("                float4 inputs:scale = {}\n", tuple(&k)) } else { String::new() };
+            if slot == NORMAL {
+                scale += &format!("                float4 inputs:bias = {}\n", tuple(&[-s.normals, -s.normals, -1.0, 0.0]))
+            }
+            // (colours are codes of sRGB, the others numbers)
+            scale += &format!("                token inputs:sourceColorSpace = \"{}\"\n", if matches!(slot, COLOR | GLOW) { "sRGB" } else { "raw" });
             inputs.push(format!("{ty} inputs:{input}.connect = <{at}/Picture{slot}.outputs:{out}>"));
             let wrap = |w: u8| ["repeat", "mirror", "clamp"][w.min(2) as usize];
             let _ = write!(
@@ -253,7 +260,21 @@ pub fn scene(a: &Asset, name: &str, rate: f64, aspect: f64, dir: Option<&std::pa
             (_, _, Some(_)) => "Mesh",
             _ => "Xform",
         };
-        let _ = write!(o, "{pad}def {ty} \"{n}\"\n{pad}{{\n");
+        // (what a prim says beyond its type is of schemas that it applies: OpenUSD, UsdShadeMaterialBindingAPI, UsdLuxShapingAPI and UsdLuxShadowAPI)
+        let mut apis = vec![];
+        match (&p.light, ty) {
+            (Some(l), _) => {
+                if shaped(l) {
+                    apis.push("ShapingAPI")
+                }
+                if p.reach.as_deref().is_some_and(|r| !r.shadows) {
+                    apis.push("ShadowAPI")
+                }
+            }
+            (_, "Mesh") => apis.push(BINDS),
+            _ => {}
+        }
+        opens(&mut o, &pad, ty, &n, &apis);
         let inner = format!("{pad}    ");
         // its transform
         let local = |t: f64| p.steps.iter().fold(M34::ID, |m, s| m.mul(&s.at(t)));
@@ -287,7 +308,7 @@ pub fn scene(a: &Asset, name: &str, rate: f64, aspect: f64, dir: Option<&std::pa
                 for b in &p.bodies {
                     let m = prim_name("Mesh", &mut own);
                     let dots = a.meshes.get(b.mesh).is_some_and(|g| g.dots);
-                    let _ = write!(o, "{inner}def {} \"{m}\"\n{inner}{{\n", if dots { "Points" } else { "Mesh" });
+                    opens(&mut o, &inner, if dots { "Points" } else { "Mesh" }, &m, if dots { &[] } else { &[BINDS] });
                     body_of(&mut o, &format!("{inner}    "), a, b, &mats, &times, &mut say);
                     let _ = writeln!(o, "{inner}}}");
                 }
@@ -334,6 +355,21 @@ fn camera_of(o: &mut String, pad: &str, c: &Lens, times: &[f64], aspect: f64) {
         let _ = writeln!(o, "{pad}float fStop = {}", f(focal(c.fov) * 0.1 / c.lens));
     }
 }
+/// What says which surface is on something.
+const BINDS: &str = "MaterialBindingAPI";
+/// A light that shines into a cone.
+fn shaped(l: &Lamp) -> bool {
+    l.kind == LampKind::Spot && l.cone < 179.999
+}
+/// A prim of a type, with the schemas that it applies, up to where what is in it begins.
+fn opens(o: &mut String, pad: &str, ty: &str, name: &str, apis: &[&str]) {
+    use std::fmt::Write as _;
+    let _ = write!(o, "{pad}def {ty} \"{name}\"");
+    if !apis.is_empty() {
+        let _ = write!(o, " (\n{pad}    prepend apiSchemas = [{}]\n{pad})", apis.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", "));
+    }
+    let _ = write!(o, "\n{pad}{{\n");
+}
 fn lamp_of(o: &mut String, pad: &str, l: &Lamp, r: Option<&Reach>, a: &Asset, dir: Option<&std::path::Path>, say: &mut dyn FnMut(&str)) {
     use std::fmt::Write as _;
     let r = r.cloned().unwrap_or_default();
@@ -355,7 +391,7 @@ fn lamp_of(o: &mut String, pad: &str, l: &Lamp, r: Option<&Reach>, a: &Asset, di
             if l.kind == LampKind::Spot && l.cone >= 179.999 && l.soft < 1.0 {
                 say("lights that shine to one side fade towards their rim")
             }
-            if l.kind == LampKind::Spot && l.cone < 179.999 {
+            if shaped(l) {
                 let _ = writeln!(o, "{pad}float inputs:shaping:cone:angle = {}\n{pad}float inputs:shaping:cone:softness = {}", f(l.cone * 0.5), f(l.soft));
             }
             if r.unit <= 0.0 {
@@ -421,8 +457,10 @@ fn body_of(o: &mut String, pad: &str, a: &Asset, b: &Body, mats: &[String], time
     if g.corners.iter().any(|c| c.uv2 != [0.0; 2]) {
         let _ = writeln!(o, "{pad}texCoord2f[] primvars:st1 = {} (\n{pad}    interpolation = \"faceVarying\"\n{pad})", list(&g.corners[..n * 3], |c| tuple(&[c.uv2[0] as f64, 1.0 - c.uv2[1] as f64])));
     }
+    // (a face of which nothing is said has the first surface, as it is drawn)
+    let of = |i: usize| g.mats.get(i).copied().unwrap_or(0);
     let used: Vec<u32> = {
-        let mut u: Vec<u32> = g.mats.iter().copied().take(n).collect();
+        let mut u: Vec<u32> = (0..n).map(of).collect();
         u.sort();
         u.dedup();
         u
@@ -435,9 +473,12 @@ fn body_of(o: &mut String, pad: &str, a: &Asset, b: &Body, mats: &[String], time
             }
         }
         _ => {
+            // (every face is in one of the parts, and in one alone: OpenUSD, UsdGeomSubset)
+            let _ = writeln!(o, "{pad}uniform token subsetFamily:materialBind:familyType = \"partition\"");
             for k in used {
-                let faces: Vec<usize> = (0..n).filter(|i| g.mats.get(*i) == Some(&k)).collect();
-                let _ = write!(o, "{pad}def GeomSubset \"Part{k}\"\n{pad}{{\n{pad}    uniform token elementType = \"face\"\n{pad}    int[] indices = {}\n", list(&faces, |i| i.to_string()));
+                let faces: Vec<usize> = (0..n).filter(|i| of(*i) == k).collect();
+                opens(o, pad, "GeomSubset", &format!("Part{k}"), &[BINDS]);
+                let _ = write!(o, "{pad}    uniform token elementType = \"face\"\n{pad}    uniform token familyName = \"materialBind\"\n{pad}    int[] indices = {}\n", list(&faces, |i| i.to_string()));
                 if let Some(m) = mat(k) {
                     let _ = writeln!(o, "{pad}    rel material:binding = <{m}>");
                 }

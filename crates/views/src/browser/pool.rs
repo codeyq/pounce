@@ -73,6 +73,8 @@ pub struct Pool {
 }
 /// Ask the pool to show an object: its bin is opened and it is selected.
 pub struct Reveal(pub Obj);
+/// Ask the pool to look for an item by its name, as if it were typed: it is in sight then, and not chosen.
+pub struct Show(pub Id);
 /// Ask the pool for its sorting and view as delivered (R on a bin).
 pub struct ResetView;
 /// Ask the pool to show what is in a bin.
@@ -248,6 +250,14 @@ impl Pool {
         self.load(ui);
         for r in ui.drain::<Reveal>() {
             self.show_object(s, r.0);
+        }
+        for x in ui.drain::<Show>() {
+            if let Some(m) = s.f.p.media.get(&x.0) {
+                self.open = m.bin;
+                // (signs mean something in it)
+                self.tools.search = m.name.split(|c: char| !c.is_alphanumeric() && !matches!(c, '.' | '_')).max_by_key(|w| w.len()).unwrap_or("").to_string();
+                ui.relayout()
+            }
         }
         if !ui.drain::<ResetView>().is_empty() {
             let search = std::mem::take(&mut self.tools.search);
@@ -653,6 +663,7 @@ impl Pool {
         let names = namer(s, list);
         let events = ThumbGrid::new("grid", w, w * 9.0 / 16.0 + card::footer_h(w)).names(&names).verbs().clears().show(ui, r, &**list, &mut sel, |ui, i, c, it| {
             let o = &list[i];
+            ui.item_is(|| s.addr(o));
             let name = rename.as_mut().filter(|x| x.0 == *o).map(|x| &mut x.1);
             if manual {
                 if let Some(x) = place_mark(ui, s, o, c, true) {
@@ -705,6 +716,7 @@ impl Pool {
         let out = Table::new("table", &cols).row_h(24.0).names(&names).verbs().clears().show(ui, r, &**list, &mut sel, &mut sort, |ui, i, col, c, it| {
             let o = &list[i];
             if col == "name" {
+                ui.item_is(|| s.addr(o));
                 let name = rename.as_mut().filter(|x| x.0 == *o).map(|x| &mut x.1);
                 if let Some(f) = name_cell(ui, s, cat, c, o, it, name).filter(|f| f.ended || f.cancelled) {
                     typed = Some(f);
@@ -1504,6 +1516,10 @@ pub fn card_slider(ui: &mut Ui, r: Rect, d: &ParamDesc, v: &mut f32) {
     let k = ui.nudged(id);
     if k != 0.0 {
         *v = (*v + k * 4.0).clamp(d.smin, d.smax);
+        ui.relayout();
+    }
+    if o.double_clicked {
+        *v = d.def[0];
         ui.relayout();
     }
     let track = rect(r.x + 4.0, r.cy() - 1.5, r.w - 8.0, 3.0);

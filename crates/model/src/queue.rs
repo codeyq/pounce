@@ -88,3 +88,31 @@ pub(crate) fn opened(p: &mut Project) -> Option<String> {
     let more = if ids.len() > 8 { format!(" and {} more", ids.len() - 8) } else { String::new() };
     Some(format!("{} job(s) of the render queue had no range of their own and followed the marks, now each has the one that the marks give: {}", ids.len(), ids[..ids.len().min(8)].join(", ") + &more))
 }
+/// A job that came into the queue by no step of the history (`Document::queue_in`), and who gave the numbers of the state that it came into.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Came {
+    pub job: RenderJob,
+    #[serde(default)]
+    pub origins: crate::origins::Origins,
+}
+impl Came {
+    /// It is not in this state and can be: a state without its timeline has no job of it, as after the timeline was removed.
+    pub(crate) fn is_missing(&self, p: &Project) -> bool {
+        (self.job.sequence == 0 || p.sequences.contains_key(&self.job.sequence)) && p.queue.iter().all(|j| j.id != self.job.id)
+    }
+    /// Puts it into a state from before it came. Whether it was put there.
+    pub fn put(&self, p: &mut Project) -> bool {
+        let (id, next, missing) = (self.job.id, p.next_id, self.is_missing(p));
+        if missing {
+            match self.origins.of(id) {
+                // (with those between, of what was made since and is undone here)
+                _ if id >= next => p.origins.adopt(&self.origins, next, id + 1, 0),
+                Some((of, from)) => p.origins.lay(id, id + 1, of, from),
+                None => {}
+            }
+            p.next_id = next.max(id + 1);
+            p.queue.push(self.job.clone())
+        }
+        missing
+    }
+}

@@ -557,7 +557,7 @@ fn nothing_else_opens_a_page() {
                 // address whole and pressed Open, `judge46a`, `b_chat`. None of them by an agent's hand)
                 let get = f.ends_with("chat/mod.rs")
                     && ["Some(\"get\") => ui.plat.open_url(GET),", "Ok(f) => ui.plat.open_url(&file_address(&f)),", "then: Box::new(move |_, ui| ui.plat.open_url(&to)),"].contains(&l);
-                let known = get || l.contains("open_url(p.url())") || l.contains("open_url(&format!(\"file://") || l.contains("open_url(\"x-apple.systempreferences:") || release;
+                let known = get || l.contains("open_url(p.url())") || l.contains("open_url(&format!(\"file://") || l.contains("open_url(\"x-apple.systempreferences:") || l.contains("open_url(&format!(\"x-apple.systempreferences:{}\"") || release;
                 assert!(known, "{}:{}: {l}", f.display(), i + 1);
             }
             if l.contains("openURL(") && !code.contains("fn ") {

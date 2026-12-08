@@ -9,13 +9,15 @@ use pn_model::places::{Place, is_file_name, rename, visit};
 use pn_model::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
 pub const EXTENSION: &str = "pouncepkg";
 pub const MANIFEST: &str = "manifest.json";
+/// Why the media of a package that was asked for without them are not in it.
+pub const NO_MEDIA: &str = "media were not taken along";
 /// Larger ones are damage.
 const MAX_TEXT: u64 = 1 << 30;
 
@@ -164,9 +166,30 @@ pub struct Cut {
 }
 pub struct Prepared {
     pub manifest: Manifest,
-    /// With names below the package.
+    /// With names below the package. Without its named states: `film`.
     pub project: Project,
     pub copies: Vec<Copy>,
+    /// The named states that go along, and those that cannot be read.
+    pub states: Vec<State>,
+    rest: Vec<Snapshot>,
+    /// The film and its states as they are here.
+    pub here: Vec<Project>,
+}
+impl Prepared {
+    /// The film as it is written.
+    pub fn film(&self) -> Result<Project> {
+        let one = |s: &State| -> Result<(Snapshot, Value)> {
+            let v = s.film.as_ref().map_or_else(|| Ok(s.value.clone()), pn_model::named::content)?;
+            Ok((Snapshot { hash: pn_model::named::hash(&v), ..s.kept.clone() }, v))
+        };
+        let mut snapshots = pn_model::named::chain(self.states.iter().map(one).collect::<Result<_>>()?);
+        snapshots.extend(self.rest.iter().cloned());
+        Ok(Project { snapshots, ..self.project.clone() })
+    }
+    /// The film and its states.
+    pub fn films_mut(&mut self) -> impl Iterator<Item = &mut Project> {
+        std::iter::once(&mut self.project).chain(self.states.iter_mut().filter_map(|s| s.film.as_mut()))
+    }
 }
 /// Metadata that says where somebody was, or whose camera it is.
 pub fn private_key(k: &str) -> bool {
@@ -201,8 +224,8 @@ fn name_only(p: &mut Project) {
             Place::Model => format!("Models/{}", file_name(s)),
             Place::Config => format!("OCIO/{}", file_name(s)),
             Place::Deep => format!("Deep/{}", file_name(s)),
-            // (tables that titles are filled from do not come along: their names do)
-            Place::Data | Place::Written | Place::Package => file_name(s).to_string(),
+            Place::Data => format!("Data/{}", file_name(s)),
+            Place::Written | Place::Package => file_name(s).to_string(),
             Place::LutFolder | Place::Render => String::new(),
         })
     });
@@ -232,28 +255,133 @@ pub fn only(p: &Project, timelines: &[Id], used_only: bool) -> Project {
         q.comps.retain(|id, _| shown.contains(id));
     }
     if used_only {
-        let used = needs::uses(&q, &[]);
-        q.media.retain(|id, _| used.contains_key(id));
+        let (used, named) = (needs::uses(&q, &[]), pn_model::merge::named_media(&q));
+        q.media.retain(|id, _| used.contains_key(id) || named.contains(id));
     }
     q
+}
+/// Files that are read together, in a folder of their own.
+struct Folder {
+    /// The one that they lie in here, or below.
+    root: PathBuf,
+    /// And there.
+    dir: String,
+    files: HashSet<PathBuf>,
+}
+/// Where a copy goes.
+enum To<'a> {
+    /// Into this folder, under its name or the next one that is free: once, whoever names it.
+    In(&'a str),
+    /// The same, under this name.
+    As(String),
+    /// There, wherever else it is as well: what is read together lies together.
+    Here(String),
+}
+/// What goes along, as it is found.
+#[derive(Default)]
+struct Gather {
+    names: Names,
+    copies: Vec<Copy>,
+    /// Copies by their names there, and the first copy of each file.
+    at: HashMap<String, usize>,
+    of: HashMap<PathBuf, usize>,
+    folders: Vec<Folder>,
+}
+impl Gather {
+    /// `is`: what the film calls it.
+    fn add(&mut self, from: &Path, to: To, (kind, is): (Kind, Is), media: Option<Id>, cut: Option<Cut>) -> Result<String> {
+        let have = match &to {
+            To::Here(rel) => self.at.get(rel).filter(|i| self.copies[**i].from == from),
+            _ => self.of.get(from),
+        };
+        if let Some(i) = have {
+            let it = &mut self.copies[*i].item;
+            it.media.extend(media.filter(|x| !it.media.contains(x)));
+            return Ok(it.path.clone());
+        }
+        // (what is copied is what was looked at: `Copy::same`)
+        let ((size, modified), stamp) = (stat(from)?, pn_media::stamp(from).ok());
+        looked::at(is, from)?;
+        let rel = match to {
+            To::In(dir) => self.names.give(dir, &name_of(from)),
+            To::As(rel) => rel,
+            To::Here(rel) => {
+                inside(Path::new("/"), &rel)?;
+                ensure!(!self.at.contains_key(&rel), "something else is called '{rel}' there");
+                self.names.keep(&rel);
+                rel
+            }
+        };
+        let part = cut.as_ref().map(|c| [c.from.secs(), c.to.secs()]);
+        self.copies.push(Copy { from: from.into(), modified, stamp, cut, item: Item { path: rel.clone(), kind, size, media: media.into_iter().collect(), part, ..Default::default() } });
+        self.at.insert(rel.clone(), self.copies.len() - 1);
+        self.of.entry(from.into()).or_insert(self.copies.len() - 1);
+        Ok(rel)
+    }
+    /// The folder of files that are read together: one of its own in `dir`, which is called `name`; or that of others from the same folder that have some of them too, where they lie then as they do here.
+    fn folder(&mut self, root: &Path, files: &[PathBuf], dir: &str, name: &str) -> String {
+        let i = match self.folders.iter().position(|f| f.root == root && files.iter().any(|x| f.files.contains(x))) {
+            Some(i) => i,
+            None => {
+                let dir = self.names.give(dir, name);
+                self.folders.push(Folder { root: root.into(), dir, files: HashSet::new() });
+                self.folders.len() - 1
+            }
+        };
+        let f = &mut self.folders[i];
+        f.files.extend(files.iter().cloned());
+        f.dir.clone()
+    }
+    /// What the copy of a file is called.
+    fn called(&self, f: &Path) -> Option<&str> {
+        self.of.get(f).map(|i| self.copies[*i].item.path.as_str())
+    }
+}
+fn name_of(f: &Path) -> String {
+    f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+/// Below a folder of a package, called as it is called here. (`by_name`: something else names it so; else without signs that some file systems do not take.)
+fn below(dir: &str, rel: &Path, by_name: bool) -> String {
+    let parts = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).map(|s| if by_name { s } else { super::plain(&s) });
+    std::iter::once(dir.to_string()).chain(parts).collect::<Vec<_>>().join("/")
 }
 fn stat(p: &Path) -> Result<(u64, SystemTime)> {
     let m = std::fs::metadata(p).map_err(|e| anyhow!("{}", crate::walk::why(&e)))?;
     ensure!(m.is_file(), "it is not a file");
     Ok((m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
 }
-/// Decides about every file. Nothing is written yet; what cannot be taken along is in the list of the manifest.
+/// Why what was measured is not there, in the order of `CACHES`.
+const MEASURED_ANEW: [&str; 2] = ["what its masks follow was measured here and does not go along: it is measured anew there", "how to make it steady was measured here and does not go along: it is measured anew there"];
+pub(super) fn measured_anew(name: &str) -> &'static str {
+    MEASURED_ANEW[CACHES.iter().position(|c| name.ends_with(c.1)).unwrap_or(0)]
+}
+/// How the names of files begin that hold what was measured in the pictures of a recording.
+fn measured_of(x: &MediaItem) -> String {
+    format!("{:016x}-", x.pictured())
+}
+/// What an item of a pool is read of.
+pub(super) type Read = (String, String);
+pub(super) fn read_of(x: &MediaItem) -> Read {
+    (x.path.clone(), format!("{:?}", x.pictures()))
+}
+/// A recording that is wanted: of which film, and all that it is made of (None: it stays here, or is there for another film already).
+struct Wanted {
+    film: usize,
+    x: Arc<MediaItem>,
+    of: Option<needs::Recording>,
+}
+/// Decides about every file. Nothing is written yet; what cannot be taken along is in the list of the manifest. **A named state is a film too** (`named`): whatever is found for the film is found for each
+/// of its states, in the same way, and called there as it is called in the film.
 pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)]) -> Option<Cut>) -> Result<Prepared> {
     let mut q = only(p, &o.timelines, o.used_only);
     ensure!(!o.timelines.iter().any(|t| p.seq(*t).is_none()), "there is no such timeline");
-    let mut names = Names::default();
-    let file = names.give("", &format!("{}.pounce", clean(&p.name)));
-    names.give("", MANIFEST);
+    let mut g = Gather::default();
+    let file = g.names.give("", &format!("{}.pounce", clean(&p.name)));
+    g.names.give("", MANIFEST);
     let mut m = Manifest { format: FORMAT.into(), version: VERSION, name: p.name.clone(), project: file, ..Default::default() };
-    let mut copies: Vec<Copy> = vec![];
-    // (kind of place, where it is) → name in the package
+    // (kind of place, where it is) → name in the package; and what items of a pool are called there
     let mut given: BTreeMap<(Place, String), String> = BTreeMap::new();
-    let mut by_file: HashMap<PathBuf, usize> = HashMap::new();
+    let mut linked: HashMap<Read, String> = HashMap::new();
     let mut left: Vec<LeftOut> = vec![];
     // a state is the whole project as it was, with everything that is taken out of the project itself
     if !o.keep_private {
@@ -263,105 +391,165 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
         let why = if o.keep_private { "a state is of the whole project, only some timelines were asked for" } else { "a state holds paths, places and serial numbers of this Mac: keep_private takes it along" };
         left.push(LeftOut { what: s.name.clone(), why: why.into() });
     }
-    let (uses, fresh) = (needs::uses(&q, &[]), q.up_to_date());
-    // `is`: what the film calls it; `name`: the one that it was given with others, else its own
-    let mut add = |copies: &mut Vec<Copy>, names: &mut Names, from: &Path, dir: &str, (kind, is): (Kind, Is), media: Option<Id>, cut: Option<Cut>, name: Option<String>| -> Result<String> {
-        if let Some(i) = by_file.get(from) {
-            let it: &mut Copy = &mut copies[*i];
-            it.item.media.extend(media.filter(|x| !it.item.media.contains(x)));
-            return Ok(it.item.path.clone());
+    let graphics = super::along::of(&q);
+    let (mut states, rest) = states(p, &mut q, o);
+    left.extend(rest.iter().map(|s| LeftOut { what: s.name.clone(), why: "this snapshot is damaged: it goes along as it is, and what it names does not".into() }));
+    // the film, and what each of its states was
+    let mut films: Vec<Project> = std::iter::once(q).chain(states.iter_mut().filter_map(|s| s.film.take())).collect();
+    // (what only a state has is said with the name of the state)
+    let of_state: Vec<String> = std::iter::once(String::new()).chain(states.iter().filter(|s| s.whole).map(|s| format!(" ({})", s.kept.name))).collect();
+    let here = films.clone();
+    let fresh: Vec<Vec<Id>> = films.iter().map(|f| f.up_to_date()).collect();
+    let uses: Vec<BTreeMap<Id, needs::MediaUse>> = if o.handles.is_some() { films.iter().map(|f| needs::uses(f, &[])).collect() } else { vec![] };
+
+    // ---------------------------------------------------------------- recordings
+    let mut media: Vec<LeftOut> = vec![];
+    let mut wanted: Vec<Wanted> = vec![];
+    let (mut beside, mut seen, mut small) = (crate::files::Beside::default(), HashSet::new(), HashSet::new());
+    for (film, f) in here.iter().enumerate() {
+        for x in f.media.values() {
+            // (what the film has is there for its states, and is said once)
+            let (new, proxy) = (seen.insert(read_of(x)) || film == 0, small.insert(x.proxy_path.clone()));
+            if !new {
+                if proxy {
+                    wanted.push(Wanted { film, x: x.clone(), of: None })
+                }
+                continue;
+            }
+            // sound and stills have no proxies: they come along themselves
+            let light = o.media == With::Proxies && x.proxy_path.is_empty() && (!x.info.has_video() || x.info.is_still());
+            let of = (light || matches!(o.media, With::Originals | With::Both)).then(|| needs::recording_in(&mut beside, x, o.sidecars));
+            let mut say = |why: &str| media.push(LeftOut { what: format!("{}{}", x.name, of_state[film]), why: why.into() });
+            match &of {
+                Some(of) => of.missed.iter().for_each(|w| say(w)),
+                None => say(if o.media == With::Proxies { "only proxies were taken along" } else { NO_MEDIA }),
+            }
+            wanted.push(Wanted { film, x: x.clone(), of })
         }
-        // (what is copied is what was looked at: `Copy::same`)
-        let ((size, modified), stamp) = (stat(from)?, pn_media::stamp(from).ok());
-        looked::at(is, from)?;
-        let rel = name.unwrap_or_else(|| names.give(dir, &from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
-        let part = cut.as_ref().map(|c| [c.from.secs(), c.to.secs()]);
-        copies.push(Copy { from: from.into(), modified, stamp, cut, item: Item { path: rel.clone(), kind, size, media: media.into_iter().collect(), part, ..Default::default() } });
-        by_file.insert(from.into(), copies.len() - 1);
-        Ok(rel)
-    };
-    let first = std::mem::take(&mut left);
-    let mut began: HashSet<PathBuf> = HashSet::new();
-    for x in q.media.values() {
-        let mut say = |why: String| left.push(LeftOut { what: x.name.clone(), why });
-        if let Some(t) = crate::reached::replaced(x) {
-            say(format!("its file {t}. The one that lies there now is taken along"));
-        }
-        let path = PathBuf::from(&x.path);
-        // sound and stills have no proxies: they come along themselves
-        let light = o.media == With::Proxies && x.proxy_path.is_empty() && (!x.info.has_video() || x.info.is_still());
-        if light || matches!(o.media, With::Originals | With::Both) {
-            let files = needs::files_of(x);
-            let shared = q.media.values().filter(|y| y.path == x.path).count() > 1;
-            let part = match (o.handles, uses.get(&x.id)) {
-                (Some(h), Some(u)) if files.len() == 1 && !shared && x.limit.is_none() && !x.info.is_still() => {
-                    let mut r = u.with_handles(x, h);
-                    if let Some(f) = r.first_mut() {
-                        f.0 = super::tied::from(&q, x.id, f.0)
-                    }
-                    cut(x, &r).filter(|c| super::tied::from(&q, x.id, c.from) == c.from)
-                }
-                _ => None,
-            };
-            if files.len() > 1 {
-                // a sequence keeps its numbers, pieces of a recording their names: a folder of their own
-                let dir = names.give("Media", file_stem(&x.path));
-                let mut whole = true;
-                let mut named = None;
-                for (f, rel) in needs::layout(x) {
-                    let sub = rel.parent().map(|p| p.to_string_lossy().into_owned()).filter(|p| !p.is_empty());
-                    let to = sub.map_or(dir.clone(), |s| format!("{dir}/{s}"));
-                    match add(&mut copies, &mut names, &f, &to, (Kind::Media, Is::Recording(x)), Some(x.id), None, None) {
-                        Ok(r) if f == path => named = Some(r),
-                        Ok(_) => {}
-                        Err(e) => {
-                            whole = false;
-                            say(format!("{}: {e:#}", file_name(&f.to_string_lossy())));
-                        }
+    }
+    // what is read together, first: a file that is an item by itself as well lies there
+    let mut several: Vec<&Wanted> = wanted.iter().filter(|w| w.of.as_ref().is_some_and(|of| of.together)).collect();
+    several.sort_by_key(|w| std::cmp::Reverse(w.of.as_ref().map_or(0, |of| of.files.len())));
+    for Wanted { film, x, of } in several {
+        let Some(of) = of else { continue };
+        let mut say = |why: String| media.push(LeftOut { what: format!("{}{}", x.name, of_state[*film]), why });
+        let sequence = x.info.container == "image_sequence";
+        let path = Path::new(&x.path);
+        let files: Vec<PathBuf> = of.files.iter().map(|f| f.0.clone()).collect();
+        // a sequence keeps its numbers, pieces of a recording their names
+        let dir = g.folder(&of.root, &files, "Media", file_stem(&x.path));
+        let by_name = !pn_media::pictures_beside(path).0.is_empty();
+        let (mut whole, mut some, mut strange, mut named) = (true, false, vec![], None);
+        for (f, rel) in &of.files {
+            match g.add(f, To::Here(below(&dir, rel, by_name)), (Kind::Media, Is::Recording(x)), Some(x.id), None) {
+                Ok(r) => {
+                    some = true;
+                    if f == path {
+                        named = Some(r)
                     }
                 }
-                // a sequence may be named by a picture that is not there
-                let sequence = x.info.container == "image_sequence";
-                let first = named.is_some();
-                if sequence && !copies.is_empty() {
-                    named = named.or_else(|| Some(format!("{dir}/{}", file_name(&x.path))));
-                }
-                if let Some(n) = named.filter(|_| whole || sequence) {
-                    given.insert((Place::Media, x.path.clone()), n);
-                }
-                if o.sidecars && !sequence && first {
-                    for s in crate::files::sidecars(&path).iter().filter(|s| **s != Path::new(&x.proxy_path) && !files.contains(s)) {
-                        if let Err(e) = add(&mut copies, &mut names, s, &dir, (Kind::Sidecar, Is::Beside), Some(x.id), None, None) {
-                            say(format!("{}: {e:#}", file_name(&s.to_string_lossy())));
-                        }
-                    }
-                }
-            } else {
-                // what cameras wrote beside it goes with it under its name, also when that is another one there
-                let (side, missed) = if o.sidecars { crate::files::companions(&path) } else { Default::default() };
-                let side: Vec<PathBuf> = side.into_iter().filter(|s| *s != Path::new(&x.proxy_path)).collect();
-                let name = |f: &Path| f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let all: Vec<String> = std::iter::once(&path).chain(&side).map(|f| name(f)).collect();
-                // (the same file for another item of the project is there already)
-                let mut given_names = if began.insert(path.clone()) && path.is_file() { names.give_together("Media", &all).into_iter().map(Some).collect() } else { vec![None; all.len()] }.into_iter();
-                match add(&mut copies, &mut names, &path, "Media", (Kind::Media, Is::Recording(x)), Some(x.id), part, given_names.next().flatten()) {
-                    Ok(r) => {
-                        given.insert((Place::Media, x.path.clone()), r);
-                        for (s, n) in side.iter().zip(given_names) {
-                            if let Err(e) = add(&mut copies, &mut names, s, "Media", (Kind::Sidecar, Is::Beside), Some(x.id), None, n) {
-                                say(format!("{}: {e:#}", file_name(&s.to_string_lossy())));
-                            }
-                        }
-                        missed.into_iter().for_each(|f| say(f.1));
-                    }
-                    Err(e) => say(format!("{e:#}")),
+                Err(e) => {
+                    whole = false;
+                    // (a sequence has thousands of pictures)
+                    if looked::stays(&e) { strange.push(f) } else { say(format!("{}: {e:#}", name_of(f))) }
                 }
             }
-        } else {
-            say(if o.media == With::Proxies { "only proxies were taken along".into() } else { "media were not taken along".into() });
         }
+        if let Some(f) = strange.first() {
+            let more = if strange.len() > 1 { format!(" and {} more of its {} files", strange.len() - 1, files.len()) } else { String::new() };
+            say(format!("{}{more}: {}", name_of(f), looked::Stays::Other));
+        }
+        // (said of what goes along all the same)
+        another(x).filter(|_| some).into_iter().for_each(&mut say);
+        let first = named.is_some();
+        // a sequence may be named by a picture that is not there
+        if sequence && some {
+            named = named.or_else(|| Some(below(&dir, Path::new(file_name(&x.path)), by_name)));
+        }
+        if let Some(n) = named.filter(|_| whole || sequence) {
+            given.insert((Place::Media, x.path.clone()), n.clone());
+            linked.insert(read_of(x), n);
+        }
+        if !sequence && first {
+            for (s, rel) in &of.beside {
+                if let Err(e) = g.add(s, To::Here(below(&dir, rel, by_name)), (Kind::Sidecar, Is::Beside), Some(x.id), None) {
+                    say(format!("{}: {e:#}", name_of(s)));
+                }
+            }
+        }
+    }
+    // the others, by their names: camera RAW and the picture beside it, and what cameras wrote beside them, go under one, also when that is another one there
+    let mut groups: Vec<Vec<&Wanted>> = vec![];
+    let mut by_name: HashMap<(PathBuf, String), usize> = HashMap::new();
+    for w in wanted.iter().filter(|w| w.of.as_ref().is_some_and(|of| !of.together)) {
+        let key = (Path::new(&w.x.path).parent().map(PathBuf::from).unwrap_or_default(), crate::recording::alike(file_stem(&w.x.path)));
+        let i = *by_name.entry(key).or_insert_with(|| {
+            groups.push(vec![]);
+            groups.len() - 1
+        });
+        groups[i].push(w)
+    }
+    for group in groups {
+        let mut all: Vec<&Path> = vec![];
+        let own = group.iter().map(|w| Path::new(w.x.path.as_str()));
+        let sides = group.iter().filter_map(|w| w.of.as_ref()).flat_map(|of| of.beside.iter().map(|s| s.0.as_path()));
+        // (one of them lies with files that it is read together with: so do the others)
+        let with = own.clone().find_map(|f| g.called(f)).and_then(|n| n.rsplit_once('/')).map(|x| x.0.to_string());
+        for f in own.chain(sides) {
+            if !all.contains(&f) && g.called(f).is_none() && f.is_file() {
+                all.push(f)
+            }
+        }
+        let names: Vec<String> = match &with {
+            Some(dir) => all.iter().map(|f| below(dir, Path::new(&name_of(f)), false)).collect(),
+            None => g.names.give_together("Media", &all.iter().map(|f| name_of(f)).collect::<Vec<_>>()),
+        };
+        let names: HashMap<&Path, String> = all.into_iter().zip(names).collect();
+        let to = |f: &Path| match names.get(f).cloned() {
+            Some(n) if with.is_some() => To::Here(n),
+            Some(n) => To::As(n),
+            None => To::In("Media"),
+        };
+        for Wanted { film, x, of } in group {
+            let Some(of) = of else { continue };
+            let mut say = |why: String| media.push(LeftOut { what: format!("{}{}", x.name, of_state[*film]), why });
+            let path = Path::new(&x.path);
+            // (whatever film has it: what it shows of it is in the part)
+            let items = || here.iter().enumerate().flat_map(|(i, f)| f.media.values().filter(|y| y.path == x.path).map(move |y| (i, y)));
+            let alone = || items().all(|(_, y)| y.id == x.id && y.limit.is_none()) && g.called(path).is_none() && !x.info.is_still();
+            let part = match o.handles.filter(|_| alone()) {
+                Some(h) => {
+                    let mut u = needs::MediaUse::default();
+                    items().filter_map(|(i, y)| uses[i].get(&y.id)).for_each(|w| u.also(w));
+                    let from = |t: Time| items().map(|(i, _)| super::tied::from(&here[i], x.id, t)).min().unwrap_or(t);
+                    let mut r = u.with_handles(x, h);
+                    if let Some(f) = r.first_mut() {
+                        f.0 = from(f.0)
+                    }
+                    if r.is_empty() { None } else { cut(x, &r).filter(|c| from(c.from) == c.from) }
+                }
+                None => None,
+            };
+            match g.add(path, to(path), (Kind::Media, Is::Recording(x)), Some(x.id), part) {
+                Ok(r) => {
+                    given.insert((Place::Media, x.path.clone()), r.clone());
+                    linked.insert(read_of(x), r);
+                    for (s, _) in &of.beside {
+                        if let Err(e) = g.add(s, to(s), (Kind::Sidecar, Is::Beside), Some(x.id), None) {
+                            say(format!("{}: {e:#}", name_of(s)));
+                        }
+                    }
+                    another(x).into_iter().for_each(&mut say);
+                }
+                Err(e) => say(format!("{e:#}")),
+            }
+        }
+    }
+    for Wanted { film, x, .. } in &wanted {
+        let mut say = |why: String| media.push(LeftOut { what: format!("{}{}", x.name, of_state[*film]), why });
         if matches!(o.media, With::Proxies | With::Both) && is_file_name(&x.proxy_path) {
-            match add(&mut copies, &mut names, Path::new(&x.proxy_path), "Proxies", (Kind::Proxy, Is::Proxy), Some(x.id), None, None) {
+            let of = if *film == 0 { p } else { &here[*film] };
+            match g.add(Path::new(&x.proxy_path), To::In("Proxies"), (Kind::Proxy, Is::ProxyOf(of, x)), Some(x.id), None) {
                 Ok(r) => drop(given.insert((Place::Proxy, x.proxy_path.clone()), r)),
                 Err(e) => say(format!("proxy: {e:#}")),
             }
@@ -369,27 +557,60 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
             say("it has no proxy".into());
         }
     }
-    for x in q.media.values().filter(|x| o.caches && x.info.fingerprint != 0) {
-        let whole = copies.iter().any(|c| c.item.kind == Kind::Media && c.cut.is_none() && c.item.media.contains(&x.id));
-        for (dir, ext) in CACHES.iter().filter(|_| whole) {
-            let mut v: Vec<PathBuf> = std::fs::read_dir(cache_dir().join(dir)).into_iter().flatten().flatten().map(|e| e.path()).collect();
-            let head = format!("{:016x}-", x.pictured());
-            v.retain(|f| f.extension().is_some_and(|e| e == *ext) && f.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&head)));
-            v.sort();
-            for f in v {
-                if let Err(e) = add(&mut copies, &mut names, &f, &format!("Caches/{dir}"), (Kind::Cache, Is::Own), Some(x.id), None, None) {
-                    left.push(LeftOut { what: x.name.clone(), why: format!("analysis: {e:#}") });
+    // what was measured in their pictures, in the order of `CACHES`; what is not taken along is measured anew there
+    let shown: Vec<[BTreeSet<Id>; 2]> = here.iter().map(needs::measured).collect();
+    for (i, (dir, ext)) in CACHES.iter().enumerate().filter(|_| !wanted.is_empty()) {
+        let mut known: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        for f in std::fs::read_dir(cache_dir().join(dir)).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| f.extension().is_some_and(|e| e == *ext)) {
+            known.entry(name_of(&f).chars().take(17).collect()).or_default().push(f)
+        }
+        for Wanted { film, x, .. } in wanted.iter().filter(|w| w.x.info.fingerprint != 0) {
+            let Some(v) = known.get_mut(&measured_of(x)) else { continue };
+            let Some(c) = g.copies.iter().find(|c| c.item.kind == Kind::Media && c.item.media.contains(&x.id)) else { continue };
+            if o.caches && c.cut.is_none() {
+                v.sort();
+                for f in v.iter() {
+                    if let Err(e) = g.add(f, To::In(&format!("Caches/{dir}")), (Kind::Cache, Is::Own), Some(x.id), None) {
+                        media.push(LeftOut { what: x.name.clone(), why: format!("analysis: {e:#}") });
+                    }
                 }
+            } else if shown[*film][i].contains(&x.id) {
+                media.push(LeftOut { what: format!("{}{}", x.name, of_state[*film]), why: MEASURED_ANEW[i].into() });
             }
         }
     }
-    // two recordings of one name are two
-    let media = std::mem::replace(&mut left, first);
-    for (k, s) in pn_model::places::list(&q).into_keys() {
+
+    // ---------------------------------------------------------------- whatever else they name
+    let mut places: BTreeMap<(Place, String), usize> = BTreeMap::new();
+    for (film, f) in here.iter().enumerate() {
+        pn_model::places::list(f).into_keys().for_each(|k| _ = places.entry(k).or_insert(film))
+    }
+    // (what is read together first, as of recordings)
+    let together = |k: Place| matches!(k, Place::Model | Place::Config | Place::Deep);
+    let (first, then): (Vec<_>, Vec<_>) = places.iter().partition(|x| together(x.0.0));
+    for (&(k, ref s), &film) in first.into_iter().chain(then) {
+        let mut say = |what: &str, why: String| left.push(LeftOut { what: format!("{what}{}", of_state[film]), why });
+        // (whoever wrote the film: a picture or a sound that only it names may be any of this Mac)
+        let (f, is) = (super::here::stands_for(s), match k {
+            Place::Picture => Some(Is::Picture),
+            Place::Response => Some(Is::Sound),
+            Place::Model => Some(Is::Model),
+            Place::Deep => Some(Is::Deep),
+            Place::Data => Some(Is::Data),
+            _ => None,
+        });
+        if let Some(is) = is.filter(|_| !looked::own(p, &f) && !(film > 0 && looked::own(&here[film], &f))) {
+            // (what is none of them says that)
+            let why = looked::at(is, &f).map_or_else(|e| format!("{e:#}"), |_| looked::Stays::Named.to_string());
+            say(file_name(s), why);
+            continue;
+        }
         let (dir, kind, on) = match k {
             Place::Lut => ("LUTs", (Kind::Lut, Is::Lut), o.luts),
             Place::Picture => ("Stills", (Kind::Picture, Is::Picture), o.stills),
             Place::Response => ("Rooms", (Kind::Response, Is::Sound), true),
+            // (a sidecar of no media, as the templates below)
+            Place::Data => ("Data", (Kind::Sidecar, Is::Data), true),
             // with what lies beside it, as it lies there: a folder of its own
             Place::Model | Place::Config | Place::Deep => {
                 let (dir, kind, is, wanted) = match k {
@@ -398,80 +619,143 @@ pub fn prepare(p: &Project, o: &Options, cut: &dyn Fn(&MediaItem, &[(Time, Time)
                     _ => ("Deep", Kind::Picture, (Is::Deep, Is::Deep), matches!(o.media, With::Originals | With::Both)),
                 };
                 if !wanted {
-                    left.push(LeftOut { what: file_name(&s).into(), why: "it was not asked for".into() });
+                    say(file_name(s), "it was not asked for".into());
                     continue;
                 }
-                let at = Path::new(&s);
-                let dir = names.give(dir, &clean(file_stem(&s).trim_end_matches(['#', '.', '_', '-'])));
-                let home = at.parent().and_then(|p| p.canonicalize().ok()).unwrap_or_default();
-                let (first, beside) = match k {
-                    Place::Model => (Some(at), pn_render::three::assets::load(at).map(|l| l.asset.files()).unwrap_or_default()),
-                    Place::Config => (Some(at), pn_color::ocio::Config::open(&s).map(|c| c.files()).unwrap_or_default().into_iter().filter(|f| f != at).collect()),
-                    _ => (Some(at).filter(|_| !s.contains('#')), pn_model::places::frames(&s)),
-                };
-                let first = first.map(|at| add(&mut copies, &mut names, at, &dir, (kind, is.0), None, None, None)).transpose();
-                match first {
-                    Ok(r) => {
-                        // (a run of pictures is called by its pattern)
-                        given.insert((k, s.clone()), r.unwrap_or_else(|| format!("{dir}/{}", file_name(&s))));
-                        for f in beside {
-                            let sub = f.parent().and_then(|p| p.canonicalize().ok()).and_then(|p| p.strip_prefix(&home).ok().map(|p| p.to_string_lossy().into_owned())).filter(|p| !p.is_empty());
-                            let to = sub.map_or(dir.clone(), |x| format!("{dir}/{x}"));
-                            if let Err(e) = add(&mut copies, &mut names, &f, &to, (kind, is.1), None, None, None) {
-                                left.push(LeftOut { what: f.to_string_lossy().into_owned(), why: format!("{e:#}") })
-                            }
-                        }
+                let of = needs::behind(k, s);
+                let files: Vec<PathBuf> = of.files.iter().map(|f| f.0.clone()).collect();
+                let dir = g.folder(&of.root, &files, dir, &clean(file_stem(s).trim_end_matches(['#', '.', '_', '-'])));
+                // (a run of pictures is called by its pattern)
+                let mut named = Some(format!("{dir}/{}", file_name(s)));
+                for (f, rel) in of.files {
+                    let main = f == Path::new(s);
+                    // (what a model names lies in its folder: a link there leads elsewhere)
+                    if k == Place::Model && !main && !f.canonicalize().is_ok_and(|r| r.starts_with(&of.root)) {
+                        say(&f.to_string_lossy(), looked::Stays::Named.to_string());
+                        continue;
                     }
-                    Err(e) => left.push(LeftOut { what: file_name(&s).into(), why: format!("{e:#}") }),
+                    if let Err(e) = g.add(&f, To::Here(below(&dir, &rel, true)), (kind, if main { is.0 } else { is.1 }), None, None) {
+                        if main {
+                            say(file_name(s), format!("{e:#}"));
+                            named = None;
+                            break;
+                        }
+                        say(&f.to_string_lossy(), format!("{e:#}"))
+                    }
                 }
+                named.into_iter().for_each(|n| _ = given.insert((k, s.clone()), n));
                 continue;
             }
-            _ => continue,
+            Place::Package => {
+                say(file_name(s), "it is a folder that is read where it lies: it does not go along".into());
+                continue;
+            }
+            // what the pool has is done; the rest is where something is written, or looked for
+            Place::Media | Place::Proxy | Place::LutFolder | Place::Render | Place::Written => continue,
         };
         if !on {
-            left.push(LeftOut { what: file_name(&s).into(), why: "it was not asked for".into() });
+            say(file_name(s), "it was not asked for".into());
             continue;
         }
-        match add(&mut copies, &mut names, Path::new(&s), dir, kind, None, None, None) {
-            Ok(r) => drop(given.insert((k, s), r)),
-            Err(e) => left.push(LeftOut { what: file_name(&s).into(), why: format!("{e:#}") }),
+        match g.add(Path::new(s), To::In(dir), kind, None, None) {
+            Ok(r) => drop(given.insert((k, s.clone()), r)),
+            Err(e) => say(file_name(s), format!("{e:#}")),
         }
     }
     // the templates of graphics, each in a folder of its own by its key, as the library keeps it: a graphic draws on another Mac (title-html)
-    let along = super::along::of(&q);
-    left.extend(along.missing.into_iter().map(|(what, why)| LeftOut { what, why }));
-    for (to, from) in along.files {
+    left.extend(graphics.missing.into_iter().map(|(what, why)| LeftOut { what, why }));
+    for (to, from) in graphics.files {
         // (a sidecar of no media: 0.4.x and 0.5.0 read the kinds strictly and would refuse the whole package for one that they do not know)
-        if let Err(e) = add(&mut copies, &mut names, &from, "", (Kind::Sidecar, Is::Own), None, None, Some(to.clone())) {
+        if let Err(e) = g.add(&from, To::As(to.clone()), (Kind::Sidecar, Is::Own), None, None) {
             left.push(LeftOut { what: to, why: format!("{e:#}") })
         }
     }
-    // what was cut begins later
-    for c in copies.iter().filter(|c| c.cut.is_some()) {
-        let Some(k) = &c.cut else { continue };
-        for id in &c.item.media {
-            shift(&mut q, *id, k);
+    for (film, f) in here.iter().enumerate() {
+        let one = |what: String, why: String| LeftOut { what: format!("{what}{}", of_state[film]), why };
+        let known = |l: &[LeftOut], what: &str| l.iter().any(|l| l.what == what);
+        for (what, kind) in needs::installed(f) {
+            if !known(&left, &what) {
+                left.push(one(what, format!("it is {kind}, which is installed on each Mac: it does not go along")))
+            }
+        }
+        // a file of this Mac that stands where none of the places is that are known (`places`): nobody has thought of it
+        for s in pn_model::fence::besides(f) {
+            let at = pn_model::fence::leads(&s);
+            if at.is_file() && g.called(&at).is_none() && !known(&left, &s) {
+                left.push(one(s, "the project names this file, and it is not known what for: it does not go along".into()))
+            }
         }
     }
-    rename(&mut q, |k, s| given.get(&(k, s.to_string())).cloned());
+    for (film, f) in films.iter_mut().enumerate() {
+        // what was cut begins later
+        for (c, k) in g.copies.iter().filter_map(|c| Some((c, c.cut.as_ref()?))) {
+            for id in &c.item.media {
+                if f.media.get(id).is_some_and(|x| Path::new(&x.path) == c.from) {
+                    shift(f, *id, k)
+                }
+            }
+        }
+        let own: Vec<(Id, String)> = here[film].media.values().filter_map(|x| Some((x.id, linked.get(&read_of(x))?.clone()))).collect();
+        rename(f, |k, s| given.get(&(k, s.to_string())).cloned());
+        for (id, at) in own {
+            if f.media.get(&id).is_some_and(|x| x.path != at) {
+                f.media_mut(id)?.path = at
+            }
+        }
+        f.renew(&fresh[film])
+    }
+    let mut q = films.remove(0);
     if !o.keep_private {
         strip_private(&mut q);
         // what is read in pictures goes where they go
-        let along: HashSet<Id> = copies.iter().filter(|c| matches!(c.item.kind, Kind::Media | Kind::Proxy)).flat_map(|c| c.item.media.iter().copied()).collect();
+        let along: HashSet<Id> = g.copies.iter().filter(|c| matches!(c.item.kind, Kind::Media | Kind::Proxy)).flat_map(|c| c.item.media.iter().copied()).collect();
         for m in q.media.values_mut().filter(|m| !m.seen.is_empty() && !along.contains(&m.id)) {
             Arc::make_mut(m).seen.clear()
         }
         name_only(&mut q);
     }
-    q.renew(&fresh);
+    q.renew(&fresh[0]);
     q.path = String::new();
-    m.fonts = super::fonts::named(&q).into_iter().map(|f| FontNeed { name: f.name, weights: f.weights, clips: f.clips }).collect();
+    for f in std::iter::once(&q).chain(&films).flat_map(super::fonts::named) {
+        if !m.fonts.iter().any(|x| x.name == f.name) {
+            m.fonts.push(FontNeed { name: f.name, weights: f.weights, clips: f.clips })
+        }
+    }
+    let mut films = films.into_iter();
+    for s in states.iter_mut().filter(|s| s.whole) {
+        s.film = films.next()
+    }
     left.sort_by(|a, b| (&a.what, &a.why).cmp(&(&b.what, &b.why)));
     left.dedup();
+    // two recordings of one name are two
     left.extend(media);
     left.sort_by(|a, b| (&a.what, &a.why).cmp(&(&b.what, &b.why)));
     m.left_out = left;
-    Ok(Prepared { manifest: m, project: q, copies })
+    Ok(Prepared { manifest: m, project: q, copies: g.copies, states, rest, here })
+}
+/// That another file than the one that was imported lies under the name of an item.
+fn another(x: &MediaItem) -> Option<String> {
+    crate::reached::replaced(x).map(|t| format!("its file {t}. The one that lies there now is taken along"))
+}
+/// A named state that goes along.
+pub struct State {
+    pub kept: Snapshot,
+    /// What it holds, as it was; and as a film, with what it names as that is called there.
+    value: Value,
+    pub film: Option<Project>,
+    /// It is a film.
+    whole: bool,
+}
+/// The named states of a film that goes along: out of it, each as the film that it is. And those that cannot be read.
+fn states(p: &Project, q: &mut Project, o: &Options) -> (Vec<State>, Vec<Snapshot>) {
+    let mut all = std::mem::take(&mut q.snapshots);
+    let values = pn_model::named::readable(&all);
+    let rest = all.split_off(values.len());
+    let one = |(kept, value): (Snapshot, Value)| {
+        let film = pn_model::named::film(p, value.clone()).ok().map(|f| only(&Project { path: p.path.clone(), ..f }, &[], o.used_only));
+        State { kept, value, whole: film.is_some(), film }
+    };
+    (all.into_iter().zip(values).map(one).collect(), rest)
 }
 /// A media item that begins `c.from` later and ends at `c.to`: everything that names a place in its source follows.
 pub fn shift(p: &mut Project, id: Id, c: &Cut) {
@@ -694,7 +978,7 @@ pub fn write(p: &Project, to: &Path, o: &Options, w: &Watch) -> Result<Written> 
     let total: u64 = pre.copies.iter().map(|c| c.item.size).sum();
     room(dir, total)?;
     let mut z = if o.replace { Writer::over(to)? } else { Writer::create(to)? };
-    let text = project_text(&pre.project, o.keep_private)?;
+    let text = project_text(&pre.film()?, o.keep_private)?;
     let sum = z.add_bytes(&pre.manifest.project, text.as_bytes())?;
     let written = pn_model::older::written(text.as_bytes(), pre.project.next_id);
     let mut files = vec![Item { path: pre.manifest.project.clone(), kind: Kind::Project, size: text.len() as u64, xxh64: sum, written, ..Default::default() }];
@@ -703,6 +987,12 @@ pub fn write(p: &Project, to: &Path, o: &Options, w: &Watch) -> Result<Written> 
     for c in &pre.copies {
         w.go()?;
         let name = file_name(&c.item.path);
+        // (as in an archive: `folder::archive`)
+        if c.item.kind == Kind::Cache && !c.same() {
+            let of = c.item.media.iter().find_map(|id| pre.project.media.get(id)).map_or(name.to_string(), |m| m.name.clone());
+            pre.manifest.left_out.push(LeftOut { what: of, why: measured_anew(name).into() });
+            continue;
+        }
         let (mut f, _) = pn_base::bounded::open(&c.from).map_err(|e| anyhow!("{}: {}", c.from.display(), crate::walk::why(&e)))?;
         let sum = z.add(&c.item.path, c.item.size, &mut f, &mut |n| {
             done += n;
@@ -768,12 +1058,19 @@ pub fn project(path: &Path, to: &Path) -> Result<Project> {
 pub struct Stage {
     pub dir: PathBuf,
     to: PathBuf,
+    /// Folders that were made for it, the first one first.
+    made: Vec<PathBuf>,
     done: bool,
 }
 impl Stage {
     pub fn new(to: &Path) -> Result<Stage> {
         fresh_folder(to)?;
+        // (into an empty folder that is called by a link, it goes there, and the link stays)
+        let real = std::fs::symlink_metadata(to).is_ok_and(|m| m.is_symlink()).then(|| to.canonicalize().ok()).flatten();
+        let to = real.as_deref().unwrap_or(to);
         let parent = to.parent().context("choose a folder in a folder")?;
+        let mut it = Stage { dir: PathBuf::new(), to: to.into(), made: parent.ancestors().take_while(|d| !d.exists()).map(PathBuf::from).collect(), done: false };
+        it.made.reverse();
         pn_base::ground::folder(parent)?;
         sweep(parent);
         let name = to.file_name().context("choose a folder in a folder")?.to_string_lossy().into_owned();
@@ -781,7 +1078,8 @@ impl Stage {
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = parent.join(format!(".{name}.staging-{}-{n}", pn_base::output::maker()));
         std::fs::create_dir(&dir).with_context(|| format!("cannot write into {}", parent.display()))?;
-        Ok(Stage { dir, to: to.into(), done: false })
+        it.dir = dir;
+        Ok(it)
     }
     pub fn finish(mut self) -> Result<PathBuf> {
         life::check()?;
@@ -808,7 +1106,11 @@ impl Stage {
 impl Drop for Stage {
     fn drop(&mut self) {
         if !self.done {
-            let _ = std::fs::remove_dir_all(&self.dir);
+            if !self.dir.as_os_str().is_empty() {
+                let _ = std::fs::remove_dir_all(&self.dir);
+            }
+            // (only what is empty then)
+            self.made.iter().rev().for_each(|d| _ = std::fs::remove_dir(d))
         }
     }
 }
@@ -876,29 +1178,58 @@ pub fn unpack(path: &Path, to: &Path, w: &Watch) -> Result<Restored> {
 /// Analyses that came along become known here; what is here already stays. They can be made again: nothing depends on it.
 fn analyses(dir: &Path, m: &Manifest) {
     for f in m.files.iter().filter(|f| f.kind == Kind::Cache) {
+        if let [head, sub, name] = f.path.split('/').collect::<Vec<_>>()[..]
+            && head == MEASURED
+        {
+            learn(dir, sub, name)
+        }
+    }
+}
+/// The folder beside a film that holds what was measured in its recordings.
+const MEASURED: &str = "Caches";
+/// The same of a film that is read where it lies: an archive that is opened as it is. What is not as it was written, by the list of the archive, does not become known.
+pub(super) fn analyses_of(p: &Project, dir: &Path) {
+    if !dir.join(MEASURED).is_dir() {
+        return;
+    }
+    let Some(m) = super::folder::whole_list(dir) else { return };
+    // (of its own recordings, and of those of its states)
+    let states: Vec<Project> = pn_model::named::films(p).into_iter().flatten().collect();
+    let of: HashSet<String> = std::iter::once(p).chain(&states).flat_map(|f| f.media.values().map(|x| measured_of(x)).collect::<Vec<_>>()).collect();
+    for f in m.files.iter().filter(|f| f.kind == Kind::Cache) {
         let [head, sub, name] = f.path.split('/').collect::<Vec<_>>()[..] else { continue };
-        let known = head == "Caches" && CACHES.iter().any(|c| c.0 == sub && Path::new(name).extension().is_some_and(|e| e == c.1)) && pn_base::cache::made(sub, name);
-        let to = cache_dir().join(sub).join(name);
-        if !known || to.exists() {
-            continue;
+        let own = head == MEASURED && name.get(..17).is_some_and(|h| of.contains(h));
+        if own && !cache_dir().join(sub).join(name).exists() && super::folder::as_written(dir, f) {
+            learn(dir, sub, name)
         }
-        let Ok(from) = inside(dir, &f.path) else { continue };
-        let put = || -> Result<()> {
-            std::fs::create_dir_all(cache_dir().join(sub))?;
-            let mut out = Output::create(&to, Taken::Fail)?;
-            std::io::copy(&mut pn_base::bounded::open(&from)?.0, &mut out)?;
-            out.commit()?;
-            Ok(())
-        };
-        if let Err(e) = put() {
-            logw!("carry", "analysis {name}: {e:#}");
-        }
+    }
+}
+fn learn(dir: &Path, sub: &str, name: &str) {
+    let known = CACHES.iter().any(|c| c.0 == sub && Path::new(name).extension().is_some_and(|e| e == c.1)) && pn_base::cache::made(sub, name);
+    let to = cache_dir().join(sub).join(name);
+    if !known || to.exists() {
+        return;
+    }
+    let put = || -> Result<()> {
+        let from = inside(dir, &format!("{MEASURED}/{sub}/{name}"))?;
+        std::fs::create_dir_all(cache_dir().join(sub))?;
+        let mut out = Output::create(&to, Taken::Fail)?;
+        std::io::copy(&mut pn_base::bounded::open(&from)?.0, &mut out)?;
+        out.commit()?;
+        Ok(())
+    };
+    if let Err(e) = put() {
+        logw!("carry", "analysis {name}: {e:#}");
     }
 }
 pub(super) fn restored(dir: &Path, m: &Manifest) -> Result<Restored> {
     analyses(dir, m);
     let project = inside(dir, &m.project)?;
-    let p = pn_model::serialize::load_project(&project)?;
+    let p = match pn_model::serialize::load_project(&project) {
+        // (locked: what is in it is known when it is opened)
+        Err(_) if pn_model::sealed::is(&project) => Project::default(),
+        p => p?,
+    };
     let here = super::fonts::named(&p);
     Ok(Restored {
         project,

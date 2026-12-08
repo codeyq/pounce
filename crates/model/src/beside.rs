@@ -133,7 +133,7 @@ fn along(f: &str, old: &str, new: &Path) -> Option<String> {
 }
 /// Finds the media of a project that was read from `s`, as a file in the folder `base`.
 pub(crate) fn find(p: &mut Project, s: &str, base: &Path) {
-    if settled(p, s, base) == Some(true) {
+    if !s.contains("\"rel\"") || settled(p, s, base) == Some(true) {
         return;
     }
     let rels = relative_paths(s);

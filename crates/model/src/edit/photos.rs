@@ -75,8 +75,19 @@ fn into_films(before: &Project, p: &mut Project) {
     let films: Vec<SequenceRef> = p.sequences.values().filter(|q| !q.album && !before.sequences.get(&q.id).is_some_and(|b| Arc::ptr_eq(b, q))).cloned().collect();
     for q in films {
         let old = before.sequences.get(&q.id);
-        let fresh = |c: &Clip| is_photo(p, c) && c.grade.is_none() && c.fx.is_empty() && c.group == 0 && old.is_none_or(|o| o.clip(c.id).is_none());
-        let new: Vec<(usize, usize)> = q.video.iter().enumerate().flat_map(|(t, k)| k.clips.iter().enumerate().filter(|x| fresh(x.1)).map(move |(i, _)| (t, i))).collect();
+        // (asked after every edit of a film: of its thousands of clips only those are looked at that the edit made, moved or changed)
+        let bare = |c: &Clip| c.grade.is_none() && c.fx.is_empty() && c.group == 0 && is_photo(p, c);
+        let mut new: Vec<(usize, usize)> = vec![];
+        for (t, k) in q.video.iter().enumerate() {
+            let there = old.and_then(|b| b.track(k.id));
+            if there.is_some_and(|b| Arc::ptr_eq(b, k)) {
+                continue;
+            }
+            let (same, o, n) = clips_apart(there.map_or(&[][..], |b| &b.clips), &k.clips);
+            let mut had: Option<HashSet<Id>> = None;
+            let mut fresh = |c: &Clip| bare(c) && !had.get_or_insert_with(|| o.iter().map(|c| c.id).collect()).contains(&c.id) && old.is_none_or(|b| b.clip(c.id).is_none());
+            new.extend(n.iter().enumerate().filter(|x| fresh(x.1)).map(|(i, _)| (t, same + i)))
+        }
         if new.is_empty() {
             continue;
         }

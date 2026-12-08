@@ -334,10 +334,10 @@ pub(super) fn each(app: &App, c: &Ctx, a: &Args, p0: &Project, found: &[Plan1], 
         if picture {
             let said = pn_media::Said { from: Some(PathBuf::from(&like.path)), place: true, ..Default::default() };
             let b = pn_media::encode_said(codes(&m.light, &like.info.color_space), pn_media::ImageFormat::Tiff16, 1.0, Some(&said), None)?;
-            crate::files::put_by(app, a, file, |write| write(&b))?
+            crate::makers::made_of(p0, f.photos.iter().map(|x| &*x.1), || crate::files::put_by(app, a, file, |write| write(&b)))?
         } else {
             let d = Dng { says, what: format!("{} of {} photos", f.end, f.photos.len()), preview: Some(m.preview) };
-            crate::files::put_by(app, a, file, |write| pn_media::dng_to(&m.light, &d, write))?
+            crate::makers::made_of(p0, f.photos.iter().map(|x| &*x.1), || crate::files::put_by(app, a, file, |write| pn_media::dng_to(&m.light, &d, write)))?
         }
         // (one of a hundred megapixels is a gigabyte, and the new photo is developed next)
         drop(m.light);

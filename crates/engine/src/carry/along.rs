@@ -54,6 +54,9 @@ pub fn of(p: &Project) -> Along {
 /// Of a film that was read and lies at `film`: what lies beside it comes into the library of this Mac where it is not there yet, so that its graphics
 /// draw. What is said of what could not come.
 pub fn taken(p: &Project, film: &Path) -> Vec<String> {
+    if let Some(at) = film.parent() {
+        super::package::analyses_of(p, at)
+    }
     let Some(at) = film.parent().filter(|d| d.join(FOLDER).is_dir()) else { return vec![] };
     let here = keys(p).into_iter().map(|k| (at.join(dir(&k)), k)).filter(|x| x.0.is_dir());
     here.filter_map(|(d, k)| ograf::take_in(&d, &k).err()).map(|e| format!("{e:#}")).collect()

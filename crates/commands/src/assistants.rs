@@ -449,7 +449,7 @@ pub(crate) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     Ok(match a.op() {
         "list" => {
             let v: Vec<Value> = ALL.iter().map(told).collect();
-            let rights: serde_json::Map<String, Value> = rights::ALL.iter().map(|r| (r.id().to_string(), json!(rights::state(app, "", *r)))).collect();
+            let rights: serde_json::Map<String, Value> = rights::there().map(|r| (r.id().to_string(), json!(rights::state(app, "", r)))).collect();
             json!({"assistants": v, "command": exe(), "args": ["mcp"], "permissions": rights})
         }
         "show" => {

@@ -64,7 +64,7 @@ impl Kit {
         std::fs::create_dir_all(&d).unwrap();
         let k = Kit { app: App::new(Engine::new()), d };
         k.ok("color_manage", json!({"op": "set", "values": {"output": output}}));
-        assert_eq!(k.app.project().color.drt, "pounce", "what cameras get");
+        assert_eq!(k.app.project().color.drt, "pounce2", "what cameras get");
         k.ok("timeline", json!({"op": "create", "name": "T", "rate": "25", "size": [W, H]}));
         k
     }

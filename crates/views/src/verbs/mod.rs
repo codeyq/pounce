@@ -36,7 +36,7 @@ use crate::session::Session;
 use pn_ui::prelude::{CmdPhase, Ui, tr};
 
 pub type Handler = fn(&mut Session, &mut Ui, &str, CmdPhase) -> bool;
-const AREAS: [Handler; 23] = [crate::settle::run, crate::trims::run, arrange::run, cutting::run, outline::run, trimming::run, title::run, range::run, everyday::run, time::run, multicam::run, trans::run, cut::run, keyframe::run, object::run, grade::run, vision::run, speech::run, story::run, audio::run, media::run, document::run, view::run];
+const AREAS: [Handler; 26] = [crate::settle::run, crate::providers::run, crate::cloud::run, crate::along::run, crate::trims::run, arrange::run, cutting::run, outline::run, trimming::run, title::run, range::run, everyday::run, time::run, multicam::run, trans::run, cut::run, keyframe::run, object::run, grade::run, vision::run, speech::run, story::run, audio::run, media::run, document::run, view::run];
 
 /// States that buttons, menus and the palette show: availability with a reason, on/off, labels with a direction. Once per frame, before the panels.
 pub fn update(s: &mut Session, ui: &mut Ui) {
@@ -66,6 +66,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     crate::photo_crop::update(s, ui);
     crate::settle::update(s, ui);
     crate::trims::update(s, ui);
+    crate::photo_keys::update(s, ui);
     ui.cmds.enable(pn_ui::widgets::typed::TYPE_AGAIN, if ui.refused_left().is_some() { Ok(()) } else { Err(tr("reason.nothing_left").text) });
     // what protects the work runs beside a field whose text is refused; playback is stopped, not started
     let keep = ["project.save", "project.saveCopy", "edit.undo", "edit.redo", "play.toggle", "play.stop"];

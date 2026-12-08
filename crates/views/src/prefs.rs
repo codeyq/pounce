@@ -19,6 +19,7 @@ pub const STRINGS: &[Entry] = &[
     ("prefs.units", "An Audio Unit is a program of another maker. Where an effect uses one, it runs in a process of its own and may open connections itself.", "音频单元是其他厂商的程序。有效果用到它时，它在独立的进程里运行，并可能自行联网。"),
     ("prefs.pages", "These hosts are opened in your browser, and only when you press a button that says so (official LUTs of camera makers):", "只有按下相应的按钮（相机厂商官方 LUT 的获取途径）时，才会在浏览器里打开下列网站："),
     ("prefs.releases", "Release page opens github.com in your browser. With Look for new versions switched on, the list of releases at api.github.com is read, once a week at most.", "“发布页面”会在浏览器中打开 github.com。开启“检查新版本”后，最多每周读取一次 api.github.com 上的发布列表。"),
+    ("prefs.providers", "A provider that you have put on this Mac and allowed is a program of another maker; it may open connections itself, with your key, when you have it make something.", "你添加并允许的生成服务是他人编写的程序；在你让它生成内容时，它可能会使用你的密钥自行联网。"),
     ("prefs.assistant", "The assistant runs Claude Code, a program of another maker, once you have agreed to that; it connects to Claude. Get Claude Code opens code.claude.com in your browser.", "在你同意之后，助手会运行其他厂商的程序 Claude Code，由它连接 Claude。“获取 Claude Code”会在浏览器中打开 code.claude.com。"),
     ("prefs.version", "Version {v}", "版本 {v}"),
     ("prefs.licences", "Licences", "许可证"),
@@ -145,15 +146,22 @@ pub struct Prefs {
     pub control_surfaces: bool,
     pub osc: bool,
     pub osc_port: u32,
-    /// Hosts of the network that may send: "192.168.1.20, 192.168.1.21:9000"; empty: this Mac alone.
+    /// Hosts of the network that may send: "192.168.1.20, 192.168.1.21:9000"; empty: this Mac alone. (What was held back from versions, this and those that say so
+    /// below, is kept under a name that none of them has written: what somebody had open before opens nothing by itself, and stays in the file as it was, `unknown`.)
+    #[serde(rename = "osc_devices")]
     pub osc_hosts: String,
+    #[serde(rename = "scripts_on")]
     pub scripts: bool,
     pub links: bool,
+    #[serde(rename = "hooks_on")]
     pub hooks: bool,
     pub capture: bool,
     pub streams: bool,
+    /// Pages of others (`pn_commands::panels`).
+    pub panels: bool,
     /// A look for new versions, once a week at most.
     pub updates: bool,
+    #[serde(rename = "mcp_remote_on")]
     pub mcp_remote: bool,
     pub mcp_remote_port: u32,
     /// Renders for other Macs, of this folder.
@@ -236,6 +244,7 @@ impl Default for Prefs {
             hooks: false,
             capture: false,
             streams: false,
+            panels: false,
             updates: false,
             mcp_remote: false,
             mcp_remote_port: 7822,
@@ -537,6 +546,7 @@ pub const DEFS: &[Def] = &[
     theirs(Def { kind: ParamKind::Int, ..number("osc_port", "Port of OSC", "OSC 端口", "connections", (1024.0, 65535.0), "", num!(osc_port, u32)) }),
     theirs(def("osc_hosts", "Devices of the network that may send OSC", "可发送 OSC 的网络设备", "connections", ParamKind::Text, text!(osc_hosts))),
     theirs(def("scripts", "Scripts", "脚本", "connections", ParamKind::Bool, flag!(scripts))),
+    theirs(def("panels", "Extensions", "扩展", "connections", ParamKind::Bool, flag!(panels))),
     theirs(def("links", "Links and AppleScript", "链接与 AppleScript", "connections", ParamKind::Bool, flag!(links))),
     theirs(def("hooks", "Hooks", "触发动作", "connections", ParamKind::Bool, flag!(hooks))),
     theirs(def("capture", "Screen and camera recording", "录屏与摄像头录制", "connections", ParamKind::Bool, flag!(capture))),
@@ -1183,12 +1193,25 @@ impl ParamSource for Rows {
     fn act(&mut self, i: usize, act: ParamAct) {
         self.acts.push((self.at[i], act));
     }
+    // what a switch lets in is said where it is thrown
+    fn note(&self, i: usize) -> &'static str {
+        lets(DEFS[self.at[i]].id)
+    }
     fn group_name(&self, g: &str) -> String {
         GROUPS.iter().find(|e| e.0 == g).map_or(g, |e| pick(e.1, e.2)).into()
     }
     fn group_addr(&self, g: &str) -> String {
         format!("app/{g}")
     }
+}
+/// What a setting lets in, in a sentence of the language that is shown; empty: nothing.
+pub fn lets(id: &str) -> &'static str {
+    let (en, zh) = match pn_commands::doors::Door::of(id) {
+        Some(d) => d.lets(),
+        None if id == "osc_hosts" => pn_commands::doors::NETWORK_LETS,
+        None => return "",
+    };
+    pick(en, zh)
 }
 /// Largest interface size for a window (8.3).
 pub fn max_scale(ui: &Ui) -> f32 {
@@ -1217,12 +1240,16 @@ pub fn body(ui: &mut Ui, s: &mut Session) {
         crate::plugs::section(ui, s);
         crate::nets::section(ui, s);
         crate::voices::section(ui, s);
+        crate::providers::section(ui, s);
         crate::keyboard::section(ui, s);
         crate::ingest_presets::section(ui, s);
         crate::workspaces::section(ui, s);
         crate::surfaces::section(ui, s);
+        crate::calibrate::section(ui, s);
         crate::outside::sections(ui, s);
         crate::live::section(ui, s);
+        crate::cards::section(ui, s);
+        crate::video_out::section(ui, s);
         crate::macros::section(ui, s);
         crate::updates::section(ui, s);
         crate::manual::section(ui, s);
@@ -1247,6 +1274,9 @@ fn privacy(ui: &mut Ui) {
         pad(ui, "prefs.no_network", t.text_1);
         pad(ui, "prefs.units", t.text_1);
         pad(ui, "prefs.assistant", t.text_1);
+        if !crate::providers::held() {
+            pad(ui, "prefs.providers", t.text_1);
+        }
         pad(ui, "prefs.pages", t.text_3);
         for h in pn_engine::looks::hosts() {
             let r = ui.alloc_fill(20.0);
@@ -1478,7 +1508,7 @@ mod tests {
         let v = list(&old);
         assert_eq!(v.len(), DEFS.len());
         let theirs: Vec<&str> = v.iter().filter(|x| x["consent"] == true).filter_map(|x| x["id"].as_str()).collect();
-        assert_eq!(theirs, ["cache_dir", "autosave", "point_minutes", "points_newest", "points_hours", "points_days", "points_weeks", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http", "agent_port", "control_surfaces", "osc", "osc_port", "osc_hosts", "scripts", "links", "hooks", "capture", "streams", "updates", "mcp_remote", "mcp_remote_port", "render_nodes", "render_folder"]);
+        assert_eq!(theirs, ["cache_dir", "autosave", "point_minutes", "points_newest", "points_hours", "points_days", "points_weeks", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http", "agent_port", "control_surfaces", "osc", "osc_port", "osc_hosts", "scripts", "panels", "links", "hooks", "capture", "streams", "updates", "mcp_remote", "mcp_remote_port", "render_nodes", "render_folder"]);
         // what is read can be written back
         for x in &v {
             let m = serde_json::Map::from_iter([(x["id"].as_str().unwrap().to_string(), x["value"].clone())]);

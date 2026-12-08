@@ -22,10 +22,12 @@ pub mod nodes;
 pub mod annotate;
 pub mod overlay;
 pub mod pan;
+pub mod patch;
 pub mod picture;
 pub mod rulers;
 pub mod seen;
 pub mod synced;
+pub mod tethered;
 pub mod readout;
 pub mod renders;
 pub mod tiles;
@@ -77,8 +79,14 @@ pub struct Viewer {
     dim_since: Option<f64>,
     /// The same picture in other windows.
     clean: std::collections::HashMap<WindowId, Painter>,
+    /// A colour in its place, while a display is calibrated.
+    patches: patch::Patches,
+    /// What a camera on a cable sees.
+    tethered: tethered::Tethered,
     /// The job being looked at: what it was made from, and its settings.
     output: Option<(pn_model::ParamSet, Arc<ExportSettings>)>,
+    /// The photo that is cropped by hand, or gets lines drawn.
+    whole: Option<pn_base::Id>,
 }
 /// What a side of the viewer needs to be drawn.
 struct Pane<'a> {
@@ -207,7 +215,9 @@ impl Viewer {
         self.commands(ui, s);
         let t = ui.theme;
         // things that become clips are dropped on the program, whatever is selected (G-37)
-        let axis = if drops::placing(ui, s) { Axis::Timeline } else { s.viewer_axis() };
+        // (the Photo page shows photos alone)
+        let photo = s.page == Page::Photo;
+        let axis = if photo || drops::placing(ui, s) { Axis::Timeline } else { s.viewer_axis() };
         let title = header::title(s, axis);
         let id = ui.id_of("viewer");
         let out = Panel::new("viewer", Caption::keyed("viewer", &title)).background(surround(t, s.viewer.surround)).show(ui, area, |_| {});
@@ -217,7 +227,23 @@ impl Viewer {
                 let mut body = out.body;
                 // (a photo has no time)
                 let bar = (area.h >= LOW && s.page != Page::Photo).then(|| body.cut_b(transport::HEIGHT));
-                let (pics, split) = self.body(ui, s, axis, body, s.toggles.beside && body.w >= 320.0);
+                let patch = s.app.calibration.shown("viewer");
+                let camera = crate::photo_tether::shown(s);
+                let (pics, split) = match (&patch, &camera) {
+                    (Some(p), _) => {
+                        self.patches.show(ui, s, p, body, t.bg_black, None);
+                        ([None, None], None)
+                    }
+                    (None, Some(c)) => {
+                        self.tethered.show(ui, s, c, body);
+                        ([None, None], None)
+                    }
+                    (None, None) if photo && s.seq().is_none() => {
+                        crate::photo_desk::nothing(ui, s, body);
+                        ([None, None], None)
+                    }
+                    (None, None) => self.body(ui, s, axis, body, s.toggles.beside && !photo && body.w >= 320.0),
+                };
                 let i = axis as usize;
                 let shown = pics[i].as_ref().or(pics[1 - i].as_ref());
                 s.viewer.draft = shown.is_some_and(|p| p.draft);
@@ -263,6 +289,10 @@ impl Viewer {
         self.renders.get_or_insert_with(|| Renders::new(s.app.engine.clone(), ui.waker()));
         self.commands(ui, s);
         ui.draw.rect(area, ui.theme.bg_black);
+        if let Some(p) = s.app.calibration.shown("viewer") {
+            self.last = [None, None];
+            return self.patches.show(ui, s, &p, area, ui.theme.bg_black, None);
+        }
         let axis = s.viewer_axis();
         // the angles of a multicam clip on the whole display
         if let (true, Some(c)) = (s.viewer.grid_full, angles::target(s)) {
@@ -289,7 +319,16 @@ impl Viewer {
         });
     }
     /// All windows are drawn. Where none of them shows the timeline, those who see it elsewhere (SRT) have it drawn for themselves.
-    pub fn drawn(&self, ui: &Ui, s: &Session) {
+    pub fn drawn(&mut self, ui: &Ui, s: &Session) {
+        if let Some(card) = s.app.engine.video_out.size() {
+            // the output of a video card shows the same frames: they have enough pixels for it
+            let (axis, now) = (s.viewer_axis(), ui.frame_no());
+            s.app.engine.video_out.shows(axis == Axis::Source);
+            if let Some(q) = transport::timeline(s, axis).filter(|_| self.sides[axis as usize].asked_in(now)) {
+                let f = Side::fit_px(rect(0.0, 0.0, card.0 as f32, card.1 as f32), vec2(q.width.max(1) as f32, q.height.max(1) as f32), 1.0, 0.0);
+                self.sides[axis as usize].also(now, f[2] as u32, f[3] as u32)
+            }
+        }
         if !self.sides[Axis::Timeline as usize].asked_in(ui.frame_no()) {
             s.playback().left_window()
         }
@@ -304,6 +343,9 @@ impl Viewer {
             Color { r: c[0] as f32, g: c[1] as f32, b: c[2] as f32, a: 1.0 }
         });
         ui.draw.rect(area, black);
+        if let Some(p) = s.app.calibration.shown("feed") {
+            return self.patches.show(ui, s, &p, area, black, video);
+        }
         let axis = s.viewer_axis();
         let i = axis as usize;
         let Some(q) = transport::timeline(s, axis) else { return };
@@ -361,7 +403,7 @@ impl Viewer {
             }
             ui.repaint();
         }
-        let album = s.seq().is_some_and(|q| q.album);
+        let album = s.page == Page::Photo || s.seq().is_some_and(|q| q.album);
         ui.cmds.set_label("viewer.lightbox", album.then(|| tr("tiles.grid").text));
         for (id, t) in [("viewer.tiles", Tiles::Compare), ("viewer.lightbox", Tiles::Lightbox)] {
             ui.cmds.set_on(id, s.viewer.tiles == t && !s.toggles.compare);
@@ -604,6 +646,11 @@ impl Viewer {
         let survey = timeline && job.is_none() && crate::photo_survey::shown(s);
         let place = if survey { self.tiles.survey.lay(ui, s, &q, p.area) } else { None };
         let photo = if timeline { crate::photo_desk::framed(s, &q, place.unwrap_or(p.area.inset(p.pad)), px) } else { None };
+        // what is cropped by hand, or gets lines drawn, is seen whole when that begins
+        let whole = crate::photo_crop::editing(s).or_else(|| crate::photo_guides::on(s)).filter(|_| photo.is_some());
+        if timeline && std::mem::replace(&mut self.whole, whole) != whole && whole.is_some() {
+            self.sides[i].set_fit()
+        }
         let z = photo.is_some() && self.sides[i].fitted() && s.viewer.tiles != Tiles::Lightbox && matches!(ui.peek_command(), Some(("view.fit", CmdPhase::Press | CmdPhase::Tap)));
         if z {
             ui.command_phase("view.fit");
@@ -641,7 +688,7 @@ impl Viewer {
         ui.draw.rect(vis, t.bg_black);
         let mut base = look(ui, s, p.axis);
         let mut sides: Option<(String, String)> = None;
-        if timeline && s.viewer.nodes.on && job.is_none() {
+        if timeline && s.viewer.nodes.on && job.is_none() && !q.album {
             if let (Some(f), Some(r)) = (pic.frame.clone(), &self.renders) {
                 ui.draw.rect(p.area, surround(t, s.viewer.surround));
                 self.nodes.show(ui, s, r, &q, &f, p.area, &base);
@@ -653,7 +700,7 @@ impl Viewer {
             self.nodes.forget(r);
         }
         if let Some(r) = self.renders.as_ref().filter(|_| timeline) {
-            if s.viewer.synced && key.is_none() && job.is_none() {
+            if s.viewer.synced && key.is_none() && job.is_none() && !q.album {
                 ui.draw.rect(p.area, surround(t, s.viewer.surround));
                 self.synced.show(ui, s, r, &q, p.area, &base);
                 ui.draw.pop_clip();
@@ -844,6 +891,10 @@ impl Viewer {
                 s.viewer.line = e.value.into();
             }
             busy = o.busy || o.hovered;
+            // (the line has no number: a double click puts it back, G-31)
+            if o.open {
+                s.viewer.center_line();
+            }
             if busy {
                 // also where nothing is chosen that could be reset
                 ui.cmds.enable("object.reset", Ok(()));
@@ -895,8 +946,10 @@ impl Viewer {
             transport::drive(s, p.axis);
         }
         let looked_at = s.page == Page::Deliver;
+        // (a photo is there to be pressed wherever it is, also a rejected one: ui-spec 4.9a)
+        let photo = s.clip_under_playhead().map(|c| c.id).filter(|_| timeline && s.page == Page::Photo && q.album);
         if body.clicked && !busy && timeline && !looked_at {
-            match controls::layer_at(s, q, pic.map().to_picture(m)).filter(|_| vis.contains(m)) {
+            match photo.or_else(|| controls::layer_at(s, q, pic.map().to_picture(m)).filter(|_| vis.contains(m))) {
                 Some(c) => s.press_in_picture(c),
                 None if s.axis() == Axis::Timeline => {
                     s.sel.clear();
@@ -913,7 +966,21 @@ impl Viewer {
                 None => ui.run("object.open"),
             }
         }
-        if let Some(x) = ui.context_menu(body, || header::picture_menu(s)) {
+        if let Some(c) = photo {
+            let menu = body.id.child("photo");
+            if body.right_clicked {
+                if s.sel.contains(&Obj::Clip(c)) {
+                    crate::photo_parts::up(s);
+                    s.choose_clip()
+                } else {
+                    s.press_in_picture(c)
+                }
+                ui.open_context_menu(menu)
+            }
+            if ui.popup_open(menu) {
+                crate::shots::menu(ui, s, menu)
+            }
+        } else if let Some(x) = ui.context_menu(body, || header::picture_menu(s)) {
             header::picture_choose(s, &x);
         }
         // ---------------------------------------------------------------- readout

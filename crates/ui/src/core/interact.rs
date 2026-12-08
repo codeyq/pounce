@@ -236,6 +236,11 @@ impl Ui {
         let (layer, hot) = if self.input.inside || self.input.any_down() { self.pick(p) } else { (u16::MAX, Id::NONE) };
         self.m.hot = hot;
         self.m.hot_layer = layer;
+        if self.pointing() && self.m.doer.by == 0 {
+            // nothing is hovered, and so nothing is previewed or explained (what an agent presses meanwhile is pressed)
+            self.m.point.layer = layer;
+            (self.m.hot, self.m.hot_layer) = (Id::NONE, u16::MAX)
+        }
         if let Some(a) = &mut self.m.active {
             a.fresh = false;
             a.total = a.total + self.input.delta;
@@ -352,7 +357,7 @@ impl Ui {
             }
         }
         // Hover must match what is shown: settle when the widget under the pointer changed.
-        if (self.input.inside || self.input.any_down()) && self.m.active.is_none() {
+        if (self.input.inside || self.input.any_down()) && self.m.active.is_none() && !self.pointing() {
             std::mem::swap(&mut self.m.hits, &mut self.m.hits_prev);
             std::mem::swap(&mut self.m.layers, &mut self.m.layers_prev);
             let (l, hot) = self.pick(self.input.mouse);
@@ -366,7 +371,8 @@ impl Ui {
     }
     /// Topmost layer that owns the keyboard: a question or a popover.
     pub(crate) fn focus_layer(&self) -> Option<&super::LayerRec> {
-        self.m.layers.iter().filter(|l| l.modal || !l.popup.is_none()).max_by_key(|l| l.z)
+        let card = self.m.layers.iter().find(|l| l.card && self.m.point.card_keys);
+        card.or_else(|| self.m.layers.iter().filter(|l| l.modal || !l.popup.is_none()).max_by_key(|l| l.z))
     }
     /// Tab walks through controls: in questions and popovers, and everywhere with full keyboard access (7.1).
     pub(crate) fn focus_walks(&self) -> bool {
@@ -500,7 +506,7 @@ impl Ui {
         }
         // Keyboard activation; the keys of an open menu are the menu's.
         if o.focused
-            && self.m.popups.last().is_none_or(|p| !p.menu)
+            && (self.m.point.in_card || self.m.popups.last().is_none_or(|p| !p.menu))
             && sense.has(Sense::CONTROL)
             && !sense.has(Sense::FIELD)
             && (self.input.take(Mods::NONE, Key::Space) || self.input.take(Mods::NONE, Key::Enter))

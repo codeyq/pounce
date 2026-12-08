@@ -15,6 +15,10 @@ pub trait ParamSource {
     fn desc(&self, i: usize) -> ParamDesc<'_>;
     fn value(&self, i: usize) -> ParamVal<'_>;
     fn act(&mut self, i: usize, act: ParamAct);
+    /// A sentence under the row of parameter i, always seen: what it comes to. Empty: none.
+    fn note(&self, _i: usize) -> &str {
+        ""
+    }
     /// Title of a group.
     fn group_name(&self, group: &str) -> String {
         group.into()
@@ -104,6 +108,10 @@ impl<'a> PropertyGrid<'a> {
                 ui.draw.pop_alpha();
                 a
             };
+            let (id, text) = (src.desc(k).id, src.note(k));
+            if !text.is_empty() {
+                note(ui, id, text)
+            }
             for a in acts {
                 src.act(k, a);
             }
@@ -111,6 +119,17 @@ impl<'a> PropertyGrid<'a> {
         ui.space(6.0);
         ui.pop_scope();
     }
+}
+/// A sentence under the row of a parameter.
+fn note(ui: &mut Ui, id: &str, text: &str) {
+    // (under its name, as far as the row goes)
+    let w = (ui.avail().w - 2.0 * dim::PAD).max(40.0);
+    let h = ui.draw.text.wrap(text, T11, w).height;
+    let r = ui.alloc_fill(h + 6.0);
+    let r = rect(r.x + dim::PAD, r.y, w, h);
+    let c = ui.theme.text_3;
+    Label::new(text).wrap(0).color(c).at(r).show(ui);
+    ui.node(Id::NONE, ("note", id), r, crate::core::Role::Text, text, |_| {});
 }
 /// What a power button does: "Disable · Compressor", one text for its name, its tooltip and the step it makes.
 pub fn switch_word(on: bool, name: &str) -> String {

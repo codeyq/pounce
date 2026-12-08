@@ -169,8 +169,8 @@ pub struct Message {
     pub text: String,
     pub shown: Vec<String>,
     about: String,
-    /// The frame that goes with it.
-    at: Option<String>,
+    /// The frame that goes with it, as `frame_get` is asked for it.
+    at: Option<Value>,
     /// It was to be sent, and could not be.
     pub returned: bool,
     /// The person wants it to go before everything else, as soon as the assistant is free.
@@ -788,7 +788,7 @@ impl Inner {
         self.m.lock().not_yet().map_or(Ok(()), |p| Err(Ok(p)))
     }
     /// Everything that comes before the message goes out; then it does.
-    fn go(self: &Arc<Self>, app: &Arc<App>, text: &str, at: Option<String>) -> Result<(), Result<Pays, Problem>> {
+    fn go(self: &Arc<Self>, app: &Arc<App>, text: &str, at: Option<Value>) -> Result<(), Result<Pays, Problem>> {
         let problem = |p: Problem| Err::<Pays, Problem>(p);
         let chosen = self.m.lock().kept().program.clone();
         let p = program::find(chosen.as_deref()).ok_or(problem(Problem::NotThere))?;
@@ -806,7 +806,7 @@ impl Inner {
         self.asked()?;
         let picture = at.and_then(|at| {
             let c = Ctx { actor: "person", ..Ctx::none() };
-            let mut o = pn_gpu::autorelease(|| app.call(&c, "frame_get", json!({"op": "frame", "at": [at], "width": 768}))).ok()?;
+            let mut o = pn_gpu::autorelease(|| app.call(&c, "frame_get", at)).ok()?;
             (!o.images.is_empty()).then(|| o.images.remove(0))
         });
         let (conversation, began) = {
@@ -1294,7 +1294,7 @@ fn ended(said: &str) -> Problem {
 fn context(about: &[Value]) -> String {
     let mut o = serde_json::Map::new();
     for a in about {
-        if let Some(k) = a["what"].as_str().filter(|k| matches!(*k, "page" | "playhead" | "selection" | "frame")) {
+        if let Some(k) = a["what"].as_str().filter(|k| matches!(*k, "page" | "playhead" | "selection" | "frame" | "pointed")) {
             o.insert(k.into(), a["is"].clone());
         }
     }
@@ -1303,6 +1303,15 @@ fn context(about: &[Value]) -> String {
     }
     // (an @ could be taken for the name of a file that is to be read)
     format!("<pounce>{}</pounce>\n\n", Value::Object(o).to_string().replace('<', "\\u003c").replace('>', "\\u003e").replace('@', "\\u0040"))
+}
+/// How the frame is got that goes with a message: that of a time in the timeline that is worked on or in another one, or of a second of a recording.
+fn frame(x: &Value) -> Option<Value> {
+    let at = x["is"].as_str()?;
+    Some(match x["of"].as_str().unwrap_or("") {
+        of if of.starts_with("media:") => json!({"op": "media", "ids": [of], "at": [x["seconds"].as_f64()?], "width": 768}),
+        of if of.starts_with("timeline:") => json!({"op": "frame", "at": [at], "timeline": of, "width": 768}),
+        _ => json!({"op": "frame", "at": [at], "width": 768}),
+    })
 }
 /// The assistant has the commands, and does not press and type in the window: what came of that would stand in the history as the person's, and would not be taken back with the turn. It may
 /// look at the window, and show the person something there.
@@ -1471,7 +1480,7 @@ fn send(app: &App, a: &Args) -> Result<Out> {
     ensure!(text.chars().count() <= LETTERS, "a message has at most {LETTERS} letters");
     let about = a.list("about");
     let shown: Vec<String> = about.iter().filter_map(|x| x["shown"].as_str()).map(|x| pn_base::plain::name(x, 80)).take(6).collect();
-    let at = about.iter().find(|x| x["what"] == "frame").and_then(|x| x["is"].as_str()).map(String::from);
+    let at = about.iter().find(|x| x["what"] == "frame").and_then(frame);
     let whole = context(&about);
     ensure!(whole.len() < 16_000, "what is selected is too much to tell of; select less");
     // (the application ends)

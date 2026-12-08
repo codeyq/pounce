@@ -19,7 +19,7 @@ rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 objc2.workspace = true
-objc2-foundation = { workspace = true, features = ["NSArray", "NSDictionary", "NSError", "NSIndexSet", "NSObjCRuntime", "NSString", "NSValue"] }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSDictionary", "NSError", "NSIndexSet", "NSObjCRuntime", "NSString", "NSURL", "NSValue"] }
 objc2-core-foundation.workspace = true
 objc2-core-video.workspace = true
 objc2-core-media.workspace = true

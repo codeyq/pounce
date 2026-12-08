@@ -50,6 +50,7 @@ impl Page {
         let _ = match (r.post, r.path.split('?').next().unwrap_or("")) {
             (false, "/") => answer(s, 200, "text/html; charset=utf-8", "", include_bytes!("page.html")),
             (false, "/watch.js") => answer(s, 200, "text/javascript; charset=utf-8", "", include_bytes!("watch.js")),
+            (false, "/xr.js") => answer(s, 200, "text/javascript; charset=utf-8", "", include_bytes!("xr.js")),
             (false, "/sound.js") => answer(s, 200, "text/javascript; charset=utf-8", "", include_bytes!("sound.js")),
             (true, "/enter") => self.enter(s, &r, from),
             (false, "/live") => self.live(s, &r, from),
@@ -125,7 +126,7 @@ pub fn packed(u: &Unit) -> Vec<u8> {
 }
 /// "iPhone · 192.168.1.7": what a browser says of its machine, and from where it is.
 fn called(agent: &str, from: IpAddr) -> String {
-    let kind = [("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Macintosh", "Mac"), ("Windows", "Windows"), ("Linux", "Linux")].into_iter().find(|k| agent.contains(k.0));
+    let kind = [("OculusBrowser", "Quest"), ("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Macintosh", "Mac"), ("Windows", "Windows"), ("Linux", "Linux")].into_iter().find(|k| agent.contains(k.0));
     kind.map_or_else(|| from.to_string(), |k| format!("{} · {from}", k.1))
 }
 fn head(status: u16, mime: &str, len: Option<usize>, more: &str) -> String {

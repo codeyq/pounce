@@ -933,6 +933,8 @@ pub fn state(s: &Session, ui: &Ui) -> Value {
         "playing": s.f.playing,
         "axis": if s.axis() == Axis::Source { "source" } else { "timeline" },
         "selection": s.sel.iter().map(name).collect::<Vec<_>>(),
+        // what the person has pointed at last, for "this" in what they say to an agent
+        "pointed": s.win.point.state(ui.time()),
         "held": s.held,
         "target": target,
         "target_because": why,

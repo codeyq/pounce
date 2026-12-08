@@ -217,9 +217,11 @@ impl Heads {
         ui.node(id, "header", r, Role::Row, &name, |n| {
             n.flag(Flags::SELECTED, selected).flag(Flags::OFF, tk.muted).value(l.label());
             n.addr = addr(l);
-            // away from the buttons
+            // away from the buttons (in a single row they stand before the name)
             if r.h >= 44.0 && r.w > 100.0 {
                 n.visible = rect(r.x + 66.0, r.y + 4.0, r.w - 82.0, 18.0).intersect(&n.visible);
+            } else if r.w > 130.0 {
+                n.visible = rect(r.x + 104.0, r.y + 2.0, r.w - 116.0, r.h - 7.0).intersect(&n.visible);
             }
         });
         if resp.clicked || pressed || resp.right_clicked && !selected {
@@ -477,11 +479,11 @@ impl Heads {
             ui.draw.rect(rect(r.x, l.head.b() - h, r.w, h), if o.held { t.accent } else { t.line_strong });
         }
         let pulled = ui.edge(id, r);
-        if pulled != 0.0 {
+        if pulled != 0.0 || o.double_clicked {
             let sel = s.ids(Kind::Track);
             let ids = if sel.contains(&l.id) { sel } else { vec![l.id] };
             for t in s.seq().into_iter().flat_map(|q| ids.iter().filter_map(|i| q.track(*i))) {
-                tv.set_height(ui, t, tv.height(t) + pulled);
+                if o.double_clicked { tv.own_height(ui, t) } else { tv.set_height(ui, t, tv.height(t) + pulled) }
             }
             return;
         }

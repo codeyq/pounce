@@ -9,6 +9,9 @@ use std::sync::OnceLock;
 
 pub mod hills;
 pub mod look;
+pub mod pale;
+pub mod panes;
+pub mod parts;
 pub mod photo;
 pub mod trees;
 use look::{Around, Small, again, boxed, first, small};
@@ -54,7 +57,10 @@ pub fn mask(p: &Picture) -> Mask {
     }
     let s = small(p);
     let (w, h) = (s.w, s.h);
-    let p_sky = surely(&s);
+    let mut p_sky = surely(&s);
+    pale::lined(&s, &mut p_sky);
+    panes::out(&s, &mut p_sky);
+    parts::out(p, &s, &mut p_sky);
     let area = p_sky.iter().filter(|v| **v > 0.5).count() as f32 / p_sky.len().max(1) as f32;
     if area < 0.01 {
         return none;

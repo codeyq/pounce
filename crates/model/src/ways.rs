@@ -102,6 +102,11 @@ pub fn join(base: &Project, ours: &Project, theirs: &Project, decide: &dyn Fn(&C
 pub fn join_as(base: &Project, ours: &Project, theirs: &Project, decide: &dyn Fn(&Conflict) -> Option<Side>, strange: bool) -> Result<Joined> {
     ensure!(comes_from(base, ours), "the first one does not come from that common state: numbers that it has mean other things there");
     ensure!(comes_from(base, theirs), "the second one does not come from that common state: numbers that it has mean other things there");
+    join_known(base, ours, theirs, decide, strange)
+}
+/// The same where it is known that both come from `base`, whatever they say of its numbers: a state of before something was made says nothing of it, and neither does a film that
+/// was saved after it was undone.
+pub(crate) fn join_known(base: &Project, ours: &Project, theirs: &Project, decide: &dyn Fn(&Conflict) -> Option<Side>, strange: bool) -> Result<Joined> {
     ensure!(!theirs.foreign.carries() || *theirs.foreign == *ours.foreign, "the second one holds what a newer version of Pounce wrote, which this one does not know: it would be lost. Merge with that version");
     // everything in the numbers of `ours`
     let (b, mut t) = (in_numbers_of(ours, base), theirs.clone());
@@ -118,7 +123,7 @@ pub fn join_as(base: &Project, ours: &Project, theirs: &Project, decide: &dyn Fn
     let mut p = merge3::all(&b, ours, &t, &mut c).map_err(|e| anyhow!("{}", e.into_iter().map(|c| c.text).collect::<Vec<_>>().join("; ")))?;
     missing(&mut p, ours, &t, &mut c);
     if !come.is_empty() {
-        p.origins.learn(&theirs.origins, first, theirs.next_id, by);
+        p.origins.learn(&theirs.origins, first, theirs.next_id, by, &numbers_of(ours));
     }
     p.next_id = c.next;
     let Ctx { out: open, settled, told, .. } = c;

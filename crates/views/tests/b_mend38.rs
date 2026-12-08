@@ -378,24 +378,29 @@ fn there_is_no_switch_for_what_is_not_there() {
     let labels = |r: &Rig| r.h.tree().nodes.iter().map(|n| n.label.clone()).collect::<Vec<_>>();
     let l = labels(&r);
     assert!(l.iter().any(|x| x == "OSC") && l.iter().any(|x| x == "Links and AppleScript"), "{l:?}");
-    for gone in ["Scripts", "Hooks", "Remote agents", "Devices of the network that may send OSC", "Port for remote agents", "Not in this version"] {
+    for there in ["Scripts", "Hooks", "Remote agents", "Devices of the network that may send OSC", "Port for remote agents"] {
+        assert!(l.iter().any(|x| x == there), "{there}");
+    }
+    for gone in ["Extensions", "Not in this version"] {
         assert!(!l.iter().any(|x| x == gone), "{gone}");
     }
+    // each of them off
+    assert!(r.sh.s.prefs.doors().is_empty());
     // not by the commands either
     let v = r.call("person", "prefs", json!({"op": "get"})).unwrap().json.to_string();
-    assert!(v.contains("\"osc\"") && !v.contains("\"scripts\"") && !v.contains("mcp_remote") && !v.contains("osc_hosts"));
-    for k in ["scripts", "hooks", "mcp.remote", "app.osc_hosts"] {
+    assert!(v.contains("\"osc\"") && v.contains("\"scripts\"") && !v.contains("\"panels\""));
+    for k in ["panels", "app.panels"] {
         let e = r.call("person", "prefs", json!({"op": "set", "values": {k: "1"}})).err().unwrap_or_default();
         assert!(e.contains("not in this version"), "{k}: {e}");
     }
-    // somebody who had scripts on
-    r.sh.s.prefs.scripts = true;
+    // somebody who had panels on
+    r.sh.s.prefs.panels = true;
     r.sh.s.prefs.apply_limits(&r.sh.s.app);
     r.h.ui.persist.set_bool("section/app/held", true);
     r.settle();
-    assert!(!r.sh.s.app.doors.open(Door::Scripts));
+    assert!(!r.sh.s.app.doors.open(Door::Panels));
     let l = labels(&r);
-    assert!(l.iter().any(|x| x == "Not in this version") && l.iter().any(|x| x.starts_with("Scripts: what you have is kept")), "{l:?}");
+    assert!(l.iter().any(|x| x == "Not in this version") && l.iter().any(|x| x.starts_with("Extensions: what you have is kept")), "{l:?}");
 }
 /// The photo library of the system is the person's (b-prep): an agent that operates the interface with their leave does not open it, and is told so; they do.
 #[test]

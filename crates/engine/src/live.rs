@@ -131,8 +131,8 @@ struct Seen {
     sound: Arc<Sound>,
     exporter: Arc<Exporter>,
 }
-type Call = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
-fn call(c: &Call) {
+pub(crate) type Call = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
+pub(crate) fn call(c: &Call) {
     let f = c.lock().clone();
     if let Some(f) = f {
         f()
@@ -247,7 +247,7 @@ fn guarded(t: &Told, f: impl FnOnce() -> Result<()>) {
 }
 // ------------------------------------------------------------------ what is seen
 /// No window has asked for so long: it is hidden, or shows something else.
-const HIDDEN: Duration = Duration::from_millis(100);
+pub(crate) const HIDDEN: Duration = Duration::from_millis(100);
 /// The frame that a stream shows (`Side`): of the page what the person sees, the side that plays, else the timeline; of SRT the timeline. The windows draw it as they
 /// show it; a timeline that none of them shows is drawn for the stream, and what plays while none asks for pictures plays at the pace of the stream.
 fn shown(of: &Seen, kind: Kind, told: &Told, height: u32) -> Option<(Arc<ViewerFrame>, ProjectRef)> {
@@ -263,6 +263,14 @@ fn shown(of: &Seen, kind: Kind, told: &Told, height: u32) -> Option<(Arc<ViewerF
     let f = if p.is_playing() && p.unasked(HIDDEN) { p.due() } else { p.on_screen() }?;
     told.picture.store(f.serial, Relaxed);
     Some((f, p.project()))
+}
+/// What a headset shows of the picture (`pn_live`, xr.js): everything around ("sphere"), the half in front ("half"), or a screen (""); and where the eyes lie in it ("beside",
+/// "above", "" where there is one). As the viewer shows it: a look in one direction is flat.
+fn around(of: &Seen, told: &Told, (f, p): &(Arc<ViewerFrame>, ProjectRef)) -> [&'static str; 2] {
+    let v = of.play[told.source.load(Relaxed) as usize].view();
+    let s = p.seq(f.seq);
+    let round = s.filter(|s| s.sphere && v.look.is_none() && v.job.is_none() && v.only.is_none());
+    [round.map_or("", |s| if s.vr180 { "half" } else { "sphere" }), match v.eye { 3 => "beside", 4 => "above", _ => "" }]
 }
 /// Makes of a frame what an encoder takes: scaled into `size` with its bars, as a display of sRGB shows it.
 #[derive(Default)]
@@ -293,7 +301,7 @@ impl Camera {
     }
 }
 /// Width by height, as it is seen.
-fn shape(f: &ViewerFrame, p: &ProjectRef) -> f64 {
+pub(crate) fn shape(f: &ViewerFrame, p: &ProjectRef) -> f64 {
     p.seq(f.seq).map_or(f.tex.width() as f64 / f.tex.height().max(1) as f64, |s| shape_of(s)).clamp(0.25, 4.0)
 }
 fn shape_of(s: &Sequence) -> f64 {
@@ -304,6 +312,12 @@ fn shape_of(s: &Sequence) -> f64 {
 fn drawn(s: &Sequence, height: u32) -> (u32, u32) {
     let (w, h) = sized(shape_of(s).clamp(0.25, 4.0), height);
     if w > s.width || h > s.height { (s.width.max(16), s.height.max(16)) } else { (w, h) }
+}
+/// The same within a frame of so many pixels.
+pub(crate) fn within(s: &Sequence, (w, h): (u32, u32)) -> (u32, u32) {
+    let a = shape_of(s).clamp(0.25, 4.0);
+    let (x, y) = if a * h as f64 > w as f64 { (w, (w as f64 / a).round() as u32) } else { ((h as f64 * a).round() as u32, h) };
+    if x > s.width || y > s.height { (s.width.max(16), s.height.max(16)) } else { (x.max(16), y.max(16)) }
 }
 /// Even, no more lines than asked for, in the shape of the timeline.
 fn size((f, p): &(Arc<ViewerFrame>, ProjectRef), height: u32) -> (u32, u32) {
@@ -395,7 +409,7 @@ fn monitor(of: &Seen, hub: &Hub, told: &Told, height: u32, tell: &Call) -> Resul
     let began = host_time_ns();
     let us = || (host_time_ns() - began) / 1000;
     let mut cam = Camera::default();
-    let mut coder: Option<(Vp9, (u32, u32))> = None;
+    let mut coder: Option<(Vp9, ((u32, u32), [&str; 2]))> = None;
     let mut ear = Ear::new(false);
     // serial of the picture that went out, how often, when; number of the next one
     let (mut sent, mut times, mut when) = (u64::MAX, 0u32, 0u64);
@@ -431,13 +445,14 @@ fn monitor(of: &Seen, hub: &Hub, told: &Told, height: u32, tell: &Call) -> Resul
             continue;
         };
         let wh = size(&f, height);
-        if coder.as_ref().is_none_or(|c| c.1 != wh) {
+        let how = around(of, told, &f);
+        if coder.as_ref().is_none_or(|c| c.1 != (wh, how)) {
             let fps = rate(of).fps();
             let bits = if height > 720 { 8_000_000 } else { 4_500_000 };
-            coder = Some((Vp9::new(wh.0, wh.1, bits)?, wh));
+            coder = Some((Vp9::new(wh.0, wh.1, bits)?, (wh, how)));
             // profile 0, level 4.1, 8 bits (VP Codec ISO Media File Format Binding, "codecs")
             let codec = if fps > 31.0 { "vp09.00.41.08" } else { "vp09.00.40.08" };
-            hub.put(Unit { kind: Part::Head, key: true, at: now, data: format!(r#"{{"codec":"{codec}","width":{},"height":{}}}"#, wh.0, wh.1).into_bytes() })
+            hub.put(Unit { kind: Part::Head, key: true, at: now, data: format!(r#"{{"codec":"{codec}","width":{},"height":{},"around":"{}","eyes":"{}"}}"#, wh.0, wh.1, how[0], how[1]).into_bytes() })
         }
         let pb = match cam.take(&f, wh, sent as u32) {
             Ok(p) => p,
@@ -644,5 +659,30 @@ mod tests {
             assert_eq!(loud[0] > 0.01, programme, "SRT: {loud:?}");
             assert!(long[0] as f64 > 0.7 * RATE, "SRT has {} samples of a second", long[0]);
         }
+    }
+    /// What the page tells a headset of the picture: what the timeline is, and how the viewer shows it.
+    #[test]
+    fn a_headset_is_told_what_it_shows() {
+        let mut p = Project::default();
+        let mut made = |sphere, vr180| p.add_sequence(Sequence { width: 64, height: 32, sphere, vr180, stereo: true, ..Default::default() });
+        let (flat, round, half) = (made(false, false), made(true, false), made(true, true));
+        let e = crate::Engine::with(Document::new(p));
+        let (of, told) = (Seen { play: [e.playback.clone(), e.source.clone()], sound: e.sound.clone(), exporter: e.exporter.clone() }, Told::default());
+        let how = |seq| {
+            let mut f = ViewerFrame::of(gpu().main.texture(2, 2, fmt::RGBA16F), 0);
+            f.seq = seq;
+            around(&of, &told, &(Arc::new(f), e.doc.snapshot()))
+        };
+        assert_eq!([how(flat), how(round), how(half)], [["", ""], ["sphere", ""], ["half", ""]]);
+        for (eye, at) in [(1, ""), (2, ""), (3, "beside"), (4, "above"), (5, ""), (6, "")] {
+            e.playback.set_look(None, eye);
+            assert_eq!([how(flat), how(round)], [["", at], ["sphere", at]], "{eye}");
+        }
+        // a look in one direction is flat
+        e.playback.set_look(Some([30.0, 0.0, 90.0]), 3);
+        assert_eq!([how(round), how(half)], [["", "beside"]; 2]);
+        // and of the source side, when that is what is shown
+        told.source.store(true, Relaxed);
+        assert_eq!(how(round), ["sphere", ""]);
     }
 }

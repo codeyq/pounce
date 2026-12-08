@@ -5,7 +5,7 @@ inline float3 lab_f(float3 t) { return select(t * (24389.0f / 27.0f / 116.0f) + 
 inline float3 lab_f_inv(float3 f) { return select((f - 16.0f / 116.0f) * (116.0f * 27.0f / 24389.0f), f * f * f, f > 6.0f / 29.0f); }
 inline float3 xform(constant XformU& x, float3 v, constant float* tables, bool aces) {
     constant float* T = tables + uint(x.mode.w);
-    if (x.mode.x == 1.0f) { float3 l = tf_decode(x.inTf.kind, x.inTf.k, v); return aces ? aces2_apply(x.drt, T, l) : drt_apply(x.drt, l); } // in gamut by construction
+    if (x.mode.x == 1.0f) { float3 l = tf_decode(x.inTf.kind, x.inTf.k, v); return aces ? aces2_apply(x.drt, T, l) : x.drt.mode == 4 ? vivid_apply(x.drt, l) : drt_apply(x.drt, l); } // in gamut by construction
     if (x.mode.x == 5.0f) { float3 f = lab_f(x.m * tf_decode(x.inTf.kind, x.inTf.k, v)); return float3(1.16f * f.y - 0.16f, 500.0f / 256.0f * (f.x - f.y) + 0.5f, 200.0f / 256.0f * (f.y - f.z) + 0.5f); }
     if (x.mode.x == 6.0f) { float y = (v.x + 0.16f) / 1.16f; float3 f = float3(y + (v.y - 0.5f) * 256.0f / 500.0f, y, y - (v.z - 0.5f) * 256.0f / 200.0f); return tf_encode(x.outTf.kind, x.outTf.k, x.m * lab_f_inv(f)); }
     float3 l;

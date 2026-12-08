@@ -85,6 +85,16 @@ fn line(tool: &str, op: &str) -> Option<&'static (Vec<Hand>, Option<&'static str
 pub fn of(tool: &str, op: &str) -> &'static [Hand] {
     line(tool, op).map_or(&[], |l| l.0.as_slice())
 }
+/// What programs do it with that a command of the interface does: "tool op", the likeliest first.
+pub fn tools_of(command: &str) -> Vec<String> {
+    if command.is_empty() {
+        return vec![];
+    }
+    let way = |h: &Hand| matches!(h, Hand::Cmd(id) if *id == command);
+    let mut v: Vec<(usize, String)> = table().iter().filter_map(|((tool, op), l)| Some((l.0.iter().position(way)?, format!("{tool} {op}").trim_end().to_string()))).collect();
+    v.sort();
+    v.into_iter().map(|x| x.1).take(4).collect()
+}
 /// Where a command stands in the menu bar: the titles on the way to it.
 pub fn menu_of(id: &str) -> Vec<String> {
     fn walk(m: &Menu, id: &str, way: &mut Vec<String>) -> bool {

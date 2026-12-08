@@ -663,6 +663,12 @@ impl KeyRows {
             self.changed(ui);
         }
     }
+    /// Rows as high as they come.
+    pub fn own_height(&mut self, ui: &mut Ui, track: Id) {
+        if self.open.heights.remove(&track).is_some() {
+            self.changed(ui);
+        }
+    }
     pub fn fold(&mut self, ui: &mut Ui, group: &str) {
         if !self.open.folded.remove(group) {
             self.open.folded.insert(group.into());

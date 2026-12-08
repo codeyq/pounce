@@ -1202,6 +1202,11 @@ impl Rows {
     fn row(&self) -> usize {
         self.w * self.parts() * self.bits / 8
     }
+    /// Bytes of its pixels.
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.data.len()
+    }
     /// Rows from this one on.
     pub fn put(&mut self, from: usize, px: &[[f32; 4]]) {
         let (w, n, row, bits, alpha) = (self.w, self.parts(), self.row(), self.bits, self.alpha);
@@ -1240,11 +1245,46 @@ impl Rows {
         };
         i.context("cannot create the image")
     }
-    /// The file of it.
-    pub fn encode(self, space: &str, f: ImageFormat, quality: f32, said: Option<&Said>, gain: Option<&Gain>) -> Result<Vec<u8>> {
+    /// The file of it. (A TIFF of 60 megapixels has 360 MB: it is there once, when its pixels are gone.)
+    pub fn encode(self, space: &str, f: ImageFormat, quality: f32, said: Option<&Said>, gain: Option<&Gain>) -> Result<Bytes> {
         let _p = perf::scope("media.encode_image");
         let _encoder = (f == ImageFormat::Heic).then(super::write::encoder::exclusive).transpose()?;
-        file_of(&*self.image(color_space_for(space))?, space, f, quality, said, gain)
+        let out = pn_gpu::autorelease(|| written(&*self.image(color_space_for(space))?, space, f, quality, said, gain))?;
+        Ok(ended(out, space, f, true))
+    }
+}
+/// The bytes of a file: as the system wrote them, or others.
+pub struct Bytes(Held);
+enum Held {
+    Written(CFRetained<CFMutableData>),
+    Own(Vec<u8>),
+    /// So many of them.
+    Pages(super::pages::Pages, usize),
+}
+// SAFETY: data that nobody changes any more, of one owner; Core Foundation counts references to it from any thread.
+unsafe impl Send for Bytes {}
+impl Bytes {
+    pub fn into_vec(self) -> Vec<u8> {
+        match self.0 {
+            Held::Own(v) => v,
+            _ => self.to_vec(),
+        }
+    }
+}
+impl From<Vec<u8>> for Bytes {
+    fn from(v: Vec<u8>) -> Bytes {
+        Bytes(Held::Own(v))
+    }
+}
+impl std::ops::Deref for Bytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match &self.0 {
+            // SAFETY: nobody changes it as long as it is borrowed (nobody else has it).
+            Held::Written(d) => unsafe { d.as_bytes_unchecked() },
+            Held::Own(v) => v,
+            Held::Pages(p, n) => &p[..*n],
+        }
     }
 }
 /// Pixels of row `y` from `x0` on as `Rows` has them, one at a time: `n` components of `bits` bits, the colours weighed by transparency where it has none.
@@ -1368,6 +1408,10 @@ fn file_of(i: &CGImage, space: &str, f: ImageFormat, quality: f32, said: Option<
 /// `pack`: a TIFF is compressed here, by LZW with the predictor and on several threads; the system writes it without compression (its LZW has no predictor, takes one thread, and makes
 /// files of 16 bits larger than they are without).
 fn file_as(i: &CGImage, space: &str, f: ImageFormat, quality: f32, said: Option<&Said>, gain: Option<&Gain>, pack: bool) -> Result<Vec<u8>> {
+    Ok(ended(written(i, space, f, quality, said, gain)?, space, f, pack).into_vec())
+}
+/// The file as the system writes it.
+fn written(i: &CGImage, space: &str, f: ImageFormat, quality: f32, said: Option<&Said>, gain: Option<&Gain>) -> Result<CFRetained<CFMutableData>> {
     let uti = kind(f).context("no kind of file")?.0;
     let q = cfnumf(quality.clamp(0., 1.) as f64);
     // what a person says of a picture is its description; the colour space is then beside the name of the program
@@ -1380,7 +1424,7 @@ fn file_as(i: &CGImage, space: &str, f: ImageFormat, quality: f32, said: Option<
     let (tag, soft) = (cfstr(&tag), cfstr(&soft));
     let plain = cfnum32(1);
     let tiff_file = matches!(f, ImageFormat::Tiff8 | ImageFormat::Tiff16);
-    let out = CFMutableData::new(None, 0).context("out of memory")?;
+    let out = super::pages::growing()?;
     // SAFETY: constant keys; all values are valid CF objects that outlive the calls.
     let ok = unsafe {
         let told = said.map(said_of).unwrap_or_default();
@@ -1425,15 +1469,19 @@ fn file_as(i: &CGImage, space: &str, f: ImageFormat, quality: f32, said: Option<
         dst.finalize()
     };
     ensure!(ok && !out.is_empty(), "encoding the image failed");
-    let mut out = out.to_vec();
-    if tiff_file && pack {
+    Ok(out)
+}
+/// What is left to do to it, which is nothing most of the time: it is not copied then.
+fn ended(out: CFRetained<CFMutableData>, space: &str, f: ImageFormat, pack: bool) -> Bytes {
+    let mut out = Bytes(Held::Written(out));
+    if pack && matches!(f, ImageFormat::Tiff8 | ImageFormat::Tiff16) {
         let _p = perf::scope("media.pack_tiff");
         // (what would not be smaller stays as it is)
-        if let Some(packed) = pn_image::tiff_pack::lzw_predicted(&out) {
-            out = packed
+        if let Some((packed, n)) = pn_image::tiff_pack::lzw_predicted_in(&out, |n| super::pages::Pages::new(n).ok()) {
+            out = Bytes(Held::Pages(packed, n))
         }
     }
-    Ok(if system_space(space).is_some() { out } else { icc::undated(out, space) })
+    if system_space(space).is_some() { out } else { icc::undated(out.into_vec(), space).into() }
 }
 /// What people say of a picture, as it stands in its file.
 pub fn xmp(path: &Path) -> Result<Vec<u8>> {

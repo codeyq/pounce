@@ -189,17 +189,22 @@ pub struct Place {
     /// Where values are sent beside to those who send: "host:port".
     pub to: Vec<SocketAddr>,
 }
+/// The address of one device that can be heard here (the port is one of IPv4): not that of nobody, of everybody, or of a group.
+fn one_device(a: IpAddr) -> bool {
+    matches!(a, IpAddr::V4(v) if !v.is_unspecified() && !v.is_broadcast() && !v.is_multicast())
+}
 impl Place {
     /// "192.168.1.20, 192.168.1.21:9000": those may send; with a port values are sent there.
     pub fn parse(port: u16, words: &str) -> Result<Place> {
         let mut p = Place { port, ..Default::default() };
         for w in words.split([',', ' ', ';', '\n']).map(str::trim).filter(|w| !w.is_empty()) {
             match (w.parse::<SocketAddr>(), w.parse::<IpAddr>()) {
-                (Ok(a), _) => {
+                (Ok(a), _) if one_device(a.ip()) => {
                     p.to.push(a);
                     p.hosts.push(a.ip())
                 }
-                (_, Ok(a)) => p.hosts.push(a),
+                (_, Ok(a)) if one_device(a) => p.hosts.push(a),
+                (Ok(_), _) | (_, Ok(_)) => bail!("'{w}' is an address from which nothing is ever heard: name one device of the network by its IPv4 address (192.168.1.20, or 192.168.1.20:9000 to send values there)"),
                 _ => bail!("'{w}' is no address of a device (192.168.1.20, or 192.168.1.20:9000 to send values there)"),
             }
         }
@@ -229,7 +234,9 @@ pub struct Osc {
     _told: Option<sys::bonjour::Announced>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
+/// Values go back to whoever has said something within this time, and to so many.
 const PEER: Duration = Duration::from_secs(600);
+const PEERS: usize = 64;
 impl Osc {
     /// `announce`: the name under which it is found.
     pub fn listen(place: Place, announce: Option<&str>, on: impl Fn(Event) + Send + Sync + 'static) -> Result<Osc> {
@@ -242,7 +249,7 @@ impl Osc {
         lines.set_nonblocking(true)?;
         let reach = if place.hosts.is_empty() { sys::bonjour::Reach::ThisMac } else { sys::bonjour::Reach::Network };
         // (one name for each: two of the same are renamed after a while)
-        let name = |n: &str| if place.hosts.is_empty() { format!("{n} {port}") } else { format!("{n} {} {port}", sys::host_name().trim_end_matches(".local")) };
+        let name = |n: &str| if place.hosts.is_empty() { format!("{n} {port}") } else { format!("{n} {} {port}", sys::local_name()) };
         let told = announce.and_then(|n| sys::bonjour::announce(&name(n), "_osc._udp", port, reach));
         let sh = Arc::new(Shared { place, on: Box::new(on), stop: AtomicBool::new(false), peers: Mutex::default(), strangers: AtomicUsize::new(0), lines: AtomicUsize::new(0) });
         let (a, s) = (sh.clone(), socket.try_clone()?);
@@ -280,6 +287,12 @@ impl Drop for Osc {
         self.threads.drain(..).for_each(|t| _ = t.join());
     }
 }
+/// Who is told nothing any more when somebody new speaks: of the machine that has most of the places (a program may take another port for each message), the one that has said
+/// nothing for the longest time.
+fn gives_way(p: &BTreeMap<SocketAddr, Instant>) -> Option<SocketAddr> {
+    let many = |ip: IpAddr| p.keys().filter(|a| a.ip() == ip).count();
+    p.iter().min_by_key(|(a, t)| (std::cmp::Reverse(many(a.ip())), **t)).map(|x| *x.0)
+}
 fn datagrams(sh: &Shared, s: &UdpSocket) {
     let mut b = vec![0u8; 64 << 10];
     while !sh.stop.load(Ordering::Acquire) {
@@ -291,9 +304,9 @@ fn datagrams(sh: &Shared, s: &UdpSocket) {
         {
             let mut p = sh.peers.lock();
             // (no more than can be looked at)
-            if p.len() >= 64 {
+            if p.len() >= PEERS && !p.contains_key(&from) {
                 p.retain(|_, t| t.elapsed() < PEER);
-                if let Some(old) = p.iter().min_by_key(|x| x.1.elapsed().is_zero()).map(|x| *x.0).filter(|_| p.len() >= 64) {
+                if let Some(old) = gives_way(&p).filter(|_| p.len() >= PEERS) {
                     p.remove(&old);
                 }
             }
@@ -366,6 +379,18 @@ fn serve(sh: &Shared, s: TcpStream) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A program that takes a new port for each message pushes out its own older ones, and not the tablet that was touched a while ago; with one machine, the oldest goes.
+    #[test]
+    fn who_gives_way() {
+        let t = Instant::now();
+        let at = |a: &str, ms: u64| (a.parse::<SocketAddr>().unwrap(), t + Duration::from_millis(ms));
+        let mut p: BTreeMap<SocketAddr, Instant> = (0..62u64).map(|i| at(&format!("127.0.0.1:{}", 60_000 - i), 1000 + i)).collect();
+        p.extend([at("10.0.0.5:9000", 0), at("192.168.1.20:9000", 1)]);
+        assert_eq!(gives_way(&p), Some("127.0.0.1:60000".parse().unwrap()));
+        let one: BTreeMap<SocketAddr, Instant> = [at("127.0.0.1:5", 9), at("127.0.0.1:6", 3), at("127.0.0.1:7", 5)].into();
+        assert_eq!(gives_way(&one), Some("127.0.0.1:6".parse().unwrap()));
+        assert_eq!(gives_way(&BTreeMap::new()), None);
+    }
     /// Bytes as the specification's examples have them ("OSC Message Examples").
     #[test]
     fn the_examples_of_the_specification() {

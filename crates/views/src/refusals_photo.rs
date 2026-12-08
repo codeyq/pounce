@@ -129,7 +129,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("there is no preset of photos '{}': {}", "There is no preset {0}", "没有预设 {0}"),
     ("photos are not written with '{}'. Did you mean {}?", "Photos are not written with {0}", "渲染照片时没有 {0} 这一项"),
     ("photos are not written so: {}", "These settings of photos are not possible", "这些照片设置不可用"),
-    ("the folder is required: where the photos go (path)", "Choose a folder for the files", "请为这些文件选择文件夹"),
+    ("the folder is required: where the photos go ({})", "Choose a folder for the files", "请为这些文件选择文件夹"),
     ("which photos: ids of photos (clip:12, media:7), or an album", "Choose photos or an album", "请选择照片或相册"),
     ("job:{} is not one of photos", "This is no job of photos", "这不是照片任务"),
     ("Pounce is ending", "Pounce is quitting", "Pounce 正在退出"),

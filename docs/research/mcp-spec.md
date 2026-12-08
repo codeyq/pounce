@@ -152,6 +152,16 @@ of another one.
 | `commands/src/audit.rs` | `fs::rename(` | 1 | own: the log of agents' calls when it is long, in the library |
 | `commands/src/audit.rs` | `remove_file(` | 1 | own: the log of agents' calls of a project that was locked with a key and whose log cannot be sealed, in the library |
 | `commands/src/audit.rs` | `write_atomic(` | 1 | own: the log of agents' calls of a project that was locked with a key, sealed, in the library |
+| `commands/src/calibration.rs` | `rename_new(` | 2 | own: a calibration that the person removed, into the folder Removed beside it, never over anything |
+| `commands/src/calibration.rs` | `write_own(` | 2 | own: a calibration of a display with its readings, in the library, over the same one; what was read with a LUT that is another one now, in the folder Removed beside it, never over anything |
+| `commands/src/tools/calibrate.rs` | `write_own(` | 2 | own: the LUT of a calibration, in the folder of LUTs for displays in the library, over the one that was made before of the same calibration; where another file has its name, the next number (Taken::Number) |
+| `engine/src/tether/mod.rs` | `write_output(` | 2 | chosen (capture op=tether, by the person alone): what a camera on a cable took, at once or when it can be written; what has the name: the next number (Taken::Number), never over anything |
+| `engine/src/tether/mod.rs` | `write_own(` | 1 | own: a picture of a camera that cannot be written into its folder, in the library until it can be, never over anything |
+| `engine/src/tether/mod.rs` | `remove_file(` | 2 | own: that picture in the library, by the path under which it was put there, once it is whole in its folder; and the note for which folder it was |
+| `engine/src/tether/mod.rs` | `Output::clone_of(` | 1 | chosen (capture op=tether, by the person alone): a picture that was kept in the library comes into its folder; what has the name: the next number (Taken::Number), never over anything |
+| `engine/src/tether/mod.rs` | `remove_dir(` | 1 | own: the folder of such pictures in the library, when it is empty |
+| `engine/src/tether/mod.rs` | `write_atomic(` | 1 | own: for which folder they are, beside them in the library |
+| `engine/src/carry/here.rs` | `write_atomic(` | 1 | own: which files the person lets go along with films, and which somebody chose for one, in the library |
 | `commands/src/chat/kept.rs` | `write_atomic(` | 1 | own: what is kept of the assistant on this Mac (what the person agreed to, its conversations by name), in its folder of the library |
 | `commands/src/chat/mod.rs` | `remove_file(` | 3 | own: the settings of the assistant's server, a file that this process made for this start, by the name it gave it |
 | `commands/src/chat/program.rs` | `remove_file(` | 1 | own: the same file of a Pounce that is gone, by its process number, in the assistant's folder of the library |
@@ -159,6 +169,14 @@ of another one.
 | `commands/src/control/map.rs` | `write_atomic(` | 1 | own: which control does what, in the library; a file that cannot be read is not written over |
 | `commands/src/files.rs` | `Output::create(` | 1 | chosen: admitted before (may_put: rights, guard), whole or not at all, replaced only with overwrite=true (put, and put_by for a file that is made piece by piece) |
 | `commands/src/files.rs` | `Output::clone_of(` | 1 | chosen: what a command made aside, put where it belongs (the pieces of a turnover beside the AAF); asked as by put (may_put: rights, guard), whole or not at all, replaced only with overwrite=true |
+| `commands/src/cloud.rs` | `write_atomic(` | 1 | own: which copies of a film were brought in, in the folder of what belongs to a project and not into its file |
+| `commands/src/providers.rs` | `File::create(` | 1 | own: a file without anything in it, held while a list of the library is written |
+| `commands/src/providers.rs` | `fs::copy(` | 1 | own: files that the person puts into the library, into a new folder of it under a name that nobody can guess |
+| `commands/src/providers.rs` | `fs::rename(` | 2 | own: that folder takes its name in the library, by its id and mark; one of that name that is damaged goes aside there |
+| `commands/src/providers.rs` | `fs::write(` | 2 | own: what a program is told and given, in the folder of one run, under a name that nobody can guess |
+| `commands/src/providers.rs` | `remove_dir_all(` | 1 | own: the folder of one run of a program, which this call made, when it is over |
+| `commands/src/providers.rs` | `write_atomic(` | 1 | own: a list of the library; one that cannot be read is not written over |
+| `commands/src/tools/generate.rs` | `Output::clone_of(` | 1 | beside the project, in a folder of its own, under a name that is free; what has the name meanwhile stays (Taken::Number) |
 | `commands/src/hooks.rs` | `Output::create(` | 1 | free: the script of a hook as it was reviewed, beside itself under a name that nobody knows, for as long as it runs; it never takes a name |
 | `commands/src/hooks.rs` | `Output::own(` | 1 | own: the same copy in Pounce's own folder, where nothing can be written beside the script |
 | `commands/src/hooks.rs` | `write_atomic(` | 1 | own: the hooks of this Mac, in the library; a file that cannot be read is not written over |
@@ -240,13 +258,9 @@ of another one.
 | `commands/src/updates.rs` | `rename_new(` | 1 | own: that folder gets its name, never over anything |
 | `commands/src/updates.rs` | `write_atomic(` | 3 | own: what is known of new versions, and which version wrote last (also where what the one before left could not be kept), in the library |
 | `commands/src/versions.rs` | `fs::rename(` | 1 | own: the folder of kept states of a project that moved, to a name that nothing has |
-| `commands/src/versions.rs` | `remove_dir(` | 1 | folders that a failed archive made, when they are empty |
 | `commands/src/versions.rs` | `remove_file(` | 2 | own: restore points by their number, beyond the newest and those of days and weeks; the steps of a project that is locked |
-| `commands/src/versions.rs` | `rename_new(` | 2 | never over anything |
-| `commands/src/versions.rs` | `serialize::prepare(` | 1 | the project of an archive: never over anything (Taken::Fail) |
-| `commands/src/versions.rs` | `sys::copy_file(` | 1 | a folder that was empty: under a name that nothing else can have; pictures of a sequence into a folder that was just made for it; never over anything |
+| `commands/src/versions.rs` | `rename_new(` | 1 | never over anything |
 | `commands/src/versions.rs` | `write_atomic(` | 3 | own: what is kept about a project, in the library |
-| `commands/src/versions.rs` | `remove_exactly(` | 1 | chosen: files that a failed archive made, as they were made |
 | `engine/src/cache/owners.rs` | `fs::write(` | 1 | kept pictures, also in a chosen place: the name of a project beside its list, by its uuid |
 | `engine/src/cache/owners.rs` | `remove_file(` | 4 | kept pictures, also in a chosen place: lists by the uuid of a project that have their name beside them |
 | `engine/src/cache/settings.rs` | `write_atomic(` | 1 | own: the settings of kept pictures |
@@ -255,11 +269,12 @@ of another one.
 | `engine/src/cache/store.rs` | `remove_file(` | 2 | kept pictures, also in a chosen place: by whole names (32 digits .pnpic where they belong); parts of them that are old |
 | `engine/src/carry/bwf.rs` | `Output::create(` | 1 | chosen: never over anything (Taken::Fail), files::admit; of a turnover what has the name: as the caller was told (Taken), files::allowed |
 | `engine/src/carry/folder.rs` | `Output::create(` | 1 | a folder that is not finished, with a name that only Pounce makes |
+| `engine/src/carry/folder.rs` | `remove_file(` | 1 | a folder that is not finished: what was measured of a recording and could not be copied whole |
 | `engine/src/carry/folder.rs` | `write_atomic(` | 1 | its own list: the sums of an archive whose project was saved there |
 | `engine/src/carry/folder.rs` | `write_output(` | 3 | a folder that is not finished, with a name that only Pounce makes; never over anything |
 | `engine/src/carry/package.rs` | `Output::create(` | 2 | a package: as the caller was told (Taken), files::admit; the cache: a name of Pounce's that nothing has |
 | `engine/src/carry/package.rs` | `fs::rename(` | 1 | chosen: what is finished to a name that nothing has (servers without an exclusive rename) |
-| `engine/src/carry/package.rs` | `remove_dir(` | 1 | chosen: an empty folder that the person made for the archive, only when it is empty |
+| `engine/src/carry/package.rs` | `remove_dir(` | 2 | chosen: an empty folder that the person made for the archive, only when it is empty; folders that were made for one that failed, only when they are empty |
 | `engine/src/carry/package.rs` | `remove_dir_all(` | 2 | what is not finished: of this process; of one of this Mac and this start of it that ended, by the whole name |
 | `engine/src/carry/package.rs` | `remove_file(` | 1 | chosen: the .DS_Store of that empty folder |
 | `engine/src/carry/package.rs` | `rename_exclusive(` | 1 | chosen: never over anything |
@@ -332,12 +347,16 @@ of another one.
 | `media/src/lib.rs` | `save_image(` | 1 | handed on |
 | `media/src/lib.rs` | `write_wav(` | 1 | handed on |
 | `media/src/ofx/book.rs` | `write_atomic(` | 1 | own: what the bundles of OpenFX said and which plug-ins are blocked |
+| `media/src/allowed.rs` | `write_atomic(` | 1 | own: which plug-ins of video cards the person allowed |
 | `model/src/backups.rs` | `fs::copy(` | 2 | own: what a person saved, and what is kept apart, unfinished, in the hidden folder of backups |
 | `model/src/backups.rs` | `fs::rename(` | 4 | own: in the hidden folder of backups: whole, one place further, and over what a person had saved before |
 | `model/src/backups.rs` | `remove_dir(` | 1 | the folder of backups that a failed save made, when it is empty |
 | `model/src/backups.rs` | `remove_file(` | 11 | own: the newest backup and one that is kept apart, unfinished, of a process that ended; whose the folder is, when a failed save made it; the state before an agent that is there under another name; a backup, and what was kept apart, of a save that failed or changed nothing; what was kept apart 13 weeks ago; an older one by its time in seconds, when another one of its day or week is there; which saves were an agent's |
 | `model/src/backups.rs` | `rename_new(` | 4 | own: in the hidden folder of backups, to a name that nothing has |
 | `model/src/backups.rs` | `write_atomic(` | 2 | own: in the hidden folder of backups: the state before an agent, which saves were an agent's |
+| `model/src/synced.rs` | `fs::rename(` | 1 | own: in the hidden folder beside a film that a service keeps in step: the film as an opening found it takes its name, with its moment in it |
+| `model/src/synced.rs` | `fs::write(` | 2 | own: the same, before it has its name; and in Pounce's own folder, what was written to this place from here last |
+| `model/src/synced.rs` | `remove_file(` | 3 | own: in that folder, the oldest of this computer when there are more than three (states) or 64 (notes); what could not take its name |
 | `model/src/claims.rs` | `fs::rename(` | 5 | beside a film that is shared, in the folder of Pounce's: a claim and a turn of somebody who is gone, aside; one's own, said anew; a turn takes its name when nothing has it, or an empty folder; what the last save wrote, made a moment ago under a name that nobody can guess, in the place of what it says before |
 | `model/src/claims.rs` | `hard_link(` | 2 | beside a film that is shared: a claim takes its name where nothing has it |
 | `model/src/claims.rs` | `remove_dir(` | 6 | beside a film that is shared: folders of Pounce's, when they are empty (who takes over, a turn, all of it) |
@@ -401,14 +420,18 @@ of another one.
 | `views/src/files/journal.rs` | `write_own(` | 1 | own: the journal of this very opening of a project, numbered beside those of others |
 | `views/src/prefs.rs` | `rename_new(` | 1 | own: settings that cannot be read, aside, never over anything |
 | `views/src/prefs.rs` | `write_atomic(` | 1 | own: the settings |
+| `vision/src/apple/coreml.rs` | `fs::rename(` | 1 | own: a model that the system compiled, from its temporary folder into the library, by its checksum |
 | `vision/src/mask.rs` | `write_atomic(` | 1 | the cache: a name of Pounce's |
 | `vision/src/nets.rs` | `fs::rename(` | 1 | own: a package of the library, aside under a free name |
 | `vision/src/nets.rs` | `write_own(` | 2 | own: a package that was read and found sound, in the library, by its id; the one that had the id, aside under a free name |
 | `vision/src/stabilize.rs` | `write_atomic(` | 1 | the cache: names of Pounce's |
 | `vision/src/stabilize/store.rs` | `remove_file(` | 1 | the cache: solved cameras, by whole names of Pounce's |
+| `vision/src/style.rs` | `remove_file(` | 1 | own: the copy of a model that the system has compiled, by the name that this very process gave it |
+| `vision/src/style.rs` | `write_atomic(` | 1 | own: a copy of a model for the system to compile, in the library, by its checksum and this process |
 | `commands/src/panels.rs` | `fs::rename(` | 1 | own: the folder of an installed panel, by its name in the library of panels, from a part of this process beside it; installed by the person alone (overwrite=true where one of that name is) |
 | `commands/src/panels.rs` | `fs::write(` | 1 | own: the files of a panel in a part of this process in the library of panels, copied from the folder that the person chose |
 | `commands/src/panels.rs` | `remove_dir_all(` | 3 | own: a part of this process in the library of panels; the folder of a panel that is replaced (overwrite=true) or removed (panel_remove) by the person, by its name there |
+| `commands/src/panels.rs` | `write_atomic(` | 1 | own: what the person has agreed to for each panel, in the library |
 | `media/src/web/ograf.rs` | `fs::rename(` | 1 | own: the folder of a template in the library of graphics, named by the SHA-256 of its files, from a part of this process beside it |
 | `media/src/web/ograf.rs` | `fs::write(` | 2 | own: the files of a template and the note of their SHA-256, in a part of this process in the library of graphics |
 | `media/src/web/ograf.rs` | `remove_dir_all(` | 2 | own: a part of this process in the library of graphics; the folder of a template whose note does not hold the SHA-256 of its name (damaged), replaced by the same files |

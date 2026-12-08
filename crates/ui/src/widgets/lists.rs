@@ -173,17 +173,18 @@ fn said(ui: &mut Ui, names: Names, f: impl FnOnce(&mut Ui)) -> String {
 /// Node of an item: by name when the collection knows names, else by place, read out as what it shows.
 #[allow(clippy::too_many_arguments)]
 fn named(ui: &mut Ui, id: Id, names: Names, kind: &str, i: usize, r: Rect, role: Role, lit: bool, said: String) {
+    let addr = ui.m.item_addr.take().unwrap_or_default();
     match names {
         Some(f) => {
             let n = f(i);
             ui.node(id, n.as_str(), r, role, &n, |x| {
-                x.flag(Flags::SELECTED, lit);
+                x.flag(Flags::SELECTED, lit).addr = addr;
             });
         }
         None => {
             let said = if said.is_empty() { crate::i18n::trf("ui.row_n", &[("n", &(i + 1).to_string())]) } else { said };
             ui.node(id, (kind, i), r, role, &said, |x| {
-                x.flag(Flags::SELECTED, lit);
+                x.flag(Flags::SELECTED, lit).addr = addr;
             })
         }
     }
@@ -725,6 +726,10 @@ impl<'a> Table<'a> {
             ui.draw.vline(h.r() - ui.draw.hair(), h.y + 4.0, h.h - 8.0, if go.hovered || go.held { t.line_strong } else { t.line_firm });
             if go.drag_started {
                 *ui.state::<f32>(gid) = widths[i];
+            }
+            if go.double_clicked {
+                ui.persist.remove(&format!("{pk}/w/{}", c.key));
+                ui.relayout();
             }
             if go.dragging {
                 let w = (*ui.state::<f32>(gid) + go.total.x).max(c.min);

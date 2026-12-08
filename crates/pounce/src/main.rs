@@ -8,6 +8,15 @@ mod gui;
 mod mcp;
 #[cfg(test)]
 mod replay_test;
+#[cfg(test)]
+#[path = "tests/judge47b_lessons.rs"]
+mod judge47b_lessons;
+#[cfg(test)]
+#[path = "tests/judge48b_lessons.rs"]
+mod judge48b_lessons;
+#[cfg(test)]
+#[path = "tests/replay_wishes.rs"]
+mod replay_wishes_test;
 
 use pn_base::*;
 use pn_commands::{App, Ctx};
@@ -67,6 +76,7 @@ impl Drop for Closing {
     }
 }
 fn main() {
+    pn_media::sparing();
     sys::on_terminate(|sig| {
         pn_commands::chat::end_all();
         mcp::leave(|| pn_engine::shutdown_all(true));
@@ -487,20 +497,29 @@ fn at_the_terminal(app: &App, tool: &str, v: &Value) {
     if tool == "prefs" && op == "set" {
         for (k, x) in v["values"].as_object().into_iter().flatten() {
             if let Some(what) = pn_commands::doors::lets_in(k, x).filter(|_| !pn_commands::doors::held_setting(k))
-                && asked(&format!("This says who may come in, or what agents may do: {what}. Change it?")) == Some(true)
+                && asked(&format!("This says who may come in, or what agents may do: {what}. {}Change it?", if k.trim().trim_start_matches("app.").replace('.', "_") == "osc_hosts" { format!("{} ", pn_commands::doors::NETWORK_LETS.0) } else { String::new() })) == Some(true)
             {
                 app.activity.grant("cli", &what)
             }
             let Some(d) = pn_commands::doors::Door::of(k).filter(|d| !matches!(x, Value::Bool(false) | Value::Null) && !app.doors.open(*d) && !pn_commands::doors::held(*d)) else { continue };
-            if asked(&format!("{} is off on this Mac. Switch it on?", d.name())) == Some(true) {
+            if asked(&format!("{} is off on this Mac. {} Switch it on?", d.name(), d.lets().0)) == Some(true) {
                 app.activity.grant("cli", &pn_commands::doors::consent(d))
             }
         }
     }
     if tool == "script" {
         for u in pn_commands::tools::script::unread_by("cli", tool, v) {
-            if asked(&format!("The {} script {} has not been reviewed on this Mac:\n{}\nRun it?", u.lang.id(), u.name, pn_base::plain::shown(&u.code))) == Some(true) {
+            if asked(&format!("The {} script {} has not been reviewed on this Mac:\n{}\nRun it?", u.lang.id(), pn_base::plain::line(&u.name), pn_base::plain::shown(&u.code))) == Some(true) {
                 app.activity.grant("cli", &u.token)
+            }
+        }
+    }
+    if tool == "script" && op == "panel_install" && v["dry_run"] != true {
+        if let Ok(f) = pn_media::web::panel::Folder::read(&pn_base::abs_path(v["path"].as_str().unwrap_or(""))) {
+            let m = &f.manifest;
+            let list = |l: &[String]| if l.is_empty() { "none".to_string() } else { l.iter().map(|x| pn_base::plain::line(x)).collect::<Vec<_>>().join(", ") };
+            if asked(&format!("The panel {} was made by somebody else. It may {} with the commands {}. Install it?", m.name, list(&m.scopes), list(&m.tools))) == Some(true) {
+                app.activity.grant("cli", &pn_commands::panels::token(&f))
             }
         }
     }
@@ -508,7 +527,7 @@ fn at_the_terminal(app: &App, tool: &str, v: &Value) {
         let name = v["name"].as_str().unwrap_or("");
         for h in pn_commands::hooks::all().unwrap_or_default().into_iter().filter(|h| h.name == name) {
             let text = if h.kind == "script" { format!("\n{}\n", pn_base::plain::shown(&h.text(h.read().1))) } else { String::new() };
-            if asked(&format!("The hook {} {} (on {}).{text} Do you find it good?", h.name, h.what(), h.on.join(", "))) == Some(true) {
+            if asked(&format!("The hook {} {} ({}).{text} Do you find it good?", pn_base::plain::line(&h.name), h.what(), h.when())) == Some(true) {
                 app.activity.grant("cli", &pn_commands::tools::hook::token(&h))
             }
         }

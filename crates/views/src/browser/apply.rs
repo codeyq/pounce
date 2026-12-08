@@ -28,6 +28,15 @@ pub fn look(s: &Session, path: &str, clips: &[Id]) -> (&'static str, Value) {
 fn staged(s: &Session, path: &str, clips: &[Id], camera: bool) -> (&'static str, Value) {
     let mix = pn_engine::library::shelf().mix(path);
     let names = |v: &[Id]| v.iter().map(|c| format!("clip:{c}")).collect::<Vec<_>>();
+    // (a look of photos is one of their groups, unless "This photo" is lit)
+    if s.seq().is_some_and(|q| q.album) {
+        let alone = clips.iter().filter_map(|i| s.clip_ref(*i)).any(|c| s.is_apart(c));
+        let mut v = json!({"look": path});
+        if mix != 1.0 {
+            v["look_amount"] = json!((mix * 100.0).round())
+        }
+        return ("photo", json!({"op": "edit", "ids": names(clips), "alone": alone, "values": v}));
+    }
     let (film, made): (Vec<Id>, Vec<Id>) = clips.iter().copied().partition(|c| s.clip_ref(*c).is_none_or(|c| c.kind == ClipKind::Media));
     let stage = match camera {
         true => json!({"op": "apply", "clips": names(&film), "lut": path, "stage": "camera", "mix": mix}),
@@ -113,7 +122,8 @@ fn place(s: &Session, source: Value) -> Result<(&'static str, Value), &'static s
 pub fn cut(s: &Session) -> Option<(Id, Edge)> {
     match s.sel.lead.as_ref().or_else(|| s.sel.iter().last()) {
         Some(Obj::Cut(i, e) | Obj::Transition(i, e)) => Some((*i, *e)),
-        _ => between_clips(s).or_else(|| crate::verbs::cut::nearest_cut(s)),
+        // (or that was before the transition was chosen)
+        _ => s.chosen_for().find_map(|o| if let Obj::Cut(i, e) | Obj::Transition(i, e) = o { Some((*i, *e)) } else { None }).or_else(|| between_clips(s)).or_else(|| crate::verbs::cut::nearest_cut(s)),
     }
 }
 /// The nearest place on the target tracks where two pictures meet.
@@ -294,8 +304,8 @@ fn made(s: &mut Session, tool: &str, args: &Value, out: &Value) {
             let ids = crate::verbs::cut::placed(out);
             crate::timeline::take_clips(s, &ids);
         }
-        // a look changes clips
-        _ => crate::timeline::take_clips(s, &list(&args["clips"])),
+        // a look changes clips; photos stay chosen
+        _ => crate::timeline::take_clips(s, &list(if args["clips"].is_null() { &args["ids"] } else { &args["clips"] })),
     }
 }
 /// Shows in the viewer what opening would do (G-81).

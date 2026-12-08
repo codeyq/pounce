@@ -174,11 +174,15 @@ fn sane(what: &str, p: &Pic) {
     }
 }
 
+/// Every effect that can do something here: style transfer asks for a model that a person brings (commands/b_raw7_style).
+fn all() -> impl Iterator<Item = &'static pn_model::params::ParamSchema> {
+    schemas::VIDEO_FX.iter().filter(|s| s.id != "style_transfer")
+}
 #[test]
 fn any_size_any_setting() {
     let o = |w, h, q| RenderOpts { transparent: true, quality: q, ..RenderOpts::new(w, h) };
     deep();
-    for s in schemas::VIDEO_FX {
+    for s in all() {
         let mut r = Rng(hash64(s.id.as_bytes(), 1) as u32);
         let mut sets = vec![active(s.id), settings(s, |lo, _, _, _| lo), settings(s, |_, hi, _, _| hi)];
         sets.push(settings(s, |_, _, a, b| a + (b - a) * r.next()));
@@ -204,7 +208,7 @@ fn any_size_any_setting() {
 fn neutral_settings_change_nothing() {
     deep();
     let (w, h) = (480, 270);
-    for s in schemas::VIDEO_FX {
+    for s in all() {
         let sc = stage(s.id);
         let plain = shot(sc, w, h, vec![], 1.0, &opts(w, h));
         let mut mixed = active(s.id);
@@ -235,7 +239,7 @@ fn half_mix_is_the_mean() {
 fn the_same_frame_every_time() {
     deep();
     let (w, h) = (320, 180);
-    for s in schemas::VIDEO_FX {
+    for s in all() {
         let fx = || vec![effect(s.id, active(s.id))];
         let a = shot(stage(s.id), w, h, fx(), 1.0, &opts(w, h));
         let other = shot(stage(s.id), w, h, fx(), 2.0, &opts(w, h));
@@ -255,7 +259,7 @@ fn previews_match_the_final_size() {
     let (w, h) = if full { (3840u32, 2160) } else { (1152, 648) };
     let mut bad = vec![];
     let mut floors: std::collections::HashMap<(Scene, u32), f64> = Default::default();
-    for s in schemas::VIDEO_FX {
+    for s in all() {
         let sc = stage(s.id);
         let f = scene_frame(sc, w as usize, h as usize);
         let fx = || vec![effect(s.id, active(s.id))];

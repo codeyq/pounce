@@ -1,5 +1,5 @@
 //! Photos are rendered as jobs of the render queue, in turn with films: `render op=add photos=…` queues one (`PhotoJob`), and `photo op=export` is the same by its
-//! earlier name: it waits for its job and answers with the photos that were written.
+//! earlier name: it waits for its job and answers with the photos that were written. Neither is a step of the history: undo takes back the last edit, and the job stays.
 use super::*;
 use pn_engine::export::{Doing, Work, WorkDone};
 use serde_json::Map;
@@ -41,11 +41,11 @@ fn settings(preset: Option<&str>, values: &Map<String, Value>) -> Result<(PhotoJ
     Ok((job, v, from))
 }
 /// The job that a call says, and what its writer found out about it (`write` with `ready`). `values` go before what `preset` says; the folder is `folder`, else that
-/// of the values or of the preset.
-pub fn plan(app: &App, meant: Meant, preset: Option<&str>, values: &Map<String, Value>, folder: Option<&str>, name: Option<&str>) -> Result<(RenderJob, Value)> {
+/// of the values or of the preset; `said` is what the call calls it.
+pub fn plan(app: &App, meant: Meant, preset: Option<&str>, values: &Map<String, Value>, (said, folder): (&str, Option<&str>), name: Option<&str>) -> Result<(RenderJob, Value)> {
     let (mut x, mut v, from) = settings(preset, values)?;
     let folder = folder.map(str::to_string).or_else(|| v.get("folder").and_then(Value::as_str).map(str::to_string)).filter(|f| !f.trim().is_empty());
-    let folder = abs_path(&folder.context("the folder is required: where the photos go (path)")?);
+    let folder = abs_path(&folder.with_context(|| format!("the folder is required: where the photos go ({said})"))?);
     v.remove("folder");
     match (meant.ids, meant.album) {
         (None, None) => bail!("which photos: ids of photos (clip:12, media:7), or an album"),
@@ -120,6 +120,8 @@ pub fn begin(app: &App, id: Id, kept: Option<Answer>, over: bool) -> Result<Valu
     let Some(me) = app.me.get().cloned() else { bail!("Pounce is ending") };
     let (here, who) = (app.here(), pn_model::actor());
     let folder = PathBuf::from(j.params.text("location"));
+    // (words over the photos are of who wrote them: this job, or the preset that it has; its other settings are how a file is written)
+    let wrote_on = crate::makers::agents_of(&j.by_ai, &["text"]);
     let album = p.seq(j.sequence).map_or(String::new(), |s| s.name.clone());
     let what = format!("{} · {n} photos of '{album}' · {}", folder.display(), summary(x));
     let work: Work = Box::new(move |d: &Doing| {
@@ -130,7 +132,7 @@ pub fn begin(app: &App, id: Id, kept: Option<Answer>, over: bool) -> Result<Valu
             // (what it has written is known also when it is cancelled: its own to write again)
             let wrote = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
             let sink: crate::partial::Sink = { let w = wrote.clone(); std::sync::Arc::new(move |v: Value| if let Some(f) = v["path"].as_str() { w.lock().unwrap_or_else(|e| e.into_inner()).push(f.to_string()) }) };
-            let o = crate::partial::telling(sink, || super::write(&app, &Ctx { progress: &on, cancelled: &stop, actor: &who }, &Args::new(args)?, false));
+            let o = crate::partial::telling(sink, || pn_model::by_ai::behind(&wrote_on, || super::write(&app, &Ctx { progress: &on, cancelled: &stop, actor: &who }, &Args::new(args)?, false)));
             d.wrote(std::mem::take(&mut *wrote.lock().unwrap_or_else(|e| e.into_inner())));
             let o = o?.json;
             let rows = o["photos"].as_array().cloned().unwrap_or_default();
@@ -159,9 +161,9 @@ pub fn add(app: &App, a: &Args) -> Result<Out> {
     if a.bool("overwrite") == Some(true) {
         values.insert("overwrite".into(), json!(true));
     }
-    let (mut j, ready) = plan(app, Meant { ids, album }, a.str("preset"), &values, a.str("path"), a.str("name"))?;
+    let (mut j, ready) = plan(app, Meant { ids, album }, a.str("preset"), &values, ("path", a.str("path")), a.str("name"))?;
     let go = a.bool("start").unwrap_or(true) && a.bool("dry_run") != Some(true);
-    let (id, info) = app.mutate(a, "Add to queue", |p| {
+    let (id, info) = app.enqueue(a, "Add to queue", |p| {
         j.id = p.new_id();
         p.queue.push(j.clone());
         Ok(j.id)
@@ -176,11 +178,11 @@ pub const HOLD: std::time::Duration = std::time::Duration::from_secs(10);
 /// `photo op=export`: the same job, waited for. It answers as it did before it was a job: the photos with their files.
 pub fn export(app: &App, ctx: &Ctx, a: &Args) -> Result<Out> {
     let values: Map<String, Value> = KEYS.iter().filter_map(|k| Some((k.to_string(), a.get(k)?.clone()))).collect();
-    let (mut j, ready) = plan(app, Meant { ids: a.get("ids"), album: a.str("album") }, a.str("preset"), &values, a.str("folder"), None)?;
+    let (mut j, ready) = plan(app, Meant { ids: a.get("ids"), album: a.str("album") }, a.str("preset"), &values, ("folder", a.str("folder")), None)?;
     if a.bool("dry_run") == Some(true) {
         return Ok(ready.into());
     }
-    let (id, info) = app.mutate(a, "Add to queue", |p| {
+    let (id, info) = app.enqueue(a, "Add to queue", |p| {
         j.id = p.new_id();
         p.queue.push(j.clone());
         Ok(j.id)

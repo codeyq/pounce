@@ -272,7 +272,11 @@ pub fn open(path: &Path) -> Result<Container> {
             _ => continue,
         };
         match t {
-            Ok(t) => tracks.push(t),
+            Ok(t) => {
+                let within = if fcc(&s.header, 0) == *b"iavs" { dv_sound(&r, &t, a.streams.len() as u32 + 1) } else { vec![] };
+                tracks.push(t);
+                tracks.extend(within)
+            }
             Err(e) => {
                 logw!("media", "{}: stream {i} ignored: {e:#}", path.display());
                 if fcc(&s.header, 0) != *b"auds" {
@@ -292,7 +296,7 @@ pub fn open(path: &Path) -> Result<Container> {
     }
     Ok(Container { format: "avi".into(), reader: r, tracks, meta, duration, blobs: vec![] })
 }
-fn track(id: u32, kind: Kind, fourcc: [u8; 4], codec: &str, timescale: i64, samples: Vec<Sample>, duration: Time) -> Track {
+pub(super) fn track(id: u32, kind: Kind, fourcc: [u8; 4], codec: &str, timescale: i64, samples: Vec<Sample>, duration: Time) -> Track {
     Track {
         id,
         kind,
@@ -513,6 +517,27 @@ fn video(r: &Reader, s: &Stream, id: u32) -> Result<Track> {
     (t.video, t.atoms, t.framing) = (Some(v), atoms, framing);
     Ok(t)
 }
+/// The sound inside of the pictures of DV: two channels, or twice two.
+fn dv_sound(r: &Reader, v: &Track, id: u32) -> Vec<Track> {
+    use super::audio::dv;
+    let says = |s: &Sample, second: bool| {
+        let half = dv::half(s.size as usize)?;
+        dv::says(&r.read_some(s.offset + dv::place(half, second) as u64, 80), half)
+    };
+    let mut all = vec![];
+    for second in [false, true] {
+        // (a picture that is damaged says nothing)
+        let Some(of) = v.samples.iter().take(100).filter_map(|s| says(s, second)).find(|x| x.heard && (x.twelve || !second)) else { continue };
+        // (how many samples each picture has is found when it is read: one by one over a tape would take minutes on a disk that turns)
+        let at = |pts: i64| Time::from_scale(pts, v.timescale).to_scale(of.rate as i64);
+        let samples: Vec<Sample> = v.samples.iter().map(|s| Sample { offset: s.offset, size: s.size, pts: at(s.pts), dts: at(s.pts), dur: of.frames as u32, sync: true }).collect();
+        let end = samples.last().map_or(0, |s| s.pts + s.dur as i64);
+        let mut t = track(id + second as u32, Kind::Audio, *b"dv  ", "dv", of.rate as i64, samples, Time::from_scale(end, of.rate as i64));
+        t.audio = Some(pn_demux::AudioDesc { sample_rate: of.rate as f64, channels: 2, bits: if of.twelve { 12 } else { 16 }, cookie: vec![second as u8], ..Default::default() });
+        all.push(t)
+    }
+    all
+}
 /// What is shown of Motion JPEG that codes more lines than its file says, by fewer than 16: the lowest of them. Avid's of 525 lines codes 496 lines, the 486
 /// that its file says and ten above them, which FFmpeg does not show (measured from outside on two recordings of Avid, in AVI and in a movie: its picture is
 /// the lower 486 lines, to the code).
@@ -725,6 +750,7 @@ fn audio(r: &Reader, s: &Stream, id: u32) -> Result<Track> {
         0x55 => compressed("mp3", b".mp3", a),
         0x50 => compressed("mp2", b".mp2", a),
         0x2000 => compressed("ac3", b"ac-3", a),
+        x if pn_demux::audio_dts(x) => compressed("dts", b"dtsc", a),
         _ => bail!("audio format 0x{tag:x} in AVI is not supported"),
     })
 }

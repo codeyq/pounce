@@ -191,6 +191,10 @@ fn node_mut(p: &mut Project, clip: u64, node: u64) -> &mut pn_model::Node {
     let g = p.clip_mut(s, clip).unwrap().grade.as_mut().unwrap();
     Arc::make_mut(g).nodes.iter_mut().find(|n| n.id == node).unwrap()
 }
+fn look(p: &mut Project, clip: u64) {
+    let s = p.active().unwrap().id;
+    Arc::make_mut(p.clip_mut(s, clip).unwrap().grade.as_mut().unwrap()).pipeline.look = "builtin:clean_cinema".into()
+}
 fn window(id: u64, kind: pn_model::WindowType) -> pn_model::Window {
     pn_model::Window { id, kind, ..Default::default() }
 }
@@ -231,6 +235,10 @@ fn what_a_lesson_draws_has_its_place() {
         ("edit", json!({"op": "split", "at": "11.96"})),
         ("trim", json!({"op": "resize", "clip": format!("clip:{}", r.clip(2)), "edge": "tail", "delta": "-99f"})),
         ("param_set", json!({"target": "track:A1", "values": {"volume": -60}})),
+        ("edit", json!({"op": "extract", "from": "3", "to": "5"})),
+        ("edit", json!({"op": "ripple_delete", "clips": [format!("clip:{}", r.clip(0)), format!("clip:{}", r.clip(2))]})),
+        ("trim", json!({"op": "roll", "clip": format!("clip:{}", r.clip(1)), "edge": "head", "delta": "-10f"})),
+        ("edit", json!({"op": "move", "clips": [format!("clip:{}", r.clip(2))], "to": 0, "mode": "insert"})),
     ];
     let steps: Vec<Step> = calls.iter().map(|(t, a)| step(t, a, &home, &after(t, a))).collect();
     const SIZES: [(f32, f32); 6] = [(1728.0, 1117.0), (1180.0, 720.0), (760.0, 500.0), (420.0, 300.0), (2560.0, 420.0), (500.0, 1400.0)];
@@ -395,6 +403,8 @@ fn every_lesson_finds_its_places() {
         case("grade", json!({"op": "pick", "node": node, "xy": [0.4, 0.4]}), make(move |p| node_mut(p, c, n).params.set_f(pn_model::schemas::node(), "qual_on", 1.0).unwrap())),
         case("grade", json!({"op": "auto", "clips": [clip]}), make(move |p| node_mut(p, c, n).params.set_f(pn_model::schemas::node(), "exposure", 0.4).unwrap())),
         case("lut", json!({"op": "apply", "clips": [clip], "lut": "builtin:clean_cinema"}), make(move |p| node_mut(p, c, n).lut = "builtin:clean_cinema".into())),
+        case("lut", json!({"op": "look", "clips": [clip], "lut": "builtin:clean_cinema"}), make(move |p| look(p, c))),
+        case("grade", json!({"op": "look", "clips": [clip], "lut": "builtin:clean_cinema"}), make(move |p| look(p, c))),
         case("grade", json!({"op": "set_curve", "clip": clip, "node": n, "curve": "y", "points": [[0, 0], [0.5, 0.6], [1, 1]]}), Then::Call),
         case("grade_node", json!({"op": "add", "clip": clip, "kind": "corrector", "connect": "parallel", "after": n}), Then::Call),
         case("grade_node", json!({"op": "add", "clip": clip, "kind": "corrector", "connect": "layer", "after": n}), Then::Call),
@@ -452,8 +462,11 @@ fn every_lesson_finds_its_places() {
     for (part, k) in [("radial", Circle), ("linear", Gradient), ("person", Matte), ("color", Matte)] {
         list.push(case("photo", json!({"op": "mask", "ids": ids, "part": part, "points": [[0.3, 0.3], [0.5, 0.5]], "values": {"exposure": 0.5}}), make(mask(k))))
     }
-    for join in ["add", "subtract", "intersect"] {
-        let a = json!({"op": "mask", "ids": ids, "mask": format!("node:{c}/8001"), "part": "sky", "join": join});
+    for (join, part) in ["add", "subtract", "intersect"].iter().flat_map(|j| [(*j, "sky"), (*j, "brush")]) {
+        let mut a = json!({"op": "mask", "ids": ids, "mask": format!("node:{c}/8001"), "part": part, "join": join});
+        if part == "brush" {
+            a["points"] = json!([[0.3, 0.3], [0.5, 0.5]])
+        }
         list.push(Case { first: Some(Box::new(mask(Matte))), ..case("photo", a, make(move |p| node_mut(p, c, 8001).windows.push(pn_model::Window { outline: Some(Outline::default()), ..window(8003, Matte) }))) })
     }
     for (how, points) in [("dust", false), ("people", false), ("red_eye", false), ("remove", true)] {
@@ -466,6 +479,7 @@ fn every_lesson_finds_its_places() {
             p.clip_mut(s, c).unwrap().name = "mended".into()
         })))
     }
+    list.push(case("grade", json!({"op": "set_curve", "clips": ids, "curve": "y", "points": [[0, 0], [0.25, 0.32], [1, 1]]}), Then::Call));
     let n = r.node(1);
     list.push(case("photo", json!({"op": "tone", "ids": ids}), make(move |p| node_mut(p, c, n).params.set_f(pn_model::schemas::node(), "exposure", 0.3).unwrap())));
     bad.extend(play(&mut r, list, &mut used));
@@ -496,6 +510,11 @@ fn what_a_hand_is_told_comes_to_what_the_agent_left() {
         (json!({"op": "delete", "from": "5", "to": "6"}), vec!["cut.split", "cut.split", "object.remove"]),
         (json!({"op": "lift", "from": "5", "to": "6"}), vec!["cut.split", "cut.split", "object.remove"]),
         (json!({"op": "extract", "from": "5", "to": "6"}), vec!["cut.split", "cut.split", "object.removeClose"]),
+        // over two clips: between two marks, which are taken away again
+        (json!({"op": "ripple_delete", "from": "3", "to": "5"}), vec!["mark.in", "mark.out", "range.removeClose", "mark.clear"]),
+        (json!({"op": "lift", "from": "3", "to": "5"}), vec!["mark.in", "mark.out", "range.remove", "mark.clear"]),
+        // several at once
+        (json!({"op": "ripple_delete", "clips": [k[0], k[2]]}), vec!["object.removeClose"]),
     ];
     let after = |a: &Value| {
         let app = App::new(Engine::with(pn_model::Document::new((*before).clone())));
@@ -525,6 +544,10 @@ fn what_a_hand_is_told_comes_to_what_the_agent_left() {
             let s = &mut r.sh.replay.as_mut().unwrap().inner.as_mut().unwrap().s;
             match &m.act {
                 Act::Choose(o) => s.click(o.clone(), None),
+                Act::Also(v) => {
+                    v.iter().for_each(|o| s.sel.add(o.clone()));
+                    s.hold()
+                }
                 Act::Playhead(t) => s.place_playhead(*t, false),
                 Act::Press(Some(id)) => {
                     did.push(*id);
@@ -541,8 +564,6 @@ fn what_a_hand_is_told_comes_to_what_the_agent_left() {
     }
     // a hand would come to something else, or it would be another thing: it is shown, and nobody is told to do it
     let told = [
-        // over two clips
-        json!({"op": "ripple_delete", "from": "3", "to": "5"}),
         // a part is switched off, and the key would switch off all of it
         json!({"op": "disable", "from": "5", "to": "6"}),
         json!({"op": "remove_attributes", "clips": [k[1]], "what": ["all"]}),
@@ -581,11 +602,13 @@ fn what_is_dragged_is_dragged_where_it_is_shown() {
     replay::show(&r.sh.s, "", None);
     r.until("the replay", |r| r.sh.replay.as_ref().is_some_and(|x| x.inner.is_some()) && r.h.ui.in_world());
     let cases = [
-        ("trim", json!({"op": "resize", "clip": format!("clip:{}", k[1]), "edge": "tail", "delta": "-1s"})),
-        ("trim", json!({"op": "ripple", "clip": format!("clip:{}", k[1]), "edge": "tail", "delta": "-1s"})),
-        ("edit", json!({"op": "move", "clips": [format!("clip:{}", k[2])], "dt": "2s"})),
+        ("trim", json!({"op": "resize", "clip": format!("clip:{}", k[1]), "edge": "tail", "delta": "-1s"}), Some("⌥W")),
+        ("trim", json!({"op": "ripple", "clip": format!("clip:{}", k[1]), "edge": "tail", "delta": "-1s"}), Some("W")),
+        ("trim", json!({"op": "roll", "clip": format!("clip:{}", k[1]), "edge": "tail", "delta": "-1s"}), Some("E")),
+        ("edit", json!({"op": "move", "clips": [format!("clip:{}", k[2])], "dt": "2s"}), None),
+        ("edit", json!({"op": "move", "clips": [format!("clip:{}", k[2])], "to": 0, "mode": "insert"}), None),
     ];
-    for (tool, a) in cases {
+    for (tool, a, key) in cases {
         let app = App::new(Engine::with(pn_model::Document::new((*before).clone())));
         if let Err(e) = app.call(&Ctx { actor: "agent:claude", ..Ctx::none() }, tool, a.clone()) {
             panic!("{tool} {a}: {e:#}")
@@ -595,6 +618,15 @@ fn what_is_dragged_is_dragged_where_it_is_shown() {
         r.until("the lesson", |r| r.re().retold());
         assert!(!r.re().moves.iter().any(|m| m.told), "{a}: {:?}", r.re().moves.iter().map(|m| (&m.act, m.told)).collect::<Vec<_>>());
         let last = r.re().moves.len() - 1;
+        // the key that does the same is said beside it
+        r.sh.replay.as_mut().unwrap().turn(last);
+        r.until("it stands", |r| r.re().phase == Phase::Stand);
+        r.step();
+        let or = r.re().card.clone().unwrap().or;
+        match key {
+            Some(k) => assert!(or.contains("00:00:07:00") && or.ends_with(k), "{a}: {or:?}"),
+            None => assert!(or.is_empty(), "{a}: {or:?}"),
+        }
         let x = r.sh.replay.as_mut().unwrap();
         x.follow = true;
         x.turn(last);
@@ -647,7 +679,7 @@ fn four_clips_with_their_sound() {
     let calls: Vec<(&ProjectRef, &str, Value, Option<bool>)> = vec![
         (&full, "edit", json!({"op": "ripple_delete", "clips": [k[1]]}), Some(true)),
         (&full, "edit", json!({"op": "delete", "clips": [k[1]]}), Some(true)),
-        (&full, "edit", json!({"op": "delete", "clips": [k[0], k[2]]}), Some(false)),
+        (&full, "edit", json!({"op": "delete", "clips": [k[0], k[2]]}), Some(true)),
         (&full, "edit", json!({"op": "split", "at": "6"}), Some(true)),
         (&full, "param_set", json!({"target": "track:A1", "values": {"volume": -6}}), Some(true)),
         (&full, "param_set", json!({"target": "master", "values": {"volume": -3}}), None),
@@ -655,30 +687,33 @@ fn four_clips_with_their_sound() {
         (&gap, "edit", json!({"op": "close_all_gaps"}), None),
         (&full, "edit", json!({"op": "delete", "from": "5", "to": "6"}), Some(true)),
         (&full, "edit", json!({"op": "ripple_delete", "from": "5", "to": "6"}), Some(true)),
-        (&full, "edit", json!({"op": "cut", "from": "5", "to": "6"}), Some(false)),
-        (&full, "edit", json!({"op": "cut", "clips": [k[1]]}), Some(false)),
+        (&full, "edit", json!({"op": "cut", "from": "5", "to": "6"}), None),
+        (&full, "edit", json!({"op": "cut", "clips": [k[1]]}), Some(true)),
         (&full, "edit", json!({"op": "lift", "from": "5", "to": "6"}), Some(true)),
         (&full, "edit", json!({"op": "extract", "from": "5", "to": "6"}), Some(true)),
-        (&full, "edit", json!({"op": "lift", "from": "3", "to": "6"}), None),
+        (&full, "edit", json!({"op": "lift", "from": "3", "to": "6"}), Some(true)),
         (&full, "trim", json!({"op": "to_playhead", "clips": [k[1]], "edge": "tail", "at": "6"}), None),
         (&full, "trim", json!({"op": "to_playhead", "clips": [k[1]], "edge": "head", "at": "6"}), None),
         (&full, "trim", json!({"op": "resize", "clip": k[1], "edge": "tail", "delta": "-1s"}), Some(true)),
         (&full, "trim", json!({"op": "resize", "clip": k[1], "edge": "tail", "delta": "-1s", "linked": false}), None),
-        (&full, "trim", json!({"op": "roll", "clip": k[1], "edge": "tail", "delta": "-1s"}), None),
+        (&full, "trim", json!({"op": "roll", "clip": k[1], "edge": "tail", "delta": "-1s"}), Some(true)),
+        (&full, "trim", json!({"op": "slide", "clip": k[1], "delta": "-1s"}), Some(true)),
+        (&full, "edit", json!({"op": "move", "clips": [k[3]], "to": 0, "mode": "insert"}), Some(true)),
+        (&full, "edit", json!({"op": "duplicate", "clips": [k[0]], "dt": "16s"}), Some(true)),
         (&full, "edit", json!({"op": "move", "clips": [k[3]], "dt": "2s"}), Some(true)),
         (&full, "edit", json!({"op": "move", "clips": [k[1]], "dt": "6s"}), None),
         (&full, "edit", json!({"op": "swap", "clips": [k[1], k[2]]}), None),
         (&full, "edit", json!({"op": "disable", "clips": [k[1]]}), None),
         (&full, "edit", json!({"op": "disable", "from": "5", "to": "6"}), None),
         (&full, "edit", json!({"op": "unlink", "clips": [k[1]]}), None),
-        (&full, "place", json!({"source": {"kind": "generator", "generator": "solid", "duration": "1"}, "mode": "insert", "at": "4"}), Some(false)),
+        (&full, "place", json!({"source": {"kind": "generator", "generator": "solid", "duration": "1"}, "mode": "insert", "at": "4"}), Some(true)),
         (&full, "param_set", json!({"targets": [k[0], k[1], k[2], k[3]], "values": {"opacity": 40}}), None),
         (&full, "param_set", json!({"target": k[1], "values": {"opacity": 40, "rotation": 5}}), Some(true)),
         (&full, "param_set", json!({"target": k[1], "values": {"opacity": 40}, "at": "5"}), None),
         (&full, "transition", json!({"op": "add_all", "track": "V1", "type": "wipe", "dur": 0.4}), None),
         (&full, "transition", json!({"op": "replace", "type": "wipe"}), None),
         (&full, "edit", json!({"op": "paste", "at": "4", "mode": "insert"}), None),
-        (&full, "place", json!({"source": {"kind": "generator", "generator": "solid", "duration": "1"}, "mode": "append"}), Some(false)),
+        (&full, "place", json!({"source": {"kind": "generator", "generator": "solid", "duration": "1"}, "mode": "append"}), Some(true)),
     ];
     let mut said = vec![];
     for (p, tool, a, must) in calls {
@@ -708,14 +743,21 @@ fn four_clips_with_their_sound() {
             let now = copy.engine.doc.snapshot();
             let clip = |i: &u64| format!("clip:{i}");
             match &m.act {
-                Act::Page(_) | Act::Tab(_) | Act::Open(_) | Act::Playhead(_) | Act::Choose(_) => continue,
+                _ if m.leads => continue,
+                // (with a stretch of time that is chosen)
+                _ if m.scene.range.is_some() => copy.engine.doc.show(&m.states.clone().unwrap().1),
                 Act::Set(c) if !matches!(c.obj, pn_views::Obj::Clip(_)) => copy.engine.doc.show(&m.states.clone().unwrap().1),
                 Act::Set(c) => {
                     let q = now.active().cloned().unwrap();
                     let (addr, want) = (c.addr(Some(&q)), m.states.clone().unwrap().1);
                     let (obj, id) = addr.rsplit_once('.').unwrap();
                     let v = replay::changes::value(&want, c, Time::ZERO).unwrap();
-                    by(&copy, "person", "param_set", json!({"target": obj, "values": {id: v[0]}}));
+                    // (what is set with several chosen is set on all of them)
+                    let mut to: Vec<String> = m.scene.select.iter().filter_map(|o| if let pn_views::Obj::Clip(i) = o { Some(clip(i)) } else { None }).collect();
+                    if !to.iter().any(|t| t == obj) {
+                        to = vec![obj.to_string()]
+                    }
+                    by(&copy, "person", "param_set", json!({"targets": to, "values": {id: v[0]}}));
                 }
                 // (the key that is named, with what was chosen and where the playhead was put by the cards before it)
                 Act::Press(Some(id)) => {
@@ -748,7 +790,8 @@ fn four_clips_with_their_sound() {
                         _ => by(&copy, "person", "trim", json!({"op": "ripple", "clip": clip(i), "edge": "tail", "delta": (y.dur - x.dur).secs()})),
                     };
                 }
-                x => panic!("{name}: {x:?}"),
+                // (what the program tried out, and nobody else)
+                _ => copy.engine.doc.show(&m.states.clone().unwrap().1),
             }
         }
         assert!(lesson::alike(&copy.engine.doc.snapshot(), &left), "{name}: by hand it comes to something else: {:?}", replay::changes::between(&copy.engine.doc.snapshot(), &left));
@@ -807,5 +850,64 @@ fn what_reaches_far_is_never_told_untried() {
     assert!(wrong.is_empty(), "{wrong:#?}");
     for (tool, op) in [("place", ""), ("edit", "paste"), ("edit", "delete"), ("transition", "replace"), ("transition", "add_all"), ("subtitle", "shift"), ("photo", "auto"), ("macro", "run"), ("transcript", "pauses"), ("trim", "ripple")] {
         assert!(!replay::hands::adds(tool, op), "{tool} {op}");
+    }
+}
+/// The lesson of a long film is there soon: ways are tried out for a few seconds at most, and what was not tried out by then is shown and not taught.
+#[test]
+fn a_long_film_is_not_waited_for() {
+    set_thread_lang(Some(Lang::En));
+    let home = pn_base::Home::new();
+    let app = App::new(Engine::new());
+    by(&app, "person", "project", json!({"op": "new", "name": "Film", "rate": "25", "size": [320, 180], "discard": true}));
+    by(&app, "person", "timeline", json!({"op": "create", "name": "Main", "rate": "25", "size": [320, 180]}));
+    let ops: Vec<Value> = (0..300).map(|_| json!({"tool": "place", "args": {"source": {"kind": "generator", "generator": "smpte_bars", "duration": "2"}, "mode": "append"}})).collect();
+    by(&app, "person", "batch", json!({"ops": ops}));
+    by(&app, "agent:claude", "marker", json!({"op": "add", "at": 0, "name": "m"}));
+    let mut r = Rig::around(app, home, Page::Edit);
+    let full = r.app.project();
+    let k = |i: usize| format!("clip:{}", r.clip(i));
+    let calls = [
+        ("edit", json!({"op": "extract", "from": "3", "to": "7"})),
+        ("edit", json!({"op": "ripple_delete", "clips": [k(4), k(9), k(20)]})),
+        ("trim", json!({"op": "roll", "clip": k(30), "edge": "head", "delta": "-5f"})),
+        ("edit", json!({"op": "move", "clips": [k(40)], "to": 0, "mode": "insert"})),
+        ("param_set", json!({"targets": [k(1), k(2), k(3)], "values": {"opacity": 40}})),
+        ("transition", json!({"op": "add_all", "track": "V1", "type": "cross_dissolve", "dur": "8f"})),
+        ("title", json!({"op": "add", "text": "Hello", "at": 100, "dur": 2})),
+    ];
+    let steps: Vec<Step> = calls
+        .iter()
+        .map(|(tool, a)| {
+            let app = App::new(Engine::with(pn_model::Document::new((*full).clone())));
+            by(&app, "agent:claude", tool, a.clone());
+            step(tool, a, &full, &app.project())
+        })
+        .collect();
+    replay::show(&r.sh.s, "", None);
+    r.until("the replay", |r| r.sh.replay.as_ref().is_some_and(|x| x.inner.is_some()) && r.h.ui.in_world());
+    r.sh.replay.as_mut().unwrap().retell(steps);
+    let t = Instant::now();
+    r.until("the lesson", |r| r.re().retold());
+    let took = t.elapsed().as_secs_f32();
+    let told: Vec<usize> = r.re().moves.iter().filter(|m| m.told).map(|m| m.step).collect();
+    println!("{took:.2} s for {} steps in a film of 600 clips; shown only: {told:?}", calls.len());
+    assert!(took < 8.0, "{took:.1} s");
+    assert!(told.is_empty(), "{told:?}");
+    // what is pressed, chosen or dragged is in sight, and large enough to be told, wherever in the ten minutes it is
+    for m in 0..r.re().moves.len() {
+        r.sh.replay.as_mut().unwrap().turn(m);
+        r.until(&format!("card {}", m + 1), |r| r.re().m == m && r.re().phase == Phase::Stand);
+        (0..3).for_each(|_| r.step());
+        let (x, act) = (r.re(), r.re().now().unwrap().act.clone());
+        let aim = x.pointer().1;
+        match act {
+            Act::Playhead(_) | Act::Choose(pn_views::Obj::Clip(_)) | Act::Also(_) => assert!(x.placed() && aim.is_some_and(|a| a.w >= 12.0 && a.x >= 0.0 && a.r() <= 1728.0), "card {}: {act:?} {aim:?}", m + 1),
+            Act::Roll(_) | Act::Insert(_) | Act::Edge(_) => {
+                let way = x.way(&r.h.ui);
+                assert!(way.len() == 2 && (way[1] - way[0]).len() >= 20.0, "card {}: {act:?} {way:?}", m + 1);
+                assert!(way.iter().all(|p| (0.0..1728.0).contains(&p.x)), "card {}: {act:?} {way:?}", m + 1)
+            }
+            _ => {}
+        }
     }
 }

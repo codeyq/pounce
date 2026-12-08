@@ -73,7 +73,14 @@ pub fn open(path: &Path) -> Result<Opened> {
     let zero = index.tracks.iter().filter(|t| t.video).flat_map(|t| t.samples.iter().map(|s| s.1)).min();
     let zero = zero.or(index.tracks.iter().flat_map(|t| t.samples.iter().map(|s| s.1)).min()).unwrap_or(0);
     for (i, s) in index.tracks.into_iter().enumerate() {
-        tracks.push(track(i as u32 + 1, s, zero, &mut at))
+        let mut t = track(i as u32 + 1, s, zero, &mut at);
+        // (which field comes first is what the pictures say)
+        if let (Some(v), Some(x), "mpeg2") = (t.video.as_mut().filter(|v| v.interlaced), t.samples.first(), t.codec.as_str())
+            && let Some(upper) = pn_demux::mpeg2_upper_first(&r.read_some(x.offset, x.size.min(1 << 14) as usize))
+        {
+            v.top_field_first = upper
+        }
+        tracks.push(t)
     }
     let duration = tracks.iter().map(|t| t.start + t.duration).max().unwrap_or_default();
     let mut c = Container { format: file_ext(&path.to_string_lossy()), reader: r, tracks, meta: BTreeMap::new(), duration, blobs: vec![] };

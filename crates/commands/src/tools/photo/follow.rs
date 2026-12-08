@@ -15,6 +15,8 @@ struct Follows {
     name: String,
     /// They stay as they come.
     plain: bool,
+    /// Values of `edit` that each gets, in place of the settings of the photo before it.
+    preset: Option<Value>,
     actor: String,
 }
 static ALL: Mutex<Vec<Follows>> = Mutex::new(vec![]);
@@ -106,6 +108,14 @@ pub(super) fn follow(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let before = ALL.lock().iter().find(|f| f.app == app.session && f.opened == opened && f.folder == folder).cloned();
     let before = before.filter(|_| a.get("album").is_none() && a.get("new_album").is_none());
     let album = named(&app.project(), a)?.map_or(before.as_ref().map_or(0, |b| b.album), |s| s.id);
+    let preset = match a.get("values").map(|v| v.as_object().context("values: those of photo(op=edit), as {\"exposure\": 0.3}")).transpose()? {
+        None => before.as_ref().and_then(|b| b.preset.clone()),
+        Some(o) if o.is_empty() => None,
+        Some(o) => {
+            checked(o)?;
+            Some(Value::Object(o.clone()))
+        }
+    };
     if app.rehearsing(a) {
         return Ok(told(app).into());
     }
@@ -116,7 +126,7 @@ pub(super) fn follow(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     {
         let mut l = ALL.lock();
         l.retain(|f| f.app != app.session || f.opened != opened || f.folder != folder);
-        l.push(Follows { app: app.session, opened, folder: folder.clone(), album, name, plain: a.bool("plain") == Some(true), actor: c.actor.to_string() })
+        l.push(Follows { app: app.session, opened, folder: folder.clone(), album, name, plain: a.bool("plain") == Some(true), preset, actor: c.actor.to_string() })
     }
     app.engine.watched.begin(opened, &folder, 0);
     app.engine.watched.photos(&folder, true);
@@ -186,7 +196,7 @@ fn then(app: &App, folder: &Path, ids: &[Id]) -> Result<()> {
                 instead(app, &c, album, &instead_of)?;
             }
             if develop && !f.plain {
-                self::develop(app, &c, album, ids)?
+                self::develop(app, &c, album, ids, f.preset.as_ref())?
             }
             Ok(album)
         })
@@ -218,7 +228,7 @@ fn then(app: &App, folder: &Path, ids: &[Id]) -> Result<()> {
     }
     r.map(drop)
 }
-fn develop(app: &App, c: &Ctx, album: Id, ids: &[Id]) -> Result<()> {
+fn develop(app: &App, c: &Ctx, album: Id, ids: &[Id], preset: Option<&Value>) -> Result<()> {
     let p = app.project();
     let s = p.seq(album).cloned().context("there is no album")?;
     let all = of_album(&p, &s);
@@ -231,10 +241,21 @@ fn develop(app: &App, c: &Ctx, album: Id, ids: &[Id]) -> Result<()> {
     if !raw.is_empty() {
         app.call(c, "photo", json!({"op": "auto", "album": format!("timeline:{}", s.id), "ids": raw}))?;
     }
-    for i in new.into_iter().filter(|i| *i > 0) {
-        let (before, now) = (&all[i - 1], &all[i]);
-        let of = |c: &Clip| p.media.get(&c.media).cloned().context("media");
-        let op = if sets::of_one(&*of(before)?, &*of(now)?)? { json!({"op": "join", "ids": [cid(now.id)], "to": cid(before.id)}) } else { json!({"op": "paste", "ids": [cid(now.id)], "from": cid(before.id)}) };
+    let of = |c: &Clip| p.media.get(&c.media).cloned().context("media");
+    for i in new {
+        let now = &all[i];
+        let before = if i > 0 { Some(&all[i - 1]) } else { None };
+        let one = match before {
+            Some(b) => sets::of_one(&*of(b)?, &*of(now)?)?,
+            None => false,
+        };
+        let op = match (before, preset) {
+            // (of one group: one edit, which has the preset already)
+            (Some(b), _) if one => json!({"op": "join", "ids": [cid(now.id)], "to": cid(b.id)}),
+            (_, Some(v)) => json!({"op": "edit", "ids": [cid(now.id)], "values": v, "alone": true}),
+            (Some(b), None) => json!({"op": "paste", "ids": [cid(now.id)], "from": cid(b.id)}),
+            (None, None) => continue,
+        };
         app.call(c, "photo", op)?;
     }
     Ok(())

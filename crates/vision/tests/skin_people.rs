@@ -116,3 +116,54 @@ fn hair_beside_somebody_elses_face_is_no_skin() {
     bad.extend(wrong("beside hair", &p, &of(&p, Subject::Hair), &at));
     assert!(bad.is_empty(), "{bad:?}");
 }
+/// Hair that is wanted, and what is none; and of skin the other way round: none of that hair.
+fn hair_and_skin(name: &str, hair: &[(&str, [f32; 2])], none: &[(&str, [f32; 2])]) -> Vec<String> {
+    let p = photo(name);
+    let at: Vec<(&str, [f32; 2], bool)> = hair.iter().map(|(n, q)| (*n, *q, true)).chain(none.iter().map(|(n, q)| (*n, *q, false))).collect();
+    let mut bad = wrong(&format!("{name} hair"), &p, &of(&p, Subject::Hair), &at);
+    let at: Vec<(&str, [f32; 2], bool)> = hair.iter().map(|(n, q)| (*n, *q, false)).chain(none.iter().filter(|x| x.0 == "cheek").map(|(n, q)| (*n, *q, true))).collect();
+    for s in [Subject::Skin, Subject::FaceSkin] {
+        bad.extend(wrong(&format!("{name} {s:?}"), &p, &of(&p, s), &at))
+    }
+    bad
+}
+/// Light hair to the shoulders, on both sides and before the ears: all of it is hair and none of it skin, and the collar and the black shirt beside it are neither.
+#[test]
+fn long_hair_is_hair_down_to_its_end() {
+    let hair = [("crown", [0.48, 0.12]), ("left, as high as the ear", [0.272, 0.442]), ("left, below the jaw", [0.247, 0.713]), ("right, as high as the ear", [0.713, 0.476]), ("right, below the jaw", [0.747, 0.696])];
+    let none = [("cheek", [0.43, 0.51]), ("neck", [0.54, 0.75]), ("shirt", [0.622, 0.815]), ("collar", [0.413, 0.747]), ("shoulder", [0.147, 0.866]), ("flag", [0.10, 0.35])];
+    let bad = hair_and_skin("long.jpg", &hair, &none);
+    assert!(bad.is_empty(), "{bad:?}");
+}
+/// Dark curls, half of them in the shade.
+#[test]
+fn curls_in_the_shade_are_hair() {
+    let hair = [("crown", [0.543, 0.10]), ("left, as high as the ear", [0.33, 0.49]), ("left, below the jaw", [0.327, 0.82]), ("right", [0.755, 0.33])];
+    let none = [("cheek", [0.58, 0.55]), ("suit", [0.60, 0.95]), ("wall", [0.92, 0.5])];
+    let bad = hair_and_skin("curls.jpg", &hair, &none);
+    assert!(bad.is_empty(), "{bad:?}");
+}
+/// Hair that is tied hangs behind the neck, with nothing of it between there and the head; ears and neck are none.
+#[test]
+fn hair_behind_a_neck_is_hair() {
+    let hair = [("crown", [0.48, 0.15]), ("behind the neck", [0.631, 0.627])];
+    let none = [("cheek", [0.40, 0.52]), ("neck", [0.469, 0.70]), ("ear", [0.666, 0.46]), ("collar", [0.62, 0.82]), ("wall", [0.85, 0.3])];
+    let bad = hair_and_skin("tail.jpg", &hair, &none);
+    assert!(bad.is_empty(), "{bad:?}");
+}
+/// Her hair shines on top as her skin does, and hangs before the sleeve of who stands behind her: it is hair, and his sleeve is not.
+#[test]
+fn hair_that_shines_is_hair_and_a_sleeve_behind_it_is_not() {
+    let hair = [("crown", [0.493, 0.602]), ("before his sleeve", [0.383, 0.735]), ("left, below the jaw", [0.429, 0.877]), ("right, below the jaw", [0.636, 0.848]), ("his hair", [0.143, 0.21])];
+    let none = [("cheek", [0.471, 0.746]), ("neck", [0.529, 0.89]), ("shoulder", [0.686, 0.94]), ("his sleeve", [0.307, 0.819]), ("wall", [0.857, 0.731])];
+    let bad = hair_and_skin("over.jpg", &hair, &none);
+    assert!(bad.is_empty(), "{bad:?}");
+}
+/// Her hair has nearly the colour of her skin and lies as smoothly: it is hair all the same, before the ears and down to the suit.
+#[test]
+fn hair_of_the_colour_of_skin_is_hair() {
+    let hair = [("crown", [0.545, 0.12]), ("left, as high as the ear", [0.348, 0.429]), ("left, below the jaw", [0.26, 0.74]), ("right, as high as the ear", [0.70, 0.429]), ("right, below the jaw", [0.78, 0.72])];
+    let none = [("cheek", [0.473, 0.471]), ("collar", [0.521, 0.83]), ("suit", [0.938, 0.943]), ("wall", [0.128, 0.286])];
+    let bad = hair_and_skin("pale.jpg", &hair, &none);
+    assert!(bad.is_empty(), "{bad:?}");
+}

@@ -49,6 +49,9 @@ pub const STRINGS: &[Entry] = &[
     ("data.auto", "Automatic", "自动"),
     ("data.auto_is", "Automatic ({what})", "自动（{what}）"),
     ("data.unknown", "The text encoding of this table is not known: choose it", "无法识别此表格的文字编码，请选择"),
+    ("data.ask", "Fill titles from “{name}”?", "用“{name}”填充标题吗？"),
+    ("data.ask_why", "The project names this table, which does not lie with it and was not chosen on this Mac. Its words come into the project.", "项目指定了这个表格，但它不在项目的文件夹中，也不是在本机选择的。其中的文字会写入项目。"),
+    ("data.ask_yes", "Fill titles", "填充标题"),
     ("data.none", "No title here is filled from a table or from clips", "此处没有由表格或片段填充的标题"),
     ("data.no_clips", "Choose clips of footage first", "先选择素材片段"),
     ("data.updated", "{n} titles changed, {same} are as they were", "{n} 个标题已更新，{same} 个不变"),
@@ -173,7 +176,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str) {
             if !v.is_empty() {
                 a["clips"] = json!(addrs(&v))
             }
-            fill(s, ui, a)
+            update(s, ui, a)
         }
         _ => {
             let v: Vec<pn_base::Id> = s.target_clips().into_iter().filter(|c| c.data.is_some()).map(|c| c.id).collect();
@@ -185,6 +188,36 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str) {
         }
     }
 }
+/// Titles are filled again from what they were filled from. A table that only the film names is asked about first, by its place.
+pub fn update(s: &mut Session, ui: &mut Ui, a: Value) {
+    let Some(q) = s.seq().cloned() else { return };
+    let named: Option<Vec<pn_base::Id>> = a["clips"].as_array().map(|l| l.iter().filter_map(|x| x.as_str()?.strip_prefix("clip:")?.parse().ok()).collect());
+    let Some(f) = pn_commands::tools::strange_tables(&s.f.p, &q, named.as_deref()).into_iter().next() else { return fill(s, ui, a) };
+    let of = |c: &pn_model::ClipRef| c.data.as_ref().is_some_and(|d| d.path == f) && named.as_ref().is_none_or(|v| v.contains(&c.id));
+    let all: Vec<pn_base::Id> = q.video.iter().flat_map(|t| &t.clips).filter(|c| of(c)).map(|c| c.id).collect();
+    let (shown, here) = (pn_base::plain::shown(&pn_base::with_tilde(&f)), s.app.here());
+    s.win.ask.push_back(crate::win::Ask {
+        key: "table",
+        secret: String::new(),
+        title: trf("data.ask", &[("name", pn_base::file_name(&shown))]),
+        body: format!("{}\n{shown}", tr("data.ask_why").text),
+        safe: tr("ui.cancel").text.into(),
+        proceed: tr("data.ask_yes").text.into(),
+        then: Box::new(move |s, ui| {
+            if !s.meant(ui, &here) {
+                return;
+            }
+            // (said so, it is chosen on this Mac: the next one, and then all)
+            let one = json!({"op": "data_update", "clips": addrs(&all), "path": f, "label": a["label"]});
+            if s.run(ui, "title", one).is_some() {
+                update(s, ui, a)
+            }
+        }),
+        otherwise: None,
+        cancel: None,
+    });
+    ui.relayout()
+}
 /// Titles are filled again, and what came of it is said.
 fn fill(s: &mut Session, ui: &mut Ui, a: Value) {
     let Some(o) = s.run(ui, "title", a) else { return };
@@ -193,7 +226,7 @@ fn fill(s: &mut Session, ui: &mut Ui, a: Value) {
     s.say(ui, &text);
     if let Some(l) = o.json["left"].as_array().filter(|l| !l.is_empty()) {
         let w = l[0]["why"].as_str().unwrap_or("");
-        let w = crate::said::error(w).unwrap_or_else(|| w.into());
+        let w = crate::said::told(w);
         s.toast(ui, Toast::new(ToastKind::Warn, trf("data.left", &[("n", &l.len().to_string()), ("why", &w)])))
     }
 }

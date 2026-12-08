@@ -100,6 +100,10 @@ impl serde_json::ser::Formatter for Short {
         self.0.write_f64(w, x.into())
     }
 }
+/// A project as the values of its file in the folder `base`: with what lies below that named from there as well.
+pub(crate) fn value_at(p: &Project, base: Option<&Path>) -> Result<serde_json::Value> {
+    tree(p, p, base)
+}
 /// A project as values. `p`: what it is a part of.
 fn tree(part: &Project, p: &Project, base: Option<&Path>) -> Result<serde_json::Value> {
     let mut v = value_in(part, p)?;

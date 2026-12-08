@@ -538,6 +538,10 @@ impl Input {
     pub fn any_down(&self) -> bool {
         self.down != [false; 3]
     }
+    /// Where the pointer is, in the window that it is in, whichever is being built.
+    pub fn pointer_at(&self) -> Vec2 {
+        self.pointer.0
+    }
     /// The key event of this pass, if nobody consumed it yet.
     pub fn peek_key(&self) -> Option<KeyEvent> {
         self.key

@@ -17,7 +17,7 @@ mod book;
 pub mod colour;
 pub mod host;
 mod instance;
-mod link;
+pub(crate) mod link;
 pub mod props;
 pub mod wire;
 

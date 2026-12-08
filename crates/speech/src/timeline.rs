@@ -222,6 +222,11 @@ pub fn runs(w: &[Said], chosen: &[usize]) -> Vec<Range<usize>> {
     }
     out
 }
+/// How many ends of what is chosen lie between two words of which nobody knows where they part (`Word::estimated`): a cut there may go through one of them.
+pub fn guessed(w: &[Said], chosen: &[usize]) -> usize {
+    let between = |i: usize| i > 0 && w.get(i).is_some_and(|b| { let a = &w[i - 1]; a.estimated && b.estimated && a.clip == b.clip && a.media == b.media && a.end >= b.start });
+    runs(w, chosen).iter().flat_map(|r| [r.start, r.end]).filter(|i| between(*i)).count()
+}
 /// Tracks on which the time of a word is taken out: its own and those of linked clips that are there at the time.
 pub fn tracks_of(s: &Sequence, clip: Id) -> Vec<Id> {
     let Some((t, _, c)) = s.find(clip) else { return vec![] };

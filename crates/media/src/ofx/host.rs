@@ -1799,11 +1799,20 @@ fn take_stdin() -> Result<OwnedFd> {
     ensure!(unsafe { libc::dup2(none.as_raw_fd(), 0) } == 0, "standard input cannot be taken");
     Ok(own)
 }
-/// Serves until the other side is gone.
-pub fn run() -> Result<()> {
-    let mut s = UnixStream::from(take_stdin()?);
+/// The socket to the Pounce that started this helper, which ends with it.
+pub(crate) fn socket() -> Result<UnixStream> {
+    let s = UnixStream::from(take_stdin()?);
     s.set_read_timeout(None).context("this program is started by Pounce, not by hand")?;
     end_with_parent(&s)?;
+    Ok(s)
+}
+/// Serves until the other side is gone.
+pub fn run() -> Result<()> {
+    // (the same program hosts plug-ins of video cards)
+    if let Some(r) = crate::allowed::hosted() {
+        return r;
+    }
+    let mut s = socket()?;
     host();
     let mut served = Served { bundle: None, live: None };
     loop {

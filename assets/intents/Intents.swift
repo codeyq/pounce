@@ -60,3 +60,8 @@ struct RunRecipe: AppIntent {
     @Parameter(title: "Identifier") var id: String
     func perform() async throws -> some IntentResult & OpensIntent { .result(opensIntent: link("run_recipe", [("id", id)])) }
 }
+struct RunScript: AppIntent {
+    static let title: LocalizedStringResource = "Run script"
+    @Parameter(title: "Name") var name: String
+    func perform() async throws -> some IntentResult & OpensIntent { .result(opensIntent: link("run_script", [("name", name)])) }
+}

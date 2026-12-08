@@ -5,6 +5,7 @@ pub mod audit;
 pub mod steps;
 pub mod strip;
 pub mod tiles;
+pub mod cloud;
 pub mod sharing;
 pub mod together;
 pub mod undo;
@@ -26,10 +27,12 @@ mod diff_comp;
 pub mod difference;
 pub mod empties;
 pub mod by_network;
+pub mod calibration;
 pub mod chat;
 mod cost;
 pub mod control;
 pub mod doors;
+pub mod doubt;
 pub mod errors;
 pub mod events;
 pub mod examples;
@@ -56,6 +59,7 @@ pub mod partial;
 mod peaks;
 mod responses;
 mod reasons;
+pub mod providers;
 pub mod review_service;
 pub mod refused;
 mod rehearse;
@@ -132,6 +136,8 @@ pub struct App {
     pub activity: activity::Activity,
     /// Others who edit the same project.
     pub together: together::Together,
+    /// A film that is shared goes along with the others by itself.
+    pub along: sharing::Along,
     /// What happened, for those who follow it.
     pub events: Arc<events::Events>,
     /// `keyframe op=auto`.
@@ -160,6 +166,10 @@ pub struct App {
     pub(crate) may_open: std::sync::atomic::AtomicBool,
     /// What is open to devices, ports and scripts.
     pub doors: doors::Doors,
+    /// What macOS lets Pounce use (`permit`).
+    pub mac: RwLock<Arc<dyn permit::Mac>>,
+    /// Recordings whose language was found out in this session (`language=auto`): the language of their transcript.
+    pub heard_as: tools::HeardAs,
     pub updates: Arc<updates::Updates>,
     /// Control surfaces.
     pub control: control::Surfaces,
@@ -200,6 +210,8 @@ pub struct App {
     pub(crate) hears: Arc<Mutex<tools::openfx::Waiting>>,
     /// What the person asks of the replay of a run (`replay`).
     pub replay: replay::Wishes,
+    /// The display that is being calibrated.
+    pub calibration: calibration::Calibrations,
 }
 thread_local! {
     static BATCH: RefCell<Option<Project>> = const { RefCell::new(None) };
@@ -319,6 +331,7 @@ impl ToolDef {
 impl App {
     pub fn new(engine: Arc<Engine>) -> Arc<App> {
         diagnostics::declare();
+        pn_model::by_ai::files_are_known_by(makers::of_picture);
         tools::templates::at_start(&engine.doc);
         sharing::guard(&engine.doc);
         let hears = Arc::default();
@@ -331,6 +344,7 @@ impl App {
         let app = Arc::new(App {
             session: SESSIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             together: together::Together::of(&engine.doc),
+            along: Default::default(),
             events: events::Events::of(&engine),
             engine,
             ui: RwLock::new(None),
@@ -352,6 +366,8 @@ impl App {
             may_connect: Default::default(),
             may_open: Default::default(),
             doors: Default::default(),
+            mac: RwLock::new(Arc::new(permit::ThisMac)),
+            heard_as: Default::default(),
             updates: Default::default(),
             control: Default::default(),
             hooks: Default::default(),
@@ -373,6 +389,7 @@ impl App {
             nests: Mutex::default(),
             hears,
             replay: Default::default(),
+            calibration: Default::default(),
         });
         let _ = app.me.set(Arc::downgrade(&app));
         // (a copy to look at follows nothing that goes on outside of it)
@@ -380,6 +397,7 @@ impl App {
             return app;
         }
         app.hook_up();
+        app.panels_follow();
         // versions that come into the renders of a shot folder are placed by themselves (comp-io)
         let w = Arc::downgrade(&app);
         app.engine.watched.on_came(Arc::new(move |f: &std::path::Path| {
@@ -426,6 +444,26 @@ impl App {
     /// One undoable edit honoring dry_run / expect_rev / label and batches. Returns (result, info json with rev + diff).
     pub fn mutate<R>(&self, a: &Args, label: &str, f: impl FnOnce(&mut Project) -> Result<R>) -> Result<(R, Value)> {
         self.mutate_key(a, label, "", f)
+    }
+    /// Jobs come into the render queue by `f`, which is no edit of what is made: no step, so that undo takes back the last edit and the jobs stay (`Document::queue_in`).
+    /// Rehearsed, or among the calls of a batch, it is as `mutate`.
+    pub fn enqueue<R>(&self, a: &Args, label: &str, f: impl FnOnce(&mut Project) -> Result<R>) -> Result<(R, Value)> {
+        if a.bool("dry_run") == Some(true) || BATCH.with(|b| b.borrow().is_some()) {
+            return self.mutate(a, label, f);
+        }
+        let mut info = json!({});
+        let queued = self.engine.doc.queue_in(bound::opened(), expected(a), |p| {
+            let before = p.clone();
+            let r = f(p)?;
+            pn_model::queue::settle(p);
+            check(&before, p)?;
+            self.together.respected(&before, p, false)?;
+            info["diff"] = diff::project(&before, p);
+            Ok(r)
+        });
+        let (r, rev) = queued.map_err(bound::told)?;
+        info["rev"] = json!(rev);
+        Ok((r, info))
     }
     pub fn mutate_key<R>(&self, a: &Args, label: &str, key: &str, f: impl FnOnce(&mut Project) -> Result<R>) -> Result<(R, Value)> {
         let since = std::time::Instant::now();
@@ -830,6 +868,9 @@ impl App {
             format!("unknown tool '{tool}'. Did you mean {}? Use schema_get(kind=tools) for the full list.", near.join(", "))
         })?;
         let args = if args.is_null() { json!({}) } else { args };
+        // (what this version holds back is refused by its name, and nothing that is said of anything else tells of it)
+        doors::in_this_version(t.name, &args)?;
+        let t = tools::there().find(|x| x.name == t.name).unwrap_or(t);
         let asks = ctx.actor.starts_with("agent:") || ctx.actor == "cli";
         let mut a = match validate(t, args.clone(), ctx.actor) {
             Ok(v) => Args::new(v)?,
@@ -945,13 +986,17 @@ impl App {
                 // (what it makes of files of the library that it names is also of the agents who made them: `makers`)
                 // (and what is kept in the library is also of those who made what it is made of)
                 if !t.read_only {
-                    makers::named_in(a.raw());
+                    makers::named_in(t.name, a.raw());
                     makers::kept_of(self, t.name, a.raw())
+                }
+                // (what macOS keeps from Pounce is asked for)
+                if !dry {
+                    permit::files(self, &own, files::reached(t.name, a.op(), a.raw()))?
                 }
                 (t.run)(self, &own, &a)
             }))))));
             if let (Some(was), Ok(_), Some(now)) = (&was, &r, was.is_some().then(|| self.replacing()).flatten()) {
-                tools::render_written(self, ctx, was.as_deref(), &now)
+                tools::render_written(self, ctx, (t.name, &a), was.as_deref(), &now)
             }
             if let Some(k) = &task {
                 k.finish(r.as_ref().map(drop).map_err(|e| format!("{e:#}")))
@@ -973,7 +1018,32 @@ impl App {
         // who types on the command line is asked nothing: what a call replaces or takes is said when it is done (not of what was made by the same session)
         let own = |n: &rights::Need| n.0 == rights::Right::Replace && matches!(&n.1.what, rights::What::File(f) if files::made_here(self, f));
         let taken = if outer && ctx.actor == "cli" && !t.read_only && !dry { rights::needed(self, t.name, a.raw()).into_iter().filter(|n| n.0 != rights::Right::Place && !n.1.is_name() && !own(n)).collect() } else { vec![] };
+        let had = (outer && !t.read_only && !dry && !(t.name == "media_relink" && ctx.actor == "person")).then(|| (self.project(), std::time::SystemTime::now()));
         let mut out = if outer && ctx.actor.starts_with("agent:") { self.activity.run(self, ctx, t, &a, run) } else { rights::granting(&needs.0, run) }.map_err(|e| say_unlock(e, t, a.op()))?;
+        // (that a film has something read again does not say that it is the file that it was made with: `carry::here`)
+        if let Some((had, began)) = had {
+            let now = self.project();
+            pn_engine::carry::here::taught(&had, &now);
+            if !Arc::ptr_eq(&had, &now) {
+                let files: Vec<_> = files::mentioned(t.name, a.raw()).iter().map(|f| abs_path(f)).filter(|f| f.exists()).collect();
+                // (a still is the one thing that a call makes and a film knows by its place; nothing is looked through for any other)
+                if !files.is_empty() || t.name == "still" {
+                    pn_engine::carry::here::called(&had, &now, &files, began)
+                }
+                match t.name {
+                    "media_proxy" | "media_set" | "param_set" => pn_engine::carry::here::proxies(&had, &now, &files),
+                    "media_import" => pn_engine::carry::here::imported(&had, &now, &files),
+                    // (what lies outside of the folder of a timeline of another program, that only names it)
+                    "interchange" if a.op() == "import" => {
+                        let far = pn_engine::carry::here::by_document(&had, &now, &files);
+                        if let (false, Some(o)) = (far.is_empty(), out.json.as_object_mut()) {
+                            o.insert("stay".into(), json!({"files": far.len(), "first": far.iter().take(5).collect::<Vec<_>>(), "note": "they lie outside of the folder of the document, which only names them: they are in the timeline, and stay on this Mac when the project is archived or packed until the person at it lets them go along (in the window: File > Files That Stay Behind)"}));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         self.activity.done(self, ctx.actor, (t.name, a.raw()), needs, &mut out.json);
         // (what is typed on the command line is asked about by nobody: what it replaced or took is said)
         rights::tell(self, ctx.actor, (t.name, a.raw()), &taken, rights::TYPED, &mut out.json);
@@ -1195,7 +1265,7 @@ pub(crate) fn reach(tool: &str, a: &Args) -> (bool, bool) {
         | ("title", "template_save" | "template_import")
         | ("render", "start" | "cancel" | "pause" | "resume") => (false, false),
         // a profile of a lens is kept for every project; what it would be is told
-        ("lens", "save") | ("model", "install" | "remove") => (true, false),
+        ("lens", "save") | ("model", "install" | "remove" | "provider_add" | "provider_allow" | "provider_key" | "provider_remove" | "generate") => (true, false),
         ("model", "write") => (false, false),
         ("sizing", "save" | "preset_remove") => (false, false),
         // the queue is the project's; what renders is stopped when it is meant
@@ -1295,7 +1365,8 @@ fn validate(t: &ToolDef, mut v: Value, actor: &str) -> Result<Value> {
     }
     rename(t, &mut v);
     let mut own = None;
-    let s = schemas.get(t.name).unwrap_or_else(|| own.insert(t.input_schema()));
+    // (one that tells of less than there is, as long as that is held back, has a schema of its own)
+    let s = schemas.get(t.name).filter(|_| find(t.name).is_none_or(|x| std::ptr::eq(x, t))).unwrap_or_else(|| own.insert(t.input_schema()));
     let mut bad = check::coerce(s, &mut v);
     bad.extend(check::inside(t.name, &mut v));
     ensure!(bad.is_empty(), "{}: {}", t.name, bad.join("; "));

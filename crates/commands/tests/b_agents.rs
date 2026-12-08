@@ -178,10 +178,12 @@ fn what_is_accepted_is_serialisable() {
             }
             run(&alone, actor, tool, a.clone()).unwrap_or_else(|e| panic!("{seed}: {rev} {actor} {tool} {a} was accepted: {e:#}"));
             if let Some(p) = states.get(rev) {
-                assert!(*alone.project() == **p, "{seed}: after revision {rev}, {actor} {tool} {a}");
+                let differs = || apart(&serde_json::to_value(&*alone.project()).unwrap(), &serde_json::to_value(&**p).unwrap(), "");
+                assert!(*alone.project() == **p, "{seed}: after revision {rev}, {actor} {tool} {a}: one after the other | at once {}", differs());
             }
         }
-        assert!(*alone.project() == *app.project(), "{seed}: the end");
+        let differs = || apart(&serde_json::to_value(&*alone.project()).unwrap(), &serde_json::to_value(&*app.project()).unwrap(), "");
+        assert!(*alone.project() == *app.project(), "{seed}: the end: one after the other | at once {}", differs());
         assert_eq!(validate::validate(&app.project()), Vec::<String>::new());
         // and all of it is undone
         while app.engine.doc.position().0 > 0 && app.engine.doc.history().len() > 1 && *app.project() != first && app.engine.doc.undo() {}
@@ -189,6 +191,34 @@ fn what_is_accepted_is_serialisable() {
     }
     let (a, r) = (accepted.into_inner(), refused.into_inner());
     assert!(a > 500 && r > 20, "{a} accepted, {r} refused");
+}
+/// While a batch is made somebody adds something and takes it away again: the film is the same, and a number was given. The batch, or the undo, is made on that state: nothing
+/// is called by the number of what is gone.
+#[test]
+fn a_number_is_given_once() {
+    let (app, clips) = film();
+    let once = std::sync::atomic::AtomicBool::new(false);
+    let gone = parking_lot::Mutex::new(String::new());
+    let blur = |clip: &String| json!({"op": "add", "target": clip, "type": "gaussian_blur"});
+    let progress = |_: f64, _: &str| {
+        if !once.swap(true, Relaxed) {
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    // (by the person: what an agent does is noted on the clip, and the film is not the same then)
+                    let fx = run(&app, "person", "fx", blur(&clips[0])).unwrap()["fx"][0].as_str().unwrap().to_string();
+                    run(&app, "person", "fx", json!({"op": "remove", "fxs": [fx]})).unwrap();
+                    *gone.lock() = fx;
+                });
+            })
+        }
+    };
+    let (rev, before) = (app.engine.doc.revision(), app.project());
+    let ctx = Ctx { actor: "agent:a", progress: &progress, ..Ctx::none() };
+    let o = app.call(&ctx, "batch", json!({"ops": [{"tool": "fx", "args": blur(&clips[10])}], "expect_rev": rev, "rebase": true})).unwrap().json;
+    let p = app.project();
+    let is = p.active().unwrap().video.iter().flat_map(|t| &t.clips).flat_map(|c| &c.fx).map(|f| format!("fx:{}", f.id)).collect::<Vec<_>>();
+    assert_eq!(*gone.lock(), format!("fx:{}", before.next_id), "it came while the batch was made");
+    assert_eq!((is, p.next_id), (vec![format!("fx:{}", before.next_id + 1)], before.next_id + 2), "{o}");
 }
 // ------------------------------------------------------------------ mcp-undo-scope
 /// What one value of a step is of: steps on different ones are independent.

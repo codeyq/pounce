@@ -136,7 +136,7 @@ pub(crate) fn size_ok(w: u32, h: u32) -> bool {
     SIZE.contains(&w) && SIZE.contains(&h) && w.is_multiple_of(2) && h.is_multiple_of(2)
 }
 /// What is refused before anything is built from it: the memory that a file takes is bounded by these.
-pub(crate) fn check_size(text: &str) -> Result<()> {
+pub fn check_size(text: &str) -> Result<()> {
     if !on("file.size") {
         return Ok(());
     }

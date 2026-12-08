@@ -1,9 +1,10 @@
 //! A right press on any control opens a menu, and nothing else (ui-input, G-24): that of the object, of the parameter, or of the control itself, with its
 //! command, and the reason where it cannot be used.
+mod stops;
 use pn_commands::{App, Ctx};
 use pn_engine::Engine;
 use pn_ui::prelude::*;
-use pn_views::{Obj, PAGES, Page, Shell};
+use pn_views::{Obj, Page, Shell};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -61,6 +62,11 @@ impl Rig {
         h.run(script, &mut |ui: &mut Ui| sh.ui(ui)).unwrap_or_else(|e| panic!("{script}: {e:#}"));
     }
     fn page(&mut self, p: Page) {
+        self.stop(p, false)
+    }
+    /// A page, of the film or with an album of photos.
+    fn stop(&mut self, p: Page, album: bool) {
+        stops::open(&self.sh, &self._home, album);
         self.h.ui.run(&format!("page.{}", p.id()));
         self.settle();
     }
@@ -83,20 +89,8 @@ impl Rig {
         }
         self.settle();
     }
-    /// What is worked on, one after the other, by what it is called.
     fn subjects(&self) -> Vec<(&'static str, Option<Obj>)> {
-        let q = self.sh.s.seq().unwrap();
-        vec![
-            ("nothing", None),
-            ("a clip", Some(Obj::Clip(q.video[0].clips[0].id))),
-            ("a title", q.video.last().unwrap().clips.first().map(|c| Obj::Clip(c.id))),
-            ("a track", Some(Obj::Track(q.video[0].id))),
-            ("a sound track", Some(Obj::Track(q.audio[0].id))),
-            ("a marker", q.markers.first().map(|m| Obj::Marker(m.id))),
-            ("the timeline", Some(Obj::Timeline(q.id))),
-            ("the project", Some(Obj::Project)),
-            ("the application", Some(Obj::App)),
-        ]
+        stops::subjects(&self.sh)
     }
     fn press(&mut self, at: Vec2, b: MouseButton) {
         self.run(&format!("mouse {} {}", at.x, at.y));
@@ -135,8 +129,8 @@ fn every_control_has_a_menu() {
     let mut r = Rig::new(Lang::En);
     let mut tried: BTreeMap<String, (bool, String)> = BTreeMap::new();
     let (mut none, mut changed) = (vec![], vec![]);
-    for page in PAGES {
-        r.page(page);
+    for (page, album) in stops::stops() {
+        r.stop(page, album);
         let subjects: Vec<_> = r.subjects().into_iter().filter(|x| page == Page::Edit || x.0 == "a clip" || page == Page::Audio && x.0 == "a sound track").collect();
         for (what, o) in subjects {
             r.choose(&o);
@@ -145,7 +139,7 @@ fn every_control_has_a_menu() {
             loop {
                 // (each kind of control once: what differs in a number alone is the same control of another thing)
                 let next = r.h.tree().nodes.iter().find_map(|n| {
-                    let kind: String = format!("{page:?} {}", n.path.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect::<String>());
+                    let kind: String = format!("{} {}", stops::name(page, album), n.path.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect::<String>());
                     let v = n.visible;
                     (acts(n.role) && v.w > 4.0 && v.h > 4.0 && v.x >= 0.0 && v.r() <= W && !seen.contains(&kind)).then(|| (kind, n.clone()))
                 });

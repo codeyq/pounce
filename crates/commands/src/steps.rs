@@ -1,9 +1,11 @@
 //! The undo history on disk (G-62, 7.6): it outlives the session and a crash. One file per project; every line is a step, stored as what it
-//! changed, so a file of 500 steps is hardly larger than the project.
+//! changed, so a file of 500 steps is hardly larger than the project. A line with a job (`came`) is none: the job came into the queue by no step
+//! (`Document::queue_in`), and every step that stands before it has it from there on.
 use crate::*;
 use pn_model::Project;
 use pn_model::doc::Step;
 pub(crate) use pn_model::named::{apply, diff};
+use pn_model::queue::Came;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -66,6 +68,8 @@ pub struct Steps {
     /// The state after the last of them.
     last: Value,
     lines: usize,
+    /// How many of the jobs that came by no step are in the file (`Document::came`).
+    came: usize,
     /// Of projects that are open beside this one.
     beside: std::collections::HashMap<u64, Steps>,
 }
@@ -90,6 +94,7 @@ impl Steps {
             // saved for the first time: what was kept came along
             self.file = file.clone();
         }
+        let came = doc.came();
         // the newest ones: of a long session there are more in memory than are kept across sessions
         let (items, skip) = newest(doc);
         let first = items.first().map(key).unwrap_or_default();
@@ -99,13 +104,21 @@ impl Steps {
         };
         let same = self.serials[at..].iter().zip(&items).take_while(|(a, b)| **a == key(b)).count();
         let mut out = String::new();
-        if at + same < self.serials.len() {
+        let new = came.get(self.came..).unwrap_or_default();
+        for c in new {
+            out += &format!("{}\n", json!({"came": c}));
+        }
+        (self.came, self.lines) = (came.len(), self.lines + new.len());
+        let cut = at + same < self.serials.len();
+        if cut {
             // steps that were undone and then replaced, or that went on
             out += &format!("{}\n", json!({"cut": at + same}));
             self.serials.truncate(at + same);
+            self.lines += 1;
+        }
+        if cut || !new.is_empty() {
             let Some(p) = doc.state(skip + same.saturating_sub(1)) else { return self.rewrite(doc, file) };
             self.last = value_of(&p)?;
-            self.lines += 1;
         }
         for (i, e) in items.iter().enumerate().skip(same) {
             let Some(p) = doc.state(skip + i) else { return self.rewrite(doc, file) };
@@ -160,7 +173,7 @@ impl Steps {
         r
     }
     fn rewrite_once(&mut self, doc: &pn_model::Document, file: &Path) -> Result<()> {
-        *self = Steps { file: file.into(), opened: doc.opened(), beside: std::mem::take(&mut self.beside), ..Default::default() };
+        *self = Steps { file: file.into(), opened: doc.opened(), came: doc.came().len(), beside: std::mem::take(&mut self.beside), ..Default::default() };
         let (items, skip) = newest(doc);
         let mut out = String::new();
         for (i, e) in items.iter().enumerate() {
@@ -188,18 +201,30 @@ impl Steps {
     pub fn bring_back(&mut self, doc: &pn_model::Document) -> Result<usize> {
         *self = Steps { opened: doc.opened(), beside: std::mem::take(&mut self.beside), ..Default::default() };
         let Some(first) = doc.history().first().map(|i| i.serial) else { return Ok(0) };
-        let p = doc.state(0).context("the history changed")?;
+        let p = doc.begun().context("the history changed")?;
         let path = file_of(&p);
         let Ok(text) = std::fs::read_to_string(&path) else { return Ok(0) };
         let mut lines: Vec<Value> = vec![];
+        // jobs that came by no step, and how many there were when a line was written
+        let (mut came, mut had): (Vec<Came>, Vec<usize>) = (vec![], vec![]);
         let mut count = 0;
         for l in text.lines() {
             // a line that was being written when the process died ends the file
-            let Ok(v) = serde_json::from_str::<Value>(l) else { break };
+            let Ok(mut v) = serde_json::from_str::<Value>(l) else { break };
             count += 1;
             match v["cut"].as_u64() {
-                Some(n) => lines.truncate(n as usize),
-                None => lines.push(v),
+                Some(n) => {
+                    lines.truncate(n as usize);
+                    had.truncate(n as usize)
+                }
+                None if v.get("came").is_some() => match serde_json::from_value(v["came"].take()) {
+                    Ok(c) => came.push(c),
+                    Err(_) => break,
+                },
+                None => {
+                    lines.push(v);
+                    had.push(came.len())
+                }
             }
         }
         let here = value_of(&p)?;
@@ -218,6 +243,9 @@ impl Steps {
         let (mut past, mut next): (Vec<Step>, Vec<Step>) = (vec![], vec![]);
         for i in 0..lines.len() {
             let mut d = lines[i]["d"].take();
+            if i > 0 {
+                with_jobs(&mut state, &came[had[i - 1]..had[i]])?
+            }
             if i == 0 {
                 state = lines[0]["full"].take();
             } else if apply(&mut state, &mut d).is_err() {
@@ -231,6 +259,7 @@ impl Steps {
                 return Ok(0);
             }
             let mut q = project_of(&state)?;
+            came[had[i]..].iter().for_each(|c| _ = c.put(&mut q));
             q.path = p.path.clone();
             // what did not change is shared, as it would be without the restart
             let v = if i < k { &mut past } else { &mut next };
@@ -240,6 +269,7 @@ impl Steps {
             }
             v.push(step(&lines[i], q));
         }
+        with_jobs(&mut state, &came[had.last().copied().unwrap_or(0)..])?;
         let (n, m) = (past.len(), next.len());
         let own = step(&lines[k], Project::default());
         ensure!(doc.adopt(first, past, own, next), "another project was opened");
@@ -248,7 +278,11 @@ impl Steps {
         let adopted = if hist.len() == n + 1 + m { n + 1 + m } else { n + 1 };
         let mut serials = vec![(0, 0); from];
         serials.extend(hist.iter().take(adopted).map(key));
-        *self = Steps { file: path.clone(), opened: doc.opened(), serials, last: state, lines: count, beside: std::mem::take(&mut self.beside) };
+        // (jobs have come since it was opened: the line of that state is not how it looks any more)
+        if let Some(s) = serials.get_mut(from + n).filter(|_| !doc.came().is_empty()) {
+            s.1 = 0
+        }
+        *self = Steps { file: path.clone(), opened: doc.opened(), serials, last: state, lines: count, came: 0, beside: std::mem::take(&mut self.beside) };
         if adopted < n + 1 + m {
             let mut f = std::fs::OpenOptions::new().append(true).open(&path)?;
             f.write_all(format!("{}\n", json!({"cut": k + 1})).as_bytes())?;
@@ -257,6 +291,15 @@ impl Steps {
         }
         Ok(n)
     }
+}
+/// A state with the jobs that came after it.
+fn with_jobs(state: &mut Value, came: &[Came]) -> Result<()> {
+    if !came.is_empty() {
+        let mut p = project_of(state)?;
+        came.iter().for_each(|c| _ = c.put(&mut p));
+        *state = value_of(&p)?
+    }
+    Ok(())
 }
 /// Parts of `a` that equal those of `b` become the same objects.
 fn share(a: &mut Project, b: &Project) {

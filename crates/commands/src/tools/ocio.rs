@@ -61,7 +61,7 @@ pub(super) fn run(app: &App, a: &Args) -> Result<Out> {
             let c = &mut p.color;
             (c.ocio, c.ocio_display, c.ocio_view, c.ocio_looks) = Default::default();
             if c.drt == "ocio" {
-                c.drt = ColorSettings::default().drt
+                c.drt = ColorSettings::for_new().drt
             }
             Ok(())
         })?;
@@ -126,7 +126,7 @@ pub(super) fn run(app: &App, a: &Args) -> Result<Out> {
             p.color.ocio = path.clone();
             (p.color.ocio_display, p.color.ocio_view, p.color.ocio_looks) = Default::default();
             if p.color.drt == "ocio" && picked.is_none() {
-                p.color.drt = ColorSettings::default().drt
+                p.color.drt = ColorSettings::for_new().drt
             }
         }
         if let Some((d, v, l, out)) = &picked {

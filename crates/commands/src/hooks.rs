@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 pub const EVENTS: [&str; 6] = ["render.before", "render.after", "render.failed", "render.cancelled", "project.opened", "project.saved"];
@@ -59,10 +59,17 @@ pub fn host(url: &str) -> Result<(String, bool)> {
     ensure!(letters && port && !url.contains(['{', '}', '\\', '^', '`', '|', '<', '>', '"']), "'{url}' is no address");
     Ok((h.into(), here))
 }
+/// Where an address of the web is, without the rest of it.
+pub fn place(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return String::new() };
+    let at = rest.split(['/', '?', '#']).next().unwrap_or("");
+    format!("{scheme}://{at}{}", if rest.len() > at.len() + 1 { "/…" } else { "" })
+}
 impl Hook {
     pub fn check(&self) -> Result<()> {
-        ensure!(!self.name.trim().is_empty() && self.name.chars().count() <= 60 && !self.name.contains([',', '\n']), "name: up to 60 letters, no comma");
-        ensure!(!matches!(self.name.as_str(), "notify" | "sound"), "notify and sound are there already: a job names them as they are");
+        // (what is read of it is what it is: no letter that hides or turns the line)
+        ensure!(!self.name.trim().is_empty() && plain::name(&self.name, 60) == self.name && !self.name.contains(','), "name: up to 60 letters, no comma");
+        ensure!(!anybodys(&self.name), "notify and sound are there already: a job names them as they are");
         ensure!(KINDS.contains(&self.kind.as_str()), "kind: {}", KINDS.join(", "));
         ensure!(!self.on.is_empty(), "on: at least one of {}", EVENTS.join(", "));
         for e in &self.on {
@@ -104,17 +111,40 @@ impl Hook {
             Some(Err(e)) => format!("a program of {} bytes", e.as_bytes().len()),
         }
     }
-    /// What it does, in a line.
+    /// What it does, in a line, as a person reads it before they find it good: with what hides in it written out, and where one argument ends.
     pub fn what(&self) -> String {
+        let one = |a: &String| {
+            let a = plain::line(a);
+            if a.is_empty() || a.contains([' ', '\'', '"']) { format!("'{a}'") } else { a }
+        };
         match self.kind.as_str() {
-            "script" => format!("runs {} {}", self.path, self.args.join(" ")).trim_end().into(),
-            "webhook" => format!("sends the job to {}", self.url),
-            "sound" => format!("plays {}", self.sound),
+            "script" => std::iter::once(format!("runs {}", plain::line(&self.path))).chain(self.args.iter().map(one)).collect::<Vec<_>>().join(" "),
+            "webhook" => format!("sends the job to {}", plain::line(&self.url)),
+            "sound" => format!("plays {}", plain::line(&self.sound)),
             _ => "shows a notification".into(),
         }
     }
+    /// When it runs, and for which renders: read with what it does, before it is found good.
+    pub fn when(&self) -> String {
+        let of = match self.renders() {
+            Some(true) => ", for every render, also of agents",
+            Some(false) => ", for renders that you name it for",
+            None => "",
+        };
+        // (said of one for both: else it is read as if it ran for those renders alone)
+        let projects = if !of.is_empty() && self.on.iter().any(|e| e.starts_with("project.")) { ", and for every project" } else { "" };
+        format!("on {}{of}{projects}", self.on.join(", "))
+    }
+    /// It runs around every render (true), or around those that name it; None: it has nothing to do with renders.
+    pub fn renders(&self) -> Option<bool> {
+        self.on.iter().any(|e| e.starts_with("render.")).then_some(self.all_jobs)
+    }
+    /// The same for everybody. (The address of a webhook is a key: whoever has it writes in the person's name there.)
+    pub fn what_of_it(&self) -> String {
+        Hook { url: place(&self.url), ..self.clone() }.what()
+    }
     /// Nothing but this Mac is reached by it, and nothing of the person runs.
-    fn harmless(&self) -> bool {
+    pub(crate) fn harmless(&self) -> bool {
         matches!(self.kind.as_str(), "notify" | "sound")
     }
     /// Why it does not run.
@@ -129,7 +159,7 @@ impl Hook {
         }
         Err(match self.reviewed.is_empty() {
             _ if hash.is_empty() => format!("hook '{}': {} cannot be read, or is larger than {} MB, and what cannot be read is not reviewed", self.name, self.path, pn_base::bounded::DOCUMENT >> 20),
-            true => format!("hook '{}' was not reviewed on this Mac: {}", self.name, self.what()),
+            true => format!("hook '{}' was not reviewed on this Mac: {}", self.name, self.what_of_it()),
             false => format!("hook '{}' is another one than the one that was reviewed (it or its script was changed)", self.name),
         })
     }
@@ -196,15 +226,52 @@ pub struct Ran {
     pub attempts: u32,
     pub ms: u64,
 }
+/// Events whose hooks run at one time, and those of `render.before`, for which a render waits; the others stand in line, up to so many.
+const AT_ONCE: usize = 4;
+const AT_ONCE_BEFORE: usize = 8;
+const IN_LINE: usize = 200;
+/// What is to be done around an event.
+struct Work {
+    /// Its number: they are counted as they come.
+    n: u64,
+    event: &'static str,
+    hooks: Vec<Hook>,
+    body: Value,
+    job: Option<Id>,
+    /// Told when it is over.
+    over: std::sync::mpsc::Sender<()>,
+    /// The render that waited for it waits no longer: what has not begun is not begun.
+    late: Arc<AtomicBool>,
+}
+#[derive(Default)]
+struct Line {
+    waiting: VecDeque<Work>,
+    at_once: usize,
+}
+/// The number of the last event of which nothing begins any more, and of which a hook by its name does not.
+#[derive(Default)]
+struct Stopped {
+    all: u64,
+    of: std::collections::HashMap<String, u64>,
+}
 /// What happened lately, what runs, and what the window has to show.
 #[derive(Default)]
 pub struct Hooks {
     log: Mutex<VecDeque<Ran>>,
     n: AtomicU64,
+    /// Events whose hooks run or stand in line.
     running: AtomicUsize,
+    line: Mutex<Line>,
+    /// Events that have come (`Work::n`), and what was stopped of them.
+    came: AtomicU64,
+    stopped: Mutex<Stopped>,
+    /// Hooks that run at this moment, or wait for their next attempt: number, name, what ends it.
+    now: Mutex<Vec<(u64, String, Arc<AtomicBool>)>>,
     notices: Mutex<VecDeque<(String, String)>>,
     wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
     opened: Mutex<(String, String)>,
+    /// Each opening of a project: its mark, its file and its name when it was opened or saved.
+    films: Mutex<std::collections::HashMap<String, [String; 3]>>,
     /// Jobs (project, id) whose hooks were named by the person when they were started (render.rs `theirs`).
     vouched: Mutex<std::collections::HashMap<(String, Id), bool>>,
 }
@@ -215,6 +282,28 @@ impl Hooks {
     /// How many have run: nothing is looked at while it is the same.
     pub fn count(&self) -> u64 {
         self.n.load(Ordering::Acquire)
+    }
+    /// The names of those that run.
+    pub fn running(&self) -> Vec<String> {
+        self.now.lock().iter().map(|r| r.1.clone()).collect()
+    }
+    /// Those that run, or one of them by its name, are asked to end, and what stands in line does not begin, behind the same event or behind others; how many ran.
+    pub fn stop(&self, name: Option<&str>) -> usize {
+        let its = |n: &str| name.is_none_or(|x| x == n);
+        {
+            let mut s = self.stopped.lock();
+            let came = self.came.load(Ordering::Acquire);
+            match name {
+                None => s.all = came,
+                Some(n) => _ = s.of.insert(n.into(), came),
+            }
+        }
+        self.now.lock().iter().filter(|r| its(&r.1)).map(|r| r.2.store(true, Ordering::Release)).count()
+    }
+    /// A hook of the event of this number was stopped before it began.
+    fn was_stopped(&self, n: u64, hook: &str) -> bool {
+        let s = self.stopped.lock();
+        n <= s.all || s.of.get(hook).is_some_and(|x| n <= *x)
     }
     pub fn set_waker(&self, f: impl Fn() + Send + Sync + 'static) {
         *self.wake.write() = Some(Box::new(f))
@@ -230,7 +319,7 @@ impl Hooks {
     /// The hooks of a job that run: those that the person has named, and the notification and the sound, which reach nothing but this Mac.
     fn named<'a>(&self, project: &str, job: Id, named: &'a str) -> (Vec<&'a str>, Vec<&'a str>) {
         let theirs = self.vouched.lock().get(&(project.to_string(), job)).copied().unwrap_or(false);
-        named.split(',').map(str::trim).filter(|n| !n.is_empty()).partition(|n| theirs || matches!(*n, "notify" | "sound"))
+        names(named).partition(|n| theirs || anybodys(n))
     }
     /// Notifications that nobody has shown yet.
     pub fn notices(&self) -> Vec<(String, String)> {
@@ -255,6 +344,26 @@ impl Hooks {
         self.woken()
     }
 }
+/// The names in what a job says of its hooks.
+pub(crate) fn names(text: &str) -> impl Iterator<Item = &str> {
+    text.split(',').map(str::trim).filter(|n| !n.is_empty())
+}
+/// Anybody names these for a job: the notification and the sound reach nothing but this Mac.
+pub(crate) fn anybodys(name: &str) -> bool {
+    matches!(name, "notify" | "sound")
+}
+/// Of a hook that somebody else has named for a job.
+const NOT_THEIRS: &str = "named for this job by somebody else than the person at this Mac (an agent, or a project from elsewhere): only the person names the hooks of a job. It was not run";
+impl App {
+    /// These were named by somebody else in what a job was made of (a draft, a preset, another job), and left out of it: said, as it is of one that does not run.
+    pub(crate) fn hooks_left_out(&self, job: Id, names: &[String]) {
+        if self.doors.open(Door::Hooks) {
+            for n in names {
+                self.hooks.note(Ran { n: 0, at: versions::unix_now(), hook: n.clone(), event: "render.before".into(), job: Some(job), ok: false, error: NOT_THEIRS.into(), attempts: 0, ms: 0 })
+            }
+        }
+    }
+}
 /// Hooks of an event: those that a job names, and those of every job. (Named, but not there: said.)
 fn of_event(event: &str, named: &str) -> (Vec<Hook>, Vec<String>) {
     let kept = all().unwrap_or_else(|e| {
@@ -263,7 +372,7 @@ fn of_event(event: &str, named: &str) -> (Vec<Hook>, Vec<String>) {
     });
     // (once, however often its name stands there)
     let mut names: Vec<&str> = vec![];
-    named.split(',').map(str::trim).filter(|n| !n.is_empty()).for_each(|n| if !names.contains(&n) { names.push(n) });
+    self::names(named).for_each(|n| if !names.contains(&n) { names.push(n) });
     let mut v: Vec<Hook> = vec![];
     let mut none = vec![];
     for n in &names {
@@ -286,15 +395,15 @@ pub fn job_json(s: &pn_engine::export::JobStatus) -> Value {
     let path = s.files.first().cloned().unwrap_or_default();
     json!({"id": s.id, "name": s.name, "path": path, "files": s.files, "state": s.state, "project": s.project_name, "frames": s.frames_total, "seconds": (s.elapsed * 1e3).round() / 1e3, "bytes": s.size, "error": s.error, "warnings": s.warnings})
 }
-/// What goes through Screen and camera recording, as the list of what is open says it: a recording, a live grade.
-pub const CAPTURE_WORDS: [&str; 2] = ["recording", "live grade"];
+/// What goes through Screen and camera recording, as the list of what is open says it: a recording, a live grade, a camera that is used from here.
+pub const CAPTURE_WORDS: [&str; 4] = ["recording", "live grade", "camera", "deck"];
 impl App {
     /// The hooks of the exporter and of the document: called once, when the application is made.
     pub(crate) fn hook_up(self: &Arc<App>) {
         use pn_engine::export::Around;
         // a recording and a live grade are said as long as they go on, and every camera and input that the switch allowed is closed when it is off
         let tell = |app: &App| {
-            let words = [(app.engine.capture.busy(), CAPTURE_WORDS[0]), (app.engine.live_in.status().is_some(), CAPTURE_WORDS[1])];
+            let words = [(app.engine.capture.busy(), CAPTURE_WORDS[0]), (app.engine.live_in.status().is_some(), CAPTURE_WORDS[1]), (app.engine.tether.status().is_some(), CAPTURE_WORDS[2]), (app.engine.decks.is_open(), CAPTURE_WORDS[3])];
             app.doors.tell(Door::Capture, &words.iter().filter(|w| w.0).map(|w| w.1).collect::<Vec<_>>().join(", "))
         };
         let weak = Arc::downgrade(self);
@@ -310,10 +419,18 @@ impl App {
             }
         });
         let weak = Arc::downgrade(self);
+        self.engine.tether.listen(move || {
+            if let Some(app) = weak.upgrade() {
+                tell(&app)
+            }
+        });
+        let weak = Arc::downgrade(self);
         self.doors.listen(move || {
-            if let Some(app) = weak.upgrade().filter(|a| !a.doors.open(Door::Capture) && (a.engine.capture.busy() || a.engine.live_in.status().is_some())) {
+            if let Some(app) = weak.upgrade().filter(|a| !a.doors.open(Door::Capture) && (a.engine.capture.busy() || a.engine.live_in.status().is_some() || a.engine.tether.status().is_some() || a.engine.decks.is_open())) {
                 sys::spawn("pounce.capture.end", sys::Qos::UserInitiated, move || {
                     app.engine.live_in.stop();
+                    app.engine.tether.end();
+                    app.engine.decks.end();
                     if app.engine.capture.busy() {
                         _ = app.engine.capture.stop()
                     }
@@ -347,8 +464,7 @@ impl App {
             let (named, not) = app.hooks.named(&st.project, st.id, named);
             if when == Around::Before && !crate::doors::held(Door::Hooks) && app.doors.open(Door::Hooks) {
                 for n in not {
-                    let error = "named for this job by somebody else than the person at this Mac (an agent, or a project from elsewhere): only the person names the hooks of a job. It was not run".to_string();
-                    app.hooks.note(Ran { n: 0, at: versions::unix_now(), hook: n.into(), event: event.into(), job: Some(st.id), ok: false, error, attempts: 0, ms: 0 })
+                    app.hooks.note(Ran { n: 0, at: versions::unix_now(), hook: n.into(), event: event.into(), job: Some(st.id), ok: false, error: NOT_THEIRS.into(), attempts: 0, ms: 0 })
                 }
             }
             app.around(event, json!({"job": job_json(st)}), Some(st.id), &named.join(","), when == Around::Before, cancelled)
@@ -361,7 +477,7 @@ impl App {
             return;
         }
         if !self.doors.open(Door::Hooks) {
-            for n in named.split(',').map(str::trim).filter(|n| !n.is_empty() && event == "render.before") {
+            for n in names(named).filter(|_| event == "render.before") {
                 self.hooks.note(Ran { n: 0, at: versions::unix_now(), hook: n.into(), event: event.into(), job, ok: false, error: "hooks are off on this Mac (Settings > Connections)".into(), attempts: 0, ms: 0 })
             }
             return;
@@ -379,23 +495,11 @@ impl App {
         for (k, v) in what.as_object().into_iter().flatten() {
             body[k] = v.clone()
         }
-        self.hooks.running.fetch_add(1, Ordering::AcqRel);
-        let app = self.clone();
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         let longest = hooks.iter().map(|h| h.timeout).sum::<f64>();
-        sys::spawn("pounce.hooks", sys::Qos::Utility, move || {
-            app.doors.tell(Door::Hooks, event);
-            for h in hooks {
-                let t = Instant::now();
-                let mut attempts = 0;
-                let r = one(&app, &h, event, &body, &mut attempts);
-                app.hooks.note(Ran { n: 0, at: versions::unix_now(), hook: h.name.clone(), event: event.into(), job, ok: r.is_ok(), error: r.err().map_or(String::new(), |e| format!("{e:#}")), attempts, ms: t.elapsed().as_millis() as u64 })
-            }
-            if app.hooks.running.fetch_sub(1, Ordering::AcqRel) == 1 {
-                app.doors.tell(Door::Hooks, "")
-            }
-            let _ = tx.send(());
-        });
+        let late = Arc::new(AtomicBool::new(false));
+        let n = self.hooks.came.fetch_add(1, Ordering::AcqRel) + 1;
+        self.in_line(Work { n, event, hooks, body, job, over: tx, late: late.clone() });
         if wait {
             // a hook is given its time once; what it does with it is its own matter
             let end = Instant::now() + Duration::from_secs_f64(longest + 1.0);
@@ -405,18 +509,70 @@ impl App {
                     _ => break,
                 }
             }
+            late.store(true, Ordering::Release)
         }
+    }
+    /// A few events at one time, whoever causes how many; the others wait for their turn.
+    fn in_line(self: &Arc<App>, w: Work) {
+        let before = w.event == "render.before";
+        let mut l = self.hooks.line.lock();
+        // a project that is saved again before its hooks have begun: they run once, for what it is then
+        if w.event.starts_with("project.") && let Some(x) = l.waiting.iter_mut().find(|x| x.event == w.event && x.body["project"] == w.body["project"]) {
+            (x.n, x.hooks, x.body) = (w.n, w.hooks, w.body);
+            return;
+        }
+        if l.waiting.len() >= IN_LINE {
+            drop(l);
+            for h in w.hooks {
+                self.hooks.note(Ran { n: 0, at: versions::unix_now(), hook: h.name, event: w.event.into(), job: w.job, ok: false, error: format!("the hooks of {IN_LINE} events wait already. It was not run"), attempts: 0, ms: 0 })
+            }
+            return;
+        }
+        self.hooks.running.fetch_add(1, Ordering::AcqRel);
+        if l.at_once >= if before { AT_ONCE_BEFORE } else { AT_ONCE } {
+            return if before { l.waiting.push_front(w) } else { l.waiting.push_back(w) };
+        }
+        l.at_once += 1;
+        drop(l);
+        let app = self.clone();
+        sys::spawn("pounce.hooks", sys::Qos::Utility, move || {
+            let mut next = Some(w);
+            while let Some(w) = next {
+                app.work(w);
+                let mut l = app.hooks.line.lock();
+                next = l.waiting.pop_front();
+                if next.is_none() {
+                    l.at_once -= 1
+                }
+            }
+        });
+    }
+    fn work(&self, w: Work) {
+        let late = w.late.load(Ordering::Acquire);
+        for h in &w.hooks {
+            // (somebody has stopped it: they know)
+            if self.hooks.was_stopped(w.n, &h.name) {
+                continue;
+            }
+            let t = Instant::now();
+            let mut attempts = 0;
+            let r = if late { Err(anyhow!("its turn came too late: the render has begun. It was not run")) } else { one(self, h, Some(w.n), w.event, &w.body, &mut attempts) };
+            self.hooks.note(Ran { n: 0, at: versions::unix_now(), hook: h.name.clone(), event: w.event.into(), job: w.job, ok: r.is_ok(), error: r.err().map_or(String::new(), |e| format!("{e:#}")), attempts, ms: t.elapsed().as_millis() as u64 })
+        }
+        self.hooks.running.fetch_sub(1, Ordering::AcqRel);
+        let _ = w.over.send(());
     }
     /// A project was opened or saved.
     pub fn project_event(self: &App, event: &'static str) {
+        let p = self.project();
+        let was = self.hooks.films.lock().insert(self.engine.doc.opening(), [p.uuid.clone(), p.path.clone(), p.name.clone()]);
         if event == "project.saved" {
-            tools::render_saved(self)
+            tools::render_saved(self, was)
         }
         if !self.doors.open(Door::Hooks) {
             return;
         }
         let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else { return };
-        let p = self.project();
         // (told by the command and by the window: once. What has no file yet was not opened)
         let key = (p.path.clone(), self.engine.doc.opening());
         if event == "project.opened" && (p.path.is_empty() || std::mem::replace(&mut *self.hooks.opened.lock(), key.clone()) == key) {
@@ -440,7 +596,7 @@ impl App {
         let body = json!({"event": "test", "at": versions::unix_now(), "pounce": env!("CARGO_PKG_VERSION"), "job": {"id": 0, "name": "Test", "path": "", "files": [], "state": "Done", "project": "", "frames": 0, "seconds": 0, "bytes": 0, "error": "", "warnings": []}});
         let t = Instant::now();
         let mut attempts = 0;
-        let r = one(self, h, "test", &body, &mut attempts);
+        let r = one(self, h, None, "test", &body, &mut attempts);
         let ran = Ran { n: 0, at: versions::unix_now(), hook: h.name.clone(), event: "test".into(), job: None, ok: r.is_ok(), error: r.err().map_or(String::new(), |e| format!("{e:#}")), attempts, ms: t.elapsed().as_millis() as u64 };
         self.hooks.note(ran.clone());
         ran
@@ -451,8 +607,52 @@ fn may(app: &App, h: &Hook) -> Result<Option<Vec<u8>>> {
     ensure!(app.doors.open(Door::Hooks), "hooks were switched off; it was not run again");
     h.as_reviewed().map_err(|why| anyhow!("{why}; a person reviews it (Settings, Hooks). It was not run"))
 }
-fn one(app: &App, h: &Hook, event: &str, body: &Value, attempts: &mut u32) -> Result<()> {
+/// A hook that runs, as long as it does, or is about to be tried again: in the list of those, and in the words of the switch.
+struct Going {
+    app: Arc<App>,
+    n: u64,
+    stop: Arc<AtomicBool>,
+}
+impl Going {
+    fn new(app: &App, name: &str) -> Option<Going> {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let g = Going { app: app.me.get()?.upgrade()?, n: N.fetch_add(1, Ordering::AcqRel), stop: Default::default() };
+        app.hooks.now.lock().push((g.n, name.into(), g.stop.clone()));
+        g.tell();
+        // (Stop is beside its name as long as it runs)
+        app.hooks.woken();
+        Some(g)
+    }
+    fn tell(&self) {
+        let mut l = self.app.hooks.running();
+        l.sort();
+        l.dedup();
+        self.app.doors.tell(Door::Hooks, &l.join(", "))
+    }
+    /// Why it is to end now.
+    fn ends(&self) -> Option<&'static str> {
+        if self.stop.load(Ordering::Acquire) {
+            Some("it was stopped")
+        } else if !self.app.doors.open(Door::Hooks) {
+            Some("hooks were switched off")
+        } else {
+            None
+        }
+    }
+}
+impl Drop for Going {
+    fn drop(&mut self) {
+        self.app.hooks.now.lock().retain(|r| r.0 != self.n);
+        self.tell();
+        self.app.hooks.woken()
+    }
+}
+/// `n`: the number of the event that it belongs to.
+fn one(app: &App, h: &Hook, n: Option<u64>, event: &str, body: &Value, attempts: &mut u32) -> Result<()> {
     let mut text = may(app, h)?;
+    // it is among those that run from here to its end, with the rests between its attempts; and what was stopped before that does not begin (looked at in this order: nothing falls between)
+    let going = if h.kind == "notify" { None } else { Going::new(app, &h.name).map(Arc::new) };
+    ensure!(!n.is_some_and(|n| app.hooks.was_stopped(n, &h.name)), "it was stopped; it was not run");
     match h.kind.as_str() {
         "notify" => {
             *attempts = 1;
@@ -479,7 +679,7 @@ fn one(app: &App, h: &Hook, event: &str, body: &Value, attempts: &mut u32) -> Re
             }
             let f = Path::new(SOUNDS).join(format!("{}.aiff", h.sound));
             let c = Command::new("/usr/bin/afplay").arg(f).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().context("the sound cannot be played")?;
-            return wait(c, Duration::from_secs(10), &[]).map(drop);
+            return wait(c, Duration::from_secs(10), &[], going).map(drop);
         }
         _ => {}
     }
@@ -487,25 +687,28 @@ fn one(app: &App, h: &Hook, event: &str, body: &Value, attempts: &mut u32) -> Re
     for k in 0..=h.retries {
         if k > 0 {
             let end = Instant::now() + Duration::from_millis(250 << k.min(5));
-            while Instant::now() < end && app.doors.open(Door::Hooks) {
+            while Instant::now() < end && app.doors.open(Door::Hooks) && going.as_ref().is_none_or(|g| g.ends().is_none()) {
                 std::thread::sleep(Duration::from_millis(50))
             }
-            text = may(app, h)?
+            text = may(app, h)?;
+            ensure!(going.as_ref().is_none_or(|g| g.ends().is_none()), "it was stopped; it was not run again");
         }
         *attempts = k + 1;
-        last = if h.kind == "script" { script(h, text.as_deref().unwrap_or_default(), event, body) } else { webhook(h, event, body) };
+        let going = going.clone();
+        last = if h.kind == "script" { script(h, text.as_deref().unwrap_or_default(), event, body, going) } else { webhook(h, event, body, going) };
         if last.is_ok() {
             return Ok(());
         }
-        // what was not let run in time is not run a second time while it may still go on
-        if last.as_ref().err().is_some_and(|e| e.to_string().contains("did not end")) && h.kind == "script" {
+        // what was not let run in time is not run a second time while it may still go on, and what somebody has stopped is not begun anew
+        let asked = |e: &AnyError| e.to_string().contains(STOPPED);
+        if last.as_ref().err().is_some_and(|e| e.to_string().contains("did not end") && h.kind == "script" || asked(e)) {
             break;
         }
     }
     last
 }
 /// Of the environment of Pounce what a program needs, and nothing else (no proxies, no keys).
-fn bare(c: &mut Command) {
+pub(crate) fn bare(c: &mut Command) {
     c.env_clear();
     for k in ["PATH", "HOME", "LANG", "TMPDIR", "USER", "SHELL"] {
         if let Some(v) = std::env::var_os(k) {
@@ -535,7 +738,7 @@ fn copy(h: &Hook, text: &[u8]) -> Result<Option<pn_base::output::Output>> {
     std::fs::set_permissions(o.temporary(), std::fs::Permissions::from_mode(0o700))?;
     Ok(Some(o))
 }
-fn script(h: &Hook, text: &[u8], event: &str, body: &Value) -> Result<()> {
+fn script(h: &Hook, text: &[u8], event: &str, body: &Value, going: Option<Arc<Going>>) -> Result<()> {
     use std::os::unix::process::CommandExt;
     // (it goes when this is over)
     let copy = copy(h, text)?;
@@ -549,11 +752,11 @@ fn script(h: &Hook, text: &[u8], event: &str, body: &Value) -> Result<()> {
     // a group of its own: what it starts is asked to end with it
     c.process_group(0).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
     let child = c.spawn().with_context(|| format!("{} cannot be run", h.path))?;
-    let (code, said) = wait(child, Duration::from_secs_f64(h.timeout), text.as_bytes())?;
+    let (code, said) = wait(child, Duration::from_secs_f64(h.timeout), text.as_bytes(), going)?;
     ensure!(code == 0, "{} ended with {code}{}", h.path, if said.is_empty() { String::new() } else { format!(": {said}") });
     Ok(())
 }
-fn webhook(h: &Hook, event: &str, body: &Value) -> Result<()> {
+fn webhook(h: &Hook, event: &str, body: &Value, going: Option<Arc<Going>>) -> Result<()> {
     let (_, here) = host(&h.url)?;
     let t = h.timeout.to_string();
     let mut c = Command::new("/usr/bin/curl");
@@ -563,14 +766,17 @@ fn webhook(h: &Hook, event: &str, body: &Value) -> Result<()> {
     c.args(["-H", "Content-Type: application/json", "-H", "User-Agent: Pounce", "-H", &format!("X-Pounce-Event: {event}"), "--data-binary", "@-", "-o", "/dev/null", "-w", "%{stderr}status %{http_code}", "--url", &h.url]);
     c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
     let child = c.spawn().context("curl of the system cannot be run")?;
-    let (code, said) = wait(child, Duration::from_secs_f64(h.timeout + 2.0), body.to_string().as_bytes())?;
+    let (code, said) = wait(child, Duration::from_secs_f64(h.timeout + 2.0), body.to_string().as_bytes(), going)?;
     // (elsewhere, as a redirect says, is not where it was reviewed to go)
     let status = said.rsplit_once("status ").and_then(|s| s.1.trim().parse::<u16>().ok()).unwrap_or(0);
-    ensure!(code == 0 && (200..300).contains(&status), "{}: {}", h.url, if code == 0 || said.starts_with("status") { format!("answered {status}") } else { said });
+    ensure!(code == 0 && (200..300).contains(&status), "{}: {}", place(&h.url), if code == 0 || said.starts_with("status") { format!("answered {status}") } else { said });
     Ok(())
 }
-/// Its end: the code and what it complained of. After its time it is asked to end (never killed: it may be in the middle of something), and not waited for.
-fn wait(mut c: Child, time: Duration, input: &[u8]) -> Result<(i32, String)> {
+/// Of what was asked to end before its time.
+const STOPPED: &str = "; it was asked to end";
+/// Its end: the code and what it complained of. After its time, or when somebody wants it to end, it is asked to (never killed: it may be in the middle of something), and
+/// not waited for; it stays in the list of those that run as long as it goes on, and one that does not listen is said.
+fn wait(mut c: Child, time: Duration, input: &[u8], going: Option<Arc<Going>>) -> Result<(i32, String)> {
     let end = Instant::now() + time;
     let (mut to, bytes) = (c.stdin.take(), input.to_vec());
     let writer = std::thread::spawn(move || {
@@ -587,25 +793,39 @@ fn wait(mut c: Child, time: Duration, input: &[u8]) -> Result<(i32, String)> {
         }
         let _ = tx.send(String::from_utf8_lossy(&b).trim().chars().take(400).collect::<String>());
     });
-    loop {
+    let why = loop {
         if let Some(s) = c.try_wait()? {
             let said = rx.recv_timeout(Duration::from_millis(200)).unwrap_or_default();
             use std::os::unix::process::ExitStatusExt;
             return Ok((s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0)), said));
         }
         if Instant::now() >= end {
-            let group = format!("-{}", c.id());
-            let _ = Command::new("/bin/kill").args(["-TERM", &group]).stdout(Stdio::null()).stderr(Stdio::null()).status();
-            let _ = Command::new("/bin/kill").args(["-TERM", &c.id().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
-            std::thread::spawn(move || {
-                let _ = c.wait();
-                drop(writer)
-            });
-            bail!("it did not end within {} s and was asked to", time.as_secs_f64())
+            break format!("it did not end within {} s and was asked to", time.as_secs_f64());
+        }
+        if let Some(w) = going.as_ref().and_then(|g| g.ends()) {
+            break format!("{w}{STOPPED}");
         }
         std::thread::sleep(Duration::from_millis(10))
-    }
+    };
+    let group = format!("-{}", c.id());
+    let _ = Command::new("/bin/kill").args(["-TERM", &group]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = Command::new("/bin/kill").args(["-TERM", &c.id().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    std::thread::spawn(move || {
+        let until = Instant::now() + LISTENS;
+        while Instant::now() < until && matches!(c.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(20))
+        }
+        if let (Ok(None), Some(g)) = (c.try_wait(), &going) {
+            let hook = g.app.hooks.now.lock().iter().find(|r| r.0 == g.n).map_or(String::new(), |r| r.1.clone());
+            g.app.hooks.note(Ran { n: 0, at: versions::unix_now(), hook, event: String::new(), job: None, ok: false, error: format!("it was asked to end and goes on (process {})", c.id()), attempts: 0, ms: 0 })
+        }
+        let _ = c.wait();
+        drop((writer, going))
+    });
+    bail!("{why}")
 }
+/// How long what was asked to end has for it before it is said that it goes on.
+const LISTENS: Duration = Duration::from_secs(5);
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -47,6 +47,8 @@ pub enum Obj {
     Window(Id, Id, Id),
     /// Point of a curve or window: owner address and index.
     Point(Arc<str>, u32),
+    /// A place of a photo that was repaired: the photo and its number there.
+    Spot(Id, u32),
     /// Parameter address.
     Param(Arc<str>),
     /// (clip, version index)
@@ -189,7 +191,7 @@ impl Obj {
             Obj::Node(..) | Obj::CompNode(..) => Kind::Node,
             Obj::Fx(..) => Kind::Fx,
             Obj::Window(..) => Kind::Window,
-            Obj::Point(..) => Kind::Point,
+            Obj::Point(..) | Obj::Spot(..) => Kind::Point,
             Obj::Param(_) => Kind::Param,
             Obj::Version(..) => Kind::Version,
             Obj::Bus(_) | Obj::Group(_) => Kind::Bus,
@@ -230,6 +232,7 @@ impl Obj {
             Obj::Fx(_, f) => format!("fx:{f}"),
             Obj::Window(_, _, w) => format!("window:{w}"),
             Obj::Point(a, i) => format!("{a}[{i}]"),
+            Obj::Spot(c, i) => format!("clip:{c}.repair[{i}]"),
             Obj::Param(a) => a.to_string(),
             Obj::Version(c, v) => format!("clip:{c}/v{}", v + 1),
             Obj::Bus(0) => "master".into(),
@@ -243,7 +246,7 @@ impl Obj {
     /// The object a part belongs to (one level up, G-07).
     pub fn parent(&self) -> Option<Obj> {
         Some(match self {
-            Obj::Node(c, _) | Obj::Version(c, _) => Obj::Clip(*c),
+            Obj::Node(c, _) | Obj::Version(c, _) | Obj::Spot(c, _) => Obj::Clip(*c),
             Obj::Fx(c, _) if *c != 0 => Obj::Clip(*c),
             Obj::Window(c, n, _) => Obj::Node(*c, *n),
             Obj::Key(a, _) => Obj::Param(a.clone()),
@@ -305,6 +308,7 @@ impl Obj {
                 .map(|(i, w)| if w.name.is_empty() { format!("{} {}", Kind::Window.name(), i + 1) } else { w.name.clone() })
                 .unwrap_or_default(),
             Obj::Param(a) => crate::params::title_of(a, seq),
+            Obj::Spot(c, i) => seq.and_then(|s| s.clip(*c)).map_or(String::new(), |c| crate::photo_repair::name(c, *i)),
             Obj::Point(a, i) if a.ends_with(".eq") => crate::audio::eq::band_name(*i as usize),
             Obj::Bus(0) => pn_ui::i18n::tr("audio.main").to_string(),
             Obj::Bus(i) => seq.map(|s| crate::audio::routing::bus_name(s, *i)).unwrap_or_default(),

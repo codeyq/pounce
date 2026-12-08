@@ -117,6 +117,7 @@ fn yes(o: &AnyObject, s: Sel) -> bool {
 }
 impl Raw {
     pub fn open(path: &Path) -> Result<Raw> {
+        sparing();
         intact(path)?;
         let _p = perf::scope("media.open_raw");
         autoreleasepool(|_| {
@@ -604,7 +605,22 @@ impl Drop for Lent {
         self.0.back.notify_one();
     }
 }
+/// Core Image keeps every surface that it worked in for more than a second, for the next photo that needs one of that size, whatever it is asked (`clearCaches`): 4 to 5 GB of them
+/// while many photos are written. This setting of its own, which it reads when it is used for the first time, says how many bytes of them it keeps; it takes no longer then. Apple documents it
+/// nowhere, and nothing depends on it: a system that does not know it keeps what it keeps, and the pictures are the same, bit for bit . 0: as without it.
+const SURFACES: (&str, &str) = ("CI_SURFACE_CACHE_CAPACITY", "1073741824");
+pub fn sparing() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if std::env::var_os(SURFACES.0).is_none() {
+            // SAFETY: a program calls it before it has threads (`main`). Where nobody did (tests), once before the first context: the system's own functions that read and
+            // write the environment take turns, and nobody has a pointer to a value that is new.
+            unsafe { std::env::set_var(SURFACES.0, SURFACES.1) }
+        }
+    })
+}
 fn new_context(most: i32) -> Option<Ci> {
+    sparing();
     let space = space().ok()?;
     // SAFETY: constant keys; a class method that makes a context of the default device.
     unsafe {

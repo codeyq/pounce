@@ -55,6 +55,8 @@ pub(crate) mod bit {
     pub const ACES: u32 = 65536;
     /// The rendering is a view of an OpenColorIO configuration.
     pub const OCIO: u32 = 262144;
+    /// The rendering keeps the hue of colourful light.
+    pub const VIVID: u32 = 1048576;
 }
 /// Sampling patterns of the layer shader besides n×n boxes (`FC_TAPS`).
 pub(crate) mod taps {
@@ -213,7 +215,7 @@ impl Setup {
     /// Stops before the output stage: the picture stays in node space.
     pub fn unshown(&mut self) {
         self.out_kind = 0;
-        self.bits &= !(bit::LOOK | bit::LUT_OUT | bit::INVERSE | bit::ACES);
+        self.bits &= !(bit::LOOK | bit::LUT_OUT | bit::INVERSE | bit::ACES | bit::VIVID);
         (self.cam, self.look, self.aces, self.ocio) = (None, None, None, None)
     }
     /// Transform, crop, distortion, motion blur, sampling. False: nothing visible.
@@ -450,6 +452,9 @@ impl Setup {
         if aces.is_some() {
             self.bits |= bit::ACES;
             self.aces = aces
+        }
+        if u.drt.mode == 4 {
+            self.bits |= bit::VIVID
         }
         let keyed = plan.opts.key.is_some_and(|k| k.0 == l.clip.id);
         if !l.pipeline.look.is_empty() && !plan.opts.raw && !keyed && l.media.is_some() {
@@ -689,8 +694,15 @@ impl Renderer {
     pub(crate) fn warm(&self) -> Result<()> {
         self.ext_lib()?;
         self.warm_mattes()?;
+        self.warm_for(Project::for_new())
+    }
+    /// The same as films of before are rendered.
+    pub(crate) fn warm_older(&self) -> Result<()> {
+        self.warm_for(Project::default())
+    }
+    fn warm_for(&self, p: Project) -> Result<()> {
         let s = Arc::new(Sequence::default());
-        let plan = Plan::build(&Arc::new(Project::default()), &s, Time::ZERO, &RenderOpts::new(s.width, s.height));
+        let plan = Plan::build(&Arc::new(p), &s, Time::ZERO, &RenderOpts::new(s.width, s.height));
         let p = Prepared::dst(&plan);
         for id in ["rec709", "nlog", "slog3-sgamut3cine", "dlogm", "dlog2", "applelog"] {
             let l = Layer { content: Content::Offline, src_space: space(id), ..Layer::flat(&plan) };
@@ -716,7 +728,7 @@ impl Renderer {
             let target = gpu().main.texture(4, 4, fmt::RGBA16F);
             let pic = Prepared::picture(&plan, target.clone());
             if let Some(set) = self.setup(&plan, &Layer::unshown(&plan, &l), &pic, s.width, s.height) {
-                self.drawable(&plan, set, Program::none(), 1.0, 0, &target, &mut RenderInfo::default())?;
+                self.drawable(&plan, set, Program::none(), 1.0, 0, target.format(), &mut RenderInfo::default())?;
             }
         }
         Ok(())
@@ -741,7 +753,7 @@ impl Renderer {
         program: Program,
         opacity: f32,
         blend: u32,
-        target: &Tex,
+        format: Fmt,
         info: &mut RenderInfo,
     ) -> Result<LayerDraw> {
         let (ops, sig, imgs, ext) = match &program {
@@ -756,7 +768,7 @@ impl Renderer {
         if let Program::Staged(s) = &program {
             (set.kind, set.tex) = (kind::NODE, vec![]);
             set.bits &= !(bit::CONVERT | bit::SECOND);
-            set.u.ext2[2] = s.alpha_slot;
+            (set.u.ext2[2], set.u.strip[1]) = (s.alpha_slot, s.alpha_alone as u32);
             if set.bits & bit::MOTION != 0 {
                 set.bits = (set.bits & !bit::MOTION) | bit::COVER
             }
@@ -764,11 +776,11 @@ impl Renderer {
         if program.compiled().alpha && !ops.is_empty() {
             set.bits |= bit::ALPHA
         }
-        if target.format() == fmt::RGBA16F {
+        if format == fmt::RGBA16F {
             set.bits |= bit::HALF
         }
         set.u.kinds = [set.kind, set.taps, blend, set.out_kind];
-        let (constants, format) = (set.constants(blend), target.format());
+        let constants = set.constants(blend);
         let variant = variant("layer", &constants, format.0 as u64);
         let shapes = program.compiled().shapes(&ops);
         let code = Code { sig, ops: &ops, shapes: &shapes, stores: &[], ext };
@@ -808,10 +820,25 @@ pub(crate) struct LayerDraw {
 }
 impl LayerDraw {
     pub fn encode(&self, e: &mut RenderEnc) {
+        self.encode_as(e, self.set.u, self.set.scissor)
+    }
+    /// The same into a picture of some rows of the target alone, from this one on, and of so many: bit for bit what they are in the whole one. (The first is an even one: how
+    /// fast a value changes from pixel to pixel is worked out in squares of two by two.)
+    pub fn encode_rows(&self, e: &mut RenderEnc, first: u32, n: u32) {
+        debug_assert!(first % 2 == 0);
+        let ([x, y, w, h], mut u) = (self.set.scissor, self.set.u);
+        let (top, end) = (y.max(first), (y + h).min(first + n));
+        if top < end {
+            u.stay_soft[3] += first as f32;
+            u.strip[0] = first;
+            self.encode_as(e, u, [x, top - first, w, end - top])
+        }
+    }
+    fn encode_as(&self, e: &mut RenderEnc, u: LayerU, scissor: [u32; 4]) {
         let (s, comp) = (&self.set, self.program.compiled());
         e.pipeline(&self.pso);
-        e.scissor(s.scissor[0], s.scissor[1], s.scissor[2], s.scissor[3]);
-        e.fs(0, &[s.u]);
+        e.scissor(scissor[0], scissor[1], scissor[2], scissor[3]);
+        e.fs(0, &[u]);
         bind_program(comp, &self.ops, s, |i, d| e.fs(i, d));
         bind_textures(s, comp, &self.imgs, self.ext, |i, t| e.tex(i, t));
         e.triangle();

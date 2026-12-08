@@ -670,6 +670,11 @@ impl ExportSettings {
     pub fn capped(&self) -> bool {
         self.kind == Kind::Movie && self.rate_control == RateMode::Constant && self.bitrate_mbps > 0.0 && !self.codec.is_prores()
     }
+    /// A rate that the encoder of this Mac has to keep: it does not take its time beside it (`best_quality`). One that looks ahead does not keep a constant rate (measured, macOS 27: of 4 Mb/s H.264
+    /// makes 11, and up to 55 in a second). The encoders of the processor keep theirs either way.
+    pub fn rate_first(&self) -> bool {
+        self.capped() && !self.codec.is_soft()
+    }
     /// Two passes are for an average bit rate that the encoder can share out.
     pub fn passes_twice(&self) -> bool {
         self.two_passes && !self.codec.is_prores() && !self.codec.is_soft() && self.bitrate_mbps > 0.0 && self.rate_control == RateMode::Variable && self.alpha == Alpha::None
@@ -713,7 +718,7 @@ impl ExportSettings {
             gop_secs: self.gop_secs,
             all_intra: self.all_intra,
             b_frames: self.b_frames,
-            multi_pass: self.best_quality,
+            multi_pass: self.best_quality && !self.rate_first(),
             two_passes: self.passes_twice(),
             constant: self.rate_control == RateMode::Constant,
             profile: self.profile,

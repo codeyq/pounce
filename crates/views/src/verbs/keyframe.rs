@@ -109,9 +109,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             if list.is_empty() {
                 return false;
             }
-            let from = ui.subject().split(['[', '@']).next().unwrap_or("").to_string();
+            let all = ui.subject().to_string();
+            let from = all.split(['[', '@']).next().unwrap_or("");
             let (n, back) = (list.len(), id == "param.prev");
-            let k = match (list.iter().position(|a| *a == from), back) {
+            let k = match (list.iter().position(|a| *a == all).or_else(|| list.iter().position(|a| *a == from)), back) {
                 (Some(i), false) => (i + 1) % n,
                 (Some(i), true) => (i + n - 1) % n,
                 (None, false) => 0,

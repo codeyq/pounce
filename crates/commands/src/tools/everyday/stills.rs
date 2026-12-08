@@ -150,7 +150,8 @@ fn run(app: &App, ctx: &Ctx, a: &Args) -> Result<Out> {
         let p = path(s).context("path")?;
         // made for the first picture: a call that is refused leaves no folder behind
         pn_base::ground::folder(&folder)?;
-        crate::files::put(app, a, &p, &pn_media::encode_image(img, fmt, q as f32)?)?;
+        let b = pn_media::encode_image(img, fmt, q as f32)?;
+        crate::makers::frames_of(app, &seq, &[s.t], || crate::files::put(app, a, &p, &b))?;
         r["size"] = json!([img.w, img.h]);
         rows.push(r);
         warnings.extend(pic.info.warnings);

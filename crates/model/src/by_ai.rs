@@ -205,7 +205,7 @@ fn done(a: &Clip, b: &Clip) -> Vec<&'static str> {
 /// included), and looks at all of the project that the films are made of: timelines with their tracks and clips, media, groups and the project's own
 /// settings. (An edit of a person costs a look at who it is.) Whether it noted anything.
 pub fn note(base: &Project, p: &mut Project) -> bool {
-    let inherited = inherit(heirs(base, p), p) | made_later(base, p) | crate::copies::note(base, p, &done);
+    let inherited = inherit(heirs(base, p), p) | made_later(base, p) | crate::copies::note(base, p, &done) | by_links(base, p) | brought(base, p);
     let who = crate::actor();
     // (several who did it together are a list, one in a line)
     let mut agents: Vec<String> = who.strip_prefix("agent:").into_iter().flat_map(|w| w.split('\n')).map(str::trim).filter(|w| !w.is_empty()).map(str::to_string).collect();
@@ -216,6 +216,19 @@ pub fn note(base: &Project, p: &mut Project) -> bool {
     }
     let noted = put(found(base, p), &agents, &nets, p);
     inherited || noted
+}
+/// Who made the pictures in a file that comes in as a medium (names without "agent:").
+pub type MakersOf = fn(&MediaItem) -> Vec<String>;
+static MAKERS: std::sync::OnceLock<MakersOf> = std::sync::OnceLock::new();
+/// Whoever knows it says who made files that come in: asked once for every medium of every step that brings some.
+pub fn files_are_known_by(f: MakersOf) {
+    let _ = MAKERS.set(f);
+}
+/// Media that came in from `base` to `p` and are pictures of what agents made (a frame that was saved) are theirs too, whoever brought them.
+fn brought(base: &Project, p: &mut Project) -> bool {
+    let Some(of) = MAKERS.get().filter(|_| !p.media.same(&base.media)) else { return false };
+    let come: Vec<(Id, Vec<String>)> = p.media.iter().filter(|(id, _)| !base.media.contains_key(id)).map(|(id, m)| (*id, of(m))).filter(|x| !x.1.is_empty()).collect();
+    inherit_later(come.into_iter().map(|(id, who)| (false, id, who.into_iter().map(|w| (w, &["picture"][..])).collect())).collect(), p)
 }
 /// What a step from `before` to `after` that `actor` made did is noted on `onto`, on what of it is there: a step that stays when one before it is taken
 /// back keeps what it did, also where the one that is taken back had done the same; so do the clips that it gave a version of the grade that an agent
@@ -538,6 +551,41 @@ fn inherit(heirs: Vec<(Id, Id, Vec<String>)>, p: &mut Project) -> bool {
             && let Ok(c) = p.clip_mut(q, id)
         {
             (c.by_ai, any) = (ai, true)
+        }
+    }
+    any
+}
+/// A clip that begins to follow a value of an agent's by an expression (`follows`) has it as that agent's, whoever's step it is, and keeps it when the link
+/// becomes a value. (What the agent changes there later is read with the film: `seen_clip`.) Whether it noted anything.
+fn by_links(base: &Project, p: &mut Project) -> bool {
+    let mut all: Vec<(Id, Id, Vec<(String, &'static str)>)> = vec![];
+    for q in p.sequences.values() {
+        let was = base.sequences.get(&q.id);
+        if was.is_some_and(|b| Arc::ptr_eq(b, q)) {
+            continue;
+        }
+        for t in q.tracks() {
+            let old = was.and_then(|b| b.tracks().find(|x| x.id == t.id));
+            if old.is_some_and(|b| Arc::ptr_eq(b, t)) {
+                continue;
+            }
+            for c in t.clips.iter().filter(|c| crate::links::linked(c)) {
+                let before = was.and_then(|b| b.clip(c.id));
+                if before.is_some_and(|b| Arc::ptr_eq(b, c)) {
+                    continue;
+                }
+                let had = before.map(|b| follows(base, b)).unwrap_or_default();
+                let new: Vec<_> = follows(p, c).into_iter().filter(|x| !had.contains(x) && !c.by_ai.get(&x.0).is_some_and(|w| w.contains(x.1))).collect();
+                if !new.is_empty() {
+                    all.push((q.id, c.id, new))
+                }
+            }
+        }
+    }
+    let any = !all.is_empty();
+    for (q, id, new) in all {
+        if let Ok(c) = p.clip_mut(q, id) {
+            new.into_iter().for_each(|(who, what)| _ = c.by_ai.entry(who).or_default().insert(what.into()))
         }
     }
     any
@@ -1038,6 +1086,67 @@ pub fn reads(p: &Project, c: &Clip) -> (Vec<Id>, Vec<Id>) {
     timelines.dedup();
     (media, timelines)
 }
+/// The agents whose values those of a clip follow by expressions (`links`), and what of the clip it is that does: a value that is another's, or is made of
+/// another's, is also of whoever made that. (Followed as far as it goes; values of compositions and scores are the project's, whose notes are of every film.)
+pub fn follows(p: &Project, c: &Clip) -> Vec<(String, &'static str)> {
+    use crate::params::ParamSet;
+    let mut out = vec![];
+    let mut each = |s: &ParamSet, what: &'static str| {
+        let mut who = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        s.links().flat_map(|l| l.1.refs()).for_each(|r| followed(p, r, &mut seen, &mut who));
+        out.extend(who.into_iter().map(|w| (w, what)))
+    };
+    if crate::links::linked(c) {
+        each(&c.video, "picture");
+        each(&c.gen_params, "text");
+        c.fx.iter().for_each(|f| each(&f.params, "effects"));
+        c.grade.iter().flat_map(|g| &g.nodes).for_each(|n| each(&n.params, "colour"))
+    }
+    let comps = (c.kind == ClipKind::Comp).then_some(c.comp).into_iter().chain(c.fx.iter().map(|f| f.comp)).chain(c.transition_comps());
+    for g in comps.filter_map(|i| p.comp(i)).filter(|g| crate::links::comp_linked(g)) {
+        g.visit(&mut |n| each(&n.params, "effects"))
+    }
+    out
+}
+/// Who made what a reference of an expression means.
+fn followed(p: &Project, r: &crate::expr::Ref, seen: &mut BTreeSet<String>, out: &mut BTreeSet<String>) {
+    use crate::expr::Who;
+    if seen.len() > 1000 || !seen.insert(format!("{}.{}", r.who.address(), r.param)) {
+        return;
+    }
+    let clips = || p.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips);
+    let is = |id: Id| clips().find(|c| c.id == id);
+    let mut of = |ai: &ByAi, kind: &str| out.extend(ai.iter().filter(|x| x.1.contains(kind)).map(|x| x.0.clone()));
+    let next = match r.who {
+        Who::Clip(id) => is(id).and_then(|c| {
+            of(&c.by_ai, if r.is_signal() { "sound" } else { "picture" });
+            c.video.link(&r.param)
+        }),
+        Who::Title(id) | Who::Generator(id) => is(id).and_then(|c| {
+            of(&c.by_ai, "text");
+            c.gen_params.link(&r.param)
+        }),
+        Who::Node(id, n) => is(id).and_then(|c| {
+            of(&c.by_ai, "colour");
+            c.grade.as_ref().and_then(|g| g.node(n)).and_then(|n| n.params.link(&r.param))
+        }),
+        Who::Fx(id) => clips().find_map(|c| Some((c, c.fx.iter().find(|f| f.id == id)?))).and_then(|(c, f)| {
+            of(&c.by_ai, "effects");
+            f.params.link(&r.param)
+        }),
+        Who::Track(id) => {
+            for t in p.sequences.values().flat_map(|s| s.tracks()).filter(|t| t.id == id) {
+                of(&t.by_ai, "sound");
+                t.clips.iter().for_each(|c| of(&c.by_ai, "sound"))
+            }
+            None
+        }
+        Who::This | Who::OwnClip | Who::OwnNode(_) | Who::Comp(..) | Who::Timeline | Who::Score(_) => None,
+    };
+    let more: Vec<crate::expr::Ref> = next.map(|e| e.refs().to_vec()).unwrap_or_default();
+    more.iter().for_each(|r| followed(p, r, seen, out))
+}
 /// What else is known of a clip or a timeline where they are in a film (`read`).
 pub enum Of<'a> {
     Clip(&'a Clip),
@@ -1081,6 +1190,7 @@ fn seen_clip(p: &Project, c: &Clip, deep: u32, at: (Time, Time), out: &mut All, 
     if let Some(g) = p.groups.iter().find(|g| c.group != 0 && g.id == c.group) {
         g.by_ai.iter().for_each(|(who, what)| what.iter().for_each(|w| add(who, w)))
     }
+    follows(p, c).iter().for_each(|(who, what)| add(who, what));
     more(Of::Clip(c), &mut add);
     // (a movie of it stands in its place: what it was made of is in there)
     if let Some((o, _)) = p.media.get(&c.media).filter(|_| c.kind == ClipKind::Media && deep < 16).and_then(|m| m.rendered_from()) {

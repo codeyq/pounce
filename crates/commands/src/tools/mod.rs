@@ -11,8 +11,11 @@ mod bins;
 pub(crate) mod together_files;
 mod burnins;
 mod cache;
+pub mod calibrate;
 mod capture;
+mod cards;
 mod live_grade;
+mod tether;
 mod amf;
 mod chart;
 mod checkerboard;
@@ -35,6 +38,7 @@ mod closed;
 mod ocio;
 mod daw;
 pub(crate) mod device;
+mod video_out;
 mod trace;
 mod trims;
 pub(crate) mod decode;
@@ -50,6 +54,8 @@ mod ograf;
 pub(crate) mod everyday;
 /// Ready-made speed ramps: (part of the source, speed) of each.
 pub use everyday::retime::PRESETS as RAMPS;
+pub use title_data::strange as strange_tables;
+pub use tether::{Goes as TetherGoes, goes as tether_goes};
 mod immersive;
 pub mod hook;
 mod index;
@@ -60,8 +66,10 @@ pub(crate) use photo::made_of_a_photo as photo_made;
 pub(crate) use photo::out::presets as photo_presets;
 pub(crate) use photo::{PASS as IN_PARTS, later::wait as photos_begun};
 pub(crate) use models::replaces as network_of_the_person;
-pub(crate) use render::{any_replaces as render_replaces, saved as render_saved, written as render_written};
-pub use render::replaced as jobs_replace;
+pub(crate) use render::{any_replaces as render_replaces, carried as render_carried, saved as render_saved, written as render_written};
+pub use render::{hooks_of_person, replaced as jobs_replace};
+pub use speech::{As, HeardAs};
+use photo::named as photo_named;
 pub use photo::{bytes as photo_bytes, part as photo_part, room as photo_room, shown as photo_shown, whole as photo_whole};
 pub use photo::blur as photo_blur;
 pub use photo::effects as photo_effects;
@@ -94,9 +102,12 @@ mod light;
 mod models;
 pub use models::ENDING as NETWORK_PACKAGE;
 mod face_age;
+mod styles;
 pub use face_age::NOTICE as FACE_AGE_NOTICE;
 mod screen;
 pub mod script;
+pub(crate) mod generate;
+pub mod replays;
 pub(crate) mod found;
 pub(crate) mod listed;
 pub use listed::{INSTRUCTIONS, instructed, more, says_the_name};
@@ -188,7 +199,14 @@ use crate::*;
 
 /// Those that this version has: what is listed, and what there is help for.
 pub fn there() -> impl Iterator<Item = &'static ToolDef> {
-    all().iter().filter(|t| !doors::held_tool(t.name))
+    static NETWORKS: std::sync::OnceLock<ToolDef> = std::sync::OnceLock::new();
+    static SCRIPTS: std::sync::OnceLock<ToolDef> = std::sync::OnceLock::new();
+    let (providers, panels) = (!doors::held(doors::Door::Providers), !doors::held(doors::Door::Panels));
+    all().iter().filter(|t| !doors::held_tool(t.name)).map(move |t| match t.name {
+        "model" if !providers => NETWORKS.get_or_init(models::networks),
+        "script" if !panels => SCRIPTS.get_or_init(script::without_panels),
+        _ => t,
+    })
 }
 pub fn all() -> &'static [ToolDef] {
     static T: std::sync::OnceLock<Vec<ToolDef>> = std::sync::OnceLock::new();
@@ -286,7 +304,7 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
         ("photo", "export" | "sidecar_write" | "print") => (false, false),
         ("photo", "merge" | "denoise" | "enlarge") => (true, false),
         ("photo", "export_save" | "export_remove") => (true, false),
-        ("photo", "list" | "get" | "export_presets" | "incoming" | "sharpest" | "proof") | ("immersive", "view" | "get") => (true, true),
+        ("photo", "list" | "get" | "export_presets" | "incoming" | "sharpest" | "proof") | ("immersive", "view" | "get" | "author") => (true, true),
         // where the viewer of the app looks
         ("immersive", "viewer") => (false, true),
         ("conform", "edl") => (false, false),
@@ -295,7 +313,8 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
         ("chat", "state") => (true, true),
         ("chat", _) => (false, false),
         ("capture", "state" | "devices") => (true, true),
-        ("capture", "live_grade") => (false, false),
+        ("capture", "mark" | "replay") => (true, true),
+        ("capture", "live_grade" | "tether" | "cards" | "deck" | "batch") => (false, false),
         ("capture", "record") => (true, false),
         ("capture", _) => (false, false),
         ("remote", "state") => (true, true),
@@ -330,7 +349,19 @@ pub(crate) fn slow(tool: &str) -> bool {
     matches!(tool, "project_package" | "project_manager" | "media_manage" | "report" | "review" | "still_export" | "photo" | "script")
 }
 /// A call of a tool that is quick otherwise: the digest of a package is that of every byte of it.
+/// What a call of `model op=generate` would make, for how much and of what: for the window, before anybody presses.
+pub fn generated(app: &App, a: &Value) -> Result<crate::providers::Asked> {
+    generate::preview(app, a)
+}
+/// A provider that a call runs, as somebody is asked about it before.
+pub(crate) fn asks_provider(app: &App, tool: &str, a: &Value) -> Option<crate::providers::Asked> {
+    if tool == "model" { generate::asks(app, a) } else { review::asks(a) }
+}
 pub(crate) fn slow_call(tool: &str, a: &Value) -> bool {
+    // (a program of somebody else's that asks a service)
+    if matches!((tool, a["op"].as_str().unwrap_or("")), ("model", "generate") | ("review", "sync")) {
+        return true;
+    }
     tool == "render" && a["op"] == "validate" && a["path"].as_str().is_some_and(|p| ["ASSETMAP.xml", "ASSETMAP"].iter().any(|n| pn_base::abs_path(p).join(n).is_file()))
 }
 // ---- schema helpers

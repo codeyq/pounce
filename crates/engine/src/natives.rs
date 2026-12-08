@@ -47,6 +47,16 @@ pub const NATIVES: &[Native] = &[
     n(&["tscproj", "cmproj", "camproj"], "Camtasia", Movie),
     n(&["hfp"], "HitFilm", Movie),
 ];
+/// Endings of projects that are folders on the disk and one document for people.
+pub const FOLDERS: [&str; 8] = ["fcpbundle", "fcpproject", "imovielibrary", "imovieproject", "rcproject", "logicx", "dra", "cmproj"];
+/// The project of another program lies here: a file, or a folder that is one document for people. (Of every other folder the name says nothing.)
+pub fn lies(f: &Path) -> bool {
+    native(f).is_some() && (f.is_file() || folder(f))
+}
+/// A folder that is the project of another program as a whole: what lies in it is that program's, what it rendered among it.
+pub fn folder(f: &Path) -> bool {
+    FOLDERS.contains(&file_ext(&f.to_string_lossy()).as_str()) && f.is_dir()
+}
 /// The program whose project a file is, by its ending.
 pub fn native(f: &Path) -> Option<&'static Native> {
     let ext = file_ext(&f.to_string_lossy());
@@ -107,6 +117,7 @@ mod tests {
                 }
             }
         }
+        assert!(FOLDERS.iter().all(|e| NATIVES.iter().any(|n| n.exts.contains(e))));
         assert!(way_round(Path::new("/x/a.mov")).is_none() && way_round(Path::new("/x/prproj")).is_none());
     }
 }

@@ -16,8 +16,9 @@ pub(crate) struct Staged {
     pub stage: Stage,
     /// Images the last program loads, by slot.
     pub imgs: Vec<Tex>,
-    /// 1 + slot of the image carrying source alpha, 0 = opaque.
+    /// 1 + slot of the image carrying source alpha, 0 = opaque; and it carries nothing else.
     pub alpha_slot: u32,
+    pub alpha_alone: bool,
 }
 /// One evaluation of (part of) a node graph for one source frame.
 struct Eval<'a> {
@@ -78,6 +79,9 @@ impl Renderer {
         };
         // (of a photo for a file nothing is kept: neither for the next time, nor what no later stage needs)
         let thrifty = cmd.is_thrifty();
+        // (works that weigh what they see by its alpha read it with the source)
+        let weighed = graph.vals.iter().any(|v| matches!(v, Val::Work(Work::Detail(_) | Work::Fx(_) | Work::Size(..), _)));
+        let mut alpha_alone = false;
         let memo = if thrifty { None } else { Memo::of(env, l, p, &set, &comp) };
         // pictures of nodes that did not change; what only led to them is not made
         let all: Vec<&Stage> = stages.iter().collect();
@@ -100,8 +104,15 @@ impl Renderer {
                 self.program_pass(cmd, &mut ev, s, i == 0, info)?;
             }
             if thrifty {
-                let later = graph.read_by(stages[i + 1..].iter().chain([&last]), alpha);
-                ev.imgs.retain(|v, _| later.contains(v))
+                let rest = || stages[i + 1..].iter().chain([&last]);
+                let later = graph.read_by(rest(), alpha);
+                ev.imgs.retain(|v, _| later.contains(v));
+                // where nothing else of the source is read any more its alpha goes on alone: a quarter of the picture
+                if alpha && !alpha_alone && !weighed && !graph.read_by(rest(), false).contains(&SOURCE) && let Some(t) = ev.imgs.remove(&SOURCE) {
+                    let mut c = fx::Ctx::new(cmd, env, l.local_t, env.plan.stages(l).node);
+                    ev.imgs.insert(SOURCE, fx::alpha_of(&mut c, &t)?);
+                    alpha_alone = true
+                }
             }
         }
         self.works(cmd, &mut ev, &last, info)?;
@@ -118,7 +129,7 @@ impl Renderer {
         let imgs = ev.loads(&last)?;
         drop(ev);
         cmd.room();
-        Ok(Some(Staged { comp, stage: last, imgs, alpha_slot }))
+        Ok(Some(Staged { comp, stage: last, imgs, alpha_slot, alpha_alone }))
     }
     /// The picture of a node alone, in the light of the node space, as the programs behind it load it. None: nothing visible.
     pub(crate) fn node_picture(&self, cmd: &mut Cmd, env: &Env, l: &Layer, node: Id, info: &mut RenderInfo) -> Result<Option<Tex>> {

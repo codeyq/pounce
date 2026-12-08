@@ -162,7 +162,7 @@ impl Ui {
         rec.draw.enabled = record;
         rec.root = self.m.layers.len() as u16;
         let full = rect(0.0, 0.0, rec.size.x, rec.size.y);
-        self.m.layers.push(LayerRec { z: 0, block: full, modal: false, popup: Id::NONE, win: id, grip: false });
+        self.m.layers.push(LayerRec { z: 0, block: full, modal: false, popup: Id::NONE, win: id, grip: false, card: false });
         let root = self.m.windows[k].root;
         let inner = self.in_window(id, |ui| {
             let stack = std::mem::replace(&mut ui.layer_stack, vec![root]);

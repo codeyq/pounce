@@ -8,8 +8,8 @@ use std::time::Duration;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "review", title: "Comments and review", zh: "批注与评审", core: false, ro: false, destr: true, idem: false, ops: &["add", "reply", "resolve", "set", "remove", "list", "export", "import", "to_markers", "from_markers", "publish", "collect", "sync"],
-            desc: "Comments on moments of a timeline. op=add(at, text, author?, dur?, shapes?: [{kind: stroke|line|arrow|rectangle|ellipse, points: [[x, y], ...] 0..1 of the picture, color, width}]) ; reply(id, text, author?) ; resolve(id, on=true) ; set(id, text?, at?, dur?, shapes?) ; remove(id) ; list(status?: open|resolved, author?, text?) ; export(path .json) and import(path): comments that are there are brought up to date, answers added, nothing is taken away ; to_markers(ids?), from_markers(color?) ; sync(folder, movie?, markers?) with people who see a folder: the movie goes there as the newest version, comments, answers and what is settled go both ways (hosted services need accounts: none is in this version) ; publish(path .html, movie?: files that are rendered already, newest first; embed=true; password?: only who knows it sees what is in the page) one page that works offline, shows the cut, takes comments with drawings and gives them back as a file; nothing is uploaded; without movie the timeline is rendered small first (height=720) ; collect(path, password?) takes the file from a page, or the page itself, back. Times in frames of the timeline.",
-            schema: || obj(json!({"id": st("Comment id."), "ids": strs("Comment ids."), "at": time_s(), "dur": dur_s("Length."), "text": st("Text."), "author": st("Who."), "shapes": objs("Drawings."), "on": boolean("Resolved or open again."), "status": en(&["open", "resolved"], "Which."), "path": st("File."), "movie": strs("Rendered movies, newest first."), "folder": st("sync: a folder that others see."), "markers": boolean("sync: comments become markers as well."), "embed": boolean("Movies inside the page (default true), else beside it."), "height": int("Height of the movie that is rendered (default 720)."), "title": st("Title of the page."), "about": st("Line below it."), "language": en(&["zh", "en"], "Language of the page."), "password": secret("Of the page; kept nowhere."), "color": st("Marker colour."), "overwrite": boolean("Replace an existing file."), "timeline": tl_s()})), run }.into(),
+            desc: "Comments on moments of a timeline. op=add(at, text, author?, dur?, shapes?: [{kind: stroke|line|arrow|rectangle|ellipse, points: [[x, y], ...] 0..1 of the picture, color, width}]) ; reply(id, text, author?) ; resolve(id, on=true) ; set(id, text?, at?, dur?, shapes?) ; remove(id) ; list(status?: open|resolved, author?, text?) ; export(path .json) and import(path): comments that are there are brought up to date, answers added, nothing is taken away ; to_markers(ids?), from_markers(color?) ; sync(folder, movie?, markers?) with people who see a folder: the movie goes there as the newest version, comments, answers and what is settled go both ways; sync(service, movie?, markers?, title?, about?) the same with a hosted service: by hand (frameio|dropbox_replay|vimeo): the movie, title, text and cover for its page, which the person opens; what people wrote there comes back with import(path: the list of comments that it lets one download, .csv) ; publish(path .html, movie?: files that are rendered already, newest first; embed=true; password?: only who knows it sees what is in the page) one page that works offline, shows the cut, takes comments with drawings and gives them back as a file; nothing is uploaded; without movie the timeline is rendered small first (height=720) ; collect(path, password?) takes the file from a page, or the page itself, back. Times in frames of the timeline.",
+            schema: || obj(json!({"id": st("Comment id."), "ids": strs("Comment ids."), "at": time_s(), "dur": dur_s("Length."), "text": st("Text."), "author": st("Who."), "shapes": objs("Drawings."), "on": boolean("Resolved or open again."), "status": en(&["open", "resolved"], "Which."), "path": st("File."), "movie": strs("Rendered movies, newest first."), "folder": st("sync: a folder that others see."), "service": st("sync: frameio, dropbox_replay, vimeo: its page, by hand."), "markers": boolean("sync: comments become markers as well."), "embed": boolean("Movies inside the page (default true), else beside it."), "height": int("Height of the movie that is rendered (default 720)."), "title": st("Title of the page."), "about": st("Line below it."), "language": en(&["zh", "en"], "Language of the page."), "password": secret("Of the page; kept nowhere."), "color": st("Marker colour."), "overwrite": boolean("Replace an existing file."), "timeline": tl_s()})), run }.into(),
     ]
 }
 pub(super) fn shapes(a: &Args) -> Result<Option<Vec<Drawing>>> {
@@ -248,10 +248,69 @@ fn as_meant(base: Option<&[u8]>, mine: &[u8], theirs: &[u8]) -> Result<Vec<u8>> 
     }
     Ok(serde_json::to_vec_pretty(&theirs)?)
 }
-/// The newest version goes to a service, comments, answers and what is settled go both ways. The comments of both are one set: what each side wrote is there, once.
+/// The newest version goes to where people look at it, comments, answers and what is settled go both ways: a folder that they see, a provider that hands it to a service, or
+/// the page of one, by the person's own hand.
 fn sync(app: &App, c: &Ctx, a: &Args, s: &SequenceRef) -> Result<Value> {
-    use crate::review_service::{Folder, Service, asked};
-    let svc = Folder(abs_path(a.need("folder")?));
+    use crate::review_service::Folder;
+    match (a.str("folder"), a.str("service")) {
+        (Some(f), None) => {
+            let svc = Folder(abs_path(f));
+            let key = svc.0.display().to_string();
+            sync_with(app, c, a, s, &svc, &key)
+        }
+        (None, Some(id)) => match provider(id)? {
+            Some(p) => {
+                super::generate::by_whom(app, c, "hands a film out")?;
+                let key = format!("provider {}", p.manifest.id);
+                let about = json!({"timeline": {"name": s.name, "uid": format!("{}-{}", app.project().uuid, s.id), "rate": [s.rate.num, s.rate.den], "frames": s.rate.to_frame_round(s.duration())}, "title": a.str("title").unwrap_or(&s.name), "text": a.str("about").unwrap_or("")});
+                sync_with(app, c, a, s, &crate::providers::Program { p, c, about }, &key)
+            }
+            None => by_page(app, a, s, id),
+        },
+        (Some(_), Some(_)) => bail!("folder or service, not both"),
+        _ => bail!("folder: one that others see; or service: {}", pn_engine::looks::REVIEWS.join(", ")),
+    }
+}
+/// A provider of this Mac that hands films to a service; None: it is the name of a service whose page the person opens.
+fn provider(id: &str) -> Result<Option<crate::providers::Provider>> {
+    if crate::doors::held(crate::doors::Door::Providers) {
+        ensure!(pn_engine::looks::REVIEWS.contains(&id), "service: there is no '{}'; {}, or folder: one that others see. Nothing was done", plain::line(id), pn_engine::looks::REVIEWS.join(", "));
+        return Ok(None);
+    }
+    let there = crate::providers::list()?.iter().any(|k| k.id == id);
+    if !there && pn_engine::looks::REVIEWS.contains(&id) {
+        return Ok(None);
+    }
+    crate::providers::for_kind("review", Some(id)).map(Some).map_err(|e| anyhow!("{e:#}. Without a provider: service={} (by its page), or folder", pn_engine::looks::REVIEWS.join(" or ")))
+}
+fn asked(p: &crate::providers::Provider, a: &Args) -> crate::providers::Asked {
+    let m = &p.manifest;
+    let movie = a.strings("movie").first().map(|m| abs_path(m));
+    let size = movie.as_ref().and_then(|m| std::fs::metadata(m).ok()).map(|m| format!(" ({})", pn_engine::ingest::size(m.len()))).unwrap_or_default();
+    // (which of those that have its name; and the words that go along, all of them)
+    let movie = movie.map(|m| format!("{}{size}", plain::line(&with_tilde(&m.to_string_lossy())))).unwrap_or_default();
+    let words = [a.str("title"), a.str("about")].into_iter().flatten().map(|t| plain::line(t.trim())).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" / ");
+    crate::providers::Asked { id: m.id.clone(), name: m.called(), to: plain::name(&m.to, 100), kind: "review".into(), cost: crate::providers::cost_text(&crate::providers::cost(p, "review", 0.0)), movie, words, ..Default::default() }
+}
+/// What has to be asked before a call of an agent runs (`rights`).
+pub(crate) fn asks(a: &Value) -> Option<crate::providers::Asked> {
+    let a = Args::new(a.clone()).ok()?;
+    // (what it may spend in a day says nothing about a film that leaves this Mac: every time)
+    let p = provider(a.str("service")?).ok()??;
+    Some(asked(&p, &a))
+}
+/// Everything that the page of a service asks for. Nothing is sent: the person opens the page and chooses the movie there.
+fn by_page(app: &App, a: &Args, s: &SequenceRef, id: &str) -> Result<Value> {
+    let movies = a.strings("movie");
+    ensure!(movies.len() == 1, "movie: the version that people are to look at, rendered already (render op=add, preset=h264_1080)");
+    let h = super::deliver::in_hand(app, a, None, Some(&movies[0]), id, Some(a.str("title").unwrap_or(&s.name)), a.str("about"))?;
+    let presets: Vec<&str> = pn_engine::export::PRESETS.iter().filter(|p| p.id.starts_with(h.service.preset)).map(|p| p.id).collect();
+    Ok(json!({"service": h.service.name, "movie": h.movie, "title": h.title, "text": h.text, "cover": h.cover, "page": h.service.page.url(), "presets": presets, "sent": false, "open": s.comments.iter().filter(|c| !c.resolved).count(),
+        "note": format!("nothing was sent. The person opens the page of {} (Deliver page, the job, Upload), signed in with their own account, and chooses the movie there. What people write there comes back with review(op=import, path=the list of comments that it lets one download)", h.service.name)}))
+}
+/// The comments of both are one set: what each side wrote is there, once. `key`: what the service is known by.
+fn sync_with(app: &App, c: &Ctx, a: &Args, s: &SequenceRef, svc: &dyn crate::review_service::Service, key: &str) -> Result<Value> {
+    use crate::review_service::asked;
     let wait = |d: Duration| {
         let t = std::time::Instant::now();
         while t.elapsed() < d && !(c.cancelled)() {
@@ -261,10 +320,11 @@ fn sync(app: &App, c: &Ctx, a: &Args, s: &SequenceRef) -> Result<Value> {
     };
     let movies = a.strings("movie");
     ensure!(movies.len() < 2, "movie: one version at a time");
-    let version = movies.first().map(|m| asked(&svc, "put the version there", &wait, &|| svc.put(&abs_path(m)))).transpose()?;
-    let there = asked(&svc, "take the comments", &wait, &|| svc.take())?;
+    movies.iter().try_for_each(|m| a_movie(&abs_path(m)))?;
+    let version = movies.first().map(|m| asked(svc, "put the version there", &wait, &|| svc.put(&abs_path(m)))).transpose()?;
+    let there = asked(svc, "take the comments", &wait, &|| svc.take())?;
     // how both were when they were last the same
-    let kept = support_dir().join("Reviews").join(format!("{:016x}.json", hash64(format!("{} {} {}", svc.0.display(), app.project().uuid, s.id).as_bytes(), 7)));
+    let kept = support_dir().join("Reviews").join(format!("{:016x}.json", hash64(format!("{key} {} {}", app.project().uuid, s.id).as_bytes(), 7)));
     let base = pn_base::bounded::read(&kept, 64 << 20).ok();
     let mut m = review::Merged::default();
     let mut info = json!({});
@@ -287,7 +347,7 @@ fn sync(app: &App, c: &Ctx, a: &Args, s: &SequenceRef) -> Result<Value> {
     let now = app.project().seq(s.id).cloned().context("the timeline is gone")?;
     let mine = review::write(&now)?;
     if there.as_ref() != Some(&mine) && !now.comments.is_empty() {
-        asked(&svc, "send the comments", &wait, &|| svc.give(&mine))?
+        asked(svc, "send the comments", &wait, &|| svc.give(&mine))?
     }
     if base.as_ref() != Some(&mine) {
         std::fs::create_dir_all(kept.parent().context("no folder")?)?;
@@ -301,6 +361,13 @@ fn sync(app: &App, c: &Ctx, a: &Args, s: &SequenceRef) -> Result<Value> {
         o["markers"] = json!(markers)
     }
     Ok(o)
+}
+/// What goes to others as a version of the film is a movie, by its name; a link, which may lead anywhere (whoever else writes into a shared folder puts one there), by what is in it.
+fn a_movie(f: &Path) -> Result<()> {
+    let named = pn_engine::import::VIDEO_EXT.contains(&file_ext(&f.to_string_lossy()).as_str());
+    let plain = std::fs::symlink_metadata(f).is_ok_and(|m| !m.is_symlink());
+    ensure!(named && (plain || pn_engine::carry::looked::at(pn_engine::carry::looked::Is::Movie, f).is_ok()), "{} is no movie: what people are to look at is one. Nothing was sent", f.display());
+    Ok(())
 }
 /// What browsers play.
 fn kind_of(p: &Path) -> Result<&'static str> {
@@ -326,6 +393,7 @@ fn publish(app: &App, c: &Ctx, a: &Args, s: &SequenceRef) -> Result<Value> {
     for m in &movies {
         ensure!(m.is_file(), "{} is not there", m.display());
         kind_of(m)?;
+        a_movie(m)?;
     }
     let dir = path.parent().context("no folder")?.to_path_buf();
     ensure!(dir.is_dir(), "cannot write {}: there is no folder {}; make it first (project_manager op=folder, to = the folder it goes into, name)", path.display(), dir.display());

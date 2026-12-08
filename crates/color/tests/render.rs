@@ -30,7 +30,7 @@ fn chart() -> (Vec<[f64; 3]>, Vec<Case>, f64) {
         .skip(1)
         .map(|c| {
             let look = text(after(c, "look"));
-            assert!(["pounce", "filmic", "aces", "hue"].contains(&look.as_str()));
+            assert!(["pounce", "filmic", "aces", "hue", "pounce2"].contains(&look.as_str()));
             let out = space(&text(after(c, "space")));
             let drt = DrtParams::new(Drt::parse(&look), Gamut::DavinciWide, out, number(after(c, "peak"))).contrast(number(after(c, "contrast"))).white(203.0);
             let clip = Some(number(after(c, "clip"))).filter(|c| *c > 0.0);
@@ -42,7 +42,7 @@ fn chart() -> (Vec<[f64; 3]>, Vec<Case>, f64) {
 #[test]
 fn the_rendering_is_the_golden_chart() {
     let (light, cases, tolerance) = chart();
-    assert_eq!((light.len(), cases.len()), (139, 21));
+    assert_eq!((light.len(), cases.len()), (139, 26));
     for c in &cases {
         assert_eq!(c.want.len(), light.len());
         let mut worst = (0.0f64, 0);
@@ -179,7 +179,7 @@ fn a_rendering_keeps_the_hue() {
 /// tone of a light x is that which `p (x / p)^k` had, its slope there k times as steep, and so is its inverse; tones rise, a factor of 1 is the rendering to the bit.
 #[test]
 fn contrast_turns_the_tone_about_grey() {
-    for look in [Drt::Pounce, Drt::Filmic, Drt::Aces, Drt::Hue] {
+    for look in [Drt::Pounce, Drt::Filmic, Drt::Aces, Drt::Hue, Drt::Pounce2] {
         for (out, peak) in [("rec709", 100.0), ("display-p3", 100.0), ("pq", 1000.0), ("pq", 4000.0), ("hlg", 1000.0)] {
             let of = |k: f64| DrtParams::new(look, Gamut::Rec709, space(out), peak).contrast(k).white(203.0);
             let light = |k: f64, x: f64| of(k).ts.plain(x);

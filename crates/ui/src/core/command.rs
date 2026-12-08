@@ -141,6 +141,8 @@ pub struct Commands {
     index: HashMap<&'static str, usize>,
     keys: Vec<Vec<Shortcut>>,
     state: Vec<CmdState>,
+    /// Why they are for nothing where the window is now, whatever else is said of them.
+    barred: Vec<Option<String>>,
     by_key: HashMap<Shortcut, usize>,
     stale: bool,
 }
@@ -159,6 +161,7 @@ impl Commands {
                     self.defs.push(*d);
                     self.keys.push(keys);
                     self.state.push(CmdState::default());
+                    self.barred.push(None);
                 }
             }
         }
@@ -177,7 +180,12 @@ impl Commands {
         self.defs.is_empty()
     }
     pub fn state(&self, id: &str) -> CmdState {
-        self.index.get(id).map(|i| self.state[*i].clone()).unwrap_or_default()
+        let Some(i) = self.index.get(id) else { return CmdState::default() };
+        let mut s = self.state[*i].clone();
+        if self.barred[*i].is_some() {
+            s.reason = self.barred[*i].clone()
+        }
+        s
     }
     /// Ok = available, Err(reason) = unavailable.
     pub fn enable(&mut self, id: &str, e: Result<(), &str>) {
@@ -189,6 +197,18 @@ impl Commands {
                 _ => {}
             }
         }
+    }
+    /// Some: it is for nothing where the window is now, and this is why, whatever `enable` says meanwhile. None: as `enable` says.
+    pub fn bar(&mut self, id: &str, why: Option<&str>) {
+        if let Some(i) = self.index.get(id) {
+            let b = &mut self.barred[*i];
+            if b.as_deref() != why {
+                *b = why.map(str::to_string)
+            }
+        }
+    }
+    pub fn barred(&self, id: &str) -> bool {
+        self.index.get(id).is_some_and(|i| self.barred[*i].is_some())
     }
     pub fn set_on(&mut self, id: &str, on: bool) {
         if let Some(i) = self.index.get(id) {
@@ -215,7 +235,7 @@ impl Commands {
         }
     }
     pub fn reason(&self, id: &str) -> Option<&str> {
-        self.index.get(id).and_then(|i| self.state[*i].reason.as_deref())
+        self.index.get(id).and_then(|i| self.barred[*i].as_deref().or(self.state[*i].reason.as_deref()))
     }
     pub fn is_on(&self, id: &str) -> bool {
         self.index.get(id).is_some_and(|i| self.state[*i].on == Some(true))
@@ -470,7 +490,9 @@ impl Ui {
         }
         // Escape of a drag between panels is the drag's (G-26).
         let drag = self.m.dnd.is_some() || self.m.doer.taking;
-        if let Some(k) = self.input.peek_key().filter(|k| !(drag && k.key == Key::Escape)) {
+        // (what is typed into the card beside what is pointed at is no shortcut)
+        let card = self.m.point.card_keys && self.m.doer.by == 0;
+        if let Some(k) = self.input.peek_key().filter(|k| !(drag && k.key == Key::Escape) && !card) {
             let s = Shortcut { mods: k.mods, key: k.key };
             let modal = self.m.layers.iter().any(|l| l.modal);
             if let Some(d) = self.cmds.lookup(s).copied() {
@@ -682,6 +704,14 @@ mod tests {
         assert_eq!(c.reason("x.a"), Some("nothing selected"));
         c.enable("x.a", Ok(()));
         assert_eq!(c.reason("x.a"), None);
+        // what is for nothing here stays so, whoever says that it can be used
+        c.bar("x.a", Some("not here"));
+        c.enable("x.a", Ok(()));
+        assert_eq!((c.reason("x.a"), c.state("x.a").reason.as_deref(), c.barred("x.a")), (Some("not here"), Some("not here"), true));
+        c.enable("x.a", Err("nothing selected"));
+        c.bar("x.a", None);
+        assert_eq!(c.reason("x.a"), Some("nothing selected"));
+        c.enable("x.a", Ok(()));
         c.set_label("edit.undo", Some("Undo move"));
         assert_eq!(c.label("edit.undo"), "Undo move");
     }

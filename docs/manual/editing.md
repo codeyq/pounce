@@ -31,11 +31,13 @@ The source is what is selected in the Pool. `I` and `O` mark its part; on the ti
 | Fit to fill | `⇧\` | Changes the speed so that the source fills in to out |
 | Ripple overwrite | `⌥.` | Replaces the clip; what follows moves by the difference |
 
+Only the picture, or only the sound, of a source: Insert, Overwrite, Append and Place on top with `⌃` (picture) or `⌃⌥` (sound) added to their keys. They also stand in the menu of a recording in the Pool, under Place.
+
 When four marks do not agree, Pounce asks beside the pointer: fit with a speed, or which of the four marks is left out.
 
 Where it lands: on the target tracks, which are the ones whose number in the header is bright. Press the number, or `⌃1` to `⌃8` for V1 to V8 and `⌃⌥1` to `⌃⌥8` for A1 to A8. The small plate beside it (`V`, `A1–2`) says which stream of the source lands there; drag the plate to another track to change that.
 
-By dragging from the Pool or the Finder: the upper third of a track inserts, below it overwrites, above all tracks a new one is made. Dropping on the picture offers the seven ways as plates.
+By dragging from the Pool or the Finder: the upper third of a track inserts, below it overwrites, above all tracks a new one is made. Hold `⇧N` while dragging to bring the picture alone onto a video track, or the sound alone onto an audio track. Dropping on the picture offers the seven ways as plates.
 
 **By timecode.** Place at timecode (menu Clip, Place) lays the source over what was recorded at the same time, on the first free track above. With Paint over the timeline (menu View, Overlays) a drag in the source viewer lays over the timeline what it passes over. Synced angles (the same menu) shows, beside each other, every recording that was running at the moment of the playhead; a press lays that one over the timeline, and over a clip that is slower, faster or backwards it goes as that clip does. They play with it; where this Mac does not keep up they show fewer pictures a second, and say so.
 
@@ -109,6 +111,7 @@ A timeline whose first track has gaps is changed after they are closed (Close al
 - Align clips brings clips that are already on the timeline into sync.
 - **Split multicam at gaps** makes a multicam timeline of every stretch of a day that was recorded without a pause; the first one stays. **Make multicam of timeline** makes one of a timeline or of compound clips: every video track becomes an angle.
 - **Import switcher recording…** (menu File) takes the folder that a live switcher recorded: its inputs become the angles of a multicam clip, cut as a list in the folder says (EDL, OpenTimelineIO, FCPXML or XML). Without a list the first input is shown. **Link camera originals…** finds the recordings of the cameras' own cards for each angle by timecode and picture; Show camera originals changes between them and those of the switcher.
+- **Replays**: Mark for replay marks the moment under the playhead on the clock of the cameras, also while their files are still being written. Build replays makes slow-motion clips of every angle of what is marked, at the end of the timeline Replays. Choose a movie with transparency in the Pool first, and it lies over each cut; without one the pictures push each other.
 
 Cut by voice is a first version: look at its cuts.
 
@@ -156,6 +159,7 @@ A fade has the value of its curve at the middle of each frame: the first and the
 - In the Inspector: font with its weights and axes, size, tracking, line height, width, vertical text, fill with gradients, three strokes, shadow, glow, bevel, box; animation in, out and while it stands, by line, word or letter. Parts of a text can look different.
 - Chinese and Japanese: vertical writing, emphasis dots, pinyin and furigana over the characters. Readings are worked out: proofread them.
 - Titles keep clear of subtitles and inside the safe area as long as you do not place them yourself.
+- The style of subtitles: press the header of their track. Font, size, colour, box and the rest in the Inspector are those of all its subtitles, also of new ones; what you set for one subtitle stays its own.
 - A text frame: with a height under Layout the text stands in a box and is aligned to its sides; what does not fit can become smaller.
 - A picture between letters: choose it in the Pool, then Insert picture in title. It stands where the caret is or was last.
 - **Shapes and callouts**: rectangle, ellipse, polygon, star, line and arrow, drawn arrows and circles, highlight box, counter and progress bar stand under Generators, the magnifier under Effects. Callouts come and leave by themselves, however long the clip is.
@@ -211,12 +215,13 @@ Every frame is drawn from the template at the time of that frame: the page's clo
 **Transcripts** are made on the Mac by the speech recognition of macOS. Nothing is sent anywhere.
 
 1. Select media items and run Transcribe. The first time a question appears in the window: press Allow, and macOS asks once more. The same question appears when an agent or the assistant needs a transcript.
-2. The language must be on the Mac: System Settings, Keyboard, Dictation, Edit beside Languages. If it is missing, Pounce says which one, opens System Settings for you and names the languages that are there; it does not download anything.
-3. Tell speakers apart separates the voices. If a recording gives no words, Pounce says whether nobody speaks in it or nothing was understood in that language.
-4. Correct words in place, or Save transcript, correct the text file (TXT, CSV or SRT) and Import corrected transcript: what stayed keeps its times.
-5. Edit by words: select words and remove them, and the picture and sound go too. Remove fillers (um, uh, 嗯), Shorten pauses, Mark found words, Build rough cut.
-6. Subtitles from speech makes subtitles of what the timeline says.
-7. **Align script…** (menu File, Media items) reads a script (Fountain, Final Draft or text) and looks for its lines in the transcripts. It makes a timeline in the order of the script, with the take that fits each line best; the other takes lie above it, switched off.
+2. The language is found out: Pounce listens to a few short pieces of the recording in the languages that are on the Mac. The Transcript panel shows which one was taken; Use, beside it, listens again in another. If two languages are spoken, Pounce says so and writes everything down in the one that is heard more.
+3. The language must be on the Mac: System Settings, Keyboard, Dictation, Edit beside Languages. If it is missing, or the recording sounds like none that is there, Pounce says which one is needed and opens System Settings for you. macOS downloads the language, and Pounce goes on by itself.
+4. Tell speakers apart separates the voices. If a recording gives no words, Pounce says whether nobody speaks in it or nothing was understood in that language.
+5. Correct words in place, or Save transcript, correct the text file (TXT, CSV or SRT) and Import corrected transcript: what stayed keeps its times.
+6. Edit by words: select words and remove them, and the picture and sound go too. Where macOS gives several words as one, their times are estimated; the panel then says “about”, and it is worth listening to the cut. Remove fillers (um, uh, 嗯), Shorten pauses, Mark found words, Build rough cut.
+7. Subtitles from speech makes subtitles of what the timeline says.
+8. **Align script…** (menu File, Media items) reads a script (Fountain, Final Draft or text) and looks for its lines in the transcripts. It makes a timeline in the order of the script, with the take that fits each line best; the other takes lie above it, switched off.
 
 **Translating** writes a second track with the same times. The texts come from an agent, from you, or on macOS 26 from macOS itself, on this Mac and for languages that are installed there (System Settings, Language & Region, Translation Languages); Pounce downloads none. The language of the subtitles has to be set. Terms of a glossary have to be translated as it says. Read the result: Pounce does not judge it.
 

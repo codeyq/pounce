@@ -334,7 +334,7 @@ mod tests {
         let of = Chart::named("colorchecker").unwrap();
         let light = of.light(GAMUT, D65);
         let seen: Vec<_> = light.iter().map(|l| CAMERA.apply(*l)).collect();
-        for drt in [Drt::Pounce, Drt::Filmic, Drt::Aces2, Drt::Hue] {
+        for drt in [Drt::Pounce, Drt::Pounce2, Drt::Filmic, Drt::Aces2, Drt::Hue] {
             for out in ["rec709", "display-p3", "pq"] {
                 // (a patch outside of Rec.709 is out of the reach of a look in HDR; this rendering takes it in there)
                 if drt == Drt::Filmic && out == "pq" {

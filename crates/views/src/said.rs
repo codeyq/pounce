@@ -13,6 +13,7 @@ pub const STRINGS: &[Entry] = &[
     ("said.needs_name", "A name is needed: it stays as it was", "需要名称：保持原来的"),
     ("said.log", "Log", "日志"),
     ("said.impossible", "Not possible here", "这里不能这样做"),
+    ("said.in_log", "The log says why", "原因见日志"),
     ("said.on", "{what}: on", "{what}：开"),
     ("said.off", "{what}: off", "{what}：关"),
     ("said.nothing", "{what}: nothing to do here", "{what}：这里没有可做的"),
@@ -22,6 +23,25 @@ pub(crate) type Line = (&'static str, &'static str, &'static str);
 const ERRORS: &[Line] = &[
     // (before the general sentences that they would be read as)
     ("no picture to go by: clip:{} is damaged there ({}){}", "The recording is damaged there: choose another place", "此处的录制已损坏，请选择其他位置"),
+    ("the job {} of {} cannot be read: nothing was allowed", "The job cannot be read: nothing was allowed", "无法读取该任务，未作任何授权"),
+    ("a piece of it is damaged", "A piece of it is damaged", "有一部分已损坏"),
+    ("a code table of it is damaged", "A code table of it is damaged", "其中的码表已损坏"),
+    ("a picture of {} by {} where the file says {} by {}", "A picture is {0} by {1}, where the file says {2} by {3}", "画面为 {0} x {1}，文件标明为 {2} x {3}"),
+    ("pictures of JPEG 2000 without a coder", "There is no coder for JPEG 2000", "没有 JPEG 2000 编码器"),
+    ("a box of the movie header is damaged", "The header of the movie is damaged", "影片的文件头已损坏"),
+    ("a message that is no JSON", "A message cannot be read", "收到的消息无法读取"),
+    ("the library's note of a graphic is damaged", "What the library knows of a graphic is damaged", "资料库中图形的记录已损坏"),
+    ("the picture of frame {} is damaged; start from another one", "The picture of frame {0} is damaged: start from another one", "第 {0} 帧的画面已损坏，请从其他帧开始"),
+    ("no movie header (moov): the recording is incomplete or the file is damaged", "The recording is incomplete, or the file is damaged", "录制不完整，或文件已损坏"),
+    ("a table of the camera profile is damaged", "A table of the camera profile is damaged", "相机配置文件中的表已损坏"),
+    ("the tone curve of the camera profile is damaged", "The tone curve of the camera profile is damaged", "相机配置文件的色调曲线已损坏"),
+    ("the style of a subtitle track is that of all its subtitles{}", "The style of a subtitle track has no keyframes: one subtitle has them", "字幕轨道的样式不能设关键帧，单条字幕可以"),
+    ("text: every subtitle has its own{}", "Every subtitle has a text of its own", "每条字幕有自己的文字"),
+    ("surface: colours are shown in the viewer or on the feed, not on {}", "Colours are shown in the viewer or on the feed", "颜色只能显示在查看器或视频输出上"),
+    ("pixel_aspect must be 0 (as the file says) or from 0.1 to 4, not {}", "0 (as the file says), or 0.1 to 4", "可填 0（按文件）或 0.1 到 4"),
+    ("offset: {} frames is not a number of frames", "This is not a number of frames", "这不是有效的帧数"),
+    ("'{}' of {} has no variant '{}': {}", "{0} has no variant {2}", "{0} 没有变体 {2}"),
+    ("the main output has no '{}'; it has {}", "The main output has no {0}", "主输出没有 {0}"),
     ("snapshot '{}' is damaged", "The snapshot {0} is damaged", "快照 {0} 已损坏"),
     ("that bin is in the Trash", "That bin is in the Trash", "该素材箱在废纸篓中"),
     ("the preset '{}' is damaged", "The preset {0} is damaged", "预设 {0} 已损坏"),
@@ -521,7 +541,75 @@ pub(crate) fn find(table: &[Line], text: &str, word: impl Fn(&str) -> String) ->
         Some(fill(&line(p, en, zh), &parts))
     })
 }
-/// What of an error chain says why, as a sentence for people. None: not known here.
+/// What is said to agents behind what a person is told.
+const TO_AGENTS: [&str; 9] = [". Valid", ". Use ", ". Did you mean", ". Similar", ". List with", ". There are", "; use ", "; list with", "; valid"];
+/// English that says something: a sentence, not a name or a list of names. (What has no words here is one in no other language.)
+fn prose(p: &str) -> bool {
+    const LITTLE: [&str; 46] = [
+        "a", "an", "the", "is", "are", "was", "were", "be", "has", "have", "had", "not", "no", "cannot", "can", "could", "does", "do", "did", "must", "may", "needs", "it", "its", "that", "this", "which", "with", "without", "of", "to",
+        "in", "at", "on", "for", "from", "by", "only", "than", "there", "such", "missing", "expected", "invalid", "unexpected", "nothing",
+    ];
+    // (a file is called as it is called)
+    let file = p.starts_with(['/', '~']) || p.rsplit_once('.').is_some_and(|(_, e)| (2..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()));
+    let words: Vec<&str> = p.split_whitespace().map(|w| w.trim_matches([',', '.', ';', ':', '(', ')', '\'', '"'])).filter(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase() || matches!(c, '-' | '\''))).collect();
+    !file && words.len() > 2 && words.iter().filter(|w| LITTLE.contains(w)).count() > 1
+}
+/// The words of a line without its last part, where a reason stands there behind a colon or in brackets.
+fn unexplained(words: &str, hole: &str) -> Option<String> {
+    let end = |c: char| matches!(c, ')' | '）' | '.' | '。');
+    let before = words.trim_end_matches(end).strip_suffix(hole)?;
+    let t = before.trim_end_matches([' ', '\u{a0}', '\u{202f}']);
+    let t = t.strip_suffix([':', '：', '(', '（'])?.trim_end_matches([' ', '\u{a0}', '\u{202f}']);
+    // (what only leads there goes too: "…, there are: ")
+    let t = match t.rsplit_once(['，', '；', ',', ';']) {
+        Some((a, b)) if b.split_whitespace().count() < 3 && b.chars().count() < 16 => a,
+        _ => t,
+    };
+    (!t.is_empty()).then(|| t.to_string())
+}
+/// The sentence for people of a refusal, whole in the language that is shown. What its parts say in English (the reason inside of a reason) has its own words or is
+/// left out; where the sentence is none without it, it is not said at all.
+fn refusal(table: &[Line], text: &str) -> Option<String> {
+    table.iter().find_map(|(p, en, zh)| {
+        let found = parts(p, text)?;
+        // (a sentence that begins with a name does not begin with what was being done, and to which file, "could not import: /a/b.af: b.af is …": the reason is looked at alone)
+        let doing = |(head, cause): (&str, &str)| around(head) || head.starts_with('/') && (p.starts_with("{}: {}") || parts(p, cause).is_some());
+        if p.starts_with("{}") && text.split_once(": ").is_some_and(doing) {
+            return None;
+        }
+        let mut words = line(p, en, zh);
+        let mut said = Vec::with_capacity(found.len());
+        for (i, (x, before)) in found.iter().zip(p.split("{}")).enumerate() {
+            let hole = format!("{{{i}}}");
+            // (what stands in quotation marks is a name, unless there is more than one thing in them)
+            let named = before.ends_with('\'') && !x.contains("' ");
+            let x = if named { x } else { TO_AGENTS.iter().filter_map(|a| x.find(a)).min().map_or(&**x, |n| &x[..n]) };
+            let plain = !words.contains(&hole) || named || lang() == Lang::En || !x.contains(' ');
+            // (a reason has its own words)
+            match if plain { None } else { error(x) } {
+                Some(t) => said.push(t),
+                None if plain || !prose(x) => said.push(in_units(short(x)).into_owned()),
+                // (one word is the name of something, and says nothing alone: "sky: …")
+                None if p.split("{}").flat_map(str::split_whitespace).count() < 2 => return None,
+                None => {
+                    words = unexplained(&words, &hole)?;
+                    said.push(String::new())
+                }
+            }
+        }
+        Some(fill(&words, &said))
+    })
+}
+/// The link of an error chain that says what was being done.
+fn around(head: &str) -> bool {
+    [crate::refusals_deep::AROUND, crate::refusals_exchange::AROUND].into_iter().flatten().any(|l| take(l.0, head).is_some())
+}
+/// An amount with its unit as the language calls it ("8 stops").
+fn in_units(p: &str) -> Cow<'_, str> {
+    const UNITS: [(&str, &str); 4] = [("stops", "档"), ("frames", "帧"), ("seconds", "秒"), ("pixels", "像素")];
+    let unit = p.rsplit_once(' ').filter(|x| x.0.ends_with(|c: char| c.is_ascii_digit())).and_then(|(n, u)| Some((n, UNITS.iter().find(|x| x.0 == u)?)));
+    unit.map_or(p.into(), |(n, (en, zh))| format!("{n} {}", pn_ui::i18n::pick(en, zh)).into())
+}
 /// A name that was emptied: it stays what it was, and that is said. (What has none of its own yet has nothing to keep.)
 pub fn needs_name(s: &mut crate::session::Session, ui: &mut pn_ui::prelude::Ui, typed: &str, was: &str) -> bool {
     use pn_ui::prelude::{Toast, ToastKind};
@@ -556,15 +644,16 @@ fn whole(e: &str) -> Option<String> {
     let w = pn_ui::i18n::trf(of, &[("why", &first)]);
     Some(if all.len() > 1 { pn_ui::i18n::trf("said.more", &[("why", &w), ("n", &(all.len() - 1).to_string())]) } else { w })
 }
+/// All sentences, in the order in which they are tried. (Those of working together are more particular than what they are like.)
+const TABLES: [&[Line]; 17] = [crate::refusals_others::REFUSED, crate::refusals_together::REFUSED, crate::refusals_outside::REFUSED, crate::refusals_devices::REFUSED, crate::refusals_hand::REFUSED, ERRORS, crate::refusals_photo::REFUSED, crate::refusals::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED, crate::refusals_formulas::REFUSED, crate::refusals_exchange::REFUSED, crate::refusals_outside::LAST];
+/// What of an error chain says why, as a sentence for people. None: not known here.
 pub fn error(e: &str) -> Option<String> {
     if let Some(w) = whole(e) {
         return Some(w);
     }
     let mut rest = e.trim();
     loop {
-        // (those of working together are more particular than what they are like)
-        let tables = [crate::refusals_together::REFUSED, crate::refusals_outside::REFUSED, crate::refusals_hand::REFUSED, ERRORS, crate::refusals_photo::REFUSED, crate::refusals::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED, crate::refusals_formulas::REFUSED, crate::refusals_exchange::REFUSED, crate::refusals_outside::LAST];
-        if let Some(t) = tables.iter().find_map(|l| find(l, rest, |p| short(p).to_string())) {
+        if let Some(t) = TABLES.iter().find_map(|l| refusal(l, rest)) {
             return Some(match system(e) {
                 Some(w) => format!("{t}{}{w}", pn_ui::i18n::pick(": ", "：")),
                 None => t,
@@ -578,7 +667,7 @@ pub fn error(e: &str) -> Option<String> {
     let mut rest = e.trim();
     loop {
         let (head, cause) = rest.split_once(": ").map_or((rest, None), |(h, c)| (h, Some(c)));
-        if let Some(t) = find(crate::refusals_deep::AROUND, head, |p| short(p).to_string()).or_else(|| find(crate::refusals_exchange::AROUND, head, |p| short(p).to_string())) {
+        if let Some(t) = refusal(crate::refusals_deep::AROUND, head).or_else(|| refusal(crate::refusals_exchange::AROUND, head)) {
             return Some(match system(e) {
                 Some(w) => format!("{t}{}{w}", pn_ui::i18n::pick(": ", "：")),
                 None => t,
@@ -613,7 +702,24 @@ fn system(e: &str) -> Option<&'static str> {
 }
 /// Why a file could not be written, where its path is named already.
 pub fn why(e: &str) -> String {
-    system(e).map(String::from).or_else(|| error(e)).unwrap_or_else(|| e.to_string())
+    system(e).map(String::from).unwrap_or_else(|| told(e))
+}
+/// Why something was not done, whole in the language that is shown: what has no words here is in the log, as it was said.
+pub fn told(e: &str) -> String {
+    match error(e).or_else(|| system(e).map(String::from)) {
+        Some(t) => t,
+        // (words of the language itself: of a file, of a person, or said here already)
+        None if lang() == Lang::En || e.is_empty() || !prose(e) => e.to_string(),
+        None => {
+            static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+            let mut l = SAID.lock().unwrap_or_else(|x| x.into_inner());
+            if l.len() < 200 && !l.iter().any(|x| x == e) {
+                pn_base::logw!("said", "{e}");
+                l.push(e.to_string())
+            }
+            pn_ui::i18n::tr("said.in_log").text.into()
+        }
+    }
 }
 /// Who has the project open, in words.
 pub fn holder(h: &str) -> String {
@@ -723,13 +829,114 @@ mod tests {
             ("out of range: timeline 5 'x': its name has 5000 bytes, at most 4096 are possible; nothing was changed", "名称太长，最多 4096 字节"),
             ("out of range: clip 8 'a: b' on track V1 of 'T': text has more than 1048576 bytes; nothing was changed", "文本太长，最多 1048576 字节"),
             ("out of range: media 1 'm': exposure is 9, possible are -8 to 8; nothing was changed", "允许 -8 到 8"),
-            ("exposure must be -8 to 8 stops, not 9.3e18", "允许 -8 到 8 stops"),
+            ("exposure must be -8 to 8 stops, not 9.3e18", "允许 -8 到 8 档"),
             ("out of range: clip 8 'x' on track V1 of 'T': fades fit into their clip; nothing was changed", "这里不能用这个值"),
         ] {
             assert_eq!(error(e).as_deref(), Some(zh), "{e}");
         }
         assert_eq!(error("something new"), None);
         set_thread_lang(None);
+    }
+    /// Languages of the interface but English.
+    const OTHERS: [Lang; 6] = [Lang::Zh, Lang::Ja, Lang::Ko, Lang::De, Lang::Es, Lang::Fr];
+    /// Three words in a row that the English sentence has too.
+    fn english(said: &str, e: &str) -> bool {
+        let words = |s: &str| -> Vec<String> { s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').filter(|w| w.len() > 1 && w.starts_with(|c: char| c.is_ascii_alphabetic())).map(str::to_lowercase).collect() };
+        let (a, b) = (words(said), words(e));
+        a.windows(3).any(|w| b.windows(3).any(|x| x == w))
+    }
+    /// A refusal is whole in the language that is shown: what agents are told besides, and reasons that have no words here, are not in it; a reason that has words is. Names stay.
+    #[test]
+    fn no_refusal_is_half_english() {
+        for e in [
+            "unknown parameter 'sise' in title. Valid: text, font, weight, italic, size",
+            "unknown parameter 'sise' in clip_video",
+            "unknown parameter 'sise' for clip:12. Use param_get(target, all=true) to list them.",
+            "unknown parameter(s) sise for this target. Did you mean size. Use param_get(target, all=true) to list them.",
+            "ops[0] (param_set) failed; nothing was applied: unknown parameter 'sise' in title. Valid: text, font, weight, italic, size",
+        ] {
+            for l in OTHERS.into_iter().chain([Lang::En]) {
+                set_thread_lang(Some(l));
+                let t = why(e);
+                assert!(t.contains("sise") && !t.contains("Valid") && !t.contains("param_get") && !t.contains("weight") && !t.contains("title"), "{l:?}: {t}");
+            }
+        }
+        // (a part that is said ends where agents are told something)
+        for l in OTHERS.into_iter().chain([Lang::En]) {
+            set_thread_lang(Some(l));
+            let t = why("value of sise. Valid: 1, 2, 3");
+            assert!(t.contains("sise") && !t.contains("Valid") && !t.contains('3'), "{l:?}: {t}");
+        }
+        for e in ["nothing was changed: the other one is not there at all", "it cannot be loaded: there is no such thing in the file", "sky: what it needs is not there", "this is of no use to anybody and has no words here"] {
+            for l in OTHERS {
+                set_thread_lang(Some(l));
+                assert!(!english(&why(e), e) && !why(e).is_empty(), "{l:?}: {}", why(e));
+                assert!(!english(&told(e), e), "{l:?}: {}", told(e));
+            }
+        }
+        set_thread_lang(Some(Lang::En));
+        assert_eq!(why("this is of no use to anybody and has no words here"), "this is of no use to anybody and has no words here");
+        set_thread_lang(Some(Lang::Zh));
+        for (e, zh) in [
+            ("unknown parameter 'sise' in title. Valid: text, font", "这里没有参数 sise"),
+            ("nothing was changed: no clips given", "没有选中片段"),
+            ("could not import: /Users/x/a b/Poster.afphoto: Poster.afphoto is a document that only Affinity reads: export it there as PSD, which keeps its layers, or as PDF, SVG or TIFF, and import that file", "Poster.afphoto 是 Affinity 文档"),
+            ("nothing was changed: the other one is not there at all", "没有任何改动"),
+            ("this is of no use to anybody and has no words here", "原因见日志"),
+            ("'the long way to the sea in a day' is offline", "the long way to the sea in a day"),
+            ("素材已损坏", "素材已损坏"),
+            ("E-1204", "E-1204"),
+        ] {
+            assert!(why(e).contains(zh) && (zh.contains(' ') || !english(&why(e), e)), "{e}: {}", why(e));
+        }
+        set_thread_lang(None);
+    }
+    /// What was being done, and to which file, is said before a reason to agents: a person is told the reason, as it is said alone, and nothing of the two is run together.
+    #[test]
+    fn a_reason_is_the_same_behind_what_was_being_done() {
+        let (mut all, mut bad) = (0, vec![]);
+        for l in [Lang::En, Lang::Zh, Lang::De] {
+            set_thread_lang(Some(l));
+            for (p, ..) in TABLES.iter().copied().flatten() {
+                let e = p.replace("{}", "N.mov");
+                let Some(alone) = error(&e) else { continue };
+                for before in ["could not import: /Users/x/a b/N.mov: ", "importing N.mov: "] {
+                    all += 1;
+                    let behind = error(&format!("{before}{e}")).unwrap_or_default();
+                    // (another sentence may name the file; none has a piece of what was being done in it)
+                    let pieces = ["could", "import", "无法导入", "importiert", "/", "/Users", "a b"];
+                    if behind != alone && (behind.is_empty() || behind.starts_with(' ') || pieces.iter().any(|x| behind.contains(x) && !alone.contains(x))) {
+                        bad.push(format!("{l:?} {before}{e}\n    {alone}\n    {behind}"))
+                    }
+                }
+            }
+        }
+        set_thread_lang(None);
+        assert!(all > 5000 && bad.is_empty(), "{} of {all}\n{}", bad.len(), bad.into_iter().take(60).collect::<Vec<_>>().join("\n"));
+    }
+    /// The same of every sentence there is: whatever stands in it where no name does, a sentence of English is not passed on.
+    #[test]
+    fn no_sentence_passes_english_on() {
+        const REASON: &str = "what is not there cannot be of any use to it";
+        let (mut all, mut bad) = (0, vec![]);
+        for l in OTHERS {
+            set_thread_lang(Some(l));
+            for (p, ..) in TABLES.iter().copied().flatten() {
+                let n = p.matches("{}").count();
+                for k in 0..n {
+                    let mut i = 0;
+                    let e = p.split("{}").map(|b| { i += 1; if i > n { b.to_string() } else { format!("{b}{}", if i - 1 == k && !b.ends_with('\'') { REASON } else { "7" }) } }).collect::<String>();
+                    all += 1;
+                    if error(&e).is_some_and(|t| english(&t, REASON)) {
+                        bad.push(format!("{l:?} {p}: {}", error(&e).unwrap_or_default()))
+                    }
+                }
+            }
+        }
+        set_thread_lang(None);
+        bad.sort();
+        bad.dedup();
+        assert!(all > 5000 && bad.is_empty(), "{all}\n{}", bad.join("\n"));
     }
     #[test]
     fn the_system_and_other_computers_in_both_languages() {

@@ -159,8 +159,7 @@ fn names() -> BTreeMap<String, Vec<String>> {
 }
 /// Commands of what is held back in this version (`doors::HELD`) are nowhere, the palette included (b_web_window looks).
 fn there(id: &str) -> bool {
-    use pn_commands::doors;
-    !(doors::held(doors::Door::Scripts) && ["panel.extensions", "extensions.install"].contains(&id))
+    pn_views::extensions::offered_cmd(id)
 }
 /// What is wrong with what the palette has for the names of all commands, in this state; and how many of them could be used.
 fn asked(lang: Lang, state: State) -> (usize, Vec<String>) {

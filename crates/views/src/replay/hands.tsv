@@ -126,6 +126,12 @@ capture	stop	cmd capture.record	changes
 capture	cancel	in edit inspector	changes
 capture	live_grade	cmd capture.liveGrade	changes
 capture	tape_out	reads
+capture	tether	cmd photo.tether	changes
+capture	cards	in edit inspector	changes
+capture	deck	in edit inspector	changes
+capture	batch	in edit inspector	changes
+capture	mark	cmd multicam.markReplay	adds
+capture	replay	cmd multicam.replays	changes
 chat	state	reads
 chat	send	cmd panel.assistant	changes
 chat	stop	cmd assistant.stop	changes
@@ -153,6 +159,9 @@ collab	lock	cmd project.keepFromOthers	changes
 collab	unlock	cmd project.keepFromOthers	changes
 collab	refresh	cmd project.refresh	changes
 collab	say	only program
+collab	join	cmd project.share	changes
+collab	leave	only program
+collab	cloud	cmd project.cloud	changes
 color_manage	get	reads
 color_manage	set	value | cmd pipeline.show	changes
 color_manage	spaces	reads
@@ -267,6 +276,9 @@ device	allow	in edit inspector	changes
 device	refuse	in edit inspector	changes
 device	remote_monitor	in edit inspector	changes
 device	stream_out	in edit inspector	changes
+device	video_out	in edit inspector	changes
+device	calibrate	cmd display.calibrate	changes
+device	panel_map	reads
 diagnostics	list	reads
 diagnostics	get	reads
 diagnostics	save	cmd app.diagnostics	changes
@@ -460,6 +472,7 @@ hook	set	only none
 hook	remove	only none
 hook	review	only none
 hook	test	only none
+hook	stop	only none
 hook	log	reads
 immersive	view	reads
 immersive	viewer	cmd viewer.look | cmd viewer.leftEye | cmd viewer.sideBySide	changes
@@ -472,6 +485,7 @@ immersive	align	cmd clip.alignEyes	changes
 immersive	pair	cmd media.pairEyes	changes
 immersive	patch	only none
 immersive	get	reads
+immersive	author	reads
 interchange	formats	reads
 interchange	import	cmd timeline.import | cmd subtitle.import | cmd media.importSwitcher	changes
 interchange	export	cmd timeline.save | cmd timeline.turnover | cmd timeline.shotFolder	changes
@@ -637,6 +651,7 @@ media_relink	list	reads
 media_relink	suggest	reads
 media_relink	auto	cmd media.relink	changes
 media_relink	set	cmd media.relink | in media browser	changes
+media_relink	along	reads
 media_search		reads
 media_set	set	value | cmd media.rate	changes
 media_set	mark	cmd mark.in | cmd mark.out | cmd mark.clear	changes
@@ -688,6 +703,12 @@ model	install	in edit inspector	changes
 model	use	in edit inspector	changes
 model	remove	in edit inspector	changes
 model	write	only outside
+model	providers	reads
+model	provider_add	cmd media.generate	changes
+model	provider_allow	cmd media.generate	changes
+model	provider_key	cmd media.generate	changes
+model	provider_remove	cmd media.generate	changes
+model	generate	cmd media.generate	changes
 motion_track	run	cmd track.forward | cmd track.backward | cmd track.both	adds
 motion_track	point	reads
 motion_track	planar	reads
@@ -794,7 +815,7 @@ prefs	keymap_preset	in edit inspector	changes
 prefs	keymap_export	in edit inspector	changes
 prefs	keymap_import	in edit inspector	changes
 privacy	find	reads
-privacy	apply	cmd clip.privacy	changes
+privacy	apply	cmd clip.privacy	adds
 privacy	check	reads
 privacy	list	reads
 privacy	remove	cmd object.remove	changes
@@ -991,7 +1012,7 @@ stabilize	analyze	cmd clip.stabilize | cmd clip.stabilizeRecorded	adds
 stabilize	set	value | in edit inspector	adds
 stabilize	remove	cmd clip.unstabilize	changes
 stabilize	get	reads
-stabilize	reframe	cmd clip.reframe	changes
+stabilize	reframe	cmd clip.reframe	adds
 still	grab	cmd still.grab	changes
 still	list	reads
 still	apply	at color inspector secondary/tabs/looks | cmd favourite.1	changes

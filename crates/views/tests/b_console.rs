@@ -65,7 +65,7 @@ fn strips_are_linked_by_hand() {
     r.call("param_set", json!({"target": "track:A2", "values": {"volume": -2}}));
     r.s.sel.set([Obj::Track(10), Obj::Track(11)]);
     r.run("wait 0.1");
-    let press = r.h.tree().nodes.iter().find(|n| n.label == "None" && n.path.contains("button") || n.path.ends_with("None")).map(|n| n.path.clone());
+    let press = r.h.tree().nodes.iter().find(|n| n.label == "None" && n.path.ends_with("routing/links")).map(|n| n.path.clone());
     let press = press.unwrap_or_else(|| panic!("{}", r.h.dump()));
     r.run(&format!("click {press}\nclick popup/new"));
     let q = r.seq();

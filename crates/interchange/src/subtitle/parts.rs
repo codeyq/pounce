@@ -6,6 +6,8 @@ use pn_model::rich::TextRun;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Look {
     pub bold: bool,
+    /// A number, where one was said for all captions.
+    pub weight: Option<f32>,
     pub italic: bool,
     pub underline: bool,
     pub strike: bool,
@@ -147,7 +149,7 @@ pub(super) fn report_runs(list: &CueList, carried: &[&str], notes: &mut Notes) {
         }
     }
 }
-/// "#rgb", "#rrggbb", "#rrggbbaa", "rgb(r, g, b)", "rgba(…)" or one of the basic names.
+/// "#rgb", "#rrggbb", "#rrggbbaa", "rgb(r, g, b)", "rgba(…)" or one of the names of TTML 1, 8.3.10 (those of HTML 4, with two more for cyan and magenta), and orange.
 pub(super) fn parse_color(s: &str) -> Option<[f32; 4]> {
     let s = s.trim().trim_matches(['"', '\'']).to_ascii_lowercase();
     if let Some(h) = s.strip_prefix('#') {
@@ -174,6 +176,11 @@ pub(super) fn parse_color(s: &str) -> Option<[f32; 4]> {
         "cyan" | "aqua" => "00ffff",
         "magenta" | "fuchsia" => "ff00ff",
         "silver" => "c0c0c0",
+        "maroon" => "800000",
+        "purple" => "800080",
+        "olive" => "808000",
+        "navy" => "000080",
+        "teal" => "008080",
         "gray" | "grey" => "808080",
         "orange" => "ffa500",
         "transparent" => "00000000",

@@ -32,11 +32,36 @@ The assistant works whether or not other programs may connect (Agent access).
 
 The plus sign begins a new conversation. The clock lists earlier ones of this project. What was said is kept by Claude Code on this Mac; Pounce keeps only the list. Neither is part of the project, so a project that you share or pack carries nothing of it.
 
+## Point at something
+
+What is this? Can it be done for me? Point at it and ask.
+
+- Hold `⌥⌘` and move the pointer: what is under it is framed and named. Click it.
+- Or right-click it and choose Ask the assistant…. Where nothing has a menu, the right-click is enough.
+- Or press the arrow above the assistant's field, then click.
+
+A small card opens beside it. Its upper part says at once what it is, what it does, what it is set to, and why it is grey. This comes from Pounce itself: it works without Claude Code, and nothing is sent. Show how it is done plays it in the window, on a copy; not everything has it.
+
+Below, ask or say what you want and press Return, or press a suggestion. With the column open the answer comes there, otherwise in the card. The last line of the card says what Claude is told besides, such as what is selected.
+
+- **Several things.** `⇧`-click more of them. Each has a number, so you can write "give ① the colours of ②". Press a row in the card to write its number.
+- **Larger or smaller.** `↑` goes from a control to its row, its panel and the page, `↓` goes back.
+- **In the picture** click a spot or drag a rectangle: "make this brighter". The frame goes along with the message.
+- **Something was refused?** Press the speech bubble in that message.
+
+An underlined name in an answer may be a control: press it, and it lights up in the window.
+
+[Programs that you have connected](agents.md) can read what you pointed at last. So "this" also works in Claude Code in Terminal.
+
 ## What goes to Claude
 
 - What you type.
+- What you point at: its name, what it is set to, and what Pounce's help says about it.
+- The page, what is selected and where the playhead is. Press one of these above the assistant's field to leave it out.
 - What Claude reads to do it: names of clips and files, settings, text, transcripts.
-- Single frames, when you add one or Claude looks at one.
+- Single frames, when you add one, point into the picture, or Claude looks at one.
+
+Passwords, keys and codes in the window are not sent.
 
 Your footage itself is not uploaded. Inside Pounce, Claude has the commands of Pounce and nothing else: no Terminal and no web pages, and files only as those commands use them, for example to import a folder.
 

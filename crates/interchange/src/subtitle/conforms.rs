@@ -51,6 +51,7 @@ fn allowed(kind: Kind, e: &str, a: &str, v: &str) -> bool {
         ("region", "origin" | "extent") => v.split(' ').count() == 2 && v.split(' ').all(|x| number(x, "%").is_some()),
         ("region", "displayAlign") => one(&["before", "center", "after"]),
         ("region", "overflow") => one(&["visible", "hidden"]),
+        ("region", "writingMode") => one(&["lrtb", "rltb", "tbrl", "tblr", "lr", "rl", "tb"]),
         ("body" | "div" | "p" | "span", "style") => true,
         ("body", "region") => kind == Kind::Imsc,
         ("p", "region") => true,

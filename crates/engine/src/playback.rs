@@ -59,6 +59,11 @@ const DRAWING: u8 = 0;
 const GOOD: u8 = 1;
 const BAD: u8 = 2;
 impl ViewerFrame {
+    /// A picture for tests of what shows it.
+    #[cfg(test)]
+    pub(crate) fn of(tex: Tex, frame: i64) -> ViewerFrame {
+        ViewerFrame { tex, detail: None, seq: 0, frame, t: Time::ZERO, complete: true, faults: vec![], out_space: "rec709-g24".into(), peak: 100.0, rev: 0, serial: frame as u64, kept: None, state: Arc::new(GOOD.into()), shown: AtomicU64::new(0), epoch: 0 }
+    }
     fn is(&self, s: u8) -> bool {
         self.state.load(Acquire) == s
     }

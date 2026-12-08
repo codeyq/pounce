@@ -6,6 +6,7 @@ use crate::geom::Box2;
 use pn_base::*;
 use pn_gpu::{Queue, Tex, fmt};
 use pn_media::VideoSource;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,6 +21,7 @@ mod parts;
 mod photo;
 mod segment;
 pub(crate) mod skin;
+mod tresses;
 pub mod who;
 pub use finish::{Plate, finish};
 pub use kept::{Kept, keep};
@@ -103,9 +105,9 @@ impl Mask {
         // area average: the source is usually larger
         let (kx, ky) = (m.w as f32 / w as f32, m.h as f32 / h as f32);
         let (nx, ny) = (kx.ceil().max(1.0) as u32, ky.ceil().max(1.0) as u32);
-        let mut v = Vec::with_capacity((w * h) as usize);
-        for y in 0..h {
-            for x in 0..w {
+        let mut v = vec![0; (w * h) as usize];
+        v.par_chunks_mut(w.max(1) as usize).enumerate().for_each(|(y, row)| {
+            for (x, o) in row.iter_mut().enumerate() {
                 let mut s = 0.0;
                 for j in 0..ny {
                     for i in 0..nx {
@@ -116,9 +118,9 @@ impl Mask {
                         s += m.v[(py.min(m.h - 1) * m.w + px.min(m.w - 1)) as usize];
                     }
                 }
-                v.push((s / (nx * ny) as f32 * 255.0).round().clamp(0.0, 255.0) as u8);
+                *o = (s / (nx * ny) as f32 * 255.0).round().clamp(0.0, 255.0) as u8
             }
-        }
+        });
         Mask { w, h, v }
     }
 }

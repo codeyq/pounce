@@ -57,7 +57,11 @@ pub enum Why {
 }
 impl Session {
     pub fn grade_with(&self, owner: Id, node: Id) -> Option<&Arc<Grade>> {
-        grade_with(&self.f.p, self.f.seq.as_deref(), owner, node)
+        // (asked for each of the clips that are chosen, which may be all of them)
+        match self.clip_ref(owner) {
+            Some(c) => c.grade.as_ref().filter(|g| g.node(node).is_some()),
+            None => grade_with(&self.f.p, self.f.seq.as_deref(), owner, node),
+        }
     }
     pub fn node(&self, owner: Id, node: Id) -> Option<&Node> {
         self.grade_with(owner, node).and_then(|g| g.node(node))

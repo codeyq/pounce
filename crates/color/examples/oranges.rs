@@ -25,7 +25,7 @@ fn main() {
     };
     for (name, c) in colours {
         println!("{name}: light {:.3} {:.3} {:.3}, hue in sRGB {:.1}", c[0], c[1], c[2], hsv(c.map(|l| Transfer::Srgb.encode(l.max(0.0)))).0);
-        for (n, d) in [("pounce", Drt::Pounce), ("hue", Drt::Hue), ("filmic", Drt::Filmic), ("aces2", Drt::Aces2)] {
+        for (n, d) in [("pounce2", Drt::Pounce2), ("pounce", Drt::Pounce), ("hue", Drt::Hue), ("filmic", Drt::Filmic), ("aces2", Drt::Aces2)] {
             let p = DrtParams::new(d, Gamut::Rec709, space("rec709"), 100.0);
             show(n, &|l| p.apply(l), c);
         }

@@ -3,6 +3,11 @@
 "NSScreenCaptureUsageDescription" = "Enregistre l’écran dans le chutier";
 "NSLocalNetworkUsageDescription" = "Connecte les appareils OSC et les agents distants autorisés";
 "NSMicrophoneUsageDescription" = "Enregistre la voix off et le son sur la timeline";
+"NSDesktopFolderUsageDescription" = "Ouvre et enregistre les fichiers que vous utilisez dans Pounce";
+"NSDocumentsFolderUsageDescription" = "Ouvre et enregistre les fichiers que vous utilisez dans Pounce";
+"NSDownloadsFolderUsageDescription" = "Ouvre et enregistre les fichiers que vous utilisez dans Pounce";
+"NSRemovableVolumesUsageDescription" = "Ouvre et enregistre les fichiers que vous utilisez dans Pounce";
+"NSNetworkVolumesUsageDescription" = "Ouvre et enregistre les fichiers que vous utilisez dans Pounce";
 "NSMotionUsageDescription" = "Fait tourner un champ sonore avec votre tête pendant l’écoute au casque";
 "Pounce Project" = "Projet Pounce";
 "Media" = "Média";

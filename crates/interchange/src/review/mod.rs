@@ -1,5 +1,6 @@
 //! Comments outside of a project: a file that carries them between projects, and a page that shows the cut, takes comments and gives them back.
 //! The page is one file, works without a network and sends nothing anywhere.
+mod list;
 mod page;
 mod seal;
 pub use page::{Movie, Page, Version, page};
@@ -104,7 +105,7 @@ pub fn read(bytes: &[u8], s: &mut Sequence) -> Result<Merged> {
 }
 /// The same from a page with a password.
 pub fn read_with(bytes: &[u8], s: &mut Sequence, password: &str) -> Result<Merged> {
-    let sheet = parse(bytes, password)?;
+    let sheet = if list::is_list(bytes) { list::sheet(bytes, s)? } else { parse(bytes, password)? };
     let mut out = Merged::default();
     let from = FrameRate::new(sheet.timeline.rate[0], sheet.timeline.rate[1].max(1));
     let same = from == s.rate || sheet.timeline.rate == [0, 0];

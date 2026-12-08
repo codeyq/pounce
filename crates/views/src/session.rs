@@ -377,8 +377,10 @@ pub struct Session {
     /// What was selected before that, where that was something; what is selected now, and by which change of it.
     pub sel_before: Vec<Obj>,
     sel_now: (u64, Vec<Obj>),
-    /// The photos that were chosen when something of the library was: it is for them, and they stay chosen.
-    photos: Vec<Id>,
+    /// What was chosen when something of the library was: that is for it (of an album, the photos, and they stay chosen). True: it only followed the playhead.
+    meant: (Vec<Obj>, bool),
+    /// The current clip is the playhead's choice, as of the last frame.
+    following: bool,
     /// The photo in the viewer, and the choice, the project and the moment that it was looked for with.
     photo: (Id, u64, u64, Time),
     /// Parts inside the target: nodes, effects, windows, keyframes, points, parameter (G-07).
@@ -491,6 +493,8 @@ pub struct Session {
     marks: HashMap<u64, [Chosen; 2]>,
     before: (u64, Chosen),
     opened: u64,
+    /// Groups of photos of which "This photo" is lit: what is changed of their photos is changed of the chosen ones alone. Until one goes to a photo of another group.
+    pub(crate) apart: Vec<Id>,
     /// Selection as the playhead left it.
     by_playhead: Option<Vec<Obj>>,
     /// The clip that was pressed in the picture, and on which page.
@@ -508,6 +512,13 @@ pub struct Session {
     pub(crate) parts: std::cell::RefCell<crate::inspector::clip::Kept>,
     /// State of the timeline that the selection was checked against.
     pruned: Option<SequenceRef>,
+}
+/// The clip that something is a part of.
+fn clip_of(o: &Obj) -> Option<Id> {
+    match o {
+        Obj::Fx(c, _) | Obj::Node(c, _) | Obj::Window(c, ..) | Obj::Version(c, _) | Obj::Spot(c, _) if *c != 0 => Some(*c),
+        _ => None,
+    }
 }
 impl Session {
     pub fn new(app: Arc<App>) -> Session {
@@ -538,7 +549,8 @@ impl Session {
             aside: None,
             sel: Selection::with_kind(Obj::kind_key),
             sel_before: vec![],
-            photos: vec![],
+            meant: Default::default(),
+            following: false,
             photo: Default::default(),
             sel_now: (0, vec![]),
             sub: Selection::with_kind(Obj::kind_key),
@@ -602,6 +614,7 @@ impl Session {
             unseen_of: (vec![], vec![]),
             woke: vec![],
             sized: None,
+            apart: vec![],
             by_playhead: None,
             pressed: None,
             last_t: Time::ZERO,
@@ -628,7 +641,8 @@ impl Session {
         if !p.spaces.is_empty() || pn_color::own::any() {
             pn_color::own::stay(pn_engine::spaces::names(&p, false));
         }
-        let seq = p.active().cloned();
+        // (only the Photo page shows albums, and it shows nothing else: no film is changed where nobody sees it)
+        let seq = p.active().filter(|q| self.page != Page::Photo || q.album).cloned();
         if let Some(s) = &seq {
             pb.set_sequence(s.id);
         }
@@ -639,9 +653,11 @@ impl Session {
         }
         self.prune();
         self.note_selection();
+        self.following = self.clip_follows();
         self.adopt_nodes();
         self.follow_playhead();
         self.photo_in_sight();
+        self.keep_apart();
         self.marks_begin();
         self.refresh_source();
         if let Some((k, n)) = self.sub.lead.as_ref().or_else(|| self.sub.iter().last()).and_then(|o| self.node_of(o)) {
@@ -649,8 +665,17 @@ impl Session {
         }
     }
     /// The photos that were chosen before something of the library was, which is for them.
-    pub fn photos_before(&self) -> &[Id] {
-        if self.sel.is_empty() || !self.library_only() || !self.seq().is_some_and(|q| q.album) { &[] } else { &self.photos }
+    pub fn photos_before(&self) -> Vec<Id> {
+        if !self.seq().is_some_and(|q| q.album) { vec![] } else { self.meant_clips() }
+    }
+    /// What the thing of the library that is chosen is for: what was chosen before it. What only followed the playhead is so as long as the playhead is on it.
+    pub fn chosen_for(&self) -> impl Iterator<Item = &Obj> {
+        let on = !self.sel.is_empty() && self.library_only();
+        let under = |i: &Id| self.clip_ref(*i).is_some_and(|c| c.contains(self.f.t));
+        self.meant.0.iter().filter(move |o| on && (!self.meant.1 || matches!(o, Obj::Clip(i) if under(i))))
+    }
+    fn meant_clips(&self) -> Vec<Id> {
+        self.chosen_for().filter_map(|o| if let Obj::Clip(i) = o { Some(*i) } else { None }).collect()
     }
     /// What is chosen of an album is in the viewer, also when photos came in before it.
     fn photo_in_sight(&mut self) {
@@ -667,10 +692,52 @@ impl Session {
         let was = self.photo.0;
         let order = if (self.photo.1, self.photo.3) == (key.0, key.2) { [was, now, lead, last] } else { [now, was, lead, last] };
         let to = order.into_iter().find(|c| good(*c)).unwrap_or(now);
-        self.photo = (to, key.0, key.1, key.2);
+        // (Esc and Deselect choose nothing: the photo in the viewer is chosen always)
+        if to != 0 && self.sel.is_empty() {
+            self.sel.replace(Obj::Clip(to))
+        }
+        self.photo = (to, self.sel.rev(), key.1, key.2);
         if to != now {
             self.look_at(to)
         }
+    }
+    /// A photo in a group is changed by itself, as the person said ("This photo"), whatever was pressed or changed since.
+    pub fn is_apart(&self, c: &Clip) -> bool {
+        c.group != 0 && self.apart.contains(&c.group)
+    }
+    /// One of the chosen photos is.
+    pub fn any_apart(&self) -> bool {
+        if self.apart.is_empty() {
+            return false;
+        }
+        let p = self.picked();
+        if p.clips.is_empty() { self.target_clips().iter().any(|c| self.is_apart(c)) } else { p.clips.iter().any(|c| self.is_apart(&c.1)) }
+    }
+    /// A node was chosen: the group is lit, or this photo, as it is of one or the other. (A mask says by itself whose it is.)
+    fn note_apart(&mut self, owner: Id, node: Id) {
+        if !self.seq().is_some_and(|q| q.album) || self.node(owner, node).is_some_and(pn_commands::tools::photo_parts::is_mask) {
+            return;
+        }
+        match self.clip_ref(owner).map(|c| if self.set_node(c).is_some() { c.group } else { 0 }) {
+            Some(g) if g != 0 && !self.apart.contains(&g) => self.apart.push(g),
+            Some(_) => {}
+            None => self.apart.retain(|g| *g != owner),
+        }
+    }
+    /// Whoever goes to a photo of another group, or chooses one beside those that they have, finds the groups lit.
+    fn keep_apart(&mut self) {
+        if self.apart.is_empty() || !self.seq().is_some_and(|q| q.album) || self.target_clip().is_none() {
+            return;
+        }
+        let other = self.picked().clips.iter().any(|c| c.1.group != 0 && !self.apart.contains(&c.1.group));
+        if other || !self.any_apart() {
+            self.apart.clear()
+        }
+    }
+    /// Nothing is chosen that Esc could go up from: on the Photo page the photo in the viewer always is.
+    pub fn nothing_chosen(&self) -> bool {
+        let photo = || self.page == Page::Photo && self.clip_under_playhead().is_some_and(|c| self.sel.to_vec() == [Obj::Clip(c.id)]);
+        self.sub.is_empty() && (self.sel.is_empty() || photo())
     }
     /// Keeps what was selected before.
     fn note_selection(&mut self) {
@@ -678,8 +745,25 @@ impl Session {
             return;
         }
         let was = std::mem::replace(&mut self.sel_now, (self.sel.rev(), self.sel.to_vec())).1;
+        let library = |o: &Obj| matches!(o.kind(), Kind::Lut | Kind::Still | Kind::Preset);
         if self.sel.is_empty() || !self.library_only() {
-            self.photos = if self.seq().is_some_and(|q| q.album) { self.ids(Kind::Clip) } else { vec![] }
+            self.meant = Default::default()
+        } else if !was.iter().any(library) {
+            // (with a part of a clip chosen, the effect that was put on it a moment ago, it is for that clip)
+            let mut v: Vec<Obj> = vec![];
+            for o in &was {
+                let o = match o {
+                    Obj::Clip(_) | Obj::Cut(..) | Obj::Transition(..) => o.clone(),
+                    o => match clip_of(o) {
+                        Some(c) => Obj::Clip(c),
+                        None => continue,
+                    },
+                };
+                if !v.contains(&o) {
+                    v.push(o)
+                }
+            }
+            self.meant = (v, self.following)
         }
         if !was.is_empty() && was != self.sel_now.1 {
             self.sel_before = was;
@@ -925,7 +1009,8 @@ impl Session {
     /// Make a part of the target the subject.
     pub fn set_sub(&mut self, o: Obj) {
         // a node is worked on inside its clip (G-07): what the header names is what the desk changes
-        if let Some((k, _)) = self.node_of(&o) {
+        if let Some((k, n)) = self.node_of(&o) {
+            self.note_apart(k, n);
             if !self.is_level(k) && self.clip_ref(k).is_some() {
                 if self.sel.contains(&Obj::Clip(k)) {
                     self.sel.lead = Some(Obj::Clip(k));
@@ -1061,7 +1146,7 @@ impl Session {
             }
         }
         if v.is_empty() && self.library_only() {
-            v = self.photos_before().iter().filter_map(|i| self.clip_ref(*i)).cloned().collect();
+            v = self.meant_clips().iter().filter_map(|i| self.clip_ref(*i)).cloned().collect();
             if v.is_empty() {
                 v.extend(self.clip_under_playhead())
             }
@@ -1090,14 +1175,14 @@ impl Session {
         }
         match self.sel.lead.as_ref().filter(|o| self.sel.contains(o)).or(self.sel.iter().last()) {
             Some(Obj::Clip(i) | Obj::Transition(i, _) | Obj::Cut(i, _)) => self.clip_ref(*i).cloned(),
-            _ if self.library_only() => self.clip_under_playhead(),
+            _ if self.library_only() => self.meant_clips().last().and_then(|i| self.clip_ref(*i)).cloned().or_else(|| self.clip_under_playhead()),
             _ => None,
         }
     }
     /// Why there is no target, for commands that need one.
     pub fn no_target(&self) -> &'static str {
         match self.sel.iter().next().map(Obj::kind) {
-            _ if self.seq().is_none() => pn_ui::i18n::tr("reason.no_timeline").text,
+            _ if self.seq().is_none() => pn_ui::i18n::tr(if self.page == Page::Photo { "here.none" } else { "reason.no_timeline" }).text,
             Some(k) if !self.library_only() => {
                 let _ = k;
                 pn_ui::i18n::tr("reason.other_selected").text
@@ -1151,12 +1236,32 @@ impl Session {
             self.remember_path();
             true
         } else if !self.sel.is_empty() {
-            self.sel.clear();
-            self.held = false;
+            // (from effects, as they are when they were put on a moment ago, to their clips)
+            let clips = self.clips_of_effects();
+            self.held = !clips.is_empty();
+            self.only(clips);
             true
         } else {
             false
         }
+    }
+    /// These are chosen, and no others.
+    fn only(&mut self, v: Vec<Obj>) {
+        self.sel.clear();
+        (self.sel.anchor, self.sel.lead) = (v.first().cloned(), v.last().cloned());
+        self.sel.set(v)
+    }
+    /// What is chosen is effects of clips: those clips.
+    fn clips_of_effects(&self) -> Vec<Obj> {
+        let mut v: Vec<Obj> = vec![];
+        for o in self.sel.iter() {
+            match clip_of(o).filter(|_| matches!(o, Obj::Fx(..))).filter(|c| self.seq().is_some_and(|q| q.clip(*c).is_some())) {
+                Some(c) if v.contains(&Obj::Clip(c)) => {}
+                Some(c) => v.push(Obj::Clip(c)),
+                None => return vec![],
+            }
+        }
+        v
     }
     pub(crate) fn remember_path(&mut self) {
         if let Some(c) = self.target_clip() {
@@ -1188,6 +1293,13 @@ impl Session {
         let old = self.sub.to_vec();
         self.sub.clear();
         let Some(c) = self.target_clip() else { return };
+        // (of photos what is lit stays lit: the group, or this photo)
+        if self.seq().is_some_and(|q| q.album) {
+            if let Some(o) = old.first().and_then(|o| crate::photo_parts::same(self, o, &c)) {
+                self.sub.replace(o)
+            }
+            return;
+        }
         if let Some(v) = self.paths.get(&c.id) {
             for o in v.clone() {
                 self.sub.add(o);
@@ -1278,7 +1390,12 @@ impl Session {
             }
         }
         // the node of the subject's path: a wheel or a point of node 02 is inside node 02
-        if let Some((k, n)) = self.sub.lead.as_ref().or_else(|| self.sub.iter().last()).and_then(|o| self.node_of(o)) {
+        // (all of a photo in a group is of the group, or its own, as it is lit)
+        let lit = |(k, n): &(Id, Id)| {
+            let c = self.target_clip().filter(|c| self.set_node(c).is_some() && (c.id == *k || c.group == *k));
+            c.is_none_or(|c| self.is_apart(&c) == (c.id == *k) || self.node(*k, *n).is_some_and(pn_commands::tools::photo_parts::is_mask))
+        };
+        if let Some((k, n)) = self.sub.lead.as_ref().or_else(|| self.sub.iter().last()).and_then(|o| self.node_of(o)).filter(lit) {
             if self.is_level(k) && self.grade_with(k, n).is_some() {
                 return Some((k, n));
             }
@@ -1287,9 +1404,8 @@ impl Session {
             }
         }
         let c = self.target_clip()?;
-        // photos of a set are developed together, unless a node of the photo itself is chosen
-        let own = self.sub.lead.as_ref().or_else(|| self.sub.iter().last()).and_then(|o| self.node_of(o)).is_some_and(|x| x.0 == c.id);
-        if !own && let Some((g, n)) = self.set_node(&c) {
+        // photos of a set are developed together, unless it is this photo alone that is lit
+        if !self.is_apart(&c) && let Some((g, n)) = self.set_node(&c) {
             return Some((g, n));
         }
         let Some(g) = c.grade.as_ref() else { return Some((c.id, 0)) };
@@ -1334,10 +1450,19 @@ impl Session {
             Obj::Marker(i) => seq.as_ref().is_some_and(|s| pn_model::edit::marker(s, *i).is_some()),
             Obj::Gap(..) => seq.as_ref().is_some_and(|s| crate::verbs::gap::of(s, o).is_some()),
             Obj::Still(i) => p.stills.iter().any(|s| s.id == *i),
+            Obj::Spot(c, i) => clip(c).is_some_and(|c| pn_commands::tools::photo_repair::of(c).iter().any(|s| s.id == *i)),
             _ => true,
         };
+        // (an effect that is undone: its clip is the one that is looked at, and only follows, so that no key takes it away)
+        let clips = if self.sel.iter().next().is_some_and(|o| matches!(o, Obj::Fx(..)) && !ok(o)) { self.clips_of_effects() } else { vec![] };
         self.sel.retain(ok);
         self.sub.retain(ok);
+        drop(index);
+        if self.sel.is_empty() && !clips.is_empty() {
+            self.by_playhead = Some(clips.clone());
+            self.held = false;
+            self.only(clips)
+        }
         self.held &= !self.sel.is_empty();
     }
 
@@ -1850,7 +1975,8 @@ impl Session {
         }
         if std::mem::take(&mut self.revealed) {
             ui.repaint();
-            self.toast_of_step(ui, Toast::new(ToastKind::Info, pn_ui::i18n::tr("viewer.bypass_ended").text));
+            let text = pn_ui::i18n::tr(if self.page == Page::Photo { "here.shown_for" } else { "viewer.bypass_ended" }).text;
+            self.toast_of_step(ui, Toast::new(ToastKind::Info, text));
         }
         if let Some(t) = self.sized.take() {
             self.toast(ui, t)
@@ -1867,7 +1993,10 @@ impl Session {
             (true, b @ None) => *b = Some((std::time::Instant::now(), false)),
             (true, Some((at, said))) if !*said && at.elapsed().as_secs_f32() > 0.8 => {
                 *said = true;
-                self.toast(ui, Toast::new(ToastKind::Info, pn_ui::i18n::tr("viewer.bypass_begun").text));
+                // (on the Photo page the hint line said it when the key was pressed)
+                if self.page != Page::Photo {
+                    self.toast(ui, Toast::new(ToastKind::Info, pn_ui::i18n::tr("viewer.bypass_begun").text));
+                }
             }
             _ => {}
         }
@@ -1949,6 +2078,7 @@ enum No {
 fn hidden_by_bypass(tool: &str, args: &Value) -> bool {
     match tool {
         "grade" | "grade_node" | "grade_group" | "grade_version" | "fx" | "mask" | "lut" | "still" => true,
+        "photo" => matches!(args["op"].as_str(), Some("edit" | "mask" | "point" | "repair" | "tone" | "auto" | "paste" | "reset")),
         "param_set" | "keyframe" | "batch" => {
             let t = args.to_string();
             ["\"node:", "\"fx:", "\"grade", "\"group:"].iter().any(|k| t.contains(k))
@@ -2003,6 +2133,10 @@ impl Session {
     /// A command did not run: why, in words for people (G-85). What cannot be said better is in the log.
     pub fn refused(&mut self, ui: &mut Ui, tool: &str, what: Option<&str>, e: &str) {
         logw!("edit", "{tool}: {e}");
+        // (their own answer to a question of `permit`, or they look at it)
+        if crate::permit::is_own(e) {
+            return;
+        }
         let said = crate::said::error(e);
         ui.held_back(format!("{tool}: {e}"));
         // what was typed goes back into its field, which says why
@@ -2151,8 +2285,21 @@ impl Session {
     /// Where one was in a project, for the next time it is opened.
     /// The open timeline, as it is.
     pub fn put_aside(&self) -> Option<Aside> {
-        let seq = self.seq()?.id;
+        let Some(seq) = self.seq().map(|q| q.id) else {
+            // (a film that the Photo page does not show: as it was left)
+            let seq = Some(self.f.p.active_sequence).filter(|i| *i != 0)?;
+            let new = || Aside { seq, sel: Default::default(), sub: Default::default(), held: false, follows: None, t: self.f.t, tiles: Default::default() };
+            return Some(self.aside.clone().filter(|a| a.seq == seq).unwrap_or_else(new));
+        };
         Some(Aside { seq, sel: self.sel.clone(), sub: self.sub.clone(), held: self.held, follows: self.by_playhead.clone(), t: self.f.t, tiles: self.viewer.tiles })
+    }
+    /// The Photo page has no album yet: nothing of the film that is open is chosen there.
+    pub fn leave_film(&mut self) {
+        self.aside = self.put_aside();
+        self.sel.clear();
+        self.sub.clear();
+        (self.held, self.by_playhead) = (false, None);
+        self.begin_frame()
     }
     /// Another timeline is looked at, as it was left when it was before: no step, nothing to save. What plays stops.
     pub fn take_up(&mut self, seq: Id, was: Option<Aside>) -> Result<()> {

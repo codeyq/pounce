@@ -393,8 +393,8 @@ impl<'a> Split<'a> {
                 }
                 ui.relayout();
             }
-            if let Some(x) = ui.context_menu(&o, || Menu::new().item("reset", tr("ui.reset_size").text).icon("reset")) {
-                debug_assert_eq!(x, "reset");
+            // (a size is nothing to type: a double click puts it back, G-31)
+            if ui.context_menu(&o, || Menu::new().item("reset", tr("ui.reset_size").text).icon("reset")).is_some() || o.double_clicked {
                 let pk = Self::pkey(ui, self.key, k);
                 ui.persist.remove(&pk);
                 ui.relayout();

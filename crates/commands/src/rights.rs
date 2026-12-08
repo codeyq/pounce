@@ -2,7 +2,7 @@
 //! wherever they lie (what the agent opens does not decide what it may replace; other projects, their media and what a camera wrote it never replaces), moving, renaming or removing files of the person, taking a project away from another process, ejecting disks, taking off the lock of a project (then its file is written so that anybody reads it), writing into folders that it was not given, recording the microphone.
 //! What each command does with files that are there is in `TOUCHES`. In the window the person is asked
 //! (Settings › Agent: ask, allow, refuse). Without a window nobody can be asked: it is refused, unless the settings of this Mac allow it or the
-//! session was started with the right (`pounce mcp --allow replace,move,take_over,eject,unlock,place,record`). What was done with a right is said in the reply and in the
+//! session was started with the right (`pounce mcp --allow replace,move,take_over,eject,unlock,place,record,provider`). What was done with a right is said in the reply and in the
 //! history of the project. An agent that operates the interface has no more rights there than elsewhere. A person, in the window or at the terminal, decides on their own.
 use crate::*;
 use std::path::{Path, PathBuf};
@@ -19,12 +19,18 @@ pub enum Right {
     Place,
     /// The microphone. Given by its own name only: neither `--allow all` nor the setting that allows the others opens it.
     Record,
+    /// A program of a provider (`providers`), at the person's cost, with what leaves this Mac by it. Given by its own name only, as the microphone.
+    Provider,
 }
 use Right::*;
-pub const ALL: [Right; 7] = [Replace, TakeOver, Eject, Move, Unlock, Place, Record];
+pub const ALL: [Right; 8] = [Replace, TakeOver, Eject, Move, Unlock, Place, Record, Provider];
+/// Those of this version: a right to what it holds back is none.
+pub fn there() -> impl Iterator<Item = Right> {
+    ALL.into_iter().filter(|r| *r != Provider || !crate::doors::held(crate::doors::Door::Providers))
+}
 impl Right {
     pub fn id(self) -> &'static str {
-        ["replace", "take_over", "eject", "move", "unlock", "place", "record"][self as usize]
+        ["replace", "take_over", "eject", "move", "unlock", "place", "record", "provider"][self as usize]
     }
     fn words(self, on: &str) -> String {
         match self {
@@ -35,6 +41,7 @@ impl Right {
             Unlock => format!("take the lock off {on}"),
             Record => format!("record {on}"),
             Place => format!("write into {on}"),
+            Provider => format!("run {on}"),
         }
     }
 }
@@ -64,6 +71,8 @@ pub enum What {
     Folder(PathBuf, PathBuf),
     Disk(String),
     Microphone,
+    /// A provider runs.
+    Provider(Box<providers::Asked>),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fate {
@@ -202,7 +211,7 @@ pub const TOUCHES: &[(&str, &[&str], Touch)] = &[
     ("project_manager", &["library_remove"], Touch::Own),
     ("lut", &["remove", "restore"], Touch::Own),
     // a package of a network, kept aside
-    ("model", &["remove"], Touch::Own),
+    ("model", &["remove", "provider_remove"], Touch::Own),
     ("grade", &["saved_remove"], Touch::Own),
     ("grade_node", &["preset_remove"], Touch::Own),
     ("sizing", &["preset_remove"], Touch::Own),
@@ -314,9 +323,10 @@ pub(crate) fn words(needs: &[Need]) -> String {
 /// "replace,eject", or "all", which is those about files, disks and projects.
 pub fn parse(s: &str) -> Result<Vec<Right>> {
     if s.trim() == "all" {
-        return Ok(ALL.into_iter().filter(|r| *r != Record).collect());
+        return Ok(ALL.into_iter().filter(|r| !matches!(r, Record | Provider)).collect());
     }
-    let one = |w: &str| ALL.into_iter().find(|r| r.id() == w).with_context(|| format!("no right '{w}'. Rights: {}, or all", ALL.map(Right::id).join(", ")));
+    let there: Vec<Right> = ALL.into_iter().filter(|r| *r != Provider || !doors::held(doors::Door::Providers)).collect();
+    let one = |w: &str| there.iter().copied().find(|r| r.id() == w).with_context(|| format!("no right '{w}'. Rights: {}, or all", there.iter().map(|r| r.id()).collect::<Vec<_>>().join(", ")));
     s.split(',').map(str::trim).filter(|w| !w.is_empty()).map(one).collect()
 }
 /// A call inside of another one, as it will be read.
@@ -359,6 +369,8 @@ fn of(app: &App, tool: &str, args: &Value, dry: bool) -> Vec<Need> {
         }
         // (keys of a film for whoever holds a certificate)
         ("deliver", "kdm") => vec![(Unlock, On::of(tools::deliver::kdm_for(&a), What::Lock(abs_path(a["path"].as_str().unwrap_or("")))))].into_iter().chain(On::files(files::replaces(app, tool, &a)).into_iter().map(|on| (Replace, on))).chain(places_of(app, tool, &a)).collect(),
+        ("model", "generate") => asked(app, tool, &a),
+        ("review", "sync") if a["service"].is_string() => asked(app, tool, &a).into_iter().chain(On::files(files::replaces(app, tool, &a)).into_iter().map(|on| (Replace, on))).chain(places_of(app, tool, &a)).collect(),
         ("media_release", _) if a["eject"] == true => {
             let v = a["volume"].as_str().unwrap_or("the disk");
             // (the disk that has this name at the moment)
@@ -366,6 +378,10 @@ fn of(app: &App, tool: &str, args: &Value, dry: bool) -> Vec<Need> {
         }
         _ => On::files(files::replaces(app, tool, &a)).into_iter().map(|on| (Replace, on)).chain(places_of(app, tool, &a)).collect(),
     }
+}
+/// A provider that the call runs.
+fn asked(app: &App, tool: &str, a: &Value) -> Vec<Need> {
+    tools::asks_provider(app, tool, a).map(|x| (Provider, On::of(x.to_string(), What::Provider(Box::new(x))))).into_iter().collect()
 }
 /// The folders of a call that agents have not been given.
 fn places_of(app: &App, tool: &str, a: &Value) -> Vec<Need> {
@@ -447,6 +463,12 @@ thread_local! {
     static GRANTED: std::cell::RefCell<Vec<Granted>> = const { std::cell::RefCell::new(vec![]) };
     /// The folders that it may write into besides, where they really are.
     static PLACES: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(vec![]) };
+    /// The runs of providers that it may have.
+    static PROVIDERS: std::cell::RefCell<Vec<providers::Asked>> = const { std::cell::RefCell::new(vec![]) };
+}
+/// Somebody agreed to this run of a provider, or the session may have them.
+pub(crate) fn provider_agreed(x: &providers::Asked) -> bool {
+    PROVIDERS.with_borrow(|p| p.contains(x))
 }
 pub(crate) fn places() -> Vec<PathBuf> {
     PLACES.with_borrow(Clone::clone)
@@ -454,11 +476,12 @@ pub(crate) fn places() -> Vec<PathBuf> {
 type Granted = (Right, PathBuf, Option<Seen>);
 /// Runs a call with what was agreed to; the files that it writes, moves or removes are compared with these.
 pub(crate) fn granting<R>(needs: &[Need], f: impl FnOnce() -> R) -> R {
-    struct Back(Vec<Granted>, Vec<PathBuf>);
+    struct Back(Vec<Granted>, Vec<PathBuf>, Vec<providers::Asked>);
     impl Drop for Back {
         fn drop(&mut self) {
             GRANTED.set(std::mem::take(&mut self.0));
-            PLACES.set(std::mem::take(&mut self.1))
+            PLACES.set(std::mem::take(&mut self.1));
+            PROVIDERS.set(std::mem::take(&mut self.2))
         }
     }
     let file = |n: &Need| match &n.1.what {
@@ -470,7 +493,9 @@ pub(crate) fn granting<R>(needs: &[Need], f: impl FnOnce() -> R) -> R {
     let all = GRANTED.with_borrow(Clone::clone).into_iter().chain(needs.iter().flat_map(file)).collect();
     let dir = |n: &Need| if let What::Folder(_, real) = &n.1.what { Some(real.clone()) } else { None };
     let dirs = places().into_iter().chain(needs.iter().filter_map(dir)).collect();
-    let _back = Back(GRANTED.replace(all), PLACES.replace(dirs));
+    let runs = needs.iter().filter_map(|n| if let What::Provider(x) = &n.1.what { Some((**x).clone()) } else { None });
+    let runs = PROVIDERS.with_borrow(Clone::clone).into_iter().chain(runs).collect();
+    let _back = Back(GRANTED.replace(all), PLACES.replace(dirs), PROVIDERS.replace(runs));
     f()
 }
 fn granted(r: Right, f: &Path) -> Option<Option<Seen>> {
@@ -527,7 +552,7 @@ fn settings(app: &App) -> impl Fn(Right) -> &'static str {
     move |r| match r {
         _ if refuse => "refuse",
         Record if deaf => "refuse",
-        Record => "ask",
+        Record | Provider => "ask",
         _ if allow => "allow",
         _ => "ask",
     }
@@ -625,8 +650,9 @@ pub(crate) fn tell(app: &App, actor: &str, (tool, args): (&str, &Value), needs: 
         // a disk that is in use stays
         Eject => out["ejected"].is_string().then(|| format!("{on} was ejected: {by}")).into_iter().collect(),
         Record if tool == "device" => vec![format!("{on} is listened to: {by}")],
-        // (the answer says where it is)
+        // (the answer says where it is, and what it cost)
         Place => vec![],
+        Provider => vec![format!("{on}: {by}")],
         Record => out["phase"].is_string().then(|| format!("{on} is recorded: {by}")).into_iter().collect(),
         // all of it with the first
         Move => std::mem::take(&mut moved).into_iter().map(|w| format!("{w}: {by}")).collect(),
@@ -763,6 +789,9 @@ mod tests {
                 Touch::Own => ("files of Pounce's own", "nothing", "none"),
                 Touch::Project => ("none: a part of the project", "nothing", "none"),
             };
+            // (a public document: it does not tell of what is held back)
+            let held = |o: &&str| *tool == "model" && tools::generate::OPS.contains(o) && crate::doors::HELD.contains(&crate::doors::Door::Providers);
+            let ops: Vec<&str> = ops.iter().copied().filter(|o| !held(o)).collect();
             let line = format!("| `{tool}` | {} | {what} | {asks} | {right} |", ops.join(", "));
             assert!(doc.contains(&line), "docs/research/mcp-spec.md 6.15 lacks\n{line}");
             n += 1;

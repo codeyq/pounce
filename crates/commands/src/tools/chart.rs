@@ -136,11 +136,45 @@ fn blobs(img: &Img) -> Vec<Blob> {
         }
     }
     out.sort_by(|a, b| b.area.total_cmp(&a.area));
-    out.truncate(400);
+    out.truncate(1200);
     out
 }
+/// Even parts by where they lie.
+struct Near<'a> {
+    b: &'a [Blob],
+    cells: std::collections::HashMap<(i32, i32), Vec<usize>>,
+}
+impl<'a> Near<'a> {
+    const CELL: f64 = 24.0;
+    fn of(b: &'a [Blob]) -> Near<'a> {
+        let mut cells: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
+        b.iter().enumerate().for_each(|(k, x)| cells.entry(Self::cell(x.at)).or_default().push(k));
+        Near { b, cells }
+    }
+    fn cell(p: P) -> (i32, i32) {
+        ((p[0] / Self::CELL).floor() as i32, (p[1] / Self::CELL).floor() as i32)
+    }
+    /// Those whose middle is not farther than this, and how far.
+    fn within(&self, p: P, r: f64) -> impl Iterator<Item = (f64, usize)> + '_ {
+        let ((x0, y0), (x1, y1)) = (Self::cell([p[0] - r, p[1] - r]), Self::cell([p[0] + r, p[1] + r]));
+        let all = (y0..=y1).flat_map(move |y| (x0..=x1).filter_map(move |x| self.cells.get(&(x, y)))).flatten();
+        all.map(move |k| ((self.b[*k].at[0] - p[0]).hypot(self.b[*k].at[1] - p[1]), *k)).filter(move |x| x.0 < r)
+    }
+    /// About as large as another one.
+    fn alike(&self, a: usize, c: usize) -> bool {
+        a != c && (0.3..3.3).contains(&(self.b[c].area / self.b[a].area))
+    }
+    /// Where a lattice may begin: at what has the most around it that is as large as itself, a patch from it. (Not at what is largest: a wall has larger even parts than a chart in front of it.)
+    fn begins(&self) -> Vec<usize> {
+        let many = |s: usize| self.within(self.b[s].at, 2.4 * self.b[s].area.sqrt()).filter(|x| self.alike(s, x.1)).count().min(8);
+        let mut v: Vec<(usize, usize)> = (0..self.b.len()).map(|s| (many(s), s)).filter(|x| x.0 >= 2).collect();
+        v.sort_by_key(|x| std::cmp::Reverse(x.0));
+        v.into_iter().map(|x| x.1).collect()
+    }
+}
 /// Even parts as a lattice, from one of them on: which place of it each is. The steps follow the perspective.
-fn lattice(b: &[Blob], from: usize, u: P, v: P) -> std::collections::HashMap<(i32, i32), usize> {
+fn lattice(near: &Near, from: usize, u: P, v: P, most: i32) -> std::collections::HashMap<(i32, i32), usize> {
+    let b = near.b;
     let mut at: std::collections::HashMap<(i32, i32), usize> = [((0, 0), from)].into();
     let mut step: std::collections::HashMap<(i32, i32), (P, P)> = [((0, 0), (u, v))].into();
     let mut todo = std::collections::VecDeque::from([(0, 0)]);
@@ -149,17 +183,14 @@ fn lattice(b: &[Blob], from: usize, u: P, v: P) -> std::collections::HashMap<(i3
         let (here, (u, v)) = (b[at[&c]].at, step[&c]);
         for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let n = (c.0 + di, c.1 + dj);
-            if at.contains_key(&n) || n.0.abs() > 6 || n.1.abs() > 6 {
+            if at.contains_key(&n) || n.0.abs() > most || n.1.abs() > most {
                 continue;
             }
             let s = if di != 0 { [u[0] * di as f64, u[1] * di as f64] } else { [v[0] * dj as f64, v[1] * dj as f64] };
             let want = [here[0] + s[0], here[1] + s[1]];
             let len = s[0].hypot(s[1]);
-            let near = (0..b.len()).filter(|k| !used.contains(k)).map(|k| ((b[k].at[0] - want[0]).hypot(b[k].at[1] - want[1]), k)).min_by(|x, y| x.0.total_cmp(&y.0));
-            let Some((d, k)) = near.filter(|x| x.0 < 0.28 * len) else { continue };
-            let _ = d;
-            let r = b[k].area / b[at[&c]].area;
-            if !(0.3..3.3).contains(&r) {
+            let Some((_, k)) = near.within(want, 0.28 * len).filter(|x| !used.contains(&x.1)).min_by(|x, y| x.0.total_cmp(&y.0)) else { continue };
+            if !near.alike(at[&c], k) {
                 continue;
             }
             let moved = [b[k].at[0] - here[0], b[k].at[1] - here[1]];
@@ -203,15 +234,46 @@ fn fitted(pairs: &[(P, P)]) -> Option<[f64; 9]> {
     let s: [f64; 8] = std::array::from_fn(|i| a[i][8] / a[i][i]);
     Some([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], 1.0])
 }
+/// The corners of a chart that was found, by the even parts that lie where its patches do: what stood beside it and was taken for one of them is left out.
+fn settled(place: &Near, img: &Img, of: &Chart, mut q: [P; 4]) -> Option<[P; 4]> {
+    let (cols, rows, size) = (of.cols, of.rows(), [img.w as f64, img.h as f64]);
+    for _ in 0..4 {
+        let h = chart::homography(q)?;
+        let at = |c: f64, r: f64| { let p = chart::through(&h, [c / cols as f64, r / rows as f64]); [p[0] * size[0], p[1] * size[1]] };
+        let mut pairs: Vec<(P, P)> = vec![];
+        for (c, r) in (0..rows).flat_map(|r| (0..cols).map(move |c| (c as f64 + 0.5, r as f64 + 0.5))) {
+            let (p, x, y) = (at(c, r), at(c + 1.0, r), at(c, r + 1.0));
+            let step = (x[0] - p[0]).hypot(x[1] - p[1]).min((y[0] - p[0]).hypot(y[1] - p[1]));
+            let Some((_, k)) = place.within(p, 0.2 * step).min_by(|x, y| x.0.total_cmp(&y.0)) else { continue };
+            pairs.push(([c / cols as f64, r / rows as f64], [place.b[k].at[0] / size[0], place.b[k].at[1] / size[1]]))
+        }
+        if pairs.len() < cols * rows * 2 / 3 {
+            return None;
+        }
+        let m = fitted(&pairs)?;
+        q = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].map(|p| chart::through(&m, p));
+    }
+    Some(q)
+}
 /// The corners of the patches of a chart in the picture (0 to 1; top left of the chart first, then round as a clock), and how well it fits.
-fn find(img: &Img, of: &Chart, want: &[[f64; 3]]) -> Option<([P; 4], f64)> {
-    let b = blobs(img);
+fn find(img: &Img, b: &[Blob], of: &Chart, want: &[[f64; 3]]) -> Option<([P; 4], f64)> {
     let (cols, rows) = (of.cols as i32, of.rows() as i32);
     let mut best: Option<([P; 4], f64)> = None;
     let mut tried: std::collections::HashSet<Vec<usize>> = Default::default();
-    for s in 0..b.len().min(60) {
+    let place = Near::of(b);
+    // (how often each was in a lattice that was looked at: what begins there is that one again)
+    let mut had = vec![0u32; b.len()];
+    let mut begun = 0;
+    for s in place.begins() {
+        if had[s] >= 25 {
+            continue;
+        }
+        begun += 1;
+        if begun > 500 {
+            break;
+        }
         // its neighbours: two steps that lead to others, about square
-        let mut near: Vec<(f64, usize)> = (0..b.len()).filter(|k| *k != s && (0.3..3.3).contains(&(b[*k].area / b[s].area))).map(|k| ((b[k].at[0] - b[s].at[0]).hypot(b[k].at[1] - b[s].at[1]), k)).collect();
+        let mut near: Vec<(f64, usize)> = place.within(b[s].at, 8.0 * b[s].area.sqrt()).filter(|x| place.alike(s, x.1)).collect();
         near.sort_by(|x, y| x.0.total_cmp(&y.0));
         near.truncate(5);
         for (i, (la, a)) in near.iter().enumerate() {
@@ -223,10 +285,14 @@ fn find(img: &Img, of: &Chart, want: &[[f64; 3]]) -> Option<([P; 4], f64)> {
                 }
                 // (not mirrored: from the one to the other as a clock goes)
                 let (u, v) = if cross > 0.0 { (u, v) } else { (v, u) };
-                let l = lattice(&b, s, u, v);
+                let l = lattice(&place, s, u, v, cols.max(rows));
                 let mut key: Vec<usize> = l.values().copied().collect();
                 key.sort();
-                if (l.len() as i32) < cols * rows * 2 / 3 || !tried.insert(key) {
+                if (l.len() as i32) < cols * rows * 2 / 3 {
+                    continue;
+                }
+                key.iter().for_each(|k| had[*k] += 1);
+                if !tried.insert(key) {
                     continue;
                 }
                 for (w, h, turned) in [(cols, rows, false), (rows, cols, true)] {
@@ -264,8 +330,26 @@ fn find(img: &Img, of: &Chart, want: &[[f64; 3]]) -> Option<([P; 4], f64)> {
             break;
         }
     }
+    let nearer = best.as_ref().and_then(|b| {
+        let q = settled(&place, img, of, b.0)?;
+        let x = solved(&patches(img, &chart::homography(q)?, of.cols, of.rows()), want, of)?;
+        (x.mean <= b.1).then_some((q, x.mean))
+    });
+    let best = nearer.or(best);
     // a lattice of something else does not come to the colours of a chart
     best.filter(|b| b.1 < 8.0)
+}
+/// Which of the charts that are known lies there, where nobody says it: the one with the most patches (the ColorChecker SG has those of the Classic in its middle); of its editions the one
+/// that comes nearer.
+fn which(img: &Img, b: &[Blob], white: (f64, f64)) -> Option<(Chart, [P; 4])> {
+    let of = |id: &str| Chart::named(id).map(|c| (c.light(GAMUT, white), c));
+    let (want, c) = of("colorchecker_sg")?;
+    let (quad, _) = find(img, b, &c, &want)?;
+    let seen = patches(img, &chart::homography(quad)?, c.cols, c.rows());
+    let (before, old) = of("colorchecker_sg_2005")?;
+    let mean = |w: &[[f64; 3]], c: &Chart| solved(&seen, w, c).map_or(f64::INFINITY, |x| x.mean);
+    let newer = mean(&want, &c) <= mean(&before, &old);
+    Some((if newer { c } else { old }, quad))
 }
 // ------------------------------------------------------------------ the command
 fn chart_of(a: &Args) -> Result<Chart> {
@@ -299,7 +383,7 @@ pub(super) fn run(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
     let id = a.clip("clip", app, seq)?;
     let c = seq.clip(id).context("no such clip")?.clone();
     ensure!(app.project().read_by(&c).is_some_and(|m| m.info.has_video()) && c.kind == ClipKind::Media, "clip:{id} shows no recording: a chart is solved on the light of a camera");
-    let (of, white) = (chart_of(a)?, white_of(a)?);
+    let (mut of, white) = (chart_of(a)?, white_of(a)?);
     let t = match a.get("at") {
         Some(_) => a.time("at", app, seq)?.context("at")?,
         None => c.start + c.dur / 2,
@@ -322,6 +406,10 @@ pub(super) fn run(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
     let p = std::sync::Arc::new(p);
     let s = p.seq(seq.id).context("no such timeline")?.clone();
     let img = exact(app.engine.picture(&pn_render::Plan::build(&p, &s, s.rate.snap_down(t), &o))?)?;
+    let (parts, mut there) = (if a.get("quad").is_none() { blobs(&img) } else { vec![] }, None);
+    if a.get("chart").is_none() && let Some((c, q)) = which(&img, &parts, white) {
+        (of, there) = (c, Some(q))
+    }
     // what the patches are to be: light, and what a display shows of it
     let light = of.light(GAMUT, white);
     let shown = match a.str("display") {
@@ -350,7 +438,8 @@ pub(super) fn run(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
             ensure!(q.iter().flatten().all(|x| (-0.5..=1.5).contains(x)), "quad: 0 to 1 of the frame");
             q
         }
-        None => find(&img, &of, &light).with_context(|| format!("no {} is found in the picture of clip:{id}: give its corners (quad), or a time at which it is seen (at)", if of.id == "custom" { "such chart".into() } else { of.id.clone() }))?.0,
+        None if there.is_some() => there.unwrap_or_default(),
+        None => find(&img, &parts, &of, &light).with_context(|| format!("no {} is found in the picture of clip:{id}: give its corners (quad), or a time at which it is seen (at)", if of.id == "custom" { "such chart".into() } else { of.id.clone() }))?.0,
     };
     let hm = chart::homography(quad).context("quad: its corners make no area")?;
     let mut seen = patches(&img, &hm, of.cols, of.rows());

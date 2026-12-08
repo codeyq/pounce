@@ -29,8 +29,9 @@ pub const FORMAT: u32 = 1;
 /// 7: gapless timelines, compound nodes and node layers, cues, the sound field of a medium, broadcast safe, shot folders, plug-ins of VST3; sound fields
 /// are decoded for the loudspeakers of their track (`older`: files of before say so when they are opened).
 /// 8: masks of photos: somebody in a set, hair and clothes, strokes that stop at edges, more than all of what a node changes; profiles of cameras; networks that a project uses; what is seen in pictures; light above white of photos; jobs of photos in the render queue. (0.5.0 was published with it.)
-/// 9: the word of real people about their voices, HTML graphics, timelines that came from other programs and metadata of Dolby Vision, the text encoding of tables of titles, seams of what was removed; what versions before 8 keep by its place, beside it (`hdrs`, `pressed`).
-pub const FORMAT_MINOR: u32 = 9;
+/// 9: the word of real people about their voices, HTML graphics, timelines that came from other programs and metadata of Dolby Vision, the text encoding of tables of titles, seams of what was removed; what versions before 8 keep by its place, beside it (`hdrs`, `pressed`). (0.6.0 was published with it.)
+/// 10: a rendering that keeps the hue of saturated colours (`drt` `pounce2`), a LUT for the output of a video card, the effect style_transfer with a network of the person's.
+pub const FORMAT_MINOR: u32 = 10;
 
 // ------------------------------------------------------------------ media
 /// ISO/IEC 23091-2 (H.273) code points; 2 = unspecified.
@@ -1698,29 +1699,47 @@ impl Sequence {
     pub fn find(&self, clip: Id) -> Option<(&TrackRef, usize, &ClipRef)> {
         // where this thread found it last, if it is there: what is selected and shown is asked for many times in every frame
         type Seen = std::cell::Cell<(Id, usize, usize)>;
-        thread_local! { static SEEN: [Seen; 16] = const { [const { Seen::new((0, 0, 0)) }; 16] } }
+        // and where it found the last ones that it searched for: whoever asks for thousands goes along their tracks, and the next one is the next one
+        type Last = std::cell::Cell<(usize, usize)>;
+        thread_local! {
+            static SEEN: [Seen; 16] = const { [const { Seen::new((0, 0, 0)) }; 16] };
+            static LAST: [Last; 4] = const { [const { Last::new((usize::MAX, 0)) }; 4] };
+        }
         let nth = |k: usize| {
             let (v, a) = (self.video.len(), self.audio.len());
             if k < v { self.video.get(k) } else if k < v + a { self.audio.get(k - v) } else { self.subs.get(k - v - a) }
         };
+        let at = |k: usize, i: usize| nth(k).and_then(|t| Some((t, i, t.clips.get(i)?))).filter(|x| x.2.id == clip);
         SEEN.with(|seen| {
             let slot = &seen[(clip % 16) as usize];
             let (id, k, i) = slot.get();
             if id == clip
-                && let Some((t, c)) = nth(k).and_then(|t| Some((t, t.clips.get(i)?))).filter(|x| x.1.id == clip)
+                && let Some(x) = at(k, i)
             {
-                return Some((t, i, c));
+                return Some(x);
             }
-            let (k, t, i) = self.tracks().enumerate().find_map(|(k, t)| Some((k, t, t.index_of(clip)?)))?;
-            slot.set((clip, k, i));
-            Some((t, i, &t.clips[i]))
+            LAST.with(|last| {
+                for l in last {
+                    let (k, i) = (l.get().0, l.get().1 + 1);
+                    if let Some(x) = at(k, i) {
+                        l.set((k, i));
+                        slot.set((clip, k, i));
+                        return Some(x);
+                    }
+                }
+                let (k, t, i) = self.tracks().enumerate().find_map(|(k, t)| Some((k, t, t.index_of(clip)?)))?;
+                slot.set((clip, k, i));
+                (1..last.len()).rev().for_each(|j| last[j].set(last[j - 1].get()));
+                last[0].set((k, i));
+                Some((t, i, &t.clips[i]))
+            })
         })
     }
     pub fn clip(&self, id: Id) -> Option<&ClipRef> { self.find(id).map(|f| f.2) }
     pub fn clip_mut(&mut self, id: Id) -> Option<&mut Clip> {
-        let tid = self.find(id)?.0.id;
+        let (tid, i) = self.find(id).map(|f| (f.0.id, f.1))?;
         let t = self.track_mut(tid)?;
-        let i = t.index_of(id)?;
+        let i = if t.clips.get(i).is_some_and(|c| c.id == id) { i } else { t.index_of(id)? };
         Some(Arc::make_mut(&mut t.clips[i]))
     }
     /// "V1", "A2", "S1" labels; index within kind + 1.
@@ -1743,7 +1762,7 @@ pub struct ColorSettings {
     pub peak_nits: f32,
     /// SDR white in HDR output, nits.
     pub paper_white: f32,
-    /// "pounce" | "filmic" | "aces" | "aces2" | "hue" | "ocio" (a view of `ocio`) | "none"
+    /// "pounce2" | "pounce" | "filmic" | "aces" | "aces2" | "hue" | "ocio" (a view of `ocio`) | "none"
     pub drt: String,
     /// Of the rendering, against that of its look (1).
     #[serde(skip_serializing_if = "is_one32")]
@@ -1765,24 +1784,27 @@ pub struct ColorSettings {
     #[serde(skip_serializing_if = "dflt")] pub ocio_view: String,
     /// Looks in place of those of the view ("" = its own).
     #[serde(skip_serializing_if = "dflt")] pub ocio_looks: String,
-    /// LUTs between the picture and what shows it (a path or "builtin:<id>"; "" = none): the viewers, the clean feed, the scopes. Never in a render.
+    /// LUTs between the picture and what shows it (a path or "builtin:<id>"; "" = none): the viewers, the clean feed, the scopes, the output of a video card. Never in a render.
     #[serde(skip_serializing_if = "dflt")] pub viewer_lut: String,
     #[serde(skip_serializing_if = "dflt")] pub feed_lut: String,
     #[serde(skip_serializing_if = "dflt")] pub scopes_lut: String,
+    #[serde(skip_serializing_if = "dflt")] pub output_lut: String,
     /// Broadcast safe: "" (off) | "nominal" | "preferred" (`pn_color::legal::RANGES`): what lies outside of it is brought inside at the output.
     #[serde(skip_serializing_if = "dflt")] pub broadcast_safe: String,
     /// The viewers stripe what the limit brings inside.
     #[serde(skip_serializing_if = "dflt")] pub broadcast_show: bool,
 }
 impl ColorSettings {
+    /// What a new project begins with. (`default` is what a file means that does not say it: every film keeps the rendering it was made with.)
+    pub fn for_new() -> ColorSettings { ColorSettings { drt: crate::colour_ids::NEW.into(), ..Default::default() } }
     /// What `color_manage` and the Inspector call them.
-    pub const MONITORS: [&'static str; 3] = ["viewer", "feed", "scopes"];
+    pub const MONITORS: [&'static str; 4] = ["viewer", "feed", "scopes", "output"];
     /// What pictures are made of: without what monitors show.
-    pub fn rendered(&self) -> ColorSettings { ColorSettings { viewer_lut: String::new(), feed_lut: String::new(), scopes_lut: String::new(), ..self.clone() } }
-    pub fn monitor_lut(&self, surface: &str) -> Option<&String> { match surface { "viewer" => Some(&self.viewer_lut), "feed" => Some(&self.feed_lut), "scopes" => Some(&self.scopes_lut), _ => None } }
-    pub fn monitor_lut_mut(&mut self, surface: &str) -> Option<&mut String> { match surface { "viewer" => Some(&mut self.viewer_lut), "feed" => Some(&mut self.feed_lut), "scopes" => Some(&mut self.scopes_lut), _ => None } }
+    pub fn rendered(&self) -> ColorSettings { ColorSettings { viewer_lut: String::new(), feed_lut: String::new(), scopes_lut: String::new(), output_lut: String::new(), ..self.clone() } }
+    pub fn monitor_lut(&self, surface: &str) -> Option<&String> { match surface { "viewer" => Some(&self.viewer_lut), "feed" => Some(&self.feed_lut), "scopes" => Some(&self.scopes_lut), "output" => Some(&self.output_lut), _ => None } }
+    pub fn monitor_lut_mut(&mut self, surface: &str) -> Option<&mut String> { match surface { "viewer" => Some(&mut self.viewer_lut), "feed" => Some(&mut self.feed_lut), "scopes" => Some(&mut self.scopes_lut), "output" => Some(&mut self.output_lut), _ => None } }
 }
-impl Default for ColorSettings { fn default() -> Self { ColorSettings { working: "davinci-intermediate".into(), output: "rec709-g24".into(), peak_nits: 100.0, paper_white: 203.0, drt: "pounce".into(), contrast: 1.0, defaults: ColorPipeline { mode: PipelineMode::Managed, ..Default::default() }, gamut_limit: String::new(), white: String::new(), gamut_compress: false, sdr_to_hdr: String::new(), hdr_to_sdr: String::new(), ocio: String::new(), ocio_display: String::new(), ocio_view: String::new(), ocio_looks: String::new(), viewer_lut: String::new(), feed_lut: String::new(), scopes_lut: String::new(), broadcast_safe: String::new(), broadcast_show: false } } }
+impl Default for ColorSettings { fn default() -> Self { ColorSettings { working: "davinci-intermediate".into(), output: "rec709-g24".into(), peak_nits: 100.0, paper_white: 203.0, drt: "pounce".into(), contrast: 1.0, defaults: ColorPipeline { mode: PipelineMode::Managed, ..Default::default() }, gamut_limit: String::new(), white: String::new(), gamut_compress: false, sdr_to_hdr: String::new(), hdr_to_sdr: String::new(), ocio: String::new(), ocio_display: String::new(), ocio_view: String::new(), ocio_looks: String::new(), viewer_lut: String::new(), feed_lut: String::new(), scopes_lut: String::new(), output_lut: String::new(), broadcast_safe: String::new(), broadcast_show: false } } }
 /// `matches`: color-space id, or "model:<camera model>" (case-insensitive substring).
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -1946,6 +1968,10 @@ pub struct Consent {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Network { pub id: String, pub name: String, pub sha256: String }
+impl Project {
+    /// A new one, with nothing in it.
+    pub fn for_new() -> Project { Project { color: ColorSettings::for_new(), ..Default::default() } }
+}
 impl Default for Project { fn default() -> Self { Project { format: "pounce".into(), version: FORMAT, minor: FORMAT_MINOR, uuid: String::new(), name: "Untitled".into(), path: String::new(), foreign: Default::default(), sealed: None, next_id: 1, lane: Default::default(), origins: Default::default(), default_rate: FrameRate::default(), default_w: 3840, default_h: 2160, default_chosen: false, default_sample_rate: 48000, default_scaling: 0, default_pixels: None, notes: String::new(), color: ColorSettings::default(), camera_rules: vec![], media: Default::default(), sequences: BTreeMap::new(), comps: BTreeMap::new(), media_fields: vec![], bins: vec![], active_sequence: 0, stills: vec![], groups: vec![], queue: vec![], draft: RenderJob::default(), lut_dirs: vec![], luts: vec![], targets: vec![], spaces: vec![], vars: BTreeMap::new(), raw: Default::default(), burn: BTreeMap::new(), folders: Folders::default(), snapshots: vec![], handoffs: vec![], story: Default::default(), scores: Default::default(), writing: Default::default(), networks: BTreeMap::new(), by_ai: Default::default(), consents: vec![], ui: serde_json::Value::Null } } }
 impl Project {
     pub fn new_id(&mut self) -> Id {

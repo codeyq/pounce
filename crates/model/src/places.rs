@@ -3,7 +3,7 @@
 //!  - media below the project's folder are also named relative to it ("rel" of the item),
 //!  - the same for LUTs and pictures ("places" of the project: absolute → relative),
 //!  - rules of this Mac that say where a volume is now (`Rules`).
-use crate::comp::Comp;
+use crate::comp::{Comp, CompNode, NodeState};
 use crate::model::*;
 use crate::params::ParamSet;
 use crate::story::Story;
@@ -191,22 +191,37 @@ fn clip(c: &mut ClipRef, see: &mut See) -> bool {
     }
     hit
 }
-/// LUTs of a composition: of its correctors, and effects that are one.
+/// What the settings of a node of a composition name: those that it has, and those of its versions.
+fn set_of(kind: &str, params: &mut ParamSet, see: &mut See) -> bool {
+    match kind {
+        "saver" => param(params, "path", Place::Written, see),
+        "deep.read" => param(params, "path", Place::Deep, see),
+        "3d.model" => param(params, "path", Place::Model, see),
+        k => k.strip_prefix("fx.").is_some_and(|fx| file_of(fx, params, see)),
+    }
+}
+/// LUTs of a composition: of its correctors, and effects that are one. With the versions of each node, and the nodes that it was made of (it can be gone back to).
 fn graph(c: &mut Comp, see: &mut See) -> bool {
+    let mut hit = nodes(&mut c.nodes, see);
+    if let Some(m) = &mut c.made {
+        let mut n = Vec::clone(m);
+        if nodes(&mut n, see) {
+            *m = Arc::new(n);
+            hit = true
+        }
+    }
+    hit
+}
+fn nodes(l: &mut [CompNode], see: &mut See) -> bool {
     let mut hit = false;
-    for n in &mut c.nodes {
-        hit |= text(Place::Lut, &mut n.lut, see) | runs(&mut n.runs, see);
-        if let Some(fx) = n.kind.strip_prefix("fx.") {
-            hit |= file_of(fx, &mut n.params, see);
-        }
-        if n.kind == "saver" {
-            hit |= param(&mut n.params, "path", Place::Written, see);
-        }
-        if n.kind == "deep.read" {
-            hit |= param(&mut n.params, "path", Place::Deep, see);
-        }
-        if n.kind == "3d.model" {
-            hit |= param(&mut n.params, "path", Place::Model, see);
+    for n in l {
+        hit |= text(Place::Lut, &mut n.lut, see) | runs(&mut n.runs, see) | set_of(&n.kind, &mut n.params, see);
+        for v in &mut n.versions {
+            let mut x = NodeState::clone(v);
+            if text(Place::Lut, &mut x.lut, see) | runs(&mut x.runs, see) | set_of(&n.kind, &mut x.params, see) {
+                *v = Arc::new(x);
+                hit = true
+            }
         }
         if let Some(g) = &mut n.inner {
             let mut x = Comp::clone(g);
@@ -215,6 +230,32 @@ fn graph(c: &mut Comp, see: &mut See) -> bool {
                 hit = true;
             }
         }
+    }
+    hit
+}
+fn timeline(s: &mut SequenceRef, see: &mut See) -> bool {
+    let mut n = Sequence::clone(s);
+    let mut hit = grades(n.grade.iter_mut(), see) | heard(&mut n.master_fx, see) | effects(&mut n.fx, see);
+    for b in &mut n.buses {
+        let mut x = crate::mixing::Bus::clone(b);
+        if heard(&mut x.afx, see) {
+            *b = Arc::new(x);
+            hit = true;
+        }
+    }
+    for t in n.tracks_mut() {
+        let mut k = Track::clone(t);
+        let mut changed = heard(&mut k.afx, see) | effects(&mut k.fx, see);
+        for c in &mut k.clips {
+            changed |= clip(c, see);
+        }
+        if changed {
+            *t = Arc::new(k);
+            hit = true;
+        }
+    }
+    if hit {
+        *s = Arc::new(n);
     }
     hit
 }
@@ -272,35 +313,19 @@ fn each(p: &mut Project, see: &mut See) {
         }
     }
     for s in p.sequences.values_mut() {
-        let mut n = Sequence::clone(s);
-        let mut hit = grades(n.grade.iter_mut(), see) | heard(&mut n.master_fx, see) | effects(&mut n.fx, see);
-        for b in &mut n.buses {
-            let mut x = crate::mixing::Bus::clone(b);
-            if heard(&mut x.afx, see) {
-                *b = Arc::new(x);
-                hit = true;
-            }
-        }
-        for t in n.tracks_mut() {
-            let mut k = Track::clone(t);
-            let mut changed = heard(&mut k.afx, see) | effects(&mut k.fx, see);
-            for c in &mut k.clips {
-                changed |= clip(c, see);
-            }
-            if changed {
-                *t = Arc::new(k);
-                hit = true;
-            }
-        }
-        if hit {
-            *s = Arc::new(n);
-        }
+        timeline(s, see);
     }
-    if p.story.variants.values().any(|v| !v.made.is_empty()) {
+    if p.story.variants.values().any(|v| !v.made.is_empty() || v.laid.is_some()) {
         let mut n = Story::clone(&p.story);
         let mut hit = false;
-        for c in n.variants.values_mut().flat_map(|v| v.made.values_mut()) {
-            hit |= clip(c, see);
+        for v in n.variants.values_mut() {
+            for c in v.made.values_mut() {
+                hit |= clip(c, see);
+            }
+            // (what its master gave it: a name that is another one there would be a change by hand)
+            if let Some(s) = &mut v.laid {
+                hit |= timeline(s, see);
+            }
         }
         if hit {
             p.story = Arc::new(n);
@@ -331,6 +356,9 @@ fn each(p: &mut Project, see: &mut See) {
         param(&mut j.params, "location", Place::Render, see);
         param(&mut j.params, "cover", Place::Picture, see);
         param_path(&mut j.params, "watermark", Place::Picture, see);
+        if let Some((x, n)) = j.photos.as_mut().and_then(|x| path_or_word(Place::Picture, &x.watermark, see).map(|n| (x, n))) {
+            x.watermark = n
+        }
         ["dynamic_hdr_file", "subtitle_font"].into_iter().for_each(|n| _ = param(&mut j.params, n, Place::Data, see));
         ["base_package", "master_package"].into_iter().for_each(|n| _ = param(&mut j.params, n, Place::Package, see));
     }

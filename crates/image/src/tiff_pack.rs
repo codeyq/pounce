@@ -296,6 +296,14 @@ const SAMPLE: usize = 16;
 /// The same file with its strips compressed by LZW with the horizontal predictor. None: it is not a file of one picture in strips without compression of 8 or 16 bits
 /// a sample that is understood here, or it would not be smaller.
 pub fn lzw_predicted(file: &[u8]) -> Option<Vec<u8>> {
+    let (mut v, n) = lzw_predicted_in(file, |n| Some(vec![0; n]))?;
+    v.truncate(n);
+    Some(v)
+}
+/// Bytes that are compressed at a time: what that becomes goes into its place in the file, and is not held for all of it. (Files of tests are small.)
+const ROUND: usize = if cfg!(test) { 20_000 } else { 32 << 20 };
+/// The same into memory of the caller's, who is asked for as much as it can take at the most; and how much of it it took.
+pub fn lzw_predicted_in<B: std::ops::DerefMut<Target = [u8]>>(file: &[u8], room: impl FnOnce(usize) -> Option<B>) -> Option<(B, usize)> {
     let o = match file.get(..4)? {
         b"II\x2a\0" => Order(false),
         b"MM\0\x2a" => Order(true),
@@ -338,28 +346,14 @@ pub fn lzw_predicted(file: &[u8]) -> Option<Vec<u8>> {
             return None;
         }
     }
-    let parts = compress(&p.strips);
-    let packed: usize = parts.iter().map(|x| x.0.len()).sum();
     let plain: usize = p.strips.iter().map(|s| s.1).sum();
-    if parts.iter().map(|x| x.1.len()).sum::<usize>() != p.strips.len() || packed >= plain {
-        return None;
-    }
-    // what the first directory says of them now
-    let long = |v: &mut dyn Iterator<Item = u32>| v.flat_map(|x| o.put32(x)).collect::<Vec<u8>>();
-    let mut lens = vec![];
-    for (buf, ends) in &parts {
-        let mut from = 0;
-        for &e in ends {
-            lens.push((e - from) as u32);
-            from = e
-        }
-        debug_assert_eq!(from, buf.len());
-    }
+    // what the first directory says of them now (where they are and how long they are is not known yet)
+    let long = |v: &[u32]| v.iter().flat_map(|x| o.put32(*x)).collect::<Vec<u8>>();
+    let n = p.strips.len();
     for e in d.iter_mut() {
         match e.tag {
             COMPRESSION => (e.kind, e.count, e.data) = (3, 1, o.put16(LZW).to_vec()),
-            STRIP_LEN => (e.kind, e.count, e.data) = (4, lens.len() as u32, long(&mut lens.iter().copied())),
-            STRIP_AT => (e.kind, e.count, e.data) = (4, lens.len() as u32, vec![0; lens.len() * 4]),
+            STRIP_LEN | STRIP_AT => (e.kind, e.count, e.data) = (4, n as u32, vec![0; n * 4]),
             _ => {}
         }
     }
@@ -370,34 +364,55 @@ pub fn lzw_predicted(file: &[u8]) -> Option<Vec<u8>> {
         (e.kind, e.count, e.data) = (3, 1, o.put16(HORIZONTAL).to_vec())
     }
     // the header, the directories with their values, then the strips
-    let mut out = Vec::with_capacity(packed + 64 * 1024);
-    out.extend_from_slice(&file[..4]);
-    out.extend_from_slice(&o.put32(8));
-    let mut strips_at = None;
-    write(&mut out, &d, o, &mut strips_at);
-    let at = strips_at?;
-    let mut place = vec![];
-    for (buf, ends) in &parts {
-        let base = out.len();
-        let mut from = 0;
-        for &e in ends {
-            place.push(u32::try_from(base + from).ok()?);
-            from = e
+    let begin = |d: &[Entry]| {
+        let mut out = file[..4].to_vec();
+        out.extend_from_slice(&o.put32(8));
+        write(&mut out, d, o);
+        out
+    };
+    let first = begin(&d).len();
+    let mut out = room(first + plain)?;
+    let (mut end, mut place, mut lens) = (first, Vec::with_capacity(n), Vec::with_capacity(n));
+    let mut rest = &p.strips[..];
+    while !rest.is_empty() {
+        let mut held = 0;
+        let k = rest.iter().take_while(|s| { let fits = held < ROUND; held += s.1; fits }).count();
+        let (now, later) = rest.split_at(k);
+        rest = later;
+        let parts = compress(now);
+        if parts.iter().map(|x| x.1.len()).sum::<usize>() != now.len() {
+            return None;
         }
-        out.extend_from_slice(buf)
-    }
-    u32::try_from(out.len()).ok()?;
-    match place.len() {
-        1 => out[at..at + 4].copy_from_slice(&o.put32(place[0])),
-        _ => {
-            let v = long(&mut place.into_iter());
-            out[at..at + v.len()].copy_from_slice(&v)
+        for (buf, ends) in &parts {
+            let mut from = 0;
+            for &e in ends {
+                place.push(u32::try_from(end + from).ok()?);
+                lens.push((e - from) as u32);
+                from = e
+            }
+            // (it is not smaller)
+            out.get_mut(end..end + buf.len())?.copy_from_slice(buf);
+            end += buf.len()
         }
     }
-    Some(out)
+    u32::try_from(end).ok()?;
+    if end - first >= plain {
+        return None;
+    }
+    for e in d.iter_mut() {
+        match e.tag {
+            STRIP_LEN => e.data = long(&lens),
+            STRIP_AT => e.data = long(&place),
+            _ => {}
+        }
+    }
+    let begun = begin(&d);
+    debug_assert_eq!(begun.len(), first);
+    out[..first].copy_from_slice(&begun);
+    Some((out, end))
 }
-/// Writes a directory where `out` ends, its values after it, then the directories that it points to; `strips`: where the places of the strips are to be written.
-fn write(out: &mut Vec<u8>, d: &[Entry], o: Order, strips: &mut Option<usize>) {
+/// Writes a directory where `out` ends, its values after it, then the directories that it points to.
+fn write(out: &mut Vec<u8>, d: &[Entry], o: Order) {
     let start = out.len();
     out.extend_from_slice(&o.put16(d.len() as u16));
     out.resize(start + 2 + d.len() * 12 + 4, 0);
@@ -407,12 +422,10 @@ fn write(out: &mut Vec<u8>, d: &[Entry], o: Order, strips: &mut Option<usize>) {
         out[at..at + 2].copy_from_slice(&o.put16(e.tag));
         out[at + 2..at + 4].copy_from_slice(&o.put16(e.kind));
         out[at + 4..at + 8].copy_from_slice(&o.put32(e.count));
-        let value = if e.dir.is_some() {
-            later.push((at + 8, i));
-            at + 8
+        if e.dir.is_some() {
+            later.push((at + 8, i))
         } else if e.data.len() <= 4 {
-            out[at + 8..at + 8 + e.data.len()].copy_from_slice(&e.data);
-            at + 8
+            out[at + 8..at + 8 + e.data.len()].copy_from_slice(&e.data)
         } else {
             // (values begin on a word)
             if out.len() % 2 == 1 {
@@ -420,11 +433,7 @@ fn write(out: &mut Vec<u8>, d: &[Entry], o: Order, strips: &mut Option<usize>) {
             }
             let v = out.len();
             out[at + 8..at + 12].copy_from_slice(&o.put32(v as u32));
-            out.extend_from_slice(&e.data);
-            v
-        };
-        if e.tag == STRIP_AT {
-            *strips = Some(value)
+            out.extend_from_slice(&e.data)
         }
     }
     for (at, i) in later {
@@ -433,7 +442,7 @@ fn write(out: &mut Vec<u8>, d: &[Entry], o: Order, strips: &mut Option<usize>) {
         }
         let v = out.len() as u32;
         out[at..at + 4].copy_from_slice(&o.put32(v));
-        write(out, d[i].dir.as_deref().unwrap_or_default(), o, strips)
+        write(out, d[i].dir.as_deref().unwrap_or_default(), o)
     }
     if out.len() % 2 == 1 {
         out.push(0)

@@ -9,6 +9,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 pub(crate) mod gapless;
+mod tracks;
 
 /// Both sides changed the same thing differently.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -41,8 +42,12 @@ pub(crate) struct Ctx<'a> {
     /// `theirs` was written by something that does not share the film: what it adds comes in, and whatever it changes or takes away of `base` is a conflict, also
     /// where `ours` did not change it.
     pub strange: bool,
+    /// Others' work lies between `base` and `ours`: a clip that they have put elsewhere is theirs to place, and two moves of it do not add up.
+    pub others: bool,
     /// What is otherwise now than either of them had it, in words.
     pub told: Vec<String>,
+    /// Of the timeline that is joined.
+    pub rate: Option<FrameRate>,
     /// The three that a gapless timeline came of, and what was said of it then: it comes of them again where clips of it are put back as one of them has them.
     pub gapless: BTreeMap<Id, ([SequenceRef; 3], Vec<String>)>,
 }
@@ -64,7 +69,14 @@ impl Ctx<'_> {
 }
 /// `ours` with the change from `base` to `theirs`. Fails with everything that stands in the way; nothing is decided by itself.
 pub fn merge(base: &Project, ours: &Project, theirs: &Project) -> std::result::Result<Project, Vec<Conflict>> {
-    let mut c = Ctx { next: base.next_id.max(ours.next_id).max(theirs.next_id), ..Ctx::default() };
+    merged(base, ours, theirs, false)
+}
+/// The same where what others have saved came in between `base` and `ours` (undo in a shared film).
+pub fn merge_beside(base: &Project, ours: &Project, theirs: &Project) -> std::result::Result<Project, Vec<Conflict>> {
+    merged(base, ours, theirs, true)
+}
+fn merged(base: &Project, ours: &Project, theirs: &Project, others: bool) -> std::result::Result<Project, Vec<Conflict>> {
+    let mut c = Ctx { next: base.next_id.max(ours.next_id).max(theirs.next_id), others, ..Ctx::default() };
     let mut p = all(base, ours, theirs, &mut c)?;
     p.next_id = c.next;
     if !c.out.is_empty() {
@@ -92,6 +104,7 @@ pub(crate) fn all(base: &Project, ours: &Project, theirs: &Project, c: &mut Ctx)
             _ => false,
         };
         let name = format!("timeline:{id}");
+        c.rate = o.or(t).map(|s| s.rate);
         if let (Some(b), Some(o), Some(t)) = (b, o, t)
             && gapless::is([b, o, t])
         {
@@ -111,7 +124,7 @@ pub(crate) fn all(base: &Project, ours: &Project, theirs: &Project, c: &mut Ctx)
                     Some(Arc::new(s))
                 }
                 (Some(b), Some(o), Some(t)) => {
-                    let s = sequence(b, o, t, &name, c);
+                    let s = tracks::sequence(b, o, t, &name, c);
                     Some(Arc::new(gapless::closed(s, o, t, &name, c)))
                 }
                 (b, o, t) => match c.add(&name, "", gone_text(c, b.is_some(), o.is_some(), t.is_some())) {
@@ -206,133 +219,18 @@ where
         }
     }
 }
-/// A timeline: its own members, its tracks, and clips wherever they are.
-fn sequence(b: &Sequence, o: &Sequence, t: &Sequence, name: &str, c: &mut Ctx) -> Sequence {
-    let bare = |s: &Sequence| Arc::new(Sequence { video: vec![], audio: vec![], subs: vec![], ..s.clone() });
-    let mut s = one(Some(&bare(b)), Some(&bare(o)), Some(&bare(t)), name, c, &|_, _| {}).map_or_else(|| o.clone(), |x| (*x).clone());
-    // clips by id, with the track each is on
-    type Home = (Id, ClipRef);
-    let all = |s: &Sequence| -> BTreeMap<Id, Home> { s.tracks().flat_map(|t| t.clips.iter().map(move |c| (c.id, (t.id, c.clone())))).collect() };
-    let (cb, co, ct) = (all(b), all(o), all(t));
-    let same = |x: Option<&Home>, y: Option<&Home>| match (x, y) {
-        (None, None) => true,
-        (Some(x), Some(y)) => x.0 == y.0 && (Arc::ptr_eq(&x.1, &y.1) || x.1 == y.1),
-        _ => false,
-    };
-    let ids: BTreeSet<Id> = cb.keys().chain(co.keys()).chain(ct.keys()).copied().collect();
-    let mut clips: BTreeMap<Id, Vec<ClipRef>> = BTreeMap::new();
-    for id in ids {
-        let (b, o, t) = (cb.get(&id), co.get(&id), ct.get(&id));
-        let at = format!("clip:{id}");
-        let home = if same(o, t) || same(o, b) && (!c.strange || b.is_none()) {
-            t.cloned()
-        } else if same(t, b) {
-            o.cloned()
-        } else if let (Some(b), Some(o), Some(t)) = (b, o, t) {
-            let track = if t.0 == b.0 || t.0 == o.0 {
-                o.0
-            } else if o.0 == b.0 && !c.strange {
-                o.0
-            } else {
-                match c.add(&at, "track", "was moved to another track meanwhile") {
-                    Side::Ours => o.0,
-                    Side::Theirs => t.0,
-                }
-            };
-            // two edits that each moved everything behind them: both hold. Where files come together, one that somebody took to another place is no such
-            let shift = t.1.start - b.1.start;
-            let moved = |c: &ClipRef, d: Time| if d.0 == 0 { c.clone() } else { Arc::new(Clip { start: c.start + d, ..(**c).clone() }) };
-            let flows = || c.decide.is_none() || [&co, &ct].into_iter().all(|x| flow(&cb, x, id));
-            let both = o.1.start != b.1.start && shift.0 != 0 && flows();
-            let base = if both { moved(&b.1, o.1.start - b.1.start) } else { b.1.clone() };
-            let their = if both { moved(&t.1, o.1.start - t.1.start) } else { t.1.clone() };
-            let m = one(Some(&base), Some(&o.1), Some(&their), &at, c, &|_, _| {}).unwrap_or(o.1.clone());
-            Some((track, if both { moved(&m, shift) } else { m }))
-        } else if let (Some(b), None, Some(x), old) | (Some(b), Some(x), None, old) = (b, o, t, if o.is_none() { &ct } else { &co })
-            && c.decide.is_some()
-            && !c.strange
-            && b.0 == x.0
-            && (b.1 == x.1 || *b.1 == Clip { start: b.1.start, ..(*x.1).clone() } && flow(&cb, old, id))
-        {
-            // (deleted by one, and by the other only moved along with the rest)
-            None
-        } else {
-            match c.add(&at, "", gone_text(c, b.is_some(), o.is_some(), t.is_some())) {
-                Side::Ours => o.cloned(),
-                Side::Theirs => t.cloned(),
-            }
-        };
-        if let Some((track, clip)) = home {
-            clips.entry(track).or_default().push(clip);
-        }
+/// One of them has a clip as a picture that stands, where a trim cuts off nothing of the recording, and the other one has it running: put together it begins as much later in the
+/// recording as was cut off it.
+fn thawed(o: &Clip, t: &Clip, m: &mut ClipRef) {
+    let runs = if o.freeze { t } else { o };
+    if o.freeze == t.freeze || m.freeze || !m.has_source() || m.remap.len() > 1 || (m.src_in, m.speed, m.reverse) != (runs.src_in, runs.speed, runs.reverse) {
+        return;
     }
-    // what one side made behind a place where the other one rippled moves along with all that lay there, as if it was made after
-    let (ro, rt) = (ripples(&cb, &co), ripples(&cb, &ct));
-    for (track, l) in clips.iter_mut() {
-        for x in l.iter_mut().filter(|x| !cb.contains_key(&x.id)) {
-            let (other, maker) = match (co.contains_key(&x.id), ct.contains_key(&x.id)) {
-                (true, false) => (&rt, Side::Ours),
-                (false, true) => (&ro, Side::Theirs),
-                _ => continue,
-            };
-            let Some(((_, d), own)) = other.0.get(track).map(|r| (*r, true)).or(other.1.map(|r| (r, false))).filter(|(r, _)| x.start >= r.0) else { continue };
-            // (on a track that had nothing behind the place, a ripple of other tracks alone cannot be told from one of all tracks: whoever brings them together says)
-            if !own && c.decide.is_some() {
-                let label = |k: Id| Some(o.track_label(k)).filter(|l| !l.is_empty()).unwrap_or_else(|| t.track_label(k));
-                let rippled = other.0.keys().map(|k| label(*k)).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(", ");
-                let on = label(*track);
-                let text = format!("lies on {on} behind the place where {rippled} was rippled; {on} had nothing behind that place, so whether it moves along with that ripple cannot be told");
-                if c.add(&format!("clip:{}", x.id), "start", text) == maker {
-                    continue;
-                }
-            }
-            Arc::make_mut(x).start += d;
-        }
+    let cut = if m.reverse { runs.key_origin + runs.dur - (m.key_origin + m.dur) } else { m.key_origin - runs.key_origin };
+    if cut.0 != 0 {
+        let src = (m.src_in + scale_up(cut, m.speed)).max(Time::ZERO);
+        Arc::make_mut(m).src_in = src
     }
-    s.markers.sort_by_key(|m| m.t);
-    // what lies over another one that is there: it goes to a track of its own
-    let mut apart = |tr: TrackRef, l: Vec<ClipRef>, c: &mut Ctx, out: &mut Vec<TrackRef>| {
-        let id = tr.id;
-        let mut laid: Vec<ClipRef> = vec![];
-        let mut aside: Vec<ClipRef> = vec![];
-        for x in l {
-            let Some(w) = laid.last().filter(|w| w.end() > x.start).cloned() else {
-                laid.push(x);
-                continue;
-            };
-            // (it came to lie there by the other side's doing)
-            let theirs = |x: &ClipRef| co.get(&x.id).is_none_or(|h| h.0 != id || (h.1.start, h.1.dur) != (x.start, x.dur));
-            let (here, there) = if theirs(&w) && !theirs(&x) { (&x, &w) } else { (&w, &x) };
-            let (of, over) = if c.decide.is_some() { (there, here) } else { (&w, &x) };
-            let side = c.add(&format!("clip:{}", of.id), "start", format!("would lie over clip:{}, which is there now", over.id));
-            let (stays, goes) = if side == Side::Ours { (here.clone(), there.clone()) } else { (there.clone(), here.clone()) };
-            if stays.id == x.id {
-                laid.pop();
-                // (it may lie over more of them)
-                while laid.last().is_some_and(|y| y.end() > x.start) {
-                    aside.extend(laid.pop())
-                }
-                laid.push(x)
-            }
-            aside.push(goes)
-        }
-        out.push(Arc::new(Track { clips: laid, ..(*tr).clone() }));
-        while !aside.is_empty() {
-            aside.sort_by_key(|x| (x.start, x.id));
-            let (mut on, mut more): (Vec<ClipRef>, Vec<ClipRef>) = (vec![], vec![]);
-            for x in aside {
-                if on.last().is_none_or(|y| y.end() <= x.start) { on.push(x) } else { more.push(x) }
-            }
-            aside = more;
-            let (n, kind) = (c.next, tr.kind);
-            c.next += 1;
-            out.push(Arc::new(Track { id: n, kind, clips: on, ..Default::default() }))
-        }
-    };
-    s.video = lay("video", [&b.video, &o.video, &t.video], &mut clips, name, c, &mut apart, None);
-    s.audio = lay("audio", [&b.audio, &o.audio, &t.audio], &mut clips, name, c, &mut apart, None);
-    s.subs = lay("subs", [&b.subs, &o.subs, &t.subs], &mut clips, name, c, &mut apart, None);
-    s
 }
 /// The tracks of one kind, in order; `put` lays what comes onto each, by its time.
 type Put<'a> = &'a mut dyn FnMut(TrackRef, Vec<ClipRef>, &mut Ctx, &mut Vec<TrackRef>);
@@ -378,62 +276,6 @@ fn lay(kind: &str, [b, o, t]: [&[TrackRef]; 3], clips: &mut BTreeMap<Id, Vec<Cli
         put(tr, l, c, &mut out)
     }
     out
-}
-/// Where a side rippled: of each track, the place behind which all that was there moved by one length, and what did not move is before it; and the same of all
-/// tracks, where every one that moved moved so (a ripple of all tracks), for those that had nothing there. A ripple is told by what made it: the clip before that
-/// place is longer or shorter by that length, or went, or something that long came in before it; a clip that was moved alone is none.
-type Ripples = (BTreeMap<Id, (Time, Time)>, Option<(Time, Time)>);
-fn ripples(base: &BTreeMap<Id, (Id, ClipRef)>, now: &BTreeMap<Id, (Id, ClipRef)>) -> Ripples {
-    type Was<'a> = (&'a ClipRef, Option<&'a ClipRef>);
-    let mut of: BTreeMap<Id, Vec<Was>> = BTreeMap::new();
-    for (id, (track, c)) in base {
-        of.entry(*track).or_default().push((c, now.get(id).filter(|n| n.0 == *track).map(|n| &n.1)))
-    }
-    let came = |track: Id, at: Time, d: Time| now.values().any(|(t, n)| *t == track && !base.contains_key(&n.id) && n.start <= at && n.dur == d);
-    let (mut maybe, mut still) = (vec![], vec![]);
-    for (track, mut l) in of {
-        l.sort_by_key(|x| (x.0.start, x.0.id));
-        let shift = |x: &Was| x.1.map(|n| n.start - x.0.start);
-        let there: Vec<usize> = (0..l.len()).filter(|i| l[*i].1.is_some()).collect();
-        let Some(k) = there.iter().copied().find(|i| shift(&l[*i]).is_some_and(|d| d.0 != 0)) else {
-            still.extend(there.iter().map(|i| l[*i].0.start));
-            continue;
-        };
-        let d = shift(&l[k]).unwrap_or_default();
-        if !there.iter().filter(|i| **i >= k).all(|i| shift(&l[*i]) == Some(d)) {
-            continue;
-        }
-        still.extend(there.iter().filter(|i| **i < k).map(|i| l[*i].0.start));
-        let made = k > 0 && l[k - 1].1.map_or(d.0 < 0, |p| p.end() - l[k - 1].0.end() == d) || came(track, l[k].0.start + d, d);
-        maybe.push((track, l[k].0.start, d, made));
-    }
-    let lengths: BTreeSet<i64> = maybe.iter().filter(|x| x.3).map(|x| x.2.0).collect();
-    let each: BTreeMap<Id, (Time, Time)> = maybe.iter().filter(|x| lengths.contains(&x.2.0)).map(|x| (x.0, (x.1, x.2))).collect();
-    let at = each.values().map(|x| x.0).min();
-    let all = match (at, lengths.first()) {
-        (Some(at), Some(d)) if lengths.len() == 1 && maybe.iter().all(|x| x.2.0 == *d) && still.iter().all(|s| *s < at) => Some((at, Time(*d))),
-        _ => None,
-    };
-    (each, all)
-}
-/// The clip was moved along: all that lies behind it on its track was as well, and the next one is as far from it as it was; where nothing does, something before it
-/// made room or left some.
-fn flow(base: &BTreeMap<Id, (Id, ClipRef)>, now: &BTreeMap<Id, (Id, ClipRef)>, id: Id) -> bool {
-    let (Some((track, c)), Some((on, n))) = (base.get(&id), now.get(&id)) else { return false };
-    if on != track {
-        return false;
-    }
-    let d = n.start - c.start;
-    let others = || base.values().filter(|x| x.0 == *track && x.1.id != id).map(|x| &x.1);
-    let is = |x: &ClipRef| now.get(&x.id).filter(|n| n.0 == *track).map(|n| &n.1);
-    let behind: Vec<(&ClipRef, &ClipRef)> = others().filter(|x| x.start > c.start).filter_map(|x| is(x).map(|n| (x, n))).collect();
-    match behind.iter().min_by_key(|x| x.0.start) {
-        Some((x, y)) => (y.start - n.end() == x.start - c.end() || y.start - x.start == d) && behind.iter().all(|(x, y)| x.start != y.start),
-        None => {
-            let before = others().filter(|x| x.start < c.start).max_by_key(|x| x.start);
-            before.is_some_and(|p| is(p).is_none_or(|n| n.end() - p.end() == d)) || now.values().any(|n| n.0 == *track && !base.contains_key(&n.1.id) && n.1.end() <= c.start + d)
-        }
-    }
 }
 /// A JSON value: members one by one, lists of things with ids by id, everything else as a whole.
 pub fn value(b: Option<&Value>, o: Option<&Value>, t: Option<&Value>, object: &str, path: &str, c: &mut impl Conflicts) -> Option<Value> {
@@ -538,9 +380,10 @@ pub fn value(b: Option<&Value>, o: Option<&Value>, t: Option<&Value>, object: &s
         }
         return Some(Value::Array(out));
     }
-    let show = |v: Option<&Value>| v.map_or("nothing".to_string(), |v| { let s = v.to_string(); if s.len() > 60 { format!("{}…", s.chars().take(60).collect::<String>()) } else { s } });
+    let show = |v: Option<&Value>| c.show(path, v);
     let what = if strange && o == b { "was changed in what was written over the film; it" } else { "" };
-    match c.conflict(object, path, format!("{what}{}is {} now; it was {} and would become {}", if what.is_empty() { "" } else { " " }, show(o), show(b), show(t))) {
+    let text = format!("{what}{}is {} now; it was {} and would become {}", if what.is_empty() { "" } else { " " }, show(o), show(b), show(t));
+    match c.conflict(object, path, text) {
         Side::Ours => o.cloned(),
         Side::Theirs => t.cloned(),
     }
@@ -574,7 +417,8 @@ fn by_origin(whose: Option<&dyn Fn(Id) -> Option<Origin>>, x: Id, y: Id) -> Orde
     }
 }
 /// The order of what is in a list. Of what both have: that of the side that put it into another one; where both did, and not into the same, somebody decides (`both`).
-/// What only one of them has stands behind what it stands behind there, at the beginning where it stands there at the beginning, and at the end likewise.
+/// What only one of them has stands between what it stands between there; where the other one has taken one of the two elsewhere, at the place where the most of what was before it is before it
+/// and the most of what was behind it is behind it: it goes along with nothing that went. So what stands there at the beginning is at the beginning, and at the end likewise.
 /// `strange`: where `theirs` alone put them into another order, that is asked as well.
 fn order<K: Ord + Clone>(b: &[K], o: &[K], t: &[K], first: &dyn Fn(&K, &K) -> Ordering, strange: bool, both: &mut dyn FnMut() -> Side) -> Vec<K> {
     let set = |l: &[K]| l.iter().cloned().collect::<BTreeSet<K>>();
@@ -596,20 +440,38 @@ fn order<K: Ord + Clone>(b: &[K], o: &[K], t: &[K], first: &dyn Fn(&K, &K) -> Or
             _ => match both() { Side::Ours => x, Side::Theirs => y },
         }
     };
-    // runs of what one side alone has: behind which one, and at the end
-    type Runs<K> = (BTreeMap<Option<K>, Vec<K>>, Vec<K>);
-    let runs = |l: &[K]| -> Runs<K> {
-        let (mut m, mut run, mut behind) = (BTreeMap::new(), vec![], None);
-        let mut seen = BTreeSet::new();
-        for k in l.iter().filter(|k| seen.insert((*k).clone())) {
-            if in_both(k) {
-                m.insert(behind, std::mem::take(&mut run));
-                behind = Some(k.clone())
-            } else {
+    let at: BTreeMap<&K, usize> = core.iter().enumerate().map(|(i, k)| (k, i)).collect();
+    // what one side alone has, by the place: before that one of what both have, or behind all of it
+    let runs = |l: &[K]| -> BTreeMap<usize, Vec<K>> {
+        let (mut out, mut before, mut seen): (BTreeMap<usize, Vec<K>>, Vec<usize>, BTreeSet<&K>) = Default::default();
+        let mut l = l.iter().filter(|k| seen.insert(*k)).peekable();
+        // (as far as they stand here as there)
+        let mut alike = true;
+        while let Some(k) = l.next() {
+            if let Some(i) = at.get(k) {
+                alike &= *i == before.len();
+                before.push(*i);
+                continue;
+            }
+            let mut run = vec![k.clone()];
+            while let Some(k) = l.next_if(|k| !at.contains_key(k)) {
                 run.push(k.clone())
             }
+            let behind = before.last().map_or(0, |i| i + 1);
+            let next = l.peek().and_then(|k| at.get(k).copied());
+            let place = if alike || next == Some(behind) {
+                behind
+            } else {
+                let was: BTreeSet<usize> = before.iter().copied().collect();
+                // (how many are on the other side of it, at each place)
+                let mut cost = was.len() as i64;
+                let costs: Vec<i64> = std::iter::once(cost).chain((0..core.len()).map(|i| { cost += if was.contains(&i) { -1 } else { 1 }; cost })).collect();
+                let least = costs.iter().min().copied().unwrap_or(0);
+                if costs[behind] == least { behind } else { costs.iter().position(|c| *c == least).unwrap_or(behind) }
+            };
+            out.entry(place).or_default().extend(run)
         }
-        (m, run)
+        out
     };
     let (mut ro, mut rt) = (runs(o), runs(t));
     let join = |x: Vec<K>, y: Vec<K>| -> Vec<K> {
@@ -618,14 +480,11 @@ fn order<K: Ord + Clone>(b: &[K], o: &[K], t: &[K], first: &dyn Fn(&K, &K) -> Or
             _ => [x, y].concat(),
         }
     };
-    // (where there is nothing that both have: each as it stands there)
-    let mut out = join(ro.0.remove(&None).unwrap_or_default(), rt.0.remove(&None).unwrap_or_default());
-    for k in core {
-        out.push(k.clone());
-        let k = Some(k);
-        out.extend(join(ro.0.remove(&k).unwrap_or_default(), rt.0.remove(&k).unwrap_or_default()))
+    let mut out = vec![];
+    for (i, k) in core.iter().map(Some).chain([None]).enumerate() {
+        out.extend(join(ro.remove(&i).unwrap_or_default(), rt.remove(&i).unwrap_or_default()));
+        out.extend(k.cloned())
     }
-    out.extend(join(ro.1, rt.1));
     out
 }
 /// By what one of a list is known: its number, or what nothing else in that list has.
@@ -655,8 +514,27 @@ pub trait Conflicts {
     fn strange(&self) -> bool {
         false
     }
+    /// A value in words: times in seconds, and in frames where it is known how many there are in one.
+    fn show(&self, path: &str, v: Option<&Value>) -> String {
+        in_words(path, v, None)
+    }
+}
+/// Members that are times.
+const TIMES: &[&str] = &["start", "dur", "src_in", "key_origin", "fade_in", "fade_out", "t", "mark_in", "mark_out"];
+fn in_words(path: &str, v: Option<&Value>, rate: Option<FrameRate>) -> String {
+    let Some(v) = v else { return "nothing".into() };
+    if let Some(n) = v.as_i64().filter(|_| TIMES.contains(&path.rsplit('.').next().unwrap_or(path))) {
+        let s = format!("{:.3}", Time(n).secs());
+        let s = s.trim_end_matches('0').trim_end_matches('.');
+        return rate.map_or_else(|| format!("{s} s"), |r| format!("{s} s ({} frames)", r.to_frame_round(Time(n))));
+    }
+    let s = v.to_string();
+    if s.len() > 60 { format!("{}…", s.chars().take(60).collect::<String>()) } else { s }
 }
 impl Conflicts for Ctx<'_> {
+    fn show(&self, path: &str, v: Option<&Value>) -> String {
+        in_words(path, v, self.rate)
+    }
     fn conflict(&mut self, object: &str, field: &str, text: String) -> Side {
         self.add(object, field, text)
     }

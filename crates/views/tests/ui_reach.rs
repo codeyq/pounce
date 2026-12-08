@@ -2,8 +2,8 @@
 //! opens over the window (ui-accessibility).
 mod reach;
 use pn_ui::prelude::*;
-use pn_views::{Obj, PAGES, Page};
-use reach::Rig;
+use pn_views::{Obj, Page};
+use reach::{Rig, stops};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a person acts on: a control, an object, an edge.
@@ -39,10 +39,10 @@ fn reached(way: &BTreeSet<String>, n: &Node) -> bool {
 const BROWSER: [&str; 9] = ["pool", "effects", "transitions", "titles", "generators", "looks", "index", "transcript", "sounds"];
 /// Every page as it is, every tab of the browser, every panel that opens as a guest: what is shown, and how to show it.
 fn places(r: &mut Rig, each: &mut dyn FnMut(&mut Rig, &str)) {
-    for page in PAGES {
-        r.page(page);
+    for (page, album) in stops::stops() {
+        r.stop(page, album);
         r.none();
-        each(r, page.id());
+        each(r, stops::name(page, album));
         if page == Page::Edit {
             for t in BROWSER {
                 r.h.ui.post(pn_views::browser::ShowTab(t));
@@ -58,7 +58,7 @@ fn places(r: &mut Rig, each: &mut dyn FnMut(&mut Rig, &str)) {
             }
             r.h.ui.run(p.command());
             r.none();
-            each(r, &format!("{} with {}", page.id(), p.id()));
+            each(r, &format!("{} with {}", stops::name(page, album), p.id()));
             r.h.ui.run(p.command());
             r.settle();
         }
@@ -126,9 +126,9 @@ fn everything_in_popovers_is_reached() {
     let mut r = Rig::new(Lang::En);
     let mut bad = BTreeSet::new();
     let (mut opened, mut n) = (BTreeSet::new(), 0);
-    for page in PAGES {
+    for (page, album) in stops::stops() {
         for clip in [false, true] {
-            r.page(page);
+            r.stop(page, album);
             r.none();
             if clip {
                 let o = Obj::Clip(r.clip(0));
@@ -168,7 +168,7 @@ fn everything_in_popovers_is_reached() {
                 r.run("mouse 0 0");
                 r.settle();
                 if r.sh.s.page != page {
-                    r.page(page);
+                    r.stop(page, album);
                 }
             }
         }
@@ -191,7 +191,8 @@ fn the_arrows_of_a_list_choose_in_it() {
     let mut r = Rig::new(Lang::En);
     let (mut bad, mut names) = (BTreeSet::new(), BTreeSet::new());
     places(&mut r, &mut |r, what| {
-        for l in lists(r) {
+        // (on the Photo page the photo in the viewer is always chosen, and no job beside it)
+        for l in lists(r).into_iter().filter(|l| !l.path.starts_with("photo/queue/")) {
             for elsewhere in [false, true] {
                 r.none();
                 r.sh.s.place_playhead(pn_base::Time::ZERO, false);
@@ -270,8 +271,8 @@ fn what_stands_in_a_chosen_row() {
 fn edges_are_pulled_by_keys() {
     let mut r = Rig::new(Lang::En);
     let (mut bad, mut n) = (vec![], 0);
-    for page in PAGES {
-        r.page(page);
+    for (page, album) in stops::stops() {
+        r.stop(page, album);
         r.none();
         let list: Vec<Node> = r.h.tree().nodes.iter().filter(|n| n.role == Role::Splitter && n.visible.w > 0.0 && n.visible.h > 0.0).cloned().collect();
         for e in list {

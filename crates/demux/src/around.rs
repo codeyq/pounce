@@ -1,7 +1,7 @@
 //! What a file says about pictures of everything around and of two eyes.
 //!
 //! `st3d`, `sv3d` (svhd, proj: prhd, equi): Google, "Spherical Video V2 RFC". `uuid` ffcc8263-f855-4a93-8814-587a02521fdd with RDF: "Spherical Video RFC"
-//! (V1). `vexu` (eyes: stri, hero, cams: blin, cmfy: dadj; proj: prji), `hfov`: Apple, "Apple HEVC Stereo Video Interoperability Profile" and
+//! (V1). `vexu` (eyes: stri, hero, cams: blin, cmfy: dadj; proj: prji; pack: pkin), `hfov`: Apple, "Apple HEVC Stereo Video Interoperability Profile" and
 //! "QuickTime and ISO Base Media File Formats and Spatial and Immersive Media".
 use crate::bytes::*;
 use crate::isobmff::{Boxes, child};
@@ -83,10 +83,14 @@ pub fn entry(t: &[u8; 4], d: &[u8], v: &mut VideoDesc) {
     }
 }
 fn vexu(d: &[u8], v: &mut VideoDesc) {
+    // both eyes in one picture, beside or above each other: not one of each
+    let packed = child(d, b"pack").and_then(|p| child(p, b"pkin")).and_then(|p| p.get(4..8));
+    let mut reversed = false;
     if let Some(e) = child(d, b"eyes") {
         // stereo view information: its bits for the left and the right one
         let stri = child(e, b"stri").and_then(|s| s.get(4)).copied().unwrap_or(0);
-        v.spatial = stri & 3 == 3;
+        v.spatial |= stri & 3 == 3 && packed.is_none();
+        reversed = stri & 8 != 0;
         // the first layer is the right eye
         v.crossed = stri & 8 != 0;
         let s = v.stereo.get_or_insert_default();
@@ -101,12 +105,27 @@ fn vexu(d: &[u8], v: &mut VideoDesc) {
         }
     }
     if let Some(p) = child(d, b"proj").and_then(|p| child(p, b"prji")) {
+        let mut s = said(v);
         match p.get(4..8) {
-            Some(b"equi") => v.projection = "equirect".into(),
-            Some(b"hequ") => v.projection = "half_equirect".into(),
+            Some(b"equi") if s.kind != "equirect" => s.kind = "equirect".into(),
+            Some(b"hequ") => (s.kind, s.cut) = ("equirect".into(), [0.0, 0.0, 0.25, 0.25]),
+            // (what a lens saw, by the numbers of that lens; an equidistant circle of no angle that is said)
+            Some(b"prim") => s.kind = "parametric".into(),
+            Some(b"fish") => s.kind = "lens".into(),
             _ => {}
         }
+        if s.kind != "flat" {
+            v.projection = s.text()
+        }
     }
+    let eyes = match packed {
+        Some(b"side") => if reversed { Eyes::RightLeft } else { Eyes::LeftRight },
+        Some(b"over") => if reversed { Eyes::BottomTop } else { Eyes::TopBottom },
+        _ => return,
+    };
+    let mut s = said(v);
+    s.eyes = eyes;
+    v.projection = s.text()
 }
 const SPHERICAL: [u8; 16] = [0xff, 0xcc, 0x82, 0x63, 0xf8, 0x55, 0x4a, 0x93, 0x88, 0x14, 0x58, 0x7a, 0x02, 0x52, 0x1f, 0xdd];
 /// A `uuid` box of a track.
@@ -151,9 +170,10 @@ pub fn equirect(half: bool, layout: u8) -> Vec<u8> {
     let side: u32 = if half { 1 << 30 } else { 0 };
     let equi = full(b"equi", &[[0u8; 8].as_slice(), &side.to_be_bytes(), &side.to_be_bytes()].concat());
     let sv3d = boxed(b"sv3d", &[svhd, boxed(b"proj", &[prhd, equi].concat())].concat());
-    // (Apple's projection is of one picture an eye)
-    let vexu = if layout == 0 { boxed(b"vexu", &boxed(b"proj", &full(b"prji", if half { b"hequ" } else { b"equi" }))) } else { vec![] };
-    [full(b"st3d", &[layout.min(2)]), sv3d, vexu].concat()
+    let proj = boxed(b"proj", &full(b"prji", if half { b"hequ" } else { b"equi" }));
+    // (both eyes in one picture are said to be there, and how they are packed)
+    let both = if layout == 0 { vec![] } else { [boxed(b"eyes", &full(b"stri", &[3])), boxed(b"pack", &full(b"pkin", if layout == 1 { b"over" } else { b"side" }))].concat() };
+    [full(b"st3d", &[layout.min(2)]), sv3d, boxed(b"vexu", &[proj, both].concat())].concat()
 }
 /// And as a box of the track, for readers of the first version.
 pub fn equirect_uuid() -> Vec<u8> {
@@ -197,6 +217,22 @@ mod tests {
         let mut v = VideoDesc::default();
         entry(b"sv3d", &boxed(b"proj", &equi), &mut v);
         assert_eq!(v.projection, "half_equirect");
+        // both eyes in one picture, as Apple says it, alone and beside the words of Google; and one of each, all around
+        for (half, layout, want) in [(true, 2, "equirect eyes=left_right cut=0,0,0.25,0.25"), (true, 1, "equirect eyes=top_bottom cut=0,0,0.25,0.25"), (false, 1, "equirect eyes=top_bottom"), (false, 2, "equirect eyes=left_right")] {
+            let all = equirect(half, layout);
+            for only in [false, true] {
+                let mut v = VideoDesc::default();
+                Boxes(&all).filter(|b| !only || b.t == *b"vexu").for_each(|b| entry(&b.t, b.d, &mut v));
+                assert_eq!((&*v.projection, v.spatial), (want, false), "{half} {layout} {only}");
+            }
+        }
+        let mut v = VideoDesc::default();
+        [equirect(true, 0), eyes(&s)].iter().for_each(|x| Boxes(x).for_each(|b| entry(&b.t, b.d, &mut v)));
+        assert_eq!((&*v.projection, v.spatial), ("half_equirect", true));
+        // the pictures of a lens are named, and are none of everything around
+        let mut v = VideoDesc::default();
+        entry(b"vexu", &boxed(b"proj", &full(b"prji", b"prim")), &mut v);
+        assert_eq!((&*v.projection, Sphere::parse(&v.projection).map(|s| s.drawn())), ("parametric", Some(false)));
         // both eyes beside each other, a pose, a band; and the same said by Matroska
         let mut v = VideoDesc::default();
         entry(b"st3d", &[0, 0, 0, 0, 2], &mut v);

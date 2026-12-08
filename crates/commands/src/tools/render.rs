@@ -18,6 +18,19 @@ pub(super) fn tools() -> Vec<ToolDef> {
 fn preset_ids() -> String {
     jobs::preset_ids().join(", ")
 }
+/// Sound in DTS is asked for, by its name or by that of a file: nothing here makes it, and what is handed on instead is said (fmt-dts).
+fn no_dts(a: &Args) -> Result<()> {
+    let is = |s: &str| ["dts-", "dts_", "dts:", "dts "].iter().any(|w| s.starts_with(w)) || pn_engine::natives::DTS.contains(&s);
+    let word = |k: &str, v: &str| matches!(k, "audio" | "audio_file" | "codec" | "container" | "format") && is(&v.trim().to_lowercase());
+    let of_dts = |p: &str| is(&file_ext(p));
+    let named = |v: Option<&Value>| v.and_then(Value::as_object).is_some_and(|o| o.iter().filter_map(|(k, v)| Some((k.as_str(), v.as_str()?))).any(|(k, v)| word(k, v) || k == "file_name" && of_dts(v)));
+    let file = a.str("path").is_some_and(of_dts);
+    ensure!(
+        !file && !named(a.get("settings")) && !named(a.get("values")),
+        "sound in DTS is not written: its encoder is licensed by its maker. Write the sound as PCM (kind=audio_only to a .wav, all channels or stems; or audio=pcm24 in a movie) and hand that to a licensed encoder"
+    );
+    Ok(())
+}
 fn settings(a: &Args) -> Result<ExportSettings> {
     let mut v = match a.str("preset") {
         Some(p) => {
@@ -106,6 +119,9 @@ pub(crate) fn reset(j: &mut RenderJob, k: &str) -> bool {
     let pv = jobs::preset_value(j, k);
     j.params.reset(k);
     j.params.merge(&pv);
+    if k == "hooks" {
+        of_preset(&mut j.params, &j.preset);
+    }
     true
 }
 /// Where the ends of a range come from, in words.
@@ -164,7 +180,8 @@ fn apply(app: &App, a: &Args, j: &mut RenderJob, seq: &SequenceRef, p: &Project)
         Some("") => jobs::no_preset(j),
         Some(x) => {
             super::presets::used(x);
-            jobs::apply_preset(j, x)?
+            jobs::apply_preset(j, x)?;
+            of_preset(&mut j.params, x);
         }
         None => {}
     }
@@ -285,39 +302,128 @@ fn agreed(app: &App, a: &Args, j: &RenderJob) -> (bool, bool) {
     (over == Some(true) || replace, both == Some(true) || policy == Collision::Number)
 }
 use pn_engine::naming::Collision;
-/// The mark of a job as it is: where it writes (its name has words that others change: that of the timeline), and that it replaces. In this session, and in the file that its
-/// project has.
+/// The mark of a job as it is: where it writes (its name has words that others change: that of the timeline; not those of the clock, which nobody does), and that it replaces. In this
+/// session, and in the file that its project has.
 fn marks(p: &Project, j: &RenderJob) -> [String; 2] {
-    let at = jobs::sequence(p, j).map(|s| jobs::output_path(j, p, s)).unwrap_or_default();
-    let job = format!("{} {}", at.display(), serde_json::to_string(j).unwrap_or_default());
-    ["", &p.path].map(|at| crate::makers::at(&format!("job of {} {at}", p.uuid), &job))
+    let at = jobs::sequence(p, j).map(|s| jobs::output_path_at(j, p, s, pn_engine::naming::NO_TIME)).unwrap_or_default();
+    marks_of("job", p, &at.to_string_lossy(), j)
+}
+fn marks_of(what: &str, p: &Project, at: &str, j: &RenderJob) -> [String; 2] {
+    let job = format!("{at} {}", serde_json::to_string(j).unwrap_or_default());
+    ["", &p.path].map(|at| crate::makers::at(&format!("{what} of {} {at}", p.uuid), &job))
 }
 fn maker(app: &App, p: &Project, j: &RenderJob) -> Option<String> {
-    let [now, kept] = marks(p, j);
+    known(app, p, marks(p, j))
+}
+fn known(app: &App, p: &Project, [now, kept]: [String; 2]) -> Option<String> {
     app.jobs_by.lock().get(&now).cloned().or_else(|| if p.path.is_empty() { None } else { crate::makers::of(&kept) })
+}
+fn know(app: &App, p: &Project, j: &RenderJob, [now, kept]: [String; 2], by: &str) {
+    app.jobs_by.lock().insert(now, by.into());
+    // (of one that has no file yet when it is saved)
+    if let Some(Err(e)) = (!p.path.is_empty()).then(|| crate::makers::put(&kept, by)) {
+        logw!("render", "who has made job:{}: {e:#}", j.id)
+    }
+}
+// ------------------------------------------------------------------ whose word the hooks of a job are
+/// **The hooks of a job are those that the person has named for it**, whatever it was made from. Whose word they are is known of a job as it is (its mark), and only when somebody
+/// says it: in a call that names hooks for a job, or with a job that is made of something in which the person has named them (the draft, another job, a preset that they
+/// have kept). What somebody else named in it is left out of what is made of it (`unnamed`). What was not said is nobody's: it came with a project, or it is there again by undo
+/// (then it is whose it was). A job that somebody else changes is not the one for which the person named them.
+///
+/// (By its name and what it says of its folder, not by where that is: a project that is saved elsewhere takes its renders with it.)
+fn hook_marks(p: &Project, j: &RenderJob) -> [String; 2] {
+    let name = jobs::sequence(p, j).map(|s| pn_engine::naming::stem_at(j, p, s, pn_engine::naming::NO_TIME)).unwrap_or_default();
+    marks_of("hooks of a job", p, &format!("{} {name}", p.folders.renders), j)
+}
+/// It names hooks that are the person's programs and addresses.
+fn names_hooks(j: &RenderJob) -> bool {
+    names_some(&j.params)
+}
+pub(super) fn names_some(p: &ParamSet) -> bool {
+    crate::hooks::names(p.text("hooks")).any(|n| !crate::hooks::anybodys(n))
+}
+/// Those are left out: which.
+pub(super) fn unnamed(p: &mut ParamSet) -> Vec<String> {
+    let (stay, go): (Vec<String>, Vec<String>) = crate::hooks::names(p.text("hooks")).map(str::to_string).partition(|n| crate::hooks::anybodys(n));
+    if go.is_empty() {
+        return go;
+    }
+    p.reset("hooks");
+    if !stay.is_empty() {
+        p.set_text("hooks", &stay.join(", "))
+    }
+    go
+}
+fn named_by(app: &App, p: &Project, j: &RenderJob) -> Option<String> {
+    known(app, p, hook_marks(p, j))
+}
+/// The person has named the hooks of this job, or it names none.
+pub(super) fn hooks_theirs(app: &App, p: &Project, j: &RenderJob) -> bool {
+    !names_hooks(j) || named_by(app, p, j).is_some_and(|b| crate::makers::own(&b))
+}
+/// The same of a job of the queue, or of the draft (0), for the window.
+pub fn hooks_of_person(app: &App, id: Id) -> bool {
+    let p = app.project();
+    if id == 0 { hooks_theirs(app, &p, &p.draft) } else { p.queue.iter().find(|j| j.id == id).is_some_and(|j| hooks_theirs(app, &p, j)) }
+}
+/// Whoever calls says the hooks of this job, as it is now.
+pub(super) fn hooks_said(app: &App, id: Id) {
+    let p = app.project();
+    let Some(j) = (if id == 0 { Some(&p.draft) } else { p.queue.iter().find(|j| j.id == id) }).filter(|j| names_hooks(j)) else { return };
+    know(app, &p, j, hook_marks(&p, j), &crate::doors::maker_of(app, &pn_model::actor()))
+}
+/// Hooks that came with a preset stay when the person has kept them in it.
+pub(super) fn of_preset(v: &mut ParamSet, preset: &str) -> Vec<String> {
+    if from_preset(v, preset) && !super::presets::hooks_theirs(preset) { unnamed(v) } else { vec![] }
+}
+fn from_preset(v: &ParamSet, preset: &str) -> bool {
+    names_some(v) && pn_engine::render_presets::get(preset).is_some_and(|p| p.params.text("hooks") == v.text("hooks"))
+}
+/// A preset was applied to a job: hooks that it has from it (those of the person, `of_preset`) are said by whoever applied it.
+pub(super) fn hooks_by_preset(app: &App, id: Id, preset: &str) {
+    let p = app.project();
+    if (if id == 0 { Some(&p.draft) } else { p.queue.iter().find(|j| j.id == id) }).is_some_and(|j| from_preset(&j.params, preset)) {
+        hooks_said(app, id)
+    }
+}
+/// The call says which hooks a job has. (What it takes back to its preset too: `reset`.)
+fn says_hooks(tool: &str, a: &Args) -> bool {
+    matches!((tool, a.op()), ("param_set", _) | ("render", "set" | "add")) && ["values", "settings"].iter().any(|k| a.get(k).is_some_and(|v| v.get("hooks").is_some()))
 }
 /// The person has made this job what it is: that it replaces what lies there is their word. One that came with a project, or that an agent has made or changed, has no
 /// word of theirs: whoever starts it says what may go (and an agent is asked for it).
 fn theirs(app: &App, p: &Project, j: &RenderJob) -> bool {
     maker(app, p, j).is_some_and(|b| crate::makers::own(&b))
 }
-/// The project was saved: what is known of its jobs is known of this file.
-pub(crate) fn saved(app: &App) {
+/// The project was saved: what is known of its jobs is known of this file. `was`: its mark, its file and its name when it was opened or saved before.
+pub(crate) fn saved(app: &App, was: Option<[String; 3]>) {
     let p = app.project();
+    // (under another file it is another project, with the same jobs: whose word their hooks are goes with them)
+    let old = was.filter(|w| w[0] != p.uuid).map(|[uuid, path, name]| Project { uuid, path, name, ..(*p).clone() });
     for j in p.queue.iter().chain([&p.draft]).filter(|j| Collision::of(j) == Collision::Replace || names_hooks(j)) {
-        let [now, kept] = marks(&p, j);
-        let by = app.jobs_by.lock().get(&now).cloned();
-        if let Some(Err(e)) = by.map(|by| crate::makers::put(&kept, &by)) {
-            logw!("render", "who has made job:{}: {e:#}", j.id)
+        if let Some(by) = old.as_ref().filter(|_| names_hooks(j)).and_then(|o| named_by(app, o, j)) {
+            know(app, &p, j, hook_marks(&p, j), &by)
+        }
+        for [now, kept] in [marks(&p, j), hook_marks(&p, j)] {
+            let by = app.jobs_by.lock().get(&now).cloned();
+            if let Some(Err(e)) = by.map(|by| crate::makers::put(&kept, &by)) {
+                logw!("render", "who has made job:{}: {e:#}", j.id)
+            }
+        }
+    }
+}
+/// Pounce has written the film `was` under another name or at another place, or a copy of it (`now`): whose word the hooks of its jobs are goes along, as when it is saved elsewhere.
+pub(crate) fn carried(app: &App, was: &Project, now: &Project) {
+    for j in now.queue.iter().chain([&now.draft]).filter(|j| names_hooks(j)) {
+        let old = if j.id == 0 { Some(&was.draft) } else { was.queue.iter().find(|x| x.id == j.id) };
+        if let Some(by) = old.and_then(|o| named_by(app, was, o)) {
+            know(app, now, j, hook_marks(now, j), &by)
         }
     }
 }
 fn replacing(j: &RenderJob) -> bool {
     !j.params.is_default("collision") && Collision::of(j) == Collision::Replace
-}
-/// It names hooks that run around it (`hooks`): of the person, who alone names them for a job, as they alone say that it replaces (`theirs`).
-fn names_hooks(j: &RenderJob) -> bool {
-    !j.params.text("hooks").trim().is_empty()
 }
 /// What a job says that is the person's word, or nobody's: that it replaces what lies there, which hooks run around it.
 fn vouched(j: &RenderJob) -> bool {
@@ -326,8 +432,9 @@ fn vouched(j: &RenderJob) -> bool {
 pub(crate) fn any_replaces(p: &Project) -> bool {
     p.queue.iter().chain([&p.draft]).any(vouched)
 }
-/// Who has made a job what it is, where it replaces what lies there. (Asked after every command that could have changed one; `before`: None when no job did so then.)
-pub(crate) fn written(app: &App, c: &Ctx, before: Option<&Project>, after: &Project) {
+/// Who has made a job what it is, where it replaces what lies there, and whose word its hooks are. (Asked after every command that could have changed one; `before`: None when
+/// no job did so then.)
+pub(crate) fn written(app: &App, c: &Ctx, (tool, a): (&str, &Args), before: Option<&Project>, after: &Project) {
     if before.is_some_and(|b| b.uuid != after.uuid || std::ptr::eq(b, after)) {
         return;
     }
@@ -336,14 +443,21 @@ pub(crate) fn written(app: &App, c: &Ctx, before: Option<&Project>, after: &Proj
         if was.is_some_and(|(b, w)| marks(b, w)[0] == marks(after, j)[0]) {
             continue;
         }
-        // (the person's hand in it takes nothing from what somebody else has made)
-        let old = was.filter(|o| vouched(o.1)).map(|(b, o)| maker(app, b, o).unwrap_or_else(|| crate::makers::unknown("a job", "")));
-        let by = crate::doors::both(&old.unwrap_or_default(), &crate::doors::maker(app, c));
-        let [now, kept] = marks(after, j);
-        app.jobs_by.lock().insert(now, by.clone());
-        // (of one that has no file yet when it is saved)
-        if let Some(Err(e)) = (!after.path.is_empty()).then(|| crate::makers::put(&kept, &by)) {
-            logw!("render", "who has made job:{}: {e:#}", j.id)
+        if replacing(j) {
+            // (the person's hand in it takes nothing from what somebody else has made)
+            let old = was.filter(|o| replacing(o.1)).map(|(b, o)| maker(app, b, o).unwrap_or_else(|| crate::makers::unknown("a job", "")));
+            let by = crate::doors::both(&old.unwrap_or_default(), &crate::doors::maker(app, c));
+            know(app, after, j, marks(after, j), &by)
+        }
+        if names_hooks(j) {
+            let same = was.filter(|w| w.1.params.text("hooks") == j.params.text("hooks"));
+            let by = crate::doors::maker(app, c);
+            if same.is_none() && says_hooks(tool, a) {
+                know(app, after, j, hook_marks(after, j), &by)
+            } else if let (Some((b, w)), None) = (same, named_by(app, after, j)) {
+                let old = named_by(app, b, w).unwrap_or_else(|| crate::makers::unknown("a job", ""));
+                know(app, after, j, hook_marks(after, j), &crate::doors::both(&old, &by))
+            }
         }
     }
 }
@@ -367,6 +481,7 @@ pub fn replaced(app: &App, ids: &[Id]) -> (Vec<(PathBuf, Seen)>, String) {
     (v, m)
 }
 fn render(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
+    no_dts(a)?;
     let ex = &app.engine.exporter;
     match a.op() {
         "presets" => {
@@ -441,7 +556,7 @@ fn render(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                     o["delivery"] = delivery(&j, s)
                 }
                 Ok(o)
-            })?
+            }).inspect(|_| if !app.rehearsing(a) { hooks_by_preset(app, id, preset) })?
         }
         "remove" => {
             let ids = many(a)?;
@@ -490,8 +605,14 @@ fn render(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         _ => {
             let id = one(a)?;
+            let mut made = (0, vec![]);
             let r = app.mutate(a, label, |p| {
                 let mut j = jobs::job(p, id).with_context(|| format!("no job:{id} in the queue"))?;
+                // (what somebody else has named is not named by whoever copies it)
+                let of = if id == 0 { Some(&p.draft) } else { p.queue.iter().find(|j| j.id == id) };
+                if !of.is_some_and(|of| hooks_theirs(app, p, of)) {
+                    made.1 = unnamed(&mut j.params)
+                }
                 ensure!(id != 0 || j.sequence == 0 || jobs::sequence(p, &j).is_some(), "{}", no_timeline(j.sequence));
                 // (a job of photos is of its album, whichever timeline is open later)
                 if j.photos.is_some() && j.sequence == 0 {
@@ -500,6 +621,7 @@ fn render(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 let at = p.queue.iter().position(|x| x.id == id).map_or(p.queue.len(), |i| i + 1);
                 j.id = p.new_id();
                 let n = j.id;
+                made.0 = n;
                 jobs::make_unique(p, &mut j);
                 let mut o = json!({"job": addr(n), "index": at});
                 if let Some(s) = jobs::sequence(p, &j).filter(|_| j.photos.is_none()) {
@@ -509,6 +631,10 @@ fn render(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 p.queue.insert(at, j);
                 Ok(o)
             })?;
+            if !app.rehearsing(a) {
+                hooks_said(app, made.0);
+                app.hooks_left_out(made.0, &made.1)
+            }
             return Ok(with(r.1, r.0).into());
         }
     };
@@ -534,6 +660,8 @@ struct Plan {
     j: RenderJob,
     path: Option<PathBuf>,
     of: (Of, Of),
+    /// Hooks that somebody else has named in what it is made of: they are left out of it.
+    unnamed: Vec<String>,
 }
 fn plan(app: &App, a: &Args, p: &Project, draft: bool) -> Result<Plan> {
     let seq = of_new(app, a, p)?;
@@ -541,12 +669,16 @@ fn plan(app: &App, a: &Args, p: &Project, draft: bool) -> Result<Plan> {
     let d = jobs::draft(p);
     let path = a.str("path").map(abs_path);
     let mut j = if draft { d.clone() } else { RenderJob::default() };
+    let mut left = vec![];
     if !draft {
         let mut s = settings(a)?;
         crate::sound_file::complete(a, &mut s, &seq, path.as_deref())?;
         let ext = path.as_deref().map(|p| file_ext(&p.to_string_lossy())).or_else(|| a.str("preset").and_then(jobs::preset_params).map(|p| jobs::extension(&p).to_string())).unwrap_or_default();
         j.params = s.to_params(&ext)?;
         j.preset = a.str("preset").unwrap_or("").into();
+        if a.get("settings").is_none_or(|s| s.get("hooks").is_none()) {
+            left = of_preset(&mut j.params, &j.preset)
+        }
         for k in ["location", "file_name"] {
             j.params.set_text(k, d.params.text(k));
         }
@@ -564,6 +696,9 @@ fn plan(app: &App, a: &Args, p: &Project, draft: bool) -> Result<Plan> {
     // (that it replaces is said by whoever has made the draft)
     if draft && Collision::of(&j) == Collision::Replace && !theirs(app, p, &p.draft) {
         j.params.set_f(schemas::job(), "collision", 0.0)?
+    }
+    if draft && !hooks_theirs(app, p, &p.draft) {
+        left = unnamed(&mut j.params)
     }
     // times of another timeline are none of this one
     if d.sequence != 0 && d.sequence != seq.id {
@@ -621,7 +756,7 @@ fn plan(app: &App, a: &Args, p: &Project, draft: bool) -> Result<Plan> {
     let bad = own_words(&s, p).problems(&seq, jobs::extension(&j.params));
     ensure!(bad.is_empty(), "{}", bad.join("; "));
     jobs::range(&j, &seq)?;
-    Ok(Plan { seq, j, path, of })
+    Ok(Plan { seq, j, path, of, unnamed: left })
 }
 /// What a job will be: preset, size, rate, codec, and the loudness that it is brought to, with the reason.
 fn delivery(j: &RenderJob, seq: &Sequence) -> Value {
@@ -654,6 +789,9 @@ fn delivery(j: &RenderJob, seq: &Sequence) -> Value {
         "loudness": loudness,
         "constant_rate": s.capped().then(|| json!({"mbps": s.bitrate_mbps, "why": jobs::constant_rate(s.bitrate_mbps)})),
     });
+    if s.best_quality && s.rate_first() {
+        out["best_quality"] = json!({"used": false, "why": jobs::RATE_FIRST});
+    }
     if let Some(p) = package {
         out["package"] = json!(p);
     }
@@ -715,7 +853,7 @@ pub(super) fn add(app: &App, a: &Args) -> Result<Out> {
         let album = of_new(app, a, &p)?;
         return super::photo::queued::add_draft(app, a, &p.draft, &album);
     }
-    let Plan { seq, mut j, path, of } = plan(app, a, &p, person && !said)?;
+    let Plan { seq, mut j, path, of, unnamed } = plan(app, a, &p, person && !said)?;
     // what somebody chose for the next job of the window is not taken, and that is said
     let d = jobs::draft(&p);
     let chosen = !jobs::same_settings(&d, &jobs::draft(&Project::default()));
@@ -756,11 +894,10 @@ pub(super) fn add(app: &App, a: &Args) -> Result<Out> {
         p.queue.push(j.clone());
         Ok(id)
     })?;
-    // who has made it is known before it begins (else when the call has ended, `written`)
-    if names_hooks(&j) && a.bool("dry_run") != Some(true) {
-        let p = app.project();
-        let by = crate::doors::maker_of(app, &pn_model::actor());
-        p.queue.iter().find(|x| x.id == id).map(|q| app.jobs_by.lock().insert(marks(&p, q)[0].clone(), by));
+    // whose word its hooks are is known before it begins
+    if a.bool("dry_run") != Some(true) {
+        hooks_said(app, id);
+        app.hooks_left_out(id, &unnamed)
     }
     let gone = if go { begin(app, over, id, &out, &j, &seq)? } else { vec![] };
     // a rehearsal says what the render will be, too
@@ -781,13 +918,13 @@ pub(super) fn add(app: &App, a: &Args) -> Result<Out> {
     Ok(with(info, json!({"job": addr(id), "path": out, "replaces": (!gone.is_empty()).then_some(gone), "renamed": renamed, "started": go, "timeline": format!("timeline:{}", seq.id), "range": range_json(&j, &seq, Some(of)), "delivery": delivery(&j, &seq), "note": if go { "poll with job(op=wait, job=...)" } else { "start it with render(op=start)" }})).into())
 }
 /// What is written would not be what was meant, and nothing stops it: LUTs that the range is shown without, media whose file is another recording
-/// now, a file that another job writes too, sound that is not heard by its speed. (A person sees the check beside the job.)
+/// now, a file that another job writes too, sound that is not heard by its speed, a setting that another one leaves without effect. (A person sees the check beside the job.)
 fn not_meant(p: &Project, j: &RenderJob) {
     if pn_model::actor() == "person" {
         return;
     }
     for f in jobs::quick_check(p, j) {
-        if matches!(f.kind, "lut" | "replaced" | "same" | "speed") {
+        if matches!(f.kind, "lut" | "replaced" | "same" | "speed" | "best_quality") {
             value::warn(f.message)
         }
     }
@@ -804,10 +941,10 @@ fn sound(a: &Args, p: &Project, j: &RenderJob) -> Result<()> {
 /// Begins a job. What it may replace are the files that are there now under the names that it writes, and which nobody else has to say yes to: every other one stays.
 fn begin(app: &App, over: bool, id: Id, out: &Path, j: &RenderJob, s: &SequenceRef) -> Result<Vec<PathBuf>> {
     let ex = &app.engine.exporter;
-    // the hooks that it names run when the person has made it what it is (judged-eb44a8e0e-j 6)
+    // the hooks that it names run when the person has named them (judged-eb44a8e0e-j 6, judged-915bff66d-c 1)
     let p = app.project();
     let q = p.queue.iter().find(|x| x.id == id).unwrap_or(j);
-    app.hooks.vouch(&p.uuid, id, !names_hooks(q) || theirs(app, &p, q));
+    app.hooks.vouch(&p.uuid, id, hooks_theirs(app, &p, q));
     if !over {
         ex.start(id, out, false)?;
         return Ok(vec![]);

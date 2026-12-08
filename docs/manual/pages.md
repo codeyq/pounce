@@ -30,6 +30,7 @@ The **toggles**, in their order: Snapping (`N`), Linked selection (`⇧N`), Ripp
 - Nothing is removed while it only follows the playhead: press it first.
 - `⇧⌘/` (Why) explains a value or an automatic decision.
 - Numbers: drag them, or double-click and type; sums such as `1+2` are worked out. A value that is not possible stays in the field with the range that is.
+- A double press on a divider between panels, the edge of a track or a column, a zoom or size slider or the line of a comparison puts it back.
 - Two fingers pan, pinch or `⌘`-scroll zooms at the pointer, `Z` fits the panel under the pointer.
 
 ### Without a pointer

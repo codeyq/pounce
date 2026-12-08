@@ -313,6 +313,14 @@ impl Inspector {
     pub(crate) fn set_tabs(&mut self, t: (usize, usize)) {
         self.desk.set_tabs(t)
     }
+    /// The sides of a soft mask are set each by itself.
+    pub(crate) fn sides_apart(&mut self, on: bool) {
+        self.desk.sides_apart(on)
+    }
+    /// The curve that is edited.
+    pub(crate) fn show_curve(&mut self, key: &str) {
+        self.desk.show_curve(key)
+    }
     /// One of its tabs after the other.
     pub(crate) fn try_tab(&mut self, n: usize) {
         self.desk.try_tab(n)

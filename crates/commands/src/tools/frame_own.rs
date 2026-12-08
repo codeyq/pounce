@@ -266,7 +266,8 @@ pub(super) fn run(app: &App, a: &Args, path: Option<std::path::PathBuf>) -> Resu
         v["node"] = json!(n)
     }
     if let Some(path) = &path {
-        crate::files::put(app, a, path, &pn_media::encode_image(&img, super::sheet::file_format(path), 0.95)?)?;
+        let b = pn_media::encode_image(&img, super::sheet::file_format(path), 0.95)?;
+        crate::makers::frames_of(app, &seq, &[t], || crate::files::put(app, a, path, &b))?;
         v["path"] = json!(path);
         return Ok(view::warned(v, warnings).into());
     }

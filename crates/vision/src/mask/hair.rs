@@ -2,6 +2,7 @@
 //! (`super::skin`), hair is what else lies over the forehead and goes on from there, and what is left below the chin is worn.
 use super::parts::{Face, Features, P, add, colour, depth, smooth, typical};
 use super::skin::Known;
+use super::tresses::Place;
 use super::{Mask, Subject};
 use crate::apple::{self, Instances, Level, PersonSegmenter};
 use crate::frames::Picture;
@@ -14,6 +15,16 @@ use rayon::prelude::*;
 const ROUGH: (f32, f32) = (0.04, 0.07);
 /// How far from the middle of a face its head reaches, in distances of its eyes.
 const THEIRS: f32 = 2.0;
+/// How light hair is at the least that can be told from the dark.
+const BLACK: f32 = 0.06;
+/// How far from the rest of the hair a tail begins, the same.
+const TAIL: f32 = 0.3;
+/// How far from the skin of the neck it begins, the same.
+const NAPE: f32 = 0.1;
+/// How much of an edge of what is looked at somebody has to reach who goes on beyond it, the same.
+const BEYOND: f32 = 0.15;
+/// How much farther it reaches of hair that lies over somebody else, the same.
+const OVER: f32 = 0.4;
 /// How far from where it is thought to be the edge of hair may lie, in distances of the eyes.
 const EDGE: f32 = 0.12;
 /// How far a colour is from others, in their spreads.
@@ -48,26 +59,59 @@ fn one<'a>(p: &Picture, faces: &[Face], k: usize, of: Subject, photo: bool, who:
     let eyes = [f.eyes[0] / w, f.eyes[1] / h];
     let find = || who().iter().filter(|m| m.at(eyes) > 0.5).min_by(|a, b| a.area().total_cmp(&b.area()));
     let mut mine = if others || matches!(of, Subject::Clothes | Subject::Skin) { find() } else { None };
+    // (from the side the eyes are nearer together, and a head is larger against that)
+    let side = (chin / 2.3).clamp(1.0, 1.6);
+    // (where others stand no more than heads need is looked at)
+    let far = if others { 1.0 } else { side };
     let (l, t, r, b) = match of {
-        Subject::Hair => (3.2, top.abs() + 2.2, 3.2, chin + 5.0),
+        Subject::Hair => (3.2 * far, top.abs() + 2.2 * far, 3.2 * far, chin + 5.0),
         Subject::FaceSkin => (2.6, top.abs() + 2.2, 2.6, chin + 1.8),
         _ => (10.0, top.abs() + 2.2, 10.0, 36.0),
     };
-    let corners = [to(-l, -t), to(r, -t), to(-l, b), to(r, b)];
-    let e = |k: usize, m: fn(f32, f32) -> f32, s: f32| corners.iter().map(|q| q[k]).fold(s, m);
-    let (x0, x1) = (e(0, f32::min, f32::MAX).clamp(0.0, w - 1.0).floor(), e(0, f32::max, f32::MIN).clamp(1.0, w).ceil());
-    let (y0, y1) = (e(1, f32::min, f32::MAX).clamp(0.0, h - 1.0).floor(), e(1, f32::max, f32::MIN).clamp(1.0, h).ceil());
     let mut out = Mask::empty(p.w, p.h);
-    if x1 - x0 < 24.0 || y1 - y0 < 24.0 {
-        return Ok(out);
+    let look = |l: f32, t: f32, r: f32| -> Result<Option<(P, Picture, Mask)>> {
+        let corners = [to(-l, -t), to(r, -t), to(-l, b), to(r, b)];
+        let e = |k: usize, m: fn(f32, f32) -> f32, s: f32| corners.iter().map(|q| q[k]).fold(s, m);
+        let (x0, x1) = (e(0, f32::min, f32::MAX).clamp(0.0, w - 1.0).floor(), e(0, f32::max, f32::MIN).clamp(1.0, w).ceil());
+        let (y0, y1) = (e(1, f32::min, f32::MAX).clamp(0.0, h - 1.0).floor(), e(1, f32::max, f32::MIN).clamp(1.0, h).ceil());
+        if x1 - x0 < 24.0 || y1 - y0 < 24.0 {
+            return Ok(None);
+        }
+        let part = p.crop(&Box2::new(x0 / w, y0 / h, (x1 - x0) / w, (y1 - y0) / h));
+        // (what one network misses of them the other has, which sees people one by one: both are asked at once)
+        let (all, each) = rayon::join(|| PersonSegmenter::new(Level::Accurate).next(&part), || apple::instance_masks(&part, Instances::Person));
+        let mut there = Mask::of(&all?, part.w, part.h);
+        let here = [(f.eyes[0] - x0) / part.w as f32, (f.eyes[1] - y0) / part.h as f32];
+        let (own, rest): (Vec<Mask>, Vec<Mask>) = each?.iter().map(|m| Mask::of(m, part.w, part.h)).partition(|m| m.at(here) > 0.5);
+        for m in &own {
+            there.v.iter_mut().zip(&m.v).for_each(|(a, b)| *a = (*a).max(*b))
+        }
+        // (the hair of those whose faces are not seen is theirs)
+        if of == Subject::Hair && photo && !others && !own.is_empty() {
+            for m in &rest {
+                there.v.iter_mut().enumerate().zip(&m.v).filter(|(x, v)| **v > 127 && own.iter().all(|o| o.v[x.0] < 128)).for_each(|(x, _)| *x.1 = 0)
+            }
+        }
+        Ok(Some(([x0, y0], part, there)))
+    };
+    let Some(mut looked) = look(l, t, r)? else { return Ok(out) };
+    // (hair that stands away from a head, or floats, may be higher and wider than heads are: what goes on beyond the part, above the chin, is looked at again, of
+    // who is alone)
+    if photo && of == Subject::Hair && !others {
+        let ([x0, y0], part, there) = &looked;
+        let (pw, ph) = (part.w, part.h);
+        let out = |x: u32, y: u32| { let q = [x0 + x as f32 + 0.5, y0 + y as f32 + 0.5]; there.v[(y * pw + x) as usize] > 127 && place(q)[1] < chin * 0.8 };
+        let inside = |v: f32, most: f32| v > 1.0 && v < most - 1.0;
+        let edge = |n: u32, f: &dyn Fn(u32) -> bool| (0..n).filter(|i| f(*i)).count() as f32 > BEYOND * u;
+        let up = inside(*y0, h) && edge(pw, &|x| out(x, 0));
+        let aside = inside(*x0, w) && edge(ph, &|y| out(0, y)) || inside(x0 + pw as f32, w) && edge(ph, &|y| out(pw - 1, y));
+        if up || aside {
+            let wide = if aside { l * 1.6 } else { l };
+            looked = look(wide, if up { t + 2.5 } else { t }, wide)?.unwrap_or(looked)
+        }
     }
-    let part = p.crop(&Box2::new(x0 / w, y0 / h, (x1 - x0) / w, (y1 - y0) / h));
-    let mut there = Mask::of(&PersonSegmenter::new(Level::Accurate).next(&part)?, part.w, part.h);
-    // (what it misses of them the network has that sees people one by one)
+    let ([x0, y0], part, mut there) = looked;
     let here = [(f.eyes[0] - x0) / part.w as f32, (f.eyes[1] - y0) / part.h as f32];
-    for m in apple::instance_masks(&part, Instances::Person)?.iter().map(|m| Mask::of(m, part.w, part.h)).filter(|m| m.at(here) > 0.5) {
-        there.v.iter_mut().zip(&m.v).for_each(|(a, b)| *a = (*a).max(*b))
-    }
     // (of its skin, up to where a bald head ends)
     let my_face = |q: P| {
         let d = place(q);
@@ -77,6 +121,8 @@ fn one<'a>(p: &Picture, faces: &[Face], k: usize, of: Subject, photo: bool, who:
         let up = if matches!(of, Subject::FaceSkin | Subject::Skin) && d[1] < 0.0 { 0.6 } else { 0.2 };
         smooth(-up * u, (0.15 - up) * u, depth(q, &face))
     };
+    // (everybody, for hair that lies over somebody else)
+    let anybody = (others && of == Subject::Hair).then(|| there.clone());
     // (where others stand, only who it is)
     let near = [[0.0, 0.0], [0.08, 0.0], [-0.08, 0.0], [0.0, 0.08], [0.0, -0.08]].map(|d| [d[0] * u / w, d[1] * u / h]);
     // (unless it has no head)
@@ -104,16 +150,15 @@ fn one<'a>(p: &Picture, faces: &[Face], k: usize, of: Subject, photo: bool, who:
     let (pw, ph) = (part.w as usize, part.h as usize);
     let at = |i: usize| [(i % pw) as f32 + 0.5 + x0, (i / pw) as f32 + 0.5 + y0];
     // (the head of somebody else is theirs, whoever the networks think it is of)
+    let head = |f: &Face, q: P| super::away(q, add(f.eyes, f.down, -0.6), add(f.eyes, f.down, 1.2)) / f.unit();
+    let left = |i: usize, v: u8| {
+        let q = at(i);
+        // (of those who are near enough)
+        let other = (0..faces.len()).filter(|n| *n != k && (q[0] - faces[*n].eyes[0]).abs().max((q[1] - faces[*n].eyes[1]).abs()) < 4.0 * faces[*n].unit()).map(|n| head(&faces[n], q)).fold(f32::MAX, f32::min);
+        if other < THEIRS * 1.1 { (v as f32 * smooth(0.95, 1.05, other / head(f, q).max(1e-3)).max(smooth(THEIRS, THEIRS * 1.1, other))) as u8 } else { v }
+    };
     if others {
-        let head = |f: &Face, q: P| super::away(q, add(f.eyes, f.down, -0.6), add(f.eyes, f.down, 1.2)) / f.unit();
-        there.v.par_iter_mut().enumerate().filter(|x| *x.1 > 0).for_each(|(i, v)| {
-            let q = at(i);
-            // (of those who are near enough)
-            let other = (0..faces.len()).filter(|n| *n != k && (q[0] - faces[*n].eyes[0]).abs().max((q[1] - faces[*n].eyes[1]).abs()) < 4.0 * faces[*n].unit()).map(|n| head(&faces[n], q)).fold(f32::MAX, f32::min);
-            if other < THEIRS * 1.1 {
-                *v = (*v as f32 * smooth(0.95, 1.05, other / head(f, q).max(1e-3)).max(smooth(THEIRS, THEIRS * 1.1, other))) as u8
-            }
-        })
+        there.v.par_iter_mut().enumerate().filter(|x| *x.1 > 0).for_each(|(i, v)| *v = left(i, *v))
     }
     let seen = |q: P| { let (x, y) = ((q[0] - x0) as i64, (q[1] - y0) as i64); if x < 0 || y < 0 || x >= pw as i64 || y >= ph as i64 { 0.0 } else { there.v[y as usize * pw + x as usize] as f32 / 255.0 } };
     // ---- what is skin: sure of the cheeks, and of the rim of the head and the shoulders that they are none (unless they look the same)
@@ -129,11 +174,11 @@ fn one<'a>(p: &Picture, faces: &[Face], k: usize, of: Subject, photo: bool, who:
         } else if d[1] > chin + 0.8 && (1.3..2.6).contains(&d[0].abs()) || d[1] > chin + 2.2 && d[0].abs() < 1.3 {
             Known::Worn
         } else if (-0.25..0.85).contains(&d[1]) && d[0].abs() < 1.9 && (-0.5 * u..0.0).contains(&depth(g, &face)) {
-            Known::Ear
+            Known::Ear(d[0] > 0.0)
         } else if d[1] < -0.2 && depth(g, &face) < 0.0 {
             Known::Crown
         } else if d[1] < chin {
-            if depth(g, &face) > -0.15 * u { Known::Above } else { Known::Beside }
+            if depth(g, &face) > -0.15 * u { if d[1] < -0.45 { Known::Fringe } else { Known::Above } } else if (0.85..1.35).contains(&d[1]) && depth(g, &face) > -0.7 * u { Known::Jaw(d[0] > 0.0) } else { Known::Beside }
         } else if d[1] < chin + 0.9 && d[0].abs() < 0.85 {
             Known::Throat
         } else {
@@ -149,14 +194,14 @@ fn one<'a>(p: &Picture, faces: &[Face], k: usize, of: Subject, photo: bool, who:
         (x.0, x.1, y.0, y.1)
     };
     let (hw, hh) = (hx1 - hx0, hy1 - hy0);
-    let skin = if (hw * hh) as f32 > 0.8 * (pw * ph) as f32 || hw < 24 || hh < 24 {
+    let (skin, hangs) = if (hw * hh) as f32 > 0.8 * (pw * ph) as f32 || hw < 24 || hh < 24 {
         super::skin::skin(&part, &there, u, &known, &rest)
     } else {
         let rows = |y: usize| (hy0 + y) * pw + hx0;
         let near = Picture { w: hw as u32, h: hh as u32, bgra: (0..hh).flat_map(|y| part.bgra[rows(y) * 4..][..hw * 4].iter().copied()).collect() };
         let here = Mask { w: hw as u32, h: hh as u32, v: (0..hh).flat_map(|y| there.v[rows(y)..][..hw].iter().copied()).collect() };
         let back = |q: P| [q[0] + hx0 as f32, q[1] + hy0 as f32];
-        let fine = super::skin::skin(&near, &here, u, &|q| known(back(q)), &|q| rest(back(q)));
+        let (fine, hangs) = super::skin::skin(&near, &here, u, &|q| known(back(q)), &|q| rest(back(q)));
         let fine_at = |x: usize, y: usize| if (hx0..hx1).contains(&x) && (hy0..hy1).contains(&y) { Some(fine[(y - hy0) * hw + x - hx0]) } else { None };
         let head = |q: P| { let d = place([q[0] + x0, q[1] + y0]); smooth(chin + 1.5, chin + 1.0, d[1]) * smooth(2.5, 2.1, d[0].abs()) };
         let known = |q: P| match known(q) {
@@ -164,22 +209,20 @@ fn one<'a>(p: &Picture, faces: &[Face], k: usize, of: Subject, photo: bool, who:
             k if head(q) > 0.5 => fine_at(q[0] as usize, q[1] as usize).map_or(k, |v| Known::Is(v > 0.5)),
             k => k,
         };
-        let mut skin = super::skin::skin(&part, &there, u, &known, &rest);
+        let mut skin = super::skin::skin(&part, &there, u, &known, &rest).0;
         skin.par_iter_mut().enumerate().for_each(|(i, s)| {
             if let Some(f) = fine_at(i % pw, i / pw) {
                 *s += (f - *s) * head([(i % pw) as f32 + 0.5, (i / pw) as f32 + 0.5])
             }
         });
-        skin
+        (skin, hangs)
     };
     let is_skin = |q: P| { let (x, y) = ((q[0] - x0) as i64, (q[1] - y0) as i64); if x < 0 || y < 0 || x >= pw as i64 || y >= ph as i64 { 0.0 } else { skin[y as usize * pw + x as usize] } };
-    // ---- the colours of hair (above the face, where somebody is and no skin) and of what is worn (below the neck)
+    // ---- the colours of hair (above the face, where somebody is and no skin)
     // (light itself is no hair: a window or the sky behind it, which the networks take for somebody)
     let white = |q: P| { let o = ((q[1] as u32).min(p.h - 1) * p.w + (q[0] as u32).min(p.w - 1)) as usize * 4; smooth(0.94, 0.985, p.bgra[o..o + 3].iter().min().copied().unwrap_or(0) as f32 / 255.0) };
     let crown: Vec<P> = (-16..=16).flat_map(|a| (0..24).map(move |d| (a, d))).map(|(a, d)| to(a as f32 * 0.1, -0.1 - d as f32 * 0.1)).filter(|q| seen(*q) > 0.9 && is_skin(*q) < 0.05 && depth(*q, &face) < 0.0 && white(*q) < 0.5).collect();
     let hair = (crown.len() >= 4).then(|| typical(p, &crown, u * 0.03));
-    let body: Vec<P> = [-1.0f32, 0.0, 1.0].iter().flat_map(|a| [1.6f32, 2.3].map(|d| to(*a, chin + d))).filter(|q| seen(*q) > 0.9 && is_skin(*q) < 0.2).collect();
-    let worn = (body.len() >= 2).then(|| typical(p, &body, u * 0.2));
     // ---- a beard: below the nose and over the jaw, as thick as hairs of the colour of the hair (of who has none on the head: much darker than the cheeks) lie
     // there, and none of the colour of the cheeks. It is hair and no skin.
     let cheeks: Vec<P> = [-0.45f32, 0.45].iter().flat_map(|a| [0.4f32, 0.6].map(|d| to(*a, d))).filter(|q| is_skin(*q) > 0.8).collect();
@@ -262,40 +305,65 @@ fn one<'a>(p: &Picture, faces: &[Face], k: usize, of: Subject, photo: bool, who:
         }
         return Ok(out);
     }
-    // ---- how much every place is hair: what is no skin, and below the chin by its colour
-    let says = |i: usize| -> f32 {
-        let a = there.v[i] as f32 / 255.0 * (1.0 - skin[i]) * (1.0 - white(at(i)));
-        let Some(hair) = hair.as_ref().filter(|_| a > 0.02) else { return 0.0 };
-        let q = at(i);
-        let d = place(q);
-        let low = smooth(0.7, chin, d[1]);
-        if low <= 0.0 {
-            return a;
-        }
-        let c = colour(p, q[0] as u32, q[1] as u32);
-        let mine = off(c, hair);
-        // clothes are asked below the chin alone: black hair over a black coat is told by where it is
-        let other = worn.as_ref().filter(|_| d[1] > chin + 0.2).map_or(1.8, |w| off(c, w) * 1.15);
-        let own = smooth(-0.6, 0.6, other - mine - 0.6 * (d[1] - chin - 0.5).max(0.0)) * smooth(4.2, 2.6, mine);
-        a * (1.0 + (own - 1.0) * low)
-    };
-    let mut v: Vec<f32> = (0..pw * ph).into_par_iter().map(says).collect();
-    // within the face it is none: glasses, a beard
-    v.par_iter_mut().enumerate().for_each(|(i, v)| {
-        let q = at(i);
-        let d = place(q);
-        if *v > 0.0 && d[1] > -0.5 && d[1] < chin + 0.1 && d[0].abs() < 1.6 {
-            *v *= smooth(0.06 * u, -0.04 * u, depth(q, &face))
-        }
+    // ---- how much every place is hair: what is no skin, and beside the face and below it by its looks (`super::tresses`)
+    // (what is thought to be of somebody else is theirs, unless it is near and looks more like this hair than like anything else)
+    let wide = anybody.map(|mut m| {
+        m.v.par_iter_mut().zip(&there.v).enumerate().for_each(|(i, (v, t))| *v = if *v > *t && head(f, at(i)) < THEIRS + OVER { left(i, *v).max(*t) } else { *t });
+        m
     });
-    // it goes on below the chin where it hangs beside the jaw from beside the ears: a dark collar or hood does not, nor does a beard
+    let wide = wide.as_ref().unwrap_or(&there);
+    // (as large as heads are, with short hair on them; from the side the eyes are nearer together, and most of it is behind them)
+    let back = face.iter().map(|q| place(*q)[0]).sum::<f32>();
+    let head_is = |d: P| (d[0] / if d[0] * back > 0.0 { 1.7 * side * side } else { 1.7 }).hypot((d[1] + 0.7) / (1.8 * side)) < 1.0;
+    let what = |q: P| {
+        let g = [q[0] + x0, q[1] + y0];
+        let d = place(g);
+        // (of clothes much more is looked at than where hair may be)
+        if d[1] > chin + 5.0 || d[0].abs() > 5.4 * side {
+            return Place::Far;
+        }
+        let deep = depth(g, &face) / u;
+        // (the farther down the less, and before the throat less still)
+        let throat = smooth(chin - 0.2, chin + 0.1, d[1]);
+        let a = -3.0 * smooth(chin, 0.2, d[1]) + (d[1] - chin).clamp(0.0, 4.0) + 3.0 * smooth(0.75, 0.5, d[0].abs()) * throat;
+        let worn = d[1] > chin + 0.8 && (1.3..2.6).contains(&d[0].abs()) || d[1] > chin + 2.2;
+        if seen(g) < 0.3 && deep < 0.0 {
+            return Place::Maybe(3.0 + (d[1] - chin).clamp(0.0, 4.0));
+        }
+        if features.has(g) {
+            Place::Never
+        } else if d[1] > -0.5 && d[1] < chin + 0.1 && d[0].abs() < 1.6 && deep > 0.0 {
+            // within the face it is none (glasses, a beard), but it may hang over its edge
+            if deep > 0.3 || d[1] > 0.9 { Place::Never } else { Place::Maybe(2.0 + 20.0 * deep) }
+        } else if head_is(d) && (d[1] < top + 0.2 || d[1] < -0.2 || d[0].abs() > 1.0 && d[1] < 0.2) || !photo && d[1] < 0.7 {
+            // (in film all that is no skin as far down as the mouth: what is asked anew in every frame comes and goes)
+            Place::Hair
+        } else if d[1] < 0.2 {
+            Place::Away
+        } else if worn {
+            Place::Worn(a)
+        } else if throat > 0.0 && d[0].abs() < 1.0 {
+            Place::Throat(a, smooth(1.0, 0.6, d[0].abs()) * throat)
+        } else {
+            Place::Maybe(a)
+        }
+    };
+    let tresses = super::tresses::hair(&part, wide, &skin, u, side > 1.3, &what);
+    let alike = tresses.as_ref().is_none_or(|t| t.alike);
+    let mut v: Vec<f32> = match &tresses {
+        Some(t) => (0..pw * ph).into_par_iter().map(|i| if t.v[i] > 0.0 { wide.v[i] as f32 / 255.0 * (1.0 - skin[i]) * (1.0 - white(at(i))) * t.v[i] } else { 0.0 }).collect(),
+        None => vec![0.0; pw * ph],
+    };
+    // clothes that look like it are none: it goes on below the chin where it hangs beside the jaw from beside the ears, which a dark collar or hood does not, nor a beard
     let v_at = |a: f32, d: f32| { let q = to(a, d); let (x, y) = ((q[0] - x0) as i64, (q[1] - y0) as i64); if x < 0 || y < 0 || x >= pw as i64 || y >= ph as i64 { 0.0 } else { let i = y as usize * pw + x as usize; v[i] * (1.0 - beard[i]) } };
     let long = [-1.0f32, 1.0].iter().any(|s| {
         let beside = [1.25f32, 1.5].iter().flat_map(|a| [0.55f32, 0.7, 0.85].map(|d| v_at(s * a, chin * d))).filter(|v| *v > 0.5).count();
         let from = [1.25f32, 1.5, 1.8, 2.1].iter().flat_map(|a| [0.3f32, 0.6].map(|d| v_at(s * a, d))).filter(|v| *v > 0.5).count();
         beside >= 4 && from >= 2
     });
-    if !long {
+    let long = long || hangs;
+    // (and in film what is not long ends there: what is behind a neck would come and go)
+    if !long && (alike || !photo) {
         v.par_iter_mut().enumerate().for_each(|(i, v)| *v *= smooth(chin * 0.75, chin * 0.6, place(at(i))[1]))
     }
     // ---- what goes on from over the forehead
@@ -303,16 +371,40 @@ fn one<'a>(p: &Picture, faces: &[Face], k: usize, of: Subject, photo: bool, who:
     let (gw, gh) = (pw.div_ceil(k), ph.div_ceil(k));
     let mut on = vec![false; gw * gh];
     let cell = |g: usize| { let (x, y) = ((g % gw * k + k / 2).min(pw - 1), (g / gw * k + k / 2).min(ph - 1)); y * pw + x };
-    let mut todo: Vec<usize> = (0..gw * gh).filter(|g| v[cell(*g)] > 0.6 && { let d = place(at(cell(*g))); d[1] < top + 0.2 || (d[0].abs() > 1.0 && d[1] < 0.2) }).collect();
+    // (a strand is thinner than a cell; in film what hangs on one would come and go)
+    let most: Vec<f32> = (0..gw * gh).into_par_iter().map(|g| if !photo { v[cell(g)] } else { let (x, y) = (g % gw * k, g / gw * k); (y..(y + k).min(ph)).flat_map(|b| (x..(x + k).min(pw)).map(move |a| (a, b))).map(|(a, b)| v[b * pw + a]).fold(0.0, f32::max) }).collect();
+    let mut todo: Vec<usize> = (0..gw * gh).filter(|g| v[cell(*g)] > 0.6 && { let d = place(at(cell(*g))); head_is(d) && (d[1] < top + 0.2 || d[0].abs() > 1.0 && d[1] < 0.2) }).collect();
     todo.iter().for_each(|g| on[*g] = true);
     // (short hair goes on below the eyes only where more of it lies above: what else is dark beside a neck is a collar, a hood or the wall)
     while let Some(g) = todo.pop() {
         let (x, y) = (g % gw, g / gw);
         for (ok, n) in [(x > 0, g.wrapping_sub(1)), (x + 1 < gw, g + 1), (y > 0, g.wrapping_sub(gw)), (y + 1 < gh, g + gw)] {
-            if ok && !on[n] && v[cell(n)] > 0.45 && (long || { let (a, b) = (place(at(cell(g)))[1], place(at(cell(n)))[1]); b < 0.2 || (b - a) * u > 0.2 * k as f32 }) {
+            if ok && !on[n] && most[n] > 0.45 && (long || { let (a, b) = (place(at(cell(g)))[1], place(at(cell(n)))[1]); b < 0.2 || (b - a) * u > 0.2 * k as f32 }) {
                 on[n] = true;
                 todo.push(n)
             }
+        }
+    }
+    // and what does not hang together with it but is as near as a tail behind a neck: where nothing that is worn looks like it (what is black may be anything; in
+    // film it would come and go)
+    if let Some(t) = tresses.as_ref().filter(|t| photo && !t.alike && hair.as_ref().is_some_and(|h| h.0[2] > BLACK)) {
+        let round = |g: usize, r: f32, is: &dyn Fn(usize) -> bool| { let (x, y, r) = (g % gw, g / gw, ((r * u / k as f32).ceil() as usize).max(1)); (y.saturating_sub(r)..=(y + r).min(gh - 1)).any(|b| (x.saturating_sub(r)..=(x + r).min(gw - 1)).any(|a| is(b * gw + a))) };
+        let tail = |piece: &Vec<usize>| {
+            let place = |g: &usize| place(at(cell(*g)));
+            let clear = || piece.iter().filter(|g| { let i = cell(**g); t.clear(i % pw, i / pw) }).count() * 2 > piece.len();
+            // (from beside the head or the neck, not before it, and from higher up than any collar is)
+            (piece.len() * k * k) as f32 > 0.03 * u * u && piece.iter().any(|g| place(g)[1] < chin * 0.65) && piece.iter().all(|g| { let d = place(g); d[0].abs() > 0.5 || d[1] < chin }) && clear()
+        };
+        // (from behind the neck: beside its skin)
+        let behind = |piece: &[usize]| piece.iter().any(|g| { let d = place(at(cell(*g))); d[1] > 0.5 && d[1] < chin + 0.8 && round(*g, NAPE, &|n| skin[cell(n)] > 0.5) });
+        let mut rest: Vec<Vec<usize>> = pieces(gw, gh, &|g| most[g] > 0.45 && !on[g]).into_iter().filter(tail).collect();
+        loop {
+            let (more, left): (Vec<_>, Vec<_>) = rest.into_iter().partition(|v| behind(v) || v.iter().any(|g| round(*g, TAIL, &|n| on[n])));
+            rest = left;
+            if more.is_empty() {
+                break;
+            }
+            more.into_iter().flatten().for_each(|g| on[g] = true)
         }
     }
     let joined = |i: usize| { let (x, y) = (i % pw / k, i / pw / k); (y.saturating_sub(1)..=(y + 1).min(gh - 1)).any(|b| (x.saturating_sub(1)..=(x + 1).min(gw - 1)).any(|a| on[b * gw + a])) };
@@ -346,6 +438,29 @@ fn one<'a>(p: &Picture, faces: &[Face], k: usize, of: Subject, photo: bool, who:
         out.v[n] = (s * 255.0).round() as u8
     }
     Ok(out)
+}
+/// What hangs together of a field, piece by piece.
+fn pieces(w: usize, h: usize, is: &dyn Fn(usize) -> bool) -> Vec<Vec<usize>> {
+    let (mut seen, mut out) = (vec![false; w * h], vec![]);
+    for i in 0..w * h {
+        if seen[i] || !is(i) {
+            continue;
+        }
+        seen[i] = true;
+        let (mut piece, mut todo) = (vec![], vec![i]);
+        while let Some(g) = todo.pop() {
+            piece.push(g);
+            let (x, y) = (g % w, g / w);
+            for (ok, n) in [(x > 0, g.wrapping_sub(1)), (x + 1 < w, g + 1), (y > 0, g.wrapping_sub(w)), (y + 1 < h, g + w)] {
+                if ok && !seen[n] && is(n) {
+                    seen[n] = true;
+                    todo.push(n)
+                }
+            }
+        }
+        out.push(piece)
+    }
+    out
 }
 /// The mean of a field over a square of 2r+1 around every place (what lies outside counts as none).
 fn box_mean(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {

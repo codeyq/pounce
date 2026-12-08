@@ -1,6 +1,6 @@
 //! SubRip, with the tags players understand: <i> <b> <u> <s> <font> and {\an8}.
 use super::parts::{Look, Rich, hex_color, parse_color, pieces, report_runs};
-use super::{BOLD, Cue, CueList, clock, no_empty_lines, parse_clock, report_speakers, report_style, set_f, value};
+use super::{BOLD, Cue, CueList, clock, no_empty_lines, parse_clock, report_speakers, report_style, report_weights, set_f, value};
 use crate::notes::Notes;
 use crate::text;
 use pn_base::*;
@@ -191,6 +191,7 @@ pub(super) fn write(list: &CueList, plain: bool, notes: &mut Notes) -> String {
     } else {
         report_runs(list, &["weight", "italic", "color", "underline", "strike"], notes);
         report_style(list, &TAGGED, notes);
+        report_weights(list, true, notes);
         for (c, look) in list.cues.iter().map(|c| (c, list.look(c))).filter(|(_, l)| !l.is_default("position")) {
             let mut back = ParamSet::default();
             place(keypad(&look).unwrap_or(2), &mut back);

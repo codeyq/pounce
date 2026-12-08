@@ -3,7 +3,7 @@ use pn_model::edit as ed;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "param_get", title: "Read parameters", zh: "读取参数", core: true, ro: true, destr: false, idem: true, ops: &[],
-            desc: "Read parameters of any object. target: clip:12 (transform/composite + audio; own: name, label, speed, fades, ...), node:12/3 (node 3 of clip 12; node:12/1 = first corrector when ids are unknown use grade(op=get)), fx:88, title:12, generator:12, transition:12.head|12.tail, window:5, track:A1 (channel strip), bus:B1, send:34, group:7, master, media:7, job:5 (render job, job:0 = draft), project, timeline:3, marker:9, bin:2, still:4; or the address of one parameter: clip:12.opacity, node:12/3.gain[0], project.working. Returns non-default values; all=true returns every parameter with its range, unit and default (a track has 9 kB of them: params=[ids] picks some). at evaluates animated parameters. why=true explains where each value comes from.",
+            desc: "Read parameters of any object. target: clip:12 (transform/composite + audio; own: name, label, speed, fades, ...), node:12/3 (node 3 of clip 12; node:12/1 = first corrector when ids are unknown use grade(op=get)), fx:88, title:12, generator:12, transition:12.head|12.tail, window:5, track:A1 (channel strip), track:S1 (style of its subtitles), bus:B1, send:34, group:7, master, media:7, job:5 (render job, job:0 = draft), project, timeline:3, marker:9, bin:2, still:4; or the address of one parameter: clip:12.opacity, node:12/3.gain[0], project.working. Returns non-default values; all=true returns every parameter with its range, unit and default (a track has 9 kB of them: params=[ids] picks some). at evaluates animated parameters. why=true explains where each value comes from.",
             schema: || req(obj(json!({"target": st("Address of an object or of one parameter."), "params": strs("Only these parameter ids."), "all": boolean("Include defaults and ranges."), "why": boolean("Explain where the values come from."), "at": time_s(), "timeline": tl_s()})), &["target"]), run: get }.into(),
         D { name: "param_set", title: "Set parameters", zh: "设置参数", core: true, ro: false, destr: false, idem: true, ops: &[],
             desc: "Set parameters on one or many targets (same addresses as param_get; targets may also be a clip selector for clip transforms/audio). values: {\"position\":[100,0], \"opacity\":50, \"zoom\":1.2, \"volume\":-6, \"exposure\":0.7, \"gain\":[1.05,1,0.95,1], \"blend\":\"screen\", \"fade_in\":\"12f\"}. Relative: {\"exposure\":{\"add\":0.3}} or {\"mul\":1.1}; printer points of a node: {\"offset\":{\"points\":[1,0,-2,0]}} (red, green, blue, all; or one number for all; a point is 0.025 of density, a twelfth of a stop). null resets. {\"keys\":[{\"t\":0,\"v\":0,\"interp\":\"bezier\"}]} animates; t counts seconds from the head of the clip as it was placed, {\"at\":\"clip:12.start\"} instead of t is a time on the timeline; keys outside of what the clip shows are reported. at sets a key of a parameter that has keys (one without is refused: keyframe op=add sets the first). [100,null] leaves a component as it is; components have names: {\"gain\":{\"master\":1.2}}, {\"position\":{\"y\":40}} (one number sets both parts of a pair, so zoom and scale grow in both directions - in keys, presets and recipes too, and from a link that makes one number - and is refused for colours). speed is a factor (2 = twice as fast). contrast and saturation of a node: -100..700, 0 = as it is, -100 = none. Values outside of a range are brought into it and listed under clamped. {\"enabled\":false} takes a parameter out of the result (its default is used, the value is kept). Numbers may carry their unit (\"-6 dB\", \"150 %\"). Own properties of every kind are parameters too: clip name, label, note, speed, reverse, fade_in, fade_out, channel_mode; media name, rating, keywords, note, color_space, range, exposure, mode, lut, look; project working, output, drt, rate, size; timeline size, rate, start_timecode; track locked, solo, label; marker name, note, time; transition type, duration, align, enabled. Title text via target title:12 values {text,size,color:\"#ff9d33\",...}.",
@@ -329,7 +329,18 @@ pub(crate) fn with_sets<R>(p: &mut Project, sid: Id, t: &Target, mut f: impl FnM
             let t = if *head { c.head.as_mut() } else { c.tail.as_mut() }.context("no transition on that edge")?;
             vec![f(&mut t.params, s)?]
         }
-        Target::Track(t) => vec![f(&mut p.track_mut(sid, *t)?.audio, schemas::track_audio())?],
+        Target::Track(t) => {
+            let x = p.track_mut(sid, *t)?;
+            if x.kind != TrackKind::Subtitle {
+                return Ok(vec![f(&mut x.audio, schemas::track_audio())?]);
+            }
+            // (nothing is heard of it: its parameters are the style of its captions)
+            let moved = x.style.any_animated();
+            let r = f(&mut x.style, schemas::title())?;
+            ensure!(moved || !x.style.any_animated(), "the style of a subtitle track is that of all its subtitles, so it has no keyframes and no links: one subtitle has them (title:12)");
+            ensure!(x.style.text("text").is_empty(), "text: every subtitle has its own (title:12), the track has none");
+            vec![r]
+        }
         Target::Master => vec![f(&mut p.seq_mut(sid)?.master, schemas::track_audio())?],
         Target::Bus(b) => vec![f(&mut p.seq_mut(sid)?.bus_mut(*b).with_context(|| format!("no bus:{b}"))?.audio, schemas::track_audio())?],
         Target::Vca(v) => vec![f(&mut p.seq_mut(sid)?.vca_mut(*v).with_context(|| format!("no group:{v}"))?.params, schemas::vca())?],
@@ -531,9 +542,26 @@ pub(crate) fn automatic(p: &ProjectRef, seq: &SequenceRef, t: &Target, d: &Param
 /// The value in use: what is set, what the keyframes say, or what an automatic one comes to.
 pub(crate) fn current(p: &ProjectRef, seq: &SequenceRef, t: &Target, ps: &ParamSet, s: SchemaRef, i: usize, at: Time) -> [f32; 4] {
     let d = &s.defs[i];
+    if s.id == schemas::title().id && ps.is_default(d.id)
+        && let Some(u) = under(seq, t).filter(|u| u.find(d.id).is_some())
+    {
+        return u.get(s, i, at);
+    }
     match automatic(p, seq, t, d).filter(|_| ps.is_default(d.id) || ps.is_off(d.id)) {
         Some(a) => [a.value, 0.0, 0.0, 0.0],
         None => ps.get(s, i, at),
+    }
+}
+/// The text in use.
+fn text_in_use(seq: &Sequence, t: &Target, ps: &ParamSet, id: &str) -> String {
+    under(seq, t).filter(|_| ps.is_default(id)).map_or_else(|| ps.text(id).to_string(), |u| u.text(id).to_string())
+}
+/// What lies under the values of captions: the look that all have, and under those of one the style of its track. None: the defaults do.
+pub(crate) fn under(seq: &Sequence, t: &Target) -> Option<ParamSet> {
+    match t {
+        Target::Title(c) => pn_render::titles::under(seq, seq.find(*c).filter(|f| f.0.kind == TrackKind::Subtitle)?.2),
+        Target::Track(i) => seq.track(*i).filter(|t| t.kind == TrackKind::Subtitle).map(|_| pn_render::titles::under_style(seq)),
+        _ => None,
     }
 }
 pub(crate) fn describe(s: &ParamSchema, d: &ParamDef) -> Value {
@@ -647,7 +675,7 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 .map(|(i, d)| {
                     found.push(d.id.to_string());
                     let mut o = describe(s, d);
-                    o["value"] = if d.ty == ParamType::Str { value::shown(&of_job, d.id, json!(ps.text(d.id))) } else { value::shown(&seq, d.id, pick(pn_model::spoken::show_value(s.id, d, &pn_model::params::value_json(d, &current(&project, &seq, &t, ps, s, i, kt.unwrap_or_default()))))) };
+                    o["value"] = if d.ty == ParamType::Str { value::shown(&of_job, d.id, json!(text_in_use(&seq, &t, ps, d.id))) } else { value::shown(&seq, d.id, pick(pn_model::spoken::show_value(s.id, d, &pn_model::params::value_json(d, &current(&project, &seq, &t, ps, s, i, kt.unwrap_or_default()))))) };
                     if let Some(x) = pn_model::exact::number(ps, d).filter(|_| ps.link(d.id).is_none()) {
                         o["value"] = json!(x)
                     }
@@ -898,6 +926,7 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                 Target::Job(id) if *id != 0 => p.queue.iter().find(|j| j.id == *id).and_then(|j| p.seq(j.sequence)).cloned(),
                 _ => None,
             };
+            let under = under(&seq, t);
             with_sets(p, seq.id, t, |ps, s| {
                 seen.push(s);
                 let before = ps.clone();
@@ -981,6 +1010,7 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                         let was = pn_model::exact::number(ps, d).or(Some(cur[0] as f64));
                         change(&mut cur);
                         value::put(ps, s, k, cur, kt)?;
+                        under.iter().for_each(|u| value::over(ps, s, k, u));
                         let by = |x: &str, rest: f64| o.get(x).map_or(rest, |v| v.as_f64().unwrap_or(rest));
                         value::changed(ps, d, was, by("add", 0.0), by("mul", 1.0));
                         keyed(ps, k);
@@ -988,7 +1018,15 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                         let v = placed_keys(app, &seq, t, k, v)?;
                         let v = if s.id == pn_audio::ir::KIND && k == "ir" { crate::responses::of_item(&app.project(), &v)? } else { v };
                         let v = value::kept_of(s, k, &v);
+                        // (a part of a value: the rest is what is seen)
+                        let part = v.as_array().is_some_and(|a| a.iter().any(Value::is_null)) || v.is_object();
+                        if let Some(u) = under.as_ref().filter(|u| part && ps.is_default(k) && u.find(k).is_some()) {
+                            ps.take(k, u)
+                        }
                         value::set(ps, s, k, &v, kt, Some(of_job.as_ref().unwrap_or(&seq)))?;
+                        if let Some(u) = under.as_ref().filter(|_| !v.is_null()) {
+                            value::over(ps, s, k, u)
+                        }
                         keyed(ps, k);
                         if let (true, Target::Track(own)) = (pn_model::duck::LISTENS.iter().any(|x| x.0 == k), t) {
                             let what = if k == pn_model::duck::SOURCE { "duck under itself; use another audio track".to_string() } else { format!("be its own key; \"{}\" is its own sound", value::OWN) };
@@ -1013,6 +1051,10 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             );
             if let Target::Fx(id) = t {
                 crate::ducking::fx_key(p, seq.id, *id)?
+            }
+            // two languages stay on each other, unless somebody says where they are
+            if let Target::Track(i) = t && under.is_some() && !vals.contains_key("position") {
+                super::subtitles::restack(p, seq.id, &[*i])?
             }
             if let Some(was) = draft {
                 super::render::of_draft(&was, &p.draft)
@@ -1700,6 +1742,10 @@ fn fx(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         Some(super::face_age::KIND) if op == "add" && own.is_none() && a.str("domain") != Some("audio") => Some(super::face_age::network(app)?),
         _ => None,
     };
+    let styled = match a.str("type") {
+        Some(super::styles::KIND) if op == "add" && own.is_none() && a.str("domain") != Some("audio") => Some(super::styles::model(app)?),
+        _ => None,
+    };
     let shelf = pn_engine::library::shelf();
     let (r, info) = app.mutate(a, &format!("Effect {op}"), |p| {
         if op == "add" {
@@ -1774,6 +1820,9 @@ fn fx(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
             if let Some(t) = &aged {
                 super::face_age::taken(p, t, new_here, &mut o)
+            }
+            if let Some(t) = &styled {
+                super::styles::taken(p, t, &mut o)
             }
             return Ok(o);
         }
@@ -2054,8 +2103,13 @@ fn title(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         if let Some(t) = a.str("text").or(vals.get("text").and_then(Value::as_str)) {
             super::titles::set_text(c, t)
         }
+        // (of a subtitle: the style of its track lies under it)
+        let under = under(&seq, &Target::Title(c.id));
         for (k, v) in vals.iter().filter(|x| x.0 != "text" || !x.1.is_string()) {
-            value::set(&mut c.gen_params, schemas::title(), k, v, None, None)?
+            value::set(&mut c.gen_params, schemas::title(), k, v, None, None)?;
+            if let Some(u) = under.as_ref().filter(|_| !v.is_null()) {
+                value::over(&mut c.gen_params, schemas::title(), k, u)
+            }
         }
         if let Some(r) = &runs {
             c.runs = r.clone()

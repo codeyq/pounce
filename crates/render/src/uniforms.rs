@@ -63,7 +63,7 @@ impl DrtU {
             peak: p.peak as f32,
             scale: p.scale as f32,
             light: 0,
-            mode: if p.aces.is_some() { 3 } else if p.hue.is_some() { 2 } else { (p.drt != Drt::None) as u32 },
+            mode: if p.aces.is_some() { 3 } else if p.hue.is_some() { 2 } else if p.vivid.is_some() { 4 } else { (p.drt != Drt::None) as u32 },
             hlg_inv_gamma: p.above.map_or(1.0 / hlg_gamma(p.peak), |a| a.share) as f32,
             shoulder: p.ts.k as f32,
             from: p.ts.shoulder.map_or(0.0, |s| s.from as f32),
@@ -73,12 +73,12 @@ impl DrtU {
             hue_of: match (&p.aces, p.hue) {
                 (Some(a), _) => p.out.gamut.to(a.limit).msl(),
                 (_, Some(h)) => h.light.msl(),
-                _ => [[0.0; 4]; 3],
+                _ => p.vivid.map_or([[0.0; 4]; 3], |x| x.light.msl()),
             },
             shown: match (&p.aces, p.hue) {
                 (Some(a), _) => a.limit.to(p.out.gamut).msl(),
                 (_, Some(h)) => h.shown.msl(),
-                _ => [[0.0; 4]; 3],
+                _ => p.vivid.map_or([[0.0; 4]; 3], |x| x.shown.msl()),
             },
         }
     }
@@ -114,6 +114,7 @@ pub struct LayerU {
     pub stay: [f32; 4],
     pub stay_soft: [f32; 4],
     pub ap_to_node: M3,
+    pub strip: [u32; 4],
 }
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable, Debug, PartialEq)]
@@ -183,7 +184,7 @@ const _: () = {
     assert!(
         size_of::<Tf>() == 48
             && size_of::<DrtU>() == 320
-            && size_of::<LayerU>() == 1152
+            && size_of::<LayerU>() == 1168
             && size_of::<XformU>() == 544
             && size_of::<XformU>() <= size_of::<NodeU>()
             && size_of::<NodeU>() == 544

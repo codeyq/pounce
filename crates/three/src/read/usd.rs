@@ -1063,6 +1063,25 @@ const PREVIEW: Names = Names {
     normal: "normal",
     not: &[("clearcoat", 0.0), ("useSpecularWorkflow", 0.0)],
 };
+/// A network that makes places of places by a move, turns and scales: the rows of it.
+fn affine(n: &net::Net) -> Option<[[f64; 3]; 2]> {
+    let mut any = false;
+    n.pictures(&mut |_, _| any = true);
+    if any {
+        return None;
+    }
+    let f = |u: f64, v: f64| {
+        let x = n.at([u, v], &|_, _, _| [0.0; 4]);
+        [x.0[0], x.0[1]]
+    };
+    let (o, x, y) = (f(0.0, 0.0), f(1.0, 0.0), f(0.0, 1.0));
+    let m = [0, 1].map(|i| [x[i] - o[i], y[i] - o[i], o[i]]);
+    let holds = [(0.3, 0.7), (2.0, -1.5), (-3.1, 0.2)].iter().all(|(u, v)| {
+        let w = f(*u, *v);
+        (0..2).all(|i| (m[i][0] * u + m[i][1] * v + m[i][2] - w[i]).abs() < 1e-6)
+    });
+    holds.then_some(m)
+}
 fn build(s: Stage, find: &dyn Fn(&str) -> Option<Source>) -> Result<Asset> {
     let root = &s.prims[0].meta;
     let z = root.get("upAxis").is_some_and(|v| v.text() == "Z");
@@ -1627,7 +1646,13 @@ impl Made<'_> {
                             s.glow = [k[0], k[1], k[2]];
                             x.channel = 0
                         }
-                        NORMAL => x.channel = 0,
+                        // (from -1 to 1: twice what is stored, across as much more as they are stronger)
+                        NORMAL => {
+                            x.channel = 0;
+                            if k[2] > 0.0 && k[0] >= 0.0 {
+                                s.normals = k[0] / k[2]
+                            }
+                        }
                         _ => s.color[3] = k[ch],
                     }
                     s.pictures[slot] = Some(x)
@@ -1717,6 +1742,116 @@ impl Made<'_> {
             _ => In::Other(id),
         }
     }
+    /// What an input of a node computes, as a network; an error is the node that is not known.
+    fn net_input(&mut self, node: usize, name: &str, def: net::Net, left: &mut usize, deep: usize) -> std::result::Result<net::Net, String> {
+        let key = format!("inputs:{name}");
+        let Some(x) = prop(&self.s.prims[node], &key) else { return Ok(def) };
+        match x.targets.first().cloned() {
+            Some(t) => self.net(&t, left, deep + 1),
+            None => Ok(now(&self.s.prims[node], &key).map(|v| v.nums()).filter(|v| !v.is_empty()).map_or(def, |v| net::Net::Value(net::Val::of(v)))),
+        }
+    }
+    /// The network behind an output: nodes that compute, pictures, places on the surface (`net`).
+    fn net(&mut self, out: &str, left: &mut usize, deep: usize) -> std::result::Result<net::Net, String> {
+        use net::{Net, Val as Nv};
+        if deep > net::DEEP || *left == 0 {
+            return Err("a network of too many nodes".into());
+        }
+        *left -= 1;
+        let zero = || Net::Value(Nv::one(0.0));
+        let Some((path, name)) = out.rsplit_once('.') else { return Ok(zero()) };
+        let Some(k) = self.by_path.get(path).copied() else { return Ok(zero()) };
+        if matches!(self.s.prims[k].ty.as_str(), "NodeGraph" | "Material") {
+            if let Some(n) = name.strip_prefix("inputs:").map(str::to_string) {
+                return self.net_input(k, &n, zero(), left, deep);
+            }
+            return match prop(&self.s.prims[k], name).and_then(|x| x.targets.first()).cloned() {
+                Some(t) => self.net(&t, left, deep + 1),
+                None => Ok(now(&self.s.prims[k], name).map(|v| v.nums()).filter(|v| !v.is_empty()).map_or_else(zero, |v| Net::Value(Nv::of(v)))),
+            };
+        }
+        let id = id_of(&self.s.prims[k]);
+        let starts = |p: &[&str]| p.iter().any(|p| id.starts_with(p));
+        if id == "UsdUVTexture" {
+            let p = self.s.prims[k].clone();
+            let colours = now(&p, "inputs:sourceColorSpace").map_or("auto", |v| v.text()) != "raw" && !matches!(name, "outputs:a");
+            let four = |n: &str, d: f64| Some(nums(&p, n)).filter(|v| v.len() == 4).map_or(Net::Value(Nv::one(d)), |v| Net::Value(Nv::of(v)));
+            // (UsdUVTexture of the UsdPreviewSurface Specification: what is read times the scale, and the bias; of one channel that channel's)
+            let ch = ["outputs:r", "outputs:g", "outputs:b", "outputs:a"].iter().position(|o| *o == name);
+            let Some(t) = self.texture(out) else { return Ok(Nv::of(nums(&p, "inputs:fallback"))).map(Net::Value) };
+            let all = Net::Picture { tex: Tex { channel: 0, ..t }, light: colours, wide: 4 };
+            let all = Net::made("add", vec![Net::made("multiply", vec![all, four("inputs:scale", 1.0)], 4), four("inputs:bias", 0.0)], 4);
+            return Ok(Net::take(all, ch.map_or(vec![0, 1, 2], |c| vec![c as u8])));
+        }
+        if starts(&["ND_image_", "ND_tiledimage_", "ND_gltf_image_", "ND_gltf_colorimage"]) {
+            let wide = [("_float", 1), ("_vector2", 2), ("_color4", 4), ("_vector4", 4), ("_float_", 1)].iter().find(|t| id.contains(t.0)).map_or(3, |t| t.1);
+            let light = id.contains("_color");
+            return match self.mtlx_texture(k, &id) {
+                Some(t) => Ok(Net::Picture { tex: Tex { channel: 0, ..t }, light, wide }),
+                None => self.net_input(k, "default", zero(), left, deep),
+            };
+        }
+        if starts(&["ND_constant_"]) {
+            return self.net_input(k, "value", zero(), left, deep);
+        }
+        // (of a normal map what it is made of: how it lies is the surface's)
+        if starts(&["ND_dot_", "ND_normalmap"]) {
+            return self.net_input(k, "in", zero(), left, deep);
+        }
+        if starts(&["ND_texcoord_vector2", "ND_geompropvalue_vector2"]) {
+            return Ok(Net::Place);
+        }
+        if starts(&["ND_extract_"]) {
+            let i = match self.net_input(k, "index", zero(), left, deep)? {
+                Net::Value(v) => v.0[0].clamp(0.0, 3.0) as u8,
+                _ => 0,
+            };
+            return Ok(Net::take(self.net_input(k, "in", zero(), left, deep)?, vec![i]));
+        }
+        if starts(&["ND_separate2_", "ND_separate3_", "ND_separate4_"]) {
+            let i = match name.trim_start_matches("outputs:") {
+                "outg" | "outy" => 1,
+                "outb" | "outz" => 2,
+                "outa" | "outw" => 3,
+                _ => 0,
+            };
+            return Ok(Net::take(self.net_input(k, "in", zero(), left, deep)?, vec![i]));
+        }
+        if starts(&["ND_swizzle_"]) {
+            let wide = [("color3", 3), ("color4", 4), ("vector2", 2), ("vector3", 3), ("vector4", 4)].iter().find(|t| id.ends_with(t.0)).map_or(1, |t| t.1);
+            let said = now(&self.s.prims[k], "inputs:channels").map_or(String::new(), |v| v.text().to_string());
+            let mut places: Vec<u8> = said.chars().filter_map(|c| "rgba".find(c).or("xyzw".find(c))).map(|i| i as u8).take(wide).collect();
+            places.resize(wide, 0);
+            return Ok(Net::take(self.net_input(k, "in", zero(), left, deep)?, places));
+        }
+        let Some((node, inputs, wide)) = net::node(&id) else { return Err(id) };
+        let mut of = vec![];
+        for (n, d) in inputs {
+            of.push(self.net_input(k, n, d.net(), left, deep)?)
+        }
+        Ok(Net::made(node, of, wide))
+    }
+    /// A network as a picture of the file, and how that lies: as its pictures do, where all of them lie alike and nothing else says where it is.
+    fn baked(&mut self, mut n: net::Net) -> Tex {
+        let mut lie: Vec<([[f64; 3]; 2], [u8; 2], bool)> = vec![];
+        n.pictures(&mut |t, _| lie.push((t.map, t.wrap, t.second)));
+        let placed = n.placed();
+        let alike = !placed && lie.windows(2).all(|w| w[0] == w[1]);
+        let plain = [[1., 0., 0.], [0., 1., 0.]];
+        let (map, wrap, second) = match lie.first() {
+            Some(l) if alike => *l,
+            // (what is made of places alone goes on at its edges; with pictures it comes again, as they do)
+            Some(_) => (plain, [0; 2], false),
+            None => (plain, [2; 2], false),
+        };
+        if alike {
+            n.lay(&|t| (t.map, t.wrap, t.second) = (plain, wrap, false))
+        } else if lie.iter().any(|l| l.2) {
+            self.a.note("a network of MaterialX of pictures that lie by different texture places: the first set stands for all")
+        }
+        self.a.pictures.push(Source::Made(Arc::new(n)));
+        Tex { map, wrap, second, ..Tex::of(self.a.pictures.len() - 1) }
+    }
     /// A picture of an image node of MaterialX (MaterialX Specification 1.38, "Texture Nodes": image, tiledimage; and the glTF nodes of its library).
     fn mtlx_texture(&mut self, k: usize, id: &str) -> Option<Tex> {
         let p = self.s.prims[k].clone();
@@ -1759,11 +1894,25 @@ impl Made<'_> {
             let v = nums(&p, n);
             (v.len() >= 2).then(|| [v[0], v[1]])
         };
-        if let Some(k) = two("inputs:uvtiling").or(two("inputs:scale").filter(|_| id.starts_with("ND_gltf"))).filter(|k| *k != [1.0; 2]) {
-            t.map = [[k[0], 0.0, 0.0], [0.0, k[1], 1.0 - k[1]]]
+        let (k, o) = (two("inputs:uvtiling").or(two("inputs:scale").filter(|_| id.starts_with("ND_gltf"))).unwrap_or([1.0; 2]), two("inputs:uvoffset").filter(|_| !id.starts_with("ND_gltf")).unwrap_or([0.0; 2]));
+        // where it is read: moved, turned and scaled by nodes between (place2d, multiply, add, rotate2d), then k u - o (Supplemental Notes, tiledimage), of v upwards
+        let mut m = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        if let Some(x) = prop(&p, "inputs:texcoord").and_then(|x| x.targets.first()).cloned() {
+            match self.net(&x, &mut { net::NODES }, 0).map(|n| affine(&n)) {
+                Ok(Some(a)) => m = a,
+                Ok(None) => self.a.note("texture places of MaterialX's that are no move, turn or scale are not read: the picture lies as it is"),
+                Err(id) => self.a.note(format!("texture places of MaterialX's '{id}' are not read: the picture lies as it is")),
+            }
         }
-        if two("inputs:uvoffset").or(two("inputs:offset")).is_some_and(|o| o != [0.0; 2]) || one(&p, "inputs:rotate", 0.0) != 0.0 {
-            self.a.note("offsets and turns of MaterialX's pictures are not read: they lie as they are repeated")
+        for i in 0..2 {
+            m[i] = [m[i][0] * k[i], m[i][1] * k[i], m[i][2] * k[i] - o[i]]
+        }
+        if m != [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            // (ours go down, v = 1 - v)
+            t.map = [[m[0][0], -m[0][1], m[0][1] + m[0][2]], [-m[1][0], m[1][1], 1.0 - m[1][1] - m[1][2]]]
+        }
+        if two("inputs:offset").is_some_and(|o| o != [0.0; 2]) || one(&p, "inputs:rotate", 0.0) != 0.0 {
+            self.a.note("offsets and turns of glTF's pictures in MaterialX are not read: they lie as they are repeated")
         }
         Some(t)
     }
@@ -1787,9 +1936,27 @@ impl Made<'_> {
                     def.to_vec()
                 }
             },
-            In::Other(o) => {
-                not.push(format!("{name} of '{o}'"));
-                def.to_vec()
+            // a node that computes, or several
+            In::Other(_) => {
+                let mut left = net::NODES;
+                match self.net_input(k, name, net::Net::Value(net::Val::of(def)), &mut left, 0) {
+                    Ok(net::Net::Value(v)) => v.0[..def.len().min(4)].to_vec(),
+                    Ok(n) => match slot {
+                        Some(i) => {
+                            let t = self.baked(n);
+                            s.pictures[i] = Some(Tex { channel: if matches!(i, COLOR | GLOW | NORMAL) { 0 } else { 1 }, ..t });
+                            vec![1.0; def.len()]
+                        }
+                        None => {
+                            not.push(format!("a picture on {name}"));
+                            def.to_vec()
+                        }
+                    },
+                    Err(o) => {
+                        not.push(format!("{name} of '{o}'"));
+                        def.to_vec()
+                    }
+                }
             }
             _ => def.to_vec(),
         }

@@ -345,7 +345,7 @@ fn a_rough_cut_names_the_menu_and_the_key() {
     r.agent("edit", json!({"op": "split", "at": "2"}));
     let c = r.clip(1);
     r.agent("edit", json!({"op": "ripple_delete", "clips": [c]}));
-    r.agent("marker", json!({"op": "add", "at": "1", "name": "here"}));
+    r.agent("marker", json!({"op": "add", "at": "1"}));
     r.open();
     let seen = watch(&mut r);
     assert_eq!(seen.len(), 3);

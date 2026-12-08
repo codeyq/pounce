@@ -73,7 +73,7 @@ What plays in real time depends on the Mac. On a Mac with M4 Pro 4K60 with grade
 | Nikon N-RAW (NEV) and R3D NE | The same. Use H.265, ProRes or N-Log recordings of the camera |
 | RED R3D | The same |
 | ARRIRAW, Canon Cinema RAW Light, X-OCN, VariCam RAW, Phantom Cine | Needs the maker's decoder, which Pounce does not have. Use ProRes or the log recordings of the camera |
-| DNxHR 4:2:0, Motion JPEG B, RLE and Y800 in AVI | Not done; named when they are opened |
+| DNxHR 4:2:0, Motion JPEG B, RLE in AVI | Not done; named when they are opened |
 | CineForm RAW and 3D | Not done |
 | DVCPRO HD | No decoder in Pounce; Apple's Pro Video Formats or a media extension may add one |
 | MPEG-4 with B-frames, quarter-pel motion or MPEG quantisation (DivX, Xvid) | No decoder; refused when it is opened, with the reason |

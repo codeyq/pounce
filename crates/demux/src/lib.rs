@@ -248,10 +248,16 @@ pub mod ogg;
 mod order;
 pub mod around;
 pub use audio::ac3_places;
+/// The number by which WAV and AVI call sound means DTS.
+pub fn audio_dts(tag: u16) -> bool { audio::DTS.contains(&tag) }
 pub use codec::{ANIMATION, CineformHead, closed_group, aac_config, apply_cineform, apply_ffv1, av1_config, av1_sequence, cineform_header, dv_header};
 /// How large a JPEG picture says it is.
 pub fn jpeg_size(d: &[u8]) -> Option<(u32, u32)> {
     codec::jpeg_header(d).map(|x| (x.2, x.3))
+}
+/// Whether the upper field comes first in MPEG-2 that begins so; None of whole pictures.
+pub fn mpeg2_upper_first(d: &[u8]) -> Option<bool> {
+    codec::mpeg2_sequence(d).filter(|m| !m.progressive).map(|m| m.tff)
 }
 pub use order::rare_fields;
 mod poly;

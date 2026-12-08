@@ -277,6 +277,16 @@ fn report_style(list: &CueList, carried: &[&str], notes: &mut Notes) {
         }
     }
 }
+/// Formats that know bold letters and plain ones: of another weight it is said that it is written as one of the two. `all`: of all captions too, not only of those that have their own.
+fn report_weights(list: &CueList, all: bool, notes: &mut Notes) {
+    let plain = value(&ParamSet::default(), "weight")[0];
+    let of = |s: &ParamSet| (!s.is_default("weight")).then(|| value(s, "weight")[0]);
+    let whole = all.then(|| (of(&list.style), "all captions".to_string()));
+    let cues = list.cues.iter().flat_map(|c| std::iter::once(of(&c.style)).chain(c.runs.iter().map(|r| r.weight.filter(|w| *w != 400.0))).map(|w| (w, format!("at {}", c.start.clock()))));
+    for (_, at) in whole.into_iter().chain(cues).filter(|x| x.0.is_some_and(|w| w != plain && w != BOLD)) {
+        notes.approximated("caption weights: written as bold or plain", at);
+    }
+}
 fn report_speakers(list: &CueList, notes: &mut Notes) {
     for c in list.cues.iter().filter(|c| !c.speaker.is_empty()) {
         notes.dropped("speaker names", &c.speaker);

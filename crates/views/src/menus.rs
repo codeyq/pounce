@@ -71,6 +71,8 @@ pub const STRINGS: &[Entry] = &[
     ("menu.tracking", "Tracking", "跟踪"),
     ("menu.go", "Go", "前往"),
     ("menu.place", "Place", "放置"),
+    ("menu.picture_only", "Picture only", "仅画面"),
+    ("menu.sound_only", "Sound only", "仅声音"),
     ("menu.trim", "Trim", "修剪"),
     ("menu.pages", "Pages", "页面"),
     ("menu.panels", "Panels", "面板"),
@@ -88,6 +90,17 @@ pub const STRINGS: &[Entry] = &[
     ("menu.zoom", "Zoom", "缩放"),
     ("menu.front", "Bring all to front", "前置全部窗口"),
 ];
+/// A command that places only the picture, or only the sound, of a source.
+fn one_kind(id: &str) -> bool {
+    verbs::cut::PICTURE.contains(&id) || verbs::cut::SOUND.contains(&id)
+}
+/// The ways of placing the picture alone and the sound alone, behind the others.
+fn placing(m: Menu, has: &dyn Fn(&str) -> bool) -> Menu {
+    [(verbs::cut::PICTURE, "menu.picture_only"), (verbs::cut::SOUND, "menu.sound_only")].into_iter().fold(m, |m, (ids, name)| {
+        let ids: Vec<&str> = ids.into_iter().filter(|i| has(i)).collect();
+        if ids.is_empty() { m } else { m.sep().section(tr(name).text).cmds(&ids) }
+    })
+}
 fn all(prefix: &str) -> Vec<&'static str> {
     // (not what this version holds back)
     registry::CMDS.iter().map(|d| d.id).filter(|i| i.starts_with(prefix) && crate::extensions::offered_cmd(i)).collect()
@@ -110,13 +123,14 @@ fn recent_items(v: &[(String, bool)]) -> Menu {
 pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
     let m = |k: &'static str| Menu::titled(tr(k));
     let sub = |k: &'static str| tr(k).text;
-    let list = |ids: &[&str]| Menu::new().cmds(ids);
+    // (not what this version holds back)
+    let list = |ids: &[&str]| Menu::new().cmds(&ids.iter().copied().filter(|i| crate::extensions::offered_cmd(i)).collect::<Vec<_>>());
     let rec = recent_items(recent);
     let app = m("menu.app")
         .cmd("app.about")
         .sep()
         .cmds(&["app.settings", "app.language", "agent.panel", "agent.watch"])
-        .sub(sub("chat.name"), list(&["assistant.new", "assistant.stop", "assistant.undo"]))
+        .sub(sub("chat.name"), list(&["assistant.ask", "assistant.point", "assistant.new", "assistant.stop", "assistant.undo"]))
         .cmds(&["connections.show", "capture.record", "capture.liveGrade"])
         .sub(sub("menu.macros"), list(&["macro.record", "macro.run1", "macro.run2", "macro.run3", "macro.run4", "macro.run5", "macro.run6", "macro.run7", "macro.run8", "macro.run9"]))
         .sub(sub("menu.plugins"), list(&["plugin.show", "plugin.install", "plugin.follow"]))
@@ -135,10 +149,10 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .sub(sub("menu.recent"), rec)
         .cmd("project.next")
         .sep()
-        .cmds(&["project.save", "project.saveCopy", "project.revert", "project.versions", "project.archive", "project.seal", "project.settings"])
-        .sub(sub("menu.shared"), list(&["project.merge", "project.share", "project.refresh", "project.keepFromOthers"]))
+        .cmds(&["project.save", "project.saveCopy", "project.revert", "project.versions", "project.archive", "project.along", "project.seal", "project.settings"])
+        .sub(sub("menu.shared"), list(&["project.merge", "project.share", "project.refresh", "project.keepFromOthers", "project.cloud"]))
         .sep()
-        .cmds(&["media.import", "media.photos", "media.importSwitcher", "photo.follow", "media.ingest", "media.ingestCard", "media.ingestPresets", "media.verifyCopies"])
+        .cmds(&["media.import", "media.photos", "media.importSwitcher", "photo.follow", "photo.tether", "media.ingest", "media.ingestCard", "media.ingestPresets", "media.verifyCopies"])
         .sub(sub("menu.import"), list(&["media.importSequence", "media.asOneClip", "timeline.import", "timeline.dolbyImport", "subtitle.import", "subtitle.ofFile", "transcript.load", "bin.import", "photo.fromLightroom", "photo.lightroomFolder", "media.importList", "media.watch", "lut.import", "lut.relink", "lut.convert", "space.import", "space.adopt", "space.keep", "ocio.config", "ocio.cg", "ocio.studio", "ocio.none", "grade.importCdl", "grade.importAmf"]))
         .sub(sub("menu.save_as"), list(&["timeline.save", "timeline.dolbySave", "timeline.turnover", "timeline.shotFolder", "subtitle.save", "transcript.save", "bin.save", "media.exportList", "grade.saveLut", "grade.saveLutLog", "grade.saveCdl", "grade.saveAmf", "frame.save", "frame.saveSheet", "still.markers", "photo.export"]))
         .sub(sub("menu.reel"), reel_items())
@@ -161,6 +175,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
                 "media.quality",
                 "media.bestFrames",
                 "media.look",
+                "media.generate",
                 "media.takes",
                 "media.album",
                 "media.pairEyes",
@@ -265,7 +280,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .cmds(&["cut.split", "cut.splitAll", "cut.join", "cut.scenes", "cut.scenesHeld"])
         .sep()
         .sub(sub("menu.trim"), list(&all("trim.")))
-        .sub(sub("menu.place"), list(&all("place.")))
+        .sub(sub("menu.place"), placing(list(&all("place.").into_iter().filter(|i| !one_kind(i)).collect::<Vec<_>>()), &|_| true))
         .cmds(&["transition.add", "transition.addAll", "transition.toggle", "transition.alignStart", "transition.alignCenter", "transition.alignEnd", "transition.short", "transition.fit", "transition.trim", "transition.wipe", "transition.replaceAll", "transition.makeDefault", "fade.in", "fade.out"])
         .cmds(&["title.add", "subtitle.add"])
         .sub(sub("menu.titles"), list(&["title.attach", "title.attachUpright", "title.attachHidden", "title.detach", "title.watermark", "title.removeWatermark", "title.palette", "title.fonts", "title.spelling", "title.fromTable", "title.fromClips", "title.dataUpdate", "title.dataRelease", "template.publish", "template.save", "template.update", "template.export", "template.import"]))
@@ -282,7 +297,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .cmds(&["clip.compound", "clip.compoundAnyway", "clip.decompose", "clip.multicam", "clip.align", "clip.renderInPlace", "clip.revertInPlace"])
         .sub(sub("menu.angles"), list(&all("angle.")))
         .sub(sub("menu.numbers"), list(&all("number.")))
-        .cmds(&["multicam.voice", "multicam.follow", "multicam.ownGrade", "multicam.resync", "multicam.flatten", "multicam.splitGaps", "multicam.fromTimeline", "multicam.linkOriginals", "multicam.originals"])
+        .cmds(&["multicam.voice", "multicam.follow", "multicam.ownGrade", "multicam.resync", "multicam.flatten", "multicam.splitGaps", "multicam.fromTimeline", "multicam.linkOriginals", "multicam.originals", "multicam.markReplay", "multicam.replays"])
         .sub(sub("menu.angle_grid"), list(&["multicam.gridAll", "multicam.grid2", "multicam.grid4", "multicam.grid9", "multicam.grid16", "multicam.grid25", "multicam.previousPage", "multicam.nextPage", "multicam.fullScreen"]))
         .sep()
         .cmds(&["take.next", "take.prev", "take.add", "take.finalise"]);
@@ -430,7 +445,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
     let window = m("menu.window")
         .role(MenuRole::Minimize, sub("menu.minimise"))
         .role(MenuRole::Zoom, sub("menu.zoom"))
-        .cmds(&["window.fullscreen", "window.second", "viewer.feed"])
+        .cmds(&["window.fullscreen", "window.second", "viewer.feed", "display.calibrate"])
         .sep()
         .role(MenuRole::BringAllToFront, sub("menu.front"));
     let help = m("menu.help").cmds(&["app.help", "app.manual", "app.guide", "agent.replay", "app.palette", "app.shortcuts"]).sep().cmds(&["app.updates", "app.releasePage", "app.skipRelease"]).sep().cmds(&["app.notices", "app.diagnostics", "app.log"]);
@@ -458,7 +473,7 @@ pub fn app_menu(s: &mut Session, ui: &mut Ui, o: &Response) {
             .cmds(&["project.new", "project.open"])
             .sub(tr("menu.recent").text, rec)
             .sep()
-            .cmds(&["project.save", "project.saveCopy", "project.versions", "project.archive", "project.close"])
+            .cmds(&["project.save", "project.saveCopy", "project.versions", "project.archive", "project.along", "project.close"])
             .sep()
             .cmds(&["app.settings", "app.help", "app.about"])
     });
@@ -572,6 +587,10 @@ pub fn timeline_items(s: &Session, id: pn_base::Id) -> Menu {
     if has.is_empty() {
         return Menu::new();
     }
+    // (an album, on the page that shows it: nothing of film)
+    if s.page == crate::session::Page::Photo {
+        return Menu::new().cmds(&["photo.group", "photo.auto", "photo.export", "photo.print"]);
+    }
     let sub = |k: &'static str, ids: &[&str]| (format!("{}##{k}", tr(k).text), Menu::new().cmds(ids));
     let mut m = Menu::new().cmds(&["timeline.settings", "timeline.save", "timeline.new", "tab.close", "timeline.stack", "timeline.gapless", "timeline.toSource"]).sep();
     for (name, part) in [
@@ -600,6 +619,7 @@ pub fn media_items(ui: &Ui, s: &Session, id: pn_base::Id, rate: Menu, bins: Menu
         .sub(format!("{}##label", ui.cmds.label("object.label")), Menu::new().labels())
         .sub(format!("{}##flags", tr("menu.flags").text), all("flag.").into_iter().fold(Menu::new(), |m, i| m.cmd(i)))
         .sep()
+        .sub(name("menu.place"), placing(list(&["place.insert", "place.overwrite", "place.append", "place.onTop"]), &|i| has.contains(&i)))
         .sub(name("menu.to_timeline"), list(&["timeline.fromMedia", "timeline.byName", "timeline.byTimecode", "media.openObjects"]))
         .cmds(&["media.conform", "media.subclip", "media.subclipLift"].into_iter().filter(|x| has.contains(x)).collect::<Vec<_>>())
         .sub(name("menu.analyse"), list(&["media.scenes", "media.sceneSubclips", "media.sceneTimeline", "media.quality", "media.bestFrames", "media.look", "media.takes", "media.album", "media.pairEyes", "transcript.create", "transcript.speakers", "transcript.save", "transcript.load", "subtitle.ofFile", "media.renewSound", "media.ltc"]))

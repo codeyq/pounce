@@ -67,48 +67,43 @@ impl Kit {
 }
 
 // ------------------------------------------------------------------ what this version does not have
-/// Scripts, hooks and agents of other machines: the settings say on, and they are shut for everybody; what is to stay is there.
+/// Panels and providers: the settings say on, and they are shut for everybody; what is there is there.
 #[test]
 fn what_is_held_back_is_shut() {
     let k = kit("held");
-    assert_eq!(doors::HELD, [Door::Scripts, Door::Hooks, Door::Remote]);
+    assert_eq!(doors::HELD, [Door::Panels, Door::Providers]);
     for d in doors::ALL {
         assert_eq!(k.app.doors.open(d), !doors::HELD.contains(&d), "{d:?}");
     }
     assert!(k.app.doors.now().iter().all(|d| !doors::HELD.contains(&d.0)));
     for who in ["person", "cli", "agent:robot"] {
         for (tool, a) in [
-            ("script", json!({"op": "run", "lang": "javascript", "code": "1"})),
-            ("script", json!({"op": "save", "name": "x", "lang": "javascript", "code": "1"})),
-            ("script", json!({"op": "list"})),
-            ("script", json!({"op": "client", "lang": "python", "path": k.dir.join("p.py")})),
-            ("hook", json!({"op": "list"})),
-            ("hook", json!({"op": "set", "name": "x", "kind": "notify"})),
-            ("hook", json!({"op": "remove", "name": "x"})),
-            ("remote", json!({"op": "state"})),
-            ("remote", json!({"op": "approve", "code": "AAAA-BBBB"})),
-            ("render", json!({"op": "add", "path": k.dir.join("a.wav"), "settings": {"kind": "audio_only", "hooks": ["notify"]}})),
-            ("script", json!({"op": "intent", "name": "run_script", "args": {"name": "x"}})),
+            ("script", json!({"op": "panels"})),
+            ("script", json!({"op": "panel_install", "path": k.dir})),
+            ("script", json!({"op": "panel_remove", "name": "x"})),
+            ("model", json!({"op": "providers"})),
+            ("model", json!({"op": "generate", "kind": "image", "prompt": "x", "cost": "unknown"})),
         ] {
             let e = k.by(who, tool, a.clone()).unwrap_err();
-            assert!(e.contains("not in this version") || e.contains("no intent 'run_script'"), "{who} {tool} {a}: {e}");
+            assert!(e.contains("not in this version"), "{who} {tool} {a}: {e}");
             // and by no wrapper
             let e = k.by(who, "command_run", json!({"id": tool, "args": a})).unwrap_err();
-            assert!(e.contains("not in this version") || e.contains("no intent 'run_script'"), "{who} {tool}: {e}");
+            assert!(e.contains("not in this version"), "{who} {tool}: {e}");
         }
     }
     assert!(std::fs::read_dir(&k.dir).unwrap().next().is_none(), "nothing was written");
     // links, Shortcuts and AppleScript stay
     let l = k.ok("person", "script", json!({"op": "intents"}));
     let names: Vec<&str> = l["intents"].as_array().unwrap().iter().filter_map(|i| i["name"].as_str()).collect();
-    assert!(names.contains(&"render") && names.contains(&"run_macro") && !names.contains(&"run_script"), "{names:?}");
+    assert!(names.contains(&"render") && names.contains(&"run_macro") && names.contains(&"run_script"), "{names:?}");
     k.ok("person", "script", json!({"op": "intent", "name": "add_marker", "args": {"name": "x"}}));
-    assert!(k.app.link("pounce://intent/run_script?name=x").is_err() && k.app.link("pounce://intent/play").is_ok());
+    assert!(k.app.link("pounce://intent/run_script?name=x").is_ok() && k.app.link("pounce://intent/play").is_ok());
 }
-/// What somebody has from before is not run and not deleted.
+/// What somebody has from before is not run and not deleted as long as nobody has switched it on.
 #[test]
 fn what_is_there_from_before_stays() {
     let k = kit("before");
+    k.app.doors.set(&[]);
     let ran = k.dir.join("ran");
     let f = k.dir.join("up.sh");
     {
@@ -134,19 +129,21 @@ fn nobody_reads_of_it() {
     let (t, h) = (k.ok("agent:robot", "schema_get", json!({"kind": "tools"})), k.ok("person", "help", json!({"op": "topics"})));
     let names = |v: &Value, k: &str| v.as_array().unwrap().iter().map(|x| x[k].as_str().unwrap().to_string()).collect::<Vec<_>>();
     let t = [names(&t["tools"], "name"), names(&h["topics"], "id")].concat();
+    // scripts are there, and of panels nothing is told
     for n in ["script", "hook", "remote"] {
-        assert!(!t.contains(&n.to_string()) && !t.contains(&format!("command:{n}")), "{n}");
-        assert!(k.by("agent:robot", "schema_get", json!({"kind": "tool", "id": n})).is_err() && k.by("person", "help", json!({"op": "get", "id": n})).is_err(), "{n}");
+        assert!(t.contains(&n.to_string()), "{n}");
     }
+    let script = k.ok("agent:robot", "schema_get", json!({"kind": "tool", "id": "script"})).to_string();
+    assert!(script.contains("intents") && !script.contains("panel"), "{script}");
     assert!(t.contains(&"macro".to_string()) && t.contains(&"command:macro".to_string()));
-    assert!(!pn_commands::scripts::intents::swift().contains("RunScript") && pn_commands::scripts::intents::swift().contains("RunMacro"));
+    assert!(pn_commands::scripts::intents::swift().contains("RunScript") && pn_commands::scripts::intents::swift().contains("RunMacro"));
 }
-/// OSC comes from programs of this Mac: hosts of the network that somebody has named before send nothing, and nothing is sent to them.
+/// OSC comes from programs of this Mac, until the person names a device of the network. (None is named here: nothing of this test listens to the network.)
 #[test]
 fn osc_is_of_this_mac() {
     let k = kit("osc");
-    assert!(!doors::network() && doors::held_setting("osc_hosts") && doors::held_setting("app.osc.hosts") && !doors::held_setting("osc_port"));
-    k.app.follow_surfaces(0, "192.168.1.66, 192.168.1.67:9001").unwrap();
+    assert!(doors::network() && !doors::held_setting("osc_hosts") && doors::held_setting("panels"));
+    k.app.follow_surfaces(0, "").unwrap();
     assert!(!k.app.control.on_network());
     k.app.doors.set(&[]);
     k.app.follow_surfaces(0, "").unwrap();

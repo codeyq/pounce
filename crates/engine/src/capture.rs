@@ -44,7 +44,7 @@ impl FakeEye {
     pub fn push(&self, pixels: &PixelBuffer, host: u64) {
         let f = self.on.lock().clone();
         if let Some(f) = f {
-            f(Picture { host, pixels: pixels.clone() })
+            f(Picture { host, pixels: pixels.clone(), timecode: None })
         }
     }
     /// Somebody looks.
@@ -83,8 +83,14 @@ pub struct Plan {
     pub format: Option<(u32, u32)>,
     /// Time code of the first frame, in frames; None: the time of day.
     pub timecode: Option<i64>,
+    /// Of a capture card: the first frame of its time code that is recorded and the first that is not any more, and how long the first is waited for. The file has each of them.
+    pub gate: Option<(i64, i64, Duration)>,
+    /// What the tape is called that it comes from.
+    pub reel: String,
     /// The time code is counted as drop frame (29.97, 59.94). The time of day always is where the rate has it: so it keeps to the clock.
     pub drop_frame: bool,
+    /// The film that it is for (`Document::opened`); None: the one that is open.
+    pub opened: Option<u64>,
 }
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -168,12 +174,14 @@ impl Queue {
 enum Eye {
     Real(pn_media::capture::Stream),
     Fake(Arc<FakeEye>),
+    Card(pn_media::card::Listening),
 }
 impl Eye {
     fn ended(&self) -> Option<String> {
         match self {
             Eye::Real(s) => s.ended(),
             Eye::Fake(_) => None,
+            Eye::Card(c) => c.card().ended(),
         }
     }
 }
@@ -231,6 +239,7 @@ impl Capture {
             ensure!(!plan.pictures[..i].contains(x), "{x} is recorded only once")
         }
         let (opened, p) = self.doc.here();
+        ensure!(plan.opened.is_none_or(|o| o == opened), "another film was opened: what is recorded is not for that one");
         if let Some((seq, at)) = plan.at {
             let s = p.seq(seq).context("no such timeline")?;
             ensure!(at >= Time::ZERO, "the place on '{}' is before its beginning", s.name)
@@ -394,14 +403,35 @@ fn roll(plan: &Plan, opened: u64, doc: &Arc<Document>, sound: &Arc<Sound>, sh: &
     }
     let mut onto = onto;
     let mut eyes: Vec<Writing> = vec![];
+    // the moment of the first frame of a gate, and whether its last one is past
+    let gated: Arc<(AtomicU64, AtomicBool)> = Arc::default();
     for (id, wanted) in pictures {
         let q = Arc::new(Queue::default());
         let q2 = q.clone();
+        let (gate, gated2) = (plan.gate, gated.clone());
+        let dur = plan.rate.frame_dur().secs() * 1e9;
         // the system has few buffers of its own and stops while they are held: a picture is copied as it comes
         let on: OnPicture = Arc::new(move |p| {
             if wanted {
+                // of a tape: the frames that were asked for, each at its place, whatever the clocks of the card and of this Mac say
+                let mut host = p.host;
+                if let Some((from, to, _)) = gate {
+                    let Some(t) = p.timecode.filter(|t| *t >= from) else { return };
+                    if t >= to {
+                        return gated2.1.store(true, Release);
+                    }
+                    let first = match gated2.0.load(Acquire) {
+                        0 => {
+                            let f = host.saturating_sub(((t - from) as f64 * dur) as u64).max(1);
+                            gated2.0.store(f, Release);
+                            f
+                        }
+                        f => f,
+                    };
+                    host = first + ((t - from) as f64 * dur).round() as u64
+                }
                 match own(&p.pixels) {
-                    Ok(pixels) => q2.put(Picture { host: p.host, pixels }),
+                    Ok(pixels) => q2.put(Picture { host, pixels, timecode: p.timecode }),
                     Err(e) => {
                         q2.lost.fetch_add(1, AcqRel);
                         logw!("capture", "{e:#}")
@@ -410,6 +440,7 @@ fn roll(plan: &Plan, opened: u64, doc: &Arc<Document>, sound: &Arc<Sound>, sh: &
             }
         });
         let eye = match fakes {
+            _ if id.starts_with(pn_media::card::PREFIX) => Eye::Card(pn_media::card::open(&id, plan.format.map(|(w, h)| (w, h, plan.rate.fps())))?.listen(on)),
             Some(f) => {
                 let e = f.eyes.iter().find(|e| e.seen.id == id).with_context(|| format!("{id} is not there"))?.clone();
                 *e.on.lock() = Some(on);
@@ -422,7 +453,7 @@ fn roll(plan: &Plan, opened: u64, doc: &Arc<Document>, sound: &Arc<Sound>, sh: &
         eyes.push(Writing { id, path, q, thread: None, eye: Some(eye), made: Arc::default() })
     }
     // it begins when all of them are there
-    let end = Instant::now() + Duration::from_secs(8);
+    let end = Instant::now() + plan.gate.map_or(Duration::from_secs(8), |g| g.2);
     let there = |eyes: &[Writing]| eyes.iter().filter(|e| !e.path.as_os_str().is_empty()).all(|e| !e.q.v.lock().is_empty());
     while !there(&eyes) && !sh.stop.load(Acquire) {
         if let Some((id, why)) = eyes.iter().find_map(|e| e.eye.as_ref()?.ended().map(|w| (e.id.clone(), w))) {
@@ -434,7 +465,8 @@ fn roll(plan: &Plan, opened: u64, doc: &Arc<Document>, sound: &Arc<Sound>, sh: &
         }
         std::thread::sleep(Duration::from_millis(5))
     }
-    let t0 = host_time_ns();
+    let t0 = plan.gate.map_or(0, |_| gated.0.load(Acquire));
+    let t0 = if t0 > 0 { t0 } else { host_time_ns() };
     sh.begins.store(t0, Release);
     {
         let mut s = sh.status.lock();
@@ -457,7 +489,7 @@ fn roll(plan: &Plan, opened: u64, doc: &Arc<Document>, sound: &Arc<Sound>, sh: &
         e.thread = Some((t, out))
     }
     let mut gone = vec![];
-    while !sh.stop.load(Acquire) {
+    while !sh.stop.load(Acquire) && !gated.1.load(Acquire) {
         std::thread::sleep(Duration::from_millis(5));
         for e in &eyes {
             if let Some(why) = e.eye.as_ref().and_then(Eye::ended) {
@@ -478,7 +510,11 @@ fn roll(plan: &Plan, opened: u64, doc: &Arc<Document>, sound: &Arc<Sound>, sh: &
             sh.stop.store(true, Release)
         }
     }
-    let t1 = host_time_ns();
+    let t1 = match plan.gate {
+        // (half a frame before the first that is not wanted)
+        Some((from, to, _)) if gated.1.load(Acquire) => t0 + (((to - from) as f64 - 0.5) * plan.rate.frame_dur().secs() * 1e9) as u64,
+        _ => host_time_ns(),
+    };
     sh.ends.store(t1, Release);
     sh.status.lock().phase = Phase::Finishing;
     tell();
@@ -715,6 +751,9 @@ fn keep(plan: &Plan, opened: u64, doc: &Arc<Document>, sh: &Shared, (t0, t1): (u
                 item.info.meta.insert(k.into(), v);
             }
             item.bin = bin;
+            if !plan.reel.is_empty() {
+                item.info.reel = plan.reel.clone()
+            }
             let path = item.path.clone();
             let media = p.add_media(item);
             let mut m = Made { source: id.clone(), path, media, clip: 0, begins: *begins, seconds: dur.secs() };
@@ -816,6 +855,8 @@ pub fn sources(c: &Capture) -> BTreeMap<&'static str, Vec<Seen>> {
             }
         }
     }
+    // (inputs of capture cards that the person has looked for)
+    cameras.extend(pn_media::card::known().iter().map(|i| i.seen()));
     m.insert("screens", screens);
     m.insert("windows", windows);
     m.insert("cameras", cameras);

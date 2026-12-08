@@ -334,6 +334,7 @@ const NAMES: &[&str] = &[
     "Xiaohongshu",
     "Xor",
     "YouTube",
+    "iCloud",
     "iTunes",
     "fps",
     "oct",

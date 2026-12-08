@@ -3,6 +3,7 @@
 use crate::objects::*;
 use crate::params::Table;
 use pn_base::Id;
+use pn_commands::tools::objects as own;
 use pn_model::params::ParamSet;
 use pn_model::*;
 use std::collections::BTreeMap;
@@ -55,12 +56,30 @@ pub fn head(q: Option<&Sequence>, o: &Obj, t: Table) -> String {
         (o, _) => object(q, o),
     }
 }
+/// A parameter, and the one of its numbers that is meant ("softness[2]": the upper side).
+pub fn part_of(id: &str) -> (&str, Option<usize>) {
+    match id.strip_suffix(']').and_then(|x| x.rsplit_once('[')) {
+        Some((id, k)) => (id, k.parse().ok().filter(|k| *k < 4)),
+        None => (id, None),
+    }
+}
+/// A mask that is turned round: what is outside of it changes.
+pub const INVERT: &str = "invert";
+impl Change {
+    pub fn inverts(&self) -> bool {
+        self.table == Table::Own && matches!((&self.obj, &self.what), (Obj::Window(..), What::Value(id)) if id == INVERT)
+    }
+}
 /// A change and the rest of them are told: this many are looked for.
 const MANY: usize = 400;
 struct List(Vec<Change>);
 impl List {
     fn put(&mut self, obj: Obj, what: What, sound: bool) {
         self.0.push(Change { obj, table: Table::Main, what, sound })
+    }
+    /// Something that the object itself has: its speed, its length.
+    fn own(&mut self, obj: &Obj, id: &str, sound: bool) {
+        self.0.push(Change { obj: obj.clone(), table: Table::Own, what: What::Value(id.into()), sound })
     }
     fn values(&mut self, obj: &Obj, table: Table, a: &ParamSet, b: &ParamSet, sound: bool) {
         if a == b {
@@ -144,9 +163,13 @@ impl List {
                 match w.windows.iter().find(|y| y.id == k.id) {
                     None => self.put(Obj::Window(owner, x.id, k.id), What::Added, false),
                     Some(y) if y != k => {
-                        self.values(&Obj::Window(owner, x.id, k.id), Table::Main, &y.params, &k.params, false);
-                        if y.params == k.params {
-                            self.put(Obj::Window(owner, x.id, k.id), What::Other, false)
+                        let (o, n) = (Obj::Window(owner, x.id, k.id), self.0.len());
+                        self.values(&o, Table::Main, &y.params, &k.params, false);
+                        if y.invert != k.invert {
+                            self.own(&o, INVERT, false)
+                        }
+                        if self.0.len() == n {
+                            self.put(o, What::Other, false)
                         }
                     }
                     _ => {}
@@ -180,8 +203,14 @@ impl List {
                 (None, Some(_)) => self.put(t, What::Added, sound),
                 (Some(_), None) => self.put(t, What::Removed, sound),
                 (Some(x), Some(y)) if x != y => {
+                    let n = self.0.len();
+                    for (id, other) in [("type", x.kind != y.kind), ("duration", x.dur != y.dur), ("align", x.align != y.align)] {
+                        if other {
+                            self.own(&t, id, sound)
+                        }
+                    }
                     self.values(&t, Table::Main, &x.params, &y.params, sound);
-                    if x.params == y.params {
+                    if self.0.len() == n {
                         self.put(t, What::Other, sound)
                     }
                 }
@@ -191,11 +220,10 @@ impl List {
         if ta != tb || (a.start, a.dur, a.src_in) != (b.start, b.dur, b.src_in) {
             self.put(o.clone(), What::Moved, sound)
         }
-        if a.speed != b.speed || a.reverse != b.reverse || a.freeze != b.freeze {
-            self.0.push(Change { obj: o.clone(), table: Table::Own, what: What::Value("speed".into()), sound })
-        }
-        if a.name != b.name {
-            self.0.push(Change { obj: o.clone(), table: Table::Own, what: What::Value("name".into()), sound })
+        for (id, other) in [("speed", a.speed != b.speed), ("reverse", a.reverse != b.reverse), ("freeze", a.freeze != b.freeze), ("fade_in", a.fade_in != b.fade_in), ("fade_out", a.fade_out != b.fade_out), ("name", a.name != b.name)] {
+            if other {
+                self.own(&o, id, sound)
+            }
         }
         let bare = |c: &Clip| Clip { by_ai: Default::default(), ..c.clone() };
         if self.0.len() == n && bare(a) != bare(b) {
@@ -221,6 +249,9 @@ impl List {
                 None => self.put(Obj::Track(t.id), What::Added, sound),
                 Some(x) => {
                     self.values(&Obj::Track(t.id), Table::Main, &x.audio, &t.audio, true);
+                    if t.kind == TrackKind::Subtitle {
+                        self.values(&Obj::Track(t.id), Table::Main, &x.style, &t.style, false)
+                    }
                     self.effects(0, &x.afx, &t.afx, true);
                     if (&x.name, x.muted, x.solo, x.locked, x.label, &x.feed, x.target, x.sync_lock) != (&t.name, t.muted, t.solo, t.locked, t.label, &t.feed, t.target, t.sync_lock) {
                         self.put(Obj::Track(t.id), What::Other, sound)
@@ -252,6 +283,7 @@ impl List {
             match a.markers.iter().find(|x| x.id == m.id) {
                 None => self.put(Obj::Marker(m.id), What::Added, false),
                 Some(x) if x.t != m.t => self.put(Obj::Marker(m.id), What::Moved, false),
+                Some(x) if x.name != m.name && Marker { name: m.name.clone(), ..x.clone() } == *m => self.own(&Obj::Marker(m.id), "name", false),
                 Some(x) if x != m => self.put(Obj::Marker(m.id), What::Other, false),
                 _ => {}
             }
@@ -273,7 +305,12 @@ impl List {
         }
         self.values(&Obj::Timeline(b.id), Table::Sizing, &a.sizing, &b.sizing, false);
         self.grade(b.id, a.grade.as_ref(), b.grade.as_ref());
-        if (a.mark_in, a.mark_out) != (b.mark_in, b.mark_out) || (&a.name, a.rate, a.width, a.height) != (&b.name, b.rate, b.width, b.height) {
+        for (id, other) in [("size", (a.width, a.height) != (b.width, b.height)), ("scaling", a.scaling != b.scaling)] {
+            if other {
+                self.own(&Obj::Timeline(b.id), id, false)
+            }
+        }
+        if (a.mark_in, a.mark_out) != (b.mark_in, b.mark_out) || (&a.name, a.rate) != (&b.name, b.rate) {
             self.put(Obj::Timeline(b.id), What::Other, false)
         }
     }
@@ -322,18 +359,42 @@ pub fn between(a: &Project, b: &Project) -> Vec<Change> {
     if a.color != b.color || (&a.name, a.default_rate, a.default_w, a.default_h) != (&b.name, b.default_rate, b.default_w, b.default_h) {
         l.put(Obj::Project, What::Other, false)
     }
+    // (what comes by itself with something else that is done to a photo)
+    if b.active().is_some_and(|q| q.album) {
+        let itself = |c: &Change| matches!(&c.what, What::Value(id) if WITH_PHOTOS.contains(&id.as_str()));
+        if l.0.iter().any(|c| !itself(c)) {
+            l.0.retain(|c| !itself(c))
+        }
+    }
     l.0
 }
+/// Values that are set by themselves where others of a photo are (`pn_model::edit`, `photo op=edit`).
+const WITH_PHOTOS: [&str; 5] = ["keep_ends", "keep_hue", "slice_even", "spare_skin", "crop_stays"];
 /// The value of a parameter in a state, at a moment of the timeline.
 pub fn value(p: &Project, c: &Change, t: pn_base::Time) -> Option<[f32; 4]> {
     let What::Value(id) = &c.what else { return None };
+    // (one number of several)
+    if let (id, Some(k)) = part_of(id) {
+        return value(p, &Change { what: What::Value(id.into()), ..c.clone() }, t).map(|v| [v[k], 0.0, 0.0, 0.0]);
+    }
     let q = p.active()?;
     let r = match c.table {
         Table::Content => crate::params::lookup_content(q.clip(if let Obj::Clip(i) = c.obj { i } else { return None })?, t)?,
         Table::Sizing => crate::params::ParamRef { schema: schemas::output_sizing(), set: &q.sizing, t },
         Table::Main | Table::Audio => crate::params::lookup(q, &c.obj, t, c.table == Table::Audio)?,
+        Table::Own => {
+            let of = crate::params::target_of(&c.obj)?;
+            let d = own::table(&of)?.defs.iter().find(|d| d.id == id)?;
+            let v = own::get(p, Some(q), &of, id).filter(|_| d.ty != pn_model::params::ParamType::Str)?;
+            return pn_model::params::parse_value(d, &v).ok();
+        }
         _ => return None,
     };
     let i = r.schema.find(id)?;
-    Some(r.set.get(r.schema, i, r.t))
+    // (what captions do not have themselves lies under them)
+    if let Some(u) = crate::params::under(q, &c.obj, c.table).filter(|u| r.set.is_default(id) && u.find(id).is_some()) {
+        return (r.schema.defs[i].ty != pn_model::params::ParamType::Str).then(|| u.get(r.schema, i, r.t));
+    }
+    // (words are no number)
+    (r.schema.defs[i].ty != pn_model::params::ParamType::Str).then(|| r.set.get(r.schema, i, r.t))
 }

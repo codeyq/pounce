@@ -110,7 +110,7 @@ impl View {
             let r = app.for_project(&here, || app.call(&Ctx { actor: "person", ..Ctx::none() }, "assistants", json!({"op": "test", "id": id})));
             let said = match r {
                 Ok(o) => Ok(trf("assist.answers", &[("version", o.json["version"].as_str().unwrap_or("")), ("n", &o.json["tools"].as_u64().unwrap_or(0).to_string())])),
-                Err(e) => Err(crate::said::error(&format!("{e:#}")).unwrap_or_else(|| format!("{e:#}"))),
+                Err(e) => Err(crate::said::told(&format!("{e:#}"))),
             };
             shared.lock().tried = Some((id, Some(said)));
             wake.wake()

@@ -3,6 +3,7 @@ mod reach;
 use pn_ui::prelude::*;
 use pn_ui::theme::{Theme, ThemeOpts};
 use pn_views::{Obj, PAGES, Page};
+use reach::stops;
 use reach::Rig;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -41,8 +42,8 @@ fn every_pair_that_is_drawn_has_its_contrast() {
     for theme in ["dark", "light"] {
         let mut r = Rig::new(Lang::En);
         themed(&mut r, theme);
-        for page in PAGES {
-            r.page(page);
+        for (page, album) in stops::stops() {
+            r.stop(page, album);
             for clip in [false, true] {
                 r.none();
                 let o = if clip { Obj::Clip(r.clip(0)) } else { Obj::App };
@@ -52,7 +53,7 @@ fn every_pair_that_is_drawn_has_its_contrast() {
                     r.h.ui.persist.set_bool(&format!("section/{k}"), true);
                 }
                 r.settle();
-                f.look(&mut r, theme, page.id());
+                f.look(&mut r, theme, stops::name(page, album));
             }
             // the pointer rests on some of everything that can be pressed
             let all: Vec<(String, pn_base::Vec2)> = r.h.tree().nodes.iter().filter(|n| matches!(n.role, Role::Button | Role::Toggle | Role::Tab | Role::Row | Role::TreeItem | Role::Dropdown | Role::GridItem) && !n.visible.is_empty()).map(|n| (n.path.clone(), n.visible.center())).collect();

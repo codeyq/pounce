@@ -88,7 +88,8 @@ fn peaks() {
             let pic = picture(flat, textured);
             let plain = drawn(space, &pic, None);
             let base = peak(space, &plain);
-            for s in schemas::VIDEO_FX {
+            // (style transfer asks for a model that a person brings)
+            for s in schemas::VIDEO_FX.iter().filter(|s| s.id != "style_transfer") {
                 let shown = drawn(space, &pic, Some(effect(s.id, json!({}))));
                 let a = peak(space, &shown);
                 let r = a / base.max(1e-6);

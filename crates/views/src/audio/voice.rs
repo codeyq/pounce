@@ -24,9 +24,6 @@ pub const STRINGS: &[Entry] = &[
     ("voice.preroll", "Pre-roll", "预卷"),
     ("voice.seconds", "{n} s", "{n} 秒"),
     ("voice.monitor", "Hear the input", "监听输入"),
-    ("voice.allow", "Allow the microphone", "允许使用麦克风"),
-    ("voice.denied", "macOS refuses the microphone: System Settings › Privacy & Security", "macOS 拒绝使用麦克风：系统设置 › 隐私与安全性"),
-    ("voice.ask", "Nobody has allowed the microphone yet", "尚未允许使用麦克风"),
     ("voice.not_app", "Only the application can record", "只有应用程序可以录音"),
     ("voice.script", "Prompter text", "提词文本"),
     ("voice.script_hint", "One line each; [00:00:05:00] in front gives its time", "每行一句；行首 [00:00:05:00] 为出现时间"),
@@ -80,16 +77,14 @@ const PREROLLS: [f64; 4] = [0.0, 2.0, 3.0, 5.0];
 pub fn busy(s: &Session) -> bool {
     s.app.engine.voice.busy()
 }
-/// Why recording is not possible now.
+/// Why recording is not possible now. (What macOS has not allowed is asked for when something is recorded: `permit`.)
 pub fn problem(s: &Session) -> Option<&'static str> {
     if s.audio.voice.armed.is_empty() {
         return Some(tr("voice.arm_first").text);
     }
     match s.audio.voice.seen.lock().permission {
-        None | Some(Permission::Granted) => None,
-        Some(Permission::Denied) => Some(tr("voice.denied").text),
-        Some(Permission::Undetermined) => Some(tr("voice.ask").text),
         Some(Permission::NotTheApp) => Some(tr("voice.not_app").text),
+        _ => None,
     }
 }
 /// A track of the open timeline is one that records.
@@ -155,10 +150,6 @@ pub fn toggle(s: &mut Session, ui: &mut Ui) {
         return;
     }
     if !crate::agent::reach(s, ui, crate::agent::Class::Record, "record") {
-        return;
-    }
-    if s.audio.voice.seen.lock().permission == Some(Permission::Undetermined) {
-        s.run(ui, "audio_record", json!({"op": "allow"}));
         return;
     }
     if s.audio.voice.armed.is_empty() {
@@ -256,10 +247,7 @@ pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {
     let r = row(ui, tr("voice.loop").text);
     let marked = q.mark_in.is_some() && q.mark_out.is_some();
     Toggle::new(Caption::keyed("loop", tr("voice.loop").text)).bare().unavailable((!marked).then(|| tr("voice.loop_marks").text)).at(rect(r.x, r.y, 40.0, r.h)).show(ui, &mut v.looped);
-    let (why, ask) = {
-        let x = v.seen.lock();
-        (x.room, x.permission == Some(Permission::Undetermined))
-    };
+    let why = v.seen.lock().room;
     let r = row(ui, tr("voice.monitor").text);
     Toggle::new(Caption::keyed("monitor", tr("voice.monitor").text)).bare().unavailable(why).at(rect(r.x, r.y, 40.0, r.h)).show(ui, &mut v.monitor);
     if why.is_some() {
@@ -276,12 +264,7 @@ pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {
     let hint = problem(s);
     let label = tr(if running { "voice.stop" } else { "voice.start" }).text;
     let mut go = false;
-    if ask && !running {
-        go |= Button::new(tr("voice.allow").text).at(rect(rec.x, rec.y, 160.0, rec.h)).show(ui).clicked;
-        r.cut_l(70.0);
-    } else {
-        go |= Button::new(label).icon("record").unavailable(hint.filter(|_| !running)).at(rec).show(ui).clicked;
-    }
+    go |= Button::new(label).icon("record").unavailable(hint.filter(|_| !running)).at(rec).show(ui).clicked;
     let mut drop_it = false;
     if running {
         let b = r.cut_l(70.0);

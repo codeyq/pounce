@@ -104,6 +104,11 @@ fn two_clicks_from_any_page() {
     for (n, page) in PAGES.into_iter().enumerate() {
         r.sh.s.page = page;
         r.settle();
+        // (there it is of photos: photo_keys.rs)
+        if page == Page::Photo {
+            assert_eq!(r.h.ui.cmds.reason("job.quick"), Some("No photos yet"));
+            continue;
+        }
         assert_eq!(r.h.ui.cmds.reason("job.quick"), None, "{page:?}");
         if n % 2 == 0 {
             r.run("key cmd+e");

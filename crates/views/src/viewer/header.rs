@@ -279,7 +279,8 @@ pub fn title(s: &Session, axis: Axis) -> String {
                 let size = if m.info.video.is_empty() { String::new() } else { format!("  {:.0}×{:.0}", w * fw as f32, h * fh as f32) };
                 return format!("{}{size}", m.name);
             }
-            let q = s.seq().map(|q| q.name.clone()).unwrap_or_default();
+            // (a page that has nothing open yet)
+            let q = s.seq().map_or_else(|| tr("panel.viewer").to_string(), |q| q.name.clone());
             match crate::viewer::output_job(s) {
                 Some(j) => format!("{q}  {}", s.name(&Obj::Job(j.id))),
                 None => q,
@@ -317,7 +318,8 @@ fn badges(s: &Session, info: &Info) -> Vec<Badge> {
     add(g.compare, "compare", format!("{}{how}", tr("viewer.compare_on").text), w.wipe.icon(), false, Act::Compare);
     let tiles = w.tiles != Tiles::Off && !g.compare;
     add(tiles, "tiles", if w.tiles == Tiles::Lightbox { name(if s.seq().is_some_and(|q| q.album) { "tiles.grid" } else { "tiles.lightbox" }) } else if s.seq().is_some_and(|q| q.album) { name("tiles.on") } else { format!("{} · {}", tr("tiles.on").text, tr(super::tiles::WITH[w.with as usize]).text) }, "grid_view", false, Act::Tiles);
-    add(g.bypass, "bypass", name("viewer.bypassed"), "bypass", true, Act::Run("viewer.bypass"));
+    let film = s.page != crate::session::Page::Photo;
+    add(g.bypass, "bypass", name(if film { "viewer.bypassed" } else { "here.hidden_badge" }), "bypass", true, Act::Run("viewer.bypass"));
     let without = s.playback().view();
     let named = |id: &str| crate::registry::CMDS.iter().find(|d| d.id == id).map_or(String::new(), |d| d.name().to_string());
     add(without.no_grades, "noGrades", named("viewer.bypassGrades"), "bypass", true, Act::Run("viewer.bypassGrades"));
@@ -331,7 +333,7 @@ fn badges(s: &Session, info: &Info) -> Vec<Badge> {
     add(without.eye == 4 && eyes, "topBottom", named("viewer.topBottom"), "eye", true, Act::Run("viewer.topBottom"));
     add(without.eye == 5 && eyes, "anaglyph", named("viewer.anaglyph"), "eye", true, Act::Run("viewer.anaglyph"));
     add(without.whole.is_some() && !s.seq().is_some_and(|q| q.album), "pan", named("pan.rects"), "transform", false, Act::Run("pan.rects"));
-    add(g.key, "key", name("viewer.key_on"), "matte", false, Act::Run("viewer.key"));
+    add(g.key, "key", name(if film { "viewer.key_on" } else { "part.new" }), "matte", false, Act::Run("viewer.key"));
     let out = crate::viewer::shown_node(s).filter(|_| w.node && !g.key);
     let of = out.map_or(String::new(), |(o, n)| trf("viewer.node_on", &[("name", &crate::desk::header::node_label(s, o, n))]));
     add(out.is_some(), "node", of, "node_serial", true, Act::Run("viewer.node"));
@@ -344,7 +346,7 @@ fn badges(s: &Session, info: &Info) -> Vec<Badge> {
     add(o.gamut, "gamut", name("viewer.gamut"), "gamut", false, Act::Run("viewer.gamut"));
     let proof = crate::photo_proof::shown(s);
     add(proof, "proof", if proof { format!("{} · {}", tr("proof.name").text, crate::photo_proof::name(s)) } else { String::new() }, "color_pipeline", true, Act::Proof);
-    add(o.limits, "limits", name("viewer.limits"), "warning", false, Act::Run("viewer.limits"));
+    add(o.limits, "limits", name(if film { "viewer.limits" } else { "here.clipping" }), "warning", false, Act::Run("viewer.limits"));
     add(o.safe_on(s.viewer_axis()), "safe", name("viewer.safe"), "safe_area", false, Act::Run("viewer.safe"));
     add(o.guides_on(s.viewer_axis()), "guides", name("viewer.guides"), "guides", false, Act::Run("viewer.guides"));
     add(o.data, "data", name("viewer.data"), "metadata", false, Act::Run("viewer.data"));

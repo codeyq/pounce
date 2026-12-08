@@ -105,8 +105,9 @@ impl Rig {
             if n.visible.h > n.rect.h - 1.0 {
                 break;
             }
-            let dy = if n.rect.y > 700.0 { -120.0 } else { 120.0 };
-            let scroll = self.h.tree().nodes.iter().find(|x| x.path.ends_with("inspector/body/scroll")).map(|x| x.path.clone()).unwrap_or_else(|| "edit/inspector/body/scroll".into());
+            let (scroll, seen) = self.h.tree().nodes.iter().find(|x| x.path.ends_with("inspector/body/scroll")).map(|x| (x.path.clone(), x.visible)).unwrap_or_else(|| panic!("nothing scrolls: {}", self.h.dump()));
+            // (towards the middle of what is seen, wherever the inspector lies)
+            let dy = (seen.cy() - n.rect.cy()).clamp(-120.0, 120.0).round();
             let Rig { sh, h, .. } = self;
             h.run(&format!("scroll {scroll} 0 {dy}"), &mut |ui: &mut Ui| sh.ui(ui)).unwrap();
         }

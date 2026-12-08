@@ -664,7 +664,7 @@ fn one_word_for_held() {
 #[test]
 fn subtitles_to_burn_in_by_hand() {
     use pn_ui::prelude::Role;
-    let mut r = Rig::new(2, 1728.0, 3000.0, Page::Deliver);
+    let mut r = Rig::new(2, 1728.0, 3600.0, Page::Deliver);
     for (n, l) in [("", "zh-Hans"), ("Notes", "en")] {
         call(&r.sh.s.app, "track", json!({"op": "add", "kind": "subtitle", "name": n}));
         let last = pn_commands_label(&r);

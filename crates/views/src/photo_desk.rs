@@ -3,7 +3,7 @@ use crate::layout::{Dock, PanelId};
 use crate::params::Params;
 use crate::session::{Page, Session};
 use pn_model::schemas;
-use pn_ui::i18n::{Entry, tr};
+use pn_ui::i18n::{Entry, tr, trf};
 use pn_ui::prelude::*;
 
 pub const STRINGS: &[Entry] = &[
@@ -11,7 +11,10 @@ pub const STRINGS: &[Entry] = &[
     ("photo.colour", "Colour", "颜色"),
     ("photo.detail", "Detail", "细节"),
     ("photo.none", "Choose a photo to develop it", "选择一张照片开始调整"),
-    ("photo.no_album", "These photos are in no album yet", "这些照片还不在相册里"),
+    ("photo.drop", "Drop photos here, or import them", "把照片拖到这里，或者导入"),
+    ("photo.choose_album", "Choose an album", "选择一个相册"),
+    ("photo.no_album", "No album", "没有相册"),
+    ("photo.of_group", "Group {v}", "分组 {v}"),
     ("photo.frame", "Frame", "构图"),
     ("photo.repair", "Repair", "修复"),
     ("photo.info", "Info", "信息"),
@@ -50,14 +53,31 @@ pub fn turn(s: &mut Session, ui: &mut Ui) {
     let right = |id: pn_base::Id| s.f.p.seq(id).is_some_and(|q| q.album == photo);
     let was = s.aside.clone().filter(|a| right(a.seq));
     // the one that was open there, else the one that was made last
-    let to = was.as_ref().map(|a| a.seq).or_else(|| s.f.p.sequences.values().filter(|q| q.album == photo && !q.multicam).map(|q| q.id).max());
-    // without a film the pages of film show none, and no album
-    let Some(to) = to.or_else(|| (!photo && open != 0).then_some(0)).filter(|t| *t != open) else { return };
+    let active = Some(s.f.p.active_sequence).filter(|i| right(*i));
+    let to = was.as_ref().map(|a| a.seq).or(active).or_else(|| s.f.p.sequences.values().filter(|q| q.album == photo && !q.multicam).map(|q| q.id).max());
+    // without a film the pages of film show none, and no album; without an album the Photo page shows no film
+    let Some(to) = to.or_else(|| (!photo && open != 0).then_some(0)).filter(|t| *t != open) else {
+        if photo {
+            s.leave_film()
+        }
+        return;
+    };
     let now = s.put_aside();
     match s.take_up(to, was) {
         Ok(()) => s.aside = now,
         Err(e) => ui.set_hint(&e.to_string()),
     }
+}
+/// No album is open: the viewer says how photos come.
+pub fn nothing(ui: &mut Ui, s: &Session, area: Rect) {
+    let p = &s.f.p;
+    let stills = p.media.values().filter(|m| m.info.is_still()).count();
+    let text = match () {
+        _ if p.sequences.values().any(|q| q.album) => tr("photo.choose_album").to_string(),
+        _ if stills > 0 => trf("photo.loose", &[("n", &stills.to_string())]),
+        _ => tr("here.none").to_string(),
+    };
+    EmptyState { icon: "gallery", text: &text, hint: tr("photo.drop").text, cmds: &["media.import", "photo.fromLightroom"] }.show(ui, area)
 }
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Tab {
@@ -71,6 +91,7 @@ enum Tab {
 /// In their order; a tab that has nothing yet is not shown.
 const TABS: [(Tab, &str, bool); 6] = [(Tab::Light, "photo.light", true), (Tab::Colour, "photo.colour", true), (Tab::Detail, "photo.detail", true), (Tab::Frame, "photo.frame", true), (Tab::Repair, "photo.repair", true), (Tab::Info, "photo.info", true)];
 pub fn ui(ui: &mut Ui, s: &mut Session, scopes: &mut crate::scopes::Scopes, area: Rect) {
+    let first = ui.param_count();
     Panel::new("inspector", tr("panel.inspector")).show(ui, area, |ui| {
         let mut r = ui.avail();
         // the photo in the viewer is always chosen (4.9a): also in an album that was just opened, before anybody pressed one
@@ -78,10 +99,13 @@ pub fn ui(ui: &mut Ui, s: &mut Session, scopes: &mut crate::scopes::Scopes, area
             s.sel.replace(crate::objects::Obj::Clip(c.id));
             ui.repaint()
         }
+        crate::photo_tether::ui(ui, s, &mut r);
         let photo = s.target_clip().filter(|_| s.seq().is_some_and(|q| q.album));
         let Some(c) = photo else {
-            let (text, cmds): (_, &[&str]) = if s.seq().is_some_and(|q| q.album) { ("photo.none", &[]) } else { ("photo.no_album", &["media.album", "photo.fromLightroom"]) };
-            EmptyState { icon: "gallery", text: tr(text).text, hint: "", cmds }.show(ui, r);
+            // (where there are no photos the viewer says how they come)
+            if s.seq().is_some_and(|q| q.video.iter().any(|t| !t.clips.is_empty())) {
+                EmptyState { icon: "gallery", text: tr("photo.none").text, hint: "", cmds: &[] }.show(ui, r)
+            }
             return;
         };
         crate::photo_scope::ui(ui, s, &c, scopes, &mut r);
@@ -91,10 +115,15 @@ pub fn ui(ui: &mut Ui, s: &mut Session, scopes: &mut crate::scopes::Scopes, area
         if tab != Tab::Frame && crate::photo_crop::editing(s).is_some() {
             s.sub.clear()
         }
+        // (a repair is seen, and can be meant, only while its tab is open)
+        if tab != Tab::Repair && s.sub.iter().any(|o| matches!(o, crate::objects::Obj::Spot(..))) {
+            s.sub.clear()
+        }
         if tab != Tab::Frame && s.pick.aim == Some(crate::desk::pick::Aim::Guide) {
             s.pick.aim = None
         }
         let grid = columns(ui);
+        *ui.state::<Theirs>(theirs_id()) = Theirs(theirs(s, &c));
         ui.rows_in(grid, |ui| match tab {
             Tab::Light => crate::photo_light::ui(ui, s, &c, r),
             Tab::Colour => crate::photo_colour::ui(ui, s, &c, r),
@@ -104,6 +133,76 @@ pub fn ui(ui: &mut Ui, s: &mut Session, scopes: &mut crate::scopes::Scopes, area
             Tab::Info => crate::photo_info::ui(ui, s, &c, r),
         })
     });
+    tries(ui, s);
+    // (Tab walks through what is there)
+    let rows = ui.param_order().split_off(first);
+    *ui.state::<Vec<String>>(crate::inspector::rows_id()) = rows;
+}
+/// What the group of a photo does to the rows of "This photo", by their keys, as it is said beside them: the photo shows it, though its own sliders are at nothing.
+#[derive(Default)]
+struct Theirs(Vec<(String, String)>);
+fn theirs_id() -> Id {
+    Id::new("photo.theirs")
+}
+fn theirs(s: &Session, c: &pn_model::Clip) -> Vec<(String, String)> {
+    use pn_commands::tools::{photo_effects as fx, photo_parts::is_mask};
+    let Some((k, n)) = s.target_node().filter(|t| crate::photo_parts::by_itself(s, t.0)) else { return vec![] };
+    // (a part of the group is a chip of its own; photos of several groups have nothing in common)
+    if s.node(k, n).is_some_and(is_mask) || s.target_clips().iter().any(|x| x.group != c.group) {
+        return vec![];
+    }
+    let Some(g) = s.f.p.groups.iter().find(|g| g.id == c.group) else { return vec![] };
+    let say = |v: f32, decimals: u8, signed: bool| NumFmt { decimals, unit: "", signed }.number(v);
+    let mut out = vec![];
+    let node = crate::photo_parts::whole(s, c, g.id);
+    let keep = |d: &pn_model::ParamDef| crate::photo_light::LIGHT.contains(&d.id) || crate::photo_detail::NOISE.contains(&d.id) || matches!(d.id, "temp" | "tint" | "saturation" | "color_boost");
+    if let Some(p) = Params::of(s, &[crate::objects::Obj::Node(g.id, node)], false, keep).filter(|_| node != 0) {
+        for (i, id) in schemas::node().defs.iter().filter(|d| keep(d)).filter_map(|d| Some((p.index(d.id)?, d.id))) {
+            let (d, v) = (p.desc(i), p.value(i).v[0]);
+            if v != d.def[0] {
+                out.push((id.to_string(), say(v, decimals(&d), d.smin < 0.0)))
+            }
+        }
+    }
+    if let Some(n) = s.node(g.id, node) {
+        out.extend(crate::photo_colour::mixed(n).into_iter().filter(|x| x.1 != 0.0).map(|(k, v)| (k, say(v, 0, true))))
+    }
+    for k in ["sharpening", "texture", "clarity", "dehaze", "vignette", "grain", "purple_fringe", "green_fringe"] {
+        let v = fx::value(&g.fx, k);
+        if v != fx::usual(k) && v != 0.0 {
+            out.push((k.to_string(), say(v, 0, fx::range(k).0 < 0.0)))
+        }
+    }
+    if fx::value(&g.fx, "black_and_white") > 0.0 {
+        out.push(("black_and_white".into(), tr("photo.on").to_string()))
+    }
+    out
+}
+/// It stands between the name of the row and its slider, small and dim: in words, by the mark of groups, or the number alone, as there is room for it.
+pub(crate) fn of_group(ui: &mut Ui, r: Rect, name: &str, key: &str) {
+    let Some(v) = ui.state::<Theirs>(theirs_id()).0.iter().find(|x| x.0 == key).map(|x| x.1.clone()) else { return };
+    let (t, said) = (ui.theme, trf("photo.of_group", &[("v", &v)]));
+    let (names, n) = (ui.row_columns(r).0, ui.draw.text.width(&v, N10).ceil());
+    let from = names.x + ui.draw.text.width(name, T11).ceil() + 4.0;
+    let mut room = rect(from, r.y, (names.r() + 4.0 - from).max(0.0), r.h);
+    // (a long name leaves none: then before its own number)
+    if room.w < n {
+        room = rect(r.r() - dim::PAD - UNIT - DIGITS - 6.0, r.y, n, r.h)
+    }
+    let at = room;
+    if ui.draw.text.width(&said, T10).ceil() <= room.w {
+        ui.draw.text_in(room, &said, T10, t.text_3, Align::Right);
+    } else {
+        ui.draw.text_in(room.cut_r(n), &v, N10, t.text_3, Align::Right);
+        if room.w >= 12.0 {
+            ui.draw.icon(room.cut_r(12.0), "group", 10.0, t.text_3)
+        }
+    }
+    ui.node(Id::NONE, (key, "group"), at, Role::Text, &said, |_| {});
+}
+/// As many decimals as a photo shows: stops two, what goes to 100 none.
+fn decimals(d: &ParamDesc) -> u8 {
+    if d.smax - d.smin > 20.0 { 0 } else { 2 }
 }
 /// The columns of every row of the page: those of the tabs and those of a mask.
 pub(crate) fn columns(ui: &mut Ui) -> RowGrid {
@@ -118,7 +217,8 @@ pub(crate) fn names_end(ui: &mut Ui) -> f32 {
     let nodes = schemas::node().defs.iter().filter(|d| crate::photo_light::LIGHT.contains(&d.id) || crate::photo_detail::NOISE.contains(&d.id) || matches!(d.id, "color_boost" | "saturation" | "tint"));
     let names = nodes.map(|d| crate::params::param_name(d)).chain(ROW_NAMES.iter().map(|k| tr(k).text));
     let w = names.map(|n| ui.draw.text.width(n, T11).ceil()).fold(0.0, f32::max);
-    (w + 8.0).clamp(56.0, 120.0)
+    // (beside a short name there is room for what its group does)
+    (w + 8.0).clamp(80.0, 120.0)
 }
 /// Rows with the longest names that are no parameter of a node.
 const ROW_NAMES: [&str; 12] = [
@@ -295,20 +395,21 @@ pub(crate) fn said(ui: &mut Ui, key: &str, a: ParamAct, has: &Has, def: serde_js
 pub(crate) fn row(ui: &mut Ui, p: &mut Params, id: &str) {
     let Some(i) = p.index(id) else { return };
     // (a factor about 1 is shown as everywhere: how much more or less of it there is, G-52a)
+    let r = ui.alloc_fill(dim::ROW);
     let acts = {
         let (mut d, v) = (p.desc(i), p.value(i));
         if let Some(def) = schemas::node().def(id) {
             d.name = crate::params::param_name(def)
         }
-        // as many decimals as a photo shows: stops two, what goes to 100 none
-        d.decimals = Some(if d.smax - d.smin > 20.0 { 0 } else { 2 });
+        d.decimals = Some(decimals(&d));
         d.animatable = false;
         // (stops are what photographers count in; the word would push its number away from the others)
         if d.id == "exposure" {
             d.unit = ""
         }
-        let r = ui.alloc_fill(dim::ROW);
-        ui.param_at(r, &d, &v, ParamLook::Row)
+        let acts = ui.param_at(r, &d, &v, ParamLook::Row);
+        of_group(ui, r, d.name, id);
+        acts
     };
     acts.into_iter().for_each(|a| p.act(i, a))
 }
@@ -318,7 +419,9 @@ pub(crate) fn switch(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, name: &'s
     let d = ParamDesc { animatable: false, ..ParamDesc::bool(k, tr(name).text) };
     let addr = format!("{ROWS}{k}");
     let v = ParamVal { mixed: (has.lo > 0.0) != (has.hi > 0.0), ..ParamVal::scalar((has.now > 0.0) as u8 as f32) };
-    for a in ui.param_at(r, &d, &v.addr(&addr), ParamLook::Row) {
+    let acts = ui.param_at(r, &d, &v.addr(&addr), ParamLook::Row);
+    of_group(ui, r, d.name, k);
+    for a in acts {
         match a {
             ParamAct::Set { v, .. } => act(ui, s, c, serde_json::json!({k: if v[0] > 0.5 { &yes } else { &no }}), tr(name).text),
             ParamAct::Reset => act(ui, s, c, serde_json::json!({k: no}), tr(name).text),
@@ -340,7 +443,9 @@ fn number_or_why(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, d: &ParamDesc
     let addr = if addr.is_empty() { &own } else { addr };
     // (camera RAW goes back to the light of its own photo)
     let def = if d.id.starts_with("raw_") { serde_json::Value::Null } else { serde_json::json!((d.def[0] * k).round() / k) };
-    for a in ui.param_at(r, &d, &ParamVal { reason: why, ..has.val().addr(addr) }, ParamLook::Row) {
+    let acts = ui.param_at(r, &d, &ParamVal { reason: why, ..has.val().addr(addr) }, ParamLook::Row);
+    of_group(ui, r, d.name, d.id);
+    for a in acts {
         let Some((v, phase)) = said(ui, &own, a, &has, def.clone(), k) else { continue };
         let a = serde_json::json!({"op": "edit", "ids": ids(s, c), "alone": alone, "values": {d.id: v}});
         if let Err(e) = s.drag(phase, &step(s, c, alone, d.name), "photo", a) {
@@ -378,8 +483,39 @@ pub(crate) fn choice_beside(ui: &mut Ui, id: &str, name: &str, items: &[Choice],
         _ => None,
     })
 }
-/// What is lit is seen on the photo, what is chosen stays: one step (G-81).
-pub(crate) fn try_out(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, phase: EditPhase, values: serde_json::Value, name: &str) {
+/// What is lit in an open list: seen in the viewer alone. The project stays as it is until it is chosen.
+#[derive(Default)]
+struct Tried(Option<(String, serde_json::Value)>);
+fn tried() -> Id {
+    Id::new("photo.tried")
+}
+/// What is lit in a list is seen on the photo and changes nothing (`what` is its name there); what is chosen is one step (G-81). `values` None: that line is none of
+/// `photo op=edit`.
+pub(crate) fn try_out(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, name: &str, what: &str, phase: EditPhase, values: Option<serde_json::Value>) {
+    let looks = matches!(phase, EditPhase::Begin | EditPhase::Change);
+    let args = |v: &serde_json::Value| serde_json::json!({"op": "edit", "ids": ids(s, c), "alone": alone(s), "values": v});
+    let seen = values.as_ref().filter(|_| looks).map(|v| (format!("{name} · {what}"), args(v)));
+    *ui.state::<Tried>(tried()) = Tried(seen);
+    if looks {
+        return tries(ui, s);
+    }
+    if let Some(v) = values.filter(|_| phase != EditPhase::Cancel) {
+        dragged(ui, s, c, EditPhase::Once, v, name)
+    }
+}
+/// It is seen as long as the list is open, however that closes.
+fn tries(ui: &mut Ui, s: &mut Session) {
+    let open = ui.any_popup();
+    let t = ui.state::<Tried>(tried());
+    if !open {
+        t.0 = None
+    }
+    if let Some((name, args)) = t.0.clone() {
+        s.hover_choice(ui, &name, "photo.list", "photo", args, None)
+    }
+}
+/// Values of `photo op=edit` while something is dragged: one step.
+pub(crate) fn dragged(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, phase: EditPhase, values: serde_json::Value, name: &str) {
     let alone = alone(s);
     let a = serde_json::json!({"op": "edit", "ids": ids(s, c), "alone": alone, "values": values});
     if let Err(e) = s.drag(phase, &step(s, c, alone, name), "photo", a) {
@@ -393,7 +529,9 @@ pub(crate) fn act(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, values: serd
 }
 /// "This photo" is lit: what is chosen changes without its sets. (Where nothing is in a set there is nothing to choose, and it is all one.)
 pub(crate) fn alone(s: &Session) -> bool {
-    s.target_node().is_some_and(|t| crate::photo_parts::by_itself(s, t.0))
+    let Some((k, n)) = s.target_node() else { return s.any_apart() };
+    // (a mask says by itself whose it is)
+    crate::photo_parts::by_itself(s, k) || !s.node(k, n).is_some_and(pn_commands::tools::photo_parts::is_mask) && s.any_apart()
 }
 /// The group whose look is changed with this photo. None: the photo alone.
 pub(crate) fn set(s: &Session, c: &pn_model::Clip) -> Option<pn_base::Id> {

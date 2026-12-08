@@ -48,17 +48,12 @@ pub fn archive(p: &Project, to: &Path, o: &Options, w: &Watch) -> Result<Written
     let stage = Stage::new(to)?;
     let total: u64 = pre.copies.iter().map(|c| c.item.size).sum();
     package::room(&stage.dir, total)?;
-    let text = package::project_text(&pre.project, o.keep_private)?;
-    let file = inside(&stage.dir, &pre.manifest.project)?;
-    write_output(&file, text.as_bytes(), Taken::Fail)?;
-    // (as every film that Pounce writes: `pn_model::older::writer`)
-    pn_model::older::note_written(&file, text.as_bytes(), pre.project.next_id);
-    let written = pn_model::older::written(text.as_bytes(), pre.project.next_id);
-    let mut files = vec![Item { path: pre.manifest.project.clone(), kind: Kind::Project, size: text.len() as u64, xxh64: package::sum_of(text.as_bytes()), written, ..Default::default() }];
     let passes = if o.verify { 2 } else { 1 };
     let mut done = 0u64;
     let mut buf = vec![0u8; 4 << 20];
-    for c in &pre.copies {
+    let mut files = vec![];
+    let copies = std::mem::take(&mut pre.copies);
+    for c in &copies {
         w.go()?;
         let at = inside(&stage.dir, &c.item.path)?;
         let dir = at.parent().context("no folder")?;
@@ -73,6 +68,30 @@ pub fn archive(p: &Project, to: &Path, o: &Options, w: &Watch) -> Result<Written
                     w.go()
                 })?;
                 (item.xxh64, item.size) = (ingest::read_sum(&at, Verify::Xxh64, &mut buf, w.cancelled)?.0, std::fs::metadata(&at)?.len());
+                // (the film knows what was cut for it, as it knew the whole: whoever goes on with the archive hands it on)
+                for f in pre.films_mut() {
+                    for id in &item.media {
+                        let Some(m) = f.media.get(id).filter(|m| m.path == item.path) else { continue };
+                        let i = pn_gpu::autorelease(|| pn_media::probe_as(&at, &m.source())).with_context(|| format!("the part of {} cannot be read", c.from.display()))?;
+                        let x = &mut f.media_mut(*id)?.info;
+                        (x.fingerprint, x.file_size, x.mtime_ns) = (i.fingerprint, i.file_size, i.mtime_ns)
+                    }
+                }
+            }
+            // (what was measured can be measured again, and a cache is cleared while an archive is made: nothing else waits for it)
+            None if c.item.kind == Kind::Cache => {
+                let sum = copy_file(&c.from, &at, (c.item.size, c.modified), o.verify, &mut buf, w, &mut |n| done += n);
+                w.go()?;
+                match sum.ok().filter(|_| c.same()) {
+                    Some(sum) => item.xxh64 = sum,
+                    None => {
+                        let _ = std::fs::remove_file(&at);
+                        let of = item.media.iter().find_map(|id| pre.project.media.get(id)).map_or(name.to_string(), |m| m.name.clone());
+                        pre.manifest.left_out.push(package::LeftOut { what: of, why: package::measured_anew(name).into() });
+                        done = start + c.item.size * passes;
+                        continue;
+                    }
+                }
             }
             None => {
                 let sum = copy_file(&c.from, &at, (c.item.size, c.modified), o.verify, &mut buf, w, &mut |n| {
@@ -87,10 +106,26 @@ pub fn archive(p: &Project, to: &Path, o: &Options, w: &Watch) -> Result<Written
         done = start + c.item.size * passes;
         files.push(item);
     }
+    // (what is the person's own, and locked with a key, is locked there too; what is for others can be read: `pn_model::sealed`)
+    let film = pre.film()?;
+    let text = if o.keep_private { pn_model::serialize::project_bytes(&film, None)? } else { package::project_text(&film, false)? };
+    pn_model::load::check_size(&text)?;
+    let file = inside(&stage.dir, &pre.manifest.project)?;
+    write_output(&file, text.as_bytes(), Taken::Fail)?;
+    // (whoever is told that it is done may wipe the card)
+    pre.manifest.left_out.extend(super::opened::look(&pre, &copies, &stage.dir, &text, w)?);
+    // (as every film that Pounce writes: `pn_model::older::writer`)
+    pn_model::older::note_written(&file, text.as_bytes(), pre.project.next_id);
+    let written = pn_model::older::written(text.as_bytes(), pre.project.next_id);
+    files.insert(0, Item { path: pre.manifest.project.clone(), kind: Kind::Project, size: text.len() as u64, xxh64: package::sum_of(text.as_bytes()), written, ..Default::default() });
     pre.manifest.files = files;
     write_output(&stage.dir.join(MANIFEST), as_text(&pre.manifest)?.as_bytes(), Taken::Fail)?;
     w.go()?;
     let path = stage.finish()?;
+    // (what it names outside of itself was let in here: `pn_model::fence`)
+    if o.keep_private {
+        pn_model::fence::wrote(&pre.project, &path.join(&pre.manifest.project))
+    }
     Ok(Written { path: path.join(&pre.manifest.project), files: pre.manifest.files.len(), bytes: pre.manifest.bytes(), left_out: pre.manifest.left_out, fonts: pre.manifest.fonts, verified: o.verify })
 }
 pub fn contents(dir: &Path) -> Result<Manifest> {
@@ -122,6 +157,16 @@ fn listed(b: &[u8]) -> Result<(Manifest, Option<String>)> {
         (Err(_), Some(why)) => bail!("{why}"),
         (Err(e), None) => Err(e),
     }
+}
+/// The list of an archive, when it is as it was written.
+pub(super) fn whole_list(dir: &Path) -> Option<Manifest> {
+    listed(&bytes(dir).ok()?).ok().filter(|l| l.1.is_none()).map(|l| l.0)
+}
+/// A file of an archive is the one that its list has.
+pub(super) fn as_written(dir: &Path, f: &Item) -> bool {
+    let Ok(at) = inside(dir, &f.path) else { return false };
+    let sum = || ingest::read_sum(&at, Verify::Xxh64, &mut vec![0u8; 1 << 20], &|| false);
+    std::fs::symlink_metadata(&at).ok().filter(|m| m.is_file()).zip(sum().ok()).is_some_and(|(m, s)| unlike(f, m.len(), &s.0).is_none())
 }
 fn whole(b: &[u8], v: &serde_json::Value) -> Result<()> {
     if let Some(sum) = v.get("sum") {
@@ -305,7 +350,13 @@ pub fn restore(dir: &Path, to: &Path, anyway: &[String], w: &Watch) -> Result<Re
             None => whole.push(f.clone()),
         }
     }
-    drop(pn_model::serialize::load_project(&inside(&stage.dir, &m.project)?).with_context(|| format!("'{}' cannot be read; nothing was restored", m.project))?);
+    let film = inside(&stage.dir, &m.project)?;
+    // (one that is locked with a key that is not here is opened with its code, when it is restored)
+    if let Err(e) = pn_model::serialize::load_project(&film)
+        && !pn_model::sealed::is(&film)
+    {
+        return Err(e.context(format!("'{}' cannot be read; nothing was restored", m.project)));
+    }
     write_output(&stage.dir.join(MANIFEST), &b, Taken::Fail)?;
     let dir = stage.finish()?;
     // (analyses that are not as they were written do not become known here)

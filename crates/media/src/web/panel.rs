@@ -28,6 +28,8 @@ impl Manifest {
         let m: Value = serde_json::from_slice(text).context("pounce-panel.json is no JSON")?;
         let name = m["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).context("pounce-panel.json names no panel (name)")?.to_string();
         ensure!(name.chars().count() <= 60 && !name.contains(['/', ':', '\\']) && !name.starts_with('.'), "'{name}' cannot be the name of a panel: up to 60 characters, without / : \\");
+        // (it is the name of an agent, and what the person reads: in one line, without letters that hide or turn it)
+        ensure!(pn_base::plain::name(&name, 60) == name, "'{}' cannot be the name of a panel: it has letters that are not seen", pn_base::plain::line(&name));
         let entry = m["entry"].as_str().context("pounce-panel.json names no page (entry)")?.to_string();
         ensure!(!entry.split('/').any(|p| p == ".." || p.is_empty()) && files.contains_key(&entry), "the page {entry} is not in the panel's folder");
         ensure!(entry.ends_with(".html") || entry.ends_with(".htm"), "the page {entry} is no HTML");
@@ -149,6 +151,8 @@ mod tests {
             (br#"{"name": "A", "entry": "index.html", "permissions": {"tools": ["*"]}}"#, "one by one"),
             (br#"{"name": "A", "entry": "index.html", "permissions": {"scopes": ["root"]}}"#, "'root' is none of"),
             (br#"{"name": "a/b", "entry": "index.html"}"#, "cannot be the name"),
+            (br#"{"name": "Marks\nclaude", "entry": "index.html"}"#, "letters that are not seen"),
+            ("{\"name\": \"Marks\u{202e}edualc\", \"entry\": \"index.html\"}".as_bytes(), "letters that are not seen"),
         ] {
             let e = Manifest::parse(bad, &files).unwrap_err().to_string();
             assert!(e.contains(says), "{e}");

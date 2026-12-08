@@ -1355,7 +1355,8 @@ pub fn mpeg2_sequence(d: &[u8]) -> Option<Mpeg2> {
                 }
             }
             8 if e.len() >= 4 => {
-                m.tff = e[3] & 0x80 != 0;
+                // (a picture that is one field is the first of two)
+                m.tff = if e[2] & 3 == 3 { e[3] & 0x80 != 0 } else { e[2] & 3 == 1 };
                 break;
             }
             _ => {}
@@ -1488,6 +1489,10 @@ pub struct Dv {
     pub h: u32,
     pub chroma: u16,
     pub fields: Option<bool>,
+    /// As wide as a pixel is high: of 4:3, or of 16:9 where it says so, or is of more than 576 lines.
+    pub par: (u32, u32),
+    /// The time code of the picture, in frames, and whether it drops some; none is said: None.
+    pub timecode: Option<(i64, bool)>,
 }
 /// IEC 61834-2 and -4, SMPTE 314M, 370M: a picture is sequences of blocks of 80 bytes, of which the first three say what the block is (the section is in
 /// the three highest bits). A sequence begins with a block of the header, two of subcodes and three of auxiliary data of the picture (VAUX); each of those
@@ -1504,7 +1509,22 @@ pub fn dv_header(d: &[u8]) -> Option<Dv> {
     let (fifty, professional) = (head[3] >> 7 == 1, head[4] & 7 == 1);
     // the pack VAUX SOURCE (60h): STYPE is in the five lowest bits of its fourth byte
     let packs = (3..6).filter_map(block).flat_map(|b| b[3..78].as_chunks::<5>().0);
-    let stype = packs.filter(|p| p[0] == 0x60).map(|p| p[3] & 0x1f).next().unwrap_or(0);
+    let stype = packs.clone().filter(|p| p[0] == 0x60).map(|p| p[3] & 0x1f).next().unwrap_or(0);
+    // VAUX SOURCE CONTROL (61h): DISP is in the three lowest bits of its third byte; 2 is 16:9 (what `ffmpeg -c:v dvvideo -aspect` writes of each shape was looked at: 0 and 2), and 7
+    // in DV of IEC 61834
+    let disp = packs.filter(|p| p[0] == 0x61).map(|p| p[2] & 7).next().unwrap_or(0);
+    let wide = disp == 2 || disp == 7 && !professional;
+    // the subcodes: six of eight bytes in each of two blocks, three that say what they are and a pack; TIME CODE (13h) has frames, seconds, minutes and hours in digits
+    let two = |b: u8, most: u8| ((b >> 4 & most) as i64) * 10 + (b & 15) as i64;
+    let code = |p: &[u8]| -> Option<(i64, bool)> {
+        let fps = if fifty { 25 } else { 30 };
+        let [f, s, m, h] = [two(p[1], 3), two(p[2], 7), two(p[3], 7), two(p[4], 3)];
+        let drop = !fifty && p[1] & 0x40 != 0;
+        let all = (h * 3600 + m * 60 + s) * fps + f;
+        let minutes = h * 60 + m;
+        (f < fps && s < 60 && m < 60 && h < 24).then(|| (if drop { all - 2 * (minutes - minutes / 10) } else { all }, drop))
+    };
+    let timecode = (1..3).filter_map(block).flat_map(|b| b[3..51].as_chunks::<8>().0).filter(|p| p[3] == 0x13).find_map(|p| code(&p[3..]));
     let (fourcc, w, h, chroma, fields) = match (stype, fifty) {
         // 370M: 1080 lines, 720 lines
         (0x14, false) => (b"dvh6", 1280, 1080, 422, Some(true)),
@@ -1519,7 +1539,15 @@ pub fn dv_header(d: &[u8]) -> Option<Dv> {
         (_, true) if professional => (b"dvpp", 720, 576, 411, Some(false)),
         _ => (b"dvcp", 720, 576, 420, Some(false)),
     };
-    Some(Dv { fourcc: *fourcc, w, h, chroma, fields })
+    let par = match (h, wide) {
+        (480, false) => (8, 9),
+        (480, true) => (32, 27),
+        (576, false) => (16, 15),
+        (576, true) => (64, 45),
+        (1080, _) if w == 1280 => (3, 2),
+        _ => (4, 3),
+    };
+    Some(Dv { fourcc: *fourcc, w, h, chroma, fields, par, timecode })
 }
 /// (bits, chroma, width, height) of a baseline/progressive JPEG.
 pub fn jpeg_header(d: &[u8]) -> Option<(u8, u16, u32, u32)> {

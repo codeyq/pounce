@@ -114,6 +114,17 @@ fn placed<'a>(seq: &Sequence, c: &'a Clip) -> Cow<'a, ParamSet> {
         }
     }
 }
+/// What the style of a subtitle track lies over: the look that all captions have.
+pub fn under_style(seq: &Sequence) -> ParamSet {
+    subtitle_base(place::aspect(seq))
+}
+/// What the own values of a caption lie over: that look, and the style of its track. None: it is none.
+pub fn under(seq: &Sequence, c: &Clip) -> Option<ParamSet> {
+    let t = subtitle_track(seq, c)?;
+    let mut p = under_style(seq);
+    p.merge(&t.style);
+    Some(p)
+}
 fn subtitle_track<'a>(seq: &'a Sequence, c: &Clip) -> Option<&'a TrackRef> {
     seq.subs.iter().find(|t| t.clips.get(t.clips.partition_point(|x| x.start < c.start)).is_some_and(|x| x.id == c.id))
 }

@@ -21,7 +21,7 @@ fn any(d: &str) -> Value {
     json!({"type": ["integer", "string"], "description": d})
 }
 /// "timeline:3" of a multicam timeline, or the one a clip shows. The timeline the clip is on too.
-fn target(app: &App, a: &Args) -> Result<(SequenceRef, Option<(SequenceRef, ClipRef)>)> {
+pub(super) fn target(app: &App, a: &Args) -> Result<(SequenceRef, Option<(SequenceRef, ClipRef)>)> {
     let p = app.project();
     if a.get("clip").is_some() {
         let seq = app.seq(a)?;
@@ -40,7 +40,7 @@ fn target(app: &App, a: &Args) -> Result<(SequenceRef, Option<(SequenceRef, Clip
     ensure!(s.multicam, "'{}' is not a multicam timeline", s.name);
     Ok((s, None))
 }
-fn angle_of(v: &Value, s: &Sequence) -> Result<usize> {
+pub(super) fn angle_of(v: &Value, s: &Sequence) -> Result<usize> {
     let n = ed::angles(s);
     if let Some(i) = v.as_u64().or_else(|| v.as_str().and_then(|t| t.trim().parse().ok())) {
         ensure!((i as usize) < n, "'{}' has no angle {i}: it has {n}, counted from 0", s.name);

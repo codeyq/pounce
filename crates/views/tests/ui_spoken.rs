@@ -4,8 +4,8 @@ mod reach;
 use pn_ui::core::WindowId;
 use pn_ui::core::speak::{self, Element, Kind, Value};
 use pn_ui::prelude::*;
-use pn_views::{Obj, PAGES, Page};
-use reach::Rig;
+use pn_views::{Obj, Page};
+use reach::{Rig, stops};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn told(r: &Rig) -> Vec<Element> {
@@ -22,8 +22,7 @@ fn above<'a>(v: &'a [Element], e: &'a Element) -> Vec<&'a Element> {
     out
 }
 fn subjects(r: &Rig) -> Vec<(&'static str, Option<Obj>)> {
-    let q = r.sh.s.seq().unwrap();
-    vec![("nothing", None), ("a clip", Some(Obj::Clip(r.clip(0)))), ("a title", q.video.last().unwrap().clips.first().map(|c| Obj::Clip(c.id))), ("a sound track", Some(Obj::Track(q.audio[0].id))), ("the application", Some(Obj::App))]
+    stops::subjects(&r.sh).into_iter().filter(|s| ["nothing", "a clip", "a title", "a sound track", "the application"].contains(&s.0)).collect()
 }
 /// Every control has a kind that is known, a name, and what can be done with it; what is on or off says so; a slider says its value and is stepped; objects say
 /// whether they are chosen; everything lies in its panel, or in one of the two bars.
@@ -33,8 +32,8 @@ fn every_control_is_told_as_what_it_is() {
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     for lang in [Lang::En, Lang::Zh] {
         let mut r = Rig::new(lang);
-        for page in PAGES {
-            r.page(page);
+        for (page, album) in stops::stops() {
+            r.stop(page, album);
             for (what, o) in subjects(&r) {
                 r.none();
                 if let Some(o) = o {
@@ -93,8 +92,8 @@ fn values_are_in_the_language() {
         let c = r.clip(0);
         r.call("edit", serde_json::json!({"op": "disable", "clips": [format!("clip:{c}")]}));
         let mut all = BTreeMap::new();
-        for page in PAGES {
-            r.page(page);
+        for (page, album) in stops::stops() {
+            r.stop(page, album);
             for (_, o) in subjects(&r) {
                 r.none();
                 if let Some(o) = o {

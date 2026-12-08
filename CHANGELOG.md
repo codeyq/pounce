@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.7.0 (preview) — 2026-12-08
+
+- New: point and ask. Hold ⌥⌘ and click anything in the window: a card says what it is, why it is grey and how it is done; ask the assistant there, or have it done. 新增：指哪问哪。按住 ⌥⌘ 点窗口里的任何东西，卡片会说明这是什么、为什么是灰的、怎么做；也可以当场问助手，或让它来做。
+- New: replays teach far more, also in photos and small windows; several people in one project, in a shared or synced folder; a style for a whole subtitle track; photos shot with the camera connected; scripts, hooks and agents on other devices, all off until you switch them on. 新增：回放能教的操作多了很多，照片和小窗口里也行；多人共用一个项目（共享或同步文件夹）；整条字幕轨的样式；相机联机拍摄；脚本、触发动作和其他设备上的智能体，默认全部关闭。
+- Changed: new projects use the rendering Pounce 2, in which saturated orange no longer turns red; very large projects are quicker; archives are copied and checked, which takes longer on the same disk. 变更：新项目使用 Pounce 2 渲染，饱和的橙色不再偏红；很大的项目更流畅；归档会拷贝并核对，在同一块磁盘上会更久。
+- Fixed: Archive project took only the first file of a recording that the camera had split into several; please archive such projects again, and keep the originals until then. Undo after exporting photos; Backspace after a repair removed the photo. 修正：相机把一段录像分成几个文件时，“归档项目”只带走第一个；请重新归档这样的项目，在此之前保留原片。导出照片后的撤销；修复照片后按退格会移除照片。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.6.0 (preview) — 2026-12-07
 
 - New: an assistant at the side of the window. Say what you want; it works in your project, and you fine-tune the result or undo the whole run. It runs through Claude Code on your Mac, with your own Claude plan. 新增：窗口侧边的 AI 助手。说出你要什么，它直接在项目里动手，你可以接着微调，也可以整轮撤销。它通过你 Mac 上的 Claude Code 运行，用你自己的 Claude 订阅。

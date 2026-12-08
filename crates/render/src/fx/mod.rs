@@ -14,6 +14,7 @@ mod distort;
 pub(crate) mod enlarge;
 mod face;
 mod face_age;
+mod style;
 mod fields;
 mod fill;
 mod flare;
@@ -86,6 +87,7 @@ pub(crate) fn warm() -> Result<()> {
         &enlarge::M,
         &face::M,
         &face_age::M,
+        &style::M,
         &fields::M,
         fill::WARM,
         &film::M,
@@ -249,6 +251,7 @@ pub(crate) fn reach(f: &Effect, t: Time) -> i32 {
         "flicker_removal" if p.f("strength") > 0.0 => p.i("frames"),
         "vector_blur" if p.f("shutter") > 0.0 => 1,
         "motion_deblur" if p.f("amount") > 0.0 => 1,
+        "style_transfer" if p.f("stability") > 0.0 => style::AROUND,
         _ => 0,
     }
 }
@@ -509,7 +512,7 @@ fn unlimited(
     // neighbouring frames are rendered before this effect records its own passes
     let near = match f.kind.as_str() {
         _ if near.is_some() => near.unwrap_or_default(),
-        "noise_reduction" => echoes(r, cmd, env, l, f, reach(f, l.local_t), info)?,
+        "noise_reduction" | "style_transfer" => echoes(r, cmd, env, l, f, reach(f, l.local_t), info)?,
         "vector_blur" | "motion_deblur" => {
             let mut v = echoes(r, cmd, env, l, f, reach(f, l.local_t), info)?;
             // at the ends of a recording, and where a frame stands for several, one of the neighbours is the frame itself: the other one says how it moves
@@ -614,6 +617,7 @@ fn unlimited(
         "dehaze" => restore::dehaze(c, &p, t)?,
         "noise_reduction" => c.overlap(|c| restore::noise_reduction(c, &p, t, &near))?,
         "vector_blur" => c.overlap(|c| motion::vector_blur(c, &p, t, &near))?,
+        "style_transfer" => style::run(c, &p, t, &near, info)?,
         "flicker_removal" => {
             if node && p.on("lock") {
                 info.warn("fx", "flicker_removal: a reference frame is for an effect of the clip; a node compares with the frames around it".into())
@@ -698,6 +702,10 @@ pub(crate) fn premultiply(c: &mut Ctx, t: &Tex, weights: Option<&Tex>) -> Result
 /// Back to straight; the new alpha channel is coverage relative to the source.
 pub(crate) fn unpremultiply(c: &mut Ctx, t: &Tex, weights: Option<&Tex>) -> Result<Tex> {
     c.pass(&UTIL, "ut_unpremul").ins(&[t, weights.unwrap_or(t)]).u(&[[weights.is_some() as u8 as f32, 0.0, 0.0, 0.0]]).like(t)
+}
+/// The alpha of a picture by itself, as it is.
+pub(crate) fn alpha_of(c: &mut Ctx, t: &Tex) -> Result<Tex> {
+    c.pass(&UTIL, "ut_alpha").ins(&[t]).at(t.width(), t.height(), fmt::R32F)
 }
 /// One channel of a picture over the whole frame, as a key (`pn_model::mattes::CHANNELS`).
 pub(crate) fn channel(c: &mut Ctx, t: &Tex, channel: i32) -> Result<Tex> {

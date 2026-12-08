@@ -507,8 +507,9 @@ fn tiles(app: &App, ctx: &Ctx, a: &Args, path: Option<std::path::PathBuf>) -> Re
         _ => of_timeline(app, a, there(&seq)?, most)?,
     };
     let n = list.len();
+    let times: Vec<Time> = list.iter().filter_map(|s| if let Frame::At { t, .. } = s.0.frame { Some(t) } else { None }).collect();
     if let (false, Ok(seq)) = (media, &seq) {
-        unseen_key(app, a, seq, &list.iter().filter_map(|s| if let Frame::At { t, .. } = s.0.frame { Some(t) } else { None }).collect::<Vec<_>>())
+        unseen_key(app, a, seq, &times)
     }
     // one frame is written at full size; several are a sheet, written as it is shown
     if let (Some(path), "frame", 1, false) = (&path, a.op(), n, paged) {
@@ -517,7 +518,8 @@ fn tiles(app: &App, ctx: &Ctx, a: &Args, path: Option<std::path::PathBuf>) -> Re
         let pic: Pic = view::shot_for_file(app, &seq, t, &RenderOpts { quality: Quality::High, ..opts(a, seq.width, seq.height) })?.into();
         pic.whole()?;
         pic.drawn()?;
-        crate::files::put(app, a, path, &pn_media::encode_image(&pic.image, file_format(path), 0.95)?)?;
+        let b = pn_media::encode_image(&pic.image, file_format(path), 0.95)?;
+        crate::makers::frames_of(app, &seq, &[t], || crate::files::put(app, a, path, &b))?;
         let mut v = json!({"path": path, "size": [pic.image.w, pic.image.h], "at": time_json(&seq, t), "timeline": format!("timeline:{}", seq.id)});
         pic.told(&mut v);
         return Ok(view::warned(v, pic.warnings).into());
@@ -698,7 +700,11 @@ fn tiles(app: &App, ctx: &Ctx, a: &Args, path: Option<std::path::PathBuf>) -> Re
         ))
     }
     if let Some(p) = &path {
-        crate::files::put(app, a, p, &pn_media::encode_image(&img, file_format(p), 0.95)?)?;
+        let b = pn_media::encode_image(&img, file_format(p), 0.95)?;
+        match &seq {
+            Ok(q) if !media => crate::makers::frames_of(app, q, &times, || crate::files::put(app, a, p, &b))?,
+            _ => crate::files::put(app, a, p, &b)?,
+        }
         o["path"] = json!(p);
         return Ok(view::warned(o, warnings).into());
     }

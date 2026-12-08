@@ -1,5 +1,5 @@
 //! Photos on an HDR display: light above white, as much as a person wants of it. What an SDR display gets is the photo without it.
-use crate::photo_desk::{has, said, switch, try_out};
+use crate::photo_desk::{dragged, has, said, switch};
 use crate::session::{Page, Session};
 use crate::viewer::state::Tiles;
 use pn_commands::tools::photo_hdr as made;
@@ -42,6 +42,6 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip) {
     let r = ui.alloc_fill(dim::ROW);
     for a in ui.param_at(r, &d, &has.val().addr("ui:photo/hdr_amount"), ParamLook::Row) {
         let Some((v, phase)) = said(ui, "ui:photo/hdr_amount", a, &has, serde_json::json!(100), 1.0) else { continue };
-        try_out(ui, s, c, phase, serde_json::json!({"hdr": v}), d.name)
+        dragged(ui, s, c, phase, serde_json::json!({"hdr": v}), d.name)
     }
 }

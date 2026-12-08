@@ -184,6 +184,12 @@ impl Bar {
             zoom_to(s, (lo + (u + k * 0.01).clamp(0.0, 1.0) as f64 * span).exp());
             ui.relayout();
         }
+        // (no number to type: back to where everything is seen, G-31)
+        if o.double_clicked {
+            s.tl.scale = fit_scale(q, s.tl.width);
+            s.tl.origin = Time::ZERO;
+            ui.relayout();
+        }
         if o.drag_started {
             self.from = Some((s.tl.origin, s.tl.scale));
             self.acc = u;

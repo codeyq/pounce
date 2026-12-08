@@ -111,7 +111,7 @@ pub fn back_to<R>(states: Vec<ProjectRef>, f: impl FnOnce() -> R) -> R {
 // ------------------------------------------------------------------ what is a file
 /// Parameters and fields whose text is a file or a folder, also when it does not look like one. (The test `every_text_is_a_file_or_words` fails when a
 /// text of the model is neither here nor below.)
-pub const FILES: &[&str] = &["path", "lut", "look", "ir", "cover", "location", "proxy", "proxy_path", "image_path", "image", "lut_dirs", "viewer_lut", "feed_lut", "scopes_lut", "ocio", "dynamic_hdr_file", "subtitle_font", "base_package", "master_package"];
+pub const FILES: &[&str] = &["path", "lut", "look", "ir", "cover", "location", "proxy", "proxy_path", "image_path", "image", "lut_dirs", "viewer_lut", "feed_lut", "scopes_lut", "output_lut", "ocio", "dynamic_hdr_file", "subtitle_font", "base_package", "master_package"];
 /// Where people write, or a list of words is chosen from: nothing there is opened. (`file_name` and the words of a name never leave their folder.)
 pub const WORDS: &[&str] = &[
     "text", "texts", "name", "name_zh", "names", "title", "label", "labels", "note", "notes", "keywords", "author", "by", "resolved_by", "language", "languages", "script", "ruby", "features", "axes", "metadata", "comment", "message", "description",
@@ -223,6 +223,25 @@ fn names(p: &Project) -> BTreeSet<String> {
     }
     out
 }
+/// What a film names that is none of the places that are known: text that leads somewhere on this Mac, in a field that nobody has thought of. (What other applications keep in it has no effect here.)
+pub fn besides(p: &Project) -> BTreeSet<String> {
+    fn without(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(o) => {
+                o.shift_remove("others");
+                o.values_mut().for_each(without)
+            }
+            serde_json::Value::Array(a) => a.iter_mut().for_each(without),
+            _ => {}
+        }
+    }
+    let Ok(mut v) = serde_json::to_value(Project { folders: Folders::default(), snapshots: vec![], ..p.clone() }) else { return Default::default() };
+    without(&mut v);
+    let mut found = vec![];
+    texts("", &v, &mut found);
+    let known = places_of(p);
+    found.into_iter().filter(|s| !known.contains(*s)).map(str::to_string).collect()
+}
 /// What is not as it was.
 fn changed(before: &Project, after: &Project) -> Project {
     let mut p = Project { snapshots: vec![], luts: vec![], ..after.clone() };
@@ -283,6 +302,10 @@ pub(crate) fn opened(p: &Project) {
 /// One that it writes: what is in it was let in.
 pub(crate) fn written(p: &Project, film: &Path) -> Written {
     Written { uuid: p.uuid.clone(), film: film.into(), names: places_of(p) }
+}
+/// An archive of it that Pounce has written, at `film`: programs may open it as it is.
+pub fn wrote(p: &Project, film: &Path) {
+    written(p, film).keep()
 }
 pub(crate) struct Written {
     uuid: String,

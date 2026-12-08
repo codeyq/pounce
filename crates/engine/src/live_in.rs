@@ -58,6 +58,16 @@ impl VideoSource for Source {
 enum Eye {
     Real(#[allow(dead_code, reason = "held: it ends when it goes")] pn_media::capture::Stream),
     Fake(Arc<FakeEye>),
+    Card(pn_media::card::Listening),
+}
+impl Eye {
+    /// Why no more pictures come, where that is known.
+    fn ended(&self) -> Option<String> {
+        match self {
+            Eye::Card(c) => c.card().ended(),
+            _ => None,
+        }
+    }
 }
 impl Drop for Eye {
     fn drop(&mut self) {
@@ -84,6 +94,9 @@ pub struct Status {
     pub heard: bool,
     pub pictures: u64,
     pub seconds: u64,
+    /// Why no more pictures come; empty: they do.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub ended: String,
 }
 type Told = Mutex<Option<Arc<dyn Fn() + Send + Sync>>>;
 pub struct LiveIn {
@@ -155,6 +168,7 @@ impl LiveIn {
             heard: o.ear.is_some(),
             pictures: o.pictures.load(Relaxed),
             seconds: o.since.elapsed().as_secs(),
+            ended: o._eye.ended().unwrap_or_default(),
         })
     }
     /// Opens `source` ("camera:…": a camera or a capture stick; of `fakes` where they are given) and writes its first picture into `poster`, a file that
@@ -184,6 +198,7 @@ impl LiveIn {
             plays.iter().for_each(|p| p.invalidate())
         });
         let eye = match fakes {
+            _ if source.starts_with(pn_media::card::PREFIX) => Eye::Card(pn_media::card::open(source, None)?.listen(on)),
             Some(f) => {
                 let e = f.eyes.iter().find(|e| e.seen.id == source).with_context(|| format!("{source} is not there"))?.clone();
                 e.attach(on);
@@ -196,6 +211,9 @@ impl LiveIn {
         let px = loop {
             if let Some(x) = src.now.lock().as_ref().map(|x| x.1.clone()) {
                 break x;
+            }
+            if let Some(w) = eye.ended() {
+                bail!("{source}: {w}")
             }
             ensure!(Instant::now() < end, "no picture came from {source}");
             std::thread::sleep(Duration::from_millis(5))

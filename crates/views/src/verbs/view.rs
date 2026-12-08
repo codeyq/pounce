@@ -189,6 +189,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.enable("layout.fastCut", open);
     crate::extensions::update(s, ui);
     crate::chat::update(s, ui);
+    crate::point::update(s, ui);
     ui.cmds.set_on("view.verticalLayout", layout::wants_vertical(ui));
     ui.cmds.set_on("view.quickStrip", crate::quick_strip::shown(ui));
     ui.cmds.set_label("view.maximize", s.win.max.map(|_| tr("ui.restore").text));
@@ -252,6 +253,12 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         if let Some(v) = toggle(s, id) {
             *v = !*v;
         }
+        // (the key that hid them brings them back)
+        if id == "viewer.bypass" && s.page == Page::Photo {
+            let key = ui.cmds.shortcut(id).map_or_else(|| ui.cmds.label(id), |k| k.label());
+            let text = if s.toggles.bypass { trf("here.hidden", &[("key", &key)]) } else { tr("here.shown").to_string() };
+            ui.say(&text)
+        }
         if id == "viewer.compare" && s.toggles.compare {
             s.viewer.tiles = Default::default();
             // (a comparison has no handles: the crop by hand of a photo ends, its crop stays)
@@ -308,7 +315,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         go_page(s, ui, next);
         return true;
     }
-    if crate::chat::run(s, ui, id) {
+    if crate::chat::run(s, ui, id) || crate::point::run(s, ui, id) {
         ui.relayout();
         return true;
     }

@@ -200,6 +200,7 @@ fn who_reads_without_a_bound() {
         ("audio/src/vst3/mod.rs", 1, OWN),
         ("commands/src/assistants.rs", 1, "the settings of assistants, in their own places"),
         ("commands/src/audit.rs", 1, OWN),
+        ("commands/src/cloud.rs", 1, "one byte of what lies in the cloud, so that the system fetches it"),
         ("commands/src/control/map.rs", 1, OWN),
         ("commands/src/diagnostics.rs", 1, "reports of the system, which are looked at before (a file, 16 MB)"),
         ("commands/src/chat/kept.rs", 1, OWN),
@@ -208,6 +209,8 @@ fn who_reads_without_a_bound() {
         ("commands/src/makers.rs", 1, OWN),
         // (where each project of this Mac lies; and the folder of that list, opened to mark that it changed: nothing of it is read)
         ("commands/src/others.rs", 2, OWN),
+        ("commands/src/panels.rs", 1, OWN),
+        ("commands/src/permit.rs", 1, "nothing: it is opened to see whether macOS lets Pounce"),
         ("commands/src/recent.rs", 3, OWN),
         // (the scripts of the library, by names that it made, and which of them were reviewed)
         ("commands/src/scripts/mod.rs", 2, OWN),
@@ -246,6 +249,7 @@ fn who_reads_without_a_bound() {
         ("engine/src/render_presets.rs", 3, OWN),
         ("engine/src/sounds.rs", 1, OWN),
         ("engine/src/speakers.rs", 1, OWN),
+        ("media/src/allowed.rs", 1, OWN),
         ("media/src/imp/audio/store.rs", 4, OWN),
         ("media/src/imp/source.rs", 1, OWN),
         ("media/src/ofx/book.rs", 1, OWN),

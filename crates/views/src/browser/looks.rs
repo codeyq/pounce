@@ -98,7 +98,7 @@ impl Looks {
         let names = [Choice::new("luts", tr("looks.luts").text), Choice::new("gallery", tr("looks.gallery").text)];
         let w = Segmented::width(ui, &names).min(b.w);
         let mut tab = self.tab.min(1);
-        Segmented::new("view", &names).at(b.cut_l(w)).show(ui, &mut tab);
+        Segmented::new(Caption::keyed("view", tr("index.show").text), &names).at(b.cut_l(w)).show(ui, &mut tab);
         if tab != self.tab {
             self.tab = tab;
             ui.persist.set_f32("browser/looks/tab", tab as f32);

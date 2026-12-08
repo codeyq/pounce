@@ -40,49 +40,53 @@
 
 **Transcription does nothing.** Permission (System Settings, Privacy & Security, Speech Recognition) and the language (System Settings, Keyboard, Dictation, Edit beside Languages). After Not now, agents do not ask again until Pounce is opened again; run Transcribe yourself, and it asks.
 
+**A transcript is in the wrong language.** Press Use with the other language in the Transcript panel: it listens again.
+
+**Pounce cannot record, or cannot read a disk or a folder.** System Settings, Privacy & Security: Microphone, Camera, Screen & System Audio Recording, Files & Folders. Pounce opens the right page when it asks; after Not now, begin again what needs it.
+
 **Pounce crashed.** Open it again: the project is as it was at the last change. Diagnostics, in the menu Help, shows what a report would contain and saves it as a file; nothing is sent anywhere, and the file holds no names, paths or media.
 
 **Something looks different from an older version.** The [changelog](../../CHANGELOG.md) says what each release changed.
 
 ## What "not done yet" means
 
-The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 7 December 2026: 610 done, 13 with a substitute, 71 partly, 13 not. A substitute is there where an item needs a licence, a closed format or hardware of others: Pounce then says what to do instead, or writes a file to hand over. Weighted by how often an item is used, 92.5 % is done. In the table, items with a substitute are among the done ones.
+The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 8 December 2026: 633 done, 26 with a substitute, 44 partly, 4 not. A substitute is there where an item needs a licence, a closed format or hardware of others: Pounce then says what to do instead, or writes a file to hand over. Weighted by how often an item is used, 94.0 % is done. In the table, items with a substitute are among the done ones.
 
 Something that is not done may be there in part. This manual says what works, and says where a first version is meant.
 
 | Area | Done | Partly | Not |
 |---|---|---|---|
 | Project | 23 | 2 | 0 |
-| Media | 42 | 0 | 0 |
-| Formats | 32 | 9 | 2 |
+| Media | 41 | 1 | 0 |
+| Formats | 36 | 5 | 2 |
 | Viewer and playback | 28 | 4 | 0 |
-| Editing | 68 | 2 | 0 |
-| Fast cutting | 7 | 1 | 1 |
-| Clips | 22 | 2 | 0 |
+| Editing | 69 | 1 | 0 |
+| Fast cutting | 9 | 0 | 0 |
+| Clips | 23 | 1 | 0 |
 | Multicam and nesting | 11 | 0 | 0 |
 | Transitions | 13 | 0 | 0 |
-| Titles | 19 | 1 | 0 |
-| Subtitles and transcripts | 19 | 4 | 0 |
+| Titles | 20 | 0 | 0 |
+| Subtitles and transcripts | 21 | 2 | 0 |
 | Keyframes | 10 | 0 | 0 |
-| Grading | 50 | 5 | 0 |
-| Colour management | 26 | 5 | 0 |
+| Grading | 51 | 4 | 0 |
+| Colour management | 29 | 2 | 0 |
 | Scopes | 10 | 0 | 0 |
-| Effects | 48 | 4 | 0 |
-| Compositing | 30 | 2 | 0 |
+| Effects | 50 | 2 | 0 |
+| Compositing | 31 | 1 | 0 |
 | Audio | 44 | 3 | 0 |
-| Audio effects | 5 | 1 | 0 |
-| Analysis and assembling | 10 | 3 | 2 |
-| Deliver | 38 | 5 | 0 |
-| Exchange with other programs | 11 | 1 | 0 |
-| Working together | 5 | 1 | 2 |
-| Interface | 12 | 4 | 0 |
-| Agents | 30 | 4 | 0 |
-| Control surfaces and video hardware | 3 | 3 | 5 |
-| Photographs | 1 | 3 | 0 |
-| 360 and immersive video | 3 | 1 | 1 |
+| Audio effects | 6 | 0 | 0 |
+| Analysis and assembling | 10 | 5 | 0 |
+| Deliver | 41 | 2 | 0 |
+| Exchange with other programs | 12 | 0 | 0 |
+| Working together | 8 | 0 | 0 |
+| Interface | 13 | 3 | 0 |
+| Agents | 33 | 1 | 0 |
+| Control surfaces and video hardware | 6 | 3 | 2 |
+| Photographs | 3 | 1 | 0 |
+| 360 and immersive video | 5 | 0 | 0 |
 | Platform | 3 | 1 | 0 |
 
-Not there at all: decoders for the RAW recordings of cinema cameras (Blackmagic, Canon, Sony X-OCN, Nikon N-RAW, RED), Dolby Vision mastering, tape decks, grading panels and consoles with a protocol of their maker, cards for video output, film scanners, colour probes, replays on air, pictures and music made by a generator, several people in one project at the same time, cloud libraries, recordings of immersive cameras, upload.
+Not there at all: decoding Nikon N-RAW and RED R3D, grading panels with a protocol of their maker, film scanners, reading a colour probe directly (its readings are typed or come from a file), pictures and music made by a generator.
 
 ## Known limits
 
@@ -91,7 +95,7 @@ Those that a film can meet.
 ### Picture
 
 - **D-Log M** is an approximation ([Colour](color.md)).
-- **Rendering**: the default turns the hue of very saturated colours a little; True hue does not. The film looks are models.
+- **Rendering**: saturated colours that come near white turn a little; with True hue they do not. A project of version 0.6.0 or before keeps the rendering Pounce, which turns saturated oranges towards red: choose Pounce 2 in the pipeline. The film looks are models.
 - **Logs without a published formula** (Blackmagic Film before and after Gen 5, Z-Log2, vivo Log, OM-Log400) go through the maker's LUT, which is known by its file name alone. No recordings of these cameras have been examined.
 - **ACES**: there are no output transforms of ACES 1.
 - **OpenColorIO**: the hue curve of version 2 is not read, and the way into ADX10 and ADX16 is not made; titles and graphics are brought back from the display by the rendering of Pounce ([Colour](color.md)). A project whose configuration is not on this Mac is rendered otherwise; the pictures and the finished job say so.
@@ -107,7 +111,7 @@ Those that a film can meet.
 - **Particles**: at most 30,000. Those whose nodes follow other parameters, and large flocks, are slow. What takes too long is worked out to a time and stands still there; a warning says when.
 - **Outlines** that follow people and things: at most four in one grade. What does not stand out from its background has none. Paint over a mask goes along with the middle and the size of the mask, not with what is under it.
 - **Covering faces, plates and screens** misses some; a check says what it did not judge ([Effects](effects.md)).
-- **Sky Replacement** misses parts of a white, overcast sky over snow, and takes glass fronts that show the sky for sky in places. At dusk in Apple Log, before grading, its edge is a little off. Check with Show Mask.
+- **Sky Replacement** may miss parts of a white sky, or take glass that shows the sky for sky, where they hardly differ from what is beside them. Check with Show Mask.
 - **Camera shake** (effect): beside small bright lights it may overshoot, in HDR up to one and a half times.
 - **Tint, invert, posterize, edge detect** may have another brightness in HDR than in SDR in some places, such as behind a LUT.
 - **Light leak, flash, film strip** paint with a white of 203 nits, whatever the timeline's white is.
@@ -156,6 +160,7 @@ Those that a film can meet.
 - CinemaDNG was read from generated files. Sensors of another mosaic, three samples a place and lossy JPEG are developed by macOS picture by picture. Tables of hue and saturation and corrections of the lens in the file are not applied; the sound beside a film is imported by itself; CinemaDNG in MXF is not read.
 - Ogg files that were joined are played one part after the other; a part of another form (other channels, another rate) is not, and the Inspector says how much that is. E-AC-3 of 7.1 and Atmos are heard as macOS decodes them; no such recording has been examined.
 - Damage in Motion JPEG, MPEG-2, ProRes and VP9 may show as wrong pictures without a mark.
+- Some broadcasts in MPEG-2 are not shown exactly: small squares of the picture may look a little different. Pounce says so when the file is imported; where it counts, convert it to ProRes first.
 - Interlaced 10-bit and 4:2:2 H.264 is decoded on the processor; how fast was not measured.
 - Alpha of DNxHD and DNxHR inside the rows, 12 bits of them, AVC-Intra, XAVC, XF-AVC and XDCAM were read from generated files; recordings of these cameras and encoders have not been examined.
 - ProRes RAW was measured with generated files.
@@ -189,7 +194,7 @@ Those that a film can meet.
 
 ### Connections
 
-- Scripts, hooks and agents of other machines are planned and not in this version.
+- Agents of other machines were tried on one Mac, not with a program of another maker on another machine; OSC of other devices was not tried with a tablet.
 - Control surfaces, screens and cameras were tried with stand-ins, not with real devices. The actions of Pounce have not been tried in Shortcuts.
 - Pictures on the keys of a device are not shown.
 - A recording of the screen is lost when Pounce or the Mac stops before it was ended.

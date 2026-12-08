@@ -274,10 +274,14 @@ fn seen(s: &Session, c: &pn_model::Clip, d: &mut State) -> Arc<Seen> {
     {
         return v.clone();
     }
-    let shown = q.and_then(|q| pn_commands::tools::photo_shown(&s.f.p, &q, c));
-    let v = Arc::new(Seen::new(|x| shown.as_ref().map_or(x, |d| d.tone(x))));
+    let v = Arc::new(seen_of(s, c));
     d.seen = Some((of, v.clone()));
     v
+}
+/// The same, found anew.
+pub(crate) fn seen_of(s: &Session, c: &pn_model::Clip) -> Seen {
+    let shown = s.seq().and_then(|q| pn_commands::tools::photo_shown(&s.f.p, q, c));
+    Seen::new(|x| shown.as_ref().map_or(x, |d| d.tone(x)))
 }
 /// A colour was picked for the active tone curve.
 pub fn take(ui: &mut Ui, s: &mut Session, d: &mut State, input: &NodeInput, nodes: &[Obj], phase: EditPhase) {

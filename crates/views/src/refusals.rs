@@ -451,9 +451,9 @@ pub(crate) mod tests {
     ];
     /// The same for the sources of grades, media, renders and sound.
     const CALLS_MORE: &[(&str, &str)] = &[
-        ("params: 'X' is not a control", ""), ("name is empty", ""), ("strokes: ", ""), ("monitor_lut", ""), ("method=palette", ""), ("version is of science", ""), ("version: 2.0", ""), ("science must be", ""), ("aces_output: ", ""), ("X: true or false", ""),
+        ("params: 'X' is not a control", ""), ("name is empty", ""), ("strokes: ", ""), ("monitor_lut", ""), ("format and levels are of action", ""), ("action of video_out", ""), ("method=palette", ""), ("version is of science", ""), ("version: 2.0", ""), ("science must be", ""), ("aces_output: ", ""), ("X: true or false", ""),
         ("patches are those of", ""), ("patches[", ""), ("chart: ", ""), ("chart=custom", ""), ("white: d65", ""), ("display: ", ""), ("quad: ", ""),
-        ("no built-in LUT", ""), ("drt must be", ""), ("X: expected", ""), ("no timeline:X", ""), ("targets is", ""), ("windows is empty", ""), ("nodes is empty", ""), ("positions", ""), ("params is empty", ""),
+        ("no built-in LUT", ""), ("drt must be", ""), ("alike goes with", ""), ("X: expected", ""), ("no timeline:X", ""), ("targets is", ""), ("windows is empty", ""), ("nodes is empty", ""), ("positions", ""), ("params is empty", ""),
         ("custom must be an object", ""), ("paths are imported now", ""), ("X is for watch", ""), ("stop is for watch", ""), ("wait is for", ""), ("X is not watched: media_import", ""), ("paths is required: files", ""), ("'X' is a X, not X", ""), ("there is no field 'X' of one's own; there are", ""), ("node X: of which clip?", ""), ("from must be", ""), ("lut is required", ""), ("no media", ""), ("def is required", ""), ("file is a path", ""), ("match is a", ""), ("no corrector", ""), ("windows: not", ""),
         ("after must be", ""), ("before must be", ""), ("before puts", ""), ("X; nothing was done", ""), ("of takes effects", ""), ("label_color:", ""), ("codec=X is an animation", ""), ("node must be", ""), ("no clip", ""), ("no such media", ""), ("no window:", ""), ("X must be", ""), ("no X", ""), ("enabled: expected", ""), ("source: expected", ""), ("label: expected", ""), ("lut: expected", ""), ("'ids' is", ""), ("'ids': X", ""),
         ("'X': X: names nothing", ""), ("fields: no", ""), ("range must be", ""), ("X is a list of channels", ""), ("a bin of a camera", ""), ("keywords must be", ""), ("exposure in stops", ""), ("meta must be", ""), ("no bin X", ""),
@@ -508,6 +508,10 @@ pub(crate) mod tests {
         ("tools/away", include_str!("../../commands/src/tools/away.rs")),
         ("tools/capture", include_str!("../../commands/src/tools/capture.rs")),
         ("tools/live_grade", include_str!("../../commands/src/tools/live_grade.rs")),
+        ("tools/tether", include_str!("../../commands/src/tools/tether.rs")),
+        ("tools/cards", include_str!("../../commands/src/tools/cards.rs")),
+        ("tools/calibrate", include_str!("../../commands/src/tools/calibrate.rs")),
+        ("calibration", include_str!("../../commands/src/calibration.rs")),
         ("difference", include_str!("../../commands/src/difference.rs")),
         ("strip", include_str!("../../commands/src/strip.rs")),
         ("rights", include_str!("../../commands/src/rights.rs")),
@@ -667,6 +671,8 @@ pub(crate) mod tests {
     ];
     /// The same for what is made of media. (What is said to who reads a state, a plan, a recipe or an address is said to a program only.)
     const CALLS_MADE: &[(&str, &str)] = &[
+        // probes, cameras on a cable, capture cards
+        ("setting: X", ""), ("steps: -100", ""), ("action: ", ""), ("preroll: 0", ""), ("batch takes list", ""), ("list X: X", ""), ("area: 1", ""), ("set: X", ""), ("patch: ", ""), ("yxy: ", ""), ("points: X", ""), ("read takes one of", ""), ("X: three numbers", ""), ("name is required, or a calibration", ""),
         // values of photographs and of mattes
         ("X X is outside of X..X", ""), ("size: [width, height] of the frame", ""), ("within is empty", ""), ("within: X", ""), ("within.X: X", ""), ("quality X is outside", ""), ("format 'X' is none", ""),
         ("crop: [x, y", ""), ("crop: {", ""), ("aspect: ", ""), ("ids: 'X' is no photo", ""),
@@ -796,7 +802,7 @@ pub(crate) mod tests {
     #[test]
     fn no_words_are_hidden() {
         let mut bad = vec![];
-        for (p, en, zh) in [crate::refusals_photo::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED, crate::refusals_together::REFUSED, crate::refusals_formulas::REFUSED, crate::refusals_exchange::REFUSED, crate::refusals_outside::REFUSED, crate::refusals_outside::LAST, crate::refusals_hand::REFUSED].concat() {
+        for (p, en, zh) in [crate::refusals_photo::REFUSED, crate::refusals_cut::REFUSED, crate::refusals_more::REFUSED, crate::refusals_rest::REFUSED, crate::refusals_made::REFUSED, crate::refusals_deep::REFUSED, crate::refusals_colour::REFUSED, crate::refusals_together::REFUSED, crate::refusals_formulas::REFUSED, crate::refusals_exchange::REFUSED, crate::refusals_devices::REFUSED, crate::refusals_outside::REFUSED, crate::refusals_outside::LAST, crate::refusals_hand::REFUSED, crate::refusals_others::REFUSED].concat() {
             let n = p.matches("{}").count();
             let words: Vec<String> = (0..n).map(|i| format!("Q{i}")).collect();
             let s = p.split("{}").enumerate().map(|(i, b)| if i < n { format!("{b}Q{i}") } else { b.to_string() }).collect::<String>();

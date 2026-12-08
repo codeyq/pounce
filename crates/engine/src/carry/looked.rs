@@ -1,17 +1,20 @@
 //! What goes along with a film is what the film says it is. A film may have been written by somebody else, who can call any file of this Mac a recording, a LUT or a picture in
 //! it: whatever takes files of a film to another place (a package, a hand-off, an archive, copies of its media, a movie for a review) has each of them looked at here, by what is
 //! in it, before a byte of it is copied. What is something else stays where it is, and is said.
+//! Of a recording, and of the small copy of one, that is not enough: any photograph of this Mac is one. It is the file that the film knows, or the person has let it go along (`here`).
 use pn_base::*;
-use pn_model::{Decode, MediaItem, Pictures};
-use std::path::Path;
+use pn_model::{Decode, MediaItem, Members, Pictures, Project};
+use std::path::{Path, PathBuf};
 
 /// What a file is said to be.
 #[derive(Copy, Clone)]
 pub enum Is<'a> {
     /// A recording, a still or a sound of the pool.
     Recording(&'a MediaItem),
-    /// The small copy of one.
+    /// The small copy of one, whatever recording that is.
     Proxy,
+    /// The small copy of this one of the film.
+    ProxyOf(&'a Project, &'a MediaItem),
     /// What a camera wrote beside a recording that was looked at.
     Beside,
     /// A film that was rendered.
@@ -24,6 +27,8 @@ pub enum Is<'a> {
     Model,
     /// What a model that was looked at names (its reader finds it in the folder of the model, and nowhere else): a picture on it, or a part of it.
     OfModel,
+    /// A table that titles are filled from, a list of metadata, a font.
+    Data,
     /// Pounce's own: analyses, templates of graphics.
     Own,
 }
@@ -55,7 +60,7 @@ pub fn at(is: Is, f: &Path) -> Result<()> {
             let known = || m.imported().fingerprint != 0 && pn_media::fingerprint(f).is_ok_and(|x| x == m.imported().fingerprint);
             ("a recording", moving(&h, len) || picture(&h, len) || sound(&h) || known() || called() && probed(&Decode { pictures: Pictures::One, ..m.source() }).is_ok())
         }
-        Is::Proxy => ("a proxy", moving(&h, len) || called() && probed(&Default::default()).is_ok()),
+        Is::Proxy | Is::ProxyOf(..) => ("a proxy", moving(&h, len) || called() && probed(&Default::default()).is_ok()),
         Is::Movie => ("a movie", (moving(&h, len) || called()) && probed(&Default::default()).is_ok_and(|i| i.has_video() && !i.is_still())),
         Is::Picture => ("a picture", picture(&h, len) || !paper && pn_media::is_image(f) && probed(&Default::default()).is_ok()),
         Is::Deep => ("a deep picture", h.starts_with(&EXR)),
@@ -64,10 +69,141 @@ pub fn at(is: Is, f: &Path) -> Result<()> {
         Is::Config => ("a configuration of OpenColorIO", pn_color::ocio::Config::open(&f.to_string_lossy()).is_ok()),
         Is::Model => ("a model", pn_render::three::assets::load(f).is_ok()),
         Is::OfModel => ("a part of a model", PARTS.contains(&file_ext(&f.to_string_lossy()).as_str()) || picture(&h, len) || !paper && pn_media::is_image(f) && probed(&Default::default()).is_ok()),
+        Is::Data => ("a table, a list of metadata or a font", data(&h, f)),
         Is::Beside | Is::Own => return Ok(()),
     };
     ensure!(right, "it is not {what}, as the film says, but {}: it stays where it is", named(&h, len));
-    Ok(())
+    let known = match is {
+        Is::Recording(m) => knows(m, f),
+        Is::ProxyOf(p, m) => knows_proxy(p, m, f),
+        _ => return Ok(()),
+    };
+    if super::here::goes(f, known) { Ok(()) } else { Err(Stays::Other.into()) }
+}
+/// Why a file that is what the film calls it stays.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Stays {
+    /// It is not the one that the film knows by what it holds: it was changed since, or the film has only ever named it.
+    Other,
+    /// The film knows its place alone, and nobody has chosen it here.
+    Named,
+}
+/// How all of them end.
+pub const STAYS: &str = "it stays on this Mac until the person at it lets it go along (in the window: File > Files That Stay Behind)";
+impl std::fmt::Display for Stays {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let why = match self {
+            Stays::Other => "it has changed since the film had it, or the film (which may be somebody else's) has only ever named it",
+            Stays::Named => "the film (which may be somebody else's) names it by its place, and nobody has chosen it for this film on this Mac",
+        };
+        write!(f, "{why}: {STAYS}")
+    }
+}
+impl std::error::Error for Stays {}
+/// Whether a file would go along but for the person's word.
+pub fn stays(e: &AnyError) -> bool {
+    e.downcast_ref::<Stays>().is_some()
+}
+/// Files of a film that stay behind until the person lets them go along, with the item that names each (0: no item of the pool does).
+pub fn staying(p: &Project) -> Vec<(Id, PathBuf)> {
+    let mut v: Vec<(Id, PathBuf)> = vec![];
+    stay_of(p, &mut v);
+    // (an archive has what its named states name as well)
+    for f in pn_model::named::films(p).into_iter().flatten() {
+        let from = v.len();
+        stay_of(&Project { path: p.path.clone(), ..f }, &mut v);
+        v[from..].iter_mut().filter(|x| !p.media.contains_key(&x.0)).for_each(|x| x.0 = 0)
+    }
+    v
+}
+fn stay_of(p: &Project, v: &mut Vec<(Id, PathBuf)>) {
+    for m in p.media.values() {
+        // (also where the first file of a recording is gone, and others of it lie there)
+        let own = super::needs::recording(m, false).files.into_iter().map(|f| (f.0, Is::Recording(m)));
+        let proxy = Some(PathBuf::from(&m.proxy_path)).filter(|_| pn_model::places::is_file_name(&m.proxy_path)).map(|f| (f, Is::ProxyOf(p, m)));
+        for (f, is) in own.chain(proxy) {
+            if here(&f) && !v.iter().any(|x| x.1 == f) && at(is, &f).is_err_and(|e| stays(&e)) {
+                v.push((m.id, f))
+            }
+        }
+    }
+    for s in pn_model::places::list(p).into_keys().filter(|x| super::here::by_place(x.0)).map(|x| x.1) {
+        let f = super::here::stands_for(&s);
+        if here(&f) && !v.iter().any(|x| x.1 == f) && !own(p, &f) {
+            v.push((0, f))
+        }
+    }
+}
+/// What a film knows by its place alone goes along: it is the film's own, or the person has let it.
+pub fn own(p: &Project, f: &Path) -> bool {
+    // (a picture of the pool between the letters of a title is known by what it holds)
+    let in_pool = || p.media.values().filter(|m| Path::new(&m.path) == f).any(|m| at(Is::Recording(m), f).is_ok());
+    super::here::is_its_own(p, f) || super::here::goes(f, false) || in_pool()
+}
+/// A file that lies on this Mac with all that is in it: one whose content is in a cloud is not fetched to be looked at.
+fn here(f: &Path) -> bool {
+    use std::os::macos::fs::MetadataExt as _;
+    const DATALESS: u32 = 0x4000_0000;
+    std::fs::metadata(f).is_ok_and(|m| m.is_file() && m.st_flags() & DATALESS == 0)
+}
+/// No link: the file that has this name.
+fn plain(f: &Path) -> bool {
+    std::fs::symlink_metadata(f).is_ok_and(|m| m.is_file())
+}
+/// The film knows this file: by what it held when it was imported or linked. Whoever has never had a file cannot say that of it.
+pub(super) fn knows(m: &MediaItem, f: &Path) -> bool {
+    let (was, main) = (m.imported(), Path::new(&m.path));
+    let first = || was.fingerprint != 0 && pn_media::ends(f) == was.fingerprint;
+    if let Pictures::Run { first: begins, frames, .. } = was.pictures() {
+        // each picture by itself
+        let (Some(own), Some((n, k))) = (numbered::Numbered::any(main), numbered::Numbered::of(f)) else { return false };
+        let Some(i) = usize::try_from(k - begins).ok().filter(|i| *i < frames as usize && (&n.dir, &n.prefix, &n.ext) == (&own.dir, &own.prefix, &own.ext)) else { return false };
+        // (of before they were remembered only the first is known)
+        if was.members.0.len() != frames as usize {
+            return i == 0 && first();
+        }
+        let one = was.members.0[i];
+        let ends = pn_media::ends(f);
+        return one != Members::LOST && one != 0 && !Members::bad(one) && ends != 0 && Members::same(one, Members::one(Some(ends), 0));
+    }
+    if f != main {
+        // the other pieces of a recording: they lie beside the one that the film knows, under its name
+        // (and the pictures that an animation shows)
+        return plain(f) && (pn_media::others(main).iter().any(|o| o == f) || pn_media::pictures_beside(main).0.iter().any(|o| o == f)) && knows(m, main);
+    }
+    // (one that is still being written is what it was and more; so is one that was when it was imported)
+    let grew = || m.replaced.as_ref().and_then(|r| r.grew()).is_some_and(|g| g.fingerprint != 0 && pn_media::ends(f) == g.fingerprint && pn_media::went_on(f, was, g));
+    first() || m.growing && pn_media::went_on(f, was, &m.info) || grew()
+}
+/// The small copy of a recording is as much the film's as the recording: one that Pounce made, which is called by what that holds, or one that lies beside it under its name, as cameras
+/// and other programs write them. Besides, one that lies with the film, or that somebody has chosen for it here.
+fn knows_proxy(p: &Project, m: &MediaItem, f: &Path) -> bool {
+    let main = Path::new(&m.path);
+    let goes = || super::here::goes(main, knows(m, main));
+    let Some(of) = made_of(f) else { return plain(f) && f != main && beside(main, f) && goes() || super::here::is_its_own(p, f) };
+    // (by what it holds, and by the small number of the item, which is another one in a film that this one was merged into)
+    let is = |i: u64| i != 0 && (of ^ i) >> 40 == 0;
+    // (whatever lies there it can be made of: a movie of the person's that the film only names. Where the recording is not here, by what the film has of it)
+    plain(f) && if main.exists() { (is(m.imported().fingerprint) || is(m.info.fingerprint)) && goes() } else { is(m.imported().fingerprint) }
+}
+/// A small copy that Pounce has made, by its name (`proxies::proxy_file`): what of.
+fn made_of(f: &Path) -> Option<u64> {
+    let name = f.file_stem()?.to_string_lossy().into_owned();
+    let (of, height) = name.split_once('-')?;
+    (of.len() == 16 && !height.is_empty() && height.bytes().all(|c| c.is_ascii_digit())).then(|| u64::from_str_radix(of, 16).ok())?
+}
+/// It lies beside `main` and is called as a small copy of it is: as cameras call theirs; by its name and a word that says so ("A001_Proxy", "A001 720p"); or, in a folder that is not one of
+/// everything, by its name alone.
+fn beside(main: &Path, f: &Path) -> bool {
+    const WORDS: [&str; 9] = ["proxy", "proxies", "low", "lowres", "lores", "small", "preview", "offline", "lr"];
+    let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let word = |rest: &str| {
+        let w = rest.trim_matches(|c: char| !c.is_alphanumeric());
+        let lines = w.strip_suffix('p').is_some_and(|n| (3..=4).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()));
+        rest.starts_with(|c: char| !c.is_alphanumeric()) && (lines || WORDS.contains(&w))
+    };
+    let named = |rest: &str| if rest.is_empty() { f.parent().is_some_and(|d| !super::here::of_everything(d)) } else { word(rest) };
+    f.parent() == main.parent() && stem(f).strip_prefix(&stem(main)).is_some_and(named) || crate::proxies::beside(main).iter().any(|b| b == f)
 }
 /// Called as recordings, sounds and pictures are, the file itself at the end of every link. What does not begin as one of them is asked of macOS, which hears sound in much that is none (every
 /// other text in UTF-16, lists of terminals, firmware): that is asked only of these.
@@ -76,6 +212,14 @@ fn called(h: &[u8], f: &Path) -> bool {
     let end = file_ext(&std::fs::canonicalize(f).unwrap_or_else(|_| f.into()).to_string_lossy());
     let (video, sound, image) = (crate::import::VIDEO_EXT, crate::import::AUDIO_EXT, crate::import::IMAGE_EXT);
     !h.starts_with(&[0xff, 0xfe]) && [video, sound, image, &MORE].iter().any(|l| l.contains(&&*end))
+}
+/// A text under the ending of a table or of a list of metadata, or a font, by how it begins. (Tables are written in many encodings: what has no byte of nothing in it is a text.)
+fn data(h: &[u8], f: &Path) -> bool {
+    const TEXTS: [&str; 7] = ["csv", "tsv", "tab", "txt", "text", "json", "xml"];
+    let end = file_ext(&std::fs::canonicalize(f).unwrap_or_else(|_| f.into()).to_string_lossy());
+    let font = [&b"\0\x01\0\0"[..], b"OTTO", b"true", b"ttcf"].iter().any(|m| h.starts_with(m)) && ["ttf", "otf", "ttc", "otc"].contains(&&*end);
+    let wide = h.starts_with(&[0xff, 0xfe]) || h.starts_with(&[0xfe, 0xff]);
+    font || TEXTS.contains(&&*end) && (wide || !h.contains(&0)) && ["a text", "a file of another kind"].contains(&named(h, h.len() as u64))
 }
 /// A table or a correction that OpenColorIO reads and nothing else does.
 fn of_ocio(f: &Path) -> bool {

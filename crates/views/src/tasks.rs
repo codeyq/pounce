@@ -142,6 +142,10 @@ impl Tasks {
     pub fn running(&self) -> usize {
         self.0.lock().iter().filter(|t| t.state() == TaskState::Running).count()
     }
+    /// Those of a kind that run.
+    pub fn of(&self, icon: &str) -> Vec<Task> {
+        self.0.lock().iter().filter(|t| t.icon() == icon && t.state() == TaskState::Running).cloned().collect()
+    }
     pub fn dismiss(&self, id: u64) {
         self.0.lock().retain(|t| t.id() != id || t.state() == TaskState::Running)
     }

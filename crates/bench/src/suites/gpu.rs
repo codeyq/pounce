@@ -14,6 +14,10 @@ pub const SIZES: [(&str, u32, u32); 3] = [("hd", 1920, 1080), ("uhd", 3840, 2160
 
 /// Deterministic 10-bit 4:2:0 picture with gradients and noise, as a camera delivers it.
 pub fn camera_frame(w: u32, h: u32, fourcc4: &[u8; 4]) -> Result<FrameRef> {
+    frame_of(w, h, fourcc4, 48)
+}
+/// `far`: how far its colours are from grey at the most, in 10-bit codes of chroma.
+fn frame_of(w: u32, h: u32, fourcc4: &[u8; 4], far: u16) -> Result<FrameRef> {
     let f = fourcc(fourcc4);
     let wide = !matches!(fourcc4, b"420v" | b"420f" | b"422v");
     let (cw, ch, bits) = match fourcc4 {
@@ -42,7 +46,7 @@ pub fn camera_frame(w: u32, h: u32, fourcc4: &[u8; 4]) -> Result<FrameRef> {
     pb.map_write(1, |d, bpr| {
         for y in 0..ph as usize {
             for x in 0..pw as usize * 2 {
-                let v = 512 + (x % 97) as u16 - 48;
+                let v = 512 + x as u16 % (2 * far + 1) - far;
                 if wide { d[y * bpr + x * 2..][..2].copy_from_slice(&(v << 6).to_le_bytes()) } else { d[y * bpr + x] = (v >> 2) as u8 }
             }
         }
@@ -235,6 +239,24 @@ pub fn add(s: &mut Suite) {
             let f = camera_frame(3840, 2160, b"x420")?;
             let (mut p, q) = scene::layers(3840, 2160, &[LayerSpec { space, ..Default::default() }], |_, _, _| {});
             Arc::make_mut(&mut p).color.output = output.into();
+            render_case(c, &p, &q, Time::ZERO, &RenderOpts { quality: Quality::High, ..RenderOpts::new(3840, 2160) }, &f, fmt::RGBA16F)
+        });
+    }
+    // what a new project renders by, beside the rows above; its cost depends on how much of the picture is colourful
+    for (id, about, nodes, far) in [
+        ("log_new", "S-Log3 4:2:0 10-bit as a new project renders it, no nodes", 0, 48),
+        ("n4.rich_new", "4 rich nodes as a new project renders them", 4, 48),
+        ("log_new.vivid", "the same without nodes, most of the picture colourful", 0, 300),
+        ("n4.rich_new.vivid", "the same with 4 rich nodes, most of the picture colourful", 4, 300),
+        ("log.vivid", "as projects of before render it, most of the picture colourful, no nodes", 0, 300),
+        ("n4.rich.vivid", "the same with 4 rich nodes", 4, 300),
+    ] {
+        s.add(Weight::Gpu, format!("gpu.uhd.{id}"), format!("uhd: {about}"), move |c| {
+            let f = frame_of(3840, 2160, b"x420", far)?;
+            let (mut p, q) = scene::layers(3840, 2160, &[LayerSpec { nodes, kind: Nodes::Rich, ..Default::default() }], |_, _, _| {});
+            if id.contains("_new") {
+                Arc::make_mut(&mut p).color = pn_model::ColorSettings::for_new();
+            }
             render_case(c, &p, &q, Time::ZERO, &RenderOpts { quality: Quality::High, ..RenderOpts::new(3840, 2160) }, &f, fmt::RGBA16F)
         });
     }

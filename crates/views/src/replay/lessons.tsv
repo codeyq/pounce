@@ -24,6 +24,9 @@ motion_track	run	film direction=backward	page color > node > shape > tab tracker
 motion_track	run	film	page color > node > shape > tab tracker > press track.both
 grade	pick	film xy	page color > node > tab qualifier > at qualifier/desk.pick > spot xy
 # ---------------------------------------------------------------- masks on the Photo page
+photo	mask	album mask join=subtract part=brush points	page photo > node > open parts/subtract > item brush > stroke points > set
+photo	mask	album mask join=intersect part=brush points	page photo > node > open parts/intersect > item brush > stroke points > set
+photo	mask	album mask part=brush points	page photo > node > open parts/add > item brush > stroke points > set
 photo	mask	album mask join=subtract	page photo > node > open parts/subtract > item @part > set
 photo	mask	album mask join=intersect	page photo > node > open parts/intersect > item @part > set
 photo	mask	album mask part	page photo > node > open parts/add > item @part > set
@@ -40,6 +43,8 @@ photo	repair	album points	page photo > clip > column repair > at photo.repair/re
 photo	tone	album	page photo > clip > column light > at photo/photo.tone
 # ---------------------------------------------------------------- grading
 lut	apply	film	page color > node > tab looks > look
+lut	look	film	page color > clip > tab looks > look
+grade	look	film	page color > clip > tab looks > look
 grade_node	add	film connect=parallel	page color > clip > open nodes/tools/nodes.add > item node.addParallel
 grade_node	add	film connect=layer	page color > clip > open nodes/tools/nodes.add > item node.addLayer
 grade_node	add	film connect=outside	page color > clip > open nodes/tools/nodes.add > item node.addOutside
@@ -48,7 +53,8 @@ grade_node	add	film kind=corrector	page color > clip > open nodes/tools/nodes.ad
 grade_node	add	film !kind	page color > clip > open nodes/tools/nodes.add > item node.add
 grade_node	remove	film	page color > node > press object.remove
 grade	auto	film	page color > clip > press grade.auto
-grade	set_curve	film	page color > node > tab curves > set
+grade	set_curve	film	page color > node > set
+grade	set_curve	album	page photo > clip > set
 # ---------------------------------------------------------------- cutting
 edit	split	film	page edit > playhead > press cut.split
 edit	delete	film	page edit > clip > press object.remove

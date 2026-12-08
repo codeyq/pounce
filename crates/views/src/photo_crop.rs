@@ -47,6 +47,10 @@ pub fn head(ui: &mut Ui, s: &mut Session, c: &Clip) -> bool {
 }
 /// The crop by hand of a photo begins: its handles in the photo (not in one of several), on the tab Frame. Compare has no handles: it ends.
 pub fn open(ui: &mut Ui, s: &mut Session, c: &Clip) {
+    // (a look was chosen: now the photo is, as that is what is cropped)
+    if !s.sel.contains(&crate::objects::Obj::Clip(c.id)) {
+        s.click(crate::objects::Obj::Clip(c.id), None)
+    }
     crate::photo_survey::one(s);
     s.toggles.compare = false;
     crate::photo_desk::show_tab(ui, "photo.frame");
@@ -234,6 +238,12 @@ pub fn handles(ui: &mut Ui, s: &mut Session, q: &Sequence, g: &Gizmos, pic: &Pic
         ui.set_hint(tr("crop.hint").text)
     }
     true
+}
+/// How the chosen photos lie in their frames, by a command.
+pub fn set(s: &mut Session, ui: &mut Ui, values: Value, name: &str) {
+    let Some(c) = s.target_clip() else { return };
+    let a = json!({"op": "edit", "ids": crate::photo_desk::ids(s, &c), "alone": true, "values": values, "label": crate::photo_desk::step(s, &c, true, name)});
+    s.run(ui, "photo", a);
 }
 /// Turned by a quarter, mirrored: one row below the shapes.
 pub fn quarters(ui: &mut Ui, s: &mut Session, c: &Clip) {

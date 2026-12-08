@@ -1065,6 +1065,10 @@ fn a_package_says_what_it_takes_along() {
     r.call("project", json!({"op": "save_as", "path": film.to_string_lossy()}));
     s.go();
     let to = d.join("archive");
+    // (it is not the file that the film knows: it stays until the person lets it go along)
+    let o = r.call("project_package", json!({"op": "archive", "path": d.join("without").to_string_lossy()}));
+    assert!(o.to_string().contains("stays on this Mac") && !o.to_string().contains("taken along"), "{o}");
+    r.app.call(&pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() }, "media_relink", json!({"op": "along", "paths": [s.path()]})).unwrap();
     let o = r.call("project_package", json!({"op": "archive", "path": to.to_string_lossy()}));
     assert!(o.to_string().contains("taken along"), "{o}");
     // and where it is opened it is said again: the project says what was imported

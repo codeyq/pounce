@@ -34,7 +34,7 @@ impl<'a> Iterator for Prefixed<'a> {
     }
 }
 /// Position of the next 00 00 01 at or after `from`.
-fn start_code(d: &[u8], from: usize) -> Option<usize> {
+pub(super) fn start_code(d: &[u8], from: usize) -> Option<usize> {
     let mut i = from;
     while i + 2 < d.len() {
         match d[i + 2] {

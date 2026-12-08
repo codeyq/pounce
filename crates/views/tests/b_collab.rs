@@ -287,6 +287,8 @@ fn looked_at_and_back_to_what_is_saved() {
 #[test]
 fn who_else_is_there() {
     let mut r = Rig::new("shared", saved);
+    // (with Autosave what others save comes in by itself: b_others_window.rs)
+    r.sh.s.prefs.autosave = false;
     r.run("command project.share");
     assert!(r.app.engine.doc.shared().is_some());
     let other = App::new(Engine::new());

@@ -1264,6 +1264,10 @@ fn finish(t: &mut Trak, mts: i64, r: &Reader, chapters: &[u32], many_video: bool
                     let first = t.samples.iter().find(|s| s.sync).copied().unwrap_or(s);
                     let head = r.read_some(first.offset, first.size.min(1 << 16) as usize);
                     codec::peek_video(v, &mut d.codec, &mut d.atoms, &mut d.framing, &head, first.size);
+                    // (pictures of DV say their shape where the movie says none)
+                    if let Some(x) = codec::dv_header(&head).filter(|x| d.codec == "dv" && !d.has_pasp && v.par == (1, 1) && (x.w, x.h) == (v.coded_w, v.coded_h)) {
+                        v.par = x.par
+                    }
                 }
             }
             Kind::Audio => {}

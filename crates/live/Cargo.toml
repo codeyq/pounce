@@ -8,3 +8,5 @@ workspace = true
 [dependencies]
 pn-base.workspace = true
 parking_lot.workspace = true
+[dev-dependencies]
+serde_json.workspace = true

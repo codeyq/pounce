@@ -76,6 +76,8 @@ pub struct Request {
     pub from: String,
     pub scopes: Vec<String>,
     pub seconds_left: u64,
+    /// The host that the key to this Mac is sent to, where that is another one than the device that asks.
+    pub to: String,
 }
 struct Pending {
     id: String,
@@ -102,6 +104,20 @@ struct Way {
     challenge: String,
     /// What is exchanged, once.
     code: String,
+}
+impl Way {
+    /// The host that the key is sent to; empty: a program on the machine that asks.
+    fn to(&self) -> String {
+        let (at, host) = place(&self.redirect);
+        if own_machine(host) { String::new() } else { at.into() }
+    }
+    /// What a person is told of it, on the page that shows the code.
+    fn says(&self) -> String {
+        match self.to() {
+            t if t.is_empty() => "The key to the Mac goes to a program on the machine that shows this page.".into(),
+            t => format!("The key to the Mac goes to <strong>{}</strong>. Type the code only if you know this address and want it to work on your Mac.", plain(&t)),
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq)]
 enum State {
@@ -338,9 +354,14 @@ impl Gate {
             }
         }
         let mut p = self.pending.lock();
-        // (more than one address may begin in an hour: it does not keep the others from being paired)
+        // (more than one address may begin in an hour: it does not keep the others from being paired, nor do a few that each begin as many as they may: the one that has most
+        // of those that wait gives its oldest)
         if p.iter().filter(|x| x.state == State::Waits).count() >= MOST_PENDING {
-            return Err(Answer::error(429, "slow_down", "too many pairings wait for the person"));
+            let n = |ip: IpAddr| p.iter().filter(|x| x.state == State::Waits && x.from == ip).count();
+            let most = p.iter().filter(|x| x.state == State::Waits).map(|x| n(x.from)).max().unwrap_or(0);
+            let oldest = p.iter().enumerate().filter(|(_, x)| x.state == State::Waits && n(x.from) == most && most > n(from) + 1).min_by_key(|(_, x)| x.made).map(|x| x.0);
+            let Some(i) = oldest else { return Err(Answer::error(429, "slow_down", "too many pairings wait for the person")) };
+            p.remove(i);
         }
         let code: String = {
             let mut out = String::new();
@@ -548,13 +569,14 @@ impl Gate {
             return back("invalid_target", "resource is another server");
         }
         let way = Way { client: g("client_id").into(), redirect: redirect.into(), state: g("state").into(), challenge: g("code_challenge").into(), code: b64url(&random::<32>()) };
+        let says = way.says();
         match self.begin(&name, g("scope"), from, Some(way)) {
             Err(a) if a.status == 429 => Answer::page(429, "Too many at once", "Wait a little and try again.", a.headers.into_iter().filter(|h| h.0 == "Retry-After").collect()),
             Err(_) => back("invalid_scope", "scopes"),
             Ok((_, device, code)) => Answer::page(
                 200,
                 &format!("Pair {name} with Pounce"),
-                &format!("Type this code in Pounce on the Mac (Settings, Remote agents), if you want {} to work there:<p><b>{code}</b>", plain(&name)),
+                &format!("Type this code in Pounce on the Mac (Settings, Remote agents), if you want {} to work there:<p><b>{code}</b><p>{says}", plain(&name)),
                 vec![("Refresh", format!("3; url={}/oauth/wait?w={device}", self.base))],
             ),
         }
@@ -570,7 +592,7 @@ impl Gate {
         let Some(x) = p.iter().find(|x| ct_eq(x.device.as_bytes(), w.as_bytes())) else { return Answer::page(410, "It is over", "Nobody typed the code in time. Begin again.", vec![]) };
         let Some(way) = &x.way else { return Answer::page(404, "Pair with Pounce", "", vec![]) };
         match x.state {
-            State::Waits => Answer::page(200, &format!("Pair {} with Pounce", x.name), &format!("Type this code in Pounce on the Mac (Settings, Remote agents):<p><b>{}</b>", x.code), vec![("Refresh", format!("3; url={}/oauth/wait?w={}", self.base, x.device))]),
+            State::Waits => Answer::page(200, &format!("Pair {} with Pounce", x.name), &format!("Type this code in Pounce on the Mac (Settings, Remote agents):<p><b>{}</b><p>{}", x.code, way.says()), vec![("Refresh", format!("3; url={}/oauth/wait?w={}", self.base, x.device))]),
             s => {
                 let to = if s == State::Yes {
                     join(&way.redirect, &[("code", &way.code), ("state", &way.state), ("iss", &self.base)])
@@ -677,16 +699,24 @@ impl Gate {
 const DEVICE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 /// Where a browser may be sent back to: https, or the machine it is on (RFC 8252, 7.3).
 fn redirect_ok(u: &str) -> bool {
-    if u.len() > 500 || u.contains('#') || u.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>' | '\\')) {
+    // (an address is of ASCII letters, RFC 3986: no letter of another script looks like one of them)
+    if u.len() > 500 || !u.is_ascii() || u.contains('#') || u.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>' | '\\')) {
         return false;
     }
-    let Some((scheme, rest)) = u.split_once("://") else { return false };
-    let at = rest.split(['/', '?']).next().unwrap_or("");
+    let Some((scheme, _)) = u.split_once("://") else { return false };
+    let (at, host) = place(u);
     if at.is_empty() || at.contains('@') {
         return false;
     }
-    let host = at.strip_prefix('[').and_then(|a| a.split_once(']')).map_or_else(|| at.split(':').next().unwrap_or(""), |x| x.0);
-    scheme == "https" || scheme == "http" && matches!(host, "127.0.0.1" | "localhost" | "::1")
+    scheme == "https" || scheme == "http" && own_machine(host)
+}
+/// The host of an address with its port, and without it.
+fn place(u: &str) -> (&str, &str) {
+    let at = u.split_once("://").map_or("", |x| x.1).split(['/', '?']).next().unwrap_or("");
+    (at, at.strip_prefix('[').and_then(|a| a.split_once(']')).map_or_else(|| at.split(':').next().unwrap_or(""), |x| x.0))
+}
+fn own_machine(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost" | "::1")
 }
 /// The same, or on the client's own machine the same but for the port (RFC 8252, 7.3).
 fn same_redirect(registered: &str, given: &str) -> bool {
@@ -825,10 +855,6 @@ impl Remote {
             let Some(sh) = r2.get() else { return s.shutdown() };
             // (of a machine of the network, whichever of its addresses)
             let ip = address(s.peer());
-            let (all, mine) = sh.open(ip);
-            if all >= 64 || mine >= 12 {
-                return s.shutdown();
-            }
             let close = s.clone();
             let mut s = s;
             s.set_write_timeout(Some(Duration::from_secs(20)));
@@ -886,7 +912,7 @@ impl Remote {
             .lock()
             .iter()
             .filter(|p| p.state == State::Waits)
-            .map(|p| Request { id: p.id.clone(), name: p.name.clone(), from: p.from.to_string(), scopes: p.scopes.clone(), seconds_left: PAIRING.saturating_sub(p.made.elapsed()).as_secs() })
+            .map(|p| Request { id: p.id.clone(), name: p.name.clone(), from: p.from.to_string(), scopes: p.scopes.clone(), seconds_left: PAIRING.saturating_sub(p.made.elapsed()).as_secs(), to: p.way.as_ref().map_or(String::new(), Way::to) })
             .collect()
     }
     pub fn approve(&self, code: &str, scopes: &[String]) -> Result<String> {
@@ -913,6 +939,24 @@ impl Remote {
     pub fn connections(&self) -> usize {
         self.shared.open(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)).0
     }
+}
+/// The devices that are paired, as they are kept: while nothing listens as well.
+pub fn kept_devices(dir: &std::path::Path) -> Vec<Device> {
+    std::fs::read(dir.join("devices.json")).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()).filter(|k| k.version <= 1).map(|k| k.devices).unwrap_or_default()
+}
+/// Takes one of them off, while nothing listens.
+pub fn forget_kept(dir: &std::path::Path, id: &str) -> Result<bool> {
+    let f = dir.join("devices.json");
+    let Ok(b) = std::fs::read(&f) else { return Ok(false) };
+    let mut k: Kept = serde_json::from_slice(&b).with_context(|| format!("{} cannot be read", f.display()))?;
+    ensure!(k.version <= 1, "{} was made by a newer Pounce", f.display());
+    let n = k.devices.len();
+    k.devices.retain(|d| d.id != id && d.name != id);
+    if k.devices.len() == n {
+        return Ok(false);
+    }
+    private(&f, &serde_json::to_vec_pretty(&k)?)?;
+    Ok(true)
 }
 impl Drop for Remote {
     fn drop(&mut self) {
@@ -1003,6 +1047,33 @@ mod tests {
         assert_eq!(begun, 5);
         assert!((2..5).all(|i| g.begin("Pad", "", from(i), None).is_ok()));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// Twenty that wait, from four addresses that each begin as many as they may, do not keep another one out; and who began one stays.
+    #[test]
+    fn a_few_addresses_do_not_keep_the_others_out() {
+        let (g, dir) = gate("few");
+        let (_, _, mine) = g.begin("Mine", "", from(9), None).map_err(|a| a.body).unwrap();
+        for i in 1..=4 {
+            for _ in 0..5 {
+                let _ = g.begin("X", "", from(i), None);
+            }
+        }
+        assert_eq!(g.pending.lock().len(), MOST_PENDING);
+        assert!(g.begin("Pad", "", from(10), None).is_ok(), "another device comes in");
+        assert_eq!(g.pending.lock().len(), MOST_PENDING);
+        assert!(g.pending.lock().iter().any(|p| p.code == mine), "who has begun one stays");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn where_the_key_goes() {
+        let way = |r: &str| Way { client: String::new(), redirect: r.into(), state: String::new(), challenge: String::new(), code: String::new() };
+        assert_eq!(way("https://collector.example:8443/cb?x=1").to(), "collector.example:8443");
+        assert!(way("https://collector.example/cb").says().contains("<strong>collector.example</strong>"));
+        for own in ["http://127.0.0.1:8123/cb", "http://localhost/cb", "http://[::1]:9/"] {
+            assert_eq!(way(own).to(), "", "{own}");
+        }
+        // (an address that looks like another one)
+        assert!(!redirect_ok("https://cl\u{430}ude.ai/cb") && redirect_ok("https://xn--clude-4ve.ai/cb"));
     }
     #[test]
     fn buckets_fill_again() {

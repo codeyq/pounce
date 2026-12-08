@@ -13,6 +13,89 @@ fn taken(serial: u64, current: &[u64]) -> bool {
 fn takes(serial: u64) -> bool {
     TAKEN.lock().as_ref().is_some_and(|m| m.values().any(|by| *by == serial))
 }
+/// Steps by which undo took back one's own from under what others had saved, by serial. They are no work of their own: undo goes on behind them, and redo takes them off
+/// again, so that both are what they are in a film that nobody shares (collab-live).
+static UNDER: Mutex<std::collections::BTreeSet<u64>> = Mutex::new(std::collections::BTreeSet::new());
+fn is_under(serial: u64) -> bool {
+    UNDER.lock().contains(&serial)
+}
+/// Undo and redo where what others have saved came in, for whoever asks: from under it. None: as ever.
+pub(crate) fn beside_others(app: &App, a: &Args) -> Result<Option<Out>> {
+    let doc = &app.engine.doc;
+    if a.get("actor").is_some() || !matches!(a.op(), "undo" | "redo") || UNDER.lock().is_empty() && !doc.undo_stops() {
+        return Ok(None);
+    }
+    let (hist, rev) = (doc.history(), doc.revision());
+    let pos = hist.iter().position(|h| h.current).unwrap_or(0);
+    let (here, next) = (is_under(hist[pos].serial), hist.get(pos + 1).is_some_and(|h| is_under(h.serial)));
+    let n = a.i64("count").unwrap_or(1);
+    ensure!((1..=1000).contains(&n), "count must be 1 to 1000, not {n}");
+    if let Some(e) = expected(a).filter(|e| *e != rev) {
+        bail!("project changed: expected revision {e} but it is {rev}. Re-read the state (timeline_get / project_get) and retry.")
+    }
+    // so many of those steps, off the top or back onto it
+    let moved = |by: i64| -> Result<Option<Out>> {
+        let before = doc.snapshot();
+        let done = doc.step_if(Some(rev), by)?;
+        ensure!(done > 0, "nothing to {}", a.op());
+        let (undo, redo) = labels(doc, &pn_model::actor());
+        Ok(Some(json!({"steps": done, "rev": doc.revision(), "diff": diff::project(&before, &doc.snapshot()), "undo": undo, "redo": redo}).into()))
+    };
+    match a.op() {
+        "redo" if here => moved(-(hist[..=pos].iter().rev().take_while(|h| is_under(h.serial)).count() as i64).min(n)),
+        "redo" => {
+            ensure!(!next, "nothing to redo");
+            Ok(None)
+        }
+        // (a step that redo took off is put back)
+        _ if next => moved((hist[pos + 1..].iter().take_while(|h| is_under(h.serial)).count() as i64).min(n)),
+        _ if !here && !doc.undo_stops() => Ok(None),
+        _ => {
+            let alone = |v: Value| Args::new(v);
+            let a = alone(json!({"op": "undo", "count": n, "dry_run": a.bool("dry_run") == Some(true)}))?;
+            let ahead: Vec<u64> = hist[pos + 1..].iter().map(|h| h.serial).collect();
+            let plain = !ahead.iter().any(|s| is_under(*s) || takes(*s));
+            if !ahead.is_empty() && plain && a.bool("dry_run") != Some(true) {
+                // what was undone since the others came is taken back as steps of its own: redo has it, though a step is made now (looked at first: nothing is moved for
+                // an undo that cannot be done)
+                take(app, &alone(json!({"op": "undo", "count": n, "dry_run": true}))?, None, true)?;
+                doc.step_if(Some(rev), ahead.len() as i64)?;
+                for s in ahead.iter().rev() {
+                    take(app, &alone(json!({"op": "undo"}))?, Some(&[*s]), true)?;
+                }
+            }
+            loop {
+                let at = doc.position().1;
+                let o = take(app, &a, None, true)?;
+                // (of a step that others have overruled nothing is left to take back: on to the one before it)
+                if doc.position().1 != at || a.bool("dry_run") == Some(true) {
+                    return Ok(Some(o));
+                }
+            }
+        }
+    }
+}
+/// The steps that undo and redo are about next, by their names, for `who`.
+pub fn labels(doc: &Document, who: &str) -> (Option<String>, Option<String>) {
+    let plain = || (doc.undo_label(), doc.redo_label());
+    let stops = doc.undo_stops();
+    if UNDER.lock().is_empty() && !stops {
+        return plain();
+    }
+    let hist = doc.history();
+    let pos = hist.iter().position(|h| h.current).unwrap_or(0);
+    let (here, next) = (is_under(hist[pos].serial), hist.get(pos + 1).is_some_and(|h| is_under(h.serial)));
+    if !here && !next && !stops {
+        return plain();
+    }
+    // (what a step took back)
+    let of = |i: usize| TAKEN.lock().as_ref().and_then(|m| m.iter().find(|x| *x.1 == hist[i].serial).map(|x| *x.0)).and_then(|s| hist.iter().find(|h| h.serial == s)).map(|h| h.label.clone());
+    let serials: Vec<u64> = hist.iter().take(pos + 1).map(|h| h.serial).collect();
+    let own = || hist.iter().take(pos + 1).skip(1).rev().find(|h| is(&h.actor, who) && !taken(h.serial, &serials) && !takes(h.serial)).map(|h| h.label.clone());
+    let undo = if next { of(pos + 1) } else if !here && !stops { doc.undo_label() } else { own() };
+    let redo = if here { of(pos) } else if next { None } else { doc.redo_label() };
+    (undo, redo)
+}
 /// "agent:claude" by its name with or without the prefix.
 pub fn is(actor: &str, wanted: &str) -> bool {
     actor == wanted || actor.strip_prefix("agent:") == Some(wanted)
@@ -27,13 +110,14 @@ pub(crate) fn open_steps(app: &App, its: impl Fn(&pn_model::HistoryItem) -> bool
 /// Takes back these steps as one, from under what came after them.
 pub(crate) fn take_these_back(app: &App, steps: &[u64], label: &str) -> Result<Out> {
     let a = Args::new(json!({"op": "undo", "label": label}))?;
-    take(app, &a, Some(steps))
+    take(app, &a, Some(steps), false)
 }
 /// Takes back the last `count` steps of an actor, or one step by its place in the history.
 pub fn take_back(app: &App, a: &Args) -> Result<Out> {
-    take(app, a, None)
+    take(app, a, None, false)
 }
-fn take(app: &App, a: &Args, these: Option<&[u64]>) -> Result<Out> {
+/// `under`: undo does it, from under what others have saved (`UNDER`).
+fn take(app: &App, a: &Args, these: Option<&[u64]>, under: bool) -> Result<Out> {
     let doc = &app.engine.doc;
     for _ in 0..4 {
         let hist = doc.history();
@@ -62,6 +146,7 @@ fn take(app: &App, a: &Args, these: Option<&[u64]>) -> Result<Out> {
                 vec![i]
             }
         };
+        ensure!(!steps.is_empty(), "the step was taken back already");
         let (base, rev) = doc.now();
         // what is taken back was seen at this revision: somebody's step since then is not merged with unseen
         if let Some(e) = expected(a).filter(|e| *e != rev) {
@@ -70,7 +155,8 @@ fn take(app: &App, a: &Args, these: Option<&[u64]>) -> Result<Out> {
         let mut now = (*base).clone();
         for i in &steps {
             let (after, before) = (doc.state_at(*i)?, doc.state_at(*i - 1)?);
-            now = merge3::merge(&after, &now, &before).map_err(|c| refused(app, &hist, *i, pos, &c))?;
+            let merge = if under { merge3::merge_beside } else { merge3::merge };
+            now = merge(&after, &now, &before).map_err(|c| refused(app, &hist, *i, pos, &c))?;
         }
         // what an agent did in a step that stays after them stays noted, also where one that is taken back had done the same, and so does the colour
         // of a clip that a step of anybody gave a version of an agent (ai-provenance)
@@ -94,13 +180,15 @@ fn take(app: &App, a: &Args, these: Option<&[u64]>) -> Result<Out> {
         // what those steps took away was in the project before
         let had = steps.iter().filter_map(|i| doc.state(*i - 1)).collect();
         let take = |p: &mut Project| {
-            if !p.is_as(&base) {
+            // (as in `together::rebased`)
+            if doc.revision() != rev {
                 late = true;
                 bail!("late")
             }
             *p = now.clone();
             Ok(())
         };
+        let at = doc.position().1;
         let r = pn_model::fence::back_to(had, || doc.edit_in(crate::bound::opened(), None, &label, "", take));
         match r {
             Ok(((), rev)) => {
@@ -108,9 +196,15 @@ fn take(app: &App, a: &Args, these: Option<&[u64]>) -> Result<Out> {
                 let mut t = TAKEN.lock();
                 let m = t.get_or_insert_default();
                 for i in &steps {
-                    m.insert(hist[*i].serial, by);
+                    // (where nothing of it was left no step was made: it counts as taken back by itself, and the step that stands there has taken back nothing)
+                    m.insert(hist[*i].serial, if by == at { hist[*i].serial } else { by });
                 }
-                return Ok(json!({"taken_back": names, "rev": rev, "diff": d, "undo": doc.undo_label()}).into());
+                drop(t);
+                if under && by != at {
+                    UNDER.lock().insert(by);
+                }
+                let (undo, redo) = labels(doc, &me);
+                return Ok(json!({"taken_back": names, "rev": rev, "diff": d, "undo": undo, "redo": redo}).into());
             }
             Err(_) if late => continue,
             Err(e) => return Err(e),

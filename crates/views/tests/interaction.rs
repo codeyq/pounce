@@ -608,6 +608,19 @@ fn p17_names_of_steps() {
     r.cmd("job.add");
     assert!(r.last().starts_with("加入队列"), "{}", r.last());
 }
+/// A step that an agent made has the English name of its command: undo and redo in the menu say it in the language of the window, as the history does.
+#[test]
+fn p17_undo_is_named_in_the_language_of_the_window() {
+    let mut r = Rig::new();
+    let agent = Ctx { actor: "agent:t", ..Ctx::none() };
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("p17-{}", std::process::id()));
+    r.sh.s.app.clone().call(&agent, "render", json!({"op": "add", "start": false, "path": dir.join("a.wav"), "settings": {"kind": "audio_only", "audio": "pcm24"}})).unwrap();
+    r.settle();
+    let label = |r: &Rig, id: &str| r.h.ui.cmds.label(id).to_string();
+    assert_eq!((r.sh.s.app.engine.doc.undo_label().as_deref(), label(&r, "edit.undo").as_str()), (Some("Add to queue"), "撤销 加入队列"));
+    r.key("cmd+z");
+    assert_eq!(label(&r, "edit.redo"), "重做 加入队列");
+}
 /// Names in an open menu.
 fn menu(r: &Rig) -> Vec<String> {
     r.h.tree().nodes.iter().filter(|n| n.role == pn_ui::prelude::Role::MenuItem).map(|n| n.label.clone()).collect()

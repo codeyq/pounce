@@ -943,6 +943,11 @@ pub fn process_alive(pid: i32) -> bool {
     // SAFETY: the buffer is as long as stated.
     unsafe { libc::proc_pidpath(pid, b.as_mut_ptr().cast(), b.len() as u32) > 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) }
 }
+/// Some process of the group that was led by this child still goes on. (The number is that of a group as long as the child was not waited for, or any of the group is there.)
+pub fn group_alive(leader: u32) -> bool {
+    // SAFETY: signal 0 only asks. (0 and 1 would be this group and everybody.)
+    leader > 1 && unsafe { libc::kill(-(leader as i32), 0) } == 0
+}
 /// When the process with this number began, seconds since 1970.
 pub fn process_began(pid: i32) -> Option<u64> {
     // SAFETY: plain data that the call fills; what it answers is checked.
@@ -1050,6 +1055,33 @@ pub fn host_name() -> String {
     // SAFETY: the buffer is as long as stated; the last byte stays 0.
     unsafe { libc::gethostname(b.as_mut_ptr().cast(), b.len() - 1) };
     String::from_utf8_lossy(&b).trim_end_matches('\0').to_string()
+}
+/// The name that this Mac has in the local network by itself (Bonjour, System Settings › General › Sharing: "Qians-Mac.local" without its ending). `host_name` is what the network
+/// says where nobody has set one (DHCP, reverse DNS): whoever runs the network chooses it.
+pub fn local_name() -> String {
+    type Ref = *const libc::c_void;
+    #[link(name = "SystemConfiguration", kind = "framework")]
+    unsafe extern "C" {
+        fn SCDynamicStoreCopyLocalHostName(store: Ref) -> Ref;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFStringGetCString(s: Ref, buf: *mut libc::c_char, n: isize, enc: u32) -> u8;
+        fn CFRelease(s: Ref);
+    }
+    const UTF8: u32 = 0x0800_0100;
+    let mut b = [0u8; 256];
+    // SAFETY: the store may be null (documented: a session of its own for this call); the string is released once, and written into a buffer as long as stated, with its 0.
+    unsafe {
+        let s = SCDynamicStoreCopyLocalHostName(std::ptr::null());
+        if !s.is_null() {
+            CFStringGetCString(s, b.as_mut_ptr().cast(), b.len() as isize, UTF8);
+            CFRelease(s)
+        }
+    }
+    let n = std::ffi::CStr::from_bytes_until_nul(&b).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
+    // (letters, digits and hyphens: RFC 6762 and what macOS makes of a name)
+    n.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect()
 }
 /// A text that the system has about itself ("hw.model": "Mac16,5").
 pub fn about(name: &std::ffi::CStr) -> String {

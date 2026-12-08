@@ -9,7 +9,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "project_package", title: "Package and archive", zh: "打包与归档", core: false, ro: false, destr: false, idem: false, ops: &["contents", "write", "archive", "verify", "restore", "merge", "handoff", "return"],
             desc: "Projects that travel. op=contents: what the open project needs (media with used time, LUTs, fonts, sizes), or with path what is in a package or archive ; write(path .pouncepkg, media=none|originals|proxies|both) one file with project, LUTs, stills and media ; archive(path new folder, media, handles?) the same as a folder that opens as it is; handles cuts movies to what is used plus so much on both sides without changing a picture ; verify(path) compares everything with its checksums, the project file and the list of contents as well (project: changed when another program, an older Pounce or the disk changed it; what Pounce saves in its archive is the archive's) ; restore(path, to new folder, search?: folders for media that did not come along, open=true) lets nothing through that verify would not, but the files that anyway names ; merge(path) takes timelines and media of a package, archive or project file into the open project, in a bin of their own ; handoff(path) a package with proxies only, for work elsewhere ; return(path) brings that work home: media stay linked to the originals, what only one side changed is taken, a timeline changed on both sides comes beside the one here. Also timelines, used_only, sidecars, luts, stills, caches. An archive keeps everything. Packages and hand-offs leave out paths of this Mac, places, serial numbers and owners of recordings, and the named states of the project (they hold all of these); left_out says so (keep_private turns either round). A package is replaced only with overwrite=true, nothing else is written over; a cancelled or failed run leaves nothing.",
-            schema: || obj(json!({"path": st("Package, archive folder or project file."), "to": st("New folder to restore into."), "media": en(&["none", "originals", "proxies", "both"], "Media that go along (archive: originals by default, package: none)."), "timelines": strs("Only these timelines and what is nested in them."), "used_only": boolean("Leave out media that no timeline uses."), "handles": dur_s("archive: cut movies to what is used, with this much on both sides."), "sidecars": boolean("Files cameras write beside their clips (default true)."), "luts": boolean("LUT files (default true)."), "stills": boolean("Pictures of stills (default true)."), "caches": boolean("Analyses of media that go along whole: masks, stabilization (default false)."), "keep_private": boolean("Keep paths of this Mac, places, serial numbers, owners, named states (archive: default true)."), "verify": boolean("Read back and compare (default true)."), "overwrite": boolean("write, handoff: replace an existing package."), "search": strs("Folders searched for media that did not come along."), "anyway": strs("restore, of an archive: names in its list that are restored as they are, though they are not as they were archived (op=verify says which)."), "open": boolean("restore: open the project (default true)."), "discard": boolean("restore: do not autosave the open project first.")})), run }.into(),
+            schema: || obj(json!({"path": st("Package, archive folder or project file."), "to": st("New folder to restore into."), "media": en(&["none", "originals", "proxies", "both"], "Media that go along (archive: originals by default, package: none)."), "timelines": strs("Only these timelines and what is nested in them."), "used_only": boolean("Leave out media that no timeline uses."), "handles": dur_s("archive: cut movies to what is used, with this much on both sides."), "sidecars": boolean("Files cameras write beside their clips (default true)."), "luts": boolean("LUT files (default true)."), "stills": boolean("Pictures of stills (default true)."), "caches": boolean("Analyses of media that go along whole: masks, stabilization (archive: default true)."), "keep_private": boolean("Keep paths of this Mac, places, serial numbers, owners, named states (archive: default true)."), "verify": boolean("Read back and compare (default true)."), "overwrite": boolean("write, handoff: replace an existing package."), "search": strs("Folders searched for media that did not come along."), "anyway": strs("restore, of an archive: names in its list that are restored as they are, though they are not as they were archived (op=verify says which)."), "open": boolean("restore: open the project (default true)."), "discard": boolean("restore: do not autosave the open project first.")})), run }.into(),
     ]
 }
 fn watch<'a>(c: &'a Ctx<'a>) -> Watch<'a> {
@@ -34,6 +34,8 @@ fn options(app: &App, a: &Args, default: With, keep: bool) -> Result<Options> {
     o.handles = a.dur("handles", p.default_rate)?;
     // less than what is used would cut away what is seen
     ensure!(o.handles.is_none_or(|h| h.0 >= 0), "'handles' cannot be negative: what is used is kept, and this much more");
+    // (what was measured in pictures is a part of what they look like: an archive keeps everything)
+    o.caches = keep;
     for (k, f) in [("sidecars", &mut o.sidecars), ("luts", &mut o.luts), ("stills", &mut o.stills), ("caches", &mut o.caches), ("verify", &mut o.verify)] {
         *f = a.bool(k).unwrap_or(*f);
     }
@@ -136,6 +138,35 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         _ => come_home(app, c, a)?,
     }
     .into())
+}
+/// What is said of it one by one; its list of contents has the rest.
+const SAID: usize = 40;
+/// `project op=archive`, which is File > Archive project: the archive of op=archive, with the proxies as well. What is not in it is said, by name.
+pub(super) fn archived(p: &Project, to: &Path, media: bool, c: &Ctx) -> Result<Value> {
+    let o = Options { keep_private: true, caches: true, ..Options::new(if media { With::Both } else { With::None }) };
+    let mut w = folder::archive(p, to, &o, &watch(c))?;
+    if !media {
+        // (one line for all of them: it was asked for)
+        let n = w.left_out.len();
+        w.left_out.retain(|l| l.why != package::NO_MEDIA);
+        if w.left_out.len() < n {
+            crate::value::warn(format!("media are not in it, as asked ({})", n - w.left_out.len()))
+        }
+    }
+    for l in w.left_out.iter().take(SAID) {
+        crate::value::warn(format!("not in it: {}: {}", l.what, l.why))
+    }
+    if w.left_out.len() > SAID {
+        crate::value::warn(format!("and {} more are not in it: left_out of project_package(op=contents, path={}) names them all", w.left_out.len() - SAID, to.display()))
+    }
+    let fonts: Vec<&str> = w.fonts.iter().map(|f| f.name.as_str()).collect();
+    if !fonts.is_empty() {
+        crate::value::warn(format!("fonts are not in it: {}", fonts.join(", ")))
+    }
+    // (the project itself is none of the files that were copied)
+    // (the window names all of them)
+    let most = if c.actor == "person" { w.left_out.len() } else { SAID };
+    Ok(json!({"archived": w.path, "files": w.files - 1, "bytes": w.bytes, "left_out": w.left_out.iter().take(most).collect::<Vec<_>>(), "fonts": fonts}))
 }
 fn manifest(path: &Path) -> Result<Value> {
     let m = if path.is_dir() { folder::contents(path)? } else { package::contents(path)? };

@@ -135,5 +135,8 @@ pub fn add(s: &mut Suite) {
                 Ok(())
             },
         );
+        if id == "edit" {
+            s.key()
+        }
     }
 }

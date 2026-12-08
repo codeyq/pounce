@@ -17,6 +17,8 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("object.reset", "clear, 清除"),
     ("cut.split", "blade, razor, add edit, 刀片, 剃刀, 添加编辑"),
     ("place.onTop", "connect, connect clip, overlay, 连接片段"),
+    ("place.overwritePicture", "video only, drag video only, 仅视频, 仅拖动视频"),
+    ("place.overwriteSound", "audio only, drag audio only, 仅拖动音频"),
     ("clip.compound", "nest, nested sequence, fusion clip, 嵌套, 嵌套序列"),
     ("clip.speed", "retime, time remapping, speed duration, 变速, 时间重映射"),
     ("transition.add", "dissolve, 溶解"),

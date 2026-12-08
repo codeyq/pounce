@@ -4,8 +4,10 @@ pub mod along;
 pub mod bwf;
 pub mod folder;
 pub mod fonts;
+pub mod here;
 pub mod looked;
 pub mod needs;
+mod opened;
 pub mod package;
 pub mod tied;
 pub mod transcode;
@@ -15,7 +17,7 @@ pub mod zip;
 pub use needs::{MediaUse, Needs, needs};
 
 use pn_base::*;
-use crate::recording::Taken;
+use crate::recording::{Taken, alike, under};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -28,7 +30,7 @@ impl Names {
     /// "dir/name", numbered when it is taken.
     pub fn give(&mut self, dir: &str, name: &str) -> String {
         let name = clean(name);
-        let t = self.taken.entry(dir.to_lowercase()).or_default();
+        let t = self.taken.entry(alike(dir)).or_default();
         let mut n = 1;
         loop {
             let f = if n == 1 { name.clone() } else { output::numbered(Path::new(&name), n).to_string_lossy().into_owned() };
@@ -41,19 +43,62 @@ impl Names {
     }
     /// A recording (the first name) and what lies beside it, under one number: what is there of another one is never beside it.
     pub fn give_together(&mut self, dir: &str, names: &[String]) -> Vec<String> {
+        let mut names: Vec<String> = names.to_vec();
+        // (all of them under the same one, also when it is too long)
+        if names.iter().any(|n| n.len() > LONG)
+            && let Some(first) = names.first()
+        {
+            let stem = file_stem(first).to_string();
+            let new = cut(&stem, SHORT).to_string();
+            names = names.iter().map(|n| under(&stem, n, &new)).collect()
+        }
         let names: Vec<String> = names.iter().map(|n| clean(n)).collect();
-        self.taken.entry(dir.to_lowercase()).or_default().together(&names).iter().map(|f| in_dir(dir, f)).collect()
+        self.taken.entry(alike(dir)).or_default().together(&names).iter().map(|f| in_dir(dir, f)).collect()
+    }
+    /// What lies beside a recording that was given the name `stem` there, under it. None: something has one of these names.
+    pub fn give_under(&mut self, dir: &str, names: &[String], stem: &str) -> Option<Vec<String>> {
+        let own = file_stem(names.first()?).to_string();
+        let names: Vec<String> = names.iter().map(|n| clean(&under(&own, n, stem))).collect();
+        let t = self.taken.entry(alike(dir)).or_default();
+        if names.iter().any(|n| t.has(n)) {
+            return None;
+        }
+        names.iter().for_each(|n| _ = t.insert(n));
+        Some(names.iter().map(|f| in_dir(dir, f)).collect())
+    }
+    /// "dir/name", which something has now: in a folder that files have for themselves each is called as it is.
+    pub fn keep(&mut self, path: &str) {
+        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+        self.taken.entry(alike(dir)).or_default().insert(name);
     }
 }
 fn in_dir(dir: &str, f: &str) -> String {
     if dir.is_empty() { f.to_string() } else { format!("{dir}/{f}") }
 }
-/// A name that every file system takes.
+/// Bytes of a name: there is room for a number behind it. What is longer is cut to so many, and has its ending behind that.
+const LONG: usize = 180;
+const SHORT: usize = 150;
+/// The beginning of a text.
+fn cut(s: &str, most: usize) -> &str {
+    let end = (0..=s.len().min(most)).rev().find(|i| s.is_char_boundary(*i)).unwrap_or(0);
+    s[..end].trim_end_matches(['.', ' '])
+}
+/// Without signs that some file systems do not take.
+pub fn plain(name: &str) -> String {
+    name.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c }).collect()
+}
+/// A name that every file system takes. A file is what its ending says: that stays.
 pub fn clean(name: &str) -> String {
-    let s: String = name.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c }).collect();
+    let s = plain(name);
     let s = s.trim().trim_start_matches('.').trim_end_matches('.').trim();
-    let end = (0..=s.len().min(180)).rev().find(|i| s.is_char_boundary(*i)).unwrap_or(0);
-    if end == 0 { "Untitled".into() } else { s[..end].into() }
+    if s.is_empty() {
+        return "Untitled".into();
+    }
+    if s.len() <= LONG {
+        return s.into();
+    }
+    let ending = s.rfind('.').map(|i| &s[i..]).filter(|e| e.len() <= LONG - SHORT && !e.contains(' ')).unwrap_or("");
+    format!("{}{ending}", cut(&s[..s.len() - ending.len()], SHORT))
 }
 /// A name inside a package or an archive: below it, whatever it says.
 pub fn inside(root: &Path, rel: &str) -> Result<PathBuf> {
@@ -99,6 +144,18 @@ mod tests {
         assert_eq!(n.give("", "x/y:z"), "x_y_z");
         assert_eq!(n.give("", ".."), "Untitled");
         assert!(clean(&"长".repeat(200)).len() <= 180);
+        // a letter with its accent is one sign or two
+        assert_eq!(n.give("Media", "Caf\u{e9}.mov"), "Media/Caf\u{e9}.mov");
+        assert_eq!(n.give("Media", "Cafe\u{301}.mov"), "Media/Cafe\u{301} 2.mov");
+        assert_eq!(n.give("Media", "CAF\u{c9}.MOV"), "Media/CAF\u{c9} 3.MOV");
+        // what is too long keeps its ending, and what lies beside it its name
+        let long = "影".repeat(80);
+        let all = ["mp4", "srt", "NEF.xmp"].map(|e| format!("{long}.{e}"));
+        let v = n.give_together("Media", &all);
+        let stem = format!("Media/{}", "影".repeat(50));
+        assert_eq!(v, ["mp4", "srt", "NEF.xmp"].map(|e| format!("{stem}.{e}")));
+        assert_eq!(n.give_together("Media", &all)[1], format!("{stem} 2.srt"));
+        assert_eq!(clean(&format!("{long}.mp4")), format!("{}.mp4", "影".repeat(50)));
     }
     #[test]
     fn nothing_leaves_the_folder() {

@@ -42,6 +42,7 @@ pub mod titles;
 mod trims;
 mod titles_area;
 pub mod uniforms;
+pub mod video_out;
 pub mod warp;
 pub mod viewer;
 pub mod zones;
@@ -191,12 +192,13 @@ const SHOWN: [(&str, Step); 2] = [
     ("scopes", || WINDOWS.into_iter().try_for_each(scopes::warm)),
 ];
 /// (scenes in space last: what most films use does not wait behind their kernel, which is the largest)
-const WARM: [(&str, Step); 6] = [
+const WARM: [(&str, Step); 7] = [
     ("layers", || Renderer::global().warm()),
     ("titles", titles::warm),
     ("effects", fx::warm),
     ("first uses", fx::first::warm),
     ("delivery", output::warm),
+    ("layers of older films", || Renderer::global().warm_older()),
     ("scenes in space", three::warm),
 ];
 

@@ -164,7 +164,7 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
         (false, true) => trf("tc.sending", &[("device", now["generate"]["device"].as_str().unwrap_or(""))]),
         _ => String::new(),
     };
-    let problem = now["chase"]["problem"].as_str().or(now["generate"]["problem"].as_str()).filter(|p| !p.is_empty()).map(|p| crate::said::error(p).unwrap_or_else(|| p.to_string()));
+    let problem = now["chase"]["problem"].as_str().or(now["generate"]["problem"].as_str()).filter(|p| !p.is_empty()).map(|p| crate::said::told(p));
     if !status.is_empty() || problem.is_some() {
         let r = ui.alloc_fill(20.0);
         let c = [t.text_1, t.warn, t.err][how.min(2) as usize];

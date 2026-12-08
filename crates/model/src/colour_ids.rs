@@ -95,7 +95,9 @@ pub const ALIASES: &[&str] = &[
 pub const CLOSED: &[&str] = &["vivolog", "zlog2", "bmdfilm4", "bmdfilm3", "bmdfilm6", "omlog400"];
 /// Gamuts that a curve can have in place of its own ("nlog+ap1").
 pub const GAMUTS: &[&str] = &["davinci-wide", "rec2020", "p3-d65", "sgamut3cine", "ap1", "ap0"];
-pub const DRTS: &[&str] = &["pounce", "filmic", "aces", "aces2", "hue", "ocio", "none"];
+pub const DRTS: &[&str] = &["pounce2", "pounce", "filmic", "aces", "aces2", "hue", "ocio", "none"];
+/// The display transform of new projects.
+pub const NEW: &str = "pounce2";
 /// What the colours of the output stay in, its white, SDR in HDR and HDR in SDR: as they are stored ("" = the first, as it was before there was a choice).
 pub const GAMUT_LIMITS: &[&str] = &["", "p3", "rec709"];
 pub const WHITES: &[&str] = &["", "d60", "dci"];
@@ -236,6 +238,9 @@ pub fn unknown(p: &Project) -> Vec<Unknown> {
     let the_project = || "the project".to_string();
     settings(&p.color, &mut |w, id, s| add(&the_project, w, id, s));
     pipeline(&p.color.defaults, &mut |w, id, s| add(&the_project, w, id, s));
+    for t in p.targets.iter().filter(|t| !t.drt.is_empty() && !known_drt(&t.drt)) {
+        add(&the_project, "display transform", &t.drt, DRT);
+    }
     for r in &p.camera_rules {
         rule(r, &mut |w, id, s| add(&the_project, w, id, s));
         pipeline(&r.pipeline, &mut |w, id, s| add(&the_project, w, id, s));

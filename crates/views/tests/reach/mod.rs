@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+#[path = "../stops/mod.rs"]
+pub mod stops;
+
 const R25: FrameRate = FrameRate::new(25, 1);
 pub const W: f32 = 1728.0;
 pub const H: f32 = 1117.0;
@@ -79,11 +82,17 @@ impl Rig {
         }
     }
     pub fn page(&mut self, p: Page) {
+        self.stop(p, false)
+    }
+    /// A page, of the film or with an album of photos.
+    pub fn stop(&mut self, p: Page, album: bool) {
+        stops::open(&self.sh, &self.home, album);
         self.h.ui.run(&format!("page.{}", p.id()));
         self.settle();
     }
+    /// A clip of the film, or a photo of the album that is open.
     pub fn clip(&self, i: usize) -> u64 {
-        self.sh.s.seq().unwrap().video[0].clips[i].id
+        stops::here(&self.sh).video[0].clips[i].id
     }
     pub fn none(&mut self) {
         self.sh.s.sel.clear();
@@ -120,10 +129,14 @@ impl Rig {
             }
             for key in ["left", "right"] {
                 loop {
-                    let at = self.focused().map(|n| n.path);
+                    let (at, t) = (self.focused().map(|n| n.path), self.sh.s.f.t);
                     self.run(&format!("key {key}"));
                     let now = self.focused().map(|n| n.path);
                     if now == at || now.is_none() {
+                        // (it went to the next frame, or to the next photo)
+                        if self.sh.s.f.t != t {
+                            self.run(if key == "left" { "key right" } else { "key left" })
+                        }
                         break;
                     }
                     let now = now.unwrap();

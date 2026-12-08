@@ -97,6 +97,15 @@ fn link_owner(o: &Obj, table: Table) -> Option<links::Owner> {
     })
 }
 
+/// What lies under the values of a caption, or under the style of a track of them. None: their defaults.
+pub fn under(q: &Sequence, o: &Obj, t: Table) -> Option<ParamSet> {
+    match (o, t) {
+        (Obj::Clip(i), Table::Content) => pn_render::titles::under(q, q.find(*i).filter(|f| f.0.kind == TrackKind::Subtitle)?.2),
+        (Obj::Track(i), Table::Main) => q.track(*i).filter(|t| t.kind == TrackKind::Subtitle).map(|_| pn_render::titles::under_style(q)),
+        _ => None,
+    }
+}
+
 /// Parameter table and values behind one address.
 pub struct ParamRef<'a> {
     pub schema: &'static ParamSchema,
@@ -141,7 +150,11 @@ pub fn lookup<'a>(s: &'a Sequence, o: &Obj, t: Time, audio: bool) -> Option<Para
             let at = s.tracks().flat_map(|t| t.clips.iter()).find(|c| c.fx.iter().chain(&c.afx).any(|x| x.id == *f)).map_or(t, |c| local(c));
             ParamRef { schema: effect_schema(s, *f)?, set: &e.params, t: at }
         }
-        Obj::Track(i) => ParamRef { schema: schemas::track_audio(), set: &s.track(*i)?.audio, t },
+        // (nothing is heard of subtitles: what their track has is their style)
+        Obj::Track(i) => match s.track(*i)? {
+            x if x.kind == TrackKind::Subtitle => ParamRef { schema: schemas::title(), set: &x.style, t: Time::ZERO },
+            x => ParamRef { schema: schemas::track_audio(), set: &x.audio, t },
+        },
         Obj::Timeline(_) | Obj::Bus(0) => ParamRef { schema: schemas::track_audio(), set: &s.master, t },
         Obj::Bus(i) => ParamRef { schema: schemas::track_audio(), set: &s.bus(*i)?.audio, t },
         Obj::Send(i) => ParamRef { schema: schemas::send(), set: &s.feeds().flat_map(|f| &f.1.sends).find(|x| x.id == *i)?.params, t },
@@ -241,6 +254,18 @@ impl Session {
             }
             t => self.param_ref(o, t == Table::Audio),
         }
+    }
+    /// What lies under values of captions (`under`), and both together, which is what is seen.
+    fn under(&self, o: &Obj, t: Table) -> Option<(ParamSet, ParamSet)> {
+        // (asked of everything that is shown: most is no caption)
+        let words = match o {
+            Obj::Clip(i) if t == Table::Content => self.track_of(*i)?.0.kind == TrackKind::Subtitle,
+            _ => matches!(o, Obj::Track(_)),
+        };
+        let u = under(self.seq().filter(|_| words)?, o, t)?;
+        let mut seen = u.clone();
+        seen.merge(self.table_ref(o, t)?.set);
+        Some((u, seen))
     }
     /// The clip whose time an object lives in.
     pub fn clip_of(&self, o: &Obj) -> Option<&ClipRef> {
@@ -345,6 +370,13 @@ pub fn title_of(addr: &str, seq: Option<&Sequence>) -> String {
     }
     let (head, param, comp) = split_param(addr);
     let Some(p) = param else { return addr.to_string() };
+    // a curve is called as its tab is, and by what it is of
+    if let Some(k) = p.strip_prefix("curves.") {
+        return match crate::desk::curves::HUE.iter().find(|h| h.1 == k) {
+            Some(h) => tr(h.2).text.into(),
+            None => format!("{} {}", tr("desk.curve").text, k.to_uppercase()),
+        };
+    }
     let kind = head.split(':').next().unwrap_or("");
     let all: Vec<&'static ParamSchema> = match kind {
         "clip" => vec![schemas::clip_video(), schemas::clip_audio(), own::clip()],
@@ -372,7 +404,7 @@ pub fn title_of(addr: &str, seq: Option<&Sequence>) -> String {
             pn_model::comp_kinds::all().iter().find_map(of).into_iter().chain([own::node()]).collect()
         }
         "window" => vec![schemas::window(), own::window()],
-        "track" | "master" => vec![schemas::track_audio(), own::track()],
+        "track" | "master" => vec![schemas::track_audio(), own::track(), schemas::title()],
         "media" => vec![own::media()],
         "project" => vec![own::project()],
         "timeline" => vec![own::timeline()],
@@ -484,6 +516,8 @@ pub struct Params {
     ratio: bool,
     /// Some value changes with the playhead.
     moving: bool,
+    /// Captions: what is not set is what lies under it, the style of their track and the look that all have.
+    over: bool,
 }
 /// Which parameter switches a whole group on ("qual_on" for the qualifier).
 pub fn is_group_switch(d: &ParamDef) -> bool {
@@ -712,7 +746,7 @@ impl Params {
             };
             rows.push(Row { def: d, desc, k: f, pick, v, exact: first.exact.map(|x| f.said.show(x) * f.k as f64), text, mixed, lo: f.show(lo), hi: f.show(hi), key, prev, next, off, auto: first.auto, modified, outside, def_text, reason: None, note: None, link: None, broken: None, addr: OnceCell::new(), why: OnceCell::new() });
         }
-        let mut p = Params { schema, owners: Rc::new(owners), table, name: name.into(), rows, acts: vec![], reason: None, enables: vec![], ratio: true, moving: false };
+        let mut p = Params { schema, owners: Rc::new(owners), table, name: name.into(), rows, acts: vec![], reason: None, enables: vec![], ratio: true, moving: false, over: false };
         p.find_enables();
         p
     }
@@ -753,11 +787,14 @@ impl Params {
     fn read(s: &Session, objs: &[Obj], table: Table, keep: impl Fn(&ParamDef) -> bool) -> Option<Params> {
         // a render job is what its preset says where nothing was chosen
         let jobs: Vec<Option<RenderJob>> = objs.iter().map(|o| if let (Obj::Job(i), Table::Main) = (o, table) { pn_engine::job::job(&s.f.p, *i) } else { None }).collect();
+        // captions are seen with what lies under their own values
+        let under: Vec<Option<(ParamSet, ParamSet)>> = objs.iter().map(|o| s.under(o, table)).collect();
         let (mut owners, mut refs) = (vec![], vec![]);
-        for (o, j) in objs.iter().zip(&jobs) {
-            let r = match j {
-                Some(j) => Some(ParamRef { schema: schemas::job(), set: &j.params, t: Time::ZERO }),
-                None => s.table_ref(o, table),
+        for ((o, j), u) in objs.iter().zip(&jobs).zip(&under) {
+            let r = match (j, u) {
+                (Some(j), _) => Some(ParamRef { schema: schemas::job(), set: &j.params, t: Time::ZERO }),
+                (_, Some((_, seen))) => s.table_ref(o, table).map(|r| ParamRef { set: seen, ..r }),
+                _ => s.table_ref(o, table),
             };
             if let Some(r) = r {
                 owners.push(owner(s, o, table));
@@ -792,6 +829,10 @@ impl Params {
                 of_job.show(r, &d, s);
             }
         }
+        if let Some((u, _)) = under.iter().flatten().next() {
+            let own: Vec<&ParamSet> = objs.iter().filter_map(|o| s.table_ref(o, table)).map(|r| r.set).collect();
+            p.lies_over(u, &own)
+        }
         if table == Table::Content {
             p.title_place(s);
             p.title_part(s);
@@ -801,6 +842,22 @@ impl Params {
         p.finish(s);
         p.pictures(s);
         Some(p)
+    }
+    /// Values that are not set are those of `under`: that is what they go back to, and only what they have of their own is a change.
+    fn lies_over(&mut self, under: &ParamSet, own: &[&ParamSet]) {
+        self.over = true;
+        let track = matches!(self.owners.first(), Some(Owner { obj: Some(Obj::Track(_)), .. }));
+        for r in &mut self.rows {
+            let id = r.def.id;
+            r.modified = own.iter().any(|p| !p.is_default(id));
+            // (all captions of a track at once have no moment)
+            r.desc.animatable &= !track;
+            match r.def.ty {
+                ParamType::Str if r.pick => r.desc.def = [r.desc.choices.iter().position(|c| c.key == under.text(id)).unwrap_or(0) as f32; 4],
+                ParamType::Str => r.def_text = Some(under.text(id).into()),
+                _ => r.desc.def = under.value(self.schema, id, Time::ZERO).map(|x| r.k.show(x)),
+            }
+        }
     }
     /// A value nobody set that the application finds for the clip: the one in use, and what it was found from (G-89). Several objects show it when
     /// they agree. A value that was set is a value, also when it equals what would be found.
@@ -923,7 +980,7 @@ impl Params {
             if let Some(why) = e.error().map(String::from).or(eval.problems().into_iter().next()) {
                 // (said of the parameter itself, where it is)
                 let why = why.split_once(": link: ").map_or(&*why, |x| x.1).split("; its ").next().unwrap_or("").to_string();
-                let why = crate::said::error(&why).unwrap_or(why);
+                let why = crate::said::told(&why);
                 x.broken = Some(trf("param.broken", &[("why", &why)]))
             }
             match made {
@@ -1171,7 +1228,7 @@ impl Params {
     }
     /// Parameters can be taken out of the result with `D` (G-47); names and settings cannot.
     pub fn can_disable(&self) -> bool {
-        self.table != Table::Own && self.schema.category != "render"
+        self.table != Table::Own && self.schema.category != "render" && !(self.over && self.table == Table::Main)
     }
     /// Address of one of the objects.
     pub fn address(&self, i: usize) -> &str {
@@ -1492,7 +1549,11 @@ impl Params {
     /// Default as a value: an animated parameter gets it at the playhead (G-31).
     fn reset_value(&self, i: usize) -> Value {
         let r = &self.rows[i];
-        if r.key == KeyState::None || r.def.ty == ParamType::Str { Value::Null } else { value_json(r.def, &r.def.def.map(|x| r.k.said.show32(x))) }
+        if r.key == KeyState::None || r.def.ty == ParamType::Str {
+            Value::Null
+        } else if self.over {
+            self.value_args(i, &r.desc.def, 0xf)
+        } else { value_json(r.def, &r.def.def.map(|x| r.k.said.show32(x))) }
     }
     fn set_args(&self, i: usize, v: Value) -> Value {
         let mut vals = Map::new();

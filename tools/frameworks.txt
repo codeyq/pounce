@@ -24,6 +24,7 @@ QuartzCore              CAMetalLayer, display link
 Security                the keys of locked projects in the person's keychain (base sys)
 SoundAnalysis           kinds of sound in a recording, on this Mac only (vision apple/sounds)
 Speech                  words of a recording, on this Mac only (speech apple)
+SystemConfiguration     the name of this Mac in the local network, where devices that are paired find it (base sys)
 Translation             words of subtitles, on this Mac only (speech apple)
 UniformTypeIdentifiers  file types in open and save panels
 UserNotifications       finished renders (ui shell)

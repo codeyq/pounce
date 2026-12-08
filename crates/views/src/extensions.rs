@@ -5,8 +5,9 @@
 //! something, which the window answers. While the panel is shown the thread asks for the picture a few times a second and after every input;
 //! while it is not shown it asks nothing and waits for the next input. A window in which the panel was never shown has no thread at all.
 //!
-//! Scripts are held back in this version (`pn_commands::doors::HELD`): then the panel and its commands are not offered anywhere
-//! (`PanelId::offered`). Where scripts are there but off on this Mac, the body says so with the place to switch them on (I-5).
+//! Panels of others are held back in this version (`pn_commands::doors::HELD`): then the panel and its commands are not offered anywhere
+//! (`PanelId::offered`). Where they are there but off on this Mac, the body says so with the place to switch them on (I-5). What a panel may do is said
+//! before it is installed, and in the section Extensions of the application's Inspector afterwards.
 use crate::layout::PanelId;
 use crate::session::Session;
 use parking_lot::Mutex;
@@ -24,16 +25,49 @@ use std::time::{Duration, Instant};
 pub const STRINGS: &[Entry] = &[
     ("ext.none", "No panels installed", "还没有安装面板"),
     ("ext.none_hint", "A panel is a folder with pounce-panel.json", "面板是一个含有 pounce-panel.json 的文件夹"),
-    ("ext.off", "Scripts are off on this Mac", "本机已关闭脚本"),
-    ("ext.off_hint", "Panels of others run only while scripts are on", "脚本开启后才能运行其他人的面板"),
+    ("ext.off", "Extensions are off on this Mac", "本机已关闭扩展"),
+    ("ext.off_hint", "Panels of others run only while extensions are on", "扩展开启后才能运行其他人的面板"),
     ("ext.failed", "{name} cannot be shown", "无法显示 {name}"),
     ("ext.ended", "{name} has ended", "{name} 已结束"),
     ("ext.again", "Open again", "重新打开"),
     ("ext.replace", "Replace the panel {name}?", "替换面板 {name}？"),
     ("ext.replace_body", "The installed copy of {name} is replaced by the one of this folder.", "已安装的 {name} 将被此文件夹中的面板替换。"),
     ("ext.replace_do", "Replace", "替换"),
+    ("ext.install", "Install the panel {name}?", "安装面板 {name}？"),
+    ("ext.install_do", "Install", "安装"),
+    ("ext.may", "Somebody else has made it. In Pounce it can: {what}.", "此面板由他人制作。它在 Pounce 中可以：{what}。"),
+    ("ext.more", "The installed one cannot: {what}.", "已安装的版本不能：{what}。"),
+    ("ext.with", "Commands: {tools}", "命令：{tools}"),
+    ("ext.can_read", "see the project", "查看项目"),
+    ("ext.can_edit", "change the project", "修改项目"),
+    ("ext.can_render", "render", "渲染"),
+    ("ext.can_files", "read and write files of this Mac", "读取和写入这台 Mac 上的文件"),
+    ("ext.can_delete", "delete clips, media and files", "删除片段、媒体和文件"),
+    ("ext.can_nothing", "show its page", "显示其页面"),
+    ("ext.section", "Extensions", "扩展"),
+    ("ext.remove", "Remove {name}", "移除 {name}"),
+    ("ext.other", "It was changed since you installed it: install it again", "安装后内容已更改：请重新安装"),
 ];
-/// The commands of this panel: what scripts being held back takes away with them.
+/// What scopes come to, in words.
+fn can(scopes: &serde_json::Value) -> String {
+    let has = |k: &str| scopes.as_array().is_some_and(|l| l.iter().any(|s| s == k));
+    let all = [("read", "ext.can_read"), ("edit", "ext.can_edit"), ("render", "ext.can_render"), ("files", "ext.can_files"), ("delete", "ext.can_delete")];
+    let l: Vec<&str> = all.iter().filter(|x| has(x.0)).map(|x| tr(x.1).text).collect();
+    if l.is_empty() { tr("ext.can_nothing").text.into() } else { l.join(pn_ui::i18n::pick("; ", "；")) }
+}
+fn tools(v: &serde_json::Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(pn_base::plain::line).collect()
+}
+/// What a panel may do, as it is read before it is installed.
+fn may(p: &serde_json::Value) -> String {
+    let mut t = trf("ext.may", &[("what", &can(&p["scopes"]))]);
+    let with = tools(&p["tools"]);
+    if !with.is_empty() {
+        t += &format!("\n\n{}", trf("ext.with", &[("tools", &with.join(", "))]))
+    }
+    t
+}
+/// The commands of this panel: what panels being held back takes away with them.
 const CMDS: [&str; 2] = ["panel.extensions", "extensions.install"];
 /// How often the picture of a page that is shown is asked for, and the list of what is installed looked at.
 const TICK: Duration = Duration::from_millis(250);
@@ -41,20 +75,20 @@ const LIST: Duration = Duration::from_secs(3);
 
 /// This version has the command (`pn_commands::doors::HELD`).
 pub fn offered_cmd(id: &str) -> bool {
-    !CMDS.contains(&id) || !held(Door::Scripts)
+    (!CMDS.contains(&id) || !held(Door::Panels)) && (id != crate::providers::CMD || !held(Door::Providers))
 }
-/// While scripts are held back, the commands of the panel are in no palette (menus ask `offered_cmd`).
+/// The commands of what is held back are in no palette (menus ask `offered_cmd`).
 pub fn register(ui: &mut Ui) {
-    if held(Door::Scripts) {
-        let hidden: Vec<CmdDef> = crate::registry::CMDS.iter().filter(|d| CMDS.contains(&d.id)).map(|d| d.hidden()).collect();
+    let hidden: Vec<CmdDef> = crate::registry::CMDS.iter().filter(|d| !offered_cmd(d.id)).map(|d| d.hidden()).collect();
+    if !hidden.is_empty() {
         ui.cmds.register(&hidden);
     }
 }
 /// What the commands of the panel can do now: once per frame, beside those of the other panels (verbs::view).
 pub fn update(s: &Session, ui: &mut Ui) {
-    let why = if held(Door::Scripts) {
+    let why = if held(Door::Panels) {
         Some(tr("held.title").text)
-    } else if !s.app.doors.open(Door::Scripts) {
+    } else if !s.app.doors.open(Door::Panels) {
         Some(tr("ext.off").text)
     } else if !s.open {
         Some(tr("view.no_project").text)
@@ -62,6 +96,9 @@ pub fn update(s: &Session, ui: &mut Ui) {
         None
     };
     ui.cmds.enable("extensions.install", why.map_or(Ok(()), Err));
+    if held(Door::Providers) {
+        ui.cmds.enable(crate::providers::CMD, Err(tr("held.title").text))
+    }
 }
 /// `extensions.install`: the person chooses a folder, which `script op=panel_install` installs in their name.
 pub fn install(s: &mut Session, ui: &mut Ui) {
@@ -69,37 +106,97 @@ pub fn install(s: &mut Session, ui: &mut Ui) {
     let t = ui.plat.open_panel(OpenPanel::folder().title(title));
     s.win.panels.push(crate::win::Panel::Extension(t));
 }
-/// The folder that the person chose.
-pub fn chosen(s: &mut Session, ui: &mut Ui, path: &std::path::Path, overwrite: bool) {
-    let r = s.try_run(ui, "script", serde_json::json!({"op": "panel_install", "path": path, "overwrite": overwrite}));
-    match r {
-        Ok(o) => {
-            let name = o.json["installed"]["name"].as_str().unwrap_or("").to_string();
-            s.win.extension = Some(name);
-            crate::layout::show(ui, s.page, PanelId::Extensions);
-        }
-        // one of this name is there: replacing it is asked, it cannot be undone (I-4)
-        Err(e) if !overwrite && format!("{e:#}").contains("is installed; overwrite=true replaces it") => {
-            let e = format!("{e:#}");
-            let name = e.split_once("a panel '").and_then(|x| x.1.split_once("' is installed")).map_or("", |x| x.0).to_string();
-            let path = path.to_path_buf();
-            s.win.ask.push_back(crate::win::Ask {
-                key: "extension",
-                secret: String::new(),
-                title: trf("ext.replace", &[("name", &name)]),
-                body: trf("ext.replace_body", &[("name", &name)]),
-                safe: tr("ui.cancel").text.into(),
-                proceed: tr("ext.replace_do").text.into(),
-                then: Box::new(move |s, ui| chosen(s, ui, &path, true)),
-                otherwise: None,
-                cancel: None,
-            });
-        }
+/// The folder that the person chose: what the panel in it may do is said, and agreed to for exactly that folder, before it is there.
+pub fn chosen(s: &mut Session, ui: &mut Ui, path: &std::path::Path) {
+    let a = serde_json::json!({"op": "panel_install", "path": path, "dry_run": true});
+    let o = match s.try_run(ui, "script", a) {
+        Ok(o) => o.json,
         Err(e) => {
             let what = ui.cmds.label("extensions.install");
-            s.refused(ui, "script", Some(&what), &format!("{e:#}"))
+            return s.refused(ui, "script", Some(&what), &format!("{e:#}"));
+        }
+    };
+    let (p, replaces) = (&o["panel"], o["replaces"] == true);
+    let name = pn_base::plain::line(p["name"].as_str().unwrap_or(""));
+    let mut body = may(p);
+    // one of this name is there: replacing it cannot be undone (I-4), and the new one may do more
+    if replaces {
+        body = format!("{}\n\n{body}", trf("ext.replace_body", &[("name", &name)]));
+        if o["more"]["scopes"].as_array().is_some_and(|l| !l.is_empty()) {
+            body += &format!("\n\n{}", trf("ext.more", &[("what", &can(&o["more"]["scopes"]))]))
         }
     }
+    let a = serde_json::json!({"op": "panel_install", "path": path, "overwrite": replaces, "hash": p["mark"]});
+    s.win.ask.push_back(crate::win::Ask {
+        key: "extension",
+        secret: String::new(),
+        title: trf(if replaces { "ext.replace" } else { "ext.install" }, &[("name", &name)]),
+        body,
+        safe: tr("ui.cancel").text.into(),
+        proceed: tr(if replaces { "ext.replace_do" } else { "ext.install_do" }).text.into(),
+        then: Box::new(move |s, ui| {
+            // (not by the hand of an agent: the question was the person's)
+            if !s.app.activity.operated_by().is_empty() {
+                return;
+            }
+            match s.try_run(ui, "script", a) {
+                Ok(o) => {
+                    let name = o.json["installed"]["name"].as_str().unwrap_or("").to_string();
+                    s.win.extension = Some(name);
+                    crate::layout::show(ui, s.page, PanelId::Extensions);
+                }
+                Err(e) => {
+                    let what = ui.cmds.label("extensions.install");
+                    s.refused(ui, "script", Some(&what), &format!("{e:#}"))
+                }
+            }
+        }),
+        otherwise: None,
+        cancel: None,
+    });
+    ui.relayout()
+}
+/// The section of the application's Inspector: the panels that are installed, what each may do, and taking one away.
+pub fn section(ui: &mut Ui, s: &mut Session) {
+    if !Section::new(tr("ext.section")).addr("app/extensions").persist("app/extensions").closed(true).show(ui).open {
+        s.win.outside.panels_seen = None;
+        return;
+    }
+    let t = ui.theme;
+    if crate::outside::due(&mut s.win.outside.panels_seen) {
+        crate::outside::ask(s, ui, "script", serde_json::json!({"op": "panels"}))
+    }
+    let all: Vec<serde_json::Value> = s.win.outside.panels["panels"].as_array().cloned().unwrap_or_default();
+    if all.is_empty() {
+        crate::outside::line(ui, "ext.none", tr("ext.none").text, t.text_3)
+    }
+    for p in &all {
+        let real = p["name"].as_str().unwrap_or("").to_string();
+        let name = pn_base::plain::line(&real);
+        ui.scope(("extension", &*real), |ui| {
+            let r = ui.alloc_fill(26.0);
+            let mut b = rect(r.x + 10.0, r.y, r.w - 16.0, r.h);
+            let x = b.cut_r(22.0);
+            let no = trf("ext.remove", &[("name", &name)]);
+            if IconButton::new("trash", Caption::keyed("remove", &no)).at(x).show(ui).clicked && !s.driven {
+                crate::outside::ask(s, ui, "script", serde_json::json!({"op": "panel_remove", "name": real}))
+            }
+            ui.draw.text_elided(b, &name, T11, t.text_1, Align::Left, Elide::End);
+            ui.node(Id::NONE, "row", r, Role::Row, &name, |_| {});
+            match p["error"].as_str() {
+                Some(e) => crate::outside::line(ui, "error", &crate::said::error(e).unwrap_or_else(|| e.into()), t.warn),
+                None => crate::outside::line(ui, "may", &may(p), t.text_2),
+            }
+            if p["agreed"] == false {
+                crate::outside::line(ui, "other", tr("ext.other").text, t.warn)
+            }
+        });
+    }
+    ui.row(28.0, |ui| {
+        ui.space(10.0);
+        Button::cmd("extensions.install").show(ui);
+    });
+    ui.space(6.0);
 }
 
 enum Job {
@@ -110,7 +207,7 @@ enum Job {
     Scroll(f64, f64),
     /// The page that ended or never came is tried once more.
     Again,
-    /// Scripts were switched off: the pages go.
+    /// They were switched off: the pages go.
     Off,
     /// Look at what is installed now.
     List,
@@ -153,7 +250,7 @@ pub struct Extensions {
     tex: Option<(String, Tex, u64, f32)>,
     /// Drawn in this frame.
     drawn: bool,
-    /// Scripts were open when the panel was drawn last.
+    /// They were on when the panel was drawn last.
     open: bool,
 }
 impl Extensions {
@@ -215,7 +312,7 @@ impl Extensions {
     }
     fn body(&mut self, ui: &mut Ui, s: &mut Session, r: Rect, listed: bool) {
         let app = s.app.clone();
-        let open = s.app.doors.open(Door::Scripts);
+        let open = s.app.doors.open(Door::Panels);
         if std::mem::replace(&mut self.open, open) && !open {
             self.send(ui, &app, Job::Off);
             (self.asked, self.tex) = (None, None);
@@ -419,7 +516,7 @@ fn run(app: &App, rx: &mpsc::Receiver<Job>, sh: &Shared, wake: &Waker) {
         }
         // the page that is shown: opened once, its calls answered, its picture asked for
         let Some((n, size, k)) = want.clone().filter(|w| !broken.contains_key(&w.0)) else { continue };
-        if !app.doors.open(Door::Scripts) {
+        if !app.doors.open(Door::Panels) {
             continue;
         }
         let was = panels::open_ones(app).contains(&n);

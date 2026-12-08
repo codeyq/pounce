@@ -17,6 +17,10 @@ pub(super) fn used(id: &str) {
         crate::makers::library_used("Render Presets", &crate::makers::entry(&p.params))
     }
 }
+/// The person has kept this preset, with the hooks that it names: as it is, and nobody else.
+pub(super) fn hooks_theirs(id: &str) -> bool {
+    own::get(id).is_some_and(|p| !render::names_some(&p.params) || crate::makers::library_own("Render Presets", &crate::makers::entry(&p.params)))
+}
 /// Kept by whoever calls, with the agents of the job that it was made of.
 fn kept(app: &App, a: &Args, p: own::UserPreset) -> own::UserPreset {
     let job = a.get("job").and_then(render::job_id).unwrap_or(0);
@@ -54,7 +58,12 @@ fn params(app: &App, a: &Args, base: Option<ParamSet>) -> Result<ParamSet> {
         (None, Some(b)) => b,
         (j, _) => {
             let id = j.map(|v| render::job_id(v).with_context(|| format!("cannot read {v} as a job"))).transpose()?.unwrap_or(0);
-            jobs::job(&p, id).with_context(|| format!("no job:{id}"))?.params
+            let mut v = jobs::job(&p, id).with_context(|| format!("no job:{id}"))?.params;
+            // (what somebody else has named is not named by whoever keeps it)
+            if !render::hooks_of_person(app, id) {
+                render::unnamed(&mut v);
+            }
+            v
         }
     };
     if let Some(v) = a.get("values").and_then(|v| v.as_object()) {
@@ -85,8 +94,9 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         "update" => {
             let i = id()?;
-            let had = own::get(i).map(|p| p.params);
-            let v = if a.get("job").is_some() || a.get("values").is_some() { Some(params(app, a, had)?) } else { None };
+            let mut had = own::get(i).map(|p| p.params);
+            let gone = had.as_mut().is_some_and(|v| !render::of_preset(v, i).is_empty());
+            let v = if a.get("job").is_some() || a.get("values").is_some() { Some(params(app, a, had)?) } else { had.filter(|_| gone) };
             shown(&kept(app, a, own::update(i, a.str("name"), a.str("icon"), a.str("note"), v.as_ref())?))
         }
         "remove" => json!({"removed": id()?, "kept_in": own::remove(id()?)?}),
@@ -114,15 +124,28 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             }
             json!({"files": made})
         }
-        "import" => shown(&kept(app, a, own::import(&abs_path(a.need("path")?))?)),
+        "import" => {
+            let mut p = own::import(&abs_path(a.need("path")?))?;
+            // (hooks are of this Mac, and a file from elsewhere names none of them)
+            let mut v = p.params.clone();
+            if !render::of_preset(&mut v, &p.id).is_empty() {
+                p = own::update(&p.id, None, None, None, Some(&v))?
+            }
+            shown(&kept(app, a, p))
+        }
         _ => {
             let i = id()?.to_string();
             used(&i);
             let job = a.get("job").map(|v| render::job_id(v).with_context(|| format!("cannot read {v} as a job"))).transpose()?.unwrap_or(0);
             let (r, info) = app.mutate(a, "Render job", |p| {
-                jobs::apply_preset(render::find_job(p, job)?, &i)?;
+                let j = render::find_job(p, job)?;
+                jobs::apply_preset(j, &i)?;
+                render::of_preset(&mut j.params, &i);
                 Ok(json!({"job": format!("job:{job}"), "preset": i}))
             })?;
+            if !app.rehearsing(a) {
+                render::hooks_by_preset(app, job, &i)
+            }
             with(info, r)
         }
     }

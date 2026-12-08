@@ -180,7 +180,8 @@ impl Grid {
             .icon(h.icon)
             .note(h.note)
             .show(ui);
-        if !h.addr.is_empty() && self.reveal.as_deref() == Some(h.addr) {
+        // (a line in it may be called as it is: the volume in Volume)
+        if !inside && !h.addr.is_empty() && self.reveal.as_deref() == Some(h.addr) {
             ui.reveal(o.resp.rect);
             self.reveal = None;
         }

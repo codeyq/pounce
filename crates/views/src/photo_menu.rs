@@ -45,7 +45,6 @@ pub const OF: &[&str] = &[
     "version.new",
     "version.next",
     "version.prev",
-    "go.reveal",
     "media.show",
     "object.note",
     "flag.orange",
@@ -122,7 +121,7 @@ pub fn items(s: &Session, c: &Clip) -> Menu {
         }
     }
     m = m.sep().sub(format!("{}##versions", Kind::Version.name()), versions).cmd("grade.save").sub(format!("{}##proof", tr("proof.name").text), crate::photo_proof::menu(s)).cmds(&["photo.print", "photo.export"]);
-    m.sep().cmds(&["go.reveal", "media.show", "object.note"])
+    m.sep().cmds(&["media.show", "object.note"])
 }
 /// What was chosen of it, as far as it is no command and is not the same for clips.
 pub fn choice(s: &mut Session, ui: &mut Ui, c: &ClipRef, choice: &str) -> bool {

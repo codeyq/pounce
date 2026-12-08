@@ -259,9 +259,9 @@ impl Walk<'_> {
     }
     /// A network that somebody gave and that is not on this Mac.
     fn network(&mut self, asks: Option<pn_vision::nets::For>, who: &str, at: Time) {
-        // (of the age of faces Pounce has none of its own: what it does without one, and what helps)
-        if let Some(why) = asks.filter(|f| !f.has_own()).and_then(|f| pn_render::networks::instead(self.p, f)) {
-            return self.say("network", Level::Warning, "face_age", format!("{why}; in {{n}} places: {{names}}"), who.into(), at);
+        // (of the age of faces and of styles Pounce has none of its own: what it does without one, and what helps)
+        if let Some((f, why)) = asks.filter(|f| !f.has_own()).and_then(|f| Some((f, pn_render::networks::instead(self.p, f)?))) {
+            return self.say("network", Level::Warning, f.id(), format!("{why}; in {{n}} places: {{names}}"), who.into(), at);
         }
         let Some((f, n)) = asks.and_then(|f| Some((f, self.p.networks.get(f.id())?))) else { return };
         if pn_render::networks::instead(self.p, f).is_some() {

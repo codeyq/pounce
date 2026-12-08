@@ -434,8 +434,8 @@ fn a_new_project_has_nothing_of_the_old_one() {
         assert!(ok(&app, "job", json!({"op": "list"}))["jobs"].as_array().is_some_and(|l| l.len() == 1));
         run(&app, who, "project", json!({"op": "new", "name": "Fresh", "discard": true})).unwrap_or_else(|e| panic!("{who}: {e:#}"));
         let p = app.project();
-        // its name, who it is and the next id: everything else is as delivered
-        let want = Project { name: p.name.clone(), uuid: p.uuid.clone(), next_id: p.next_id, ..Project::default() };
+        // its name, who it is and the next id: everything else is as delivered (the colours as of every new project)
+        let want = Project { name: p.name.clone(), uuid: p.uuid.clone(), next_id: p.next_id, color: ColorSettings::for_new(), ..Project::default() };
         assert!(*p == want, "{who}: {}", serde_json::to_string(&*p).unwrap());
         assert!(p.name == "Fresh" && p.uuid != old.uuid);
         let o = ok(&app, "job", json!({"op": "list"}));

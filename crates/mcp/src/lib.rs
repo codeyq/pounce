@@ -57,7 +57,7 @@ pub use jobs::{JobCtx, JobInfo, JobState, Jobs};
 pub use line::{Known, UnixServer, serve_stdio, serve_stream, socket_path, take_stdout};
 pub use proto::{Client, Config, Icon, Limits, Rev, ServerInfo, Transport};
 pub use registry::{Change, CompleteFn, ListFn, Prompt, PromptArg, PromptOutput, ReadFn, Registry, Resource, Template, Tool, ToolFn, Vars};
-pub use remote::{Device, Remote, RemoteConfig, Request, SCOPES};
+pub use remote::{Device, Remote, RemoteConfig, Request, SCOPES, forget_kept, kept_devices};
 pub use server::Server;
 pub use shim::Shim;
 pub use testing::TestClient;

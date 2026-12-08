@@ -169,6 +169,15 @@ fn full(d: &ParamDef, v: &Value) -> Value {
         None => v.clone(),
     }
 }
+/// A value that is the default of its table is nothing, unless something else lies under it (captions: the style of their track): there it is written down.
+pub fn over(ps: &mut ParamSet, s: &'static ParamSchema, id: &str, under: &ParamSet) {
+    let Some(d) = s.def(id).filter(|d| d.ty != ParamType::Str && ps.is_default(id) && under.find(id).is_some()) else { return };
+    let n = d.ty.comps();
+    let x = if n == 1 { json!(d.def[0]) } else { json!(d.def[..n]) };
+    if let Ok(one) = serde_json::from_value::<ParamSet>(json!({ id: x })) {
+        ps.merge(&one)
+    }
+}
 /// Sets a parameter. `seq`: where names of tracks are looked up.
 pub fn set(ps: &mut ParamSet, s: &'static ParamSchema, id: &str, v: &Value, key_time: Option<Time>, seq: Option<&Sequence>) -> Result<()> {
     let Some(d) = s.def(id) else { return ps.set_json(s, id, v, key_time) };

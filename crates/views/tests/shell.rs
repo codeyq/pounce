@@ -150,6 +150,11 @@ fn pages_never_change_state() {
         let mut now = r.state();
         // what a timeline shows depends on its width; what the person set does not
         now["tl"] = before["tl"].clone();
+        // the Photo page shows no film: nothing of it is chosen there, and all of it is again on the next page
+        if *p == Page::Photo {
+            assert!(r.sh.s.seq().is_none() && r.sh.s.sel.is_empty());
+            now["sel"] = before["sel"].clone();
+        }
         assert_eq!(now, before, "on {}", p.id());
         assert_eq!(r.sh.s.tl.scale, 700.0);
     }
@@ -195,8 +200,12 @@ fn bars_are_identical_on_all_pages() {
             if p == Page::Photo {
                 let both = ["viewer.compare", "viewer.bypass", "viewer.key"];
                 // (what of film is not there leaves its place free)
-                d.retain(|x| !["bottom/dropped ", "top/pipeline ", "top/resolution "].iter().any(|k| x.starts_with(k)) || now.contains(*x));
-                d.retain(|x| !["toggle.", "play.", "object.", "viewer."].iter().any(|k| x.starts_with(&format!("bottom/{k}"))) || both.iter().any(|k| x.starts_with(&format!("bottom/{k} "))));
+                d.retain(|x| !["bottom/dropped ", "top/pipeline ", "top/resolution ", "top/rate ", "top/timeline "].iter().any(|k| x.starts_with(k)) || now.contains(*x));
+                // (which album is open, and what is chosen of it)
+                d.retain(|x| !["top/timelines ", "top/unsaved ", "bottom/hint "].iter().any(|k| x.starts_with(k)));
+                d.retain(|x| !["toggle.", "play.", "object.", "viewer."].iter().any(|k| x.starts_with(&format!("bottom/{k}"))));
+                let place = |v: &BTreeSet<String>, k: &str| v.iter().find(|x| x.starts_with(&format!("bottom/{k} "))).map(|x| x[x.find('(').unwrap()..=x.find(')').unwrap()].to_string());
+                both.iter().for_each(|k| assert!(place(&now, k).is_some() && place(&now, k) == place(&first, k), "{k}"));
             }
             assert!(d.is_empty(), "{w}x{h} {}: {d:#?}", p.id());
         }

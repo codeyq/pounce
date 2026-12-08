@@ -72,7 +72,8 @@ fn slow(s: &mut Session, ui: &mut Ui) {
     let id = pn_ui::prelude::Id::new("play.slow");
     let (k, j, l) = (ui.key_down(Key::Char('k')), ui.key_down(Key::Char('j')), ui.key_down(Key::Char('l')));
     let dir = match (k, j, l) {
-        _ if ui.editing_text() || ui.quasimode("trim.ripple") => 0,
+        // (an album does not play)
+        _ if ui.editing_text() || ui.quasimode("trim.ripple") || s.page == crate::session::Page::Photo => 0,
         (true, true, false) => -1,
         (true, false, true) => 1,
         _ => 0,

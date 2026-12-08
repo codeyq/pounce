@@ -67,7 +67,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, r: Rect) {
                 let items = [Choice::new("on", tr("photo.on").text), Choice::new("off", tr("photo.off").text)];
                 let off = crate::photo_desk::has(s, c, |x| s.f.p.media.get(&x.media).is_some_and(|m| m.decode.raw.lens == Some(false)) as u8 as f32);
                 if let Some((i, phase)) = choice(ui, "raw_lens", tr("photo.raw_lens").text, &items, off.now as usize, off.mixed()) {
-                    try_out(ui, s, c, phase, serde_json::json!({"raw_lens": if i == 0 { "auto" } else { "off" }}), tr("photo.raw_lens").text)
+                    try_out(ui, s, c, tr("photo.raw_lens").text, items[i.min(1)].text, phase, Some(serde_json::json!({"raw_lens": if i == 0 { "auto" } else { "off" }})))
                 }
             }
             own(ui, s, "distortion", "photo.distortion", 100.0, "", (cv::DISTORT, 100.0), "distort");

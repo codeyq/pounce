@@ -325,7 +325,17 @@ fn what_a_track_without_sound_has_is_not_heard() {
     let st = stage("silent");
     let app = &st.app;
     ok(app, "track", json!({"op": "add", "kind": "audio"}));
-    let person = |t: &str, v: Value| call(app, "person", "param_set", json!({"target": t, "values": v}));
+    // (a track of subtitles has no strip that could be set: its parameters are the style of its captions. A film of before may have one)
+    let refused = call(app, "person", "param_set", json!({"target": "track:S1", "values": {"eq_on": true, "volume": -6}})).unwrap_err().to_string();
+    assert!(refused.contains("unknown parameter(s) eq_on, volume"), "{refused}");
+    let of_before = |v: Value| {
+        app.engine.doc.edit("Strip", "", |p| {
+            let (seq, id) = (p.active_sequence, p.active().context("no timeline")?.subs[0].id);
+            let x = p.track_mut(seq, id)?;
+            v.as_object().unwrap().iter().try_for_each(|(k, v)| x.audio.set_json(schemas::track_audio(), k, v, None))
+        })
+    };
+    let person = |t: &str, v: Value| if t == "track:S1" { of_before(v) } else { call(app, "person", "param_set", json!({"target": t, "values": v})).map(drop) };
     let (mut n, mut bad) = (0, vec![]);
     for t in ["track:V1", "track:S1"] {
         person(t, json!({"eq_on": true, "gate_on": true, "comp_on": true, "lim_on": true, "gate_threshold": -12, "comp_threshold": -24, "lim_ceiling": -20})).unwrap();

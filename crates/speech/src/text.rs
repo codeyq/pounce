@@ -269,6 +269,22 @@ fn parted(ear: Ear, t: Time, from: Time, to: Time) -> (Time, Time) {
     let b = v[i..].iter().position(|x| *x > low).map_or(i + 1, |k| i + k);
     ((from + STEP * a as i64).clamp(from, to), (from + STEP * b as i64).clamp(from, to))
 }
+/// Where words part that came as one (`Word::estimated`), their lengths say roughly and the sound says better: at the quietest moment near it. They stay estimated: where
+/// somebody speaks on, the quietest moment may be in a word.
+pub fn settle(words: &mut [Word], ear: Ear) {
+    let ms = |t: Time| Time::from_scale((t.secs() * 1000.0).round() as i64, 1000);
+    for i in 1..words.len() {
+        let (a, b) = (&words[i - 1], &words[i]);
+        if !a.estimated || !b.estimated || a.end != b.start {
+            continue;
+        }
+        let (x, y) = parted(ear, a.end, a.end - a.dur() * 3 / 5, b.start + b.dur() * 3 / 5);
+        let (x, y) = (ms(x), ms(y));
+        if x > a.start && y >= x && b.end > y {
+            (words[i - 1].end, words[i].start) = (x, y)
+        }
+    }
+}
 /// The part of a pause in which something is heard that no word stands for.
 fn heard_in(ear: Ear, from: Time, to: Time, loud: f32) -> Option<(Time, Time)> {
     let v = ear(from, to);

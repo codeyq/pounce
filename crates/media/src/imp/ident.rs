@@ -206,6 +206,8 @@ pub fn there(path: &Path, was: &MediaInfo, d: &Decode, closely: bool, read: &dyn
 }
 /// Where something of a file that grows is remembered: "offset:length:hash".
 const MARK: &str = "growing.mark";
+/// As many bytes of one as it is told from another by, at least.
+const KNOWN_BY: usize = 1 << 12;
 /// What stands at a place of a file. Bytes that are all alike say nothing (room that a writer took before it needs it).
 fn stands(path: &Path, at: u64, n: usize) -> Option<u64> {
     let d = pn_demux::Reader::open(path).ok()?.read_some(at, n);
@@ -240,14 +242,18 @@ pub fn went_on(path: &Path, was: &MediaInfo, now: &MediaInfo) -> bool {
     if kind(was) != kind(now) || other_time || now.duration + frame < was.duration {
         return false;
     }
-    if was.file_size == 0 || was.fingerprint == 0 || begins(path, was) {
+    // (too little says nothing: how files of a kind begin is known to everybody)
+    if was.fingerprint == 0 || was.file_size < 4 * KNOWN_BY as u64 {
+        return false;
+    }
+    if begins(path, was) {
         return true;
     }
     let said = was.meta.get(MARK).and_then(|m| {
         let mut p = m.split(':');
         Some((p.next()?.parse::<u64>().ok()?, p.next()?.parse::<usize>().ok()?, u64::from_str_radix(p.next()?, 16).ok()?))
     });
-    said.is_some_and(|(at, n, h)| n <= 1 << 16 && stands(path, at, n) == Some(h))
+    said.is_some_and(|(at, n, h)| (KNOWN_BY..=1 << 16).contains(&n) && stands(path, at, n) == Some(h))
 }
 /// The facts of what lies there now, read once for what the folder says of it.
 fn found(path: &Path, d: &Decode, s: (Stamp, u64), read: &dyn Fn(&Path) -> Result<MediaInfo>) -> Probed {

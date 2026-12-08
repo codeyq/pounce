@@ -89,7 +89,7 @@ pounce call audio_process '{"op":"remove_silence","clips":["track:A1"],"action":
 
 ## Recording
 
-Arm a track with R in its header, set the playhead and press `⌃⌘R`. It counts in, records, and puts the take on the timeline; earlier takes of the same place are kept. macOS asks once for the microphone. A text to read from can be shown (a prompter). Listening to yourself is refused on loudspeakers.
+Arm a track with R in its header, set the playhead and press `⌃⌘R`. It counts in, records, and puts the take on the timeline; earlier takes of the same place are kept. The first time Pounce asks for the microphone, then macOS does, and the recording begins. A text to read from can be shown (a prompter). Listening to yourself is refused on loudspeakers.
 
 - Several armed tracks are recorded together, each from its own channel of the input (Input channel in the Inspector).
 - **ADR**: a marker can be a cue (Cue of ADR in its popover, with who speaks it; its note is the line). **Record cue** (Audio) records the cue at the playhead, or the next one, on the armed tracks: three beeps a second apart, a streamer across the picture to the line, the line on the prompter. Takes are rated like any media. **Cues from subtitles** (subtitle menu) makes a cue of every subtitle; "ANNA: line" names who speaks. Cue lists go in and out as marker lists (CSV) with a column Character.

@@ -1,6 +1,7 @@
 //! States that were given a name, in the project file; and copies of single timelines that are kept as they change.
 use super::*;
-pub(super) use pn_model::named::hash;
+use std::collections::HashMap;
+pub(super) use pn_model::named::{content, hash};
 use pn_model::named::{chain, diff as delta, readable};
 use pn_model::{Snapshot, new_uuid};
 
@@ -16,16 +17,6 @@ pub(super) fn tools() -> Vec<ToolDef> {
 }
 fn now() -> u64 {
     crate::versions::unix_now()
-}
-/// What a snapshot holds: the project without its snapshots, its way home and what belongs to the session.
-pub(super) fn content(p: &Project) -> Result<Value> {
-    let mut v = pn_model::serialize::project_value(p)?;
-    if let Some(o) = v.as_object_mut() {
-        for k in ["snapshots", "handoffs", "ui"] {
-            o.remove(k);
-        }
-    }
-    Ok(v)
 }
 /// What a step of the history is recognised by: everything undo brings back. Not the file it is kept in, and what only this session knows.
 /// `by_file`: in this history there are states that nobody named, which are called like their file.
@@ -74,7 +65,7 @@ pub(super) fn take_over(p: &mut Project, from: &Project) {
     p.snapshots = from.snapshots.clone();
 }
 fn add(p: &mut Project, name: &str, note: &str) -> Result<String> {
-    let v = content(p)?;
+    let v = pn_model::named::kept(p)?;
     let state = match (p.snapshots.is_empty(), values(p)?.pop()) {
         (false, Some(l)) => delta(&l, &v),
         _ => v.clone(),
@@ -96,8 +87,7 @@ pub(super) fn project_of(v: Value) -> Result<Project> {
 /// The project as it was in a snapshot.
 pub(super) fn state(p: &Project, id: &str) -> Result<Project> {
     let (i, _) = find(p, id)?;
-    let v = values(p)?.swap_remove(i);
-    project_of(v)
+    pn_model::named::film(p, values(p)?.swap_remove(i))
 }
 fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let p = app.project();
@@ -224,18 +214,52 @@ pub(crate) fn keep(p: &Project, id: Id) -> Result<Option<std::path::PathBuf>> {
     Ok(Some(f))
 }
 /// Called now and then: keeps the timelines that changed since `before` and whose newest copy is ten minutes old.
-pub fn keep_changed(before: &Project, p: &Project) {
+pub fn keep_changed(before: &Project, p: &ProjectRef) {
+    let known = KNOWN.lock().take().and_then(|k| Some((k.p.upgrade().filter(|k| k.uuid == p.uuid && k.sealed == p.sealed)?, k.copies)));
+    let mut copies = HashMap::new();
     for (id, s) in &p.sequences {
         if before.sequences.get(id).is_some_and(|b| Arc::ptr_eq(b, s)) {
             continue;
         }
-        let newest = list(&folder_of(p, *id)).first().map_or(0, |x| x.0);
-        if newest + 600 <= now() {
-            if let Err(e) = keep(p, *id) {
-                logw!("backup", "timeline {}: {e:#}", s.name);
+        let newest = list(&folder_of(p, *id)).into_iter().next();
+        let there = newest.as_ref().and_then(|x| Copied::of(&x.1));
+        // (it holds what the timeline was, and the timeline is what it was)
+        if there.is_some() && known.as_ref().is_some_and(|(k, c)| c.get(id) == there.as_ref() && same(k, p, *id)) {
+            copies.extend(there.map(|c| (*id, c)));
+        } else if newest.as_ref().map_or(0, |x| x.0) + 600 <= now() {
+            match keep(p, *id) {
+                Ok(made) => copies.extend(made.map_or(there, |f| Copied::of(&f)).map(|c| (*id, c))),
+                Err(e) => logw!("backup", "timeline {}: {e:#}", s.name),
             }
         }
     }
+    *KNOWN.lock() = Some(Known { p: Arc::downgrade(p), copies })
+}
+/// A copy, as it lies there.
+#[derive(Clone, PartialEq)]
+struct Copied {
+    path: std::path::PathBuf,
+    size: u64,
+    written: Option<std::time::SystemTime>,
+}
+impl Copied {
+    fn of(f: &std::path::Path) -> Option<Copied> {
+        let m = std::fs::metadata(f).ok()?;
+        Some(Copied { path: f.into(), size: m.len(), written: m.modified().ok() })
+    }
+}
+/// **What has not changed is not compared again**: a film has many timelines, most are at a save what they were at the one before, and to find out that a copy is the same takes putting the timeline
+/// together with all that it needs, and reading both. The state at the last save, and the copies that held then what their timelines are in it.
+struct Known {
+    p: std::sync::Weak<Project>,
+    copies: HashMap<Id, Copied>,
+}
+static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+/// Everything that a copy of the timeline gives back is the same object in both states (`brought_back`).
+fn same(k: &Project, p: &Project, id: Id) -> bool {
+    let one = |q: &Id| p.sequences.get(q).zip(k.sequences.get(q)).is_some_and(|(a, b)| Arc::ptr_eq(a, b));
+    let comps = || p.comps.len() == k.comps.len() && p.comps.iter().zip(&k.comps).all(|(a, b)| a.0 == b.0 && Arc::ptr_eq(a.1, b.1));
+    one(&id) && p.media.same(&k.media) && comps() && p.groups == k.groups && pn_engine::carry::needs::reached(p, &[id]).iter().all(one)
 }
 fn list(d: &std::path::Path) -> Vec<(u64, std::path::PathBuf)> {
     let mut v: Vec<(u64, std::path::PathBuf)> = std::fs::read_dir(d).into_iter().flatten().flatten().filter_map(|e| Some((e.path().file_stem()?.to_str()?.parse().ok()?, e.path()))).collect();

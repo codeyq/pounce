@@ -261,7 +261,8 @@ fn every_right_is_asked_about() {
         (Right::Record, "audio_record", json!({"op": "start", "track": "A1"}), "the microphone"),
     ];
     let seen: BTreeSet<&str> = calls.iter().map(|c| c.0.id()).collect();
-    assert!(ALL.iter().all(|r| seen.contains(r.id())), "a right that is not asked about here: {seen:?}");
+    // (providers are held back; with them b_others_providers.rs asks)
+    assert!(ALL.iter().all(|r| seen.contains(r.id()) || *r == Right::Provider), "a right that is not asked about here: {seen:?}");
     for (right, tool, a, on) in &calls {
         let app = on_app(*right);
         for (t, args) in [(*tool, a.clone()), ("command_run", json!({"id": tool, "args": a})), ("batch", json!({"ops": [{"tool": tool, "args": a}]}))] {
