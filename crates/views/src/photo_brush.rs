@@ -17,6 +17,8 @@ pub const STRINGS: &[Entry] = &[
     ("brush.color", "Press a colour in the photo · Esc cancels", "点按照片中的颜色 · Esc 取消"),
     ("brush.person", "Press the person · Esc cancels", "点按人物 · Esc 取消"),
     ("brush.repair", "Press or paint · [ ] size · Esc ends", "点按或涂抹 · [ ] 大小 · Esc 结束"),
+    ("brush.flow", "Flow", "流量"),
+    ("brush.end", "Stop painting", "停止涂抹"),
 ];
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -56,7 +58,23 @@ pub fn arm(ui: &mut Ui, s: &mut Session, tool: Tool, args: Value) {
     let st = ui.state::<State>(id());
     st.stroke.clear();
     st.tool = Some((tool, args));
-    ui.repaint();
+    // (at once, wherever the pointer is)
+    if tool != Tool::Repair {
+        ui.say(says(tool))
+    }
+    ui.relayout();
+}
+/// What is to be done in the photo with a tool.
+pub fn says(tool: Tool) -> &'static str {
+    tr(match tool {
+        Tool::Paint => "brush.paint",
+        Tool::Linear => "brush.linear",
+        Tool::Radial => "brush.radial",
+        Tool::Colour => "brush.color",
+        Tool::Person => "brush.person",
+        Tool::Repair => "brush.repair",
+    })
+    .text
 }
 /// The photo is read before the first stroke ends.
 pub fn soon(s: &Session) {
@@ -70,6 +88,10 @@ pub fn put_away(ui: &mut Ui) {
 pub fn armed(ui: &mut Ui) -> Option<Tool> {
     ui.state::<State>(id()).tool.as_ref().map(|t| t.0)
 }
+/// A colour of a range is picked in the photo: one more of those that it has (true), or another one in their place.
+pub fn picking(ui: &mut Ui) -> Option<bool> {
+    ui.state::<State>(id()).tool.as_ref().filter(|t| t.0 == Tool::Colour && t.1.get("mask").is_some()).map(|t| t.1["join"] == "add")
+}
 /// The command of a tool that stays.
 pub fn set_args(ui: &mut Ui, args: Value) {
     if let Some(t) = &mut ui.state::<State>(id()).tool {
@@ -82,6 +104,21 @@ pub fn to_edges(ui: &mut Ui) -> bool {
 }
 pub fn set_to_edges(ui: &mut Ui, on: bool) {
     ui.state::<State>(id()).over_edges = !on
+}
+/// A stroke that makes only some of a mask says so.
+pub fn with_flow(ui: &Ui, a: &mut Value) {
+    let flow = crate::desk::pick::flow_of(ui);
+    if flow < 1.0 {
+        a["flow"] = json!((flow * 1000.0).round() / 1000.0)
+    }
+}
+/// What is drawn next in the photo begins a new mask.
+pub fn begins(ui: &mut Ui) -> Option<Tool> {
+    ui.state::<State>(id()).tool.as_ref().filter(|t| t.0 != Tool::Repair && t.1.get("mask").is_none()).map(|t| t.0)
+}
+/// A brush over a mask is on: a new mask, or the one that is chosen.
+pub fn painting(ui: &mut Ui, s: &Session) -> bool {
+    armed(ui) == Some(Tool::Paint) || s.page == crate::session::Page::Photo && matches!(s.pick.aim, Some(crate::desk::pick::Aim::Paint | crate::desk::pick::Aim::Erase))
 }
 /// A mask lies over the photo while this is said.
 pub fn show(ui: &mut Ui, owner: Num, node: Num) {
@@ -184,10 +221,12 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
                 st.truncate(1);
                 st.push(place);
             }
-            Tool::Colour | Tool::Person => {
+            Tool::Person => {
                 st.clear();
                 st.push(place);
             }
+            // (a small pull: every colour that it is over)
+            Tool::Colour if st.last().is_some_and(|q| !far(q)) || st.len() >= 60 => {}
             _ if st.last().is_none_or(far) && st.len() < 500 => st.push(place),
             _ => {}
         }
@@ -239,7 +278,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
         _ => {}
     }
     ui.draw.pop_clip();
-    ui.set_hint(tr(match tool { Tool::Paint => "brush.paint", Tool::Linear => "brush.linear", Tool::Radial => "brush.radial", Tool::Colour => "brush.color", Tool::Person => "brush.person", Tool::Repair => "brush.repair" }).text);
+    ui.set_hint(says(tool));
     ui.state::<State>(id()).stroke = st;
     // ------------------------------------------------ what it becomes
     let Some(v) = done else { return };
@@ -261,8 +300,11 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
         let (x, y) = (at(&v[0]), at(&vec2(v[0].x, v[0].y + radius)));
         a["radius"] = json!(((y[1] - x[1]).abs()).clamp(0.0005, 0.5));
         a["soft"] = json!(soft);
-        if tool == Tool::Paint && to_edges(ui) {
-            a["to_edges"] = json!(true)
+        if tool == Tool::Paint {
+            with_flow(ui, &mut a);
+            if to_edges(ui) {
+                a["to_edges"] = json!(true)
+            }
         }
         if let Some(p) = crate::desk::pick::pressure(&ui.state::<State>(id()).press).filter(|_| tool == Tool::Paint) {
             a["pressure"] = p
@@ -277,7 +319,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
         }
         return;
     }
-    a["label"] = json!(name);
+    a["label"] = json!(crate::photo_desk::step(s, &c, a["alone"] != false, name));
     if let Some(o) = s.run(ui, "photo", a) {
         crate::photo_parts::chosen(ui, s, &o.json);
         match (tool, o.json["mask"].as_str()) {

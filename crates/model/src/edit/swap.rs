@@ -54,14 +54,23 @@ pub fn swap_clips(p: &mut Project, seq: Id, a: Id, b: Id, linked: bool) -> Resul
         }
         let others = e.followers(&tracks, &[t0, t1, t2], &by, false);
         e.shift_clips(others)?;
+        // (as if a hand had put the second one before the first, which goes along with that: what lies over them likewise)
+        let goes = |m: &mut (Id, Time)| m.1.0 > 0;
+        e.went.along.iter_mut().for_each(|l| l.1.retain_mut(goes));
         for (tr, m) in moves {
             let t = e.tm(tr);
+            let along = m.iter().filter(|m| m.1.0 > 0).map(|m| (t.clips[m.0].id, m.1)).collect();
             m.into_iter().for_each(|(i, d)| Arc::make_mut(&mut t.clips[i]).start += d);
             t.clips.sort_by_key(|c| c.start);
+            let id = t.id;
+            e.went.along.push((id, along));
             if tr.0 == TrackKind::Subtitle && l.0.0 != TrackKind::Subtitle {
                 e.part_captions(tr)?
             }
         }
+        e.went.marks = true;
+        let rides: Vec<Id> = e.s.markers.iter().filter(|m| beside(m.t, m.t + m.dur.max(Time(1))).0 < 0).map(|m| m.id).collect();
+        e.went.rides.extend(rides);
         e.s.markers.iter_mut().for_each(|m| m.t += rate.snap(beside(m.t, m.t + m.dur.max(Time(1)))));
         Ok(())
     })

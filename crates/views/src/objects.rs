@@ -259,11 +259,14 @@ impl Obj {
         // (what has a grade for several clips is their group)
         let group = |i: &Id| p.groups.iter().find(|g| g.id == *i).map(|g| seq.filter(|s| s.album).map_or_else(|| g.name.clone(), |_| crate::photo_parts::set_name(p, *i)));
         let clip = |i: &Id| seq.and_then(|s| s.clip(*i)).map(|c| clip_name(c).to_string()).or_else(|| group(i)).unwrap_or_else(|| format!("{} {i}", Kind::Clip.name()));
-        let of_photo = |c: &Id, n: &Id| {
+        let photo_node = |c: &Id, n: &Id| {
             let s = seq.filter(|s| s.album)?;
             let own = s.clip(*c).and_then(|c| c.grade.as_ref());
             let g = own.into_iter().chain(p.groups.iter().filter(|g| g.id == *c).flat_map(|g| g.pre.iter().chain(&g.post)));
-            g.flat_map(|g| &g.nodes).find(|x| x.id == *n).map(|n| if pn_commands::tools::photo_point::is_point(n) { pn_ui::i18n::tr("photo.point").text.to_string() } else { crate::photo_parts::node_name(n) })
+            g.flat_map(|g| &g.nodes).find(|x| x.id == *n)
+        };
+        let of_photo = |c: &Id, n: &Id| {
+            photo_node(c, n).map(|n| if pn_commands::tools::photo_point::is_point(n) { pn_ui::i18n::tr("photo.point").text.to_string() } else { crate::photo_parts::node_name(n) })
         };
         match self {
             Obj::App => "Pounce".into(),
@@ -300,6 +303,8 @@ impl Obj {
                 Some(e) if e.kind == "comp" => effect_name(p, e),
                 _ => seq.and_then(|s| effect_schema(s, *f)).map(schema_name).unwrap_or_default().into(),
             },
+            // (a piece of the mask of a photo: the only one is the mask, of several each is called by what it is of)
+            Obj::Window(c, n, w) if photo_node(c, n).is_some_and(pn_commands::tools::photo_parts::is_mask) => photo_node(c, n).map_or(String::new(), |x| crate::photo_parts::piece_name(x, *w)),
             Obj::Window(c, n, w) => seq
                 .and_then(|s| s.clip(*c))
                 .and_then(|c| c.grade.as_ref())
@@ -315,7 +320,7 @@ impl Obj {
             Obj::Group(i) => seq.and_then(|s| s.vca(*i)).map(|v| v.name.clone()).unwrap_or_default(),
             Obj::Send(i) => seq.and_then(|s| s.feeds().flat_map(|f| &f.1.sends).find(|x| x.id == *i).map(|x| crate::audio::routing::bus_name(s, x.bus))).unwrap_or_default(),
             Obj::Job(0) => pn_ui::i18n::tr("queue.draft").to_string(),
-            Obj::Job(i) => pn_engine::job::job(p, *i).and_then(|j| pn_engine::job::sequence(p, &j).map(|s| if j.name.is_empty() { pn_engine::job::file_stem_of(&j, p, s) } else { j.name.clone() })).unwrap_or_default(),
+            Obj::Job(i) => pn_engine::job::job(p, *i).and_then(|j| if j.photos.is_some() { Some(pn_commands::tools::photo_job_name(&j, p)) } else { pn_engine::job::sequence(p, &j).map(|s| if j.name.is_empty() { pn_engine::job::file_stem_of(&j, p, s) } else { j.name.clone() }) }).unwrap_or_default(),
             Obj::Version(_, v) => format!("V{}", v + 1),
             _ => self.kind().name().to_string(),
         }

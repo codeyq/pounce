@@ -322,11 +322,20 @@ impl Decode {
 }
 /// What is known of a picture whose file has a map of its light above white.
 pub const GAIN_MAP: &str = "hdr.gain_map";
+/// Where the sensor of camera RAW was full.
+pub const RAW_FULL: &str = "raw.full";
 impl MediaItem {
     /// How much of the light above white of a photograph an HDR display gets (`ColorPipeline::hdr`): as it is developed, else as its file has it.
     pub fn above_white(&self, g: Option<&Grade>) -> f32 {
         let own = if self.info.meta.contains_key(GAIN_MAP) { 1.0 } else { 0.0 };
         g.and_then(|g| g.pipeline.hdr).unwrap_or(own).clamp(0.0, 2.0)
+    }
+    /// Light of camera RAW as it is developed, at which its sensor was full (1: diffuse white). What the engine says of it is known of files that were imported since 0.8; else it is what it is of
+    /// most cameras.
+    pub fn raw_full(&self) -> f32 {
+        let says = self.info.meta.get(RAW_FULL).and_then(|t| t.parse::<f32>().ok()).filter(|v| (0.05..50.0).contains(v));
+        let dji = || self.info.meta.get("camera.make").is_some_and(|m| m.to_lowercase().contains("dji"));
+        says.unwrap_or_else(|| if dji() { 0.6 } else { 1.16 }) * (self.decode.raw.exposure as f32 / 100.0).exp2()
     }
     /// The layout of a stream of its sound as it is heard: what its file says ("stereo", "ambisonic 1", ...), or the sound field that was chosen
     /// (`Decode::field`) where the stream has as many channels as one of order 1 to 3 ("ambisonic 2 b-format").

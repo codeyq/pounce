@@ -395,6 +395,9 @@ impl Shell {
         ui.set_subject(&a);
         ui.set_subject_param(self.s.sub.lead.as_ref().or(self.s.sub.iter().last()).is_some_and(|o| matches!(o, crate::objects::Obj::Param(_))));
         ui.set_follows(self.s.follows());
+        ui.set_verbs_go_up(crate::photo_keys::value_in_use(&self.s));
+        ui.set_no_addresses(self.s.page == Page::Photo);
+        ui.set_part_is_lit(crate::photo_keys::of_mask(&self.s, "object.remove"));
     }
     /// An arrow on a choice opens its list (C-09); it does not go to the next clip.
     fn choice_arrow(&mut self, ui: &mut Ui) {

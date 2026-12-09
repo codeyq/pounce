@@ -835,6 +835,7 @@ fn of_timeline(a: &Sequence, b: &Sequence) -> Vec<&'static str> {
         came: _, // where it is from, and what is only handed on
         dolby: _,
         others: _,
+        went: _, // how its things came to their places
         rate,
         width,
         height,

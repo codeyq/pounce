@@ -1,5 +1,6 @@
 //! Hills far away in the haze have nearly the colours of the sky and are told from it by their ridge: a line across the photo at which it gets darker from one pixel to the
-//! next, and nothing below it down to what is none of the sky is as light as what is above it.
+//! next, and nothing below it down to what is none of the sky is as light as what is above it. What lies between that line and where the sky ended is taken out, and nothing
+//! further down: below a bank of clouds that was taken for the end of the sky there is more of it.
 use crate::frames::Picture;
 use crate::mask::Mask;
 use rayon::prelude::*;
@@ -11,8 +12,15 @@ const HIGH: f32 = 0.14;
 const LONG: f32 = 0.02;
 const DARKER: f32 = 0.025;
 
-/// Takes them out of the sky of a photo.
-pub fn out(p: &Picture, m: &mut Mask) {
+/// How long an edge may be at most that goes straight up where nothing does, as a share of the height of a photo.
+const UPRIGHT: f32 = 0.015;
+/// A ridge that is so much darker than the sky is seen from one pixel to the next.
+const PLAIN: (f32, f32) = (0.06, 0.15);
+/// So surely it is sky that no line makes hills of it.
+const SURE: f32 = 0.9;
+
+/// Takes them out of the sky of a photo. `sure`: how surely every place (a column, a row) is sky.
+pub fn out(p: &Picture, m: &mut Mask, sure: &(dyn Fn(usize, usize) -> f32 + Sync)) {
     let (w, h) = (p.w as usize, p.h as usize);
     if (m.w, m.h) != (p.w, p.h) || w < 200 || h < 200 {
         return;
@@ -122,9 +130,16 @@ pub fn out(p: &Picture, m: &mut Mask) {
             k += 1;
             continue;
         }
-        let to = (k..line.len()).find(|i| line[*i].is_none()).unwrap_or(line.len());
+        // (as far as the sky ends nearly where it ends beside it: what it ends at elsewhere is something else)
+        let to = (k..line.len()).find(|i| line[*i].is_none() || *i > k && ends[*i].abs_diff(ends[*i - 1]) > h / 40).unwrap_or(line.len());
         let meets = |i: usize| i == 0 || i + 1 == line.len() || line[i].is_some_and(|y| ends[i] as f32 - y < 0.012 * h as f32);
-        if !meets(k) || !meets(to - 1) {
+        // (and what lies below the edge of a cloud is surely sky)
+        let (mut all, mut n) = (0.0, 0.0);
+        for i in k..to {
+            let y = line[i].unwrap_or(0.0) as usize;
+            (y..ends[i]).step_by(3).for_each(|y| { all += sure(i * STEP + STEP / 2, y); n += 1.0 })
+        }
+        if !meets(k) || !meets(to - 1) || all > SURE * n {
             line[k..to].fill(None)
         }
         k = to
@@ -142,15 +157,64 @@ pub fn out(p: &Picture, m: &mut Mask) {
             (y - 3..=y + 3).filter(|y| *y > 1 && *y < h as i64 - 2).max_by(|a, b| g(*a).total_cmp(&g(*b))).map(|y| y as f32)
         })
         .collect();
-    for x in 0..w {
-        if at[x].is_none() {
-            continue;
+    let mut even: Vec<Option<f32>> = (0..w).map(|x| at[x].map(|_| { let near: Vec<f32> = at[x.saturating_sub(4)..(x + 5).min(w)].iter().flatten().copied().collect(); near.iter().sum::<f32>() / near.len() as f32 })).collect();
+    // (of three columns the uppermost: between two of them it is one of both)
+    let end = |x: usize| { let k = (x / STEP).min(ends.len() - 1); ends[k.saturating_sub(1)..(k + 2).min(ends.len())].iter().copied().min().unwrap_or(0) };
+    // (from where it ends it goes down to where the sky ends, aslant: nothing is cut off upright)
+    for way in [1i64, -1] {
+        let mut x = if way > 0 { 1 } else { w as i64 - 2 };
+        while x >= 1 && x < w as i64 - 1 {
+            let i = x as usize;
+            if even[i].is_none() && let Some(y) = even[(x - way) as usize] && y + 1.0 < end(i) as f32 && end(i) as f32 - y < 0.02 * h as f32 {
+                even[i] = Some(y + 1.0)
+            }
+            x += way
         }
-        let near: Vec<f32> = at[x.saturating_sub(4)..(x + 5).min(w)].iter().flatten().copied().collect();
-        let y = near.iter().sum::<f32>() / near.len() as f32;
-        for q in (y as usize).saturating_sub(1)..h {
+    }
+    // what would be cut off upright from sky that stays is no hill: nothing of it is taken out
+    let span = |x: usize, y: f32| (y as usize).saturating_sub(1)..(end(x) + h / 60 + 4).min(h);
+    let most = (h as f32 * UPRIGHT) as usize;
+    while let Some(x) = (0..w - 1).find(|x| {
+        let cut = |a: usize, b: usize| {
+            let goes = |x: usize, q: usize| even[x].is_some_and(|y| q as f32 > y && span(x, y).contains(&q));
+            even[a].map_or(0, |y| span(a, y).filter(|q| goes(a, *q) && m.v[q * w + a] >= 128 && m.v[q * w + b] >= 128 && !goes(b, *q)).count())
+        };
+        cut(*x, *x + 1).max(cut(*x + 1, *x)) > most
+    }) {
+        for from in [x, x + 1] {
+            let mut i = from;
+            while even[i].is_some() && i > 0 && even[i - 1].is_some() { i -= 1 }
+            while i < w && even[i].is_some() { even[i] = None; i += 1 }
+        }
+    }
+    // where it is plainly darker the photo itself says where it ends, from one pixel to the next: the tops of trees
+    let t = (h / 250).max(4);
+    let beside = |x: usize, y: f32, from: i64| -> f32 {
+        let (mut all, mut n) = (0.0, 0.0);
+        for u in [x.saturating_sub(5), x, (x + 5).min(w - 1)] {
+            for d in 0..t as i64 {
+                all += light(u, (y as i64 + from + d).clamp(0, h as i64 - 1) as usize);
+                n += 1.0
+            }
+        }
+        all / n
+    };
+    for x in 0..w {
+        let Some(y) = even[x] else { continue };
+        let (up, low) = (beside(x, y, -2 * t as i64), beside(x, y, t as i64));
+        let plain = { let v = ((up - low - PLAIN.0) / (PLAIN.1 - PLAIN.0)).clamp(0.0, 1.0); v * v * (3.0 - 2.0 * v) };
+        for q in (y as usize).saturating_sub(if plain > 0.0 { t } else { 1 })..span(x, y).end {
             let v = &mut m.v[q * w + x];
-            *v = (*v as f32 * (y - q as f32 + 0.5).clamp(0.0, 1.0)) as u8
+            let mut keep = (y - q as f32 + 0.5).clamp(0.0, 1.0);
+            if plain > 0.0 && (q as f32) < y + t as f32 {
+                let c = (q * w + x) * 4;
+                let here = (p.bgra[c + 1] as f32 + p.bgra[c + 2] as f32) / 510.0;
+                let a = (((here - low) / (up - low) - 0.1) / 0.8).clamp(0.0, 1.0);
+                // (the share of the light, not of the area)
+                let a = a / (here / up).max(0.0).powf(2.2).clamp(a.max(1e-3), 1.0);
+                keep += (a - keep) * plain
+            }
+            *v = (*v as f32 * keep) as u8
         }
     }
 }
@@ -178,7 +242,7 @@ mod tests {
     #[test]
     fn hills_in_the_haze_are_no_sky() {
         let (p, mut m) = view(true);
-        out(&p, &mut m);
+        out(&p, &mut m, &|_, _| 0.5);
         for x in (20..W - 20).step_by(37) {
             let ridge = 360.0 + 12.0 * (x as f32 / 190.0).sin() + 5.0 * (x as f32 / 47.0).sin();
             let at = |y: f32| m.v[(y as u32 * W + x) as usize];
@@ -187,7 +251,42 @@ mod tests {
         // where there are none the sky stays, with its clouds
         let (p, was) = view(false);
         let mut m = was.clone();
-        out(&p, &mut m);
+        out(&p, &mut m, &|_, _| 0.5);
+        assert!(m.v == was.v);
+        // and what is surely sky stays, whatever line is in it
+        let (p, was) = view(true);
+        let mut m = was.clone();
+        out(&p, &mut m, &|_, _| 0.99);
         assert!(m.v == was.v)
+    }
+    /// Below a bank of clouds that was taken for the end of the sky it goes on, and beside it: what is taken out above it is no block down to the lower edge of the photo, and
+    /// nothing is cut off upright.
+    #[test]
+    fn what_lies_below_the_end_of_the_sky_stays() {
+        // (a bank that is fifty pixels high, across the photo or only before the hills; hills behind it from 300 to 700)
+        for (from, to) in [(0.0, W as f32), (300.0, 700.0), (330.0, 660.0)] {
+            let wood = |x: f32| 400.0 + 6.0 * (x / 30.0).sin();
+            let ridge = |x: f32| wood(x) - 45.0 * ((x - 300.0) / 400.0 * std::f32::consts::PI).sin().max(0.0);
+            let bank = |x: f32, y: f32| (from..to).contains(&x) && (wood(x)..wood(x) + 50.0).contains(&y);
+            let rgb: Vec<u8> = (0..W * H)
+                .flat_map(|i| {
+                    let (x, y) = ((i % W) as f32, (i / W) as f32);
+                    let c = if bank(x, y) { [0.10, 0.16, 0.18] } else if (300.0..700.0).contains(&x) && y > ridge(x) && y < wood(x) { [0.52, 0.66, 0.78] } else { [0.62 + 0.0002 * y, 0.74 + 0.0001 * y, 0.86] };
+                    c.map(|v| (v * 255.0) as u8)
+                })
+                .collect();
+            let p = Picture::from_rgb(W, H, &rgb);
+            let was = Mask { w: W, h: H, v: (0..W * H).map(|i| if bank((i % W) as f32, (i / W) as f32) { 0 } else { 255 }).collect() };
+            let mut m = was.clone();
+            out(&p, &mut m, &|_, _| 0.5);
+            let at = |x: u32, y: u32| m.v[(y * W + x) as usize];
+            if from == 0.0 { assert!(at(500, 380) == 0, "the hills are taken out: {}", at(500, 380)) }
+            for x in (4..W - 4).step_by(3) {
+                assert!((480..H).step_by(9).all(|y| at(x, y) == 255), "below the bank from {from}, at {x}")
+            }
+            // (an edge that was not there before)
+            let most = (2..W - 2).map(|x| (0..H).filter(|y| (at(x + 1, *y) as i32 - at(x - 1, *y) as i32).abs() > 90 && (was.v[(y * W + x + 1) as usize] as i32 - was.v[(y * W + x - 1) as usize] as i32).abs() < 90).count()).max();
+            assert!(most < Some(16), "the bank from {from}: {most:?}")
+        }
     }
 }

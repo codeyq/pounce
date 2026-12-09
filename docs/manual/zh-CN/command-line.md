@@ -26,7 +26,7 @@ alias pounce=/Applications/Pounce.app/Contents/MacOS/pounce
 ## 查找命令
 
 ```sh
-pounce tools                                    # 135 个名称及各自能做什么
+pounce tools                                    # 138 个名称及各自能做什么
 pounce tools trim                               # 说明与参数
 pounce call schema_get '{"kind":"effects"}'     # 特效；另有 effect、transitions、spaces、presets、params
 ```

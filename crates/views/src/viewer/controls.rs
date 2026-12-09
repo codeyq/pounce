@@ -825,7 +825,12 @@ impl Controls {
         let addr = format!("window:{}", w.id);
         let look = OscLook { off: off || w.disabled, ..self.look(s, &name, &addr, subject) };
         let key = format!("window.{}", w.id);
-        let label = |id: &str| format!("{} · {name}", sc.def(id).map_or("", param_name));
+        // (of a photo: the mask, and which photo)
+        let whose = match s.settle(Obj::Window(0, 0, w.id)) {
+            o @ Obj::Window(..) => crate::photo_desk::of_step(s, &[o]).unwrap_or_else(|| name.clone()),
+            _ => name.clone(),
+        };
+        let label = |id: &str| format!("{} · {whose}", sc.def(id).map_or("", param_name));
         let set = |ui: &mut Ui, s: &mut Session, phase: EditPhase, param: &str, values: Value| {
             // (of a mask of several photos the same piece of each)
             let all = match s.settle(Obj::Window(0, 0, w.id)) {

@@ -66,7 +66,7 @@ fn moving(g: &Grade) -> bool {
     g.nodes.iter().any(|n| n.params.any_animated() || n.windows.iter().any(|w| w.params.any_animated()))
 }
 fn same(a: &Env, b: &Env) -> bool {
-    a.space == b.space && a.aspect.to_bits() == b.aspect.to_bits() && a.shown == b.shown && a.key == b.key && a.keep == b.keep && a.white == b.white && a.above == b.above && a.picture == b.picture
+    a.space == b.space && a.aspect.to_bits() == b.aspect.to_bits() && a.shown == b.shown && a.key == b.key && a.keep == b.keep && a.white == b.white && a.full == b.full && a.above == b.above && a.picture == b.picture
 }
 fn luts(g: &Grade, store: &LutStore) -> Vec<(String, Option<Tex>)> {
     g.nodes.iter().filter(|n| !n.lut.is_empty()).map(|n| (n.lut.clone(), store.texture(&n.lut).ok())).collect()
@@ -101,7 +101,7 @@ mod tests {
         g
     }
     fn env() -> Env {
-        Env { space: find_space("rec709").unwrap().space, aspect: 16.0 / 9.0, shown: crate::Rendering::default(), key: None, keep: None, white: crate::grade::SCENE_WHITE, above: false, picture: None }
+        Env { space: find_space("rec709").unwrap().space, aspect: 16.0 / 9.0, shown: crate::Rendering::default(), key: None, keep: None, white: crate::grade::SCENE_WHITE, full: crate::grade::SCENE_WHITE, above: false, picture: None }
     }
     fn equal(a: &Compiled, b: &Compiled) -> bool {
         bytemuck::cast_slice::<_, u8>(&a.nodes) == bytemuck::cast_slice::<_, u8>(&b.nodes)
@@ -140,6 +140,7 @@ mod tests {
             ("contrast", Env { shown: crate::Rendering { contrast: 1.2, ..e.shown }, ..e }),
             ("key", Env { key: Some(3), ..e }),
             ("above white", Env { above: true, ..e }),
+            ("full", Env { full: 3.0, ..e }),
             ("picture", Env { picture: Some([1., 0., 0.1, 0., 1., 0., 0., 0., 1.]), ..e }),
             ("rendering", Env { shown: crate::Rendering { drt: pn_color::Drt::Filmic, ..e.shown }, ..e }),
         ] {

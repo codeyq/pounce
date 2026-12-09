@@ -39,6 +39,68 @@ pub fn whole(d: &[u8]) -> Cow<'_, [u8]> {
 fn bare(m: u8) -> bool {
     matches!(m, 0x01 | 0xd0..=0xd8)
 }
+/// Whether the picture of a JPEG stops before its end: its file was not written whole. None: it is no JPEG. (What a program put behind the end, and the small picture in
+/// its metadata, which has an end of its own, count for nothing.)
+pub fn cut(d: &[u8]) -> Option<bool> {
+    let r = d.starts_with(&[0xff, 0xd8, 0xff]).then(|| one(d, 0)).flatten()?;
+    Some(r.end == d.len() && !d.ends_with(&[0xff, 0xd9]))
+}
+/// The same of a file. What is no JPEG, and one that ends as it should, are not read.
+pub fn cut_file(p: &std::path::Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let ends = || -> std::io::Result<([u8; 3], [u8; 2])> {
+        let (mut f, _) = pn_base::bounded::open(p)?;
+        let (mut a, mut z) = ([0; 3], [0; 2]);
+        f.read_exact(&mut a)?;
+        f.seek(SeekFrom::End(-2))?;
+        f.read_exact(&mut z)?;
+        Ok((a, z))
+    };
+    ends().is_ok_and(|(a, z)| a == [0xff, 0xd8, 0xff] && z != [0xff, 0xd9]) && pn_base::bounded::read(p, pn_base::bounded::PICTURE).is_ok_and(|d| cut(&d) == Some(true))
+}
+/// Whether the picture in the file of a photo stops before its end: JPEG, and what is written as TIFF or PNG, whatever the file is called. None: it is something else.
+pub fn cut_photo(path: &std::path::Path) -> Option<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let (mut f, len) = pn_base::bounded::open(path).ok()?;
+    let mut at = |from: u64, n: usize| -> Option<Vec<u8>> {
+        let mut v = vec![0; n];
+        f.seek(SeekFrom::Start(from)).ok()?;
+        f.read_exact(&mut v).ok()?;
+        Some(v)
+    };
+    let head = at(0, 8)?;
+    match &head[..4] {
+        [0xff, 0xd8, 0xff, _] => Some(cut_file(path)),
+        b"\x89PNG" => {
+            let mut p = 8;
+            loop {
+                let Some(h) = at(p, 8) else { return Some(true) };
+                p += 12 + u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
+                if &h[4..] == b"IEND" || p > len {
+                    return Some(p > len);
+                }
+            }
+        }
+        b"II*\0" | b"MM\0*" => {
+            let big = head[0] == b'M';
+            let int = |d: &[u8]| d.iter().enumerate().fold(0u64, |v, (i, b)| v | (*b as u64) << (8 * if big { d.len() - 1 - i } else { i }));
+            let ifd = int(&head[4..8]);
+            // (what it is of cannot even be read)
+            let Some(n) = at(ifd, 2).map(|n| int(&n)) else { return Some(true) };
+            let Some(all) = at(ifd + 2, n as usize * 12) else { return Some(true) };
+            // where its strips or tiles lie, and how long they are
+            let mut list = |tags: [u64; 2]| -> Option<Vec<u64>> {
+                let e = all.chunks_exact(12).find(|e| tags.contains(&int(&e[..2])))?;
+                let (w, n) = (if int(&e[2..4]) == 3 { 2 } else { 4 }, int(&e[4..8]) as usize);
+                let d = if n * w <= 4 { e[8..8 + n * w].to_vec() } else { at(int(&e[8..12]), n.min(1 << 20) * w).unwrap_or_default() };
+                Some(d.chunks_exact(w).map(int).collect())
+            };
+            let (from, long) = (list([273, 324])?, list([279, 325])?);
+            Some(from.is_empty() || from.iter().zip(&long).any(|(a, n)| a + n > len))
+        }
+        _ => None,
+    }
+}
 /// A picture that begins at or behind `from`: where it lies. Without an end it goes to the next one, or to the end of the data.
 fn one(d: &[u8], from: usize) -> Option<Range<usize>> {
     let start = from + d.get(from..)?.windows(3).position(|w| w == [0xff, 0xd8, 0xff])?;
@@ -103,6 +165,19 @@ mod tests {
         d
     }
     #[test]
+    fn a_picture_that_stops_is_cut() {
+        let d = picture(32, 0, &[1, 2, 0xff, 0, 3], true);
+        assert_eq!(cut(&d), Some(false));
+        assert_eq!(cut(&[&d[..], b"what a phone puts there"].concat()), Some(false));
+        // half written, and the rest of it zeros
+        assert_eq!((cut(&d[..d.len() - 4]), cut(&d[..20])), (Some(true), Some(true)));
+        assert_eq!(cut(&[&d[..d.len() - 4], &[0; 64][..]].concat()), Some(true));
+        // the end of the small picture in the metadata is none of it
+        let small = [&[0xff, 0xd8, 0xff, 0xe1, 0, 8, 0xff, 0xd9, 0xff, 0xd9, 0, 0][..], &d[2..d.len() - 2]].concat();
+        assert_eq!(cut(&small), Some(true));
+        assert_eq!((cut(b"GIF89a"), cut(&[])), (None, None));
+    }
+    #[test]
     fn tables_are_put_in() {
         let d = picture(32, 0, &[1, 2], true);
         let w = whole(&d);
@@ -119,6 +194,22 @@ mod tests {
             t = &t[17 + n..];
         }
         assert!(t.is_empty());
+    }
+    /// Of a file it is the same as of what is in it, whatever it is.
+    #[test]
+    fn files_that_stop_before_their_end() {
+        let d = std::env::temp_dir().join(format!("pn-jpegs-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (whole, open) = (picture(32, 0, &[1, 2, 3, 4], true), picture(32, 0, &[1, 2, 3, 4], false));
+        // (a program put something behind the end; a name and nothing in it; a folder; nothing there)
+        let more = [&whole[..], &[7; 9]].concat();
+        for (n, (b, is)) in [(&whole[..], false), (&open, true), (&more, false), (&[], false), (b"II*\0 no JPEG", false), (&[0xff, 0xd8, 0xff], true)].into_iter().enumerate() {
+            let f = d.join(format!("{n}.jpg"));
+            std::fs::write(&f, b).unwrap();
+            assert_eq!((cut_file(&f), cut(b) == Some(true)), (is, is), "{n}");
+        }
+        assert!(!cut_file(&d) && !cut_file(&d.join("none.jpg")));
+        std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
     fn pairs_are_found() {

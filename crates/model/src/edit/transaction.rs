@@ -4,6 +4,7 @@ use super::primitives::after_cut;
 use super::ripple::{self, RippleReport, RippleTracks};
 use super::source::Src;
 use crate::model::*;
+use crate::went::{self, MARKS, Ripples};
 use pn_base::*;
 use crate::ids::{HashMap, HashSet};
 use std::sync::Arc;
@@ -53,6 +54,8 @@ pub(crate) struct Ed<'a> {
     pub over: HashMap<Id, Time>,
     /// Tracks that follow whatever else does (layers of the edit's own).
     pub along: Vec<Tr>,
+    /// What went along with time that was opened or closed (`went`).
+    pub went: Ripples,
 }
 
 /// Runs `f` on a private copy of the timeline and publishes it on success.
@@ -70,13 +73,13 @@ fn transact<R>(p: &mut Project, seq: Id, places: bool, f: impl FnOnce(&mut Ed) -
 pub(crate) fn step<R>(p: &mut Project, seq: Id, places: bool, was: Option<&Sequence>, f: impl FnOnce(&mut Ed) -> Result<R>) -> Result<R> {
     let before = p.seq(seq).with_context(|| format!("no timeline with id {seq}"))?.clone();
     let mut s = (*before).clone();
-    let next_id = p.next_id;
+    let (next_id, given) = (p.next_id, p.given());
     let held: Vec<Id> = before.tracks().filter(|t| !t.locked && before.holds(t)).map(|t| t.id).collect();
     if places {
         s.tracks_mut().filter(|t| held.contains(&t.id)).for_each(|t| Arc::make_mut(t).locked = true)
     }
     let mut e =
-        Ed { p, s, cuts: vec![], thinned: HashSet::default(), lost: HashSet::default(), ripple: ripple::tracks_in_scope(), links: ripple::links_in_scope(), repair: false, held, report: RippleReport::default(), rippled: false, stood: HashMap::default(), over: HashMap::default(), along: vec![] };
+        Ed { p, s, cuts: vec![], thinned: HashSet::default(), lost: HashSet::default(), ripple: ripple::tracks_in_scope(), links: ripple::links_in_scope(), repair: false, held, report: RippleReport::default(), rippled: false, stood: HashMap::default(), over: HashMap::default(), along: vec![], went: Ripples::default() };
     let r = f(&mut e).and_then(|r| {
         let end = e.s.duration();
         ensure!(end <= MAX_TIMELINE, "the timeline would be {} long: the limit is {}", end.clock(), MAX_TIMELINE.clock());
@@ -93,9 +96,14 @@ pub(crate) fn step<R>(p: &mut Project, seq: Id, places: bool, was: Option<&Seque
     match r {
         Ok(r) => {
             e.name_apart();
-            let Ed { p, mut s, report, .. } = e;
+            let Ed { p, mut s, report, mut went, rippled, .. } = e;
             ripple::report(report);
             super::follow::apply_since(was.unwrap_or(&before), &before, &mut s);
+            (went.marks, went.made) = (went.marks || rippled && !s.markers_stay, Some(given));
+            if s.markers_stay {
+                went.opened.retain(|x| x.0 != MARKS)
+            }
+            went::note(&before, &mut s, &went);
             p.sequences.insert(seq, Arc::new(s));
             Ok(r)
         }

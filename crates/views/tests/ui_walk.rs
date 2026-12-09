@@ -556,7 +556,7 @@ fn every_control_is_reached_by_keys() {
 impl Rig {
     /// What is to be seen and what the project is, without where the pointer and the keyboard are and without what runs by itself.
     fn state(&self) -> Vec<String> {
-        let still = |n: &Node| !matches!(n.role, Role::Meter | Role::Timecode | Role::Ruler) && !n.path.ends_with("/viewer/draft") && !n.path.ends_with("/viewer/dropped") && !n.path.ends_with("/viewer/format") && !["bottom/gpu", "bottom/cache", "bottom/disk", "bottom/dropped", "bottom/popup/", "bottom/hint", "toast.", "media/locations/places/rows/"].iter().any(|x| n.path.starts_with(x));
+        let still = |n: &Node| !matches!(n.role, Role::Meter | Role::Timecode | Role::Ruler) && !n.path.ends_with("/viewer/draft") && !n.path.ends_with("/viewer/dropped") && !n.path.ends_with("/viewer/format") && !["bottom/gpu", "bottom/cache", "bottom/disk", "bottom/jobs", "bottom/dropped", "bottom/popup/", "bottom/hint", "toast.", "media/locations/places/rows/"].iter().any(|x| n.path.starts_with(x));
         let flags = [Flags::CHECKED, Flags::SELECTED, Flags::EXPANDED, Flags::UNAVAILABLE, Flags::OFF, Flags::MIXED];
         let mut v: Vec<String> = self.h.tree().nodes.iter().filter(|n| still(n)).map(|n| format!("{} {:?} '{}' '{}' {:?}", n.path, n.role, n.label, n.value, flags.map(|f| n.flags.has(f)))).collect();
         // (where the photos of this window lie)
@@ -568,6 +568,16 @@ impl Rig {
         v.push(format!("playing {}", self.sh.s.player().is_playing()));
         v.push(format!("page {} {:?} {:?}", self.sh.s.page.id(), self.sh.s.sel.to_vec(), self.sh.s.sub.to_vec()));
         v
+    }
+    /// What goes on behind it has ended (a grid of photos has them looked at): how long that takes is of the machine, and the next control would show it or not.
+    fn worked(&mut self) {
+        let t = std::time::Instant::now();
+        while pn_views::kept::work(&self.sh.s).iter().any(|i| i.state.live()) && t.elapsed().as_secs() < 10 {
+            std::thread::sleep(Duration::from_millis(4));
+            self.step()
+        }
+        let Rig { sh, h, .. } = self;
+        h.settle(2.0, &mut |ui: &mut Ui| sh.ui(ui));
     }
     /// As it was before: nothing open, nothing plays, the clip is chosen.
     fn back(&mut self, page: Page, album: bool) {
@@ -620,6 +630,7 @@ fn every_control_works_by_keys() {
                 // (what the keyboard may come to next is built too)
                 r.h.ui.set_focus(pn_ui::core::Id::NONE, false);
                 r.settle();
+                r.worked();
                 out.push((p, r.state()));
                 r.back(page, album);
             }

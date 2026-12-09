@@ -25,6 +25,7 @@ pub const STRINGS: &[Entry] = &[
     ("albums.new_of", "New album of the chosen photos", "用所选照片新建相册"),
     ("albums.rename", "Rename", "重命名"),
     ("albums.remove", "Delete", "删除"),
+    ("albums.by_menu", "An album is deleted from its menu: press it with the right button", "删除相册：在它上面按右键，从菜单里删除"),
     ("albums.write", "Write sidecar files", "写入附属文件"),
     ("albums.read", "Read sidecar files", "读取附属文件"),
 ];
@@ -37,11 +38,28 @@ enum Key {
     /// A card of a camera, by its place among the volumes.
     Card(usize),
 }
+impl Default for Key {
+    fn default() -> Key {
+        Key::Bin(0)
+    }
+}
+impl Key {
+    /// What is chosen with its row. (A card is nothing of the project.)
+    fn obj(self) -> Option<Obj> {
+        match self {
+            Key::Album(q) => Some(Obj::Timeline(q)),
+            Key::Bin(b) | Key::Smart(b) => Some(Obj::Bin(b)),
+            Key::Card(_) => None,
+        }
+    }
+}
 #[derive(Default)]
 struct State {
     sel: Selection<Key>,
     closed: HashSet<Num>,
     menu: Option<Key>,
+    /// What was chosen in the list, as long as it is: Enter names it there.
+    chosen: Option<Obj>,
     /// Photos that were taken in once: taken out again they wait for the button.
     taken: HashSet<String>,
     /// How many photos the smart albums find.
@@ -132,9 +150,22 @@ pub fn ui(ui: &mut Ui, s: &mut Session, area: Rect) -> Option<std::path::PathBuf
         .collect();
     let mut body = area;
     let foot = body.cut_b(38.0);
-    st.sel.set(list.iter().map(|r| r.0).filter(|k| lit(*k)));
-    let out = TreeView::new("albums").row_h(24.0).single().show(ui, body, &shown, &mut st.sel);
+    // what is open is bold; chosen is what keys mean (a card that is looked at has the arrows, and no name of ours)
+    let chosen = s.sel.lead.as_ref().filter(|o| s.sel.contains(o)).or(s.sel.iter().last()).cloned();
+    let card_on = list.iter().map(|r| r.0).find(|k| matches!(k, Key::Card(_)) && lit(*k));
+    let on = card_on.or_else(|| list.iter().map(|r| r.0).find(|k| chosen.is_some() && k.obj() == chosen));
+    st.sel.set(on);
+    st.sel.lead = on;
+    let tree = TreeView::new("albums").row_h(24.0).single();
+    let out = if card_on.is_some() { tree } else { tree.verbs() }.show(ui, body, &shown, &mut st.sel);
+    let name_of = |k: Key| list.iter().find(|r| r.0 == k && k.obj().is_some()).map(|r| r.3.clone());
     for e in &out.events {
+        if let ItemEvent::Selected(_) = e
+            && let Some(o) = st.sel.lead.and_then(Key::obj)
+        {
+            s.click(o.clone(), None);
+            st.chosen = Some(o)
+        }
         match e {
             ItemEvent::Selected(_) => match st.sel.lead {
                 Some(Key::Album(q)) => {
@@ -165,8 +196,19 @@ pub fn ui(ui: &mut Ui, s: &mut Session, area: Rect) -> Option<std::path::PathBuf
                 st.menu = *k;
                 ui.open_context_menu(id)
             }
+            // (a press opens it: two name it; the key that opens has nothing left to do)
+            ItemEvent::Open(_) if ui.input.pressed.is_none() && ui.input.released.is_none() => {}
+            ItemEvent::Open(k) => {
+                if let Some(name) = name_of(*k) {
+                    TreeView::rename(ui, "albums", *k, &name)
+                }
+            }
+            ItemEvent::Verb(v) => crate::verbs::media::object(s, ui, v),
             _ => {}
         }
+    }
+    if st.chosen.as_ref().is_some_and(|o| s.sel.to_vec() != [o.clone()]) {
+        st.chosen = None
     }
     if let Some((Key::Bin(b), _)) = out.toggled {
         if !st.closed.remove(&b) {
@@ -174,11 +216,14 @@ pub fn ui(ui: &mut Ui, s: &mut Session, area: Rect) -> Option<std::path::PathBuf
         }
         ui.relayout()
     }
-    if let Some((k, name)) = out.renamed {
+    if let Some((k, name)) = out.renamed
+        && !crate::said::needs_name(s, ui, &name, &name_of(k).unwrap_or_default())
+    {
+        let label = format!("{} · {name}", tr("albums.rename").text);
         match k {
             Key::Card(_) => {}
-            Key::Album(q) => drop(s.run(ui, "timeline", json!({"op": "rename", "timeline": format!("timeline:{q}"), "name": name}))),
-            Key::Bin(b) | Key::Smart(b) => drop(s.run(ui, "media_set", json!({"op": "bin_rename", "bin": format!("bin:{b}"), "name": name}))),
+            Key::Album(q) => drop(s.run(ui, "timeline", json!({"op": "rename", "timeline": format!("timeline:{q}"), "name": name, "label": label}))),
+            Key::Bin(b) | Key::Smart(b) => drop(s.run(ui, "media_set", json!({"op": "bin_rename", "bin": format!("bin:{b}"), "name": name, "label": label}))),
         }
     }
     // photos that are dragged onto an album come into it
@@ -196,12 +241,45 @@ pub fn ui(ui: &mut Ui, s: &mut Session, area: Rect) -> Option<std::path::PathBuf
             }
         }
     }
-    if ui.popup_open(id) {
-        menu(ui, s, id, st.menu, &asked)
+    if ui.popup_open(id)
+        && menu(ui, s, id, st.menu, &asked)
+        && let Some((k, name)) = st.menu.and_then(|k| Some((k, name_of(k)?)))
+    {
+        TreeView::rename(ui, "albums", k, &name)
     }
     come_in(ui, s, &p, &mut st, foot);
     *ui.state::<State>(id) = st;
     card
+}
+/// An album that was chosen in the list is named there by Enter, and not in the bar at the top, where it stands too.
+pub fn names(ui: &mut Ui, o: &Obj) -> bool {
+    ui.state::<State>(Id::new("photo.albums")).chosen.as_ref() == Some(o)
+}
+/// ⌫ with an album or a bin of albums chosen on the Photo page. A press on one opens it, and whoever then presses ⌫ may well mean a photo: it goes by its menu alone.
+/// False: it is none.
+pub fn keeps(s: &Session, ui: &mut Ui, o: &Obj) -> bool {
+    let own = match o {
+        Obj::Timeline(q) => s.f.p.seq(*q).is_some_and(|q| q.album),
+        Obj::Bin(b) => s.f.p.bins.iter().any(|x| x.id == *b && !x.trash),
+        _ => false,
+    };
+    let own = own && s.page == Page::Photo;
+    if own {
+        ui.set_hint(tr("albums.by_menu").text)
+    }
+    own
+}
+/// Its photos stay in the project.
+fn remove(s: &mut Session, ui: &mut Ui, o: &Obj) {
+    let label = format!("{} · {}", tr("albums.remove").text, s.name(o));
+    let (tool, a) = match o {
+        Obj::Timeline(q) => ("timeline", json!({"op": "delete", "timeline": format!("timeline:{q}"), "label": label})),
+        Obj::Bin(b) => ("media_set", json!({"op": "bin_remove", "bin": format!("bin:{b}"), "label": label})),
+        _ => return,
+    };
+    if s.run(ui, tool, a).is_some() {
+        crate::verbs::answer::removed(s, ui)
+    }
 }
 /// The photo that is dragged, from the pool or from another album.
 fn still(p: &pn_model::Project, o: &Obj) -> Option<Num> {
@@ -212,13 +290,15 @@ fn still(p: &pn_model::Project, o: &Obj) -> Option<Num> {
     };
     p.media.get(&m).filter(|m| m.info.is_still()).map(|m| m.id)
 }
-/// The photos that are selected, as their media. (Only asked when somebody wants them: thousands of clips may be selected.)
+/// The photos that are selected, as their media; with an album chosen, as a press on it does, those that were before it. (Only asked when somebody wants them: thousands of clips may be selected.)
 fn chosen(s: &Session) -> Vec<String> {
-    let ids: HashSet<Num> = s.ids(Kind::Clip).into_iter().collect();
+    let ids: HashSet<Num> = s.ids(Kind::Clip).into_iter().chain(s.photos_before()).collect();
     let clips = s.f.p.sequences.values().flat_map(|q| q.video.iter().flat_map(|t| &t.clips)).filter(|c| ids.contains(&c.id));
     clips.filter(|c| s.f.p.media.get(&c.media).is_some_and(|m| m.info.is_still())).map(|c| format!("media:{}", c.media)).collect()
 }
-fn menu(ui: &mut Ui, s: &mut Session, id: Id, of: Option<Key>, asked: &str) {
+/// What was chosen of the menu of the list. True: the row is to be named.
+fn menu(ui: &mut Ui, s: &mut Session, id: Id, of: Option<Key>, asked: &str) -> bool {
+    let enter = ui.cmds.shortcut("object.edit");
     let made = || {
         let mut m = Menu::new();
         if !chosen(s).is_empty() {
@@ -228,8 +308,10 @@ fn menu(ui: &mut Ui, s: &mut Session, id: Id, of: Option<Key>, asked: &str) {
         if !asked.trim().is_empty() {
             m = m.item("smart", tr("albums.smart").text).icon("smart_bin")
         }
-        if of.is_some() {
-            m = m.sep().item("remove", tr("albums.remove").text).icon("trash")
+        if of.is_some_and(|k| k.obj().is_some()) {
+            m = m.sep().item("rename", tr("albums.rename").text);
+            m = if let Some(k) = enter { m.key(k) } else { m };
+            m = m.item("remove", tr("albums.remove").text).icon("trash")
         }
         m = m.sep().cmds(&["photo.merge", "photo.group", "photo.auto", "photo.export", "photo.follow", "photo.tether", "media.import"]).named(tr("albums.import").text);
         if matches!(of, Some(Key::Album(_))) {
@@ -237,7 +319,7 @@ fn menu(ui: &mut Ui, s: &mut Session, id: Id, of: Option<Key>, asked: &str) {
         }
         m
     };
-    let Some(c) = ui.context_menu_at(id, made) else { return };
+    let Some(c) = ui.context_menu_at(id, made) else { return false };
     let n = s.f.p.sequences.values().filter(|q| q.album).count() + 1;
     match (c.as_str(), of) {
         ("of" | "new", _) => {
@@ -261,14 +343,15 @@ fn menu(ui: &mut Ui, s: &mut Session, id: Id, of: Option<Key>, asked: &str) {
             let label = tr(if k == "write" { "albums.write" } else { "albums.read" }).text;
             s.run(ui, "photo", json!({"op": op, "album": format!("timeline:{q}"), "label": label}));
         }
-        ("remove", Some(Key::Album(q))) => {
-            s.run(ui, "timeline", json!({"op": "delete", "timeline": format!("timeline:{q}")}));
-        }
-        ("remove", Some(Key::Bin(b) | Key::Smart(b))) => {
-            s.run(ui, "media_set", json!({"op": "bin_remove", "bin": format!("bin:{b}")}));
+        ("rename", _) => return true,
+        ("remove", Some(k)) => {
+            if let Some(o) = k.obj() {
+                remove(s, ui, &o);
+            }
         }
         _ => {}
     }
+    false
 }
 /// Photos need no step of a person to be there: each is taken in once, into the album of all photos. Those that were taken out of it wait for the button.
 fn come_in(ui: &mut Ui, s: &mut Session, p: &pn_model::ProjectRef, st: &mut State, foot: Rect) {

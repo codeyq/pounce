@@ -43,9 +43,40 @@ pub fn named(p: &Project) -> Vec<Font> {
             }
         }
     }
-    for n in p.comps.values().flat_map(|g| g.all_nodes()).filter(|n| n.kind == "text") {
-        add(&n.params, 1);
-        n.runs.iter().for_each(|r| add(&run(r), 1));
+    // whatever draws letters in a composition: titles, outlines of letters
+    let graph = |g: &Comp, add: &mut dyn FnMut(&ParamSet)| {
+        for n in g.all_nodes() {
+            add(&n.params);
+            n.runs.iter().for_each(|r| add(&run(r)))
+        }
+    };
+    p.comps.values().for_each(|g| graph(&drawn(g, None), &mut |s| add(s, 1)));
+    // and as those who use it have it
+    for (g, set) in p.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).flat_map(|c| given(c)).filter_map(|x| Some((p.comp(x.0)?, x.1))) {
+        if g.published.iter().any(|x| set.find(&x.id).is_some()) {
+            let mut own = std::collections::BTreeSet::new();
+            graph(&drawn(g, None), &mut |s| _ = own.insert(s.text("font").to_string()));
+            graph(&drawn(g, Some(set)), &mut |s| if !own.contains(s.text("font")) { add(s, 1) })
+        }
+    }
+    // (and wherever else the film has one, as `needs::installed`: no place can be forgotten)
+    fn besides(v: &serde_json::Value, out: &mut BTreeMap<String, usize>) {
+        use serde_json::Value::*;
+        match v {
+            Object(o) => o.iter().for_each(|(k, v)| match v {
+                String(s) if k == "font" && !s.is_empty() => *out.entry(s.clone()).or_default() += 1,
+                v => besides(v, out),
+            }),
+            Array(a) => a.iter().for_each(|v| besides(v, out)),
+            _ => {}
+        }
+    }
+    let mut more = BTreeMap::new();
+    if let Ok(v) = serde_json::to_value(Project { snapshots: vec![], ui: serde_json::Value::Null, ..p.clone() }) {
+        besides(&v, &mut more)
+    }
+    for (name, n) in more {
+        m.entry(name).or_insert_with(|| (vec![], n));
     }
     let known = pn_render::titles::fonts();
     let has = |n: &str| {
@@ -58,6 +89,21 @@ pub fn named(p: &Project) -> Vec<Font> {
             Font { installed: has(&name), name, weights, clips }
         })
         .collect()
+}
+/// A composition as it is drawn for who has given what it publishes these values; and so the groups in it.
+pub(crate) fn drawn(g: &Comp, values: Option<&ParamSet>) -> Comp {
+    let mut g = values.and_then(|v| g.with_published(v)).unwrap_or_else(|| g.clone());
+    for n in &mut g.nodes {
+        if let Some(i) = n.inner.take() {
+            n.inner = Some(std::sync::Arc::new(drawn(&i, Some(&n.params))))
+        }
+    }
+    g
+}
+/// Compositions that a clip shows itself, each with the values that it gives what they publish.
+pub(crate) fn given(c: &Clip) -> Vec<(Id, &ParamSet)> {
+    let own = [(c.comp, &c.gen_params)].into_iter();
+    own.chain(c.fx.iter().map(|f| (f.comp, &f.params))).chain(c.head.iter().chain(&c.tail).map(|t| (t.comp, &t.params))).filter(|x| x.0 != 0).collect()
 }
 /// Titles that name a font, for replacing it.
 pub fn users(p: &Project, font: &str) -> Vec<Id> {

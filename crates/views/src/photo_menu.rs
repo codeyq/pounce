@@ -1,6 +1,6 @@
 //! The menu of a photo, wherever it stands: what is done to photos, in their words (docs/design/photo-page.md, 4.4). An album is a timeline, so a photo is a clip there;
 //! nothing of film is offered for it.
-use crate::objects::{Kind, Obj};
+use crate::objects::Obj;
 use crate::photo_grid;
 use crate::session::Session;
 use pn_model::{Clip, ClipRef};
@@ -17,6 +17,10 @@ pub const STRINGS: &[Entry] = &[
     ("shot.join", "Make one group", "编为一个分组"),
     ("shot.leave", "Take out of the group", "移出分组"),
     ("shot.own", "Out of the group, as it looks now", "移出分组并保留现在的样子"),
+    ("shot.group", "Group", "分组"),
+    ("shot.make", "Merge, denoise, enlarge", "合并、降噪与放大"),
+    ("shot.kept", "Versions and looks", "版本与风格"),
+    ("shot.paper", "Print and proof", "打印与校样"),
 ];
 /// Commands that a photo has; what an agent is told of its menu as well.
 pub const OF: &[&str] = &[
@@ -74,6 +78,7 @@ impl Session {
     pub fn noun(&self, o: &Obj) -> &'static str {
         match o {
             Obj::Clip(i) if self.photo_of(*i).is_some() => tr("shot.photo").text,
+            Obj::Lut(_) | Obj::Still(_) if self.page == crate::session::Page::Photo => tr("photo.look").text,
             _ => o.kind().name(),
         }
     }
@@ -82,8 +87,13 @@ impl Session {
         if self.seq().is_some_and(|q| q.album) { crate::photo_parts::photos(n) } else { trf("tl.n_clips", &[("n", &n.to_string())]) }
     }
 }
+/// What is used most stands there; the rest is one step further, so that all of it fits on a small display.
 pub fn items(s: &Session, c: &Clip) -> Menu {
     let name = |k: &'static str, id: &str| format!("{}##{id}", tr(k).text);
+    let with = |mut m: Menu, more: Menu| {
+        m.items.extend(more.items);
+        m
+    };
     let rating = s.f.p.media.get(&c.media).map_or(0, |m| m.rating);
     let stars = (1..=5).rev().fold(Menu::new(), |m, n| m.item(&format!("shot.star.{n}"), "★".repeat(n)).checked(rating == n as i8));
     let set = c.group != 0 && s.f.p.groups.iter().any(|g| g.id == c.group);
@@ -92,36 +102,43 @@ pub fn items(s: &Session, c: &Clip) -> Menu {
     let mut m = Menu::new()
         .sub(name("grid.rate", "rate"), stars.sep().item("shot.star.0", tr("shot.no_stars").text))
         .sub(name("grid.colour", "label"), Menu::new().labels())
-        .sub(name("menu.flags", "flags"), flags)
+        .sub(name("menu.flags", "flags"), flags);
+    // ------------------------------------------------ its settings
+    let mut kept = Menu::new().cmds(&["version.new", "version.next", "version.prev"]);
+    let v = pn_commands::tools::color::versions_of(&s.f.p, c);
+    if v.len() > 1 {
+        kept = kept.sep();
+        for (k, v) in v.iter().enumerate() {
+            kept = kept.item(&format!("version.{k}"), crate::gallery::version_name(&v.name, k)).checked(v.current)
+        }
+    }
+    let kept = kept.sep().cmds(&["grade.save", "photo.takeOver"]);
+    m = m
         .sep()
+        .cmd("grade.auto")
+        .named(tr("photo.tone").text)
         .cmd("photo.camera")
         .cmd("clip.removeAttributes")
         .named(tr("shot.some").text)
         .cmd("grade.fromPrev")
         .named(tr("shot.before").text)
-        .cmd("photo.takeOver")
-        .cmd("grade.auto")
-        .named(tr("photo.tone").text);
-    // ------------------------------------------------ what belongs together
+        .sub(name("shot.kept", "versions"), kept);
+    // ------------------------------------------------ what belongs together, and what is made of it
     m = m.sep();
+    let mut group = Menu::new();
     if photo_grid::meant(s).len() > 1 {
-        m = m.cmd("grade.group").named(tr("shot.join").text)
+        group = group.cmd("grade.group").named(tr("shot.join").text)
     }
     if set {
-        m = m.cmd("grade.ungroup").named(tr("shot.leave").text).cmd("grade.collapse").named(tr("shot.own").text)
+        group = group.cmd("grade.ungroup").named(tr("shot.leave").text).cmd("grade.collapse").named(tr("shot.own").text)
     }
-    m = m.sub(crate::photo_merge::sub().0, crate::photo_merge::menu()).cmds(&["photo.denoise", "photo.enlarge"]);
-    // ------------------------------------------------ how it was, and where it goes
-    let mut versions = Menu::new().cmds(&["version.new", "version.next", "version.prev"]);
-    let v = pn_commands::tools::color::versions_of(&s.f.p, c);
-    if v.len() > 1 {
-        versions = versions.sep();
-        for (k, v) in v.iter().enumerate() {
-            versions = versions.item(&format!("version.{k}"), crate::gallery::version_name(&v.name, k)).checked(v.current)
-        }
+    if !group.items.is_empty() {
+        m = m.sub(name("shot.group", "group"), group)
     }
-    m = m.sep().sub(format!("{}##versions", Kind::Version.name()), versions).cmd("grade.save").sub(format!("{}##proof", tr("proof.name").text), crate::photo_proof::menu(s)).cmds(&["photo.print", "photo.export"]);
-    m.sep().cmds(&["media.show", "object.note"])
+    m = m.sub(name("shot.make", "make"), crate::photo_merge::menu().sep().cmds(&["photo.denoise", "photo.enlarge"]));
+    // ------------------------------------------------ where it goes
+    let paper = with(Menu::new().cmd("photo.print").sep().section(tr("proof.name").text), crate::photo_proof::menu(s));
+    m.sep().cmd("photo.export").sub(name("shot.paper", "paper"), paper).cmds(&["media.show", "object.note"])
 }
 /// What was chosen of it, as far as it is no command and is not the same for clips.
 pub fn choice(s: &mut Session, ui: &mut Ui, c: &ClipRef, choice: &str) -> bool {

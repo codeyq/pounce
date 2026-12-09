@@ -47,19 +47,25 @@ pub struct RangeStrip<'a> {
     ramp: Ramp,
     hue: bool,
     hist: Option<&'a [f32]>,
+    hundred: bool,
 }
 impl<'a> RangeStrip<'a> {
     /// Vec4 parameter: low, high, low softness, high softness.
     pub fn band(d: &'a ParamDesc<'a>, ramp: Ramp) -> Self {
-        RangeStrip { d, ramp, hue: false, hist: None }
+        RangeStrip { d, ramp, hue: false, hist: None, hundred: false }
     }
     /// Vec3 parameter: center, width, softness.
     pub fn hue(d: &'a ParamDesc<'a>) -> Self {
-        RangeStrip { d, ramp: Ramp::Hue, hue: true, hist: None }
+        RangeStrip { d, ramp: Ramp::Hue, hue: true, hist: None, hundred: false }
     }
     /// Histogram of the picture, 0..1 per bin.
     pub fn histogram(mut self, h: &'a [f32]) -> Self {
         self.hist = Some(h);
+        self
+    }
+    /// A band in whole numbers from 0 to 100, each with its name, in the order in which its handles stand.
+    pub fn hundred(mut self) -> Self {
+        self.hundred = true;
         self
     }
     pub const HEIGHT: f32 = 40.0;
@@ -102,7 +108,9 @@ impl<'a> RangeStrip<'a> {
         let strip = ui.draw.snap_rect(b.cut_t(18.0).inset2(3.0, 0.0));
         b.cut_t(2.0);
         self.strip(ui, strip, d, v, c, dim);
-        self.numbers(ui, b.cut_t(18.0), d, v, c);
+        let line = b.cut_t(18.0);
+        // (names have the whole width)
+        self.numbers(ui, if self.hundred { rect(r.x + 8.0, line.y, r.w - 8.0, line.h) } else { line }, d, v, c);
     }
     fn strip(&self, ui: &mut Ui, r: Rect, d: &ParamDesc, v: &ParamVal, c: &mut ParamCtx, dim: bool) {
         let t = ui.theme;
@@ -252,11 +260,14 @@ impl<'a> RangeStrip<'a> {
         }
         ui.draw.pop_clip();
         if let Some((_, u)) = live {
-            let s = format!("{}  {}", d.name, crate::num!("{u:.3}"));
+            let s = format!("{}  {}", d.name, if self.hundred { crate::num!("{:.0}", u * 100.0) } else { crate::num!("{u:.3}") });
             ui.drag_plate(&s, false);
         }
     }
     fn numbers(&self, ui: &mut Ui, r: Rect, d: &ParamDesc, v: &ParamVal, c: &mut ParamCtx) {
+        if self.hundred && !self.hue {
+            return self.hundreds(ui, r, d, v, c);
+        }
         let names: &[&str] = if self.hue {
             &[tr("ui.center").text, tr("ui.width").text, tr("ui.softness").text]
         } else {
@@ -291,6 +302,37 @@ impl<'a> RangeStrip<'a> {
             } else {
                 emit(&mut c.acts, d, v, &n, i);
             }
+        }
+    }
+}
+impl RangeStrip<'_> {
+    /// Where it begins to count, where it counts whole, and where it ends again: from the left as the handles are.
+    fn hundreds(&self, ui: &mut Ui, r: Rect, d: &ParamDesc, v: &ParamVal, c: &mut ParamCtx) {
+        let cols = r.cols_n(4, 12.0);
+        for (k, (i, key, name, full)) in [(2, "c", "ui.soft", "ui.low_soft"), (0, "a", "ui.low", "ui.low"), (1, "b", "ui.high", "ui.high"), (3, "d", "ui.soft", "ui.high_soft")].into_iter().enumerate() {
+            let (name, full) = (tr(name).text, tr(full).text);
+            let nd = ParamDesc { kind: ParamKind::Float, decimals: Some(0), name, unit: "", min: 0.0, max: 100.0, smin: 0.0, smax: 100.0, ..*d };
+            let id = ui.id_of(key);
+            if i == 0 {
+                c.num = id;
+            }
+            let many = ParamVal { lo: v.lo * 100.0, hi: v.hi * 100.0, ..*v };
+            let cfg = NumCfg { def: d.def[i] * 100.0, font: N10, prefix: name, pad: 4.0, ..NumCfg::of(&nd, &many) };
+            let mut n: NumOut = ui.number(id, cols[k], v.v[i] * 100.0, &NumCfg { key: KeyState::None, ..cfg });
+            c.take_number(ui, &n.resp, id);
+            if name != full {
+                ui.tooltip(&n.resp, full, None, None);
+            }
+            let label = format!("{} {full}", d.name);
+            let val = nd.fmt().number(n.v);
+            ui.node(id, key, cols[k], Role::Number, &label, |x| {
+                x.value(val);
+                x.addr = format!("{}[{i}]", v.addr);
+                x.reset = true;
+                x.hit(super::param::number_hit(cols[k]));
+            });
+            n.v = quantize(n.v / 100.0, 4);
+            emit(&mut c.acts, d, v, &n, i);
         }
     }
 }

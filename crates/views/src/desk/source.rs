@@ -52,7 +52,8 @@ impl NodeInput {
         self.key(self.at(u, v, r))
     }
     pub fn key(&self, c: [f32; 3]) -> KeyColor {
-        key_color(self.space, &self.src.to_key, c)
+        // (what curves of hue see of a photo)
+        if self.src.seen.is_some() { pn_commands::key_pick::key_bright(self.space, &self.src.to_key, c) } else { key_color(self.space, &self.src.to_key, c) }
     }
 }
 

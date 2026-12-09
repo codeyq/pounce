@@ -260,12 +260,12 @@ pub fn segment(
             (None, Subject::EachPerson) => {
                 apple::instance_masks(&p, Instances::Person)?.iter().map(|m| Mask::from_raw(m, p.w, p.h)).collect()
             }
-            (None, Subject::Sky) if photo => vec![super::photo::sky(&p)?],
+            (None, Subject::Sky) if photo => vec![super::photo::sky(&p, matches!(view, View::Display(s) if s.tf.is_log() || s.tf == pn_color::Transfer::Linear))?],
             (None, Subject::Sky) => vec![crate::sky::mask(&p)],
             (None, of) if of.of_face() => {
-                let all = if matches!(of, Subject::FaceSkin | Subject::Skin | Subject::Hair | Subject::Clothes) { super::hair::find(&p, of, photo)? } else { super::parts::find(&p, of)? };
+                let all = if matches!(of, Subject::FaceSkin | Subject::Skin | Subject::Hair | Subject::Clothes) { super::hair::find(&p, of, photo)? } else { super::parts::find(&p, of, photo)? };
                 match o.at.filter(|_| photo) {
-                    Some(q) => super::parts::of_one(&p, all, q)?.into_iter().collect(),
+                    Some(q) => super::parts::of_one(&p, all, of, q)?.into_iter().collect(),
                     None => all,
                 }
             }

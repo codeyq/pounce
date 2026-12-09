@@ -64,6 +64,16 @@ pub fn plan(app: &App, meant: Meant, preset: Option<&str>, values: &Map<String, 
     j.params.set_text("location", &folder.to_string_lossy());
     Ok((j, ready))
 }
+/// Photos of an answer of the writer whose files are gone or cannot be read, each in a sentence.
+pub fn missing(o: &Value) -> Vec<String> {
+    let of = |k: &str| o[k].as_array().cloned().unwrap_or_default();
+    let gone = of("missing").into_iter().filter_map(|m| Some(format!("'{}' is missing and was not written", m["name"].as_str()?)));
+    let unread = of("unread").into_iter().filter_map(|m| {
+        let (n, why) = (m["name"].as_str()?, m["reason"].as_str()?);
+        Some(format!("'{n}' cannot be read and was not written: {}", why.split_once(" cannot be read: ").map_or(why, |x| x.1)))
+    });
+    gone.chain(unread).collect()
+}
 /// The arguments of the writer that a job of photos says.
 pub fn args_of(j: &RenderJob) -> Option<Value> {
     let x = j.photos.as_ref()?;
@@ -77,10 +87,15 @@ pub fn args_of(j: &RenderJob) -> Option<Value> {
     v["folder"] = json!(j.params.text("location"));
     Some(v)
 }
-/// What a job is called: its own name, else that of its album.
+/// What a job is called: its own name, else that of its photo, or of its album where it is of several.
 pub fn name_of(j: &RenderJob, p: &Project) -> String {
     if !j.name.is_empty() {
         return j.name.clone();
+    }
+    if let Some([one]) = j.photos.as_ref().map(|x| &x.clips[..])
+        && let Some(m) = p.seq(j.sequence).and_then(|s| s.clip(*one)).and_then(|c| p.media.get(&c.media))
+    {
+        return m.name.clone();
     }
     p.seq(j.sequence).map_or_else(|| format!("job:{}", j.id), |s| s.name.clone())
 }
@@ -140,7 +155,7 @@ pub fn begin(app: &App, id: Id, kept: Option<Answer>, over: bool) -> Result<Valu
             let done = WorkDone {
                 files: rows.iter().filter_map(|r| text(&r["path"])).collect(),
                 bytes: rows.iter().filter_map(|r| r["bytes"].as_u64()).sum(),
-                warnings: rows.iter().flat_map(|r| r["warnings"].as_array().cloned().unwrap_or_default()).filter_map(|w| text(&w)).collect(),
+                warnings: rows.iter().flat_map(|r| r["warnings"].as_array().cloned().unwrap_or_default()).filter_map(|w| text(&w)).chain(missing(&o)).collect(),
             };
             if let Some(k) = kept {
                 *k.lock().unwrap_or_else(|e| e.into_inner()) = Some(o);
@@ -171,7 +186,7 @@ pub fn add(app: &App, a: &Args) -> Result<Out> {
     if go {
         begin(app, id, None, false)?;
     }
-    Ok(with(info, json!({"job": format!("job:{id}"), "kind": "photos", "photos": ready["photos"], "folder": ready["folder"], "files": ready["files"], "album": format!("timeline:{}", j.sequence), "preset": (!j.preset.is_empty()).then_some(&j.preset), "started": go, "note": if go { "poll with job(op=wait, job=...)" } else { "start it with render(op=start)" }})).into())
+    Ok(with(info, json!({"job": format!("job:{id}"), "kind": "photos", "photos": ready["photos"], "folder": ready["folder"], "files": ready["files"], "missing": ready.get("missing"), "album": format!("timeline:{}", j.sequence), "preset": (!j.preset.is_empty()).then_some(&j.preset), "started": go, "note": if go { "poll with job(op=wait, job=...)" } else { "start it with render(op=start)" }})).into())
 }
 /// How long `photo op=export` waits for a job that waits while somebody plays or records, before it answers that the job waits.
 pub const HOLD: std::time::Duration = std::time::Duration::from_secs(10);
@@ -270,12 +285,41 @@ pub fn draft(a: &Args, p: &Project, seq: Option<&SequenceRef>, j: &mut RenderJob
     let s = seq.or_else(|| p.seq(j.sequence)).or_else(|| p.active()).context("there is no album: photos are rendered from an album")?;
     ensure!(s.album, "'{}' is a timeline, not an album: photos are rendered from an album", s.name);
     let values = a.get("values").and_then(Value::as_object).cloned().unwrap_or_default();
-    let (x, v, from) = settings(a.str("preset").or(Some("full")), &values)?;
+    let (x, v, from) = settings(a.str("preset").or(Some(out::FIRST)), &values)?;
     if let Some(f) = v.get("folder").and_then(Value::as_str) {
         j.params.set_text("location", &abs_path(f).to_string_lossy())
     }
+    // (values alone are no preset's)
+    let from = if a.str("preset").is_none() && !values.is_empty() { String::new() } else { from };
     (j.photos, j.preset, j.sequence) = (Some(x), from, s.id);
     Ok(())
+}
+/// The new job as the window has it for the timeline that is open: of an album it is one of photos, of a film one of a film, whatever it was made for last.
+pub fn draft_for(p: &Project, seq: Option<&Sequence>) -> RenderJob {
+    let mut j = p.draft.clone();
+    match seq {
+        Some(s) if s.album => {
+            if j.photos.is_none() {
+                (j.photos, j.preset) = (Some(out::first()), out::FIRST.into())
+            }
+            j.sequence = s.id;
+            j
+        }
+        Some(_) if j.photos.take().is_some() => {
+            // (its preset and its album are of photos; its settings as a film are those that it had, and where they are a preset's it has that one)
+            (j.preset, j.sequence) = (String::new(), 0);
+            let mut j = pn_engine::job::as_used(j);
+            if j.preset.is_empty() {
+                let of = |id: &str| pn_engine::job::preset_params(id).is_some_and(|params| pn_engine::job::same_settings(&j, &RenderJob { params, ..Default::default() }));
+                let first = Some(pn_engine::job::FIRST_PRESET.to_string()).filter(|id| of(id));
+                if let Some(id) = first.or_else(|| pn_engine::job::preset_ids().into_iter().map(|id| id.to_string()).find(|id| of(id))) {
+                    j.preset = id
+                }
+            }
+            j
+        }
+        _ => pn_engine::job::draft(p),
+    }
 }
 /// `render op=add` of the new job, where it is one of photos: of every photo of its album that is not rejected, into its folder.
 pub fn add_draft(app: &App, a: &Args, d: &RenderJob, album: &SequenceRef) -> Result<Out> {

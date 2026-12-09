@@ -11897,6 +11897,7 @@ Nothing was found in {n} of the photos	{n} 枚の写真では何も見つかり�
 There is no red pupil in {1}	{1} のこの位置に赤い瞳はありません
 {1} is out of the frame, or its effects show nothing of it: there is nothing to align	{1}はフレームの外にあるか、エフェクトによって何も見えません：揃えるものがありません
 {n}% of the photo is replaced: so much mostly leaves traces	写真の {n}% を置き換えました。これほど広いと、たいてい跡が残ります
+Part of it goes on beyond the stroke and is cut off: paint over the rest too	一部がストロークの外まで続き、途中で切れています。残りも塗ってください
 Step before	前のステップ
 Step {n} of {of}	ステップ {n}/{of}
 Settings and presets as they were before {v} could not be kept	{v}より前の設定とプリセットを保持できませんでした
@@ -13410,6 +13411,37 @@ And for every project	すべてのプロジェクトにも
 {0}, a part of the recording, is missing	収録の一部である {0} が見つかりません
 The photo is not removed while repairing: no repair is chosen	修復中は写真を削除しません：修復が選択されていません
 Reset the mask's settings	マスクの設定をリセット
+Flow	流量
+Stop painting	ペイントを終了
+Remove this filter	このフィルタを外す
+Long side in pixels	長辺のピクセル数
+{n} photos are in the render queue. Missing: {names}	{n} 枚の写真をレンダーキューに追加しました。見つかりません：{names}
+Name of the mask	マスクの名前
+Pick another colour	別の色を選ぶ
+Add a colour	色を追加
+Take this colour out	この色を外す
+The only colour of the range	範囲の唯一の色
+Tones	階調
+No dust was found	ほこりは見つかりませんでした
+Nobody was found in the background	背景に人物は見つかりませんでした
+No place was found to take it from: use a smaller brush	取得元が見つかりません。小さいブラシを使ってください
+{0} is missing and was not rendered	{0} が見つからないため、レンダリングしませんでした
+{0} cannot be read and was not rendered	{0} を読み込めないため、レンダリングしませんでした
+This mask has as many strokes as it can have: add another piece	このマスクのストロークは上限です。別の部分を追加してください
+A photo has at most {0} repairs	1 枚の写真の修復は最大 {0} か所です
+A colour range has at most {0} colours	カラー範囲の色は最大 {0} 色です
+It is the only colour of the range	範囲の唯一の色です
+{0} is a name that Pounce uses itself: choose another one	{0} は Pounce が使う名前です。別の名前にしてください
+A name has at most 100 letters	名前は最大 100 文字です
+It takes two photos to merge them	統合するには 2 枚の写真が必要です
+The photos are in several albums: merge those of one album	写真が複数のアルバムにあります。1 つのアルバムの写真を統合してください
+These photos are {0} pictures: choose those of one	これらの写真は {0} 個の画像です。1 つの画像の写真を選んでください
+{0} is no camera RAW: its exposures cannot be merged	{0} はカメラ RAW ではないため、露出を統合できません
+{0} does not say how it was exposed	{0} に露出の情報がありません
+None of the photos shows what {0} shows	{0} と同じ場面の写真がありません
+None of these photos is camera RAW	カメラ RAW の写真がありません
+{0} is too large to be enlarged	{0} は大きすぎて拡大できません
+Flow goes from 1 to 100 %	流量は 1～100 % です
 In the archive it has {0} files, here {1}	アーカイブではファイルが {0} 個、ここでは {1} 個です
 In the archive it is read as another recording than here	アーカイブでは、ここと別の収録として読み込まれます
 It cannot be read in the archive	アーカイブ内では読み込めません
@@ -13426,5 +13458,34 @@ The project was not archived	プロジェクトはアーカイブされません
 The template of this graphic is not in the archive	このグラフィックのテンプレートはアーカイブにありません
 This snapshot cannot be restored from the archive	このスナップショットはアーカイブから復元できません
 This snapshot is damaged: the files that only it uses are not in the archive	このスナップショットは破損しています。これだけが使うファイルはアーカイブにありません
+{0} of its {1} pictures are missing: {2}	{1} 枚の画像のうち {0} 枚が見つかりません: {2}
+{0} of its {1} pictures were missing when it was imported: {2}	{1} 枚の画像のうち {0} 枚は読み込み時からありませんでした: {2}
+It was changed in the project meanwhile: the copy is not linked	その間にプロジェクトで変更されたため、コピーはリンクされていません
 {0}, a picture of the animation, is missing	アニメーションの画像 {0} が見つかりません
 The finished archive could not be opened, and nothing of it was kept	完成したアーカイブを開けなかったため、何も残していません
+Key as it is seen	見た目でキーを取る
+Hue of highlights	ハイライトの色相
+Tones as they are seen	見た目の明るさで調整
+As it is: no colour cast is seen	そのまま: 色かぶりは見られません
+As it is: the light itself is coloured	そのまま: 光そのものに色があります
+An album is deleted from its menu: press it with the right button	アルバムはメニューから削除します：右クリックしてください
+1 photo is in the render queue	写真1枚をレンダーキューに追加しました
+1 photo is in the render queue. Missing: {names}	写真1枚をレンダーキューに追加しました。見つかりません：{names}
+As it was opened	開いたときの状態
+Earlier: restore points	それ以前：復元ポイント
+Drop photos here, import them, or drag them onto it from another album	写真をここにドロップするか、読み込むか、別のアルバムからドラッグします
+The photo is not where it was	写真が元の場所にありません
+The file is damaged and cannot be read: {names}	ファイルが破損していて読み込めません：{names}
+The file is damaged, a part of the photo is missing: {names}	ファイルが破損し、写真の一部が欠けています：{names}
+{0} is damaged: a part of the photo is missing	{0} は破損しています：写真の一部が欠けています
+Merge, denoise, enlarge	合成、ノイズ除去、拡大
+Versions and looks	バージョンとルック
+Print and proof	プリントと校正
+Find the photo…	写真を探す…
+Import looks	ルックを読み込む
+No clothes were found in it	服は見つかりませんでした
+No teeth are seen in it	歯は見えません
+{name} is being found; then the sliders are for it · Esc cancels	{name}を検出中。完了後、スライダーはこのマスクに使われます · Escでキャンセル
+{name}: no longer looked for	{name}：検出をキャンセルしました
+It removes a photo or a mask: press that first	写真またはマスクを削除します。先にクリックしてください
+Undo reject	不採用を取り消す

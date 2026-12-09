@@ -196,8 +196,8 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             s.audio.loudness = Default::default();
             ui.repaint();
         }
-        // (an album is written as photos, never as a film: the photos of the last time again, unless the new job of the Deliver page is one of photos)
-        "job.quick" | "job.add" if (s.page == crate::Page::Photo || s.jobs.draft.photos.is_none()) && crate::photo_out::again(s, ui) => {}
+        // (on the Photo page: the photos of the last time again, unless the new job is seen there, whose button adds it)
+        "job.quick" | "job.add" if s.page == crate::Page::Photo && (id == "job.quick" || !crate::layout::shown(ui, s.page, crate::layout::PanelId::Queue)) && crate::photo_out::again(s, ui) => {}
         "job.quick" => {
             if let Some(id) = queue::add(s, ui) {
                 queue::start(s, ui, vec![id]);

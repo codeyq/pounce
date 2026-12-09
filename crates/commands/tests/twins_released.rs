@@ -219,3 +219,57 @@ fn strokes_that_the_release_050_painted_keep_their_pressure() {
     let now = strokes(&pn_model::serialize::load_project(&film).unwrap());
     assert_eq!(now, [0.5f32, 0.6, 0.7].map(|y| (y, vec![0.3f32, 0.3])), "{a:?}");
 }
+/// 0.7.0 does not know the flow of a stroke: it clears those of one picture, paints another one and turns the photo, and each stroke has its own here.
+#[test]
+fn strokes_keep_their_flow_whatever_the_release_070_does_to_them() {
+    let Some(rel) = release("POUNCE_REL070") else { return };
+    let d = photos::desk("twins-flow");
+    let clip = d.album(&[photos::USUAL])[0].clone();
+    let m = d.f.call("photo", json!({"op": "mask", "ids": [clip], "part": "brush", "points": [[0.2, 0.1], [0.4, 0.1]], "flow": 0.3, "values": {"exposure": 1}}));
+    let node = m["mask"].as_str().unwrap_or_else(|| panic!("a mask: {m}")).to_string();
+    for (y, flow) in [(0.2, 0.6), (0.3, 0.9), (0.4, 1.0), (0.5, 0.45)] {
+        d.f.call("photo", json!({"op": "mask", "ids": [clip], "mask": node, "part": "brush", "points": [[0.2, y], [0.4, y]], "flow": flow}));
+    }
+    fn windows(p: &mut pn_model::Project) -> Vec<&mut pn_model::Window> {
+        let clips = p.sequences.values_mut().flat_map(|s| std::sync::Arc::make_mut(s).video.iter_mut()).flat_map(|t| std::sync::Arc::make_mut(t).clips.iter_mut());
+        clips.filter_map(|c| std::sync::Arc::make_mut(c).grade.as_mut()).flat_map(|g| std::sync::Arc::make_mut(g).nodes.iter_mut()).flat_map(|n| n.windows.iter_mut()).filter(|w| !w.paint.is_empty()).collect()
+    }
+    // (some are of another picture, as in a film: those stay when the ones of this one are cleared)
+    let window = d.f.app.engine.doc.edit("frames", "", |p| {
+        let mut w = windows(p);
+        for i in [1, 3, 4] {
+            std::sync::Arc::make_mut(&mut w[0].paint[i]).frame = 7
+        }
+        Ok(w[0].id)
+    }).unwrap();
+    let film = d.dir.join("film.pounce");
+    d.f.call("project", json!({"op": "save_as", "path": film}));
+    d.f.call("project", json!({"op": "close"}));
+    let album = format!("timeline:{}", pn_model::serialize::load_project(&film).unwrap().sequences.values().find(|s| s.album).unwrap().id);
+    let paint = ("photo", json!({"op": "mask", "ids": [clip], "mask": node, "part": "brush", "points": [[0.2, 0.8], [0.4, 0.8], [0.5, 0.8]]}));
+    let clear = ("mask", json!({"op": "paint_clear", "target": format!("window:{window}"), "at": 0, "timeline": album}));
+    let turn = ("photo", json!({"op": "edit", "ids": [clip], "values": {"turn": 90}}));
+    for (n, (what, want)) in [
+        (vec![paint.clone()], vec![0.3f32, 0.6, 0.9, 1.0, 0.45, 1.0]),
+        (vec![clear.clone()], vec![0.6, 1.0, 0.45]),
+        (vec![clear.clone(), paint.clone()], vec![0.6, 1.0, 0.45, 1.0]),
+        (vec![turn.clone()], vec![0.3, 0.6, 0.9, 1.0, 0.45]),
+    ].into_iter().enumerate() {
+        let f = d.dir.join(format!("film{n}.pounce"));
+        // (with what is noted beside it)
+        assert!(std::process::Command::new("/bin/cp").arg("-p").arg(&film).arg(&f).status().unwrap().success());
+        let mut calls = vec![("project", json!({"op": "open", "path": f}))];
+        calls.extend(what.clone());
+        calls.push(("project", json!({"op": "save"})));
+        let a = run(&rel, &d.dir.join("home070"), &calls);
+        releases::all_well("0.7.0", &a, calls.len());
+        let mut p = pn_model::serialize::load_project(&f).unwrap();
+        let now: Vec<f32> = windows(&mut p)[0].paint.iter().map(|s| s.flow).collect();
+        assert_eq!(now, want, "{what:?}");
+        // and saved here, they are the same again
+        let g = d.dir.join(format!("again{n}.pounce"));
+        pn_model::serialize::save_project(&p, &g).unwrap();
+        let now: Vec<f32> = windows(&mut pn_model::serialize::load_project(&g).unwrap())[0].paint.iter().map(|s| s.flow).collect();
+        assert_eq!(now, want, "saved again: {what:?}");
+    }
+}

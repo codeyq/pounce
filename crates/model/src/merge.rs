@@ -337,6 +337,7 @@ pub(crate) fn map_frame(s: &mut Sequence, up: Up) {
         up(&mut l.id);
         l.members.iter_mut().for_each(up);
     });
+    s.went.map_ids(up);
     for t in s.tracks_mut() {
         changed(t, |t| {
             up(&mut t.id);

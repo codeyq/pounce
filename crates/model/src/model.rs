@@ -31,7 +31,8 @@ pub const FORMAT: u32 = 1;
 /// 8: masks of photos: somebody in a set, hair and clothes, strokes that stop at edges, more than all of what a node changes; profiles of cameras; networks that a project uses; what is seen in pictures; light above white of photos; jobs of photos in the render queue. (0.5.0 was published with it.)
 /// 9: the word of real people about their voices, HTML graphics, timelines that came from other programs and metadata of Dolby Vision, the text encoding of tables of titles, seams of what was removed; what versions before 8 keep by its place, beside it (`hdrs`, `pressed`). (0.6.0 was published with it.)
 /// 10: a rendering that keeps the hue of saturated colours (`drt` `pounce2`), a LUT for the output of a video card, the effect style_transfer with a network of the person's.
-pub const FORMAT_MINOR: u32 = 10;
+/// 11: how much of it a stroke of a mask makes; what hands did to places (`went`).
+pub const FORMAT_MINOR: u32 = 11;
 
 // ------------------------------------------------------------------ media
 /// ISO/IEC 23091-2 (H.273) code points; 2 = unspecified.
@@ -524,6 +525,14 @@ impl MediaItem {
         let Pictures::Run { first, frames, .. } = self.pictures() else { return false };
         numbered::Numbered::any(p).is_some_and(|n| (first..first + frames as i64).any(|k| n.has(k)))
     }
+    /// How many of its files lie under its path: one, or of a sequence so many of its pictures.
+    pub fn lie_there(&self) -> usize {
+        let p = std::path::Path::new(&self.path);
+        match (self.pictures(), numbered::Numbered::any(p)) {
+            (Pictures::Run { first, frames, .. }, Some(n)) => (first..first + frames as i64).filter(|k| n.has(*k)).count(),
+            _ => p.exists() as usize,
+        }
+    }
     /// The facts of the file that was imported.
     pub fn imported(&self) -> &MediaInfo { self.replaced.as_ref().map_or(&self.info, |r| &r.imported) }
     /// The facts of the recording that was imported, as far as it is known: of one that grew while it was written what it grew into.
@@ -670,13 +679,15 @@ pub struct MaskStroke {
     #[serde(skip_serializing_if = "Vec::is_empty")] pub press: Vec<f32>,
     /// Where it stopped at an edge of the picture (`pn_vision::mask::kept`); empty: all of it is there.
     #[serde(skip_serializing_if = "dflt")] pub kept: String,
+    /// How much of it there is, 0..1: several strokes over each other come to more.
+    #[serde(skip_serializing_if = "is_one32")] pub flow: f32,
 }
 impl MaskStroke {
     /// Strokes of a window, and points of one.
     pub const MOST: usize = 512;
     pub const POINTS: usize = 2048;
 }
-impl Default for MaskStroke { fn default() -> Self { MaskStroke { erase: false, radius: 0.02, soft: 0.5, frame: 0, first: 0, last: 0, media: 0, points: vec![], press: vec![], kept: String::new() } } }
+impl Default for MaskStroke { fn default() -> Self { MaskStroke { erase: false, radius: 0.02, soft: 0.5, frame: 0, first: 0, last: 0, media: 0, points: vec![], press: vec![], kept: String::new(), flow: 1.0 } } }
 /// What a segmentation looks for.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", remote = "Self")]
@@ -789,14 +800,21 @@ impl Window {
         v.get("type").is_none_or(|t| serde_json::from_value::<WindowType>(t.clone()).is_ok_and(|k| k != WindowType::Unknown))
     }
 }
+/// As its fields are.
+struct Plain(Window);
+impl Serialize for Plain {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { Window::serialize(&self.0, s) }
+}
 impl Serialize for Window {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let Some(raw) = self.raw.as_ref().filter(|_| self.kind == WindowType::Unknown) else {
             // (what the strokes hold that versions before 8 do not know stands beside them too: `twin`)
-            return match crate::twin::paint_out(&self.paint) {
-                p if p.is_empty() => Window::serialize(self, s),
-                p => Window::serialize(&Window { pressed_beside: p, ..self.clone() }, s),
-            };
+            let (pressed, flows) = (crate::twin::paint_out(&self.paint), crate::twin::flows_out(&self.paint));
+            if pressed.is_empty() && flows.is_empty() {
+                return Window::serialize(self, s);
+            }
+            let plain = Plain(Window { pressed_beside: pressed, ..self.clone() });
+            return if flows.is_empty() { plain.serialize(s) } else { crate::twin::WithFlows { window: plain, flows }.serialize(s) };
         };
         // what can be changed without knowing the kind
         let mut v = serde_json::Value::clone(raw);
@@ -811,11 +829,14 @@ impl Serialize for Window {
 }
 impl<'de> Deserialize<'de> for Window {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Window, D::Error> {
-        let v = serde_json::Value::deserialize(d)?;
+        let mut v = serde_json::Value::deserialize(d)?;
         if Window::known(&v) {
+            // (no field of its own: it is gone when the strokes have it. What cannot be read is none)
+            let flows = v.as_object_mut().and_then(|o| o.shift_remove("flows")).and_then(|f| serde_json::from_value(f).ok()).unwrap_or_default();
             let mut w = Window::deserialize(crate::watch::Watch::new(v)).map_err(serde::de::Error::custom)?;
             let p = std::mem::take(&mut w.pressed_beside);
             crate::twin::paint_back(&mut w.paint, p);
+            crate::twin::flows_back(&mut w.paint, flows);
             return Ok(w);
         }
         Ok(Window {
@@ -1569,7 +1590,7 @@ impl Track {
 pub type TrackRef = Arc<Track>;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, remote = "Self")]
 pub struct Sequence {
     pub id: Id, pub name: String, pub rate: FrameRate, pub width: u32, pub height: u32, pub sample_rate: u32,
     #[serde(skip_serializing_if = "dflt")] pub start_tc: Time,
@@ -1657,10 +1678,27 @@ pub struct Sequence {
     /// Metadata of Dolby Vision for the master of it, as they came and as they go out.
     #[serde(skip_serializing_if = "Option::is_none")] pub dolby: crate::came::CarriedRef,
     #[serde(skip_serializing_if = "Option::is_none")] pub others: Others,
+    /// What hands did to the places of its things, and how much time was opened (`went`). In files only.
+    #[doc(hidden)] #[serde(rename = "rel", skip_serializing_if = "crate::went::Went::unsaid")] pub went: crate::went::Went,
+}
+impl Serialize for Sequence {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match crate::went::for_file(self) {
+            None => Sequence::serialize(self, s),
+            Some(went) => Sequence::serialize(&Sequence { went, ..self.clone() }, s),
+        }
+    }
+}
+impl<'de> Deserialize<'de> for Sequence {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut s = Sequence::deserialize(d)?;
+        crate::went::from_file(&mut s);
+        Ok(s)
+    }
 }
 /// Timelines inside timelines, counted from the one that is played.
 pub const MAX_NESTING: usize = 9;
-impl Default for Sequence { fn default() -> Self { Sequence { id: 0, name: "Timeline 1".into(), rate: FrameRate::default(), width: 3840, height: 2160, sample_rate: 48000, start_tc: Time::ZERO, drop_frame: false, bin: 0, gapless: false, multicam: false, angle_sound: AngleSound::Locked, sound_angle: 0, auto: false, off: false, decompose: false, album: false, sphere: false, stereo: false, vr180: false, video: vec![], audio: vec![], subs: vec![], markers: vec![], comments: vec![], mark_in: None, mark_out: None, sound_in: None, sound_out: None, grade: None, fx: vec![], sizing: ParamSet::default(), master: ParamSet::default(), master_fx: vec![], master_muted: false, main_format: Default::default(), automation_follows: false, guides: vec![], markers_stay: false, position_lock: false, buses: vec![], vcas: vec![], linked: vec![], folders: vec![], script: String::new(), notes: String::new(), scaling: 0, pixels: None, output: String::new(), peak_nits: None, target: String::new(), trims: vec![], loudness: None, true_peak: None, by_ai: Default::default(), came: None, dolby: None, others: None } } }
+impl Default for Sequence { fn default() -> Self { Sequence { id: 0, name: "Timeline 1".into(), rate: FrameRate::default(), width: 3840, height: 2160, sample_rate: 48000, start_tc: Time::ZERO, drop_frame: false, bin: 0, gapless: false, multicam: false, angle_sound: AngleSound::Locked, sound_angle: 0, auto: false, off: false, decompose: false, album: false, sphere: false, stereo: false, vr180: false, video: vec![], audio: vec![], subs: vec![], markers: vec![], comments: vec![], mark_in: None, mark_out: None, sound_in: None, sound_out: None, grade: None, fx: vec![], sizing: ParamSet::default(), master: ParamSet::default(), master_fx: vec![], master_muted: false, main_format: Default::default(), automation_follows: false, guides: vec![], markers_stay: false, position_lock: false, buses: vec![], vcas: vec![], linked: vec![], folders: vec![], script: String::new(), notes: String::new(), scaling: 0, pixels: None, output: String::new(), peak_nits: None, target: String::new(), trims: vec![], loudness: None, true_peak: None, by_ai: Default::default(), came: None, dolby: None, others: None, went: Default::default() } } }
 impl Sequence {
     /// Effects of the picture that are no clip's: of its tracks, and of all of it.
     pub fn picture_fx(&self) -> impl Iterator<Item = &Effect> { self.video.iter().flat_map(|t| &t.fx).chain(&self.fx) }
@@ -2017,7 +2055,7 @@ impl Project {
     /// The Trash, disabled bins, and the bins in them: left out of searches and smart bins.
     pub fn quiet_bins(&self) -> HashSet<Id> { self.bins_where(|b| b.trash || b.off) }
     pub fn add_media(&mut self, mut m: MediaItem) -> Id { if m.decode.raw == Default::default() && m.is_raw() && self.raw != Default::default() { m.decode.raw = self.raw; m.set_raw_space() } for w in crate::load::settle_media(&mut m) { pn_base::logw!("media", "{w}") } if m.id == 0 { m.id = self.new_id() } let id = m.id; self.media.insert(id, Arc::new(m)); id }
-    pub fn add_sequence(&mut self, mut s: Sequence) -> Id { if s.id == 0 { s.id = self.new_id() } let id = s.id; self.sequences.insert(id, Arc::new(s)); if self.active_sequence == 0 { self.active_sequence = id } id }
+    pub fn add_sequence(&mut self, mut s: Sequence) -> Id { if s.id == 0 { s.id = self.new_id() } let id = s.id; let mut s = Arc::new(s); crate::went::start(&mut s); self.sequences.insert(id, s); if self.active_sequence == 0 { self.active_sequence = id } id }
     /// Colour settings that a timeline is shown and written with: the project's, with what the timeline has of its own.
     pub fn color_of(&self, s: &Sequence) -> std::borrow::Cow<'_, ColorSettings> {
         let mut c = self.color_own(s);

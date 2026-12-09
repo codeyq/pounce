@@ -47,6 +47,9 @@ pub const STRINGS: &[Entry] = &[
     ("photo.highlights", "Highlights", "高光"),
     ("photo.global", "Global", "整体"),
     ("photo.grading_balance", "Balance", "平衡"),
+    ("photo.grading_hue", "Hue", "色相"),
+    ("photo.grading_saturation", "Saturation", "饱和度"),
+    ("photo.grading_luminance", "Luminance", "亮度"),
     ("photo.vibrance", "Vibrance", "自然饱和度"),
     ("photo.temperature", "Temperature", "色温"),
     ("photo.tint", "Tint", "色调"),
@@ -384,16 +387,72 @@ fn grading(ui: &mut Ui, p: &mut Params) {
     Segmented::new(cap("photo.grading"), &items).at(r).show(ui, &mut at);
     *lit_wheel(ui) = at;
     let top = r.y;
-    let r = ui.alloc_fill(172.0).inset2(dim::PAD, 4.0);
+    let r = ui.alloc_fill(140.0).inset2(dim::PAD, 4.0);
     if std::mem::take(sought_wheel(ui)) {
-        ui.reveal(rect(r.x, top, r.w, r.b() - top))
+        ui.reveal(rect(r.x, top, r.w, r.b() + 3.0 * dim::ROW - top))
     }
     let w = r.w.min(176.0);
     let cell = rect((r.cx() - w * 0.5).round(), r.y, w, r.h);
     crate::desk::show_acts(ui, p, WHEELS[at].1, None, |ui, d, v| {
         let d = ParamDesc { animatable: false, name: tr(WHEELS[at].0).text, ..*d };
-        ColorWheel::new(&d, 0.0, 0.25, 0.00125).show(ui, cell, v)
+        ColorWheel::new(&d, 0.0, RING, 0.00125).alone().show(ui, cell, v)
     });
+    tint(ui, p, WHEELS[at].1)
+}
+/// What the edge of a wheel is in its channels; what 100 of luminance is.
+const RING: f32 = 0.25;
+const LUMINANCE: f32 = 0.1;
+/// What differs of two colours of a wheel, as its numbers have it: the name of each, what it was and what it is.
+pub(crate) fn tints(a: [f32; 4], b: [f32; 4]) -> Vec<(String, String, String)> {
+    let of = |v: [f32; 4]| { let (hue, len) = hue_of([v[0], v[1], v[2]], RING); (if len < 5e-4 { 0.0 } else { hue }, len * 100.0, v[3] / LUMINANCE * 100.0) };
+    let ((ha, sa, la), (hb, sb, lb)) = (of(a), of(b));
+    let say = |v: f32| NumFmt { decimals: 0, unit: "", signed: false }.number(v);
+    let rows = [("photo.grading_hue", say(ha), say(hb), " °"), ("photo.grading_saturation", say(sa), say(sb), ""), ("photo.grading_luminance", say(la), say(lb), "")];
+    rows.into_iter().filter(|x| x.1 != x.2).map(|(n, x, y, unit)| (tr(n).text.to_string(), x, y + unit)).collect()
+}
+/// The colour of a wheel in numbers: its hue (0 red, 120 green, 240 blue), how far from the middle it is, and how much lighter.
+fn tint(ui: &mut Ui, p: &mut Params, param: &str) {
+    let Some(i) = p.index(param) else { return };
+    let (v, many, addr) = { let x = p.value(i); (x.v, x.mixed, x.addr.to_string()) };
+    let rgb = [v[0], v[1], v[2]];
+    let (mean, (hue, len)) = (rgb.iter().sum::<f32>() / 3.0, hue_of(rgb, RING));
+    // (where there is no colour its hue is the one that was said last)
+    let said = ui.state::<(String, f32)>(Id::new("photo.grading.hue"));
+    let apart = (hue - said.1 + 180.0).rem_euclid(360.0) - 180.0;
+    let hue = if said.0 == addr && apart.abs() * len < 0.2 { said.1 } else if len < 5e-4 { 0.0 } else { hue };
+    for (k, name) in [(0, "photo.grading_hue"), (1, "photo.grading_saturation"), (2, "photo.grading_luminance")] {
+        let id = name.trim_start_matches("photo.");
+        let d = ParamDesc::float(id, tr(name).text).def(0.0).decimals(0);
+        let (d, now) = match k {
+            0 => (d.range(0.0, 360.0).unit("°"), hue),
+            1 => (d.soft(0.0, 100.0).hard(0.0, 400.0), len * 100.0),
+            _ => (d.soft(-100.0, 100.0).hard(-2000.0, 2000.0), v[3] / LUMINANCE * 100.0),
+        };
+        let d = ParamDesc { animatable: false, ..d };
+        let has = ParamVal { mixed: many, ..ParamVal::scalar(now) };
+        let r = ui.alloc_fill(dim::ROW);
+        for a in ui.param_at(r, &d, &has.addr(&format!("{}{id}", crate::photo_desk::ROWS)), ParamLook::Row) {
+            let (x, phase) = match a {
+                ParamAct::Set { v, phase, .. } => (v[0], phase),
+                ParamAct::Exact(x) => (x as f32, EditPhase::Once),
+                ParamAct::Reset => (0.0, EditPhase::Once),
+                _ => continue,
+            };
+            let mut n = v;
+            match k {
+                2 => n[3] = x / 100.0 * LUMINANCE,
+                _ => {
+                    let (h, l) = if k == 0 { (x, len) } else { (hue, x.max(0.0) / 100.0) };
+                    *ui.state::<(String, f32)>(Id::new("photo.grading.hue")) = (addr.clone(), h);
+                    n[..3].copy_from_slice(&of_hue(h, l, RING, mean))
+                }
+            }
+            let step = many.then(|| std::array::from_fn(|i| n[i] - v[i]));
+            // (a gesture ends and is taken back with what there is)
+            let n = if matches!(phase, EditPhase::End) { v } else { n };
+            p.act(i, ParamAct::Set { v: n, comps: if k == 2 { 8 } else { 7 }, delta: step, phase })
+        }
+    }
 }
 /// Where shadows end and highlights begin, as one number.
 fn balance(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, nodes: &[Obj]) {

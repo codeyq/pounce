@@ -17,6 +17,11 @@ const BUILT_IN: [(&str, &str, &str, &str); 4] = [
     ("small", "Small, 1200 px", "小图 1200 像素", r#"{"format": "jpeg", "quality": 0.8, "space": "srgb", "within": {"long": 1200}, "sharpen": "screen", "metadata": "none"}"#),
     ("print", "For printing, 16 bit", "打印 16 位", r#"{"format": "tiff", "space": "adobe-rgb", "sharpen": "paper"}"#),
 ];
+/// The preset that the new job of an album has until another one is chosen, and what it says.
+pub const FIRST: &str = BUILT_IN[0].0;
+pub fn first() -> pn_model::PhotoJob {
+    serde_json::from_str(BUILT_IN[0].3).unwrap_or_default()
+}
 
 // ------------------------------------------------------------------ the picture
 /// Rows of a picture on their way: the number of the first one, and their pixels.

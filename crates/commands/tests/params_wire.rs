@@ -178,7 +178,9 @@ const REFUSED: &[(&str, &str)] = &[
 // (texture, clarity, dehaze and grain of two nodes)
 // (credentials and encryption of a job, and the name that its credentials say)
 // (the right eye's alignment and floating windows of a clip are of a timeline of both eyes: not offered in a flat one; the apparent age of four faces, its mask, its mix and whether it is on)
-const SET: usize = 1860;
+// (what keys and curves of hue of two nodes go by)
+// (and their tones)
+const SET: usize = 1866;
 const NO_OTHER_VALUE: usize = 113;
 impl Kit {
     /// What a target is, for the lists.
@@ -251,7 +253,7 @@ fn what_is_set_is_read() {
             };
             let rev = k.app.engine.doc.revision();
             // (of photographs, highlights have switched on that they keep white and black)
-            let before = if ["keep_ends", "slice_even", "keep_hue", "spare_skin"].contains(&id) { k.value(t, id, None) } else { d["value"].clone() };
+            let before = if ["keep_ends", "slice_even", "keep_hue", "spare_skin", "qual_seen", "hue_bright", "tone_seen"].contains(&id) { k.value(t, id, None) } else { d["value"].clone() };
             match k.run("param_set", json!({"target": t, "values": {id: v}})) {
                 Ok(o) => {
                     let now = k.value(t, id, None);

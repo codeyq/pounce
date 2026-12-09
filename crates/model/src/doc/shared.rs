@@ -442,6 +442,15 @@ impl std::fmt::Display for NoCommonState {
     }
 }
 impl std::error::Error for NoCommonState {}
+/// What others have saved would come in by itself, and what was undone here could not be redone any more: nothing was done.
+#[derive(Debug)]
+pub struct UndoneWaits;
+impl std::fmt::Display for UndoneWaits {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("others have saved, and what was undone here can be redone as long as that does not come in")
+    }
+}
+impl std::error::Error for UndoneWaits {}
 pub(crate) type Guard = Arc<dyn Fn(&Shared, &Project, &Project) -> Result<()> + Send + Sync>;
 impl Document {
     /// Asked by every edit of a film that is shared.
@@ -576,7 +585,14 @@ impl Document {
         let _turn = self.saving.lock();
         let s = self.shared().context("the project is not shared: collab(op=share) lets several have it open at the same time")?;
         self.go_on(&s)?;
-        self.refresh_turn(&s, decide, false)
+        self.refresh_turn(&s, decide, false, false)
+    }
+    /// The same by itself, when nobody asked for it. `spare`: not while something that was undone can be redone (`UndoneWaits`).
+    pub fn come_in(&self, spare: bool) -> Result<Refreshed> {
+        let _turn = self.saving.lock();
+        let s = self.shared().context("the project is not shared")?;
+        self.go_on(&s)?;
+        self.refresh_turn(&s, &|_| None, false, spare)
     }
     /// The sharing was ended while this one was not heard of: where nobody else has the film, it is shared again. `false`: somebody has it alone.
     fn go_on(&self, s: &Shared) -> Result<bool> {
@@ -592,8 +608,8 @@ impl Document {
         let _ = l.seize(&s.film);
         Ok(true)
     }
-    /// `saving` is held; `turn`: and the turn.
-    pub(super) fn refresh_turn(&self, s: &Shared, decide: &dyn Fn(&Conflict) -> Option<Side>, turn: bool) -> Result<Refreshed> {
+    /// `saving` is held; `turn`: and the turn. `spare`: nothing comes in while something can be redone.
+    pub(super) fn refresh_turn(&self, s: &Shared, decide: &dyn Fn(&Conflict) -> Option<Side>, turn: bool, spare: bool) -> Result<Refreshed> {
         let path = self.path().context("the project has no file")?;
         // what is read while another one who shares it has the turn may be their save, half told: nothing comes in until it has ended
         let t0 = Instant::now();
@@ -622,7 +638,7 @@ impl Document {
         }
         // (written by something that does not share it)
         if let Some((last, at)) = base.is_none().then(|| s.strange(hash)).flatten() {
-            return self.bring_in_strange(s, bytes, disk, last, at, decide);
+            return self.bring_in_strange(s, bytes, disk, last, at, decide, spare);
         }
         let last = s.last_save().is_some_and(|l| l.0 == hash);
         if base.is_none() && self.hist.lock().file.disk.as_ref().is_some_and(|d| d.seen().hash == hash) {
@@ -638,7 +654,7 @@ impl Document {
         ensure!(theirs.foreign.damage().is_empty(), "{} is damaged: it is not brought in, and nothing was written. project(op=versions) shows what it was before", path.display());
         // (what a version before 8 did there, and how it is put right, is said: a pair whose right recording it removed is parted)
         let older = older_of(&theirs);
-        let mut r = self.bring_in(s, theirs, text, disk, base, None, decide)?;
+        let mut r = self.bring_in(s, theirs, text, disk, base, None, decide, spare)?;
         if r.changed && r.open.is_empty() {
             r.mended.extend(older)
         }
@@ -650,7 +666,7 @@ impl Document {
     /// The film was written by something that does not share it (an older copy put back, a version before, another program): it is a state of its own. What those
     /// who share it saved last (`last`, of hash `at`) is kept first and is in what is open here; what the film holds is joined with it, and whatever it changed or
     /// took away of it is a conflict, also where nobody here changed it.
-    fn bring_in_strange(&self, s: &Shared, bytes: Vec<u8>, disk: Disk, last: Option<Vec<u8>>, at: u64, decide: &dyn Fn(&Conflict) -> Option<Side>) -> Result<Refreshed> {
+    fn bring_in_strange(&self, s: &Shared, bytes: Vec<u8>, disk: Disk, last: Option<Vec<u8>>, at: u64, decide: &dyn Fn(&Conflict) -> Option<Side>, spare: bool) -> Result<Refreshed> {
         let path = self.path().context("the project has no file")?;
         let hash = disk.seen().hash;
         let damaged = || format!("{} is damaged: it is not brought in, and nothing was written. project(op=versions) shows what it was before", path.display());
@@ -672,7 +688,7 @@ impl Document {
                 Some(b) => String::from_utf8(b).ok().with_context(damaged)?,
                 None => pn_base::bounded::read(&copy_of(&s.dir, at), pn_base::bounded::PROJECT).ok().and_then(|b| String::from_utf8(b).ok()).with_context(damaged)?,
             };
-            first = self.bring_in(s, (*l).clone(), text, disk.clone(), None, None, decide)?;
+            first = self.bring_in(s, (*l).clone(), text, disk.clone(), None, None, decide, spare)?;
             if !first.open.is_empty() {
                 first.kept.push((Side::Ours, kept));
                 first.strange = true;
@@ -684,7 +700,7 @@ impl Document {
         let theirs = serialize::project_of(&text, &path)?;
         ensure!(theirs.foreign.damage().is_empty(), "{}", damaged());
         let older = older_of(&theirs);
-        let mut r = self.bring_in(s, theirs, text, disk, None, Some(&l), decide)?;
+        let mut r = self.bring_in(s, theirs, text, disk, None, Some(&l), decide, spare)?;
         if r.open.is_empty() {
             r.mended.extend(older)
         }
@@ -712,7 +728,8 @@ impl Document {
         serialize::project_of(&text, film)
     }
     /// `strange`: `theirs` was written by something that does not share the film; this is what those who do saved last.
-    fn bring_in(&self, s: &Shared, mut theirs: Project, text: String, disk: Disk, from: Option<Project>, strange: Option<&ProjectRef>, decide: &dyn Fn(&Conflict) -> Option<Side>) -> Result<Refreshed> {
+    #[allow(clippy::too_many_arguments)]
+    fn bring_in(&self, s: &Shared, mut theirs: Project, text: String, disk: Disk, from: Option<Project>, strange: Option<&ProjectRef>, decide: &dyn Fn(&Conflict) -> Option<Side>, spare: bool) -> Result<Refreshed> {
         // (numbers that a program has given which notes nothing of it: all who read them say the same of them)
         if !theirs.origins.is_empty() {
             let (end, of) = (theirs.origins.end(), hash64(theirs.uuid.as_bytes(), 0x15).max(1));
@@ -807,6 +824,9 @@ impl Document {
                 }
                 let saved = if differs(&cur, &base) { theirs } else { next.clone() };
                 let told = if differs(&next, &cur) {
+                    if spare && h.pos + 1 < h.v.len() {
+                        return Err(UndoneWaits.into());
+                    }
                     h.file.learn(&cur, &next);
                     h.free = Some(h.free.unwrap_or(0).max(next.next_id));
                     self.keep_undone_in(&mut h)?;
@@ -875,13 +895,13 @@ impl Document {
         who.into_iter().map(|w| if w.is_empty() { "somebody else".into() } else { w }).collect()
     }
     /// Before the film is written: what others have saved is in what is written. The turn, as long as it is held; None: the film is shared no more, and somebody has it.
-    /// `over`: what is there is replaced also where it does not come from what it was.
-    pub(super) fn begin_turn(&self, s: &Shared, over: bool) -> Result<Option<Turn>> {
+    /// `over`: what is there is replaced also where it does not come from what it was; `spare`: nothing comes in while something can be redone.
+    pub(super) fn begin_turn(&self, s: &Shared, over: bool, spare: bool) -> Result<Option<Turn>> {
         if !self.go_on(s)? {
             return Ok(None);
         }
         let turn = s.turn()?;
-        let r = self.refresh_turn(s, &|_| None, true);
+        let r = self.refresh_turn(s, &|_| None, true, spare);
         // (what is there is replaced, and kept apart)
         if over && r.as_ref().map_or_else(|e| e.is::<NoCommonState>(), |r| r.strange && !r.open.is_empty()) {
             let disk = self.path().and_then(|p| Disk::of(&p));

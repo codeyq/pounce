@@ -1151,6 +1151,9 @@ param.slice_magenta_soft	How far the change of magentas reaches into the colours
 param.slice_even	Changes colours by what is around them, so that no hem is seen at edges.	按周围的颜色来改，边缘不会出现杂边。
 param.keep_ends	Highlights and shadows leave pure white and pure black as they are.	调高光和阴影时，纯白和纯黑不动。
 param.keep_hue	Colours keep their hue when the picture gets brighter or darker.	变亮变暗时，颜色不会跑偏。
+param.qual_seen	A mask by colour or light goes by the photo as you see it: black is 0, white is 1.	按颜色或亮度选取时，以你看到的画面为准：黑是 0，白是 1。
+param.hue_bright	Hue curves also know the colour of very bright places.	色相曲线在很亮的地方也认得颜色。
+param.tone_seen	Highlights, shadows, whites and blacks go by what you see, up to white and down to black.	高光、阴影、白色和黑色按眼睛看到的明暗调，亮到白、暗到黑都管得到。
 param.spare_skin	Makes colours stronger without making skin look orange.	让颜色变浓，但皮肤不会发橙。
 param.texture	Brings out fine detail such as skin, cloth and leaves, or smooths it.	突出皮肤、布料、树叶等细节，或让它变平滑。
 param.clarity	Makes the picture crisper in the middle tones, or softer and dreamy.	让画面更通透有力，或更柔和梦幻。
@@ -1211,6 +1214,9 @@ param.look_amount	How much of the look is seen: 0 is none.	风格显示多少，
 param.white_balance	What the light was like: choose it, and white looks white.	拍摄时的光线，选对了白色才是白的。
 param.hdr	Shows light brighter than white, such as sun and lamps, on displays that can.	在支持的显示器上显示比白色更亮的光，如太阳和灯。
 param.hdr_amount	How bright the light above white is.	比白色更亮的光有多强。
+param.grading_hue	Which colour these parts of the photo get.	给照片的这一部分上什么颜色。
+param.grading_saturation	How much of that colour they get: 0 is none.	上多少颜色，0 是没有。
+param.grading_luminance	Makes these parts of the photo brighter or darker.	让照片的这一部分变亮或变暗。
 param.grading_balance	Whether more of the photo counts as shadows or as highlights for the grading.	分级时，照片更多算阴影还是算高光。
 param.luminance	Makes this colour brighter or darker and leaves the others alone.	让这种颜色变亮或变暗，其他不动。
 param.edge	How far the edge of the mask reaches, or how soft it is.	蒙版的边缘扩到哪里，或有多柔和。

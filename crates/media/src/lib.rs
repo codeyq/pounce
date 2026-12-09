@@ -892,6 +892,8 @@ pub struct AnimationSettings {
 }
 /// Writes an animated picture: `add` every picture in order, then `finish`. Dropped before that, nothing stays.
 pub use imp::{Animation, animation_size};
+/// Whether a JPEG stops before its end.
+pub use imp::{jpeg_cut, jpeg_file_cut, photo_cut};
 /// Hardware-encoding movie writer (.mov/.mp4 by extension). Appends may come from one thread; encoding is asynchronous with back-pressure.
 pub trait MovieWriter: Send {
     /// Recycled IOSurface-backed buffer in the encoder's pixel format (render into its planes with Metal, freeze it when the GPU is done).

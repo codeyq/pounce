@@ -106,7 +106,18 @@ pub fn brush_of(ui: &Ui) -> (f32, f32, bool) {
 }
 pub fn set_brush(ui: &mut Ui, b: (f32, f32, bool)) {
     if brush_of(ui) != b {
-        ui.persist.set_floats("mask_brush", &[b.0, b.1, b.2 as u32 as f32]);
+        let flow = flow_of(ui);
+        ui.persist.set_floats("mask_brush", &[b.0, b.1, b.2 as u32 as f32, flow]);
+    }
+}
+/// How much of a mask one stroke over a photo makes, 0 to 1.
+pub fn flow_of(ui: &Ui) -> f32 {
+    ui.persist.floats("mask_brush").and_then(|v| v.get(3).copied()).unwrap_or(1.0).clamp(0.01, 1.0)
+}
+pub fn set_flow(ui: &mut Ui, flow: f32) {
+    if flow_of(ui) != flow {
+        let b = brush_of(ui);
+        ui.persist.set_floats("mask_brush", &[b.0, b.1, b.2 as u32 as f32, flow]);
     }
 }
 /// How hard the pen is pressed at this moment. A finger and a mouse paint with all of the brush.

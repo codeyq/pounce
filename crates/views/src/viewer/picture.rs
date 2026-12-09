@@ -30,6 +30,8 @@ const SLOW: f32 = 0.045;
 pub struct Pic {
     /// Area of the side including the surround.
     pub area: Rect,
+    /// The side itself. (Of a photo `area` is what is seen of it, without what is around it.)
+    pub side: Rect,
     /// The whole picture on the screen, on device pixels; may reach outside `area`.
     pub rect: Rect,
     /// Size of the frame in its own pixels.
@@ -293,6 +295,14 @@ impl Side {
         self.view.x = at.x as f64 - area.w as f64 * 0.5 / self.view.zx;
         self.view.y = at.y as f64 - area.h as f64 * 0.5 / self.view.zy;
         ui.relayout();
+    }
+    /// It is moved by so many points.
+    pub fn pull(&mut self, ui: &mut Ui, by: Vec2) {
+        if by != vec2(0.0, 0.0) {
+            self.view.x -= by.x as f64 / self.view.zx;
+            self.view.y -= by.y as f64 / self.view.zy;
+            ui.relayout()
+        }
     }
     /// Fitted picture in device pixels: (x, y, w, h).
     pub fn fit_px(area: Rect, size: Vec2, k: f32, pad: f32) -> [f32; 4] {

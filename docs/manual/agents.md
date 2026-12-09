@@ -71,7 +71,7 @@ Use folders when you let an agent work with material of somebody else. Texts in 
 
 ## How an agent works with it
 
-25 tools are always listed, with the arguments that are used most. The other commands (135 in all) and every argument are described by `schema_get`; `command_run` runs any of them. Things have addresses: `clip:12`, `node:12/1`, `track:V1`, `media:3`, `timeline:1`, `fx:5`, `job:2`. Times are seconds (`"4.5"`), frames (`"120f"`), timecode, or words (`"playhead"`, `"clip:12.end"`, `"+12f"`). Clips can be named by what they are: `camera:sony`, `track:V1`, `selected`, `ungraded`.
+25 tools are always listed, with the arguments that are used most. The other commands (138 in all) and every argument are described by `schema_get`; `command_run` runs any of them. Things have addresses: `clip:12`, `node:12/1`, `track:V1`, `media:3`, `timeline:1`, `fx:5`, `job:2`. Times are seconds (`"4.5"`), frames (`"120f"`), timecode, or words (`"playhead"`, `"clip:12.end"`, `"+12f"`). Clips can be named by what they are: `camera:sony`, `track:V1`, `selected`, `ungraded`.
 
 Resources: `pounce://guide`, `pounce://project`, `pounce://timeline/{id}`, `pounce://events`. Prompts: rough_cut, grade, deliver and one for every reviewed recipe.
 

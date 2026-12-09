@@ -2,8 +2,11 @@
 //! IEEE PAMI 29 (2007)), searched as Barnes and others do ("PatchMatch", SIGGRAPH 2009), then put together of few areas that are copied as a whole (`areas`).
 use super::areas::{self, Grid, Way};
 use super::border;
+use super::focus;
 use super::plain::{self, Plain};
 use super::seams::seams;
+use super::skyline;
+use super::Around;
 use crate::fit::Rng;
 use crate::frames::Picture;
 use crate::mask::Mask;
@@ -76,6 +79,8 @@ pub const R: i32 = 3;
 const PART: i32 = 4;
 /// Cells that a hole is long, at most.
 const LONG: f32 = 112.0;
+/// How much larger a hole is than a place in the middle of it that goes with it, at least.
+const ISLAND: usize = 60;
 /// How nearly what is plain is looked at as if it were of one colour.
 const EVEN: f32 = 0.5;
 /// Where everything in a hole is copied from.
@@ -99,10 +104,24 @@ pub struct Filled {
     pub taken: Vec<bool>,
     /// Cells of the hole that are made of what is plain, and cells around it that show it (`plain`); empty: none.
     pub plain: Vec<bool>,
+    /// Of a hole that only a part of is plain: cells where nothing but that is seen (`skyline`); empty: there is no such thing.
+    pub open: Vec<bool>,
+    /// Cells of the hole that are made as softly as what is around it, and cells around it that they go over into (`focus`); empty: none.
+    pub soft: Vec<bool>,
+    /// Cells that it takes colours to go over into others there.
+    pub over: f32,
+    /// How much of every cell is sky; empty: nothing was said of it.
+    pub sky: Vec<f32>,
 }
-/// `covered`: whether a place (shares of the photo) belongs to the hole. `area`: what it lies in. `not`: from where nothing is taken. `people`: where somebody is. `was`: what
-/// another result had.
-pub fn fill(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync), not: &(dyn Fn([f32; 2]) -> bool + Sync), people: Option<&Mask>, seed: u64, was: &[[f32; 2]]) -> Option<Filled> {
+/// `covered`: whether a place (shares of the photo) belongs to the hole. `area`: what it lies in. `not`: from where nothing is taken. `o`: what it is made
+/// anew with. `was`: what another result had.
+pub fn fill(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync), not: &(dyn Fn([f32; 2]) -> bool + Sync), o: &Around, seed: u64, was: &[[f32; 2]]) -> Option<Filled> {
+    let f = hole(p, area, covered, not, o, seed, was)?;
+    // (of the whole of a thing nothing stays in the middle of it, unless it is somebody else)
+    Some(if o.left.is_some() || o.thing.is_some_and(|t| t.stay.is_none()) { f.without_islands() } else { f })
+}
+fn hole(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync), not: &(dyn Fn([f32; 2]) -> bool + Sync), o: &Around, seed: u64, was: &[[f32; 2]]) -> Option<Filled> {
+    let Around { people, sky, .. } = *o;
     let aspect = p.w as f32 / p.h.max(1) as f32;
     let (hw, hh) = ((area[2] - area[0]) * aspect, area[3] - area[1]);
     let long = hw.max(hh);
@@ -124,11 +143,12 @@ pub fn fill(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + S
     if !hole.iter().any(|v| *v) || hole.iter().all(|v| *v) {
         return None;
     }
-    let taken = match people {
-        Some(m) => among_people(w, &hole, taken, &|i| m.at(place(i))),
-        None => taken,
+    let gone = taken;
+    let theirs = match people {
+        Some(m) => among_people(w, &hole, gone.clone(), &|i| m.at(place(i))),
+        None => gone.clone(),
     };
-    let taken = without_strangers(&img, &hole, taken, (long / cell * 0.12) as i32 + 6);
+    let taken = without_strangers(&img, &hole, theirs.clone(), (long / cell * 0.12) as i32 + 6);
     // edges meet to a part of a cell, as far as the picture has it
     let part = ((cell * p.h as f32).round() as i32).clamp(1, PART);
     let fine = cut(p, wide, w * part as usize, h * part as usize);
@@ -147,9 +167,13 @@ pub fn fill(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + S
         g.borders = border::borders(&g);
         g.borders.iter().for_each(|b| lines.extend(b.ways(&g)));
         if let Some(p) = plain {
-            let only = p.only(&hole, w as i32, h as i32);
+            let only = match &p.line { Some(l) => l.only(&hole), None => p.only(&hole, w as i32, h as i32) };
             lines.extend(p.ways(&only, w as i32, h as i32));
-            g.plain = [p.shows.clone(), only]
+            g.plain = [p.shows.clone(), only];
+            if let Some(l) = &p.line {
+                lines.extend(l.ways(&g));
+                g.line = (l.sure.clone(), l.edge(&g))
+            }
         }
         // a large hole can be filled in many ways: from several beginnings, and what meets best at its seams stays
         let begins: &[u64] = if long > 0.12 { &[0, 0x9e37, 0x51f1] } else { &[0] };
@@ -172,25 +196,35 @@ pub fn fill(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + S
         Some(Work { of, light, off: off / rim.max(1) as f32, parts })
     };
     // what is plain goes on by itself, whatever its colours are where it is copied from
-    if let Some(pl) = plain::find(&img, &fine, part, &hole, &taken) {
+    let share = |m: &Mask, i: usize| { let q = place(i); let (a, b) = ((wide[2] - wide[0]) / w as f32 / 3.0, (wide[3] - wide[1]) / h as f32 / 3.0); (0..9).map(|k| m.at([q[0] + (k % 3 - 1) as f32 * a, q[1] + (k / 3 - 1) as f32 * b])).sum::<f32>() / 9.0 };
+    let above: Vec<f32> = sky.map_or(vec![], |m| (0..w * h).into_par_iter().map(|i| share(m, i)).collect());
+    let whole = plain::find(&img, &fine, part, &hole, &taken);
+    let soft = if whole.is_some() { None } else { focus::find(&fine, part as usize, &hole, &gone, &theirs) };
+    let line = if above.is_empty() || soft.is_some() { None } else { skyline::find(&img, &hole, &taken, &above, whole.is_some()) };
+    if let Some(pl) = line.or(whole) {
         let (look, close, base) = (pl.without(&img, 1, EVEN), pl.without(&fine, part as usize, EVEN), pl.without(&img, 1, 0.0));
         // nothing is copied from what lies in front of it, nor goes on from there
         let out: Vec<bool> = (0..w * h).map(|i| taken[i] || pl.front[i]).collect();
         if let Some(d) = work(&look, &base, &close, &out, Some(&pl)).filter(|d| (0..w * h).all(|i| !hole[i] || d.of[i].is_some())) {
             // (a way is told in parts of cells: what is beside the cell that it comes from counts as well)
-            let from = |i: usize, s: Way| { let at = |v: usize, s: i32, n: usize| (v as i32 + (s as f32 / part as f32).round() as i32, n as i32 - 1); let ((x, r), (y, b)) = (at(i % w, s[0], w), at(i / w, s[1], h)); (-1..=1).any(|v| (-1..=1).any(|u| pl.shows[((y + v).clamp(0, b) * w as i32 + (x + u).clamp(0, r)) as usize])) };
-            let of_it = |i: usize| if hole[i] { d.of[i].is_some_and(|s| from(i, s)) } else { pl.shows[i] };
+            let around = |i: usize, s: Way| { let at = |v: usize, s: i32, n: usize| (v as i32 + (s as f32 / part as f32).round() as i32, n as i32 - 1); let ((x, r), (y, b)) = (at(i % w, s[0], w), at(i / w, s[1], h)); (0..9).map(move |k| ((y + k / 3 - 1).clamp(0, b) * w as i32 + (x + k % 3 - 1).clamp(0, r)) as usize) };
+            let from = |i: usize, s: Way| around(i, s).any(|j| pl.shows[j]);
+            let open: Vec<bool> = pl.line.as_ref().map_or(vec![], |l| (0..w * h).map(|i| pl.shows[i] || hole[i] && l.above(i)).collect());
+            let all = |i: usize, s: Way| around(i, s).all(|j| open[j]);
+            // (of what the sky is only a part of nothing but sky: its edge is as it is copied)
+            let of_it = |i: usize| if hole[i] { d.of[i].is_some_and(|s| if pl.line.is_some() { all(i, s) } else { from(i, s) }) } else { pl.shows[i] };
             let goes: Vec<bool> = (0..w * h).map(of_it).collect();
             // (and a single cell of something else among it)
             let beside = |i: usize| (0..9).filter(|k| { let (x, y) = ((i % w + k % 3).wrapping_sub(1), (i / w + k / 3).wrapping_sub(1)); x < w && y < h && hole[y * w + x] && goes[y * w + x] }).count();
-            let goes = (0..w * h).map(|i| goes[i] || hole[i] && beside(i) >= 4).collect();
+            let goes: Vec<bool> = (0..w * h).map(|i| goes[i] || pl.line.is_none() && hole[i] && beside(i) >= 4).collect();
             // (how light it is where it is not plain)
             let light = areas::light(&Grid::new(&img, &hole, &out), &d.of, part);
-            return Some(Filled { area: wide, w, h, part, ways: d.of, light, off: d.off, parts: d.parts, fine, hole, taken: out, plain: goes });
+            return Some(Filled { area: wide, w, h, part, ways: d.of, light, off: d.off, parts: d.parts, fine, hole, taken: out, plain: goes, open, soft: vec![], over: 0.0, sky: above });
         }
     }
     let d = work(&img, &img, &fine, &taken, None)?;
-    Some(Filled { area: wide, w, h, part, ways: d.of, light: d.light, off: d.off, parts: d.parts, fine, hole, taken, plain: vec![] })
+    let (soft, over) = soft.map_or((vec![], 0.0), |s| (s.cells, s.over));
+    Some(Filled { area: wide, w, h, part, ways: d.of, light: d.light, off: d.off, parts: d.parts, fine, hole, taken, plain: vec![], open: vec![], soft, over, sky: above })
 }
 /// What was found for a hole (`Filled`).
 struct Work {
@@ -198,6 +232,68 @@ struct Work {
     light: Vec<[f32; 3]>,
     off: f32,
     parts: Vec<Option<Way>>,
+}
+/// Small places that lie in the middle of a hole, each as the cells that it is.
+fn islands(hole: &[bool], w: usize) -> Vec<Vec<usize>> {
+    let n = hole.iter().filter(|v| **v).count();
+    let mut seen = hole.to_vec();
+    let mut out = vec![];
+    for i in 0..hole.len() {
+        if seen[i] {
+            continue;
+        }
+        seen[i] = true;
+        let mut all = vec![i];
+        let (mut next, mut outside) = (0, false);
+        while next < all.len() {
+            outside |= beside(all[next], w, hole.len()).len() < 4;
+            for j in beside(all[next], w, hole.len()) {
+                if !seen[j] {
+                    seen[j] = true;
+                    all.push(j)
+                }
+            }
+            next += 1
+        }
+        if !outside && all.len() * ISLAND < n {
+            out.push(all)
+        }
+    }
+    out
+}
+/// The cells to the left and right of one, above and below it, of so many in rows of `w`.
+fn beside(i: usize, w: usize, all: usize) -> Vec<usize> {
+    [(i % w > 0, i.wrapping_sub(1)), (i % w + 1 < w, i + 1), (i >= w, i.wrapping_sub(w)), (i + w < all, i + w)].into_iter().filter(|j| j.0).map(|j| j.1).collect()
+}
+impl Filled {
+    /// What lies in the middle of the hole, small as it is, goes with it: it is laid as what is beside it.
+    fn without_islands(mut self) -> Filled {
+        let (w, h, k) = (self.w, self.h, self.part.max(1) as usize);
+        for mut all in islands(&self.hole, w) {
+            // (from its rim inwards)
+            while !all.is_empty() {
+                let free = |i: usize, s: Way| { let at = |v: usize, s: i32| v as i32 + s.div_euclid(k as i32); let (x, y) = (at(i % w, s[0]), at(i / w, s[1])); x >= 0 && y >= 0 && x + 1 < w as i32 && y + 1 < h as i32 && !self.taken[y as usize * w + x as usize] && !all.contains(&(y as usize * w + x as usize)) };
+                let new: Vec<(usize, usize)> = all.iter().filter_map(|i| beside(*i, w, w * h).into_iter().find(|j| self.ways[*j].is_some_and(|s| free(*i, s))).map(|j| (*i, j))).collect();
+                if new.is_empty() {
+                    break;
+                }
+                for (i, j) in &new {
+                    (self.ways[*i], self.light[*i], self.hole[*i], self.taken[*i]) = (self.ways[*j], self.light[*j], true, true);
+                    if !self.plain.is_empty() {
+                        self.plain[*i] = self.plain[*j]
+                    }
+                    if !self.soft.is_empty() {
+                        self.soft[*i] = self.soft[*j]
+                    }
+                    if !self.parts.is_empty() {
+                        (0..k * k).for_each(|p| self.parts[(i / w * k + p / k) * w * k + i % w * k + p % k] = self.ways[*i])
+                    }
+                }
+                all.retain(|i| !new.iter().any(|n| n.0 == *i))
+            }
+        }
+        self
+    }
 }
 /// A place that is not somebody's is not made of people, and one within them of nothing else. `on`: how much of a place is of somebody. Where that leaves too little of them
 /// everything counts; of people it is never made.

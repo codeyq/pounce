@@ -29,8 +29,10 @@ pub const STRINGS: &[Entry] = &[
     ("repair.again", "Another result", "另一个结果"),
     ("repair.whole", "Remove all of it", "移除整个物体"),
     ("repair.large", "{n}% of the photo is replaced: so much mostly leaves traces", "替换了照片的 {n}%：范围这么大，通常会留下痕迹"),
+    ("repair.left", "Part of it goes on beyond the stroke and is cut off: paint over the rest too", "有一部分在笔迹之外，被截断了：把剩下的也涂上"),
     ("repair.delete", "Delete", "删除"),
     ("repair.none", "Nothing was repaired yet", "还没有修复"),
+    ("repair.no_dust", "No dust was found", "没有找到灰尘"),
     ("repair.n", "{n} repaired", "已修复 {n} 处"),
     ("repair.photo", "This photo", "只这张"),
     ("repair.set", "Every photo of the group", "整个分组"),
@@ -202,6 +204,11 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &Clip, r: Rect) {
                 let t = trf("repair.large", &[("n", &format!("{:.0}", (p.large * 100.0).max(1.0)))]);
                 ui.draw.text_wrapped(row, &t, T10, ui.theme.text_3, Align::Left, 2);
             }
+            // (nor does what hangs in the air now go unsaid)
+            if !p.left().is_empty() && !p.off {
+                let row = ui.alloc_fill(28.0);
+                ui.draw.text_wrapped(row, tr("repair.left").text, T10, ui.theme.text_3, Align::Left, 2);
+            }
             if on && p.how != How::RedEye && !p.points.is_empty() {
                 let row = ui.alloc_fill(dim::CTL_S);
                 if Button::new(cap("repair.again")).small().at(row).show(ui).clicked {
@@ -273,6 +280,12 @@ pub fn in_photo(ui: &mut Ui, s: &mut Session, pic: &Pic) {
                 ui.draw.polyline(&v, 2.5, ui.theme.osc_casing, true);
                 ui.draw.polyline(&v, 1.0, col, true);
             }
+        }
+        // where something is cut off
+        for q in p.left().iter().filter(|_| !p.off) {
+            let v = ring(screen(*q), 6.0);
+            ui.draw.polyline(&v, 3.5, ui.theme.osc_casing, true);
+            ui.draw.polyline(&v, 1.5, ui.theme.warn, true);
         }
         let mut parts = vec![(false, mid)];
         if let (Some(f), true) = (p.from, on) {

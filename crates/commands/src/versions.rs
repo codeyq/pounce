@@ -325,20 +325,24 @@ fn keep_at(p: &Project, always: bool, now: u64, k: &Keeping) -> Result<Option<Pa
     let mut have: Vec<u64> =
         std::fs::read_dir(&d).into_iter().flatten().flatten().filter_map(|e| e.path().file_stem()?.to_str()?.parse().ok()).collect();
     have.sort_unstable();
-    if have.last().is_some_and(|l| *l >= now || (!always && l + k.every > now)) {
+    // (those that were kept while the clock of this Mac was ahead say nothing of now)
+    let last = have.iter().rev().find(|t| **t <= now).copied();
+    if !always && last.is_some_and(|l| l + k.every > now) {
         return Ok(None);
     }
     std::fs::create_dir_all(&d)?;
     let base = Path::new(&p.path).parent().filter(|b| !b.as_os_str().is_empty());
     let text = pn_model::serialize::project_bytes(p, base)?;
-    if have.last().is_some_and(|l| std::fs::read(d.join(format!("{l}.pounce"))).is_ok_and(|b| b == text.as_bytes())) {
+    if last.iter().chain(have.last()).any(|l| std::fs::read(d.join(format!("{l}.pounce"))).is_ok_and(|b| b == text.as_bytes())) {
         return Ok(None);
     }
+    // two in one second are two
+    let now = (now..).find(|t| !have.contains(t)).unwrap_or(now);
     let to = d.join(format!("{now}.pounce"));
     write_atomic(&to, text.as_bytes())?;
     pn_model::older::note_written(&to, text.as_bytes(), p.next_id);
     have.push(now);
-    have.reverse();
+    have.sort_unstable_by(|a, b| b.cmp(a));
     let stays = pn_model::backups::aged_by(&have, &k.sets);
     for (old, _) in have.iter().zip(stays).filter(|x| !x.1) {
         let _ = std::fs::remove_file(d.join(format!("{old}.pounce")));
@@ -523,6 +527,24 @@ mod tests {
                 assert_eq!(q.uuid, p.uuid);
             }
         }
+    }
+    /// Two states that are asked for in one second are two; and one that was kept while the clock of the Mac was ahead keeps no other away.
+    #[test]
+    fn what_is_asked_for_is_kept() {
+        let mut p = Project { uuid: pn_model::new_uuid(), ..Default::default() };
+        let t = 1_795_662_571;
+        let mut keep = |notes: &str, always: bool, now: u64| {
+            p.notes = notes.into();
+            keep_at(&p, always, now, &Keeping::default()).unwrap().map(|f| f.file_stem().unwrap().to_string_lossy().parse::<u64>().unwrap() - t)
+        };
+        assert_eq!([keep("a", true, t), keep("b", true, t), keep("b", true, t), keep("c", true, t)], [Some(0), Some(1), None, Some(2)]);
+        assert_eq!([keep("d", false, t + 60), keep("d", false, t + 700)], [None, Some(700)]);
+        // a year ahead, and back
+        let year = 365 * 86_400;
+        assert_eq!(keep("e", true, t + year), Some(year));
+        assert_eq!([keep("f", false, t + 800), keep("f", true, t + 800), keep("g", false, t + 1500), keep("h", false, t + 1600)], [None, Some(800), Some(1500), None]);
+        assert_eq!(std::fs::read_dir(dir_of(&p)).unwrap().count(), 7);
+        let _ = std::fs::remove_dir_all(dir_of(&p));
     }
     #[test]
     fn a_copy_has_a_place_of_its_own() {

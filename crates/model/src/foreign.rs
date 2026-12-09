@@ -435,8 +435,10 @@ fn read_fields() -> Fields {
     of!(Node, Grade, Still, GradeGroup, Marker, Transition, RemapPoint, Clip, Track, Sequence, RenderJob, PhotoJob, Outline, Stabilize, FrameRate);
     of!(crate::rich::TextRun, Transcript, Speaker, CaptionWord, Comment, Reply, Drawing, Snapshot, Handoff, Folders, Story, Variant);
     of!(crate::Bus, crate::SendTo, crate::Feed, crate::Vca, crate::Cue, crate::Connection);
-    of!(Decode, Develop, Take, SyncedSound, Network, crate::Consent, crate::mattes::Attached, crate::around::Stereo, crate::seen::Seen, crate::twin::ClipLights, crate::twin::Light, crate::twin::Pressed);
+    of!(Decode, Develop, Take, SyncedSound, Network, crate::Consent, crate::mattes::Attached, crate::around::Stereo, crate::seen::Seen, crate::twin::ClipLights, crate::twin::Light, crate::twin::Pressed, crate::twin::Flow);
     of!(Comp, CompNode, Published, crate::comp::FromTemplate, crate::comp::NodeState, crate::comp::GraphNote, crate::vector::VShape, crate::vector::VState, crate::vector::VPoint);
     let _ = window_fields(Names(&mut out));
+    // (read by hand as well, beside the strokes of a window)
+    out.push("flows");
     Fields { known: out.into_iter().collect(), empty: null.into_iter().filter(|n| n.1).map(|n| n.0).collect() }
 }

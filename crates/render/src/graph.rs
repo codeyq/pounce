@@ -16,6 +16,16 @@ pub(crate) struct PixOp {
     pub blend: u32,
     pub w: u32,
 }
+/// The brightness around a place.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) enum Near {
+    /// Its own.
+    Not,
+    /// What differs by less than an edge is of one thing (`keep_ends` of a node).
+    Alike,
+    /// And what is fine, although it differs by more: leaves, grass, fur (`tone_seen`).
+    Fine,
+}
 /// Work on whole images between pixel programs.
 #[derive(Clone, Debug)]
 pub(crate) enum Work {
@@ -26,7 +36,9 @@ pub(crate) enum Work {
     /// Gaussian blur of a finished key (timeline px). Single channel.
     KeyBlur(f32),
     /// The picture with the brightness (first) and the colour (second) that are around each place, up to its edges: what highlights, shadows and the colour mixer go by.
-    Around(bool, bool),
+    Around(Near, bool),
+    /// The picture without its grain, up to its edges: what a key of a photograph goes by.
+    Calm,
     Fx(Effect),
     /// The picture of a node, or (true) its key, where its sizing takes it. The picture has what it covers of the frame in its alpha.
     Size(crate::sizing::Sizing, bool),

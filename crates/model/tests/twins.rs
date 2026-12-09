@@ -36,6 +36,7 @@ fn kind(way: &[String]) -> &'static str {
         ("original" | "photo", _) | (_, "clips" | "made") => "clip",
         (_, "windows") => "window",
         (_, "media") => "media",
+        (_, "sequences") => "timeline",
         _ => "?",
     }
 }

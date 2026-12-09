@@ -277,7 +277,7 @@ fn painted(t: Option<&Arc<Track>>, m: &Arc<Mask>, i: i64, strokes: &[&Arc<MaskSt
         }
         for (n, d) in far.iter().enumerate().filter(|d| *d.1 < r + 1.0) {
             let c = ((r - d) / rim + if rim <= 1.0 { 0.5 } else { 0.0 }).clamp(0.0, 1.0);
-            let c = c * kept.as_ref().map_or(1.0, |k| k.at([(x0 + n % wide) as f32 / w + 0.5 / w, (y0 + n / wide) as f32 / h + 0.5 / h]));
+            let c = c * s.flow * kept.as_ref().map_or(1.0, |k| k.at([(x0 + n % wide) as f32 / w + 0.5 / w, (y0 + n / wide) as f32 / h + 0.5 / h]));
             let v = &mut out.v[(y0 + n / wide) * out.w as usize + x0 + n % wide];
             let was = *v as f32;
             *v = (was + (if s.erase { 0.0 } else { 255.0 } - was) * c).round() as u8
@@ -482,7 +482,7 @@ impl Renderer {
             let mut key = hash64(&[t.as_ref().map_or(0, |t| t.id), m.id, i as u64, size.0 as u64, size.1 as u64].map(u64::to_le_bytes).concat(), 7);
             for s in &paint {
                 key = hash64(s.kept.as_bytes(), hash64(bytemuck::cast_slice(&s.press), key));
-                key = hash64(bytemuck::cast_slice(&s.points), hash64(&[s.erase as u64, s.radius.to_bits() as u64, s.soft.to_bits() as u64, s.frame as u64].map(u64::to_le_bytes).concat(), key))
+                key = hash64(bytemuck::cast_slice(&s.points), hash64(&[s.erase as u64, s.radius.to_bits() as u64, s.soft.to_bits() as u64, s.flow.to_bits() as u64, s.frame as u64].map(u64::to_le_bytes).concat(), key))
             }
             mask = painted_once(key, || painted(t.as_ref(), &mask, i, &paint, size))
         }
@@ -518,6 +518,13 @@ mod tests {
         for x in [0.2, 0.35, 0.5, 0.8] {
             assert!((full(x) - 0.2).abs() < 0.02 && (dot(x) - full(x)).abs() < 1e-6, "{x}: {} {}", full(x), dot(x));
         }
+        // half of it, and twice half of it
+        let of = |n: usize| {
+            let s = Arc::new(MaskStroke { radius: 0.1, soft: 0.0, flow: 0.5, points: vec![[0.2, 0.5], [0.8, 0.5]], last: 9, ..Default::default() });
+            let m = painted(None, &none, 0, &vec![&s; n], (400, 200));
+            m.v[(m.h / 2 * m.w + m.w / 2) as usize]
+        };
+        assert_eq!((of(1), of(2)), (128, 192));
         for (x, w) in [(0.2, 0.05), (0.35, 0.075), (0.5, 0.1), (0.65, 0.15), (0.8, 0.2)] {
             assert!((pressed(x) - w).abs() < 0.021, "{x}: {} and not {w}", pressed(x));
         }

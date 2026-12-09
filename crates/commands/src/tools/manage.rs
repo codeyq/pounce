@@ -1,7 +1,7 @@
 //! Media on the move: what timelines use is copied, moved or transcoded into one place, cut to handles where asked, and linked there.
 use super::*;
 use pn_engine::carry::looked::{self, Is};
-use pn_engine::carry::package::{Cut, Watch, shift};
+use pn_engine::carry::package::{self, Cut, Watch, shift};
 use pn_engine::carry::{Names, bwf, folder, needs, tied, transcode as copy_of, trim};
 use pn_engine::{analysis, import};
 use std::path::{Path, PathBuf};
@@ -19,6 +19,8 @@ struct Job {
     from: PathBuf,
     size: u64,
     modified: SystemTime,
+    /// From where to where it is used.
+    used: Option<(Time, Time)>,
     /// The part that is used, with handles.
     want: Option<(Time, Time)>,
     /// What of it can be cut out without decoding.
@@ -33,7 +35,8 @@ fn wants(p: &Project, a: &Args) -> Result<(Vec<Id>, std::collections::BTreeMap<I
         tl.push(id_of(&t).filter(|i| p.sequences.contains_key(i)).or_else(|| p.sequences.values().find(|s| t.as_str() == Some(&s.name)).map(|s| s.id)).with_context(|| format!("no timeline {t}"))?);
     }
     // (the chosen timelines say which media; what is linked is linked for all of them, so that nothing is cut away that another one shows)
-    let want: Vec<Id> = if ids.is_empty() { needs::uses(p, &tl).into_keys().collect() } else { ids };
+    // (what is used, as an archive of that has it: also what only another recording names, as that of the right eye)
+    let want: Vec<Id> = if ids.is_empty() { package::only(p, &tl, true).media.keys().copied().collect() } else { ids };
     Ok((want, needs::uses(p, &[])))
 }
 /// The files that op=move would move, as they are named at this moment: whoever is asked about it is told of each.
@@ -77,7 +80,8 @@ fn chosen(app: &App, a: &Args) -> Result<(ProjectRef, Vec<Job>, Vec<Value>)> {
             _ => None,
         };
         let cut = want.and_then(|w| trim::plan(&first, &[w]).ok().flatten()).filter(|c| tied::from(&p, id, c.0) == c.0);
-        jobs.push(Job { media: id, from: PathBuf::from(&m.path), size, modified: x.modified().unwrap_or(SystemTime::UNIX_EPOCH), want, cut, files: files.len() });
+        let used = uses.get(&id).and_then(|u| Some((u.ranges.iter().map(|r| r.0).min()?, u.ranges.iter().map(|r| r.1).max()?)));
+        jobs.push(Job { media: id, from: PathBuf::from(&m.path), size, modified: x.modified().unwrap_or(SystemTime::UNIX_EPOCH), used, want, cut, files: files.len() });
     }
     Ok((p, jobs, failed))
 }
@@ -133,8 +137,38 @@ fn same(f: &Path) -> Option<Same> {
     let x = std::fs::symlink_metadata(f).ok()?;
     Some((x.dev(), x.ino(), x.size(), x.mtime(), x.mtime_nsec(), pn_media::ends(f)))
 }
+/// Copies take their time, and people go on meanwhile: why a copy that was begun when a recording was `m` does not take the place of what that is by now in `p`. `part`: what of it there is in the copy, and
+/// whatever of it was used at first.
+fn late(p: &Project, m: &MediaItem, uses: &std::collections::BTreeMap<Id, needs::MediaUse>, part: Option<(Time, Time)>) -> Option<String> {
+    let Some(now) = p.media.get(&m.id) else { return Some("it was removed from the project meanwhile".into()) };
+    if now.path != m.path || now.pictures() != m.pictures() {
+        return Some("another file took its place in the project meanwhile".into());
+    }
+    let (from, to) = part?;
+    let more = uses.get(&m.id).is_some_and(|u| u.ranges.iter().any(|r| r.0 < from || r.1 > to));
+    (more || now.limit != m.limit).then(|| "more of it is used in the project by now than there is in the copy".into())
+}
+/// All of these.
+fn around(v: impl IntoIterator<Item = Option<(Time, Time)>>) -> Option<(Time, Time)> {
+    v.into_iter().flatten().reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+}
+/// What was put somewhere: the file that it is a copy of, what that was before it was copied, and the copy, as it was made.
+type Put = (PathBuf, Option<Same>, PathBuf, Option<Seen>);
+/// Copies in `dir` that were made and are not linked go again: those of which the original lies there as it was, and that nothing uses.
+fn unmade(dir: &Path, made: &[Put], used: &std::collections::BTreeSet<PathBuf>) {
+    for (_, _, f, is) in made.iter().filter(|x| x.1.is_some() && same(&x.0) == x.1 && !used.contains(&x.2)) {
+        is.iter().for_each(|s| _ = s.remove_exactly(f));
+        f.parent().into_iter().for_each(|d| emptied(dir, d))
+    }
+}
+/// Folders in `dir` that were made for copies go, when there is nothing in them.
+fn emptied(dir: &Path, d: &Path) {
+    d.ancestors().take_while(|d| *d != dir && d.starts_with(dir)).try_for_each(|d| std::fs::remove_dir(d)).unwrap_or_default()
+}
 fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
     let (p, jobs, mut failed) = chosen(app, a)?;
+    // (as it was when this was begun)
+    let begun = p.clone();
     if going {
         // all of them, before the first is copied
         for f in jobs.iter().flat_map(|j| needs::files_of(&p.media[&j.media])) {
@@ -176,6 +210,7 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
     let stem_of = |f: &Path| (f.parent().map(PathBuf::from).unwrap_or_default(), file_stem(&f.to_string_lossy()).to_lowercase());
     let mut stopped = false;
     let mut kept: Vec<PathBuf> = vec![];
+    let mut there: std::collections::HashMap<Id, Vec<Put>> = Default::default();
     for j in &jobs {
         if (c.cancelled)() {
             stopped = true;
@@ -195,6 +230,8 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
         }
         let seen = needs::files_of(m).into_iter().map(|f| same(&f).map(|s| (f, s))).collect::<Option<Vec<_>>>();
         let mut odd = vec![];
+        let mut put: Vec<Put> = vec![];
+        let mut folders: Vec<PathBuf> = vec![];
         let r = (|| -> Result<PathBuf> {
             // (as an archive and a package have it: `needs::recording`)
             let needs::Recording { files, beside, missed, together, .. } = needs::recording(m, a.bool("sidecars").unwrap_or(true));
@@ -208,9 +245,12 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
                 for (f, rel) in files.into_iter().chain(beside) {
                     let x = std::fs::metadata(&f).map_err(|e| anyhow!("{}: {}", f.display(), pn_engine::walk::why(&e)))?;
                     let to = sub.join(rel);
+                    folders.push(to.parent().context("no folder")?.into());
                     pn_base::ground::folder(to.parent().context("no folder")?)?;
+                    let was = same(&f);
                     folder::copy_file(&f, &to, (x.len(), x.modified()?), true, &mut buf, &w, &mut |_| {})?;
                     worn(&f, &to);
+                    put.push((f.clone(), was, to.clone(), Seen::of(&to)));
                     if f == j.from {
                         named = to;
                     }
@@ -230,6 +270,7 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
             let given = given.unwrap_or_else(|| names.give_together("", &all));
             stems.entry(stem_of(&j.from)).or_insert_with(|| file_stem(&given[0]).to_string());
             let to = dir.join(&given[0]);
+            let was = same(&j.from);
             match j.cut {
                 Some(part) => trim::write(&j.from, &to, part, &mut |f| {
                     (c.progress)((start as f64 + f * j.size as f64) / total as f64, &m.name);
@@ -245,18 +286,27 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
                     worn(&j.from, &to)
                 }
             }
+            put.push((j.from.clone(), was, to.clone(), Seen::of(&to)));
             for (s, n) in side.iter().zip(&given[1..]) {
-                let x = std::fs::metadata(s)?;
+                let (x, was) = (std::fs::metadata(s)?, same(s));
                 folder::copy_file(s, &dir.join(n), (x.len(), x.modified()?), true, &mut buf, &w, &mut |_| {})?;
                 worn(s, &dir.join(n));
+                put.push((s.clone(), was, dir.join(n), Seen::of(&dir.join(n))));
                 sided.insert(s.clone());
             }
             Ok(to)
         })();
+        // (nothing half of it stays there)
+        if r.is_err() {
+            unmade(&dir, &put, &Default::default());
+            folders.iter().for_each(|d| emptied(&dir, d));
+            put.iter().for_each(|x| _ = sided.remove(&x.0))
+        }
         failed.extend(odd.into_iter().map(|e| json!({"media": mid(j.media), "name": m.name, "error": e})));
         match r {
             Ok(to) => {
                 by_path.insert(read(j), to.clone());
+                there.insert(j.media, put);
                 made.push((j.media, to, j.cut));
                 // a part is no copy: the rest is nowhere else
                 match seen.filter(|_| j.cut.is_none()) {
@@ -275,7 +325,7 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
     // linking happens only for what is whole
     let infos: Vec<(Id, PathBuf, Option<(Time, Time)>, MediaInfo)> = made
         .iter()
-        .filter_map(|(id, to, cut)| match pn_gpu::autorelease(|| pn_media::probe_as(to, &p.media[id].source())) {
+        .filter_map(|(id, to, cut)| match there.get(id).and_then(|v| v.iter().find(|x| !x.2.is_file())).map_or_else(|| pn_gpu::autorelease(|| pn_media::probe_as(to, &p.media[id].source())), |x| Err(anyhow!("{}: {}", x.2.display(), "it is not there"))) {
             Ok(i) => Some((*id, to.clone(), *cut, i)),
             Err(e) => {
                 failed.push(json!({"media": mid(*id), "name": p.media[id].name, "error": format!("the copy cannot be read: {e:#}")}));
@@ -284,39 +334,84 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
         })
         .collect();
     let mut info = json!({});
-    if !infos.is_empty() {
-        // (what was whole before it was stopped is linked; whoever is gone waits for nothing)
-        let link = |p: &mut Project| {
-            for (id, to, cut, i) in &infos {
-                if let Some((x, y)) = cut {
-                    shift(p, *id, &Cut { from: *x, to: *y });
-                }
-                let m = p.media_mut(*id)?;
-                m.path = to.to_string_lossy().into_owned();
-                (m.info.fingerprint, m.info.file_size, m.info.mtime_ns) = (i.fingerprint, i.file_size, i.mtime_ns);
-                m.info.members = i.members.clone();
-                m.offline = false;
-            }
-            Ok(())
+    // what somebody has done meanwhile stands: a copy that does not fit any more is not linked
+    let not: std::cell::RefCell<Vec<(Id, String)>> = Default::default();
+    let begun_as = |id: &Id| jobs.iter().find(|j| j.media == *id);
+    // (what was whole before it was stopped is linked; whoever is gone waits for nothing)
+    let link = |p: &mut Project| {
+        let uses = if infos.iter().any(|x| x.2.is_some()) { needs::uses(p, &[]) } else { Default::default() };
+        let why = |id: &Id, cut: Option<(Time, Time)>| {
+            let part = cut.and_then(|_| around([cut, begun_as(id)?.used, begun_as(id)?.want]));
+            let apart = || cut.filter(|c| tied::from(p, *id, c.0) != c.0).map(|_| "something lies beside its pictures by now".to_string());
+            late(p, &begun.media[id], &uses, part).or_else(apart)
         };
+        let no: Vec<(Id, String)> = infos.iter().filter_map(|x| Some((x.0, why(&x.0, x.2)?))).collect();
+        let fits = || infos.iter().filter(|x| !no.iter().any(|n| n.0 == x.0));
+        // (its named states have the whole of it, where that lies)
+        let lie = fits().map(|(id, to, cut, _)| (*id, (begun.media[id].path.clone(), if going && cut.is_none() { to.to_string_lossy().into_owned() } else { begun.media[id].path.clone() }))).collect();
+        pn_model::named::stay(p, &lie);
+        for (id, to, cut, i) in fits() {
+            if let Some((x, y)) = cut {
+                shift(p, *id, &Cut { from: *x, to: *y });
+            }
+            let m = p.media_mut(*id)?;
+            m.path = to.to_string_lossy().into_owned();
+            (m.info.fingerprint, m.info.file_size, m.info.mtime_ns) = (i.fingerprint, i.file_size, i.mtime_ns);
+            m.info.members = i.members.clone();
+            m.offline = false;
+        }
+        *not.borrow_mut() = no;
+        Ok(())
+    };
+    if !infos.is_empty() {
         go_along(app, infos.iter().filter_map(|x| Some((x.0, x.2?.0))), &link);
-        info = life::part(|| app.mutate(a, if going { "Move media" } else { "Consolidate media" }, &link))?
-            .1;
+        if not.borrow().len() < infos.len() {
+            match life::part(|| app.mutate(a, if going { "Move media" } else { "Consolidate media" }, &link)) {
+                Ok(x) => info = x.1,
+                // (nothing is linked: expect_rev, and somebody has edited)
+                Err(e) => {
+                    let used = needs::all_files(&app.project());
+                    there.values().for_each(|v| unmade(&dir, v, &used));
+                    return Err(e);
+                }
+            }
+        }
+    }
+    let not = not.borrow().clone();
+    failed.extend(not.iter().map(|(id, why)| json!({"media": mid(*id), "name": begun.media[id].name, "error": format!("{why}: it was left as it is, and can be copied again")})));
+    let infos: Vec<_> = infos.iter().filter(|x| !not.iter().any(|n| n.0 == x.0)).collect();
+    let left: Vec<&Vec<Put>> = there.iter().filter(|x| !infos.iter().any(|i| i.0 == *x.0)).map(|x| x.1).collect();
+    if !left.is_empty() {
+        let used = needs::all_files(&app.project());
+        left.into_iter().for_each(|v| unmade(&dir, v, &used))
     }
     let (mut removed, mut in_use) = (vec![], vec![]);
     if going {
         let linked: Vec<Id> = infos.iter().map(|i| i.0).collect();
         // whatever the film has another use for: as a picture of a run, a piece of a recording, a watermark, in a named state
         let used: std::collections::HashSet<(u64, u64)> = needs::all_files(&app.project()).iter().filter_map(|f| id_of_file(f)).collect();
+        // (at this moment, each file of it: a disk may be gone by now, and somebody may have tidied up)
+        let copied = |id: &Id, f: &Path| {
+            let long = |f: &Path| std::fs::metadata(f).ok().filter(|m| m.is_file()).map(|m| m.len());
+            there.get(id).is_some_and(|v| v.iter().any(|x| x.0 == f && long(&x.2).is_some_and(|n| long(f) == Some(n))))
+        };
         for (id, files) in originals.iter().filter(|o| linked.contains(&o.0)) {
             for (f, was) in files {
                 life::part(life::check)?;
+                // (two items of it went)
+                if removed.contains(f) {
+                    continue;
+                }
                 if same(f).as_ref() != Some(was) {
                     failed.push(json!({"media": mid(*id), "error": format!("{} was copied and linked, but not removed: it is another file now", f.display())}));
                     continue;
                 }
                 if id_of_file(f).is_some_and(|i| used.contains(&i)) {
                     in_use.push(f.clone());
+                    continue;
+                }
+                if !copied(id, f) {
+                    failed.push(json!({"media": mid(*id), "error": format!("{} was not removed: its copy does not lie there any more", f.display())}));
                     continue;
                 }
                 match std::fs::remove_file(f) {
@@ -388,6 +483,9 @@ struct Pending {
     media: Id,
     path: PathBuf,
     part: (Time, Time),
+    /// What it was when that was begun, and what of it was used then.
+    was: Arc<MediaItem>,
+    used: Option<(Time, Time)>,
     /// What of the recording is not in it.
     left: Vec<String>,
 }
@@ -428,7 +526,7 @@ fn transcode(app: &App, a: &Args) -> Result<Value> {
             if !left.is_empty() {
                 (o["left_out"], o["note"]) = (json!(left), json!("without all of its sound the copy does not take the place of the recording: it is written beside, and not linked"))
             }
-            PENDING.lock().push(Pending { app: app.session, project: p.uuid.clone(), job, media: j.media, path: path.clone(), part: (x, y), left });
+            PENDING.lock().push(Pending { app: app.session, project: p.uuid.clone(), job, media: j.media, path: path.clone(), part: (x, y), was: m.clone(), used: j.used, left });
             Ok(o)
         })();
         match r {
@@ -478,7 +576,12 @@ fn link(app: &App, a: &Args, x: &Pending, path: &Path) -> Result<()> {
     let link = |p: &mut Project| {
         let old = p.media.get(&x.media).cloned().with_context(|| format!("media:{} is gone", x.media))?;
         copy_of::fits(&old.info, &new.info)?;
+        // (what somebody has done meanwhile stands)
+        if let Some(why) = late(p, &x.was, &needs::uses(p, &[]), around([Some(x.part), x.used])) {
+            bail!("{why}: it was left as it is, and the copy is not linked")
+        }
         let was = p.clone();
+        pn_model::named::stay(p, &[(x.media, (old.path.clone(), old.path.clone()))].into());
         shift(p, x.media, &Cut { from: x.part.0, to: x.part.1 });
         let m = p.media_mut(x.media)?;
         m.path = path.to_string_lossy().into_owned();

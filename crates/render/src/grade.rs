@@ -42,6 +42,10 @@ pub mod fl {
     pub const PICTURE: u32 = 268435456;
     /// With `BOOST`: less of skin.
     pub const SKIN: u32 = 536870912;
+    /// The qualifier is given the picture as it is seen (`keyed`).
+    pub const SEEN: u32 = 1073741824;
+    /// Of `HUECURVES`: hues that do not depend on the light.
+    pub const BRIGHT: u32 = 2147483648;
     pub const LUMMIX: u32 = 262144;
     pub const KEYIN: u32 = 524288;
     pub const EXTQ: u32 = 1048576;
@@ -124,6 +128,8 @@ pub struct Env {
     pub keep: Option<Id>,
     /// Where white is, in stops above middle grey.
     pub white: f32,
+    /// Where the file ends that the picture is of, the same way (`Plan::full_of`).
+    pub full: f32,
     /// A photograph with light above white, for a display that has it.
     pub above: bool,
     /// From places of the frame to places of the picture that lies there (0..1), for windows that lie on it. None: none does, or there is no picture.
@@ -227,7 +233,12 @@ pub fn topo(g: &Grade) -> Vec<&Node> {
 }
 /// `t` is clip-local content time. `space` is the node space. `aspect` = frame width / height.
 pub fn compile(g: &Grade, t: Time, space: ColorSpace, aspect: f32, store: &LutStore) -> Compiled {
-    compile_env(g, t, &Env { space, aspect, shown: Rendering::default(), key: None, keep: None, white: SCENE_WHITE, above: false, picture: None }, store)
+    compile_env(g, t, &Env { space, aspect, shown: Rendering::default(), key: None, keep: None, white: SCENE_WHITE, full: SCENE_WHITE, above: false, picture: None }, store)
+}
+/// Highlights and shadows go by what is around a place as it is seen.
+fn tone_near(n: &Node, t: Time) -> bool {
+    let s = schemas::node();
+    n.params.b(s, np::TONE_SEEN, t) && [np::HIGHLIGHTS, np::SHADOWS].iter().any(|i| n.params.f(s, *i, t) != 0.0)
 }
 /// Cheap test: can this grade contain neighbourhood work at all?
 pub(crate) fn may_be_staged(g: &Grade, t: Time) -> bool {
@@ -237,7 +248,7 @@ pub(crate) fn may_be_staged(g: &Grade, t: Time) -> bool {
             && match n.kind {
                 NodeType::Fx => true,
                 NodeType::Corrector => {
-                    spatial(n, t).any() || !over(n, t).is_empty() || n.params.f(s, np::KEY_BLUR, t) > 0.0 || crate::fx::spatial::Finesse::of(n, t).spatial() || Sizing::node(n, t).is_some() || mattes::matte(n).is_some() || [np::KEEP_ENDS, np::SLICE_EVEN].iter().any(|i| n.params.b(s, *i, t))
+                    spatial(n, t).any() || !over(n, t).is_empty() || n.params.f(s, np::KEY_BLUR, t) > 0.0 || crate::fx::spatial::Finesse::of(n, t).spatial() || Sizing::node(n, t).is_some() || mattes::matte(n).is_some() || [np::KEEP_ENDS, np::SLICE_EVEN].iter().any(|i| n.params.b(s, *i, t)) || tone_near(n, t) || n.params.b(s, np::QUAL_ON, t) && n.params.b(s, np::QUAL_SEEN, t)
                 }
                 _ => false,
             }
@@ -311,12 +322,16 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
     let mut o = Compiled::default();
     let mut vals = vec![Val::Source];
     let mut map: HashMap<Id, Vid> = HashMap::from([(0, SOURCE)]);
+    // where the file ends in what comes out of a node
+    let mut full: HashMap<Id, f32> = HashMap::new();
     let order = topo(g);
     let channels = splitter_channels(g, &order);
     let (space, aspect, picture) = (env.space, env.aspect, env.picture);
     for n in &order {
         let n: &Node = n;
         let ch = channels.get(&n.id).copied();
+        let end = n.inputs.first().and_then(|i| full.get(i)).copied().unwrap_or(env.full);
+        full.insert(n.id, end);
         let src = |k: usize, vals: &mut Vec<Val>| -> Vid {
             let id = *n.inputs.get(k).unwrap_or(&0);
             let v = *map.get(&id).unwrap_or(&SOURCE);
@@ -357,7 +372,11 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
         let out = match n.kind {
             NodeType::Corrector => {
                 let a = src(0, &mut vals);
-                let (mut u, mut f) = corrector(n, t, space, (aspect, env.white, env.above), picture, store, &mut o);
+                let (mut u, mut f, end) = corrector(n, t, space, (aspect, env.white, env.above, end), picture, store, &mut o);
+                // (where it works on a part alone the rest is as it was)
+                if f & (fl::QUAL | fl::WIN) == 0 && key.is_none() {
+                    full.insert(n.id, end);
+                }
                 if n.params.f(schemas::node(), np::MIX, t) <= 0.0 {
                     let r = passed(a, &mut vals, &mut o);
                     map.insert(n.id, r);
@@ -375,7 +394,7 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                 let size = Sizing::node(n, t);
                 let over = over(n, t);
                 let plain = !sp.any() && over.is_empty();
-                if f & !(fl::QUAL | fl::WIN | fl::KEYIN) == 0 && plain && size.is_none() && !(key_out && key_read) && env.key != Some(n.id) {
+                if f & !(fl::QUAL | fl::SEEN | fl::WIN | fl::KEYIN) == 0 && plain && size.is_none() && !(key_out && key_read) && env.key != Some(n.id) {
                     let r = passed(a, &mut vals, &mut o);
                     map.insert(n.id, r);
                     continue;
@@ -389,12 +408,15 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                 o.put(u);
                 let own = own.map(|w| w.put(u, &mut o));
                 // the light and the colours around a place say what highlights, shadows and the mixer do there
-                let even = own.is_none() && f & fl::QUAL == 0 && (f & fl::SLICE != 0 && u.mixer[3][1] > 0.0 || u.mixer[3][2] > 0.0);
-                let around = || Work::Around(u.mixer[3][2] > 0.0, u.mixer[3][1] > 0.0);
-                if even && plain && !fix_key && size.is_none() {
+                let sight = own.is_none() && u.mixer[3][2] < 0.0 && tone_near(n, t);
+                // (what is around takes the place of the picture that the key is made of: it is made before)
+                let key_first = sight && f & fl::QUAL != 0;
+                let even = own.is_none() && f & fl::QUAL == 0 && (f & fl::SLICE != 0 && u.mixer[3][1] > 0.0 || u.mixer[3][2] > 0.0) || sight;
+                let around = || Work::Around(if sight { Near::Fine } else if u.mixer[3][2] > 0.0 { Near::Alike } else { Near::Not }, u.mixer[3][1] > 0.0);
+                if even && !key_first && plain && !fix_key && size.is_none() {
                     let c = push(&mut vals, Val::Work(around(), a));
                     push(&mut vals, Val::Op(PixOp { ty: 5, node, src: vec![a, a, c, a], key, n: 1, blend: 0, w: f }))
-                } else if own.is_none() && plain && !fix_qual && !fix_key && size.is_none() {
+                } else if own.is_none() && plain && !fix_qual && !fix_key && !even && size.is_none() && f & fl::SEEN == 0 {
                     push(&mut vals, Val::Op(PixOp { ty: 0, node, src: vec![a], key, n: 1, blend: 0, w: f }))
                 } else {
                     // input -> sizing -> noise reduction -> detail -> corrector; the key looks at the denoised input and everything is mixed over the untouched input
@@ -411,18 +433,26 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                     let p = over.into_iter().fold(p, |p, e| push(&mut vals, Val::Work(Work::Fx(e), p)));
                     // what the node does to colours it does here, in its own space; the key is made of the picture as it is
                     let p = own.as_ref().map_or(p, |w| w.graded(p, a, f, &mut vals));
-                    let f = if own.is_some() { f & (fl::QUAL | fl::WIN | fl::KEYIN) } else { f };
+                    let f = if own.is_some() { f & (fl::QUAL | fl::SEEN | fl::WIN | fl::KEYIN) } else { f };
                     let looked = if moves.is_some() { a } else { d };
+                    // of a photograph what is seen of it, without its grain
+                    let seen = (f & fl::SEEN != 0).then(|| {
+                        let x = o.nodes.len() as u32;
+                        o.put(crate::keyed::xform(space, env.white).into());
+                        let calm = push(&mut vals, Val::Work(Work::Calm, looked));
+                        push(&mut vals, Val::Op(PixOp { ty: 4, node: x, src: vec![calm], key: None, n: 1, blend: 0, w: 0 }))
+                    });
+                    let looked = seen.unwrap_or(looked);
                     let (mut ext, mut fl_) = (a, f);
                     if fix_qual {
                         let raw = push(
                             &mut vals,
-                            Val::Op(PixOp { ty: 8, node, src: vec![a, a, looked, a], key: None, n: 1, blend: 0, w: fl::QUAL | fl::RAWQ }),
+                            Val::Op(PixOp { ty: 8, node, src: vec![a, a, looked, a], key: None, n: 1, blend: 0, w: f & (fl::QUAL | fl::SEEN) | fl::RAWQ }),
                         );
                         ext = push(&mut vals, Val::Work(Work::Matte(fine), raw));
                         fl_ |= fl::EXTQ;
                     }
-                    if fix_key || moves.is_some() {
+                    if fix_key || key_first || moves.is_some() {
                         let mut k = push(
                             &mut vals,
                             Val::Op(PixOp {
@@ -432,7 +462,7 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                                 key,
                                 n: 1,
                                 blend: 0,
-                                w: fl_ & (fl::QUAL | fl::WIN | fl::KEYIN | fl::EXTQ),
+                                w: fl_ & (fl::QUAL | fl::SEEN | fl::WIN | fl::KEYIN | fl::EXTQ),
                             }),
                         );
                         if fix_key {
@@ -441,7 +471,7 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                         ext = moves.map_or(k, |x| push(&mut vals, Val::Work(Work::Size(x, true), k)));
                         fl_ = (fl_ & !fl::EXTQ) | fl::EXTK;
                     }
-                    let d = if even && size.is_none() { push(&mut vals, Val::Work(around(), a)) } else { d };
+                    let d = if even && (sight || size.is_none()) { push(&mut vals, Val::Work(around(), a)) } else { seen.unwrap_or(d) };
                     let o = push(&mut vals, Val::Op(PixOp { ty: 5, node, src: vec![p, a, d, ext], key, n: 1, blend: 0, w: fl_ }));
                     if size.is_some() { push(&mut vals, Val::Op(PixOp { ty: 12, node, src: vec![o, a, m], key: None, n: 3, blend: 0, w: 0 })) } else { o }
                 }
@@ -524,7 +554,7 @@ pub fn compile_env(g: &Grade, t: Time, env: &Env, store: &LutStore) -> Compiled 
                     v = push(&mut vals, Val::Op(PixOp { ty, node, src: vec![v], key: None, n: 1, blend: 0, w: 0 }));
                 }
                 if !n.lut.is_empty() {
-                    let (u, f) = corrector(n, t, space, (aspect, env.white, env.above), picture, store, &mut o);
+                    let (u, f, _) = corrector(n, t, space, (aspect, env.white, env.above, end), picture, store, &mut o);
                     if f & fl::LUT != 0 {
                         let node = o.nodes.len() as u32;
                         o.put(u);
@@ -687,8 +717,8 @@ impl OwnAt {
     fn graded(&self, p: Vid, a: Vid, f: u32, vals: &mut Vec<Val>) -> Vid {
         let light = f & (fl::BALANCE | fl::HDR | fl::RECOV | if self.rgb { 0 } else { fl::MIXER });
         let numbers = f & (fl::LGG | fl::GAMMA | fl::OFFSET | fl::CONTRAST | fl::CURVE_RGB | if self.rgb { fl::LUMMIX | fl::CURVE_Y | fl::MIXER } else { 0 });
-        let rest = f & !(light | numbers | fl::QUAL | fl::WIN | fl::KEYIN | if self.rgb { 0 } else { fl::LUMMIX });
-        let colours = |f: u32| f & !(fl::TONE) != 0;
+        let rest = f & !(light | numbers | fl::QUAL | fl::SEEN | fl::WIN | fl::KEYIN | if self.rgb { 0 } else { fl::LUMMIX });
+        let colours = |f: u32| f & !(fl::TONE | fl::BRIGHT) != 0;
         let mut v = p;
         if colours(light) {
             v = self.op(vals, 0, self.outside, vec![v], light)
@@ -942,7 +972,8 @@ fn perceptual_wheels(g: &dyn Fn(usize) -> [f32; 4], space: ColorSpace, u: &mut N
     u.log_range[3] = 1.0;
     at
 }
-fn corrector(n: &Node, t: Time, space: ColorSpace, (aspect, white, above): (f32, f32, bool), picture: Option<[f64; 9]>, store: &LutStore, o: &mut Compiled) -> (NodeU, u32) {
+/// Its numbers, what it does (`fl`), and where the file ends in what comes out of it (stops; `end`: in what goes in).
+fn corrector(n: &Node, t: Time, space: ColorSpace, (aspect, white, above, mut end): (f32, f32, bool, f32), picture: Option<[f64; 9]>, store: &LutStore, o: &mut Compiled) -> (NodeU, u32, f32) {
     let s = schemas::node();
     let mut u = NodeU::default_();
     let mut f = 0u32;
@@ -951,14 +982,19 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, (aspect, white, above): (f32,
         let v = |i: usize| n.params.f(s, i, t);
         let (mut ex, tp, ti) = (v(np::EXPOSURE), v(np::TEMP), v(np::TINT));
         let mut ct = v(np::CONTRAST);
+        let four = [np::HIGHLIGHTS, np::SHADOWS, np::WHITES, np::BLACKS].map(|i| (v(i) / 100.0).clamp(-1.0, 1.0));
+        let seen = n.params.b(s, np::TONE_SEEN, t) && four != [0.0; 4];
+        let made = white <= DISPLAY_WHITE;
         // (a node that works on numbers of its own has nothing of it)
-        if n.params.b(s, np::KEEP_HUE, t) && white <= DISPLAY_WHITE && n.params.str(s, np::NODE_SPACE).is_empty() {
+        if (n.params.b(s, np::KEEP_HUE, t) || seen && (ex, ct) == (0.0, 1.0)) && made && n.params.str(s, np::NODE_SPACE).is_empty() {
             f |= fl::PICTURE;
             let pv = v(np::PIVOT);
             let pivot = if pv > 0.0 { space.tf.decode(pv as f64) as f32 } else { 0.18 };
             u.mixer[3][3] = crate::pictures::bake(space.gamut, ex, ct, pivot, above, &mut o.curves) as f32;
+            end = (crate::pictures::tone(0.18 * (end as f64).exp2(), ex as f64, ct as f64, pivot as f64, above) / 0.18).log2() as f32;
             (ex, ct) = (0.0, 1.0)
         }
+        end += ex;
         if ex != 0.0 || tp != 0.0 || ti != 0.0 {
             f |= fl::BALANCE;
             u.bal = m4(&balance_matrix(space.gamut, ex, tp, ti))
@@ -1011,9 +1047,15 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, (aspect, white, above): (f32,
             let z = g(z);
             tone.add(if i < 3 { r1[i] } else { r2[i - 3] }, r1[3].max(0.05), i >= 3, wheel(z), z[3].max(0.0));
         }
-        let (rs, rh) = (v(np::SHADOWS) / 100.0 * 2.0, v(np::HIGHLIGHTS) / 100.0 * 2.0);
+        if seen {
+            f |= fl::RECOV;
+            u.mixer[3][2] = -(o.curves.len() as f32 + 1.0);
+            end = crate::tones::bake(space.gamut, made, end, &four, &mut o.curves)
+        }
+        let of = |i: usize| if seen { 0.0 } else { v(i) };
+        let (rs, rh) = (of(np::SHADOWS) / 100.0 * 2.0, of(np::HIGHLIGHTS) / 100.0 * 2.0);
         // whites and blacks are steps of the same curve
-        let ends = [(v(np::WHITES) / 100.0 * 1.5, 1.9, 1.1, true), (v(np::BLACKS) / 100.0 * 2.0, -3.6, 1.6, false)];
+        let ends = [(of(np::WHITES) / 100.0 * 1.5, 1.9, 1.1, true), (of(np::BLACKS) / 100.0 * 2.0, -3.6, 1.6, false)];
         if perceptual && zone_table >= 0 {
             // the wheels have a table of their own: what the ends do to exposure goes into it
             for (stops, at, half, light) in ends.into_iter().filter(|e| e.0 != 0.0) {
@@ -1156,10 +1198,16 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, (aspect, white, above): (f32,
             f |= fl::CURVE_RGB
         }
         if u.curve_b.iter().chain(&u.curve_c[..2]).any(|x| *x >= 0) {
-            f |= fl::HUECURVES
+            f |= fl::HUECURVES;
+            if n.params.b(s, np::HUE_BRIGHT, t) {
+                f |= fl::BRIGHT
+            }
         }
         if n.params.b(s, np::QUAL_ON, t) {
             f |= fl::QUAL;
+            if n.params.b(s, np::QUAL_SEEN, t) {
+                f |= fl::SEEN
+            }
             u.qual = [g(np::QUAL_HUE), g(np::QUAL_SAT), g(np::QUAL_LUM), g(np::QUAL_R), g(np::QUAL_G), g(np::QUAL_B), g(np::QUAL_CLEAN)];
             u.lut_info[3] = n.params.i(s, np::QUAL_MODE, t) as f32;
             if n.params.i(s, np::QUAL_MODE, t) == 3 {
@@ -1189,7 +1237,24 @@ fn corrector(n: &Node, t: Time, space: ColorSpace, (aspect, white, above): (f32,
     if u.key[3] <= 0.0 {
         f = 0
     }
-    (u, f)
+    if f & (fl::CONTRAST | fl::CURVE_Y | fl::CURVE_RGB) != 0 {
+        let mut c = space.tf.encode(0.18 * (end as f64).exp2()) as f32;
+        let curve = |at: i32, x: f32| {
+            let p = x * (CURVE_N - 1) as f32;
+            let i = (p.max(0.0) as usize).min(CURVE_N - 2);
+            match o.curves.get(at.max(0) as usize + i..) {
+                Some([a, b, ..]) if at >= 0 => a + (b - a) * (p - i as f32),
+                _ => x,
+            }
+        };
+        if f & fl::CONTRAST != 0 {
+            c = (c - u.tone[1]) * u.tone[0] + u.tone[1]
+        }
+        c = curve(u.curve_a[0], c);
+        c = u.curve_a[1..].iter().map(|a| curve(*a, c)).sum::<f32>() / 3.0;
+        end = (space.tf.decode(c as f64).max(1e-4) / 0.18).log2().clamp(-4.0, 18.0) as f32
+    }
+    (u, f, end)
 }
 /// Nodes with the same LUT share a slot.
 fn lut_slot(luts: &mut Vec<Tex>, t: Tex) -> Result<usize> {

@@ -113,7 +113,8 @@ impl Shot {
 pub struct Shots {
     /// The timeline, the filter and the order that the cells were made for, with the project where that says more than the timeline.
     list: Option<((SequenceRef, Filter, Order, Option<ProjectRef>), Vec<Shot>, usize)>,
-    pics: HashMap<Id, (u64, Tex)>,
+    /// The last picture of each clip, and where in it the photo lies.
+    pics: HashMap<Id, (u64, Tex, [f32; 4])>,
     /// The clip that was brought into view last.
     shown: Id,
     /// One that is brought into view next, whatever is current (a lesson asks for it).
@@ -353,6 +354,7 @@ impl Shots {
         let under = s.clip_under_playhead().map_or(0, |c| c.id);
         let mut dropped: Option<(Id, Obj)> = None;
         let mut pressed: Option<Id> = None;
+        let mut again: Option<Id> = None;
         let mut folds: Option<Id> = None;
         let mut merges: Option<Id> = None;
         let mut number: Option<(usize, Vec<ClipRef>)> = None;
@@ -373,7 +375,7 @@ impl Shots {
                     let of = if p.album == q.id { q.clone() } else { s.f.p.seq(p.album).unwrap_or(q).clone() };
                     let pic = if gone { None } else { this.borrow_mut().photo(ui, s, &of, &x.clip, p, r.h - photo_grid::LINE) };
                     let changes = owners.contains(&x.clip.id) || x.clip.group != 0 && owners.contains(&x.clip.group);
-                    match photo_grid::cell(ui, s, &of, x, p, r, pic, gone, it.lit, changes) {
+                    match photo_grid::cell(ui, s, x, p, r, pic, gone, it.lit, changes) {
                         Some(photo_grid::Press::Fold) => folds = Some(x.clip.group),
                         Some(photo_grid::Press::Merge) => merges = Some(x.clip.group),
                         // one that is chosen stands for all that are
@@ -405,6 +407,10 @@ impl Shots {
             // the current cell again: the clip itself is the subject (G-07 a)
             if it.resp.clicked && ui.mods().is_empty() && this.borrow().on_current {
                 s.sub.clear();
+            }
+            // (a photo that is only seen to be meant, as an album or a look is chosen: now it is the photo)
+            if it.resp.clicked && ui.mods().is_empty() && q.album && q.clip(x.clip.id).is_some() && !s.sel.contains(key) {
+                again = Some(x.clip.id)
             }
             if it.resp.hovered {
                 s.hover = Some(key.clone());
@@ -510,10 +516,15 @@ impl Shots {
                     }
                 },
                 ItemEvent::Verb(c) => verbs::part_verb(s, ui, &c),
-                ItemEvent::Menu(Some(_), _) => {
+                ItemEvent::Menu(Some(o), _) => {
                     open = true;
                     if q.album {
-                        crate::photo_parts::up(s)
+                        crate::photo_parts::up(s);
+                        // (it is of the photos that are seen to be meant, whatever is chosen beside them)
+                        if !s.sel.contains(&o) && sel.contains(&o) {
+                            s.sel = sel.clone();
+                            s.hold()
+                        }
                     }
                 }
                 // a photo is looked at by itself
@@ -526,6 +537,10 @@ impl Shots {
                 ItemEvent::Rename(o) => crate::verbs::object::rename(s, ui, &o),
                 _ => {}
             }
+        }
+        if let Some(c) = again.filter(|c| !s.sel.contains(&Obj::Clip(*c))) {
+            s.click(Obj::Clip(c), None);
+            ui.relayout()
         }
         if open {
             ui.open_context_menu(mid);
@@ -583,7 +598,7 @@ impl Shots {
             ui.draw.rect(tr_, t.bg_lane);
             hatch(ui, tr_, t.hist_fill);
             ui.draw.icon(tr_, "offline", 16.0, t.err);
-        } else if let Some(p) = self.picture(ui, s, q, c, size.y) {
+        } else if let Some((p, _)) = self.picture(ui, s, q, c, size.y) {
             let dim = !c.enabled;
             ui.draw.image(tr_, &p, &ImageOpts { opaque: true, grey: dim, tint: strength(if dim { 0.4 } else { 1.0 }), ..Default::default() });
         } else {
@@ -662,7 +677,14 @@ impl Shots {
         }
         ui.tooltip(&it.resp, crate::objects::clip_name(c), None, None);
         // drag out
-        let v: Vec<Obj> = if it.lit { s.sel.iter().filter(|o| o.kind() == Kind::Clip).cloned().collect() } else { vec![Obj::Clip(c.id)] };
+        let mut v: Vec<Obj> = if it.lit { s.sel.iter().filter(|o| o.kind() == Kind::Clip).cloned().collect() } else { vec![Obj::Clip(c.id)] };
+        // (photos that are meant while something beside them is chosen)
+        if v.is_empty() {
+            v = s.photos_before().into_iter().map(Obj::Clip).collect();
+            if !v.contains(&Obj::Clip(c.id)) {
+                v = vec![Obj::Clip(c.id)]
+            }
+        }
         let (name, n) = (crate::objects::clip_name(c).to_string(), v.len());
         ui.drag_source(&it.resp, || ObjDrag(v), move |ui, p| ui.drag_ghost(p, "film", &name, n));
         // drop in
@@ -678,24 +700,26 @@ impl Shots {
         ui.drag_plate(&trf("shots.apply_here", &[("name", crate::objects::clip_name(c))]), false);
         d.dropped.then(|| (c.id, d.payload.0[0].clone()))
     }
-    /// A photo as it is developed; as long as that is not made, or nobody changed anything, what its camera showed. True: the picture is the photo, not the frame of
-    /// its album.
-    fn photo(&mut self, ui: &Ui, s: &Session, q: &SequenceRef, c: &ClipRef, p: &Photo, h: f32) -> Option<(Tex, bool)> {
+    /// A photo as it is developed; as long as that is not made, or nobody changed anything, what its camera showed. With where it lies in that picture, which may be
+    /// the frame of its album, as it was then: a crop that is turned just now lies elsewhere.
+    fn photo(&mut self, ui: &Ui, s: &Session, q: &SequenceRef, c: &ClipRef, p: &Photo, h: f32) -> Option<(Tex, [f32; 4])> {
+        const ALL: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
         let m = &p.media;
         let px = ((h * ui.draw.scale) as u32).next_multiple_of(64);
         let camera = |prio| s.app.engine.thumbs.camera(m, px, prio);
         if m.decode.turn == 0 && !cull::edited(&s.f.p, c) {
-            return camera(Prio::Visible).map(|t| (t, true));
+            return camera(Prio::Visible).map(|t| (t, ALL));
         }
         // (the album is higher than a photo that lies in it)
-        let part = pn_commands::tools::photo_part(q, c, m)[3].clamp(0.3, 1.0);
-        if let Some(t) = self.picture(ui, s, q, c, h / part) {
-            return Some((t, false));
+        let lies = pn_commands::tools::photo_part(q, c, m);
+        let part = lies[3].clamp(0.3, 1.0);
+        if let Some(x) = self.picture(ui, s, q, c, h / part) {
+            return Some(x);
         }
         // (with what was done to it, until it is developed)
         let (t, px2) = Self::middle(ui, q, c, h / part);
         let soon = Self::stamp(s, q, c.id).filter(|_| m.is_raw_photo()).and_then(|k| s.app.engine.thumbs.photo_soon(k, &s.f.p, q, t, (c.id, c.media), px2, Prio::Visible));
-        soon.map(|t| (t, false)).or_else(|| camera(Prio::Visible).filter(|_| m.decode.turn == 0).map(|t| (t, true)))
+        soon.map(|t| (t, lies)).or_else(|| camera(Prio::Visible).filter(|_| m.decode.turn == 0).map(|t| (t, ALL)))
     }
     /// The same of a photo that stands in no cell: on the page of a printer.
     pub fn small(ui: &Ui, s: &Session, q: &SequenceRef, c: &ClipRef, m: &Arc<MediaItem>, h: f32) -> Option<(Tex, bool)> {
@@ -716,17 +740,17 @@ impl Shots {
         (q.rate.snap_down(c.start + c.dur / 2), ((h * ui.draw.scale) as u32).next_multiple_of(18))
     }
     /// The middle frame of a clip; while something is dragged the pictures stay.
-    fn picture(&mut self, ui: &Ui, s: &Session, q: &SequenceRef, c: &ClipRef, h: f32) -> Option<Tex> {
+    fn picture(&mut self, ui: &Ui, s: &Session, q: &SequenceRef, c: &ClipRef, h: f32) -> Option<(Tex, [f32; 4])> {
         let last = self.pics.get(&c.id);
         if s.dragging() {
             if let Some(x) = last {
-                return Some(x.1.clone());
+                return Some((x.1.clone(), x.2));
             }
         }
         let key = Self::stamp(s, q, c.id)?;
-        if let Some((k, x)) = last {
+        if let Some((k, x, part)) = last {
             if *k == key {
-                return Some(x.clone());
+                return Some((x.clone(), *part));
             }
         }
         let (t, px) = Self::middle(ui, q, c, h);
@@ -737,9 +761,10 @@ impl Shots {
             if self.pics.len() > 2000 {
                 self.pics.clear();
             }
-            self.pics.insert(c.id, (key, x));
+            let part = s.f.p.media.get(&c.media).filter(|_| q.album).map_or([0.0, 0.0, 1.0, 1.0], |m| pn_commands::tools::photo_part(q, c, m));
+            self.pics.insert(c.id, (key, x, part));
         }
-        self.pics.get(&c.id).map(|x| x.1.clone())
+        self.pics.get(&c.id).map(|x| (x.1.clone(), x.2))
     }
 }
 /// A look or the grade of another clip dropped on a clip; on one of several selected clips it goes to all of them.

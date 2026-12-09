@@ -956,6 +956,7 @@ impl Ui {
                 "object.reset" if d.is_modified(v) || v.mixed => locked.clone().map_or(Ok(()), Err),
                 "object.reset" => Err(tr("ui.is_default").text.into()),
                 "object.remove" if animated || v.source != Source::Own => locked.clone().map_or(Ok(()), Err),
+                "object.remove" if self.m.verbs_go_up => Err(String::new()),
                 "object.remove" => Err(tr("ui.no_drivers").text.into()),
                 // a parameter has neither: they are left out (G-24)
                 _ => Err(String::new()),
@@ -985,6 +986,21 @@ impl Ui {
             return;
         }
         if let (Some(why), false) = (v.reason, matches!(c.as_str(), "object.copy" | "object.address" | "object.why")) {
+            self.command(&c);
+            let s = format!("{} · {why}", self.cmds.label(&c));
+            self.say(&s);
+            return;
+        }
+        let pastes = matches!(c.as_str(), "object.paste" | "object.pasteOnto");
+        if self.m.verbs_go_up && (matches!(c.as_str(), "object.reset" | "object.enable" | "object.copy" | "object.duplicate") || pastes && self.plat.clipboard_data(PARAM_TYPE).is_none()) {
+            return;
+        }
+        // (whoever walks through the values by keys types into them)
+        if self.m.part_is_lit && (matches!(c.as_str(), "object.remove" | "object.removeClose") || c == "object.edit" && !self.value_has_keys()) {
+            return;
+        }
+        // (all of its panel waits)
+        if let (Some(why), false) = (self.unavailable_reason().map(str::to_string), matches!(c.as_str(), "object.copy" | "object.address" | "object.why")) {
             self.command(&c);
             let s = format!("{} · {why}", self.cmds.label(&c));
             self.say(&s);
@@ -1074,7 +1090,8 @@ impl Ui {
             }
             "object.duplicate" => acts.push(ParamAct::Pin),
             "object.remove" | "object.removeClose" if v.key == KeyState::None && v.source == Source::Own => {
-                let why = format!("{} · {}", self.cmds.label(id), tr("ui.no_drivers"));
+                // (of photos: no value has anything that could be removed)
+                let why = format!("{} · {}", self.cmds.label(id), tr(if self.m.verbs_go_up { "ui.value_stays" } else { "ui.no_drivers" }));
                 self.set_hint(&why);
             }
             "object.remove" | "object.removeClose" if v.key == KeyState::None && v.source == Source::Own => {
@@ -1117,7 +1134,9 @@ impl Ui {
         add(v.reason.unwrap_or(""));
         add(d.help);
         add(&d.range_text().unwrap_or_default());
-        add(v.addr);
+        if !self.m.no_addresses {
+            add(v.addr)
+        }
         self.tooltip(o, d.name, None, (!sub.is_empty()).then_some(sub.as_str()));
     }
     /// `beside`: the pointer is on the name or between the parts, where nothing is dragged.

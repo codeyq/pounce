@@ -5,6 +5,7 @@
 use super::*;
 use super::gapless::{Pair, fitted};
 use crate::edit::gapless::base;
+use crate::went;
 use std::collections::{HashMap, HashSet};
 mod steps;
 use steps::{Did, MARKS, Spot, Step, in_order, main_of};
@@ -106,8 +107,9 @@ pub(super) fn sequence(b: &Sequence, o: &Sequence, t: &Sequence, name: &str, c: 
             homes.insert(id, h);
         }
     }
+    let mut placed = HashMap::new();
     if !c.strange {
-        let placed = join.place(&mut homes, put, c);
+        placed = join.place(&mut homes, put, c);
         join.marks(&mut s, &homes, &placed, name, c)
     }
     let mut clips: BTreeMap<Id, Vec<ClipRef>> = BTreeMap::new();
@@ -118,6 +120,7 @@ pub(super) fn sequence(b: &Sequence, o: &Sequence, t: &Sequence, name: &str, c: 
     s.video = lay("video", [&b.video, &o.video, &t.video], &mut clips, name, c, &mut apart, None);
     s.audio = lay("audio", [&b.audio, &o.audio, &t.audio], &mut clips, name, c, &mut apart, None);
     s.subs = lay("subs", [&b.subs, &o.subs, &t.subs], &mut clips, name, c, &mut apart, None);
+    if c.strange { went::put_by_hand(o, &mut s) } else { join.went(&mut s, &placed) }
     s
 }
 const MOVED: &str = "was moved to another place meanwhile";
@@ -248,7 +251,8 @@ impl<'a> Join<'a> {
         let of = |(x, w): (&Id, &(Id, bool))| {
             let (x, b, t) = (n.get(x)?, b.get(&w.0)?, t.get(&w.0).filter(|_| w.1 && n.contains_key(&w.0))?);
             let more = t.1.dur - b.1.dur;
-            let last = x.1.key_origin + x.1.dur == b.1.key_origin + b.1.dur;
+            // (a picture that stands is none of its parts, however long)
+            let last = plain(&x.1) && x.1.key_origin + x.1.dur == b.1.key_origin + b.1.dur;
             let end = more.0 != 0 && x.1.dur + more > Time::ZERO && (t.1.speed, t.1.key_origin) == (b.1.speed, b.1.key_origin) && plain(&b.1) && plain(&t.1);
             (last && end).then_some((w.0, (other(by), x.1.id, more)))
         };
@@ -297,7 +301,8 @@ impl<'a> Join<'a> {
     fn steps(&self, d: &Did, track: Id, under: Option<Id>, end: bool) -> Vec<Step> {
         let mut l = d.steps(track, under);
         if end {
-            l.extend(d.end.iter().cloned());
+            let more: Vec<Step> = d.end.iter().filter(|s| !l.contains(s)).cloned().collect();
+            l.extend(more);
             in_order(&mut l)
         }
         l
@@ -461,8 +466,11 @@ impl<'a> Join<'a> {
         let goes = placed.get(&w).is_some_and(|s| *s == side || self.did(side).1.carries(w));
         Some((on, gone(homes, self.homes[1 + index(side)], w).filter(|_| goes).map(|d| (w, d))))
     }
-    /// How far the other one has moved a thing that both had over a shot in that shot: where it was, and where that one has it.
+    /// How far the other one has moved a thing that both had over a shot in that shot: where it was, and where that one has it. (Not where a hand of theirs took the shot away from under it.)
     fn in_it(&self, side: Side, w: Id, what: (Id, Id, Id), was: Time, now: Option<Time>) -> Time {
+        if self.hands(w)[index(other(side))] {
+            return Time::ZERO;
+        }
         let (track, id, link) = what;
         let on = self.under(self.b, track, (id, link), was).map(|w| w.1);
         let begins = |l: &Homes| l.get(&w).map(|h| h.1.start);
@@ -489,6 +497,22 @@ impl<'a> Join<'a> {
         let on = self.did(p.side).0.seq.track_label(p.track);
         let text = format!("was put on {on} at {}, where nothing else lies; the other one made the film {n} frames {} before that place. Whether it goes along or keeps its time cannot be told", p.at.clock(), if by < sure { "shorter" } else { "longer" });
         if c.add(&format!("clip:{}", p.id), "start", text) == p.side { sure } else { by }
+    }
+    /// What hands have done to it (`went`).
+    fn went(&self, s: &mut Sequence, placed: &HashMap<Id, Side>) {
+        let [b, o, t] = [self.b, self.o.seq, self.t.seq];
+        let places = |s: &Sequence| s.tracks().flat_map(|t| t.clips.iter().map(|c| (c.id, c.start))).chain(s.markers.iter().map(|m| (m.id, m.t))).collect::<HashMap<Id, Time>>();
+        let (is, had) = (places(s), places(o));
+        let marks = |s: &Sequence| s.markers.iter().map(|m| (m.id, m.t)).collect::<HashMap<Id, Time>>();
+        let (mb, mt) = (marks(b), marks(t));
+        let theirs = |id: Id| self.hands(id) == [false, true] || mb.get(&id).zip(mt.get(&id)).is_some_and(|(b, t)| b != t && self.t.mark_by_hand(id, *b, *t));
+        let by_hand = |id: Id| is.get(&id).zip(had.get(&id)).filter(|_| theirs(id)).map_or(Time::ZERO, |(n, o)| *n - *o);
+        let opened = |k: Id| {
+            let more = if went::known(b, t) { t.went.opened(k) - b.went.opened(k) } else { steps::sum(self.t.sure(k)) };
+            more - self.both.get(&k).map_or(Time::ZERO, |l| steps::sum(l))
+        };
+        let theirs = |id: Id| placed.get(&id) == Some(&Side::Theirs) || mt.get(&id).is_some_and(|t| had.get(&id) != Some(t) && is.get(&id) == Some(t));
+        went::joined([b, o, t], s, &by_hand, &opened, &theirs, self.adds)
     }
     /// Markers: as clips.
     fn marks(&self, s: &mut Sequence, homes: &Homes, placed: &HashMap<Id, Side>, name: &str, c: &mut Ctx) {

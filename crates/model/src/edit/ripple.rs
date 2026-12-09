@@ -2,7 +2,7 @@
 //! nothing is ever cut or shortened: an item that spans the edit point, or begins inside the time that is closed, stays; what lies
 //! behind it moves by the full amount, or the whole track stays and is named. Linked items of a moved clip move with it. Captions that
 //! are linked belong to the edit of their clip (G-97 h): they lose what they say in time that closes.
-use super::primitives::{trim_head, trim_tail};
+use super::primitives::{FAR, trim_head, trim_tail};
 use super::transaction::{Ed, Tr};
 use super::trim::Edge;
 use crate::model::*;
@@ -737,7 +737,8 @@ impl Ed<'_> {
             let Some(last) = m.last() else { continue };
             let moved = RippleMoved { track: self.t(tr).id, by: last.1, clips: m.len() };
             self.report.add(moved);
-            let t = self.tm(tr);
+            let t = Arc::make_mut(&mut self.s.list_mut(tr.0)[tr.1]);
+            self.went.along.push((t.id, m.iter().map(|(i, d)| (t.clips[*i].id, *d)).collect()));
             m.into_iter().for_each(|(i, d)| Arc::make_mut(&mut t.clips[i]).start += d);
             if !t.clips.is_sorted_by_key(|c| c.start) {
                 t.clips.sort_by_key(|c| c.start);
@@ -768,7 +769,10 @@ impl Ed<'_> {
         let points: Vec<Time> = steps.iter().map(|s| s.at).collect();
         let (others, mine) = (Table::new(steps, None, false), self.where_own_go(&own, steps));
         let stood = self.stood.clone();
-        let mut moves = self.followers(&own, &points, &|tr, c| mine.iter().find(|x| x.0 == tr).map_or(&others, |x| &x.2).at(began(&stood, c)), true);
+        let by = |tr: Tr, c: &Clip| mine.iter().find(|x| x.0 == tr).map_or(&others, |x| &x.2).at(began(&stood, c));
+        let mut moves = self.followers(&own, &points, &by, true);
+        self.opens(&own, &moves, &by, others.at(FAR));
+        mine.iter().for_each(|x| self.went.opened.push((self.s.list(x.0.0)[x.0.1].id, x.2.at(FAR))));
         // captions of the edited tracks go with their clips too, where there is room
         let on: Vec<Tr> = own.iter().filter(|tr| tr.0 == TrackKind::Subtitle && self.links && own.iter().any(|o| o.0 != TrackKind::Subtitle)).copied().collect();
         let goes = |on: Tr, i: usize, _: &Clip| gone(&moves, on, i) + mine.iter().find(|x| x.0 == on).and_then(|x| x.1.binary_search_by_key(&i, |m| m.0).ok().map(|k| x.1[k].1)).unwrap_or_default();
@@ -804,8 +808,15 @@ impl Ed<'_> {
     /// The same for some tracks alone.
     pub(crate) fn ripple_on(&mut self, tracks: &[Tr], steps: &[Step]) -> Result<()> {
         let mine = self.where_own_go(tracks, steps);
+        mine.iter().for_each(|x| self.went.opened.push((self.s.list(x.0.0)[x.0.1].id, x.2.at(FAR))));
         let moves = self.told_of_own(mine);
         self.shift_clips(moves)
+    }
+    /// So much time was opened on every track that follows, besides the edit's own; one of which something should have moved (`by`) and nothing does stays.
+    pub(super) fn opens(&mut self, own: &[Tr], moves: &[(Tr, Moves)], by: By, d: Time) {
+        let goes = |tr: &Tr| !own.contains(tr) && self.follows(*tr) && !self.t(*tr).locked && (moves.iter().any(|m| m.0 == *tr) || self.t(*tr).clips.last().is_none_or(|c| by(*tr, c).0 == 0));
+        let on: Vec<Id> = self.all().into_iter().filter(goes).map(|tr| self.t(tr).id).collect();
+        self.went.opened.extend(on.into_iter().map(|t| (t, d)))
     }
     /// The own tracks of an insert at `t` (G-97 a, c): these, and where it falls into a clip those of its linked partners, which are cut there
     /// too. Where links are ignored they are not, and are named.

@@ -83,6 +83,14 @@ impl Look {
             came_in: false,
         }
     }
+    /// A grade that was saved, or the one of a still. (What was painted in the photo that it is from is of that one.)
+    fn saved(g: &Grade, fx: Vec<Effect>) -> Look {
+        let mut then: Vec<Node> = pn_render::grade::topo(g).into_iter().filter(|n| n.inside == 0 && !settings::began(n) && !is_painted(n)).cloned().collect();
+        let i = then.iter().position(whole);
+        let node = i.map(|i| then.remove(i));
+        let first = then.drain(..i.unwrap_or(0)).collect();
+        Look { node, first, then, over: g.pipeline.clone(), fx: fx.into_iter().filter(|e| !is_repair(e)).collect(), ..Default::default() }
+    }
     /// Nothing: a photo as it came in.
     fn none() -> Look {
         Look { raw: RAW.iter().map(|r| (r.0, Value::Null)).collect(), came_in: true, ..Default::default() }
@@ -232,7 +240,16 @@ fn repainted(n: &Node, from: Id, to: &[Id]) -> Node {
 }
 /// Nodes one behind the other, behind another one (0: the source).
 fn chain(p: &mut Project, album: Id, owner: Id, of: GraphOf, behind: Id, nodes: &[Node]) -> Result<()> {
-    nodes.iter().try_fold(behind, |at, n| ed::paste_nodes_in(p, album, owner, of, std::slice::from_ref(n), &[], Some(at)).map(|v| v[0])).map(drop)
+    let (mut at, mut now) = (behind, std::collections::HashMap::new());
+    for n in nodes {
+        at = ed::paste_nodes_in(p, album, owner, of, std::slice::from_ref(n), &[], Some(at))?[0];
+        // (the second range of a mask comes before it)
+        if let Some(k) = now.get(&n.key_in).copied() {
+            ed::mutate_graph(p, album, owner, at, |g| { crate::there::node(g, at)?.key_in = k; Ok(()) })?
+        }
+        now.insert(n.id, at);
+    }
+    Ok(())
 }
 /// Parameters, curves, single colours and masks of the graph that is developed. `photos`: those whose files get what was painted.
 fn put_nodes(p: &mut Project, album: Id, clip: Id, set: Id, look: &Look, parts: &[&str], photos: &[Id]) -> Result<()> {
@@ -266,7 +283,7 @@ fn put_nodes(p: &mut Project, album: Id, clip: Id, set: Id, look: &Look, parts: 
     };
     let own = Node::default();
     let np = NodeParts { params: Some(ids), curves: of("light"), lut: of("color"), ..Default::default() };
-    ed::mutate_graph(p, album, owner, main, |g| ed::copy_to_node(crate::there::node(g, main)?, look.node.as_ref().unwrap_or(&own), &np, Time::ZERO, &[]))?;
+    ed::as_copies(|| ed::mutate_graph(p, album, owner, main, |g| ed::copy_to_node(crate::there::node(g, main)?, look.node.as_ref().unwrap_or(&own), &np, Time::ZERO, &[])))?;
     // the others that are there are left without what is of these groups
     let g = ed::graph_of(p, album, owner, GraphOf::Node(main)).context("no grade")?;
     // (of everything that was done to it nothing is left, however it was wired)
@@ -276,7 +293,7 @@ fn put_nodes(p: &mut Project, album: Id, clip: Id, set: Id, look: &Look, parts: 
             // (a mixer goes with the last but one of what it mixes)
             None if ed::graph_of(p, album, owner, GraphOf::Node(main)).is_some_and(|g| g.node(n.id).is_none()) => {}
             None => ed::remove_node(p, album, owner, n.id)?,
-            Some(x) if x != *n => ed::mutate_graph(p, album, owner, n.id, |g| { *crate::there::node(g, n.id)? = x; Ok(()) })?,
+            Some(x) if x != *n => ed::as_copies(|| ed::mutate_graph(p, album, owner, n.id, |g| { *crate::there::node(g, n.id)? = x; Ok(()) }))?,
             _ => {}
         }
     }
@@ -396,7 +413,7 @@ pub(super) fn paint_too(p: &mut Project, set: Id, from: Id, to: Id) {
     let Some(g) = p.groups.iter_mut().find(|g| g.id == set) else { return };
     g.graphs_mut().for_each(|g| ed::painted_too(g, from, to, false))
 }
-fn onto(app: &App, c: &Ctx, a: &Args, label: &str, look: &Look, parts: &[&'static str]) -> Result<Out> {
+fn onto(app: &App, c: &Ctx, a: &Args, label: &str, look: &Look, parts: &[&'static str], first: &dyn Fn(&mut Project)) -> Result<Out> {
     let p0 = app.project();
     let list = photos(&p0, a)?;
     ensure!(!list.is_empty(), "there is no photo in it");
@@ -405,6 +422,7 @@ fn onto(app: &App, c: &Ctx, a: &Args, label: &str, look: &Look, parts: &[&'stati
     // what is of one photo stays with those that are named
     let mates = if alone || parts.iter().all(|k| matches!(*k, "frame" | "repair")) { vec![] } else { sets::mates(&p0, &list) };
     let (_, info) = app.mutate(a, label, |p| {
+        first(p);
         if look.came_in && has("frame") {
             on_its_side(p, &list, values::By::ZERO)?;
         }
@@ -443,8 +461,21 @@ fn onto(app: &App, c: &Ctx, a: &Args, label: &str, look: &Look, parts: &[&'stati
 /// Settings of another photo, or of the one that was copied.
 pub(super) fn paste(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let alone = a.bool("alone") == Some(true);
+    // what was saved says nothing of the lens and the frame of a photo
+    const SAVED: [&str; 5] = ["light", "color", "detail", "effects", "masks"];
     let look = match a.str("from") {
         None => Look::copied(app, alone)?,
+        Some(still) if still.starts_with("still:") => {
+            let (p, id) = (app.project(), a.id("from")?);
+            let s = p.stills.iter().find(|s| s.id == id).ok_or_else(|| crate::there::no_still(&p, id))?;
+            let frame = photos(&p, a)?.first().map_or((2160, 2160), |x| (x.0.width, x.0.height));
+            return onto(app, c, a, "Apply still", &Look::saved(&s.grade_for(frame), vec![]), &parts(a, &SAVED)?, &|_| ());
+        }
+        Some(path) if std::path::Path::new(path).extension().is_some_and(|e| e == color::SAVED_EXT) => {
+            let (g, fx, spaces) = color::saved(path, &app.project())?;
+            let look = Look::saved(&g, fx);
+            return onto(app, c, a, "Apply grade", &look, &parts(a, &SAVED)?, &|p| crate::spaces_came::with_grade(p, &g, &spaces));
+        }
         Some(from) => {
             let mut v = json!({"ids": [from]});
             if let Some(x) = a.get("album") {
@@ -458,11 +489,11 @@ pub(super) fn paste(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             Look::of(&s, &c, m, set)
         }
     };
-    onto(app, c, a, "Paste settings", &look, &parts(a, &PARTS[..USUAL])?)
+    onto(app, c, a, "Paste settings", &look, &parts(a, &PARTS[..USUAL])?, &|_| ())
 }
 /// As it came in. (What makes camera RAW look like the picture of its camera, and what evened a set, is how it came in.)
 pub(super) fn reset(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
-    onto(app, c, a, "Reset photos", &Look::none(), &parts(a, PARTS)?)
+    onto(app, c, a, "Reset photos", &Look::none(), &parts(a, PARTS)?, &|_| ())
 }
 /// A saved or copied grade on clips. Of a photo it is put over how that began (what its camera showed, the light that its set was evened to), and what was painted in it stays.
 pub(in crate::tools) fn dress(p: &mut Project, seq: Id, clips: &[Id], g: &Grade, from: Option<Time>) -> Result<()> {
@@ -481,6 +512,27 @@ pub(in crate::tools) fn dress(p: &mut Project, seq: Id, clips: &[Id], g: &Grade,
         chain(p, seq, c.id, GraphOf::Node(last), last, &rest.into_iter().filter(is_painted).collect::<Vec<_>>())?
     }
     Ok(())
+}
+/// What is kept of a photo for others: all that is done to it, by its set too. What was repaired, and what its lens left at edges, is of this photo.
+pub(in crate::tools) fn kept(p: &Project, seq: &Sequence, c: &Clip) -> Result<(Option<Grade>, Vec<Effect>)> {
+    let set = p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
+    let mut q = p.clone();
+    if set.is_some_and(|g| g.pre.is_some() || g.post.is_some()) {
+        // (of the photo what does nothing would stand before what the set does)
+        let idle = |n: &&Node| whole(n) && **n == Node { id: n.id, pos: n.pos, inputs: n.inputs.clone(), ..Default::default() };
+        for n in c.grade.iter().flat_map(|g| &g.nodes).filter(idle) {
+            ed::remove_node(&mut q, seq.id, c.id, n.id)?
+        }
+        ed::collapse_groups(&mut q, seq.id, &[c.id])?;
+    }
+    let g = q.seq(seq.id).and_then(|s| s.clip(c.id)).and_then(|c| c.grade.as_deref().cloned());
+    let mut fx: Vec<Effect> = set.map_or(vec![], |g| g.fx.clone());
+    fx.retain(|e| !c.fx.iter().any(|x| x.kind == e.kind));
+    fx.extend(c.fx.iter().filter(|e| !is_repair(e)).cloned());
+    if sets::has(c, sets::START).is_some() {
+        let _ = effects::put_lens(&mut fx, &[], &Default::default());
+    }
+    Ok((g, fx))
 }
 /// Effects that a saved grade brings along, in place of those of their kind.
 pub(in crate::tools) fn dress_effects(p: &mut Project, seq: Id, clip: Id, fx: &[Effect]) -> Result<()> {

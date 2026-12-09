@@ -177,6 +177,8 @@ pub(crate) fn cut_tail(c: &mut Clip, d: Time, lives: bool, src: &Src) {
         c.life.after = life
     }
 }
+/// Behind everything.
+pub(super) const FAR: Time = Time(super::transaction::MAX_TIMELINE.0 * 2);
 impl Ed<'_> {
     // -------------------------------------------------------------- placing and clearing
     /// Inserts into free space.
@@ -289,6 +291,7 @@ impl Ed<'_> {
     pub fn map_markers(&mut self, f: impl Fn(Time) -> Time) {
         self.rippled = true;
         super::gapless::rippled();
+        self.went.opened.push((crate::went::MARKS, f(FAR) - FAR));
         for m in &mut self.s.markers {
             let end = if m.dur.0 > 0 { f(m.t + m.dur) } else { Time::ZERO };
             m.t = f(m.t);

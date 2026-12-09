@@ -318,6 +318,36 @@ pub enum Item {
         seed: Id,
     },
 }
+/// No effect but one that is locked to a frame looks further than so many frames of the timeline (`temporal_offsets`).
+const FURTHEST: i64 = 480;
+/// Effects of several moments show a clip before it begins and behind its end (echo, time displacement; its own and those of its group): which moments of its recording are asked for beyond those that it
+/// shows from `from` to `to` on its timeline, the first one and the last one. None: none.
+pub fn looks_at(p: &Project, s: &Sequence, kind: TrackKind, c: &Clip, (from, to): (Time, Time)) -> Option<(Time, Time)> {
+    let temporal = |f: &&Effect| schemas::video_fx(&f.kind).is_some_and(|x| x.flags & schemas::fx_flags::TEMPORAL != 0);
+    // (one that is off can be turned on)
+    let on = |f: Effect| Effect { enabled: true, ..f };
+    let mut fx: Vec<Effect> = c.fx.iter().filter(temporal).cloned().map(on).collect();
+    let own = fx.len();
+    let of_group: Vec<&Effect> = p.groups.iter().filter(|g| c.group != 0 && g.id == c.group && kind != TrackKind::Subtitle).flat_map(|g| &g.fx).filter(temporal).collect();
+    if fx.is_empty() && of_group.is_empty() || s.rate.num <= 0 || from >= to {
+        return None;
+    }
+    let locked = fx.iter().chain(of_group.iter().copied()).any(|f| f.kind == "flicker_removal");
+    let (one, first, last) = (s.rate.frame_dur(), s.rate.to_frame(from), s.rate.to_frame(to - Time(1)));
+    let mut out: Option<(Time, Time)> = None;
+    for n in (first..=last).filter(|n| locked || n - first <= FURTHEST || last - n <= FURTHEST) {
+        let t = s.rate.from_frame(n);
+        fx.truncate(own);
+        fx.extend(of_group.iter().map(|f| on(still(f, t))));
+        let shows = |k: i32| crate::fx::repair::source_frame(p, s, c, t + one * k as i64);
+        let v = crate::fx::temporal_offsets(&fx, c.local_time(t), s.rate, &shows, false);
+        for at in [v.iter().min(), v.iter().max()].into_iter().flatten().map(|k| t + one * *k as i64).filter(|at| !(from..to).contains(at)) {
+            let x = p.shown(c, kind, at).t;
+            out = Some(out.map_or((x, x), |o| (o.0.min(x), o.1.max(x))))
+        }
+    }
+    out
+}
 /// An effect as it is at a moment, without keyframes.
 fn still(f: &Effect, t: Time) -> Effect {
     let mut e = f.clone();
@@ -1292,9 +1322,23 @@ impl Plan {
         // HDR video says itself how many nits it means: it is converted to the other HDR encoding, and rendered only for SDR
         !self.scene_out() && if is_hdr(src) { !is_hdr(self.out) && self.project.color.hdr_to_sdr != "bt2408" } else { src.scene_referred() }
     }
+    /// What reaches the nodes of a layer was made for a display of SDR, and is no light of a scene.
+    pub fn made(&self, l: &Layer) -> bool {
+        !(l.src_space.scene_referred() || is_hdr(l.src_space))
+    }
     /// Where what reaches the nodes of a layer is white, in stops above middle grey.
     pub(crate) fn white_of(&self, l: &Layer) -> f32 {
-        if l.src_space.scene_referred() || is_hdr(l.src_space) { crate::grade::SCENE_WHITE } else { crate::grade::DISPLAY_WHITE }
+        if self.made(l) { crate::grade::DISPLAY_WHITE } else { crate::grade::SCENE_WHITE }
+    }
+    /// Where the file of a layer ends, in stops above middle grey: what is as bright was more than its sensor holds. Camera RAW: where that was full, and what is rebuilt of the channels that were
+    /// not (the engine makes that about 1.7 times as much).
+    pub(crate) fn full_of(&self, l: &Layer) -> f32 {
+        match &l.media {
+            // (the picture of its camera stands in, as light)
+            Some(m) if m.is_raw_photo() && !self.made(l) && m.decode.raw.reduce >= pn_media::STANDS_IN => (pn_color::shown::WHITE / 0.18).log2() as f32,
+            Some(m) if m.is_raw_photo() && !self.made(l) => (m.raw_full() * 1.7 / 0.18).log2() + m.exposure,
+            _ => self.white_of(l),
+        }
     }
     /// The light of the recording is compressed into AP1 as it comes: that of a camera, where it is colour managed.
     pub(crate) fn compresses(&self, l: &Layer) -> bool {
@@ -1611,4 +1655,29 @@ pub fn geometry(c: &Clip, lt: Time, sw: f64, sh: f64, seq: &Sequence, ow: u32, o
     let full = b[0].abs() < 1e-6 && b[1].abs() < 1e-6 && (b[2] - ow as f64).abs() < 1e-6 && (b[3] - oh as f64).abs() < 1e-6;
     let plain = rot == 0.0 && pitch == 0.0 && yaw == 0.0;
     Geometry { inv, size: (dw, dh), bounds: b, identity: full && plain, persp: pitch != 0.0 || yaw != 0.0 }
+}
+#[cfg(test)]
+mod looks {
+    use super::*;
+    /// However they are set, effects of several moments look no further than is said.
+    #[test]
+    fn no_effect_looks_further() {
+        let mut most = 0;
+        for s in schemas::all_video_fx().filter(|s| s.flags & schemas::fx_flags::TEMPORAL != 0) {
+            for (numbers, others) in [(1, 0), (1, 1), (0, 1)] {
+                let mut f = Effect::new(1, s.id);
+                for d in s.defs.iter().filter(|d| d.id != "lock") {
+                    let of = if matches!(d.ty, ParamType::Bool | ParamType::Choice) { others } else { numbers };
+                    let _ = f.params.set(s, d.id, [if of == 1 { d.max } else { d.min }; 4], None);
+                }
+                let _ = f.params.set(s, "mix", [100.0; 4], None);
+                for n in 0..121 {
+                    let r = FrameRate::new(25, 1);
+                    let v = crate::fx::temporal_offsets(std::slice::from_ref(&f), r.from_frame(n), r, &|_| None, false);
+                    most = most.max(v.iter().map(|k| k.abs() as i64).max().unwrap_or(0))
+                }
+            }
+        }
+        assert_eq!(most, FURTHEST);
+    }
 }

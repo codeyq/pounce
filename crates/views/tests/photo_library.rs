@@ -205,7 +205,7 @@ fn a_photo_has_a_menu_of_its_own() {
     r.run(&format!("rclick {cell}"));
     let d = r.h.dump();
     let menu: Vec<&str> = d.lines().filter(|l| l.contains("menuitem")).collect();
-    for has in ["Disable", "Rating", "Label colour", "Back to the camera's picture", "Render photos…", "Show in Finder"] {
+    for has in ["Reject", "Rating", "Label colour", "Back to the camera's picture", "Render photos…", "Show in Finder"] {
         assert!(menu.iter().any(|l| l.contains(has)), "{has}\n{}", menu.join("\n"));
     }
     for film in ["Speed", "Transitions", "Collage", "Match frame", "and close"] {

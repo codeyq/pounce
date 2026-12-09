@@ -6,11 +6,11 @@
 
 The card New job is what would be rendered now. Press it to see all settings in the Inspector: File, Video, Colour, Audio and Advanced. Add to queue makes a job of it and keeps its range; later marks and edits of the range change nothing of the job, unless you set its range again.
 
-Render all (`⇧⌘↩`) renders what waits, in order. Pause, Resume, Cancel, Duplicate and the order are in the menu of a job. `D` holds a job: Render all skips it. A job can go on rendering while you work.
+Render all (`⇧⌘↩`) renders what waits, in order. Pause, Resume, Cancel, Duplicate and the order are in the menu of a job. `D` disables a job: Render all skips it. A job can go on rendering while you work.
 
 Before a job is rendered its checks say what is wrong: media that are missing, too little space on the disk, loudness, subtitles. Look at pictures and listen looks deeper and takes longer. Missing LUTs, fonts and networks, and effects that only a newer version of Pounce knows, are warnings: Stop if something is missing (Advanced) makes them stop the render.
 
-**Photos.** Photos are rendered through the same queue: **Render n photos…** on the Photo page adds a job of photos (see [Photos](photos.md#rendering)). Its card says how many photos it writes, the format, the size and the folder; its Inspector shows the format, size, quality, colour space, sharpening, metadata, watermark and names, and these can be changed while it waits. Render all renders it in its turn, `D` holds it, and its menu cancels, duplicates and removes it as any job. A photo is developed as it is when its job begins. Where the open timeline is an album, the Preset of New job lists the presets of photos too: with one of them, Add to queue adds a job of every photo of the album that is not rejected, into its Location.
+**Photos.** Photos are rendered through the same queue: **Render n photos…** on the Photo page adds a job of photos (see [Photos](photos.md#rendering)). Its card says how many photos it writes, the format, the size and the folder; its Inspector shows the format, size, quality, colour space, sharpening, metadata, watermark and names, and these can be changed while it waits. Render all renders it in its turn, `D` disables it, and its menu cancels, duplicates and removes it as any job. A photo is developed as it is when its job begins. Where the open timeline is an album, the Preset of New job lists the presets of photos too: with one of them, Add to queue adds a job of every photo of the album that is not rejected, into its Location.
 
 **Names.** The file name takes words in braces: `{timeline}`, `{project}`, `{size}`, `{counter}`, `{date}` and others; a `/` makes a folder. When the name is taken: ask, number, replace or skip.
 
@@ -279,7 +279,7 @@ Shot folder for VFX (menu File, Save, or menu of the timeline, Check and deliver
 - **Archive project** (menu File): a folder with the project and all the files that it and its snapshots use: media with every file of a recording, proxies, LUTs, stills, pictures, sounds, models and tables, and what was analysed for masks and stabilization. Every copy is compared with its original, and the folder opens as it is. What is not in it (a file that is missing, fonts, plug-ins) is named. By command, with `handles`, only the used parts of movies are kept.
 - A **package** (`.pouncepkg`) is the same as one file, with or without media or with proxies, for passing on. It leaves out what says something about you and your Mac.
 - A project can come from somebody else and name any file of your Mac. So a file that has changed since the project had it, or that the project or an imported timeline only names, stays behind. **Archive project** names such files and asks; **Files that stay behind** (menu File) does so at any time. Only you can let them go along.
-- Both hold checksums; `verify` says what is damaged and `restore` brings everything back that is intact.
+- Both hold checksums; `verify` says what is damaged and `restore` brings everything back that is intact, with what you have put into the folder of an archive since.
 
 ```sh
 pounce call project_package '{"op":"archive","path":"archive","media":"originals","handles":"1s"}' -p film.pounce

@@ -1680,6 +1680,9 @@ pub fn object_verb(s: &mut Session, ui: &mut Ui, id: &str, v: &[Obj]) -> bool {
         ui.set_hint(&hint);
         return true;
     }
+    if matches!(id, "object.remove" | "object.removeClose") && v.len() == 1 && crate::photo_albums::keeps(s, ui, &v[0]) {
+        return true;
+    }
     let a: Vec<String> = v.iter().map(|o| s.addr(o)).collect();
     let name = if v.len() == 1 { crate::favourites::name(s, &v[0]) } else { format!("{} {}", v.len(), kind.name()) };
     let label = format!("{} · {name}", ui.cmds.label(id));

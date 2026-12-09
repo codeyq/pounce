@@ -253,7 +253,7 @@ fn keys_and_menus_mean_the_photo() {
     let cell = r.h.tree().nodes.iter().find(|x| x.path.contains("shots/") && x.addr == format!("clip:{}", r.c[0])).unwrap().path.clone();
     let has = |r: &Rig, t: &str| r.h.tree().nodes.iter().any(|n| n.label == t);
     r.run(&format!("rclick {cell}"));
-    assert!(has(&r, "Disable") && !has(&r, "Reject"), "{}", r.h.dump());
+    assert!(has(&r, "Reject") && !has(&r, "Disable"), "{}", r.h.dump());
     r.run("key escape");
     r.run("click inspector/parts/part.whole");
     r.run("key d");

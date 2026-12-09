@@ -369,6 +369,20 @@ fn lens_corrections_are_made() {
     assert!(if choice { (off.0 / off.1 - 1.0).abs() < 0.03 } else { off == on }, "{choice}: {off:?}");
     assert_eq!(probe(&chart("plain.dng")).unwrap().meta["raw.lens"], "no");
 }
+/// A camera that counts fewer bytes of sensor data than it stores (DJI's Mavic 3 leaves out the ends of its rows): the photo has its last rows too.
+#[test]
+fn rows_that_a_file_does_not_count_are_there() {
+    home();
+    let p = dir().join("miscounted.dng");
+    dng::write_with(&p, W, H, "2026:09:03 06:45:12", |_, _| [0.2; 3], vec![(279, 4, 1, (W * H * 2 / 100 * 95).to_le_bytes().to_vec())]);
+    let i = developed(&p, FLAT);
+    let s = pn_color::space(&i.color_space);
+    let at = |y: u32| (i.w / 4..i.w * 3 / 4).map(|x| s.tf.decode(i.px[(y * i.w + x) as usize][1] as f64)).sum::<f64>() / (i.w / 2) as f64;
+    let (middle, last) = (at(i.h / 2), [2, 6, 12].map(|k| at(i.h - k)));
+    println!("{middle:.3} {last:.3?}");
+    assert!(middle > 0.1 && last.iter().all(|v| (v / middle - 1.0).abs() < 0.05), "{middle} {last:?}");
+    assert_eq!((i.w, i.h), (probe(&p).unwrap().video[0].width, probe(&p).unwrap().video[0].height));
+}
 /// What is brighter than the sensor holds: rebuilt from the colours that are not clipped, or left clipped.
 #[test]
 fn highlights_are_rebuilt_or_left() {

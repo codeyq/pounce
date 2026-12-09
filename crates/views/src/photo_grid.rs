@@ -45,6 +45,7 @@ pub const STRINGS: &[Entry] = &[
     ("grid.size", "Photo size", "照片大小"),
     ("grid.all", "In all albums", "在所有相册中查找"),
     ("grid.rate", "Rating", "评分"),
+    ("grid.unfilter", "Remove this filter", "移除此筛选"),
     ("grid.colour", "Label colour", "标签颜色"),
 ];
 /// Label colours of the number keys 6 to 9.
@@ -232,7 +233,7 @@ pub enum Press {
 }
 /// A photo in its cell, without what lies beside it in the frame of its album.
 #[allow(clippy::too_many_arguments)]
-pub fn cell(ui: &mut Ui, s: &Session, q: &Sequence, x: &Shot, p: &Photo, r: Rect, pic: Option<(Tex, bool)>, gone: bool, lit: bool, changes: bool) -> Option<Press> {
+pub fn cell(ui: &mut Ui, s: &Session, x: &Shot, p: &Photo, r: Rect, pic: Option<(Tex, [f32; 4])>, gone: bool, lit: bool, changes: bool) -> Option<Press> {
     let t = ui.theme;
     let c = &x.clip;
     let photo = ui.draw.snap_rect(rect(r.x, r.y, r.w, r.h - LINE));
@@ -241,8 +242,12 @@ pub fn cell(ui: &mut Ui, s: &Session, q: &Sequence, x: &Shot, p: &Photo, r: Rect
             ui.draw.rect(photo, t.bg_lane);
             ui.draw.icon(photo, "offline", 16.0, t.err)
         }
-        Some((tex, whole)) => {
-            let [x, y, w, h] = if whole { [0.0, 0.0, 1.0, 1.0] } else { pn_commands::tools::photo_part(q, c, &p.media) };
+        Some((tex, part)) => {
+            // (one that has another shape by now fills its cell)
+            let [x, y, w, h] = part;
+            let (shape, cell) = (w * tex.width() as f32 / (h * tex.height() as f32).max(1.0), photo.w / photo.h.max(1.0));
+            let (kw, kh) = if (shape / cell - 1.0).abs() > 0.03 { ((cell / shape).min(1.0), (shape / cell).min(1.0)) } else { (1.0, 1.0) };
+            let (x, y, w, h) = (x + w * (1.0 - kw) * 0.5, y + h * (1.0 - kh) * 0.5, w * kw, h * kh);
             let dim = !c.enabled;
             ui.draw.image(photo, &tex, &ImageOpts { uv: [x, y, x + w, y + h], opaque: true, grey: dim, tint: strength(if dim { 0.45 } else { 1.0 }), ..Default::default() })
         }
@@ -369,6 +374,7 @@ pub fn label_id(l: Colour) -> &'static str {
 }
 /// The panel below the photo: the photos of the album in one row, what is looked for, and what is done with all of them.
 pub fn strip(shots: &mut Shots, ui: &mut Ui, s: &mut Session, q: &SequenceRef, area: Rect) {
+    goes_on(ui, s, q);
     let (n, total) = shots.count(ui, s, q);
     let grid = shown(s) || crate::photo_card::on(ui, s);
     if on(ui) != grid {
@@ -377,7 +383,8 @@ pub fn strip(shots: &mut Shots, ui: &mut Ui, s: &mut Session, q: &SequenceRef, a
     }
     let v = view(ui).clone();
     let on = !v.ask.text.trim().is_empty() || v.ask.order.len() > 5 || v.ask.reverse || v.all;
-    let (chosen, text) = (RefCell::<Option<String>>::default(), RefCell::new(v.ask.text.clone()));
+    let asking = Asking::of(ui, &v.ask.text);
+    let (chosen, text) = (RefCell::<Option<String>>::default(), RefCell::new(asking.clone()));
     // (it goes through all photos: made while it is open)
     let (p, asked) = (s.f.p.clone(), v.clone());
     let offer = move || menu(&p, q, &asked);
@@ -390,9 +397,27 @@ pub fn strip(shots: &mut Shots, ui: &mut Ui, s: &mut Session, q: &SequenceRef, a
             *chosen.borrow_mut() = Some(c)
         }
         if area.w > 700.0 {
-            let a = ui.alloc(200.0, 22.0);
             let mut t = text.take();
-            SearchField::new("search").at(a).placeholder(tr("ui.search").text).show(ui, &mut t);
+            // what the menu asks for stands beside the search, in its words: a press takes it away
+            let (mut room, mut gone) = (area.w - 640.0, None);
+            for (i, part) in t.parts.iter().enumerate() {
+                let name = part_name(part).unwrap_or_else(|| part.clone());
+                let w = (ui.draw.text.width(&name, T11.weight(500)).ceil() + 38.0).min(200.0);
+                room -= w + 4.0;
+                if room < 0.0 {
+                    break;
+                }
+                let r = ui.alloc(w, 22.0);
+                if Button::new(Caption::keyed(&format!("filter.{part}"), &name)).icon("close").small().on(true).tip(tr("grid.unfilter").text).at(r.mid_strip(dim::CTL_S)).show(ui).clicked {
+                    gone = Some(i)
+                }
+            }
+            if let Some(i) = gone {
+                t.parts.remove(i);
+            }
+            let a = ui.alloc(200.0, 22.0);
+            let o = SearchField::new("search").at(a).placeholder(tr("ui.search").text).once().show(ui, &mut t.typed);
+            t.typing = ui.has_focus(o.id);
             text.replace(t);
         }
         let n = if n == total { total.to_string() } else { format!("{n}/{total}") };
@@ -405,15 +430,83 @@ pub fn strip(shots: &mut Shots, ui: &mut Ui, s: &mut Session, q: &SequenceRef, a
         photos(shots, ui, &mut s.borrow_mut(), q, n, total, r)
     });
     let s = s.into_inner();
-    let (c, t) = (chosen.into_inner(), text.into_inner());
-    if t != v.ask.text {
-        view(ui).ask.text = t;
+    let (c, mut t) = (chosen.into_inner(), text.into_inner());
+    if t.parts != asking.parts || t.typed != asking.typed {
+        t.whole = t.said();
+        view(ui).ask.text = t.whole.clone();
         ui.relayout()
     }
+    *ui.state::<Asking>(Id::new("photo.asking")) = t;
     if let Some(c) = c {
         let p = s.f.p.clone();
         choose(&p, q, view(ui), &c);
         ui.relayout()
+    }
+}
+/// What is looked for, as the header shows it: what the menu of the filter knows, and what else was typed.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Asking {
+    parts: Vec<String>,
+    typed: String,
+    /// Somebody types: what they write stays where it is until they are done.
+    typing: bool,
+    /// All of it, as it is looked for.
+    whole: String,
+}
+impl Asking {
+    fn of(ui: &mut Ui, text: &str) -> Asking {
+        let st = ui.state::<Asking>(Id::new("photo.asking"));
+        if st.whole == text && (st.typing || !terms(&st.typed).iter().any(|t| part_name(t).is_some())) {
+            return st.clone();
+        }
+        let (parts, rest): (Vec<String>, Vec<String>) = terms(text).into_iter().partition(|t| part_name(t).is_some());
+        // (what was typed keeps its spaces where nothing of it became a part)
+        let typed = if parts.is_empty() { text.to_string() } else { rest.join(" ") };
+        Asking { parts, typed, typing: false, whole: text.to_string() }
+    }
+    fn said(&self) -> String {
+        let parts = self.parts.join(" ");
+        if parts.is_empty() || self.typed.is_empty() { format!("{parts}{}", self.typed) } else { format!("{parts} {}", self.typed) }
+    }
+}
+/// The parts of what is looked for. What stands between quotation marks is one.
+fn terms(text: &str) -> Vec<String> {
+    let (mut out, mut quoted) = (vec![String::new()], false);
+    for c in text.chars() {
+        quoted ^= c == '"';
+        match out.last_mut() {
+            Some(w) if quoted || !c.is_whitespace() => w.push(c),
+            _ => out.push(String::new()),
+        }
+    }
+    out.retain(|w| !w.is_empty());
+    out
+}
+/// What a part of the search is about: two of one kind would leave nothing.
+fn about(term: &str) -> &str {
+    match term {
+        "rating:reject" | "-rating:reject" => "reject",
+        t => t.trim_start_matches('-').split_once(':').map_or(t, |x| x.0),
+    }
+}
+/// Parts of the search that are chosen by name.
+const PARTS: [(&str, &str); 6] = [("-rating:reject", "grid.kept"), ("rating:reject", "grid.rejected"), ("edited:yes", "grid.edited"), ("edited:no", "grid.unedited"), ("group:yes", "grid.in_set"), ("group:no", "grid.no_set")];
+fn stars(n: u32) -> String {
+    if n == 1 { tr("grid.star").to_string() } else { trf("grid.stars", &[("n", &n.to_string())]) }
+}
+/// What a part of the search is called where it can be chosen. None: somebody wrote it.
+fn part_name(term: &str) -> Option<String> {
+    if let Some((_, name)) = PARTS.iter().find(|p| p.0 == term) {
+        return Some(tr(name).to_string());
+    }
+    let (field, v) = term.split_once(':')?;
+    let is = v.trim_start_matches('=').trim_matches('"');
+    match field {
+        "rating" => v.strip_prefix(">=")?.parse().ok().filter(|n| (1..=5).contains(n)).map(stars),
+        "label" => LABELS.iter().find(|l| l.id == v).map(|l| pick(l.en, l.zh).to_string()),
+        "iso" => is.parse::<u32>().ok().map(|n| format!("ISO {n}")),
+        "cam" | "lens" if !is.is_empty() && (v.contains('"') || v.starts_with('=')) => Some(is.to_string()),
+        _ => None,
     }
 }
 fn photos(shots: &mut Shots, ui: &mut Ui, s: &mut Session, q: &SequenceRef, n: usize, total: usize, body: Rect) {
@@ -558,6 +651,47 @@ pub fn tag(s: &mut Session, ui: &mut Ui, v: &[ClipRef], values: serde_json::Valu
         ui.set_hint(&label)
     }
 }
+/// Which photos of an album are shown, where not all of them are.
+#[derive(Default)]
+struct Shown {
+    /// The album, what is searched for, and which state of the project it was.
+    of: (Num, String, u64),
+    ids: Vec<Num>,
+    /// The one that is looked at, where it is one of them.
+    here: Num,
+}
+/// The photo that is looked at left those that are shown: it was rejected, or has other stars now. The next one is looked at, at the end the one before.
+fn goes_on(ui: &mut Ui, s: &mut Session, q: &Sequence) {
+    let v = view(ui).clone();
+    let key = Id::new("photo.grid.shown");
+    if v.ask.text.trim().is_empty() || s.dragging() {
+        *ui.state::<Shown>(key) = Shown::default();
+        return;
+    }
+    let here = s.target_clip().map_or(0, |c| c.id);
+    let of = (q.id, format!("{} {}", v.all, v.ask.text), s.f.rev);
+    let st = ui.state::<Shown>(key);
+    if st.of == of {
+        st.here = if st.ids.contains(&here) { here } else { 0 };
+        return;
+    }
+    let was = std::mem::take(st);
+    let ids: Vec<Num> = list(&s.f.p, q, &v).0.into_iter().filter_map(|f| f.clip).map(|c| c.id).collect();
+    let left = was.here != 0 && was.here == here && (&was.of.0, &was.of.1) == (&of.0, &of.1) && !ids.contains(&here);
+    let there: HashSet<Num> = ids.iter().copied().collect();
+    let to = was.ids.iter().position(|c| *c == here).filter(|_| left).and_then(|i| {
+        was.ids[i + 1..].iter().chain(was.ids[..i].iter().rev()).find(|c| there.contains(c)).copied()
+    });
+    *ui.state::<Shown>(key) = Shown { of, here: to.unwrap_or(if there.contains(&here) { here } else { 0 }), ids };
+    if let Some(c) = to {
+        come_to(s, c);
+        // (the keys are the photo's)
+        if s.sub.iter().all(|o| o.kind() == Kind::Param) {
+            s.sub.clear()
+        }
+        ui.relayout()
+    }
+}
 /// The next photo of the order that is shown, or the first one of the next set. False: what is open is no album.
 pub fn go(s: &mut Session, ui: &mut Ui, dir: i32, sets: bool) -> bool {
     if crate::photo_card::go(ui, s, if sets { 10 * dir } else { dir }) {
@@ -572,8 +706,13 @@ pub fn go(s: &mut Session, ui: &mut Ui, dir: i32, sets: bool) -> bool {
     let here = s.target_clip().or_else(|| s.clip_under_playhead());
     let at = here.as_ref().and_then(|h| all.iter().position(|c| c.id == h.id).or_else(|| all.iter().position(|c| c.group != 0 && c.group == h.group)));
     let Some(at) = at else {
-        if let Some(c) = all.first() {
-            come_to(s, c.id)
+        // (it is none of those that are shown: from where it lies among all of them)
+        let every: Vec<Num> = list(&s.f.p, &q, &View { ask: Ask { text: String::new(), ..v.ask.clone() }, ..v.clone() }).0.into_iter().filter_map(|f| f.clip).map(|c| c.id).collect();
+        let i = here.as_ref().and_then(|h| every.iter().position(|c| *c == h.id));
+        let mut near: Vec<Num> = i.map_or(vec![], |i| if dir > 0 { every[i + 1..].to_vec() } else { every[..i].iter().rev().copied().collect() });
+        near.retain(|c| all.iter().any(|x| x.id == *c));
+        if let Some(c) = near.first().copied().or(if dir > 0 { all.last() } else { all.first() }.map(|c| c.id)) {
+            come_to(s, c)
         }
         return true;
     };
@@ -603,12 +742,12 @@ pub fn go(s: &mut Session, ui: &mut Ui, dir: i32, sets: bool) -> bool {
 }
 /// What the menu of the filter offers, as parts of the search.
 pub fn menu(p: &Project, q: &Sequence, v: &View) -> Menu {
-    let has = |t: &str| v.ask.text.split_whitespace().any(|w| w == t);
-    let mut stars = Menu::new();
+    let now = terms(&v.ask.text);
+    let has = |t: &str| now.iter().any(|w| w == t);
+    let mut rates = Menu::new();
     for n in (1..=5).rev() {
         let t = format!("rating:>={n}");
-        let name = if n == 1 { tr("grid.star").to_string() } else { trf("grid.stars", &[("n", &n.to_string())]) };
-        stars = stars.item(&t, &name).checked(has(&t))
+        rates = rates.item(&t, stars(n)).checked(has(&t))
     }
     let mut labels = Menu::new();
     let photos = || q.video.iter().flat_map(|t| &t.clips).filter_map(|c| p.media.get(&c.media));
@@ -621,15 +760,15 @@ pub fn menu(p: &Project, q: &Sequence, v: &View) -> Menu {
         let all: std::collections::BTreeSet<String> = photos().map(|m| says(m)).filter(|x| !x.is_empty()).collect();
         all.into_iter().take(40).fold(Menu::new(), |m, x| {
             let t = format!("{field}:={}", pn_engine::query::quoted(&x));
-            let on = v.ask.text.contains(&t);
+            let on = has(&t);
             m.item(&t, &x).checked(on)
         })
     };
-    let mut m = Menu::new().sub(tr("grid.rate").text, stars);
+    let mut m = Menu::new().sub(tr("grid.rate").text, rates);
     if !used.is_empty() {
         m = m.sub(tr("grid.colour").text, labels)
     }
-    for (t, name) in [("-rating:reject", "grid.kept"), ("rating:reject", "grid.rejected"), ("edited:yes", "grid.edited"), ("edited:no", "grid.unedited"), ("group:yes", "grid.in_set"), ("group:no", "grid.no_set")] {
+    for (t, name) in PARTS {
         m = m.item(t, tr(name).text).checked(has(t))
     }
     m = m.sub(tr("info.model").text, of("cam", &|m| m.info.camera().to_string())).sub(tr("info.lens").text, of("lens", &|m| m.info.meta.get("lens").cloned().unwrap_or_default()));
@@ -656,14 +795,13 @@ pub fn choose(p: &Project, q: &Sequence, v: &mut View, c: &str) {
     } else if c == "unfold" {
         v.folded.clear()
     } else {
-        let on = v.ask.text.contains(c) && (c.contains(' ') || v.ask.text.split_whitespace().any(|w| w == c));
-        let field = |w: &str| w.trim_start_matches('-').split_once(':').map(|x| x.0.to_string());
-        let mine = field(c);
-        let mut words: Vec<String> = if c.contains(' ') || v.ask.text.contains('"') { vec![v.ask.text.replace(c, "").trim().to_string()] } else { v.ask.text.split_whitespace().filter(|w| field(w) != mine).map(str::to_string).collect() };
+        let mut words = terms(&v.ask.text);
+        let on = words.iter().any(|w| w == c);
+        words.retain(|w| about(w) != about(c));
         if !on {
             words.push(c.into())
         }
-        v.ask.text = words.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+        v.ask.text = words.join(" ")
     }
 }
 #[cfg(test)]
@@ -700,6 +838,16 @@ mod tests {
             choose(&p, &q, &mut v, c);
             assert_eq!(v.ask.text, want, "{c}");
         }
+        // stars and what was rejected are two things; two cameras are one, also where their names have spaces
+        for (c, want) in [("rating:>=3", "rating:>=3"), ("-rating:reject", "rating:>=3 -rating:reject"), ("rating:reject", "rating:>=3 rating:reject"), ("cam:=\"NIKON Z f\"", "rating:>=3 rating:reject cam:=\"NIKON Z f\""), ("cam:=\"ILCE 7\"", "rating:>=3 rating:reject cam:=\"ILCE 7\""), ("rating:reject", "rating:>=3 cam:=\"ILCE 7\""), ("cam:=\"ILCE 7\"", "rating:>=3")] {
+            choose(&p, &q, &mut v, c);
+            assert_eq!(v.ask.text, want, "{c}");
+        }
+        // every choice has its name; what is typed has none
+        for c in PARTS.iter().map(|p| p.0).chain(["rating:>=1", "rating:>=4", "label:blue", "iso:400", "cam:=\"NIKON Z f\""]) {
+            assert!(part_name(c).is_some_and(|n| !n.is_empty() && !n.contains(':')), "{c}");
+        }
+        assert!(["dune", "rating:3", "date:2026-05", "label:none of these", "cam:z"].iter().all(|c| part_name(c).is_none()));
         choose(&p, &q, &mut v, "order.rating");
         assert_eq!(v.ask.order, "rating");
         assert!(cull::ORDERS.iter().all(|k| order_name(k).ends_with(k)));

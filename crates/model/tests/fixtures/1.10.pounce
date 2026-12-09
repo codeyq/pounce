@@ -1,0 +1,5185 @@
+{
+  "format": "pounce",
+  "version": 1,
+  "minor": 10,
+  "uuid": "0123456789abcdef",
+  "name": "Untitled",
+  "next_id": 7000097,
+  "origins": [
+    "0 8882c66733f49940",
+    "7000097"
+  ],
+  "default_rate": "24",
+  "default_w": 3840,
+  "default_h": 2160,
+  "default_chosen": true,
+  "default_sample_rate": 96000,
+  "default_scaling": 2,
+  "default_pixels": {
+    "columns": 2880,
+    "num": 4,
+    "den": 3
+  },
+  "notes": "n",
+  "color": {
+    "working": "davinci-intermediate",
+    "output": "rec709-g24",
+    "peak_nits": 100.0,
+    "paper_white": 203.0,
+    "drt": "pounce2",
+    "contrast": 1.2000000476837158,
+    "defaults": {
+      "mode": "managed"
+    },
+    "gamut_limit": "p3",
+    "white": "d60",
+    "gamut_compress": true,
+    "sdr_to_hdr": "expand",
+    "hdr_to_sdr": "bt2408",
+    "ocio": "/m/config.ocio",
+    "ocio_display": "sRGB",
+    "ocio_view": "Film",
+    "ocio_looks": "Warm",
+    "viewer_lut": "/l/a.cube",
+    "feed_lut": "/l/b.cube",
+    "scopes_lut": "/l/c.cube",
+    "broadcast_safe": "preferred",
+    "broadcast_show": true
+  },
+  "camera_rules": [
+    {
+      "match": "nlog",
+      "pipeline": {
+        "mode": "lut",
+        "lut": "/l/a.cube",
+        "lut_input": "slog3",
+        "lut_output": "srgb",
+        "lut_mix": 0.5,
+        "look": "/l/b.cube",
+        "look_mix": 0.25,
+        "hdr": 0.5
+      }
+    }
+  ],
+  "media": {
+    "7000000": {
+      "id": 7000000,
+      "name": "clip1.mov",
+      "path": "/m/clip1.mov",
+      "info": {
+        "container": "",
+        "duration": 29400000000,
+        "file_size": 0,
+        "mtime_ns": 0,
+        "fingerprint": 0,
+        "video": [
+          {
+            "track": 0,
+            "codec": "h264",
+            "profile": "",
+            "fourcc": "",
+            "width": 1920,
+            "height": 1080,
+            "coded_w": 0,
+            "coded_h": 0,
+            "par": 0.0,
+            "rotation": 0,
+            "mirrored": false,
+            "rate": "24",
+            "vfr": false,
+            "frames": 1000,
+            "duration": 29400000000,
+            "bit_depth": 0,
+            "chroma": 0,
+            "alpha": false,
+            "interlaced": false,
+            "top_field_first": false,
+            "intra_only": false,
+            "raw": false,
+            "bitrate": 0.0,
+            "tags": {
+              "primaries": 2,
+              "transfer": 2,
+              "matrix": 2,
+              "full_range": false,
+              "log_transfer": "x",
+              "max_cll": 1000.0,
+              "max_fall": 400.0,
+              "master_max": 1000.0,
+              "master_min": 0.004999999888241291
+            },
+            "spatial": true,
+            "stereo": {
+              "baseline": 19240,
+              "field_of_view": 63400,
+              "disparity": 250,
+              "hero": 2
+            },
+            "projection": "equirect"
+          }
+        ],
+        "audio": [
+          {
+            "track": 1,
+            "codec": "aac",
+            "sample_rate": 48000,
+            "channels": 1,
+            "bit_depth": 0,
+            "duration": 29400000000,
+            "start": 0,
+            "language": "",
+            "layout": ""
+          }
+        ],
+        "start_tc": 86400,
+        "drop_frame": false,
+        "tc_rate": "24",
+        "reel": "",
+        "tracks": [
+          {
+            "track": 3,
+            "role": "depth",
+            "codec": "hevc"
+          }
+        ],
+        "meta": {},
+        "color_space": "",
+        "color_reason": "",
+        "color_confidence": 0.0,
+        "range_hint": 0,
+        "members": "00000000000000000000000000000007ffffffffffffffff"
+      },
+      "bin": 7000043,
+      "flags": [
+        "green",
+        "pink"
+      ],
+      "rating": 3,
+      "keywords": [
+        "k"
+      ],
+      "mark_in": 29400000,
+      "mark_out": 264600000,
+      "sound_in": 58800000,
+      "sound_out": 235200000,
+      "color_space_override": "slog3",
+      "range_override": true,
+      "exposure": 0.5,
+      "pipeline": {
+        "mode": "lut",
+        "lut": "/l/a.cube",
+        "lut_input": "slog3",
+        "lut_output": "srgb",
+        "lut_mix": 0.5,
+        "look": "/l/b.cube",
+        "look_mix": 0.25,
+        "hdr": 0.5
+      },
+      "channel_mode": 2,
+      "channel_order": [
+        2,
+        1
+      ],
+      "synced": [
+        {
+          "media": 7000000,
+          "at": 88200000,
+          "speed": 1.0001,
+          "replace": false,
+          "method": "waveform",
+          "confidence": 0.8999999761581421
+        }
+      ],
+      "proxy_path": "/p.mov",
+      "decode": {
+        "numbered": "run",
+        "rate": "24",
+        "alpha": "straight",
+        "par": 13333,
+        "long_side": 4000,
+        "part": 2,
+        "turn": 90,
+        "start_tc": 90000,
+        "raw": {
+          "space": "slog3",
+          "gamut": "ap1",
+          "exposure": 50,
+          "iso": 800,
+          "kelvin": 5600,
+          "tint": -5,
+          "clip_highlights": true,
+          "noise": 20,
+          "sharpness": 30,
+          "lens": false,
+          "reduce": 2,
+          "demosaic": "fine"
+        },
+        "conform": "24",
+        "deinterlace": "blend",
+        "field_order": "top",
+        "pulldown": 3,
+        "around": "flat",
+        "field": "fuma"
+      },
+      "order": 1.5,
+      "transcripts": [
+        {
+          "stream": 1,
+          "language": "en",
+          "source": "apple",
+          "fingerprint": 7,
+          "speakers": [
+            {
+              "n": 1,
+              "name": "Anna",
+              "label": "teal"
+            }
+          ],
+          "words": [
+            [
+              0,
+              264600000,
+              "Hello,"
+            ],
+            [
+              264600000,
+              588000000,
+              "world.",
+              0.5,
+              1,
+              true
+            ]
+          ]
+        },
+        {
+          "language": "ja",
+          "words": []
+        }
+      ],
+      "measured": [
+        {
+          "stream": 1,
+          "fingerprint": 7,
+          "levels": "AAn/",
+          "beats": [
+            [
+              29400000,
+              0
+            ],
+            [
+              264600000,
+              1
+            ]
+          ]
+        }
+      ],
+      "seen": [
+        {
+          "kind": "text",
+          "source": "apple",
+          "fingerprint": 7,
+          "sights": [
+            [
+              0,
+              264600000,
+              "EXIT 出口",
+              0.75,
+              "5000 2500 1250 625"
+            ],
+            [
+              88200000,
+              352800000,
+              "EXIT 出口",
+              0.75,
+              "5000 2500 1250 625, 147000000 2500 2500 1250 625"
+            ]
+          ]
+        },
+        {
+          "kind": "things",
+          "sights": []
+        }
+      ],
+      "fields": {
+        "scene": "12"
+      },
+      "good": true,
+      "limit": [
+        0,
+        58800000000
+      ],
+      "original": {
+        "id": 7000060,
+        "link": 7000059,
+        "kind": "media",
+        "media": 7000000,
+        "stream": 1,
+        "conform_lock": true,
+        "input": {
+          "space": "nlog",
+          "full": true,
+          "alpha": "straight",
+          "raw": {
+            "exposure": -100,
+            "noise": 5
+          },
+          "over": {
+            "text:Title": "Hello"
+          }
+        },
+        "burn": {
+          "watermark": "x"
+        },
+        "angle": 2,
+        "angle_grade": "replace",
+        "grade_off": true,
+        "takes": [
+          {
+            "kind": "media",
+            "media": 7000000,
+            "sequence": 7000005,
+            "stream": 1,
+            "angle": 1,
+            "name": "b",
+            "src_in": 147000000,
+            "dur": 1470000000,
+            "key_origin": 29400000,
+            "speed": 2.0,
+            "reverse": true,
+            "freeze": true,
+            "rating": 4,
+            "note": "n"
+          },
+          {
+            "kind": "media",
+            "media": 7000000,
+            "name": "clip1.mov",
+            "dur": 2940000000
+          }
+        ],
+        "take": 1,
+        "name": "clip1.mov",
+        "enabled": false,
+        "off_with": 7000060,
+        "label": "teal",
+        "flags": [
+          "pink",
+          "teal"
+        ],
+        "note": "note",
+        "by_ai": {
+          "an agent": [
+            "cut"
+          ]
+        },
+        "role": "dialogue",
+        "start": 0,
+        "dur": 2940000000,
+        "freeze": true,
+        "preserve_pitch": false,
+        "retime": "blend",
+        "key_origin": 29400000,
+        "fx": [
+          {
+            "id": 7000068,
+            "type": "glow",
+            "enabled": false
+          }
+        ],
+        "grade": {
+          "nodes": [
+            {
+              "id": 7000065,
+              "type": "corrector",
+              "pos": [
+                0.0,
+                0.0
+              ],
+              "inputs": [
+                0
+              ]
+            },
+            {
+              "id": 7000066,
+              "type": "fx",
+              "label": "l",
+              "color": "pink",
+              "enabled": false,
+              "pos": [
+                0.0,
+                0.0
+              ],
+              "inputs": [
+                7000065
+              ],
+              "key_in": 7000065,
+              "curves": {
+                "y": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "r": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "g": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "b": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "hue_hue": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "hue_sat": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "hue_lum": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "lum_sat": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "sat_sat": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "sat_lum": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ]
+              },
+              "windows": [
+                {
+                  "id": 7000067,
+                  "type": "matte",
+                  "name": "w",
+                  "disabled": true,
+                  "invert": true,
+                  "op": "subtract",
+                  "points": [
+                    [
+                      0.10000000149011612,
+                      0.20000000298023224
+                    ]
+                  ],
+                  "outline": {
+                    "of": "each_person",
+                    "at": [
+                      0.5,
+                      0.5
+                    ],
+                    "frame": 3,
+                    "first": 1,
+                    "last": 50,
+                    "size": 512,
+                    "quad": [
+                      [
+                        0.10000000149011612,
+                        0.10000000149011612
+                      ],
+                      [
+                        0.8999999761581421,
+                        0.10000000149011612
+                      ],
+                      [
+                        0.8999999761581421,
+                        0.8999999761581421
+                      ],
+                      [
+                        0.10000000149011612,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "who": [
+                      [
+                        1,
+                        [
+                          0.5,
+                          0.5
+                        ]
+                      ]
+                    ]
+                  },
+                  "paint": [
+                    {
+                      "radius": 0.019999999552965164,
+                      "soft": 0.5,
+                      "frame": 0,
+                      "first": 0,
+                      "last": 0,
+                      "points": [
+                        [
+                          0.5,
+                          0.5
+                        ]
+                      ],
+                      "press": [
+                        0.5
+                      ],
+                      "kept": "1"
+                    }
+                  ],
+                  "on_picture": 2.5,
+                  "pressed": [
+                    {
+                      "mark": "3794bd7b1bfd3043",
+                      "press": [
+                        0.5
+                      ],
+                      "kept": "1"
+                    }
+                  ]
+                }
+              ],
+              "lut": "/l/c.cube",
+              "lut_mix": 0.5,
+              "fx": "glow",
+              "strokes": [
+                {
+                  "sub": true,
+                  "colors": [
+                    [
+                      0.10000000149011612,
+                      0.20000000298023224,
+                      0.30000001192092896
+                    ]
+                  ]
+                }
+              ],
+              "warp": [
+                {
+                  "from": [
+                    0.10000000149011612,
+                    0.5
+                  ],
+                  "to": [
+                    0.20000000298023224,
+                    0.5
+                  ],
+                  "range": 0.25
+                }
+              ],
+              "shared": "n",
+              "shared_at": 7,
+              "locked": true
+            }
+          ],
+          "output": 7000066,
+          "pipeline": {
+            "mode": "lut",
+            "lut": "/l/a.cube",
+            "lut_input": "slog3",
+            "lut_output": "srgb",
+            "lut_mix": 0.5,
+            "look": "/l/b.cube",
+            "look_mix": 0.25,
+            "hdr": 0.5
+          },
+          "hdr": 0.5
+        },
+        "versions": [
+          {
+            "nodes": [
+              {
+                "id": 7000071,
+                "type": "corrector",
+                "pos": [
+                  0.0,
+                  0.0
+                ],
+                "inputs": [
+                  0
+                ]
+              }
+            ],
+            "output": 7000071
+          }
+        ],
+        "shared": "Day",
+        "by_frame": true,
+        "stabilization": {
+          "first": 1,
+          "last": 90,
+          "measured": "perspective",
+          "readout": {
+            "ms": 9.5
+          },
+          "focal": 24.5,
+          "sync": -3.25,
+          "model": "translation",
+          "smooth": 0.5,
+          "lock": true,
+          "max_zoom": 1.3,
+          "adaptive": true,
+          "rolling_shutter": false
+        },
+        "channel_mode": 1,
+        "channel_order": [
+          2,
+          0
+        ],
+        "fade_in": 58800000,
+        "fade_out": 88200000,
+        "fade_in_part": {
+          "before": 29400000,
+          "after": 117600000
+        },
+        "fade_out_part": {
+          "before": 147000000,
+          "after": 58800000
+        },
+        "life": {
+          "before": 176400000,
+          "after": 205800000
+        },
+        "tail": {
+          "type": "cross_dissolve",
+          "dur": 117600000,
+          "align": 1.0,
+          "off": true
+        },
+        "markers": [
+          {
+            "id": 7000062,
+            "t": 88200000,
+            "name": "in the clip",
+            "color": "none"
+          }
+        ],
+        "data": {
+          "path": "/t/people.csv",
+          "key": "id",
+          "row": "k1",
+          "encoding": "gb18030",
+          "index": 2,
+          "count": 3,
+          "over": 7000060,
+          "fields": {
+            "text": "{Name}"
+          }
+        },
+        "hdrs": {
+          "grade": {
+            "name": "",
+            "hdr": 0.5
+          },
+          "versions": [
+            {
+              "name": ""
+            }
+          ]
+        }
+      },
+      "original_in": 88200000,
+      "photo": {
+        "id": 7000060,
+        "link": 7000059,
+        "kind": "media",
+        "media": 7000000,
+        "stream": 1,
+        "conform_lock": true,
+        "input": {
+          "space": "nlog",
+          "full": true,
+          "alpha": "straight",
+          "raw": {
+            "exposure": -100,
+            "noise": 5
+          },
+          "over": {
+            "text:Title": "Hello"
+          }
+        },
+        "burn": {
+          "watermark": "x"
+        },
+        "angle": 2,
+        "angle_grade": "replace",
+        "grade_off": true,
+        "takes": [
+          {
+            "kind": "media",
+            "media": 7000000,
+            "sequence": 7000005,
+            "stream": 1,
+            "angle": 1,
+            "name": "b",
+            "src_in": 147000000,
+            "dur": 1470000000,
+            "key_origin": 29400000,
+            "speed": 2.0,
+            "reverse": true,
+            "freeze": true,
+            "rating": 4,
+            "note": "n"
+          },
+          {
+            "kind": "media",
+            "media": 7000000,
+            "name": "clip1.mov",
+            "dur": 2940000000
+          }
+        ],
+        "take": 1,
+        "name": "clip1.mov",
+        "enabled": false,
+        "off_with": 7000060,
+        "label": "teal",
+        "flags": [
+          "pink",
+          "teal"
+        ],
+        "note": "note",
+        "by_ai": {
+          "an agent": [
+            "cut"
+          ]
+        },
+        "role": "dialogue",
+        "start": 0,
+        "dur": 2940000000,
+        "freeze": true,
+        "preserve_pitch": false,
+        "retime": "blend",
+        "key_origin": 29400000,
+        "fx": [
+          {
+            "id": 7000068,
+            "type": "glow",
+            "enabled": false
+          }
+        ],
+        "grade": {
+          "nodes": [
+            {
+              "id": 7000065,
+              "type": "corrector",
+              "pos": [
+                0.0,
+                0.0
+              ],
+              "inputs": [
+                0
+              ]
+            },
+            {
+              "id": 7000066,
+              "type": "fx",
+              "label": "l",
+              "color": "pink",
+              "enabled": false,
+              "pos": [
+                0.0,
+                0.0
+              ],
+              "inputs": [
+                7000065
+              ],
+              "key_in": 7000065,
+              "curves": {
+                "y": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "r": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "g": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "b": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "hue_hue": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "hue_sat": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "hue_lum": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "lum_sat": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "sat_sat": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ],
+                "sat_lum": [
+                  [
+                    0.0,
+                    0.10000000149011612
+                  ],
+                  [
+                    1.0,
+                    0.8999999761581421
+                  ]
+                ]
+              },
+              "windows": [
+                {
+                  "id": 7000067,
+                  "type": "matte",
+                  "name": "w",
+                  "disabled": true,
+                  "invert": true,
+                  "op": "subtract",
+                  "points": [
+                    [
+                      0.10000000149011612,
+                      0.20000000298023224
+                    ]
+                  ],
+                  "outline": {
+                    "of": "each_person",
+                    "at": [
+                      0.5,
+                      0.5
+                    ],
+                    "frame": 3,
+                    "first": 1,
+                    "last": 50,
+                    "size": 512,
+                    "quad": [
+                      [
+                        0.10000000149011612,
+                        0.10000000149011612
+                      ],
+                      [
+                        0.8999999761581421,
+                        0.10000000149011612
+                      ],
+                      [
+                        0.8999999761581421,
+                        0.8999999761581421
+                      ],
+                      [
+                        0.10000000149011612,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "who": [
+                      [
+                        1,
+                        [
+                          0.5,
+                          0.5
+                        ]
+                      ]
+                    ]
+                  },
+                  "paint": [
+                    {
+                      "radius": 0.019999999552965164,
+                      "soft": 0.5,
+                      "frame": 0,
+                      "first": 0,
+                      "last": 0,
+                      "points": [
+                        [
+                          0.5,
+                          0.5
+                        ]
+                      ],
+                      "press": [
+                        0.5
+                      ],
+                      "kept": "1"
+                    }
+                  ],
+                  "on_picture": 2.5,
+                  "pressed": [
+                    {
+                      "mark": "3794bd7b1bfd3043",
+                      "press": [
+                        0.5
+                      ],
+                      "kept": "1"
+                    }
+                  ]
+                }
+              ],
+              "lut": "/l/c.cube",
+              "lut_mix": 0.5,
+              "fx": "glow",
+              "strokes": [
+                {
+                  "sub": true,
+                  "colors": [
+                    [
+                      0.10000000149011612,
+                      0.20000000298023224,
+                      0.30000001192092896
+                    ]
+                  ]
+                }
+              ],
+              "warp": [
+                {
+                  "from": [
+                    0.10000000149011612,
+                    0.5
+                  ],
+                  "to": [
+                    0.20000000298023224,
+                    0.5
+                  ],
+                  "range": 0.25
+                }
+              ],
+              "shared": "n",
+              "shared_at": 7,
+              "locked": true
+            }
+          ],
+          "output": 7000066,
+          "pipeline": {
+            "mode": "lut",
+            "lut": "/l/a.cube",
+            "lut_input": "slog3",
+            "lut_output": "srgb",
+            "lut_mix": 0.5,
+            "look": "/l/b.cube",
+            "look_mix": 0.25,
+            "hdr": 0.5
+          },
+          "hdr": 0.5
+        },
+        "versions": [
+          {
+            "nodes": [
+              {
+                "id": 7000071,
+                "type": "corrector",
+                "pos": [
+                  0.0,
+                  0.0
+                ],
+                "inputs": [
+                  0
+                ]
+              }
+            ],
+            "output": 7000071
+          }
+        ],
+        "shared": "Day",
+        "by_frame": true,
+        "stabilization": {
+          "first": 1,
+          "last": 90,
+          "measured": "perspective",
+          "readout": {
+            "ms": 9.5
+          },
+          "focal": 24.5,
+          "sync": -3.25,
+          "model": "translation",
+          "smooth": 0.5,
+          "lock": true,
+          "max_zoom": 1.3,
+          "adaptive": true,
+          "rolling_shutter": false
+        },
+        "channel_mode": 1,
+        "channel_order": [
+          2,
+          0
+        ],
+        "fade_in": 58800000,
+        "fade_out": 88200000,
+        "fade_in_part": {
+          "before": 29400000,
+          "after": 117600000
+        },
+        "fade_out_part": {
+          "before": 147000000,
+          "after": 58800000
+        },
+        "life": {
+          "before": 176400000,
+          "after": 205800000
+        },
+        "tail": {
+          "type": "cross_dissolve",
+          "dur": 117600000,
+          "align": 1.0,
+          "off": true
+        },
+        "markers": [
+          {
+            "id": 7000062,
+            "t": 88200000,
+            "name": "in the clip",
+            "color": "none"
+          }
+        ],
+        "data": {
+          "path": "/t/people.csv",
+          "key": "id",
+          "row": "k1",
+          "encoding": "gb18030",
+          "index": 2,
+          "count": 3,
+          "over": 7000060,
+          "fields": {
+            "text": "{Name}"
+          }
+        },
+        "hdrs": {
+          "grade": {
+            "name": "",
+            "hdr": 0.5
+          },
+          "versions": [
+            {
+              "name": ""
+            }
+          ]
+        }
+      },
+      "grades": [
+        {
+          "name": "Day",
+          "nodes": [
+            {
+              "id": 1,
+              "type": "corrector",
+              "pos": [
+                0.0,
+                0.0
+              ],
+              "inputs": [
+                0
+              ]
+            }
+          ],
+          "output": 1
+        }
+      ],
+      "default_grade": "Day",
+      "mattes": [
+        {
+          "media": 7000000,
+          "channel": "red",
+          "offset": -3
+        }
+      ],
+      "grew": {
+        "was": 1,
+        "wait": 2
+      },
+      "growing": true,
+      "right_eye": {
+        "media": 7000000,
+        "offset": 3
+      },
+      "fisheye": true,
+      "fisheye_fov": 1900,
+      "curve_out": true,
+      "hdr": 0.5
+    }
+  },
+  "sequences": {
+    "7000005": {
+      "id": 7000005,
+      "name": "T",
+      "rate": "24",
+      "width": 1920,
+      "height": 1080,
+      "sample_rate": 48000,
+      "video": [
+        {
+          "id": 7000001,
+          "kind": "video",
+          "name": "V1",
+          "fx": [
+            {
+              "id": 7000046,
+              "type": "gaussian_blur"
+            }
+          ],
+          "others": {
+            "Other Editor": {
+              "rating": 3,
+              "tags": [
+                "a",
+                null
+              ]
+            }
+          },
+          "by_ai": {
+            "an agent": [
+              "fx"
+            ]
+          },
+          "clips": [
+            {
+              "id": 7000007,
+              "link": 7000006,
+              "kind": "media",
+              "media": 7000000,
+              "name": "clip1.mov",
+              "start": 0,
+              "dur": 8820000000,
+              "speed": 0.3333333333333333,
+              "reverse": true,
+              "grade": {
+                "name": "Day",
+                "nodes": [
+                  {
+                    "id": 7000042,
+                    "type": "corrector",
+                    "pos": [
+                      0.0,
+                      0.0
+                    ],
+                    "inputs": [
+                      0
+                    ]
+                  },
+                  {
+                    "id": 7000095,
+                    "type": "compound",
+                    "pos": [
+                      0.0,
+                      110.0
+                    ],
+                    "inputs": [],
+                    "output": 7000096
+                  },
+                  {
+                    "id": 7000096,
+                    "type": "corrector",
+                    "pos": [
+                      0.0,
+                      0.0
+                    ],
+                    "inputs": [
+                      0
+                    ],
+                    "inside": 7000095
+                  }
+                ],
+                "output": 7000042,
+                "layers": [
+                  7000095
+                ]
+              },
+              "shared": "Day",
+              "group": 7000044,
+              "trims": [
+                {
+                  "target": "HDR",
+                  "params": {
+                    "exposure": 0.5
+                  }
+                }
+              ],
+              "keys_go": "edges",
+              "keys_from": {
+                "base": 1073741824,
+                "len": 8820000000,
+                "shared": true,
+                "go": "edges",
+                "keys": [
+                  [
+                    5,
+                    7,
+                    false
+                  ]
+                ]
+              },
+              "others": {
+                "Other Editor": {
+                  "rating": 3,
+                  "tags": [
+                    "a",
+                    null
+                  ]
+                }
+              }
+            },
+            {
+              "id": 7000026,
+              "link": 7000025,
+              "kind": "compound",
+              "sequence": 7000022,
+              "name": "nested",
+              "start": 8820000000,
+              "dur": 2940000000,
+              "src_in": 176400000,
+              "head": {
+                "type": "matte_wipe",
+                "dur": 352800000,
+                "align": 0.5,
+                "params": {
+                  "media": "media:7000000"
+                }
+              }
+            },
+            {
+              "id": 7000013,
+              "kind": "title",
+              "runs": [
+                {
+                  "from": 0,
+                  "to": 2,
+                  "font": "Songti SC",
+                  "weight": 900.0,
+                  "italic": true,
+                  "size": 1.5,
+                  "color": [
+                    1.0,
+                    0.5,
+                    0.0,
+                    1.0
+                  ],
+                  "stroke_color": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                  ],
+                  "highlight": [
+                    1.0,
+                    1.0,
+                    0.0,
+                    0.5
+                  ],
+                  "tracking": 40.0,
+                  "baseline": 0.20000000298023224,
+                  "features": "palt",
+                  "underline": true,
+                  "strike": false,
+                  "emphasis": true,
+                  "combine": true,
+                  "image": "/pictures/logo.png"
+                },
+                {
+                  "from": 0,
+                  "to": 2,
+                  "ruby": "xìngmíng"
+                },
+                {
+                  "from": 1,
+                  "to": 3,
+                  "font": "Arial",
+                  "weight": 700.0,
+                  "italic": true,
+                  "size": 1.5,
+                  "color": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    1.0
+                  ]
+                }
+              ],
+              "name": "Lower Third",
+              "start": 11760000000,
+              "dur": 3528000000,
+              "gen_params": {
+                "align": 0,
+                "anim_in": 2,
+                "anim_out": 1,
+                "line": 1,
+                "line_color": [
+                  1,
+                  0.62,
+                  0.2,
+                  1
+                ],
+                "position": [
+                  0.07,
+                  0.88
+                ],
+                "second_opacity": 90,
+                "second_weight": 500,
+                "shadow": 1,
+                "shadow_blur": 15,
+                "shadow_color": [
+                  0,
+                  0,
+                  0,
+                  0.72
+                ],
+                "shadow_offset": [
+                  0,
+                  2
+                ],
+                "shadow_strength": 1000,
+                "size": 58,
+                "text": "姓名\n职务",
+                "valign": 2
+              }
+            },
+            {
+              "id": 7000014,
+              "kind": "generator",
+              "name": "Grid",
+              "start": 15288000000,
+              "dur": 3528000000,
+              "generator": "grid"
+            },
+            {
+              "id": 7000015,
+              "kind": "adjustment",
+              "name": "Adjustment Clip",
+              "start": 18816000000,
+              "dur": 3528000000
+            },
+            {
+              "id": 7000040,
+              "link": 7000039,
+              "kind": "multicam",
+              "sequence": 7000028,
+              "name": "cam",
+              "start": 22344000000,
+              "dur": 29400000000
+            }
+          ]
+        },
+        {
+          "id": 7000002,
+          "kind": "video",
+          "name": "V2",
+          "position_lock": true,
+          "clips": [
+            {
+              "id": 7000012,
+              "kind": "media",
+              "media": 7000000,
+              "connected": {
+                "to": 7000007,
+                "at": 58800000
+              },
+              "name": "clip1.mov",
+              "start": 1176000000,
+              "dur": 2940000000,
+              "src_in": 14700000000
+            }
+          ]
+        }
+      ],
+      "audio": [
+        {
+          "id": 7000003,
+          "kind": "audio",
+          "name": "A1",
+          "clips": [
+            {
+              "id": 7000008,
+              "link": 7000006,
+              "kind": "media",
+              "media": 7000000,
+              "name": "clip1.mov",
+              "start": 0,
+              "dur": 8820000000,
+              "speed": 0.3333333333333333,
+              "reverse": true
+            },
+            {
+              "id": 7000027,
+              "link": 7000025,
+              "kind": "compound",
+              "sequence": 7000022,
+              "name": "nested",
+              "start": 8820000000,
+              "dur": 2940000000,
+              "src_in": 176400000
+            },
+            {
+              "id": 7000041,
+              "link": 7000039,
+              "kind": "multicam",
+              "sequence": 7000028,
+              "name": "cam",
+              "start": 22344000000,
+              "dur": 29400000000
+            }
+          ]
+        },
+        {
+          "id": 7000004,
+          "kind": "audio",
+          "name": "A2",
+          "clips": []
+        }
+      ],
+      "subs": [
+        {
+          "id": 7000020,
+          "kind": "subtitle",
+          "name": "",
+          "language": "zh-Hans",
+          "clips": [
+            {
+              "id": 7000021,
+              "kind": "title",
+              "name": "字幕",
+              "start": 294000000,
+              "dur": 1470000000,
+              "gen_params": {
+                "text": "字幕"
+              },
+              "words": [
+                {
+                  "t": 0,
+                  "dur": 235200000,
+                  "text": "字"
+                },
+                {
+                  "t": 235200000,
+                  "dur": 235200000,
+                  "text": "幕"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "markers": [
+        {
+          "id": 7000019,
+          "t": 294000000,
+          "dur": 147000000,
+          "name": "标记",
+          "color": "none",
+          "shapes": [
+            {
+              "kind": "arrow",
+              "points": [
+                [
+                  0.10000000149011612,
+                  0.20000000298023224
+                ],
+                [
+                  0.30000001192092896,
+                  0.4000000059604645
+                ]
+              ],
+              "color": "#0080ff",
+              "width": 9.0
+            }
+          ],
+          "chapter": {
+            "title": "One",
+            "thumb": 58800000
+          },
+          "cue": {
+            "character": "ANNA"
+          },
+          "comment": "c1"
+        }
+      ],
+      "comments": [
+        {
+          "uid": "c1",
+          "t": 294000000,
+          "dur": 58800000,
+          "author": "A",
+          "at": 5,
+          "text": "darker",
+          "resolved": true,
+          "resolved_by": "B",
+          "shapes": [
+            {
+              "kind": "arrow",
+              "points": [
+                [
+                  0.10000000149011612,
+                  0.10000000149011612
+                ],
+                [
+                  0.5,
+                  0.5
+                ]
+              ],
+              "color": "#ffffff",
+              "width": 3.0
+            }
+          ],
+          "replies": [
+            {
+              "uid": "r1",
+              "author": "B",
+              "at": 6,
+              "text": "done"
+            }
+          ]
+        }
+      ],
+      "fx": [
+        {
+          "id": 7000047,
+          "type": "gaussian_blur"
+        }
+      ],
+      "guides": [
+        {
+          "upright": true,
+          "at": 0.25,
+          "color": "green",
+          "locked": true
+        }
+      ],
+      "markers_stay": true,
+      "position_lock": true,
+      "target": "HDR",
+      "trims": [
+        {
+          "target": "HDR",
+          "params": {
+            "exposure": 0.5
+          },
+          "sizing": {
+            "rotation": 5
+          }
+        }
+      ],
+      "by_ai": {
+        "an agent": [
+          "grade"
+        ]
+      },
+      "came": {
+        "project": "Cut.prproj",
+        "program": "Premiere Pro",
+        "file": "Cut.xml"
+      },
+      "dolby": {
+        "name": "cm.xml",
+        "text": "<DolbyLabsMDF version=\"4.0.2\"/>\r\n"
+      },
+      "others": {
+        "Other Editor": {
+          "rating": 3,
+          "tags": [
+            "a",
+            null
+          ]
+        }
+      }
+    },
+    "7000022": {
+      "id": 7000022,
+      "name": "nested",
+      "rate": "24",
+      "width": 1920,
+      "height": 1080,
+      "sample_rate": 48000,
+      "video": [
+        {
+          "id": 7000023,
+          "kind": "video",
+          "name": "V1",
+          "clips": [
+            {
+              "id": 7000010,
+              "link": 7000009,
+              "kind": "media",
+              "media": 7000000,
+              "name": "clip1.mov",
+              "start": 0,
+              "dur": 3116400000,
+              "src_in": 8643600000,
+              "key_origin": -176400000,
+              "grade": {
+                "nodes": [
+                  {
+                    "id": 7000018,
+                    "type": "corrector",
+                    "pos": [
+                      160.0,
+                      0.0
+                    ],
+                    "inputs": [
+                      7000017
+                    ]
+                  },
+                  {
+                    "id": 7000017,
+                    "type": "parallel",
+                    "pos": [
+                      160.0,
+                      0.0
+                    ],
+                    "inputs": [
+                      0,
+                      7000016
+                    ]
+                  },
+                  {
+                    "id": 7000016,
+                    "type": "corrector",
+                    "pos": [
+                      0.10000000149011612,
+                      0.3333333432674408
+                    ],
+                    "inputs": [
+                      0
+                    ],
+                    "params": {
+                      "exposure": {
+                        "k": [
+                          [
+                            88200000,
+                            0.1,
+                            "bezier",
+                            [
+                              0.42,
+                              0,
+                              0.58,
+                              1
+                            ]
+                          ],
+                          [
+                            264600000,
+                            -0.3,
+                            "hold"
+                          ]
+                        ]
+                      },
+                      "gain": [
+                        1.1,
+                        1,
+                        0.9,
+                        1
+                      ]
+                    },
+                    "curves": {
+                      "y": [
+                        [
+                          0.0,
+                          0.10000000149011612
+                        ],
+                        [
+                          0.30000001192092896,
+                          0.3499999940395355
+                        ],
+                        [
+                          1.0,
+                          1.0
+                        ]
+                      ]
+                    }
+                  }
+                ],
+                "output": 7000018,
+                "pipeline": {
+                  "mode": "inherit",
+                  "hdr": 1.5
+                },
+                "hdr": 1.5
+              },
+              "hdrs": {
+                "grade": {
+                  "name": "",
+                  "hdr": 1.5
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "audio": [
+        {
+          "id": 7000024,
+          "kind": "audio",
+          "name": "A1",
+          "clips": [
+            {
+              "id": 7000011,
+              "link": 7000009,
+              "kind": "media",
+              "media": 7000000,
+              "name": "clip1.mov",
+              "start": 176400000,
+              "dur": 2940000000,
+              "src_in": 8820000000
+            }
+          ]
+        }
+      ]
+    },
+    "7000028": {
+      "id": 7000028,
+      "name": "cam",
+      "rate": "24",
+      "width": 1920,
+      "height": 1080,
+      "sample_rate": 48000,
+      "multicam": true,
+      "video": [
+        {
+          "id": 7000030,
+          "kind": "video",
+          "name": "V1",
+          "clips": [
+            {
+              "id": 7000031,
+              "link": 7000029,
+              "kind": "media",
+              "media": 7000000,
+              "name": "clip1.mov",
+              "start": 0,
+              "dur": 29400000000
+            }
+          ]
+        },
+        {
+          "id": 7000035,
+          "kind": "video",
+          "name": "V2",
+          "clips": [
+            {
+              "id": 7000036,
+              "link": 7000034,
+              "kind": "media",
+              "media": 7000000,
+              "name": "clip1.mov",
+              "start": 29400000,
+              "dur": 29370600000,
+              "src_in": 29399993
+            }
+          ]
+        }
+      ],
+      "audio": [
+        {
+          "id": 7000032,
+          "kind": "audio",
+          "name": "A1",
+          "clips": [
+            {
+              "id": 7000033,
+              "link": 7000029,
+              "kind": "media",
+              "media": 7000000,
+              "name": "clip1.mov",
+              "start": 0,
+              "dur": 29400000000
+            }
+          ]
+        },
+        {
+          "id": 7000037,
+          "kind": "audio",
+          "name": "A2",
+          "clips": [
+            {
+              "id": 7000038,
+              "link": 7000034,
+              "kind": "media",
+              "media": 7000000,
+              "name": "clip1.mov",
+              "start": 29400000,
+              "dur": 29370600000,
+              "src_in": 29399993
+            }
+          ]
+        }
+      ]
+    },
+    "7000058": {
+      "id": 7000058,
+      "name": "settings",
+      "rate": "24",
+      "width": 640,
+      "height": 480,
+      "sample_rate": 96000,
+      "start_tc": 2940000000,
+      "drop_frame": true,
+      "bin": 7000043,
+      "gapless": true,
+      "angle_sound": "follow",
+      "sound_angle": 1,
+      "auto": true,
+      "off": true,
+      "decompose": true,
+      "album": true,
+      "sphere": true,
+      "stereo": true,
+      "vr180": true,
+      "video": [
+        {
+          "id": 7000055,
+          "kind": "video",
+          "name": "V1",
+          "clips": [
+            {
+              "id": 7000060,
+              "link": 7000059,
+              "kind": "media",
+              "media": 7000000,
+              "stream": 1,
+              "conform_lock": true,
+              "input": {
+                "space": "nlog",
+                "full": true,
+                "alpha": "straight",
+                "raw": {
+                  "exposure": -100,
+                  "noise": 5
+                },
+                "over": {
+                  "text:Title": "Hello"
+                }
+              },
+              "burn": {
+                "watermark": "x"
+              },
+              "angle": 2,
+              "angle_grade": "replace",
+              "grade_off": true,
+              "takes": [
+                {
+                  "kind": "media",
+                  "media": 7000000,
+                  "sequence": 7000005,
+                  "stream": 1,
+                  "angle": 1,
+                  "name": "b",
+                  "src_in": 147000000,
+                  "dur": 1470000000,
+                  "key_origin": 29400000,
+                  "speed": 2.0,
+                  "reverse": true,
+                  "freeze": true,
+                  "rating": 4,
+                  "note": "n"
+                },
+                {
+                  "kind": "media",
+                  "media": 7000000,
+                  "name": "clip1.mov",
+                  "dur": 2940000000
+                }
+              ],
+              "take": 1,
+              "name": "clip1.mov",
+              "enabled": false,
+              "off_with": 7000060,
+              "label": "teal",
+              "flags": [
+                "pink",
+                "teal"
+              ],
+              "note": "note",
+              "by_ai": {
+                "an agent": [
+                  "cut"
+                ]
+              },
+              "role": "dialogue",
+              "start": 0,
+              "dur": 2940000000,
+              "freeze": true,
+              "preserve_pitch": false,
+              "retime": "blend",
+              "key_origin": 29400000,
+              "fx": [
+                {
+                  "id": 7000068,
+                  "type": "glow",
+                  "enabled": false
+                },
+                {
+                  "id": 7000093,
+                  "type": "comp",
+                  "comp": 7000080,
+                  "masks": [
+                    {
+                      "id": 7000094,
+                      "name": "o",
+                      "off": true,
+                      "open": true,
+                      "op": "subtract",
+                      "invert": true,
+                      "opacity": 0.5,
+                      "states": [
+                        {
+                          "t": 0,
+                          "interp": "hold",
+                          "points": [
+                            {
+                              "p": [
+                                0.10000000149011612,
+                                0.10000000149011612
+                              ],
+                              "i": [
+                                0.10000000149011612,
+                                0.10000000149011612
+                              ],
+                              "o": [
+                                0.10000000149011612,
+                                0.10000000149011612
+                              ],
+                              "f": [
+                                1.0,
+                                2.0
+                              ]
+                            },
+                            {
+                              "p": [
+                                0.8999999761581421,
+                                0.10000000149011612
+                              ],
+                              "i": [
+                                0.8999999761581421,
+                                0.10000000149011612
+                              ],
+                              "o": [
+                                0.8999999761581421,
+                                0.10000000149011612
+                              ],
+                              "f": [
+                                1.0,
+                                2.0
+                              ]
+                            },
+                            {
+                              "p": [
+                                0.5,
+                                0.800000011920929
+                              ],
+                              "i": [
+                                0.5,
+                                0.800000011920929
+                              ],
+                              "o": [
+                                0.5,
+                                0.800000011920929
+                              ],
+                              "f": [
+                                1.0,
+                                2.0
+                              ]
+                            }
+                          ],
+                          "expand": 2.0
+                        },
+                        {
+                          "t": 264600000,
+                          "interp": "bezier",
+                          "points": [
+                            {
+                              "p": [
+                                0.20000000298023224,
+                                0.10000000149011612
+                              ],
+                              "i": [
+                                0.20000000298023224,
+                                0.10000000149011612
+                              ],
+                              "o": [
+                                0.20000000298023224,
+                                0.10000000149011612
+                              ],
+                              "f": [
+                                1.0,
+                                2.0
+                              ]
+                            },
+                            {
+                              "p": [
+                                1.0,
+                                0.10000000149011612
+                              ],
+                              "i": [
+                                1.0,
+                                0.10000000149011612
+                              ],
+                              "o": [
+                                1.0,
+                                0.10000000149011612
+                              ],
+                              "f": [
+                                1.0,
+                                2.0
+                              ]
+                            },
+                            {
+                              "p": [
+                                0.6000000238418579,
+                                0.800000011920929
+                              ],
+                              "i": [
+                                0.6000000238418579,
+                                0.800000011920929
+                              ],
+                              "o": [
+                                0.6000000238418579,
+                                0.800000011920929
+                              ],
+                              "f": [
+                                1.0,
+                                2.0
+                              ]
+                            }
+                          ],
+                          "expand": -3.0
+                        }
+                      ]
+                    }
+                  ],
+                  "mask_params": {
+                    "softness": [
+                      4,
+                      4,
+                      4,
+                      4
+                    ]
+                  },
+                  "light": {
+                    "light": 0.44999998807907104,
+                    "of": 12345
+                  }
+                }
+              ],
+              "grade": {
+                "nodes": [
+                  {
+                    "id": 7000065,
+                    "type": "corrector",
+                    "pos": [
+                      0.0,
+                      0.0
+                    ],
+                    "inputs": [
+                      0
+                    ]
+                  },
+                  {
+                    "id": 7000066,
+                    "type": "fx",
+                    "label": "l",
+                    "color": "pink",
+                    "enabled": false,
+                    "pos": [
+                      0.0,
+                      0.0
+                    ],
+                    "inputs": [
+                      7000065
+                    ],
+                    "key_in": 7000065,
+                    "curves": {
+                      "y": [
+                        [
+                          0.0,
+                          0.10000000149011612
+                        ],
+                        [
+                          1.0,
+                          0.8999999761581421
+                        ]
+                      ],
+                      "r": [
+                        [
+                          0.0,
+                          0.10000000149011612
+                        ],
+                        [
+                          1.0,
+                          0.8999999761581421
+                        ]
+                      ],
+                      "g": [
+                        [
+                          0.0,
+                          0.10000000149011612
+                        ],
+                        [
+                          1.0,
+                          0.8999999761581421
+                        ]
+                      ],
+                      "b": [
+                        [
+                          0.0,
+                          0.10000000149011612
+                        ],
+                        [
+                          1.0,
+                          0.8999999761581421
+                        ]
+                      ],
+                      "hue_hue": [
+                        [
+                          0.0,
+                          0.10000000149011612
+                        ],
+                        [
+                          1.0,
+                          0.8999999761581421
+                        ]
+                      ],
+                      "hue_sat": [
+                        [
+                          0.0,
+                          0.10000000149011612
+                        ],
+                        [
+                          1.0,
+                          0.8999999761581421
+                        ]
+                      ],
+                      "hue_lum": [
+                        [
+                          0.0,
+                          0.10000000149011612
+                        ],
+                        [
+                          1.0,
+                          0.8999999761581421
+                        ]
+                      ],
+                      "lum_sat": [
+                        [
+                          0.0,
+                          0.10000000149011612
+                        ],
+                        [
+                          1.0,
+                          0.8999999761581421
+                        ]
+                      ],
+                      "sat_sat": [
+                        [
+                          0.0,
+                          0.10000000149011612
+                        ],
+                        [
+                          1.0,
+                          0.8999999761581421
+                        ]
+                      ],
+                      "sat_lum": [
+                        [
+                          0.0,
+                          0.10000000149011612
+                        ],
+                        [
+                          1.0,
+                          0.8999999761581421
+                        ]
+                      ]
+                    },
+                    "windows": [
+                      {
+                        "id": 7000067,
+                        "type": "matte",
+                        "name": "w",
+                        "disabled": true,
+                        "invert": true,
+                        "op": "subtract",
+                        "points": [
+                          [
+                            0.10000000149011612,
+                            0.20000000298023224
+                          ]
+                        ],
+                        "outline": {
+                          "of": "each_person",
+                          "at": [
+                            0.5,
+                            0.5
+                          ],
+                          "frame": 3,
+                          "first": 1,
+                          "last": 50,
+                          "size": 512,
+                          "quad": [
+                            [
+                              0.10000000149011612,
+                              0.10000000149011612
+                            ],
+                            [
+                              0.8999999761581421,
+                              0.10000000149011612
+                            ],
+                            [
+                              0.8999999761581421,
+                              0.8999999761581421
+                            ],
+                            [
+                              0.10000000149011612,
+                              0.8999999761581421
+                            ]
+                          ],
+                          "who": [
+                            [
+                              1,
+                              [
+                                0.5,
+                                0.5
+                              ]
+                            ]
+                          ]
+                        },
+                        "paint": [
+                          {
+                            "radius": 0.019999999552965164,
+                            "soft": 0.5,
+                            "frame": 0,
+                            "first": 0,
+                            "last": 0,
+                            "points": [
+                              [
+                                0.5,
+                                0.5
+                              ]
+                            ],
+                            "press": [
+                              0.5
+                            ],
+                            "kept": "1"
+                          }
+                        ],
+                        "on_picture": 2.5,
+                        "pressed": [
+                          {
+                            "mark": "3794bd7b1bfd3043",
+                            "press": [
+                              0.5
+                            ],
+                            "kept": "1"
+                          }
+                        ]
+                      }
+                    ],
+                    "lut": "/l/c.cube",
+                    "lut_mix": 0.5,
+                    "fx": "glow",
+                    "strokes": [
+                      {
+                        "sub": true,
+                        "colors": [
+                          [
+                            0.10000000149011612,
+                            0.20000000298023224,
+                            0.30000001192092896
+                          ]
+                        ]
+                      }
+                    ],
+                    "warp": [
+                      {
+                        "from": [
+                          0.10000000149011612,
+                          0.5
+                        ],
+                        "to": [
+                          0.20000000298023224,
+                          0.5
+                        ],
+                        "range": 0.25
+                      }
+                    ],
+                    "shared": "n",
+                    "shared_at": 7,
+                    "locked": true
+                  }
+                ],
+                "output": 7000066,
+                "pipeline": {
+                  "mode": "lut",
+                  "lut": "/l/a.cube",
+                  "lut_input": "slog3",
+                  "lut_output": "srgb",
+                  "lut_mix": 0.5,
+                  "look": "/l/b.cube",
+                  "look_mix": 0.25,
+                  "hdr": 0.5
+                },
+                "hdr": 0.5
+              },
+              "versions": [
+                {
+                  "nodes": [
+                    {
+                      "id": 7000071,
+                      "type": "corrector",
+                      "pos": [
+                        0.0,
+                        0.0
+                      ],
+                      "inputs": [
+                        0
+                      ]
+                    }
+                  ],
+                  "output": 7000071
+                }
+              ],
+              "shared": "Day",
+              "by_frame": true,
+              "stabilization": {
+                "first": 1,
+                "last": 90,
+                "measured": "perspective",
+                "readout": {
+                  "ms": 9.5
+                },
+                "focal": 24.5,
+                "sync": -3.25,
+                "model": "translation",
+                "smooth": 0.5,
+                "lock": true,
+                "max_zoom": 1.3,
+                "adaptive": true,
+                "rolling_shutter": false
+              },
+              "channel_mode": 1,
+              "channel_order": [
+                2,
+                0
+              ],
+              "fade_in": 176400000,
+              "fade_out": 235200000,
+              "fade_in_part": {
+                "before": 29400000
+              },
+              "fade_out_part": {
+                "after": 58800000
+              },
+              "life": {
+                "before": 176400000,
+                "after": 205800000
+              },
+              "tail": {
+                "type": "cross_dissolve",
+                "dur": 117600000,
+                "align": 1.0,
+                "off": true
+              },
+              "markers": [
+                {
+                  "id": 7000062,
+                  "t": 88200000,
+                  "name": "in the clip",
+                  "color": "none"
+                }
+              ],
+              "data": {
+                "path": "/t/people.csv",
+                "key": "id",
+                "row": "k1",
+                "encoding": "gb18030",
+                "index": 2,
+                "count": 3,
+                "over": 7000060,
+                "fields": {
+                  "text": "{Name}"
+                }
+              },
+              "hdrs": {
+                "grade": {
+                  "name": "",
+                  "hdr": 0.5
+                },
+                "versions": [
+                  {
+                    "name": ""
+                  }
+                ]
+              }
+            },
+            {
+              "id": 7000092,
+              "kind": "comp",
+              "comp": 7000080,
+              "name": "inside",
+              "start": 2940000000,
+              "dur": 1470000000,
+              "video": {
+                "opacity": {
+                  "link": "@clip:7000060.opacity / 2 + @comp:7000080/7000086.opacity + @fx:7000093.x + @this.rotation + @node:7000060/7000065.gain + @title:7000013.size + @generator:7000013.size"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": 7000056,
+          "kind": "video",
+          "name": "V2",
+          "label": "pink",
+          "locked": true,
+          "muted": true,
+          "solo": true,
+          "sync_lock": false,
+          "target": false,
+          "auto_select": false,
+          "source": 2,
+          "height": 80.0,
+          "style": {
+            "tracking": 5
+          },
+          "clips": []
+        }
+      ],
+      "audio": [
+        {
+          "id": 7000057,
+          "kind": "audio",
+          "name": "A1",
+          "audio": {
+            "comp_key": "track:7000057",
+            "duck_source": "track:7000057",
+            "gate_key": "track:7000057",
+            "volume": -6
+          },
+          "afx": [
+            {
+              "id": 7000063,
+              "type": "reverb"
+            }
+          ],
+          "feed": {
+            "out": 7000072,
+            "sends": [
+              {
+                "id": 7000075,
+                "bus": 7000073,
+                "params": {
+                  "level": -3
+                }
+              }
+            ],
+            "vca": 7000074,
+            "format": "mono",
+            "auto": "touch"
+          },
+          "folder": 7000078,
+          "clips": [
+            {
+              "id": 7000061,
+              "link": 7000059,
+              "kind": "media",
+              "media": 7000000,
+              "name": "clip1.mov",
+              "start": 0,
+              "dur": 2940000000,
+              "flow": {
+                "range": "large",
+                "quality": "best"
+              },
+              "remap": [
+                {
+                  "t": 0,
+                  "src": 0,
+                  "interp": "bezier",
+                  "ease": [
+                    0.30000001192092896,
+                    0.10000000149011612,
+                    0.699999988079071,
+                    0.8999999761581421
+                  ]
+                },
+                {
+                  "t": 2940000000,
+                  "src": 2646000000,
+                  "interp": "hold"
+                }
+              ],
+              "shared": "Day",
+              "audio": {
+                "volume": -6
+              },
+              "afx": [
+                {
+                  "id": 7000069,
+                  "type": "eq"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": 7000079,
+          "kind": "audio",
+          "name": "take 2",
+          "feed": {
+            "layer_of": 7000057
+          },
+          "folder": 7000078,
+          "clips": []
+        }
+      ],
+      "mark_in": 29400000,
+      "mark_out": 2646000000,
+      "sound_in": 58800000,
+      "sound_out": 2352000000,
+      "grade": {
+        "name": "timeline",
+        "nodes": [],
+        "output": 0
+      },
+      "sizing": {
+        "zoom": [
+          1.2,
+          1.2
+        ]
+      },
+      "master": {
+        "volume": -3
+      },
+      "master_fx": [
+        {
+          "id": 7000070,
+          "type": "eq"
+        }
+      ],
+      "master_muted": true,
+      "main_format": "surround51",
+      "automation_follows": true,
+      "buses": [
+        {
+          "id": 7000072,
+          "name": "voices",
+          "label": "teal",
+          "muted": true,
+          "solo": true,
+          "audio": {
+            "comp_key": "track:7000057",
+            "duck_source": "track:7000057",
+            "gate_key": "track:7000057",
+            "volume": -6
+          },
+          "afx": [
+            {
+              "id": 7000076,
+              "type": "eq"
+            }
+          ],
+          "feed": {
+            "sends_only": true,
+            "vca": 7000074
+          }
+        },
+        {
+          "id": 7000073,
+          "name": "room"
+        }
+      ],
+      "vcas": [
+        {
+          "id": 7000074,
+          "name": "all",
+          "params": {
+            "volume": -1
+          }
+        }
+      ],
+      "linked": [
+        {
+          "id": 7000077,
+          "name": "pair",
+          "off": true,
+          "members": [
+            7000057,
+            7000072
+          ],
+          "params": [
+            "volume",
+            "eq"
+          ],
+          "still": 3
+        }
+      ],
+      "folders": [
+        {
+          "id": 7000078,
+          "name": "speech",
+          "label": "teal",
+          "closed": true
+        }
+      ],
+      "script": "[00:00:05:00] text",
+      "notes": "second cut",
+      "scaling": 1,
+      "pixels": {
+        "columns": 480,
+        "num": 4,
+        "den": 3
+      },
+      "output": "pq",
+      "peak_nits": 600.0,
+      "loudness": -16.0,
+      "true_peak": -2.0
+    }
+  },
+  "comps": {
+    "7000080": {
+      "id": 7000080,
+      "name": "inside",
+      "light": "scene",
+      "nodes": [
+        {
+          "id": 7000081,
+          "type": "media",
+          "label": "plate",
+          "pos": [
+            0.0,
+            0.0
+          ],
+          "media": 7000000,
+          "src_in": 88200000
+        },
+        {
+          "id": 7000082,
+          "type": "timeline",
+          "enabled": false,
+          "pos": [
+            160.0,
+            0.0
+          ],
+          "sequence": 7000005,
+          "drop_zone": true
+        },
+        {
+          "id": 7000083,
+          "type": "text",
+          "pos": [
+            320.0,
+            0.0
+          ],
+          "runs": [
+            {
+              "from": 1,
+              "to": 3,
+              "font": "Arial",
+              "weight": 700.0,
+              "italic": true,
+              "size": 1.5,
+              "color": [
+                1.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": 7000084,
+          "type": "mask.path",
+          "pos": [
+            480.0,
+            0.0
+          ],
+          "shapes": [
+            {
+              "id": 7000087,
+              "name": "o",
+              "off": true,
+              "open": true,
+              "op": "subtract",
+              "invert": true,
+              "opacity": 0.5,
+              "states": [
+                {
+                  "t": 0,
+                  "interp": "hold",
+                  "points": [
+                    {
+                      "p": [
+                        0.10000000149011612,
+                        0.10000000149011612
+                      ],
+                      "i": [
+                        0.10000000149011612,
+                        0.10000000149011612
+                      ],
+                      "o": [
+                        0.10000000149011612,
+                        0.10000000149011612
+                      ],
+                      "f": [
+                        1.0,
+                        2.0
+                      ]
+                    },
+                    {
+                      "p": [
+                        0.8999999761581421,
+                        0.10000000149011612
+                      ],
+                      "i": [
+                        0.8999999761581421,
+                        0.10000000149011612
+                      ],
+                      "o": [
+                        0.8999999761581421,
+                        0.10000000149011612
+                      ],
+                      "f": [
+                        1.0,
+                        2.0
+                      ]
+                    },
+                    {
+                      "p": [
+                        0.5,
+                        0.800000011920929
+                      ],
+                      "i": [
+                        0.5,
+                        0.800000011920929
+                      ],
+                      "o": [
+                        0.5,
+                        0.800000011920929
+                      ],
+                      "f": [
+                        1.0,
+                        2.0
+                      ]
+                    }
+                  ],
+                  "expand": 2.0
+                },
+                {
+                  "t": 264600000,
+                  "interp": "bezier",
+                  "points": [
+                    {
+                      "p": [
+                        0.20000000298023224,
+                        0.10000000149011612
+                      ],
+                      "i": [
+                        0.20000000298023224,
+                        0.10000000149011612
+                      ],
+                      "o": [
+                        0.20000000298023224,
+                        0.10000000149011612
+                      ],
+                      "f": [
+                        1.0,
+                        2.0
+                      ]
+                    },
+                    {
+                      "p": [
+                        1.0,
+                        0.10000000149011612
+                      ],
+                      "i": [
+                        1.0,
+                        0.10000000149011612
+                      ],
+                      "o": [
+                        1.0,
+                        0.10000000149011612
+                      ],
+                      "f": [
+                        1.0,
+                        2.0
+                      ]
+                    },
+                    {
+                      "p": [
+                        0.6000000238418579,
+                        0.800000011920929
+                      ],
+                      "i": [
+                        0.6000000238418579,
+                        0.800000011920929
+                      ],
+                      "o": [
+                        0.6000000238418579,
+                        0.800000011920929
+                      ],
+                      "f": [
+                        1.0,
+                        2.0
+                      ]
+                    }
+                  ],
+                  "expand": -3.0
+                }
+              ]
+            }
+          ],
+          "versions": [
+            {
+              "shapes": [
+                {
+                  "id": 7000087,
+                  "name": "o",
+                  "off": true,
+                  "open": true,
+                  "op": "subtract",
+                  "invert": true,
+                  "opacity": 0.5,
+                  "states": [
+                    {
+                      "t": 0,
+                      "interp": "hold",
+                      "points": [
+                        {
+                          "p": [
+                            0.10000000149011612,
+                            0.10000000149011612
+                          ],
+                          "i": [
+                            0.10000000149011612,
+                            0.10000000149011612
+                          ],
+                          "o": [
+                            0.10000000149011612,
+                            0.10000000149011612
+                          ],
+                          "f": [
+                            1.0,
+                            2.0
+                          ]
+                        },
+                        {
+                          "p": [
+                            0.8999999761581421,
+                            0.10000000149011612
+                          ],
+                          "i": [
+                            0.8999999761581421,
+                            0.10000000149011612
+                          ],
+                          "o": [
+                            0.8999999761581421,
+                            0.10000000149011612
+                          ],
+                          "f": [
+                            1.0,
+                            2.0
+                          ]
+                        },
+                        {
+                          "p": [
+                            0.5,
+                            0.800000011920929
+                          ],
+                          "i": [
+                            0.5,
+                            0.800000011920929
+                          ],
+                          "o": [
+                            0.5,
+                            0.800000011920929
+                          ],
+                          "f": [
+                            1.0,
+                            2.0
+                          ]
+                        }
+                      ],
+                      "expand": 2.0
+                    },
+                    {
+                      "t": 264600000,
+                      "interp": "bezier",
+                      "points": [
+                        {
+                          "p": [
+                            0.20000000298023224,
+                            0.10000000149011612
+                          ],
+                          "i": [
+                            0.20000000298023224,
+                            0.10000000149011612
+                          ],
+                          "o": [
+                            0.20000000298023224,
+                            0.10000000149011612
+                          ],
+                          "f": [
+                            1.0,
+                            2.0
+                          ]
+                        },
+                        {
+                          "p": [
+                            1.0,
+                            0.10000000149011612
+                          ],
+                          "i": [
+                            1.0,
+                            0.10000000149011612
+                          ],
+                          "o": [
+                            1.0,
+                            0.10000000149011612
+                          ],
+                          "f": [
+                            1.0,
+                            2.0
+                          ]
+                        },
+                        {
+                          "p": [
+                            0.6000000238418579,
+                            0.800000011920929
+                          ],
+                          "i": [
+                            0.6000000238418579,
+                            0.800000011920929
+                          ],
+                          "o": [
+                            0.6000000238418579,
+                            0.800000011920929
+                          ],
+                          "f": [
+                            1.0,
+                            2.0
+                          ]
+                        }
+                      ],
+                      "expand": -3.0
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "second",
+              "shapes": [
+                {
+                  "id": 7000087,
+                  "name": "o",
+                  "off": true,
+                  "open": true,
+                  "op": "subtract",
+                  "invert": true,
+                  "opacity": 0.5,
+                  "states": [
+                    {
+                      "t": 0,
+                      "interp": "hold",
+                      "points": [
+                        {
+                          "p": [
+                            0.10000000149011612,
+                            0.10000000149011612
+                          ],
+                          "i": [
+                            0.10000000149011612,
+                            0.10000000149011612
+                          ],
+                          "o": [
+                            0.10000000149011612,
+                            0.10000000149011612
+                          ],
+                          "f": [
+                            1.0,
+                            2.0
+                          ]
+                        },
+                        {
+                          "p": [
+                            0.8999999761581421,
+                            0.10000000149011612
+                          ],
+                          "i": [
+                            0.8999999761581421,
+                            0.10000000149011612
+                          ],
+                          "o": [
+                            0.8999999761581421,
+                            0.10000000149011612
+                          ],
+                          "f": [
+                            1.0,
+                            2.0
+                          ]
+                        },
+                        {
+                          "p": [
+                            0.5,
+                            0.800000011920929
+                          ],
+                          "i": [
+                            0.5,
+                            0.800000011920929
+                          ],
+                          "o": [
+                            0.5,
+                            0.800000011920929
+                          ],
+                          "f": [
+                            1.0,
+                            2.0
+                          ]
+                        }
+                      ],
+                      "expand": 2.0
+                    },
+                    {
+                      "t": 264600000,
+                      "interp": "bezier",
+                      "points": [
+                        {
+                          "p": [
+                            0.20000000298023224,
+                            0.10000000149011612
+                          ],
+                          "i": [
+                            0.20000000298023224,
+                            0.10000000149011612
+                          ],
+                          "o": [
+                            0.20000000298023224,
+                            0.10000000149011612
+                          ],
+                          "f": [
+                            1.0,
+                            2.0
+                          ]
+                        },
+                        {
+                          "p": [
+                            1.0,
+                            0.10000000149011612
+                          ],
+                          "i": [
+                            1.0,
+                            0.10000000149011612
+                          ],
+                          "o": [
+                            1.0,
+                            0.10000000149011612
+                          ],
+                          "f": [
+                            1.0,
+                            2.0
+                          ]
+                        },
+                        {
+                          "p": [
+                            0.6000000238418579,
+                            0.800000011920929
+                          ],
+                          "i": [
+                            0.6000000238418579,
+                            0.800000011920929
+                          ],
+                          "o": [
+                            0.6000000238418579,
+                            0.800000011920929
+                          ],
+                          "f": [
+                            1.0,
+                            2.0
+                          ]
+                        }
+                      ],
+                      "expand": -3.0
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "version": 1
+        },
+        {
+          "id": 7000086,
+          "type": "merge",
+          "pos": [
+            800.0,
+            0.0
+          ],
+          "inputs": [
+            7000089,
+            7000083
+          ],
+          "params": {
+            "opacity": {
+              "link": "@comp/7000081.start + @clip.rotation"
+            }
+          },
+          "keep": true
+        },
+        {
+          "id": 7000089,
+          "type": "group",
+          "label": "group",
+          "pos": [
+            640.0,
+            0.0
+          ],
+          "inputs": [
+            7000081
+          ],
+          "inner": {
+            "name": "group",
+            "nodes": [
+              {
+                "id": 7000088,
+                "type": "input",
+                "pos": [
+                  480.0,
+                  0.0
+                ]
+              },
+              {
+                "id": 7000085,
+                "type": "grade",
+                "pos": [
+                  640.0,
+                  0.0
+                ],
+                "inputs": [
+                  7000088
+                ],
+                "curves": {
+                  "y": [
+                    [
+                      0.0,
+                      0.10000000149011612
+                    ],
+                    [
+                      1.0,
+                      0.8999999761581421
+                    ]
+                  ]
+                },
+                "lut": "/l/n.cube",
+                "lut_mix": 0.5
+              }
+            ],
+            "output": 7000085
+          }
+        },
+        {
+          "id": 7000090,
+          "type": "mask.path",
+          "pos": [
+            640.0,
+            110.0
+          ],
+          "shapes": [
+            {
+              "id": 7000087,
+              "name": "o",
+              "off": true,
+              "open": true,
+              "op": "subtract",
+              "invert": true,
+              "opacity": 0.5,
+              "states": [
+                {
+                  "t": 0,
+                  "interp": "hold",
+                  "points": [
+                    {
+                      "p": [
+                        0.10000000149011612,
+                        0.10000000149011612
+                      ],
+                      "i": [
+                        0.10000000149011612,
+                        0.10000000149011612
+                      ],
+                      "o": [
+                        0.10000000149011612,
+                        0.10000000149011612
+                      ],
+                      "f": [
+                        1.0,
+                        2.0
+                      ]
+                    },
+                    {
+                      "p": [
+                        0.8999999761581421,
+                        0.10000000149011612
+                      ],
+                      "i": [
+                        0.8999999761581421,
+                        0.10000000149011612
+                      ],
+                      "o": [
+                        0.8999999761581421,
+                        0.10000000149011612
+                      ],
+                      "f": [
+                        1.0,
+                        2.0
+                      ]
+                    },
+                    {
+                      "p": [
+                        0.5,
+                        0.800000011920929
+                      ],
+                      "i": [
+                        0.5,
+                        0.800000011920929
+                      ],
+                      "o": [
+                        0.5,
+                        0.800000011920929
+                      ],
+                      "f": [
+                        1.0,
+                        2.0
+                      ]
+                    }
+                  ],
+                  "expand": 2.0
+                },
+                {
+                  "t": 264600000,
+                  "interp": "bezier",
+                  "points": [
+                    {
+                      "p": [
+                        0.20000000298023224,
+                        0.10000000149011612
+                      ],
+                      "i": [
+                        0.20000000298023224,
+                        0.10000000149011612
+                      ],
+                      "o": [
+                        0.20000000298023224,
+                        0.10000000149011612
+                      ],
+                      "f": [
+                        1.0,
+                        2.0
+                      ]
+                    },
+                    {
+                      "p": [
+                        1.0,
+                        0.10000000149011612
+                      ],
+                      "i": [
+                        1.0,
+                        0.10000000149011612
+                      ],
+                      "o": [
+                        1.0,
+                        0.10000000149011612
+                      ],
+                      "f": [
+                        1.0,
+                        2.0
+                      ]
+                    },
+                    {
+                      "p": [
+                        0.6000000238418579,
+                        0.800000011920929
+                      ],
+                      "i": [
+                        0.6000000238418579,
+                        0.800000011920929
+                      ],
+                      "o": [
+                        0.6000000238418579,
+                        0.800000011920929
+                      ],
+                      "f": [
+                        1.0,
+                        2.0
+                      ]
+                    }
+                  ],
+                  "expand": -3.0
+                }
+              ]
+            }
+          ],
+          "instance": 7000084
+        }
+      ],
+      "output": 7000086,
+      "published": [
+        {
+          "id": "how_much",
+          "name": "how much",
+          "name_zh": "多少",
+          "node": 7000086,
+          "param": "opacity",
+          "page": "Look",
+          "range": [
+            0.0,
+            50.0
+          ]
+        }
+      ],
+      "duration": 2940000000,
+      "intro": 294000000,
+      "outro": 588000000,
+      "template": {
+        "id": "5-a",
+        "name": "Card",
+        "version": 3
+      },
+      "marks": [
+        {
+          "id": 7000091,
+          "kind": "underlay",
+          "text": "sky",
+          "rect": [
+            0.0,
+            0.0,
+            300.0,
+            200.0
+          ],
+          "color": "blue"
+        }
+      ]
+    }
+  },
+  "bins": [
+    {
+      "id": 7000043,
+      "name": "bin"
+    },
+    {
+      "id": 7000054,
+      "parent": 7000043,
+      "name": "smart",
+      "query": "x",
+      "trash": true,
+      "off": true,
+      "order": 4
+    }
+  ],
+  "media_fields": [
+    {
+      "name": "Shoot day",
+      "kind": "choice",
+      "choices": [
+        "1",
+        "2"
+      ]
+    }
+  ],
+  "active_sequence": 7000005,
+  "stills": [
+    {
+      "id": 7000048,
+      "name": "still",
+      "album": "a",
+      "grade": {
+        "nodes": [
+          {
+            "id": 7000049,
+            "type": "corrector",
+            "pos": [
+              0.0,
+              0.0
+            ],
+            "inputs": [
+              0
+            ]
+          }
+        ],
+        "output": 7000049
+      },
+      "image_path": "",
+      "source_clip": 7000007,
+      "time": 0,
+      "frame": [
+        640,
+        480
+      ],
+      "sizing": {
+        "zoom": [
+          1.2,
+          1.2
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "id": 7000044,
+      "name": "g",
+      "pre": null,
+      "post": null,
+      "versions": [
+        {
+          "name": "one",
+          "pre": null,
+          "post": null
+        }
+      ],
+      "version": "one",
+      "fx": [
+        {
+          "id": 7000045,
+          "type": "gaussian_blur"
+        }
+      ]
+    }
+  ],
+  "queue": [
+    {
+      "id": 7000050,
+      "name": "job",
+      "mark_in": 88200000
+    },
+    {
+      "id": 7000053,
+      "sequence": 7000005,
+      "preset": "p",
+      "renamed": "r",
+      "held": true,
+      "mark_out": 264600000
+    },
+    {
+      "id": 7000064,
+      "sequence": 7000058,
+      "preset": "photo",
+      "photos": {
+        "clips": [
+          7000060
+        ],
+        "format": "heic",
+        "within": {
+          "long": 2048.0
+        },
+        "quality": 0.8,
+        "space": "p3",
+        "sharpen": "screen",
+        "sharpness": 40.0,
+        "metadata": "camera",
+        "location": true,
+        "artist": "A",
+        "copyright": "C",
+        "watermark": "W",
+        "watermark_position": "bottom_right",
+        "watermark_size": 10.0,
+        "watermark_opacity": 50.0,
+        "name": "n",
+        "hdr": false,
+        "again": true,
+        "overwrite": true
+      }
+    }
+  ],
+  "draft": {
+    "id": 0,
+    "name": "next"
+  },
+  "lut_dirs": [
+    "/l"
+  ],
+  "vars": {
+    "client": "ACME"
+  },
+  "raw": {
+    "exposure": -50
+  },
+  "burn": {
+    "burn_top": "{clip}"
+  },
+  "folders": {
+    "media": "Media",
+    "proxies": "P",
+    "stills": "S",
+    "renders": "R",
+    "cache": "C",
+    "shots": [
+      "Shots"
+    ]
+  },
+  "snapshots": [
+    {
+      "uid": "s1",
+      "name": "first",
+      "note": "x",
+      "author": "A",
+      "at": 9,
+      "hash": "0",
+      "state": {
+        "a": null
+      }
+    }
+  ],
+  "handoffs": [
+    {
+      "uid": "h1",
+      "name": "out",
+      "at": 8
+    }
+  ],
+  "story": {
+    "recipes": {
+      "r": {
+        "steps": [
+          {
+            "args": null
+          }
+        ]
+      }
+    },
+    "variants": {
+      "7000005": {
+        "master": 7000058,
+        "size": [
+          1080,
+          1920
+        ],
+        "secs": 15.0,
+        "language": "en",
+        "reframe": true,
+        "tracks": {
+          "7000055": 7000056
+        },
+        "made": {
+          "7000060": {
+            "id": 7000060,
+            "link": 7000059,
+            "kind": "media",
+            "media": 7000000,
+            "stream": 1,
+            "input": {
+              "space": "nlog",
+              "full": true,
+              "alpha": "straight",
+              "raw": {
+                "exposure": -100,
+                "noise": 5
+              },
+              "over": {
+                "text:Title": "Hello"
+              }
+            },
+            "burn": {
+              "watermark": "x"
+            },
+            "angle": 2,
+            "name": "clip1.mov",
+            "enabled": false,
+            "off_with": 7000060,
+            "label": "teal",
+            "flags": [
+              "pink",
+              "teal"
+            ],
+            "note": "note",
+            "by_ai": {
+              "an agent": [
+                "cut"
+              ]
+            },
+            "start": 0,
+            "dur": 2940000000,
+            "freeze": true,
+            "preserve_pitch": false,
+            "retime": "blend",
+            "key_origin": 29400000,
+            "fx": [
+              {
+                "id": 7000068,
+                "type": "glow",
+                "enabled": false
+              }
+            ],
+            "grade": {
+              "nodes": [
+                {
+                  "id": 7000065,
+                  "type": "corrector",
+                  "pos": [
+                    0.0,
+                    0.0
+                  ],
+                  "inputs": [
+                    0
+                  ]
+                },
+                {
+                  "id": 7000066,
+                  "type": "fx",
+                  "label": "l",
+                  "color": "pink",
+                  "enabled": false,
+                  "pos": [
+                    0.0,
+                    0.0
+                  ],
+                  "inputs": [
+                    7000065
+                  ],
+                  "key_in": 7000065,
+                  "curves": {
+                    "y": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "r": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "g": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "b": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "hue_hue": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "hue_sat": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "hue_lum": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "lum_sat": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "sat_sat": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "sat_lum": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ]
+                  },
+                  "windows": [
+                    {
+                      "id": 7000067,
+                      "type": "matte",
+                      "name": "w",
+                      "disabled": true,
+                      "invert": true,
+                      "op": "subtract",
+                      "points": [
+                        [
+                          0.10000000149011612,
+                          0.20000000298023224
+                        ]
+                      ],
+                      "outline": {
+                        "of": "each_person",
+                        "at": [
+                          0.5,
+                          0.5
+                        ],
+                        "frame": 3,
+                        "first": 1,
+                        "last": 50,
+                        "size": 512,
+                        "quad": [
+                          [
+                            0.10000000149011612,
+                            0.10000000149011612
+                          ],
+                          [
+                            0.8999999761581421,
+                            0.10000000149011612
+                          ],
+                          [
+                            0.8999999761581421,
+                            0.8999999761581421
+                          ],
+                          [
+                            0.10000000149011612,
+                            0.8999999761581421
+                          ]
+                        ],
+                        "who": [
+                          [
+                            1,
+                            [
+                              0.5,
+                              0.5
+                            ]
+                          ]
+                        ]
+                      },
+                      "paint": [
+                        {
+                          "radius": 0.019999999552965164,
+                          "soft": 0.5,
+                          "frame": 0,
+                          "first": 0,
+                          "last": 0,
+                          "points": [
+                            [
+                              0.5,
+                              0.5
+                            ]
+                          ],
+                          "press": [
+                            0.5
+                          ],
+                          "kept": "1"
+                        }
+                      ],
+                      "on_picture": 2.5,
+                      "pressed": [
+                        {
+                          "mark": "3794bd7b1bfd3043",
+                          "press": [
+                            0.5
+                          ],
+                          "kept": "1"
+                        }
+                      ]
+                    }
+                  ],
+                  "lut": "/l/c.cube",
+                  "lut_mix": 0.5,
+                  "fx": "glow",
+                  "strokes": [
+                    {
+                      "sub": true,
+                      "colors": [
+                        [
+                          0.10000000149011612,
+                          0.20000000298023224,
+                          0.30000001192092896
+                        ]
+                      ]
+                    }
+                  ],
+                  "warp": [
+                    {
+                      "from": [
+                        0.10000000149011612,
+                        0.5
+                      ],
+                      "to": [
+                        0.20000000298023224,
+                        0.5
+                      ],
+                      "range": 0.25
+                    }
+                  ],
+                  "shared": "n",
+                  "shared_at": 7,
+                  "locked": true
+                }
+              ],
+              "output": 7000066,
+              "pipeline": {
+                "mode": "lut",
+                "lut": "/l/a.cube",
+                "lut_input": "slog3",
+                "lut_output": "srgb",
+                "lut_mix": 0.5,
+                "look": "/l/b.cube",
+                "look_mix": 0.25,
+                "hdr": 0.5
+              },
+              "hdr": 0.5
+            },
+            "versions": [
+              {
+                "nodes": [
+                  {
+                    "id": 7000071,
+                    "type": "corrector",
+                    "pos": [
+                      0.0,
+                      0.0
+                    ],
+                    "inputs": [
+                      0
+                    ]
+                  }
+                ],
+                "output": 7000071
+              }
+            ],
+            "shared": "Day",
+            "by_frame": true,
+            "stabilization": {
+              "first": 1,
+              "last": 90,
+              "measured": "perspective",
+              "readout": {
+                "ms": 9.5
+              },
+              "focal": 24.5,
+              "sync": -3.25,
+              "model": "translation",
+              "smooth": 0.5,
+              "lock": true,
+              "max_zoom": 1.3,
+              "adaptive": true,
+              "rolling_shutter": false
+            },
+            "channel_mode": 1,
+            "channel_order": [
+              2,
+              0
+            ],
+            "fade_in": 58800000,
+            "fade_out": 88200000,
+            "fade_in_part": {
+              "before": 29400000,
+              "after": 117600000
+            },
+            "fade_out_part": {
+              "before": 147000000,
+              "after": 58800000
+            },
+            "life": {
+              "before": 176400000,
+              "after": 205800000
+            },
+            "tail": {
+              "type": "cross_dissolve",
+              "dur": 117600000,
+              "align": 1.0,
+              "off": true
+            },
+            "markers": [
+              {
+                "id": 7000062,
+                "t": 88200000,
+                "name": "in the clip",
+                "color": "none"
+              }
+            ],
+            "data": {
+              "path": "/t/people.csv",
+              "key": "id",
+              "row": "k1",
+              "encoding": "gb18030",
+              "index": 2,
+              "count": 3,
+              "over": 7000060,
+              "fields": {
+                "text": "{Name}"
+              }
+            },
+            "hdrs": {
+              "grade": {
+                "name": "",
+                "hdr": 0.5
+              },
+              "versions": [
+                {
+                  "name": ""
+                }
+              ]
+            }
+          },
+          "7000060.1": {
+            "id": 7000060,
+            "link": 7000059,
+            "kind": "media",
+            "media": 7000000,
+            "stream": 1,
+            "input": {
+              "space": "nlog",
+              "full": true,
+              "alpha": "straight",
+              "raw": {
+                "exposure": -100,
+                "noise": 5
+              },
+              "over": {
+                "text:Title": "Hello"
+              }
+            },
+            "burn": {
+              "watermark": "x"
+            },
+            "angle": 2,
+            "name": "clip1.mov",
+            "enabled": false,
+            "off_with": 7000060,
+            "label": "teal",
+            "flags": [
+              "pink",
+              "teal"
+            ],
+            "note": "note",
+            "by_ai": {
+              "an agent": [
+                "cut"
+              ]
+            },
+            "start": 0,
+            "dur": 2940000000,
+            "freeze": true,
+            "preserve_pitch": false,
+            "retime": "blend",
+            "key_origin": 29400000,
+            "fx": [
+              {
+                "id": 7000068,
+                "type": "glow",
+                "enabled": false
+              }
+            ],
+            "grade": {
+              "nodes": [
+                {
+                  "id": 7000065,
+                  "type": "corrector",
+                  "pos": [
+                    0.0,
+                    0.0
+                  ],
+                  "inputs": [
+                    0
+                  ]
+                },
+                {
+                  "id": 7000066,
+                  "type": "fx",
+                  "label": "l",
+                  "color": "pink",
+                  "enabled": false,
+                  "pos": [
+                    0.0,
+                    0.0
+                  ],
+                  "inputs": [
+                    7000065
+                  ],
+                  "key_in": 7000065,
+                  "curves": {
+                    "y": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "r": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "g": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "b": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "hue_hue": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "hue_sat": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "hue_lum": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "lum_sat": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "sat_sat": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ],
+                    "sat_lum": [
+                      [
+                        0.0,
+                        0.10000000149011612
+                      ],
+                      [
+                        1.0,
+                        0.8999999761581421
+                      ]
+                    ]
+                  },
+                  "windows": [
+                    {
+                      "id": 7000067,
+                      "type": "matte",
+                      "name": "w",
+                      "disabled": true,
+                      "invert": true,
+                      "op": "subtract",
+                      "points": [
+                        [
+                          0.10000000149011612,
+                          0.20000000298023224
+                        ]
+                      ],
+                      "outline": {
+                        "of": "each_person",
+                        "at": [
+                          0.5,
+                          0.5
+                        ],
+                        "frame": 3,
+                        "first": 1,
+                        "last": 50,
+                        "size": 512,
+                        "quad": [
+                          [
+                            0.10000000149011612,
+                            0.10000000149011612
+                          ],
+                          [
+                            0.8999999761581421,
+                            0.10000000149011612
+                          ],
+                          [
+                            0.8999999761581421,
+                            0.8999999761581421
+                          ],
+                          [
+                            0.10000000149011612,
+                            0.8999999761581421
+                          ]
+                        ],
+                        "who": [
+                          [
+                            1,
+                            [
+                              0.5,
+                              0.5
+                            ]
+                          ]
+                        ]
+                      },
+                      "paint": [
+                        {
+                          "radius": 0.019999999552965164,
+                          "soft": 0.5,
+                          "frame": 0,
+                          "first": 0,
+                          "last": 0,
+                          "points": [
+                            [
+                              0.5,
+                              0.5
+                            ]
+                          ],
+                          "press": [
+                            0.5
+                          ],
+                          "kept": "1"
+                        }
+                      ],
+                      "on_picture": 2.5,
+                      "pressed": [
+                        {
+                          "mark": "3794bd7b1bfd3043",
+                          "press": [
+                            0.5
+                          ],
+                          "kept": "1"
+                        }
+                      ]
+                    }
+                  ],
+                  "lut": "/l/c.cube",
+                  "lut_mix": 0.5,
+                  "fx": "glow",
+                  "strokes": [
+                    {
+                      "sub": true,
+                      "colors": [
+                        [
+                          0.10000000149011612,
+                          0.20000000298023224,
+                          0.30000001192092896
+                        ]
+                      ]
+                    }
+                  ],
+                  "warp": [
+                    {
+                      "from": [
+                        0.10000000149011612,
+                        0.5
+                      ],
+                      "to": [
+                        0.20000000298023224,
+                        0.5
+                      ],
+                      "range": 0.25
+                    }
+                  ],
+                  "shared": "n",
+                  "shared_at": 7,
+                  "locked": true
+                }
+              ],
+              "output": 7000066,
+              "pipeline": {
+                "mode": "lut",
+                "lut": "/l/a.cube",
+                "lut_input": "slog3",
+                "lut_output": "srgb",
+                "lut_mix": 0.5,
+                "look": "/l/b.cube",
+                "look_mix": 0.25,
+                "hdr": 0.5
+              },
+              "hdr": 0.5
+            },
+            "versions": [
+              {
+                "nodes": [
+                  {
+                    "id": 7000071,
+                    "type": "corrector",
+                    "pos": [
+                      0.0,
+                      0.0
+                    ],
+                    "inputs": [
+                      0
+                    ]
+                  }
+                ],
+                "output": 7000071
+              }
+            ],
+            "shared": "Day",
+            "by_frame": true,
+            "stabilization": {
+              "first": 1,
+              "last": 90,
+              "measured": "perspective",
+              "readout": {
+                "ms": 9.5
+              },
+              "focal": 24.5,
+              "sync": -3.25,
+              "model": "translation",
+              "smooth": 0.5,
+              "lock": true,
+              "max_zoom": 1.3,
+              "adaptive": true,
+              "rolling_shutter": false
+            },
+            "channel_mode": 1,
+            "channel_order": [
+              2,
+              0
+            ],
+            "fade_in": 58800000,
+            "fade_out": 88200000,
+            "fade_in_part": {
+              "before": 29400000,
+              "after": 117600000
+            },
+            "fade_out_part": {
+              "before": 147000000,
+              "after": 58800000
+            },
+            "life": {
+              "before": 176400000,
+              "after": 205800000
+            },
+            "tail": {
+              "type": "cross_dissolve",
+              "dur": 117600000,
+              "align": 1.0,
+              "off": true
+            },
+            "markers": [
+              {
+                "id": 7000062,
+                "t": 88200000,
+                "name": "in the clip",
+                "color": "none"
+              }
+            ],
+            "data": {
+              "path": "/t/people.csv",
+              "key": "id",
+              "row": "k1",
+              "encoding": "gb18030",
+              "index": 2,
+              "count": 3,
+              "over": 7000060,
+              "fields": {
+                "text": "{Name}"
+              }
+            },
+            "hdrs": {
+              "grade": {
+                "name": "",
+                "hdr": 0.5
+              },
+              "versions": [
+                {
+                  "name": ""
+                }
+              ]
+            }
+          }
+        },
+        "laid": {
+          "id": 7000058,
+          "name": "settings",
+          "rate": "24",
+          "width": 640,
+          "height": 480,
+          "sample_rate": 96000,
+          "start_tc": 2940000000,
+          "drop_frame": true,
+          "bin": 7000043,
+          "gapless": true,
+          "auto": true,
+          "off": true,
+          "album": true,
+          "sphere": true,
+          "stereo": true,
+          "vr180": true,
+          "video": [
+            {
+              "id": 7000055,
+              "kind": "video",
+              "name": "V1",
+              "clips": [
+                {
+                  "id": 7000060,
+                  "link": 7000059,
+                  "kind": "media",
+                  "media": 7000000,
+                  "stream": 1,
+                  "input": {
+                    "space": "nlog",
+                    "full": true,
+                    "alpha": "straight",
+                    "raw": {
+                      "exposure": -100,
+                      "noise": 5
+                    },
+                    "over": {
+                      "text:Title": "Hello"
+                    }
+                  },
+                  "burn": {
+                    "watermark": "x"
+                  },
+                  "angle": 2,
+                  "name": "clip1.mov",
+                  "enabled": false,
+                  "off_with": 7000060,
+                  "label": "teal",
+                  "flags": [
+                    "pink",
+                    "teal"
+                  ],
+                  "note": "note",
+                  "by_ai": {
+                    "an agent": [
+                      "cut"
+                    ]
+                  },
+                  "start": 0,
+                  "dur": 2940000000,
+                  "freeze": true,
+                  "preserve_pitch": false,
+                  "retime": "blend",
+                  "key_origin": 29400000,
+                  "fx": [
+                    {
+                      "id": 7000068,
+                      "type": "glow",
+                      "enabled": false
+                    }
+                  ],
+                  "grade": {
+                    "nodes": [
+                      {
+                        "id": 7000065,
+                        "type": "corrector",
+                        "pos": [
+                          0.0,
+                          0.0
+                        ],
+                        "inputs": [
+                          0
+                        ]
+                      },
+                      {
+                        "id": 7000066,
+                        "type": "fx",
+                        "label": "l",
+                        "color": "pink",
+                        "enabled": false,
+                        "pos": [
+                          0.0,
+                          0.0
+                        ],
+                        "inputs": [
+                          7000065
+                        ],
+                        "key_in": 7000065,
+                        "curves": {
+                          "y": [
+                            [
+                              0.0,
+                              0.10000000149011612
+                            ],
+                            [
+                              1.0,
+                              0.8999999761581421
+                            ]
+                          ],
+                          "r": [
+                            [
+                              0.0,
+                              0.10000000149011612
+                            ],
+                            [
+                              1.0,
+                              0.8999999761581421
+                            ]
+                          ],
+                          "g": [
+                            [
+                              0.0,
+                              0.10000000149011612
+                            ],
+                            [
+                              1.0,
+                              0.8999999761581421
+                            ]
+                          ],
+                          "b": [
+                            [
+                              0.0,
+                              0.10000000149011612
+                            ],
+                            [
+                              1.0,
+                              0.8999999761581421
+                            ]
+                          ],
+                          "hue_hue": [
+                            [
+                              0.0,
+                              0.10000000149011612
+                            ],
+                            [
+                              1.0,
+                              0.8999999761581421
+                            ]
+                          ],
+                          "hue_sat": [
+                            [
+                              0.0,
+                              0.10000000149011612
+                            ],
+                            [
+                              1.0,
+                              0.8999999761581421
+                            ]
+                          ],
+                          "hue_lum": [
+                            [
+                              0.0,
+                              0.10000000149011612
+                            ],
+                            [
+                              1.0,
+                              0.8999999761581421
+                            ]
+                          ],
+                          "lum_sat": [
+                            [
+                              0.0,
+                              0.10000000149011612
+                            ],
+                            [
+                              1.0,
+                              0.8999999761581421
+                            ]
+                          ],
+                          "sat_sat": [
+                            [
+                              0.0,
+                              0.10000000149011612
+                            ],
+                            [
+                              1.0,
+                              0.8999999761581421
+                            ]
+                          ],
+                          "sat_lum": [
+                            [
+                              0.0,
+                              0.10000000149011612
+                            ],
+                            [
+                              1.0,
+                              0.8999999761581421
+                            ]
+                          ]
+                        },
+                        "windows": [
+                          {
+                            "id": 7000067,
+                            "type": "matte",
+                            "name": "w",
+                            "disabled": true,
+                            "invert": true,
+                            "op": "subtract",
+                            "points": [
+                              [
+                                0.10000000149011612,
+                                0.20000000298023224
+                              ]
+                            ],
+                            "outline": {
+                              "of": "each_person",
+                              "at": [
+                                0.5,
+                                0.5
+                              ],
+                              "frame": 3,
+                              "first": 1,
+                              "last": 50,
+                              "size": 512,
+                              "quad": [
+                                [
+                                  0.10000000149011612,
+                                  0.10000000149011612
+                                ],
+                                [
+                                  0.8999999761581421,
+                                  0.10000000149011612
+                                ],
+                                [
+                                  0.8999999761581421,
+                                  0.8999999761581421
+                                ],
+                                [
+                                  0.10000000149011612,
+                                  0.8999999761581421
+                                ]
+                              ],
+                              "who": [
+                                [
+                                  1,
+                                  [
+                                    0.5,
+                                    0.5
+                                  ]
+                                ]
+                              ]
+                            },
+                            "paint": [
+                              {
+                                "radius": 0.019999999552965164,
+                                "soft": 0.5,
+                                "frame": 0,
+                                "first": 0,
+                                "last": 0,
+                                "points": [
+                                  [
+                                    0.5,
+                                    0.5
+                                  ]
+                                ],
+                                "press": [
+                                  0.5
+                                ],
+                                "kept": "1"
+                              }
+                            ],
+                            "on_picture": 2.5,
+                            "pressed": [
+                              {
+                                "mark": "3794bd7b1bfd3043",
+                                "press": [
+                                  0.5
+                                ],
+                                "kept": "1"
+                              }
+                            ]
+                          }
+                        ],
+                        "lut": "/l/c.cube",
+                        "lut_mix": 0.5,
+                        "fx": "glow",
+                        "strokes": [
+                          {
+                            "sub": true,
+                            "colors": [
+                              [
+                                0.10000000149011612,
+                                0.20000000298023224,
+                                0.30000001192092896
+                              ]
+                            ]
+                          }
+                        ],
+                        "warp": [
+                          {
+                            "from": [
+                              0.10000000149011612,
+                              0.5
+                            ],
+                            "to": [
+                              0.20000000298023224,
+                              0.5
+                            ],
+                            "range": 0.25
+                          }
+                        ],
+                        "shared": "n",
+                        "shared_at": 7,
+                        "locked": true
+                      }
+                    ],
+                    "output": 7000066,
+                    "pipeline": {
+                      "mode": "lut",
+                      "lut": "/l/a.cube",
+                      "lut_input": "slog3",
+                      "lut_output": "srgb",
+                      "lut_mix": 0.5,
+                      "look": "/l/b.cube",
+                      "look_mix": 0.25,
+                      "hdr": 0.5
+                    },
+                    "hdr": 0.5
+                  },
+                  "versions": [
+                    {
+                      "nodes": [
+                        {
+                          "id": 7000071,
+                          "type": "corrector",
+                          "pos": [
+                            0.0,
+                            0.0
+                          ],
+                          "inputs": [
+                            0
+                          ]
+                        }
+                      ],
+                      "output": 7000071
+                    }
+                  ],
+                  "shared": "Day",
+                  "by_frame": true,
+                  "stabilization": {
+                    "first": 1,
+                    "last": 90,
+                    "measured": "perspective",
+                    "readout": {
+                      "ms": 9.5
+                    },
+                    "focal": 24.5,
+                    "sync": -3.25,
+                    "model": "translation",
+                    "smooth": 0.5,
+                    "lock": true,
+                    "max_zoom": 1.3,
+                    "adaptive": true,
+                    "rolling_shutter": false
+                  },
+                  "channel_mode": 1,
+                  "channel_order": [
+                    2,
+                    0
+                  ],
+                  "fade_in": 58800000,
+                  "fade_out": 88200000,
+                  "fade_in_part": {
+                    "before": 29400000,
+                    "after": 117600000
+                  },
+                  "fade_out_part": {
+                    "before": 147000000,
+                    "after": 58800000
+                  },
+                  "life": {
+                    "before": 176400000,
+                    "after": 205800000
+                  },
+                  "tail": {
+                    "type": "cross_dissolve",
+                    "dur": 117600000,
+                    "align": 1.0,
+                    "off": true
+                  },
+                  "markers": [
+                    {
+                      "id": 7000062,
+                      "t": 88200000,
+                      "name": "in the clip",
+                      "color": "none"
+                    }
+                  ],
+                  "data": {
+                    "path": "/t/people.csv",
+                    "key": "id",
+                    "row": "k1",
+                    "encoding": "gb18030",
+                    "index": 2,
+                    "count": 3,
+                    "over": 7000060,
+                    "fields": {
+                      "text": "{Name}"
+                    }
+                  },
+                  "hdrs": {
+                    "grade": {
+                      "name": "",
+                      "hdr": 0.5
+                    },
+                    "versions": [
+                      {
+                        "name": ""
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "id": 7000056,
+              "kind": "video",
+              "name": "V2",
+              "clips": []
+            }
+          ],
+          "audio": [
+            {
+              "id": 7000057,
+              "kind": "audio",
+              "name": "A1",
+              "audio": {
+                "comp_key": "track:7000057",
+                "duck_source": "track:7000057",
+                "gate_key": "track:7000057",
+                "volume": -6
+              },
+              "afx": [
+                {
+                  "id": 7000063,
+                  "type": "reverb"
+                }
+              ],
+              "feed": {
+                "out": 7000072,
+                "sends": [
+                  {
+                    "id": 7000075,
+                    "bus": 7000073,
+                    "params": {
+                      "level": -3
+                    }
+                  }
+                ],
+                "vca": 7000074,
+                "format": "mono",
+                "auto": "touch"
+              },
+              "folder": 7000078,
+              "clips": [
+                {
+                  "id": 7000061,
+                  "link": 7000059,
+                  "kind": "media",
+                  "media": 7000000,
+                  "name": "clip1.mov",
+                  "start": 0,
+                  "dur": 2940000000,
+                  "flow": {
+                    "range": "large",
+                    "quality": "best"
+                  },
+                  "remap": [
+                    {
+                      "t": 0,
+                      "src": 0,
+                      "interp": "bezier",
+                      "ease": [
+                        0.30000001192092896,
+                        0.10000000149011612,
+                        0.699999988079071,
+                        0.8999999761581421
+                      ]
+                    },
+                    {
+                      "t": 2940000000,
+                      "src": 2646000000,
+                      "interp": "hold"
+                    }
+                  ],
+                  "shared": "Day",
+                  "audio": {
+                    "volume": -6
+                  },
+                  "afx": [
+                    {
+                      "id": 7000069,
+                      "type": "eq"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": 7000079,
+              "kind": "audio",
+              "name": "take 2",
+              "feed": {
+                "layer_of": 7000057
+              },
+              "folder": 7000078,
+              "clips": []
+            }
+          ],
+          "mark_in": 29400000,
+          "mark_out": 2646000000,
+          "sound_in": 58800000,
+          "sound_out": 2352000000,
+          "grade": {
+            "name": "timeline",
+            "nodes": [],
+            "output": 0
+          },
+          "sizing": {
+            "zoom": [
+              1.2,
+              1.2
+            ]
+          },
+          "master": {
+            "volume": -3
+          },
+          "master_fx": [
+            {
+              "id": 7000070,
+              "type": "eq"
+            }
+          ],
+          "master_muted": true,
+          "main_format": "surround51",
+          "automation_follows": true,
+          "buses": [
+            {
+              "id": 7000072,
+              "name": "voices",
+              "label": "teal",
+              "muted": true,
+              "solo": true,
+              "audio": {
+                "comp_key": "track:7000057",
+                "duck_source": "track:7000057",
+                "gate_key": "track:7000057",
+                "volume": -6
+              },
+              "afx": [
+                {
+                  "id": 7000076,
+                  "type": "eq"
+                }
+              ],
+              "feed": {
+                "sends_only": true,
+                "vca": 7000074
+              }
+            },
+            {
+              "id": 7000073,
+              "name": "room"
+            }
+          ],
+          "vcas": [
+            {
+              "id": 7000074,
+              "name": "all",
+              "params": {
+                "volume": -1
+              }
+            }
+          ],
+          "linked": [
+            {
+              "id": 7000077,
+              "name": "pair",
+              "off": true,
+              "members": [
+                7000057,
+                7000072
+              ],
+              "params": [
+                "volume",
+                "eq"
+              ],
+              "still": 3
+            }
+          ],
+          "folders": [
+            {
+              "id": 7000078,
+              "name": "speech",
+              "label": "teal",
+              "closed": true
+            }
+          ],
+          "script": "[00:00:05:00] text",
+          "notes": "second cut",
+          "scaling": 1,
+          "pixels": {
+            "columns": 480,
+            "num": 4,
+            "den": 3
+          },
+          "output": "pq",
+          "peak_nits": 600.0,
+          "loudness": -16.0,
+          "true_peak": -2.0
+        },
+        "seen": 6302338997453103177
+      }
+    }
+  },
+  "scores": [
+    {
+      "id": 7000051,
+      "name": "s",
+      "notes": [
+        [
+          29400000,
+          58800000,
+          3,
+          60,
+          100
+        ]
+      ],
+      "controls": [
+        [
+          58800000,
+          1,
+          7,
+          99
+        ]
+      ]
+    }
+  ],
+  "writing": {
+    "fonts": [
+      "Menlo"
+    ],
+    "words": [
+      "Pounce"
+    ]
+  },
+  "luts": [
+    {
+      "path": "/l/a.cube",
+      "content": 18446744073709551615
+    }
+  ],
+  "targets": [
+    {
+      "name": "HDR",
+      "output": "pq",
+      "peak_nits": 1000.0,
+      "paper_white": 203.0,
+      "gamut_limit": "p3",
+      "drt": "filmic"
+    }
+  ],
+  "spaces": [
+    {
+      "id": "mine@0123456789ab",
+      "def": {
+        "id": "mine"
+      }
+    }
+  ],
+  "networks": {
+    "detail": {
+      "id": "somebody.detail",
+      "name": "Somebody's",
+      "sha256": "00ff"
+    }
+  },
+  "by_ai": {
+    "an agent": [
+      "settings"
+    ]
+  },
+  "consents": [
+    {
+      "id": 7000052,
+      "who": "Ann Example",
+      "agreed": true,
+      "when": "2026-12-01",
+      "for": "the film",
+      "voice": "ann.voice",
+      "written_by": "person",
+      "written": 1764576000
+    }
+  ],
+  "ui": {
+    "tabs": [
+      1,
+      null,
+      0.1
+    ],
+    "x": {
+      "y": null
+    }
+  }
+}

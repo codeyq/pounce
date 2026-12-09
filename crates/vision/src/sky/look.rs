@@ -86,7 +86,7 @@ pub fn boxed(v: &[f32], w: usize, h: usize, rx: usize, ry: usize) -> Vec<f32> {
     o
 }
 /// Of every value the share of all that are smaller.
-fn ranks(v: &[f32]) -> Vec<f32> {
+pub fn ranks(v: &[f32]) -> Vec<f32> {
     const N: usize = 1024;
     let (lo, hi) = v.iter().fold((f32::MAX, f32::MIN), |a, x| (a.0.min(*x), a.1.max(*x)));
     // (finer where the small ones are)
@@ -342,6 +342,10 @@ impl Around {
         let (fx, fy) = (x - i as f32, y - j as f32);
         let g = |a: usize, b: usize| self.v[side][(j + b).min(self.h - 1) * self.w + (i + a).min(self.w - 1)];
         std::array::from_fn(|k| (g(0, 0)[k] * (1.0 - fx) + g(1, 0)[k] * fx) * (1.0 - fy) + (g(0, 1)[k] * (1.0 - fx) + g(1, 1)[k] * fx) * fy)
+    }
+    /// There is some of both sides around a place.
+    pub fn both(&self, i: usize) -> bool {
+        self.v[0][i][4] >= 0.004 && self.v[1][i][4] >= 0.004
     }
     /// The brightness of one side at a place; below 0: there is none of it.
     fn mean(&self, side: usize, i: usize) -> f32 {

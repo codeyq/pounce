@@ -1,0 +1,399 @@
+# The photographs of which the decisions of `pn_vision::sky::photo` were made (examples/sky_photos.rs): a name, where it is from, and where its sky was marked by hand.
+# From NASA and from the Carol M. Highsmith archive of the Library of Congress (public domain), and from raw.pixls.us (CC0; those that begin with r and a number: as Pounce exports them).
+# Marks, in hundredths of the width and the height: "none", "all" (of it is sky), "?all" (nothing is said of it); "T" a line above which all is sky; "N" a line below which none is;
+# "+" an outline within which all is sky, "-" none, "?" nothing is said. What comes later counts.
+beach|https://images-assets.nasa.gov/image/KSC-20161018-PH_JBS01_0055/KSC-20161018-PH_JBS01_0055~orig.JPG|T 0,23 100,23.5|N 0,28 30,29 100,27
+dcdusk|https://images-assets.nasa.gov/image/NHQ202012170005/NHQ202012170005~large.jpg|all|? 41,21 49,4 58,20 62,100 38,100|- 43,24 49,10 56,23 59,100 41,100
+dune|https://images-assets.nasa.gov/image/KSC-20161018-PH_JBS01_0062/KSC-20161018-PH_JBS01_0062~orig.JPG|T 0,13 10,16 20,18 36,17 46,16 56,13 62,11 78,13 100,15|N 0,22 36,24 50,23 100,22
+eagle|https://images-assets.nasa.gov/image/KSC-20260313-PH-JBS01_0050/KSC-20260313-PH-JBS01_0050~orig.jpg|?all|+ 0,0 28,0 28,38 36,42 38,62 36,70 14,84 0,88|+ 62,40 100,40 100,52 80,51 64,49|- 47,46 54,46 55,54 48,54
+eagle2|https://images-assets.nasa.gov/image/KSC-20260313-PH-JBS01_0169/KSC-20260313-PH-JBS01_0169~orig.jpg|?all|+ 0,0 28,0 24,8 12,9 8,18 13,27 18,34 4,38 0,42|+ 0,46 8,48 12,60 0,68|- 36,64 56,62 60,76 48,97 44,97 35,80|- 68,50 78,46 96,44 97,58 80,92 72,88 64,70
+eagle3|https://images-assets.nasa.gov/image/KSC-20260313-PH-JBS01_0118/KSC-20260313-PH-JBS01_0118~orig.jpg|?all|+ 88,32 97,32 97,84 89,84|- 41,62 46,62 45,80 36,94 30,90|- 72,42 75,42 79,88 73,90|- 22,26 26,26 26,36 22,36
+eagle4|https://images-assets.nasa.gov/image/KSC-20160325-PH-SWW01_0020/KSC-20160325-PH-SWW01_0020~orig.jpg|?all|- 46,26 74,26 78,50 68,90 64,98 58,96 42,80 40,50|+ 14,66 34,70 36,96 14,96|+ 15,12 22,12 24,20 17,24|- 0,62 3,62 9,90 6,97 1,90
+fog|https://images-assets.nasa.gov/image/KSC-20210315-PH-JBS01_0015/KSC-20210315-PH-JBS01_0015~orig.jpg|T 0,39 10,40 40,40 60,41 100,41|N 0,44 30,46 100,46
+gatorgrass|https://images-assets.nasa.gov/image/KSC-20210121-PH-JBS01_0143/KSC-20210121-PH-JBS01_0143~orig.jpg|none
+heron|https://images-assets.nasa.gov/image/KSC-20220516-PH-JBS01_0013/KSC-20220516-PH-JBS01_0013~orig.JPG|none
+moon1|https://images-assets.nasa.gov/image/NHQ202003090004/NHQ202003090004~large.jpg|all|? 40,62 43,44 47,44 48,62 56,100 34,100|- 43,64 44.5,52 46,64 51,100 38,100
+moonmlk|https://images-assets.nasa.gov/image/NHQ201611140006/NHQ201611140006~large.jpg|?all|+ 0,0 54,0 48,14 44,30 43,50 42,62 36,82 30,97 0,98|- 60,12 90,12 98,40 98,98 40,98 50,72 50,50 54,30
+osprey|https://images-assets.nasa.gov/image/KSC-04pd0048/KSC-04pd0048~orig.jpg|none
+padsunrise|https://images-assets.nasa.gov/image/KSC%20-%20SLS_03302026_Artemis%20II%20sunrise%20at%20the%20pad%204/KSC%20-%20SLS_03302026_Artemis%20II%20sunrise%20at%20the%20pad%204~orig.jpg|T 0,71 100,72|N 0,80 100,80|? 38,20 62,20 62,74 38,74|? 76,22 82,22 82,74 76,74|? 30,52 36,52 36,74 30,74|? 60,0 100,0 100,42 64,40|- 74,1 98,1 96,10 86,14
+padsunset|https://images-assets.nasa.gov/image/KSC%20-%20SLS_03302026_Artemis%20II%20sunset%20at%20the%20pad/KSC%20-%20SLS_03302026_Artemis%20II%20sunset%20at%20the%20pad~orig.jpg|?all|+ 0,0 82,0 76,18 62,28 60,10 57,9 55,28 51,42 51,64 49,98 0,98|- 56,46 61,46 63,98 55,98|- 88,40 98,40 98,98 88,98
+pelican|https://images-assets.nasa.gov/image/KSC-20210111-PH-JBS01_0021/KSC-20210111-PH-JBS01_0021~orig.JPG|T 0,66 46,66 47,53 49,46 58,46 59,66 84,64 100,66|N 0,79 100,79|- 49,57 56,57 59,78 46,78
+perseid|https://images-assets.nasa.gov/image/NHQ202108110003/NHQ202108110003~orig.jpg|T 0,87 10,78 20,68 25,58 29,62 30,82 36,78 42,82 46,74 52,64 58,82 66,90 73,88 74,60 69,48 71,28 78,34 83,28 83,17 100,15|N 0,97 12,92 25,76 27,97 37,92 40,98 52,78 59,98 76,98 78,60 77,42 90,32 100,26
+perseid2|https://images-assets.nasa.gov/image/NHQ202108100009/NHQ202108100009~orig.jpg|T 0,62 4,62 8,66 11,72 16,72 19,78 27,79 29,91 43,82 50,82 58,89 66,91 76,87 81,87 82,62 85,41 94,41 100,43|N 0,80 10,90 26,98 44,97 60,98 80,98 88,62 100,54
+r2414|https://raw.pixls.us/getfile.php/2414/nice/Sony%20-%20ILCE-7M3%20-%2014bit%2014bit%20compressed%20(3:2).ARW|?all|+ 12,0 28,0 28,7 13,9|- 0,0 5,0 8,98 0,98|- 8,50 100,50 100,98 8,98
+r3372|https://raw.pixls.us/getfile.php/3372/nice/Apple%20-%20iPhone%20XS%20-%2016bit%20(4:3).dng|none
+r3812|https://raw.pixls.us/getfile.php/3812/nice/Fujifilm%20-%20X100V%20-%2014bit%2014bit%20compressed%20(3:2).RAF|T 0,36 8,35 14,35 20,26 24,26 26,33 40,36 50,37 60,36 70,35 79,33 81,20 84,12 87,20 90,35 100,36|N 0,44 8,44 22,42 40,44 60,44 78,44 80,40 84,26 88,44 100,44
+r3914|https://raw.pixls.us/getfile.php/3914/nice/Fujifilm%20-%20X-T4%20-%2014bit%2014bit%20lossless%20compressed%20(3:2).RAF|none
+r4190|https://raw.pixls.us/getfile.php/4190/nice/Fujifilm%20-%20X-S10%20-%2014bit%2014bit%20compressed%20(3:2).RAF|none
+r4449|https://raw.pixls.us/getfile.php/4449/nice/Fujifilm%20-%20X-E4%20-%2014bit%2014bit%20uncompressed%20(3:2).RAF|none
+r4741|https://raw.pixls.us/getfile.php/4741/nice/DJI%20-%20FC350%20-%2016bit%20(16:9).DNG|T 0,27.5 100,28|N 0,32 100,32
+r4785|https://raw.pixls.us/getfile.php/4785/nice/DJI%20-%20FC7303%20-%2016bit%20(4:3).DNG|none
+r4812|https://raw.pixls.us/getfile.php/4812/nice/Nikon%20-%20Z%20fc%20-%2014bit%2014bit%20compressed%20(Lossless)%20(3:2).nef|none
+r4820|https://raw.pixls.us/getfile.php/4820/nice/Sony%20-%20ILCE-7RM4A%20-%2012bit%2012bit%20compressed%20(3:2).ARW|T 0,8 6,9 14,14 19,22 21,29 26,26 28,31 40,33 50,34 60,34 70,33 72,26 80,26 85,33 100,35|N 0,20 12,28 18,38 40,42 70,44 100,46
+r4898|https://raw.pixls.us/getfile.php/4898/nice/DJI%20-%20FC7303%20-%2016bit%20(16:9).DNG|T 0,11 100,11|N 0,16 100,16
+r5140|https://raw.pixls.us/getfile.php/5140/nice/Hasselblad%20-%20L2D-20c%20-%2016bit%20(4:3).DNG|none
+r6003|https://raw.pixls.us/getfile.php/6003/nice/Fujifilm%20-%20X-H2%20-%2014bit%2014bit%20uncompressed%20(3:2).RAF|none|? 0,0 100,0 100,20 0,20
+r6168|https://raw.pixls.us/getfile.php/6168/nice/Google%20-%20Pixel%207%20Pro%20-%2016bit%20(4:3).dng|none
+r6616|https://raw.pixls.us/getfile.php/6616/nice/Nikon%20-%20Z%208%20-%208bit%208bit%20compressed%20(3:2).NEF|T 0,-1 36,-1 40,3 43,9 55,10 62,13 70,15 80,17 88,13 100,12|N 0,3 34,3 40,12 44,16 56,18 75,22 100,20
+r6668|https://raw.pixls.us/getfile.php/6668/nice/Fujifilm%20-%20X-S20%20-%2014bit%2014bit%20compressed%20(3:2).RAF|T 0,29 4,28 10,27 14,25 28,24 34,33 44,35 48,30 56,29 62,33 63,7 65,3 73,3 75,27 84,26 86,25 92,23 95,29 100,35|N 0,40 4,38 10,34 30,34 36,46 46,44 50,38 60,42 64,14 71,14 72,36 84,38 86,42 100,48
+r6735|https://raw.pixls.us/getfile.php/6735/nice/Sony%20-%20ILCE-6700%20-%2014bit%20(3:2).ARW|T 0,15 18,16 24,7 32,2 44,3 54,9 60,21 64,21 70,16 80,15 89,24 93,35 96,37 100,37|N 0,26 20,28 26,16 34,9 46,10 56,24 62,32 72,24 80,24 86,34 89,50 100,48
+r7735|https://raw.pixls.us/getfile.php/7735/nice/Nikon%20-%20Z5_2%20-%208bit%20compressed%20(1:1).NEF|T 0,54 100,55.5|N 0,58 100,59
+r7762|https://raw.pixls.us/getfile.php/7762/nice/Nikon%20-%20Z50_2%20-%208bit%20compressed%20(3:2).NEF|T 0,14 100,15|N 0,21 100,23
+r7790|https://raw.pixls.us/getfile.php/7790/nice/Panasonic%20-%20DC-S5M2%20-%2014bit%20(3:2).RW2|?all|+ 3,16 21,16 23,23 13,24 8,30 1,28|- 36,16 60,8 74,18 76,60 100,64 100,98 0,98 0,54 10,52 26,54|- 25,30 31,30 33,95 27,95|- 23.5,2 26,2 27,30 25.5,30
+r7808|https://raw.pixls.us/getfile.php/7808/nice/Nikon%20-%20Z6_3%20-%208bit%20compressed%20(1:1).NEF|none
+r8845|https://raw.pixls.us/getfile.php/8845/nice/Sony%20-%20ILCE-7M5%20-%2014bit%20(4:3).ARW|T 0,27 8,36 14,33 26,35 28,27 36,21 44,31 56,33 62,39 72,39 74,15 82,7 90,15 92,33 100,33|N 0,60 24,60 34,54 48,48 56,48 60,52 76,60 100,60
+r8961|https://raw.pixls.us/getfile.php/8961/nice/Canon%20-%20EOS%20R6%20Mark%20III%20-%20RAW%20(3:2).CR3|none
+r939|https://raw.pixls.us/getfile.php/939/nice/Apple%20-%20iPhone%207%20Plus%20-%2016bit%20(4:3).DNG|T 0,31 50,31 70,28 100,22|N 0,40 28,42 30,52 100,62
+r1835|https://raw.pixls.us/getfile.php/1835/nice/Nikon%20-%20D850%20-%2012bit%2012bit%20compressed%20(Lossless)%20(3:2).NEF|T 0,11 8,12 18,18 30,21 38,21 46,19 54,13 60,12 66,15 70,13 76,12 80,17 82,23 100,25|N 0,20 18,28 36,31 50,29 56,25 64,25 76,23 82,31 100,34
+snowfield|https://images-assets.nasa.gov/image/201411100008HQ/201411100008HQ~large.jpg|?all|+ 18,3 84,3 92,18 93,30 6,30 8,20|- 6,46 92,46 86,70 70,94 30,94 12,70
+soyuzsun|https://images-assets.nasa.gov/image/NHQ202504080012/NHQ202504080012~orig.jpg|T 0,79 100,79|N 0,88 100,88|? 6,18 18,18 18,86 6,86|? 80,4 86,4 100,58 100,88 83,88|? 24,66 42,66 42,82 24,82|? 44,44 74,44 74,82 44,82|- 48,58 53,58 53,82 47,82
+sunpad|https://images-assets.nasa.gov/image/200909280002HQ/200909280002HQ~large.jpg|T 0,85 100,83|N 0,97 100,97|? 8,52 20,52 20,94 8,94|? 25,38 30,38 30,94 25,94|? 84,46 92,46 92,94 84,94|? 48,70 60,70 60,94 48,94
+vabsun24|https://images-assets.nasa.gov/image/KSC-20240130-PH-JBS01_0012/KSC-20240130-PH-JBS01_0012~orig.JPG|T 0,33 8,33 12,37 14,43 20,46 40,46 60,46 81,46 82,34 100,33|N 0,50 14,51 30,52 80,52 84,42 100,40
+vabsun24b|https://images-assets.nasa.gov/image/KSC-20240130-PH-JBS01_0020/KSC-20240130-PH-JBS01_0020~orig.JPG|T 0,49 8,49 10,39 20,39 20,21 30,20 52,18 60,18 85,20 86,51 100,51|N 0,57 8,56 13,47 23,45 25,27 52,24 79,26 81,58 100,58
+vabsunset|https://images-assets.nasa.gov/image/KSC-2010-5630/KSC-2010-5630~orig.jpg|T 0,71 30,73 60,73 65,65 66,51 80,47 90,45 97,60 99,71 100,71|N 0,81 60,81 70,70 72,60 88,55 91,66 93,81 100,83
+wallops|https://images-assets.nasa.gov/image/NHQ201811160014/NHQ201811160014~large.jpg|T 0,79 100,70|N 0,88 100,86|? 38,30 64,30 64,86 38,86|? 62,22 73,22 75,86 62,86|? 72,66 100,68 100,86 72,86
+wood|https://images-assets.nasa.gov/image/KSC-2009-1011/KSC-2009-1011~orig.jpg|T 0,67 20,67 40,66 50,65 60,65 70,63 100,63|N 0,75 40,77 100,73
+h34441|https://tile.loc.gov/storage-services/service/pnp/highsm/34400/34441v.jpg|?all|- 48,12 58,22 78,58 100,92 100,76 84,60 72,42 60,20 52,10|- 50,62 55,62 57,100 51,100|- 6,100 18,85 26,68 22,90 14,100
+n200910260007HQ|https://images-assets.nasa.gov/image/200910260007HQ/200910260007HQ~large.jpg|T 0,50 100,50|N 0,54 100,54|? 37,22 42,22 42,52 37,52|? 48,30 56,30 56,52 48,52|? 56,12 63,12 63,52 56,52|? 69,35 72,35 72,52 69,52
+nKSC_2009_2135|https://images-assets.nasa.gov/image/KSC-2009-2135/KSC-2009-2135~orig.jpg|?all|- 44,48 58,44 74,60 70,74 60,98 57,98 50,70 40,68|+ 24,78 36,78 42,96 24,96|+ 2,19 9,22 11,36 4,36
+nKSC_20200728_PH_JBS02_0009|https://images-assets.nasa.gov/image/KSC-20200728-PH-JBS02_0009/KSC-20200728-PH-JBS02_0009~orig.jpg|T 0,49 10,53 20,54 36,55 37,51 50,48 72,45 73,41 75,46 80,52 82,60 100,61|N 0,56 4,58 36,63 38,58 72,54 80,62 100,68
+nKSC_20200914_PH_JBS01_0019|https://images-assets.nasa.gov/image/KSC-20200914-PH-JBS01_0019/KSC-20200914-PH-JBS01_0019~orig.jpg|all|? 23,0 78,0 78,100 23,100|? 86,68 100,68 100,100 86,100|- 45,54 52,49 60,54 57,70 53,100 45,100 43,86 46,68
+nNHQ202012210003|https://images-assets.nasa.gov/image/NHQ202012210003/NHQ202012210003~orig.jpg|T 0,-1 27,-1 30,10 36,20 42,35 45,45 46,51 60,52 75,50 100,53|N 0,3 22,3 24,15 30,28 36,50 45,60 62,64 100,62
+h12077|https://tile.loc.gov/storage-services/service/pnp/highsm/12000/12077v.jpg|T 0,55 22,49 28,49 29,35 33,35 35,49 47,49 50,42 55,47 58,40 62,40 64,51 72,46 76,46 78,49 84,49 86,56 100,56|N 0,64 26,62 30,54 46,62 60,54 64,62 100,65
+h12983|https://tile.loc.gov/storage-services/service/pnp/highsm/12900/12983v.jpg|none|? 0,0 100,0 100,5 0,5
+h14795|https://tile.loc.gov/storage-services/service/pnp/highsm/14700/14795v.jpg|T 0,57 4,55 10,53 20,45 22,39 28,39 32,44 46,41 50,37 51,31 56,28 61,33 63,58 66,57 100,59|N 0,66 20,60 26,52 46,50 53,42 58,42 60,66 100,66|? 0,0 26,0 22,40 0,50
+h15070|https://tile.loc.gov/storage-services/service/pnp/highsm/15000/15070v.jpg|T 0,34 40,34 60,33 100,32|N 0,38 100,37
+h15543|https://tile.loc.gov/storage-services/service/pnp/highsm/15500/15543v.jpg|none|? 45,54 62,54 62,70 45,70
+h16330|https://tile.loc.gov/storage-services/service/pnp/highsm/16300/16330v.jpg|T 0,79 26,79 30,50 31,36 38,27 42,27 49,36 51,50 56,78 58,65 76,48 97,63 98,79 100,79|N 0,84 30,84 35,52 36,42 40,36 45,44 51,84 63,84 63,70 76,57 91,68 91,85 100,85
+h19857|https://tile.loc.gov/storage-services/service/pnp/highsm/19800/19857v.jpg|T 0,85 10,87 26,89 29,64 33,44 37,30 43,13 48,30 53,42 58,49 66,47 72,46 86,53 95,63 100,69|N 0,96 28,95 34,68 38,50 41,38 44,32 46,42 54,60 60,56 72,56 83,62 91,78 100,80
+h19865|https://tile.loc.gov/storage-services/service/pnp/highsm/19800/19865v.jpg|T 0,79 3,80 5,68 8,44 13,30 16,24 20,40 24,64 27,79 50,75 52,71 60,67 65,61 67,52 71,40 75,20 79,11 83,20 87,50 90,70 92,98 100,98|N 0,88 7,86 11,70 14,52 17,42 21,74 26,87 50,83 64,74 71,66 74,52 78,30 80,28 83,58 85,100 100,102
+h20734|https://tile.loc.gov/storage-services/service/pnp/highsm/20700/20734v.jpg|T 0,38 40,38 100,42|N 0,61 30,63 50,64 100,64
+h20822|https://tile.loc.gov/storage-services/service/pnp/highsm/20800/20822v.jpg|T 0,62 10,62 17,53 29,51 29,45 39,45 41,31 44,29 52,16 62,29 64,44 66,51 84,55 88,64 100,64|N 0,80 10,80 15,68 22,60 34,58 46,50 46,38 52,26 59,38 61,52 81,62 84,80 100,80
+h21795|https://tile.loc.gov/storage-services/service/pnp/highsm/21700/21795v.jpg|T 0,43.5 100,43.5|N 0,46.5 100,46.5
+h22116|https://tile.loc.gov/storage-services/service/pnp/highsm/22100/22116v.jpg|T 0,42 100,42|N 0,76 100,76|? 20,14 36,14 36,90 20,90|? 0,20 36,14 64,64 60,66 0,40
+h22117|https://tile.loc.gov/storage-services/service/pnp/highsm/22100/22117v.jpg|T 0,33 10,28 26,32 40,30 56,32 66,26 76,38 100,40|N 0,56 10,52 40,52 56,58 100,60
+h22714|https://tile.loc.gov/storage-services/service/pnp/highsm/22700/22714v.jpg|T 0,41 100,41|N 0,51 20,53 100,51
+h23516|https://tile.loc.gov/storage-services/service/pnp/highsm/23500/23516v.jpg|T 0,22 8,24 16,30 26,33 40,36 60,35 80,33 91,31 93,10 94,-1 100,-1|N 0,36 14,42 40,45 92,41 97,16 98,4 100,4
+h24382|https://tile.loc.gov/storage-services/service/pnp/highsm/24300/24382v.jpg|T 0,62 5,58 6,35 17,35 21,42 21,16 44,13 49,21 49,34 53,32 58,43 61,40 62,19 70,19 71,42 74,38 74,12 88,10 89,49 100,49|N 0,76 8,68 9,42 14,42 20,62 24,62 24,24 44,22 46,48 52,46 60,54 64,28 67,28 72,62 77,62 79,20 84,18 86,58 100,58
+h25374|https://tile.loc.gov/storage-services/service/pnp/highsm/25300/25374v.jpg|T 0,34 10,37 28,35 40,40 50,42 62,42 72,46 80,53 87,56 100,56|N 0,42 28,43 46,49 70,54 78,60 100,62
+h25407|https://tile.loc.gov/storage-services/service/pnp/highsm/25400/25407v.jpg|none
+h26192|https://tile.loc.gov/storage-services/service/pnp/highsm/26100/26192v.jpg|T 0,58 44,57 100,56|N 0,77 100,77|? 46,22 66,22 66,80 46,80
+h26663|https://tile.loc.gov/storage-services/service/pnp/highsm/26600/26663v.jpg|T 0,47 10,47 36,46 40,36 45,46 70,50 100,52|N 0,62 100,64
+h28580|https://tile.loc.gov/storage-services/service/pnp/highsm/28500/28580v.jpg|T 0,36 4,36 7,49 30,48 100,51|N 0,57 30,57 100,59|? 33,12 80,12 80,54 33,54
+h31608|https://tile.loc.gov/storage-services/service/pnp/highsm/31600/31608v.jpg|T 0,14 10,16 24,16 40,21 60,25 76,30 80,31 84,29 92,22 100,18|N 0,28 24,28 44,34 64,38 84,46 100,40
+h32268|https://tile.loc.gov/storage-services/service/pnp/highsm/32200/32268v.jpg|T 0,27 10,30 20,30 40,24 60,14 80,6 94,-1 100,-1|N 0,38 20,42 44,36 64,26 84,16 100,8
+h34308|https://tile.loc.gov/storage-services/service/pnp/highsm/34300/34308v.jpg|T 0,43 18,45 19,30 29,9 40,2 62,4 71,24 79,36 81,49 100,49|N 0,57 100,59|? 0,12 10,12 10,44 0,44
+h35454|https://tile.loc.gov/storage-services/service/pnp/highsm/35400/35454v.jpg|T 0,48 20,46 52,46 64,48 65,28 72,25 86,28 96,40 99,54 100,54|N 0,69 52,69 56,62 66,64 80,64 84,68 100,66
+h36826|https://tile.loc.gov/storage-services/service/pnp/highsm/36800/36826v.jpg|T 0,64 18,61 28,59 39,61 42,36 45,24 51,15 57,24 63,36 67,62 100,64|N 0,73 41,73 47,42 51,26 57,42 61,73 100,75
+h37749|https://tile.loc.gov/storage-services/service/pnp/highsm/37700/37749v.jpg|T 0,33 12,39 22,32 30,29 40,31 48,32 56,30 68,29 74,35 80,36 88,34 100,38|N 0,42 14,47 30,38 56,39 70,41 82,45 100,46
+h38301|https://tile.loc.gov/storage-services/service/pnp/highsm/38300/38301v.jpg|T 0,56 40,56 42,47 58,45 65,56 100,56|N 0,61 100,61
+h38311|https://tile.loc.gov/storage-services/service/pnp/highsm/38300/38311v.jpg|T 0,64 30,63 53,61 57,45 69,45 73,55 87,53 88,63 100,64|N 0,71 54,71 62,54 70,62 84,64 86,71 100,71
+h38836|https://tile.loc.gov/storage-services/service/pnp/highsm/38800/38836v.jpg|T 0,25 10,24 20,28 30,22 44,18 60,19 80,21 100,20|N 0,35 20,37 40,29 60,31 100,33
+h40782|https://tile.loc.gov/storage-services/service/pnp/highsm/40700/40782v.jpg|?all|+ 14,2 22,2 22,9 16,11|- 34,42 80,42 80,98 0,98 0,62 20,62
+h40894|https://tile.loc.gov/storage-services/service/pnp/highsm/40800/40894v.jpg|T 0,-1 3,-1 4,14 43,16 44,13 57,13 58,17 100,19|N 0,3 4,25 44,26 100,28
+h41602|https://tile.loc.gov/storage-services/service/pnp/highsm/41600/41602v.jpg|T 0,26 24,31 38,30 40,-1 61,-1 63,27 79,14 86,14 88,32 100,34|N 0,62 100,62
+h41616|https://tile.loc.gov/storage-services/service/pnp/highsm/41600/41616v.jpg|T 0,39 14,36 27,35 31,23 31,11 44,6 60,6 74,-1 100,-1|N 0,48 28,48 34,38 34,24 60,18 76,12 90,10 100,8
+h41617|https://tile.loc.gov/storage-services/service/pnp/highsm/41600/41617v.jpg|T 0,10 10,2 16,4 25,19 26,26 34,26 39,48 41,42 50,31 59,42 61,50 72,52 100,51|N 0,42 8,34 20,52 28,48 36,56 43,52 50,40 56,52 62,58 100,59
+h42176|https://tile.loc.gov/storage-services/service/pnp/highsm/42100/42176v.jpg|T 0,44 100,44|N 0,52 100,52
+h42648|https://tile.loc.gov/storage-services/service/pnp/highsm/42600/42648v.jpg|T 0,56 50,54 100,56|N 0,64 100,64|? 36,14 72,14 72,62 36,62|- 53,52 57,52 57,62 53,62
+h42834|https://tile.loc.gov/storage-services/service/pnp/highsm/42800/42834v.jpg|none
+h42838|https://tile.loc.gov/storage-services/service/pnp/highsm/42800/42838v.jpg|none
+h42907|https://tile.loc.gov/storage-services/service/pnp/highsm/42900/42907v.jpg|T 0,8 4,12 10,20 20,20 28,30 36,32 40,24 43,18 56,12 69,16 73,24 76,24 84,20 100,20|N 0,30 14,38 30,48 40,36 50,30 66,30 72,38 100,38
+h43151|https://tile.loc.gov/storage-services/service/pnp/highsm/43100/43151v.jpg|T 0,10 16,12 24,16 36,22 50,20 68,18 76,20 84,14 92,6 97,-1 100,-1|N 0,30 24,36 50,38 80,42 100,24|? 11,0 23,0 23,60 11,60|? 72,0 86,0 86,60 72,60
+h43595|https://tile.loc.gov/storage-services/service/pnp/highsm/43500/43595v.jpg|T 0,7 100,8|N 0,12 100,13
+h44685|https://tile.loc.gov/storage-services/service/pnp/highsm/44600/44685v.jpg|T 0,72 23,71 25,56 29,45 28,21 33,13 40,4 47,12 52,20 53,27 66,25 77,49 83,54 100,60|N 0,82 28,80 35,50 35,34 44,34 60,38 72,50 78,66 84,78 100,78|? 74,0 100,0 100,64 80,54 74,24
+h45045|https://tile.loc.gov/storage-services/service/pnp/highsm/45000/45045v.jpg|?all|- 64,24 98,22 98,98 0,98 0,20 16,20 18,62 60,62
+h46086|https://tile.loc.gov/storage-services/service/pnp/highsm/46000/46086v.jpg|T 0,30 8,24 14,18 20,20 30,24 40,26 45,14 52,10 62,18 66,34 77,38 80,26 84,20 91,34 96,36 100,38|N 0,48 40,48 46,40 62,42 78,48 84,40 100,52
+h46603|https://tile.loc.gov/storage-services/service/pnp/highsm/46600/46603v.jpg|none
+h46756|https://tile.loc.gov/storage-services/service/pnp/highsm/46700/46756v.jpg|T 0,32 20,33 30,36 36,30 38,20 48,14 60,18 66,28 67,36 76,31 84,32 94,32 100,34|N 0,46 36,48 42,36 50,30 62,42 100,48
+h46760|https://tile.loc.gov/storage-services/service/pnp/highsm/46700/46760v.jpg|T 0,-1 15,-1 22,3 32,9 42,19 50,29 56,38 60,45 64,44 72,40 80,36 92,34 100,34|N 0,3 12,3 26,20 38,32 48,44 58,54 66,54 100,50
+h46764|https://tile.loc.gov/storage-services/service/pnp/highsm/46700/46764v.jpg|?all|- 0,64 100,64 100,98 0,98
+h46788|https://tile.loc.gov/storage-services/service/pnp/highsm/46700/46788v.jpg|T 0,39 14,42 30,44 40,46 50,48 62,51 76,54 88,54 100,55|N 0,47 30,53 50,57 76,61 100,65
+h46910|https://tile.loc.gov/storage-services/service/pnp/highsm/46900/46910v.jpg|T 0,70 14,70 26,72 27,45 35,43 39,30 44,4 48,4 51,30 55,45 63,49 65,78 68,85 85,88 100,90|N 0,86 26,84 33,58 43,44 45,20 47,42 57,60 59,88 82,99 100,102
+h47060|https://tile.loc.gov/storage-services/service/pnp/highsm/47000/47060v.jpg|T 0,53 100,53|N 0,60 100,60|? 28,0 76,0 76,60 28,60
+h48306|https://tile.loc.gov/storage-services/service/pnp/highsm/48300/48306v.jpg|T 0,24 12,24 27,30 34,42 40,56 45,54 47,36 50,8 54,8 57,36 61,56 65,42 73,26 84,28 100,28|N 0,48 26,52 36,70 46,76 50,48 52,36 56,64 60,80 66,68 78,46 100,46
+h49641|https://tile.loc.gov/storage-services/service/pnp/highsm/49600/49641v.jpg|T 0,52 24,52 25,36 33,36 34,5 41,5 43,0 47,0 51,20 59,20 73,40 75,55 100,56|N 0,68 30,70 38,34 44,14 47,34 56,44 69,62 71,70 100,70
+h49663|https://tile.loc.gov/storage-services/service/pnp/highsm/49600/49663v.jpg|T 0,34 14,34 28,37 36,43 42,35 50,29 56,30 64,40 76,43 84,44 85,15 92,15 93,46 100,46|N 0,43 16,43 30,50 44,46 50,40 60,46 84,60 100,60
+h50105|https://tile.loc.gov/storage-services/service/pnp/highsm/50100/50105v.jpg|T 0,30 10,24 20,17 30,16 36,26 40,32 50,35 60,37 70,39.5 100,40|N 0,42 10,38 20,30 32,32 40,44 52,46 70,44.5 100,44
+h50687|https://tile.loc.gov/storage-services/service/pnp/highsm/50600/50687v.jpg|T 0,51 14,51 44,51 50,60 100,61|N 0,65 100,65|? 46,18 70,18 70,76 46,76
+h50819|https://tile.loc.gov/storage-services/service/pnp/highsm/50800/50819v.jpg|?all|- 0,66 100,66 100,98 0,98
+h51231|https://tile.loc.gov/storage-services/service/pnp/highsm/51200/51231v.jpg|T 0,28 14,26 30,28 33,13 46,10 63,18 67,28 78,21 86,24 90,2 100,0|N 0,40 30,44 37,28 50,22 60,34 80,38 90,38 97,16 100,14
+h51801|https://tile.loc.gov/storage-services/service/pnp/highsm/51800/51801v.jpg|T 0,-1 14,-1 16,26 24,28 40,30 47,33 51,28 55,38 64,38 76,33 90,38 100,35|N 0,62 16,46 40,44 50,48 100,46
+h51914|https://tile.loc.gov/storage-services/service/pnp/highsm/51900/51914v.jpg|T 0,46 100,46|N 0,53 100,53
+h52173|https://tile.loc.gov/storage-services/service/pnp/highsm/52100/52173v.jpg|T 0,50 12,50 14,42 22,36 36,30 50,34 56,42 62,44 72,38 76,38 78,26 84,16 94,14 100,15|N 0,62 14,62 22,52 40,46 56,54 74,50 80,54 100,54
+h53580|https://tile.loc.gov/storage-services/service/pnp/highsm/53500/53580v.jpg|T 0,19 14,22 28,27 40,32 43,28 43,19 61,19 63,34 72,34 86,26 100,18|N 0,30 20,36 40,48 47,30 57,30 64,46 80,42 100,32
+h54268|https://tile.loc.gov/storage-services/service/pnp/highsm/54200/54268v.jpg|T 0,12 8,12 12,10 18,4 36,3 46,2 56,8 64,12 71,12 73,7 79,8 81,22 88,20 100,22|N 0,34 20,28 50,28 72,34 100,42
+h55074|https://tile.loc.gov/storage-services/service/pnp/highsm/55000/55074v.jpg|T 0,10 5,10 7,-1 18,-1 21,24 25,50 30,54 40,54 47,66 58,66 62,52 73,50 75,8 83,-1 100,-1|N 0,66 10,78 50,78 100,78
+h55964|https://tile.loc.gov/storage-services/service/pnp/highsm/55900/55964v.jpg|T 0,8 6,8 14,14 18,18 30,16 44,16 56,16 64,16 72,20 84,24 100,25|N 0,28 20,36 50,36 100,38
+h57900|https://tile.loc.gov/storage-services/service/pnp/highsm/57900/57900v.jpg|T 0,25 14,17 84,16 97,26 100,26|N 0,36 16,24 84,23 92,33 100,60|? 62,0 100,0 100,24 94,20 80,8
+h58619|https://tile.loc.gov/storage-services/service/pnp/highsm/58600/58619v.jpg|T 0,60 12,62 26,66 34,64 40,66 41,36 43,22 49,14 56,22 58,36 60,48 70,44 84,46 89,46 90,10 92,0 100,-1|N 0,80 38,80 45,46 47,32 50,30 53,46 58,64 90,64 97,28 100,20
+h58950|https://tile.loc.gov/storage-services/service/pnp/highsm/58900/58950v.jpg|T 0,-1 4,-1 5,36 14,34 22,38 27,28 29,-1 83,-1 85,30 94,26 100,30|N 0,66 100,66
+h59712|https://tile.loc.gov/storage-services/service/pnp/highsm/59700/59712v.jpg|T 0,52 10,50 20,52 34,55 39,50 41,42 45,24 50,0 53,0 58,24 64,31 68,46 69,58 80,60 100,67|N 0,68 36,72 45,62 48,40 52,24 54,40 60,50 62,68 84,76 100,84
+h60218|https://tile.loc.gov/storage-services/service/pnp/highsm/60200/60218v.jpg|T 0,28 1,8 8,-1 42,-1 53,26 53,42 57,36 61,10 64,10 67,36 72,42 85,54 90,46 94,36 100,36|N 0,70 50,70 55,60 62,36 64,52 72,54 86,66 100,66|? 72,0 100,0 100,38 78,28
+h60544|https://tile.loc.gov/storage-services/service/pnp/highsm/60500/60544v.jpg|?all|- 18,32 38,14 60,30 88,34 90,60 100,64 100,98 0,98 0,64 18,58
+h60552|https://tile.loc.gov/storage-services/service/pnp/highsm/60500/60552v.jpg|?all|- 6,42 20,32 60,18 74,28 74,52 100,64 100,98 0,98 0,64
+h61039|https://tile.loc.gov/storage-services/service/pnp/highsm/61000/61039v.jpg|T 0,36 20,32 28,27 37,26 37,18 46,16 53,22 55,32 66,42 71,46 75,36 84,34 92,40 98,58 100,58|N 0,48 36,42 42,30 48,32 50,44 66,60 72,70 90,68 100,74
+h61068|https://tile.loc.gov/storage-services/service/pnp/highsm/61000/61068v.jpg|T 0,76 100,76|N 0,87 100,87|? 20,8 76,18 76,98 20,98
+h62808|https://tile.loc.gov/storage-services/service/pnp/highsm/62800/62808v.jpg|T 0,49 14,50 18,46 28,46 30,52 43,48 44,37 55,37 56,29 66,29 68,47 74,47 83,47 85,56 100,56|N 0,62 16,64 30,66 46,64 48,50 58,42 64,44 66,64 100,70
+h63633|https://tile.loc.gov/storage-services/service/pnp/highsm/63600/63633v.jpg|T 0,48 29,48 30,36 44,26 62,26 76,36 80,48 100,49|N 0,57 100,58
+h64377|https://tile.loc.gov/storage-services/service/pnp/highsm/64300/64377v.jpg|T 0,38 36,34 50,22 62,18 74,24 82,38 92,34 100,38|N 0,66 100,66
+h65269|https://tile.loc.gov/storage-services/service/pnp/highsm/65200/65269v.jpg|T 0,40 10,42 14,37 24,36 34,40 38,46 52,44 60,40 68,42 74,36 84,30 94,25 100,20|N 0,53 40,54 66,54 100,54
+h66146|https://tile.loc.gov/storage-services/service/pnp/highsm/66100/66146v.jpg|T 0,47 20,47 30,44 44,46 54,42 62,37 68,36 78,42 90,44 100,46|N 0,54 20,56 50,56 66,48 100,55
+h66400|https://tile.loc.gov/storage-services/service/pnp/highsm/66400/66400v.jpg|?all|+ 22,4 88,4 82,14 64,14 52,12 44,12 40,26 30,28 23,20|- 0,76 100,76 100,98 0,98
+h66788|https://tile.loc.gov/storage-services/service/pnp/highsm/66700/66788v.jpg|T 0,23 20,23 24,20 40,26 56,26 60,18 70,18 76,16 88,8 100,4|N 0,46 22,46 26,36 32,36 36,44 46,40 58,40 62,34 68,34 74,44 100,36
+h66801|https://tile.loc.gov/storage-services/service/pnp/highsm/66800/66801v.jpg|T 0,22 8,28 20,36 40,38 60,38 72,34 84,36 90,28 100,22|N 0,58 100,58
+h68356|https://tile.loc.gov/storage-services/service/pnp/highsm/68300/68356v.jpg|T 0,16 10,14 20,20 32,28 44,26 50,18 58,20 60,12 72,5 85,10 95,24 100,28|N 0,44 30,52 60,44 64,36 80,38 100,48
+h68408|https://tile.loc.gov/storage-services/service/pnp/highsm/68400/68408v.jpg|?all|- 0,64 100,64 100,98 0,98
+h69465|https://tile.loc.gov/storage-services/service/pnp/highsm/69400/69465v.jpg|?all|+ 2,2 30,2 30,20 24,60 4,64|+ 74,20 98,20 98,78 88,76 86,50 76,40|- 0,93 14,93 14,99 0,99
+h71326|https://tile.loc.gov/storage-services/service/pnp/highsm/71300/71326v.jpg|T 0,5 8,8 22,10 36,15 48,22 56,25 60,10 63,-1 100,-1|N 0,16 24,20 50,34 60,38 72,52 76,54 100,54
+h71333|https://tile.loc.gov/storage-services/service/pnp/highsm/71300/71333v.jpg|T 0,22 10,20 20,24 30,22 38,12 42,12 56,22 66,22 72,10 78,10 90,18 100,16|N 0,42 100,40
+h71454|https://tile.loc.gov/storage-services/service/pnp/highsm/71400/71454v.jpg|T 0,-1 21,-1 27,16 31,28 36,30 42,26 50,29 60,22 61,8 70,2 85,4 91,18 95,26 100,28|N 0,44 22,40 32,46 60,48 66,34 88,44 100,48
+h73005|https://tile.loc.gov/storage-services/service/pnp/highsm/73000/73005v.jpg|T 0,-1 37,-1 39,36 44,38 48,46 54,42 62,46 65,38 73,38 77,22 82,4 85,-1 100,-1|N 0,24 30,44 40,56 50,66 60,66 66,60 76,56 84,40 92,14 96,4 100,4
+n01padig017|https://images-assets.nasa.gov/image/01padig017/01padig017~medium.jpg|T 0,78 7,74 9,64 24,62 25,30 29,24 35,40 38,58 45,70 48,82 60,84 100,86|N 0,90 12,90 26,80 28,40 32,54 36,76 44,94 100,97
+n05pd1850|https://images-assets.nasa.gov/image/05pd1850/05pd1850~medium.jpg|T 0,80 36,74 40,64 50,62 58,70 62,72 80,72 84,80 100,80|N 0,88 100,88
+n05pd1884|https://images-assets.nasa.gov/image/05pd1884/05pd1884~medium.jpg|T 0,40 53,40 55,12 66,10 75,12 86,24 87,40 100,41|N 0,48 100,48|- 60,20 72,20 72,42 60,42
+n20040421_exp9_02|https://images-assets.nasa.gov/image/20040421_exp9_02/20040421_exp9_02~medium.jpg|none
+n200903240027HQ|https://images-assets.nasa.gov/image/200903240027HQ/200903240027HQ~medium.jpg|?all|+ 2,2 40,2 38,20 30,58 14,72 2,76|+ 80,4 98,4 98,28 82,46|- 45,32 51,32 51,70 45,70
+n201103190002HQ|https://images-assets.nasa.gov/image/201103190002HQ/201103190002HQ~medium.jpg|T 0,64 4,62 6,54 10,62 18,64 19,2 24,2 25,64 36,62 56,60 76,58 100,50|N 0,82 18,86 21,36 22,36 24,86 36,82 100,86
+n201205150014HQ|https://images-assets.nasa.gov/image/201205150014HQ/201205150014HQ~medium.jpg|T 0,73 100,76|N 0,85 100,85|? 6,10 35,10 35,88 6,88
+n2013_2108|https://images-assets.nasa.gov/image/2013-2108/2013-2108~medium.jpg|none
+n201306230001HQ|https://images-assets.nasa.gov/image/201306230001HQ/201306230001HQ~medium.jpg|T 0,83 20,80 37,76 38,18 50,4 62,18 63,74 80,70 100,72|N 0,96 36,92 44,34 50,20 56,34 58,88 100,88
+n201309230002HQ|https://images-assets.nasa.gov/image/201309230002HQ/201309230002HQ~medium.jpg|T 0,60 53,59 54,43 63,43 65,59 100,58|N 0,73 100,73
+n201407120004HQ|https://images-assets.nasa.gov/image/201407120004HQ/201407120004HQ~medium.jpg|T 0,72 100,72|N 0,85 100,85|? 26,20 44,20 44,76 26,76|- 31,32 35,32 35,72 31,72
+n201410260001HQ|https://images-assets.nasa.gov/image/201410260001HQ/201410260001HQ~medium.jpg|T 0,77 100,77|N 0,85 100,85|? 16,4 34,4 34,88 16,88|? 34,32 54,32 54,88 34,88
+nAFRC2017_0271_19|https://images-assets.nasa.gov/image/AFRC2017-0271-19/AFRC2017-0271-19~medium.jpg|?all|+ 2,2 30,2 22,13 12,18 2,18|+ 56,2 98,2 96,16 84,26 78,16 64,10|- 26,26 60,32 80,54 98,62 98,98 2,98 2,60 10,46
+nAFRC2020_0082_04|https://images-assets.nasa.gov/image/AFRC2020-0082-04/AFRC2020-0082-04~medium.jpg|T 0,66 48,67 51,58 66,56 67,45 85,45 87,58 97,60 100,67|N 0,73 100,74|- 69,63 83,63 81,71 71,71
+nAFRC2025_0074_131|https://images-assets.nasa.gov/image/AFRC2025-0074-131/AFRC2025-0074-131~medium.jpg|T 0,45 20,45 30,42 44,40 52,30 54,25 61,28 67,38 71,30 79,28 81,42 100,42|N 0,53 40,53 56,48 100,55
+nAFRC2026_0017_62|https://images-assets.nasa.gov/image/AFRC2026-0017-62/AFRC2026-0017-62~medium.jpg|T 0,37 43,37 45,16 49,2 59,2 61,37 100,38|N 0,46 100,46|? 0,0 8,0 8,40 0,40
+nARC_1986_AC86_0410_3|https://images-assets.nasa.gov/image/ARC-1986-AC86-0410-3/ARC-1986-AC86-0410-3~medium.jpg|T 0,19 100,20|N 0,31 100,35
+nARC_2011_ACD10_0037_212|https://images-assets.nasa.gov/image/ARC-2011-ACD10-0037-212/ARC-2011-ACD10-0037-212~medium.jpg|T 0,10 14,11 24,11 30,5 34,1 60,0 100,0|N 0,23 28,23 36,11 100,9
+nArtemis_II_at_the_pad_Full_Snow_Moon_02012026_7|https://images-assets.nasa.gov/image/Artemis%20II%20at%20the%20pad%20Full%20Snow%20Moon%2002012026_7/Artemis%20II%20at%20the%20pad%20Full%20Snow%20Moon%2002012026_7~medium.jpg|?all|+ 2,2 28,2 27,20 23,60 23,98 2,98|+ 69,2 98,2 98,98 69,98|- 31,32 36,32 36,98 30,98|- 52,4 62,4 63,98 52,98
+nEC97_44064_11|https://images-assets.nasa.gov/image/EC97-44064-11/EC97-44064-11~medium.jpg|T 0,27 100,27|N 0,32 100,32
+nGSFC_20171208_Archive_e000127|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e000127/GSFC_20171208_Archive_e000127~medium.jpg|T 0,80 40,81 100,80|N 0,87 100,87
+nGSFC_20171208_Archive_e000130|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e000130/GSFC_20171208_Archive_e000130~orig.jpg|T 0,92 100,92|N 0,97 100,97
+nGSFC_20171208_Archive_e000135|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e000135/GSFC_20171208_Archive_e000135~medium.jpg|T 0,79 20,83 34,86 50,86 80,83 100,76|N 0,89 30,96 60,96 100,89
+nGSFC_20171208_Archive_e000235|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e000235/GSFC_20171208_Archive_e000235~medium.jpg|none
+nGSFC_20171208_Archive_e001188|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e001188/GSFC_20171208_Archive_e001188~medium.jpg|T 0,60 8,74 16,84 40,92 60,93 78,84 90,72 100,60|N 0,76 10,92 30,100 60,102 80,99 100,80
+nGSFC_20171208_Archive_e001256|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e001256/GSFC_20171208_Archive_e001256~medium.jpg|T 0,30 8,10 20,10 31,28 36,32 42,26 53,22 55,2 67,0 69,16 78,10 84,16 100,17|N 0,54 30,54 38,38 56,36 64,28 100,32
+njsc2009e143035|https://images-assets.nasa.gov/image/jsc2009e143035/jsc2009e143035~medium.jpg|T 0,72 25,70 29,57 37,53 39,41 50,35 58,31 67,39 69,53 78,54 91,56 93,70 100,74|N 0,84 28,82 41,62 45,50 58,42 64,50 68,64 87,68 89,82 100,86
+njsc2022e043499|https://images-assets.nasa.gov/image/jsc2022e043499/jsc2022e043499~medium.jpg|none
+nKSC_00pp0734|https://images-assets.nasa.gov/image/KSC-00pp0734/KSC-00pp0734~medium.jpg|T 0,22 24,22 26,21 60,20 64,22 100,22|N 0,30 24,30 28,29 62,28 100,30
+nKSC_01pp1792|https://images-assets.nasa.gov/image/KSC-01pp1792/KSC-01pp1792~medium.jpg|T 0,40 14,40 20,36 26,32 38,32 42,22 54,24 58,36 70,36 80,34 100,34|N 0,57 100,57
+nKSC_04pd0166|https://images-assets.nasa.gov/image/KSC-04pd0166/KSC-04pd0166~medium.jpg|T 0,22 39,22 41,5 83,5 86,18 92,18 100,23|N 0,32 100,32|- 46,11 76,11 76,22 46,22
+nKSC_04pd0664|https://images-assets.nasa.gov/image/KSC-04pd0664/KSC-04pd0664~medium.jpg|T 0,11 100,11|N 0,23 100,23
+nKSC_06pd0032|https://images-assets.nasa.gov/image/KSC-06pd0032/KSC-06pd0032~medium.jpg|T 0,51 10,47 20,48 25,48 27,40 36,34 43,36 45,49 60,49 65,50 70,40 70,24 78,12 88,2 93,-1 100,-1|N 0,62 30,64 40,62 66,66 76,64 82,40 92,24 100,18
+nKSC_06pd0561|https://images-assets.nasa.gov/image/KSC-06pd0561/KSC-06pd0561~medium.jpg|none
+nKSC_06pd0814|https://images-assets.nasa.gov/image/KSC-06pd0814/KSC-06pd0814~medium.jpg|all|? 34,22 68,22 68,100 34,100|- 43,60 57,60 59,98 44,98|- 39,36 45,36 45,55 40,55
+nKSC_07pd0155|https://images-assets.nasa.gov/image/KSC-07pd0155/KSC-07pd0155~medium.jpg|none
+nKSC_08pd2363|https://images-assets.nasa.gov/image/KSC-08pd2363/KSC-08pd2363~medium.jpg|T 0,40 25,40 25,25 40,16 50,13 57,22 58,28 64,20 70,20 100,20|N 0,48 26,49 60,51 100,49
+nKSC_08pd3185|https://images-assets.nasa.gov/image/KSC-08pd3185/KSC-08pd3185~medium.jpg|T 0,53 35,48 37,36 47,32 49,20 53,20 56,34 60,48 87,50 88,24 98,24 99,52 100,52|N 0,64 100,68
+nKSC_2009_1946|https://images-assets.nasa.gov/image/KSC-2009-1946/KSC-2009-1946~medium.jpg|?all|+ 56,2 98,2 98,50 80,58 66,54 64,40 78,34 72,28 58,28|- 30,52 48,52 47,80 30,80|- 2,22 12,22 12,58 2,58
+nKSC_2009_3772|https://images-assets.nasa.gov/image/KSC-2009-3772/KSC-2009-3772~medium.jpg|T 0,36 24,34 25,26 75,26 77,34 100,36|N 0,42 100,43
+nKSC_2009_5148|https://images-assets.nasa.gov/image/KSC-2009-5148/KSC-2009-5148~medium.jpg|T 0,50 14,46 30,44 35,34 43,14 47,12 51,20 62,16 67,28 70,48 78,58 100,66|N 0,86 14,84 20,62 36,54 40,38 50,34 62,30 64,52 72,64 76,86 100,86
+nKSC_2009_5538|https://images-assets.nasa.gov/image/KSC-2009-5538/KSC-2009-5538~medium.jpg|T 0,50 30,46 45,40 46,14 57,14 60,42 70,46 100,50|N 0,76 20,70 48,58 50,26 53,26 56,58 100,72
+nKSC_2010_4396|https://images-assets.nasa.gov/image/KSC-2010-4396/KSC-2010-4396~orig.jpg|T 0,50 20,54 44,52 45,30 48,30 51,56 100,58|N 0,70 40,70 100,72
+nKSC_2011_1064|https://images-assets.nasa.gov/image/KSC-2011-1064/KSC-2011-1064~medium.jpg|T 0,55 100,53|N 0,62 100,62|? 27,12 38,12 38,62 27,62
+nKSC_2011_7757|https://images-assets.nasa.gov/image/KSC-2011-7757/KSC-2011-7757~medium.jpg|T 0,48 17,48 18,42 25,42 28,47 45,48 47,30 53,18 63,18 68,40 71,50 100,51|N 0,56 18,60 40,62 49,60 53,42 59,42 64,60 84,68 100,60
+nKSC_2012_3249|https://images-assets.nasa.gov/image/KSC-2012-3249/KSC-2012-3249~medium.jpg|T 0,40 10,36 40,34 64,32 80,30 100,30|N 0,66 18,64 26,54 40,48 70,46 100,48
+nKSC_2014_3107|https://images-assets.nasa.gov/image/KSC-2014-3107/KSC-2014-3107~medium.jpg|T 0,55 30,50 45,26 57,26 70,50 100,55|N 0,82 100,82
+nKSC_2014_3114|https://images-assets.nasa.gov/image/KSC-2014-3114/KSC-2014-3114~medium.jpg|T 0,42 28,42 36,12 58,10 62,42 100,42|N 0,95 100,95
+nKSC_20161008_PH_CSH01_0180|https://images-assets.nasa.gov/image/KSC-20161008-PH-CSH01_0180/KSC-20161008-PH-CSH01_0180~medium.jpg|none
+nKSC_20161013_PH_KLS01_0078|https://images-assets.nasa.gov/image/KSC-20161013-PH_KLS01_0078/KSC-20161013-PH_KLS01_0078~medium.jpg|T 0,22 36,22 40,26 76,26 78,32 100,33|N 0,32 36,32 40,36 70,36 100,44
+nKSC_20190415_PH_KLS01_0009|https://images-assets.nasa.gov/image/KSC-20190415-PH_KLS01_0009/KSC-20190415-PH_KLS01_0009~medium.jpg|T 0,16 40,15 46,12 70,12 73,8 79,8 84,16 100,19|N 0,23 60,25 100,26
+nKSC_201981008_PH_KLS01_0068|https://images-assets.nasa.gov/image/KSC-201981008-PH_KLS01_0068/KSC-201981008-PH_KLS01_0068~medium.jpg|T 0,55 5,53 7,45 22,44 33,18 40,14 49,30 52,48 58,56 67,56 69,42 78,35 89,35 93,48 97,54 100,54|N 0,66 8,64 26,54 36,34 42,26 44,54 60,64 72,62 74,54 85,48 89,64 100,66
+nKSC_20210708_PH_JBS01_0104|https://images-assets.nasa.gov/image/KSC-20210708-PH-JBS01_0104/KSC-20210708-PH-JBS01_0104~medium.jpg|T 0,58 7,51 18,51 22,56 43,53 44,30 49,5 60,4 87,9 91,20 95,60 96,74 100,74|N 0,68 22,68 27,64 47,62 50,40 54,16 82,20 88,50 90,86 100,86
+nKSC_20220402_PH_NAS01_0001|https://images-assets.nasa.gov/image/KSC-20220402-PH-NAS01_0001/KSC-20220402-PH-NAS01_0001~orig.jpg|T 0,50 60,53 100,53|N 0,57 40,59 100,61|? 5,32 12,32 12,62 5,62|? 80,38 92,38 92,62 80,62
+nKSC_20220610_PH_NAS01_0004|https://images-assets.nasa.gov/image/KSC-20220610-PH-NAS01_0004/KSC-20220610-PH-NAS01_0004~medium.jpg|T 0,56 100,57|N 0,61 100,62
+nKSC_20260111_PH_SPX01_0003|https://images-assets.nasa.gov/image/KSC-20260111-PH-SPX01_0003/KSC-20260111-PH-SPX01_0003~medium.jpg|T 0,84 20,82 21,70 40,70 47,60 48,3 57,3 62,60 64,70 78,72 80,82 100,82|N 0,97 36,96 49,90 51,14 53,24 56,74 64,94 100,94
+nKSC_20260201_PH_JBS01_0107|https://images-assets.nasa.gov/image/KSC-20260201-PH-JBS01_0107/KSC-20260201-PH-JBS01_0107~medium.jpg|T 0,66 30,60 38,60 42,32 47,28 53,18 63,24 66,58 74,58 76,66 100,66|N 0,73 100,73
+nKSC_99pp1045|https://images-assets.nasa.gov/image/KSC-99pp1045/KSC-99pp1045~medium.jpg|T 0,5 100,5|N 0,18 100,17
+nKSC00pp0624|https://images-assets.nasa.gov/image/KSC00pp0624/KSC00pp0624~medium.jpg|none
+nKSC01padig066|https://images-assets.nasa.gov/image/KSC01padig066/KSC01padig066~medium.jpg|?all|+ 30,2 70,2 66,20 60,12 50,7 40,12 34,20|+ 4,47 20,47 22,54 4,58|- 42,22 58,22 62,50 58,60 42,60 38,50|- 2,2 22,2 22,36 2,36|- 78,2 98,2 98,34 78,34|- 4,70 96,70 96,80 4,80
+nKSC01pp0136|https://images-assets.nasa.gov/image/KSC01pp0136/KSC01pp0136~medium.jpg|T 0,70 8,66 15,50 17,28 22,20 29,32 33,58 37,70 73,70 75,50 83,48 86,34 88,-1 100,-1|N 0,80 8,80 18,68 20,42 25,44 28,74 36,82 78,82 88,74 92,64 95,4 100,4
+nKSC01pp0301|https://images-assets.nasa.gov/image/KSC01pp0301/KSC01pp0301~medium.jpg|T 0,65 21,62 27,46 31,30 36,20 41,38 47,54 55,56 57,42 68,32 78,48 100,62|N 0,73 24,71 34,54 36,38 38,62 50,68 64,64 74,64 100,74
+nMAF_20230801_SturgeonSupermoon_1|https://images-assets.nasa.gov/image/MAF_20230801_SturgeonSupermoon%201/MAF_20230801_SturgeonSupermoon%201~medium.jpg|T 0,36 20,36 26,44 36,34 50,28 62,14 100,14|N 0,64 30,68 42,50 70,40 100,44|? 33,4 50,4 50,32 33,32|? 58,0 100,0 100,22 58,22
+nNHQ201907160001|https://images-assets.nasa.gov/image/NHQ201907160001/NHQ201907160001~medium.jpg|T 0,-1 15,-1 19,18 36,20 40,20 63,32 66,54 74,48 84,52 92,64 100,68|N 0,26 16,44 36,36 60,46 62,74 100,88
+nNHQ201907160022|https://images-assets.nasa.gov/image/NHQ201907160022/NHQ201907160022~medium.jpg|T 0,64 20,64 23,72 100,72|N 0,81 100,81
+nNHQ202007120002|https://images-assets.nasa.gov/image/NHQ202007120002/NHQ202007120002~medium.jpg|T 0,85 89,83 90,70 95,70 96,85 100,85|N 0,94 100,94
+nNHQ202012110002|https://images-assets.nasa.gov/image/NHQ202012110002/NHQ202012110002~medium.jpg|all
+nNHQ202108110001|https://images-assets.nasa.gov/image/NHQ202108110001/NHQ202108110001~medium.jpg|T 0,62 8,60 12,70 18,80 26,72 32,72 40,64 44,64 52,80 60,76 65,70 65,62 58,40 60,30 72,34 80,22 100,18|N 0,88 10,94 24,96 34,90 44,88 52,99 62,99 72,99 75,60 74,54 84,40 100,36
+nNHQ202405300054|https://images-assets.nasa.gov/image/NHQ202405300054/NHQ202405300054~medium.jpg|T 0,38 14,46 22,52 24,22 31,22 34,52 47,56 49,18 53,10 64,8 70,10 90,0 97,2 96,20 94,50 97,60 100,60|N 0,62 20,72 48,76 54,50 60,40 80,50 86,68 100,74
+nNHQ20260201_admin_0005|https://images-assets.nasa.gov/image/NHQ20260201_admin_0005/NHQ20260201_admin_0005~medium.jpg|T 0,50 36,48 40,24 46,14 52,6 64,10 68,42 78,50 100,52|N 0,63 100,63
+nNHQ202609300016|https://images-assets.nasa.gov/image/NHQ202609300016/NHQ202609300016~medium.jpg|T 0,78 100,80|N 0,94 100,94|? 36,36 50,36 50,92 36,92|? 10,64 20,64 20,94 10,94
+nPIA10953|https://images-assets.nasa.gov/image/PIA10953/PIA10953~orig.jpg|?all|+ 2,2 14,5 8,16 8,40 20,58 2,62|+ 62,4 98,4 98,60 76,58 73,44 62,20|- 22,22 40,22 58,40 64,58 50,58 32,48
+nPIA17790|https://images-assets.nasa.gov/image/PIA17790/PIA17790~medium.jpg|T 0,72 40,72 43,64 45,42 52,40 67,28 72,58 76,74 100,74|N 0,88 46,86 54,72 64,52 67,86 100,90
+ns29_s_026|https://images-assets.nasa.gov/image/s29-s-026/s29-s-026~medium.jpg|T 0,36 8,33 20,30 28,36 34,46 41,40 45,32 51,38 54,48 60,46 70,42 84,38 92,46 100,48|N 0,67 100,67
+ns32_s_069|https://images-assets.nasa.gov/image/s32-s-069/s32-s-069~medium.jpg|T 0,20 8,20 18,26 26,24 38,18 44,2 52,2 58,10 60,38 76,46 88,42 100,34|N 0,62 20,62 100,62
+nS75_28386|https://images-assets.nasa.gov/image/S75-28386/S75-28386~medium.jpg|T 0,72 38,72 42,50 44,18 48,8 54,20 62,22 68,58 72,74 80,76 100,74|N 0,90 100,90
+nS84_27175|https://images-assets.nasa.gov/image/S84-27175/S84-27175~medium.jpg|T 0,5 50,14 100,20|N 0,30 50,48 100,64
+nsts058_s_091|https://images-assets.nasa.gov/image/sts058-s-091/sts058-s-091~medium.jpg|T 0,60 28,60 29,36 48,30 52,18 61,18 64,42 85,52 90,60 100,60|N 0,65 100,65
+nSTS114_S_046|https://images-assets.nasa.gov/image/STS114-S-046/STS114-S-046~orig.jpg|T 0,59 40,54 44,42 57,44 63,54 80,52 88,52 100,54|N 0,64 100,64
+nVAFB_20171118_PH_KLS03_0004|https://images-assets.nasa.gov/image/VAFB-20171118-PH_KLS03_0004/VAFB-20171118-PH_KLS03_0004~medium.jpg|T 0,48 8,42 20,36 34,38 43,42 47,20 59,20 62,48 70,55 74,52 90,48 100,58|N 0,102 100,102
+n03pd1139|https://images-assets.nasa.gov/image/03pd1139/03pd1139~medium.jpg|none
+n1000021|https://images-assets.nasa.gov/image/1000021/1000021~medium.jpg|none
+nAFRC2023_0038_280|https://images-assets.nasa.gov/image/AFRC2023-0038-280/AFRC2023-0038-280~medium.jpg|none
+nARC_1995_AC95_0203_39|https://images-assets.nasa.gov/image/ARC-1995-AC95-0203-39/ARC-1995-AC95-0203-39~medium.jpg|none
+nGSFC_20171208_Archive_e000441|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e000441/GSFC_20171208_Archive_e000441~orig.jpg|none
+nGSFC_20171208_Archive_e000716|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e000716/GSFC_20171208_Archive_e000716~medium.jpg|none
+nGSFC_20171208_Archive_e000727|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e000727/GSFC_20171208_Archive_e000727~medium.jpg|none
+nGSFC_20171208_Archive_e000745|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e000745/GSFC_20171208_Archive_e000745~medium.jpg|none
+nGSFC_20171208_Archive_e000847|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e000847/GSFC_20171208_Archive_e000847~medium.jpg|none
+nGSFC_20171208_Archive_e001950|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e001950/GSFC_20171208_Archive_e001950~medium.jpg|none
+niss006e44969|https://images-assets.nasa.gov/image/iss006e44969/iss006e44969~orig.jpg|none
+niss013e76441|https://images-assets.nasa.gov/image/iss013e76441/iss013e76441~medium.jpg|none
+niss022e026234|https://images-assets.nasa.gov/image/iss022e026234/iss022e026234~medium.jpg|none
+niss024e009404|https://images-assets.nasa.gov/image/iss024e009404/iss024e009404~medium.jpg|none
+niss046e017198|https://images-assets.nasa.gov/image/iss046e017198/iss046e017198~medium.jpg|none
+nKSC_00pp0419|https://images-assets.nasa.gov/image/KSC-00pp0419/KSC-00pp0419~medium.jpg|none
+nKSC_03pd1924|https://images-assets.nasa.gov/image/KSC-03pd1924/KSC-03pd1924~medium.jpg|none
+nKSC_07pd0118|https://images-assets.nasa.gov/image/KSC-07pd0118/KSC-07pd0118~medium.jpg|none
+nKSC_08pd2153|https://images-assets.nasa.gov/image/KSC-08pd2153/KSC-08pd2153~medium.jpg|none
+nKSC_08pd4119|https://images-assets.nasa.gov/image/KSC-08pd4119/KSC-08pd4119~medium.jpg|none
+nKSC_2010_1261|https://images-assets.nasa.gov/image/KSC-2010-1261/KSC-2010-1261~medium.jpg|none
+nKSC_2010_5291|https://images-assets.nasa.gov/image/KSC-2010-5291/KSC-2010-5291~medium.jpg|none
+nKSC_2013_3564|https://images-assets.nasa.gov/image/KSC-2013-3564/KSC-2013-3564~medium.jpg|none
+nKSC_20181127_PH_JBS01_0069|https://images-assets.nasa.gov/image/KSC-20181127-PH_JBS01_0069/KSC-20181127-PH_JBS01_0069~medium.jpg|none
+nKSC_20200115_PH_JBS02_0117|https://images-assets.nasa.gov/image/KSC-20200115-PH-JBS02_0117/KSC-20200115-PH-JBS02_0117~medium.jpg|none
+nMAF_20241011_CS3_Lox2CellE08|https://images-assets.nasa.gov/image/MAF_20241011_CS3_Lox2CellE08/MAF_20241011_CS3_Lox2CellE08~medium.jpg|none
+nMAF_20241025_CS3_LoxWashProbe17|https://images-assets.nasa.gov/image/MAF_20241025_CS3_LoxWashProbe17/MAF_20241025_CS3_LoxWashProbe17~medium.jpg|none
+nNHQ202603240072|https://images-assets.nasa.gov/image/NHQ202603240072/NHQ202603240072~medium.jpg|none
+nPIA04849|https://images-assets.nasa.gov/image/PIA04849/PIA04849~medium.jpg|none
+nPIA05209|https://images-assets.nasa.gov/image/PIA05209/PIA05209~orig.jpg|none
+nPIA05650|https://images-assets.nasa.gov/image/PIA05650/PIA05650~orig.jpg|none
+ns123e007906|https://images-assets.nasa.gov/image/s123e007906/s123e007906~medium.jpg|none
+nS67_50561|https://images-assets.nasa.gov/image/S67-50561/S67-50561~medium.jpg|none
+nS72_37155|https://images-assets.nasa.gov/image/S72-37155/S72-37155~medium.jpg|none
+n01pp0465|https://images-assets.nasa.gov/image/01pp0465/01pp0465~medium.jpg|T 0,52 29,52 30,18 33,10 70,14 72,52 100,53|N 0,59 100,60|- 38,32 62,32 62,52 38,52
+n2010_1736|https://images-assets.nasa.gov/image/2010-1736/2010-1736~medium.jpg|T 0,66 20,64 40,56 48,26 56,26 58,56 78,54 100,54|N 0,76 44,78 60,77 100,75
+n201407120001HQ|https://images-assets.nasa.gov/image/201407120001HQ/201407120001HQ~medium.jpg|T 0,75 42,75 56,50 72,50 76,75 100,75|N 0,87 100,87
+nAFRC2025_0076_01|https://images-assets.nasa.gov/image/AFRC2025-0076-01/AFRC2025-0076-01~medium.jpg|T 0,54 8,54 9,26 12,6 20,6 24,18 38,-1 44,-1 48,14 64,8 70,8 72,36 80,38 83,42 92,44 97,52 100,54|N 0,68 9,68 12,50 78,50 88,60 100,68
+nAFRC2026_0215_21|https://images-assets.nasa.gov/image/AFRC2026-0215-21/AFRC2026-0215-21~medium.jpg|T 0,43 20,43 22,36 40,36 44,38 56,42 62,38 72,35 86,38 96,42 100,44|N 0,60 26,66 40,62 60,60 100,60
+nEC65_0649|https://images-assets.nasa.gov/image/EC65-0649/EC65-0649~medium.jpg|all|? 4,6 54,6 54,30 4,30|? 26,32 84,32 84,74 26,74|? 0,92 100,92 100,100 0,100
+nED05_0166_07|https://images-assets.nasa.gov/image/ED05-0166-07/ED05-0166-07~medium.jpg|T 0,57 6,50 34,42 35,34 46,32 47,18 50,18 52,32 62,38 80,36 100,38|N 0,67 100,67
+nKSC_00pp0243|https://images-assets.nasa.gov/image/KSC-00pp0243/KSC-00pp0243~medium.jpg|all|? 30,22 80,22 80,86 30,86|? 0,76 100,76 100,100 0,100|- 42,48 68,48 60,68 46,70|- 56,78 63,78 64,97 54,97
+nKSC_00pp1288|https://images-assets.nasa.gov/image/KSC-00pp1288/KSC-00pp1288~medium.jpg|T 0,87 31,87 32,66 54,64 55,8 60,2 65,8 67,22 73,28 76,58 82,70 83,87 100,87|N 0,95 34,95 39,80 58,76 60,18 62,62 68,72 70,38 72,70 76,82 78,95 100,95
+nKSC_00pp1299|https://images-assets.nasa.gov/image/KSC-00pp1299/KSC-00pp1299~medium.jpg|T 0,42 29,41 30,20 37,20 39,41 55,39 56,14 60,7 66,22 78,36 100,40|N 0,49 100,49
+nKSC_02pd1516|https://images-assets.nasa.gov/image/KSC-02pd1516/KSC-02pd1516~medium.jpg|T 0,66 20,66 33,62 34,20 42,6 51,14 57,26 64,36 67,58 82,66 90,68 93,80 99,86 100,86|N 0,82 20,80 38,76 40,26 44,24 50,64 56,44 58,74 82,80 85,99 100,102
+nKSC_04pd0199|https://images-assets.nasa.gov/image/KSC-04pd0199/KSC-04pd0199~medium.jpg|none
+nKSC_04pd0901|https://images-assets.nasa.gov/image/KSC-04pd0901/KSC-04pd0901~medium.jpg|none
+nKSC_06pd1717|https://images-assets.nasa.gov/image/KSC-06pd1717/KSC-06pd1717~medium.jpg|T 0,41 31,41 32,20 37,8 43,28 50,34 52,28 60,14 64,0 72,0 75,34 90,36 100,42|N 0,49 100,49
+nKSC_06pd1718|https://images-assets.nasa.gov/image/KSC-06pd1718/KSC-06pd1718~medium.jpg|T 0,44 21,43 25,18 32,12 35,10 39,0 44,0 48,28 62,42 81,42 82,12 89,12 90,45 100,45|N 0,52 100,52
+nKSC_2009_1513|https://images-assets.nasa.gov/image/KSC-2009-1513/KSC-2009-1513~medium.jpg|all|? 18,8 74,8 74,64 18,64|? 42,58 58,58 58,100 42,100|- 46,66 54,66 54,98 46,98
+nKSC_2009_2291|https://images-assets.nasa.gov/image/KSC-2009-2291/KSC-2009-2291~medium.jpg|T 0,71 5,68 5,48 12,42 24,34 40,38 60,38 61,16 66,16 69,56 72,36 77,56 80,48 86,44 97,52 99,66 100,66|N 0,80 8,78 11,64 24,52 62,62 66,75 80,75 88,68 94,77 100,78
+nKSC_2009_2446|https://images-assets.nasa.gov/image/KSC-2009-2446/KSC-2009-2446~medium.jpg|T 0,87 28,80 29,72 37,72 40,80 41,64 55,60 56,22 61,4 67,4 73,18 76,60 94,62 98,82 100,86|N 0,97 28,97 43,95 46,78 58,74 60,34 64,18 69,34 71,74 89,76 91,96 100,98
+nKSC_2010_5500|https://images-assets.nasa.gov/image/KSC-2010-5500/KSC-2010-5500~medium.jpg|T 0,26 3,26 9,42 12,54 20,60 38,66 40,50 46,46 49,32 59,32 61,22 65,2 71,2 73,24 78,26 80,58 94,58 98,68 100,68|N 0,64 10,70 30,78 44,79 52,62 62,50 66,36 72,62 76,74 100,82
+nKSC_2011_6928|https://images-assets.nasa.gov/image/KSC-2011-6928/KSC-2011-6928~medium.jpg|T 0,22 5,22 8,57 33,57 34,20 44,20 46,36 50,30 66,34 70,57 90,57 100,54|N 0,67 100,69
+nKSC_2012_2483|https://images-assets.nasa.gov/image/KSC-2012-2483/KSC-2012-2483~medium.jpg|T 0,92 45,92 47,82 55,82 57,92 100,92|N 0,98 100,98
+nKSC_2014_1679|https://images-assets.nasa.gov/image/KSC-2014-1679/KSC-2014-1679~medium.jpg|all|? 0,64 42,64 42,100 0,100|? 42,38 100,38 100,100 42,100|- 4,78 12,78 12,96 4,96|- 28,86 34,86 34,98 28,98
+nKSC_20170104_PH_GEB01_0003|https://images-assets.nasa.gov/image/KSC-20170104-PH_GEB01_0003/KSC-20170104-PH_GEB01_0003~medium.jpg|none
+nKSC_20190805_PH_JBS02_0005|https://images-assets.nasa.gov/image/KSC-20190805-PH_JBS02_0005/KSC-20190805-PH_JBS02_0005~medium.jpg|all|? 12,24 92,24 92,100 12,100
+nKSC_96pc1335|https://images-assets.nasa.gov/image/KSC-96pc1335/KSC-96pc1335~medium.jpg|T 0,68 12,62 14,38 30,38 36,48 54,44 64,54 66,64 100,66|N 0,80 100,81
+nKSC00pp0420|https://images-assets.nasa.gov/image/KSC00pp0420/KSC00pp0420~medium.jpg|?all|+ 79,8 89,8 89,22 79,22|+ 59,86 67,86 67,96 59,96|+ 86,52 97,50 97,80 88,78|- 20,24 38,24 38,58 20,58
+nsts135_s_219|https://images-assets.nasa.gov/image/sts135-s-219/sts135-s-219~medium.jpg|T 0,55 30,55 36,38 46,38 49,28 58,36 66,42 70,55 100,55|N 0,73 100,73
+h01951|https://tile.loc.gov/storage-services/service/pnp/highsm/01900/01951v.jpg|T 0,53 27,54 29,44 34,43 50,45 68,43 72,46 74,54 100,54|N 0,66 28,68 33,58 67,58 72,68 100,66
+h03188|https://tile.loc.gov/storage-services/service/pnp/highsm/03100/03188v.jpg|none|? 30,48 52,48 52,84 30,84
+h04649|https://tile.loc.gov/storage-services/service/pnp/highsm/04600/04649v.jpg|T 0,21 50,19 100,21|N 0,31 100,31
+h12278|https://tile.loc.gov/storage-services/service/pnp/highsm/12200/12278v.jpg|T 0,52 7,48 12,26 25,8 33,10 42,34 46,42 57,38 58,28 79,28 81,52 89,52 92,76 100,78|N 0,68 10,66 19,40 26,26 30,26 35,48 46,58 60,54 64,44 73,44 75,66 83,68 85,86 100,88
+h12716|https://tile.loc.gov/storage-services/service/pnp/highsm/12700/12716v.jpg|T 0,56 8,50 22,44 26,46 29,30 36,23 43,36 47,46 53,36 63,34 66,48 71,50 77,58 83,46 93,44 97,54 100,54|N 0,74 10,70 24,62 31,54 36,40 39,54 44,64 50,64 58,54 61,66 74,76 86,64 91,62 100,76
+h23003|https://tile.loc.gov/storage-services/service/pnp/highsm/23000/23003v.jpg|T 0,34 100,34|N 0,38 100,38
+h23650|https://tile.loc.gov/storage-services/service/pnp/highsm/23600/23650v.jpg|?all|+ 68,2 98,2 98,58 80,60 74,42 66,34|- 35,24 41,24 39,60 33,88
+h24144|https://tile.loc.gov/storage-services/service/pnp/highsm/24100/24144v.jpg|none
+h24395|https://tile.loc.gov/storage-services/service/pnp/highsm/24300/24395v.jpg|T 0,49 100,48|N 0,55 100,55
+h25377|https://tile.loc.gov/storage-services/service/pnp/highsm/25300/25377v.jpg|T 0,28 20,30 40,29 60,25 80,21 100,18|N 0,40 40,40 70,36 100,32
+h25390|https://tile.loc.gov/storage-services/service/pnp/highsm/25300/25390v.jpg|T 0,32 20,34 40,36 60,43 72,51 80,50 100,50|N 0,43 30,45 56,52 70,62 100,62
+h25400|https://tile.loc.gov/storage-services/service/pnp/highsm/25400/25400v.jpg|none
+h25516|https://tile.loc.gov/storage-services/service/pnp/highsm/25500/25516v.jpg|T 0,44 20,42 40,44 60,45 66,41 80,41 100,45|N 0,51 50,51 60,54 100,55
+h27160|https://tile.loc.gov/storage-services/service/pnp/highsm/27100/27160v.jpg|T 0,58 12,56 18,32 30,26 53,28 58,48 66,58 100,58|N 0,74 100,74|? 45,5 71,5 71,66 45,66
+h27488|https://tile.loc.gov/storage-services/service/pnp/highsm/27400/27488v.jpg|T 0,47 10,42 16,25 24,20 35,27 40,32 56,35 66,36 76,37 84,41 100,44|N 0,58 14,52 20,36 32,40 56,48 76,48 100,53
+h27619|https://tile.loc.gov/storage-services/service/pnp/highsm/27600/27619v.jpg|T 0,36 8,32 10,28 30,36 35,28 41,28 45,36 54,32 57,18 66,12 72,18 78,16 88,12 96,14 100,18|N 0,52 40,52 56,48 100,48
+h28347|https://tile.loc.gov/storage-services/service/pnp/highsm/28300/28347v.jpg|T 0,36 6,32 18,28 24,9 31,10 35,32 40,28 43,22 49,30 53,42 58,34 63,48 76,50 100,52|N 0,62 14,64 24,50 30,50 40,60 60,64 100,68|? 70,48 98,48 98,100 70,100
+h29722|https://tile.loc.gov/storage-services/service/pnp/highsm/29700/29722v.jpg|T 0,42 6,36 18,24 27,4 30,-1 43,-1 51,26 56,44 62,38 66,32 78,32 84,16 94,6 100,2|N 0,64 20,56 30,30 40,20 47,50 56,64 80,54 90,38 100,28
+h30643|https://tile.loc.gov/storage-services/service/pnp/highsm/30600/30643v.jpg|T 0,64 6,66 7,56 24,56 36,58 46,58 57,50 59,8 63,3 67,8 70,50 76,56 80,68 100,70|N 0,82 8,80 13,68 44,70 58,68 62,24 64,24 66,64 73,76 80,84 100,84
+h34469|https://tile.loc.gov/storage-services/service/pnp/highsm/34400/34469v.jpg|T 0,42 20,44 40,44 60,44 80,46 100,46|N 0,57 50,57 100,61
+h37340|https://tile.loc.gov/storage-services/service/pnp/highsm/37300/37340v.jpg|T 0,23 20,23 40,21 60,20 80,19 100,19|N 0,32 100,31
+h38077|https://tile.loc.gov/storage-services/service/pnp/highsm/38000/38077v.jpg|T 0,59 100,59|N 0,63 100,63
+h38333|https://tile.loc.gov/storage-services/service/pnp/highsm/38300/38333v.jpg|T 0,42 12,46 33,44 34,22 40,12 48,12 55,28 57,44 58,28 62,24 69,28 70,24 75,32 80,46 100,48|N 0,60 36,60 100,64
+h38890|https://tile.loc.gov/storage-services/service/pnp/highsm/38800/38890v.jpg|T 0,32 100,33|N 0,37 100,38
+h39029|https://tile.loc.gov/storage-services/service/pnp/highsm/39000/39029v.jpg|T 0,28 10,28 20,29 36,26 50,22 60,15 68,14 80,22 92,26 100,28|N 0,42 20,44 50,36 64,30 100,40
+h43283|https://tile.loc.gov/storage-services/service/pnp/highsm/43200/43283v.jpg|none
+h44280|https://tile.loc.gov/storage-services/service/pnp/highsm/44200/44280v.jpg|T 0,6 20,8 40,6 47,2 53,2 57,8 64,3 80,5 100,8|N 0,20 40,22 60,20 100,20
+h47697|https://tile.loc.gov/storage-services/service/pnp/highsm/47600/47697v.jpg|none
+h47724|https://tile.loc.gov/storage-services/service/pnp/highsm/47700/47724v.jpg|T 0,59 30,56 60,56 90,57 100,56|N 0,64 100,64
+h47759|https://tile.loc.gov/storage-services/service/pnp/highsm/47700/47759v.jpg|T 0,46 22,44 30,47 45,38 50,34 60,32 61,26 67,28 71,36 78,50 100,50|N 0,62 24,60 44,64 53,52 71,54 80,66 100,66
+h48703|https://tile.loc.gov/storage-services/service/pnp/highsm/48700/48703v.jpg|T 0,30 16,32 26,34 35,38 44,43 60,45 76,44 84,38 100,40|N 0,44 26,48 40,54 70,56 100,58
+h49476|https://tile.loc.gov/storage-services/service/pnp/highsm/49400/49476v.jpg|none
+h49500|https://tile.loc.gov/storage-services/service/pnp/highsm/49500/49500v.jpg|T 0,77 36,80 68,76 84,74 100,78|N 0,89 36,91 100,91|? 36,22 68,22 68,88 36,88
+h49572|https://tile.loc.gov/storage-services/service/pnp/highsm/49500/49572v.jpg|T 0,60 8,57 30,59 44,59 60,61 80,63 100,65|N 0,71 30,71 60,73 100,75
+h50026|https://tile.loc.gov/storage-services/service/pnp/highsm/50000/50026v.jpg|?all|+ 26,4 56,4 56,28 40,32 32,32 26,16|- 33,48 60,46 63,70 33,70|- 0,90 100,90 100,98 0,98|- 36,80 63,80 62,94 37,94
+h53581|https://tile.loc.gov/storage-services/service/pnp/highsm/53500/53581v.jpg|T 0,27 20,28 40,25 56,19 66,12 80,10 90,13 100,16|N 0,37 30,38 56,30 70,21 84,20 100,30
+h53586|https://tile.loc.gov/storage-services/service/pnp/highsm/53500/53586v.jpg|T 0,35 10,35 24,32 36,35 46,35 56,33 62,28 84,29 100,34|N 0,45 30,43 50,46 64,40 100,43
+h53589|https://tile.loc.gov/storage-services/service/pnp/highsm/53500/53589v.jpg|T 0,25 20,27 40,35 60,39 80,45 90,47 100,47|N 0,36 30,42 60,50 90,55 100,55
+h54889|https://tile.loc.gov/storage-services/service/pnp/highsm/54800/54889v.jpg|T 0,53 25,57 27,44 33,34 42,27 49,30 58,42 61,52 66,52 71,40 80,32 94,26 100,24|N 0,66 26,68 33,58 42,42 53,56 62,66 74,58 100,40
+h55166|https://tile.loc.gov/storage-services/service/pnp/highsm/55100/55166v.jpg|T 0,27 8,26 30,29 60,30 80,32 100,34|N 0,37 30,39 100,43
+h55885|https://tile.loc.gov/storage-services/service/pnp/highsm/55800/55885v.jpg|T 0,56 16,58 30,64 40,72 60,70 66,66 72,60 84,60 94,64 100,66|N 0,83 40,83 100,85|? 40,18 62,18 62,82 40,82
+h61023|https://tile.loc.gov/storage-services/service/pnp/highsm/61000/61023v.jpg|T 0,60 20,54 35,54 36,20 42,14 47,20 50,54 62,56 72,48 80,42 90,42 100,44|N 0,76 36,74 39,34 44,34 46,74 72,74 100,74
+h61034|https://tile.loc.gov/storage-services/service/pnp/highsm/61000/61034v.jpg|?all|+ 2,4 36,4 34,22 30,48 4,52|+ 74,8 83,8 83,38 75,38|- 48,28 70,18 70,62 48,62|- 4,76 96,76 96,98 4,98|- 88,10 98,10 98,50 88,50
+h61038|https://tile.loc.gov/storage-services/service/pnp/highsm/61000/61038v.jpg|?all|- 2,18 98,18 98,98 2,98
+h61070|https://tile.loc.gov/storage-services/service/pnp/highsm/61000/61070v.jpg|T 0,48 11,50 12,24 30,24 64,22 66,18 80,15 89,26 93,36 100,32|N 0,64 14,62 16,38 66,36 82,38 89,64 100,64
+h61210|https://tile.loc.gov/storage-services/service/pnp/highsm/61200/61210v.jpg|none|? 76,0 100,0 100,52 76,52
+h61222|https://tile.loc.gov/storage-services/service/pnp/highsm/61200/61222v.jpg|?all|- 9,3 54,3 50,13 22,11|- 0,42 100,42 100,98 0,98
+h61987|https://tile.loc.gov/storage-services/service/pnp/highsm/61900/61987v.jpg|T 0,52 4,40 22,40 27,50 40,48 43,36 60,36 67,48 70,40 83,30 100,28|N 0,74 20,70 40,68 100,68
+h62712|https://tile.loc.gov/storage-services/service/pnp/highsm/62700/62712v.jpg|T 0,14 100,14|N 0,18 100,18
+h62724|https://tile.loc.gov/storage-services/service/pnp/highsm/62700/62724v.jpg|T 0,43 37,42 38,34 54,34 55,45 100,43|N 0,54 38,54 42,52 50,52 54,57 100,55
+h62800|https://tile.loc.gov/storage-services/service/pnp/highsm/62800/62800v.jpg|T 0,41 40,39 43,25 55,25 56,30 70,30 73,38 100,34|N 0,52 44,52 48,42 51,42 56,50 62,46 67,48 72,52 100,54
+h63337|https://tile.loc.gov/storage-services/service/pnp/highsm/63300/63337v.jpg|T 0,48 14,48 26,44 46,46 60,48 70,48 71,40 89,40 93,44 100,42|N 0,61 100,61
+h65015|https://tile.loc.gov/storage-services/service/pnp/highsm/65000/65015v.jpg|T 0,57 100,57|N 0,67 100,67|? 5,8 22,8 22,72 5,72|? 48,30 58,30 58,72 48,72|? 60,24 78,24 78,72 60,72
+h66383|https://tile.loc.gov/storage-services/service/pnp/highsm/66300/66383v.jpg|?all|- 0,76 100,76 100,98 0,98|- 42,52 55,52 55,72 42,72
+h66616|https://tile.loc.gov/storage-services/service/pnp/highsm/66600/66616v.jpg|T 0,42 24,42 40,38 54,32 58,6 74,0 82,18 86,38 100,42|N 0,70 26,68 44,62 64,54 75,54 84,66 100,74
+h66875|https://tile.loc.gov/storage-services/service/pnp/highsm/66800/66875v.jpg|T 0,32 20,26 24,24 34,30 46,38 60,42 80,42 83,28 86,-1 100,-1|N 0,56 20,58 50,56 82,58 89,44 93,14 96,4 100,4
+h67670|https://tile.loc.gov/storage-services/service/pnp/highsm/67600/67670v.jpg|?all|- 0,66 100,66 100,98 0,98
+h68350|https://tile.loc.gov/storage-services/service/pnp/highsm/68300/68350v.jpg|?all|- 0,58 100,58 100,98 0,98
+h68353|https://tile.loc.gov/storage-services/service/pnp/highsm/68300/68353v.jpg|?all|- 0,52 100,52 100,98 0,98
+h68378|https://tile.loc.gov/storage-services/service/pnp/highsm/68300/68378v.jpg|?all|- 24,42 82,42 82,98 0,98 0,64 24,60
+n0004420|https://images-assets.nasa.gov/image/0004420/0004420~medium.jpg|none
+n0102615|https://images-assets.nasa.gov/image/0102615/0102615~medium.jpg|none
+n0701542|https://images-assets.nasa.gov/image/0701542/0701542~orig.jpg|none
+n2010_5841|https://images-assets.nasa.gov/image/2010-5841/2010-5841~medium.jpg|none
+n201305250007HQ|https://images-assets.nasa.gov/image/201305250007HQ/201305250007HQ~medium.jpg|none
+n9702521|https://images-assets.nasa.gov/image/9702521/9702521~medium.jpg|none
+nA_31180|https://images-assets.nasa.gov/image/A-31180/A-31180~medium.jpg|none
+nARC_1991_AC91_0121_1|https://images-assets.nasa.gov/image/ARC-1991-AC91-0121-1/ARC-1991-AC91-0121-1~medium.jpg|none
+nED08_0085_047|https://images-assets.nasa.gov/image/ED08-0085-047/ED08-0085-047~medium.jpg|none
+nGRC_1951_C_28240|https://images-assets.nasa.gov/image/GRC-1951-C-28240/GRC-1951-C-28240~medium.jpg|none
+nGRC_1979_C_00404|https://images-assets.nasa.gov/image/GRC-1979-C-00404/GRC-1979-C-00404~medium.jpg|none
+nGSFC_20171208_Archive_e000049|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e000049/GSFC_20171208_Archive_e000049~medium.jpg|none
+nGSFC_20171208_Archive_e001337|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e001337/GSFC_20171208_Archive_e001337~orig.jpg|none
+nGSFC_20171208_Archive_e001879|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e001879/GSFC_20171208_Archive_e001879~orig.jpg|none
+nGSFC_20171208_Archive_e001892|https://images-assets.nasa.gov/image/GSFC_20171208_Archive_e001892/GSFC_20171208_Archive_e001892~medium.jpg|none
+niss022e005807|https://images-assets.nasa.gov/image/iss022e005807/iss022e005807~medium.jpg|none
+niss035e009454|https://images-assets.nasa.gov/image/iss035e009454/iss035e009454~medium.jpg|none
+niss047e055613|https://images-assets.nasa.gov/image/iss047e055613/iss047e055613~medium.jpg|none
+njsc2024e036527|https://images-assets.nasa.gov/image/jsc2024e036527/jsc2024e036527~medium.jpg|none
+nKSC_04pd0441|https://images-assets.nasa.gov/image/KSC-04pd0441/KSC-04pd0441~medium.jpg|none
+nKSC_04pd0602|https://images-assets.nasa.gov/image/KSC-04pd0602/KSC-04pd0602~medium.jpg|none
+nKSC_07pd1244|https://images-assets.nasa.gov/image/KSC-07pd1244/KSC-07pd1244~medium.jpg|none
+nKSC_07pd1649|https://images-assets.nasa.gov/image/KSC-07pd1649/KSC-07pd1649~medium.jpg|none
+nKSC_08pd3742|https://images-assets.nasa.gov/image/KSC-08pd3742/KSC-08pd3742~medium.jpg|none
+nKSC_08pd3743|https://images-assets.nasa.gov/image/KSC-08pd3743/KSC-08pd3743~medium.jpg|none
+nKSC_08pd3747|https://images-assets.nasa.gov/image/KSC-08pd3747/KSC-08pd3747~medium.jpg|none
+nKSC_2011_8368|https://images-assets.nasa.gov/image/KSC-2011-8368/KSC-2011-8368~medium.jpg|none
+nKSC_2012_6077|https://images-assets.nasa.gov/image/KSC-2012-6077/KSC-2012-6077~medium.jpg|none
+nKSC_2014_1970|https://images-assets.nasa.gov/image/KSC-2014-1970/KSC-2014-1970~medium.jpg|none
+nKSC_20180615_PH_KLS01_0037|https://images-assets.nasa.gov/image/KSC-20180615-PH_KLS01_0037/KSC-20180615-PH_KLS01_0037~medium.jpg|none
+nKSC_20260807_PH_JMT01_0002|https://images-assets.nasa.gov/image/KSC-20260807-PH-JMT01_0002/KSC-20260807-PH-JMT01_0002~medium.jpg|none
+nLRC_1960_B701_P_03412|https://images-assets.nasa.gov/image/LRC-1960-B701_P-03412/LRC-1960-B701_P-03412~medium.jpg|none
+nMSFC_1500115|https://images-assets.nasa.gov/image/MSFC-1500115/MSFC-1500115~medium.jpg|none
+nMSFC_1501490|https://images-assets.nasa.gov/image/MSFC-1501490/MSFC-1501490~medium.jpg|none
+nMSFC_1600039|https://images-assets.nasa.gov/image/MSFC-1600039/MSFC-1600039~medium.jpg|none
+nPIA01302|https://images-assets.nasa.gov/image/PIA01302/PIA01302~orig.jpg|none
+nPIA10745|https://images-assets.nasa.gov/image/PIA10745/PIA10745~orig.jpg|none
+nPIA21043|https://images-assets.nasa.gov/image/PIA21043/PIA21043~orig.jpg|none
+nPIA21654|https://images-assets.nasa.gov/image/PIA21654/PIA21654~medium.jpg|none
+nPIA23894|https://images-assets.nasa.gov/image/PIA23894/PIA23894~medium.jpg|none
+nPIA24497|https://images-assets.nasa.gov/image/PIA24497/PIA24497~orig.jpg|none
+nPIA25861|https://images-assets.nasa.gov/image/PIA25861/PIA25861~medium.jpg|none
+nPIA26096|https://images-assets.nasa.gov/image/PIA26096/PIA26096~medium.jpg|none
+nPIA26387|https://images-assets.nasa.gov/image/PIA26387/PIA26387~medium.jpg|none
+ns93_40315|https://images-assets.nasa.gov/image/s93-40315/s93-40315~medium.jpg|none
+nsl2_04_288|https://images-assets.nasa.gov/image/sl2-04-288/sl2-04-288~medium.jpg|none
+nsts056_90_0034|https://images-assets.nasa.gov/image/sts056-90-0034/sts056-90-0034~medium.jpg|none

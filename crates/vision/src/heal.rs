@@ -11,10 +11,13 @@ mod border;
 pub(crate) mod cut;
 mod fill;
 mod find;
+mod focus;
 mod gain;
+mod hangs;
 mod outline;
 mod plain;
 mod seams;
+mod skyline;
 mod thing;
 use fill::{Filled, fill};
 pub use find::{Behind, Dust, dust, people_behind, pupil, red_eyes, same_dust};
@@ -70,29 +73,80 @@ pub struct Spot {
 }
 /// Where everything in a part of a photo is copied from.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "Kept", into = "Kept")]
 pub struct Patches {
     /// Left, top, right, bottom.
     pub area: [f32; 4],
     pub w: u32,
     pub h: u32,
     /// Parts of a cell that the ways are told in (0: whole cells).
-    #[serde(skip_serializing_if = "none")]
     pub part: u8,
     /// The ways that there are, in parts of cells.
     pub ways: Vec<[i16; 2]>,
     /// Row by row: the way of so many cells ("3x12 0x4"); 0: nothing is copied there, n: way n - 1.
     pub cells: String,
     /// How much lighter it is than where it comes from: of every block of cells, for each way in it, red, green and blue (one byte each, base64).
-    #[serde(skip_serializing_if = "String::is_empty")]
     pub light: String,
     /// Where ways meet, the way of every part of a cell (`part` a side), row by row as `cells`: 0 as its cell says, n way n - 1. Empty: the cells say all.
-    #[serde(skip_serializing_if = "String::is_empty")]
     pub seams: String,
     /// What is plain (a sky), row by row as `cells`: 1 for cells that are made of it and take their colours from around the hole, and for cells around it that show
     /// it. Empty: nothing is.
-    #[serde(skip_serializing_if = "String::is_empty")]
     pub plain: String,
+    /// Of a hole that only a part of is plain (a sky above a hill) where nothing but that is seen, around the hole and where it is made from: a part of the cells of the
+    /// photo (left, top, across, down, from the first cell here), and row by row as `cells` 1 for those. Empty: there is no such thing.
+    pub reach: [i32; 4],
+    pub open: String,
+    /// What is out of focus, row by row as `cells`: 1 for cells of the hole that are made as softly as what is around it, and for cells around it that they go over into.
+    /// Empty: nothing is.
+    pub soft: String,
+    /// Cells that it takes colours to go over into others there.
+    pub over: f32,
+    /// Places where something that the stroke is over goes on beyond it, and is cut off there.
+    pub left: Vec<[f32; 2]>,
+}
+/// How a film keeps it. What came after the first (`reach`, `open`, `left`, `soft`, `over`) stands behind the last of the cells, after a "~": versions that do not know it read the cells up to
+/// there, and write them back as they were.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Kept {
+    area: [f32; 4],
+    w: u32,
+    h: u32,
+    #[serde(skip_serializing_if = "none")]
+    part: u8,
+    ways: Vec<[i16; 2]>,
+    cells: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    light: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    seams: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    plain: String,
+}
+impl From<Patches> for Kept {
+    fn from(p: Patches) -> Kept {
+        let Patches { area, w, h, part, ways, mut cells, light, seams, plain, reach: [x, y, across, down], open, soft, over, left } = p;
+        if !open.is_empty() || !left.is_empty() || !soft.is_empty() {
+            let left: Vec<String> = left.iter().map(|q| format!("{},{}", q[0], q[1])).collect();
+            cells += &format!(" ~ {x},{y},{across},{down} | {open} | {}", left.join(" "));
+            if !soft.is_empty() {
+                cells += &format!(" | {soft} | {over}")
+            }
+        }
+        Kept { area, w, h, part, ways, cells, light, seams, plain }
+    }
+}
+impl From<Kept> for Patches {
+    fn from(k: Kept) -> Patches {
+        let (cells, more) = k.cells.split_once(" ~ ").unwrap_or((&k.cells, ""));
+        let mut more = more.split('|').map(str::trim);
+        let reach: Vec<i32> = more.next().unwrap_or("").split(',').filter_map(|v| v.parse().ok()).collect();
+        let (reach, open) = (reach.try_into().unwrap_or_default(), more.next().unwrap_or("").to_string());
+        let left = more.next().unwrap_or("").split_ascii_whitespace().filter_map(|q| { let (x, y) = q.split_once(',')?; Some([x.parse().ok()?, y.parse().ok()?]) }).filter(|q: &[f32; 2]| q.iter().all(|v| v.is_finite())).collect();
+        let soft = more.next().unwrap_or("").to_string();
+        let over = more.next().and_then(|v| v.parse().ok()).filter(|v| (0.0..=MOST as f32).contains(v)).unwrap_or(0.0);
+        Patches { area: k.area, w: k.w, h: k.h, part: k.part, ways: k.ways, cells: cells.to_string(), light: k.light, seams: k.seams, plain: k.plain, reach, open, soft, over, left }
+    }
 }
 fn nothing(v: &f32) -> bool {
     *v == 0.0
@@ -105,6 +159,16 @@ pub fn too_much(share: f32, off: f32) -> f32 {
 fn runs(v: &[usize]) -> String {
     v.chunk_by(|a, b| a == b).map(|c| format!("{}x{}", c[0], c.len())).collect::<Vec<_>>().join(" ")
 }
+/// Runs of 1 and others: which are 1.
+fn ones(v: &str, all: usize) -> Vec<bool> {
+    let mut o = Vec::with_capacity(all);
+    for c in v.split_ascii_whitespace() {
+        let Some((k, n)) = c.split_once('x').and_then(|(k, n)| Some((k, n.parse::<usize>().ok()?))) else { break };
+        o.resize(o.len() + n.min(all - o.len()), k == "1")
+    }
+    o.resize(all, false);
+    o
+}
 fn none(v: &u8) -> bool {
     *v == 0
 }
@@ -113,6 +177,8 @@ const BLOCK: usize = 4;
 const LIGHT: f32 = 0.7;
 /// Cells around a hole that tell what is plain around it.
 const AROUND: usize = 8;
+/// Cells a side that may be told of it, and how far away they begin.
+const MOST: i32 = 1024;
 /// A place of a photo (0..1), after the photo was turned by so many quarters clockwise.
 pub fn turned([x, y]: [f32; 2], quarters: u16) -> [f32; 2] {
     match quarters % 4 {
@@ -143,6 +209,10 @@ impl Spot {
             ..self.clone()
         }
     }
+    /// Places where something that the stroke is over goes on beyond it, and is cut off there.
+    pub fn left(&self) -> &[[f32; 2]] {
+        self.patches.as_ref().map_or(&[], |p| &p.left)
+    }
 }
 /// The spots of an effect `retouch`; what cannot be read is none.
 pub fn spots(text: &str) -> Vec<Spot> {
@@ -162,18 +232,17 @@ impl Patches {
     }
     /// For every cell whether it is plain, or shows what is plain around the hole; none: nothing is.
     pub fn plain(&self) -> Option<Vec<bool>> {
-        if self.plain.is_empty() {
-            return None;
-        }
-        let all = (self.w * self.h) as usize;
-        let mut v = Vec::with_capacity(all);
-        for c in self.plain.split_ascii_whitespace() {
-            let Some((k, n)) = c.split_once('x').and_then(|(k, n)| Some((k, n.parse::<usize>().ok()?))) else { break };
-            let n = n.min(all - v.len());
-            v.resize(v.len() + n, k == "1")
-        }
-        v.resize(all, false);
-        Some(v)
+        (!self.plain.is_empty()).then(|| ones(&self.plain, (self.w * self.h) as usize))
+    }
+    /// For every cell whether it is out of focus; none: nothing is.
+    pub fn soft(&self) -> Option<Vec<bool>> {
+        (!self.soft.is_empty()).then(|| ones(&self.soft, (self.w * self.h) as usize))
+    }
+    /// Where nothing but what is plain is seen (`reach`, and its cells row by row); none: all of the hole is that, or nothing.
+    pub fn open(&self) -> Option<([i32; 4], Vec<bool>)> {
+        let [x, y, w, h] = self.reach;
+        // (a file may say anything)
+        (!self.open.is_empty() && [w, h].iter().all(|v| (1..=MOST).contains(v)) && [x, y].iter().all(|v| (-MOST..=MOST).contains(v))).then(|| (self.reach, ones(&self.open, (w * h) as usize)))
     }
     fn turned(&self, quarters: u16) -> Patches {
         let (a, b) = (turned([self.area[0], self.area[1]], quarters), turned([self.area[2], self.area[3]], quarters));
@@ -190,8 +259,25 @@ impl Patches {
         let v: Vec<Option<[i16; 2]>> = (0..w * h).map(|i| old[cell(i)].map(|d| way(d, quarters))).collect();
         let mut o = Patches::of([a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])], w, h, &v);
         o.part = self.part;
+        o.left = self.left.iter().map(|q| turned(*q, quarters)).collect();
         if let Some(v) = self.plain() {
             o.plain = runs(&(0..w * h).map(|i| v[cell(i)] as usize).collect::<Vec<_>>())
+        }
+        o.over = self.over;
+        if let Some(v) = self.soft() {
+            o.soft = runs(&(0..w * h).map(|i| v[cell(i)] as usize).collect::<Vec<_>>())
+        }
+        if let Some(([l, t, bw, bh], v)) = self.open() {
+            let (nw, nh) = if quarters % 2 == 1 { (bh, bw) } else { (bw, bh) };
+            let (pw, ph) = (self.w as i32, self.h as i32);
+            o.reach = match quarters % 4 {
+                1 => [ph - t - bh, l, nw, nh],
+                2 => [pw - l - bw, ph - t - bh, nw, nh],
+                3 => [t, pw - l - bw, nw, nh],
+                _ => [l, t, nw, nh],
+            };
+            let from = |x: i32, y: i32| match quarters % 4 { 1 => (y, nw - 1 - x), 2 => (nw - 1 - x, nh - 1 - y), 3 => (nh - 1 - y, x), _ => (x, y) };
+            o.open = runs(&(0..nw * nh).map(|i| { let (x, y) = from(i % nw, i / nw); v[(y * bw + x) as usize] as usize }).collect::<Vec<_>>())
         }
         let lit = self.light();
         let o = if lit.is_empty() { o } else { o.lit(&v, &(0..w * h).map(|i| lit[cell(i)]).collect::<Vec<_>>()) };
@@ -460,8 +546,13 @@ pub fn source(p: &Picture, spot: &Spot, not: &[Spot], people: Option<&Mask>) -> 
 
 // ------------------------------------------------------------------ a patchwork
 /// Where everything in a hole is copied from. `covered`: whether a place (shares of the photo) belongs to it. `area`: what it lies in.
-fn patchwork(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync), not: &(dyn Fn([f32; 2]) -> bool + Sync), people: Option<&Mask>, seed: u64, was: &[[f32; 2]]) -> Option<(Patches, f32)> {
-    let Filled { area, w, h, part, ways, light, off, parts, fine: img, hole, taken, plain } = fill(p, area, covered, not, people, seed, was)?;
+fn patchwork(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync), not: &(dyn Fn([f32; 2]) -> bool + Sync), o: &Around, (stroke, radius): (&[[f32; 2]], f32), seed: u64, was: &[[f32; 2]]) -> Option<(Patches, f32, Vec<[f32; 2]>)> {
+    let Filled { area, w, h, part, ways, light, off, parts, fine: img, hole, taken, plain, open, soft, over, sky } = fill(p, area, covered, not, o, seed, was)?;
+    let aspect = p.w as f32 / p.h.max(1) as f32;
+    let to = |q: [f32; 2]| [area[0] + (area[2] - area[0]) * q[0] / w as f32, area[1] + (area[3] - area[1]) * q[1] / h as f32];
+    let onto = |q: [f32; 2]| { let q = thing::onto(stroke, to(q), aspect); [(q[0] - area[0]) / (area[2] - area[0]) * w as f32, (q[1] - area[1]) / (area[3] - area[1]) * h as f32] };
+    let left = if stroke.is_empty() { vec![] } else { hangs::cut_off(&hangs::Made { fine: &img, k: part, hole: &hole, of: &ways, light: &light, plain: &plain, sky: &sky }, &onto, radius / (area[3] - area[1]) * h as f32) };
+    let left = left.into_iter().map(|i| to([(i % w) as f32 + 0.5, (i / w) as f32 + 0.5])).collect();
     // only what is in the hole is kept
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
     for i in (0..w * h).filter(|i| ways[*i].is_some()) {
@@ -470,8 +561,8 @@ fn patchwork(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + 
     if x1 <= x0 {
         return None;
     }
-    if !plain.is_empty() {
-        // (what is plain goes on from what is around it)
+    if !plain.is_empty() || !soft.is_empty() {
+        // (what is plain goes on from what is around it, and so does what is out of focus)
         (x0, y0, x1, y1) = (x0.saturating_sub(AROUND), y0.saturating_sub(AROUND), (x1 + AROUND).min(w), (y1 + AROUND).min(h))
     }
     let at = |k: usize, c: usize, n: usize| area[k] + (area[k + 2] - area[k]) * c as f32 / n as f32;
@@ -484,6 +575,22 @@ fn patchwork(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + 
     if !plain.is_empty() {
         o.plain = runs(&(0..nw * nh).map(|i| plain[inner(i)] as usize).collect::<Vec<_>>())
     }
+    if !soft.is_empty() {
+        o.soft = runs(&(0..nw * nh).map(|i| soft[inner(i)] as usize).collect::<Vec<_>>());
+        o.over = (over * 10.0).round() / 10.0
+    }
+    if !open.is_empty() {
+        // (what lies around the hole, and what it is made of)
+        let mut b = [x0, y0, x1, y1];
+        for (i, s) in ways.iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))) {
+            let at = |v: usize, s: i32, n: usize| { let c = v as i32 + s.div_euclid(part.max(1)); ((c - 4).clamp(0, n as i32) as usize, (c + 6).clamp(0, n as i32) as usize) };
+            let ((l, r), (t, u)) = (at(i % w, s[0], w), at(i / w, s[1], h));
+            b = [b[0].min(l), b[1].min(t), b[2].max(r), b[3].max(u)]
+        }
+        let (bw, bh) = (b[2] - b[0], b[3] - b[1]);
+        o.reach = [b[0] as i32 - x0 as i32, b[1] as i32 - y0 as i32, bw as i32, bh as i32];
+        o.open = runs(&(0..bw * bh).map(|i| open[(i / bw + b[1]) * w + i % bw + b[0]] as usize).collect::<Vec<_>>())
+    }
     let k = part.max(1) as usize;
     let o = if parts.is_empty() {
         o
@@ -494,7 +601,7 @@ fn patchwork(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + 
     // the light of the cells, and then as finely as the seams run
     let was = Patches::block_light(nw, nh, &v, &l);
     let lit = gain::even(&o, &gain::Around { fine: &img, hole: &hole, taken: &taken, w, at: [x0, y0] }, &was);
-    Some((o.with_light(&lit), off))
+    Some((o.with_light(&lit), off, left))
 }
 impl Patches {
     /// How much of the photo is replaced.
@@ -517,14 +624,17 @@ pub struct Around<'a> {
     pub not: &'a [Spot],
     /// Where people are: what is not theirs is not made of them, and what is theirs is made of nothing else.
     pub people: Option<&'a Mask>,
+    /// Where the sky is.
+    pub sky: Option<&'a Mask>,
     /// The whole of what the stroke is over, and what it left of it.
     pub thing: Option<&'a Thing>,
     pub left: Option<&'a Mask>,
     /// What is there now: another result comes from elsewhere.
     pub was: Option<&'a Patches>,
 }
-/// `patchwork` of what a stroke covers, or of the whole thing that it is over, and a little around it, and of what it left of it; and how badly it meets (`Filled::off`).
-pub fn of_stroke(p: &Picture, s: &Spot, o: &Around, seed: u64) -> Option<(Patches, f32)> {
+/// `patchwork` of what a stroke covers, or of the whole thing that it is over, and a little around it, and of what it left of it; how badly it meets (`Filled::off`), and where
+/// something is cut off that goes on beyond it.
+pub fn of_stroke(p: &Picture, s: &Spot, o: &Around, seed: u64) -> Option<(Patches, f32, Vec<[f32; 2]>)> {
     if s.points.is_empty() {
         return None;
     }
@@ -535,7 +645,7 @@ pub fn of_stroke(p: &Picture, s: &Spot, o: &Around, seed: u64) -> Option<(Patche
     let was = o.was.map(Patches::mostly).unwrap_or_default();
     let mut area = bounds(&s.points, r, aspect);
     if o.thing.is_none() && o.left.is_none() {
-        return patchwork(p, area, &|q| far(&s.points, q, aspect) <= r, &other, o.people, seed, &was);
+        return patchwork(p, area, &|q| far(&s.points, q, aspect) <= r, &other, o, (&s.points, r), seed, &was);
     }
     let near = match o.thing { Some(t) => Some(wide(p, &t.mask)?), None => None };
     let stays = |q: [f32; 2]| o.thing.and_then(|t| t.stay.as_ref()).is_some_and(|m| m.at(q) > 0.25);
@@ -543,7 +653,7 @@ pub fn of_stroke(p: &Picture, s: &Spot, o: &Around, seed: u64) -> Option<(Patche
         area = [area[0].min(e.x), area[1].min(e.y), area[2].max(e.x + e.w), area[3].max(e.y + e.h)]
     }
     let of_it = |q: [f32; 2]| !stays(q) && near.as_ref().is_some_and(|m| m.at(q) > 0.3) || !stays(q) && o.left.is_some_and(|m| m.at(q) > 0.3);
-    patchwork(p, area, &|q| of_it(q) || far(&s.points, q, aspect) <= r, &other, o.people, seed, &was)
+    patchwork(p, area, &|q| of_it(q) || far(&s.points, q, aspect) <= r, &other, o, (&s.points, r), seed, &was)
 }
 /// A mask and a little around it: shadows at its foot, hair. At most 512 long.
 fn wide(p: &Picture, m: &Mask) -> Option<Mask> {
@@ -567,7 +677,7 @@ pub fn of_mask(p: &Picture, m: &Mask, o: &Behind, seed: u64) -> Option<Patches> 
     let near = wide(p, m)?;
     let e = near.bounds()?;
     let aspect = p.w as f32 / p.h.max(1) as f32;
-    patchwork(p, [e.x, e.y, e.x + e.w, e.y + e.h], &|q| near.at(q) > 0.3 && o.stay.at(q) < 0.25 && !o.stand.iter().any(|f| f.away(q, aspect) < 0.16), &|q| o.all.at(q) > 0.1, None, seed, &[]).map(|x| x.0)
+    patchwork(p, [e.x, e.y, e.x + e.w, e.y + e.h], &|q| near.at(q) > 0.3 && o.stay.at(q) < 0.25 && !o.stand.iter().any(|f| f.away(q, aspect) < 0.16), &|q| o.all.at(q) > 0.1, &Around { not: &[], people: None, sky: None, thing: None, left: None, was: None }, (&[], 0.0), seed, &[]).map(|x| x.0)
 }
 #[cfg(test)]
 mod tests {
@@ -614,7 +724,7 @@ mod tests {
     }
     /// How much of what a stroke replaces comes from a part of a drawn photo.
     fn comes_from(p: &Picture, s: &Spot, people: Option<&Mask>, there: &dyn Fn(f32, f32) -> bool) -> f32 {
-        let f = of_stroke(p, s, &Around { not: &[], people, thing: None, left: None, was: None }, 1).unwrap().0;
+        let f = of_stroke(p, s, &Around { not: &[], people, sky: None, thing: None, left: None, was: None }, 1).unwrap().0;
         let (v, part) = (f.ways(), f.part.max(1) as f32);
         let (mut on, mut n) = (0.0, 0.0);
         for (i, way) in v.iter().enumerate().filter_map(|(i, w)| Some((i, w.as_ref()?))) {
@@ -675,7 +785,7 @@ mod tests {
             }
         });
         let s = Spot { points: vec![[290.0 / 600.0, 235.0 / 450.0]], radius: 70.0 / 450.0, amount: 1.0, ..Default::default() };
-        let f = of_stroke(&p, &s, &Around { not: &[], people: None, thing: None, left: None, was: None }, 1).unwrap().0;
+        let f = of_stroke(&p, &s, &Around { not: &[], people: None, sky: None, thing: None, left: None, was: None }, 1).unwrap().0;
         let (v, part) = (f.ways(), f.part.max(1) as f32);
         // wall, strip or tiles (not at the edges between them)
         let what = |x: f32, y: f32, rim: f32| { let d = across(x, y); if (d.abs() - 8.0).abs() < rim { None } else { Some((d > -8.0) as u8 + (d > 8.0) as u8) } };
@@ -703,10 +813,177 @@ mod tests {
         let near = |x: f32, y: f32| (0..9).any(|k| twig(x * 600.0 + (k % 3) as f32 * 2.0 - 2.0, y * 450.0 + (k / 3) as f32 * 2.0 - 2.0));
         let twigs = comes_from(&p, &s, None, &near);
         assert!(twigs < 0.01, "{twigs} of it is twigs");
-        let f = of_stroke(&p, &s, &Around { not: &[], people: None, thing: None, left: None, was: None }, 1).unwrap().0;
+        let f = of_stroke(&p, &s, &Around { not: &[], people: None, sky: None, thing: None, left: None, was: None }, 1).unwrap().0;
         let plain = f.plain().expect("nothing is plain");
         let (of_it, all) = f.ways().iter().zip(&plain).filter(|x| x.0.is_some()).fold((0, 0), |s, x| (s.0 + *x.1 as i32, s.1 + 1));
         assert_eq!(of_it, all, "cells of the hole that take their colours from around")
+    }
+    /// A photo of a hill, more or less rough, under a sky that is bluer above and lighter to one side, with a pole before both; where the sky is in it; and the edge of the hill at a place.
+    fn hill(pole: bool, rough: f32) -> (Picture, Mask, impl Fn(f32) -> f32) {
+        let hash = |a: f32, b: f32| ((a * 12.9898 + b * 78.233).sin() * 43758.547).fract().abs();
+        let edge = |x: f32| 250.0 + 0.11 * (x - 300.0) + 5.0 * (x / 45.0).sin();
+        let on = move |x: f32, y: f32| pole && (x - 300.0).abs() < 9.0 && (60.0..400.0).contains(&y);
+        let p = drawn(600, 450, move |x, y| {
+            let grain = hash(x, y) * 4.0;
+            if on(x, y) {
+                return [72.0, 74.0, 78.0];
+            }
+            if y < edge(x) {
+                let t = (x + y * 2.0) / 1500.0;
+                return [95.0 + 110.0 * t + grain, 135.0 + 70.0 * t + grain, 200.0 + 30.0 * t + grain];
+            }
+            let clump = (hash((x / 7.0).floor(), (y / 5.0).floor()) - 0.5) * rough;
+            [112.0 + clump + grain, 118.0 + clump + grain, 62.0 + clump + grain]
+        });
+        let sky = Mask { w: 600, h: 450, v: (0..600 * 450).map(|i| { let (x, y) = ((i % 600) as f32, (i / 600) as f32); (y < edge(x) && !on(x, y)) as u8 * 255 }).collect() };
+        (p, sky, edge)
+    }
+    /// A pole that stands half before the sky and half before a hill: above the edge of the hill its place is made of sky, which takes its colours from around, and below
+    /// it of the hill; and the edge goes on through it, without a step.
+    #[test]
+    fn the_edge_of_a_hill_goes_on_behind_a_pole() {
+        // (of grass that is rough a piece fits better here or there than where its edge is)
+        [40.0, 130.0].into_iter().for_each(|r| the_edge_goes_on(r, false));
+        // (and where a piece of the sky beside the pole was not seen as such)
+        the_edge_goes_on(40.0, true)
+    }
+    fn the_edge_goes_on(rough: f32, missed: bool) {
+        let (p, mut sky, edge) = hill(true, rough);
+        if missed {
+            (0..600 * 450).filter(|i| (225..292).contains(&(i % 600)) && (130..210).contains(&(i / 600))).for_each(|i| sky.v[i] = 0)
+        }
+        let s = Spot { points: vec![[0.5, 72.0 / 450.0], [0.5, 390.0 / 450.0]], radius: 26.0 / 450.0, amount: 1.0, ..Default::default() };
+        let f = of_stroke(&p, &s, &Around { not: &[], people: None, sky: Some(&sky), thing: None, left: None, was: None }, 1).unwrap().0;
+        let k = f.part.max(1) as usize;
+        let (fw, fh) = (f.w as usize * k, f.h as usize * k);
+        let cells = f.ways();
+        let ways = f.fine().unwrap_or_else(|| (0..fw * fh).map(|i| cells[i / fw / k * f.w as usize + i % fw / k]).collect());
+        let size = [(f.area[2] - f.area[0]) * 600.0 / fw as f32, (f.area[3] - f.area[1]) * 450.0 / fh as f32];
+        let at = |x: f32, y: f32| [f.area[0] * 600.0 + (x + 0.5) * size[0], f.area[1] * 450.0 + (y + 0.5) * size[1]];
+        // what is laid on a part of a cell: how far above the edge it is where it comes from (none: it is the pole)
+        let above = |x: usize, y: usize| ways[y * fw + x].map(|s| { let q = at(x as f32 + s[0] as f32, y as f32 + s[1] as f32); edge(q[0]) - q[1] });
+        let (mut wrong, mut n, mut steps) = (0.0, 0.0, vec![]);
+        for x in 0..fw {
+            let column: Vec<(f32, f32)> = (0..fh).filter_map(|y| Some((at(x as f32, y as f32)[1], above(x, y)?))).collect();
+            let here = edge(at(x as f32, 0.0)[0]);
+            for (y, a) in &column {
+                if (y - here).abs() > 6.0 {
+                    n += 1.0;
+                    wrong += ((*a > 0.0) != (*y < here)) as u8 as f32
+                }
+            }
+            // where the sky ends in this column
+            if let Some(i) = column.iter().position(|(_, a)| *a < 0.0).filter(|i| *i > 0) {
+                steps.push(column[i].0 - here)
+            }
+        }
+        let wrong = wrong / f32::max(n, 1.0);
+        assert!(wrong < 0.01, "{wrong} of it is sky below the edge, or hill above it");
+        assert!(steps.len() > 20, "the edge is nowhere");
+        let jump = steps.windows(2).map(|w| (w[0] - w[1]).abs()).fold(0.0, f32::max);
+        println!("the edge is off by {:.1} at most, and jumps by {jump:.1}", steps.iter().fold(0f32, |a, b| a.max(b.abs())));
+        assert!(steps.iter().all(|v| v.abs() < 5.0) && jump < 3.0, "of a hill that is {rough} rough the edge is off by {steps:?}");
+        // the sky is plain up to the edge, and nothing below it is
+        let (plain, (_, open)) = (f.plain().expect("nothing is plain"), f.open().expect("it ends nowhere"));
+        assert!(open.iter().any(|v| *v) && !open.iter().all(|v| *v));
+        let cell = [size[0] * k as f32, size[1] * k as f32];
+        for i in (0..cells.len()).filter(|i| cells[*i].is_some()) {
+            let q = [f.area[0] * 600.0 + ((i % f.w as usize) as f32 + 0.5) * cell[0], f.area[1] * 450.0 + ((i / f.w as usize) as f32 + 0.5) * cell[1]];
+            let d = edge(q[0]) - q[1];
+            assert!(d.abs() < cell[1] * 3.5 || plain[i] == (d > 0.0), "{d} px above the edge plain is {}", plain[i])
+        }
+    }
+    /// What shows nothing but sky turns with its photo: four quarters are what it was, and after one the cells are where they are then.
+    #[test]
+    fn the_sky_of_a_hole_turns_with_its_photo() {
+        let cells: Vec<Option<[i16; 2]>> = (0..12).map(|i| (i % 5 != 0).then_some([i % 3, 1 - i % 2])).collect();
+        // cells from two left of the patches and one above them: five across and three down
+        let p = Patches { plain: "1x3 0x9".into(), reach: [-2, -1, 5, 3], open: "1x2 0x6 1x1 0x6".into(), left: vec![[0.25, 0.75]], soft: "0x2 1x3 0x7".into(), over: 6.0, part: 1, ..Patches::of([0.125, 0.25, 0.5, 0.75], 4, 3, &cells) };
+        let s = Spot { points: vec![[0.25, 0.5]], radius: 0.125, patches: Some(p.clone()), amount: 1.0, ..Default::default() };
+        let one = s.turned(1, 2.0);
+        assert_eq!(one.left(), [[0.25, 0.25]]);
+        let q = one.patches.unwrap();
+        // (three across and four down now: what was one above is one to the right of them)
+        let ((r, v), (was, old)) = (q.open().unwrap(), p.open().unwrap());
+        assert_eq!(r, [1, -2, 3, 5]);
+        for (i, on) in old.iter().enumerate() {
+            let (x, y) = (i as i32 % was[2] + was[0], i as i32 / was[2] + was[1]);
+            let (u, w) = (2 - y - r[0], x - r[1]);
+            assert_eq!(v[(w * r[2] + u) as usize], *on, "cell {x}, {y}")
+        }
+        for (n, turns) in [(1, 4), (2, 2), (3, 4)] {
+            let mut t = s.clone();
+            (0..turns).for_each(|k| t = t.turned(n, if n % 2 == 1 && k % 2 == 1 { 0.5 } else { 2.0 }));
+            assert_eq!(t, s, "{turns} times {n} quarters")
+        }
+    }
+    /// A version that does not know what came later reads the cells up to it, and what it writes back is what it read: nothing is lost on the way through it.
+    #[test]
+    fn what_came_later_goes_through_versions_before() {
+        #[derive(Serialize, Deserialize)]
+        struct Before {
+            area: [f32; 4],
+            w: u32,
+            h: u32,
+            part: u8,
+            ways: Vec<[i16; 2]>,
+            cells: String,
+            #[serde(default)]
+            plain: String,
+        }
+        let cells: Vec<Option<[i16; 2]>> = (0..12).map(|i| (i % 5 != 0).then_some([i % 3, 1 - i % 2])).collect();
+        let plain = Patches { plain: "1x3 0x9".into(), part: 2, ..Patches::of([0.125, 0.25, 0.5, 0.75], 4, 3, &cells) };
+        let sky = Patches { reach: [-2, -1, 5, 3], open: "1x2 0x6 1x1 0x6".into(), ..plain.clone() };
+        let soft = Patches { plain: String::new(), soft: "1x5 0x7".into(), over: 8.3, ..plain.clone() };
+        for p in [soft.clone(), Patches { left: vec![[0.25, 0.75]], ..soft }, plain.clone(), sky.clone(), Patches { left: vec![[0.25, 0.1234567]], ..plain }, Patches { left: vec![[0.25, 0.75], [0.5, 1e-9]], ..sky }] {
+            let text = serde_json::to_string(&p).unwrap();
+            assert_eq!(serde_json::from_str::<Patches>(&text).unwrap(), p);
+            let before: Before = serde_json::from_str(&text).unwrap();
+            // (as it reads them)
+            let read = before.cells.split_ascii_whitespace().map_while(|c| { let (k, n) = c.split_once('x')?; Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?)) }).collect::<Vec<_>>();
+            assert_eq!(read.iter().map(|x| x.1).sum::<usize>(), 12, "{}", before.cells);
+            assert_eq!(serde_json::from_str::<Patches>(&serde_json::to_string(&before).unwrap()).unwrap(), p)
+        }
+        // what a file says wrongly is none
+        for cells in ["0x12 ~ ", "0x12 ~ 1,2 | 1x4", "0x12 ~ a,b,c,d | | x,y 0.1", "0x12 ~ 1,2,3,4 | 1x1 | nan,0.5"] {
+            let p: Patches = serde_json::from_value(serde_json::json!({"w": 4, "h": 3, "cells": cells})).unwrap();
+            assert!(p.left.is_empty() && p.cells == "0x12", "{cells}: {p:?}")
+        }
+    }
+    /// A speck that a stroke around it leaves in the middle goes with the thing when all of that goes, and is laid as what is beside it; nothing else changes.
+    #[test]
+    fn nothing_stays_in_the_middle_of_a_thing() {
+        let hash = |a: f32, b: f32| ((a * 12.9898 + b * 78.233).sin() * 43758.547).fract().abs();
+        let p = drawn(600, 450, |x, y| if (x - 300.0).hypot(y - 225.0) < 50.0 { [200.0, 40.0, 50.0] } else { [130.0, 120.0, 105.0].map(|c| c + (hash((x / 4.0).floor(), (y / 4.0).floor()) - 0.5) * 30.0) });
+        let ring: Vec<[f32; 2]> = (0..=24).map(|k| k as f32 / 24.0 * std::f32::consts::TAU).map(|a| [(300.0 + a.cos() * 31.0) / 600.0, (225.0 + a.sin() * 31.0) / 450.0]).collect();
+        let s = Spot { points: ring, radius: 24.0 / 450.0, amount: 1.0, ..Default::default() };
+        let none = Mask { w: 4, h: 3, v: vec![0; 12] };
+        let of = |left: Option<&Mask>| { let f = of_stroke(&p, &s, &Around { not: &[], people: None, sky: None, thing: None, left, was: None }, 1).unwrap().0; (f.ways(), f) };
+        let ((was, f), (now, g)) = (of(None), of(Some(&none)));
+        assert_eq!((f.w, f.h), (g.w, g.h));
+        let mid = |f: &Patches| { let at = |k: usize, v: f32, n: u32| ((v - f.area[k]) / (f.area[k + 2] - f.area[k]) * n as f32) as usize; at(1, 0.5, f.h) * f.w as usize + at(0, 0.5, f.w) };
+        assert!(was[mid(&f)].is_none() && now[mid(&g)].is_some(), "the speck: {:?} and {:?}", was[mid(&f)], now[mid(&g)]);
+        assert!(was.iter().zip(&now).all(|(a, b)| a.is_none() || a == b), "the rest is another one")
+    }
+    /// Of a pole of which a stroke covers the upper part it is said that it goes on below it, before a hill as before the sky; of one that a stroke covers nothing is.
+    #[test]
+    fn what_goes_on_beyond_a_stroke_is_told() {
+        let (p, sky, _) = hill(true, 40.0);
+        let of = |from: f32, to: f32, sky: Option<&Mask>| { let s = Spot { points: vec![[0.5, from / 450.0], [0.5, to / 450.0]], radius: 26.0 / 450.0, amount: 1.0, ..Default::default() }; of_stroke(&p, &s, &Around { not: &[], people: None, sky, thing: None, left: None, was: None }, 1).unwrap().2 };
+        for m in [None, Some(&sky)] {
+            assert_eq!(of(72.0, 390.0, m), Vec::<[f32; 2]>::new(), "over all of it");
+            for (to, what) in [(180.0, "before the sky"), (310.0, "before the hill")] {
+                let v = of(72.0, to, m);
+                assert!(v.len() == 1 && (v[0][0] * 600.0 - 300.0).abs() < 12.0 && (v[0][1] * 450.0 - to - 28.0).abs() < 12.0, "{what} it ends at {v:?}")
+            }
+        }
+        // nothing is cut where only the sky, the hill and its edge are
+        let (p, sky, _) = hill(false, 40.0);
+        for y in [120.0, 250.0, 350.0] {
+            let s = Spot { points: vec![[0.5, y / 450.0], [0.55, y / 450.0]], radius: 40.0 / 450.0, amount: 1.0, ..Default::default() };
+            let v = of_stroke(&p, &s, &Around { not: &[], people: None, sky: Some(&sky), thing: None, left: None, was: None }, 1).unwrap().2;
+            assert!(v.is_empty(), "at {y} something is cut: {v:?}")
+        }
     }
     /// A pavement of stones in rows: of the hole of a thing on it, the seams between the areas of a patchwork run where both sides lay the same, not straight
     /// along the cells: what both lay at a seam differs much less than at the seams of the cells alone.
@@ -726,7 +1003,7 @@ mod tests {
             [130.0 + stone - joint + grain, 120.0 + stone - joint + grain, 105.0 + stone - joint + grain]
         });
         let s = Spot { points: vec![[0.5, 230.0 / 450.0]], radius: 80.0 / 450.0, amount: 1.0, ..Default::default() };
-        let f = of_stroke(&p, &s, &Around { not: &[], people: None, thing: None, left: None, was: None }, 1).unwrap().0;
+        let f = of_stroke(&p, &s, &Around { not: &[], people: None, sky: None, thing: None, left: None, was: None }, 1).unwrap().0;
         let fine = f.fine().expect("the seams stay where the cells have them");
         let k = f.part.max(1) as usize;
         let (fw, fh) = (f.w as usize * k, f.h as usize * k);
@@ -835,7 +1112,7 @@ mod tests {
                 let rough = (hash((x / 3.0).floor(), (y / 3.0).floor()) - 0.5) * 16.0 + (hash(x, y) - 0.5) * 8.0;
                 [150.0, 140.0, 125.0].map(|c| (c + rough + joint) * light(x, y))
             });
-            let f = of_stroke(&p, &s, &Around { not: &[], people: None, thing: None, left: None, was: None }, 1).unwrap().0;
+            let f = of_stroke(&p, &s, &Around { not: &[], people: None, sky: None, thing: None, left: None, was: None }, 1).unwrap().0;
             let (seam, rim) = steps(&p, &f, &|x, y| (x - 300.0).hypot(y - 225.0) > 110.0);
             println!("{name}: where areas meet {seam:.4}, at the rim {rim:.4}");
             assert!(seam < 0.006 && rim < 0.02, "in the light of {name} areas differ by {seam} where they meet, by {rim} at the rim")
@@ -877,7 +1154,7 @@ mod tests {
             .collect();
         let p = Picture::from_rgb(w, h, &rgb);
         let s = Spot { points: vec![[130.0 / w as f32, 0.5]], radius: 30.0 / h as f32, amount: 1.0, ..Default::default() };
-        let f = of_stroke(&p, &s, &Around { not: &[], people: None, thing: None, left: None, was: None }, 1).unwrap().0;
+        let f = of_stroke(&p, &s, &Around { not: &[], people: None, sky: None, thing: None, left: None, was: None }, 1).unwrap().0;
         let (v, part) = (f.ways(), f.part.max(1) as f32);
         let (mut blue, mut n) = (0, 0);
         for (i, way) in v.iter().enumerate().filter_map(|(i, w)| Some((i, w.as_ref()?))) {

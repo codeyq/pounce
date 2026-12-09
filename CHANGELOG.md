@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.8.0 (preview) — 2026-12-09
+
+- Photos: Highlights, Shadows, Whites, Blacks and Auto are made anew, for skies, dark places and sunsets; photos you have already edited look as before. DJI RAW comes closer to the camera's own picture. 照片：高光、阴影、白色、黑色和自动全部重做，天空、暗处和日落的效果更好；已经调过的照片看起来不变。大疆 RAW 更接近相机的画面。
+- Masks of photos: the sky up to leaves and branches; people with hats, from the side and from behind; ranges of light and colour that you drag and pick; names and menus. Remove is cleaner against the sky and in blurred backgrounds. 照片蒙版：天空能分清树叶和枝条；戴帽子、侧面和背面的人；可拖动、可取色的亮度和颜色范围；名称和菜单。“移除”在天空前和虚化的背景里更干净。
+- Photo page: filters add up, crops are easier, exports take a size of your own, and a damaged or missing photo no longer stops an export. 照片页：筛选可以叠加，裁切更顺手，可按自己的尺寸导出；损坏或丢失的照片不再中断导出。
+- Several people in one project: what one person has moved stays where they put it when changes are joined. Archives: restoring also brings back what you have put into the folder since. 多人共用一个项目：合并改动时，移动过的内容会留在移到的位置。归档：恢复时也会带回之后放进归档文件夹的内容。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.7.0 (preview) — 2026-12-08
 
 - New: point and ask. Hold ⌥⌘ and click anything in the window: a card says what it is, why it is grey and how it is done; ask the assistant there, or have it done. 新增：指哪问哪。按住 ⌥⌘ 点窗口里的任何东西，卡片会说明这是什么、为什么是灰的、怎么做；也可以当场问助手，或让它来做。

@@ -281,7 +281,7 @@ fn every_parameter() {
     let o = opts(W, H);
     for (name, schema, build) in places() {
         // a table with many switches needs more states until what they switch is seen
-        for round in 0..if schema.defs.len() > 60 { 10 } else { 3u64 } {
+        for round in 0..if schema.defs.len() > 60 { 14 } else { 3u64 } {
             let mut rng = Rng(hash64(name.as_bytes(), round));
             let mut base = ParamSet::default();
             if round > 0 {

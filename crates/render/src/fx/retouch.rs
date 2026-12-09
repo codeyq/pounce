@@ -34,6 +34,10 @@ struct Ready {
     fine_light: Vec<[f32; 4]>,
     /// Cells that what is plain goes on from and is made of, from the first of the patches: left, top, right, bottom.
     plain: Option<[i32; 4]>,
+    /// Of a hole that only a part of is plain: which of those cells show nothing else, row by row; empty: what is there is told by its colours alone.
+    open: Vec<u32>,
+    /// It is not plain but out of focus.
+    soft: bool,
 }
 /// Cells that the colours of what is plain are the mean of (a standard deviation): what is finer is copied.
 const NEAR: f32 = 1.4;
@@ -50,7 +54,7 @@ fn read(text: &str) -> Arc<Vec<Ready>> {
     }
     let of = |spot: Spot| {
         let (mut ways, mut light, mut covers) = (vec![], vec![], [1.0f32, 1.0, 0.0, 0.0]);
-        let (mut fine, mut fine_light, mut plain) = (vec![], vec![], None);
+        let (mut fine, mut fine_light, mut plain, mut bare, mut soft) = (vec![], vec![], None, vec![], false);
         if let Some(p) = &spot.patches {
             let v = p.ways();
             for (i, _) in v.iter().enumerate().filter(|x| x.1.is_some()) {
@@ -60,14 +64,25 @@ fn read(text: &str) -> Arc<Vec<Ready>> {
             }
             light = p.light().into_iter().map(|c| [c[0], c[1], c[2], 0.0]).collect();
             ways = v.into_iter().map(|w| w.map_or([i32::MIN; 2], |w| w.map(i32::from))).collect();
-            if let Some(f) = p.fine() {
+            let (of, open) = (p.plain(), p.open());
+            let of = of.or_else(|| p.soft().inspect(|_| soft = true));
+            // (at the edge of a sky every part of a cell says what it is)
+            let k = p.part.max(1) as usize;
+            let whole = |i: usize| { let w = p.w as usize; ways[i / (w * k) / k * w + i % (w * k) / k] };
+            let cells = || (0..ways.len() * k * k).map(|i| Some(whole(i)).filter(|v: &[i32; 2]| v[0] != i32::MIN).map(|v| v.map(|v| v as i16))).collect::<Vec<_>>();
+            if let Some(f) = p.fine().or_else(|| (of.is_some() && open.is_some()).then(cells)) {
                 (fine, fine_light) = parts(p, &f)
             }
-            if let Some(of) = p.plain() {
-                plain = Some(mark(p, &of, &ways, &mut light, &fine, &mut fine_light))
+            if let Some(of) = of {
+                let b = mark(p, &of, &ways, &mut light, &fine, &mut fine_light);
+                plain = Some(b);
+                if let Some((at, v)) = &open {
+                    plain = Some(edges(p, *at, v, b, &fine, &mut fine_light));
+                    bare = spread(*at, v, plain.unwrap_or(b))
+                }
             }
         }
-        Ready { spot, ways, light, covers, fine, fine_light, plain }
+        Ready { spot, ways, light, covers, fine, fine_light, plain, open: bare, soft }
     };
     let v: Arc<Vec<Ready>> = Arc::new(spots(text).into_iter().filter(|s| !s.off && s.amount > 0.0).map(of).collect());
     let mut last = LAST.lock();
@@ -115,6 +130,24 @@ fn mark(p: &pn_vision::heal::Patches, of: &[bool], ways: &[[i32; 2]], light: &mu
     }
     let rim = (WIDE * 2.0) as i32;
     [b[0] - rim, b[1] - rim, b[2] + rim, b[3] + rim]
+}
+/// Of a hole that only a part of is plain, which parts of cells are: 1 those that are made of nothing else, 2 those that its edge is in, 0 others. `at`, `open`: where
+/// nothing else is seen (`Patches::open`). Gives the cells `b` with those that they are made of.
+fn edges(p: &pn_vision::heal::Patches, at: [i32; 4], open: &[bool], b: [i32; 4], fine: &[[i32; 2]], fine_light: &mut [[f32; 4]]) -> [i32; 4] {
+    let k = p.part.max(1) as i32;
+    let fw = p.w as i32 * k;
+    let is = |x: i32, y: i32| { let (u, v) = (x - at[0], y - at[1]); u >= 0 && v >= 0 && u < at[2] && v < at[3] && open[(v * at[2] + u) as usize] };
+    for i in (0..fine_light.len()).filter(|i| fine[*i][0] != i32::MIN) {
+        let (x, y) = ((i as i32 % fw + fine[i][0]).div_euclid(k), (i as i32 / fw + fine[i][1]).div_euclid(k));
+        let n = (0..9).filter(|n| is(x + n % 3 - 1, y + n / 3 - 1)).count();
+        fine_light[i][3] = if n == 9 { 1.0 } else if n > 0 { 2.0 } else { 0.0 }
+    }
+    [b[0].min(at[0]), b[1].min(at[1]), b[2].max(at[0] + at[2]), b[3].max(at[1] + at[3])]
+}
+/// Where nothing but what is plain is seen, over cells `b`.
+fn spread(at: [i32; 4], open: &[bool], b: [i32; 4]) -> Vec<u32> {
+    let w = b[2] - b[0];
+    (0..w * (b[3] - b[1])).map(|i| { let (u, v) = (i % w + b[0] - at[0], i / w + b[1] - at[1]); (u >= 0 && v >= 0 && u < at[2] && v < at[3] && open[(v * at[2] + u) as usize]) as u32 }).collect()
 }
 pub(super) fn run(c: &mut Ctx, l: &Layer, p: &P, t: &Tex) -> Result<Tex> {
     let list = read(p.text("spots"));
@@ -170,7 +203,7 @@ pub(super) fn run(c: &mut Ctx, l: &Layer, p: &P, t: &Tex) -> Result<Tex> {
             photo,
             at: [x0, y0, px, points.len() as f32],
             spot: [s.radius, s.soft, s.amount, match s.how { How::Clone => 1.0, How::RedEye => 2.0, _ => 0.0 }],
-            from: [from[0], from[1], if !has { 0.0 } else if r.plain.is_some() { 3.0 } else if r.light.is_empty() { 1.0 } else { 2.0 }, 0.0],
+            from: [from[0], from[1], if !has { 0.0 } else if !r.open.is_empty() { 4.0 } else if r.plain.is_some() { 3.0 } else if r.light.is_empty() { 1.0 } else { 2.0 }, 0.0],
             area: [0.0; 4],
             grid: [0.0; 4],
             fine: [0.0; 4],
@@ -189,6 +222,7 @@ pub(super) fn run(c: &mut Ctx, l: &Layer, p: &P, t: &Tex) -> Result<Tex> {
             if let Some(b) = r.plain {
                 let o = to([q.area[0], q.area[1]]);
                 u.plain = [b[0] as f32, b[1] as f32, o[0], o[1]];
+                if r.soft { u.from[3] = q.over.max(1.0).powi(-2) }
                 let edge = |at: bool, v: u32| if at { v as f32 } else { v as f32 + if v == 0 { -9.0 } else { 9.0 } };
                 u.edge = [edge(q.area[0] < 1e-5, 0), edge(q.area[1] < 1e-5, 0), edge(q.area[2] > 1.0 - 1e-5, q.w - 1), edge(q.area[3] > 1.0 - 1e-5, q.h - 1)]
             }
@@ -220,14 +254,18 @@ pub(super) fn run(c: &mut Ctx, l: &Layer, p: &P, t: &Tex) -> Result<Tex> {
         let plain = match (r.plain.filter(|_| has), &s.patches) {
             (Some(b), Some(q)) => {
                 let (gw, gh) = ((b[2] - b[0]) as u32, (b[3] - b[1]) as u32);
-                let bufs = [&path, &ways, &lit];
-                let cells = c.pass(&M, "rt_cells").ins(&[&out]).params(&[u]).bufs(&bufs).at(gw, gh, fmt::RGBA16F)?;
-                let (near, wide) = (blur::gaussian(c, &cells, NEAR, NEAR)?, blur::gaussian(c, &cells, WIDE, WIDE)?);
+                let bare = c.env.q.buffer_with(if r.open.is_empty() { &[1u32] } else { &r.open[..] });
+                let bufs = [&path, &ways, &lit, &bare];
+                let cells = c.pass(&M, if r.soft { "rt_soft" } else { "rt_cells" }).ins(&[&out]).params(&[u]).bufs(&bufs).at(gw, gh, fmt::RGBA16F)?;
+                let near = blur::gaussian(c, &cells, NEAR, NEAR)?;
+                let wide = if r.soft { near.clone() } else { blur::gaussian(c, &cells, WIDE, WIDE)? };
                 // what is around the hole; in it the colours go on from there as those of what is copied do
                 let around = c.pass(&M, "rt_around").ins(&[&cells]).params(&[u]).bufs(&bufs).at(q.w, q.h, fmt::RGBA16F)?;
-                let around = blur::gaussian(c, &around, 1.4, 1.4)?;
+                let even = if r.soft { NEAR / 2.0 } else { NEAR };
+                let around = blur::gaussian(c, &around, even, even)?;
                 let known = c.pass(&M, "rt_known").ins(&[&around]).params(&[u]).bufs(&bufs).at(q.w, q.h, fmt::RGBA16F)?;
-                let steps = c.pass(&M, "rt_steps").ins(&[&near, &known, &wide]).params(&[u]).bufs(&bufs).at(q.w, q.h, fmt::RGBA16F)?;
+                // (how firmly it keeps its colours is added to a number of neighbours: in 16 bits it would be lost beside that)
+                let steps = c.pass(&M, if r.soft { "rt_soft_steps" } else { "rt_steps" }).ins(&[&near, &known, &wide]).params(&[u]).bufs(&bufs).at(q.w, q.h, if r.soft { fmt::RGBA32F } else { fmt::RGBA16F })?;
                 // (from a first guess, turn by turn, each further than the one before says: Wang, "A Chebyshev semi-iterative approach for accelerating projective and
                 // position-based dynamics", SIGGRAPH Asia 2015)
                 let guess = repair::spread(c, &known)?;

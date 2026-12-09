@@ -9,7 +9,7 @@
 //! The twins of a film (`TWINS` names every key; `tests/twins.rs` walks them):
 //! * `hdr` beside the `pipeline` of a grade or a recording, and what stands beside `decode` (`decode::beside`): 0.4.x leaves out an object of which it
 //!   knows nothing that is not as by default, and with it what it did not know there.
-//! * `hdrs` beside the versions of a grade, `pressed` beside the strokes over a matte (below).
+//! * `hdrs` beside the versions of a grade, `pressed` and `flows` beside the strokes over a matte (below).
 //! * `now` beside `link` of an expression (`older_numbers`): 0.4.x drops `now` whenever it saves, so that a `link` without it is what 0.4.x said.
 //!
 //! # Lists whose elements have no id
@@ -19,13 +19,16 @@
 //! with an id that holds it, in the order of the list, each with what 0.4.x knows the element by: the name of a version, the mark of a stroke. That is the
 //! mark of the list too: where each stood, and what it had there. 0.5.0 knows the light and the pressure, moves them with their elements, and keeps what
 //! stands beside the list as it found it.
+//!
+//! `flow` of strokes is of 0.8.0 on. 0.7.0 and those before keep it by the place of its stroke, and no version that knows it leaves `flows` as it found it: where
+//! the marks are not those of `flows`, one of them has changed the list.
 use crate::model::*;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::sync::Arc;
 
 /// The keys of a file that are twins, or stand where a twin has them: no value in memory has them there.
-pub const TWINS: [(&str, &str); 9] = [
+pub const TWINS: [(&str, &str); 11] = [
     ("clip", "hdrs"),
     ("media", "hdrs"),
     ("media", "hdr"),
@@ -35,6 +38,9 @@ pub const TWINS: [(&str, &str); 9] = [
     ("media", "curve_out"),
     ("grade", "hdr"),
     ("window", "pressed"),
+    ("window", "flows"),
+    // (no twin: what hands did to places, `went`, is kept otherwise in memory)
+    ("timeline", "rel"),
 ];
 
 // ------------------------------------------------------------------ where they are made, and who wrote what is read
@@ -85,8 +91,9 @@ enum By {
     Mark,
 }
 /// A list: what every place of it has (its name or mark, and what older versions do not know of it), as it was written and as it is read. What each
-/// has; None: what it says itself.
-fn settle<V: Clone + PartialEq + Default>(was: &[Option<(String, V)>], now: &[Option<(String, V)>], by: By) -> Option<Vec<Option<V>>> {
+/// has; None: what it says itself. `known`: one that knows what it has wrote it last. `same`: what stands at a place and is called otherwise than what stood
+/// there, which nothing is called any more, may be the same.
+fn settle<V: Clone + PartialEq + Default>(was: &[Option<(String, V)>], now: &[Option<(String, V)>], by: By, known: bool, same: &dyn Fn(usize) -> bool) -> Option<Vec<Option<V>>> {
     fn key<V>(x: &Option<(String, V)>) -> Option<&str> {
         x.as_ref().map(|x| x.0.as_str())
     }
@@ -96,7 +103,7 @@ fn settle<V: Clone + PartialEq + Default>(was: &[Option<(String, V)>], now: &[Op
     }
     // one that knows it wrote it last; or it changed it, as what is no longer at its place shows: it moved what each has with it
     let at_its_place = |(i, x): (usize, &Option<(String, V)>)| x.as_ref().is_none_or(|x| x.1 == was.get(i).and_then(|w| w.as_ref()).map(|w| w.1.clone()).unwrap_or_default());
-    if KNOWN.get() || !now.iter().enumerate().all(at_its_place) {
+    if known || !now.iter().enumerate().all(at_its_place) {
         return None;
     }
     // one that does not know it changed the list: each has what it had, by its name or mark
@@ -117,7 +124,7 @@ fn settle<V: Clone + PartialEq + Default>(was: &[Option<(String, V)>], now: &[Op
     }
     // (a version that stands where one stood whose name nothing has any more was renamed there; what else is not known was made there, and has nothing)
     let names = |i: usize| was.get(i).and_then(|w| key(w)).is_some_and(|n| !was.iter().enumerate().any(|(j, w)| key(w) == Some(n) && used[j]));
-    let renamed = |i: usize| by == By::Name && now.len() == was.len() && names(i);
+    let renamed = |i: usize| now.len() == was.len() && names(i) && same(i);
     let mend = |(i, (x, o)): (usize, (&Option<(String, V)>, Option<Option<V>>))| x.as_ref().map(|x| o.flatten().unwrap_or_else(|| if renamed(i) { x.1.clone() } else { V::default() }));
     Some(now.iter().zip(out).enumerate().map(mend).collect())
 }
@@ -167,7 +174,7 @@ pub(crate) fn clip_back(c: &mut Clip, w: ClipLights) {
     let now = |g: &Arc<Grade>| Some((g.name.clone(), g.pipeline.hdr));
     let then_: Vec<_> = std::iter::once(w.grade.as_ref().and_then(was)).chain(w.versions.iter().map(was)).collect();
     let here: Vec<_> = std::iter::once(c.grade.as_ref().and_then(now)).chain(c.versions.iter().map(now)).collect();
-    lit(std::iter::once(c.grade.as_mut()).chain(c.versions.iter_mut().map(Some)), settle(&then_, &here, By::Name))
+    lit(std::iter::once(c.grade.as_mut()).chain(c.versions.iter_mut().map(Some)), settle(&then_, &here, By::Name, KNOWN.get(), &|_| true))
 }
 /// As the shared versions of a recording are written.
 pub(crate) fn grades_out(grades: &[Arc<Grade>]) -> Option<Lights> {
@@ -176,7 +183,7 @@ pub(crate) fn grades_out(grades: &[Arc<Grade>]) -> Option<Lights> {
 pub(crate) fn grades_back(grades: &mut [Arc<Grade>], w: Lights) {
     let then_: Vec<_> = w.iter().map(was).collect();
     let here: Vec<_> = grades.iter().map(|g| Some((g.name.clone(), g.pipeline.hdr))).collect();
-    lit(grades.iter_mut().map(Some), settle(&then_, &here, By::Name))
+    lit(grades.iter_mut().map(Some), settle(&then_, &here, By::Name, KNOWN.get(), &|_| true))
 }
 
 // ------------------------------------------------------------------ the pressure of strokes
@@ -220,12 +227,61 @@ pub(crate) fn paint_back(paint: &mut [Arc<MaskStroke>], w: Vec<Pressed>) {
     }
     let then_: Vec<_> = w.into_iter().map(|x| Some((x.mark, (x.press, x.kept)))).collect();
     let here: Vec<_> = paint.iter().map(|s| Some((mark(s), (s.press.clone(), s.kept.clone())))).collect();
-    for (s, to) in paint.iter_mut().zip(settle(&then_, &here, By::Mark).into_iter().flatten()) {
+    for (s, to) in paint.iter_mut().zip(settle(&then_, &here, By::Mark, KNOWN.get(), &|_| false).into_iter().flatten()) {
         if let Some((press, kept)) = to.filter(|t| (&t.0, &t.1) != (&s.press, &s.kept)) {
             let s = Arc::make_mut(s);
             (s.press, s.kept) = (press, kept)
         }
     }
+}
+
+// ------------------------------------------------------------------ the flow of strokes
+/// Of a stroke over a matte: its mark, how many points it has (a photo that an older version turns takes its strokes along: they have other marks then, at
+/// their places), how much of it there is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Flow {
+    pub mark: String,
+    pub points: usize,
+    #[serde(skip_serializing_if = "is_one")]
+    pub flow: f32,
+}
+impl Default for Flow {
+    fn default() -> Self {
+        Flow { mark: String::new(), points: 0, flow: 1.0 }
+    }
+}
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
+}
+/// As a window is written: empty where every stroke is there as a whole, and where no file is written.
+pub(crate) fn flows_out(paint: &[Arc<MaskStroke>]) -> Vec<Flow> {
+    if !in_file() || paint.iter().all(|s| s.flow == 1.0) {
+        return vec![];
+    }
+    paint.iter().map(|s| Flow { mark: mark(s), points: s.points.len(), flow: s.flow }).collect()
+}
+pub(crate) fn flows_back(paint: &mut [Arc<MaskStroke>], w: Vec<Flow>) {
+    if w.is_empty() {
+        return;
+    }
+    let part = |f: f32| Some(f).filter(|f| *f != 1.0);
+    let then_: Vec<_> = w.iter().map(|x| Some((x.mark.clone(), part(x.flow)))).collect();
+    let here: Vec<_> = paint.iter().map(|s| Some((mark(s), part(s.flow)))).collect();
+    let points: Vec<usize> = paint.iter().map(|s| s.points.len()).collect();
+    for (s, to) in paint.iter_mut().zip(settle(&then_, &here, By::Mark, false, &|i| w[i].points == points[i]).into_iter().flatten()) {
+        let to = to.flatten().unwrap_or(1.0);
+        if s.flow != to {
+            Arc::make_mut(s).flow = to
+        }
+    }
+}
+/// A window as it is written, with what stands beside it.
+#[derive(Serialize)]
+pub(crate) struct WithFlows<W: Serialize> {
+    #[serde(flatten)]
+    pub window: W,
+    pub flows: Vec<Flow>,
 }
 
 #[cfg(test)]
@@ -238,7 +294,7 @@ mod tests {
     }
     fn got(was: &str, now: &str, known: bool, by: By) -> L {
         let (was, now) = (l(was), l(now));
-        let to = read(known, || settle(&was, &now, by));
+        let to = settle(&was, &now, by, known, &|_| by == By::Name);
         now.iter().enumerate().map(|(i, x)| x.as_ref().map(|x| (x.0.clone(), to.as_ref().map_or(x.1, |t| t[i].unwrap_or(-1.0))))).collect()
     }
     /// A list of versions (the first place is the grade in use) that an older version wrote: what each has then.
@@ -273,6 +329,31 @@ mod tests {
         // what cannot be told from the list is told by the note of who wrote the film last: 0.5.0 took the light of A away, and B out of the list
         assert_eq!(got("A=1.5 B A=1.5", "A=1.5 A", false, By::Name), l("A=1.5 A=1.5"), "without a note: as 0.4.x leaves it when it takes B away");
         assert_eq!(got("A=1.5 B A=1.5", "A=1.5 A", true, By::Name), l("A=1.5 A"));
+    }
+    /// Strokes of 0.8.0 that a version which does not know their flow changed: by their marks, and at their places where a photo was turned.
+    #[test]
+    fn strokes_keep_their_flow() {
+        let stroke = |x: f32, n: usize, flow: f32| Arc::new(MaskStroke { points: vec![[x, 0.5]; n], flow, ..Default::default() });
+        // (what stands at a place keeps the flow that stood there, as older versions leave it)
+        let older = |was: &[(f32, usize, f32)], now: &[(f32, usize)]| -> Vec<f32> {
+            let was: Vec<_> = was.iter().map(|s| stroke(s.0, s.1, s.2)).collect();
+            let mut now: Vec<_> = now.iter().enumerate().map(|(i, s)| stroke(s.0, s.1, was.get(i).map_or(1.0, |w| w.flow))).collect();
+            for known in [false, true] {
+                read(known, || flows_back(&mut now, file(|| flows_out(&was))))
+            }
+            now.iter().map(|s| s.flow).collect()
+        };
+        let was = [(0.1, 2, 0.3), (0.2, 3, 0.6), (0.3, 2, 1.0), (0.4, 4, 0.45)];
+        assert_eq!(older(&was, &[(0.1, 2), (0.2, 3), (0.3, 2), (0.4, 4)]), [0.3, 0.6, 1.0, 0.45], "nothing was changed");
+        assert_eq!(older(&was, &[(0.1, 2), (0.2, 3), (0.3, 2), (0.4, 4), (0.9, 2)]), [0.3, 0.6, 1.0, 0.45, 1.0], "one was added");
+        assert_eq!(older(&was, &[(0.2, 3), (0.4, 4)]), [0.6, 0.45], "some were taken away");
+        assert_eq!(older(&was, &[(0.2, 3), (0.3, 2), (0.4, 4), (0.9, 2)]), [0.6, 1.0, 0.45, 1.0], "one was taken away, and one added");
+        assert_eq!(older(&was, &[(0.5, 2), (0.6, 3), (0.7, 2), (0.8, 4)]), [0.3, 0.6, 1.0, 0.45], "the photo was turned");
+        assert_eq!(older(&was, &[(0.5, 2), (0.2, 3), (0.7, 2), (0.4, 4)]), [0.3, 0.6, 1.0, 0.45], "one photo of a group was turned");
+        assert_eq!(older(&was, &[(0.1, 2), (0.2, 3), (0.3, 2), (0.9, 7)]), [0.3, 0.6, 1.0, 1.0], "the last one is another");
+        // whole strokes say nothing, and nothing is said but in a file
+        let one = [stroke(0.1, 1, 1.0)];
+        assert!(file(|| flows_out(&one)).is_empty() && flows_out(&[stroke(0.1, 1, 0.5)]).is_empty());
     }
     /// Strokes by their marks: the same mark several times is each of them in turn; one that 0.5.0 added keeps its pressure, also one that another has.
     #[test]

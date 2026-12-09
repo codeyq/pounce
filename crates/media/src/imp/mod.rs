@@ -210,6 +210,7 @@ fn open_stills(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<dyn Video
 }
 pub use audio::{conforming, forget as forget_audio};
 pub use image::focal;
+pub use jpegs::{cut as jpeg_cut, cut_file as jpeg_file_cut, cut_photo as photo_cut};
 pub use light::{Dng, Light, MERGED, at_a_glance, dng, dng_to, light};
 pub use lottie::{is_lottie, pictures as pictures_beside};
 pub use vector::is_vector;

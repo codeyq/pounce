@@ -3,7 +3,7 @@ struct RtU {
     float4 photo[2];  // frame px -> photo (heights; rows: x, y, shift, -)
     float4 at;        // left, top of the part in the picture; px of the picture in a height; points of the stroke
     float4 spot;      // radius, soft, amount, how: 0 removed or healed, 1 cloned, 2 red eye
-    float4 from;      // where it is taken from, px (patches: a part of a cell to the right); patches: 1 (2: with light of their own, 3: some of them plain), -
+    float4 from;      // where it is taken from, px (patches: a part of a cell to the right); patches: 1 (2: with light of their own, 3: some of them plain, 4: those that end in the hole); how firmly what is out of focus keeps the colours that it is copied with
     float4 area;      // of the patches: left, top, and cells in a height (x, y)
     float4 grid;      // cells: w, h; a part of a cell down, px
     float4 fine;      // parts of cells: w, h, parts a side; 1: they say the ways
@@ -29,6 +29,8 @@ inline float4 rt_inside(texture2d<float> t, constant RtU& u, int2 at, float4 x) 
 // much there is; `c`: the cell that it comes from. (Alpha 0: it lies outside of the frame)
 inline float4 rt_mean(texture2d<float> n, constant RtU& u, float2 c) { const float4 a = bspline(n, c - u.plain.xy, 1.0f / tsize(n)); return a.a > 0.01f ? float4(a.rgb / a.a, 1) : float4(0); }
 inline float3 rt_plain(texture2d<float> n, constant RtU& u, float2 c, float3 v, float3 sky) { const float4 m = rt_mean(n, u, c); return m.a > 0 ? v + sky - m.rgb : sky; }
+// Where its edge is, what is of its colour where it comes from is of its colour here, the more the more it is; `o`: the same in the light that other things have here.
+inline float3 rt_edge(texture2d<float> n, constant RtU& u, float2 c, float3 v, float3 o, float3 sky) { const float4 m = rt_mean(n, u, c); const float3 d = abs(v - m.rgb); return m.a > 0 ? mix(o, v + sky - m.rgb, saturate(1 - max3(d.r, d.g, d.b) / 0.15f)) : o; }
 // what is laid there (straight colour), and how much of it there is
 inline float4 rt_source(texture2d<float> t, texture2d<float> near, texture2d<float> mem, constant RtU& u, constant EncU& e, constant int2* w, constant float4* l, constant int2* fw, constant float4* fl, int2 p, float2 q) {
     const int2 top = int2(t.get_width(), t.get_height()) - 1;
@@ -36,23 +38,26 @@ inline float4 rt_source(texture2d<float> t, texture2d<float> near, texture2d<flo
     const bool fine = u.fine.w > 0.5f; const float2 own = (q - u.area.xy) * u.area.zw; const float3 sky = u.from.z > 2.5f ? bspline(mem, own, 1.0f / tsize(mem)).rgb : float3(0);
     float2 c = own - 0.5f; if (u.from.z > 2.5f) c = clamp(c, u.edge.xy, u.edge.zw); // (a place at the rim of the photo is as covered as its cell)
     const float2 k = fract(c); const int2 b = int2(floor(c)); float4 s = float4(0); float all = 0;
+    // (where what is plain ends, the parts of cells say what is what)
+    bool whole = true; if (u.from.z > 3.5f) for (int i = 0; i < 4; i++) { const int2 n = b + int2(i & 1, i >> 1); if (rt_way(u, w, n).x != INT_MIN && l[n.y * int(u.grid.x) + n.x].a < 0.5f) whole = false; }
     for (int i = 0; i < 4; i++) {
         const int2 o = int2(i & 1, i >> 1), v = rt_way(u, w, b + o); float a = (o.x ? k.x : 1 - k.x) * (o.y ? k.y : 1 - k.y); if (v.x == INT_MIN || a <= 0) continue;
         // (seams are as wide as half a cell: between two ways nothing becomes soft that is not at one. In what is plain there is nothing to become soft)
-        const int2 n = b + o; const float4 k4 = u.from.z > 1.5f ? l[n.y * int(u.grid.x) + n.x] : float4(0); const bool open = k4.a > 0.5f && any(sky != 0); all += a; if (fine && !open) continue;
+        const int2 n = b + o; const float4 k4 = u.from.z > 1.5f ? l[n.y * int(u.grid.x) + n.x] : float4(0); const bool open = k4.a > 0.5f && any(sky != 0); all += a; if (fine && !(open && whole)) continue;
         const int2 at = clamp(p + int2(rint(float(v.x) * u.from.xy + float(v.y) * u.grid.zw)), int2(0), top); const float4 x = rt_inside(t, u, at, t.read(uint2(at))); const float g = open ? a : a * a * a;
         float3 v3 = x.rgb / max(x.a, 1e-4f); if (u.from.z > 1.5f) { const float3 k3 = k4.rgb; if (open) v3 = rt_plain(near, u, own + float2(v) / u.fine.z, v3, sky); else if (any(k3 != 0)) v3 = from_linear(e, float4(to_linear(e, float4(v3, 1)).rgb * exp(k3), 1)).rgb; }
         s += float4(v3, 1) * g;
     }
     // where seams were moved to where both sides agree, the parts of cells say it (a seam is as soft as a part)
-    if (fine && all > 0) {
+    if (fine && all > 0 && !(u.from.z > 3.5f && whole && s.a > 0)) {
         const float2 c = (q - u.area.xy) * u.area.zw * u.fine.z - 0.5f, k = fract(c); const int2 b = int2(floor(c)), n = int2(u.fine.xy);
         for (int i = 0; i < 4; i++) {
             const int2 o = int2(i & 1, i >> 1), m = b + o; if (any(m < 0) || m.x >= n.x || m.y >= n.y) continue;
             const int2 v = fw[m.y * n.x + m.x]; const float a = (o.x ? k.x : 1 - k.x) * (o.y ? k.y : 1 - k.y); if (v.x == INT_MIN || a <= 0) continue;
-            const float4 k4 = u.from.z > 1.5f ? fl[m.y * n.x + m.x] : float4(0); if (k4.a > 0.5f && any(sky != 0)) continue;
+            const float4 k4 = u.from.z > 1.5f ? fl[m.y * n.x + m.x] : float4(0); const float of = any(sky != 0) ? k4.a : 0; if (of > 0.5f && u.from.z < 3.5f) continue;
             const int2 at = clamp(p + int2(rint(float(v.x) * u.from.xy + float(v.y) * u.grid.zw)), int2(0), top); const float4 x = rt_inside(t, u, at, t.read(uint2(at)));
-            float3 v3 = x.rgb / max(x.a, 1e-4f); if (u.from.z > 1.5f) { const float3 k3 = k4.rgb; if (any(k3 != 0)) v3 = from_linear(e, float4(to_linear(e, float4(v3, 1)).rgb * exp(k3), 1)).rgb; }
+            const float3 raw = x.rgb / max(x.a, 1e-4f); float3 v3 = raw; if (u.from.z > 1.5f) { const float3 k3 = k4.rgb; if (any(k3 != 0)) v3 = from_linear(e, float4(to_linear(e, float4(v3, 1)).rgb * exp(k3), 1)).rgb; }
+            if (of > 1.5f) v3 = rt_edge(near, u, own + float2(v) / u.fine.z, raw, v3, sky); else if (of > 0.5f) v3 = rt_plain(near, u, own + float2(v) / u.fine.z, raw, sky);
             s += float4(v3, 1) * a;
         }
     }
@@ -83,11 +88,12 @@ kernel void rt_lay(texture2d<float, access::write> o [[texture(0)]], texture2d<f
 }
 // ---- what is plain
 // for every cell of what it is made of and goes on from the colour that most of what is around it has, whatever lies in front of it (twigs), premultiplied by how much
-// that is; nothing of the hole
-kernel void rt_cells(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant RtU& u [[buffer(0)]], constant int2* ways [[buffer(4)]], uint2 g [[thread_position_in_grid]]) {
-    const int2 c = int2(g) + int2(u.plain.xy); const int2 size = int2(t.get_width(), t.get_height()); float3 v[64]; int n = 0;
+// that is; nothing of the hole, and of what ends in it only where nothing else is (`bare`)
+kernel void rt_cells(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant RtU& u [[buffer(0)]], constant int2* ways [[buffer(4)]], constant uint* bare [[buffer(6)]], uint2 g [[thread_position_in_grid]]) {
+    const int2 c = int2(g) + int2(u.plain.xy), grid = int2(o.get_width(), o.get_height()); const bool ends = u.from.z > 3.5f; const int2 size = int2(t.get_width(), t.get_height()); float3 v[64]; int n = 0;
     if (rt_way(u, ways, c).x == INT_MIN) for (int k = 0; k < 64; k++) {
         const float2 q = float2(c) - 1 + (float2(k & 7, k >> 3) + 0.5f) * 0.375f; if (rt_way(u, ways, int2(floor(q))).x != INT_MIN) continue;
+        if (ends) { const int2 a = int2(floor(q)) - int2(u.plain.xy); if (any(a < 0) || any(a >= grid) || bare[a.y * grid.x + a.x] == 0) continue; }
         const int2 p = int2(floor(u.plain.zw + (q.x * u.from.xy + q.y * u.grid.zw) * u.fine.z)); if (any(p < 0) || any(p >= size)) continue;
         const float4 x = t.read(uint2(p)); if (x.a >= 0.5f) v[n++] = x.rgb / x.a;
     }
@@ -116,6 +122,31 @@ kernel void rt_steps(texture2d<float, access::write> o [[texture(0)]], texture2d
         const int2 q = c + int2(i < 2 ? i * 2 - 1 : 0, i < 2 ? 0 : i * 2 - 5); if (any(q < 0) || any(q >= size)) continue;
         const int m = q.y * size.x + q.x; const int2 b = lit[m].a > 0.5f ? ways[m] : int2(INT_MIN); s.a += 1; if (a.x == INT_MIN) continue;
         if (b.x != INT_MIN) s.rgb += 0.5f * (rt_step(near, wide, u, c, q, a) + rt_step(near, wide, u, c, q, b)); else if (known.read(uint2(q)).a > 0.5f) s.rgb += rt_step(near, wide, u, c, q, a);
+    }
+    o.write(s, g);
+}
+// ---- what is out of focus
+// for every cell of what it is made of and goes over into its colour (nothing of the hole)
+kernel void rt_soft(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant RtU& u [[buffer(0)]], constant int2* ways [[buffer(4)]], uint2 g [[thread_position_in_grid]]) {
+    const int2 c = int2(g) + int2(u.plain.xy), size = int2(t.get_width(), t.get_height()); float4 s = float4(0);
+    if (rt_way(u, ways, c).x == INT_MIN) for (int k = 0; k < 64; k++) {
+        const float2 q = float2(c) + (float2(k & 7, k >> 3) + 0.5f) * 0.125f; const int2 p = int2(floor(u.plain.zw + (q.x * u.from.xy + q.y * u.grid.zw) * u.fine.z)); if (any(p < 0) || any(p >= size)) continue;
+        const float4 x = t.read(uint2(p)); if (x.a >= 0.5f) s += float4(x.rgb / x.a, 1);
+    }
+    o.write(s / 64.0f, g);
+}
+// as `rt_steps`: colours go on as those of what is copied do, and are those of what is copied a few cells from where two ways meet and from the rim of the hole (Bhat, Curless, Cohen, Zitnick,
+// "Fourier analysis of the 2D screened Poisson equation for gradient domain problems", ECCV 2008): u.from.w is one over the square of that many cells
+inline float4 rt_lit(texture2d<float> near, constant RtU& u, constant EncU& e, float2 c, float3 k) { const float4 m = rt_mean(near, u, c); return m.a > 0 && any(k != 0) ? float4(from_linear(e, float4(to_linear(e, float4(m.rgb, 1)).rgb * exp(k), 1)).rgb, 1) : m; }
+inline float3 rt_soft_step(texture2d<float> near, constant RtU& u, constant EncU& e, int2 c, int2 q, int2 w, float3 k) { const float2 d = float2(w) / u.fine.z + 0.5f; const float4 m = rt_lit(near, u, e, float2(c) + d, k), n = rt_lit(near, u, e, float2(q) + d, k); return m.a * n.a > 0 ? m.rgb - n.rgb : float3(0); }
+kernel void rt_soft_steps(texture2d<float, access::write> o [[texture(0)]], texture2d<float> near [[texture(4)]], texture2d<float> known [[texture(5)]], constant RtU& u [[buffer(0)]], constant EncU& e [[buffer(1)]], constant int2* ways [[buffer(4)]], constant float4* lit [[buffer(5)]], uint2 g [[thread_position_in_grid]]) {
+    if (known.read(g).a > 0.5f) { o.write(float4(0), g); return; }
+    const int2 c = int2(g), size = int2(u.grid.xy); const int n = c.y * size.x + c.x; const int2 a = lit[n].a > 0.5f ? ways[n] : int2(INT_MIN); float4 s = float4(0);
+    if (a.x != INT_MIN) { const float4 m = rt_lit(near, u, e, float2(c) + float2(a) / u.fine.z + 0.5f, lit[n].rgb); if (m.a > 0) s = float4(m.rgb, 1) * u.from.w; }
+    for (int i = 0; i < 4; i++) {
+        const int2 q = c + int2(i < 2 ? i * 2 - 1 : 0, i < 2 ? 0 : i * 2 - 5); if (any(q < 0) || any(q >= size)) continue;
+        const int m = q.y * size.x + q.x; const int2 b = lit[m].a > 0.5f ? ways[m] : int2(INT_MIN); s.a += 1; if (a.x == INT_MIN) continue;
+        if (b.x != INT_MIN) s.rgb += 0.5f * (rt_soft_step(near, u, e, c, q, a, lit[n].rgb) + rt_soft_step(near, u, e, c, q, b, lit[m].rgb)); else if (known.read(uint2(q)).a > 0.5f) s.rgb += rt_soft_step(near, u, e, c, q, a, lit[n].rgb);
     }
     o.write(s, g);
 }

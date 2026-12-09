@@ -20,7 +20,8 @@ pub const STRINGS: &[Entry] = &[
     ("history.kept", "Restore point kept", "已保留还原点"),
     ("history.restore", "Bring back", "恢复"),
     ("history.new", "New project", "新建项目"),
-    ("history.start", "Opened", "打开"),
+    ("history.start", "As it was opened", "打开时的状态"),
+    ("history.earlier", "Earlier: restore points", "更早的状态：还原点"),
     ("history.you", "You", "你"),
     ("history.agent", "Agent", "智能体"),
     ("history.command_line", "Command line", "命令行"),
@@ -400,9 +401,22 @@ impl History {
         let (mut go, mut menu) = (None, None);
         // below the oldest step
         let missing = missing(&doc.undo_trouble());
-        VirtualList::new("steps", show.len() + missing.len(), 24.0).reveal(reveal).show(ui, area, |ui, row, r| {
+        // and what was before the film was opened
+        let earlier = !self.agents && !self.points_of(s).is_empty();
+        let mut back = false;
+        VirtualList::new("steps", show.len() + missing.len() + earlier as usize, 24.0).reveal(reveal).show(ui, area, |ui, row, r| {
             let Some(i) = show.get(row).copied() else {
-                let Some(text) = missing.get(row - show.len()) else { return };
+                let Some(text) = missing.get(row - show.len()) else {
+                    let id = ui.make_id("earlier");
+                    let o = ui.press_row("history", r, id);
+                    let lit = ui.row_fill(r, false, o.hovered, false);
+                    ui.draw.icon(rect(r.x + 14.0, r.y, 14.0, r.h), "versions", 14.0, t.promote_if(t.text_3, lit));
+                    let text = tr("history.earlier").text;
+                    ui.draw.text_elided(rect(r.x + 34.0, r.y, (r.w - 44.0).max(0.0), r.h), text, T11, t.promote_if(t.text_3, lit), Align::Left, Elide::End);
+                    ui.node(id, "earlier", r, Role::Row, text, |_| {});
+                    back |= o.clicked;
+                    return;
+                };
                 let id = ui.make_id(("missing", row - show.len()));
                 let o = ui.interact(r, id, Sense::HOVER);
                 ui.draw.text_elided(rect(r.x + 34.0, r.y, (r.w - 44.0).max(0.0), r.h), text, T11, t.warn, Align::Left, Elide::End);
@@ -479,6 +493,10 @@ impl History {
                 menu = Some((i, e.serial));
             }
         });
+        if back {
+            s.win.history_tab = Some(1);
+            ui.relayout()
+        }
         let mid = ui.make_id("menu");
         if menu.is_some() {
             self.menu = menu;
@@ -499,6 +517,14 @@ impl History {
         if let Some(i) = go {
             s.go_step(ui, i, self.rev);
         }
+    }
+    /// The restore points, as they were a moment ago.
+    fn points_of(&mut self, s: &Session) -> Vec<Point> {
+        let fresh = self.points.as_ref().is_some_and(|p| p.0.elapsed().as_secs() < 2 && p.1 == s.f.rev);
+        if !fresh {
+            self.points = Some((Instant::now(), s.f.rev, versions::points(&s.f.p)));
+        }
+        self.points.as_ref().map(|p| p.2.clone()).unwrap_or_default()
     }
     /// What can be done with a step: be there, or undo it alone and keep what came after.
     fn step_menu(&self, ui: &mut Ui, s: &Session, mid: Id, i: usize, cur: usize) -> Option<String> {
@@ -524,11 +550,7 @@ impl History {
     fn kept(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {
         let t = ui.theme;
         let area = self.named.section(ui, s, area);
-        let fresh = self.points.as_ref().is_some_and(|p| p.0.elapsed().as_secs() < 2 && p.1 == s.f.rev);
-        if !fresh {
-            self.points = Some((Instant::now(), s.f.rev, versions::points(&s.f.p)));
-        }
-        let v = self.points.as_ref().map(|p| p.2.clone()).unwrap_or_default();
+        let v = self.points_of(s);
         if v.is_empty() {
             EmptyState { icon: "versions", text: tr("history.no_points").text, hint: "", cmds: &[] }.show(ui, area);
             return;

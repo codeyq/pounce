@@ -317,6 +317,7 @@ pub fn project_from_str(s: &str, base: Option<&Path>) -> Result<Project> {
     let mut p = project_unrepaired(s, base)?;
     let known = p.minor <= FORMAT_MINOR;
     let (repairs, by_older) = crate::load::settle_apart(&mut p, known)?;
+    crate::went::begin(&mut p);
     let deep = crate::load::depth_note(&p);
     // (what it carries is known before it is asked what is not)
     let mut colour = crate::own_spaces::taken(&p);

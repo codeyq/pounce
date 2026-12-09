@@ -369,6 +369,9 @@ thread_local! { static PHOTOS: std::cell::Cell<bool> = const { std::cell::Cell::
 pub fn of_photos(on: bool) {
     PHOTOS.set(on)
 }
+pub fn in_photos() -> bool {
+    PHOTOS.get()
+}
 /// Name of a parameter in the language of the interface, without the list of its components (which have names of their own) and what stands behind
 /// it in brackets. English titles are put into sentence case; the words of every other language stay as its list has them.
 pub fn param_name(d: &ParamDef) -> &'static str {

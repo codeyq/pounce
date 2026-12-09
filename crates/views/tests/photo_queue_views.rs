@@ -87,20 +87,25 @@ fn the_popover_queues_a_job_that_the_deliver_page_shows() {
     // (the window wrote them in a task of its own, called as the command, before)
     let tasks: Vec<String> = r.sh.s.tasks.list().iter().map(|t| format!("{} {}", t.name(), t.icon())).collect();
     assert!(!tasks.iter().any(|t| t.starts_with("Render photos") || t.ends_with("export_frame")), "no task of the window writes photos: {tasks:?}");
-    assert!(r.h.tree().nodes.iter().any(|n| n.label.contains("1 photos are in the render queue")), "the toast says where it is\n{}", r.h.dump());
+    assert!(r.h.tree().nodes.iter().any(|n| n.label.contains("1 photo is in the render queue")), "the toast says where it is\n{}", r.h.dump());
     // it is rendered by the queue
     let s = r.call("job", json!({"op": "wait", "job": format!("job:{}", j.id), "timeout": 20}));
     assert_eq!(s["state"], "done", "{s}");
     assert_eq!(std::fs::read_dir(&to).unwrap().flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).count(), 1);
-    // the Deliver page shows its card: the album's name, how many photos, the folder
+    // the end is told: which photo it is
+    for _ in 0..3 {
+        r.settle();
+    }
+    assert!(r.h.tree().nodes.iter().any(|n| n.label == "Render finished: 0.png"), "{}", r.h.dump());
+    // the Deliver page shows its card: the name of the photo, how many they are, the folder
     r.sh.s.page = Page::Deliver;
     r.settle();
     let card = r.h.tree().nodes.iter().find(|n| n.addr == format!("job:{}", j.id)).unwrap_or_else(|| panic!("no card\n{}", r.h.dump())).clone();
-    assert_eq!(card.label, "Grey");
+    assert_eq!(card.label, "0.png");
     assert!(card.value.starts_with("Done"), "{}", card.value);
     let Rig { sh, h, .. } = &mut r;
     let texts: Vec<String> = h.texts_drawn(&mut |ui: &mut Ui| sh.ui(ui)).into_iter().map(|t| t.text).collect();
-    assert!(texts.iter().any(|t| t.starts_with("1 photos · JPEG")), "{texts:?}");
+    assert!(texts.iter().any(|t| t.starts_with("1 photo · JPEG")) && texts.iter().any(|t| t.ends_with("/out") || t.contains("…") && t.ends_with("out")), "{texts:?}");
     // its Inspector says what it writes
     r.sh.s.sel.replace(pn_views::Obj::Job(j.id));
     r.sh.s.hold();

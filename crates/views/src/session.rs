@@ -662,6 +662,13 @@ impl Session {
         self.refresh_source();
         if let Some((k, n)) = self.sub.lead.as_ref().or_else(|| self.sub.iter().last()).and_then(|o| self.node_of(o)) {
             self.nodes.insert(k, n);
+        } else if self.sub.is_empty() && !self.nodes.is_empty() && self.seq().is_some_and(|q| q.album) {
+            // (the photo is meant: a row of it that is pressed next does not light the mask again that was chosen before)
+            for k in self.target_clip().map_or([0; 2], |c| [c.id, c.group]) {
+                if self.nodes.get(&k).and_then(|n| self.node(k, *n)).is_some_and(pn_commands::tools::photo_parts::is_mask) {
+                    self.nodes.remove(&k);
+                }
+            }
         }
     }
     /// The photos that were chosen before something of the library was, which is for them.
@@ -745,10 +752,9 @@ impl Session {
             return;
         }
         let was = std::mem::replace(&mut self.sel_now, (self.sel.rev(), self.sel.to_vec())).1;
-        let library = |o: &Obj| matches!(o.kind(), Kind::Lut | Kind::Still | Kind::Preset);
         if self.sel.is_empty() || !self.library_only() {
             self.meant = Default::default()
-        } else if !was.iter().any(library) {
+        } else if !was.iter().any(|o| self.is_beside(o)) {
             // (with a part of a clip chosen, the effect that was put on it a moment ago, it is for that clip)
             let mut v: Vec<Obj> = vec![];
             for o in &was {
@@ -1163,7 +1169,16 @@ impl Session {
     }
     /// Nothing is selected that could be the target itself.
     pub fn library_only(&self) -> bool {
-        self.sel.iter().all(|o| matches!(o.kind(), Kind::Lut | Kind::Still | Kind::Preset))
+        self.sel.iter().all(|o| self.is_beside(o))
+    }
+    /// What is chosen without the target being another one: things of the library; on the Photo page, where the photo in the viewer is always the target, albums, their
+    /// bins, jobs and the project too (4.9a).
+    pub fn is_beside(&self, o: &Obj) -> bool {
+        match o.kind() {
+            Kind::Lut | Kind::Still | Kind::Preset => true,
+            Kind::Timeline | Kind::Bin | Kind::Job | Kind::Project | Kind::App => self.page == Page::Photo && self.seq().is_some_and(|q| q.album),
+            _ => false,
+        }
     }
     /// The one clip that clip-level panels show: of `target_clips` the lead of the selection; of several photos the one in the viewer, whichever was pressed last.
     pub fn target_clip(&self) -> Option<ClipRef> {
@@ -1273,7 +1288,11 @@ impl Session {
         if self.sub.is_empty() {
             return self.clip_follows();
         }
-        !self.followed.is_empty() && self.sub.iter().eq(self.followed.iter())
+        !self.followed.is_empty() && self.sub.iter().eq(self.followed.iter()) && !self.mask_is_lit()
+    }
+    /// A mask of the photo is what is changed: it is seen to be, and the keys are for it, however it came to be.
+    pub fn mask_is_lit(&self) -> bool {
+        self.page == Page::Photo && self.seq().is_some_and(|q| q.album) && self.target_node().and_then(|(k, n)| self.node(k, n)).is_some_and(pn_commands::tools::photo_parts::is_mask)
     }
     /// The target changed without a press on an object (another cell of Shots): the same parts in it, which only follow (G-07 a).
     pub fn follow_path(&mut self, from: Selection<Obj>) {
@@ -1357,6 +1376,10 @@ impl Session {
         let Obj::Node(k, n) = o else { return false };
         self.grade_with(*k, *n).is_some() || *n == 0 && (self.clip_ref(*k).is_some_and(|c| c.grade.is_none()) || self.seq().is_some_and(|s| s.id == *k && s.grade.is_none()))
     }
+    /// A node that was chosen last is so still. A mask of a photo is not where nothing but the photo is chosen: what is lit is what the keys are for.
+    fn in_use(&self, n: &Node) -> bool {
+        !self.sub.is_empty() || !self.seq().is_some_and(|q| q.album) || !pn_commands::tools::photo_parts::is_mask(n)
+    }
     /// Of a photo that is in a set: the node after its photos that all of them share.
     pub fn set_node(&self, c: &Clip) -> Option<(Id, Id)> {
         if c.group == 0 || !self.seq().is_some_and(|q| q.album) {
@@ -1364,7 +1387,7 @@ impl Session {
         }
         let g = self.f.p.groups.iter().find(|g| g.id == c.group)?;
         let post = g.post.as_ref()?;
-        let last = self.nodes.get(&g.id).copied().filter(|n| post.node(*n).is_some());
+        let last = self.nodes.get(&g.id).copied().filter(|n| post.node(*n).is_some_and(|n| self.in_use(n)));
         // (the whole photo, not a part of it)
         let whole = || post.nodes.iter().find(|n| !pn_commands::tools::photo_parts::is_mask(n)).or(post.nodes.last()).map(|n| n.id);
         last.or_else(whole).map(|n| (g.id, n))
@@ -1373,7 +1396,10 @@ impl Session {
     pub fn target_node(&self) -> Option<(Id, Id)> {
         let (k, n) = self.chosen_node()?;
         // (a colour of a photo is one of its values: what is beside it is of the whole photo)
-        Some((k, if crate::photo_point::here(self, k, n) { crate::photo_point::beside(self, k, n).unwrap_or(0) } else { n }))
+        let n = if crate::photo_point::here(self, k, n) { crate::photo_point::beside(self, k, n).unwrap_or(0) } else { n };
+        // (the second range of a mask is a part of it)
+        let of = self.node(k, n).filter(|x| pn_commands::tools::photo_parts::is_second(x)).and_then(|_| self.grade_with(k, n)?.nodes.iter().find(|m| m.key_in == n).map(|m| m.id));
+        Some((k, of.unwrap_or(n)))
     }
     fn chosen_node(&self) -> Option<(Id, Id)> {
         if !self.pin.is_empty() {
@@ -1409,9 +1435,10 @@ impl Session {
             return Some((g, n));
         }
         let Some(g) = c.grade.as_ref() else { return Some((c.id, 0)) };
-        let last = self.nodes.get(&c.id).copied().filter(|n| g.node(*n).is_some());
+        let last = self.nodes.get(&c.id).copied().filter(|n| g.node(*n).is_some_and(|n| self.in_use(n)));
         // (what a photo began with is a node of its own, made last: a person's values are beside it)
-        let mine = || g.nodes.iter().find(|n| n.kind == NodeType::Corrector && n.label.is_empty() && n.windows.is_empty()).map(|n| n.id);
+        let mask = pn_commands::tools::photo_parts::is_mask;
+        let mine = || g.nodes.iter().find(|n| n.kind == NodeType::Corrector && n.label.is_empty() && n.windows.is_empty() && !mask(n)).map(|n| n.id);
         let last = if self.seq().is_some_and(|q| q.album) { last.or_else(mine) } else { last };
         Some((c.id, last.or(g.nodes.last().map(|n| n.id)).unwrap_or(0)))
     }
@@ -1742,8 +1769,12 @@ impl Session {
             return None;
         }
         let what = args["label"].as_str().map(str::to_string);
+        let of_photos = crate::photo_desk::to_say(self, tool, &args);
         match self.call(ui, tool, args) {
             Ok(o) => {
+                if let (Some(a), Some(l)) = (&of_photos, &what) {
+                    crate::photo_desk::say_step(self, l, tool, a)
+                }
                 crate::verbs::trans::said(self, ui, tool, &o.json);
                 crate::inspector::fx::noticed(self, ui, tool, &o.json);
                 Some(o)
@@ -1855,6 +1886,7 @@ impl Session {
             self.f.p = p;
             return Ok(Out::default());
         }
+        let of_photos = if phase.finishes() { crate::photo_desk::to_say(self, tool, &args) } else { None };
         let (call, args) = crate::awake::with(&self.waking, tool, args);
         let r = self.app.gesture_call(&Ctx { actor: "person", ..Ctx::none() }, call, args).map_err(|e| crate::said::plate(&format!("{e:#}")));
         let r = r.map(|o| crate::awake::result(&self.waking, tool, o));
@@ -1871,6 +1903,9 @@ impl Session {
         }
         self.f.seq = p.active().cloned();
         self.f.p = p;
+        if let Some(a) = &of_photos {
+            crate::photo_desk::say_step(self, label, tool, a)
+        }
         r
     }
     /// At the end of a drag: what it switched on is said, unless every step of it failed.

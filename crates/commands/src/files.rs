@@ -985,6 +985,8 @@ mod tests {
             // (what a provider made: new names in the folder Generated beside the project)
             ("tools/generate.rs", "Output::clone_of(", 1),
             ("tools/manage.rs", "remove_file(", 1),
+            // (folders that a call made for copies that it did not finish, when they are empty)
+            ("tools/manage.rs", "remove_dir(", 1),
             ("tools/manager.rs", "rename_new(", 4),
             ("tools/manager.rs", "write_atomic(", 2),
             ("tools/manager.rs", "write_output(", 5),

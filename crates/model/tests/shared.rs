@@ -101,6 +101,40 @@ fn who_is_there_and_what_is_locked() {
     note(&a, ids[0], "alone");
     a.save(None).unwrap();
 }
+/// **What goes to the others by itself does not cost what was undone.** They have saved in the very moment in which it goes (it was looked before, and nothing was there): nothing is written, nothing comes in, and it
+/// can be redone still. (It was saved with theirs in it: 1 of 20 of commands b_others_five `who_has_joined_goes_along`.) Who saves themselves brings in what is there, as ever.
+#[test]
+fn what_goes_out_by_itself_spares_what_was_undone() {
+    let (f, _, ids, a, b) = shared("spare");
+    let waits = |e: AnyError| e.is::<shared::UndoneWaits>();
+    note(&b, ids[0], "by b");
+    b.save(None).unwrap();
+    assert!(b.undo() && b.dirty() && b.can_redo());
+    // nothing has to come in: what was undone goes out
+    b.go_out(true).unwrap();
+    assert!(b.can_redo() && notes(&load_project(&f).unwrap(), ids[0]).is_empty());
+    assert!(b.redo());
+    b.save(None).unwrap();
+    assert!(b.undo());
+    a.refresh(&none).unwrap();
+    note(&a, ids[1], "by a");
+    a.save(None).unwrap();
+    for _ in 0..2 {
+        assert!(b.go_out(true).is_err_and(waits) && b.come_in(true).is_err_and(waits));
+        assert!(b.can_redo() && notes(&b.snapshot(), ids[1]).is_empty() && notes(&load_project(&f).unwrap(), ids[0]) == "by b");
+    }
+    assert!(b.redo() && notes(&b.snapshot(), ids[0]) == "by b");
+    // nothing can be redone: it comes in
+    b.come_in(true).unwrap();
+    assert_eq!(notes(&b.snapshot(), ids[1]), "by a");
+    note(&b, ids[2], "more");
+    assert!(b.undo());
+    note(&a, ids[1], "again");
+    a.save(None).unwrap();
+    // and whoever saves has it
+    b.save(None).unwrap();
+    assert_eq!(notes(&b.snapshot(), ids[1]), "again");
+}
 #[test]
 fn what_others_saved_comes_in() {
     let (f, _, ids, a, b) = shared("in");

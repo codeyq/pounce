@@ -1,5 +1,6 @@
 //! A project with its media in one folder: every copy is read back from the disk and compared, the list of contents carries the checksums, and
 //! the folder gets its name when all of it is there. The folder opens like any project; restoring copies it somewhere else and compares again.
+use super::added::{Added, Uses};
 use super::inside;
 use super::package::{self, Cut, Item, Kind, MANIFEST, Manifest, Options, Restored, Stage, Watch, Written};
 use crate::hash::{Sum, Verify};
@@ -35,9 +36,18 @@ pub fn copy_file(from: &Path, to: &Path, (size, modified): (u64, SystemTime), ve
     }
     let sum = sum.hex();
     if verify {
-        let (got, _) = ingest::read_sum(to, Verify::Xxh64, buf, w.cancelled)?;
+        let made = Seen::of(to);
+        let mut look = || -> Result<()> {
+            let (got, _) = ingest::read_sum(to, Verify::Xxh64, buf, w.cancelled)?;
+            ensure!(got == sum, "the copy of {} differs from it (xxHash64 {sum}, copy {got})", from.display());
+            Ok(())
+        };
+        // (one that is not proven does not stay)
+        if let Err(e) = look() {
+            made.into_iter().for_each(|s| _ = s.remove_exactly(to));
+            return Err(e);
+        }
         step(size);
-        ensure!(got == sum, "the copy of {} differs from it (xxHash64 {sum}, copy {got})", from.display());
     }
     Ok(sum)
 }
@@ -234,6 +244,10 @@ pub struct Checked {
     pub project_changed: bool,
     /// The list has a sum of its own: that it is as it was written is known.
     pub list_has_sum: bool,
+    /// What people have put into the folder since: it can be read, and no checksum of it is known.
+    pub added: Vec<String>,
+    /// What the project uses and does not lie in the folder: where it does.
+    pub elsewhere: Vec<String>,
 }
 const CHANGED: &str = "it is not the project that was archived, and no Pounce that keeps archives saved it here: another program, an older Pounce or the disk changed it. Open it and look; saving it makes it the archive's";
 /// Why a file of it is not the one that was written; `sum` and its length as they are now.
@@ -265,9 +279,11 @@ pub fn verify(dir: &Path, w: &Watch) -> Result<Checked> {
         }
         Err(e) => return Err(e.context(format!("{} is no archive", dir.display()))),
     }
-    let total = out.contents.bytes().max(1);
+    let more = Added::of(dir, &out.contents);
+    let total = (out.contents.bytes() + more.bytes()).max(1);
     let mut done = 0u64;
     let mut buf = vec![0u8; 4 << 20];
+    let mut film = None;
     for f in &out.contents.files {
         w.go()?;
         (w.progress)(done as f64 / total as f64, file_name(&f.path));
@@ -283,18 +299,41 @@ pub fn verify(dir: &Path, w: &Watch) -> Result<Checked> {
         };
         if f.kind == Kind::Project {
             out.project_changed = why.is_some();
-            if let Err(e) = pn_model::serialize::load_project(&at) {
-                out.damaged.push((f.path.clone(), format!("{e:#}")));
-                done += f.size;
-                continue;
+            match pn_model::serialize::load_project(&at) {
+                Ok(p) => film = Some(p).filter(|_| f.path == out.contents.project).or(film),
+                Err(e) => {
+                    out.damaged.push((f.path.clone(), format!("{e:#}")));
+                    done += f.size;
+                    continue;
+                }
             }
         }
         out.damaged.extend(why.map(|why| (f.path.clone(), why)));
         done += f.size;
     }
+    // what people have put there since: whether it can be read
+    for (f, size) in &more.files {
+        w.go()?;
+        (w.progress)(done as f64 / total as f64, file_name(f));
+        if let Err(e) = ingest::read_sum(&dir.join(f), Verify::Xxh64, &mut buf, w.cancelled) {
+            w.go()?;
+            out.damaged.push((f.clone(), format!("{e:#}")))
+        }
+        done += size;
+    }
+    out.added = more.names();
+    out.damaged.extend(more.left.into_iter().map(|l| (l.what, l.why)));
+    // and what the project looks for there by now
+    if let Some(u) = film.map(|p| Uses::of(&p, dir)) {
+        let told = |name: &str, at: &str| out.contents.left_out.iter().any(|l| l.what == name || l.what == file_name(at)) || out.damaged.iter().any(|d| d.0 == at);
+        let gone: Vec<(String, String)> = u.missing.into_iter().filter(|(name, at)| !told(name, at)).map(|x| (x.1, "the project uses it, and it is not there".into())).collect();
+        out.damaged.extend(gone);
+        out.elsewhere = u.elsewhere
+    }
+    out.elsewhere.extend(more.away);
     Ok(out)
 }
-/// Copies an archive to a new folder; every file is compared with the list of contents, nothing is kept when one differs. `anyway`: names of files that are
+/// Copies an archive to a new folder, with what people have put into it since (`added`); every file of its list is compared with that, nothing is kept when one differs. `anyway`: names of files that are
 /// restored as they are, or left out when they are not there; their sums stay what they were, and the new folder says so too.
 pub fn restore(dir: &Path, to: &Path, anyway: &[String], w: &Watch) -> Result<Restored> {
     let b = bytes(dir)?;
@@ -312,8 +351,9 @@ pub fn restore(dir: &Path, to: &Path, anyway: &[String], w: &Watch) -> Result<Re
     if let Some(why) = why {
         accept(MANIFEST, &why)?
     }
+    let mut more = Added::of(dir, &m);
     let stage = Stage::new(to)?;
-    let total = m.bytes();
+    let total = m.bytes() + more.bytes();
     package::room(&stage.dir, total)?;
     let mut done = 0u64;
     let mut buf = vec![0u8; 4 << 20];
@@ -350,6 +390,10 @@ pub fn restore(dir: &Path, to: &Path, anyway: &[String], w: &Watch) -> Result<Re
             None => whole.push(f.clone()),
         }
     }
+    let added = more.take(dir, &stage.dir, &mut buf, w, &mut |n, name| {
+        done += n;
+        (w.progress)((done as f64 / (total * 2).max(1) as f64).min(1.0), name)
+    })?;
     let film = inside(&stage.dir, &m.project)?;
     // (one that is locked with a key that is not here is opened with its code, when it is restored)
     if let Err(e) = pn_model::serialize::load_project(&film)
@@ -357,10 +401,20 @@ pub fn restore(dir: &Path, to: &Path, anyway: &[String], w: &Watch) -> Result<Re
     {
         return Err(e.context(format!("'{}' cannot be read; nothing was restored", m.project)));
     }
-    write_output(&stage.dir.join(MANIFEST), &b, Taken::Fail)?;
+    // what the project uses of what was added is in the list of the new folder (one that is not as it was written stays as it is)
+    let own = if taken.iter().any(|n| n == MANIFEST) || added.is_empty() { vec![] } else { pn_model::serialize::load_project(&inside(dir, &m.project)?).map_or(vec![], |p| Uses::of(&p, dir).listed(&added)) };
+    let mut list = m.clone();
+    list.files.extend(own);
+    let text = match () {
+        _ if list == m => b,
+        _ if m.sum.is_empty() => serde_json::to_string_pretty(&list)?.into_bytes(),
+        _ => as_text(&list)?.into_bytes(),
+    };
+    write_output(&stage.dir.join(MANIFEST), &text, Taken::Fail)?;
     let dir = stage.finish()?;
     // (analyses that are not as they were written do not become known here)
     let left: Vec<Item> = m.files.iter().filter(|f| f.kind != Kind::Cache || whole.contains(f)).cloned().collect();
     let r = package::restored(&dir, &Manifest { files: left, ..m.clone() })?;
-    Ok(Restored { files: m.files.len(), bytes: m.bytes(), anyway: taken, ..r })
+    let left_out = r.left_out.iter().cloned().chain(more.left).collect();
+    Ok(Restored { files: m.files.len() + added.len(), bytes: m.bytes() + added.iter().map(|f| f.1).sum::<u64>(), anyway: taken, added: added.into_iter().map(|f| f.0).filter(|f| !f.starts_with('.') && !f.contains("/.")).collect(), left_out, ..r })
 }

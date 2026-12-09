@@ -121,12 +121,13 @@ pub fn uses(p: &Project, timelines: &[Id]) -> BTreeMap<Id, MediaUse> {
                 let before = c.head.as_ref().map(|h| Time((h.dur.0 as f64 * h.align.clamp(0.0, 1.0) as f64).ceil() as i64)).unwrap_or_default();
                 let next = t.adjacent_next(i).and_then(|n| n.head.as_ref());
                 let after = next.map(|h| Time((h.dur.0 as f64 * (1.0 - h.align.clamp(0.0, 1.0)) as f64).ceil() as i64)).unwrap_or_default();
-                add(&mut out, p, s.id, c, before, after);
-                // other takes of the same place
+                add(&mut out, p, (s, t.kind), c, before, after);
+                // other takes of the same place, with what is done to them there
                 for (_, k) in c.takes.iter().enumerate().filter(|(i, k)| *i != c.take as usize && k.kind == ClipKind::Media) {
                     let (media, src_in, dur, remap) = (k.media, k.src_in, k.dur, k.remap.clone());
-                    let x = Clip { media, src_in, dur, remap, speed: k.speed, reverse: k.reverse, freeze: k.freeze, key_origin: k.key_origin, stabilization: k.stabilization.clone(), ..Default::default() };
-                    add(&mut out, p, s.id, &x, Time::ZERO, Time::ZERO);
+                    let (start, group, fx, video) = (c.start, c.group, c.fx.clone(), c.video.clone());
+                    let x = Clip { media, src_in, dur, remap, start, group, fx, video, speed: k.speed, reverse: k.reverse, freeze: k.freeze, key_origin: k.key_origin, stabilization: k.stabilization.clone(), ..Default::default() };
+                    add(&mut out, p, (s, t.kind), &x, Time::ZERO, Time::ZERO);
                 }
             }
         }
@@ -142,15 +143,26 @@ pub fn uses(p: &Project, timelines: &[Id]) -> BTreeMap<Id, MediaUse> {
             u.shown.push((Time::ZERO, length(m)));
         }
     }
-    // sound that was recorded at the same time goes with its picture, whole; so do its mattes
-    let with: Vec<(Id, BTreeSet<Id>)> =
-        out.values().flat_map(|u| p.media.get(&u.media).into_iter().flat_map(|m| m.synced.iter().map(|s| s.media).chain(m.mattes.iter().map(|a| a.media))).map(|i| (i, u.timelines.clone()))).collect();
-    for (id, timelines) in with {
-        let Some(m) = p.media.get(&id) else { continue };
-        let u = out.entry(id).or_insert_with(|| MediaUse { media: id, ..Default::default() });
-        u.timelines.extend(timelines);
-        u.ranges.push((Time::ZERO, length(m)));
-        u.shown.push((Time::ZERO, length(m)));
+    // sound that was recorded at the same time goes with its picture, whole; so do its mattes, and the recording of its right eye
+    let mut todo: Vec<Id> = out.keys().copied().collect();
+    let mut with: BTreeSet<Id> = BTreeSet::new();
+    while let Some(id) = todo.pop() {
+        let (Some(m), Some(timelines)) = (p.media.get(&id), out.get(&id).map(|u| u.timelines.clone())) else { continue };
+        for id in m.synced.iter().map(|s| s.media).chain(m.mattes.iter().map(|a| a.media)).chain(m.decode.right_eye.map(|e| e.media)) {
+            let Some(m) = p.media.get(&id) else { continue };
+            let u = out.entry(id).or_insert_with(|| MediaUse { media: id, ..Default::default() });
+            let known = u.timelines.len();
+            u.timelines.extend(&timelines);
+            let more = u.timelines.len() > known;
+            if with.insert(id) {
+                u.ranges.push((Time::ZERO, length(m)));
+                u.shown.push((Time::ZERO, length(m)));
+            }
+            // (what goes with it goes too)
+            if more {
+                todo.push(id)
+            }
+        }
     }
     for u in out.values_mut() {
         u.ranges = join(std::mem::take(&mut u.ranges));
@@ -158,12 +170,13 @@ pub fn uses(p: &Project, timelines: &[Id]) -> BTreeMap<Id, MediaUse> {
     }
     out
 }
-fn add(out: &mut BTreeMap<Id, MediaUse>, p: &Project, timeline: Id, c: &Clip, before: Time, after: Time) {
+fn add(out: &mut BTreeMap<Id, MediaUse>, p: &Project, (s, kind): (&Sequence, TrackKind), c: &Clip, before: Time, after: Time) {
     let Some(m) = p.media.get(&c.media).filter(|_| c.kind == ClipKind::Media) else { return };
     let u = out.entry(c.media).or_insert_with(|| MediaUse { media: c.media, ..Default::default() });
     u.clips += 1;
-    u.timelines.insert(timeline);
+    u.timelines.insert(s.id);
     if !m.info.is_still() {
+        let far = pn_render::looks_at(p, s, kind, c, (c.start - before, c.end() + after));
         let (mut a, mut b) = c.source_range();
         let speed = c.speed.abs().max(1.0);
         let (before, after) = if c.reverse { (after, before) } else { (before, after) };
@@ -181,6 +194,10 @@ fn add(out: &mut BTreeMap<Id, MediaUse>, p: &Project, timeline: Id, c: &Clip, be
         };
         (a, b) = (on(a, false), on(b, true));
         u.shown.push((a.max(Time::ZERO), b.min(length(m)).max(a)));
+        // the moments that its effects look at besides
+        if let Some((x, y)) = far {
+            (a, b) = (a.min(on(x, false)), b.max(on(y + Time(1), true)))
+        }
         a = (a - frame * NEIGHBOURS).max(Time::ZERO);
         b += frame * NEIGHBOURS;
         if let Some(st) = &c.stabilization {
@@ -202,7 +219,7 @@ fn add(out: &mut BTreeMap<Id, MediaUse>, p: &Project, timeline: Id, c: &Clip, be
     }
     // a clip is not rendered from itself: the numbers of media fall on the way back
     if let Some(o) = m.original.as_ref().filter(|o| o.media != c.media && o.media < m.id) {
-        add(out, p, timeline, o, before, after);
+        add(out, p, (s, kind), o, before, after);
     }
 }
 /// Files a media item consists of: one, all pictures of a sequence, all pieces of a recording (and sound beside it), an animation and the pictures that it shows.
@@ -222,6 +239,30 @@ pub fn files_of(m: &MediaItem) -> Vec<PathBuf> {
 fn described(p: &Path) -> Option<PathBuf> {
     let dir = p.parent().filter(|d| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("VIDEO")))?;
     Some(dir.parent()?.join("CLIP").join(format!("{}.XML", file_stem(&p.to_string_lossy())))).filter(|f| f.is_file())
+}
+/// Pictures of a run that are not there, in words: those that the film has had, and those that were not there when it was imported. (Of one that is away altogether that is said of it.)
+fn lost(m: &MediaItem) -> Vec<String> {
+    let (Pictures::Run { first, frames, .. }, Some(n)) = (m.pictures(), numbered::Numbered::any(Path::new(&m.path))) else { return vec![] };
+    let (had, never): (Vec<i64>, Vec<i64>) = (0..frames as i64).filter(|i| !n.has(first + i)).partition(|i| m.imported().members.0.get(*i as usize) != Some(&0));
+    if had.len() + never.len() == frames as usize {
+        return vec![];
+    }
+    let told = |v: Vec<i64>, what: &str| (!v.is_empty()).then(|| format!("{} of its {frames} pictures {what}: {}", v.len(), gaps(&n, first, &v)));
+    [told(had, "are not there any more"), told(never, "were not there when it was imported")].into_iter().flatten().collect()
+}
+/// "r_0003.png, r_0005.png – r_0009.png": the first of them.
+fn gaps(n: &numbered::Numbered, first: i64, v: &[i64]) -> String {
+    const NAMED: usize = 6;
+    let mut runs: Vec<(i64, i64)> = vec![];
+    for i in v {
+        match runs.last_mut() {
+            Some(r) if r.1 + 1 == *i => r.1 = *i,
+            _ => runs.push((*i, *i)),
+        }
+    }
+    let one = |r: &(i64, i64)| if r.0 == r.1 { n.name(first + r.0) } else { format!("{} – {}", n.name(first + r.0), n.name(first + r.1)) };
+    let all = if runs.len() > NAMED { ", …" } else { "" };
+    format!("{}{all}", runs.iter().take(NAMED).map(one).collect::<Vec<_>>().join(", "))
 }
 /// All files of one recording of the pool: whoever takes it to another place takes these.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -258,6 +299,7 @@ pub fn recording_in(known: &mut crate::files::Beside, m: &MediaItem, sidecars: b
             None => missed.push(format!("{n} is a part of the recording, and is not there")),
         }
     }
+    missed.extend(lost(m));
     let mut r = Recording { missed, together: sequence || files.len() > 1, ..Default::default() };
     // cards that know their pieces by folders (AVCHD, P2) keep these
     let card = dir.file_name().and_then(|d| d.to_str()).is_some_and(|d| ["STREAM", "VIDEO"].contains(&d.to_ascii_uppercase().as_str()));

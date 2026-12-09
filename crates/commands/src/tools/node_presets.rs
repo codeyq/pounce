@@ -145,12 +145,15 @@ pub(super) fn run(app: &App, a: &Args) -> Result<Out> {
         let (owner, n) = super::color::graph_args(app, a, &seq)?;
         vec![(owner, n.context("node is required (or targets: node addresses)")?)]
     };
-    let fit = ed::grade_into(&Grade { nodes: vec![x.node.clone()], ..Default::default() }, x.frame, (seq.width, seq.height)).nodes.pop().unwrap_or_default();
+    let mut fit = ed::grade_into(&Grade { nodes: vec![x.node.clone()], ..Default::default() }, x.frame, (seq.width, seq.height)).nodes.pop().unwrap_or_default();
+    if seq.album {
+        ed::as_in_07(&mut fit)?
+    }
     let (_, info) = app.mutate(a, "Node preset", |p| {
         for (owner, n) in &to {
             let ids: Vec<Id> = fit.windows.iter().map(|_| p.new_id()).collect();
             let parts = ed::NodeParts { keys: ed::KeyGroups::With, ..super::color::node_parts(&x.params, &fit)? };
-            ed::mutate_graph(p, sid, *owner, *n, |g| ed::copy_to_node(crate::there::node(g, *n)?, &fit, &parts, Time::ZERO, &ids))?
+            ed::as_copies(|| ed::mutate_graph(p, sid, *owner, *n, |g| ed::copy_to_node(crate::there::node(g, *n)?, &fit, &parts, Time::ZERO, &ids)))?
         }
         Ok(())
     })?;

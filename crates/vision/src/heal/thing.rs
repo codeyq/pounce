@@ -229,7 +229,7 @@ pub fn thing(p: &Picture, s: &Spot, somebody: Option<&Mask>) -> Result<Option<Th
 }
 
 /// The place of a stroke that is nearest to another.
-fn onto(points: &[[f32; 2]], q: [f32; 2], aspect: f32) -> [f32; 2] {
+pub(super) fn onto(points: &[[f32; 2]], q: [f32; 2], aspect: f32) -> [f32; 2] {
     let one = |a: [f32; 2], b: [f32; 2]| {
         let (d, e) = ([(b[0] - a[0]) * aspect, b[1] - a[1]], [(q[0] - a[0]) * aspect, q[1] - a[1]]);
         let n = d[0] * d[0] + d[1] * d[1];

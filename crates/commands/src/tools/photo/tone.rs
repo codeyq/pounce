@@ -24,10 +24,14 @@ struct Tones {
     burnt: f64,
     skin: f64,
 }
+/// What is looked at by those who know faces and scenes.
+fn seen(i: &pn_media::Image) -> pn_vision::frames::Picture {
+    let rgb: Vec<u8> = i.px.iter().flat_map(|p| [0, 1, 2].map(|k| (p[k].clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
+    pn_vision::frames::Picture::from_rgb(i.w, i.h, &rgb)
+}
 /// Where faces are in it, shares of the picture: their middle, without hair and what is beside them.
 fn faces(i: &pn_media::Image) -> Vec<[f32; 4]> {
-    let rgb: Vec<u8> = i.px.iter().flat_map(|p| [0, 1, 2].map(|k| (p[k].clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
-    let p = pn_vision::frames::Picture::from_rgb(i.w, i.h, &rgb);
+    let p = seen(i);
     // (a photo without people costs one look at it)
     let f = pn_vision::apple::faces(&p, false, false).unwrap_or_default();
     f.iter().filter(|f| f.bounds.h > 0.04).map(|f| { let b = f.bounds; [b.x + b.w * 0.2, b.y + b.h * 0.25, b.x + b.w * 0.8, b.y + b.h * 0.9] }).collect()
@@ -88,6 +92,58 @@ fn whites(i: &pn_media::Image) -> Vec<bool> {
     let share = m.iter().filter(|w| **w).count() as f64 / m.len().max(1) as f64;
     if (0.02..0.95).contains(&share) { m } else { vec![] }
 }
+/// The photo without what is beside it in its frame.
+fn alone(i: &pn_media::Image) -> pn_media::Image {
+    let (w, h) = (i.w as usize, i.h as usize);
+    let on = |x: usize, y: usize| i.px[y * w + x][3] >= 0.5;
+    let across: Vec<usize> = (0..w).filter(|x| (0..h).any(|y| on(*x, y))).collect();
+    let down: Vec<usize> = (0..h).filter(|y| (0..w).any(|x| on(x, *y))).collect();
+    let (Some(x0), Some(x1), Some(y0), Some(y1)) = (across.first(), across.last(), down.first(), down.last()) else { return i.clone() };
+    let px = (*y0..=*y1).flat_map(|y| i.px[y * w + x0..=y * w + x1].iter().copied()).collect();
+    pn_media::Image { w: (x1 - x0 + 1) as u32, h: (y1 - y0 + 1) as u32, px, color_space: i.color_space.clone() }
+}
+/// How far a photo is dark on purpose, 0 to 1 each: a night, a dusk, a candle, as it is told by what is in it; one colour of light over most of it (a sunset, the blue hour) and nothing
+/// that is bright; and much that is dark beside a little that is light.
+struct Mood {
+    light: f64,
+    low_key: f64,
+}
+impl Mood {
+    fn of(i: &pn_media::Image, t: &Tones) -> Mood {
+        let share = |of: &dyn Fn(f32) -> bool| t.y.iter().filter(|v| of(**v)).count() as f64 / t.y.len() as f64;
+        // (where nothing at all is light it is only too dark)
+        let low_key = ramp(0.35, 0.55, share(&|v| v < 0.12)) * ramp(0.18, 0.10, share(&|v| v > 0.5)) * ramp(0.45, 0.62, t.at(0.995));
+        let (share, bright) = one_colour(i);
+        let colour = (ramp(0.35, 0.60, share) * ramp(0.55, 0.42, t.at(0.9))).max(ramp(0.60, 0.70, share) * ramp(0.55, 0.42, bright));
+        Mood { light: colour.max(super::cast::of_night(&seen(i)) * ramp(0.45, 0.30, t.key())), low_key }
+    }
+    fn most(&self) -> f64 {
+        self.light.max(self.low_key)
+    }
+}
+pub(super) fn ramp(a: f64, b: f64, x: f64) -> f64 {
+    ((x - a) / (b - a)).clamp(0.0, 1.0)
+}
+/// How much of a picture has one strong colour that light can have (leaves have theirs), and how bright the strongest channel of that is in the middle.
+fn one_colour(i: &pn_media::Image) -> (f64, f64) {
+    let mut hues: [Vec<f32>; 36] = std::array::from_fn(|_| vec![]);
+    let mut all = 0;
+    for p in i.px.iter().filter(|p| p[3] >= 0.5) {
+        let (hi, lo) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2]));
+        let d = hi - lo;
+        all += 1;
+        if hi > 0.1 && d > 0.45 * hi {
+            let h = if hi == p[0] { ((p[1] - p[2]) / d).rem_euclid(6.0) } else if hi == p[1] { (p[2] - p[0]) / d + 2.0 } else { (p[0] - p[1]) / d + 4.0 };
+            hues[((h * 6.0) as usize).min(35)].push(hi)
+        }
+    }
+    let near = |c: usize| (0..7).map(move |k| (c + 33 + k) % 36);
+    let many = |c: usize| near(c).map(|h| hues[h].len()).sum::<usize>();
+    let Some(most) = (0..36).filter(|c| !(6..17).contains(c)).max_by_key(|c| many(*c)).filter(|c| many(*c) > 0) else { return (0.0, 1.0) };
+    let mut v: Vec<f32> = near(most).flat_map(|h| hues[h].iter().copied()).collect();
+    v.sort_by(f32::total_cmp);
+    (v.len() as f64 / all as f64, part(&v, 0.5))
+}
 fn part(v: &[f32], share: f64) -> f64 {
     v[((v.len() - 1) as f64 * share).round() as usize] as f64
 }
@@ -136,13 +192,18 @@ fn solve(app: &App, p0: &ProjectRef, u: &Unit) -> Result<[f64; 6]> {
     // how light it should be: most of the way to the middle, less for what is dark or light on purpose (a night has little that is light)
     let night = was.at(0.9) < 0.35;
     let key = was.key();
+    let mood = Mood::of(&alone(&first), &was);
+    let dark = mood.most();
     // what is light on purpose (snow, a white beach, a bright sky) keeps its light: it gets darker only as far as that gives back what burns out, which a photo
     // can where it has more than white (camera RAW). What burnt out in a JPEG is as white at any exposure, and darker it is grey
     let back = if key > 0.46 && !night { comes_back(&first, &picture(&[-1.0, 0.0, 0.0, 0.0, 0.0, 0.0])?) } else { 0.0 };
-    let want = key + (0.46 - key) * if night { 0.3 } else if key > 0.46 { 0.5 * back } else { 0.7 };
+    let want = key + (0.46 - key) * if night { 0.3 } else if key > 0.46 { 0.5 * back } else { 0.7 - 0.4 * dark };
     v[0] = reach(&mut |x| { v[0] = x; Ok(shown(&v)?.key()) }, want, 0.5, [-1.5, 2.0], 0.005)?;
     // (what has a bright sky already keeps its contrast: a dark wood below it is dark, and lighter it would lie in a haze)
     v[0] = v[0].min(0.25 + 1.75 * ((0.85 - was.at(0.93)) / 0.25).clamp(0.0, 1.0));
+    // what is dark on purpose stays so: a little lighter, and no more where something in it is light
+    let little = 0.25 + 0.5 * (1.0 - mood.light) * ramp(0.85, 0.55, was.at(0.995));
+    v[0] = v[0].min(2.0 + (little - 2.0) * dark);
     // (a face before a dark wall is lit as it should be: it gets a little lighter, or as light as a face in the shade is)
     let most = (was.skin + 0.05).max(0.42);
     if was.skin > 0.0 && v[0] > 0.0 && shown(&v)?.skin > most {
@@ -153,16 +214,16 @@ fn solve(app: &App, p0: &ProjectRef, u: &Unit) -> Result<[f64; 6]> {
     // what is nearly white or black has drawing again where there is much of it
     let now = shown(&v)?;
     v[1] = -(((part(&now.rest, 0.97) - 0.90) / 0.10).clamp(0.0, 1.0) * 60.0).round();
-    v[2] = (((0.14 - now.at(0.10)) / 0.14).clamp(0.0, 1.0) * if night { 20.0 } else { 45.0 }).round();
+    v[2] = (((0.14 - now.at(0.10)) / 0.14).clamp(0.0, 1.0) * if night { 20.0 } else { 45.0 } * (1.0 - 0.7 * dark)).round();
     // the ends of it lie at the ends of the screen. What is light already and a large part of the photo (a lawn in the sun, snow, a sky) is not made lighter for
     // a few places that are not yet white
     if !night {
-        let most = ((0.80 - shown(&v)?.at(0.80)) / 0.20).clamp(0.0, 1.0) * 40.0;
-        v[3] = reach(&mut |x| { v[3] = x; Ok(shown(&v)?.at(0.995)) }, 0.965, 20.0, [if white.is_empty() { -50.0 } else { 0.0 }, most.max(1.0)], 0.004)?.round().min(most.round())
+        let most = ((0.80 - shown(&v)?.at(0.80)) / 0.20).clamp(0.0, 1.0) * 40.0 * (1.0 - dark);
+        v[3] = reach(&mut |x| { v[3] = x; Ok(shown(&v)?.at(0.995)) }, 0.965, 20.0, [if white.is_empty() { -50.0 * (1.0 - dark) } else { 0.0 }, most.max(1.0)], 0.004)?.round().min(most.round())
     }
-    v[4] = reach(&mut |x| { v[4] = x; Ok(shown(&v)?.at(0.005)) }, 0.03, 20.0, [-50.0, BLACK], 0.004)?.round();
+    v[4] = reach(&mut |x| { v[4] = x; Ok(shown(&v)?.at(0.005)) }, 0.03, 20.0, [-50.0 + 30.0 * dark, BLACK * (1.0 - dark)], 0.004)?.round();
     let now = shown(&v)?;
-    v[5] = ((0.24 - now.colour) * 100.0).clamp(0.0, 15.0).round();
+    v[5] = ((0.24 - now.colour) * 100.0 * (1.0 - 0.5 * dark)).clamp(0.0, 15.0).round();
     // (pictures without colour have none that could grow)
     if now.colour < 0.02 {
         v[5] = 0.0
@@ -214,7 +275,10 @@ fn reach(f: &mut dyn FnMut(f64) -> Result<f64>, want: f64, step: f64, [lo, hi]: 
     if (fa - want).abs() < near {
         return Ok(a);
     }
-    let mut b: f64 = if fa < want { step } else { -step };
+    let mut b: f64 = if fa < want { step } else { -step }.clamp(lo, hi);
+    if b == a {
+        return Ok(a);
+    }
     for _ in 0..6 {
         let fb = f(b)?;
         if (fb - want).abs() < near || (fb - fa).abs() < 1e-5 {

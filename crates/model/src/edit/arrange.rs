@@ -209,10 +209,16 @@ pub fn move_clips(
             let mut points: Vec<Time> = ranges.iter().flat_map(|r| [r.0, r.1]).collect();
             points.push(before);
             let others = e.followers(&edited, &points, &by, false);
+            e.opens(&edited, &others, &by, close.iter().fold(len, |t, s| t + s.d));
+            // (what rides on the clips that are moved is moved with them, by hand)
+            let rides = |c: &Clip| ranges.iter().any(|r| c.start >= r.0 && c.end() <= r.1);
+            let riding: Vec<Id> = others.iter().flat_map(|(tr, m)| m.iter().map(|m| (*tr, m.0))).map(|(tr, i)| e.c(tr, i)).filter(|c| rides(c)).map(|c| c.id).collect();
+            e.went.rides.extend(riding);
             e.shift_clips(others)?;
             for (x, y, _) in &ranges {
                 marks.extend(e.s.markers.extract_if(.., |m| m.t >= *x && m.t < *y));
             }
+            e.went.rides.extend(marks.iter().map(|m| m.id));
             e.ripple_on(&mine, &close)?;
             let moves = with.iter().map(|tr| (*tr, e.t(*tr).clips.iter().enumerate().filter_map(|(i, c)| Some((i, came.get(&c.id).copied()?))).filter(|m| m.1.0 != 0).collect())).collect();
             e.shift_clips(moves)?;

@@ -191,8 +191,7 @@ fn the_arrows_of_a_list_choose_in_it() {
     let mut r = Rig::new(Lang::En);
     let (mut bad, mut names) = (BTreeSet::new(), BTreeSet::new());
     places(&mut r, &mut |r, what| {
-        // (on the Photo page the photo in the viewer is always chosen, and no job beside it)
-        for l in lists(r).into_iter().filter(|l| !l.path.starts_with("photo/queue/")) {
+        for l in lists(r) {
             for elsewhere in [false, true] {
                 r.none();
                 r.sh.s.place_playhead(pn_base::Time::ZERO, false);

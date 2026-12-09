@@ -106,6 +106,7 @@ pub mod vector;
 pub mod unsaved;
 mod watch;
 pub mod ways;
+pub mod went;
 pub mod whose;
 pub mod writing;
 pub use changes::*;

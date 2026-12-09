@@ -28,6 +28,8 @@ pub const STRINGS: &[Entry] = &[
     ("here.shown_for", "All edits are shown again, so that your change can be seen", "已恢复显示所有调整，才能看到改动"),
     ("here.hidden_badge", "Edits hidden", "调整已隐藏"),
     ("here.clipping", "Clipping warning", "溢出警告"),
+    ("here.find", "Find the photo…", "查找照片…"),
+    ("here.looks", "Import looks", "导入风格"),
 ];
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Here {
@@ -154,7 +156,9 @@ const FILM: &[&str] = &[
 ];
 const ALL: [(Here, &[&str]); 5] = [(Here::Everywhere, EVERYWHERE), (Here::Coming, COMING), (Here::Photos, PHOTOS), (Here::Off, OFF), (Here::Film, FILM)];
 /// What they are called on this page: as its menus and buttons have it.
-const NAMES: [(&str, &str); 12] = [
+const NAMES: [(&str, &str); 14] = [
+    ("media.relink", "here.find"),
+    ("lut.import", "here.looks"),
     ("media.import", "albums.import"),
     ("clip.removeAttributes", "shot.some"),
     ("object.pasteOnto", "shot.paste"),
@@ -231,6 +235,21 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     EVERYWHERE.iter().filter(|id| id.starts_with("object.nudge")).for_each(|id| ui.cmds.bar(id, whole.then_some(film)));
     NAMES.iter().for_each(|n| ui.cmds.set_label(n.0, Some(tr(n.1).text)))
 }
+/// What means the photo also while a value of it is in use.
+pub const OF_THE_PHOTO: [&str; 7] = ["object.reset", "object.enable", "object.copy", "object.duplicate", "object.paste", "object.pasteInsert", "object.pasteOnto"];
+/// A slider of the photo was pulled last, or a number of it typed: that value is in use. Crop, reject, copy and paste mean the photo all the same, as whoever develops one and
+/// then crops it, or puts its settings on the next one, means it; the value is taken back by its dot, and its menu has the rest.
+pub fn value_in_use(s: &Session) -> bool {
+    let a = match s.sub.lead.as_ref().or_else(|| s.sub.iter().last()) {
+        Some(Obj::Param(a)) => a,
+        _ => return false,
+    };
+    s.page == Page::Photo && s.seq().is_some_and(|q| q.album) && !a.starts_with("job:")
+}
+/// What is for the mask that is lit, also while a value of it is in use.
+pub fn of_mask(s: &Session, id: &str) -> bool {
+    matches!(id, "object.remove" | "object.removeClose" | "object.edit") && value_in_use(s) && s.mask_is_lit()
+}
 /// What a verb is for. The photo in the viewer is always chosen (ui-spec 4.9a): crop, reject and copy mean it wherever what was pressed last has nothing of its own for
 /// that key, or only came along with the photo.
 pub fn subjects(s: &Session, id: &str) -> Vec<Obj> {
@@ -239,11 +258,24 @@ pub fn subjects(s: &Session, id: &str) -> Vec<Obj> {
         return v;
     }
     let photo = matches!(id, "object.reset" | "object.enable" | "object.copy");
+    // (with a mask chosen it is the mask that is switched off and copied)
+    let mask = s.target_node().filter(|(k, n)| s.node(*k, *n).is_some_and(pn_commands::tools::photo_parts::is_mask));
+    let in_use = OF_THE_PHOTO.contains(&id) && value_in_use(s);
+    if let Some((k, n)) = mask.filter(|_| in_use && matches!(id, "object.enable" | "object.copy" | "object.duplicate")) {
+        return vec![Obj::Node(k, n)];
+    }
+    // (and it goes and is named, whichever of its sliders was pulled last)
+    if let Some((k, n)) = mask.filter(|_| of_mask(s, id)) {
+        return vec![Obj::Node(k, n)];
+    }
     let own = match v.first() {
+        Some(Obj::Param(_)) if in_use => false,
+        // (an album has a name, goes and is doubled)
+        Some(Obj::Timeline(_) | Obj::Bin(_) | Obj::Project | Obj::App) => !photo && !matches!(id, "object.paste" | "object.pasteInsert" | "object.pasteOnto" | "object.label"),
         // (a repair goes and is switched off, and has nothing else)
         Some(Obj::Spot(..)) => matches!(id, "object.remove" | "object.removeClose" | "object.cut" | "object.enable"),
         _ if !photo => true,
-        None | Some(Obj::Lut(_) | Obj::Preset(_) | Obj::Still(_) | Obj::Timeline(_) | Obj::Bin(_)) => false,
+        None | Some(Obj::Lut(_) | Obj::Preset(_) | Obj::Still(_)) => false,
         // (no key takes back at once what a mask does)
         Some(Obj::Node(k, n) | Obj::Window(k, n, _)) => id != "object.reset" || !s.node(*k, *n).is_some_and(pn_commands::tools::photo_parts::is_mask),
         Some(o) => !o.kind().is_part() || !s.follows(),

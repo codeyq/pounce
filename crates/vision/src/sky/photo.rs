@@ -1,267 +1,278 @@
-//! The sky of a photograph. What the colours say (`surely`) is held against what is said of parts of the photo as a whole: snow, a lake, a white wall and the wall of a
-//! studio look like sky by themselves and not with what is around them. Then, at the size of the mask, how much of the sky shows at every place: between leaves, beside
-//! hair, through a fence.
-use super::look::{Small, small};
-use super::surely;
+//! The sky of a photograph. Every place of a small picture of it is asked questions (`scene`), and decisions that were made of photos whose sky was marked by hand say how surely it
+//! is sky. Then, at the size of the mask, how much of the sky shows at every place: between leaves, beside hair, through a fence.
+//!
+//! Nothing here goes by columns, rows or tiles of a photo: a sky ends where something in the photo ends, or goes over into what is beside it.
+use super::look::{Small, boxed, small};
+use super::scene::{Ask, BUILT, Edges, LEAK, STEP, Says, asked, asked_again, detail, outdoor, outside};
+use super::{STAGES, surely};
+use super::trees::Forest;
 use crate::frames::Picture;
 use crate::mask::Mask;
 use rayon::prelude::*;
+use std::sync::OnceLock;
 
-/// What is said of a photo: that there is sky, and of parts of it that overlap also that there is water or snow. 0 to 1, row by row.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Says {
-    pub all: f32,
-    pub wet: f32,
-    pub outside: f32,
-    pub w: usize,
-    pub h: usize,
-    pub sky: Vec<f32>,
-    pub water: Vec<f32>,
+/// The decisions for photographs, set after set, each in the order in which its stages are asked (examples/sky_photos.rs makes them, of photos whose sky was marked by hand).
+static TREES: &[u8] = include_bytes!("photo.bin");
+fn stages() -> &'static [Forest] {
+    static F: OnceLock<Vec<Forest>> = OnceLock::new();
+    F.get_or_init(|| {
+        let mut b = TREES;
+        std::iter::from_fn(|| if b.is_empty() { None } else { Forest::read(&mut b) }).collect()
+    })
 }
-/// What is said of a part of a photo (left, top, right, bottom in shares of it): how surely there is sky, water or snow, something built or people, and that it is outside.
-pub type Ask<'a> = &'a (dyn Fn([f32; 4]) -> [f32; 4] + 'a);
-/// What is said of a photo (of a part of it: a third of that), times how sure the colours are where they are surest: less of it, and there is no sky in it.
-const LEAST: f32 = 0.2;
-impl Says {
-    pub fn of((w, h): (u32, u32), ask: Ask) -> Says {
-        // parts of three tenths of its length, each a third of itself beside the next
-        let (w, h) = (w as f32, h as f32);
-        let side = (w.max(h) * 0.3).min(w).min(h);
-        let (nx, ny) = ((w / side * 3.0).round() as usize, (h / side * 3.0).round() as usize);
-        let [all, wet, _, outside] = ask([0.0, 0.0, 1.0, 1.0]);
-        let mut s = Says { all, wet, outside, w: nx, h: ny, ..Default::default() };
-        // (not even a trace of it: nothing more is asked)
-        if s.all < 0.004 {
-            return s;
-        }
-        for i in 0..nx * ny {
-            let x = ((i % nx) as f32 + 0.5) / nx as f32 * w - side * 0.5;
-            let y = ((i / nx) as f32 + 0.5) / ny as f32 * h - side * 0.5;
-            let (x, y) = (x.clamp(0.0, w - side), y.clamp(0.0, h - side));
-            let v = ask([x / w, y / h, (x + side) / w, (y + side) / h]);
-            s.sky.push(v[0]);
-            s.water.push(v[1])
-        }
-        s
-    }
-    fn at(&self, v: &[f32], uv: [f32; 2]) -> f32 {
-        let (x, y) = ((uv[0] * self.w as f32 - 0.5).clamp(0.0, self.w as f32 - 1.0), (uv[1] * self.h as f32 - 0.5).clamp(0.0, self.h as f32 - 1.0));
-        let (i, j) = (x as usize, y as usize);
-        let (fx, fy) = (x - i as f32, y - j as f32);
-        let g = |a: usize, b: usize| v[b.min(self.h - 1) * self.w + a.min(self.w - 1)];
-        (g(i, j) * (1.0 - fx) + g(i + 1, j) * fx) * (1.0 - fy) + (g(i, j + 1) * (1.0 - fx) + g(i + 1, j + 1) * fx) * fy
-    }
-}
-fn logit(v: f32) -> f32 {
-    let v = v.clamp(0.004, 0.996);
-    (v / (1.0 - v)).ln()
-}
-fn odds(e: f32) -> f32 {
-    1.0 / (1.0 + (-e).exp())
-}
-/// So surely a photo is taken outside.
+/// So surely a photo is taken outside. If it is not: what is said of it as a whole, that there is sky, and of it and its parts (of a part a third of that); less, and there is none.
 const OUTSIDE: f32 = 0.35;
-/// Something that is as light as a white sky and surely one by its colours reaches from the upper edge over a part of the photo: how light it is.
-fn white(s: &Small, own: &[f32]) -> Option<f32> {
-    let (w, h) = (s.w, s.h);
-    let is = |i: usize| own[i] > 0.8 && s.c[i].iter().all(|v| *v > 0.8);
-    let mut of = vec![false; w * h];
-    let mut todo: Vec<usize> = (0..w).filter(|i| is(*i)).collect();
-    todo.iter().for_each(|i| of[*i] = true);
-    let (mut n, mut light) = (0, 0.0);
-    while let Some(i) = todo.pop() {
-        n += 1;
-        light += luma(s.c[i]);
-        beside(i, w, h, |j| if !of[j] && is(j) { of[j] = true; todo.push(j) })
-    }
-    (n * 25 > w * h).then(|| light / n as f32)
-}
-fn luma(c: [f32; 3]) -> f32 {
-    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-}
-/// How surely every place of the small picture is sky, and how much of what is around it is said to have sky.
-pub fn coarse(s: &Small, ask: Ask) -> (Vec<f32>, Vec<f32>) {
-    let (w, h) = (s.w, s.h);
-    let mut says = Says::of((w as u32, h as u32), ask);
-    let none = || (vec![0.0; w * h], vec![0.0; w * h]);
-    if says.sky.is_empty() && says.outside < OUTSIDE {
+const TRACE: f32 = 0.004;
+const LEAST: f32 = 0.02;
+/// How surely every place of the small picture was said to be sky, and how surely it is, with what is around it. Empty: there is none.
+pub fn coarse(photo: &Picture, s: &Small, rough: &[f32], ask: Ask) -> [Vec<f32>; 2] {
+    // (not even a trace of it, and not outside: nothing more is asked)
+    let all = ask([0.0, 0.0, 1.0, 1.0]);
+    let none = || [vec![], vec![]];
+    if all[0] < TRACE && outside(&all) < OUTSIDE {
         return none();
     }
-    let own = surely(s);
-    // a white sky is hardly said to be one: outside, what is white up to the upper edge is it, and the colours say the rest
-    let said = says.sky.iter().fold(says.all, |a, b| a.max(*b * 0.3));
-    let pale = if said < LEAST && says.outside >= OUTSIDE { white(s, &own) } else { None };
-    if pale.is_some() {
-        says = Says { all: 1.0, w: 1, h: 1, sky: vec![1.0], water: vec![0.0], ..says }
-    }
-    let says = &says;
-    if says.sky.is_empty() {
+    let says = Says::of((s.w, s.h), all, ask);
+    let film = surely(s);
+    // (a white sky is hardly said to be one: outside, what is white up to the upper edge may be it)
+    if all[0].max(says.most() * 0.3) < LEAST && outdoor(&all) < OUTSIDE && (outside(&all) < OUTSIDE || !white(s, &film)) {
         return none();
     }
-    let top = says.sky.iter().fold(says.all, |a, b| a.max(*b)).max(1e-3);
-    let place = |i: usize| [((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32];
-    // a blue wall is said to be none; a plain grey picture is hardly anything: where little is said, the colours have to be sure
-    let surest = own.iter().fold(0f32, |a, b| a.max(*b));
-    let most = says.sky.iter().fold(0f32, |a, b| a.max(*b));
-    if says.all.max(most * 0.3) * surest < LEAST {
+    // (a photo of nothing but sky, without anything in it, is said to be one: a grey card is not)
+    if all[0] < 0.6 && (0..3).all(|k| { let (lo, hi) = s.c.iter().fold((1f32, 0f32), |a, c| (a.0.min(c[k]), a.1.max(c[k]))); hi - lo < 0.06 }) {
         return none();
     }
-    // below something that is none: where a lake or a field of snow lies
-    let mut under = vec![false; w * h];
-    for x in 0..w {
-        let (mut sky, mut other) = (false, 0);
-        for y in 0..h {
-            let i = y * w + x;
-            if own[i] > 0.5 { if other < 3 { other = 0 } sky = true } else { other += 1 }
-            under[i] = sky && other >= 3
+    let e = Edges::new(s, STEP, LEAK);
+    let mut l = asked(s, rough, &says, &film);
+    let own = l.all.len();
+    let sets = stages().chunks(STAGES);
+    let mut q = vec![0f32; s.w * s.h];
+    for set in sets.clone() {
+        let mut p: Vec<f32> = vec![];
+        for (k, f) in set.iter().enumerate() {
+            l.all.truncate(own);
+            if k > 0 { l.all.extend(asked_again(s, &e, &p)) }
+            p = f.sum(&l).iter().map(|v| 1.0 / (1.0 + (-v).exp())).collect()
         }
+        q.iter_mut().zip(&p).for_each(|(a, b)| *a += b / sets.len() as f32)
     }
-    // where nothing is sure: what is brighter than most around it is sky sooner than what is darker
-    let lum: Vec<f32> = s.c.iter().map(|c| luma(*c)).collect();
-    let r = w.max(h) / 9;
-    let mean = even(&lum.iter().map(|v| [*v, v * v]).collect::<Vec<_>>(), w, h, r);
-    let e0: Vec<f32> = (0..w * h)
-        .map(|i| {
-            let wide = (mean[i][1] - mean[i][0] * mean[i][0]).max(0.0).sqrt() + 0.03;
-            let unsure = 1.0 - (2.0 * own[i] - 1.0).powi(2);
-            // (and what is yellow, green or brown is leaves and trunks in the sun: an evening sky is sure by itself)
-            let c = s.c[i];
-            let top = c[0].max(c[1]).max(0.05);
-            let light = (((lum[i] - mean[i][0]) / wide).clamp(-1.5, 1.5) * 1.8 - 5.0 * ((top - c[2]) / top - 0.06).clamp(0.0, 0.2) / 0.2) * unsure;
-            let uv = place(i);
-            let part = says.at(&says.sky, uv) / top;
-            // (nothing is as light as a white sky: a pale house before it is darker)
-            let dark = pale.map_or(0.0, |l| 12.0 * ramp(0.05, 0.13, l - lum[i]));
-            let wet = if under[i] { 5.0 * ((says.at(&says.water, uv) - 0.3) / 0.3).clamp(0.0, 1.0) } else { 0.0 };
-            logit(own[i]) * 0.8 + ((part + 0.003) / 0.09).ln().clamp(-3.5, 1.0) - wet - dark + light
-        })
-        .collect();
-    // what the open sky goes over into without a step: the light above a horizon, haze
+    // (a sky is sure somewhere: what is nearly one everywhere is a wall, the sea from above, nothing at all)
+    if q.iter().filter(|v| **v > 0.8).count() * 250 < q.len() {
+        return none();
+    }
+    let mut o = settled(s, &q);
+    goes_on(s, &q, &mut o);
+    mirrored(s, &mut q, &mut o);
+    for v in super::built::find(photo, s, &o) { out(s, &v, &mut q, &mut o) }
+    alone(s, rough, &mut q, &mut o);
+    houses(s, &mut q, &mut o, ask);
+    [q, o]
+}
+/// Something that is as light as a white sky and surely one by its colours reaches from the upper edge over a part of the photo.
+fn white(s: &Small, film: &[f32]) -> bool {
+    let of = pieces(s.w, s.h, |i| film[i] > 0.8 && s.c[i].iter().all(|v| *v > 0.8));
+    of.iter().filter(|v| v.iter().any(|i| *i < s.w)).map(|v| v.len()).sum::<usize>() * 25 > s.w * s.h
+}
+/// What is alike and touches is the same, however far it reaches: where nothing in the photo ends, no sky does.
+fn settled(s: &Small, q: &[f32]) -> Vec<f32> {
+    Edges::new(s, 0.005, 1e-4).flow(q, 5e-4).iter().map(|v| ramp(0.25, 0.75, *v)).collect()
+}
+/// How much may change on the way from the open sky, beyond what changes everywhere in it, and how surely it has to be it.
+const WAY: f32 = 0.05;
+const HALF: f32 = 0.08;
+/// What the open sky goes over into without a step is it, if it was half said to be: clouds.
+fn goes_on(s: &Small, said: &[f32], p: &mut [f32]) {
+    let (w, h) = (s.w, s.h);
     let slope: Vec<f32> = (0..w * h)
         .map(|i| {
-            let (x, y) = (i % w, i / w);
-            let g = |j: usize| (0..3).map(|k| (s.c[i][k] - s.c[j][k]).abs()).fold(0.0, f32::max);
-            let m = g(y * w + (x + 1).min(w - 1)).max(g((y + 1).min(h - 1) * w + x)).max(g(y * w + x.saturating_sub(1))).max(g(y.saturating_sub(1) * w + x));
+            let (c, mut m) = (s.c[i], 0f32);
+            // (a step in the dark is a smaller number)
+            let light = |c: [f32; 3]| c.iter().fold(0.0, |a: f32, b| a.max(*b));
+            beside(i, w, h, |j| m = m.max((0..3).map(|k| (c[k] - s.c[j][k]).abs()).fold(0.0, f32::max) / (light(c).max(light(s.c[j])) / 0.35).clamp(0.15, 1.0)));
             0.0004 + (m - 0.012).max(0.0)
         })
         .collect();
-    let mut way = vec![1e6f32; w * h];
-    let mut todo: Vec<usize> = (0..w * h).filter(|i| e0[*i] > 1.5 && (*i < w || e0.iter().take(w).all(|e| *e <= 1.5))).collect();
-    todo.iter().for_each(|i| way[*i] = 0.0);
-    while let Some(i) = todo.pop() {
-        beside(i, w, h, |n| if e0[n] > 1.5 && way[n] > 0.0 { way[n] = 0.0; todo.push(n) })
-    }
-    for _ in 0..3 {
-        near(&mut way, w, h, |i| slope[i])
-    }
-    let part: Vec<f32> = (0..w * h).map(|i| says.at(&says.sky, place(i)) / top).collect();
-    let e1: Vec<f32> = (0..w * h).map(|i| if pale.is_some() { e0[i] } else { e0[i] + (2.0 - e0[i]).max(0.0) * (-way[i] / 0.03).exp() * ramp(0.01, 0.04, part[i]) }).collect();
-    let mut p = settled(s, &e1);
-    let lake: Vec<bool> = (0..w * h).map(|i| under[i] && says.wet > 0.4 && says.at(&says.water, place(i)) > 0.3).collect();
-    walls(s, [&own, &way], &mut p, &lake, ask);
-    // small places by themselves, far from the open sky or where nothing is said of one: lamps, panes, a white bird
+    let mut way: Vec<f32> = p.iter().map(|v| if *v > 0.9 { 0.0 } else { 1e6 }).collect();
+    for _ in 0..3 { near(&mut way, w, h, |i| slope[i]) }
+    for i in 0..w * h { p[i] = p[i].max(ramp(WAY, WAY * 0.4, way[i]) * ramp(HALF, HALF * 2.0, said[i])) }
+}
+/// Places that hang together and are sky.
+pub(super) fn pieces(w: usize, h: usize, is: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
     let mut of = vec![false; w * h];
-    let mut pieces: Vec<Vec<usize>> = vec![];
+    let mut all = vec![];
     for i in 0..w * h {
-        if of[i] || p[i] <= 0.3 {
+        if of[i] || !is(i) {
             continue;
         }
         let mut piece = vec![i];
         let mut at = 0;
         of[i] = true;
         while at < piece.len() {
-            beside(piece[at], w, h, |n| if !of[n] && p[n] > 0.3 { of[n] = true; piece.push(n) });
+            beside(piece[at], w, h, |n| if !of[n] && is(n) { of[n] = true; piece.push(n) });
             at += 1
         }
-        pieces.push(piece)
+        all.push(piece)
     }
-    let mut far = vec![1e6f32; w * h];
-    pieces.iter().filter(|v| v.len() >= 150).flatten().for_each(|i| far[*i] = 0.0);
-    near(&mut far, w, h, |_| 1.0);
-    for v in pieces.iter().filter(|v| v.len() < 150) {
-        let said = v.iter().map(|i| part[*i]).sum::<f32>() / v.len() as f32;
-        let away = v.iter().map(|i| far[*i]).fold(f32::MAX, f32::min);
-        let away = away > w.max(h) as f32 * 0.04;
-        // (what the open sky goes over into is it, whatever is said)
-        if v.iter().map(|i| way[*i].min(1.0)).sum::<f32>() < 0.03 * v.len() as f32 {
-            continue;
-        }
-        if said < 0.12 || (v.len() < 30 && (said < 0.3 || away)) || (said < 0.5 && away) {
-            v.iter().for_each(|i| p[*i] = 0.02)
-        }
-    }
-    (p, part)
+    all
 }
-/// Places that are of one piece and have no way to the upper edge but through something narrow are looked at by themselves: white walls, windows, the roof of a car.
-fn walls(s: &Small, [own, way]: [&[f32]; 2], p: &mut [f32], lake: &[bool], ask: Ask) {
+/// Where something fine stands before the sky: twigs, leaves, wires. (In the dark a step is a smaller number; what is as fine as most of the open sky is its noise, and stars.)
+fn thin(s: &Small, rough: &[f32], sure: &[f32]) -> Vec<f32> {
+    let v: Vec<f32> = (0..rough.len()).map(|i| rough[i] / (0.15 + 0.85 * s.c[i].iter().fold(0.0, |a: f32, b| a.max(*b)))).collect();
+    let open = depth(&sure.iter().map(|v| *v > 0.6).collect::<Vec<_>>(), s.w, s.h);
+    let mut sky: Vec<f32> = (0..v.len()).filter(|i| open[*i] > 2.0 && sure[*i] > 0.9).map(|i| v[i]).collect();
+    let k = sky.len() / 3;
+    let noise = if sky.is_empty() { 0.0 } else { *sky.select_nth_unstable_by(k, f32::total_cmp).1 };
+    v.iter().map(|v| (v - 2.0 * noise).max(0.0)).collect()
+}
+/// So fine is what stands before it.
+const THIN: f32 = 0.015;
+/// How much of a piece of sky among branches is seen of them around it, how far its colour may be from that of the sky, and how surely it has to be it.
+const AMONG: f32 = 0.4;
+const SAME: f32 = 0.05;
+const MAY: f32 = 0.1;
+/// A place has the colour of the sky: nearly the same, or, where that has a colour, darker or lighter (a sky gets darker towards the edges of a photo).
+fn same(c: [f32; 3], sky: [f32; 3]) -> bool {
+    let most = |f: &dyn Fn(usize) -> f32| (0..3).map(f).fold(0.0, f32::max);
+    let (hi, lo) = (most(&|k| sky[k]), 1.0 - most(&|k| 1.0 - sky[k]));
+    let k = (0..3).map(|k| c[k] * sky[k]).sum::<f32>() / (0..3).map(|k| sky[k] * sky[k]).sum::<f32>().max(1e-4);
+    most(&|i| (c[i] - sky[i]).abs()) < SAME || hi - lo > 0.15 * hi && (0.78..1.2).contains(&k) && most(&|i| (c[i] - k * sky[i]).abs()) < 0.7 * SAME
+}
+/// The colour that some places have, spread to all others: what is near counts, and what is far where nothing is.
+fn spread(s: &Small, of: impl Fn(usize) -> bool) -> Vec<[f32; 3]> {
     let (w, h) = (s.w, s.h);
-    let usual = p.iter().zip(own).filter(|x| *x.0 > 0.5).fold((0.0, 1e-3), |a, x| (a.0 + x.1, a.1 + 1.0));
-    let usual = usual.0 / usual.1;
-    // (in the last turn what is of one colour is a piece)
-    for (least, step) in [(1.0, 1.0), (4.0, 1.0), (0.0, 0.022f32)] {
-        let far = depth(&p.iter().map(|v| *v > 0.5).collect::<Vec<_>>(), w, h);
-        let mut of = vec![0u16; w * h];
-        // left, top, right, bottom, size, of it a lake
-        let mut pieces: Vec<[usize; 6]> = vec![];
-        for i in 0..w * h {
-            if far[i] <= least || of[i] > 0 || pieces.len() > 4000 {
-                continue;
-            }
-            let k = pieces.len() as u16 + 1;
-            let mut b = [w, h, 0, 0, 0, 0];
-            let mut todo = vec![i];
-            of[i] = k;
-            while let Some(j) = todo.pop() {
-                let (x, y) = (j % w, j / w);
-                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y), b[4] + 1, b[5] + lake[j] as usize];
-                beside(j, w, h, |n| if far[n] > least && of[n] == 0 && (0..3).all(|q| (s.c[n][q] - s.c[j][q]).abs() < step) { of[n] = k; todo.push(n) })
-            }
-            pieces.push(b)
+    let own: Vec<[f32; 4]> = (0..w * h).map(|i| if of(i) { let c = s.c[i]; [c[0], c[1], c[2], 1.0] } else { [0.0; 4] }).collect();
+    let mut all = vec![[0f32; 4]; w * h];
+    for (part, k) in [(12, 1.0), (6, 0.1), (3, 0.01), (1, 0.001)] {
+        all.iter_mut().zip(even(&own, w, h, w.max(h) / part)).for_each(|(a, m)| (0..4).for_each(|q| a[q] += m[q] * k))
+    }
+    all.iter().map(|a| [0, 1, 2].map(|k| a[k] / a[3].max(1e-9))).collect()
+}
+/// Puts in what was not said to be sky and is it: places without anything before them that have its colour, with branches around them. They are taken or left as they hang together.
+/// Those that were left: no gaps are looked for there.
+fn pockets(s: &Small, said: &[f32], thin: &[f32], p: &mut [f32], ask: Ask) -> Vec<bool> {
+    let (w, h) = (s.w, s.h);
+    let sky = spread(s, |i| p[i] > 0.5 && thin[i] < THIN);
+    let twigs = boxed(&thin.iter().map(|v| (*v > THIN) as u8 as f32).collect::<Vec<_>>(), w, h, 3, 3);
+    // (a sky with clouds has more than one colour)
+    let open: Vec<[f32; 3]> = (0..w * h).filter(|i| p[*i] > 0.9 && thin[*i] < THIN).map(|i| s.c[i]).collect();
+    let one_of = |c: [f32; 3]| open.iter().filter(|o| (0..3).all(|k| (o[k] - c[k]).abs() < SAME * 0.6)).count() * 100 > open.len().max(1000);
+    let mut far: Vec<f32> = p.iter().map(|v| if *v > 0.9 { 0.0 } else { 1e6 }).collect();
+    near(&mut far, w, h, |_| 1.0);
+    let mut left = vec![false; w * h];
+    let mut all: Vec<Vec<usize>> = pieces(w, h, |i| p[i] < 0.9 && thin[i] < THIN).into_iter().filter(|v| v.len() >= 3).collect();
+    all.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    let mut looks = 0;
+    for v in &all {
+        let n = v.len() as f32;
+        let mean = |f: &dyn Fn(usize) -> f32| v.iter().map(|i| f(*i)).sum::<f32>() / n;
+        let (c, of) = ([0, 1, 2].map(|k| mean(&|i| s.c[i][k])), [0, 1, 2].map(|k| mean(&|i| sky[i][k])));
+        // (what is around it and is no sky: how much of that is fine, and how fine)
+        let (mut round, mut how, mut m) = (0.0, 0.0, 0.0);
+        for i in v {
+            beside(*i, w, h, |j| if thin[j] >= THIN { round += twigs[j]; how += thin[j]; m += 1.0 })
         }
-        let r = least as usize;
-        let (mut sure, mut step_to) = (vec![0f32; pieces.len()], vec![0f32; pieces.len()]);
-        of.iter().zip(way).filter(|x| *x.0 > 0).for_each(|(k, v)| step_to[*k as usize - 1] += v.min(1.0) / pieces[*k as usize - 1][4] as f32);
-        of.iter().zip(own).filter(|x| *x.0 > 0).for_each(|(k, v)| sure[*k as usize - 1] += v / pieces[*k as usize - 1][4] as f32);
-        let out: Vec<bool> = pieces
-            .iter()
-            .enumerate()
-            .map(|(k, b)| {
-                if b[4] < (if step < 1.0 { 100 } else { 20 }) || b[1] <= r {
-                    return false;
-                }
-                // (what the open sky goes over into)
-                if step_to[k] < 0.02 {
-                    return false;
-                }
-                if b[5] * 2 > b[4] {
-                    return true;
-                }
-                // hills in the haze: said to be none, and a step away from the sky
-                if sure[k] < 0.5 * usual && step_to[k] > 0.05 {
-                    return true;
-                }
-                let (mx, my) = (1.0 + least + (b[2] - b[0]) as f32 * 0.1, 1.0 + least + (b[3] - b[1]) as f32 * 0.1);
-                let a = [(b[0] as f32 - mx) / w as f32, (b[1] as f32 - my) / h as f32, (b[2] as f32 + 1.0 + mx) / w as f32, (b[3] as f32 + 1.0 + my) / h as f32].map(|v| v.clamp(0.0, 1.0));
-                let v = ask(a);
-                // (of a piece of plain sky by itself little is said; of a wall that it is built)
-                v[0] < 0.08 && (v[2] > 0.15 || sure[k] < 0.35)
-            })
-            .collect();
-        if !out.contains(&true) {
-            continue;
+        let away = v.iter().map(|i| far[*i]).fold(f32::MAX, f32::min);
+        let may = n < 0.05 * (w * h) as f32 && away < 0.15 * w.max(h) as f32 * (1.0 + (mean(&|i| said[i]) * 3.0).min(1.0)) && mean(&|i| said[i]) > MAY && m > 0.0 && round > AMONG * m && how > 3.0 * THIN * m && (same(c, of) || one_of(c));
+        let house = may && looks < LOOKS && v.len() >= LARGE && { looks += 1; house(s, v, ask) };
+        v.iter().for_each(|i| if may && !house { p[*i] = 1.0 } else if p[*i] < 0.5 { left[*i] = true })
+    }
+    left
+}
+/// How many pieces are looked at by themselves at most, and how large they have to be.
+const LOOKS: usize = 12;
+const LARGE: usize = 20;
+/// A piece, looked at by itself, is something built: a white house between trees.
+fn house(s: &Small, v: &[usize], ask: Ask) -> bool {
+    let (w, h) = (s.w, s.h);
+    let b = v.iter().fold([w, h, 0, 0], |b, i| [b[0].min(i % w), b[1].min(i / w), b[2].max(i % w + 1), b[3].max(i / w + 1)]);
+    let (mx, my) = (1.0 + 0.1 * (b[2] - b[0]) as f32, 1.0 + 0.1 * (b[3] - b[1]) as f32);
+    let part = [(b[0] as f32 - mx) / w as f32, (b[1] as f32 - my) / h as f32, (b[2] as f32 + mx) / w as f32, (b[3] as f32 + my) / h as f32].map(|v| v.clamp(0.0, 1.0));
+    let a = ask(part);
+    a[0] < 0.08 && BUILT.iter().any(|k| a[*k] > 0.15)
+}
+/// Takes out houses that are white as the sky: pieces that do not reach the upper edge, and are something built.
+fn houses(s: &Small, said: &mut [f32], p: &mut [f32], ask: Ask) {
+    let mut all: Vec<Vec<usize>> = pieces(s.w, s.h, |i| p[i] > 0.5).into_iter().filter(|v| v.len() >= LARGE && v.iter().all(|i| *i >= s.w)).collect();
+    all.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    for v in all.iter().take(LOOKS) {
+        if house(s, v, ask) {
+            out(s, v, said, p)
         }
-        // (what is small goes with what is beside it)
-        of.iter_mut().for_each(|k| if *k > 0 && step < 1.0 && pieces[*k as usize - 1][4] < 100 { *k = 0 });
-        // everything belongs to the piece that is nearest on a way within the sky
-        let mut todo: std::collections::VecDeque<usize> = (0..w * h).filter(|i| of[*i] > 0).collect();
-        while let Some(j) = todo.pop_front() {
-            let k = of[j];
-            beside(j, w, h, |n| if of[n] == 0 && p[n] > 0.1 { of[n] = k; todo.push_back(n) })
-        }
-        p.iter_mut().zip(&of).filter(|x| *x.1 > 0 && out[*x.1 as usize - 1]).for_each(|x| *x.0 = x.0.min(0.02))
     }
 }
-fn beside(i: usize, w: usize, h: usize, mut f: impl FnMut(usize)) {
+/// Takes out a piece: with its edges it is said to be none.
+fn out(s: &Small, v: &[usize], said: &mut [f32], p: &mut [f32]) {
+    for i in v {
+        (p[*i], said[*i]) = (0.0, 0.0);
+        beside(*i, s.w, s.h, |j| { said[j] = 0.0; beside(j, s.w, s.h, |k| said[k] = 0.0) })
+    }
+}
+/// So much alike (the correlation of both) are the sky and what is seen of it in water.
+const MIRRORED: f32 = 0.5;
+/// Takes out what lies below the sky, with something between them, and is the sky once more, upside down: a lake. (A sky that goes on below a bridge or a branch goes on as it
+/// was: it gets lighter downwards above it and below it.)
+fn mirrored(s: &Small, said: &mut [f32], p: &mut [f32]) {
+    let (w, h) = (s.w, s.h);
+    let all = pieces(w, h, |i| p[i] > 0.5);
+    let mut sky = vec![false; w * h];
+    all.iter().filter(|v| v.iter().any(|i| *i < w)).flatten().for_each(|i| sky[*i] = true);
+    for v in all.iter().filter(|v| v.len() >= 100 && v.iter().all(|i| *i >= w)) {
+        // of every column the row where it begins, and the last one above it that is sky
+        let mut top = vec![h; w];
+        v.iter().for_each(|i| top[i % w] = top[i % w].min(i / w));
+        let shore: Vec<Option<usize>> = (0..w).map(|x| if top[x] < h { (0..top[x]).rev().find(|y| sky[y * w + x]).map(|y| y + top[x]) } else { None }).collect();
+        // how light it is, and how warm: whichever is more alike
+        let light = |i: usize| { let c = s.c[i]; 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] };
+        let warm = |i: usize| s.c[i][0] - s.c[i][2];
+        let alike = |pairs: &[(usize, usize)], f: &dyn Fn(usize) -> f32| {
+            let n = pairs.len() as f32;
+            let m = pairs.iter().fold([0.0; 2], |a, q| [a[0] + f(q.0) / n, a[1] + f(q.1) / n]);
+            let v = pairs.iter().fold([0.0; 3], |a, q| { let d = [f(q.0) - m[0], f(q.1) - m[1]]; [a[0] + d[0] * d[0] / n, a[1] + d[1] * d[1] / n, a[2] + d[0] * d[1] / n] });
+            // (where nothing changes nothing is said)
+            v[2] / ((v[0] + 1e-4) * (v[1] + 1e-4)).sqrt()
+        };
+        // (the shore lies somewhere between both)
+        let most = (-6..=6i64).map(|by| {
+            let pairs: Vec<(usize, usize)> = v.iter().filter_map(|i| { let (x, y) = (i % w, i / w); let j = usize::try_from(shore[x]? as i64 + by - y as i64).ok()? * w + x; (j < *i && sky[j]).then_some((*i, j)) }).collect();
+            if pairs.len() < 60 || pairs.len() * 2 < v.len() { 0.0 } else { alike(&pairs, &light).max(alike(&pairs, &warm)) }
+        });
+        let most = most.fold(0.0, f32::max);
+            if most > MIRRORED {
+            out(s, v, said, p)
+        }
+    }
+}
+/// What has the colour of the sky near by differs by no more than this from it (code values).
+const LIKE: f32 = 0.07;
+/// Takes out small places by themselves that are far from the open sky, or not surely sky: lamps, panes, a white wall between twigs.
+fn alone(s: &Small, rough: &[f32], said: &mut [f32], p: &mut [f32]) {
+    let (w, h) = (s.w, s.h);
+    let pieces = pieces(w, h, |i| p[i] > 0.3);
+    const SMALL: usize = 150;
+    let mut far = vec![1e6f32; w * h];
+    pieces.iter().filter(|v| v.len() >= SMALL).flatten().for_each(|i| far[*i] = 0.0);
+    // (the colours of the open sky around, where nothing stands before it)
+    let thin = thin(s, rough, p);
+    let main = spread(s, |i| far[i] == 0.0 && (thin[i] < THIN || p[i] > 0.9 && thin[i] < 2.0 * THIN));
+    near(&mut far, w, h, |_| 1.0);
+    for v in pieces.iter().filter(|v| v.len() < SMALL) {
+        let mean = |f: &dyn Fn(usize) -> f32| v.iter().map(|i| f(*i)).sum::<f32>() / v.len() as f32;
+        let sure = mean(&|i| said[i]);
+        let away = v.iter().map(|i| far[*i]).fold(f32::MAX, f32::min);
+        // (of what is nearest to them in colour: twigs before the sky are darker)
+        let mut other: Vec<f32> = v.iter().map(|i| (0..3).map(|k| (s.c[*i][k] - main[*i][k]).abs()).fold(0.0, f32::max)).collect();
+        let k = other.len() / 4;
+        let other = *other.select_nth_unstable_by(k, f32::total_cmp).1;
+        if away > w.max(h) as f32 * 0.04 && sure < 0.9 || other > LIKE && sure < 0.9 || sure < 0.4 {
+            // (what has another colour is no gap between twigs either)
+            v.iter().for_each(|i| (p[*i], said[*i]) = (0.0, if other > LIKE { said[*i].min(0.01) } else { said[*i] }))
+        }
+    }
+}
+fn logit(v: f32) -> f32 {
+    (v.max(1e-6) / (1.0 - v).max(1e-6)).ln()
+}
+pub(super) fn beside(i: usize, w: usize, h: usize, mut f: impl FnMut(usize)) {
     let (x, y) = (i % w, i / w);
     if x > 0 { f(i - 1) }
     if x + 1 < w { f(i + 1) }
@@ -275,7 +286,7 @@ fn depth(v: &[bool], w: usize, h: usize) -> Vec<f32> {
     d
 }
 /// Every place gets the least of what is there and of what its neighbours have and a step to them costs.
-fn near(d: &mut [f32], w: usize, h: usize, cost: impl Fn(usize) -> f32) {
+pub(super) fn near(d: &mut [f32], w: usize, h: usize, cost: impl Fn(usize) -> f32) {
     const S: f32 = std::f32::consts::SQRT_2;
     for y in 0..h {
         for x in 0..w {
@@ -304,42 +315,8 @@ fn near(d: &mut [f32], w: usize, h: usize, cost: impl Fn(usize) -> f32) {
         }
     }
 }
-/// What is alike and near is the same.
-fn settled(s: &Small, e0: &[f32]) -> Vec<f32> {
-    let (w, h) = (s.w as i32, s.h as i32);
-    const STEPS: [i32; 5] = [-6, -3, 0, 3, 6];
-    let mut p: Vec<f32> = e0.iter().map(|e| odds(*e)).collect();
-    for turn in 0..10 {
-        // (first with what is far, then with what is near)
-        let k = if turn < 6 { 1.0 } else { 1.0 / 3.0 };
-        p = (0..w * h)
-            .into_par_iter()
-            .map(|i| {
-                let (x, y) = (i % w, i / w);
-                let c = s.c[i as usize];
-                let (mut t, mut n) = (0.0, 1e-4);
-                for b in STEPS {
-                    for a in STEPS {
-                        let (u, v) = (x + (a as f32 * k) as i32, y + (b as f32 * k) as i32);
-                        if (a, b) == (0, 0) || u < 0 || v < 0 || u >= w || v >= h {
-                            continue;
-                        }
-                        let j = (v * w + u) as usize;
-                        let d: f32 = (0..3).map(|k| (s.c[j][k] - c[k]).powi(2)).sum();
-                        let g = (-d / (2.0 * 0.035 * 0.035)).exp() * if a.abs() + b.abs() > 6 { 0.6 } else { 1.0 };
-                        t += g * (2.0 * p[j] - 1.0);
-                        n += g
-                    }
-                }
-                odds(e0[i as usize] + 3.0 * t / n * (n / 4.0).min(1.0))
-            })
-            .collect()
-    }
-    p
-}
-
 /// Mean over a square of (2 r + 1), of several things at once.
-fn even<const N: usize>(v: &[[f32; N]], w: usize, h: usize, r: usize) -> Vec<[f32; N]> {
+pub(super) fn even<const N: usize>(v: &[[f32; N]], w: usize, h: usize, r: usize) -> Vec<[f32; N]> {
     let along = |v: &[[f32; N]], w: usize, h: usize| -> Vec<[f32; N]> {
         // (turned over, so that the second way is along rows as well)
         let mut rows = vec![[0f32; N]; w * h];
@@ -360,15 +337,40 @@ fn even<const N: usize>(v: &[[f32; N]], w: usize, h: usize, r: usize) -> Vec<[f3
     along(&along(v, w, h), h, w)
 }
 /// Light that a code value stands for.
-fn light() -> [f32; 256] {
+pub(super) fn light() -> [f32; 256] {
     std::array::from_fn(|i| { let v = i as f32 / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } })
 }
-fn ramp(a: f32, b: f32, v: f32) -> f32 {
+pub(super) fn ramp(a: f32, b: f32, v: f32) -> f32 {
     let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 /// How far from its edge the sky is looked for between leaves, as a share of the longer side: 200 pixels of a photo of 24 million.
 const REACH: f32 = 200.0 / 6000.0;
+/// How far from the hue of the sky it may be, dimmed by leaves.
+const DIMMED: f32 = 0.12;
+/// A photo as light as a camera makes it, if it is darker: camera RAW that nobody has developed is by far, and a white sky in it is grey.
+pub fn lit(p: &Picture) -> Option<Picture> {
+    let mut many = [0usize; 256];
+    p.bgra.chunks_exact(4).for_each(|c| many[c[0].max(c[1]).max(c[2]) as usize] += 1);
+    let (mut n, mut top) = (0, 256);
+    while top > 1 && n * 20 < p.bgra.len() / 4 {
+        top -= 1;
+        n += many[top]
+    }
+    let lin = light();
+    let gain = (lin[LIGHT] / lin[top].max(1e-4)).min(8.0);
+    if gain < 1.2 {
+        return None;
+    }
+    let table: [u8; 256] = std::array::from_fn(|i| {
+        let v = lin[i] * gain;
+        let v = if v > 0.6 { 1.0 - 0.4 * (-(v - 0.6) / 0.4).exp() } else { v };
+        ((if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }) * 255.0).round() as u8
+    });
+    Some(Picture { w: p.w, h: p.h, bgra: p.bgra.iter().enumerate().map(|(i, v)| if i % 4 == 3 { *v } else { table[*v as usize] }).collect() })
+}
+/// So light (a code value) are the lightest twentieth of most photos that a camera made.
+const LIGHT: usize = 238;
 /// The sky of a photograph: how much of it shows at every place. Empty: there is none.
 pub fn mask(p: &Picture, ask: Ask) -> Mask {
     let none = Mask::empty(p.w, p.h);
@@ -376,23 +378,29 @@ pub fn mask(p: &Picture, ask: Ask) -> Mask {
         return none;
     }
     let s = small(p);
-    let (sure, part) = coarse(&s, ask);
-    if sure.iter().filter(|v| **v > 0.5).count() * 400 < sure.len() {
+    let rough = detail(p, &s);
+    let [said, mut sure] = coarse(p, &s, &rough, ask);
+    if sure.iter().filter(|v| **v > 0.5).count() * 400 <= sure.len() {
         return none;
     }
-    let mut m = fine(p, &s, &sure, &part, ask);
-    super::hills::out(p, &mut m);
+    let thin = thin(&s, &rough, &sure);
+    let left = pockets(&s, &said, &thin, &mut sure, ask);
+    let mut m = fine(p, &s, &said, &sure, &thin, &left);
+    let (kx, ky) = (s.w as f32 / p.w as f32, s.h as f32 / p.h as f32);
+    super::hills::out(p, &mut m, &|x, y| said[((y as f32 * ky) as usize).min(s.h - 1) * s.w + ((x as f32 * kx) as usize).min(s.w - 1)]);
+    super::haze::hills(p, &mut m, &|x, y| said[((y * s.h as f32) as usize).min(s.h - 1) * s.w + ((x * s.w as f32) as usize).min(s.w - 1)]);
+    super::haze::soften(p, &mut m);
     m
 }
-fn fine(p: &Picture, s: &Small, sure: &[f32], part: &[f32], ask: Ask) -> Mask {
+fn fine(p: &Picture, s: &Small, told: &[f32], sure: &[f32], thin: &[f32], left: &[bool]) -> Mask {
     let (w, h) = (p.w as usize, p.h as usize);
     let (sw, sh) = (s.w, s.h);
     let cell = w as f32 / sw as f32;
     let lin = light();
-    // ---- the colour of the sky, from where it is open, spread to where it is not
     let open = depth(&sure.iter().map(|v| *v > 0.6).collect::<Vec<_>>(), sw, sh);
+    // ---- the colour of the sky, from where it is open, spread to where it is not
     let of = |c: [f32; 3]| c.map(|v| lin[(v * 255.0) as usize & 255]);
-    let mut sky: Vec<[f32; 4]> = (0..sw * sh).map(|i| { let k = sure[i].powi(3) * if open[i] > 2.0 { 1.0 } else { 0.02 }; let c = of(s.c[i]); [c[0] * k, c[1] * k, c[2] * k, k] }).collect();
+    let mut sky: Vec<[f32; 4]> = (0..sw * sh).map(|i| { let k = sure[i].powi(3) * if open[i] > 2.0 { 1.0 } else { 0.02 } / (1.0 + (thin[i] / 0.015).powi(2)); let c = of(s.c[i]); [c[0] * k, c[1] * k, c[2] * k, k] }).collect();
     let mut all = vec![[0f32; 4]; sw * sh];
     for r in [2, 5, 11, 24, 60, 224] {
         let m = even(&sky, sw, sh, r);
@@ -400,18 +408,29 @@ fn fine(p: &Picture, s: &Small, sure: &[f32], part: &[f32], ask: Ask) -> Mask {
         all.iter_mut().zip(&m).for_each(|(a, m)| { let k = (0.02 - a[3]).max(0.0) / 0.02; (0..4).for_each(|q| a[q] += m[q] * k) })
     }
     sky.iter_mut().zip(&all).for_each(|(o, a)| *o = if a[3] > 1e-9 { [a[0] / a[3], a[1] / a[3], a[2] / a[3], 1.0] } else { [0.0; 4] });
-    // beside a cloud there are two: the deepest blue of the open sky near by as well
-    let mut blue: Vec<[f32; 3]> = (0..sw * sh).map(|i| if open[i] > 1.5 { of(s.c[i]) } else { [f32::MAX; 3] }).collect();
-    for turn in 0..40 {
-        let was = blue.clone();
-        for i in 0..sw * sh {
-            // (far away only where there is none nearer)
-            if turn < 14 || was[i][0] == f32::MAX {
-                beside(i, sw, sh, |j| if was[j][0] < blue[i][0] { blue[i] = was[j] })
+    // beside a cloud there are two: the deepest blue of the open sky near by as well; and between leaves it is darker, with its own hue
+    let deepest = |of: &dyn Fn(usize) -> Option<[f32; 3]>| -> Vec<[f32; 3]> {
+        let mut blue: Vec<[f32; 3]> = (0..sw * sh).map(|i| of(i).unwrap_or([f32::MAX; 3])).collect();
+        for turn in 0..40 {
+            let was = blue.clone();
+            for i in 0..sw * sh {
+                // (far away only where there is none nearer)
+                if turn < 14 || was[i][0] == f32::MAX {
+                    beside(i, sw, sh, |j| if was[j][0] < blue[i][0] { blue[i] = was[j] })
+                }
             }
         }
-    }
-    blue.iter_mut().zip(&sky).for_each(|(b, s)| if b[0] == f32::MAX { *b = [s[0], s[1], s[2]] });
+        blue.iter_mut().zip(&sky).for_each(|(b, s)| if b[0] == f32::MAX { *b = [s[0], s[1], s[2]] });
+        blue
+    };
+    let dimmed = |i: usize| -> bool {
+        let (c, s) = (of(s.c[i]), sky[i]);
+        let k = (0..3).map(|q| c[q] * s[q]).sum::<f32>() / (0..3).map(|q| s[q] * s[q]).sum::<f32>().max(1e-6);
+        k > 0.35 && (0..3).all(|q| (c[q] - k * s[q]).abs() < DIMMED * k * s[0].max(s[1]).max(s[2]))
+    };
+    let pure = |i: usize| open[i] > 1.5 && thin[i] < 0.02;
+    let blue = deepest(&|i| pure(i).then(|| of(s.c[i])));
+    let dim = deepest(&|i| (pure(i) || open[i] > 1.5 && dimmed(i)).then(|| of(s.c[i])));
     let at = |v: &dyn Fn(usize) -> f32, x: usize, y: usize| -> f32 {
         let (u, q) = (((x as f32 + 0.5) / cell - 0.5).clamp(0.0, sw as f32 - 1.0), ((y as f32 + 0.5) * sh as f32 / h as f32 - 0.5).clamp(0.0, sh as f32 - 1.0));
         let (i, j) = (u as usize, q as usize);
@@ -431,17 +450,25 @@ fn fine(p: &Picture, s: &Small, sure: &[f32], part: &[f32], ask: Ask) -> Mask {
         (0..n).into_par_iter().map(|i| ramp(0.12, 0.88, k[i][0] * y(i) + k[i][1])).collect::<Vec<f32>>()
     };
     let px = |i: usize| { let q = i * 4; [lin[p.bgra[q + 2] as usize], lin[p.bgra[q + 1] as usize], lin[p.bgra[q] as usize]] };
-    let both: Vec<[f32; 6]> = sky.iter().zip(&blue).map(|(a, b)| [a[0], a[1], a[2], b[0], b[1], b[2]]).collect();
+    let two = |b: &[[f32; 3]]| -> Vec<[f32; 6]> { sky.iter().zip(b).map(|(a, b)| [a[0], a[1], a[2], b[0], b[1], b[2]]).collect() };
+    let (both, between) = (two(&blue), two(&dim));
     let place = |x: usize, n: usize, m: usize| -> (usize, usize, f32) { let u = ((x as f32 + 0.5) * m as f32 / n as f32 - 0.5).clamp(0.0, m as f32 - 1.0); (u as usize, (u as usize + 1).min(m - 1), u.fract()) };
     let across: Vec<(usize, usize, f32)> = (0..w).map(|x| place(x, w, sw)).collect();
     let down: Vec<(usize, usize, f32)> = (0..h).map(|y| place(y, h, sh)).collect();
-    let skies = |x: usize, y: usize| -> [[f32; 3]; 2] {
+    let of_two = |v: &[[f32; 6]], x: usize, y: usize| -> [[f32; 3]; 2] {
         let ((i, i1, fx), (j, j1, fy)) = (across[x], down[y]);
-        let (a, b, c, d) = (&both[j * sw + i], &both[j * sw + i1], &both[j1 * sw + i], &both[j1 * sw + i1]);
+        let (a, b, c, d) = (&v[j * sw + i], &v[j * sw + i1], &v[j1 * sw + i], &v[j1 * sw + i1]);
         let m: [f32; 6] = std::array::from_fn(|k| (a[k] * (1.0 - fx) + b[k] * fx) * (1.0 - fy) + (c[k] * (1.0 - fx) + d[k] * fx) * fy);
         [[m[0], m[1], m[2]], [m[3], m[4], m[5]]]
     };
+    let skies = |x: usize, y: usize| of_two(&both, x, y);
     let of_light = |c: &[f32; 3], s: &[f32; 3]| (0..3).map(|k| (c[k] + 0.004) / (s[k] + 0.004)).fold(f32::MAX, f32::min);
+    // (with what is beside it)
+    let twigs: Vec<f32> = (0..sw * sh).map(|i| { let (x, y) = (i % sw, i / sw); let mut m = 0f32; for b in y.saturating_sub(1)..=(y + 1).min(sh - 1) { for a in x.saturating_sub(1)..=(x + 1).min(sw - 1) { m = m.max(thin[b * sw + a]) } } m }).collect();
+    // (where they are nearly everywhere: a wood, a crown)
+    let wood = boxed(&thin.iter().map(|v| (*v > THIN) as u8 as f32).collect::<Vec<_>>(), sw, sh, 3, 3);
+    let wood: Vec<f32> = (0..sw * sh).map(|i| if left[i] { 0.0 } else { 1.0 } * ramp(0.3, 0.6, wood[i]) * ramp(-5.6, -3.6, logit(told[i]))).collect();
+    let twigs = each(&|_, x, y| ramp(0.01, 0.03, at(&|i| twigs[i], x, y)));
     // ---- what stands before it here, and how much of the sky shows
     let mut show = soft.clone();
     let mut sure_of = vec![1f32; n];
@@ -466,6 +493,7 @@ fn fine(p: &Picture, s: &Small, sure: &[f32], part: &[f32], ask: Ask) -> Mask {
             .map(|i| {
                 let (x, y) = (i % w, i / w);
                 let c = px(i);
+                let twig = twigs[i];
                 let one = |s: [f32; 3]| {
                     // (where nothing stands before it: a tenth of its light)
                     let g = 3e-3;
@@ -478,11 +506,18 @@ fn fine(p: &Picture, s: &Small, sure: &[f32], part: &[f32], ask: Ask) -> Mask {
                     let k = ramp(0.3, 0.6, dd.sqrt() / (bright + 0.02));
                     // no more of the sky shows than there is of its light
                     let a = ((a.min(of_light(&c, &s) * 1.12) - 0.08) / 0.84).clamp(0.0, 1.0);
+                    // (where the sky is bluer than what is before it, and that is light, the share of blue says it as well: bark in the sun is as light as a grey sky)
+                    let sum = |v: &[f32; 3]| v[0] + v[1] + v[2] + 1e-5;
+                    let (st, ft, ct) = (sum(&s), sum(&f), sum(&c));
+                    let (sb, fb, cb) = (s[2] / st, f[2] / ft, c[2] / ct);
+                    let (x, y) = (ft * (cb - fb).max(0.0), st * (sb - cb).max(0.0));
+                    let by_blue = twig * ramp(0.18, 0.36, ft / st) * ramp(0.03, 0.08, sb - fb) * ramp(0.03, 0.1, ct) * (1.0 - ramp(0.9, 1.1, ct / st));
+                    let a = a + (a.min(1.15 * x / (x + y + 1e-9)) - a) * by_blue;
                     // a leaf in the sun has less blue than any mixture of both
                     let off = f[2] + a * d[2] - c[2];
                     (a * (1.0 - ramp(0.1, 0.25, off / dd.sqrt().max(1e-4))), k, s.iter().sum::<f32>())
                 };
-                let [a, b] = skies(x, y).map(one);
+                let [a, b] = of_two(&between, x, y).map(one);
                 if b.0 * b.1 > a.0 * a.1 { b } else { a }
             })
             .collect();
@@ -495,27 +530,26 @@ fn fine(p: &Picture, s: &Small, sure: &[f32], part: &[f32], ask: Ask) -> Mask {
     for _ in 0..2 {
         near(&mut far, w, h, |i| if show[i] > 0.6 { 0.25 } else { 1.0 })
     }
-    let most = REACH * w.max(h) as f32;
-    // ---- what is as large as a wall and was not taken for sky as a whole: what is said of what is around it?
+    // (further where it was nearly said to be sky)
+    let most: Vec<f32> = told.iter().map(|v| REACH * w.max(h) as f32 * (1.0 + 3.0 * ramp(-4.0, -1.5, logit(*v)) + 8.0 * ramp(-2.5, -0.5, logit(*v)))).collect();
+    let most = each(&|_, x, y| at(&|i| most[i], x, y));
+    // ---- what is as large as a wall, was not said to be sky and has another colour is no gap between leaves: with all of it up to its edges
     let mut wall = {
-        let v: Vec<[f32; 1]> = (0..n).into_par_iter().map(|i| [if soft[i] < 0.5 && far[i] < most && as_sky(i, px(i)) > 0.6 { 1.0 } else { 0.0 }]).collect();
-        even(&v, w, h, r * 2 / 3).iter().map(|v| if v[0] > 0.93 { 0.0 } else { 1e6 }).collect::<Vec<f32>>()
+        let v: Vec<[f32; 2]> = (0..n)
+            .into_par_iter()
+            .map(|i| {
+                if soft[i] >= 0.5 || far[i] >= most[i] {
+                    return [0.0; 2];
+                }
+                let c = px(i);
+                let code = |c: [f32; 3]| c.map(|v| v.powf(1.0 / 2.2));
+                let same = skies(i % w, i / w).iter().any(|s| same(code(c), code(*s)));
+                [(as_sky(i, c) > 0.6) as u8 as f32, same as u8 as f32]
+            })
+            .collect();
+        let v = even(&v, w, h, r * 2 / 3);
+        (0..n).into_par_iter().map(|i| { if v[i][0] < 0.93 { return 1e6 } let told = at(&|k| told[k], i % w, i / w); if told > 0.35 || v[i][1] > 0.6 && told > 0.02 && at(&|k| left[k] as u8 as f32, i % w, i / w) < 0.5 { 1e6 } else { 0.0 } }).collect::<Vec<f32>>()
     };
-    let (side, step) = (w.max(h) as f32 * 0.13, (w.max(h) as f32 * 0.05) as usize);
-    let mut said: std::collections::HashMap<(usize, usize), bool> = Default::default();
-    for i in 0..n {
-        if wall[i] == 0.0 {
-            let k = (i % w / step, i / w / step);
-            let sky = *said.entry(k).or_insert_with(|| {
-                let (x, y) = ((k.0 as f32 + 0.5) * step as f32, (k.1 as f32 + 0.5) * step as f32);
-                let (x, y) = ((x - side * 0.5).clamp(0.0, w as f32 - side), (y - side * 0.5).clamp(0.0, h as f32 - side));
-                let v = ask([x / w as f32, y / h as f32, (x + side) / w as f32, (y + side) / h as f32]);
-                v[0] > 0.12 || v[2] < 0.2
-            });
-            if sky { wall[i] = 1e6 }
-        }
-    }
-    // (with all of it up to its edges)
     near(&mut wall, w, h, |i| if as_sky(i, px(i)) > 0.35 { 1.0 } else { 1e3 });
     // the darkest colour that the open sky has near by
     let least: Vec<[f32; 3]> = (0..sw * sh)
@@ -524,7 +558,7 @@ fn fine(p: &Picture, s: &Small, sure: &[f32], part: &[f32], ask: Ask) -> Mask {
             let mut m = [sky[i][0], sky[i][1], sky[i][2]];
             for b in y.saturating_sub(2)..=(y + 2).min(sh - 1) {
                 for a in x.saturating_sub(2)..=(x + 2).min(sw - 1) {
-                    if open[b * sw + a] > 2.0 { let c = of(s.c[b * sw + a]); (0..3).for_each(|k| m[k] = m[k].min(c[k])) }
+                    if open[b * sw + a] > 2.0 && (thin[b * sw + a] < 0.02 || dimmed(b * sw + a)) { let c = of(s.c[b * sw + a]); (0..3).for_each(|k| m[k] = m[k].min(c[k])) }
                 }
             }
             m
@@ -546,9 +580,14 @@ fn fine(p: &Picture, s: &Small, sure: &[f32], part: &[f32], ask: Ask) -> Mask {
             // open sky, with clouds lighter and darker than what is beside them; twigs and wires are darker by far, and leaves have another colour
             let c = px(i);
             let like = (0..3).map(|k| (c[k] + 0.004) / (at(&|i| least[i][k], x, y) + 0.004)).fold(f32::MAX, f32::min);
-            let m = m + (1.0 - m) * ramp(2.0, 4.0, deep[i]) * ramp(0.2, 0.45, like);
-            let may = (1.0 - ramp(most * 0.75, most, far[i])) * ramp(0.02, 0.07, at(&|i| part[i], x, y)) * if wall[i] < r as f32 * 2.5 { 0.0 } else { ramp(0.5, 0.7, full[i]) };
-            let m = m * may.max(ramp(0.3, 0.6, soft[i]));
+            let m = m + (1.0 - m) * ramp(2.0, 4.0, deep[i]) * ramp(0.2 + 0.25 * twigs[i], 0.45 + 0.25 * twigs[i], like);
+            let may = (1.0 - ramp(most[i] * 0.75, most[i], far[i])) * ramp(0.5, 0.7, full[i]) * at(&|i| wood[i], x, y) * if wall[i] < r as f32 * 2.5 { 0.0 } else { 1.0 };
+            // (what is lighter than the sky, in a gap, is something white)
+            let [a, b] = skies(x, y);
+            let of = [0, 1, 2].map(|k| (c[k] + 0.01) / (a[k].max(b[k]) + 0.01));
+            // (one that is as blue is the sky, sharpened; one that is not has another colour)
+            let white = if of[2] > 0.9 { (c.iter().sum::<f32>() + 0.03) / (a.iter().sum::<f32>().max(b.iter().sum::<f32>()) + 0.03) } else { of.iter().fold(0.0, |a: f32, b| a.max(*b)) };
+            let m = m * (may * ramp(1.6, 1.25, white)).max(ramp(0.3, 0.6, soft[i]));
             // the share of the sky in the light of a place, not of its area: a dark leaf takes little of it away
             let (c, s) = (c.iter().sum::<f32>(), light_of[i]);
             ((m * s / c.max(m * s).max(1e-4)).max(m), c / s.max(1e-4))
@@ -569,6 +608,7 @@ fn fine(p: &Picture, s: &Small, sure: &[f32], part: &[f32], ask: Ask) -> Mask {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sky::scene::{Said, WORDS};
     const W: u32 = 1200;
     const H: u32 = 800;
     /// A tree before the sky, with gaps: their middles and how wide they are (pixels).
@@ -585,9 +625,20 @@ mod tests {
         let n = ((x * 0.71).sin() * (y * 0.63).cos() + (x * 0.23 + y * 0.31).sin() * 0.6) * 0.05;
         [0.12 + n, 0.17 + n, 0.07 + n * 0.5]
     }
-    /// What the system says of a photo whose upper half is open sky.
-    fn says(a: [f32; 4]) -> [f32; 4] {
-        [if a[1] < 0.5 { 0.9 } else { 0.001 }, 0.0, 0.0, 0.0]
+    /// What the system says where there is so surely sky, water, something built, plants.
+    fn said([sky, water, built, plants]: [f32; 4]) -> Said {
+        WORDS.map(|w| match w[0] {
+            "sky" | "blue_sky" => sky,
+            "water" | "lake" => water,
+            "structure" | "building" => built,
+            "plant" | "foliage" | "land" => plants,
+            "outdoor" => sky.max(plants),
+            _ => 0.0,
+        })
+    }
+    /// What it says of a photo whose upper half is open sky.
+    fn says(a: [f32; 4]) -> Said {
+        said(if a[1] < 0.5 { [0.9, 0.0, 0.0, if a[3] > 0.6 { 0.6 } else { 0.1 }] } else { [0.001, 0.0, 0.0, 0.8] })
     }
     fn at(m: &Mask, x: f32, y: f32) -> u8 {
         m.v[(y as u32 * m.w + x as u32) as usize]
@@ -620,11 +671,11 @@ mod tests {
     #[test]
     fn a_studio_and_a_white_wall_are_no_sky() {
         let p = drawn(|x, y| if (x - 600.0).hypot(y - 500.0) < 200.0 { [0.5, 0.3, 0.2] } else { sky(y * 0.5) });
-        assert_eq!(mask(&p, &|_| [0.01, 0.0, 0.0, 0.0]).area(), 0.0, "a blue wall");
+        assert_eq!(mask(&p, &|_| said([0.01, 0.0, 0.0, 0.0])).area(), 0.0, "a blue wall");
         // a white house below the trees
         let wall = |x: f32, y: f32| (400.0..700.0).contains(&x) && (470.0..640.0).contains(&y);
         let p = drawn(|x, y| if y < 400.0 { sky(y) } else if wall(x, y) { sky(390.0) } else { leaves(x, y) });
-        let m = mask(&p, &|a| { let mid = [(a[0] + a[2]) * 0.5 * W as f32, (a[1] + a[3]) * 0.5 * H as f32]; if a[3] - a[1] < 0.4 && wall(mid[0], mid[1]) { [0.01, 0.0, 0.8, 0.0] } else { says(a) } });
+        let m = mask(&p, &|a| { let mid = [(a[0] + a[2]) * 0.5 * W as f32, (a[1] + a[3]) * 0.5 * H as f32]; if a[3] - a[1] < 0.4 && wall(mid[0], mid[1]) { said([0.01, 0.0, 0.8, 0.0]) } else { says(a) } });
         let most = (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).filter(|(x, y)| wall(*x as f32, *y as f32)).map(|(x, y)| at(&m, x as f32, y as f32)).max();
         assert!(most < Some(40), "{most:?}");
         assert!(at(&m, 550.0, 200.0) > 250)
@@ -634,16 +685,26 @@ mod tests {
     fn a_white_sky_is_one_outside() {
         let person = |x: f32, y: f32| (450.0..700.0).contains(&x) && y > 250.0;
         let p = drawn(|x, y| if person(x, y) { [0.05, 0.22, 0.45] } else if y < 520.0 { let v = 0.965 - 0.02 * y / 520.0; [v, v + 0.004, v + 0.006] } else { leaves(x, y) });
-        let m = mask(&p, &|_| [0.01, 0.0, 0.8, 0.6]);
+        let m = mask(&p, &|_| said([0.01, 0.0, 0.8, 0.6]));
         assert!(at(&m, 200.0, 100.0) > 240 && at(&m, 1000.0, 300.0) > 240, "{} {}", at(&m, 200.0, 100.0), at(&m, 1000.0, 300.0));
         assert!(at(&m, 575.0, 500.0) < 20 && at(&m, 200.0, 700.0) < 20);
-        assert_eq!(mask(&p, &|_| [0.001, 0.0, 0.8, 0.003]).area(), 0.0, "a studio");
+        assert_eq!(mask(&p, &|_| said([0.001, 0.0, 0.8, 0.003])).area(), 0.0, "a studio");
+    }
+    /// Camera RAW as it is is dark: its white sky is as light as one that a camera developed. What is as light is left alone.
+    #[test]
+    fn a_dark_photo_is_seen_as_light_as_a_camera_makes_it() {
+        let of = |k: f32| drawn(move |_, y| if y < 300.0 { [0.96 * k, 0.965 * k, 0.97 * k] } else { [0.3 * k, 0.35 * k, 0.2 * k] });
+        let l = lit(&of(0.5)).unwrap();
+        assert!((0..3).all(|k| l.bgra[k] > 215), "the sky: {:?}", &l.bgra[..4]);
+        let low = l.bgra.len() - 4;
+        assert!(l.bgra[low + 1] > 60 && l.bgra[low + 1] < 130, "what is below it: {:?}", &l.bgra[low..]);
+        assert!(lit(&of(1.0)).is_none())
     }
     /// A lake below the trees on its shore has the colours of the sky, and is none.
     #[test]
     fn a_lake_is_no_sky() {
         let p = drawn(|x, y| if y < 300.0 { sky(y) } else if y < 360.0 || y > 620.0 { leaves(x, y) } else { sky(660.0 - y) });
-        let m = mask(&p, &|a| { let below = (a[1] + a[3]) * 0.5 > 0.42; [if a[1] < 0.37 || below { 0.8 } else { 0.3 }, if below || a[3] - a[1] > 0.9 { 0.75 } else { 0.05 }, 0.0, 0.0] });
+        let m = mask(&p, &|a| { let below = (a[1] + a[3]) * 0.5 > 0.42; said([if a[1] < 0.37 || below { 0.8 } else { 0.3 }, if below || a[3] - a[1] > 0.9 { 0.75 } else { 0.05 }, 0.0, 0.3]) });
         assert!(at(&m, 600.0, 150.0) > 250);
         assert!(at(&m, 600.0, 500.0) < 30, "{}", at(&m, 600.0, 500.0))
     }
@@ -657,7 +718,7 @@ mod tests {
         });
         let m = mask(&p, &|a| {
             let (x, y) = ((a[0] + a[2]) * 0.5 * W as f32, (a[1] + a[3]) * 0.5 * H as f32);
-            [if a[3] - a[1] > 0.9 { 0.9 } else if y < 375.0 { 0.95 - 0.55 * cloud(x, y) } else if y < 560.0 { 0.01 } else { 0.4 }, 0.0, 0.0, 0.0]
+            said([if a[3] - a[1] > 0.9 { 0.9 } else if y < 375.0 { 0.95 - 0.55 * cloud(x, y) } else if y < 560.0 { 0.01 } else { 0.4 }, 0.0, 0.0, if y < 375.0 { 0.1 } else { 0.8 }])
         });
         assert!(at(&m, 600.0, 190.0) > 230 && at(&m, 100.0, 100.0) > 250, "the cloud: {}, the sky beside it: {}", at(&m, 600.0, 190.0), at(&m, 100.0, 100.0));
         assert!(at(&m, 600.0, 700.0) < 30, "the meadow: {}", at(&m, 600.0, 700.0));

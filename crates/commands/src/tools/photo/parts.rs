@@ -31,6 +31,14 @@ pub(super) const WHAT: &[&str] = &["sky", "subject", "background", "people", "pe
 pub fn is_mask(n: &Node) -> bool {
     n.kind == NodeType::Corrector && (!n.windows.is_empty() || ranged(n)) && !point::is_point(n)
 }
+/// It is the second range of a mask, which has one of the other kind already: the mask is where both are.
+pub fn is_second(n: &Node) -> bool {
+    n.label == ed::SECOND_RANGE && ranged(n)
+}
+/// The second range of a mask.
+pub fn second<'a>(g: &'a Grade, mask: &Node) -> Option<&'a Node> {
+    g.node(mask.key_in).filter(|n| mask.key_in != 0 && is_second(n))
+}
 /// It works on a range of colours or light.
 pub fn ranged(n: &Node) -> bool {
     n.params.b(schemas::node(), schemas::np::QUAL_ON, Time::ZERO)
@@ -178,28 +186,82 @@ fn stroke(a: &Args, p: Vec<[f64; 2]>, m: &MediaItem, kept: &str) -> Result<std::
     ensure!(p.len() <= MaskStroke::POINTS, "points: at most {} of one stroke", MaskStroke::POINTS);
     let r = a.f64("radius").unwrap_or(0.03);
     ensure!((0.0005..=1.0).contains(&r), "radius: 0.0005 to 1 heights of the photo");
-    Ok(std::sync::Arc::new(MaskStroke { erase: a.bool("erase").unwrap_or(false), radius: r as f32, soft: a.f64("soft").unwrap_or(0.5) as f32, frame: 0, first: 0, last: i64::from(i32::MAX), media: m.id, press: super::super::comp::pressure(a, p.len())?, points: p.iter().map(|p| p.map(|v| v as f32)).collect(), kept: kept.into() }))
+    Ok(std::sync::Arc::new(MaskStroke { erase: a.bool("erase").unwrap_or(false), radius: r as f32, soft: a.f64("soft").unwrap_or(0.5) as f32, frame: 0, first: 0, last: i64::from(i32::MAX), media: m.id, press: super::super::comp::pressure(a, p.len())?, points: p.iter().map(|p| p.map(|v| v as f32)).collect(), kept: kept.into(), flow: vision::flow(a)? }))
 }
-/// Colours or light that a mask is of: parameters of its node.
-fn range(app: &App, p0: &Project, a: &Args, what: &str, x: &Place, node: Option<Id>) -> Result<serde_json::Map<String, Value>> {
+/// Colours or light that a mask is of: parameters of its node, and the colours that were picked.
+#[derive(Clone, Debug, Default)]
+struct Range {
+    values: serde_json::Map<String, Value>,
+    picks: Option<Vec<KeyStroke>>,
+}
+/// What of the parameters of a key by volume the widest range of colours and the softest one are.
+pub const WIDEST: f32 = 0.2;
+/// A colour in more light and in less, the one that was picked first: a thing has its colour in the sun and in the shade.
+fn shades(k: &crate::key_pick::KeyColor) -> Vec<[f32; 3]> {
+    // (by half stops, up to one and a half)
+    let lit = |i: i32| k.rgb.map(|v| ((v * (i as f32 / 2.0 / 2.2).exp2()) * 1e4).round() / 1e4);
+    let there = |c: &[f32; 3]| { let m = c.iter().copied().fold(0.0, f32::max); (0.02..=1.0).contains(&m) };
+    std::iter::once(lit(0)).chain((1..=3).flat_map(|i| [lit(i), lit(-i)]).filter(there)).collect()
+}
+/// The colours that were picked for a range, each as a person sees it.
+pub fn picks(n: &Node) -> Vec<[f32; 3]> {
+    n.strokes.iter().filter_map(|s| s.colors.first().copied()).collect()
+}
+/// The range of colour is one that is picked: colours, how much is like them, and how soft that ends.
+pub fn is_picked(n: &Node) -> bool {
+    ranged(n) && n.params.value(schemas::node(), "qual_mode", Time::ZERO)[0] as i32 == 3
+}
+fn range(app: &App, p0: &Project, a: &Args, what: &str, x: &Place, has: Option<&Node>) -> Result<Range> {
     let mut v = serde_json::Map::new();
+    let was = has.filter(|n| ranged(n) && range_kind(n) == what);
     v.insert("qual_on".into(), json!(true));
-    v.insert("qual_invert".into(), json!((a.str("join") == Some("subtract")) != a.bool("invert").unwrap_or(false)));
-    if what == "light" {
-        let r: Vec<f64> = a.list("tones").iter().filter_map(Value::as_f64).collect();
-        let r = if a.get("tones").is_none() { vec![0.5, 1.0] } else { r };
-        ensure!(r.len() == 2 && r[0] < r[1] && r.iter().all(|x| (0.0..=1.0).contains(x)), "tones: [darkest, brightest] that it is of, 0 black to 1 white");
-        let s = a.f64("soft").unwrap_or(0.2) * 0.5;
-        v.insert("qual_mode".into(), json!(2));
-        v.insert("qual_lum".into(), json!([r[0], r[1], s, s]));
-        return Ok(v);
+    // (a range that is there stays on its side of the mask)
+    if was.is_none() || a.get("join").is_some_and(|j| j != "add") || a.get("invert").is_some() {
+        v.insert("qual_invert".into(), json!((a.str("join") == Some("subtract")) != a.bool("invert").unwrap_or(false)));
     }
+    let soft = a.f64("soft");
+    ensure!(soft.is_none_or(|s| (0.0..=1.0).contains(&s)), "soft: 0 to 1");
+    if what == "light" {
+        let now = was.map(|n| n.params.value(schemas::node(), "qual_lum", Time::ZERO).map(|v| v as f64));
+        let r: Vec<f64> = match (a.get("tones"), now) {
+            (Some(_), _) => a.list("tones").iter().filter_map(Value::as_f64).collect(),
+            (None, Some(n)) => n[..2].to_vec(),
+            _ => vec![0.5, 1.0],
+        };
+        ensure!(matches!(r.len(), 2 | 4) && r[0] < r[1] && r.iter().all(|x| (0.0..=1.0).contains(x)), "tones: [darkest, brightest] that it is of, 0 black to 1 white, and if wanted how far it fades out below and above them");
+        let [lo, hi] = match (&r[..], soft, now) {
+            ([_, _, lo, hi], ..) => [*lo, *hi],
+            (_, None, Some(n)) => [n[2], n[3]],
+            (_, s, _) => [s.unwrap_or(0.2) * 0.5; 2],
+        };
+        v.insert("qual_mode".into(), json!(2));
+        v.insert("qual_lum".into(), json!([r[0], r[1], lo, hi]));
+        return Ok(Range { values: v, picks: None });
+    }
+    let width = a.f64("width");
+    ensure!(width.is_none_or(|w| (0.0..=200.0).contains(&w)), "width: how much is like the colours that were picked, 0 to 100");
+    let picked = was.filter(|n| is_picked(n));
+    let share = |k: &str, v: f64| (k.to_string(), json!(((v * WIDEST as f64) * 1e5).round() / 1e5));
+    v.extend(width.map(|w| share("qual_size", w / 100.0)));
+    v.extend(soft.map(|s| share("qual_soft", s)));
     let at = places(a)?;
+    // one of its colours goes
+    if let Some(i) = a.i64("pick").filter(|_| a.bool("remove_it") == Some(true)) {
+        let mut list = picked.map(|n| n.strokes.clone()).unwrap_or_default();
+        ensure!(i >= 1 && (i as usize) <= list.len(), "pick: the range has {} colours, counted from 1", list.len());
+        ensure!(list.len() > 1, "pick: it is the only colour of the range; without one there is none");
+        list.remove(i as usize - 1);
+        return Ok(Range { values: v, picks: Some(list) });
+    }
+    if at.is_empty() && (width.is_some() || soft.is_some()) && was.is_some() {
+        ensure!(picked.is_some(), "width, soft: this range is one of hue, saturation and luma (values qual_hue, qual_sat, qual_lum); points pick its colour anew");
+        return Ok(Range { values: v, picks: None });
+    }
     ensure!(!at.is_empty(), "points: where the colour is seen in the photo, [x, y] in shares of it (several: all of these colours)");
     // what reaches the node: of a new one what comes out of the last
     let mut p = p0.clone();
-    let node = match node {
-        Some(n) => n,
+    let node = match has {
+        Some(n) => n.id,
         None => new_node(&mut p, x, "")?,
     };
     let p = std::sync::Arc::new(p);
@@ -211,15 +273,28 @@ fn range(app: &App, p0: &Project, a: &Args, what: &str, x: &Place, node: Option<
     let src = crate::key_pick::source(&app.engine, &p, &s, x.owner, node, moment(&s, c))?;
     let frame = geom::inverse(&to_photo(&s, c, m));
     let colours: Vec<crate::key_pick::KeyColor> = at.iter().map(|q| { let f = geom::apply(&frame, *q); src.key(src.mean(f[0].clamp(0.0, 1.0) as f32, f[1].clamp(0.0, 1.0) as f32, 2)) }).collect();
-    let mut k = crate::key_pick::Ranges::of(|_| [0.0; 4]).picked(crate::key_pick::Pick::Replace, &colours);
-    // a colour is one in the light and in the shade, and a little to both sides
-    let wide = a.f64("soft").unwrap_or(0.5) as f32;
-    (k.lum, k.sat) = ([(k.lum[0] - 0.3).max(0.0), (k.lum[1] + 0.3).min(1.0), 0.15, 0.15], [(k.sat[0] - 0.4 * wide).max(0.0), (k.sat[1] + 0.4 * wide).min(1.0), 0.1, 0.1]);
-    k.hue[1] = (k.hue[1] + 0.06 * wide).min(1.0);
-    k.hue[2] = 0.02 + 0.06 * wide;
-    v.insert("qual_mode".into(), json!(0));
-    v.extend(k.json());
-    Ok(v)
+    // (of a small pull the colours that are farthest from each other)
+    let seen = crate::key_pick::stroke(&colours);
+    let of = |c: &[f32; 3]| colours.iter().min_by(|a, b| far(&a.rgb, c).total_cmp(&far(&b.rgb, c)));
+    let one = KeyStroke { sub: false, colors: seen.iter().take(2).filter_map(of).flat_map(shades).collect() };
+    let mut list = picked.filter(|_| a.str("join") == Some("add")).map(|n| n.strokes.clone()).unwrap_or_default();
+    ensure!(list.len() < PICKS, "a range has at most {PICKS} colours; take one out (pick, remove_it) before another one comes");
+    list.push(one);
+    v.insert("qual_mode".into(), json!(3));
+    // (in the space in which colours that look alike lie beside each other)
+    v.insert("qual_space".into(), json!(2));
+    if picked.is_none() {
+        for (k, d) in [("qual_size", 0.3), ("qual_soft", 0.2)] {
+            let (k, d) = share(k, d);
+            v.entry(k).or_insert(d);
+        }
+    }
+    Ok(Range { values: v, picks: Some(list) })
+}
+/// Colours of one range. (With their shades not more than a key looks at: `MAX_KEY_COLORS`.)
+const PICKS: usize = 6;
+fn far(a: &[f32; 3], b: &[f32; 3]) -> f32 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
 }
 /// A corrector behind everything that a photo, or a set after its photos, has.
 fn new_node(p: &mut Project, x: &Place, label: &str) -> Result<Id> {
@@ -309,11 +384,15 @@ pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             rows.extend(ids.iter().zip(covers).map(|(c, v)| json!({"photo": cid(*c), "covers": round(v as f64, 4)})))
         }
         let none = rows.iter().all(|r| r["covers"].as_f64().unwrap_or(0.0) <= 0.0);
+        // (a mouth may be closed)
+        let face = || every.iter().any(|c| p0.media.get(&c.media).is_some_and(|m| repair::picture(m).and_then(|p| vm::has_face(&p)).unwrap_or(false)));
         ensure!(!none || of == OutlineOf::Depth, "{}", match what {
             "sky" => "no sky was found in it".to_string(),
             "people" | "person" => "nobody was recognised in it; subject finds things".to_string(),
             "subject" | "background" => "nothing stands out from the background in it".to_string(),
             "hair" => "no hair was found in it".to_string(),
+            "clothes" => "no clothes were found in it".to_string(),
+            "teeth" if none && face() => "no teeth were found in it".to_string(),
             _ => "no face was found in it that is large enough".to_string(),
         })
     }
@@ -322,12 +401,20 @@ pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     if node.is_none() && outline.as_ref().is_some_and(|o| o.of != OutlineOf::Depth) {
         list.retain(|x| !empty.contains(&x.owner))
     }
+    if matches!(what, "color" | "light") && node.is_some() && a.bool("remove_it") == Some(true) && a.get("pick").is_none() {
+        return unrange(app, a, what, &list);
+    }
     let ranges = match what {
         "color" | "light" => {
-            let has = node.and_then(|n| ed::graph_of(&p0, list[0].album.id, list[0].owner, n.into())?.node(n).cloned());
-            ensure!(has.is_none() || a.str("join") != Some("add"), "join: a range of colour or light narrows a mask (intersect), or is taken out of it (subtract); another mask adds");
+            let graph = node.and_then(|n| ed::graph_of(&p0, list[0].album.id, list[0].owner, n.into()));
+            let has = node.and_then(|n| graph.as_deref()?.node(n).cloned());
+            // (a mask that has a range of the other kind gets this one beside it)
+            let has = has.map(|n| graph.as_deref().and_then(|g| second(g, &n)).filter(|_| range_kind(&n) != what).cloned().unwrap_or(n));
+            // (another colour of a range of colours is one more of it)
+            let more = what == "color" && has.as_ref().is_some_and(is_picked);
+            ensure!(has.is_none() || more || a.str("join") != Some("add"), "join: a range of colour or light narrows a mask (intersect), or is taken out of it (subtract); another mask adds");
             // (the colour is that of the place in the first photo, whatever the others have there)
-            vec![range(app, &p0, a, what, &list[0], node)?; list.len()]
+            vec![range(app, &p0, a, what, &list[0], has.as_ref())?; list.len()]
         }
         _ => vec![],
     };
@@ -340,12 +427,21 @@ pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             *k = vm::keep(&*repair::picture(m)?, &line, a.f64("radius").unwrap_or(0.03) as f32)
         }
     }
+    // a name of one's own; an empty one: what it is of
+    let name = a.str("name").map(str::trim);
+    if let Some(n) = name {
+        // (Pounce knows nodes of its own by theirs)
+        ensure!(n != point::POINT && n != ed::SECOND_RANGE && !settings::began(&Node { label: n.into(), ..Default::default() }), "name: '{n}' is what Pounce calls something of its own; give it another one");
+        ensure!(n.chars().count() <= 100, "name: at most 100 letters")
+    }
+    // (whoever gave it up while it was looked for has none)
+    ensure!(!(c.cancelled)(), "cancelled");
     let label = if node.is_some() { "Change mask" } else { "New mask" };
     let (made, info) = app.mutate(a, label, |p| {
         let mut made = vec![];
         for (i, x) in list.iter().enumerate() {
             let n = match x.node {
-                0 => new_node(p, x, a.str("name").unwrap_or(""))?,
+                0 => new_node(p, x, name.unwrap_or(""))?,
                 n => n,
             };
             let w = match what {
@@ -359,6 +455,21 @@ pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 }
             };
             let wid = w.as_ref().map(|w| w.id);
+            // the range is the mask's own, or stands beside one of the other kind
+            let r = match ranges.get(i) {
+                Some(_) => beside(p, x, n, what)?,
+                None => n,
+            };
+            if let Some(v) = ranges.get(i).filter(|_| r != n) {
+                ed::mutate_graph(p, x.album.id, x.owner, r, |g| {
+                    let y = crate::there::node(g, r)?;
+                    if let Some(v) = &v.picks {
+                        y.strokes = v.clone()
+                    }
+                    v.values.iter().try_for_each(|(k, v)| y.params.set_json(schema, k, v, None))
+                })?
+            }
+            let ranges = if r == n { &ranges[..] } else { &[] };
             let wid = ed::mutate_graph(p, x.album.id, x.owner, n, |g| {
                 let y = crate::there::node(g, n)?;
                 ensure!(y.kind == NodeType::Corrector, "mask: node {n} is no corrector");
@@ -375,35 +486,105 @@ pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                         None => y.windows.push(w),
                     }
                 }
-                for (k, v) in ranges.get(i).into_iter().flatten().chain(&values) {
+                if let Some(v) = ranges.get(i).and_then(|r| r.picks.as_ref()) {
+                    y.strokes = v.clone()
+                }
+                for (k, v) in ranges.get(i).into_iter().flat_map(|r| &r.values).chain(&values) {
                     if values.contains_key(k) { super::values::set(y, k, v)? } else { y.params.set_json(schema, k, v, None)? }
                 }
                 if let Some(v) = amount {
                     y.params.set_f(schema, "mix", (v / 100.0) as f32)?
                 }
+                if let Some(v) = name {
+                    ensure!(is_mask(y), "mask: node {n} is no mask");
+                    y.label = v.into()
+                }
                 Ok(at)
             })?;
-            made.push((x.owner, n, wid))
+            made.push((x.owner, n, wid, r))
         }
         Ok(made)
     })?;
     app.engine.playback.invalidate();
-    let masks: Vec<Value> = made.iter().zip(&list).map(|((o, n, w), x)| with(json!({"mask": format!("node:{o}/{n}"), "photos": x.photos.len()}), w.map_or(json!({}), |w| json!({"window": format!("window:{w}")})))).collect();
+    let masks: Vec<Value> = made.iter().zip(&list).map(|((o, n, w, r), x)| with(json!({"mask": format!("node:{o}/{n}"), "photos": x.photos.len()}), match w {
+        Some(w) => json!({"window": format!("window:{w}")}),
+        None if r != n => json!({"range": format!("node:{o}/{r}")}),
+        None => json!({}),
+    })).collect();
     let mut o = json!({"mask": masks.first().map(|m| m["mask"].clone()), "masks": masks});
     if !rows.is_empty() {
         o["found"] = json!(rows)
     }
     Ok(with(info, o).into())
 }
+/// The node that a range of this kind of a mask is: the mask, or, where that has one of the other kind, one before it that is there for its key alone.
+fn beside(p: &mut Project, x: &Place, n: Id, what: &str) -> Result<Id> {
+    let g = ed::graph_of(p, x.album.id, x.owner, n.into()).context("no grade")?;
+    let mask = g.node(n).context("no such mask")?;
+    if !ranged(mask) || range_kind(mask) == what {
+        return Ok(n);
+    }
+    if let Some(k) = second(&g, mask) {
+        return Ok(k.id);
+    }
+    ensure!(mask.key_in == 0, "mask: node {n} takes a key of another node, which a second range would be; another mask has room for it");
+    let id = p.new_id();
+    ed::mutate_graph(p, x.album.id, x.owner, n, |g| {
+        let i = g.nodes.iter().position(|y| y.id == n).context("no such mask")?;
+        let y = &mut g.nodes[i];
+        let k = Node { id, label: ed::SECOND_RANGE.into(), inputs: std::mem::replace(&mut y.inputs, vec![id]), inside: y.inside, pos: [y.pos[0] - 0.5, y.pos[1]], ..Default::default() };
+        y.key_in = id;
+        g.nodes.insert(i, k);
+        Ok(id)
+    })
+}
+/// A range is taken out of masks that are of something else too.
+fn unrange(app: &App, a: &Args, what: &str, list: &[Place]) -> Result<Out> {
+    let (masks, info) = app.mutate(a, "Change mask", |p| {
+        let mut masks = vec![];
+        for x in list {
+            let g = ed::graph_of(p, x.album.id, x.owner, x.node.into()).context("no grade")?;
+            let mask = g.node(x.node).context("no such mask")?.clone();
+            let other = second(&g, &mask).cloned();
+            let own = ranged(&mask) && range_kind(&mask) == what;
+            match other {
+                Some(k) if !own => ed::remove_node(p, x.album.id, x.owner, k.id)?,
+                _ => {
+                    ensure!(own, "part: the mask has no range of that kind");
+                    ensure!(other.is_some() || !mask.windows.is_empty(), "part: the range is all that the mask is of; remove the mask");
+                    ed::mutate_graph(p, x.album.id, x.owner, x.node, |g| {
+                        let y = crate::there::node(g, x.node)?;
+                        for d in schemas::node().defs.iter().filter(|d| d.group == "qualifier") {
+                            y.params.reset(d.id);
+                            if let Some(k) = other.as_ref().filter(|k| !k.params.is_default(d.id)) {
+                                y.params.take(d.id, &k.params)
+                            }
+                        }
+                        y.strokes = other.as_ref().map(|k| k.strokes.clone()).unwrap_or_default();
+                        Ok(())
+                    })?;
+                    if let Some(k) = other {
+                        ed::remove_node(p, x.album.id, x.owner, k.id)?
+                    }
+                }
+            }
+            masks.push(json!({"mask": format!("node:{}/{}", x.owner, x.node), "photos": x.photos.len()}))
+        }
+        Ok(masks)
+    })?;
+    app.engine.playback.invalidate();
+    Ok(with(info, json!({"mask": masks.first().map(|m| m["mask"].clone()), "masks": masks})).into())
+}
 // ------------------------------------------------------------------ the same mask of other photos
 /// Somebody, by the photos that they are known to be in and a place on them there.
 pub type Who = Vec<(Id, [f32; 2])>;
 /// The nodes of a photo by itself, or of a set.
 fn nodes_of(p: &Project, owner: Id) -> Vec<&Node> {
-    match p.groups.iter().find(|g| g.id == owner) {
+    let all: Vec<&Node> = match p.groups.iter().find(|g| g.id == owner) {
         Some(g) => g.pre.iter().chain(&g.post).flat_map(|g| &g.nodes).collect(),
         None => albums(p).find_map(|s| s.clip(owner)).and_then(|c| c.grade.as_ref()).map_or(vec![], |g| g.nodes.iter().collect()),
-    }
+    };
+    all.into_iter().filter(|n| !is_second(n)).collect()
 }
 /// Whom a mask is of, where it is of one.
 fn whom(p: &Project, owner: Id, w: &Window) -> Option<Who> {
@@ -449,7 +630,7 @@ fn alike(p: &Project, (x, a): (Id, &Node), (y, b): (Id, &Node)) -> Option<bool> 
     }
     let s = schemas::node();
     let range = |n: &Node| s.defs.iter().enumerate().filter(|d| d.1.group == "qualifier").map(|d| n.params.get(s, d.0, Time::ZERO)).collect::<Vec<_>>();
-    if a.windows.len() != b.windows.len() || ranged(a) != ranged(b) || ranged(a) && range(a) != range(b) {
+    if a.windows.len() != b.windows.len() || ranged(a) != ranged(b) || ranged(a) && (range(a) != range(b) || is_picked(a) && a.strokes != b.strokes) {
         return Some(false);
     }
     a.windows.iter().zip(&b.windows).try_fold(true, |k, (u, v)| Some(k && same_piece(p, (x, u), (y, v))?))
@@ -612,13 +793,23 @@ pub(super) fn of_photo(p: &Project, c: &Clip) -> Vec<Value> {
     let group = p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
     let own = c.grade.iter().map(|g| (c.id, g));
     own.chain(group.into_iter().flat_map(|x| x.pre.iter().chain(&x.post).map(move |g| (x.id, g))))
-        .flat_map(|(o, g)| g.nodes.iter().filter(|n| is_mask(n)).map(move |n| (o, n)))
-        .map(|(o, n)| {
+        .flat_map(|(o, g)| g.nodes.iter().filter(|n| is_mask(n) && !is_second(n)).map(move |n| (o, n, second(g, n))))
+        .map(|(o, n, beside)| {
             let parts: Vec<Value> = n
                 .windows
                 .iter()
                 .map(|w| json!({"window": format!("window:{}", w.id), "part": kind(w), "join": w.op, "invert": w.invert}))
-                .chain(ranged(n).then(|| json!({"part": range_kind(n), "join": if n.params.b(schemas::node(), schemas::np::QUAL_INVERT, Time::ZERO) { "subtract" } else { "intersect" }})))
+                .chain(std::iter::once(n).chain(beside).filter(|n| ranged(n)).map(|n| {
+                    let of = |k: &str| n.params.value(schemas::node(), k, Time::ZERO);
+                    let join = if n.params.b(schemas::node(), schemas::np::QUAL_INVERT, Time::ZERO) { "subtract" } else { "intersect" };
+                    let o = json!({"part": range_kind(n), "join": join});
+                    let r = |v: f32| round(v as f64, 4);
+                    match range_kind(n) {
+                        "light" => with(o, json!({"tones": of("qual_lum").map(r)})),
+                        _ if is_picked(n) => with(o, json!({"picks": picks(n), "width": r(of("qual_size")[0] / WIDEST * 100.0), "soft": r(of("qual_soft")[0] / WIDEST)})),
+                        _ => o,
+                    }
+                }))
                 .collect();
             let found = found_in(p, o, n.id).map_or(json!({}), |v| {
                 let not: Vec<String> = v.iter().filter(|x| !x.1).map(|x| cid(x.0)).collect();

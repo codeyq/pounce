@@ -205,7 +205,7 @@ impl Memo {
 fn kept(w: &Work) -> bool {
     match w {
         Work::Denoise(sp) => !sp.temporal(),
-        Work::Detail(_) | Work::Matte(_) | Work::KeyBlur(_) | Work::Around(..) | Work::Size(..) | Work::Keep => true,
+        Work::Detail(_) | Work::Matte(_) | Work::KeyBlur(_) | Work::Around(..) | Work::Calm | Work::Size(..) | Work::Keep => true,
         // a picture of its own
         Work::External(..) => false,
         // effects of files, of compositions, of plug-ins (which may be others by then) and of neighbouring frames are made every time

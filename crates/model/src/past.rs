@@ -752,6 +752,10 @@ impl Store {
         for l in [&s.video, &s.audio, &s.subs] {
             put_ids(&mut v, &l.iter().map(|t| tracks[&t.id].at).collect::<Vec<_>>())
         }
+        // (what hands did stays the same from ripple to ripple)
+        let (hands, opened) = crate::went::keep(s);
+        put(&mut v, self.bytes_in(n, shared, hands.as_bytes())? as u64);
+        v.extend_from_slice(opened.as_bytes());
         Ok(NearSeq { at: self.bytes_in(n, shared, &v)?, light, tracks })
     }
     // -------------------------------------------------------------- putting together
@@ -878,6 +882,8 @@ impl Store {
                 [&mut s.video, &mut s.audio, &mut s.subs][k].push(t)
             }
         }
+        let hands = r.id()?;
+        s.went = crate::went::kept(s.rate, &self.bytes(hands)?, r.0);
         Ok((Arc::new(s), NearSeq { at, light, tracks }))
     }
     fn track_back(&mut self, at: u32, there: &HashMap<u32, ClipRef>) -> Result<(TrackRef, NearTrack)> {

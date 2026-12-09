@@ -225,3 +225,74 @@ fn undo_after_an_export_takes_back_the_edit_and_leaves_the_job() {
     d.f.undo();
     assert_eq!(queue(&d).len(), 4);
 }
+/// One photo whose file is gone stops no other: they are rendered, and it is named.
+#[test]
+fn a_missing_photo_stops_no_other() {
+    let d = desk("pq-missing");
+    let clips = d.album(&[USUAL, Taken { at: 5, scene: 1, ..USUAL }, Taken { at: 9, scene: 2, ..USUAL }]);
+    let p = d.f.app.project();
+    let of = |c: &str| p.sequences.values().find_map(|s| s.clip(c.trim_start_matches("clip:").parse().unwrap())).and_then(|c| p.media.get(&c.media)).unwrap().clone();
+    let gone = of(&clips[1]);
+    let bytes = std::fs::read(&gone.path).unwrap();
+    std::fs::remove_file(&gone.path).unwrap();
+    let to = d.dir.join("out");
+    let o = d.f.call("render", json!({"op": "add", "photos": clips, "values": {"format": "png", "metadata": "none", "name": "{name}_{n}"}, "path": to}));
+    assert_eq!((o["photos"].as_u64(), &o["missing"][0]["name"]), (Some(2), &json!(gone.name)), "{o}");
+    let s = wait(&d, &o["job"]);
+    assert_eq!(s["state"], "done", "{s}");
+    assert_eq!(files(&to), ["DSC_0000_0001.png", "DSC_0002_0003.png"], "each has the number that it would have");
+    assert!(s["warnings"].to_string().contains(&gone.name), "{s}");
+    // by its earlier name, and of a whole album
+    let e = d.f.call("photo", json!({"op": "export", "album": "A", "folder": d.dir.join("all"), "format": "png"}));
+    assert_eq!((e["photos"].as_array().map(Vec::len), &e["missing"][0]["name"]), (Some(2), &json!(gone.name)), "{e}");
+    // nothing but that one: it is said, and nothing is queued
+    let n = queue(&d).len();
+    let e = d.f.no("render", json!({"op": "add", "photos": [clips[1]], "path": to}));
+    assert!(e.contains(&gone.name) && e.contains("relink"), "{e}");
+    assert_eq!(queue(&d).len(), n);
+    // it is there again: the same job writes it too
+    std::fs::write(&gone.path, bytes).unwrap();
+    d.f.call("render", json!({"op": "start", "job": o["job"]}));
+    assert_eq!(wait(&d, &o["job"])["state"], "done");
+    assert_eq!(files(&to), ["DSC_0000_0001.png", "DSC_0001_0002.png", "DSC_0002_0003.png"]);
+}
+/// One photo that is there and cannot be read stops no other either: they are rendered, and it is named. Alone it is refused in the same words as before.
+#[test]
+fn a_damaged_photo_stops_no_other() {
+    let d = desk("pq-damaged");
+    let clips = d.album(&[USUAL, Taken { at: 5, scene: 1, ..USUAL }, Taken { at: 9, scene: 2, ..USUAL }]);
+    let p = d.f.app.project();
+    let of = |c: &str| p.sequences.values().find_map(|s| s.clip(c.trim_start_matches("clip:").parse().unwrap())).and_then(|c| p.media.get(&c.media)).unwrap().clone();
+    // (in the middle of them, and as the first one)
+    for (k, n) in [(1usize, "a"), (0, "b")] {
+        let bad = of(&clips[k]);
+        let bytes = std::fs::read(&bad.path).unwrap();
+        std::fs::write(&bad.path, vec![7u8; bytes.len()]).unwrap();
+        let to = d.dir.join(n);
+        let o = d.f.call("render", json!({"op": "add", "photos": clips, "values": {"format": "png", "metadata": "none"}, "path": to}));
+        let s = wait(&d, &o["job"]);
+        assert_eq!(s["state"], "done", "{s}");
+        let want: Vec<String> = (0..3).filter(|i| *i != k).map(|i| format!("DSC_{i:04}.png")).collect();
+        assert_eq!(files(&to), want);
+        assert!(s["warnings"].to_string().contains(&format!("'{}' cannot be read and was not written", bad.name)), "{s}");
+        let e = d.f.call("photo", json!({"op": "export", "album": "A", "folder": d.dir.join(format!("{n}-all")), "format": "png"}));
+        assert_eq!((e["photos"].as_array().map(Vec::len), &e["unread"][0]["name"]), (Some(2), &json!(bad.name)), "{e}");
+        // nothing but that one
+        let o = d.f.call("render", json!({"op": "add", "photos": [clips[k]], "values": {"format": "png"}, "path": d.dir.join(format!("{n}-one"))}));
+        let s = wait(&d, &o["job"]);
+        assert!(s["state"] == "failed" && s["error"].to_string().contains(&format!("'{}' cannot be read", bad.name)), "{s}");
+        // it is whole again
+        std::fs::write(&bad.path, bytes).unwrap();
+        // (that it could not be read is remembered for a moment)
+        let mut s = Value::Null;
+        for _ in 0..12 {
+            d.f.call("render", json!({"op": "start", "job": o["job"]}));
+            s = wait(&d, &o["job"]);
+            if s["state"] == "done" {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        assert_eq!(s["state"], "done", "{s}");
+    }
+}

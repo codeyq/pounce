@@ -3,6 +3,7 @@ use super::Mask;
 use crate::apple::{self, Instances};
 use crate::frames::Picture;
 use crate::geom::Box2;
+use crate::sky::scene::WORDS;
 use pn_base::*;
 
 /// A part of a picture as a mask of the whole of it.
@@ -34,8 +35,10 @@ pub(super) fn everybody(p: &Picture) -> Result<Vec<Mask>> {
     }
     Ok(all.into_iter().collect())
 }
-/// The sky, without those who stand in front of it.
-pub(super) fn sky(p: &Picture) -> Result<Mask> {
+/// The sky, without those who stand in front of it. `raw`: of camera RAW, which is dark as long as it is not developed.
+pub(super) fn sky(p: &Picture, raw: bool) -> Result<Mask> {
+    let light = if raw { crate::sky::photo::lit(p) } else { None };
+    let p = light.as_ref().unwrap_or(p);
     // what is said of a part is said of it small
     let k = (p.w.max(p.h) / 1280).max(1);
     let (w, h) = (p.w / k, p.h / k);
@@ -44,10 +47,7 @@ pub(super) fn sky(p: &Picture) -> Result<Mask> {
     let ask = |a: [f32; 4]| {
         let part = small.crop(&Box2::new(a[0], a[1], a[2] - a[0], a[3] - a[1]));
         let said = apple::labels(&part, 0.0).unwrap_or_else(|e| { failed.borrow_mut().get_or_insert(e); vec![] });
-        let of = |names: &[&str]| said.iter().find(|x| names.contains(&x.0.as_str())).map_or(0.0, |x| x.1);
-        // (of people before a white sky hardly anything is said but that they are people; a house, trees and land behind them say that they are outside)
-        let outside = if of(&["interior_room"]) > 0.05 { 0.0 } else { ["outdoor", "structure", "plant", "land"].iter().map(|n| of(&[n])).fold(0.0, f32::max) };
-        [of(&["sky"]), of(&["water", "snow"]), of(&["building", "domicile", "roof", "portal", "vehicle", "lamppost", "people", "chimney"]), outside]
+        WORDS.map(|names| said.iter().find(|x| names.contains(&x.0.as_str())).map_or(0.0, |x| x.1))
     };
     let mut m = crate::sky::photo::mask(p, &ask);
     if let Some(e) = failed.into_inner() {

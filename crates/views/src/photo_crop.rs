@@ -108,7 +108,11 @@ pub fn whole(c: &Clip) -> Clip {
 struct State {
     /// The crop and the angle when the pull began, and where the pointer was.
     from: Option<([f64; 4], f64, Vec2)>,
+    /// A pull beside the crop turns the photo.
+    turning: bool,
 }
+/// The least that is left of a photo, of its width and height.
+const LEAST: f64 = 0.02;
 /// `by`: how much that is, for the other photos that are chosen.
 fn change(ui: &mut Ui, s: &mut Session, c: &Clip, phase: EditPhase, name: &str, values: Value, by: Value) {
     let ids = crate::photo_desk::ids(s, c);
@@ -169,10 +173,10 @@ pub fn handles(ui: &mut Ui, s: &mut Session, q: &Sequence, g: &Gizmos, pic: &Pic
     let name = tr("photo.crop").text;
     // (beside the crop: below the handles)
     let id = ui.make_id("photo.crop.turn");
-    let turn = ui.interact(pic.area, id, Sense::DRAG | Sense::CLICK);
+    let turn = ui.interact(pic.side, id, Sense::DRAG | Sense::CLICK);
     let own = addr(&c);
     let look = OscLook { subject: true, snap: s.toggles.snap, numbers: false, ..OscLook::new(name, &own) };
-    let o = g.boxed(ui, "crop", &now, &BoxOpts { anchor: false, line: true, land: true, ..BoxOpts::transform(look, vec2(0.0, 0.0)) });
+    let o = g.boxed(ui, "crop", &now, &BoxOpts { anchor: false, line: true, land: true, across: true, ..BoxOpts::transform(look, vec2(0.0, 0.0)) });
     let round = |r: [f64; 4]| r.map(|v| (v * 1e6).round() / 1e6);
     let angle = |v: f64| ((v.clamp(-45.0, 45.0)) * 100.0).round() / 100.0;
     if let Some(e) = &o.edit {
@@ -184,27 +188,30 @@ pub fn handles(ui: &mut Ui, s: &mut Session, q: &Sequence, g: &Gizmos, pic: &Pic
         let values = match e.part {
             OscPart::Rotate => {
                 let to = angle(was + v.rotation as f64);
-                json!({"straighten": to, "crop": round(room.turned(from, to))})
+                json!({"straighten": to, "crop": round(room.turned(from, was, to))})
             }
             OscPart::Body => {
                 let d = v.center - start.center;
                 json!({"crop": round(room.towards(from, [from[0] + (d.x / fw) as f64, from[1] + (d.y / fh) as f64, from[2], from[3]]))})
             }
             p => {
-                // the side that is pulled, or both of a corner: what lies across from it stays
-                let grow = (v.size - start.size) * 0.5;
-                let (gx, gy) = ((grow.x / fw) as f64, (grow.y / fh) as f64);
+                // the side that is pulled, or both of a corner: what lies across from it stays, and a corner keeps the shape
+                let (mut w, mut h) = (from[2] * (v.size.x / start.size.x) as f64, from[3] * (v.size.y / start.size.y) as f64);
                 let [top, right, bottom, left] = match p {
                     OscPart::Edge(i) => [0, 1, 2, 3].map(|k| k == i),
-                    OscPart::Corner(i) => [i < 2, i == 1 || i == 2, i > 1, i == 0 || i == 3],
+                    OscPart::Corner(i) => {
+                        let k = (w / from[2]).max(LEAST / from[2].min(from[3]));
+                        (w, h) = (from[2] * k, from[3] * k);
+                        [i < 2, i == 1 || i == 2, i > 1, i == 0 || i == 3]
+                    }
                     _ => [false; 4],
                 };
+                (w, h) = (w.max(LEAST), h.max(LEAST));
                 let [mut x0, mut y0, mut x1, mut y1] = [from[0], from[1], from[0] + from[2], from[1] + from[3]];
-                const LEAST: f64 = 0.02;
-                if left { x0 = (x0 - gx).min(x1 - LEAST) }
-                if right { x1 = (x1 + gx).max(x0 + LEAST) }
-                if top { y0 = (y0 - gy).min(y1 - LEAST) }
-                if bottom { y1 = (y1 + gy).max(y0 + LEAST) }
+                if left { x0 = x1 - w }
+                if right { x1 = x0 + w }
+                if top { y0 = y1 - h }
+                if bottom { y1 = y0 + h }
                 json!({"crop": round(room.towards(from, [x0, y0, x1 - x0, y1 - y0]))})
             }
         };
@@ -217,22 +224,39 @@ pub fn handles(ui: &mut Ui, s: &mut Session, q: &Sequence, g: &Gizmos, pic: &Pic
         if e.phase.finishes() || e.phase == EditPhase::Cancel {
             ui.state::<State>(key).from = None
         }
-    } else if turn.held || turn.released {
+    } else if turn.held || turn.released || ui.state::<State>(key).turning {
         // how far the pointer has gone round the middle of the photo
         let mid = at(fx + fw * 0.5, fy + fh * 0.5);
         if turn.pressed {
             ui.state::<State>(key).from = Some((crop, room.turn(), ui.input.mouse))
         }
-        if let Some((from, was, p)) = ui.state::<State>(key).from.filter(|_| turn.dragging || turn.released) {
+        let turning = ui.state::<State>(key).turning;
+        let phase = match turning {
+            false if turn.dragging => Some(EditPhase::Begin),
+            false => None,
+            true if ui.input.take(Mods::NONE, Key::Escape) => {
+                ui.release();
+                Some(EditPhase::Cancel)
+            }
+            true if turn.dragging && turn.held => Some(EditPhase::Change),
+            true => Some(EditPhase::End),
+        };
+        if let Some((phase, (from, was, p))) = phase.zip(ui.state::<State>(key).from) {
             let (u, v) = (p - mid, ui.input.mouse - mid);
             let d = (u.x * v.y - u.y * v.x).atan2(u.x * v.x + u.y * v.y).to_degrees() as f64;
             let to = angle(was + if ui.input.mods.shift() { d * 0.2 } else { d });
-            let phase = if turn.released { EditPhase::End } else { EditPhase::Change };
-            change(ui, s, &c, phase, tr("photo.straighten").text, json!({"straighten": to, "crop": round(room.turned(from, to))}), json!({"straighten": {"add": to - was}}));
+            // (nothing is said twice: where the pointer rests nothing is computed)
+            if phase != EditPhase::Change || (to - room.turn()).abs() > 1e-6 {
+                change(ui, s, &c, phase, tr("photo.straighten").text, json!({"straighten": to, "crop": round(room.turned(from, was, to))}), json!({"straighten": {"add": to - was}}));
+            }
+            ui.state::<State>(key).turning = !phase.finishes()
         }
-        if turn.released {
-            ui.state::<State>(key).from = None
+        if !turn.held {
+            *ui.state::<State>(key) = State::default()
         }
+    }
+    if turn.hovered && !o.busy {
+        ui.cursor(Cursor::Icon("rotate", 12.0, 12.0))
     }
     if turn.hovered || o.busy {
         ui.set_hint(tr("crop.hint").text)

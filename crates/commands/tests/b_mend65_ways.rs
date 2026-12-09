@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 /// The file, how many calls, and whose files they copy.
 const WAYS: &[(&str, usize, &str)] = &[
     ("engine/src/carry/folder.rs", 3, "an archive: what `package::prepare` has looked at (what was measured apart: it may go missing); and what lies in an archive that is restored, by its own list"),
+    ("engine/src/carry/added.rs", 1, "what people have put into an archive that is restored, out of its folder into the new one; nothing that a link leads to"),
     ("engine/src/carry/package.rs", 2, "a package: what `prepare` has looked at; and analyses of one that came, into the cache"),
     ("engine/src/farm.rs", 2, "templates of graphics, of the library of this Mac; a film that this Mac rendered for others"),
     ("commands/src/files.rs", 1, "what a command made aside"),

@@ -4,6 +4,7 @@
 //! looked at as if it were of one colour here; nothing is copied from where something lies in front of it, and nothing of that goes on into the hole.
 use super::areas::{Way, differ, power};
 use super::fill::Img;
+use super::skyline::Line;
 use rayon::prelude::*;
 
 pub struct Plain {
@@ -16,6 +17,8 @@ pub struct Plain {
     mean: [f32; 3],
     /// How much of the rim of the hole it is.
     rim: f32,
+    /// Of a hole that only a part of is it: where that ends (`skyline`).
+    pub line: Option<Line>,
 }
 /// Cells around one that tell what is plain there.
 const NEAR: i32 = 2;
@@ -240,19 +243,23 @@ pub fn find(img: &Img, fine: &Img, k: i32, hole: &[bool], taken: &[bool]) -> Opt
     let dirty: Vec<bool> = (0..(w * h) as usize).map(|i| !bare[i] && !hole[i]).collect();
     let near = distance(&dirty, w, h);
     let clean: Vec<bool> = (0..(w * h) as usize).map(|i| bare[i] && !taken[i] && near[i] > 1).collect();
-    // its colours, as they go over into each other, and what they are on the whole
-    let code: Vec<[f32; 3]> = (0..(w * h) as usize).into_par_iter().map(|i| if clean[i] { img.px[i] } else { [0.0; 3] }).collect();
-    let slow = soft(&code, &clean, w, h, SLOW);
-    let n = clean.iter().filter(|v| **v).count();
-    if n < 200 {
-        return None;
-    }
-    let mean = [0, 1, 2].map(|k| clean.iter().zip(&img.px).filter(|x| *x.0).map(|x| x.1[k]).sum::<f32>() / n as f32);
-    let add = slow.iter().map(|c| c.map_or([0.0; 3], |c| [0, 1, 2].map(|k| mean[k] - c[k]))).collect();
     let front = (0..(w * h) as usize).map(|i| front[i] || shows[i] && !clean[i]).collect();
-    Some(Plain { shows, front, add, mean, rim: own })
+    Plain::of(img, shows, front, &clean, own, None)
 }
 impl Plain {
+    /// `clean`: where nothing else is, nor beside it.
+    pub fn of(img: &Img, shows: Vec<bool>, front: Vec<bool>, clean: &[bool], rim: f32, line: Option<Line>) -> Option<Plain> {
+        // its colours, as they go over into each other, and what they are on the whole
+        let code: Vec<[f32; 3]> = (0..clean.len()).into_par_iter().map(|i| if clean[i] { img.px[i] } else { [0.0; 3] }).collect();
+        let slow = soft(&code, clean, img.w as i32, img.h as i32, SLOW);
+        let n = clean.iter().filter(|v| **v).count();
+        if n < 200 {
+            return None;
+        }
+        let mean = [0, 1, 2].map(|k| clean.iter().zip(&img.px).filter(|x| *x.0).map(|x| x.1[k]).sum::<f32>() / n as f32);
+        let add = slow.iter().map(|c| c.map_or([0.0; 3], |c| [0, 1, 2].map(|k| mean[k] - c[k]))).collect();
+        Some(Plain { shows, front, add, mean, rim, line })
+    }
     /// The picture as if it were of nearly one colour (`even`: how nearly, 0..1), with nothing in front of it; `k` times as large as the cells.
     pub fn without(&self, img: &Img, k: usize, even: f32) -> Img {
         let w = img.w / k;
@@ -260,6 +267,9 @@ impl Plain {
             .into_par_iter()
             .map(|i| {
                 let (x, y) = (i % img.w, i / img.w);
+                if self.line.as_ref().is_some_and(|l| !l.side(y / k * w + x / k)) {
+                    return img.px[i];
+                }
                 let a = self.between(w, x as f32 / k as f32, y as f32 / k as f32, k);
                 let c = if self.front[y / k * w + x / k] { [0, 1, 2].map(|k| self.mean[k] - a[k]) } else { img.px[i] };
                 [0, 1, 2].map(|k| c[k] + a[k] * even)
@@ -384,7 +394,7 @@ fn through(spots: &[bool], hole: &[bool], away: &[i32], w: i32, h: i32, thin: &d
     (0..at.len()).any(|i| (i + 1..at.len()).any(|j| straight(at[i], at[j])))
 }
 /// How many cells it is to the next one of these (as a king walks).
-fn distance(of: &[bool], w: i32, h: i32) -> Vec<i32> {
+pub fn distance(of: &[bool], w: i32, h: i32) -> Vec<i32> {
     let mut d: Vec<i32> = of.iter().map(|v| if *v { 0 } else { i32::MAX / 2 }).collect();
     let at = |x: i32, y: i32, d: &[i32]| if x >= 0 && y >= 0 && x < w && y < h { d[(y * w + x) as usize] } else { i32::MAX / 2 };
     for i in 0..w * h {
@@ -400,7 +410,7 @@ fn distance(of: &[bool], w: i32, h: i32) -> Vec<i32> {
     d
 }
 /// The mean of these cells around each (three times over squares of `r` cells to each side).
-fn soft(v: &[[f32; 3]], of: &[bool], w: i32, h: i32, r: i32) -> Vec<Option<[f32; 3]>> {
+pub fn soft(v: &[[f32; 3]], of: &[bool], w: i32, h: i32, r: i32) -> Vec<Option<[f32; 3]>> {
     let mut a: Vec<[f32; 4]> = v.iter().zip(of).map(|(c, o)| if *o { [c[0], c[1], c[2], 1.0] } else { [0.0; 4] }).collect();
     for _ in 0..3 {
         for (n, m, along, across) in [(h, w, 1, w), (w, h, w, 1)] {

@@ -403,6 +403,32 @@ fn presets_become_saved_looks() {
     call(&d, json!({"op": "take_over", "path": d.dir.join("presets")}));
     assert_eq!(std::fs::read_dir(Path::new(path).parent().unwrap()).unwrap().count(), 1);
 }
+/// Tones that come in go by what is seen, as those of an edit do: also onto a photo that was edited before there was that, in masks, and in presets.
+#[test]
+fn tones_come_in_as_they_are_now() {
+    let d = desk("moved-tones");
+    let f = picture(&d, "a.jpg", (600, 400), 1, GREY);
+    let c = album(&d, &f, "A");
+    let all = || -> Vec<(bool, bool)> {
+        let p = d.f.app.project();
+        let g = p.sequences.values().find(|s| s.album).unwrap().video[0].clips[0].grade.clone().unwrap();
+        g.nodes.iter().filter(|n| ["highlights", "shadows", "whites", "blacks"].iter().any(|k| !n.params.is_default(k))).map(|n| (!n.windows.is_empty(), n.params.b(pn_model::schemas::node(), pn_model::schemas::np::TONE_SEEN, pn_base::Time::ZERO))).collect()
+    };
+    call(&d, json!({"op": "edit", "ids": [c], "values": {"whites": 20}}));
+    let tl = format!("timeline:{}", d.f.app.project().sequences.values().find(|s| s.album).unwrap().id);
+    d.f.call("param_set", json!({"target": format!("node:{}/1", c.trim_start_matches("clip:")), "timeline": tl, "values": {"tone_seen": false}}));
+    assert_eq!(all(), [(false, false)]);
+    let mask = r#"<crs:MaskGroupBasedCorrections><rdf:Seq><rdf:li><rdf:Description crs:What="Correction" crs:CorrectionAmount="1" crs:CorrectionActive="true" crs:CorrectionName="Mask 1" crs:LocalHighlights2012="-0.4"><crs:CorrectionMasks><rdf:Seq><rdf:li crs:What="Mask/Gradient" crs:ZeroX="0.5" crs:ZeroY="0.6" crs:FullX="0.5" crs:FullY="0.3"/></rdf:Seq></crs:CorrectionMasks></rdf:Description></rdf:li></rdf:Seq></crs:MaskGroupBasedCorrections>"#;
+    std::fs::write(f.with_extension("xmp"), sidecar(r#"crs:Highlights2012="-60" crs:Shadows2012="+40""#, mask)).unwrap();
+    call(&d, json!({"op": "take_over", "ids": [c]}));
+    assert_eq!(all(), [(false, true), (true, true)]);
+    let dir = d.dir.join("presets");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("1.xmp"), sidecar(r#"crs:PresetType="Normal" crs:Highlights2012="-30""#, "")).unwrap();
+    let o = call(&d, json!({"op": "take_over", "path": dir}));
+    d.f.call("grade", json!({"op": "load", "path": o["kept"][0]["path"], "clips": [c], "timeline": tl}));
+    assert_eq!(all(), [(false, true)]);
+}
 /// How long a large catalogue takes (run by hand: POUNCE_MANY=20000).
 #[test]
 #[ignore]

@@ -66,6 +66,18 @@ pub fn apply(s: &Session, o: &Obj, clips: &[Id]) -> Result<(&'static str, Value)
         return Err(tr("reason.no_clip").text);
     }
     let c: Vec<String> = v.iter().map(|c| format!("clip:{c}")).collect();
+    // photos of a group that is lit: it is the group's
+    let photos: Vec<_> = v.iter().filter_map(|i| s.photo_of(*i)).collect();
+    if photos.iter().any(|c| s.set_node(c).is_some()) && !photos.iter().any(|c| s.is_apart(c)) {
+        let from = match o {
+            Obj::Still(i) => Some(format!("still:{i}")),
+            Obj::Preset(p) => p.strip_prefix(GRADE).map(String::from),
+            _ => None,
+        };
+        if let Some(from) = from {
+            return Ok(("photo", json!({"op": "paste", "from": from, "ids": c})));
+        }
+    }
     Ok(match o {
         Obj::Still(i) => ("still", json!({"op": "apply", "id": format!("still:{i}"), "clips": c})),
         Obj::Lut(p) => return Ok(crate::browser::apply::look(s, p, &v)),

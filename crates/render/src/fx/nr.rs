@@ -55,13 +55,19 @@ fn of_whole(c: &mut Ctx, blocks: &Tex, k: u64) -> Result<Tex> {
     }
     Ok(t)
 }
-/// What noise is measured of: the picture before this node of this clip, at this size.
-pub(crate) fn whole(p: &Plan, l: &Layer, v: usize) -> u64 {
-    hash64(format!("{} {} {} {v} {} {}", p.project.uuid, p.seq.id, l.clip.id, p.opts.w, p.opts.h).as_bytes(), 0x6e6f697365)
+/// What noise is measured of: the picture before this node of this clip, at this moment and size; the network sees another one.
+pub(crate) fn whole(p: &Plan, l: &Layer, v: usize, s: &crate::grade::Spatial) -> u64 {
+    hash64(format!("{} {} {} {:?} {v} {} {} {}", p.project.uuid, p.seq.id, l.clip.id, l.local_t, p.opts.w, p.opts.h, s.nr_net > 0.0).as_bytes(), 0x6e6f697365)
 }
 /// The whole picture was drawn: a part of it can be drawn as it is there.
-pub(crate) fn known(p: &Plan, l: &Layer, v: usize) -> bool {
-    let key = hash64(&0u64.to_le_bytes(), whole(p, l, v));
+pub(crate) fn known(p: &Plan, l: &Layer, v: usize, s: &crate::grade::Spatial) -> bool {
+    let k: u64 = match s {
+        s if s.nr_net > 0.0 => 0,
+        s if s.spatial_nr() || s.nr_both > 0.0 => 1,
+        // (over time alone: it does not go by that of the whole)
+        _ => return true,
+    };
+    let key = hash64(&k.to_le_bytes(), whole(p, l, v, s));
     WHOLE.lock().iter().any(|w| w.0 == key)
 }
 /// Strengths 0..1; `radius` 0 small, 1 medium, 2 large = number of coarser levels cleaned first (blotchy, low-frequency noise).

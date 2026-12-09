@@ -801,8 +801,11 @@ impl Params {
                 refs.push(r);
             }
         }
-        let name = objs.first().map(|o| s.name(o)).unwrap_or_default();
-        let name = if owners.len() > 1 { format!("{name} + {}", owners.len() - 1) } else { name };
+        // (of photos: which of them, and the mask)
+        let name = crate::photo_desk::of_step(s, objs).unwrap_or_else(|| {
+            let name = objs.first().map(|o| s.name(o)).unwrap_or_default();
+            if owners.len() > 1 { format!("{name} + {}", owners.len() - 1) } else { name }
+        });
         let frame = s.rate().frame_dur();
         // (the number of a kept shape is shown where it has keys alone)
         let shaped: Vec<&'static str> = [pn_model::shapes::CURVES, pn_model::shapes::POINTS].into_iter().filter(|i| refs.iter().any(|r| r.set.animated(i))).collect();

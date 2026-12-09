@@ -95,7 +95,9 @@ impl Looks {
         let hair = ui.draw.hair();
         ui.draw.rect(rect(bar.x, bar.b() - hair, bar.w, hair), t.line_soft);
         let mut b = bar.inset2(6.0, 3.0);
-        let names = [Choice::new("luts", tr("looks.luts").text), Choice::new("gallery", tr("looks.gallery").text)];
+        // (for photos they are looks)
+        let luts = if s.page == crate::session::Page::Photo { "browser.looks" } else { "looks.luts" };
+        let names = [Choice::new("luts", tr(luts).text), Choice::new("gallery", tr("looks.gallery").text)];
         let w = Segmented::width(ui, &names).min(b.w);
         let mut tab = self.tab.min(1);
         Segmented::new(Caption::keyed("view", tr("index.show").text), &names).at(b.cut_l(w)).show(ui, &mut tab);

@@ -180,13 +180,15 @@ fn built(x: &said::Said) -> Result<(Node, Vec<Effect>)> {
             e.params.set_f(s, k, (*v as f32).clamp(d.min, d.max))?
         }
     }
+    ed::as_photographs(&mut n)?;
     Ok((n, fx))
 }
 fn one_photo(p: &mut Project, (s, k): &Photo, x: &said::Said, c: &Curves, lies: Lie) -> Result<()> {
     let (mut n, fx) = built(x)?;
     n.curves = c.clone();
     let m = p.media.get(&k.media).cloned().with_context(|| format!("media:{}", k.media))?;
-    let masks = masks::nodes(&x.masks, &m, lies)?;
+    let mut masks = masks::nodes(&x.masks, &m, lies)?;
+    masks.iter_mut().try_for_each(ed::as_photographs)?;
     let l = Lies { turn: 0.0, tilt: [0.0; 2], bent: 0.0, flip: (false, false), ..Lies::of(s, k, &m) };
     let (crop, turn) = match &x.crop {
         None => ([0.0, 0.0, 1.0, 1.0], 0.0),

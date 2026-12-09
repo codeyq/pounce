@@ -154,6 +154,155 @@ fn colours_and_light_make_a_part() {
     let e = d.f.no("photo", json!({"op": "mask", "ids": [d.clips[0]], "mask": m["mask"], "part": "light"}));
     assert!(e.contains("node"), "{e}");
 }
+/// How light a colour of sRGB looks.
+fn light(c: [f32; 3]) -> f32 {
+    pn_render::keyed::Keyed::light(c)
+}
+/// A part by its light goes by what is seen of the photo: black is 0, white is 1, blue is as light as it looks, and grain makes no edge.
+#[test]
+fn a_part_by_its_light_is_what_is_seen() {
+    // above greys from black to white, below a blue sky with grain that gets lighter to the right
+    let grain = |x: f32, y: f32| (((x * 12.9898 * 600.0 + y * 78.233 * 400.0).sin() * 43758.547).fract() - 0.5) * 0.05;
+    let d = desk("seen", 1, &move |_, x, y| if y < 0.5 { [x; 3] } else { let k = 0.6 + 0.5 * x + grain(x, y); [0.16 * k, 0.36 * k, 0.88 * k].map(|v| v.clamp(0.0, 1.0)) });
+    let was = d.out().swap_remove(0);
+    let taken = |tones: [f32; 2]| -> Image {
+        let m = d.photo(json!({"op": "mask", "ids": [d.clips[0]], "part": "light", "tones": tones, "soft": 0, "values": {"exposure": -3}}));
+        let now = d.out().swap_remove(0);
+        d.f.call("grade_node", json!({"op": "remove", "node": m["mask"], "timeline": "A"}));
+        now
+    };
+    let is_in = |now: &Image, x: f32, y: f32| at(now, x, y)[2] < 0.88 * at(&was, x, y)[2];
+    for from in [0.25, 0.5, 0.75, 0.95] {
+        let now = taken([from, 1.0]);
+        for i in 0..100 {
+            let x = (i as f32 + 0.5) / 100.0;
+            let l = light(at(&was, x, 0.25));
+            if l > 0.05 && (l - from).abs() > 0.03 {
+                assert_eq!(is_in(&now, x, 0.25), l > from, "from {from} on: a grey of {:?}, which is {l:.2}", at(&was, x, 0.25))
+            }
+        }
+        assert!(is_in(&now, 0.999, 0.25), "from {from} on: white");
+    }
+    // the lightest white alone, and nothing that is darker than it
+    let now = taken([0.99, 1.0]);
+    assert!(is_in(&now, 0.999, 0.25) && !is_in(&now, 0.9, 0.25));
+    // a sky that is as light as a grey of 0.4 is in with it; its edge lies where it is as light, without dots
+    let mid = |x: f32| light([0, 1, 2].map(|k| (0..40).map(|i| at(&was, x, 0.55 + 0.01 * i as f32)[k]).sum::<f32>() / 40.0));
+    let from = (mid(0.5) * 100.0).round() / 100.0;
+    assert!(from > 0.4, "{from}: blue is darker than it looks");
+    let now = taken([from, 1.0]);
+    let mut dots = 0;
+    for y in 230..390 {
+        let row: Vec<bool> = (4..W - 4).map(|x| is_in(&now, (x as f32 + 0.5) / W as f32, (y as f32 + 0.5) / H as f32)).collect();
+        dots += row.windows(2).filter(|p| p[0] != p[1]).count();
+        assert!(!row[60] && row[W - 80], "row {y}");
+    }
+    println!("{:.1} borders in a row", dots as f32 / 160.0);
+    assert!(dots < 4 * 160, "{dots} borders in 160 rows");
+}
+/// A limit of a photo of before goes by what it went by, also when it is changed; one of film does, always.
+#[test]
+fn limits_of_before_stay() {
+    let d = desk("before", 1, &|_, x, _| [x; 3]);
+    let m = d.photo(json!({"op": "mask", "ids": [d.clips[0]], "part": "light", "tones": [0.6, 1.0], "soft": 0, "values": {"exposure": -3}}));
+    let seen = || -> bool {
+        let (p, s) = (d.f.app.project(), pn_model::schemas::node());
+        let (owner, node) = m["mask"].as_str().unwrap().trim_start_matches("node:").split_once('/').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())).unwrap();
+        let clip = p.sequences.values().find_map(|s| s.clip(owner).cloned()).unwrap();
+        clip.grade.as_ref().unwrap().node(node).unwrap().params.b(s, pn_model::schemas::np::QUAL_SEEN, pn_base::Time::ZERO)
+    };
+    assert!(seen(), "a new one goes by what is seen");
+    // (as it is in a file of then)
+    d.f.call("param_set", json!({"target": m["mask"], "timeline": "A", "values": {"qual_seen": false}}));
+    let was = d.out().swap_remove(0);
+    d.f.call("param_set", json!({"target": m["mask"], "timeline": "A", "values": {"qual_lum": [0.5, 1.0, 0.0, 0.0]}}));
+    assert!(!seen(), "it is changed, and goes by something else");
+    d.f.call("param_set", json!({"target": m["mask"], "timeline": "A", "values": {"qual_lum": [0.6, 1.0, 0.0, 0.0]}}));
+    assert!(apart(&was, &d.out().swap_remove(0)) < 1e-4);
+    // white was 0.953 there: from 0.97 on there was nothing
+    d.f.call("param_set", json!({"target": m["mask"], "timeline": "A", "values": {"qual_lum": [0.97, 1.0, 0.0, 0.0]}}));
+    assert!(at(&d.out().swap_remove(0), 0.999, 0.5)[0] > 0.98);
+}
+/// A range of colour is of the colours that were picked: more of them come and go, and it is wider and softer as it is said. What `get` tells can be said again.
+#[test]
+fn a_range_of_colour_is_changed_later() {
+    // orange, what is a little yellower, blue, green; darker to the bottom
+    const COLOURS: [[f32; 3]; 4] = [[0.85, 0.5, 0.2], [0.85, 0.6, 0.2], [0.25, 0.4, 0.85], [0.3, 0.7, 0.3]];
+    let d = desk("picked", 1, &|_, x, y| COLOURS[((x * 4.0) as usize).min(3)].map(|v| v * (1.0 - 0.5 * y)));
+    let (was, all) = ends(&d);
+    let id = d.clips[0].clone();
+    let m = d.photo(json!({"op": "mask", "ids": [id], "part": "color", "points": [[0.12, 0.3]], "values": {"exposure": UP}, "name": "Warm"}))["mask"].clone();
+    let change = |v: Value| {
+        let mut a = json!({"op": "mask", "ids": [id], "mask": m, "part": "color"});
+        a.as_object_mut().unwrap().extend(v.as_object().unwrap().clone());
+        d.photo(a);
+    };
+    let of = |x: f32, y: f32| share(&was, &all, &d.out().swap_remove(0), x, y);
+    let told = || d.photo(json!({"op": "get", "ids": [id]}))["photos"][0]["masks"][0].clone();
+    near(of(0.12, 0.3), 1.0, "what was picked");
+    near(of(0.12, 0.9), 1.0, "the same in the shade");
+    near(of(0.62, 0.3), 0.0, "blue");
+    let t = told();
+    assert!(t["name"] == "Warm" && t["parts"][0]["part"] == "color" && t["parts"][0]["width"] == 30.0 && t["parts"][0]["picks"].as_array().unwrap().len() == 1, "{t}");
+    // wider and narrower: what is beside it
+    change(json!({"width": 5, "soft": 0}));
+    near(of(0.12, 0.3), 1.0, "what was picked, narrow");
+    near(of(0.37, 0.3), 0.0, "what is beside it, narrow");
+    change(json!({"width": 100}));
+    near(of(0.37, 0.3), 1.0, "what is beside it, wide");
+    change(json!({"width": 5, "soft": 1}));
+    let half = of(0.37, 0.3);
+    assert!((0.05..0.98).contains(&half), "soft: {half}");
+    change(json!({"width": 30, "soft": 0.2}));
+    // another colour comes, the first one goes
+    change(json!({"join": "add", "points": [[0.62, 0.3]]}));
+    near(of(0.12, 0.3), 1.0, "orange is in it still");
+    near(of(0.62, 0.3), 1.0, "and blue");
+    near(of(0.87, 0.3), 0.0, "green is not");
+    assert_eq!(told()["parts"][0]["picks"].as_array().unwrap().len(), 2);
+    change(json!({"pick": 1, "remove_it": true}));
+    near(of(0.12, 0.3), 0.0, "orange is taken out");
+    near(of(0.62, 0.3), 1.0, "blue stays");
+    let e = d.f.no("photo", json!({"op": "mask", "ids": [id], "mask": m, "part": "color", "pick": 1, "remove_it": true}));
+    assert!(e.contains("only colour"), "{e}");
+    d.f.undo();
+    near(of(0.12, 0.3), 1.0, "one step takes it back");
+    // another one in their place
+    change(json!({"points": [[0.87, 0.3]]}));
+    near(of(0.87, 0.3), 1.0, "green instead");
+    near(of(0.62, 0.3), 0.0, "no blue");
+    // as a piece of another mask it is taken out of it, and stays so when it is changed
+    let l = d.photo(json!({"op": "mask", "ids": [id], "part": "linear", "points": [[0.5, 0.95], [0.5, 1.0]], "values": {"exposure": UP}}))["mask"].clone();
+    d.f.call("grade_node", json!({"op": "remove", "node": m, "timeline": "A"}));
+    d.photo(json!({"op": "mask", "ids": [id], "mask": l, "part": "color", "join": "subtract", "points": [[0.87, 0.3]]}));
+    d.photo(json!({"op": "mask", "ids": [id], "mask": l, "part": "color", "width": 40}));
+    near(of(0.87, 0.3), 0.0, "green is out of the gradient");
+    near(of(0.12, 0.3), 1.0, "the rest of it is in");
+    let t = told();
+    assert!(t["parts"][1]["join"] == "subtract" && t["parts"][1]["width"] == 40.0, "{t}");
+}
+/// A range of light: both its ends and how far it fades out beyond them.
+#[test]
+fn a_range_of_light_is_changed_later() {
+    let d = desk("tones", 1, &|_, x, _| [x; 3]);
+    let (was, all) = ends(&d);
+    let id = d.clips[0].clone();
+    let m = d.photo(json!({"op": "mask", "ids": [id], "part": "light", "values": {"exposure": UP}}))["mask"].clone();
+    let tones = || d.photo(json!({"op": "get", "ids": [id]}))["photos"][0]["masks"][0]["parts"][0]["tones"].clone();
+    assert_eq!(tones(), json!([0.5, 1.0, 0.1, 0.1]));
+    for t in [json!([0.3, 0.6, 0.0, 0.25]), json!([0.2, 0.4, 0.15, 0.0])] {
+        d.photo(json!({"op": "mask", "ids": [id], "mask": m, "part": "light", "tones": t}));
+        assert_eq!(tones(), t);
+    }
+    // (what is not said stays)
+    d.photo(json!({"op": "mask", "ids": [id], "mask": m, "part": "light", "tones": [0.4, 0.7]}));
+    assert_eq!(tones(), json!([0.4, 0.7, 0.15, 0.0]));
+    d.photo(json!({"op": "mask", "ids": [id], "mask": m, "part": "light", "soft": 0}));
+    assert_eq!(tones(), json!([0.4, 0.7, 0.0, 0.0]));
+    let now = d.out().swap_remove(0);
+    let is_in = |x: f32| share(&was, &all, &now, x, 0.5) > 0.5;
+    assert!(is_in(0.5) && !is_in(0.1) && !is_in(0.95));
+}
 /// What is drawn lies in every photo of a set, what is painted is of one.
 #[test]
 fn a_set_and_one_of_its_photos() {
@@ -374,6 +523,88 @@ fn a_sky_goes_on_behind_twigs() {
         assert!(now.0 < with.0 * 0.7, "{what}: off by {} on the whole, with the colours that are copied by {}", now.0, with.0)
     }
 }
+/// A hill under an evening sky that is of other colours to each side.
+fn hill(x: f32, y: f32) -> [f32; 3] {
+    let grain = ((x * 7698.0 + y * 4126.0).sin() * 43758.547).fract() * 0.01;
+    if y < hilltop(x) {
+        return [0.2 + 0.5 * x + 0.15 * y + grain, 0.36 + 0.22 * x + 0.12 * y + grain, 0.74 - 0.2 * x + grain];
+    }
+    let clump = ((((x * 85.0).floor() * 12.9898 + (y * 80.0).floor() * 78.233).sin() * 43758.547).fract() - 0.5) * 0.12;
+    [0.34 + clump + grain, 0.36 + clump + grain, 0.16 + clump * 0.7 + grain]
+}
+fn hilltop(x: f32) -> f32 {
+    0.56 + 0.06 * (x - 0.5) + 0.01 * (x * 30.0).sin()
+}
+/// A pole that stands half before a sky and half before a hill: where it was the sky goes on as it is in a photo without it, up to the edge of the hill, also when the photo is
+/// developed; and the edge goes on.
+#[test]
+fn a_sky_goes_on_down_to_the_edge_of_a_hill() {
+    let pole = |x: f32, y: f32| (x - 0.4).abs() < 0.014 && (0.14..0.9).contains(&y);
+    let d = desk("hill", 2, &move |i, x, y| if i == 0 && pole(x, y) { [0.16, 0.15, 0.17] } else { hill(x, y) });
+    let o = d.photo(json!({"op": "repair", "ids": [d.clips[0]], "points": [[0.4, 0.16], [0.4, 0.88]], "radius": 0.06, "soft": 0.1, "whole": false}));
+    assert!(o["left"].is_null(), "all of it was painted over: {o}");
+    // how far it is off from the other photo above the edge, on the whole and at most (means over 5 pixels a side: the grain is another one), and where the edge is off
+    let off = || {
+        let v = d.out();
+        let (mut worst, mut sum, mut n) = (0f32, 0.0, 0.0);
+        let columns = || (218..264).step_by(4);
+        for x in columns() {
+            let end = (hilltop((x as f32 + 0.5) / W as f32) * H as f32) as usize - 6;
+            for y in (50..end).step_by(4) {
+                let mean = |i: &Image| { let mut s = [0f32; 3]; (0..25).for_each(|k| { let p = i.px[(y + k / 5 - 2) * W + x + k % 5 - 2]; (0..3).for_each(|c| s[c] += p[c] / 25.0) }); s };
+                let (a, b) = (mean(&v[0]), mean(&v[1]));
+                let e = (0..3).map(|c| (a[c] - b[c]).abs()).fold(0.0, f32::max);
+                (worst, sum, n) = (worst.max(e), sum + e, n + 1.0)
+            }
+        }
+        // (the sky is bluer than it is green)
+        let edge = |i: &Image, x: usize| (100..H - 40).find(|y| (0..3).all(|k| { let p = i.px[(y + k) * W + x]; p[2] < p[1] })).unwrap_or(0) as i32;
+        let steps: Vec<i32> = columns().map(|x| edge(&v[0], x) - edge(&v[1], x)).collect();
+        (sum / n, worst, steps)
+    };
+    let spots = || -> (Value, u64) {
+        let id: u64 = d.clips[0].trim_start_matches("clip:").parse().unwrap();
+        let fx = d.f.app.project().sequences.values().find_map(|s| s.clip(id).cloned()).unwrap().fx[0].clone();
+        (serde_json::from_str(fx.params.text("spots")).unwrap(), fx.id)
+    };
+    // the same with the colours that are copied
+    let copied = || {
+        let (mut v, fx) = spots();
+        let p = v[0]["patches"].as_object_mut().unwrap();
+        let cells = p["cells"].as_str().unwrap().split_once(" ~ ").expect("no part of it is sky").0.to_string();
+        assert!(p.remove("plain").is_some(), "no part of it is plain");
+        p.insert("cells".into(), json!(cells));
+        d.f.call("param_set", json!({"timeline": "A", "target": format!("fx:{fx}"), "values": {"spots": v.to_string()}}));
+        let o = off();
+        d.f.undo();
+        o
+    };
+    for (what, values, most) in [("as it is", json!({}), 0.012), ("developed", json!({"exposure": -0.3, "contrast": 40, "saturation": 20}), 0.03)] {
+        if what == "developed" {
+            d.photo(json!({"op": "edit", "ids": d.clips, "values": values}));
+        }
+        let (now, with) = (off(), copied());
+        println!("{what}: off by {now:?}, with the colours that are copied by {with:?}");
+        assert!(now.0 < most && now.1 < most * 4.0, "{what}: the sky is off by {} on the whole and {} at most", now.0, now.1);
+        assert!(now.0 < with.0 * 0.8, "{what}: off by {} on the whole, with the colours that are copied by {}", now.0, with.0);
+        assert!(now.2.iter().all(|v| v.abs() <= 5) && now.2.windows(2).all(|w| (w[0] - w[1]).abs() <= 4), "{what}: the edge of the hill is off by {:?}", now.2)
+    }
+}
+/// Of a pole of which a stroke covers the upper part, the answer says that it goes on beyond it, and where; of one that is covered it says nothing.
+#[test]
+fn what_hangs_in_the_air_is_told() {
+    let pole = |x: f32, y: f32| (x - 0.4).abs() < 0.014 && (0.14..0.9).contains(&y);
+    let d = desk("hangs", 1, &move |_, x, y| if pole(x, y) { [0.16, 0.15, 0.17] } else { hill(x, y) });
+    let o = d.photo(json!({"op": "repair", "ids": [d.clips[0]], "points": [[0.4, 0.16], [0.4, 0.4]], "radius": 0.05, "whole": false}));
+    assert!(o["left"].as_str().unwrap_or("").contains("goes on beyond"), "{o}");
+    let q = o["left_at"][0].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
+    assert!((q[0] - 0.4).abs() < 0.02 && (q[1] - 0.455).abs() < 0.03, "it ends at {q:?}");
+    let told = |d: &Desk| d.photo(json!({"op": "get", "ids": [d.clips[0]]}))["photos"][0]["repaired"][0].clone();
+    assert!(told(&d)["left"].is_string() && told(&d)["left_at"].is_array(), "{}", told(&d));
+    // painted over to its foot it is gone
+    d.photo(json!({"op": "repair", "ids": [d.clips[0]], "spot": 1, "points": [[0.4, 0.16], [0.4, 0.88]], "radius": 0.06, "whole": false}));
+    assert!(told(&d)["left"].is_null(), "{}", told(&d))
+}
 /// A stroke over a good part of somebody takes all of them, unless it is said that only that part is meant.
 #[test]
 fn a_stroke_is_a_hint() {
@@ -563,4 +794,63 @@ fn texture_and_the_like_stay_inside_of_a_part() {
     // what is of the edges of a photo no part has
     let e = d.f.app.call(&pn_commands::Ctx::none(), "photo", json!({"op": "mask", "ids": [d.clips[0]], "part": "linear", "values": {"vignette": 50}}));
     assert!(format!("{:#}", e.err().unwrap()).contains("a mask has no 'vignette'"));
+}
+
+/// A mask has a range of light and one of colour: it is where both are, whichever came first; one of them goes, and the other one stays.
+#[test]
+fn two_ranges_hold_both() {
+    // orange and blue, bright above and dark below
+    const TWO: [[f32; 3]; 2] = [[0.9, 0.5, 0.2], [0.4, 0.55, 0.95]];
+    let d = desk("both", 2, &|_, x, y| TWO[(x >= 0.5) as usize].map(|v| v * if y < 0.5 { 1.0 } else { 0.55 }));
+    // (half way between the lighter one below and the darker one above)
+    let l = |k: f32| TWO.map(|c| light(c.map(|v| v * k)));
+    let from = (l(0.55)[0].max(l(0.55)[1]) + l(1.0)[0].min(l(1.0)[1])) / 2.0;
+    let (was, all) = ends(&d);
+    let id = d.clips[0].clone();
+    let seen = |i: usize| {
+        let o = d.out().swap_remove(i);
+        [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].map(|(x, y)| share(&was, &all, &o, x, y))
+    };
+    let is = |i: usize, want: [f32; 4], what: &str| { let v = seen(i); v.iter().zip(want).for_each(|(a, b)| near(*a, b, &format!("{what} {v:?}"))) };
+    let told = || d.photo(json!({"op": "get", "ids": [id]}))["photos"][0]["masks"].clone();
+    let steps: [(&str, &str, Value, [f32; 4]); 4] = [
+        ("light", "color", json!({"join": "intersect"}), [1.0, 0.0, 0.0, 0.0]),
+        ("color", "light", json!({"join": "intersect"}), [1.0, 0.0, 0.0, 0.0]),
+        ("light", "color", json!({"join": "subtract"}), [0.0, 1.0, 0.0, 0.0]),
+        ("color", "light", json!({"join": "subtract"}), [0.0, 0.0, 1.0, 0.0]),
+    ];
+    for (a, b, join, want) in steps {
+        let of = |part: &str| if part == "light" { json!({"part": "light", "tones": [from, 1.0], "soft": 0.02}) } else { json!({"part": "color", "points": [[0.25, 0.25]], "width": 30}) };
+        let with = |x: Value, y: &Value| { let mut x = x; x.as_object_mut().unwrap().extend(y.as_object().unwrap().clone()); x };
+        let m = d.photo(with(of(a), &json!({"op": "mask", "ids": [id], "alone": true, "values": {"exposure": UP}})))["mask"].clone();
+        d.photo(with(with(of(b), &join), &json!({"op": "mask", "ids": [id], "mask": m})));
+        is(0, want, &format!("{a} {b} {join}"));
+        let t = told();
+        assert!(t.as_array().unwrap().len() == 1 && t[0]["parts"].as_array().unwrap().len() == 2, "{t}");
+        // the second one is changed in its place
+        if b == "light" {
+            d.photo(json!({"op": "mask", "ids": [id], "mask": m, "part": "light", "tones": [0.0, 1.0]}));
+            is(0, if join["join"] == "subtract" { [0.0; 4] } else { [1.0, 0.0, 1.0, 0.0] }, "all tones");
+            d.photo(with(of(b), &json!({"op": "mask", "ids": [id], "mask": m})));
+            is(0, want, "as before");
+        }
+        // another photo gets both
+        d.photo(json!({"op": "paste", "from": id, "ids": [d.clips[1]], "alone": true, "what": ["masks"]}));
+        is(1, want, "pasted");
+        // what came first goes: the other one stays
+        d.photo(json!({"op": "mask", "ids": [id], "mask": m, "part": a, "remove_it": true}));
+        let t = told();
+        assert!(t[0]["parts"].as_array().unwrap().len() == 1 && t[0]["parts"][0]["part"] == b, "{t}");
+        let one = match (b, join["join"] == "subtract") {
+            ("light", false) => [1.0, 1.0, 0.0, 0.0],
+            ("light", true) => [0.0, 0.0, 1.0, 1.0],
+            (_, false) => [1.0, 0.0, 1.0, 0.0],
+            _ => [0.0, 1.0, 0.0, 1.0],
+        };
+        is(0, one, "what is left");
+        // the mask goes, and nothing of it is left
+        d.f.call("grade_node", json!({"op": "remove", "node": m, "timeline": "A"}));
+        assert!(told().as_array().is_none_or(Vec::is_empty));
+        is(0, [0.0; 4], "gone");
+    }
 }

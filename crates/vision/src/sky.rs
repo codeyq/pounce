@@ -7,12 +7,15 @@ use crate::mask::Mask;
 use rayon::prelude::*;
 use std::sync::OnceLock;
 
+pub mod built;
+pub mod haze;
 pub mod hills;
 pub mod look;
 pub mod pale;
 pub mod panes;
 pub mod parts;
 pub mod photo;
+pub mod scene;
 pub mod trees;
 use look::{Around, Small, again, boxed, first, small};
 use trees::Forest;

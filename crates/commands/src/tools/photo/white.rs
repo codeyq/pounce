@@ -59,7 +59,7 @@ pub(super) fn find(app: &App, p0: &ProjectRef, list: &[Photo], alone: bool, x: O
             (Asked::Light(..), false) => return Ok((None, vec![])),
             (Asked::Auto, true) => White { raw: Some(by_itself(app, p0, unit, m)?), node: [0.0; 2] },
             (Asked::Place(at), true) => White { raw: Some(developed_for(app, p0, unit, &|s| s.off(*at))?), node: [0.0; 2] },
-            (Asked::Auto, false) => White { raw: None, node: judged(&Seen::of(app, p0, unit, None)?)?.map(half) },
+            (Asked::Auto, false) => White { raw: None, node: of_picture(&Seen::of(app, p0, unit, None)?)?.map(half) },
             (Asked::Place(at), false) => White { raw: None, node: Seen::of(app, p0, unit, None)?.off(*at)?.map(half) },
         };
         // (what a thread says of it is heard on that thread)
@@ -215,6 +215,22 @@ impl Autos {
 fn judged(s: &Seen) -> Result<[f64; 2]> {
     let b = crate::balance::judge(&s.light(), s.w as usize, s.space.gamut);
     Ok([b.temp as f64, b.tint as f64])
+}
+/// The same of a picture that a camera made: a strong cast is taken out of it, a little one as far as something in it is grey. One that stays as it is says why.
+fn of_picture(s: &Seen) -> Result<[f64; 2]> {
+    use super::cast::Cast;
+    let to = s.space.gamut.to(pn_color::Gamut::Rec709);
+    let light: Vec<[f32; 3]> = s.light().iter().map(|c| to.apply(c.map(|v| v as f64)).map(|v| v as f32)).collect();
+    let cast = Cast::of(&light, s.w as usize);
+    if let Cast::Strong(c) = cast {
+        return Ok(pickers::neutral(s.space.gamut, pn_color::Gamut::Rec709.to(s.space.gamut).apply([c[0].exp2(), 1.0, c[1].exp2()]), 200.0));
+    }
+    let v = judged(s)?;
+    if v.map(half) == [0.0; 2] {
+        let why = if cast == Cast::Light { "the light in the photo is coloured (a sunset, a candle, a stage)" } else { "no colour cast is seen in the photo" };
+        crate::value::warn(format!("white_balance: {why}; it stays as it is"))
+    }
+    Ok(v)
 }
 /// How surely something has to be grey, and how much of the photo that is.
 const SURE: f32 = 0.08;

@@ -106,32 +106,32 @@ fn the_grade_by_zones_is_called_zones() {
         assert_eq!(pn_views::params::group_name("hdr"), zones);
     }
 }
-/// `D` on a photo of an album is what it is on a clip: Disable, and again Enable. What it leaves is called rejected.
+/// `D` on a photo of an album is what it is on a clip; its word is Reject, as what it leaves is called rejected, and again Undo reject.
 #[test]
 fn d_disables_a_photo_as_it_disables_a_clip() {
     let mut r = Rig::album(Lang::En);
     let cell = r.cell(4);
     r.run(&format!("rclick {cell}"));
     let menu = r.menu();
-    assert!(menu.iter().any(|l| l.starts_with("Disable")) && !menu.iter().any(|l| l.contains("eject")), "{menu:?}");
+    assert!(menu.iter().any(|l| l.starts_with("Reject")) && !menu.iter().any(|l| l.starts_with("Disable")), "{menu:?}");
     r.run("key escape");
     r.run(&format!("click {cell}"));
     r.run("key d");
     assert!(!r.enabled(4), "D");
     r.run(&format!("rclick {cell}"));
     let menu = r.menu();
-    assert!(menu.iter().any(|l| l.starts_with("Enable")), "{menu:?}");
+    assert!(menu.iter().any(|l| l.starts_with("Undo reject")), "{menu:?}");
     r.run("key escape");
     r.run("key d");
     assert!(r.enabled(4), "D again");
-    // the same label as on a clip of a film
+    // the same key as on a clip of a film
     let mut f = Rig::film(Lang::Zh);
     f.run("command object.enable");
     assert!(!f.sh.s.app.project().active().unwrap().clip(51).unwrap().enabled);
     let mut z = Rig::album(Lang::Zh);
     let cell = z.cell(4);
     z.run(&format!("rclick {cell}"));
-    assert!(z.menu().iter().any(|l| l.starts_with("停用")) && !z.menu().iter().any(|l| l.contains("拒绝")), "{:?}", z.menu());
+    assert!(z.menu().iter().any(|l| l.starts_with("弃用")) && !z.menu().iter().any(|l| l.contains("拒绝")), "{:?}", z.menu());
 }
 /// A group of photos is called a group, as a group of clips is: on the Photo page, in its menus, in both languages.
 #[test]

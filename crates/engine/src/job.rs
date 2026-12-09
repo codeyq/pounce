@@ -993,8 +993,11 @@ pub fn preset_value(j: &RenderJob, id: &str) -> ParamSet {
 pub const FIRST_PRESET: &str = "youtube_4k";
 /// The draft as it is used: with the first preset until one was chosen.
 pub fn draft(p: &Project) -> RenderJob {
-    let mut j = p.draft.clone();
-    if unchosen(p) {
+    as_used(p.draft.clone())
+}
+/// The same of a draft that is in no project.
+pub fn as_used(mut j: RenderJob) -> RenderJob {
+    if unchosen(&j) {
         if let Err(e) = apply_preset(&mut j, FIRST_PRESET) {
             loge!("job", "preset '{FIRST_PRESET}': {e:#}");
         }
@@ -1002,14 +1005,14 @@ pub fn draft(p: &Project) -> RenderJob {
     j
 }
 /// No preset was chosen for the draft, and nothing that one decides.
-fn unchosen(p: &Project) -> bool {
-    p.draft.preset.is_empty() && !p.draft.params.iter().any(|v| is_preset_param(&v.id))
+fn unchosen(j: &RenderJob) -> bool {
+    j.preset.is_empty() && !j.params.iter().any(|v| is_preset_param(&v.id))
 }
 /// A number of the draft that a preset decides, without the draft (the interface asks in every frame).
 pub fn draft_number(p: &Project, id: &str) -> f32 {
     debug_assert!(is_preset_param(id));
     let of = |j: &RenderJob| j.params.float(S(), id, Time::ZERO);
-    if !unchosen(p) {
+    if !unchosen(&p.draft) {
         return of(&p.draft);
     }
     static FIRST: std::sync::OnceLock<RenderJob> = std::sync::OnceLock::new();
@@ -1017,7 +1020,7 @@ pub fn draft_number(p: &Project, id: &str) -> f32 {
 }
 /// The preset of a job (0: the draft), without the job.
 pub fn preset_of(p: &Project, id: Id) -> Option<&str> {
-    if id == 0 { Some(if unchosen(p) { FIRST_PRESET } else { &p.draft.preset }) } else { p.queue.iter().find(|j| j.id == id).map(|j| j.preset.as_str()) }
+    if id == 0 { Some(if unchosen(&p.draft) { FIRST_PRESET } else { &p.draft.preset }) } else { p.queue.iter().find(|j| j.id == id).map(|j| j.preset.as_str()) }
 }
 /// Two jobs are made the same way: what a preset decides, whatever their place, name and range.
 pub fn same_settings(a: &RenderJob, b: &RenderJob) -> bool {

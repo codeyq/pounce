@@ -24,7 +24,7 @@ pub(super) const RAW: [(&str, &str); 9] = [
 /// Parameters of a node: some by name, the others with their section.
 pub fn of_node(id: &str) -> Option<&'static str> {
     Some(match (id, schemas::node().def(id)?.group) {
-        ("exposure" | "contrast" | "pivot" | "highlights" | "shadows" | "whites" | "blacks" | "keep_ends" | "keep_hue" | "mid_detail", _) => "light",
+        ("exposure" | "contrast" | "pivot" | "highlights" | "shadows" | "whites" | "blacks" | "keep_ends" | "keep_hue" | "tone_seen" | "mid_detail", _) => "light",
         ("temp" | "tint" | "saturation" | "hue" | "color_boost" | "spare_skin" | "lum_mix", _) => "color",
         (_, "hdr" | "curves" | "shapes" | "softclip") => "light",
         (_, "wheels" | "log" | "mixer" | "slice" | "warp" | "lut") => "color",

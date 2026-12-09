@@ -30,7 +30,7 @@ fn main() {
     let all = thing.filter(|t| t.under > 0.5 || std::env::var("WHOLE").is_ok());
     let left = heal::rest(&p, &s, Some(&people).filter(|m| all.is_some() && heal::over(m, &s)));
     s.whole = all.is_some() || left.is_some();
-    let (f, off) = heal::of_stroke(&p, &s, &Around { not: &[], people: Some(&people), thing: all.as_ref(), left: left.as_ref(), was: None }, 1).unwrap();
+    let (f, off, _) = heal::of_stroke(&p, &s, &Around { not: &[], people: Some(&people), sky: None, thing: all.as_ref(), left: left.as_ref(), was: None }, 1).unwrap();
     println!("share {:.4} off {off:.3}, {} ms; whole {} left {}", f.share(), t.elapsed().as_millis(), all.is_some(), left.is_some());
     let (ways, light, part) = (f.ways(), f.light(), f.part.max(1) as f32);
     let cell = [(f.area[2] - f.area[0]) * w as f32 / f.w as f32, (f.area[3] - f.area[1]) * h as f32 / f.h as f32];

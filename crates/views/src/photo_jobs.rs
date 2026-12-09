@@ -8,17 +8,31 @@ use serde_json::{Map, Value, json};
 
 pub const STRINGS: &[Entry] = &[
     ("pjob.photos", "{n} photos", "{n} 张照片"),
+    ("pjob.photo", "1 photo", "1 张照片"),
     ("pjob.album", "Every photo of the album", "相册中的全部照片"),
     ("pjob.n_of", "Photo {n} of {t}", "第 {n} / {t} 张照片"),
     ("pjob.what", "Photos", "照片"),
     ("pjob.own_space", "Colour space of the project", "项目的色彩空间"),
 ];
 
+/// "1 photo", "12 photos".
+pub fn photos(n: usize) -> String {
+    if n == 1 { tr("pjob.photo").to_string() } else { trf("pjob.photos", &[("n", &n.to_string())]) }
+}
+/// What a job that has ended made: its name, and of photos how many they are, where they are several.
+pub fn ended(st: &pn_engine::export::JobStatus) -> String {
+    if st.photos && st.files.len() != 1 { format!("{} · {}", st.name, photos(st.files.len())) } else { st.name.clone() }
+}
 /// What a job writes, in a line of its card: how many photos, the format, the size, the colour space.
 pub fn line(s: &Session, j: &RenderJob) -> String {
     let Some(x) = &j.photos else { return String::new() };
-    let many = if x.clips.is_empty() { tr("pjob.album").to_string() } else { trf("pjob.photos", &[("n", &x.clips.len().to_string())]) };
-    let n = s.job_status(j.id).filter(|st| st.frames_total > 0).map(|st| trf("pjob.photos", &[("n", &st.frames_total.to_string())]));
+    let of_album = |q: &pn_model::Sequence| q.video.iter().flat_map(|t| &t.clips).filter(|c| c.enabled && s.f.p.media.get(&c.media).is_some_and(|m| m.info.is_still())).count();
+    let many = match x.clips.len() {
+        0 if j.id == 0 => s.f.p.seq(j.sequence).map_or(String::new(), |q| photos(of_album(q))),
+        0 => tr("pjob.album").to_string(),
+        n => photos(n),
+    };
+    let n = s.job_status(j.id).filter(|st| st.frames_total > 0).map(|st| photos(st.frames_total as usize));
     let format = if x.format.is_empty() { "jpeg" } else { x.format.as_str() };
     let mut v = vec![n.unwrap_or(many), format.to_uppercase()];
     v.extend(x.within.get("long").map(|n| trf("out.s.long", &[("n", &(*n as u64).to_string())])));
@@ -64,7 +78,11 @@ pub fn sections(ui: &mut Ui, s: &mut Session, id: Id) {
             for k in was.keys().filter(|k| !own.contains_key(*k)) {
                 values.insert(k.clone(), Value::Null);
             }
-            s.run(ui, "render", json!({"op": "set", "job": format!("job:{id}"), "values": values}));
+            let mut a = json!({"op": "set", "job": format!("job:{id}"), "values": values});
+            if id == 0 {
+                a["photos"] = json!(true)
+            }
+            s.run(ui, "render", a);
         }
     }
     ui.pop_scope();

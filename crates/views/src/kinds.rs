@@ -228,12 +228,16 @@ pub fn never(why: &str) -> bool {
 /// The menu of an object: title line, the verbs it has, commands, what was used last, why, address, palette.
 pub fn menu(ui: &Ui, s: &Session, o: &Obj, name: &str, addr: &str, avail: &dyn Fn(&str) -> Result<(), String>, own: Menu) -> Menu {
     let photo = matches!(o, Obj::Clip(i) if s.photo_of(*i).is_some());
-    let avail = |v: &str| if photo && v == "object.removeClose" { Err(String::new()) } else { avail(v).map_err(|why| if never(&why) { String::new() } else { why }) };
+    // (on the Photo page nothing is closed by what goes: photos and looks have no time)
+    let of_photos = photo || s.page == crate::session::Page::Photo;
+    // (and the keys of a look are those of the photo: it goes and gets a name, and has nothing else of its own)
+    let look = of_photos && matches!(o, Obj::Lut(_) | Obj::Still(_));
+    let avail = |v: &str| if of_photos && v == "object.removeClose" || look && !matches!(v, "object.remove" | "object.edit") { Err(String::new()) } else { avail(v).map_err(|why| if never(&why) { String::new() } else { why }) };
     // (an address is for agents; what a photo is called is its name, and what several chosen photos are called is how many they are: all of it is for all of them)
     let meant = if photo { crate::photo_grid::meant(s) } else { vec![] };
     let several = meant.len() > 1 && meant.iter().any(|c| *o == Obj::Clip(c.id));
     let (noun, name) = if several { ("", crate::photo_parts::photos(meant.len())) } else { (s.noun(o), name.to_string()) };
-    let mut m = Menu::object(noun, &name, if photo { "" } else { addr }, &avail, with_recent(ui, s, o, own));
+    let mut m = Menu::object(noun, &name, if photo || look { "" } else { addr }, &avail, with_recent(ui, s, o, own));
     let at = |m: &Menu, id: &str| m.items.iter().position(|i| photo && i.id == id);
     if let Some(i) = at(&m, "object.pasteOnto") {
         m.items[i].text = tr("shot.paste").text.into()
@@ -242,6 +246,10 @@ pub fn menu(ui: &Ui, s: &Session, o: &Obj, name: &str, addr: &str, avail: &dyn F
     if let Some(i) = at(&m, "object.reset") {
         m.items[i].text = tr("crop.tool").text.into();
         m.items[i].icon = "crop".into();
+    }
+    // (why a picture is as it is, and where it stands in the project, is asked of film)
+    if photo {
+        m.items.retain(|i| !matches!(&*i.id, "object.why" | "object.address"))
     }
     m
 }

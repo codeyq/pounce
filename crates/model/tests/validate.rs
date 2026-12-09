@@ -82,6 +82,7 @@ const NOT_JUDGED: &[(&str, &str, &str)] = &[
     ("timeline", "others", "what another program keeps there: any JSON, which nothing here reads"),
     ("track", "others", "the same"),
     ("clip", "others", "the same"),
+    ("timeline", "rel", "noted by edits at their end, kept otherwise in memory (`went`), and never refused: what cannot be read is none"),
     ("project", "origins", "noted by the document, not by an edit: who gave which number is no part of what a project is"),
     ("project", "format", "written by the program, not by an edit"),
     ("project", "version", "written by the program, not by an edit"),

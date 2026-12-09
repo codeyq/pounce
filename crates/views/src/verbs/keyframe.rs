@@ -744,6 +744,10 @@ fn param_verb(s: &mut Session, ui: &mut Ui, id: &str, lead: Option<Obj>) -> bool
     if a.starts_with("ui:") || a.starts_with("app.") {
         return false;
     }
+    // (crop, reject, copy and paste mean the photo)
+    if crate::photo_keys::OF_THE_PHOTO.contains(&id) && crate::photo_keys::value_in_use(s) || crate::photo_keys::of_mask(s, id) {
+        return false;
+    }
     let Some((mut p, i)) = s.param(&a) else { return group_verb(s, ui, id, &a) };
     let id2 = p.def(i).id;
     if id == "object.enable" && !p.can_disable() {

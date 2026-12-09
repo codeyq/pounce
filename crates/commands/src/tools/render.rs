@@ -666,7 +666,7 @@ struct Plan {
 fn plan(app: &App, a: &Args, p: &Project, draft: bool) -> Result<Plan> {
     let seq = of_new(app, a, p)?;
     let said = a.get("preset").is_some() || a.get("settings").is_some();
-    let d = jobs::draft(p);
+    let d = if draft { super::photo::queued::draft_for(p, Some(&*seq)) } else { jobs::draft(p) };
     let path = a.str("path").map(abs_path);
     let mut j = if draft { d.clone() } else { RenderJob::default() };
     let mut left = vec![];
@@ -848,10 +848,13 @@ pub(super) fn add(app: &App, a: &Args) -> Result<Out> {
     let p = app.project();
     let said = a.get("preset").is_some() || a.get("settings").is_some();
     let person = pn_model::actor() == "person";
-    // the window's new job, where it is one of photos of the album that is open
-    if person && !said && p.draft.photos.is_some() {
-        let album = of_new(app, a, &p)?;
-        return super::photo::queued::add_draft(app, a, &p.draft, &album);
+    // the window's new job, where it is one of photos of the album that is open (a file that is named is a film's)
+    if person && !said && (p.draft.photos.is_some() || a.get("path").is_none()) {
+        let seq = of_new(app, a, &p)?;
+        let d = super::photo::queued::draft_for(&p, Some(&*seq));
+        if d.photos.is_some() {
+            return super::photo::queued::add_draft(app, a, &d, &seq);
+        }
     }
     let Plan { seq, mut j, path, of, unnamed } = plan(app, a, &p, person && !said)?;
     // what somebody chose for the next job of the window is not taken, and that is said

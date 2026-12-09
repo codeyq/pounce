@@ -48,7 +48,7 @@ indices! {
         MATTE, MATTE_CHANNEL, MATTE_OFFSET, LUT_INTENSITY, CURVE_SHAPE, WARP_MIX, WARP_SMOOTH, WARP_AXIS,
         NODE_SPACE, CHANNEL_1, CHANNEL_2, CHANNEL_3, ALPHA_OUT,
         SLICE_RED, SLICE_SKIN, SLICE_YELLOW, SLICE_GREEN, SLICE_CYAN, SLICE_BLUE, SLICE_MAGENTA,
-        SLICE_RED_SOFT, SLICE_SKIN_SOFT, SLICE_YELLOW_SOFT, SLICE_GREEN_SOFT, SLICE_CYAN_SOFT, SLICE_BLUE_SOFT, SLICE_MAGENTA_SOFT, NR_ML, WHITES, BLACKS, SLICE_PURPLE, SLICE_PURPLE_SOFT, KEEP_ENDS, SLICE_EVEN, NR_RANGE, NR_NET, TEXTURE, CLARITY, DEHAZE, GRAIN, KEEP_HUE, SPARE_SKIN }
+        SLICE_RED_SOFT, SLICE_SKIN_SOFT, SLICE_YELLOW_SOFT, SLICE_GREEN_SOFT, SLICE_CYAN_SOFT, SLICE_BLUE_SOFT, SLICE_MAGENTA_SOFT, NR_ML, WHITES, BLACKS, SLICE_PURPLE, SLICE_PURPLE_SOFT, KEEP_ENDS, SLICE_EVEN, NR_RANGE, NR_NET, TEXTURE, CLARITY, DEHAZE, GRAIN, KEEP_HUE, SPARE_SKIN, QUAL_SEEN, HUE_BRIGHT, TONE_SEEN }
     sz { POSITION, ZOOM, ROTATION, PITCH, YAW, FLIP_H, FLIP_V, BLANKING }
     wp { CENTER, SIZE, ROTATION, SOFTNESS, OPACITY, TRACK_POS, TRACK_SCALE, TRACK_ROTATION, TRACK_SHEAR, TRACK_PERSP, SHAPE, MATTE_CLEAN, MATTE_GROW, MATTE_INOUT, MATTE_CLIP }
     lp { BLEND, OPACITY, JOIN }
@@ -381,6 +381,12 @@ static NODE: [ParamDef; np::COUNT] = [
     on("keep_hue", "Keep hue", "保持色相", false, "primary"),
     // vibrance is of every colour, less of what is strong already and least of skin (photographs)
     on("spare_skin", "Spare skin", "保护肤色", false, "primary"),
+    // the qualifier goes by the picture as it is seen: its luma is how light a colour looks, black 0 and white 1 in every kind of file, and grain makes no edge (photographs)
+    on("qual_seen", "Key as it is seen", "按所见取键", false, "qualifier"),
+    // the curves of hue know the hue of what is brighter than white, and of what is stronger than a display has it (photographs)
+    on("hue_bright", "Hue of highlights", "高光色相", false, "curves"),
+    // highlights, shadows, whites and blacks by the tones that are seen, up to white and down to black, and to where camera RAW ends (photographs; with it keep_ends says nothing)
+    on("tone_seen", "Tones as they are seen", "按所见调影调", false, "primary"),
 ];
 /// What tracking writes into a window.
 pub const TRACKED: [&str; 5] = ["track_pos", "track_scale", "track_rotation", "track_shear", "track_persp"];

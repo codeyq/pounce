@@ -383,3 +383,59 @@ fn what_is_removed_leaves_the_ground() {
     let (g, i) = shot(&fs, vec![effect("remove", json!({}))], 20, |_| {});
     assert!(i.warnings.iter().any(|w| w.contains("no outline")) && max_diff(&g, &shot(&fs, vec![], 20, |_| {}).0) == 0.0);
 }
+/// A lamp goes from a wall that is out of focus: what is made there has no edge that is sharper than those of the wall. Of a wall that is in focus nothing is made soft.
+#[test]
+fn what_is_removed_from_a_blur_leaves_no_edge() {
+    use pn_vision::heal::{self, Around, How, Spot};
+    const W: usize = 720;
+    const H: usize = 480;
+    let hash = |a: f32, b: f32| ((a * 12.9898 + b * 78.233).sin() * 43758.547).fract().abs();
+    // discs of light, each of its own colour; `blur`: how wide their edges are
+    let wall = |x: f32, y: f32, blur: f32| {
+        let mut c = [0.12f32, 0.1, 0.16];
+        for n in 0..60 {
+            let f = n as f32;
+            let d = (x - hash(f, 1.0) * W as f32).hypot(y - hash(f, 2.0) * H as f32) - 22.0 - 26.0 * hash(f, 3.0);
+            let k = 1.0 / (1.0 + (d / blur * 4.0).exp());
+            (0..3).for_each(|i| c[i] += (0.15 + 0.75 * hash(f, 4.0 + i as f32) - c[i]) * k)
+        }
+        c
+    };
+    let made = |blur: f32| {
+        let of = |x: usize, y: usize, lamp: bool| {
+            let grain = (hash(x as f32, y as f32) - 0.5) * 0.008;
+            let c = if lamp && x.abs_diff(W / 2) < 46 && y.abs_diff(H / 2) < 40 { [0.95, 0.97, 0.9] } else { wall(x as f32, y as f32, blur) };
+            c.map(|v| v + grain)
+        };
+        let pic = |lamp: bool| Pic { w: W, h: H, px: (0..W * H).map(|i| { let c = of(i % W, i / W, lamp); [c[0], c[1], c[2], 1.0] }).collect() };
+        let with = pic(true);
+        let rgb: Vec<u8> = with.px.iter().flat_map(|p| [0, 1, 2].map(|k| (p[k].clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
+        let mut s = Spot { id: 1, how: How::Remove, points: vec![[0.46, 0.5], [0.54, 0.5]], radius: 0.14, soft: 0.3, amount: 1.0, ..Default::default() };
+        let f = heal::of_stroke(&pn_vision::frames::Picture::from_rgb(W as u32, H as u32, &rgb), &s, &Around { not: &[], people: None, sky: None, thing: None, left: None, was: None }, 1).unwrap().0;
+        let soft = f.soft().is_some();
+        s.patches = Some(f);
+        let mut su = Setup::new(W as u32, H as u32);
+        su.p.color.defaults.mode = PipelineMode::Bypass;
+        su.clip.fx = vec![effect("retouch", json!({"spots": serde_json::to_string(&vec![&s]).unwrap()}))];
+        let (p, q) = su.build();
+        let fr = frame(&with);
+        let got = render_info(&Plan::build(&p, &q, Time::ZERO, &opts(W as u32, H as u32)), &move |_: &Need| Some(fr.clone())).0;
+        // the most that a colour changes over three pixels, where the stroke was or so far around it
+        let edge = |v: &Pic, far: usize| {
+            let at = |x: usize, y: usize, k: usize| (0..9).map(|n| v.at(x + n % 3 - 1, y + n / 3 - 1)[k]).sum::<f32>() / 9.0;
+            let mut most = 0f32;
+            for y in 165 - far..315 + far {
+                for x in 255 - far..465 + far {
+                    most = (0..3).map(|k| (at(x + 3, y, k) - at(x, y, k)).abs().max((at(x, y + 3, k) - at(x, y, k)).abs())).fold(most, f32::max)
+                }
+            }
+            most
+        };
+        save_png(&format!("remove-blur-{blur}"), &got);
+        (soft, edge(&got, 12), edge(&pic(false), 150))
+    };
+    let (soft, got, wall) = made(40.0);
+    println!("a blur: steps of at most {got:.3}, in the wall {wall:.3}");
+    assert!(got < wall * 1.15, "{got} where the wall has {wall}");
+    assert!(soft && !made(2.0).0)
+}

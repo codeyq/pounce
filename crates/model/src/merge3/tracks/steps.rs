@@ -1,6 +1,9 @@
 //! What one of two did to the times of a timeline of tracks: where time was opened or closed, what went along, and what a hand has put where it lies. There are no edits to look at, only the film that
-//! both had and the one that this one has; so it is read off the tracks. **Time was opened or closed where what lies behind it went as much farther as was put in or taken out before it.**
+//! both had and the one that this one has. What hands did is written down there (`went`): whatever else lies elsewhere went along. Where it is not (a version before 11 has saved the film), it is read off the
+//! tracks: **time was opened or closed where what lies behind it went as much farther as was put in or taken out before it.**
 use super::*;
+use crate::went;
+pub(super) use crate::went::MARKS;
 
 /// Why: what both have done counts once.
 #[derive(Clone, Debug, PartialEq)]
@@ -178,13 +181,13 @@ struct Line {
     /// New clips that are the rest of one that was there, or were put into it; and whether they are its rest.
     parts: Vec<(Id, Id, bool)>,
 }
-pub(super) const MARKS: Id = 0;
 impl Line {
-    fn of(track: Id, was: &[ClipRef], now: &[ClipRef]) -> Line {
+    /// `hands`: what is known to have been moved by a hand.
+    fn of(track: Id, was: &[ClipRef], now: &[ClipRef], hands: &HashSet<Id>) -> Line {
         let (old, here): (HashMap<Id, &ClipRef>, HashMap<Id, &ClipRef>) = (was.iter().map(|c| (c.id, c)).collect(), now.iter().map(|c| (c.id, c)).collect());
         let mut parts = vec![];
         let mut all: Vec<Piece> = vec![];
-        for x in now {
+        for x in now.iter().filter(|x| !hands.contains(&x.id)) {
             let w = old.get(&x.id).copied().or_else(|| cut_from(x, was, &here).inspect(|w| parts.push((x.id, w.id, true))));
             all.extend(w.and_then(|w| Piece::of(w, x)))
         }
@@ -256,8 +259,8 @@ impl Line {
         }
     }
     /// Moments: markers.
-    fn marks(b: &Sequence, n: &Sequence) -> Line {
-        let now: HashMap<Id, Time> = n.markers.iter().map(|m| (m.id, m.t)).collect();
+    fn marks(b: &Sequence, n: &Sequence, hands: &HashSet<Id>) -> Line {
+        let now: HashMap<Id, Time> = n.markers.iter().filter(|m| !hands.contains(&m.id)).map(|m| (m.id, m.t)).collect();
         let mut l: Vec<Piece> = b.markers.iter().filter_map(|m| Some(Piece { id: m.id, of: m.id, from: m.t, to: m.t, by: *now.get(&m.id)? - m.t, head: Time::ZERO, tail: Time::ZERO })).collect();
         l.sort_by_key(|p| (p.from, p.now()));
         let pieces = stay(l);
@@ -333,6 +336,30 @@ fn lone(b: &Sequence, n: &Sequence) -> HashSet<Id> {
     }
     went.into_iter().filter(|(_, d)| far[d].len() == 1).map(|x| x.0).collect()
 }
+/// Of what a hand has moved, that with which something went which lay over it: they went as one.
+fn carrying(b: &Sequence, n: &Sequence, hands: &HashSet<Id>) -> HashSet<Id> {
+    let now: HashMap<Id, Time> = n.tracks().flat_map(|t| &t.clips).filter(|c| hands.contains(&c.id)).map(|c| (c.id, c.start)).collect();
+    let mut by: BTreeMap<i64, Vec<(Id, &ClipRef)>> = BTreeMap::new();
+    for t in b.tracks() {
+        for c in &t.clips {
+            if let Some(s) = now.get(&c.id) {
+                by.entry((*s - c.start).0).or_default().push((t.id, c))
+            }
+        }
+    }
+    let mut out = HashSet::new();
+    for l in by.values_mut() {
+        l.sort_by_key(|x| x.1.start);
+        for (i, (t, w)) in l.iter().enumerate() {
+            let over = |(u, x): &(Id, &ClipRef)| u != t && (w.link == 0 || x.link != w.link) && x.start >= w.start;
+            let first = l[..i].partition_point(|x| x.1.start < w.start);
+            if l[first..].iter().take_while(|x| x.1.start < w.end()).take(64).any(over) {
+                out.insert(w.id);
+            }
+        }
+    }
+    out
+}
 /// What one of them did to the times of a film.
 pub(super) struct Did<'a> {
     pub seq: &'a Sequence,
@@ -340,6 +367,10 @@ pub(super) struct Did<'a> {
     told: HashMap<Id, (Vec<Step>, Time)>,
     /// What went along with them.
     along: HashSet<Id>,
+    /// What a hand has moved, where that is written down (`went`).
+    hands: Option<HashSet<Id>>,
+    /// Of that, what was moved with what lay over it.
+    carry: HashSet<Id>,
     /// What else there is for tracks on which nothing tells it: opened or closed for all of them.
     all: Vec<Step>,
     /// What was taken out and put in at the end of the film.
@@ -350,10 +381,13 @@ pub(super) struct Did<'a> {
 impl<'a> Did<'a> {
     /// `wary`: where it can be doubted, it was a hand.
     pub fn of(b: &Sequence, n: &'a Sequence, wary: bool) -> Did<'a> {
-        let lone = if wary { lone(b, n) } else { HashSet::new() };
+        let things = || b.tracks().flat_map(|t| t.clips.iter().map(|c| c.id)).chain(b.markers.iter().map(|m| m.id));
+        let hands: Option<HashSet<Id>> = went::known(b, n).then(|| things().filter(|id| b.went.hand(*id) != n.went.hand(*id)).collect());
+        let (known, by_hand) = (hands.is_some(), hands.clone().unwrap_or_default());
+        let lone = if wary && !known { lone(b, n) } else { HashSet::new() };
         let rest = |l: &[ClipRef]| l.iter().filter(|c| !lone.contains(&c.id)).cloned().collect::<Vec<ClipRef>>();
-        let mut lines: Vec<Line> = b.tracks().filter_map(|t| n.track(t.id).map(|x| Line::of(t.id, &rest(&t.clips), &rest(&x.clips)))).collect();
-        lines.push(Line::marks(b, n));
+        let mut lines: Vec<Line> = b.tracks().filter_map(|t| n.track(t.id).map(|x| Line::of(t.id, &rest(&t.clips), &rest(&x.clips), &by_hand))).collect();
+        lines.push(Line::marks(b, n, &by_hand));
         // what is linked to each, on other tracks: the line, its place there, how far it went
         let links: HashMap<Id, Id> = n.tracks().flat_map(|t| &t.clips).filter(|c| c.link != 0).map(|c| (c.id, c.link)).collect();
         let mut with: HashMap<Id, Vec<(usize, usize)>> = HashMap::new();
@@ -378,7 +412,7 @@ impl<'a> Did<'a> {
         }
         // what does not: it went along with those, or was moved by a hand, or a gap has changed
         let mut gaps: Vec<(usize, usize)> = vec![];
-        let mut hand: HashSet<Id> = HashSet::new();
+        let mut hand: HashSet<Id> = by_hand;
         for i in 0..lines.len() {
             let mut k = 0;
             while k < lines[i].pieces.len() {
@@ -400,6 +434,21 @@ impl<'a> Did<'a> {
                     let l = &mut lines[i];
                     (from..k).for_each(|j| l.steps[j] = (Time::ZERO, vec![]));
                     l.steps[k] = (sum(&m), m)
+                } else if known {
+                    // (it did go along. Markers in time that was closed lie where that was: those behind them tell how far it was)
+                    let inside = |p: &Piece| all.iter().any(|r| r.step.from <= p.from && p.from < r.step.to);
+                    let to = k + l.pieces[k..].iter().take_while(|p| l.track == MARKS && inside(p)).count();
+                    let far = l.pieces.get(to).map_or(Time::ZERO, |p| p.by - k.checked_sub(1).map_or(Time::ZERO, |k| l.pieces[k].by));
+                    let m = if far.0 == 0 { Some(vec![]) } else { went(k, to, far) };
+                    match m.filter(|_| to > k) {
+                        Some(m) if to < l.pieces.len() => (set, next) = (Some((to, far, m)), to + 1),
+                        Some(_) => {
+                            let l = &mut lines[i];
+                            (k..to).for_each(|j| l.steps[j] = (Time::ZERO, vec![]));
+                            next = to
+                        }
+                        None => gaps.push((i, k)),
+                    }
                 } else {
                     // (some that lie elsewhere, and those behind them lie where they should)
                     let start = k.checked_sub(1).map_or(Time::ZERO, |k| l.pieces[k].by);
@@ -433,12 +482,12 @@ impl<'a> Did<'a> {
             let link = |x: &(usize, usize)| links.get(&lines[x.0].pieces[x.1].id);
             let with: Vec<Time> = gaps.iter().filter(|y| y.0 != x.0 && lines[y.0].steps[y.1].0 == by && range(x).0 < range(y).1 && range(y).0 < range(x).1 && (link(x).is_none() || link(x) != link(y))).map(|y| range(y).1).collect();
             let several = l.steps.get(k + 1).is_some_and(|s| s.0.0 == 0 || !s.1.is_empty()) && l.track != MARKS;
-            if with.is_empty() && !several {
+            if with.is_empty() && !several && !known {
                 hand.extend(l.pieces[k..].iter().map(|p| p.id));
                 continue;
             }
             let at = with.iter().copied().min().unwrap_or(range(x).1).min(range(x).1);
-            other.push((x.0, k, Step::gap(at, by), !with.is_empty()))
+            other.push((x.0, k, Step::gap(at, by), !with.is_empty() || known))
         }
         for (i, k, step, both) in other {
             lines[i].steps[k].1 = vec![step.clone()];
@@ -466,14 +515,47 @@ impl<'a> Did<'a> {
         }
         in_order(&mut others);
         let main = main_of(b);
+        if known {
+            // (what was opened and closed behind all that lies on a track; that of the film first)
+            let mut order: Vec<&Line> = lines.iter().collect();
+            order.sort_by_key(|l| l.track != main);
+            for l in order {
+                let far = n.went.opened(l.track) - b.went.opened(l.track) - told.get(&l.track).map_or(Time::ZERO, |t| sum(&t.0));
+                let last = l.pieces.last().map_or(Time(-1), |p| p.from);
+                let of_film: Vec<Step> = told.get(&main).filter(|_| l.track != main).map_or(vec![], |t| t.0.iter().filter(|s| s.to > last).cloned().collect());
+                let of_all = || all.iter().map(|r| r.step.clone()).filter(|s| s.to > last).collect::<Vec<_>>();
+                let follows = if l.track == MARKS { !n.markers_stay } else { n.track(l.track).is_some_and(|t| t.sync_lock && !t.locked) };
+                // (all of those of the film, where they come to as much: also to nothing, where something went from one place to another)
+                let mut more = if follows && sum(&of_film) == far { of_film.clone() } else { made(far, l.end.clone()) };
+                if more.is_empty() {
+                    more = made(far, of_film)
+                }
+                if more.is_empty() {
+                    more = made(far, of_all())
+                }
+                if more.is_empty() && far.0 != 0 {
+                    let at = l.pieces.last().map_or(Time::ZERO, |p| p.to);
+                    more.push(Step { from: at, to: at + (-far).max(Time::ZERO), by: far, why: Why::Gap, in_clip: 0 })
+                }
+                if let Some(t) = told.get_mut(&l.track) {
+                    more.retain(|s| !t.0.contains(s));
+                    t.0.extend(more);
+                    in_order(&mut t.0)
+                }
+            }
+        }
         let mut end = lines.iter().find(|l| l.track == main).map(|l| l.end.clone()).unwrap_or_default();
         in_order(&mut end);
         let along = lines.iter().flat_map(|l| &l.pieces).map(|p| p.id).filter(|id| !hand.contains(id)).collect();
         let parts = lines.iter().flat_map(|l| l.parts.iter().map(|x| (x.0, (x.1, x.2)))).collect();
-        Did { seq: n, told, along, all: others, end, parts }
+        let carry = hands.as_ref().map(|h| carrying(b, n, h)).unwrap_or_default();
+        Did { seq: n, told, along, hands, carry, all: others, end, parts }
     }
     /// The steps of a track. Behind all that tells something there: those of the pictures under a thing (`under`), else those of all tracks.
     pub fn steps(&self, track: Id, under: Option<Id>) -> Vec<Step> {
+        if self.hands.is_some() && let Some(t) = self.told.get(&track) {
+            return t.0.clone();
+        }
         let (mut l, last) = self.told.get(&track).cloned().unwrap_or((vec![], Time(-1)));
         let goes = if track == MARKS { !self.seq.markers_stay } else { self.seq.track(track).is_none_or(|t| t.sync_lock && !t.locked) };
         if goes && under != Some(track) {
@@ -498,10 +580,16 @@ impl<'a> Did<'a> {
         if self.along.contains(&n.1.id) && n.0 == b.0 || n.1.start == b.1.start {
             return false;
         }
+        if self.hands.as_ref().is_some_and(|h| h.contains(&n.1.id)) {
+            return true;
+        }
         n.1.start != b.1.start + Spot::at(b.1.start).goes(&self.steps(n.0, None), n.0)
     }
     /// The same of a marker. (Those of time that was closed lie where it was.)
     pub fn mark_by_hand(&self, id: Id, was: Time, now: Time) -> bool {
+        if let Some(h) = &self.hands {
+            return h.contains(&id);
+        }
         let l = self.steps(MARKS, None);
         let closed = l.iter().any(|s| (s.from..s.to).contains(&was) && s.from + Spot::at(s.from).goes(&l, MARKS) == now);
         !closed && !self.along.contains(&id)
@@ -513,6 +601,6 @@ impl<'a> Did<'a> {
     /// Time was opened or closed where it took that clip from or to.
     pub fn carries(&self, id: Id) -> bool {
         let of = |s: &Step| matches!(s.why, Why::In(x) | Why::Out(x, ..) if x == id);
-        self.told.values().any(|t| t.0.iter().any(of))
+        self.carry.contains(&id) || self.told.values().any(|t| t.0.iter().any(of))
     }
 }

@@ -369,7 +369,7 @@ pub fn between(a: &Project, b: &Project) -> Vec<Change> {
     l.0
 }
 /// Values that are set by themselves where others of a photo are (`pn_model::edit`, `photo op=edit`).
-const WITH_PHOTOS: [&str; 5] = ["keep_ends", "keep_hue", "slice_even", "spare_skin", "crop_stays"];
+const WITH_PHOTOS: [&str; 8] = ["keep_ends", "tone_seen", "keep_hue", "slice_even", "spare_skin", "qual_seen", "hue_bright", "crop_stays"];
 /// The value of a parameter in a state, at a moment of the timeline.
 pub fn value(p: &Project, c: &Change, t: pn_base::Time) -> Option<[f32; 4]> {
     let What::Value(id) = &c.what else { return None };

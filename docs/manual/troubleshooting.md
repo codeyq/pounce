@@ -50,7 +50,7 @@
 
 ## What "not done yet" means
 
-The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 8 December 2026: 633 done, 26 with a substitute, 44 partly, 4 not. A substitute is there where an item needs a licence, a closed format or hardware of others: Pounce then says what to do instead, or writes a file to hand over. Weighted by how often an item is used, 94.0 % is done. In the table, items with a substitute are among the done ones.
+The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 9 December 2026: 633 done, 26 with a substitute, 44 partly, 4 not. A substitute is there where an item needs a licence, a closed format or hardware of others: Pounce then says what to do instead, or writes a file to hand over. Weighted by how often an item is used, 94.0 % is done. In the table, items with a substitute are among the done ones.
 
 Something that is not done may be there in part. This manual says what works, and says where a first version is meant.
 

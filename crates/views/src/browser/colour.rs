@@ -39,7 +39,7 @@ pub const STRINGS: &[Entry] = &[
     ("colour.why_input", "Expects {space}", "输入为 {space}"),
     ("colour.why_by_content", "known from the content", "由内容得知"),
     ("colour.why_by_name", "judged by the name", "由名称判断"),
-    ("colour.why_look", "A look for finished pictures", "用于成片画面的风格"),
+    ("colour.why_look", "A look for finished pictures", "直接用于画面的风格"),
     ("colour.origin", "Origin", "来源"),
     ("colour.builtin", "built in", "内置"),
     ("colour.chart", "Colour chart", "色卡"),

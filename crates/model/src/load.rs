@@ -516,6 +516,8 @@ pub(crate) fn numbers(file: &Value, clean: &Value, empty: &BTreeSet<&'static str
                             Some(w) if k == "made" && w.is_null() => {}
                             Some(w) => self.go(v, w),
                             None if v.is_null() && self.empty.contains(k.as_str()) || self.kept.contains(&self.at) => {}
+                            // (the white of a delivery target may be none, then it is the project's, which has one always)
+                            None if v.is_null() && k == "paper_white" && self.at.starts_with("/targets/") => {}
                             None if v.is_null() => self.lost(&|x| format!("{x} is empty, it has its default")),
                             None => self.lost(&|x| format!("{x} is no number, it has its default")),
                         }
@@ -1874,7 +1876,7 @@ impl<'n> Load<'n> {
             w.shapes.truncate(crate::shapes::MOST)
         }
         let bad = |s: &Arc<MaskStroke>| {
-            !(0.0..=4.0).contains(&s.radius) || !(0.0..=1.0).contains(&s.soft) || s.points.len() > MaskStroke::POINTS || s.points.iter().flatten().any(|x| !POINTS.contains(x)) || !(s.press.is_empty() || s.press.len() == s.points.len()) || s.press.iter().any(|x| !(0.0..=1.0).contains(x)) || s.first > s.last || !(0..=COUNT).contains(&s.frame) || !(0..=COUNT).contains(&s.first) || !(0..=COUNT).contains(&s.last)
+            !(0.0..=4.0).contains(&s.radius) || !(0.0..=1.0).contains(&s.soft) || !(0.0..=1.0).contains(&s.flow) || s.points.len() > MaskStroke::POINTS || s.points.iter().flatten().any(|x| !POINTS.contains(x)) || !(s.press.is_empty() || s.press.len() == s.points.len()) || s.press.iter().any(|x| !(0.0..=1.0).contains(x)) || s.first > s.last || !(0..=COUNT).contains(&s.frame) || !(0..=COUNT).contains(&s.first) || !(0..=COUNT).contains(&s.last)
         };
         if (w.paint.len() > MaskStroke::MOST || w.paint.iter().any(bad)) && self.n.fix("grade.values", || format!("{}: strokes over its mask were impossible", me())) {
             w.paint.retain(|s| !bad(s));

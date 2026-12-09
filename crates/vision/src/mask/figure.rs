@@ -14,6 +14,11 @@ const MOST: usize = 24;
 const SURE: f32 = 0.25;
 /// Longest side of what is shared out.
 const GRID: u32 = 900;
+/// How much of somebody has to stand out of the picture, as the network sees it that looks for whatever does, before what it leaves out of them is believed to be none
+/// of them.
+const FRONT: f32 = 0.93;
+/// How wide what it leaves out is at the least, in trunks: what is narrower is how soft an edge is.
+const GAP: f32 = 0.03;
 
 /// Somebody who is there.
 #[derive(Clone, Debug, Default)]
@@ -22,6 +27,8 @@ pub struct Figure {
     pub limbs: Vec<([f32; 2], [f32; 2], f32)>,
     pub area: Box2,
     pub head: Option<[f32; 2]>,
+    /// The arms with their hands, from shoulders on, as far as their joints are seen.
+    pub arms: Vec<([f32; 2], [f32; 2])>,
     /// Joints were seen, not a face or a box alone.
     pub whole: bool,
     /// As long as a trunk is, in heights of the picture.
@@ -31,7 +38,7 @@ impl Figure {
     fn of(limbs: Vec<([f32; 2], [f32; 2], f32)>, head: Option<[f32; 2]>, whole: bool, unit: f32) -> Figure {
         let e = |k: usize, m: fn(f32, f32) -> f32, s: f32| limbs.iter().flat_map(|l| [l.0[k], l.1[k]]).fold(s, m);
         let (x0, y0, x1, y1) = (e(0, f32::min, f32::MAX), e(1, f32::min, f32::MAX), e(0, f32::max, f32::MIN), e(1, f32::max, f32::MIN));
-        Figure { limbs, area: Box2::new(x0, y0, x1 - x0, y1 - y0), head, whole, unit }
+        Figure { limbs, area: Box2::new(x0, y0, x1 - x0, y1 - y0), head, whole, unit, ..Default::default() }
     }
     /// Places along the limbs, and how much each counts.
     fn places(&self) -> impl Iterator<Item = ([f32; 2], f32)> + '_ {
@@ -105,11 +112,15 @@ pub fn figures(p: &Picture, faces: &[Box2], boxes: &[Box2]) -> Result<Vec<Figure
         let unit = if long.len() > 1 { long[(long.len() - 1) / 2] } else { all };
         let mut limbs: Vec<_> = LIMBS.iter().filter(|(a, e)| span(*a, *e).is_some_and(|v| v < unit * 1.35)).filter_map(|(a, e)| Some((on(*a)?, on(*e)?, b[*a][2].min(b[*e][2])))).collect();
         let head = [0, 1, 2, 3, 4].iter().find_map(|j| on(*j).filter(|q| limbs.iter().flat_map(|l| [l.0, l.1]).any(|e| far(*q, e, k) < unit)));
+        let mut arms: Vec<_> = [(5, 8), (8, 10), (6, 9), (9, 11)].iter().filter(|(a, e)| span(*a, *e).is_some_and(|v| v < unit * 1.35)).filter_map(|(a, e)| Some((on(*a)?, on(*e)?))).collect();
         // hands go on from the wrists
         for (e, w) in [(8usize, 10usize), (9, 11)] {
             if let (Some(a), Some(b)) = (on(e), on(w)) {
                 if far(a, b, k) < unit * 1.35 {
-                    limbs.push((b, [b[0] + (b[0] - a[0]) * 0.35, b[1] + (b[1] - a[1]) * 0.35], 0.4))
+                    let hand = |t: f32| (b, [b[0] + (b[0] - a[0]) * t, b[1] + (b[1] - a[1]) * t]);
+                    limbs.push((b, hand(0.35).1, 0.4));
+                    // (with the fingers)
+                    arms.push(hand(0.7))
                 }
             }
         }
@@ -119,7 +130,7 @@ pub fn figures(p: &Picture, faces: &[Box2], boxes: &[Box2]) -> Result<Vec<Figure
             limbs.push((n, [n[0] + (n[0] - r[0]) / d * unit * 0.45, n[1] + (n[1] - r[1]) / d * unit * 0.45], 0.5))
         }
         if limbs.len() >= 3 {
-            let f = Figure::of(limbs, head, true, unit);
+            let f = Figure { arms, ..Figure::of(limbs, head, true, unit) };
             if f.area.w.max(f.area.h) > 0.02 { out.push(f) }
         }
     }
@@ -171,8 +182,8 @@ struct Seen {
 }
 impl Seen {
     fn of(p: &Picture) -> Result<Seen> {
-        let all = Mask::of(&PersonSegmenter::new(Level::Accurate).next(p)?, p.w, p.h);
-        let parts = masks(p)?;
+        let (all, parts) = rayon::join(|| PersonSegmenter::new(Level::Accurate).next(p), || masks(p));
+        let (all, parts) = (Mask::of(&all?, p.w, p.h), parts?);
         // (between two of them it is half and half)
         let mut sum = Mask::empty(p.w, p.h);
         for m in &parts {
@@ -318,7 +329,9 @@ pub fn each(p: &Picture) -> Result<Vec<(Figure, Mask)>> {
     if who.is_empty() && apple::people(p, true)?.is_empty() {
         return Ok(vec![]);
     }
-    let mut seen = Seen::of(p)?;
+    // (what stands out of the picture, whoever or whatever it is)
+    let (seen, front) = rayon::join(|| Seen::of(p), || front(p));
+    let (mut seen, front) = (seen?, front?);
     for f in &who {
         if f.in_mask(&seen.any) < 0.9 {
             seen.add(p, f)?
@@ -342,12 +355,77 @@ pub fn each(p: &Picture) -> Result<Vec<(Figure, Mask)>> {
     let mut out = vec![];
     for (k, f) in who.into_iter().enumerate() {
         let mine: Vec<f32> = owner.iter().zip(&keep).map(|(o, s)| if *o == k { *s } else { 0.0 }).collect();
-        let m = laid(&seen.any, &c, &mine, &whole(&seen.any, &c, &mine));
+        let mut m = laid(&seen.any, &c, &mine, &whole(&seen.any, &c, &mine));
+        front.iter().for_each(|o| without(&mut m, &f, o, &c));
         if m.area() > 2e-5 {
             out.push((f, m))
         }
     }
     Ok(out)
+}
+/// Everything that stands out of a picture. None: nothing does.
+fn front(p: &Picture) -> Result<Option<Mask>> {
+    let mut all: Option<Mask> = None;
+    for m in apple::instance_masks(p, Instances::Foreground)?.iter().map(|m| Mask::of(m, p.w, p.h)) {
+        match &mut all {
+            Some(a) => a.v.iter_mut().zip(&m.v).for_each(|(a, b)| *a = (*a).max(*b)),
+            None => all = Some(m),
+        }
+    }
+    Ok(all)
+}
+/// What is seen between an arm and the body, or behind somebody, is none of them: the networks of people fill it.
+fn without(m: &mut Mask, f: &Figure, front: &Mask, c: &Cells) {
+    if f.in_mask(front) < FRONT || f.head.is_some_and(|h| front.at(h) < 0.5) {
+        return;
+    }
+    let (w, h) = (c.w as usize, c.h as usize);
+    let on: Vec<bool> = (0..w * h).map(|i| c.at(m, i) > 0.5).collect();
+    let gone: Vec<bool> = (0..w * h).map(|i| on[i] && c.at(front, i) < 0.3).collect();
+    let (all, lost) = (on.iter().filter(|v| **v).count(), gone.iter().filter(|v| **v).count());
+    if lost == 0 || lost * 2 > all {
+        return;
+    }
+    // (so far inside of it that it is no edge)
+    let r = ((GAP * 0.5 * f.unit * h as f32).round() as usize).clamp(2, 8);
+    let side = |v: &[bool], i: usize, n: usize, k: usize, step: usize| (k.saturating_sub(r)..=(k + r).min(n - 1)).all(|t| v[i + t * step - k * step]);
+    let free: Vec<bool> = (0..w * h).map(|i| gone[i] || !on[i] && c.at(front, i) < 0.3).collect();
+    let a: Vec<bool> = (0..w * h).map(|i| side(&free, i, w, i % w, 1)).collect();
+    let deep: Vec<bool> = (0..w * h).map(|i| gone[i] && side(&a, i, h, i / w, w)).collect();
+    let limb = |i: usize| { let q = [((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32]; f.away(q, w as f32 / h as f32) * f.unit * (h as f32) < 1.5 };
+    let (mut seen, mut take) = (vec![false; w * h], vec![false; w * h]);
+    for i in 0..w * h {
+        if seen[i] || !gone[i] {
+            continue;
+        }
+        seen[i] = true;
+        let (mut piece, mut todo) = (vec![], vec![i]);
+        while let Some(j) = todo.pop() {
+            piece.push(j);
+            let (x, y) = (j % w, j / w);
+            for (ok, n) in [(x > 0, j.wrapping_sub(1)), (x + 1 < w, j + 1), (y > 0, j.wrapping_sub(w)), (y + 1 < h, j + w)] {
+                if ok && gone[n] && !seen[n] {
+                    seen[n] = true;
+                    todo.push(n)
+                }
+            }
+        }
+        if piece.iter().any(|j| deep[*j]) && !piece.iter().any(|j| limb(*j)) {
+            // (with its edge)
+            for j in piece {
+                let (x, y) = (j % w, j / w);
+                for v in y.saturating_sub(2)..=(y + 2).min(h - 1) {
+                    (x.saturating_sub(2)..=(x + 2).min(w - 1)).for_each(|u| take[v * w + u] = true)
+                }
+            }
+        }
+    }
+    for (i, v) in m.v.iter_mut().enumerate().filter(|x| *x.1 > 0) {
+        let (x, y) = (i as u32 % m.w / c.n, i as u32 / m.w / c.n);
+        if take[(y * c.w + x) as usize] {
+            *v = (*v).min(front.v[i])
+        }
+    }
 }
 /// People whom a mask has and nobody stands for: where the other network, or a detector, sees somebody as well. (The networks invent people in empty pictures.)
 fn masked(seen: &Seen, who: &[Figure], faces: &[Box2], boxes: &[Box2], k: f32) -> Vec<Figure> {
@@ -419,4 +497,27 @@ fn laid(all: &Mask, c: &Cells, s: &[f32], whole: &[f32]) -> Mask {
         }
     }
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Somebody with a hand on the hip: what is seen between the arm and the body is none of them, where the network that sees it so has all the rest of them. An edge
+    /// that it draws a little otherwise stays, and so does a limb that it misses.
+    #[test]
+    fn a_gap_between_arm_and_body_is_none_of_somebody() {
+        let (w, h) = (400u32, 400u32);
+        let of = |f: &dyn Fn(f32, f32) -> bool| Mask { w, h, v: (0..w * h).map(|i| if f((i % w) as f32 / 400.0, (i / w) as f32 / 400.0) { 255 } else { 0 }).collect() };
+        let gap = |x: f32, y: f32| (0.34..0.43).contains(&x) && (0.49..0.6).contains(&y);
+        let body = |x: f32, y: f32| (0.2..0.6).contains(&x) && (0.1..0.9).contains(&y);
+        let limbs = vec![([0.48, 0.2], [0.48, 0.8], 0.9), ([0.45, 0.4], [0.23, 0.5], 0.9), ([0.23, 0.5], [0.4, 0.7], 0.9)];
+        let f = Figure::of(limbs, Some([0.48, 0.15]), true, 0.4);
+        let c = Cells { n: 2, w: 200, h: 200 };
+        let seen = |front: &Mask| { let mut m = of(&body); without(&mut m, &f, front, &c); move |x: f32, y: f32| m.at([x, y]) };
+        let m = seen(&of(&|x, y| body(x, y) && !gap(x, y) && x > 0.203));
+        assert!(m(0.385, 0.545) < 0.05 && m(0.48, 0.5) > 0.95 && m(0.23, 0.5) > 0.95 && m(0.2025, 0.3) > 0.95, "{} {} {} {}", m(0.385, 0.545), m(0.48, 0.5), m(0.23, 0.5), m(0.2025, 0.3));
+        // (it does not see the arm: what it says of the gap is not believed)
+        let m = seen(&of(&|x, y| body(x, y) && x > 0.43));
+        assert!(m(0.385, 0.545) > 0.95 && m(0.23, 0.5) > 0.95)
+    }
 }

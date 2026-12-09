@@ -102,8 +102,8 @@ impl Renderer {
         let c = self.compile(plan, l, &mut RenderInfo::default());
         for (i, v) in c.graph.iter().flat_map(|g| g.vals.iter().enumerate()) {
             let Val::Work(w, _) = v else { continue };
-            // (the network goes by the noise of the whole photo: that has to be known)
-            if matches!(w, Work::Denoise(s) if s.nr_net > 0.0 && !fx::nr::known(plan, l, i)) {
+            // (noise is taken out by how much of it the whole picture has: that has to be known)
+            if matches!(w, Work::Denoise(s) if !fx::nr::known(plan, l, i, s)) {
                 return None;
             }
             far += match w {

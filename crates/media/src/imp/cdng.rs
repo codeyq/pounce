@@ -120,6 +120,27 @@ impl Tiff<'_> {
     }
 }
 
+/// By the beginning of a file of `len` bytes: it holds more sensor data than it counts, and where which bytes say how many they are. (DJI's Mavic 3 stores rows of 5376 sensels and counts 5280
+/// of each; the engine of the system goes by the count and leaves the last rows black.)
+pub fn miscounted(d: &[u8], len: u64) -> Option<(usize, [u8; 4])> {
+    let t = Tiff::open(d)?;
+    t.dirs().iter().find_map(|dir| {
+        let n = |tag: u16| t.number(dir, tag);
+        // a mosaic (32803) without compression, 16 bits a sensel, in one piece
+        let plain = [(262, 32803.0), (259, 1.0), (258, 16.0), (277, 1.0)].iter().all(|(tag, v)| n(*tag) == Some(*v));
+        let (from, count) = (t.entry(dir, 273)?, t.entry(dir, 279)?);
+        if !plain || from.count != 1 || count.count != 1 || count.kind != 4 {
+            return None;
+        }
+        let (w, h, at, says) = (n(256)? as u64, n(257)? as u64, n(273)? as u64, n(279)? as u64);
+        let all = w.checked_mul(h)?.checked_mul(2)?;
+        // (most of them are counted: else it is another kind of file)
+        let more = says < all && says > all / 10 * 9 && at.checked_add(all)? <= len;
+        let all = u32::try_from(all).ok().filter(|_| more)?;
+        Some((count.at, if t.big { all.to_be_bytes() } else { all.to_le_bytes() }))
+    })
+}
+
 // ------------------------------------------------------------------ what a frame says
 /// A frame of a film of a sensor.
 #[derive(Clone, Debug)]

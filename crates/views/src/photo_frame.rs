@@ -83,7 +83,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, r: Rect) {
         }
     });
 }
-/// Shapes of a crop: the largest of each in the middle of what is there.
+/// Shapes of a crop: the largest of each in the middle of what is there. The one that it has is lit; pressed again it stands upright, and once more it lies.
 fn crop(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip) {
     ui.space(4.0);
     let mut r = ui.alloc_fill(dim::CTL_S).inset2(dim::PAD, 0.0);
@@ -91,12 +91,36 @@ fn crop(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip) {
     // (the word is longer than the numbers)
     let first = (ui.draw.text.width(names[0].1, T11.weight(500)).ceil() + 18.0).max(r.w / names.len() as f32).min(r.w * 0.4).floor();
     let w = ((r.w - first) / (names.len() - 1) as f32).floor();
+    let (now, whole, upright) = shape_of(s, c).unwrap_or_default();
     for (i, (shape, name)) in names.into_iter().enumerate() {
         let b = r.cut_l(if i == 0 { first } else { w }).inset2(1.0, 0.0);
-        if Button::new(Caption::keyed(shape, name)).small().at(b).show(ui).clicked {
-            let v = if shape == "original" { serde_json::json!({"crop": [0, 0, 1, 1]}) } else { serde_json::json!({"aspect": shape}) };
-            act(ui, s, c, v, &format!("{} · {name}", tr("photo.crop").text))
+        let Some((x, y)) = shape.split_once(':') else {
+            if Button::new(Caption::keyed(shape, name)).small().on(whole).at(b).show(ui).clicked {
+                act(ui, s, c, serde_json::json!({"crop": [0, 0, 1, 1]}), &format!("{} · {name}", tr("photo.crop").text))
+            }
+            continue;
+        };
+        let k = x.parse().unwrap_or(1.0) / y.parse().unwrap_or(1.0);
+        let is = |k: f64| (now / k - 1.0).abs() < 0.004;
+        let (lies, stands) = (is(k), is(1.0 / k));
+        let turned = format!("{y}:{x}");
+        let text = if stands && !lies { &turned } else { shape };
+        if Button::new(Caption::keyed(shape, text)).small().on(lies || stands).at(b).show(ui).clicked {
+            // (a shape that is asked for by its name stands where the photo does: "5/4" lies all the same)
+            let to = match (lies, stands) {
+                (true, true) | (false, false) => shape.to_string(),
+                (true, _) => turned.clone(),
+                _ => format!("{x}/{y}"),
+            };
+            let says = if lies && !stands || !lies && !stands && upright { &turned } else { shape };
+            act(ui, s, c, serde_json::json!({"aspect": to}), &crate::photo_desk::step(s, c, true, &format!("{} {}", tr("photo.crop").text, says.replace('/', ":"))))
         }
     }
     ui.space(6.0);
+}
+/// The shape of what is left of a photo (its width over its height), whether that is all of it, and whether the photo stands upright.
+fn shape_of(s: &Session, c: &pn_model::Clip) -> Option<(f64, bool, bool)> {
+    let room = pn_commands::tools::photo_room(s.seq()?, c, s.f.p.media.get(&c.media)?);
+    let ([_, _, w, h], [pw, ph]) = (room.crop(), room.size());
+    Some((w * pw / (h * ph).max(1.0), w > 1.0 - 1e-6 && h > 1.0 - 1e-6, pw < ph))
 }

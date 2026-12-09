@@ -11895,6 +11895,7 @@ Nothing was found in {n} of the photos	Rien n’a été trouvé dans {n} des pho
 There is no red pupil in {1}	Il n’y a pas de pupille rouge dans {1}
 {1} is out of the frame, or its effects show nothing of it: there is nothing to align	{1} est hors du cadre, ou ses effets n’en montrent rien : il n’y a rien à aligner
 {n}% of the photo is replaced: so much mostly leaves traces	{n} % de la photo sont remplacés : une telle surface laisse souvent des traces
+Part of it goes on beyond the stroke and is cut off: paint over the rest too	Une partie continue au-delà du trait et est coupée : peignez aussi le reste
 Step before	Étape précédente
 Step {n} of {of}	Étape {n} sur {of}
 Settings and presets as they were before {v} could not be kept	Les réglages et préréglages d’avant {v} n’ont pas pu être conservés
@@ -13408,6 +13409,37 @@ And for every project	Et pour chaque projet
 {0}, a part of the recording, is missing	{0}, qui fait partie de l’enregistrement, est introuvable
 The photo is not removed while repairing: no repair is chosen	La photo n’est pas retirée pendant la réparation : aucune réparation n’est choisie
 Reset the mask's settings	Réinitialiser les réglages du masque
+Flow	Débit
+Stop painting	Arrêter de peindre
+Remove this filter	Retirer ce filtre
+Long side in pixels	Grand côté en pixels
+{n} photos are in the render queue. Missing: {names}	{n} photos sont dans la file d’attente de rendu. Manque : {names}
+Name of the mask	Nom du masque
+Pick another colour	Choisir une autre couleur
+Add a colour	Ajouter une couleur
+Take this colour out	Retirer cette couleur
+The only colour of the range	Seule couleur de la plage
+Tones	Tons
+No dust was found	Aucune poussière trouvée
+Nobody was found in the background	Personne n’a été trouvé à l’arrière-plan
+No place was found to take it from: use a smaller brush	Aucun endroit où prélever : utilisez un pinceau plus petit
+{0} is missing and was not rendered	{0} est introuvable et n’a pas été rendu
+{0} cannot be read and was not rendered	{0} est illisible et n’a pas été rendu
+This mask has as many strokes as it can have: add another piece	Ce masque a le nombre maximal de traits : ajoutez une autre partie
+A photo has at most {0} repairs	Une photo a au plus {0} réparations
+A colour range has at most {0} colours	Une plage de couleurs a au plus {0} couleurs
+It is the only colour of the range	C’est la seule couleur de la plage
+{0} is a name that Pounce uses itself: choose another one	{0} est un nom utilisé par Pounce : choisissez-en un autre
+A name has at most 100 letters	Un nom a au plus 100 lettres
+It takes two photos to merge them	Il faut deux photos pour les fusionner
+The photos are in several albums: merge those of one album	Les photos sont dans plusieurs albums : fusionnez celles d’un seul
+These photos are {0} pictures: choose those of one	Ces photos forment {0} images : choisissez celles d’une seule
+{0} is no camera RAW: its exposures cannot be merged	{0} n’est pas un RAW d’appareil : les expositions ne peuvent pas être fusionnées
+{0} does not say how it was exposed	{0} n’indique pas son exposition
+None of the photos shows what {0} shows	Aucune photo ne montre la même chose que {0}
+None of these photos is camera RAW	Aucune de ces photos n’est un RAW d’appareil
+{0} is too large to be enlarged	{0} est trop grande pour être agrandie
+Flow goes from 1 to 100 %	Le débit va de 1 à 100 %
 In the archive it has {0} files, here {1}	Dans l’archive il a {0} fichiers, ici {1}
 In the archive it is read as another recording than here	Dans l’archive il est lu comme un autre enregistrement qu’ici
 It cannot be read in the archive	Il ne peut pas être lu dans l’archive
@@ -13424,5 +13456,34 @@ The project was not archived	Le projet n’a pas été archivé
 The template of this graphic is not in the archive	Le modèle de ce graphique n’est pas dans l’archive
 This snapshot cannot be restored from the archive	Cet instantané ne peut pas être restauré depuis l’archive
 This snapshot is damaged: the files that only it uses are not in the archive	Cet instantané est endommagé : les fichiers qu’il est seul à utiliser ne sont pas dans l’archive
+{0} of its {1} pictures are missing: {2}	{0} de ses {1} images sont introuvables : {2}
+{0} of its {1} pictures were missing when it was imported: {2}	{0} de ses {1} images manquaient déjà à l’importation : {2}
+It was changed in the project meanwhile: the copy is not linked	Il a été modifié entre-temps dans le projet : la copie n’est pas liée
 {0}, a picture of the animation, is missing	{0}, une image de l’animation, est introuvable
 The finished archive could not be opened, and nothing of it was kept	L’archive terminée n’a pas pu être ouverte et rien n’en a été gardé
+Key as it is seen	Clé selon ce qui est vu
+Hue of highlights	Teinte des hautes lumières
+Tones as they are seen	Tons selon ce qui est vu
+As it is: no colour cast is seen	Tel quel : aucune dominante de couleur visible
+As it is: the light itself is coloured	Tel quel : la lumière elle-même est colorée
+An album is deleted from its menu: press it with the right button	Un album se supprime depuis son menu : clic droit dessus
+1 photo is in the render queue	1 photo est dans la file de rendu
+1 photo is in the render queue. Missing: {names}	1 photo est dans la file de rendu. Introuvables : {names}
+As it was opened	Comme à l’ouverture
+Earlier: restore points	Avant : points de restauration
+Drop photos here, import them, or drag them onto it from another album	Déposez des photos ici, importez-les ou faites-les glisser depuis un autre album
+The photo is not where it was	La photo n’est plus à sa place
+The file is damaged and cannot be read: {names}	Le fichier est endommagé et illisible : {names}
+The file is damaged, a part of the photo is missing: {names}	Le fichier est endommagé, une partie de la photo manque : {names}
+{0} is damaged: a part of the photo is missing	{0} est endommagé : une partie de la photo manque
+Merge, denoise, enlarge	Fusionner, débruiter, agrandir
+Versions and looks	Versions et looks
+Print and proof	Impression et épreuve
+Find the photo…	Rechercher la photo…
+Import looks	Importer des looks
+No clothes were found in it	Aucun vêtement n’y a été trouvé
+No teeth are seen in it	Aucune dent n’y est visible
+{name} is being found; then the sliders are for it · Esc cancels	Recherche : {name} ; les curseurs seront ensuite pour ce masque · Échap annule
+{name}: no longer looked for	{name} : recherche annulée
+It removes a photo or a mask: press that first	Supprime une photo ou un masque : cliquez d’abord dessus
+Undo reject	Annuler le rejet

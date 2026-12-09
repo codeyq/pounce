@@ -26,7 +26,8 @@ enum { F_BALANCE = 1u, F_LGG = 2u, F_OFFSET = 4u, F_LOG = 8u, F_HDR = 16u, F_CON
        F_CURVE_Y = 2048u, F_CURVE_RGB = 4096u, F_HUECURVES = 8192u, F_LUT = 16384u, F_QUAL = 32768u, F_WIN = 65536u, F_SOFTCLIP = 131072u, F_LUMMIX = 262144u, F_KEYIN = 524288u,
        F_EXTQ = 1048576u /* qualifier comes from a register */, F_EXTK = 2097152u /* finished key comes from a register */, F_RAWQ = 4194304u /* key-only op: unclean qualifier, nothing else */, F_KEYSRC = 8388608u /* qualifier reads its own input */,
        F_TONE = 16777216u /* the node space is a log of its own: limits of tone are codes of `tone_code` */, F_GAMMA = 33554432u /* with F_LGG: a gamma that is not 1 */, F_WARP = 67108864u /* colours taken to others: n.spare */, F_SLICE = 134217728u /* vectors of hue: n.mixer[3].x */,
-       F_PICTURE = 268435456u /* of a picture that was made for a display: n.mixer[3].w */, F_SKIN = 536870912u /* with F_BOOST: less of skin */ };
+       F_PICTURE = 268435456u /* of a picture that was made for a display: n.mixer[3].w */, F_SKIN = 536870912u /* with F_BOOST: less of skin */,
+       F_SEEN = 1073741824u /* the qualifier is given codes of sRGB, as they are seen */, F_BRIGHT = 2147483648u /* with F_HUECURVES: hues by bright_hsv */ };
 
 // What a node has, as a program knows it that is compiled for its nodes (grade::shape): what it has not is left out of the code. S_ASK: the node is asked
 // (the interpreter). Curves of hue, channels, tables of zones; from S_KEY the kind of the key (2 bits), from S_JOIN how keys become one (3), from S_WINS what
@@ -83,8 +84,25 @@ inline float3 key_color(constant LayerU& u, float3 c, uint tfk) {
     l = l * 1.6f; l = l / (l + 0.8f) * 1.35f;
     return pow(saturate(l), 0.4545f);
 }
+// how light a colour of sRGB looks, 0 black to 1 white: L* and what a colour adds to it (keyed.rs)
+inline float seen_light(float3 c) {
+    float3 v = saturate(c), l = select(pow((v + 0.055f) / 1.055f, 2.4f), v / 12.92f, v <= 0.04045f);
+    float3 x = float3(dot(float3(0.4338f, 0.3763f, 0.1899f), l), dot(float3(0.2127f, 0.7151f, 0.0722f), l), dot(float3(0.0178f, 0.1095f, 0.8727f), l));
+    x = select(pow(max(x, 1e-6f), 1.0f / 3.0f), 7.787f * x + 16.0f / 116.0f, x <= 0.008856f);
+    float L = 116.0f * x.y - 16.0f; float2 ab = float2(500.0f * (x.x - x.y), 200.0f * (x.y - x.z)); float C = length(ab);
+    if (C > 1e-3f) L += (2.5f - 0.025f * L) * (0.116f * sqrt(saturate(0.5f - 0.5f * ab.y / C)) + 0.085f) * C * saturate(L / 40.0f);
+    return saturate(L * 0.01f);
+}
 // its hue and saturation. A black that is one by a step of 8 bits has none, whatever its channels differ by (the last bit of a float is as saturated as a colour)
 inline float3 key_hsv(float3 kc) { float3 h = rgb2hsv(kc); h.y *= sm(1.0f / 255.0f, 2.0f / 255.0f, h.z); return h; }
+// the same whatever the light is: what is brighter than white has the hue that it has in the shade. (Clipped channel by channel an orange glow is a yellow and then white, and a blue that is stronger than
+// a display has it is a cyan as soon as its green is more than nothing: a curve of hue draws a ring there.)
+inline float3 bright_hsv(constant LayerU& u, float3 c, uint tfk, float3 kc) {
+    if (tfk == TF_GAMMA || tfk == TF_PIECEWISE) return key_hsv(kc);
+    float3 l = u.nodeToOut * tf_decode(tfk, u.nodeTf.k, c); float a = max3(l.r, l.g, l.b); if (a <= 0.0f) return key_hsv(kc);
+    float3 d = 1.0f - l / a; d = select(d, 1.0f - 0.2f * exp((0.8f - d) * 5.0f), d > 0.8f);
+    float3 h = rgb2hsv(pow(1.0f - d, 0.4545f)); h.y *= sm(1.0f / 255.0f, 2.0f / 255.0f, max3(kc.r, kc.g, kc.b)); return h;
+}
 // pictures a program reads: node images by pixel, masks of windows (frame-sized)
 #ifdef EXT_OPS
 typedef array<texture2d<float>, 8> Imgs;
@@ -154,12 +172,12 @@ inline float volume_key(float3 kc, float3 hsv, constant NodeU& n, constant float
     if (ns > 0) { float w = 0.5f * n.qualSat.y + 1e-4f; k *= sm(-w, w, sqrt(ds) - da); }
     return k;
 }
-inline float node_qual(float3 kc, float3 hsv, constant NodeU& n, uint S, constant float* cv, bool clean) {
-    float q = 1; uint m = key_kind(S, n);
-    if (m == 0) { float d = abs(fract(hsv.x - n.qualHue.x + 0.5f) - 0.5f), hw = n.qualHue.y * 0.5f; q = (hw >= 0.499f ? 1.0f : 1.0f - sm(hw, hw + n.qualHue.z + 1e-4f, d)) * band(hsv.y, n.qualSat) * band(dot(kc, LUMA), n.qualLum); if (hw < 0.499f) q *= sm(0.0f, 0.03f, hsv.y); }
+inline float node_qual(float3 kc, float3 hsv, constant NodeU& n, uint F, uint S, constant float* cv, bool clean) {
+    float q = 1, l = (F & F_SEEN) ? seen_light(kc) : dot(kc, LUMA); uint m = key_kind(S, n); float4 lum = n.qualLum; if (F & F_SEEN) lum.zw += 0.015f; // (a limit without softness has no steps)
+    if (m == 0) { float d = abs(fract(hsv.x - n.qualHue.x + 0.5f) - 0.5f), hw = n.qualHue.y * 0.5f; q = (hw >= 0.499f ? 1.0f : 1.0f - sm(hw, hw + n.qualHue.z + 1e-4f, d)) * band(hsv.y, n.qualSat) * band(l, lum); if (hw < 0.499f) q *= sm(0.0f, 0.03f, hsv.y); }
     else if (m == 3) q = volume_key(kc, hsv, n, cv);
     else if (m == 1) q = band(kc.r, n.qualR) * band(kc.g, n.qualG) * band(kc.b, n.qualB);
-    else q = band(dot(kc, LUMA), n.qualLum);
+    else q = band(l, lum);
     return clean ? saturate((q - n.qualClean.y) / max(n.qualClean.z - n.qualClean.y, 1e-3f)) : q;
 }
 inline float node_windows(float2 uv, constant NodeU& n, uint S, constant WinU* wins, constant float2* pts IMG_PARAM) {
@@ -274,10 +292,11 @@ inline float3 picture_tone(float3 l, constant float* m) {
     const float th = hi * g.x, tl = lo * g.y; const float3 a = hi - lo > 1e-6f ? tl + (th - tl) * (v - lo) / (hi - lo) : v * g.x;
     return rows3(m + 10, mix(b, a, m[0]));
 }
+inline float3 tones_rows(constant packed_float4* z, float3 v) { return float3(dot(float3(z[0].z, z[1].z, z[2].z), v), dot(float3(z[3].z, z[4].z, z[5].z), v), dot(float3(z[6].z, z[7].z, z[8].z), v)); }
 // one corrector node: `in` is graded, the result is mixed over `orig` by the key (qualifier looks at `ks`)
 inline float4 corrector(float4 in, float4 orig, float4 ks, float ext, float keyMul, float2 uv, constant LayerU& u, constant NodeU& n, uint F, uint S, uint tfk, constant WinU* wins, constant float2* pts, constant float* cv, array<texture3d<float>, 8> luts IMG_PARAM) {
     float3 c = in.rgb, kc = float3(0), hsv = float3(0);
-    if (F & (F_QUAL | F_HUECURVES | F_BOOST)) { kc = key_color(u, c, tfk); hsv = key_hsv(kc); }
+    if (F & (F_QUAL | F_HUECURVES | F_BOOST)) { kc = key_color(u, c, tfk); hsv = (F & F_BRIGHT) ? bright_hsv(u, c, tfk, kc) : key_hsv(kc); }
     if (F & (F_BALANCE | F_HDR | F_RECOV | F_PICTURE)) {
         float3 l = tf_decode(tfk, u.nodeTf.k, c);
         if (F & F_BALANCE) l = (n.bal * float4(l, 0)).rgb;
@@ -299,6 +318,41 @@ inline float4 corrector(float4 in, float4 orig, float4 ks, float ext, float keyM
                 constant packed_float4* z = reinterpret_cast<constant packed_float4*>(cv + int(n.mixer[3].z) - 1);
                 const float2 b = log2(max(float2(dot(tf_decode(tfk, u.nodeTf.k, float3(dot(ks.rgb, LUMA))), LUMA), dot(tf_decode(tfk, u.nodeTf.k, float3(dot(orig.rgb, LUMA))), LUMA)), 1e-7f));
                 const float p = clamp((st + b.x - b.y + 21.0f) * (1023.0f / 40.0f), 0.0f, 1023.0f); const int i = min(int(p), 1022); g += mix(float4(z[i]), float4(z[i + 1]), p - float(i)).rgb;
+            } else if ((F & F_RECOV) && n.mixer[3].z < 0) { // tones.rs: highlights and shadows the same way, then whites and blacks of the tone that comes of it
+                constant packed_float4* z = reinterpret_cast<constant packed_float4*>(cv - int(n.mixer[3].z) - 1);
+                const float2 b = log2(max(float2(dot(tf_decode(tfk, u.nodeTf.k, float3(dot(ks.rgb, LUMA))), LUMA), dot(tf_decode(tfk, u.nodeTf.k, float3(dot(orig.rgb, LUMA))), LUMA)), 1e-7f));
+                // (what differs much from what is around it goes by itself, and so does what is white: z is where the file ends)
+                float d = b.x - b.y; d *= exp(d * d * -0.4f); if (d < 0) d *= 1 - sm(z[0].z - 0.8f, z[0].z, st);
+                float p = clamp((st + d + 21.0f) * (1023.0f / 40.0f), 0.0f, 1023.0f); int i = min(int(p), 1022); float e = mix(z[i].x, z[i + 1].x, p - float(i));
+                const float3 seen = l.r > l.b && st + 1.3f > z[19].z ? tones_rows(z + 1, l) : float3(0); // in the colours of a display (what is bright and may be yellow)
+                if ((F & F_PICTURE) && e < 0) { // what was nearly white in a picture and gets darker gets richer, or it would be grey: half of the way its brightest and its darkest channel go by themselves
+                    const float w = 0.5f * sm(z[0].z - 0.77f, z[0].z - 0.12f, st + d);
+                    if (w > 0) {
+                        constant float* m = cv + int(n.mixer[3].w); const float3 v = rows3(m + 1, l); const float hi = max3(v.r, v.g, v.b), lo = min3(v.r, v.g, v.b);
+                        const float2 q = clamp((log2(max(float2(hi, lo), 1e-7f) / 0.18f) + d + 21.0f) * (1023.0f / 40.0f), 0.0f, 1022.999f); const int2 k = int2(q);
+                        const float2 t = float2(hi, lo) * exp2(float2(mix(z[k.x].x, z[k.x + 1].x, q.x - float(k.x)), mix(z[k.y].x, z[k.y + 1].x, q.y - float(k.y))) - e);
+                        if (hi - lo > 1e-6f) l = mix(l, rows3(m + 10, t.y + (t.x - t.y) * (v - lo) / (hi - lo)), w);
+                    }
+                }
+                p = clamp((st + e + 21.0f) * (1023.0f / 40.0f), 0.0f, 1023.0f); i = min(int(p), 1022); const float a = e + mix(z[i].y, z[i + 1].y, p - float(i)); g += a;
+                if (!(F & F_PICTURE) && a < 0) { // the rendering shows light near white pale, and darker it would be as blue as the shade is: what has little colour stays as pale as it was seen (if cold; warm light comes back), of whites a part of everything
+                    const float hi = max3(l.r, l.g, l.b), far = hi - min3(l.r, l.g, l.b), keep = max((1 - sm(0.35f, 0.6f, far / max(hi, 1e-7f))) * saturate(0.65f + 0.35f * (l.b - l.r) / max(far, 1e-7f)), 0.3f * saturate((a - e) / a));
+                    const float2 x = clamp((float2(st, st + a) + 21.0f) * (1023.0f / 40.0f), 0.0f, 1022.999f); const int2 k = int2(x);
+                    s *= exp2(min(mix(z[k.x].w, z[k.x + 1].w, x.x - float(k.x)) - mix(z[k.y].w, z[k.y + 1].w, x.y - float(k.y)), 0.0f) * keep);
+                }
+                // a bright yellow that gets darker and keeps its hue is olive to the eye: it goes on to gold. By where green lies between blue and red: not orange and skin, not what is green
+                const float far = seen.r - seen.b, green = seen.g - seen.b;
+                if (a < 0 && far > 1e-6f && green > 0.3f * far && green < 1.02f * far) {
+                    const float2 x = clamp((float2(st, st + a) + 21.0f) * (1023.0f / 40.0f), 0.0f, 1022.999f); const int2 k = int2(x); const float p = green / far;
+                    const float rich = saturate(far / max(seen.r, 1e-7f)) * exp2(mix(z[k.x].w, z[k.x + 1].w, x.x - float(k.x)));
+                    const float w = sm(0.3f, 0.6f, p) * (1 - sm(0.92f, 1.02f, p)) * sm(0.1f, 0.35f, rich) * sm(z[19].z, z[20].z, log2(max(seen.r, 1e-7f) / 0.18f));
+                    if (w > 0) {
+                        const float d = w * (mix(z[k.y].z, z[k.y + 1].z, x.y - float(k.y)) - mix(z[k.x].z, z[k.x + 1].z, x.x - float(k.x))), y = dot(l, LUMA);
+                        float3 v = tones_rows(z + 1, l); const float at = (v.g - v.b) / max(v.r - v.b, 1e-6f);
+                        v.b *= exp2(d); v.g = v.b + (v.r - v.b) * at * exp2((0.3f + 0.5f * rich) * d);
+                        v = tones_rows(z + 10, v); l = v * (y / max(dot(v, LUMA), 1e-7f)); g -= 0.2f * w * a * sm(0.1f, 0.6f, rich);
+                    }
+                }
             }
             l *= exp2(g); float Y2 = dot(l, LUMA); l = Y2 + (l - Y2) * s;
         }
@@ -357,7 +411,7 @@ inline float4 corrector(float4 in, float4 orig, float4 ks, float ext, float keyM
         if (F & F_QUAL) {
             float q;
             if (F & F_EXTQ) q = ext;
-            else { if (F & F_KEYSRC) { kc = key_color(u, ks.rgb, tfk); hsv = key_hsv(kc); } q = node_qual(kc, hsv, n, S, cv, true); }
+            else { if (F & (F_KEYSRC | F_SEEN | F_BRIGHT)) { kc = (F & F_SEEN) ? saturate(ks.rgb) : key_color(u, ks.rgb, tfk); hsv = key_hsv(kc); } q = node_qual(kc, hsv, n, F, S, cv, true); }
             k *= n.win.z ? 1.0f - q : q;
         }
         if (F & F_WIN) k *= node_windows(uv, n, S, wins, pts IMG_ARG);
@@ -400,8 +454,8 @@ inline float4 run_op(uint4 a, uint S, thread float4* r, float2 uv, constant Laye
             return float4(under + (s0.rgb - under) * cov + tf_encode(tfk, u.nodeTf.k, float3(0)) * (k * (1 - cov)), s0.w * cov);
         }
         case 8: { // key only: the raw qualifier (F_RAWQ), or the finished key of a node
-            float3 kc = key_color(u, r[(a.y >> 16) & 15].rgb, tfk); float q = 1;
-            if (a.w & F_QUAL) q = (a.w & F_EXTQ) ? r[(a.y >> 24) & 15].w : node_qual(kc, key_hsv(kc), N, S, cv, !(a.w & F_RAWQ));
+            float3 kc = r[(a.y >> 16) & 15].rgb; kc = (a.w & F_SEEN) ? saturate(kc) : key_color(u, kc, tfk); float q = 1;
+            if (a.w & F_QUAL) q = (a.w & F_EXTQ) ? r[(a.y >> 24) & 15].w : node_qual(kc, key_hsv(kc), N, a.w, S, cv, !(a.w & F_RAWQ));
             if (a.w & F_RAWQ) return float4(s0.rgb, q);
             float in = (a.w & F_KEYIN) ? r[(a.z >> 8) & 15].w : 1.0f; int how = (a.w & F_KEYIN) ? ((S & S_ASK) ? N.curveC.w : int((S >> S_JOIN) & 7u)) : 0; float k = how > 0 ? 1.0f : in;
             if (a.w & F_QUAL) k *= N.win.z ? 1.0f - q : q;

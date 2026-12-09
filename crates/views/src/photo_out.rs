@@ -14,6 +14,7 @@ pub const STRINGS: &[Entry] = &[
     ("out.size", "Size", "尺寸"),
     ("out.s.full", "As it is", "原尺寸"),
     ("out.s.long", "Long side {n}", "长边 {n}"),
+    ("out.s.px", "Long side in pixels", "长边像素数"),
     ("out.quality", "Quality", "质量"),
     ("out.space", "Colour space", "色彩空间"),
     ("out.sp.own", "That of the project", "与项目相同"),
@@ -38,9 +39,15 @@ pub const STRINGS: &[Entry] = &[
     ("out.same_name", "As the photo", "与照片同名"),
     ("out.no_mark", "None", "无"),
     ("out.queued", "{n} photos are in the render queue", "{n} 张照片已加入渲染队列"),
+    ("out.queued_one", "1 photo is in the render queue", "1 张照片已加入渲染队列"),
+    ("out.queued_but", "{n} photos are in the render queue. Missing: {names}", "{n} 张照片已加入渲染队列。找不到：{names}"),
+    ("out.queued_one_but", "1 photo is in the render queue. Missing: {names}", "1 张照片已加入渲染队列。找不到：{names}"),
 ];
 const KEPT: &str = "photo.out";
 const SIZES: [u32; 5] = [0, 4096, 2560, 2048, 1200];
+/// The long side that can be asked for.
+const LEAST: u32 = 16;
+const MOST: u32 = 16_384;
 const FORMATS: [(&str, &str); 7] = [("jpeg", "JPEG"), ("heic", "HEIC"), ("avif", "AVIF"), ("png", "PNG"), ("tiff", "TIFF 16"), ("tiff8", "TIFF 8"), ("exr", "OpenEXR")];
 /// The last two are HDR: a file of eight bits has no room for them.
 const SPACES: [(&str, &str); 6] = [("", "out.sp.own"), ("srgb", "sRGB"), ("display-p3", "Display P3"), ("adobe-rgb", "Adobe RGB"), ("pq", "HDR PQ"), ("hlg", "HDR HLG")];
@@ -173,7 +180,7 @@ fn body(ui: &mut Ui, s: &mut Session, album: Num) {
         ui.space(6.0)
     }
     let r = ui.alloc_fill(28.0);
-    let text = if x.all || n != 1 { count("out.go", n) } else { tr("out.go_one").to_string() };
+    let text = if n != 1 { count("out.go", n) } else { tr("out.go_one").to_string() };
     let go = Button::new(Caption::keyed("go", &text)).primary().at(r).show(ui).clicked;
     x.here |= go;
     if x != before {
@@ -206,11 +213,31 @@ pub(crate) fn rows(ui: &mut Ui, out: &mut Map<String, Value>, preset: &str) {
     let long = own.get("within").and_then(|w| w["long"].as_f64()).unwrap_or(0.0) as u32;
     let sizes: Vec<(String, String)> = SIZES.iter().copied().chain((!SIZES.contains(&long)).then_some(long)).map(|n| (n.to_string(), if n == 0 { tr("out.s.full").to_string() } else { trf("out.s.long", &[("n", &n.to_string())]) })).collect();
     let sizes: Vec<(&str, &str)> = sizes.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
-    if let Some(v) = choice(ui, "within", "out.size", &sizes, &long.to_string()) {
-        match v.parse::<u32>() {
-            Ok(n) if n > 0 => drop(own.insert("within".into(), json!({"long": n}))),
-            _ => drop(own.remove("within")),
-        }
+    let mut r = line(ui, tr("out.size").text);
+    let field = r.cut_r(76.0);
+    r.cut_r(4.0);
+    let items: Vec<Choice> = sizes.iter().map(|x| Choice::new(x.0, x.1)).collect();
+    let now = sizes.iter().position(|x| x.0 == long.to_string()).unwrap_or(0);
+    let mut at = now;
+    Dropdown::new(Caption::keyed("within", tr("out.size").text), &items).at(r).show(ui, &mut at);
+    let mut to = (at != now).then(|| sizes[at].0.parse::<u32>().unwrap_or(0));
+    // (a size of one's own is typed; nothing: as it is)
+    let key = Id::new("photo.out.long");
+    let (mut t, was) = ui.state::<Option<(String, u32)>>(key).clone().filter(|x| x.1 == long).unwrap_or_else(|| (if long == 0 { String::new() } else { long.to_string() }, long));
+    let o = TextField::new(Caption::keyed("within-px", tr("out.s.px").text)).placeholder("px").at(field).show(ui, &mut t);
+    if o.changed {
+        t.retain(|c| c.is_ascii_digit());
+        t.truncate(5)
+    }
+    if o.ended && !o.cancelled {
+        let n = t.parse::<u32>().unwrap_or(0);
+        to = Some(if n == 0 { 0 } else { n.clamp(LEAST, MOST) })
+    }
+    *ui.state::<Option<(String, u32)>>(key) = (!o.ended && !o.cancelled).then_some((t, was));
+    match to.filter(|n| *n != long) {
+        Some(0) => drop(own.remove("within")),
+        Some(n) => drop(own.insert("within".into(), json!({"long": n}))),
+        None => {}
     }
     if matches!(text(&own, "format", "jpeg").as_str(), "jpeg" | "heic" | "avif") {
         let r = line(ui, tr("out.quality").text);
@@ -272,8 +299,17 @@ pub fn to(s: &mut Session, ui: &mut Ui, dir: &Path, album: Num, again: bool) {
         a["preset"] = json!(preset)
     }
     if let Some(o) = s.run(ui, "render", a) {
-        let n = o.json["photos"].as_u64().unwrap_or(0);
-        let t = Toast::new(ToastKind::Ok, trf("out.queued", &[("n", &n.to_string())])).action(ui.cmds.label("page.deliver"), "page.deliver");
+        let n = o.json["photos"].as_u64().unwrap_or(0).to_string();
+        // (those whose files are gone are named)
+        let gone: Vec<&str> = o.json["missing"].as_array().into_iter().flatten().filter_map(|m| m["name"].as_str()).collect();
+        let t = match &gone[..] {
+            [] => Toast::new(ToastKind::Ok, trf(if n == "1" { "out.queued_one" } else { "out.queued" }, &[("n", &n)])),
+            v => {
+                let names = format!("{}{}", v[..v.len().min(3)].join(", "), if v.len() > 3 { " …" } else { "" });
+                Toast::new(ToastKind::Warn, trf(if n == "1" { "out.queued_one_but" } else { "out.queued_but" }, &[("n", &n), ("names", &names)]))
+            }
+        };
+        let t = t.action(ui.cmds.label("page.deliver"), "page.deliver");
         s.toast(ui, t)
     }
 }

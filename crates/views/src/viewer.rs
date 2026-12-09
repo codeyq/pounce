@@ -87,6 +87,8 @@ pub struct Viewer {
     output: Option<(pn_model::ParamSet, Arc<ExportSettings>)>,
     /// The photo that is cropped by hand, or gets lines drawn.
     whole: Option<pn_base::Id>,
+    /// The photo that was looked at last.
+    looked: Option<pn_base::Id>,
 }
 /// What a side of the viewer needs to be drawn.
 struct Pane<'a> {
@@ -238,7 +240,7 @@ impl Viewer {
                         self.tethered.show(ui, s, c, body);
                         ([None, None], None)
                     }
-                    (None, None) if photo && s.seq().is_none() => {
+                    (None, None) if photo && crate::photo_desk::empty(s) => {
                         crate::photo_desk::nothing(ui, s, body);
                         ([None, None], None)
                     }
@@ -659,6 +661,12 @@ impl Viewer {
             self.sides[i].keep_middle(x.0)
         }
         let (r, zoom) = self.sides[i].layout(ui, p.key, photo.map_or(p.area, |x| x.0), px, if photo.is_some() { 0.0 } else { p.pad });
+        // another photo has another shape: at more than its whole size it is what is seen, and not what lies beside it
+        let now = photo.filter(|_| place.is_none()).and_then(|_| s.clip_under_playhead()).map(|c| c.id);
+        if let Some(x) = photo.filter(|_| timeline && std::mem::replace(&mut self.looked, now) != now && !self.sides[i].fitted()) {
+            let by = crate::photo_desk::back_over(crate::photo_desk::on(r, x.1), p.area);
+            self.sides[i].pull(ui, by)
+        }
         // a photo that is seen whole: every pixel of it, where the pointer is; and back
         if z || std::mem::take(&mut self.tiles.survey.zoom) {
             let ask = if self.sides[i].fitted() { Ask::Actual } else { Ask::Fit };
@@ -682,7 +690,7 @@ impl Viewer {
         let frame = frame.filter(|f| fits(f, r));
         // what lies in the picture goes where the output sizing takes it (handles, masks, picks)
         let sized = if timeline { pn_render::sizing::seen(&q, frame.as_ref().map_or(s.f.t, |f| f.t)).and_then(Warp::new) } else { None };
-        let mut pic = Pic { area: seen, rect: r, size, zoom, fit: self.sides[i].fitted(), frame, late, draft, sized };
+        let mut pic = Pic { area: seen, side: p.area, rect: r, size, zoom, fit: self.sides[i].fitted(), frame, late, draft, sized };
         let vis = pic.visible();
         squares(ui, s, p.area);
         ui.draw.rect(vis, t.bg_black);
@@ -948,6 +956,15 @@ impl Viewer {
         let looked_at = s.page == Page::Deliver;
         // (a photo is there to be pressed wherever it is, also a rejected one: ui-spec 4.9a)
         let photo = s.clip_under_playhead().map(|c| c.id).filter(|_| timeline && s.page == Page::Photo && q.album);
+        // a photo that is larger than the viewer goes along with the hand, where nothing else is pulled (a tool and a handle lie over it)
+        if photo.is_some() && !pic.fit {
+            if body.dragging && body.button == MouseButton::Left {
+                ui.cursor(Cursor::Grabbing);
+                self.sides[p.axis as usize].pull(ui, body.delta)
+            } else if body.hovered && !busy {
+                ui.cursor(Cursor::Grab)
+            }
+        }
         if body.clicked && !busy && timeline && !looked_at {
             match photo.or_else(|| controls::layer_at(s, q, pic.map().to_picture(m)).filter(|_| vis.contains(m))) {
                 Some(c) => s.press_in_picture(c),
@@ -1086,12 +1103,12 @@ impl Viewer {
         let t = player(s, Axis::Timeline).position();
         let top = q.video.iter().rev().filter(|k| !k.muted).find_map(|k| k.at(t).map(|x| x.1.clone()).filter(|c| c.enabled && c.kind != ClipKind::Adjustment));
         let Some(m) = top.filter(|c| c.kind == ClipKind::Media).and_then(|c| s.f.p.media.get(&c.media).cloned()).filter(|m| m.offline) else { return false };
-        offline(ui, pic, &m);
+        offline(ui, pic, &m, s.page == Page::Photo);
         true
     }
     fn offline_source(&mut self, ui: &mut Ui, s: &mut Session, pic: &Pic) -> bool {
         let Some(m) = s.skimmed().cloned().or_else(|| s.source_item()).filter(|m| m.offline) else { return false };
-        offline(ui, pic, &m);
+        offline(ui, pic, &m, false);
         true
     }
 }
@@ -1119,7 +1136,14 @@ fn elsewhere(ui: &mut Ui, s: &Session, q: &Sequence, pic: &Pic) {
 }
 /// Media in this frame that cannot be read, whose data is damaged, or that is late (the picture is the last one there was).
 fn damaged(ui: &mut Ui, s: &Session, pic: &Pic) {
-    let Some(f) = pic.frame.as_ref().filter(|f| !f.faults.is_empty()) else { return };
+    let Some(f) = pic.frame.as_ref().filter(|f| !f.faults.is_empty()) else {
+        // (a photo that is there in part says nothing of it)
+        if let Some(m) = crate::photo_desk::cut(ui, s) {
+            let text = trf("viewer.photo_cut", &[("names", &m.name)]);
+            plate(ui, pic, 0.0, "damaged", "warning", ui.theme.err, &text, &m.path)
+        }
+        return;
+    };
     let mut ids: Vec<_> = f.faults.iter().map(|x| x.media).collect();
     ids.dedup();
     let names: Vec<&str> = ids.iter().take(3).map(|i| s.f.p.media.get(i).map_or("?", |m| &*m.name)).collect();
@@ -1132,6 +1156,7 @@ fn damaged(ui: &mut Ui, s: &Session, pic: &Pic) {
                 "missing" => "viewer.missing",
                 "not_mounted" => "viewer.not_mounted",
                 "forbidden" => "viewer.forbidden",
+                _ if s.page == Page::Photo => "viewer.photo_unreadable",
                 _ => "viewer.unreadable",
             };
             ("damaged", key, "warning", ui.theme.err)
@@ -1155,7 +1180,7 @@ fn plate(ui: &mut Ui, pic: &Pic, row: f32, key: &'static str, icon: &'static str
     r.cut_r(8.0);
     ui.draw.text_elided(r, text, T11, t.text_1, Align::Left, Elide::End);
 }
-fn offline(ui: &mut Ui, pic: &Pic, m: &MediaItem) {
+fn offline(ui: &mut Ui, pic: &Pic, m: &MediaItem, photo: bool) {
     let t = ui.theme;
     let r = pic.visible();
     ui.draw.rect(r, t.bg_lane);
@@ -1170,7 +1195,7 @@ fn offline(ui: &mut Ui, pic: &Pic, m: &MediaItem) {
     let mut c = rect(r.x + 12.0, (r.cy() - 62.0).max(r.y + 4.0), r.w - 24.0, 124.0);
     ui.draw.icon(c.cut_t(48.0), "offline", 48.0, t.err);
     c.cut_t(8.0);
-    let text = tr("viewer.offline").text;
+    let text = tr(if photo { "viewer.photo_gone" } else { "viewer.offline" }).text;
     let l = c.cut_t(16.0);
     ui.draw.text_in(l, text, T13.weight(600), t.text_1, Align::Center);
     let l = c.cut_t(18.0);
@@ -1368,6 +1393,9 @@ pub const STRINGS: &[Entry] = &[
     ("viewer.data_reel", "Reel", "卷号"),
     ("viewer.offline", "Media offline", "媒体离线"),
     ("viewer.unreadable", "Cannot be read here: {names}", "此处无法读取：{names}"),
+    ("viewer.photo_gone", "The photo is not where it was", "照片不在原来的位置"),
+    ("viewer.photo_unreadable", "The file is damaged and cannot be read: {names}", "文件已损坏，无法读取：{names}"),
+    ("viewer.photo_cut", "The file is damaged, a part of the photo is missing: {names}", "文件已损坏，照片缺了一部分：{names}"),
     ("viewer.missing", "Missing here: {names}", "此处素材缺失：{names}"),
     ("viewer.not_mounted", "Not available here, the volume is not mounted: {names}", "此处素材不可用，磁盘未挂载：{names}"),
     ("viewer.forbidden", "No permission to read here: {names}", "此处素材没有读取权限：{names}"),

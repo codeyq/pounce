@@ -22,6 +22,14 @@ impl BoxGeom {
         let s = [vec2(-h.x, -h.y), vec2(h.x, -h.y), vec2(h.x, h.y), vec2(-h.x, h.y)][(i & 3) as usize];
         self.center + rot(s, self.rotation)
     }
+    /// What lies across from a corner or the middle of a side; of everything else the anchor.
+    fn across(&self, part: OscPart) -> Vec2 {
+        match part {
+            OscPart::Corner(i) => self.corner(i + 2),
+            OscPart::Edge(i) => (self.corner(i + 2) + self.corner(i + 3)) * 0.5,
+            _ => self.anchor,
+        }
+    }
 }
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum BoxShape {
@@ -52,6 +60,8 @@ pub struct BoxOpts<'a> {
     pub line: bool,
     /// The sides and corners that are pulled land on the targets too, not only what is moved.
     pub land: bool,
+    /// What lies across from the side or corner that is pulled stays (a crop). Otherwise the anchor does.
+    pub across: bool,
     pub soft: Soft,
     /// The box whose corners are round (`BoxGeom::radius`), drawn as dashed arcs with a diamond.
     pub round: Option<BoxGeom>,
@@ -61,11 +71,11 @@ pub struct BoxOpts<'a> {
 }
 impl<'a> BoxOpts<'a> {
     pub fn transform(look: OscLook<'a>, natural: Vec2) -> Self {
-        BoxOpts { shape: BoxShape::Rect, corners: true, sides: true, rotate: true, anchor: true, body: true, line: false, land: false, soft: Soft::None, round: None, natural, look }
+        BoxOpts { shape: BoxShape::Rect, corners: true, sides: true, rotate: true, anchor: true, body: true, line: false, land: false, across: false, soft: Soft::None, round: None, natural, look }
     }
     pub fn window(look: OscLook<'a>, shape: BoxShape) -> Self {
         let soft = if shape == BoxShape::Ellipse { Soft::Radial } else { Soft::Sides };
-        BoxOpts { shape, corners: true, sides: true, rotate: true, anchor: true, body: true, line: true, land: false, soft, round: None, natural: vec2(0.0, 0.0), look }
+        BoxOpts { shape, corners: true, sides: true, rotate: true, anchor: true, body: true, line: true, land: false, across: false, soft, round: None, natural: vec2(0.0, 0.0), look }
     }
 }
 #[cfg(test)]
@@ -385,7 +395,8 @@ impl Gizmos {
                 // the place is that of the frame, also where the plane is tilted; everything else lies on the plane
                 let map = if matches!(part, OscPart::Body | OscPart::Anchor) { PictureMap { warp: self.map.view, ..self.map } } else { self.map };
                 let (from, to) = (map.to_picture(pull.from), map.to_picture(pull.to));
-                let mut n = box_drag(s, part, from, to, pull.turn, grammar::stepped(pull.mods), o.natural);
+                let pulled = if o.across { BoxGeom { anchor: s.across(part), ..*s } } else { *s };
+                let mut n = box_drag(&pulled, part, from, to, pull.turn, grammar::stepped(pull.mods), o.natural);
                 if let (OscPart::Radius, Some(b)) = (part, &o.round) {
                     n.radius = round_drag(&BoxGeom { radius: s.radius, ..*b }, from, to);
                 }
@@ -400,6 +411,9 @@ impl Gizmos {
                     n.anchor = n.anchor + fix;
                 } else if o.land && n.rotation == 0.0 && self.map.warp.is_none() && !grammar::stepped(pull.mods) {
                     self.land_sides(ui, id, part, &mut n, &o.look);
+                }
+                if o.across && matches!(part, OscPart::Corner(_) | OscPart::Edge(_)) {
+                    n.anchor = s.anchor
                 }
                 n
             },

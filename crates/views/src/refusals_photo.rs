@@ -161,6 +161,8 @@ pub(crate) const REFUSED: &[Line] = &[
     ("name: {} is no name of a file", "{0} is no name of a file", "{0} 不能作为文件名"),
     ("white_balance: nothing in the photo is surely grey; it stays as it was shot", "As shot: nothing is surely grey", "保持拍摄设置：没有确定的灰色"),
     ("white_balance: hardly anything in the photo is grey; it stays as it was shot", "As shot: hardly anything is grey", "保持拍摄设置：灰色太少"),
+    ("white_balance: no colour cast is seen in the photo; it stays as it is", "As it is: no colour cast is seen", "保持原样：没有看到偏色"),
+    ("white_balance: the light in the photo is coloured (a sunset, a candle, a stage); it stays as it is", "As it is: the light itself is coloured", "保持原样：光线本身就有颜色"),
     ("name: '{}' has a word that is not known: {name}, {n}, {date}, {rating}, {camera}", "The name {0} has a word that is not known", "名称 {0} 中有未知的变量"),
     ("there is no colour space '{}'", "There is no colour space {0}", "没有色彩空间 {0}"),
     ("{} is not in this project", "It is not in this project", "它不在此项目中"),
@@ -190,8 +192,90 @@ pub(crate) const REFUSED: &[Line] = &[
     ("there is no red pupil at {} of '{}'; radius (0.0005 to 0.5 heights of the photo) says how large it is", "There is no red pupil in {1}", "{1} 此处没有发红的瞳孔"),
     ("no sky was found in it", "No sky was found in it", "未识别到天空"),
     ("no hair was found in it", "No hair was found in it", "未识别到头发"),
+    ("no clothes were found in it", "No clothes were found in it", "未识别到衣服"),
+    ("no teeth were found in it", "No teeth are seen in it", "未识别到牙齿"),
     ("nobody was recognised in it; subject finds things", "Nobody was recognised in it", "未识别到人物"),
     ("nobody was recognised there; press on somebody", "Nobody was recognised there", "此处未识别到人物"),
     ("nothing stands out from the background in it", "Nothing stands out from the background in it", "没有从背景中突出的主体"),
     ("no face was found in it that is large enough", "No face was found in it that is large enough", "未识别到足够大的人脸"),
+    ("nobody was found behind those whom it is of{}", "Nobody was found in the background", "背景中没有找到人物"),
+    ("no place was found to take it from{}", "No place was found to take it from: use a smaller brush", "没有找到可以取样的地方，请用较小的画笔"),
+    ("flow: 0.01 to 1, how much of it one stroke makes", "Flow goes from 1 to 100 %", "流量范围为 1 到 100 %"),
+    ("'{}' is missing and was not written", "{0} is missing and was not rendered", "找不到 {0}，没有渲染"),
+    ("'{}' cannot be read and was not written: {}", "{0} cannot be read and was not rendered", "无法读取 {0}，没有渲染"),
+    ("a part of the picture in '{}' is not there: the file is not whole", "{0} is damaged: a part of the photo is missing", "{0} 已损坏，照片缺了一部分"),
+    ("there are {} strokes already", "This mask has as many strokes as it can have: add another piece", "这个蒙版的笔画已达上限，请添加新的部分"),
+    ("a photo has at most {} repaired places", "A photo has at most {0} repairs", "一张照片最多修复 {0} 处"),
+    ("a range has at most {} colours{}", "A colour range has at most {0} colours", "颜色范围最多包含 {0} 种颜色"),
+    ("pick: it is the only colour of the range{}", "It is the only colour of the range", "这是范围中唯一的颜色"),
+    ("join: a range of colour or light narrows a mask{}", "A range narrows a mask or is taken out of it; a mask of its own adds", "范围只能缩小蒙版或从中减去；需要添加时请新建蒙版"),
+    ("name: '{}' is what Pounce calls something of its own{}", "{0} is a name that Pounce uses itself: choose another one", "{0} 是 Pounce 自用的名称，请换一个"),
+    ("name: at most 100 letters", "A name has at most 100 letters", "名称最多 100 个字"),
+    ("it takes two photos to merge them", "It takes two photos to merge them", "至少要两张照片才能合并"),
+    ("the photos are in several albums: merge those of one album at a time", "The photos are in several albums: merge those of one album", "照片在不同的相册里，请合并同一相册的照片"),
+    ("these photos are {} pictures ({}); name those of one, or say kind", "These photos are {0} pictures: choose those of one", "这些照片属于 {0} 个画面，请只选择其中一个画面的照片"),
+    ("'{}' is no camera RAW: how much light its values are is not known{}", "{0} is no camera RAW: its exposures cannot be merged", "{0} 不是相机 RAW，无法合并曝光"),
+    ("'{}' does not say how it was exposed{}", "{0} does not say how it was exposed", "{0} 没有曝光信息"),
+    ("none of these photos shows what '{}' shows{}", "None of the photos shows what {0} shows", "没有照片与 {0} 拍的是同一个画面"),
+    ("none of these photos is camera RAW{}", "None of these photos is camera RAW", "这些照片都不是相机 RAW"),
+    ("'{}' has {} x {} pixels: twice as many are more than the {} that a photo can have on a side", "{0} is too large to be enlarged", "{0} 太大，无法放大"),
 ];
+/// What was looked for in a photo is not there. Nothing went wrong.
+pub fn found_nothing(e: &str) -> bool {
+    const NOTHING: [&str; 13] = [
+        "no sky was found",
+        "no hair was found",
+        "no clothes were found",
+        "no teeth were found",
+        "no face was found",
+        "nobody was recognised",
+        "nobody was found behind",
+        "nothing stands out from the background",
+        "nothing that the stroke is over stands out",
+        "no red eye was found",
+        "there is no red pupil",
+        "there is nothing around it to make it from",
+        "no place was found to take it from",
+    ];
+    NOTHING.iter().any(|n| e.contains(n))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pn_ui::i18n::{Lang, set_thread_lang};
+    /// What a tool of the Photo page did not find or cannot do is said to a person: no word of a command, in either language.
+    #[test]
+    fn no_command_is_spoken_to_a_photographer() {
+        let found = [
+            "nobody was found behind those whom it is of; how=remove with a stroke takes anything",
+            "no red eye was found; how=red_eye with points=[[x, y]] takes the one that is there",
+            "no place was found to take it from: source=[x, y] says one, a smaller radius leaves more",
+            "there is nothing around it to make it from: a smaller radius leaves more",
+            "there is no red pupil at [0.5, 0.5] of 'DSC1.jpg'; radius (0.0005 to 0.5 heights of the photo) says how large it is",
+            "nothing that the stroke is over stands out as one thing: a stroke over all of it takes it",
+            "nobody was recognised in it; subject finds things",
+            "nobody was recognised there; press on somebody",
+            "no sky was found in it",
+        ];
+        let others = [
+            "'lost.jpg' is offline; relink it with media_relink",
+            "'lost.jpg' is not where it was (/a/lost.jpg); relink it with media_relink",
+            "'lost.jpg' is missing and was not written",
+            "a part of the picture in 'half.jpg' is not there: the file is not whole",
+            "a range has at most 6 colours; take one out (pick, remove_it) before another one comes",
+            "pick: it is the only colour of the range; without one there is none",
+            "join: a range of colour or light narrows a mask (intersect), or is taken out of it (subtract); another mask adds",
+            "name: 'Camera' is what Pounce calls something of its own; give it another one",
+            "these photos are 2 pictures (3 hdr, 2 noise); name those of one, or say kind",
+            "'a.jpg' is no camera RAW: how much light its values are is not known, and exposures of it cannot be added",
+        ];
+        assert!(found.iter().all(|e| found_nothing(e)) && !others.iter().any(|e| found_nothing(e)));
+        for e in found.iter().chain(&others) {
+            for l in [Lang::En, Lang::Zh] {
+                set_thread_lang(Some(l));
+                let t = crate::said::why(e);
+                assert!(!t.contains(['=', '_', '(']) && t != pn_ui::i18n::tr("said.in_log").text && (l == Lang::En || !t.is_ascii()), "{l:?} {e}: {t}");
+            }
+        }
+    }
+}

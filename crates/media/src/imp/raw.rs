@@ -53,6 +53,8 @@ pub struct Known {
     pub tint: f32,
     pub engine: String,
     pub lens: bool,
+    /// The light at which its sensor was full (1: diffuse white).
+    pub full: f32,
 }
 pub fn known(path: &Path) -> Result<Known> {
     static K: parking_lot::Mutex<BTreeMap<u64, Known>> = parking_lot::Mutex::new(BTreeMap::new());
@@ -61,7 +63,7 @@ pub fn known(path: &Path) -> Result<Known> {
         return Ok(k.clone());
     }
     let r = Raw::open(path)?;
-    let k = Known { w: r.w, h: r.h, kelvin: r.kelvin, tint: r.tint, engine: r.engine.clone(), lens: r.lens };
+    let k = Known { w: r.w, h: r.h, kelvin: r.kelvin, tint: r.tint, engine: r.engine.clone(), lens: r.lens, full: r.full() };
     let mut g = K.lock();
     if g.len() >= 20_000 {
         g.clear()
@@ -130,9 +132,9 @@ impl Raw {
     /// The same to be developed: what takes the engine long to unpack is unpacked for it.
     pub fn to_develop(path: &Path) -> Result<Raw> {
         match unpacked(path) {
-            Ok(Some(d)) => match autoreleasepool(|_| {
+            Ok(Some((d, kind))) => match autoreleasepool(|_| {
                 let _p = perf::scope("media.open_raw");
-                let (d, hint) = (d.data(), NSString::from_str("com.sony.arw-raw-image"));
+                let (d, hint) = (d.data(), NSString::from_str(kind));
                 // SAFETY: a class method that returns nil for what it cannot read; it keeps the data.
                 let filter: Option<Retained<AnyObject>> = unsafe { msg_send![class!(CIRAWFilter), filterWithImageData: &*d, identifierHint: &*hint] };
                 Raw::of(path, filter)
@@ -262,6 +264,10 @@ impl Raw {
         })??;
         Ok(pb.freeze())
     }
+    /// The light at which its sensor was full.
+    fn full(&self) -> f32 {
+        get::<f32>(&self.filter, sel!(baselineExposure)).exp2()
+    }
     /// Linear light, as it was when the sensor saw it.
     pub fn light(&self, d: &Develop) -> Result<crate::Light> {
         use rayon::prelude::*;
@@ -270,10 +276,9 @@ impl Raw {
         let mut b = vec![0u8; w * 8 * h];
         self.develop(d, &mut b, w * 8)?;
         let px = b.as_chunks::<8>().0.par_iter().map(|c| [0, 2, 4].map(|i| half::f16::from_le_bytes([c[i], c[i + 1]]))).collect();
-        let baseline: f32 = get(&self.filter, sel!(baselineExposure));
-        let stops = baseline + d.exposure as f32 / 100.0;
+        let full = self.full() * (d.exposure as f32 / 100.0).exp2();
         let (kelvin, tint) = if d.kelvin > 0 { (d.kelvin as f32, d.tint as f32 / 10.0) } else { (self.kelvin, self.tint) };
-        Ok(crate::Light { w, h, px, full: stops.exp2(), kelvin, tint })
+        Ok(crate::Light { w, h, px, full, kelvin, tint })
     }
     pub fn image(&self, d: &Develop) -> Result<Image> {
         let (w, h) = self.size(d);
@@ -496,15 +501,17 @@ impl Line {
 }
 /// Enough of a file to know how its sensor data are stored.
 const HEAD: u64 = 1 << 20;
-/// A file of which the sensor data are unpacked here (`cdng::sony`), as if it had none that are packed.
-fn unpacked(path: &Path) -> Result<Option<Pages>> {
-    if file_ext(&path.to_string_lossy()) != "arw" {
+/// A file of which the sensor data are unpacked here (`cdng::sony`), as if it had none that are packed, or whose number of them is set right (`cdng::miscounted`); and its kind, for the engine.
+fn unpacked(path: &Path) -> Result<Option<(Pages, &'static str)>> {
+    let ext = file_ext(&path.to_string_lossy());
+    if !matches!(ext.as_str(), "arw" | "dng") {
         return Ok(None);
     }
     intact(path)?;
     let f = super::track::File::open(path)?;
     let head = f.read(0, f.len.min(HEAD).max(1) as usize)?;
-    if !super::cdng::sony::packed(head.bytes()) {
+    let count = if ext == "dng" { super::cdng::miscounted(head.bytes(), f.len) } else { None };
+    if count.is_none() && (ext == "dng" || !super::cdng::sony::packed(head.bytes())) {
         return Ok(None);
     }
     let _p = perf::scope("media.unpack_raw");
@@ -518,7 +525,11 @@ fn unpacked(path: &Path) -> Result<Option<Pages>> {
         }
     });
     read.into_inner()?;
-    super::cdng::sony::unpacked(&all, Pages::new)
+    if let Some((at, n)) = count {
+        all.get_mut(at..at + n.len()).context("the file changes while it is read")?.copy_from_slice(&n);
+        return Ok(Some((all, "com.adobe.raw-image")));
+    }
+    Ok(super::cdng::sony::unpacked(&all, Pages::new)?.map(|d| (d, "com.sony.arw-raw-image")))
 }
 fn unsupported(path: &Path) -> String {
     format!("{}: this version of macOS cannot develop RAW files of this camera, or the file is damaged; convert it to DNG", path.display())

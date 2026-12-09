@@ -58,6 +58,7 @@ pub(super) fn take(app: &App, c: &Ctx, a: &Args, f: &Path) -> Result<Out> {
             let photo = MediaItem { info: pn_model::MediaInfo { video: vec![pn_model::VideoStream { width: 3000, height: 2000, ..Default::default() }], ..Default::default() }, ..Default::default() };
             for mut m in masks::nodes(&said.masks, &photo, Lie(1))? {
                 m.windows.iter_mut().for_each(|w| w.id = q.new_id());
+                ed::as_photographs(&mut m)?;
                 let last = g.output;
                 let at = g.node(last).map_or([0.0; 2], |n| n.pos);
                 (m.id, m.inputs, m.pos) = (q.new_id(), vec![last], [at[0] + 160.0, at[1]]);

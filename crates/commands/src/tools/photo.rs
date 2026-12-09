@@ -33,6 +33,7 @@ pub mod profile;
 pub mod point;
 pub mod settings;
 pub(super) mod turned;
+mod cast;
 mod tone;
 pub mod upright;
 pub mod values;
@@ -57,12 +58,12 @@ pub(super) fn tools() -> Vec<ToolDef> {
     vec![D { name: "photo", title: "Photos", zh: "照片", core: false, ro: false, destr: false, idem: false, ops: &["album", "list", "get", "group", "auto", "tone", "point", "edit", "mask", "repair", "tag", "export",
             "paste", "reset", "duplicate", "sidecar_read", "sidecar_write", "export_presets", "export_save", "export_remove", "incoming", "merge", "denoise", "enlarge", "sharpest", "join", "leave", "ingest", "proof", "print", "take_over", "follow"],
         desc: concat!("Photographs. op=album(name | album, ids, take_out?, size?) makes an album of photos (media:7), adds to one, or takes photos out of it; a photo has one edit, the same in all albums, and keeps it when it is taken out of them; camera RAW and the picture that its camera wrote beside it are one photo, unless apart is true; camera RAW begins as its camera showed it, for an agent behind the answer (developing), unless plain is true; an album is a timeline in which every photo is a clip: grade, grade_node, still, frame_sheet(op=lightbox, timeline) work on it as on film, at the size of the file ; list(album?, text?, limit?) photos of an album, or of the pool, by the search of the pool (rating:>=3 label:orange cam:zf keyword) ; get(ids) ; group(album | ids, alike?, even?) finds photos that belong together (one after the other, of one camera, of the same thing in the same light: bursts) and makes a grade group of each, dry_run says which ; auto(album | ids) makes camera RAW look like the picture that the camera made of it (exposure, tones and hues, as curves of a node of its own) and takes out red and blue edges that the lens left, a group by one of its photos ; tone(album | ids, alone?) finds exposure, highlights, shadows, whites, blacks and color_boost for each photo, for a group once, by one of its photos ; point(ids, xy, hue?, saturation?, luminance?, range?, alone?) changes one colour and what is like it: a node with the key of that colour ; with node (get tells them) one that is there: xy? picks it again, off?, remove_it? ; edit(ids, values, alone?) of photos of an album (clip:12, or media:7 where an album has it): crop [x, y, width, height] in shares of the photo, aspect (1:1, 4:3, 3:2, 16:9, ..., original: the largest crop of that shape in the middle of what is there), straighten (degrees clockwise, -45 to 45, the crop stays inside), flip_h, flip_v, turn (0, 90, 180, 270 clockwise, of the file), raw_* (development of camera RAW), upright (auto, level, vertical, horizontal, full, off, or lines [[x1, y1, x2, y2], ...] that stand or lie in the world), vertical, horizontal (perspective in degrees), distortion (-100 to 100; the crop stays inside), white_balance (as_shot, auto, [x, y] of a place of the first photo that has no colour; of camera RAW also daylight, cloudy, shade, tungsten, fluorescent, flash), hdr (0 to 200: how much of its light above white an HDR display gets; 0 for one whose file has a gain map takes it away), lens_blur (0 to 100: what is nearer and farther than what stands out is out of focus), lens_blur_focus ([x, y] of what is sharp, or auto), lens_blur_blades (0 round, 5 to 9), dehaze, clarity, texture, vignette, aberration_red, aberration_blue (-100 to 100), grain, black_and_white, sharpening, sharpening_radius (pixels, 0.5 to 10), sharpening_masking (0 to 100: edges only), purple_fringe, green_fringe (0 to 100), red_hue, red_saturation, red_luminance and the same of orange, yellow, green, aqua, blue, purple, magenta (-100 to 100), grading_balance (-100 to 100: which tones log_shadow and log_high colour), look (a look of lut(op=list), a LUT file, or an empty text), look_amount (0 to 200), profile (of camera RAW: camera, as it showed it; neutral; file, the one that a DNG holds; or the path of a .dcp), profile_amount (0 to 200), contrast and saturation (-100 to 100), and every parameter of a node (exposure, temp, tint, shadows, highlights, ...) of the first corrector; a number can be {add: 5}: so much more than each of them has; of photos in a group raw_*, effects and parameters of a node change the whole group, unless alone is true (crops, turns and perspective are of one photo) ; tag(ids, rating?, color? (label), flags?, add?, remove?, notes?) ; export(ids | album, folder, format jpeg|png|tiff|heic|exr, within {long|short|width|height|percent|megapixels}, quality?, space?, name?: {name} {n} {date} {rating} {camera}, metadata all|camera|none, location?, artist?, copyright?, overwrite?, again?: replaces what was made of these photos and nothing else) writes each at the size of its file or smaller, with its rating and keywords: a job of the render queue that the call waits for (render op=add photos=… queues it without waiting); while somebody plays or records the job waits (held), and after 10 s of that the call answers with the job, which goes on by itself.",
-            " list: order album|taken|name|rating|camera|lens|iso|size, reverse, folded (of each group only the photo with most stars; behind says how many stand behind it); the search also asks edited:yes group:yes album:paris ; paste(ids, from?: clip:12, else the photo that edit op=copy copied, what?: light, color, detail, effects, lens, masks (these are the default), frame (crop, straightened, mirrored, perspective), repair, all; alone?) puts its settings onto photos and their groups ; reset(ids, what?, alone?) takes them back ; duplicate(ids) second copies, right behind them, in no group: photos of their own, of the same file, which are developed by themselves ; tag also takes title, artist and copyright, which exports say of the photo ; sidecar_write(ids | album, folder?) writes rating, label, keywords and these into an XMP file beside each photo, as other programs read it, sidecar_read(ids | album) takes over what such a file says (photos that come into an album bring it along) ; export also takes sharpen off|screen|paper with sharpness (0..100), watermark (a text or the path of a picture) with watermark_position, _size and _opacity as in renders, and presets (full, web, small, print, or one's own): what the call says goes before what a preset says, several presets have a folder each ; export_presets lists them, export_save(preset, values: arguments of export, overwrite?) keeps one, export_remove(preset) ; incoming(folder: a card or any folder) says which of its photos are not here yet, by their content: media_ingest copies and imports them.",
-            " ; mask(ids, part, points?, mask?, join?, values?) changes a part of photos by itself: part=sky|subject|background|people|person (at points)|near|face_skin|skin (all of it: neck and hands too)|eyes|brows|lips|teeth|hair|clothes is found in the picture, in every photo of a group; linear (points: where it is whole, where it ends), radial (its middle, a corner of the box around it), brush (points of a stroke; radius, soft, erase, to_edges: it stops at edges of the photo), color (points where it is seen), light (tones: darkest and brightest) ; mask=node:<id>/<id> of an answer or of get adds a part to that mask, join=add|subtract|intersect ; values are parameters of a node (texture, clarity, dehaze, grain, sharpening too), amount 0 to 200 ; points are shares of the photo without its crop, [0, 0] its top left ; repair(ids, how, points?, radius?) takes away or repairs: how=remove (what a place or a stroke is over, made from around it), heal and clone (taken from source=[x, y], without it from where it fits), red_eye, people (who is in the background, found), dust (found, or at points: on the sensor, so in every photo of the group; name photos of one camera and day to do it in all) ; repair(ids, spot, source?|points?|radius?|off?|again? (another result)|whole? (the whole of the thing that the stroke is over)|remove_it?) changes one, get tells them.",
+            " list: order album|taken|name|rating|camera|lens|iso|size, reverse, folded (of each group only the photo with most stars; behind says how many stand behind it); the search also asks edited:yes group:yes album:paris ; paste(ids, from?: clip:12, a still (still:3) or a saved grade (its path), else the photo that edit op=copy copied, what?: light, color, detail, effects, lens, masks (these are the default), frame (crop, straightened, mirrored, perspective), repair, all; alone?) puts its settings onto photos and their groups ; reset(ids, what?, alone?) takes them back ; duplicate(ids) second copies, right behind them, in no group: photos of their own, of the same file, which are developed by themselves ; tag also takes title, artist and copyright, which exports say of the photo ; sidecar_write(ids | album, folder?) writes rating, label, keywords and these into an XMP file beside each photo, as other programs read it, sidecar_read(ids | album) takes over what such a file says (photos that come into an album bring it along) ; export also takes sharpen off|screen|paper with sharpness (0..100), watermark (a text or the path of a picture) with watermark_position, _size and _opacity as in renders, and presets (full, web, small, print, or one's own): what the call says goes before what a preset says, several presets have a folder each ; export_presets lists them, export_save(preset, values: arguments of export, overwrite?) keeps one, export_remove(preset) ; incoming(folder: a card or any folder) says which of its photos are not here yet, by their content: media_ingest copies and imports them.",
+            " ; mask(ids, part, points?, mask?, join?, values?) changes a part of photos by itself: part=sky|subject|background|people|person (at points)|near|face_skin|skin (all of it: neck and hands too)|eyes|brows|lips|teeth|hair|clothes is found in the picture, in every photo of a group; linear (points: where it is whole, where it ends), radial (its middle, a corner of the box around it), brush (points of a stroke; radius, soft, erase, flow: how much of it one stroke makes, to_edges: it stops at edges of the photo), color (points where it is seen; width 0 to 100: how much is like it; soft; of a mask that has one: join=add another colour, pick with remove_it one that goes, width, soft), light (tones: darkest and brightest, if wanted also how far it fades out below and above them; soft: both), in a mask that has both color and light it is where both are, and part with remove_it takes one out ; mask=node:<id>/<id> of an answer or of get adds a part to that mask, join=add|subtract|intersect ; name is what it is called ; values are parameters of a node (texture, clarity, dehaze, grain, sharpening too), amount 0 to 200 ; points are shares of the photo without its crop, [0, 0] its top left ; repair(ids, how, points?, radius?) takes away or repairs: how=remove (what a place or a stroke is over, made from around it), heal and clone (taken from source=[x, y], without it from where it fits), red_eye, people (who is in the background, found), dust (found, or at points: on the sensor, so in every photo of the group; name photos of one camera and day to do it in all) ; repair(ids, spot, source?|points?|radius?|off?|again? (another result)|whole? (the whole of the thing that the stroke is over)|remove_it?) changes one, get tells them.",
             " ; merge(album | ids, kind?: hdr (exposures of one view become one photo that has all the light; camera RAW), noise (a burst of one view becomes one with less noise), panorama, hdr_panorama (each view with the same exposures), focus (one view that is sharp elsewhere each time becomes sharp everywhere), projection? perspective|cylindrical|spherical, edges? crop|fill (stretched)|leave, folder?, overwrite?) makes one photo of several: they are laid on each other, what moved is taken from one of them, and the result is a DNG of linear light beside them, at the head of their group, developed like camera RAW; without kind, what belongs together is found, and dry_run says it ; denoise(ids | album, amount? 0..100 (default 85), folder?, overwrite?) takes the noise out of camera RAW by a network that learned what noise is: a DNG as merge makes one ; enlarge(ids | album, folder?, overwrite?) makes photos twice as wide and high, by a network that learned what more pixels show: a DNG as merge makes one, of a finished picture a TIFF.",
             " ; an album of list may be a smart one (bin:4, media_set op=bin_create with a query that begins with kind:still): photos of all albums that match ; sharpest(ids: several, or one of a group | album: each of its groups) says which photo is the sharpest, by how much and where that is seen (at the eyes, where somebody looks into the camera), nothing is changed ; join(ids, to: a photo, or group:30) puts photos into a group, where they look as the others do, leave(ids, as_seen?: they keep the look of the group) takes them out ; ingest(paths: photos of a card or a folder, to: a folder, name?, ratings?: {path: stars}, album? | new_album?: a name) copies them as media_ingest does, imports the copies with their stars and puts them into an album ; proof(ids | album, space (default srgb) | profile: the ICC profile of a printer, its name or file) says how much of each photo looks otherwise there, without photos it lists the profiles that this Mac has ; print(ids | album, path: .pdf, paper (default a4), margin, columns, rows, names?, profile? | space?, perceptual?, dpi?, sharpen?, title?, overwrite?) writes pages to print: one photo on each, or a contact sheet. ; take_over(ids | album) develops photos as Lightroom did (the settings in an XMP file beside each, or in a DNG or JPEG), in place of what was done to them here; take_over(path: a catalogue .lrcat, folder?: where its photos lie now, dry_run? says what is in it) brings its photos with albums, stars, flags, labels, keywords, captions, virtual copies, stacks and edits, what is here already stays as it is, unless again is true; take_over(path: a preset .xmp, or a folder of them) makes saved looks of them; not_taken_over names what Pounce has no setting for ; follow(folder, album? | new_album?, plain?, values?, stop?) while one photographs: photos that the program of a camera writes into a folder from now on come into an album as soon as they are whole, in the group of the photo before them where they are like it (one edit for all), else with its settings, or with those values of edit; without folder: which are followed."),
-        schema: || obj(with(json!({"name": st("album: of a new one; export: names of the files, e.g. {name}_{n}."), "album": st("timeline:<id> or the name of an album."), "ids": strs("media:7 or clip:12."), "take_out": boolean("album: the photos are taken out of it."), "remove": strs("tag: keywords that go."), "size": nums("album: width and height of its frame."), "apart": boolean("album, ingest: camera RAW and the picture that its camera wrote beside it are two photos (default: one, the RAW)."), "plain": boolean("album, ingest: camera RAW is as it is in its file (default: as its camera showed it)."), "within": free("export: no larger than {long: 2048}, {short}, {width, height}, {percent} or {megapixels}."), "alike": num("group: 0..1, how alike they have to be (default 0.5)."), "even": boolean("group: exposure and white balance that the camera changed within a group are evened (default true)."), "alone": boolean("edit, tone, point, paste, reset: only these photos, not their groups."), "xy": nums("point: the place of the colour, 0..1 of what is seen of the photo."), "hue": num("point: -100..100."), "saturation": num("point: -100..100."), "luminance": num("point: -100..100."), "range": num("point: how much is like it, 0..100 (default 50)."), "node": st("point: node:<photo or group>/<node>, a colour that is there."), "values": free("export_save: arguments of export. edit: crop, aspect, straighten, flip_h, flip_v, turn, raw_*, parameters of a node."), "text": st("Search."), "limit": int("At most so many (default 200)."), "rating": int("-1 (rejected) to 5."), "color": st("tag: label colour."), "flags": strs("Colours."), "add": strs("tag: keywords that come."), "notes": st("tag: what is written below it."), "folder": st("export, sidecar_write: where they go; incoming: what is looked through; take_over: where the photos of a catalogue lie now; follow: what photos are written into."), "format": en(FORMATS, "export (default jpeg)."), "quality": num("export: 0..1 (default 0.92)."), "space": st("export: colour space (srgb, display-p3, adobe-rgb, ...; default that of the project)."), "metadata": en(&["all", "camera", "none"], "export (default all)."), "location": boolean("export: where it was taken goes along (default false)."), "artist": st("export, tag: who made them."), "copyright": st("export, tag."), "overwrite": boolean("export: replace files that are there."), "hdr": boolean("export: a jpeg or heic of an HDR photo has its light above white in a gain map (default true).")}), with(json!({"order": en(cull::ORDERS, "list: the order."), "reverse": boolean("list: the other way round."), "folded": boolean("list: of each group one photo."), "from": st("paste: the photo whose settings are taken."), "what": strs("paste, reset: groups of settings."), "title": st("tag."),
-            "presets": strs("export: presets."), "preset": st("export_save, export_remove: its name."), "sharpen": en(out::SHARPEN, "export: for what it is seen on."), "sharpness": num("export: 0..100 (default 50)."), "watermark": st("export: a text, or the path of a picture."), "watermark_position": en(pn_engine::burnin::PLACES, "export (default bottom_right)."), "watermark_size": num("export: % of the width."), "watermark_opacity": num("export: %.")}), json!({"part": en(parts::WHAT, "mask: what it is of."), "mask": st("mask: node:<photo or group>/<node>, the mask that is changed."), "join": en(&["add", "subtract", "intersect"], "mask: how a part meets those before it (default add)."), "points": pairs("mask, repair: [[x, y], ...] in shares of the photo."), "how": en(repair::HOW, "repair: what is done (default remove)."), "source": nums("repair: the place that it is taken from."), "spot": int("repair: one that is there."), "off": boolean("repair, point: it is off."), "again": boolean("repair: another result; export: what was made of these photos is replaced, and nothing else; take_over: also photos that are here already."), "whole": boolean("repair: the whole of the thing that a stroke is over."), "remove_it": boolean("repair, point: it goes."), "to": st("join: group:30, or a photo (clip:12). ingest: the folder."), "as_seen": boolean("leave: what the group does stays."), "stop": boolean("follow: no more."), "paths": strs("ingest: files."), "ratings": free("ingest: {path: stars}."), "also": strs("ingest: further folders that get a copy each. mask: masks of other photos that get the part too."), "profile": st("proof, print: ICC profile of a printer: its name or its file."), "perceptual": boolean("print: colours that paper has not move the others (default: only they change)."), "path": st("print: the PDF. take_over: a catalogue of Lightroom, or presets."), "paper": st("print: a4, a3, a5, a6, letter, 10x15, 13x18, 20x30 (cm), or its size in mm: 210x297."), "margin": num("print: mm (default 10)."), "columns": int("print: photos beside each other (default 1)."), "rows": int("print: photos below each other (default 1)."), "names": boolean("print: the name below each (default: of several on a page)."), "dpi": num("print: pixels to an inch (default 300)."), "new_album": st("ingest: its name, where none is named by album."), "sensitivity": num("repair how=dust: 0..1 (default 0.5)."), "tones": nums("mask part=light: darkest and brightest, 0..1."), "radius": num("mask part=brush: heights of the photo (default 0.03)."), "pressure": nums("mask, brush: how hard its points were pressed, 0..1: how wide it is there."), "soft": num("mask: how soft its edge is, 0..1."), "erase": boolean("mask part=brush: takes away."), "to_edges": boolean("mask part=brush: the stroke stops at edges of the photo."), "invert": boolean("mask: everything but it."), "amount": num("mask: how much of what it changes, 0..200."), "kind": en(merge::KINDS, "merge: what they become."), "projection": en(merge::PROJECTIONS, "merge, panoramas (default by how wide it is)."), "edges": en(merge::EDGES, "merge, panoramas: the uneven border (default crop).")})))), run }.into()]
+        schema: || obj(with(with(json!({"name": st("album: of a new one; mask: what it is called; export: names of the files, e.g. {name}_{n}."), "album": st("timeline:<id> or the name of an album."), "ids": strs("media:7 or clip:12."), "take_out": boolean("album: the photos are taken out of it."), "remove": strs("tag: keywords that go."), "size": nums("album: width and height of its frame."), "apart": boolean("album, ingest: camera RAW and the picture that its camera wrote beside it are two photos (default: one, the RAW)."), "plain": boolean("album, ingest: camera RAW is as it is in its file (default: as its camera showed it)."), "within": free("export: no larger than {long: 2048}, {short}, {width, height}, {percent} or {megapixels}."), "alike": num("group: 0..1, how alike they have to be (default 0.5)."), "even": boolean("group: exposure and white balance that the camera changed within a group are evened (default true)."), "alone": boolean("edit, tone, point, paste, reset: only these photos, not their groups."), "xy": nums("point: the place of the colour, 0..1 of what is seen of the photo."), "hue": num("point: -100..100."), "saturation": num("point: -100..100."), "luminance": num("point: -100..100."), "range": num("point: how much is like it, 0..100 (default 50)."), "node": st("point: node:<photo or group>/<node>, a colour that is there."), "values": free("export_save: arguments of export. edit: crop, aspect, straighten, flip_h, flip_v, turn, raw_*, parameters of a node."), "text": st("Search."), "limit": int("At most so many (default 200)."), "rating": int("-1 (rejected) to 5."), "color": st("tag: label colour."), "flags": strs("Colours."), "add": strs("tag: keywords that come."), "notes": st("tag: what is written below it."), "folder": st("export, sidecar_write: where they go; incoming: what is looked through; take_over: where the photos of a catalogue lie now; follow: what photos are written into."), "format": en(FORMATS, "export (default jpeg)."), "quality": num("export: 0..1 (default 0.92)."), "space": st("export: colour space (srgb, display-p3, adobe-rgb, ...; default that of the project)."), "metadata": en(&["all", "camera", "none"], "export (default all)."), "location": boolean("export: where it was taken goes along (default false)."), "artist": st("export, tag: who made them."), "copyright": st("export, tag."), "overwrite": boolean("export: replace files that are there."), "hdr": boolean("export: a jpeg or heic of an HDR photo has its light above white in a gain map (default true).")}), with(json!({"order": en(cull::ORDERS, "list: the order."), "reverse": boolean("list: the other way round."), "folded": boolean("list: of each group one photo."), "from": st("paste: the photo whose settings are taken, a still or the path of a saved grade."), "what": strs("paste, reset: groups of settings."), "title": st("tag."),
+            "presets": strs("export: presets."), "preset": st("export_save, export_remove: its name."), "sharpen": en(out::SHARPEN, "export: for what it is seen on."), "sharpness": num("export: 0..100 (default 50)."), "watermark": st("export: a text, or the path of a picture."), "watermark_position": en(pn_engine::burnin::PLACES, "export (default bottom_right)."), "watermark_size": num("export: % of the width."), "watermark_opacity": num("export: %.")}), json!({"part": en(parts::WHAT, "mask: what it is of."), "mask": st("mask: node:<photo or group>/<node>, the mask that is changed."), "join": en(&["add", "subtract", "intersect"], "mask: how a part meets those before it (default add)."), "points": pairs("mask, repair: [[x, y], ...] in shares of the photo."), "how": en(repair::HOW, "repair: what is done (default remove)."), "source": nums("repair: the place that it is taken from."), "spot": int("repair: one that is there."), "off": boolean("repair, point: it is off."), "again": boolean("repair: another result; export: what was made of these photos is replaced, and nothing else; take_over: also photos that are here already."), "whole": boolean("repair: the whole of the thing that a stroke is over."), "remove_it": boolean("repair, point, pick of a mask: it goes."), "to": st("join: group:30, or a photo (clip:12). ingest: the folder."), "as_seen": boolean("leave: what the group does stays."), "stop": boolean("follow: no more."), "paths": strs("ingest: files."), "ratings": free("ingest: {path: stars}."), "also": strs("ingest: further folders that get a copy each. mask: masks of other photos that get the part too."), "profile": st("proof, print: ICC profile of a printer: its name or its file."), "perceptual": boolean("print: colours that paper has not move the others (default: only they change)."), "path": st("print: the PDF. take_over: a catalogue of Lightroom, or presets."), "paper": st("print: a4, a3, a5, a6, letter, 10x15, 13x18, 20x30 (cm), or its size in mm: 210x297."), "margin": num("print: mm (default 10)."), "columns": int("print: photos beside each other (default 1)."), "rows": int("print: photos below each other (default 1)."), "names": boolean("print: the name below each (default: of several on a page)."), "dpi": num("print: pixels to an inch (default 300)."), "new_album": st("ingest: its name, where none is named by album."), "sensitivity": num("repair how=dust: 0..1 (default 0.5)."), "tones": nums("mask part=light: darkest and brightest, 0..1; how far it fades out below and above them."), "radius": num("mask part=brush: heights of the photo (default 0.03)."), "pressure": nums("mask, brush: how hard its points were pressed, 0..1: how wide it is there."), "soft": num("mask: how soft its edge is, 0..1."), "erase": boolean("mask part=brush: takes away."), "to_edges": boolean("mask part=brush: the stroke stops at edges of the photo."), "invert": boolean("mask: everything but it."), "amount": num("mask: how much of what it changes, 0..200."), "kind": en(merge::KINDS, "merge: what they become."), "projection": en(merge::PROJECTIONS, "merge, panoramas (default by how wide it is)."), "edges": en(merge::EDGES, "merge, panoramas: the uneven border (default crop).")}))), json!({"flow": num("mask part=brush: how much of it one stroke makes, 0.01..1 (default 1)."), "width": num("mask part=color: how much is like the colours, 0..100 (default 30)."), "pick": int("mask part=color, with remove_it: the colour of the range that goes, counted from 1.")}))), run }.into()]
 }
 /// How the names of files of a format end.
 /// It was made of a photo, and is as it was made: what an export of photos `again` may replace.
@@ -620,14 +621,19 @@ impl Room {
             at(lo)
         })
     }
-    /// What is left of a crop when the photo is turned by so many degrees: of the same shape, about the same place.
-    pub fn turned(&self, r: [f64; 4], turn: f64) -> [f64; 4] {
-        let whole = r[2] > 1.0 - 1e-6 && r[3] > 1.0 - 1e-6;
-        if self.holds(r, turn) {
-            return r;
-        }
-        let k = r[2] * self.0.size.0 / (r[3] * self.0.size.1);
-        self.0.largest(k, turn, if whole { (0.5, 0.5) } else { (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5) })
+    /// What is left of a crop of a photo that was turned by `was` degrees when it is turned by `turn`: of the same shape, and it goes along with what is seen in it.
+    /// (It stays where it is where more of it is left so: the photo has another border there.)
+    pub fn turned(&self, r: [f64; 4], was: f64, turn: f64) -> [f64; 4] {
+        let (w, h) = self.0.size;
+        let k = r[2] * w / (r[3] * h);
+        let (sin, cos) = (turn - was).to_radians().sin_cos();
+        let (x, y) = ((r[0] + r[2] * 0.5 - 0.5) * w, (r[1] + r[3] * 0.5 - 0.5) * h);
+        let about = |at: (f64, f64)| {
+            let same = [at.0 - r[2] * 0.5, at.1 - r[3] * 0.5, r[2], r[3]];
+            if self.holds(same, turn) { same } else { self.0.largest(k, turn, at) }
+        };
+        let (along, here) = (about(((x * cos - y * sin) / w + 0.5, (x * sin + y * cos) / h + 0.5)), about((r[0] + r[2] * 0.5, r[1] + r[3] * 0.5)));
+        if here[2] > along[2] { here } else { along }
     }
 }
 /// A shape by its name: for a photo that stands upright it stands upright, unless it is said which way ("9:16").
@@ -1092,7 +1098,7 @@ fn parts_of(p: &Project, s: &Sequence, c: &Clip, m: &MediaItem) -> (u64, u64) {
     let (w, h) = l.whole();
     let set = p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
     let nodes = || c.grade.iter().chain(set.iter().flat_map(|g| g.pre.iter().chain(&g.post))).chain(&s.grade).flat_map(|g| &g.nodes);
-    let around = |id: &str| matches!(id, "mid_detail" | "keep_ends" | "slice_even") || schemas::node().def(id).is_some_and(|d| matches!(d.group, "detail" | "nr"));
+    let around = |id: &str| matches!(id, "mid_detail" | "keep_ends" | "tone_seen" | "slice_even") || schemas::node().def(id).is_some_and(|d| matches!(d.group, "detail" | "nr"));
     let steps = nodes().filter(|n| n.kind == NodeType::Fx || n.params.iter().any(|x| around(&x.id))).count() as u64;
     let mid = nodes().any(|n| n.params.iter().any(|x| &*x.id == "mid_detail"));
     let fx = || c.fx.iter().chain(set.iter().flat_map(|g| &g.fx)).chain(&s.fx).filter(|e| e.enabled);
@@ -1131,6 +1137,21 @@ fn export(app: &App, ctx: &Ctx, a: &Args) -> Result<Out> {
     }
     queued::export(app, ctx, a)
 }
+/// The file of a photo is there and cannot be read: of this photo, and no reason not to write another one.
+#[derive(Debug)]
+struct Unread(String);
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Unread {}
+impl Unread {
+    /// An error where its picture lacks something.
+    fn none(name: &str, lacks: Option<&str>) -> Result<()> {
+        lacks.map_or(Ok(()), |why| Err(Unread(format!("'{name}' cannot be read: {why}")).into()))
+    }
+}
 /// Of the writer of a job of photos (never of a call): the files that it wrote itself before, which it writes again.
 pub(in crate::tools) const WRITTEN: &str = "written_by_job";
 /// Writes photos into a folder: the work of a job of photos. `ready`: only what would keep it from being written is asked, and which photos and files it writes is said.
@@ -1141,6 +1162,17 @@ pub(in crate::tools) fn write(app: &App, ctx: &Ctx, a: &Args, ready: bool) -> Re
     // what is switched off there is not seen, and not written
     ensure!(a.get("ids").is_none() || off.is_empty(), "{} '{}' is switched off in its album: nothing is seen of it", cid(off[0].1.id), off[0].1.name);
     ensure!(!list.is_empty(), "{}", if off.is_empty() { "there is no photo in it" } else { "every photo of it is switched off" });
+    // a photo whose file is gone is named, and the others are written; each has the number that it would have with all of them there
+    let there = |c: &Clip| p.media.get(&c.media).is_some_and(|m| !m.offline && std::path::Path::new(&m.path).is_file());
+    let all: Vec<Id> = list.iter().map(|x| x.1.id).collect();
+    let (list, missing): (Vec<(usize, Photo)>, Vec<(usize, Photo)>) = list.into_iter().enumerate().partition(|x| there(&x.1.1));
+    let missing: Vec<Value> = missing.iter().map(|(_, (_, c))| json!({"clip": cid(c.id), "name": p.media.get(&c.media).map_or(c.name.as_str(), |m| m.name.as_str())})).collect();
+    if list.is_empty() {
+        let m = all.iter().find_map(|i| albums(&p).find_map(|s| s.clip(*i))).and_then(|c| p.media.get(&c.media)).context("media")?;
+        ensure!(!m.offline, "'{}' is offline; relink it with media_relink", m.name);
+        bail!("'{}' is not where it was ({}); relink it with media_relink", m.name, m.path)
+    }
+    let (numbers, list): (Vec<usize>, Vec<Photo>) = list.into_iter().unzip();
     let folder = abs_path(a.need("folder")?);
     ensure!(!folder.is_file(), "folder: {} is a file; a folder is needed", folder.display());
     let format = a.str("format").unwrap_or("jpeg");
@@ -1186,11 +1218,9 @@ pub(in crate::tools) fn write(app: &App, ctx: &Ctx, a: &Args, ready: bool) -> Re
     let (mut names, mut free) = (vec![], names::Names::new(&p, &folder, ext, &name, over, again));
     for (n, (of, c)) in list.iter().enumerate() {
         let m = p.media.get(&c.media).with_context(|| format!("media:{}", c.media))?;
-        ensure!(!m.offline, "'{}' is offline; relink it with media_relink", m.name);
-        ensure!(std::path::Path::new(&m.path).is_file(), "'{}' is not where it was ({}); relink it with media_relink", m.name, m.path);
         fits(&Lies::of(of, c, m), &m.name)?;
         ensure!(!name(c, "").contains('{'), "name: '{pattern}' has a word that is not known: {{name}}, {{n}}, {{date}}, {{rating}}, {{camera}}");
-        names.push(free.name(&(of.clone(), c.clone()), &format!("{:04}", n + 1)))
+        names.push(free.name(&(of.clone(), c.clone()), &format!("{:04}", numbers[n] + 1)))
     }
     for f in &names {
         ensure!(over || own.contains(f) || !f.exists(), "{} is there already; overwrite=true replaces it", f.display());
@@ -1211,7 +1241,11 @@ pub(in crate::tools) fn write(app: &App, ctx: &Ctx, a: &Args, ready: bool) -> Re
     sized(a, 1000, 1000)?;
     if ready {
         out::ready(&p, &list[0].0, &list[0].1, a)?;
-        return Ok(json!({"photos": list.len(), "clips": list.iter().map(|x| x.1.id).collect::<Vec<_>>(), "album": list[0].0.id, "folder": folder, "format": format, "files": names}).into());
+        let mut o = json!({"photos": list.len(), "clips": all, "album": list[0].0.id, "folder": folder, "format": format, "files": names});
+        if !missing.is_empty() {
+            o["missing"] = json!(missing)
+        }
+        return Ok(o.into());
     }
     // (masks that this Mac has not are found again: without them a photo would be written as if it had none)
     parts::find(app, ctx, &list.iter().map(|x| (x.0.id, x.1.id)).collect::<Vec<_>>());
@@ -1233,7 +1267,7 @@ pub(in crate::tools) fn write(app: &App, ctx: &Ctx, a: &Args, ready: bool) -> Re
         let rows = |take: &mut dyn FnMut(usize, &[[f32; 4]])| -> Result<Vec<String>> {
             let mut on = |from: usize, px: &[[f32; 4]]| if hdr::drawn(space) == space { take(from, px) } else { take(from, &hdr::hlg(px)) };
             let (info, lacks) = app.engine.picture_rows(&plan, pn_gpu::fmt::RGBA32F, part, &mut on)?;
-            ensure!(lacks.is_empty(), "'{}' cannot be read: {}", m.name, lacks[0].text);
+            Unread::none(&m.name, lacks.first().map(|l| l.text.as_str()))?;
             pn_engine::drawn(&info)?;
             Ok(info.warnings.iter().map(|w| w.to_string()).collect())
         };
@@ -1245,7 +1279,7 @@ pub(in crate::tools) fn write(app: &App, ctx: &Ctx, a: &Args, ready: bool) -> Re
                 let (plan, part) = drawing(&p, s, c, m, Some(hdr::SPACE))?;
                 let mut x = hdr::Half::new([fw, fh], [w, h], hdr::SPACE);
                 let lacks = app.engine.picture_rows(&plan, pn_gpu::fmt::RGBA32F, part, &mut |from, px| x.put(from, px))?.1;
-                ensure!(lacks.is_empty(), "'{}' cannot be read: {}", m.name, lacks[0].text);
+                Unread::none(&m.name, lacks.first().map(|l| l.text.as_str()))?;
                 Some(x)
             }
             None => None,
@@ -1307,13 +1341,17 @@ pub(in crate::tools) fn write(app: &App, ctx: &Ctx, a: &Args, ready: bool) -> Re
         if matches!(format, "exr" | "avif") && metadata != "none" {
             warnings.push(format!("{format} holds no metadata of photographs"))
         }
+        // (what there is of it is written)
+        if pn_media::photo_cut(std::path::Path::new(&*m.path)) == Some(true) {
+            warnings.push(format!("a part of the picture in '{}' is not there: the file is not whole", m.name))
+        }
         Ok(Made { size: (w, h), bytes, warnings })
     };
     // several at a time, as many as there is memory for: those that are made at a time, what one of them is drawn in, and the files that wait are counted with no more than a quarter of it
     // together, and one that is counted with more is made alone
     let weights: Vec<(u64, u64)> = list.iter().map(|(of, c)| p.media.get(&c.media).map_or((1, 0), |m| parts_of(&p, of, c, m))).collect();
     let drawn = |k: usize| weights[k.saturating_sub(AT_ONCE - 1)..=k].iter().map(|w| w.1).max().unwrap_or(0);
-    let mut rows = vec![];
+    let (mut rows, mut unread) = (vec![], vec![]);
     let within = pn_engine::photos::Within { most: pn_base::sys::physical_memory() / 4, making: &|k| weights[k].0.max(1), beside: &drawn, made: &|m: &Made| m.bytes.len() as u64 };
     pn_engine::photos::in_turn_within(list.len(), AT_ONCE, &within, &make, ctx.cancelled, |n, made| {
         let ((_, c), file) = (&list[n], &names[n]);
@@ -1321,7 +1359,14 @@ pub(in crate::tools) fn write(app: &App, ctx: &Ctx, a: &Args, ready: bool) -> Re
         (ctx.progress)(n as f64 / list.len() as f64, &format!("developing {}", c.name));
         let r = made();
         ensure!(!(ctx.cancelled)(), "cancelled after {n} of {} photos; those are written", list.len());
-        let Made { size: (w, h), bytes, warnings } = r?;
+        // (one that cannot be read is named, and the others are written)
+        let Made { size: (w, h), bytes, warnings } = match r {
+            Err(e) if list.len() > 1 && e.is::<Unread>() => {
+                unread.push((e, json!({"clip": cid(c.id), "name": p.media.get(&c.media).map_or(c.name.as_str(), |m| m.name.as_str())})));
+                return Ok(())
+            }
+            r => r?,
+        };
         crate::makers::photos_of(&p, [(&*list[n].0, &*list[n].1)], || crate::files::put(app, put_of(file), file, &bytes))?;
         names::note(&p, &list[n], file);
         crate::files::remember(app, file);
@@ -1333,7 +1378,16 @@ pub(in crate::tools) fn write(app: &App, ctx: &Ctx, a: &Args, ready: bool) -> Re
         rows.push(o);
         Ok(())
     })?;
+    if rows.is_empty() && !unread.is_empty() {
+        return Err(unread.swap_remove(0).0)
+    }
     let mut o = json!({"photos": rows, "folder": folder, "format": format});
+    if !unread.is_empty() {
+        o["unread"] = json!(unread.iter().map(|(e, x)| { let mut x = x.clone(); x["reason"] = json!(format!("{e:#}")); x }).collect::<Vec<_>>())
+    }
+    if !missing.is_empty() {
+        o["missing"] = json!(missing)
+    }
     if !off.is_empty() {
         o["switched_off"] = json!(off.iter().map(|x| json!({"clip": cid(x.1.id), "name": x.1.name})).collect::<Vec<_>>())
     }

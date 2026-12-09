@@ -79,6 +79,7 @@ impl Document {
             let mut draft = Project { queue: made.queue, next_id: made.next_id, lane: made.lane, origins: made.origins, ..(*base).clone() };
             crate::own_spaces::settle(&mut draft);
             crate::by_ai::note(&base, &mut draft);
+            crate::went::note_rest(&base, &mut draft);
             h.file.stamp_edit(&base, &mut draft);
             h.finish(&base, &mut draft, &start, false);
             let new: Vec<RenderJob> = draft.queue.iter().filter(|j| base.queue.iter().all(|b| b.id != j.id)).cloned().collect();

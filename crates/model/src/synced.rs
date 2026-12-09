@@ -143,10 +143,23 @@ fn put(dir: &Path, name: &str, b: &[u8]) -> std::io::Result<()> {
 fn mark(b: &[u8]) -> String {
     format!("{:016x}", hash64(b, 0))
 }
-fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+/// The beginning of the name of a file that is put there now: this computer, and when. The names of a computer's files are in the order in which they were made, whatever its clock does and
+/// however many are made in one second, and no two are alike: which of them make room is told by that.
+fn begins(dir: &Path) -> String {
+    begins_at(dir, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()))
 }
-/// So many states of each computer; and the last one besides that came from another one: however often the film is opened and saved here meanwhile, that is where the two part.
+fn begins_at(dir: &Path, now: u64) -> String {
+    let last = own(dir, "").iter().filter_map(|f| when(f)).filter(|t| *t < LATEST).max();
+    format!("{}-{:012}", short(crate::claims::mac()), last.map_or(now, |l| now.max(l + 1)))
+}
+/// Seconds that are written with as many digits as all others.
+const LATEST: u64 = 999_999_999_998;
+/// Seconds since 1970 in the name of such a file.
+fn when(f: &Path) -> Option<u64> {
+    f.file_name()?.to_str()?.split('-').nth(1)?.parse().ok()
+}
+/// So many states of each computer; and as many besides that came from another one, the last of them: however often the film is opened and saved here meanwhile, that is where the two part.
+/// (What this computer has saved looks as if it came from another one where the folder was moved, or an older Pounce saved it.)
 const EACH: usize = 3;
 const OTHERS: &str = ".others.pounce";
 /// What was written to this place from here last: what is found there and is something else came from another computer.
@@ -155,21 +168,21 @@ fn wrote(film: &Path) -> PathBuf {
 }
 /// Before an opening first writes over the film: as it found it, and the mark of that. None: it was kept before.
 pub(crate) fn keep_base(film: &Path, opening: &str) -> std::io::Result<Option<String>> {
-    let (mac, mine, dir) = (short(crate::claims::mac()), short(opening), made(film)?);
+    let (mine, dir) = (short(opening), made(film)?);
     if own(&dir, ".pounce").iter().any(|f| f.to_string_lossy().contains(&format!("-{mine}."))) {
         return Ok(None);
     }
     let b = pn_base::bounded::read(film, pn_base::bounded::PROJECT)?;
     let mark = mark(&b);
     let theirs = pn_base::bounded::text(&wrote(film), 64).map_or(true, |m| m != mark);
-    put(&dir, &format!("{mac}-{:012}-{mine}{}", now(), if theirs { OTHERS } else { ".pounce" }), &b)?;
+    put(&dir, &format!("{}-{mine}{}", begins(&dir), if theirs { OTHERS } else { ".pounce" }), &b)?;
     make_room(&dir);
     Ok(Some(mark))
 }
 fn make_room(dir: &Path) {
     let v = own(dir, ".pounce");
-    let came = v.iter().rposition(|f| f.to_string_lossy().ends_with(OTHERS));
-    for (_, f) in v.iter().enumerate().take(v.len().saturating_sub(EACH)).filter(|x| Some(x.0) != came) {
+    let came: Vec<&PathBuf> = v.iter().rev().filter(|f| f.to_string_lossy().ends_with(OTHERS)).take(EACH).collect();
+    for f in v.iter().take(v.len().saturating_sub(EACH)).filter(|f| !came.contains(f)) {
         let _ = std::fs::remove_file(f);
     }
 }
@@ -197,7 +210,7 @@ const NOTED: usize = 64;
 pub(crate) fn note(film: &Path, opening: &str, found: Option<&str>, save: crate::origins::Origin, bytes: &[u8], joined: &[Vec<u8>]) -> std::io::Result<()> {
     let (dir, mine, mark) = (made(film)?, format!("-{}{NOTES}", short(opening)), mark(bytes));
     let there = own(&dir, &mine).pop();
-    let name = there.as_ref().and_then(|f| f.file_name()?.to_str().map(str::to_string)).unwrap_or_else(|| format!("{}-{:012}{mine}", short(crate::claims::mac()), now()));
+    let name = there.as_ref().and_then(|f| f.file_name()?.to_str().map(str::to_string)).unwrap_or_else(|| format!("{}{mine}", begins(&dir)));
     let mut text = there.and_then(|f| pn_base::bounded::text(&f, 4 << 20).ok()).unwrap_or_default();
     if let Some(f) = found.map(|f| format!("found {:016x} {f}\n", save.0)).filter(|f| !text.contains(f)) {
         text += &f
@@ -205,7 +218,7 @@ pub(crate) fn note(film: &Path, opening: &str, found: Option<&str>, save: crate:
     text += &format!("saved {:016x} {} {mark}\n", save.0, save.1);
     for (k, j) in joined.iter().enumerate() {
         text += &format!("saved {:016x} {} {}\n", save.0, save.1, self::mark(j));
-        put(&dir, &format!("{}-{:012}-{}j{k}{OTHERS}", short(crate::claims::mac()), now(), short(opening)), j)?
+        put(&dir, &format!("{}-{}j{k}{OTHERS}", begins(&dir), short(opening)), j)?
     }
     if !joined.is_empty() {
         make_room(&dir)
@@ -248,7 +261,7 @@ pub struct Side<'a> {
 pub fn parted(film: &Path, ours: &Side, theirs: &Side, also: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
     let noted = notes(film);
     let beside = folder(film).into_iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).map(|e| e.path()).filter(|f| f.extension().is_some_and(|x| x == "pounce"));
-    let time = |f: &Path| f.file_name().and_then(|n| n.to_str()?.split('-').nth(1)?.parse::<u64>().ok()).or_else(|| Some(std::fs::metadata(f).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()));
+    let time = |f: &Path| when(f).or_else(|| Some(std::fs::metadata(f).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()));
     let mut files: Vec<PathBuf> = beside.chain(also).collect();
     files.sort_by_cached_key(|f| time(f));
     let mut seen = std::collections::HashSet::new();
@@ -288,6 +301,47 @@ mod tests {
         for n in ["Film", "Film copy", "Film 2026", "Film v2", "Filmography", "Film (final)", "Film 1", "Other (1)", "Film-other"] {
             assert!(!is_copy_of("Film", n), "{n}");
         }
+    }
+    /// The states of a computer make room in the order in which they were kept: many in one second, and while its clock goes back.
+    #[test]
+    fn states_are_in_their_order() {
+        let d = std::env::temp_dir().join(format!("pn-synced-order-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let mut names = vec![];
+        for now in [1000, 1000, 1000, 400, 401, 5000, 5000] {
+            let n = format!("{}-{}.pounce", begins_at(&d, now), short(&crate::doc::new_uuid()));
+            std::fs::write(d.join(&n), "x").unwrap();
+            names.push(n)
+        }
+        assert!(names.is_sorted() && when(Path::new(&names[6])) == Some(5001), "{names:?}");
+        // (a name that nobody here has given is in nobody's way)
+        std::fs::write(d.join(format!("{}-99999999999999999-x.pounce", short(crate::claims::mac()))), "x").unwrap();
+        assert!(begins_at(&d, 6000).ends_with("-000000006000"), "{}", begins_at(&d, 6000));
+        let _ = std::fs::remove_dir_all(&d);
+        // a film that came from another computer, and was opened and saved here many times in a second: that state stays
+        let d = std::env::temp_dir().join(format!("pn-synced-came-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for round in 0..20 {
+            let film = d.join(format!("Film {round}.pounce"));
+            let save = |text: &str, o: &str, n: i64| {
+                note(&film, o, None, (7, n as _), text.as_bytes(), &[]).unwrap();
+                std::fs::write(&film, text).unwrap();
+            };
+            // (what was there at first, which this computer wrote with no note)
+            std::fs::write(&film, "begun").unwrap();
+            let o = crate::doc::new_uuid();
+            keep_base(&film, &o).unwrap();
+            save("ours", &o, 1);
+            std::fs::write(&film, "theirs").unwrap();
+            for i in 0..6 {
+                let o = crate::doc::new_uuid();
+                keep_base(&film, &o).unwrap();
+                save(&format!("ours {i}"), &o, 2 + i)
+            }
+            let held: Vec<String> = own(&bases(&film), ".pounce").iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
+            assert_eq!(held, ["begun", "theirs", "ours 2", "ours 3", "ours 4"], "round {round}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
     #[test]
     fn folders_that_are_kept() {

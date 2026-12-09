@@ -76,6 +76,8 @@ pub struct Part {
     pub space: ColorSpace,
     /// Linear light of the space to linear Rec.709.
     pub to_key: Mat3,
+    /// It is a picture that was made for a display, not light.
+    pub made: bool,
 }
 fn space_id(sp: ColorSpace) -> Option<&'static str> {
     pn_color::space_def(sp).map(|d| d.id)
@@ -83,7 +85,7 @@ fn space_id(sp: ColorSpace) -> Option<&'static str> {
 /// Replaces a graph and shows it alone. `values`: the result stays in node space (no display rendering).
 pub fn part(p: &ProjectRef, seq: &SequenceRef, owner: Id, t: Time, node: Id, values: bool, f: impl Fn(&Grade) -> Grade) -> Option<Part> {
     let mut q = Project::clone(p);
-    let mut out = Part { project: p.clone(), seq: seq.clone(), t, only: None, space: space(&p.color_of(seq).output), to_key: Mat3::ID };
+    let mut out = Part { project: p.clone(), seq: seq.clone(), t, only: None, space: space(&p.color_of(seq).output), to_key: Mat3::ID, made: true };
     if owner == seq.id {
         let s = q.seq_mut(owner).ok()?;
         s.grade = Some(Arc::new(f(&s.grade.clone().unwrap_or_default())));
@@ -124,6 +126,7 @@ pub fn part(p: &ProjectRef, seq: &SequenceRef, owner: Id, t: Time, node: Id, val
             _ => None,
         });
         out.space = plan.stages(layer?).node;
+        out.made = layer.is_some_and(|l| plan.made(l));
         if values && !below && !nested {
             let id = space_id(out.space)?;
             (q.color.working, q.color.output, q.color.drt) = (id.into(), id.into(), "none".into());

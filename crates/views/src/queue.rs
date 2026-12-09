@@ -163,7 +163,8 @@ struct Ask {
 pub struct State {
     /// The draft as it is used.
     pub draft: RenderJob,
-    of: usize,
+    /// Of which state of the project, and of which timeline.
+    of: (usize, Id),
     /// uuid of the project all of this is about.
     project: String,
     wired: bool,
@@ -214,10 +215,10 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
         let w = ui.waker();
         ex.on_change(move || w.wake());
     }
-    let of = stamp(&s.f.p);
+    let of = (stamp(&s.f.p), s.seq().map_or(0, |q| q.id));
     if s.jobs.of != of {
         s.jobs.of = of;
-        s.jobs.draft = jobs::draft(&s.f.p);
+        s.jobs.draft = pn_commands::tools::job_draft(&s.f.p, s.seq().map(|q| &**q));
         s.jobs.clash = jobs::clashes(&s.f.p);
         let ids: HashSet<Id> = s.f.p.queue.iter().map(|j| j.id).collect();
         s.sel.retain(|o| !matches!(o, Obj::Job(i) if *i != 0 && !ids.contains(i)));
@@ -264,14 +265,15 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
                 }
                 match end {
                     JobState::Done if !st.warnings.is_empty() || !st.damage.is_empty() => {
-                        let why = doubts(st);
-                        ui.plat.notify(tr("queue.finished").text, &format!("{}: {why}", st.name));
-                        s.toast(ui, Toast::new(ToastKind::Warn, format!("{}: {}: {why}", tr("queue.finished"), st.name)).action(tr("queue.reveal").text, "job.show"));
+                        let (why, what) = (doubts(st), crate::photo_jobs::ended(st));
+                        ui.plat.notify(tr("queue.finished").text, &format!("{what}: {why}"));
+                        s.toast(ui, Toast::new(ToastKind::Warn, format!("{}: {what}: {why}", tr("queue.finished"))).action(tr("queue.reveal").text, "job.show"));
                         s.jobs.told = Some(st.path.clone());
                     }
                     JobState::Done => {
-                        ui.plat.notify(tr("queue.finished").text, &st.name);
-                        s.toast(ui, Toast::new(ToastKind::Ok, format!("{}: {}", tr("queue.finished"), st.name)).action(tr("queue.reveal").text, "job.show"));
+                        let what = crate::photo_jobs::ended(st);
+                        ui.plat.notify(tr("queue.finished").text, &what);
+                        s.toast(ui, Toast::new(ToastKind::Ok, format!("{}: {what}", tr("queue.finished"))).action(tr("queue.reveal").text, "job.show"));
                         s.jobs.told = Some(st.path.clone());
                     }
                     JobState::Failed => {
@@ -467,28 +469,32 @@ pub fn differs(j: &RenderJob) -> bool {
 /// The preset as a parameter row: choosing sets everything it decides, `R` returns to it.
 fn preset_row(ui: &mut Ui, s: &mut Session, id: Id, reason: Option<&str>) {
     let Some(j) = s.job(id) else { return };
-    let changed = differs(j);
-    let mut items: Vec<Choice> = vec![];
-    for p in PRESETS {
-        items.push(Choice { sub: tr(group_key(p.group)).text, ..Choice::new(p.id, pick(p.en, p.zh)) });
-    }
-    let own = own_presets::shelf();
-    for p in &own.presets {
-        items.push(Choice { sub: tr("queue.group.user").text, ..Choice::new(&p.id, &p.name) });
-    }
-    let mut all: Vec<(&str, &str)> = PRESETS.iter().map(|p| (p.id, pick(p.en, p.zh))).chain(own.presets.iter().map(|p| (p.id.as_str(), p.name.as_str()))).collect();
-    // of an album the new job may be one of photos: presets of both kinds, each under its heading
-    let photos = if id == 0 && s.seq().is_some_and(|q| q.album) { pn_commands::tools::photo_out::presets() } else { vec![] };
-    let names: Vec<String> = photos.iter().map(|p| p.names.map_or(p.name.clone(), |n| pick(n.0, n.1).to_string())).collect();
-    let films = all.len();
-    for (p, n) in photos.iter().zip(&names) {
-        items.push(Choice { sub: tr("pjob.what").text, ..Choice::new(&p.id, n) });
-        all.push((p.id.as_str(), n.as_str()));
-    }
+    // (the new job of an album is one of photos, with their presets)
     let of_photos = j.photos.is_some();
-    let cur = all.iter().enumerate().position(|(i, p)| p.0 == j.preset && (i >= films) == of_photos);
+    let changed = !of_photos && differs(j);
+    let own = own_presets::shelf();
+    let photos = if of_photos { pn_commands::tools::photo_out::presets() } else { vec![] };
+    let names: Vec<String> = photos.iter().map(|p| p.names.map_or(p.name.clone(), |n| pick(n.0, n.1).to_string())).collect();
+    let mut items: Vec<Choice> = vec![];
+    let mut all: Vec<(&str, &str)> = vec![];
+    if of_photos {
+        for (p, n) in photos.iter().zip(&names) {
+            items.push(Choice::new(&p.id, n));
+            all.push((p.id.as_str(), n.as_str()));
+        }
+    } else {
+        for p in PRESETS {
+            items.push(Choice { sub: tr(group_key(p.group)).text, ..Choice::new(p.id, pick(p.en, p.zh)) });
+            all.push((p.id, pick(p.en, p.zh)));
+        }
+        for p in &own.presets {
+            items.push(Choice { sub: tr("queue.group.user").text, ..Choice::new(&p.id, &p.name) });
+            all.push((p.id.as_str(), p.name.as_str()));
+        }
+    }
+    let cur = all.iter().position(|p| p.0 == j.preset);
     if cur.is_none() {
-        items.push(Choice::new("none", tr("queue.no_preset").text));
+        items.push(Choice::new("none", tr(if of_photos { "out.own" } else { "queue.no_preset" }).text));
     }
     let at = cur.unwrap_or(all.len()) as f32;
     let a = format!("job:{id}.preset");
@@ -503,8 +509,8 @@ fn preset_row(ui: &mut Ui, s: &mut Session, id: Id, reason: Option<&str>) {
         };
         if let Some(p) = all.get(k) {
             let mut a = json!({"op": "set", "job": format!("job:{id}"), "preset": p.0, "label": format!("{} · {}", tr("queue.preset"), p.1)});
-            if id == 0 && (k >= films || of_photos) {
-                a["photos"] = json!(k >= films)
+            if id == 0 && (of_photos || s.f.p.draft.photos.is_some()) {
+                a["photos"] = json!(of_photos)
             }
             s.run(ui, "render", a);
         }
@@ -1385,10 +1391,10 @@ impl Queue {
             (_, Some(q)) => jobs::output_path(j, &s.f.p, q).to_string_lossy().into_owned(),
             _ => String::new(),
         };
-        let name = match q.as_ref().filter(|_| photos && j.name.is_empty()) {
-            Some(q) => q.name.clone(),
-            None if j.name.is_empty() => pn_base::file_name(&path).to_string(),
-            None => j.name.clone(),
+        let name = match &j.name {
+            _ if photos => pn_commands::tools::photo_job_name(j, &s.f.p),
+            n if n.is_empty() => pn_base::file_name(&path).to_string(),
+            n => n.clone(),
         };
         ui.push_scope(("job", j.id as usize));
         let mut relink = None;
@@ -1551,7 +1557,8 @@ impl Queue {
             }
             Some(x) if x.state == JobState::Done => {
                 let whole = x.warnings.is_empty() && x.damage.is_empty();
-                let fresh = !s.jobs.seen.contains(&j.id) && whole;
+                // (where photos went is said at once)
+                let fresh = !s.jobs.seen.contains(&j.id) && whole && !photos;
                 let text = if whole { held(x).into_iter().chain([tidy(std::path::Path::new(&path))]).collect::<Vec<_>>().join("  ·  ") } else { doubts(x) };
                 let (ink, el) = if whole { (t.text_3, Elide::Middle) } else { (t.warn, Elide::End) };
                 if fresh {
@@ -1869,6 +1876,13 @@ fn draft(ui: &mut Ui, s: &mut Session, c: Rect) {
                     p.act(i, a);
                 }
                 p.apply(ui, s);
+                // what it writes has the room of the rows that photos have not
+                if photos {
+                    let r = ui.alloc_fill(24.0).inset2(10.0, 0.0);
+                    let text = crate::photo_jobs::line(s, &j);
+                    ui.draw.text_elided(r, &text, T11, t.text_3, Align::Left, Elide::End);
+                    ui.node(ui.id_of("writes"), "writes", r, Role::Text, &text, |_| {});
+                }
                 if choose {
                     let dir = jobs::location(&s.jobs.draft);
                     let t = ui.plat.open_panel(OpenPanel { title: tr("queue.choose").to_string(), prompt: tr("queue.choose").to_string(), choice: None, extensions: vec![], directories: true, files: false, multiple: false, dir: dir.exists().then_some(dir) });
@@ -1883,9 +1897,7 @@ fn draft(ui: &mut Ui, s: &mut Session, c: Rect) {
     let label = ui.cmds.label("job.add");
     let w = (ui.draw.text.width(&label, T11.weight(500)) + 44.0).min(foot.w * 0.6);
     Button::cmd("job.add").primary().at(rect(foot.r() - w, foot.y + 1.0, w, 22.0)).show(ui);
-    if has && photos {
-        ui.draw.text_elided(rect(foot.x, foot.y, foot.w - w - 8.0, 24.0), &crate::photo_jobs::line(s, &j), N11, t.text_2, Align::Left, Elide::End);
-    } else if has {
+    if has && !photos {
         let size = estimate(s, &j);
         let ext = jobs::extension(&j.params).to_uppercase();
         let text = format!("{size}  ·  {ext}");

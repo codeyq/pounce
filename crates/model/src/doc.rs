@@ -1259,6 +1259,7 @@ impl Document {
             crate::edit::spread(&base, &mut draft);
             crate::own_spaces::settle(&mut draft);
             crate::by_ai::note(&base, &mut draft);
+            crate::went::note_rest(&base, &mut draft);
             h.file.stamp_edit(&base, &mut draft);
             h.finish(&base, &mut draft, &start, false);
             if !differs(&draft, &base) {
@@ -1341,6 +1342,7 @@ impl Document {
             let start = h.start(&base, &mut draft);
             f(&mut draft)?;
             crate::by_ai::note(&base, &mut draft);
+            crate::went::note_rest(&base, &mut draft);
             h.file.stamp_edit(&base, &mut draft);
             h.finish(&base, &mut draft, &start, false);
             if !differs(&draft, &base) {
@@ -1421,6 +1423,7 @@ impl Document {
             crate::edit::spread(&base, &mut draft);
             crate::own_spaces::settle(&mut draft);
             crate::by_ai::note(&base, &mut draft);
+            crate::went::note_rest(&base, &mut draft);
             h.file.stamp_edit(&base, &mut draft);
             h.finish(&base, &mut draft, &start, again);
             let errs = crate::validate::validate_edit(&base, &draft);
@@ -1461,6 +1464,16 @@ impl Document {
             self.cur.store(d.base.clone());
             h.revert(d);
         }
+    }
+    /// The last step, called `was`, is called `label`: what it came to is known when it is done. False: that is another step.
+    pub fn rename_step(&self, was: &str, label: &str) -> bool {
+        let mut h = self.hist.lock();
+        let pos = h.pos;
+        let is = h.drag.is_none() && h.v[pos].label == was;
+        if is {
+            h.v[pos].label = label.into()
+        }
+        is
     }
     /// Restore the state before the gesture; no history entry remains.
     pub fn gesture_cancel(&self) {
@@ -2182,22 +2195,27 @@ impl Document {
     /// Saves take turns, so that the newest state is the one that stays on disk. Never over a file that is open in another process, or that
     /// is not the one that was read here.
     pub fn save(&self, path: Option<&Path>) -> Result<PathBuf> {
-        self.write(path, false, false)
+        self.write(path, false, false, false)
+    }
+    /// A film that is shared, by itself: what is made here goes to the others. `spare`: not where what they have saved has to come in first while something that was undone can be redone
+    /// (`shared::UndoneWaits`: nothing was written).
+    pub fn go_out(&self, spare: bool) -> Result<PathBuf> {
+        self.write(None, false, false, spare)
     }
     /// The same when nobody asked for it (a while after an edit, when it is left): it is saved by those who made the edits since the last save, an
     /// agent among them counts.
     pub fn save_by_itself(&self) -> Result<PathBuf> {
-        self.write(None, false, true)
+        self.write(None, false, true, false)
     }
     /// The same over a file that changed on disk meanwhile: what was there goes into the backups.
     pub fn save_over(&self, path: Option<&Path>) -> Result<PathBuf> {
-        self.write(path, true, false)
+        self.write(path, true, false, false)
     }
     /// Begun, it is done to its end: the file, the backups and what is known of it belong together.
-    fn write(&self, path: Option<&Path>, over: bool, itself: bool) -> Result<PathBuf> {
+    fn write(&self, path: Option<&Path>, over: bool, itself: bool, spare: bool) -> Result<PathBuf> {
         life::whole(|| {
             for n in 0..12u64 {
-                match self.write_all(path, over, itself) {
+                match self.write_all(path, over, itself, spare) {
                     // (somebody without a turn wrote in this very moment, or took the turn away: that comes in as well)
                     Err(e) if e.is::<serialize::Meanwhile>() => std::thread::sleep(Duration::from_millis(n * 10 + std::process::id() as u64 % 10)),
                     r => return r,
@@ -2206,7 +2224,7 @@ impl Document {
             bail!("somebody else writes the file all the time; nothing was written")
         })
     }
-    fn write_all(&self, path: Option<&Path>, over: bool, itself: bool) -> Result<PathBuf> {
+    fn write_all(&self, path: Option<&Path>, over: bool, itself: bool, spare: bool) -> Result<PathBuf> {
         ensure!(!self.is_copy(), "{}", copy::NOT_WRITTEN);
         let _turn = self.saving.lock();
         self.follow();
@@ -2229,7 +2247,7 @@ impl Document {
         let same = !was.is_empty() && guard::same(Path::new(&was), &path);
         // what others have saved is in what is written, and nobody else writes meanwhile
         let shared = self.shared().filter(|_| same && self.whereabouts() != Whereabouts::Gone(None));
-        let turn = shared.as_ref().map(|s| self.begin_turn(s, over)).transpose()?.flatten();
+        let turn = shared.as_ref().map(|s| self.begin_turn(s, over, spare)).transpose()?.flatten();
         let (snap, serial) = {
             let h = self.hist.lock();
             if turn.is_some() { (h.cur().clone(), h.v[h.pos].serial) } else { (snap, serial) }

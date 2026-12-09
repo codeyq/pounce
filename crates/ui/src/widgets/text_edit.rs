@@ -891,15 +891,21 @@ pub struct SearchField<'a> {
     label: Caption<'a>,
     placeholder: &'a str,
     count: Option<usize>,
+    once: bool,
     a: Attr<'a>,
 }
 crate::attrs!(SearchField);
 impl<'a> SearchField<'a> {
     pub fn new(label: impl Into<Caption<'a>>) -> Self {
-        SearchField { label: label.into(), placeholder: "", count: None, a: Attr { place: Place::Fill, ..Default::default() } }
+        SearchField { label: label.into(), placeholder: "", count: None, once: false, a: Attr { place: Place::Fill, ..Default::default() } }
     }
     pub fn placeholder(mut self, s: &'a str) -> Self {
         self.placeholder = s;
+        self
+    }
+    /// Escape clears it and leaves it at once: the next key is for what is searched.
+    pub fn once(mut self) -> Self {
+        self.once = true;
         self
     }
     /// Number of results shown right of the text.
@@ -939,7 +945,9 @@ impl<'a> SearchField<'a> {
         // Escape clears first, then leaves the field.
         let esc = editing && !text.is_empty() && ui.input.peek_key().is_some_and(|k| k.key == Key::Escape);
         if esc && !ui.state_ref::<Box_>(id).is_some_and(|b| b.e.as_ref().is_some_and(|e| e.marked.is_some())) {
-            ui.input.take(Mods::NONE, Key::Escape);
+            if !self.once {
+                ui.input.take(Mods::NONE, Key::Escape);
+            }
             text.clear();
         }
         let before = text.clone();

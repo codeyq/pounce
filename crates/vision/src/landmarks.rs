@@ -2,6 +2,7 @@
 //! and steadied: how the face lies (place, size, turn) and what its features do each over its own time, forwards and backwards, so that nothing lags.
 use crate::apple::{self, Face, Landmarks};
 use crate::frames::{Ctl, Order, Picture, View, Want, read_all};
+use crate::geom::Box2;
 use crate::image::{CornerOptions, Interp, Pyramid, Scratch, corners};
 use crate::klt::Klt;
 use crate::mask::{Mask, MaskTrack, Subject};
@@ -419,13 +420,58 @@ pub fn maps(pictures: &[Picture]) -> Result<Vec<Mask>> {
 const ROOM: f32 = 1.5;
 /// The points of the faces of one picture, the largest first.
 pub(crate) fn look(p: &Picture) -> Result<Vec<Vec<[f32; 2]>>> {
-    let found: Vec<Face> = apple::faces(p, false, false)?.into_iter().filter(|f| f.confidence > 0.4 && f.bounds.h * p.h as f32 > 40.0).collect();
+    seen(p, 0.4, 40.0)
+}
+/// `sure`: how sure it is of a face at the least; `size`: how high it is, in pixels.
+fn seen(p: &Picture, sure: f32, size: f32) -> Result<Vec<Vec<[f32; 2]>>> {
+    let found: Vec<Face> = apple::faces(p, false, false)?.into_iter().filter(|f| f.confidence > sure && f.bounds.h * p.h as f32 > size).collect();
     let roomy: Vec<Face> = found.iter().map(|f| Face { bounds: f.bounds.scaled(ROOM), ..f.clone() }).collect();
     let mut v: Vec<(f32, Vec<[f32; 2]>)> = found
         .iter()
         .zip(apple::landmarks_in(p, &roomy)?)
         .filter_map(|(f, l)| Some((f.bounds.h, arranged(l.as_ref()?, p.w as f32 / p.h.max(1) as f32)?)))
         .collect();
+    v.sort_by(|a, b| b.0.total_cmp(&a.0));
+    Ok(v.into_iter().take(FACES * 2).map(|x| x.1).collect())
+}
+/// How far around a head it is looked at by itself, in distances of it from the neck; and how sure the system has to be of a face there, and how high it is (pixels):
+/// the points of one that is seen less well lie anywhere.
+const NEARER: f32 = 1.6;
+const SEEN: (f32, f32) = (0.7, 56.0);
+/// The points of the faces of a photo: where none is seen in all of it, the heads of those who are there are looked at from nearer by. (Faces that are small in a photo,
+/// or turned away, the system finds only so.)
+pub(crate) fn look_at_photo(p: &Picture) -> Result<Vec<Vec<[f32; 2]>>> {
+    let all = look(p)?;
+    if !all.is_empty() {
+        return Ok(all);
+    }
+    let (w, h) = (p.w as f32, p.h as f32);
+    let mut v: Vec<(f32, Vec<[f32; 2]>)> = vec![];
+    for b in apple::bodies(p)? {
+        // (nose, eyes and ears; the neck)
+        let on: Vec<[f32; 2]> = b[..5].iter().filter(|j| j[2] > 0.2).map(|j| [j[0] * w, j[1] * h]).collect();
+        if on.is_empty() || b[7][2] <= 0.2 {
+            continue;
+        }
+        let c = [0, 1].map(|k| on.iter().map(|q| q[k]).sum::<f32>() / on.len() as f32);
+        let r = NEARER * (c[0] - b[7][0] * w).hypot(c[1] - b[7][1] * h);
+        let area = Box2::new((c[0] - r) / w, (c[1] - r) / h, 2.0 * r / w, 2.0 * r / h).clamped();
+        if r < 40.0 || area.w <= 0.0 || area.h <= 0.0 {
+            continue;
+        }
+        let part = p.crop(&area);
+        let (x0, y0) = ((area.x * w).floor(), (area.y * h).floor());
+        for f in seen(&part, SEEN.0, SEEN.1)? {
+            let f: Vec<[f32; 2]> = f.iter().map(|q| [(x0 + q[0] * part.w as f32) / w, (y0 + q[1] * part.h as f32) / h]).collect();
+            let size = |f: &[[f32; 2]]| ((f[LEFT_PUPIL.0][0] - f[RIGHT_PUPIL.0][0]) * w).hypot((f[LEFT_PUPIL.0][1] - f[RIGHT_PUPIL.0][1]) * h);
+            let nose = |f: &[[f32; 2]]| [f[NOSE.0][0] * w, f[NOSE.0][1] * h];
+            let (a, s) = (nose(&f), size(&f));
+            // (somebody beside them has been seen already)
+            if !v.iter().any(|x| { let b = nose(&x.1); (a[0] - b[0]).hypot(a[1] - b[1]) < s.max(x.0) }) {
+                v.push((s, f))
+            }
+        }
+    }
     v.sort_by(|a, b| b.0.total_cmp(&a.0));
     Ok(v.into_iter().take(FACES * 2).map(|x| x.1).collect())
 }

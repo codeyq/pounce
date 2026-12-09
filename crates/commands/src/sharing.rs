@@ -154,17 +154,20 @@ impl App {
                     continue;
                 }
                 let now = doc.changed_on_disk();
-                // (what was undone goes to the others where nothing has to come in first)
-                if now.is_some() && doc.can_redo() && since.1.elapsed() < REDO {
+                // (what was undone goes to the others where nothing has to come in first, also when that has come there only in this moment)
+                let spare = since.1.elapsed() < REDO;
+                if now.is_some() && doc.can_redo() && spare {
                     continue;
                 }
+                let waits = |e: &AnyError| e.is::<pn_model::doc::shared::UndoneWaits>();
                 let goes = how == GOES && doc.dirty() && since.1.elapsed() >= STILL && not_saved != Some(rev);
                 if let Some(now) = now {
                     let at = Some((rev, now));
                     if no != at {
-                        no = match doc.refresh(&|_| None) {
+                        no = match doc.come_in(spare) {
                             Ok(r) if r.open.is_empty() => None,
                             Ok(_) => at,
+                            Err(e) if waits(&e) => None,
                             Err(e) => {
                                 logd!("sharing", "{e:#}");
                                 // (somebody saves at the moment)
@@ -173,8 +176,8 @@ impl App {
                         }
                     }
                 } else if goes {
-                    let a = pn_model::acting_as("cli", || doc.save(None));
-                    not_saved = a.err().map(|e| {
+                    let a = pn_model::acting_as("cli", || doc.go_out(spare));
+                    not_saved = a.err().filter(|e| !waits(e)).map(|e| {
                         logw!("sharing", "{e:#}");
                         rev
                     })

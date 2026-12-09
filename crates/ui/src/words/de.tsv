@@ -11890,6 +11890,7 @@ Nothing was found in {n} of the photos	In {n} der Fotos wurde nichts gefunden
 There is no red pupil in {1}	In {1} ist dort keine rote Pupille
 {1} is out of the frame, or its effects show nothing of it: there is nothing to align	{1} liegt außerhalb des Bildes, oder seine Effekte zeigen nichts davon: Es gibt nichts auszurichten
 {n}% of the photo is replaced: so much mostly leaves traces	{n} % des Fotos werden ersetzt: So viel hinterlässt meist Spuren
+Part of it goes on beyond the stroke and is cut off: paint over the rest too	Ein Teil geht über den Strich hinaus und ist abgeschnitten: den Rest auch übermalen
 Step before	Vorheriger Schritt
 Step {n} of {of}	Schritt {n} von {of}
 Settings and presets as they were before {v} could not be kept	Einstellungen und Vorgaben von vor {v} konnten nicht aufbewahrt werden
@@ -13403,6 +13404,37 @@ And for every project	Und für jedes Projekt
 {0}, a part of the recording, is missing	{0}, ein Teil der Aufnahme, fehlt
 The photo is not removed while repairing: no repair is chosen	Beim Reparieren wird das Foto nicht entfernt: Keine Reparatur ist ausgewählt
 Reset the mask's settings	Einstellungen der Maske zurücksetzen
+Flow	Fluss
+Stop painting	Malen beenden
+Remove this filter	Diesen Filter entfernen
+Long side in pixels	Lange Seite in Pixeln
+{n} photos are in the render queue. Missing: {names}	{n} Fotos sind in der Renderwarteschlange. Es fehlt: {names}
+Name of the mask	Name der Maske
+Pick another colour	Andere Farbe wählen
+Add a colour	Farbe hinzufügen
+Take this colour out	Diese Farbe herausnehmen
+The only colour of the range	Einzige Farbe des Bereichs
+Tones	Tonwerte
+No dust was found	Es wurde kein Staub gefunden
+Nobody was found in the background	Im Hintergrund wurde niemand gefunden
+No place was found to take it from: use a smaller brush	Keine Stelle zum Übernehmen gefunden: Verwende einen kleineren Pinsel
+{0} is missing and was not rendered	{0} fehlt und wurde nicht gerendert
+{0} cannot be read and was not rendered	{0} ist nicht lesbar und wurde nicht gerendert
+This mask has as many strokes as it can have: add another piece	Diese Maske hat die größte Zahl an Strichen: Füge einen weiteren Teil hinzu
+A photo has at most {0} repairs	Ein Foto hat höchstens {0} Reparaturen
+A colour range has at most {0} colours	Ein Farbbereich hat höchstens {0} Farben
+It is the only colour of the range	Das ist die einzige Farbe des Bereichs
+{0} is a name that Pounce uses itself: choose another one	{0} ist ein Name, den Pounce selbst verwendet: Wähle einen anderen
+A name has at most 100 letters	Ein Name hat höchstens 100 Zeichen
+It takes two photos to merge them	Zum Zusammenfügen sind zwei Fotos nötig
+The photos are in several albums: merge those of one album	Die Fotos sind in mehreren Alben: Füge die eines Albums zusammen
+These photos are {0} pictures: choose those of one	Diese Fotos sind {0} Bilder: Wähle die eines Bildes
+{0} is no camera RAW: its exposures cannot be merged	{0} ist kein Kamera-RAW: Belichtungen lassen sich nicht zusammenfügen
+{0} does not say how it was exposed	{0} enthält keine Angaben zur Belichtung
+None of the photos shows what {0} shows	Keines der Fotos zeigt, was {0} zeigt
+None of these photos is camera RAW	Keines dieser Fotos ist Kamera-RAW
+{0} is too large to be enlarged	{0} ist zu groß zum Vergrößern
+Flow goes from 1 to 100 %	Der Fluss geht von 1 bis 100 %
 In the archive it has {0} files, here {1}	Im Archiv hat es {0} Dateien, hier {1}
 In the archive it is read as another recording than here	Im Archiv wird es als eine andere Aufnahme gelesen als hier
 It cannot be read in the archive	Es kann im Archiv nicht gelesen werden
@@ -13419,5 +13451,34 @@ The project was not archived	Das Projekt wurde nicht archiviert
 The template of this graphic is not in the archive	Die Vorlage dieser Grafik ist nicht im Archiv
 This snapshot cannot be restored from the archive	Dieser Schnappschuss kann nicht aus dem Archiv wiederhergestellt werden
 This snapshot is damaged: the files that only it uses are not in the archive	Dieser Schnappschuss ist beschädigt: Die Dateien, die nur er benutzt, sind nicht im Archiv
+{0} of its {1} pictures are missing: {2}	{0} seiner {1} Bilder fehlen: {2}
+{0} of its {1} pictures were missing when it was imported: {2}	{0} seiner {1} Bilder fehlten schon beim Import: {2}
+It was changed in the project meanwhile: the copy is not linked	Im Projekt wurde es inzwischen geändert: Die Kopie ist nicht verknüpft
 {0}, a picture of the animation, is missing	{0}, ein Bild der Animation, fehlt
 The finished archive could not be opened, and nothing of it was kept	Das fertige Archiv ließ sich nicht öffnen, und nichts davon wurde behalten
+Key as it is seen	Key wie gesehen
+Hue of highlights	Farbton der Lichter
+Tones as they are seen	Tonwerte wie gesehen
+As it is: no colour cast is seen	Wie es ist: kein Farbstich zu sehen
+As it is: the light itself is coloured	Wie es ist: das Licht selbst ist farbig
+An album is deleted from its menu: press it with the right button	Ein Album wird über sein Menü gelöscht: mit der rechten Taste anklicken
+1 photo is in the render queue	1 Foto ist in der Renderwarteschlange
+1 photo is in the render queue. Missing: {names}	1 Foto ist in der Renderwarteschlange. Es fehlen: {names}
+As it was opened	Wie beim Öffnen
+Earlier: restore points	Früher: Wiederherstellungspunkte
+Drop photos here, import them, or drag them onto it from another album	Fotos hier ablegen, importieren oder aus einem anderen Album hineinziehen
+The photo is not where it was	Das Foto ist nicht mehr an seinem Ort
+The file is damaged and cannot be read: {names}	Die Datei ist beschädigt und nicht lesbar: {names}
+The file is damaged, a part of the photo is missing: {names}	Die Datei ist beschädigt, ein Teil des Fotos fehlt: {names}
+{0} is damaged: a part of the photo is missing	{0} ist beschädigt: Ein Teil des Fotos fehlt
+Merge, denoise, enlarge	Zusammenfügen, entrauschen, vergrößern
+Versions and looks	Versionen und Looks
+Print and proof	Drucken und Proof
+Find the photo…	Foto suchen …
+Import looks	Looks importieren
+No clothes were found in it	Darin wurde keine Kleidung gefunden
+No teeth are seen in it	Darin sind keine Zähne zu sehen
+{name} is being found; then the sliders are for it · Esc cancels	{name} wird gesucht; danach gelten die Regler dafür · Esc bricht ab
+{name}: no longer looked for	{name}: wird nicht mehr gesucht
+It removes a photo or a mask: press that first	Entfernt ein Foto oder eine Maske: erst darauf klicken
+Undo reject	Ablehnen aufheben

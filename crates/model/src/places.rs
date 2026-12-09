@@ -431,7 +431,7 @@ pub(crate) fn relative(base: &Path, p: &Path) -> Option<String> {
 pub(crate) fn note(v: &mut Value, p: &Project, base: &Path) {
     let mut m = serde_json::Map::new();
     for (k, s) in list(p).into_keys() {
-        if k.read() && !matches!(k, Place::Media | Place::Model) && Path::new(&s).starts_with(base) {
+        if k.read() && k != Place::Media && Path::new(&s).starts_with(base) {
             if let Some(r) = relative(base, Path::new(&s)) {
                 m.insert(s, r.into());
             }
@@ -460,6 +460,12 @@ fn noted(file: &str) -> BTreeMap<String, Value> {
     }
     serde_json::from_str::<File>(file).map(|f| f.places).unwrap_or_default()
 }
+/// Two files that hold the same, as far as that is asked: they are as long, and begin alike.
+fn same_file(a: &Path, b: &Path) -> bool {
+    let long = |f: &Path| std::fs::metadata(f).ok().filter(|m| m.is_file()).map(|m| m.len());
+    let read = |f: &Path| pn_base::bounded::head(f, 1 << 20).ok();
+    long(a).is_some_and(|n| long(b) == Some(n)) && read(a).is_some_and(|x| read(b) == Some(x))
+}
 /// Names of a file that was read, as they are here: relative ones count from the file's folder, those that are not there are looked for where
 /// the file says they were and where the rules of this Mac say their volume is.
 pub(crate) fn settle(p: &mut Project, file: &str, base: Option<&Path>) {
@@ -478,11 +484,12 @@ pub(crate) fn settle(p: &mut Project, file: &str, base: Option<&Path>) {
             // "~" is nobody's folder in a file that travels
             return here(s).map(|x| x.to_string_lossy().into_owned());
         }
+        let beside = || noted.get(s).and_then(Value::as_str).and_then(here).map(|c| c.to_string_lossy().into_owned()).filter(|c| c != s && there(k, c));
         if there(k, s) {
-            return None;
+            // (as of media: a folder that was copied works with its own copy of what lies in it, when that is the same: `beside`)
+            return if k == Place::Proxy { None } else { beside().filter(|c| same_file(Path::new(s), Path::new(c))) };
         }
-        let beside = noted.get(s).and_then(Value::as_str).and_then(here).map(|c| c.to_string_lossy().into_owned()).filter(|c| there(k, c));
-        beside.or_else(|| rules.find(k, s))
+        beside().or_else(|| rules.find(k, s))
     });
     p.renew(&fresh);
 }

@@ -264,12 +264,12 @@ fn ripple_all(p: &mut Project, s: Id) {
     }
 }
 /// One ripples all tracks that have something behind the place; the other puts a clip behind it on V3, which had nothing there, and one on V2, which moved:
-/// the one on V2 moves along unasked; whether the one on V3 moves along cannot be told, and it is asked, in either order, and it lies as is decided.
+/// the one on V2 moves along unasked; whether the one on V3 moves along cannot be told where a version before has saved the ripple, and it is asked, in either order, and it lies as is decided.
 #[test]
 fn a_clip_on_a_track_with_nothing_behind_a_ripple_is_asked() {
     let _one = one();
     let (b, s, _, _) = base();
-    let x = {
+    let mut x = {
         let mut p = b.clone();
         ripple_all(&mut p, s);
         p
@@ -280,6 +280,8 @@ fn a_clip_on_a_track_with_nothing_behind_a_ripple_is_asked() {
         let on3 = solid(&mut p, s, "V3", 300, 10);
         (p, on2, on3)
     };
+    // (by an edit of this version it is written down: b_steps8 `what_lies_over_an_empty_track`)
+    went::forget(&mut x);
     let at = |p: &Project, c: Id| R.to_frame(p.seq(s).unwrap().clip(c).map(|c| c.start).unwrap_or(Time(-1)));
     for (order, ours, theirs) in [("ripple first", &x, &y), ("clips first", &y, &x)] {
         let j = join(&b, ours, theirs, &none).unwrap();

@@ -11890,6 +11890,7 @@ Nothing was found in {n} of the photos	No se encontró nada en {n} de las fotos
 There is no red pupil in {1}	No hay ninguna pupila roja en {1}
 {1} is out of the frame, or its effects show nothing of it: there is nothing to align	{1} está fuera del cuadro o sus efectos no muestran nada de él: no hay nada que alinear
 {n}% of the photo is replaced: so much mostly leaves traces	Se sustituye el {n} % de la foto: tanto suele dejar rastros
+Part of it goes on beyond the stroke and is cut off: paint over the rest too	Una parte sigue más allá del trazo y queda cortada: pinte también el resto
 Step before	Paso anterior
 Step {n} of {of}	Paso {n} de {of}
 Settings and presets as they were before {v} could not be kept	No se pudieron conservar los ajustes y preajustes de antes de {v}
@@ -13403,6 +13404,37 @@ And for every project	Y para todos los proyectos
 {0}, a part of the recording, is missing	Falta {0}, que es parte de la grabación
 The photo is not removed while repairing: no repair is chosen	Al reparar no se quita la foto: no hay ninguna reparación elegida
 Reset the mask's settings	Restablecer los ajustes de la máscara
+Flow	Flujo
+Stop painting	Dejar de pintar
+Remove this filter	Quitar este filtro
+Long side in pixels	Lado largo en píxeles
+{n} photos are in the render queue. Missing: {names}	{n} fotos están en la cola de render. Falta: {names}
+Name of the mask	Nombre de la máscara
+Pick another colour	Elegir otro color
+Add a colour	Añadir un color
+Take this colour out	Quitar este color
+The only colour of the range	El único color del rango
+Tones	Tonos
+No dust was found	No se ha encontrado polvo
+Nobody was found in the background	No se ha encontrado a nadie en el fondo
+No place was found to take it from: use a smaller brush	No se ha encontrado de dónde tomarlo: usa un pincel más pequeño
+{0} is missing and was not rendered	Falta {0} y no se ha renderizado
+{0} cannot be read and was not rendered	{0} no se puede leer y no se ha renderizado
+This mask has as many strokes as it can have: add another piece	Esta máscara ya tiene el máximo de trazos: añade otra parte
+A photo has at most {0} repairs	Una foto tiene como máximo {0} reparaciones
+A colour range has at most {0} colours	Un rango de color tiene como máximo {0} colores
+It is the only colour of the range	Es el único color del rango
+{0} is a name that Pounce uses itself: choose another one	{0} es un nombre que usa Pounce: elige otro
+A name has at most 100 letters	Un nombre tiene como máximo 100 letras
+It takes two photos to merge them	Hacen falta dos fotos para combinarlas
+The photos are in several albums: merge those of one album	Las fotos están en varios álbumes: combina las de uno
+These photos are {0} pictures: choose those of one	Estas fotos son {0} imágenes: elige las de una
+{0} is no camera RAW: its exposures cannot be merged	{0} no es RAW de cámara: no se pueden combinar las exposiciones
+{0} does not say how it was exposed	{0} no indica cómo se expuso
+None of the photos shows what {0} shows	Ninguna foto muestra lo mismo que {0}
+None of these photos is camera RAW	Ninguna de estas fotos es RAW de cámara
+{0} is too large to be enlarged	{0} es demasiado grande para ampliarla
+Flow goes from 1 to 100 %	El flujo va de 1 a 100 %
 In the archive it has {0} files, here {1}	En el archivo tiene {0} ficheros; aquí, {1}
 In the archive it is read as another recording than here	En el archivo se lee como una grabación distinta de la de aquí
 It cannot be read in the archive	No se puede leer en el archivo
@@ -13419,5 +13451,34 @@ The project was not archived	El proyecto no se ha archivado
 The template of this graphic is not in the archive	La plantilla de este gráfico no está en el archivo
 This snapshot cannot be restored from the archive	Esta instantánea no se puede restaurar desde el archivo
 This snapshot is damaged: the files that only it uses are not in the archive	Esta instantánea está dañada: los ficheros que solo ella usa no están en el archivo
+{0} of its {1} pictures are missing: {2}	Faltan {0} de sus {1} imágenes: {2}
+{0} of its {1} pictures were missing when it was imported: {2}	{0} de sus {1} imágenes ya faltaban al importarlo: {2}
+It was changed in the project meanwhile: the copy is not linked	Se ha cambiado en el proyecto mientras tanto: la copia no está enlazada
 {0}, a picture of the animation, is missing	Falta {0}, una imagen de la animación
 The finished archive could not be opened, and nothing of it was kept	El archivo terminado no se pudo abrir y no se conservó nada de él
+Key as it is seen	Clave según lo visto
+Hue of highlights	Tono de las altas luces
+Tones as they are seen	Tonos según lo visto
+As it is: no colour cast is seen	Como está: no se ve ninguna dominante de color
+As it is: the light itself is coloured	Como está: la propia luz tiene color
+An album is deleted from its menu: press it with the right button	Un álbum se elimina desde su menú: haz clic en él con el botón derecho
+1 photo is in the render queue	1 foto está en la cola de renderizado
+1 photo is in the render queue. Missing: {names}	1 foto está en la cola de renderizado. Faltan: {names}
+As it was opened	Como al abrirlo
+Earlier: restore points	Antes: puntos de restauración
+Drop photos here, import them, or drag them onto it from another album	Suelta fotos aquí, impórtalas o arrástralas desde otro álbum
+The photo is not where it was	La foto ya no está donde estaba
+The file is damaged and cannot be read: {names}	El archivo está dañado y no se puede leer: {names}
+The file is damaged, a part of the photo is missing: {names}	El archivo está dañado, falta una parte de la foto: {names}
+{0} is damaged: a part of the photo is missing	{0} está dañado: falta una parte de la foto
+Merge, denoise, enlarge	Combinar, reducir ruido, ampliar
+Versions and looks	Versiones y looks
+Print and proof	Imprimir y prueba
+Find the photo…	Buscar la foto…
+Import looks	Importar looks
+No clothes were found in it	No se encontró ropa
+No teeth are seen in it	No se ven dientes
+{name} is being found; then the sliders are for it · Esc cancels	Buscando {name}; después los controles serán para ella · Esc cancela
+{name}: no longer looked for	{name}: ya no se busca
+It removes a photo or a mask: press that first	Elimina una foto o una máscara: haga clic primero en ella
+Undo reject	Anular el rechazo

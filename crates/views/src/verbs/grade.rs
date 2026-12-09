@@ -129,6 +129,9 @@ fn ripple(s: &mut Session, ui: &mut Ui, id: &str, label: &str) {
     };
     s.toast(ui, Toast::new(kind, trf(text, &[("n", &n.to_string()), ("m", &m.to_string())])));
 }
+fn album_of(s: &Session) -> bool {
+    s.seq().is_some_and(|q| q.album)
+}
 pub fn update(s: &mut Session, ui: &mut Ui) {
     finish(s, ui);
     crate::lut_files::update(s, ui);
@@ -170,9 +173,9 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         Some(c) if c.grade.is_none() => Err(tr("grade.no_grade").text),
         _ => Ok(()),
     };
-    for id in ["grade.save", "grade.saveCdl"] {
-        ui.cmds.enable(id, graded);
-    }
+    ui.cmds.enable("grade.saveCdl", graded);
+    // (of a photo what its group does is kept too)
+    ui.cmds.enable("grade.save", if v.first().is_some_and(|c| album_of(s) && s.set_node(c).is_some()) { Ok(()) } else { graded });
     // (a clip without a grade is seen through transforms too)
     ui.cmds.enable("grade.saveAmf", if v.is_empty() { Err(no_clip) } else { some(v.iter().any(recorded), "grade.no_recording") });
     ui.cmds.enable("grade.saveLut", if v.is_empty() { Err(no_clip) } else { Ok(()) });

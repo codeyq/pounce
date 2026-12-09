@@ -828,6 +828,7 @@ fn raw_facts(path: &Path, d: &Decode) -> Result<Facts> {
     meta.insert("raw.kelvin".into(), format!("{:.0}", r.kelvin));
     meta.insert("raw.tint".into(), format!("{:.1}", r.tint));
     meta.insert("raw.engine".into(), r.engine.clone());
+    meta.insert(pn_model::RAW_FULL.into(), format!("{:.3}", r.full));
     meta.insert("raw.lens".into(), if r.lens { "yes" } else { "no" }.into());
     Ok(Facts {
         w,

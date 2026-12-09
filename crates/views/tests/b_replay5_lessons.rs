@@ -400,7 +400,14 @@ impl Rig {
             return "pressed".into();
         }
         let wheel: Vec<(usize, Rect)> = tree.iter().filter(|n| n.role == Role::Number && n.visible.w > 0.0).filter_map(|n| Some((n.addr.strip_prefix(addr.as_str())?.strip_prefix('[')?.strip_suffix(']')?.parse().ok()?, n.visible))).collect();
-        if !wheel.is_empty() {
+        // (the rows below the wheel of a photo)
+        let rows: Vec<Rect> = parts.iter().filter_map(|p| {
+            let k = [("色相", "hue"), ("饱和度", "saturation"), ("亮度", "luminance")].iter().find(|k| p.0.starts_with(k.0))?.1;
+            tree.iter().find(|n| n.path.ends_with(&format!("grading_{k}/value")) && n.visible.w > 0.0).map(|n| n.visible)
+        }).collect();
+        if addr.contains(".log_") && !parts.is_empty() && rows.len() == parts.len() {
+            nums = rows
+        } else if !wheel.is_empty() {
             let names: Vec<usize> = parts.iter().map(|p| ["红", "绿", "蓝", "整体"].iter().position(|w| p.0.starts_with(w)).unwrap_or(0)).collect();
             nums = names.iter().filter_map(|k| wheel.iter().find(|w| w.0 == *k).map(|w| w.1)).collect()
         } else if parts.len() == 1 && nums.len() > 1 {

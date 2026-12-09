@@ -11889,6 +11889,7 @@ Nothing was found in {n} of the photos	사진 {n}장에서는 아무것도 찾�
 There is no red pupil in {1}	{1}의 이 위치에는 붉은 동공이 없습니다
 {1} is out of the frame, or its effects show nothing of it: there is nothing to align	{1}이(가) 프레임 밖에 있거나 효과 때문에 아무것도 보이지 않습니다: 정렬할 것이 없습니다
 {n}% of the photo is replaced: so much mostly leaves traces	사진의 {n}%를 바꿨습니다. 이렇게 넓으면 대개 흔적이 남습니다
+Part of it goes on beyond the stroke and is cut off: paint over the rest too	일부가 스트로크 밖까지 이어져 잘려 있습니다. 나머지도 칠하세요
 Step before	이전 단계
 Step {n} of {of}	{of}단계 중 {n}단계
 Settings and presets as they were before {v} could not be kept	{v} 이전의 설정과 프리셋을 보존하지 못했습니다
@@ -13402,6 +13403,37 @@ And for every project	모든 프로젝트에도
 {0}, a part of the recording, is missing	녹화의 일부인 {0}이(가) 없습니다
 The photo is not removed while repairing: no repair is chosen	복구하는 동안에는 사진을 제거하지 않습니다: 선택된 복구가 없습니다
 Reset the mask's settings	마스크 설정 재설정
+Flow	플로우
+Stop painting	칠하기 끝내기
+Remove this filter	이 필터 제거
+Long side in pixels	긴 변 픽셀 수
+{n} photos are in the render queue. Missing: {names}	사진 {n}장을 렌더 대기열에 넣었습니다. 없음: {names}
+Name of the mask	마스크 이름
+Pick another colour	다른 색 선택
+Add a colour	색 추가
+Take this colour out	이 색 빼기
+The only colour of the range	범위의 유일한 색
+Tones	톤
+No dust was found	먼지를 찾지 못했습니다
+Nobody was found in the background	배경에서 사람을 찾지 못했습니다
+No place was found to take it from: use a smaller brush	가져올 곳을 찾지 못했습니다. 더 작은 브러시를 사용하세요
+{0} is missing and was not rendered	{0}이(가) 없어 렌더링하지 않았습니다
+{0} cannot be read and was not rendered	{0}을(를) 읽을 수 없어 렌더링하지 않았습니다
+This mask has as many strokes as it can have: add another piece	이 마스크의 획이 최대입니다. 다른 부분을 추가하세요
+A photo has at most {0} repairs	사진 한 장의 복구는 최대 {0}곳입니다
+A colour range has at most {0} colours	색상 범위의 색은 최대 {0}개입니다
+It is the only colour of the range	범위의 유일한 색입니다
+{0} is a name that Pounce uses itself: choose another one	{0}은(는) Pounce가 사용하는 이름입니다. 다른 이름을 선택하세요
+A name has at most 100 letters	이름은 최대 100자입니다
+It takes two photos to merge them	병합하려면 사진이 두 장 필요합니다
+The photos are in several albums: merge those of one album	사진이 여러 앨범에 있습니다. 한 앨범의 사진을 병합하세요
+These photos are {0} pictures: choose those of one	이 사진들은 {0}개의 장면입니다. 한 장면의 사진을 선택하세요
+{0} is no camera RAW: its exposures cannot be merged	{0}은(는) 카메라 RAW가 아니므로 노출을 병합할 수 없습니다
+{0} does not say how it was exposed	{0}에 노출 정보가 없습니다
+None of the photos shows what {0} shows	{0}과(와) 같은 장면의 사진이 없습니다
+None of these photos is camera RAW	카메라 RAW 사진이 없습니다
+{0} is too large to be enlarged	{0}은(는) 너무 커서 확대할 수 없습니다
+Flow goes from 1 to 100 %	플로우는 1~100 %입니다
 In the archive it has {0} files, here {1}	보관본에는 파일이 {0}개, 여기에는 {1}개 있습니다
 In the archive it is read as another recording than here	보관본에서는 여기와 다른 녹화로 읽힙니다
 It cannot be read in the archive	보관본에서 읽을 수 없습니다
@@ -13418,5 +13450,34 @@ The project was not archived	프로젝트가 보관되지 않았습니다
 The template of this graphic is not in the archive	이 그래픽의 템플릿이 보관본에 없습니다
 This snapshot cannot be restored from the archive	이 스냅숏은 보관본에서 복원할 수 없습니다
 This snapshot is damaged: the files that only it uses are not in the archive	이 스냅숏은 손상되었습니다. 이 스냅숏만 사용하는 파일은 보관본에 없습니다
+{0} of its {1} pictures are missing: {2}	이미지 {1}장 중 {0}장이 없습니다: {2}
+{0} of its {1} pictures were missing when it was imported: {2}	이미지 {1}장 중 {0}장은 가져올 때 이미 없었습니다: {2}
+It was changed in the project meanwhile: the copy is not linked	그사이 프로젝트에서 변경되어 복사본이 연결되지 않았습니다
 {0}, a picture of the animation, is missing	애니메이션의 이미지 {0}이(가) 없습니다
 The finished archive could not be opened, and nothing of it was kept	완성된 보관본을 열 수 없어 아무것도 남기지 않았습니다
+Key as it is seen	보이는 대로 키 추출
+Hue of highlights	하이라이트 색조
+Tones as they are seen	보이는 대로 톤 조절
+As it is: no colour cast is seen	그대로: 색 치우침이 보이지 않습니다
+As it is: the light itself is coloured	그대로: 빛 자체에 색이 있습니다
+An album is deleted from its menu: press it with the right button	앨범은 메뉴에서 삭제합니다: 마우스 오른쪽 버튼으로 클릭하세요
+1 photo is in the render queue	사진 1장을 렌더 대기열에 추가했습니다
+1 photo is in the render queue. Missing: {names}	사진 1장을 렌더 대기열에 추가했습니다. 찾을 수 없음: {names}
+As it was opened	열었을 때의 상태
+Earlier: restore points	이전 상태: 복원 지점
+Drop photos here, import them, or drag them onto it from another album	사진을 여기로 끌어오거나, 가져오거나, 다른 앨범에서 끌어 옵니다
+The photo is not where it was	사진이 원래 위치에 없습니다
+The file is damaged and cannot be read: {names}	파일이 손상되어 읽을 수 없습니다: {names}
+The file is damaged, a part of the photo is missing: {names}	파일이 손상되어 사진 일부가 없습니다: {names}
+{0} is damaged: a part of the photo is missing	{0}이(가) 손상되었습니다: 사진 일부가 없습니다
+Merge, denoise, enlarge	병합, 노이즈 제거, 확대
+Versions and looks	버전과 룩
+Print and proof	인쇄와 교정
+Find the photo…	사진 찾기…
+Import looks	룩 가져오기
+No clothes were found in it	옷을 찾지 못했습니다
+No teeth are seen in it	치아가 보이지 않습니다
+{name} is being found; then the sliders are for it · Esc cancels	{name} 찾는 중, 완료되면 슬라이더가 이 마스크에 적용됩니다 · Esc로 취소
+{name}: no longer looked for	{name}: 찾기를 취소했습니다
+It removes a photo or a mask: press that first	사진이나 마스크를 제거합니다. 먼저 클릭하세요
+Undo reject	거부 취소

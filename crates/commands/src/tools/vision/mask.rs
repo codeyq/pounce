@@ -498,6 +498,12 @@ fn outline_window(app: &App, a: &Args) -> Result<Painted> {
     ensure!(w.kind == WindowType::Matte, "window:{id} is no outline: its shape is changed with grade_node(op=window_set)");
     Ok(Painted { seq, owner, node, w, clip })
 }
+/// How much of a stroke there is.
+pub(in crate::tools) fn flow(a: &Args) -> Result<f32> {
+    let f = a.f64("flow").unwrap_or(1.0);
+    ensure!((0.01..=1.0).contains(&f), "flow: 0.01 to 1, how much of it one stroke makes");
+    Ok(f as f32)
+}
 fn paint(app: &App, a: &Args) -> Result<Out> {
     let p = points(a, "points")?;
     ensure!(!p.is_empty(), "points: the stroke, [x, y] each");
@@ -544,6 +550,7 @@ fn paint(app: &App, a: &Args) -> Result<Out> {
         press: crate::tools::comp::pressure(a, line.len())?,
         points: line,
         kept,
+        flow: flow(a)?,
     });
     let (_, info) = app.mutate(a, "Paint over mask", |p| {
         bound::same(p, seq.id, &s.clip, bound::Same::Part)?;

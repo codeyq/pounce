@@ -42,7 +42,7 @@ pub fn rgb_to_hsv(c: [f32; 3]) -> [f32; 3] {
 }
 /// Mirror of `key_color` in layer.metal: roughly what the viewer sees, so that keys behave the same in every node space.
 pub fn key_color(sp: ColorSpace, to_key: &Mat3, c: [f32; 3]) -> KeyColor {
-    let rgb = if matches!(sp.tf, Transfer::Gamma22 | Transfer::Gamma24 | Transfer::Gamma26 | Transfer::Srgb | Transfer::Rec709Oetf) {
+    let rgb = if display(sp) {
         c.map(|v| v.clamp(0.0, 1.0))
     } else {
         let l = to_key.apply(c.map(|v| sp.tf.decode(v as f64)));
@@ -51,10 +51,37 @@ pub fn key_color(sp: ColorSpace, to_key: &Mat3, c: [f32; 3]) -> KeyColor {
             ((v / (v + 0.8) * 1.35).clamp(0.0, 1.0)).powf(0.4545) as f32
         })
     };
-    let h = rgb_to_hsv(rgb);
+    key_of(rgb, rgb, luma(rgb))
+}
+fn display(sp: ColorSpace) -> bool {
+    matches!(sp.tf, Transfer::Gamma22 | Transfer::Gamma24 | Transfer::Gamma26 | Transfer::Srgb | Transfer::Rec709Oetf)
+}
+/// The same as curves of hue of a photograph see it (`hue_bright` of a node): hue and saturation are those that the colour has in the shade (`bright_hsv` in layer.metal).
+pub fn key_bright(sp: ColorSpace, to_key: &Mat3, c: [f32; 3]) -> KeyColor {
+    let k = key_color(sp, to_key, c);
+    let l = to_key.apply(c.map(|v| sp.tf.decode(v as f64)));
+    let top = l[0].max(l[1]).max(l[2]);
+    if display(sp) || top <= 0.0 {
+        return k;
+    }
+    // (what a display cannot show comes near to what it can)
+    let hue = l.map(|v| {
+        let d = 1.0 - v / top;
+        (if d > 0.8 { 0.2 * ((0.8 - d) * 5.0).exp() } else { 1.0 - d }).powf(0.4545) as f32
+    });
+    key_of(k.rgb, hue, k.l)
+}
+/// `hue`: what its hue and saturation are told from.
+fn key_of(rgb: [f32; 3], hue: [f32; 3], l: f32) -> KeyColor {
+    let h = rgb_to_hsv(hue);
     // (a black that is one by a step of 8 bits has no hue)
-    let x = ((h[2] * 255.0 - 1.0) as f64).clamp(0.0, 1.0) as f32;
-    KeyColor { rgb, h: h[0], s: h[1] * x * x * (3.0 - 2.0 * x), l: luma(rgb) }
+    let x = ((rgb[0].max(rgb[1]).max(rgb[2]) * 255.0 - 1.0) as f64).clamp(0.0, 1.0) as f32;
+    KeyColor { rgb, h: h[0], s: h[1] * x * x * (3.0 - 2.0 * x), l }
+}
+/// What the key of a photograph sees of a pixel, which goes by the picture as it is seen (`qual_seen` of a node).
+pub fn key_seen(by: &pn_render::keyed::Keyed, c: [f32; 3]) -> KeyColor {
+    let rgb = by.code(c);
+    key_of(rgb, rgb, pn_render::keyed::Keyed::light(rgb))
 }
 
 // ------------------------------------------------------------------ the picture
@@ -62,6 +89,8 @@ pub fn key_color(sp: ColorSpace, to_key: &Mat3, c: [f32; 3]) -> KeyColor {
 pub struct Source {
     pub space: ColorSpace,
     pub to_key: Mat3,
+    /// The node keys what is seen.
+    pub seen: Option<pn_render::keyed::Keyed>,
     pub w: usize,
     pub h: usize,
     pub px: Vec<[f32; 4]>,
@@ -72,7 +101,8 @@ impl Source {
         mean(&self.px, (self.w, self.h), u, v, r)
     }
     pub fn key(&self, c: [f32; 4]) -> KeyColor {
-        key_color(self.space, &self.to_key, [c[0], c[1], c[2]])
+        let c = [c[0], c[1], c[2]];
+        self.seen.as_ref().map_or_else(|| key_color(self.space, &self.to_key, c), |s| key_seen(s, c))
     }
 }
 pub fn mean<const N: usize>(px: &[[f32; N]], (w, h): (usize, usize), u: f32, v: f32, r: usize) -> [f32; N] {
@@ -101,19 +131,29 @@ pub fn source(e: &Engine, p: &ProjectRef, seq: &SequenceRef, owner: Id, node: Id
     let mut made_of = plan.clone();
     made_of.opts.only = None;
     let key = made_of.identity().ok().map(|i| i.key);
-    if let Some(s) = key.and_then(|k| KEPT.lock().iter().find(|x| x.0 == k).map(|x| x.1.clone())) {
+    let seen = seen(p, seq, owner, node, &a);
+    if let Some(s) = key.and_then(|k| KEPT.lock().iter().find(|x| x.0 == k && x.1.seen.is_some() == seen.is_some()).map(|x| x.1.clone())) {
         return Ok(s);
     }
     let pic = e.picture(&plan)?;
     pic.whole()?;
-    let s = Arc::new(Source { space: a.space, to_key: a.to_key, w: w as usize, h: h as usize, px: pic.image.px });
+    let s = Arc::new(Source { space: a.space, to_key: a.to_key, seen, w: w as usize, h: h as usize, px: pic.image.px });
     if let Some(k) = key.filter(|_| pic.info.final_()) {
         let mut kept = KEPT.lock();
-        kept.retain(|x| x.0 != k);
+        kept.retain(|x| x.0 != k || x.1.seen.is_some() != s.seen.is_some());
         kept.push_front((k, s.clone()));
         kept.truncate(KEEP);
     }
     Ok(s)
+}
+/// A node of a photograph keys what is seen, unless it keyed otherwise before there was that (`edit::mutate_graph`).
+fn seen(p: &ProjectRef, seq: &SequenceRef, owner: Id, node: Id, a: &Part) -> Option<pn_render::keyed::Keyed> {
+    let s = schemas::node();
+    let of = seq.album.then(|| ed::graph_of(p, seq.id, owner, node.into())).flatten();
+    let is = |n: &Node, i: usize| n.params.b(s, i, Time::ZERO);
+    let hues = |n: &Node| [&n.curves.hue_hue, &n.curves.hue_sat, &n.curves.hue_lum].iter().any(|c| !c.is_empty());
+    let old = |n: &Node| is(n, schemas::np::QUAL_ON) && !is(n, schemas::np::QUAL_SEEN) || hues(n) && !is(n, schemas::np::HUE_BRIGHT);
+    of.filter(|g| !g.node(node).is_some_and(old)).map(|_| pn_render::keyed::Keyed::new(a.space, a.made))
 }
 fn plan(a: &Part, w: u32, h: u32) -> Plan {
     Plan::build(&a.project, &a.seq, a.seq.rate.snap_down(a.t), &RenderOpts { transparent: true, ..a.opts(w, h) })

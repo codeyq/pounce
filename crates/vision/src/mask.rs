@@ -11,10 +11,12 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod behind;
 mod edges;
 pub mod figure;
 mod finish;
 mod hair;
+mod hat;
 mod kept;
 mod named;
 mod parts;
@@ -179,6 +181,10 @@ impl From<pn_model::OutlineOf> for Subject {
             pn_model::OutlineOf::Skin => Subject::Skin,
         }
     }
+}
+/// Whether somebody's face is seen in a photo, as large as parts of it can be found.
+pub fn has_face(p: &crate::frames::Picture) -> Result<bool> {
+    Ok(!crate::landmarks::look_at_photo(p)?.is_empty())
 }
 /// Where the mask of an outline is kept: the name says everything it is made from.
 pub fn file(fingerprint: u64, stream: u32, o: &pn_model::Outline) -> PathBuf {

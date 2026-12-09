@@ -70,7 +70,7 @@ pounce mcp --scopes read,edit --folders /Volumes/Film
 
 ## 智能体怎样工作
 
-始终列出 25 个工具，以及它们最常用的参数。其余命令（共 135 个）和所有参数用 `schema_get` 查询；`command_run` 可以运行任何一个。东西有地址：`clip:12`、`node:12/1`、`track:V1`、`media:3`、`timeline:1`、`fx:5`、`job:2`。时间可以是秒（`"4.5"`）、帧（`"120f"`）、时间码或词（`"playhead"`、`"clip:12.end"`、`"+12f"`）。片段可以按特征指定：`camera:sony`、`track:V1`、`selected`、`ungraded`。
+始终列出 25 个工具，以及它们最常用的参数。其余命令（共 138 个）和所有参数用 `schema_get` 查询；`command_run` 可以运行任何一个。东西有地址：`clip:12`、`node:12/1`、`track:V1`、`media:3`、`timeline:1`、`fx:5`、`job:2`。时间可以是秒（`"4.5"`）、帧（`"120f"`）、时间码或词（`"playhead"`、`"clip:12.end"`、`"+12f"`）。片段可以按特征指定：`camera:sony`、`track:V1`、`selected`、`ungraded`。
 
 资源：`pounce://guide`、`pounce://project`、`pounce://timeline/{id}`、`pounce://events`。提示：rough_cut、grade、deliver，以及每个审核过的工作流各一个。
 

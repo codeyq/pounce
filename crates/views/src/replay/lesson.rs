@@ -668,11 +668,7 @@ impl Maker<'_> {
                     Obj::Node(_, n) if self.now.page == Page::Photo => Some(To::Path(format!("parts/part.{n}"))),
                     _ => None,
                 };
-                let mut at = vec![chip.unwrap_or_else(|| To::Addr(changes::object(q.as_deref(), o)))];
-                // (masks of a photo for which there is no room are in a menu behind the others)
-                if matches!((o, self.now.page), (Obj::Node(..), Page::Photo)) {
-                    at.push(To::Path("parts/part.more".into()))
-                }
+                let at = vec![chip.unwrap_or_else(|| To::Addr(changes::object(q.as_deref(), o)))];
                 self.lead(Act::Choose(o.clone()), at)
             }
             match o {

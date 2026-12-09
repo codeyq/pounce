@@ -179,7 +179,8 @@ fn a_shot_at_the_end_is_at_the_end() {
     assert_eq!(places(&j.p, k.s), places(&w.p, k.s));
 }
 /// **Undo in a film with others takes back one's own step alone**: mine was at the end of the film and theirs is behind it; mine goes, and theirs stays where they put it. The last shot that
-/// comes back does not push away what they have put in its place: that undo is refused. (Beside an agent on the same Mac what joined on to the film joins on to it still.)
+/// comes back does not push away what they have put in its place: that undo is refused. (Beside an agent on the same Mac what joined on to the film joins on to it still.) Where time was closed with the last shot it is
+/// opened again, and what they have put there is behind it  it is known now).
 #[test]
 fn what_others_have_put_at_the_end_is_theirs() {
     let k = film();
@@ -189,11 +190,21 @@ fn what_others_have_put_at_the_end_is_theirs() {
     assert_eq!((last(&now), last(&q)), ([(10, 444, 31); 2], [(9, 444, 31); 2]));
     let q = merge3::merge(&mine, &now, &k.p).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(last(&q), [(9, 400, 31); 2]);
-    let (mine, now) = (k.with(&[&k.out(7)]), k.with(&[&k.out(7), &k.append(31)]));
-    let e = merge3::merge_beside(&mine, &now, &k.p).unwrap_err();
-    assert!(e.iter().all(|c| c.text.contains("would lie over")), "{e:?}");
-    let q = merge3::merge(&mine, &now, &k.p).unwrap_or_else(|e| panic!("{e:?}"));
-    assert_eq!(last(&q), [(9, 400, 31); 2]);
+    let lift = |p: &mut Project| ed::remove_clips(p, k.s, &[k.shots[7]], false, true).unwrap();
+    for (out, lifted) in [(&lift as Edit, true), (&k.out(7), false)] {
+        let (mut mine, mut now, mut was) = (k.with(&[out]), k.with(&[out, &k.append(31)]), k.p.clone());
+        for known in [true, false] {
+            if !known {
+                [&mut mine, &mut now, &mut was].into_iter().for_each(went::forget)
+            }
+            match merge3::merge_beside(&mine, &now, &was) {
+                Err(e) if lifted || !known => assert!(e.iter().all(|c| c.text.contains("would lie over")), "{e:?}"),
+                r => assert_eq!((lifted || !known, last(&r.unwrap_or_else(|e| panic!("{e:?}")))), (false, [(9, 400, 31); 2])),
+            }
+            let q = merge3::merge(&mine, &now, &was).unwrap_or_else(|e| panic!("{e:?}"));
+            assert_eq!(last(&q), [(9, 400, 31); 2]);
+        }
+    }
 }
 /// **In a film with others, what went so far alone was moved by a hand.** Others have taken two shots out of V1, put one in and moved the last one, by just as much: it looks as if time had been closed. My
 /// move of a shot is taken back, and it is where it was. And my move over another shot, which looks as if that one had been taken out and time closed, is taken back: what others have put on V2 stays.
@@ -423,6 +434,21 @@ fn a_shot_that_one_cuts_and_the_other_trims() {
 }
 /// Questions are asked in words: lengths in seconds and frames, what was put behind the film by its place.
 #[test]
+fn a_picture_that_stands_is_no_rest() {
+    // (it stands for as long as what is behind it: which of the two is the rest of the shot was chance)
+    let k = film();
+    let stands = |p: &mut Project| drop(ed::insert_freeze(p, k.s, k.shots[3], f(175), f(25)).unwrap());
+    let shorter = |p: &mut Project| drop(ed::trim(p, k.s, k.shots[3], false, f(-7), false, true).unwrap());
+    let (a, b) = (k.with(&[&stands]), k.with(&[&shorter]));
+    for _ in 0..12 {
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            let j = ways::join(&k.p, x, y, &|_| None).unwrap();
+            let l: Vec<(bool, i64, i64)> = j.p.seq(k.s).unwrap().video[0].clips.iter().filter(|c| c.name == "c3").map(|c| (c.freeze, fr(c.start), fr(c.dur))).collect();
+            assert_eq!((j.open.len(), l), (0, vec![(false, 150, 25), (true, 175, 25), (false, 200, 18)]));
+        }
+    }
+}
+#[test]
 fn questions_have_units() {
     let k = film();
     let (x, y) = (k.with(&[&k.trim(3, false, -9)]), k.with(&[&k.trim(3, false, -4)]));
@@ -430,7 +456,10 @@ fn questions_have_units() {
     let text = |o: Id| j.open.iter().find(|c| c.object == format!("clip:{o}") && c.field == "dur").map(|c| c.text.clone()).unwrap();
     assert_eq!(text(k.shots[3]), "is 1.64 s (41 frames) now; it was 2 s (50 frames) and would become 1.84 s (46 frames)");
     assert!(j.open.iter().all(|c| !c.text.chars().collect::<Vec<_>>().windows(8).any(|w| w.iter().all(char::is_ascii_digit))), "{:?}", j.open);
-    let (x, y) = (k.with(&[&k.title(2, 7, 250)]), k.with(&[&k.trim(3, false, -9)]));
+    let (x, mut y) = (k.with(&[&k.title(2, 7, 250)]), k.with(&[&k.trim(3, false, -9)]));
+    // (where it is written down that time was closed on that track too, nothing is asked)
+    assert_eq!(ways::join(&k.p, &x, &y, &|_| None).unwrap().open, vec![]);
+    went::forget(&mut y);
     let j = ways::join(&k.p, &x, &y, &|_| None).unwrap();
     assert_eq!(j.open.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["was put on V3 at 0:00:24.000, where nothing else lies; the other one made the film 9 frames shorter before that place. Whether it goes along or keeps its time cannot be told"]);
 }

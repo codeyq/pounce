@@ -10,7 +10,8 @@ Photos are chosen, developed and rendered on the Photo page (`⌘6`), in the sam
 - A photo is the same in every album: what you change in one is changed in all. Rejected in an album it is rejected there only; rejected in the Pool it is rejected in all albums. Taken out of an album and put back, it is as you left it.
 - A photo that you place in a film comes as it is on the Photo page, and what you change there afterwards is seen in the film too, until you change that clip in the film: from then on it is the film's. A cropped photo fills the frame as a photo of that shape would. Where it lies in the frame and when are always the film's.
 - Camera RAW and the JPEG or HEIC that the camera wrote beside it are one photo. Settings › Appearance › RAW and JPEG are two photos shows both.
-- A right press in the list makes a **New album**, also one of the chosen photos. Drag photos onto an album to add them. Albums can lie in bins.
+- A photo whose file is damaged says so in the viewer, also where a part of it can be seen.
+- A right press in the list makes a **New album**, also one of the chosen photos. Drag photos onto an album to add them. `↩`, a double press or Rename in its menu renames an album; Delete in its menu deletes it, and its photos stay in the project. Albums can lie in bins.
 - **Smart album**: search for something, then choose New smart album of this search. It finds photos in all albums and says how many. A press on an album goes back to it.
 - Cards of cameras stand in the list too: a press shows the photos of the card before they are copied. Those that are here already are grey. Give stars, leave photos out with `D`, choose a folder and an album at the right, then press **Copy photos**. Each copy is read back and compared; the photos stay on the card.
 - **Write sidecar files** and **Read sidecar files** (menu of an album) exchange stars, labels, keywords, title, note, artist and copyright with other programs, as XMP files beside the photos. A sidecar of another program is not replaced.
@@ -26,7 +27,7 @@ Photos are chosen, developed and rendered on the Photo page (`⌘6`), in the sam
 - Edits look alike, not the same: the scales of the settings are estimates, and the camera profiles are other ones. A message names what could not be taken over, for example healed places, perspective or the rules of smart collections.
 - A preset becomes a saved look.
 
-**Take over Lightroom edits** (menu of a photo) does the same with single photos. In Lightroom, first choose Metadata › Save Metadata to Files. What was done to the photo in Pounce is replaced.
+**Take over Lightroom edits** (menu of a photo › Versions and looks) does the same with single photos. In Lightroom, first choose Metadata › Save Metadata to Files. What was done to the photo in Pounce is replaced.
 
 ## Shoot into an album
 
@@ -53,7 +54,7 @@ Live view and focusing from here work with Sony cameras that speak Camera Contro
 
 ## Looking and choosing
 
-The strip below (Photos) has all photos of the album. The filter in its header chooses by stars, label, camera, lens, edited or not, and has the order; the search takes the same words as that of the Pool, and also `edited:yes`, `group:yes` and `album:paris`. Flags (menu of a photo, Flags) are colours, as many as you like; they are set and cleared for all chosen photos, and the strip and the grid show them at the top left of a photo.
+The strip below (Photos) has all photos of the album. The filter in its header chooses by stars, label, camera, lens, edited or not, and has the order. Filters add up; each that is on stands beside the search, and a press takes it away. A photo that leaves the filter because you rejected it or changed its stars makes room for the next one; `⌘Z` brings it back. The search takes the same words as that of the Pool, and also `edited:yes`, `group:yes` and `album:paris`. Flags (menu of a photo › Flags) are colours, as many as you like; they are set and cleared for all chosen photos, and the strip and the grid show them at the top left of a photo.
 
 To choose among photos of the same thing, show them beside each other (`⌥C`):
 
@@ -69,10 +70,10 @@ To choose among photos of the same thing, show them beside each other (`⌥C`):
 | `←` `→` | The photo before and the next one; with `⌘` the group before and the next one |
 | `1` to `5` | Stars. The same key again takes them away |
 | `6` to `9` | Label: orange, yellow, green, blue |
-| `D` | Disable the photo in this album, as `D` disables a clip: it is rejected there. Again enables it, also when it was rejected in the Pool or by another program |
+| `D` | Reject the photo in this album; again takes it back, also when it was rejected in the Pool or by another program |
 | `⌥⇧C` | All photos of the album; pinch for their size, double press to open one |
 | `⌥C` | The chosen photos, or the group, beside each other |
-| `Z` | The photo at 100 %, at the pointer; again shows it whole |
+| `Z` | The photo at 100 %, at the pointer; drag to move it; again shows it whole |
 | `C` | Compare with the photo as it came in |
 | `P` | Hide all edits; again shows them |
 | `H` | The mask that is chosen |
@@ -92,10 +93,10 @@ Keys for film, such as playing, cutting and placing, do nothing on this page. Th
 
 ## Groups
 
-Photos of one burst can be developed as one. **Group photos that belong together** (header of the strip) finds photos that were taken one after the other, of the same thing, in the same light. Or choose photos and take Make one group from their menu. A group of photos is what a group of clips is on the Edit and Colour pages: they share one grade.
+Photos of one burst can be developed as one. **Group photos that belong together** (header of the strip) finds photos that were taken one after the other, of the same thing, in the same light. Or choose photos and take Group › Make one group from their menu. A group of photos is what a group of clips is on the Edit and Colour pages: they share one grade.
 
 - At the top of the Inspector you choose what a change is for: the **Group** or **This photo**. It stays as you set it while you go through the photos of the group. Every photo that changes has a line below it. With This photo chosen, what the group gives stands small beside the name of a slider.
-- A look from **Looks**, pasted settings and Auto go to what you chose there too. A look that you saved goes to the chosen photos.
+- A look from **Looks**, pasted settings and Auto go to what you chose there too.
 - A crop, a repair and what is said of a photo are of the photos that are chosen, not of their groups.
 - Where the camera changed its exposure within a group, that is evened first.
 - The number on the first photo folds the group.
@@ -119,7 +120,7 @@ Camera RAW begins with the tones and colours of the picture that the camera stor
 | Tab | What is in it |
 |---|---|
 | Light | As in the camera, Auto, exposure, contrast, highlights, shadows, whites, blacks, midtone detail, HDR, curves |
-| Colour | Profile and look, each with an amount; white balance, temperature, tint, vibrance, saturation, black and white; Mixer: hue, saturation and luminance of eight colours and of those you pick; Grading: shadows, midtones, highlights, global |
+| Colour | Profile and look, each with an amount; white balance, temperature, tint, vibrance, saturation, black and white; Mixer: hue, saturation and luminance of eight colours and of those you pick; Grading: shadows, midtones, highlights and global, each with hue, saturation and luminance |
 | Detail | Sharpening with radius and masking, luminance and colour noise, AI noise reduction, enlarge, texture, clarity, dehaze, lens blur, vignette, grain |
 | Frame | Crop, straighten, quarter turns, mirror; perspective; lens |
 | Repair | [below](#repair) |
@@ -128,9 +129,9 @@ Camera RAW begins with the tones and colours of the picture that the camera stor
 Contrast and saturation have the numbers that they have on the Colour page: 0 is as it is, −100 is none, up to 100 on the slider and 700 typed.
 
 - The small lamps in the corners of the histogram say that shadows or highlights are clipped. Press one to see where.
-- **Highlights** and **Shadows** change the tones between white and black; **Whites** and **Blacks** change the two ends.
+- **Highlights** brings back a bright sky, **Shadows** opens what is dark; pure white and pure black stay. **Whites** and **Blacks** move the two ends.
 - **White balance**: Auto, or the eyedropper on a place that should have no colour. Where nothing in the photo is surely grey, Auto leaves it as shot and says so. Camera RAW also has Daylight, Cloudy, Shade, Tungsten, Fluorescent and Flash.
-- **Crop**: press `R`, the button beside the title Crop, or the title. A corner keeps the shape, a side changes it, a drag beside the crop turns the photo. No corner is ever empty. `R`, the button or the title again, `↩` or `⎋` ends it; the crop stays. Crop by hand ends Compare.
+- **Crop**: press `R`, the button beside the title Crop, or the title. A corner keeps the shape, a side changes it, a drag beside the crop turns the photo. No corner is ever empty. Press a shape such as 5:4 again for the upright one. `R`, the button or the title again, `↩` or `⎋` ends it; the crop stays. Crop by hand ends Compare.
 - **Profile** (camera RAW): As in the camera, Neutral, the profile in the file, or a `.dcp` file that you import.
 - **Point colour**: press the pipette in Mixer, then a colour in the photo. Its sliders change that colour and what is like it; Range says how much that is.
 - **Perspective**: Auto, Vertical, Horizontal and Full find the lines that should stand or lie; the two sliders set it by hand. With **Draw lines**, draw two to four lines along what should stand or lie.
@@ -150,8 +151,13 @@ A mask limits a change to a part of the photo. Press **+ Mask** and choose:
 | By value | Colour range, light range |
 
 - The sliders now change this part, texture, clarity, dehaze, sharpening, noise reduction and grain too; Whole photo goes back to all of it. **Reset the mask's settings**, at the end of + Mask, takes back what the chosen mask changes.
-- `+`, `−` and `∩` add a part to the mask, take one out, or keep only where both are. A range can only narrow a mask or be taken out of it.
-- Amount, Edge and Invert are below; Paint and Erase mend what was found.
+- `+`, `−` and `∩` add a part to the mask, take one out, or keep only where both are. A range can only narrow a mask or be taken out of it; a mask can have one of light and one of colour, and is where both are.
+- While a mask is looked for, or waits for you to press or draw in the photo, the sliders wait too; Esc cancels it.
+- `⌫` removes the mask that is lit; with none lit, the photo.
+- Amount, Edge and Invert are below; Paint and Erase mend what was found. While you paint, Size, Softness and Flow are there too: Flow says how much of the mask one stroke makes.
+- All masks of a photo stand below Group and This photo, each with its name.
+- **Light range**: drag the ends of the band between black and white, and the small handles that make them soft, or type the numbers from 0 to 100. **Colour range**: press a colour in the photo; the pipettes choose another one or add one, a press on a swatch takes it out. Width says how much is like it, Softness how it ends. The mask is shown while you drag.
+- The menu of a mask (right press) renames, duplicates, inverts, copies, resets or removes it and switches it off. `↩` or a double press renames it.
 - A chosen gradient has handles in the photo: at both ends, at its middle, and one that turns it.
 - In a group, what is found is found in each photo; gradients and ellipses lie at the same place of each; what is painted is of one photo. **One person** is the same one in all of them, wherever they stand: press on somebody in any photo. Where they are not in a photo the mask is empty, and the mask's chip counts it (`4/5`). Hair, clothes and parts of the face of one person go along.
 - Hold `D` while you paint: it takes away.
@@ -159,13 +165,13 @@ A mask limits a change to a part of the photo. Press **+ Mask** and choose:
 
 ## Repair
 
-Choose **Remove**, **Heal**, **Clone** or **Red eye**, press Paint over it, and press a spot or paint over a thing. `[` and `]` change the size. What was repaired stands in a list and as an outline in the photo: drag it, switch it off, delete it, or press Another result. What you just painted is chosen: `⌫` removes it, `D` switches it off. A stroke over a good part of a thing, or over the head of somebody, removes all of it. If some of it stays, **Remove all of it** takes the rest as well. Where so much is replaced that it mostly leaves traces, the list says how much of the photo it is.
+Choose **Remove**, **Heal**, **Clone** or **Red eye**, press Paint over it, and press a spot or paint over a thing. `[` and `]` change the size. What was repaired stands in a list and as an outline in the photo: drag it, switch it off, delete it, or press Another result. What you just painted is chosen: `⌫` removes it, `D` switches it off. A stroke over a good part of a thing, or over the head of somebody, removes all of it. If some of it stays, **Remove all of it** takes the rest as well. Where something goes on beyond the stroke and is cut off, the list says so: paint over the rest too. Where so much is replaced that it mostly leaves traces, the list says how much of the photo it is.
 
 **Find dust** repairs the same place in every photo of the group. With **Show spots** they stand out. **Find red eyes** and **Find people in the background** look in the chosen photos.
 
 ## One photo of several
 
-Choose photos, or a photo of a group, and take one of these from the menu Merge (right press), or press Merge photos below the settings, which finds out what is meant.
+Choose photos, or a photo of a group, and take one of these from their menu (right press › Merge, denoise, enlarge), or press Merge photos below the settings, which finds out what is meant.
 
 | Command | What it makes |
 |---|---|
@@ -179,20 +185,21 @@ What moved is taken from one of the photos. The new photo is a DNG beside the or
 
 ## Rendering
 
-The button at the right end of the strip's header, and **Render photos…** in the menu of a photo, show the settings; **Render n photos…** asks for the folder and puts a job of the chosen photos, or of all that are shown, into the render queue, the same queue as films. It is rendered in its turn: the Deliver page shows it as a card with the number of photos, the folder and how far it is, and its Inspector shows what it writes, which can be changed while it waits. `D` holds it, as any job. `⌘E` queues the last one again, into the same folder. Undo leaves the queue alone: `⌘Z` after that takes back your last change of a photo, and the job stays.
+The button at the right end of the strip's header, and **Render photos…** in the menu of a photo, show the settings; **Render n photos…** asks for the folder and puts a job of the chosen photos, or of all that are shown, into the render queue, the same queue as films. It is rendered in its turn: the Deliver page shows it as a card with the number of photos, the folder and how far it is, and its Inspector shows what it writes, which can be changed while it waits. The queue can be shown on the Photo page too (`⌥⌘8`): its new job is all photos of the open album. `D` disables it, as any job. `⌘E` queues the last one again, into the same folder. Undo leaves the queue alone: `⌘Z` after that takes back your last change of a photo, and the job stays.
 
 - Presets: Full size; For the web, 2048 px; Small, 1200 px; For printing, 16 bit. Save as preset keeps your own.
-- Formats: JPEG, HEIC, AVIF, PNG, TIFF 16 and 8 bit, OpenEXR. A JPEG or HEIC of an HDR photo shows its light on HDR displays and is an ordinary picture everywhere else; HEIC, AVIF, PNG and TIFF can also be HDR PQ or HLG. Also the size, quality, colour space, sharpening for screens or paper, and a watermark.
+- Formats: JPEG, HEIC, AVIF, PNG, TIFF 16 and 8 bit, OpenEXR. A JPEG or HEIC of an HDR photo shows its light on HDR displays and is an ordinary picture everywhere else; HEIC, AVIF, PNG and TIFF can also be HDR PQ or HLG. Also the size (choose one, or type the long side in pixels), quality, colour space, sharpening for screens or paper, and a watermark.
 - Names take `{name}`, `{n}`, `{date}`, `{rating}` and `{camera}`.
 - Metadata: all, those of the camera only, or none. Where a photo was taken is left out, unless a command asks for it (`location`).
 - Rendering never replaces an original, and never the file of another photo: where two photos have one name, the second file gets a number.
 - Rejected photos are not rendered, also when another program rejected them.
+- A photo whose file is missing or damaged is named; the others are rendered.
 
 An album is a timeline in which every photo is a clip: effects of the album, adjustment clips and titles over a photo are in the file too.
 
 ### Soft proof
 
-Soft proof (menu of a photo) shows the photo as it will be in sRGB, Display P3 or Adobe RGB, or on the paper of a printer whose profile this Mac has. `⌥6` then marks the colours that are lost. A label above the photo says that it is on; a press on the label ends it.
+Soft proof (menu of a photo › Print and proof) shows the photo as it will be in sRGB, Display P3 or Adobe RGB, or on the paper of a printer whose profile this Mac has. `⌥6` then marks the colours that are lost. A label above the photo says that it is on; a press on the label ends it.
 
 ### Printing
 

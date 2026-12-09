@@ -301,6 +301,7 @@ impl<'a> Walk<'a> {
             came: _,
             dolby: _,
             others: _,
+            went: _,
         } = &**seq;
         [rate.num as u64, rate.den as u64, *width as u64, *height as u64, start_tc.0 as u64, *drop_frame as u64 | (*sphere as u64) << 1 | (*vr180 as u64) << 3 | ((*album && out.tf == pn_color::Transfer::Pq) as u64) << 2]
             .into_iter()

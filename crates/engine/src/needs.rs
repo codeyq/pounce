@@ -375,10 +375,8 @@ impl Walk<'_> {
                 self.say("loader", Level::Error, "comp", "{n} loaders of compositions have nothing to show: {names}".into(), name.clone(), at)
             }
             let fonts = [n.params.text("font")].into_iter().chain(n.runs.iter().map(|r| r.font.as_str()));
-            if n.kind == "text" {
-                for f in fonts.filter(|f| !known_font(f)).map(str::to_string).collect::<Vec<_>>() {
-                    self.say("font", Level::Warning, &f, format!("the font '{f}' is not installed, another one stands in for it in {{n}} titles: {{names}}"), name.clone(), at)
-                }
+            for f in fonts.filter(|f| !known_font(f)).map(str::to_string).collect::<Vec<_>>() {
+                self.say("font", Level::Warning, &f, format!("the font '{f}' is not installed, another one stands in for it in {{n}} titles: {{names}}"), name.clone(), at)
             }
         }
     }
@@ -473,8 +471,17 @@ impl Walk<'_> {
             }
         }
         if picture && self.pictures {
+            let own = crate::carry::fonts::given(c);
             for g in crate::carry::needs::comps_of(self.p, c).into_iter().filter_map(|g| self.p.comp(g)) {
-                self.comp(g, &who, at)
+                // (as the clip has it)
+                let mut seen = false;
+                for x in own.iter().filter(|x| x.0 == g.id) {
+                    seen = true;
+                    self.comp(&crate::carry::fonts::drawn(g, Some(x.1)), &who, at)
+                }
+                if !seen {
+                    self.comp(&crate::carry::fonts::drawn(g, None), &who, at)
+                }
             }
         }
         if picture && self.pictures {

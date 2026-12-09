@@ -446,7 +446,9 @@ impl like::Like {
         n.params.set_f(schemas::node(), "exposure", self.exposure)?;
         let tone = |c: &Vec<[f32; 2]>| if c.iter().all(|p| (p[0] - p[1]).abs() < 1e-3) { vec![] } else { c.clone() };
         let hue = |c: &Vec<[f32; 2]>| if c.iter().all(|p| (p[1] - 0.5).abs() < 1e-3) { vec![] } else { c.clone() };
-        n.curves = Curves { y: self.y.clone(), r: tone(&self.r), b: tone(&self.b), hue_hue: hue(&self.hue_hue), hue_sat: hue(&self.hue_sat), hue_lum: hue(&self.hue_lum), lum_sat: hue(&self.lum_sat), ..Default::default() };
+        // (what the curves of hue go by was found with it)
+        n.params.set_f(schemas::node(), "hue_bright", 1.0)?;
+        n.curves = Curves { y: self.y.clone(), r: tone(&self.r), g: tone(&self.g), b: tone(&self.b), hue_hue: hue(&self.hue_hue), hue_sat: hue(&self.hue_sat), hue_lum: hue(&self.hue_lum), lum_sat: hue(&self.lum_sat), ..Default::default() };
         Ok(())
     }
 }

@@ -643,6 +643,8 @@ impl Scopes {
             for q in sc::locate(kind, &st, src.space, src.rendering.peak, p.rgb.map(|v| v as f64), h.x, plot.w, plot.h) {
                 let c = vec2(plot.x + q[0] * plot.w, plot.y + q[1] * plot.h);
                 if plot.inset(-4.0).contains(c) {
+                    // (those of a histogram stand on its foot: whole)
+                    let c = if family(kind) == "histogram" { vec2(c.x.clamp(r.x + 5.0, (r.r() - 5.0).max(r.x + 5.0)), c.y.clamp(r.y + 5.0, (r.b() - 5.0).max(r.y + 5.0))) } else { c };
                     ui.draw.circle_bordered(c, 4.5, Color::CLEAR, 2.5, t.bg_black);
                     ui.draw.circle_bordered(c, 3.5, Color::CLEAR, 1.0, t.text_1);
                     ui.node(Id::NONE, "focus", rect(c.x - 4.5, c.y - 4.5, 9.0, 9.0), Role::Badge, tr("scopes.focus").text, |n| {

@@ -12,6 +12,7 @@ pub const STRINGS: &[Entry] = &[
     ("photo.detail", "Detail", "细节"),
     ("photo.none", "Choose a photo to develop it", "选择一张照片开始调整"),
     ("photo.drop", "Drop photos here, or import them", "把照片拖到这里，或者导入"),
+    ("photo.fill", "Drop photos here, import them, or drag them onto it from another album", "把照片拖到这里或导入，也可以从其他相册拖进来"),
     ("photo.choose_album", "Choose an album", "选择一个相册"),
     ("photo.no_album", "No album", "没有相册"),
     ("photo.of_group", "Group {v}", "分组 {v}"),
@@ -68,9 +69,16 @@ pub fn turn(s: &mut Session, ui: &mut Ui) {
         Err(e) => ui.set_hint(&e.to_string()),
     }
 }
-/// No album is open: the viewer says how photos come.
+/// No album is open, or there is nothing in it.
+pub fn empty(s: &Session) -> bool {
+    s.seq().is_none_or(|q| q.album && q.video.iter().all(|t| t.clips.is_empty()))
+}
+/// The viewer says how photos come.
 pub fn nothing(ui: &mut Ui, s: &Session, area: Rect) {
     let p = &s.f.p;
+    if s.seq().is_some() {
+        return EmptyState { icon: "gallery", text: tr("grid.none").text, hint: tr("photo.fill").text, cmds: &["media.import"] }.show(ui, area);
+    }
     let stills = p.media.values().filter(|m| m.info.is_still()).count();
     let text = match () {
         _ if p.sequences.values().any(|q| q.album) => tr("photo.choose_album").to_string(),
@@ -94,8 +102,10 @@ pub fn ui(ui: &mut Ui, s: &mut Session, scopes: &mut crate::scopes::Scopes, area
     let first = ui.param_count();
     Panel::new("inspector", tr("panel.inspector")).show(ui, area, |ui| {
         let mut r = ui.avail();
-        // the photo in the viewer is always chosen (4.9a): also in an album that was just opened, before anybody pressed one
-        if s.seq().is_some_and(|q| q.album) && s.target_clip().is_none() && let Some(c) = s.clip_under_playhead() {
+        // the photo in the viewer is always what is changed (4.9a): also in an album that was just opened, before anybody pressed one. (An album or a job that is chosen stays so, a job as
+        // long as its queue is seen.)
+        let unseen = s.sel.iter().any(|o| matches!(o, crate::objects::Obj::Job(_))) && !crate::layout::shown(ui, s.page, PanelId::Queue);
+        if s.seq().is_some_and(|q| q.album) && (unseen || s.target_clip().is_none()) && let Some(c) = s.clip_under_playhead() {
             s.sel.replace(crate::objects::Obj::Clip(c.id));
             ui.repaint()
         }
@@ -124,13 +134,17 @@ pub fn ui(ui: &mut Ui, s: &mut Session, scopes: &mut crate::scopes::Scopes, area
         }
         let grid = columns(ui);
         *ui.state::<Theirs>(theirs_id()) = Theirs(theirs(s, &c));
-        ui.rows_in(grid, |ui| match tab {
-            Tab::Light => crate::photo_light::ui(ui, s, &c, r),
-            Tab::Colour => crate::photo_colour::ui(ui, s, &c, r),
-            Tab::Detail => crate::photo_detail::ui(ui, s, &c, r),
-            Tab::Frame => crate::photo_frame::ui(ui, s, &c, r),
-            Tab::Repair => crate::photo_repair::ui(ui, s, &c, r),
-            Tab::Info => crate::photo_info::ui(ui, s, &c, r),
+        // (a mask that was asked for is not there yet: they are for it)
+        let wait = crate::photo_parts::waits(ui, s).filter(|_| matches!(tab, Tab::Light | Tab::Colour | Tab::Detail));
+        ui.unavailable(wait.as_deref(), |ui| {
+            ui.rows_in(grid, |ui| match tab {
+                Tab::Light => crate::photo_light::ui(ui, s, &c, r),
+                Tab::Colour => crate::photo_colour::ui(ui, s, &c, r),
+                Tab::Detail => crate::photo_detail::ui(ui, s, &c, r),
+                Tab::Frame => crate::photo_frame::ui(ui, s, &c, r),
+                Tab::Repair => crate::photo_repair::ui(ui, s, &c, r),
+                Tab::Info => crate::photo_info::ui(ui, s, &c, r),
+            })
         })
     });
     tries(ui, s);
@@ -237,7 +251,7 @@ const ROW_NAMES: [&str; 12] = [
 ];
 /// What photographers call a parameter of a node.
 pub(crate) fn own_name(d: &pn_model::ParamDef) -> Option<&'static str> {
-    const NAMES: [(&str, &str); 13] = [
+    const NAMES: [(&str, &str); 16] = [
         ("sharpen", "photo.sharpening"),
         ("sharpen_radius", "photo.sharpening_radius"),
         ("highlights", "photo.highlights"),
@@ -251,8 +265,11 @@ pub(crate) fn own_name(d: &pn_model::ParamDef) -> Option<&'static str> {
         ("log_mid", "photo.midtones"),
         ("log_high", "photo.highlights"),
         ("offset", "photo.global"),
+        ("qual_lum", "part.tones"),
+        ("qual_size", "part.width"),
+        ("qual_soft", "part.soft"),
     ];
-    let own = matches!(d.group, "primary" | "wheels" | "log" | "nr" | "detail" | "raw");
+    let own = matches!(d.group, "primary" | "wheels" | "log" | "nr" | "detail" | "raw" | "qualifier");
     NAMES.iter().find(|n| own && n.0 == d.id).map(|n| tr(n.1).text)
 }
 /// Which tabs something was changed in, by a person: what import did counts as nothing.
@@ -270,8 +287,8 @@ fn changed(s: &Session, c: &pn_model::Clip) -> u32 {
         Tab::Colour => of(&["temp", "tint", "saturation", "color_boost", "offset"]) || group(&["slice", "log"]) || !part && (white || !pn_commands::tools::photo_looks::now(c).0.is_empty() || !pn_commands::tools::photo_point::of_photo(&s.f.p, c).is_empty()) || !part && fx(&["black_and_white"]),
         Tab::Detail => of(&crate::photo_detail::NOISE) || part && (of(&crate::photo_detail::PART) || of(&crate::photo_detail::PART_FX)) || !part && fx(&["sharpening", "texture", "clarity", "dehaze", "vignette", "grain"]) || !part && crate::photo_blur::changed(s, c),
         Tab::Frame => lies(&["crop", "rotation", "pitch", "yaw", "distort", "flip_h", "flip_v"]) || m.is_some_and(|m| m.decode.raw.lens == Some(false)) || fx(&["purple_fringe", "green_fringe"]) || fx(&["aberration_red", "aberration_blue"]) && !pn_engine::photos::likeness(c),
-        // (its list says it)
-        Tab::Repair | Tab::Info => false,
+        Tab::Repair => !pn_commands::tools::photo_repair::of(c).is_empty(),
+        Tab::Info => false,
     }).fold(0, |v, (i, _)| v | 1 << i)
 }
 fn tab(ui: &mut Ui, s: &Session, c: &pn_model::Clip, r: &mut Rect) -> Tab {
@@ -327,6 +344,12 @@ pub(crate) fn show_tab(ui: &mut Ui, key: &str) {
     if ui.persist.get(KEPT) != Some(key) {
         ui.persist.set(KEPT, key);
         ui.relayout()
+    }
+}
+/// A mask is changed by sliders of light, colour and detail: one of these tabs is open.
+pub(crate) fn show_sliders(ui: &mut Ui) {
+    if matches!(ui.persist.get(KEPT), Some("photo.frame" | "photo.repair" | "photo.info")) {
+        show_tab(ui, "photo.light")
     }
 }
 /// The photos that a row changes, each with its set where that is lit: the one that is looked at, then the others that are chosen.
@@ -549,6 +572,53 @@ pub(crate) fn step(s: &Session, c: &pn_model::Clip, alone: bool, name: &str) -> 
     let of = if !alone && s.target_clips().iter().any(|c| s.set_node(c).is_some()) { crate::photo_parts::sets(s) } else if n > 1 { crate::photo_parts::photos(n) } else { c.name.clone() };
     format!("{name} · {of}")
 }
+/// Whose a step is that changes nodes of photos: the mask, and the photo, its group, or how many photos they are.
+pub(crate) fn of_step(s: &Session, objs: &[crate::objects::Obj]) -> Option<String> {
+    use crate::objects::Obj;
+    let (Obj::Node(k, n) | Obj::Window(k, n, _)) = objs.first().filter(|_| s.page == Page::Photo && s.seq().is_some_and(|q| q.album))? else { return None };
+    let set = s.f.p.groups.iter().any(|g| g.id == *k);
+    let of = match s.target_clips().len() {
+        _ if set => crate::photo_parts::sets(s),
+        0 | 1 => s.clip_ref(*k)?.name.clone(),
+        n => crate::photo_parts::photos(n),
+    };
+    let mask = s.node(*k, *n).filter(|n| pn_commands::tools::photo_parts::is_mask(n)).map(crate::photo_parts::name);
+    Some(mask.map_or(of.clone(), |m| format!("{m} · {of}")))
+}
+/// What a call changes of photos by one number, of which its step says what it became.
+pub(crate) fn to_say(s: &Session, tool: &str, args: &serde_json::Value) -> Option<serde_json::Value> {
+    let one = args["values"].as_object().is_some_and(|v| v.len() == 1);
+    (one && s.page == Page::Photo && (tool == "param_set" || tool == "photo" && args["op"] == "edit")).then(|| args.clone())
+}
+/// The step that was just made says what its value became: "Exposure +0.72 · 6885.nef".
+pub(crate) fn say_step(s: &Session, label: &str, tool: &str, args: &serde_json::Value) {
+    let Some(v) = became(s, tool, args) else { return };
+    // (a shape that its step names is not said again)
+    if args["values"].get("aspect").is_some() && label.contains(':') {
+        return;
+    }
+    let said = match label.split_once(" · ") {
+        Some((what, of)) => format!("{what} {v} · {of}"),
+        None => format!("{label} {v}"),
+    };
+    s.app.engine.doc.rename_step(label, &said);
+}
+fn became(s: &Session, tool: &str, args: &serde_json::Value) -> Option<String> {
+    let (k, v) = args["values"].as_object()?.iter().next()?;
+    if tool == "param_set" {
+        let at = args["target"].as_str().or_else(|| args["targets"][0].as_str())?;
+        let (p, i) = s.param(&format!("{at}.{k}"))?;
+        let (d, v) = (p.desc(i), p.value(i));
+        let number = matches!(d.kind, ParamKind::Float | ParamKind::Int) && !v.mixed;
+        return number.then(|| NumFmt { decimals: decimals(&d), unit: "", signed: d.smin < 0.0 }.number(v.v[0]));
+    }
+    let say = |v: f64, signed: bool| NumFmt { decimals: if v.fract().abs() < 1e-3 { 0 } else { 2 }, unit: "", signed }.number(v as f32);
+    match v {
+        serde_json::Value::Number(x) => Some(say(x.as_f64()?, pn_commands::tools::photo_effects::range(k).0 < 0.0)),
+        serde_json::Value::String(t) if k == "aspect" => Some(t.clone()),
+        v => v.get("add")?.as_f64().map(|x| say(x, true)),
+    }
+}
 /// How much there is of an effect, of the photo or of its set.
 pub(crate) fn now(s: &Session, c: &pn_model::Clip, k: &str) -> f32 {
     match set(s, c).and_then(|g| s.f.p.groups.iter().find(|x| x.id == g)) {
@@ -612,6 +682,28 @@ pub fn covered(r: Rect, k: f32) -> Rect {
     rect(x, y, (b(r.r()) - x).max(0.0), (b(r.b()) - y).max(0.0))
 }
 /// A part of a frame that lies there.
+/// How far a photo is moved so that it fills an area again, or lies in its middle where it is smaller.
+pub fn back_over(photo: Rect, area: Rect) -> Vec2 {
+    let by = |a: f32, w: f32, from: f32, room: f32| if w <= room { from + room * 0.5 - (a + w * 0.5) } else { (from - a).min(0.0) + (from + room - a - w).max(0.0) };
+    vec2(by(photo.x, photo.w, area.x, area.w), by(photo.y, photo.h, area.y, area.h))
+}
+/// The photo that is looked at, where its file stops before the end of its picture: what is missing is grey, and nothing says so.
+pub fn cut(ui: &mut Ui, s: &Session) -> Option<std::sync::Arc<pn_model::MediaItem>> {
+    type Read = crate::bg::Bg<String, bool>;
+    static READ: std::sync::OnceLock<Read> = std::sync::OnceLock::new();
+    let c = s.clip_under_playhead().filter(|_| s.page == Page::Photo && s.seq().is_some_and(|q| q.album))?;
+    let m = s.f.p.media.get(&c.media).filter(|m| !m.offline && m.info.is_still() && matches!(pn_base::file_ext(&m.path).as_str(), "jpg" | "jpeg" | "tif" | "tiff" | "png"))?;
+    // (its file may be mended: it is asked now and then whether it is another one)
+    let (now, st) = (ui.time(), ui.state::<(String, u64, f64)>(Id::new("photo.cut")));
+    if st.0 != m.path || now > st.2 {
+        let at = std::fs::metadata(&m.path).ok().map_or(0, |x| x.len() ^ x.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |t| t.as_nanos() as u64));
+        *st = (m.path.to_string(), at, now + 5.0)
+    }
+    let (at, file) = (st.1, m.path.to_string());
+    let read = READ.get_or_init(|| crate::bg::Bg::new("pounce.photo-cut", 1, 256));
+    let cut = read.get(&file.clone(), at, &ui.waker(), move || Ok(pn_media::photo_cut(std::path::Path::new(&file)) == Some(true)));
+    cut.0.filter(|x| *x).map(|_| m.clone())
+}
 pub fn on(r: Rect, [x, y, w, h]: [f32; 4]) -> Rect {
     rect(r.x + x * r.w, r.y + y * r.h, w * r.w, h * r.h)
 }

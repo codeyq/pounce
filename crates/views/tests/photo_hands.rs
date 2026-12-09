@@ -28,13 +28,16 @@ impl Drop for Rig {
 impl Rig {
     /// Four photos in an album, the fourth one upright; the first is looked at.
     fn new(name: &str) -> Rig {
+        Rig::sized(name, (1728.0, 1117.0))
+    }
+    fn sized(name: &str, (w, h): (f32, f32)) -> Rig {
         set_thread_lang(Some(Lang::En));
         let _home = pn_base::Home::new();
         let dir = std::env::temp_dir().join(format!("pn-photo-hands-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut sh = Shell::new(App::new(Engine::with(Document::new(Project { name: "T".into(), ..Default::default() }))));
         sh.s.page = Page::Photo;
-        let mut h = Headless::new(1728.0, 1117.0, 1.0);
+        let mut h = Headless::new(w, h, 1.0);
         h.platform().inset = 84.0;
         let mut r = Rig { sh, h, c: vec![], group: 0, dir, _home };
         r.settle();
@@ -180,6 +183,17 @@ impl Rig {
         let o = self.call("photo", v);
         self.settle();
         o["mask"].as_str().unwrap().rsplit('/').next().unwrap().parse().unwrap()
+    }
+    /// The masks that are seen to be chosen.
+    fn masks_lit(&self) -> Vec<Id> {
+        let of = |p: &str| p.rsplit("parts/part.").next().and_then(|n| n.parse().ok());
+        self.h.tree().nodes.iter().filter(|n| n.path.contains("inspector/parts/part.") && (n.flags.has(Flags::SELECTED) || n.flags.has(Flags::CHECKED))).filter_map(|n| of(&n.path)).collect()
+    }
+    /// A slider of the column is pulled.
+    fn slide(&mut self, k: &str) {
+        let s = self.h.tree().nodes.iter().find(|n| n.path.ends_with(&format!("{k}/slider"))).unwrap_or_else(|| panic!("{k}\n{}", self.h.dump())).rect;
+        let y = s.y + s.h * 0.5;
+        self.pull((s.x + s.w * 0.5, y), (s.x + s.w * 0.8, y));
     }
     fn node(&self, n: Id) -> Option<Node> {
         self.clip(0).grade.as_ref().and_then(|g| g.node(n).cloned())
@@ -355,6 +369,24 @@ fn looks_go_to_what_is_lit() {
     assert_eq!(r.looks(), [true, false, false, false], "this photo is lit");
     assert!(!r.group_lit());
     r.run("key cmd+z");
+    // a look that was saved: of the group it is one of the group
+    r.call("photo", json!({"op": "edit", "ids": [format!("clip:{}", r.c[3])], "values": {"exposure": 1.5}}));
+    let saved = r.call("grade", json!({"op": "save", "clip": format!("clip:{}", r.c[3]), "name": "Bright"}))["path"].clone();
+    r.settle();
+    r.look(0);
+    r.run("click part.who/set");
+    let o = Obj::Preset(format!("grade:{}", saved.as_str().unwrap()).into());
+    for alone in [false, true] {
+        if alone {
+            r.run("click part.who/alone")
+        }
+        let (tool, a) = pn_views::favourites::apply(&r.sh.s, &o, &[r.c[0]]).unwrap();
+        r.call(tool, a);
+        r.settle();
+        let (g, own) = r.exposure();
+        assert_eq!((g, &own[..3]), if alone { (0.1, &[1.5, 0.0, 0.0][..]) } else { (1.5, &[0.0; 3][..]) }, "alone {alone}");
+        r.run("key cmd+z");
+    }
 }
 /// The photo in the viewer has the keys of the page: whatever was pressed, a press on it chooses it again, and crop, reject and copy mean it.
 #[test]
@@ -404,6 +436,44 @@ fn the_photo_has_the_keys() {
             r.run("key d");
         }
     }
+    // a slider that was pulled does not have them either: whoever develops a photo and crops it next, rejects it or copies its settings keeps the value
+    r.run("click photo.tabs/photo.light");
+    r.run("click inspector/parts/part.whole");
+    r.run("drag inspector/photo/contrast/slider 20 0");
+    let whole = r.sh.s.target_node().unwrap().1;
+    let contrast = |r: &Rig| r.node(whole).unwrap().params.clone();
+    let was = contrast(&r);
+    assert!(!was.is_default("contrast") && !chosen(&r));
+    r.run("key r");
+    assert!(cropping(&r) && contrast(&r) == was, "R crops: {}", r.said());
+    r.run("key r");
+    r.run("click photo.tabs/photo.light\ndrag inspector/photo/contrast/slider 4 0");
+    let was = contrast(&r);
+    r.run("key cmd+c");
+    assert_eq!(r.sh.s.app.clipboard_kind().as_deref(), Some("clips"));
+    // (and they go to the next one, where a slider is pulled too)
+    r.run(&format!("click {}", r.cell(1)));
+    r.run("drag inspector/photo/shadows/slider 4 0\nkey alt+cmd+v");
+    r.run("key enter");
+    let of = |r: &Rig, i: usize| r.clip(i).grade.as_ref().unwrap().nodes.iter().map(|n| n.params.f(schemas::node(), schemas::np::CONTRAST, Time::ZERO)).fold(1.0, |a, b| a * b);
+    assert!(of(&r, 0) != 1.0 && of(&r, 1) == of(&r, 0), "{} {}: {}", of(&r, 0), of(&r, 1), r.said());
+    r.run(&format!("click {}", r.cell(0)));
+    r.run("drag inspector/photo/contrast/slider 4 0");
+    let was = contrast(&r);
+    r.run("key d");
+    assert!(!r.clip(0).enabled && contrast(&r) == was, "D rejects: {}", r.said());
+    r.run("key d");
+    assert!(r.clip(0).enabled);
+    // its menu has them
+    r.run("rclick inspector/photo/contrast/slider");
+    let reset = r.h.tree().nodes.iter().find(|n| n.path.contains("popup") && n.path.ends_with("object.reset")).map(|n| n.path.clone()).unwrap_or_else(|| panic!("{}", r.h.dump()));
+    r.run(&format!("click {reset}"));
+    assert!(contrast(&r).is_default("contrast"), "{}", r.h.dump());
+    // with a mask chosen D is the mask's
+    r.run(&format!("click inspector/parts/part.{n}"));
+    r.run("drag inspector/photo/contrast/slider 20 0\nkey d");
+    assert!(r.clip(0).enabled && !r.node(n).unwrap().enabled && !r.node(n).unwrap().params.is_default("contrast"));
+    r.run("key d");
     // what only came along with the photo is not what is rejected or cropped
     r.run("click photo.tabs/photo.light");
     r.run("click inspector/parts/part.whole");
@@ -411,4 +481,1101 @@ fn the_photo_has_the_keys() {
     r.run("key right");
     r.run("key d");
     assert!(!r.clip(1).enabled, "{}", r.said());
+}
+fn crop_of(r: &Rig) -> [f64; 4] {
+    let p = r.sh.s.app.project();
+    let q = p.active().unwrap();
+    let c = r.clip(0);
+    pn_commands::tools::photo_room(q, &c, &p.media[&c.media]).crop()
+}
+fn turn_of(r: &Rig) -> f32 {
+    r.clip(0).video.f(schemas::clip_video(), schemas::cv::ROTATION, Time::ZERO)
+}
+/// A corner of a crop goes as far as it is pulled, and the one across from it stays.
+#[test]
+fn a_corner_goes_as_far_as_it_is_pulled() {
+    let mut r = Rig::new("corner");
+    r.run("key r");
+    let (from, to) = (r.at(1.0, 1.0), r.at(0.2, 0.2));
+    let at = r.h.tree().nodes.iter().find(|n| n.path.ends_with("viewer/crop/bottomRight")).unwrap_or_else(|| panic!("{}", r.h.dump())).rect;
+    r.pull((at.x + at.w * 0.5, at.y + at.h * 0.5), to);
+    let c = crop_of(&r);
+    assert!(c[0] < 1e-3 && c[1] < 1e-3 && (c[2] - 0.2).abs() < 0.02 && (c[3] - 0.2).abs() < 0.02, "{c:?}");
+    r.run("key cmd+z");
+    // past the corner across: a little is left, of the same shape
+    let at = r.h.tree().nodes.iter().find(|n| n.path.ends_with("viewer/crop/bottomRight")).unwrap().rect;
+    r.pull((at.x + at.w * 0.5, at.y + at.h * 0.5), (from.0 - 2000.0, from.1 - 1500.0));
+    let c = crop_of(&r);
+    assert!(c[2] >= 0.0199 && c[2] < 0.05 && (c[2] - c[3]).abs() < 1e-3, "{c:?}");
+    r.run("key cmd+z");
+    // a side too
+    let at = r.h.tree().nodes.iter().find(|n| n.path.ends_with("viewer/crop/left")).unwrap().rect;
+    let to = r.at(0.9, 0.5);
+    r.pull((at.x + at.w * 0.5, at.y + at.h * 0.5), to);
+    let c = crop_of(&r);
+    assert!((c[0] - 0.9).abs() < 0.02 && (c[0] + c[2] - 1.0).abs() < 1e-3 && c[3] > 0.999, "{c:?}");
+}
+/// A pull beside the crop turns the photo: in what is cut off, and outside of the photo; one step, and Esc takes it back.
+#[test]
+fn a_pull_beside_the_crop_turns() {
+    let mut r = Rig::new("turns");
+    r.call("photo", json!({"op": "edit", "ids": [format!("clip:{}", r.c[0])], "values": {"crop": [0.3, 0.3, 0.4, 0.4]}}));
+    r.settle();
+    r.run("key r");
+    let whole = r.sh.panels.viewer.shown().unwrap().visible();
+    for (where_, a, b) in [("what is cut off", r.at(0.9, 0.5), r.at(0.9, 0.7)), ("outside", (whole.x + whole.w * 0.5, whole.y - 20.0), (whole.x + whole.w * 0.6, whole.y - 20.0))] {
+        let steps = r.steps();
+        r.pull(a, b);
+        let t = turn_of(&r);
+        assert!(t > 2.0 && t < 40.0, "{where_}: {t}");
+        assert_eq!(r.steps().0, steps.0 + 1, "{where_}: one step");
+        assert!(!r.sh.s.dragging());
+        r.run("key cmd+z");
+        assert_eq!(turn_of(&r), 0.0);
+        // Esc while it is pulled
+        let steps = r.steps();
+        r.take_hold(a, b);
+        assert!(turn_of(&r) != 0.0);
+        r.run("key escape");
+        r.h.mouse_up(b.0, b.1);
+        r.settle();
+        assert!(turn_of(&r) == 0.0 && r.steps() == steps && pn_views::photo_crop::editing(&r.sh.s).is_some(), "{where_}: Esc");
+    }
+    // what is left goes along with what is seen in it: a corner of the photo is no less of a crop
+    r.call("photo", json!({"op": "edit", "ids": [format!("clip:{}", r.c[0])], "values": {"crop": [0.0, 0.0, 0.3, 0.3]}}));
+    r.settle();
+    let (a, b) = (r.at(0.9, 0.5), r.at(0.9, 0.4));
+    r.pull(a, b);
+    let (t, c) = (turn_of(&r), crop_of(&r));
+    assert!(t < -5.0 && c[2] > 0.15 && (c[2] - c[3]).abs() < 0.01, "{t} {c:?}");
+    r.run("key cmd+z\nkey cmd+z");
+    // a press alone turns nothing
+    let steps = r.steps();
+    let p = r.at(0.9, 0.5);
+    r.press(p);
+    assert_eq!((r.steps(), turn_of(&r)), (steps, 0.0));
+}
+/// The crop by hand shows the whole photo, however near one was.
+#[test]
+fn a_crop_is_of_the_whole_photo() {
+    let mut r = Rig::new("whole");
+    r.large();
+    let whole = r.sh.panels.viewer.shown().unwrap().visible();
+    let (x, y) = r.at(0.3, 0.3);
+    r.run(&format!("mouse {x} {y}"));
+    r.run("key alt+z");
+    let near = r.sh.panels.viewer.shown().unwrap().rect;
+    assert!(near.w > whole.w * 1.5, "100 %: {near:?} {whole:?}");
+    r.run("key r");
+    let p = r.sh.panels.viewer.shown().unwrap();
+    let now = p.visible();
+    assert!((now.w - whole.w).abs() < 2.0 && (p.rect.w - near.w).abs() > 1.0, "{now:?} {whole:?}");
+    let corner = |r: &Rig, k: &str| r.h.tree().nodes.iter().find(|n| n.path.ends_with(&format!("viewer/crop/{k}"))).unwrap_or_else(|| panic!("{}", r.h.dump())).rect;
+    let (a, b) = (corner(&r, "topLeft"), corner(&r, "bottomRight"));
+    // (a handle at the edge of the viewer is all in it)
+    assert!((a.cx() - whole.x).abs() < 8.0 && (b.cx() - whole.r()).abs() < 8.0, "{a:?} {b:?} {whole:?}");
+}
+/// A shape that is lit stands upright when it is pressed again, and lies once more; its button says which.
+#[test]
+fn a_shape_stands_upright() {
+    let mut r = Rig::new("upright");
+    let shape = |r: &Rig, i: usize| {
+        let p = r.sh.s.app.project();
+        let room = pn_commands::tools::photo_room(p.active().unwrap(), &r.clip(i), &p.media[&r.clip(i).media]);
+        let ([_, _, w, h], [pw, ph]) = (room.crop(), room.size());
+        w * pw / (h * ph)
+    };
+    let says = |r: &Rig, key: &str| r.h.tree().nodes.iter().find(|n| n.path.ends_with(&format!("photo/{key}"))).map(|n| (n.label.clone(), n.flags.has(Flags::CHECKED) || n.flags.has(Flags::SELECTED))).unwrap();
+    for i in [0, 3] {
+        r.look(i);
+        r.run("click photo.tabs/photo.frame");
+        for (key, k, turned) in [("5:4", 1.25, "4:5"), ("4:3", 4.0 / 3.0, "3:4"), ("16:9", 16.0 / 9.0, "9:16"), ("3:2", 1.5, "2:3")] {
+            // (the photo begins as it is taken; an upright one has upright shapes first)
+            let (first, then) = if i == 0 { ((k, key), (1.0 / k, turned)) } else { ((1.0 / k, turned), (k, key)) };
+            // (3:2 is what the photo has: the button is lit before it is pressed)
+            for (want, text) in if key == "3:2" { [then, first, then] } else { [first, then, first] } {
+                r.run(&format!("click inspector/photo/{key}"));
+                assert!((shape(&r, i) / want - 1.0).abs() < 0.02, "photo {i}, {key}: {} for {want}", shape(&r, i));
+                assert_eq!(says(&r, key), (text.to_string(), true), "photo {i}");
+            }
+            r.run("click inspector/photo/original");
+        }
+    }
+}
+/// A mask has a name of its own and a menu of what can be done to it.
+#[test]
+fn a_mask_has_a_name_and_a_menu() {
+    let mut r = Rig::new("mask");
+    let n = r.mask(json!({"part": "linear", "points": [[0.5, 0.3], [0.5, 0.6]]}));
+    let chip = format!("inspector/parts/part.{n}");
+    r.run(&format!("click {chip}"));
+    r.run("key enter");
+    r.run("key cmd+a\ntype Dark top\nkey enter");
+    assert_eq!(r.node(n).unwrap().label, "Dark top", "{}", r.said());
+    assert!(r.label("Dark top") && r.clip(0).name != "Dark top", "its chip says it\n{}", r.h.dump());
+    // Esc leaves it
+    r.run("key enter");
+    r.run("key cmd+a\ntype Other\nkey escape");
+    assert_eq!(r.node(n).unwrap().label, "Dark top");
+    r.run(&format!("dblclick {chip}"));
+    r.run("key cmd+a\ntype Horizon\nkey enter");
+    assert_eq!(r.node(n).unwrap().label, "Horizon");
+    r.run("key cmd+z");
+    assert_eq!(r.node(n).unwrap().label, "Dark top", "one step");
+    // it is in the project that is saved
+    let f = r.dir.join("a.pounce");
+    r.call("project", json!({"op": "save", "path": f}));
+    assert!(std::fs::read(&f).is_ok_and(|b| !b.is_empty()));
+    let text = serde_json::to_string(&*r.sh.s.app.project()).unwrap();
+    assert!(text.contains("Dark top"));
+    // the menu
+    r.run("click inspector/parts/part.whole");
+    r.run(&format!("rclick {chip}"));
+    for id in ["object.edit", "object.duplicate", "part.invert", "viewer.key", "object.enable", "object.copy", "object.remove"] {
+        assert!(r.has(&format!("/{id}")), "{id}\n{}", r.h.dump());
+    }
+    r.run("click popup/part.invert");
+    assert!(r.node(n).unwrap().windows[0].invert);
+    r.run(&format!("rclick {chip}"));
+    r.run("click popup/object.enable");
+    assert!(!r.node(n).unwrap().enabled && r.clip(0).enabled);
+    r.run(&format!("rclick {chip}"));
+    r.run("click popup/object.edit");
+    r.run("key cmd+a\ntype By menu\nkey enter");
+    assert_eq!(r.node(n).unwrap().label, "By menu");
+    r.run(&format!("rclick {chip}"));
+    r.run("click popup/object.remove");
+    assert!(r.node(n).is_none() && r.photos() == 4);
+    // a name that Pounce has for a node of its own is none
+    let m = r.mask(json!({"part": "light", "tones": [0.5, 1.0]}));
+    let a = json!({"op": "mask", "mask": format!("node:{}/{m}", r.c[0]), "name": "Point colour"});
+    assert!(r.sh.s.app.call(&Ctx::none(), "photo", a).is_err());
+}
+/// An album is chosen by a press, and the keys are its: Enter, a double press and its menu name it and never the photo that is seen, ⌫ deletes neither it nor a photo. The photo in the
+/// viewer stays what the sliders change, and what has no meaning for an album means the photo.
+#[test]
+fn an_album_is_named() {
+    let mut r = Rig::new("album");
+    let name = |r: &Rig| r.sh.s.app.project().active().unwrap().name.clone();
+    let row = "albums/rows/0/row";
+    r.run("click browser/tabs/albums");
+    r.run(&format!("click {row}"));
+    r.run("key enter");
+    r.run("key cmd+a\ntype Paris\nkey enter");
+    assert_eq!((name(&r), r.clip(0).name.clone()), ("Paris".to_string(), "DSC_0710.png".to_string()), "{}", r.said());
+    // the photo is what is changed still
+    assert!(r.sh.s.target_clip().is_some_and(|c| c.id == r.c[0]), "{:?}", r.sh.s.sel.to_vec());
+    r.run("click photo.tabs/photo.light");
+    r.run(&format!("click {row}"));
+    assert!(r.has("inspector/photo/exposure/slider"), "{}", r.h.dump());
+    r.run("key d");
+    assert!(!r.clip(0).enabled, "D is the photo's: {}", r.said());
+    r.run("key d");
+    // a press opened it: ⌫ takes neither it nor a photo, and says where it goes
+    let (album, steps) = (r.sh.s.app.project().active().unwrap().id, r.steps());
+    for k in ["backspace", "shift+backspace", "cmd+x"] {
+        r.run(&format!("key {k}"));
+        assert!(r.sh.s.app.project().sequences.contains_key(&album) && r.photos() == 4 && r.steps() == steps, "{k}: {}", r.said());
+    }
+    r.run("key backspace");
+    assert!(r.said().contains("from its menu"), "{}", r.said());
+    r.run(&format!("rclick {row}"));
+    r.run("click remove");
+    assert!(!r.sh.s.app.project().sequences.contains_key(&album), "{}", r.said());
+    r.run("key cmd+z");
+    r.run(&format!("click {row}"));
+    assert_eq!((name(&r), r.photos()), ("Paris".to_string(), 4));
+    // a pull of a slider is for the photo, and then that is chosen
+    let steps = r.steps();
+    r.run("drag inspector/photo/exposure/slider 12 0");
+    assert_eq!(r.steps().0, steps.0 + 1);
+    assert!(r.clip(0).grade.is_some());
+    r.run("key cmd+z");
+    r.run(&format!("click {row}"));
+    r.run("key right");
+    assert!(r.sh.s.subjects() == [Obj::Clip(r.c[1])], "an arrow goes to the photo: {:?}", r.sh.s.subjects());
+    r.run(&format!("dblclick {row}"));
+    r.run("key cmd+a\ntype Rome\nkey enter");
+    assert_eq!(name(&r), "Rome");
+    r.run(&format!("rclick {row}"));
+    r.run("click rename");
+    r.run("key cmd+a\ntype Oslo\nkey enter");
+    assert_eq!(name(&r), "Oslo");
+    r.run("key cmd+z");
+    assert_eq!(name(&r), "Rome", "one step");
+    // a photo that is pressed is what Enter names, also the one that is in the viewer already
+    let cell = r.cell(1);
+    r.run(&format!("click {row}"));
+    assert!(r.sh.s.subjects() != [Obj::Clip(r.c[1])] && r.sh.s.target_clip().is_some_and(|c| c.id == r.c[1]));
+    r.run(&format!("rclick {cell}"));
+    assert_eq!(r.sh.s.subjects(), [Obj::Clip(r.c[1])], "its menu is of the photo");
+    r.run("key escape");
+    r.run(&format!("click {row}"));
+    r.run(&format!("click {cell}"));
+    assert_eq!(r.sh.s.subjects(), [Obj::Clip(r.c[1])]);
+    r.run("key enter");
+    r.run("key cmd+a\ntype Tower\nkey enter");
+    let p = r.sh.s.app.project();
+    assert!(name(&r) == "Rome" && (r.clip(1).name.contains("Tower") || p.media[&r.clip(1).media].name.contains("Tower")), "{}", r.clip(1).name);
+}
+impl Rig {
+    /// The middle of what is at a path that ends so.
+    fn mid(&self, ends: &str) -> (f32, f32) {
+        let r = self.h.tree().nodes.iter().find(|n| n.path.ends_with(ends)).unwrap_or_else(|| panic!("{ends}\n{}", self.h.dump())).rect;
+        (r.x + r.w * 0.5, r.y + r.h * 0.5)
+    }
+    fn lit(&self, ends: &str) -> bool {
+        self.h.tree().nodes.iter().any(|n| n.path.ends_with(ends) && (n.flags.has(Flags::SELECTED) || n.flags.has(Flags::CHECKED)))
+    }
+    /// The only mask of the first photo.
+    fn only_mask(&self) -> Node {
+        let v: Vec<Node> = self.clip(0).grade.iter().flat_map(|g| g.nodes.clone()).filter(pn_commands::tools::photo_parts::is_mask).collect();
+        assert_eq!(v.len(), 1, "{v:?}");
+        v[0].clone()
+    }
+    /// A photo that is larger than the viewer is looked at.
+    fn large(&mut self) {
+        let f = self.picture("DSC_0799.png", (3600, 2400));
+        let m = self.call("media_import", json!({"paths": [f]}))["imported"][0]["id"].clone();
+        let o = self.call("photo", json!({"op": "album", "album": "Real", "ids": [m]}));
+        let c = id_of(&o["added"][0]["clip"]).unwrap();
+        self.settle();
+        self.sh.s.reach(c);
+        self.settle();
+    }
+}
+/// A range of light has a strip from black to white: both ends of the band and their softness are pulled and typed, and the mask is seen meanwhile. As a piece of another mask it has a
+/// button, and goes alone.
+#[test]
+fn a_range_of_light_is_pulled() {
+    let mut r = Rig::new("light");
+    let n = r.mask(json!({"part": "light"}));
+    r.run(&format!("click inspector/parts/part.{n}"));
+    let lum = |r: &Rig| r.node(n).unwrap().params.value(schemas::node(), "qual_lum", Time::ZERO);
+    assert_eq!(lum(&r), [0.5, 1.0, 0.1, 0.1]);
+    for (end, i, by) in [("low", 0, 30.0), ("high", 1, -40.0), ("softLow", 2, -20.0), ("softHigh", 3, 20.0)] {
+        let (was, steps) = (lum(&r), r.steps());
+        let a = r.mid(&format!("inspector/parts/qual_lum/{end}"));
+        // (the handles of a softness lie in the lower half of the strip)
+        let b = (a.0 + by, a.1);
+        r.take_hold(a, b);
+        assert!(pn_views::photo_brush::film(&mut r.h.ui, &r.sh.s).is_some_and(|f| f.1 == n), "{end}: the mask is seen while it is pulled");
+        r.h.mouse_up(b.0, b.1);
+        r.settle();
+        let now = lum(&r);
+        assert!((now[i] - was[i]).abs() > 0.02 && (0..4).all(|k| k == i || now[k] == was[k]), "{end}: {was:?} {now:?}");
+        assert_eq!(r.steps().0, steps.0 + 1, "{end}: one step");
+    }
+    r.h.mouse_move(5.0, 5.0);
+    r.until(|_| true);
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        r.settle();
+    }
+    assert!(pn_views::photo_brush::film(&mut r.h.ui, &r.sh.s).is_none(), "and no longer");
+    // typed
+    r.run("dblclick inspector/parts/qual_lum/a");
+    r.run("key cmd+a\ntype 25\nkey enter");
+    assert_eq!(lum(&r)[0], 0.25);
+    // (its numbers are whole ones from 0 to 100, each with its name, in the order in which the handles stand)
+    let mut numbers: Vec<(f32, String, String)> = r.h.tree().nodes.iter().filter(|x| ["a", "b", "c", "d"].iter().any(|k| x.path.ends_with(&format!("parts/qual_lum/{k}")))).map(|x| (x.rect.x, x.label.clone(), x.value.clone())).collect();
+    numbers.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let said: Vec<(&str, &str)> = numbers.iter().map(|x| (x.1.trim_start_matches("Tones "), x.2.as_str())).collect();
+    let want = [2, 0, 1, 3].map(|i| format!("{:.0}", lum(&r)[i] * 100.0));
+    assert_eq!(said, [("Low soft", want[0].as_str()), ("Low", "25"), ("High", want[2].as_str()), ("High soft", want[3].as_str())]);
+    let Rig { sh, h, .. } = &mut r;
+    let drawn: Vec<String> = h.texts_drawn(&mut |ui: &mut Ui| sh.ui(ui)).into_iter().map(|t| t.text).collect();
+    assert!(drawn.iter().filter(|t| *t == "Soft").count() == 2 && drawn.iter().any(|t| t == "Low") && drawn.iter().any(|t| t == "High"), "{drawn:?}");
+    // a piece of another mask
+    let m = r.mask(json!({"part": "linear", "points": [[0.5, 0.3], [0.5, 0.6]]}));
+    r.call("photo", json!({"op": "mask", "ids": [format!("clip:{}", r.c[0])], "mask": format!("node:{}/{m}", r.c[0]), "part": "light", "join": "intersect"}));
+    r.settle();
+    r.run(&format!("click inspector/parts/part.{m}"));
+    assert!(!r.has("inspector/parts/qual_lum/low"), "the gradient is the chosen piece");
+    r.run("click inspector/parts/piece.range");
+    assert!(r.has("inspector/parts/qual_lum/low") && r.lit("inspector/parts/piece.range"), "{}", r.h.dump());
+    let a = r.mid("inspector/parts/qual_lum/low");
+    r.pull(a, (a.0 + 20.0, a.1));
+    assert!(r.node(m).unwrap().params.value(schemas::node(), "qual_lum", Time::ZERO)[0] > 0.52);
+    assert!(r.lit("inspector/parts/piece.range"), "it is the chosen piece still");
+    r.run("key backspace");
+    let x = r.node(m).unwrap();
+    assert!(x.windows.len() == 1 && !pn_commands::tools::photo_parts::ranged(&x) && r.photos() == 4, "the range alone goes: {}", r.said());
+}
+/// A range of colour is of what was pressed in the photo: more of it, less of it, wider and softer.
+#[test]
+fn a_range_of_colour_is_picked() {
+    use pn_commands::tools::photo_parts::picks;
+    let mut r = Rig::new("colour");
+    r.run("click inspector/parts/part.new");
+    let item = r.h.tree().nodes.iter().find(|n| n.path.ends_with("/color")).unwrap_or_else(|| panic!("{}", r.h.dump())).path.clone();
+    r.run(&format!("click {item}"));
+    let (red, blue) = (r.at(0.7, 0.25), r.at(0.7, 0.75));
+    r.press(red);
+    let one = picks(&r.only_mask());
+    assert!(one.len() == 1 && one[0][0] > one[0][2] + 0.1, "{one:?}");
+    r.run("click inspector/parts/part.pick_add");
+    assert!(r.lit("inspector/parts/part.pick_add"));
+    r.press(blue);
+    let two = picks(&r.only_mask());
+    assert!(two.len() == 2 && two[1][2] > two[1][0] + 0.1, "{two:?}");
+    r.run("click inspector/parts/pick.1");
+    assert_eq!(picks(&r.only_mask()), two[1..], "the red one is taken out");
+    r.run("key cmd+z");
+    assert_eq!(picks(&r.only_mask()), two, "one step");
+    for id in ["qual_size", "qual_soft"] {
+        let of = |r: &Rig| r.only_mask().params.value(schemas::node(), id, Time::ZERO)[0];
+        let was = of(&r);
+        r.run(&format!("drag inspector/parts/{id}/slider 20 0"));
+        assert!(of(&r) > was + 0.01, "{id}: {was} {}", of(&r));
+    }
+    // another one in their place
+    r.run("click inspector/parts/part.pick");
+    r.press(blue);
+    let last = picks(&r.only_mask());
+    assert!(last.len() == 1 && last[0][2] > last[0][0] + 0.1, "{last:?}");
+}
+/// The brush of a mask shows that it is on, how large and soft it is and how much one stroke makes, before the first stroke and while it paints.
+#[test]
+fn the_brush_of_a_mask_is_seen() {
+    let mut r = Rig::new("brush");
+    let rows = ["inspector/parts/brush_size/slider", "inspector/parts/brush_soft/slider", "inspector/parts/brush_flow/slider"];
+    assert!(rows.iter().all(|k| !r.has(k)));
+    r.run("click inspector/parts/part.new");
+    let item = r.h.tree().nodes.iter().find(|n| n.path.ends_with("/brush")).unwrap_or_else(|| panic!("{}", r.h.dump())).path.clone();
+    r.run(&format!("click {item}"));
+    assert!(rows.iter().all(|k| r.has(k)) && r.lit("inspector/parts/part.paint"), "{}", r.h.dump());
+    r.run("drag inspector/parts/brush_flow/slider -60 0");
+    let (a, b) = (r.at(0.3, 0.5), r.at(0.6, 0.5));
+    r.pull(a, b);
+    let flow = r.only_mask().windows[0].paint[0].flow;
+    assert!((0.05..0.95).contains(&flow), "{flow}");
+    assert!(rows.iter().all(|k| r.has(k)) && r.lit("inspector/parts/part.paint"), "it goes on");
+    r.pull(a, b);
+    assert_eq!(r.only_mask().windows[0].paint.len(), 2);
+    // Paint again: it is put away; once more: it is on
+    r.run("click inspector/parts/part.paint");
+    assert!(rows.iter().all(|k| !r.has(k)) && !r.lit("inspector/parts/part.paint"), "{}", r.h.dump());
+    r.run("click inspector/parts/part.paint");
+    assert!(rows.iter().all(|k| r.has(k)) && r.lit("inspector/parts/part.paint"));
+    r.pull(a, b);
+    let p = r.only_mask().windows[0].paint.clone();
+    assert!(p.len() == 3 && (p[2].flow - flow).abs() < 0.01, "{p:?}");
+    r.run("key escape");
+    assert!(rows.iter().all(|k| !r.has(k)));
+}
+/// A photo at 100 % goes along with the hand where no tool is on; one that is seen whole stays where it is.
+#[test]
+fn a_photo_is_moved_by_hand() {
+    let mut r = Rig::new("moved");
+    r.large();
+    let of = |r: &Rig| r.sh.panels.viewer.shown().unwrap().rect;
+    let (was, steps) = (of(&r), r.steps());
+    let (a, b) = (r.at(0.6, 0.6), r.at(0.5, 0.52));
+    r.pull(a, b);
+    assert_eq!(of(&r), was, "seen whole");
+    r.run(&format!("mouse {} {}", a.0, a.1));
+    r.run("key alt+z");
+    let was = of(&r);
+    let chosen = r.sh.s.sel.to_vec();
+    r.pull(a, b);
+    let now = of(&r);
+    assert!((now.x - was.x - (b.0 - a.0)).abs() < 2.0 && (now.y - was.y - (b.1 - a.1)).abs() < 2.0, "{was:?} {now:?}");
+    assert!(r.steps() == steps && r.sh.s.sel.to_vec() == chosen);
+    // with a tool in hand the pull is the tool's
+    r.run("click inspector/parts/part.new");
+    let item = r.h.tree().nodes.iter().find(|n| n.path.ends_with("/linear")).unwrap().path.clone();
+    r.run(&format!("click {item}"));
+    let was = of(&r);
+    r.pull(a, b);
+    assert!(of(&r) == was && r.steps().0 == steps.0 + 1, "{was:?} {:?}", of(&r));
+}
+/// Filters add up, and what is on reads in plain words beside the search, where a press takes it away.
+#[test]
+fn filters_add_up() {
+    let mut r = Rig::new("filters");
+    let media = |r: &Rig, i: usize| format!("media:{}", r.clip(i).media);
+    for (i, n) in [(0, 3), (1, 4), (2, 5)] {
+        let m = media(&r, i);
+        r.call("media_set", json!({"op": "set", "ids": [m], "values": {"rating": n}}));
+    }
+    r.call("param_set", json!({"target": format!("clip:{}", r.c[1]), "values": {"enabled": false}}));
+    r.settle();
+    let text = |r: &mut Rig| pn_views::photo_grid::view(&mut r.h.ui).ask.text.clone();
+    let menu = |r: &mut Rig, way: &[&str]| {
+        r.run("click shots/tools/shots.filter");
+        for label in way {
+            let n = r.h.tree().nodes.iter().find(|n| n.label == *label && n.path.contains("popup")).unwrap_or_else(|| panic!("{label}\n{}", r.h.dump())).path.clone();
+            r.run(&format!("click {n}"));
+        }
+    };
+    menu(&mut r, &["Rating", "At least 3 stars"]);
+    menu(&mut r, &["Not rejected"]);
+    assert_eq!(text(&mut r), "rating:>=3 -rating:reject");
+    let cells = |r: &Rig| r.h.tree().nodes.iter().filter(|n| n.path.contains("shots/") && n.addr.starts_with("clip:")).map(|n| n.addr.clone()).collect::<std::collections::BTreeSet<_>>().len();
+    assert_eq!(cells(&r), 2, "{}", r.h.dump());
+    assert!(r.label("At least 3 stars") && r.label("Not rejected"), "{}", r.h.dump());
+    assert!(!r.h.tree().nodes.iter().any(|n| n.path.ends_with("shots/tools/search") && format!("{:?}", n.value).contains("rating")), "{}", r.h.dump());
+    // what is typed stands in the field, and is looked for beside them
+    r.run("click shots/tools/search\ntype 0712\nkey enter");
+    assert_eq!((text(&mut r), cells(&r)), ("rating:>=3 -rating:reject 0712".to_string(), 1));
+    r.run("click shots/tools/filter.rating:>=3");
+    assert_eq!(text(&mut r), "-rating:reject 0712");
+    assert!(!r.label("At least 3 stars"));
+}
+/// A size of one's own for what is rendered is typed.
+#[test]
+fn a_size_of_ones_own() {
+    let mut r = Rig::new("size");
+    let long = |r: &Rig| r.h.ui.persist.get("photo.out").and_then(|t| serde_json::from_str::<Value>(t).ok()).map(|v| v["values"]["within"]["long"].clone()).unwrap_or_default();
+    r.run("click shots/tools/export");
+    for (typed, want) in [("1500", json!(1500)), ("2048", json!(2048)), ("", Value::Null), ("99999", json!(16384))] {
+        let f = r.h.tree().nodes.iter().find(|n| n.path.ends_with("within-px")).unwrap_or_else(|| panic!("{}", r.h.dump())).path.clone();
+        r.run(&format!("click {f}"));
+        r.run("key cmd+a\nkey backspace");
+        if !typed.is_empty() {
+            r.run(&format!("type {typed}"));
+        }
+        r.run("key enter");
+        assert_eq!(long(&r), want, "{typed}");
+    }
+}
+/// What is saved as a look is all that is seen of a photo, also what its group does.
+#[test]
+fn a_saved_look_is_all_that_is_seen() {
+    let mut r = Rig::grouped("saved");
+    r.call("photo", json!({"op": "edit", "ids": [format!("clip:{}", r.c[0])], "values": {"exposure": 1.25, "vignette": -40}}));
+    let path = r.call("grade", json!({"op": "save", "clip": format!("clip:{}", r.c[0]), "name": "All of it"}))["path"].clone();
+    r.call("grade", json!({"op": "load", "path": path, "clips": [format!("clip:{}", r.c[3])]}));
+    r.settle();
+    let of = |k: usize| r.clip(3).grade.as_ref().unwrap().nodes.iter().map(|n| n.params.f(schemas::node(), k, Time::ZERO)).fold(0.0, |a: f32, b| if (b - 1.0).abs() < 1e-6 { a } else { a + b });
+    assert_eq!(r.exposure().1[3], 1.25, "what its group does");
+    assert!(of(schemas::np::CONTRAST) != 0.0, "what it does itself");
+    assert_eq!(r.clip(3).fx.len(), 1, "{:?}", r.clip(3).fx);
+    assert_eq!(r.clip(3).group, 0);
+}
+/// A job of the queue can be chosen on this page: its keys are its own, and the photo stays what is changed.
+#[test]
+fn a_job_is_chosen() {
+    let mut r = Rig::new("jobs");
+    for k in ["a", "b"] {
+        let to = r.dir.join(k);
+        r.call("render", json!({"op": "add", "photos": "Real", "values": {"format": "png"}, "path": to, "start": false, "name": format!("Job {k}")}));
+    }
+    r.run("key alt+cmd+8");
+    let ids: Vec<Id> = r.sh.s.app.project().queue.iter().map(|j| j.id).collect();
+    let row = r.h.tree().nodes.iter().find(|n| n.addr == format!("job:{}", ids[0])).unwrap_or_else(|| panic!("{}", r.h.dump())).path.clone();
+    r.run(&format!("click {row}"));
+    assert_eq!(r.sh.s.sel.to_vec(), [Obj::Job(ids[0])]);
+    assert!(r.sh.s.target_clip().is_some_and(|c| c.id == r.c[0]));
+    r.run("click photo.tabs/photo.light");
+    assert!(r.has("inspector/photo/exposure/slider"));
+    r.run(&format!("click {row}"));
+    r.run("key d");
+    assert!(r.sh.s.app.project().queue[0].held && r.clip(0).enabled, "D holds the job: {}", r.said());
+    r.run("key down");
+    assert_eq!(r.sh.s.sel.to_vec(), [Obj::Job(ids[1])]);
+    r.run("key backspace");
+    assert!(r.sh.s.app.project().queue.iter().map(|j| j.id).eq([ids[0]]) && r.photos() == 4, "{}", r.said());
+    // a press on the photo, an arrow and Esc go back to it
+    let p = r.at(0.5, 0.5);
+    r.press(p);
+    assert!(r.sh.s.subjects() == [Obj::Clip(r.c[0])]);
+    r.run(&format!("click {row}"));
+    r.run("key escape");
+    assert!(r.sh.s.subjects() == [Obj::Clip(r.c[0])], "{:?}", r.sh.s.subjects());
+}
+/// The new job of an album is one of photos: presets of photos, a folder, how many they are; its button adds it. That of a film is one of a film.
+#[test]
+fn the_new_job_of_an_album_is_of_photos() {
+    let mut r = Rig::new("draft");
+    r.run("key alt+cmd+8");
+    let texts = |r: &mut Rig| -> Vec<String> {
+        let Rig { sh, h, .. } = r;
+        h.texts_drawn(&mut |ui: &mut Ui| sh.ui(ui)).into_iter().map(|t| t.text).collect()
+    };
+    let t = texts(&mut r);
+    assert!(t.iter().any(|x| x == "Full size") && t.iter().any(|x| x.starts_with("4 photos · JPEG")), "{t:?}");
+    assert!(!t.iter().any(|x| x.contains("YouTube") || x == "File name" || x == "Render range" || x.contains("MP4")), "{t:?}");
+    let to = r.dir.join("out");
+    r.call("param_set", json!({"target": "job:0", "values": {"location": to}}));
+    r.settle();
+    assert!(texts(&mut r).iter().any(|x| x == "Full size"), "it stays one of photos when its folder is chosen");
+    r.run("click queue/scroll/draft/job.add");
+    let p = r.sh.s.app.project();
+    let x = p.queue[0].photos.clone().expect("a job of photos");
+    assert_eq!((p.queue.len(), p.queue[0].sequence, x.clips.len(), p.queue[0].params.text("location"), p.queue[0].preset.as_str()), (1, p.active().unwrap().id, 0, to.to_str().unwrap(), "full"));
+    // another preset of photos
+    r.call("render", json!({"op": "set", "job": "job:0", "photos": true, "preset": "small"}));
+    r.settle();
+    assert!(texts(&mut r).iter().any(|x| x.starts_with("4 photos · JPEG · Long side 1200")));
+    // a film has its own
+    r.run("command page.deliver");
+    let f = r.call("timeline", json!({"op": "create", "name": "Film"}));
+    r.call("timeline", json!({"op": "activate", "timeline": f["timeline"]}));
+    r.settle();
+    assert!(r.sh.s.seq().is_some_and(|q| !q.album), "{}", r.h.dump());
+    let t = texts(&mut r);
+    assert!(t.iter().any(|x| x.contains("YouTube")) && !t.iter().any(|x| x.starts_with("4 photos")), "{t:?}");
+    r.run("command page.photo");
+    let t = texts(&mut r);
+    assert!(t.iter().any(|x| x.starts_with("4 photos · JPEG · Long side 1200")), "that of the album is as it was: {t:?}");
+}
+/// All masks of a photo are seen at once, each with its name, whatever the language and the size of the window.
+#[test]
+fn every_mask_is_seen() {
+    for (n, size) in [(0, (1280.0, 800.0)), (1, (1728.0, 1117.0))] {
+        let mut r = Rig::sized(&format!("masks{n}"), size);
+        let mut all = vec![];
+        for (i, part) in ["radial", "linear", "radial", "brush", "light", "linear", "radial"].iter().enumerate() {
+            let y = 0.2 + 0.08 * i as f64;
+            all.push(r.mask(json!({"part": part, "points": [[0.3, y], [0.5, y + 0.3]]})))
+        }
+        for lang in [Lang::En, Lang::Zh] {
+            set_thread_lang(Some(lang));
+            r.settle();
+            let chips: Vec<(String, pn_base::Rect)> = all.iter().map(|m| r.h.tree().nodes.iter().find(|x| x.path.ends_with(&format!("parts/part.{m}"))).map(|x| (x.label.clone(), x.rect)).unwrap_or_else(|| panic!("{lang:?} {size:?}: mask {m} is hidden\n{}", r.h.dump()))).collect();
+            let column = r.h.tree().nodes.iter().find(|x| x.path.ends_with("inspector/panel")).unwrap().rect;
+            assert!(chips.iter().all(|c| c.1.x >= column.x && c.1.r() <= column.r() && c.1.w > 20.0), "{lang:?} {size:?}: {chips:?}");
+            assert!((0..7).all(|a| (a + 1..7).all(|b| chips[a].1.intersect(&chips[b].1).is_empty() && chips[a].0 != chips[b].0)), "{lang:?} {size:?}: {chips:?}");
+            // each is reached, and what is below them is below them
+            for m in &all {
+                r.run(&format!("click parts/part.{m}"));
+                assert_eq!(r.sh.s.target_node().map(|t| t.1), Some(*m));
+            }
+            let low = chips.iter().map(|c| c.1.b()).fold(0.0, f32::max);
+            assert!(r.mid("parts/amount/slider").1 > low);
+        }
+        set_thread_lang(Some(Lang::En))
+    }
+}
+/// A step says what became of which photo: of one, of its group, of a mask.
+#[test]
+fn history_says_photo_and_value() {
+    let mut r = Rig::grouped("history");
+    let last = |r: &Rig| { let h = r.sh.s.app.engine.doc.history(); h.iter().find(|x| x.current).unwrap().label.clone() };
+    let pull = |r: &mut Rig, row: &str| {
+        let a = r.mid(&format!("inspector/photo/{row}/slider"));
+        r.pull(a, (a.0 + 22.0, a.1));
+    };
+    pull(&mut r, "exposure");
+    let l = last(&r);
+    assert!(l.starts_with("Exposure +") && l.ends_with(" · Group of 3"), "{l}");
+    r.run("click part.who/alone");
+    pull(&mut r, "contrast");
+    let l = last(&r);
+    assert!(l.starts_with("Contrast +") && l.ends_with(" · DSC_0710.png"), "{l}");
+    // typed
+    r.run("dblclick inspector/photo/contrast/value");
+    r.run("key cmd+a\ntype 12\nkey enter");
+    assert_eq!(last(&r), "Contrast +12 · DSC_0710.png");
+    let m = r.mask(json!({"part": "radial", "points": [[0.3, 0.3], [0.5, 0.5]]}));
+    r.run(&format!("click parts/part.{m}"));
+    pull(&mut r, "exposure");
+    let l = last(&r);
+    assert!(l.starts_with("Exposure +") && l.ends_with(" · Ellipse · DSC_0710.png"), "{l}");
+    // what is pulled in the photo says the mask too, and so does the line of hints: no window
+    let m = r.mask(json!({"part": "linear", "points": [[0.5, 0.3], [0.5, 0.6]]}));
+    r.run(&format!("click parts/part.{m}"));
+    let b = r.mid("/softB");
+    r.pull(b, (b.0, b.1 + 40.0));
+    let l = last(&r);
+    assert!(l.ends_with(" · Gradient · DSC_0710.png"), "{l}");
+    let hint = |r: &Rig| r.h.tree().nodes.iter().find(|n| n.path.ends_with("hint")).map(|n| n.label.clone()).unwrap_or_default();
+    assert!(hint(&r).contains("Gradient") && !hint(&r).contains("Window"), "{}", hint(&r));
+    // an effect, and several photos
+    r.look(3);
+    r.run("click photo.tabs/photo.detail");
+    pull(&mut r, "clarity");
+    let l = last(&r);
+    assert!(l.starts_with("Clarity +") && l.ends_with(" · DSC_0713.png"), "{l}");
+    // what is taken back and done again keeps its name
+    assert_eq!(r.h.ui.cmds.label("edit.undo"), format!("Undo {l}"));
+    // in Chinese too
+    set_thread_lang(Some(Lang::Zh));
+    r.settle();
+    r.run("click photo.tabs/photo.light");
+    pull(&mut r, "exposure");
+    let l = last(&r);
+    assert!(l.starts_with("曝光 +") && l.ends_with(" · DSC_0713.png"), "{l}");
+    // the list: the state that was opened is called one
+    r.run("key alt+cmd+9");
+    let rows: Vec<String> = r.h.tree().nodes.iter().filter(|x| x.path.contains("history/") && x.addr.starts_with("step:")).map(|x| x.label.clone()).collect();
+    assert!(rows.iter().any(|x| *x == l) && !rows.iter().any(|x| x == "打开"), "{rows:?}");
+    set_thread_lang(Some(Lang::En));
+}
+/// Numbers below the wheel have names: hue, saturation, luminance.
+#[test]
+fn the_wheel_has_hue_saturation_luminance() {
+    let mut r = Rig::new("wheel");
+    r.run("click photo.tabs/photo.colour");
+    r.h.ui.persist.set_bool("section/photo.grading", true);
+    r.settle();
+    let value = |r: &Rig| r.sh.s.target_node().and_then(|(_, n)| r.node(n)).unwrap().params.value(schemas::node(), "log_shadow", Time::ZERO);
+    for k in ["hue", "saturation", "luminance"] {
+        assert!(r.has(&format!("grading_{k}/value")), "{k}\n{}", r.h.dump());
+    }
+    let bare: Vec<String> = r.h.tree().nodes.iter().filter(|x| x.path.contains("log_shadow/") && ["Y", "R", "G", "B"].iter().any(|c| x.path.ends_with(&format!("/{c}")))).map(|x| x.path.clone()).collect();
+    assert!(bare.is_empty(), "{bare:?}");
+    let mut set = |r: &mut Rig, k: &str, v: &str| {
+        r.run(&format!("dblclick grading_{k}/value"));
+        r.run(&format!("key cmd+a\ntype {v}\nkey enter"));
+    };
+    // (a hue of no colour is kept until there is some of it)
+    set(&mut r, "hue", "120");
+    assert_eq!(value(&r)[3], 0.0);
+    set(&mut r, "saturation", "40");
+    let v = value(&r);
+    assert!(v[1] > 0.05 && (v[0] - v[2]).abs() < 1e-3 && v[0] < -0.02, "green: {v:?}");
+    let shown = |r: &Rig, k: &str| r.h.tree().nodes.iter().find(|x| x.path.ends_with(&format!("grading_{k}/value"))).unwrap().value.clone();
+    assert_eq!((shown(&r, "hue").trim_end_matches('°').trim(), shown(&r, "saturation").as_str()), ("120", "40"));
+    set(&mut r, "luminance", "-50");
+    let w = value(&r);
+    assert!((w[3] + 0.05).abs() < 1e-4 && w[..3] == v[..3], "{w:?}");
+    // a pull of a slider is one step
+    let steps = r.steps();
+    let a = r.mid("grading_hue/slider");
+    r.pull(a, (a.0 + 30.0, a.1));
+    let x = value(&r);
+    assert!(x[..3] != w[..3] && x[3] == w[3] && r.steps().0 == steps.0 + 1, "{x:?}");
+}
+/// The page says what is the matter: a file that is damaged, an album that is empty, repairs that are there.
+#[test]
+fn the_page_says_what_is_the_matter() {
+    let mut r = Rig::new("says");
+    // half of a JPEG, as a copy that broke off leaves it
+    let whole = {
+        let px = (0..320 * 240).map(|k| { let v = (k % 320) as f32 / 320.0; [v, 0.5, 1.0 - v, 1.0] }).collect();
+        pn_media::encode_image(&pn_media::Image { w: 320, h: 240, px, color_space: "srgb".into() }, pn_media::ImageFormat::Jpeg, 0.9).unwrap()
+    };
+    // what is written as TIFF, whatever it is called: its size, 8 bits of red, green and blue, and where its one strip lies
+    let tiff = {
+        let tags: [(u16, u16, u32, u32); 9] = [(256, 3, 1, 320), (257, 3, 1, 240), (258, 3, 1, 8), (259, 3, 1, 1), (262, 3, 1, 1), (273, 4, 1, 122), (277, 3, 1, 1), (278, 3, 1, 240), (279, 4, 1, 320 * 240)];
+        let mut d = b"II*\0\x08\0\0\0\x09\0".to_vec();
+        tags.iter().for_each(|t| d.extend([&t.0.to_le_bytes()[..], &t.1.to_le_bytes(), &t.2.to_le_bytes(), &t.3.to_le_bytes()].concat()));
+        d.extend([0; 4]);
+        d.extend((0..320 * 240).map(|k| (k % 255) as u8));
+        d
+    };
+    let cut = &tiff[..tiff.len() / 3];
+    for (name, bytes) in [("half.jpg", &whole[..whole.len() * 2 / 3]), ("whole.jpg", &whole[..]), ("top.jpg", cut), ("all.tif", &tiff[..])] {
+        std::fs::write(r.dir.join(name), bytes).unwrap();
+        let m = r.call("media_import", json!({"paths": [r.dir.join(name)]}))["imported"][0]["id"].clone();
+        let o = r.call("photo", json!({"op": "album", "album": "Real", "ids": [m]}));
+        r.c.push(id_of(&o["added"][0]["clip"]).unwrap());
+    }
+    let said = |r: &Rig| r.h.tree().nodes.iter().find(|n| n.path.ends_with("/damaged")).map(|n| n.label.clone());
+    r.look(4);
+    assert!(r.until(|r| said(r).is_some()), "{}", r.h.dump());
+    assert_eq!(said(&r).unwrap(), "The file is damaged, a part of the photo is missing: half.jpg");
+    r.look(5);
+    for _ in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        r.settle();
+    }
+    assert_eq!(said(&r), None, "a whole one says nothing");
+    r.look(6);
+    assert!(r.until(|r| said(r).is_some()), "{}", r.h.dump());
+    assert!(said(&r).unwrap().ends_with("top.jpg"));
+    r.look(7);
+    r.until(|r| said(r).is_none());
+    assert_eq!(said(&r), None);
+    let o = r.call("photo", json!({"op": "export", "ids": [format!("clip:{}", r.c[6])], "folder": r.dir.join("out"), "format": "jpeg"}));
+    assert!(o.to_string().contains("is not whole"), "{o}");
+    // the tab of repairs has a dot
+    let dot = |r: &Rig| r.h.dump().lines().any(|l| l.contains("photo.tabs/photo.repair") && l.contains("modified"));
+    r.look(0);
+    assert!(!dot(&r));
+    r.call("photo", json!({"op": "repair", "ids": [format!("clip:{}", r.c[0])], "how": "heal", "points": [[0.5, 0.5]], "radius": 0.05}));
+    r.settle();
+    assert!(dot(&r), "{}", r.h.dump());
+    r.look(1);
+    assert!(!dot(&r));
+    // an album with nothing in it
+    let o = r.call("photo", json!({"op": "album", "name": "Empty", "ids": [format!("clip:{}", r.c[0])]}));
+    let one = id_of(&o["added"][0]["clip"]).unwrap();
+    r.call("timeline", json!({"op": "activate", "timeline": o["album"]}));
+    r.call("photo", json!({"op": "album", "album": "Empty", "ids": [format!("clip:{one}")], "take_out": true}));
+    r.settle();
+    assert!(r.label("No photos in this album") && r.h.tree().nodes.iter().any(|n| n.path.contains("viewer") && n.label == "Import photos"), "{}", r.h.dump());
+}
+/// The menu of a photo fits on a small display, with what is used most on its first level; that of a look speaks of looks.
+#[test]
+fn menus_are_short_and_of_photos() {
+    for lang in [Lang::En, Lang::Zh] {
+        let mut r = Rig::sized(&format!("menu{lang:?}"), (1280.0, 800.0));
+        set_thread_lang(Some(lang));
+        let clips: Vec<String> = r.c[..3].iter().map(|c| format!("clip:{c}")).collect();
+        r.call("grade_group", json!({"op": "add", "clips": clips, "name": "G", "timeline": "Real"}));
+        r.settle();
+        r.look(0);
+        r.run(&format!("rclick {}", r.cell(0)));
+        let rows: Vec<(String, pn_base::Rect)> = r.h.tree().nodes.iter().filter(|n| n.path.contains("/popup/") && n.rect.h > 10.0 && n.rect.h < 30.0).map(|n| (n.label.clone(), n.rect)).collect();
+        assert!(rows.len() > 12 && rows.len() <= 28, "{} rows: {rows:?}", rows.len());
+        assert!(rows.iter().all(|x| x.1.y >= 0.0 && x.1.b() <= 800.0), "{rows:?}");
+        for id in ["photo.export", "photo.camera", "grade.auto", "media.show"] {
+            assert!(r.has(&format!("popup/{id}")), "{id}\n{}", r.h.dump());
+        }
+        for id in ["photo.denoise", "version.new", "flag.blue", "photo.print", "grade.ungroup"] {
+            assert!(!r.has(&format!("popup/{id}")), "{id} is one step further");
+        }
+        r.run("key escape");
+        set_thread_lang(Some(Lang::En));
+    }
+}
+/// At more than its whole size the next photo, of another shape, is what is seen, and not what lies beside it.
+#[test]
+fn the_next_photo_fills_the_viewer() {
+    let mut r = Rig::new("shape");
+    let wide = r.picture("wide.png", (2400, 1600));
+    let high = r.picture("high.png", (1200, 2400));
+    let ids: Vec<Value> = r.call("media_import", json!({"paths": [wide, high]}))["imported"].as_array().unwrap().iter().map(|m| m["id"].clone()).collect();
+    let o = r.call("photo", json!({"op": "album", "album": "Real", "ids": ids}));
+    r.c.extend(o["added"].as_array().unwrap().iter().map(|c| id_of(&c["clip"]).unwrap()));
+    r.settle();
+    r.look(4);
+    let (x, y) = r.at(0.9, 0.9);
+    r.run(&format!("mouse {x} {y}\nkey z"));
+    let area = |r: &Rig| r.h.tree().nodes.iter().find(|n| n.path.ends_with("viewer/panel")).map(|n| n.rect);
+    let seen = |r: &Rig| r.sh.panels.viewer.shown().expect("a photo").visible();
+    let full = seen(&r);
+    assert!(full.w > 600.0 && full.h > 400.0, "{full:?} {:?}", area(&r));
+    r.run("key right");
+    let now = seen(&r);
+    // (the upright one has 1200 pixels of width: as wide as the viewer, or all of it)
+    assert!(now.w >= full.w.min(1199.0) - 1.0 && now.h >= full.h - 1.0, "{full:?} then {now:?}");
+    r.run("key left");
+    let back = seen(&r);
+    assert!((back.w - full.w).abs() < 1.5 && (back.h - full.h).abs() < 1.5, "{full:?} then {back:?}");
+}
+/// While the crop of a photo changes, its picture in the strip is the one that there was, and nothing that lies beside the photo.
+#[test]
+fn the_strip_shows_no_black_while_a_crop_changes() {
+    let mut r = Rig::new("strip");
+    let clip = format!("clip:{}", r.c[0]);
+    r.call("photo", json!({"op": "edit", "ids": [clip], "values": {"aspect": "4:1", "exposure": 0.5}}));
+    r.settle();
+    // the share of the cell that is black
+    let black = |r: &mut Rig| -> f32 {
+        let path = r.cell(0);
+        let c = r.h.tree().nodes.iter().find(|n| n.path == path).unwrap().rect;
+        // (its picture, without the outline and the line of its name)
+        let (x0, x1, y0, y1) = (c.x + 8.0, c.r() - 8.0, c.y + 8.0, c.b() - 40.0);
+        let (w, px) = (r.h.pixel_size().0 as usize, r.h.pixels().unwrap());
+        let at: Vec<bool> = (y0 as usize..y1 as usize).flat_map(|y| (x0 as usize..x1 as usize).map(move |x| (x, y))).map(|(x, y)| px[(y * w + x) * 4..][..3].iter().all(|v| *v < 6)).collect();
+        at.iter().filter(|b| **b).count() as f32 / at.len().max(1) as f32
+    };
+    // (its picture is made in the background)
+    for _ in 0..60 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        r.settle();
+    }
+    assert!(black(&mut r) < 0.02, "{}", black(&mut r));
+    for aspect in ["1:1", "4:5"] {
+        r.sh.s.drag(pn_ui::prelude::EditPhase::Begin, "Crop", "photo", json!({"op": "edit", "ids": [clip], "values": {"aspect": aspect}})).unwrap();
+        // (a gesture that nothing carries ends after some frames)
+        let Rig { sh, h, .. } = &mut r;
+        for _ in 0..2 {
+            h.step(1.0 / 60.0, &mut |ui: &mut Ui| sh.ui(ui));
+        }
+        assert!(r.sh.s.dragging());
+        let n = black(&mut r);
+        assert!(n < 0.02, "{aspect}: {n} of it is black");
+        let _ = r.sh.s.drag(pn_ui::prelude::EditPhase::Cancel, "Crop", "photo", Value::Null);
+        r.settle();
+    }
+}
+
+/// From the moment a mask is asked for until it is there the sliders are nobody's: the photo and its group stay as they are, the column says what is looked for, and Esc gives it up.
+#[test]
+fn sliders_wait_for_the_mask() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let hold = |on: bool| pn_views::photo_parts::HOLD.with(|h| h.store(on, Relaxed));
+    for group in [false, true] {
+        let mut r = if group { Rig::grouped("waits-g") } else { Rig::new("waits") };
+        r.slide("exposure");
+        let was = r.exposure();
+        hold(true);
+        r.run("click inspector/parts/part.new");
+        r.run("click popup/light");
+        assert!(r.has("part.expected"), "it is said where the sliders are\n{}", r.h.dump());
+        assert!(r.masks_lit().is_empty());
+        r.slide("exposure");
+        r.slide("contrast");
+        // (and by keys)
+        r.run("key ]");
+        assert_eq!(r.exposure(), was, "nothing but the mask is changed");
+        // it is there: the sliders are its
+        hold(false);
+        assert!(r.until(|r| !r.masks_lit().is_empty()), "{}", r.h.dump());
+        assert!(!r.has("part.expected"));
+        let n = r.masks_lit()[0];
+        r.slide("exposure");
+        assert_eq!(r.exposure().1[1..], was.1[1..]);
+        let of = |r: &Rig| r.sh.s.node(r.sh.s.target_node().unwrap().0, n).unwrap().params.f(schemas::node(), schemas::np::EXPOSURE, Time::ZERO);
+        assert!(of(&r) > 0.1);
+        // Esc gives it up, and the photo has the sliders again
+        hold(true);
+        let steps = r.steps();
+        r.run("click inspector/parts/part.new");
+        r.run("click popup/light");
+        assert!(r.has("part.expected"));
+        r.run("key escape");
+        assert!(!r.has("part.expected"));
+        hold(false);
+        r.until(|r| r.sh.s.tasks.running() == 0);
+        r.settle();
+        assert_eq!(r.steps(), steps, "no mask comes that was given up");
+        // whoever goes on to another photo meanwhile stays there
+        hold(true);
+        r.run("click inspector/parts/part.new");
+        r.run("click popup/light");
+        r.look(3);
+        assert!(!r.has("part.expected"));
+        hold(false);
+        r.until(|r| r.sh.s.tasks.running() == 0);
+        r.settle();
+        assert_eq!(r.sh.s.target_clip().unwrap().id, r.c[3]);
+        assert!(r.masks_lit().is_empty());
+    }
+}
+/// A mask that is drawn or pressed in the photo: at once it is said what is to be done, in the column and in the hint line, wherever the pointer is; the column shows no other mask
+/// meanwhile, and the tab is one that has sliders for it.
+#[test]
+fn a_mask_says_what_it_waits_for() {
+    let mut r = Rig::new("expects");
+    let n = r.mask(json!({"part": "linear", "points": [[0.5, 0.3], [0.5, 0.6]]}));
+    r.run(&format!("click inspector/parts/part.{n}"));
+    for (what, text) in [("color", "Press a colour in the photo"), ("linear", "Drag from full to nothing")] {
+        r.run("click inspector/photo.tabs/photo.frame");
+        r.run(&format!("click inspector/parts/part.{n}"));
+        r.run("click inspector/parts/part.new");
+        r.run(&format!("click popup/{what}"));
+        assert!(r.h.tree().nodes.iter().any(|n| n.path.ends_with("part.expected") && n.label.contains(text)), "{}", r.h.dump());
+        assert!(r.said().contains(text), "{}", r.said());
+        assert!(r.masks_lit().is_empty() && !r.has("parts/intersect"), "the mask before is not what is made\n{}", r.h.dump());
+        assert!(r.has("exposure/slider"), "and the tab is Light\n{}", r.h.dump());
+        r.run("key escape");
+        assert!(!r.has("part.expected"));
+        assert_eq!(r.masks_lit(), [n]);
+    }
+}
+/// What is lit is what ⌫ takes: with a mask lit the mask goes, however it came to be lit; with none lit the photo.
+#[test]
+fn backspace_takes_what_is_lit() {
+    let drawn = || json!({"part": "linear", "points": [[0.5, 0.3], [0.5, 0.6]]});
+    // a slider of it was pulled
+    let mut r = Rig::new("lit-one");
+    let n = r.mask(drawn());
+    r.run(&format!("click inspector/parts/part.{n}"));
+    r.slide("exposure");
+    r.run("key enter");
+    r.run("key cmd+a\ntype Top\nkey enter");
+    assert_eq!(r.node(n).unwrap().label, "Top", "Enter names what is lit");
+    r.slide("exposure");
+    r.run("key backspace");
+    assert!(r.node(n).is_none() && r.photos() == 4, "{}", r.said());
+    // it is back: lit, and it goes again
+    r.run("key cmd+z");
+    let lit = r.masks_lit();
+    r.run("key backspace");
+    assert_eq!((r.node(n).is_none(), r.photos()), if lit == [n] { (true, 4) } else { (false, 3) });
+    r.run("key cmd+z");
+    // to the next photo and back
+    r.run(&format!("click inspector/parts/part.{n}"));
+    r.run("key right");
+    assert!(r.masks_lit().is_empty());
+    r.run("key left");
+    assert!(r.masks_lit().is_empty(), "no mask is lit that the keys are not for");
+    // (nor by a row that is no value of a node)
+    r.run("rclick inspector/photo/hdr/value");
+    r.run("key escape");
+    assert!(r.masks_lit().is_empty());
+    let cell = r.cell(0);
+    r.run(&format!("click {cell}"));
+    r.run("key backspace");
+    assert_eq!(r.photos(), 3);
+    r.run("key cmd+z");
+    assert!(r.photos() == 4 && r.node(n).is_some());
+    // its photo is pressed, or has its menu: the photo is meant
+    r.run(&format!("click inspector/parts/part.{n}"));
+    let cell = r.cell(0);
+    r.run(&format!("rclick {cell}"));
+    r.run("key escape");
+    assert!(r.masks_lit().is_empty());
+    r.run(&format!("click inspector/parts/part.{n}"));
+    r.run("click inspector/photo.tabs/photo.colour");
+    assert_eq!(r.masks_lit(), [n]);
+    r.run("key backspace");
+    assert!(r.node(n).is_none() && r.photos() == 4);
+    r.run("key cmd+z");
+    // the same mask of the next photo came along
+    r.look(0);
+    r.run("key cmd+c");
+    r.look(1);
+    r.run("key cmd+v");
+    r.settle();
+    r.look(0);
+    r.run(&format!("click inspector/parts/part.{n}"));
+    r.run("key right");
+    if let [m] = r.masks_lit()[..] {
+        r.run("key backspace");
+        assert!(r.photos() == 4 && r.clip(1).grade.as_ref().is_none_or(|g| g.node(m).is_none()) && r.node(n).is_some(), "{}", r.said())
+    }
+    // of several photos
+    let mut r = Rig::new("lit-n");
+    let n = r.mask(drawn());
+    r.run("key cmd+a");
+    r.run(&format!("click inspector/parts/part.{n}"));
+    assert_eq!(r.masks_lit(), [n]);
+    r.run("key backspace");
+    assert!(r.node(n).is_none() && r.photos() == 4);
+    // of a photo's own slider nothing goes, and it is said in words of photos
+    r.look(1);
+    r.slide("exposure");
+    r.run("key backspace");
+    assert_eq!(r.photos(), 4);
+    assert!(!r.said().contains("keyframe") && !r.h.ui.hint().contains("keyframe"), "{} {}", r.said(), r.h.ui.hint());
+}
+
+/// Photos are culled in a filter: the one that leaves it makes room for the next one, which is looked at and chosen, at the end for the one before; ⌘Z brings it back and shows it.
+#[test]
+fn culling_goes_on_where_it_was() {
+    let mut r = Rig::new("cull");
+    let here = |r: &Rig| (r.c.iter().position(|c| *c == r.sh.s.target_clip().unwrap().id).unwrap(), r.c.iter().position(|c| *c == r.sh.s.clip_under_playhead().unwrap().id).unwrap());
+    pn_views::photo_grid::view(&mut r.h.ui).ask.text = "-rating:reject".into();
+    r.settle();
+    let cell = r.cell(1);
+    r.run(&format!("click {cell}"));
+    r.run("key d");
+    assert!(!r.clip(1).enabled);
+    assert_eq!(here(&r), (2, 2), "the next one");
+    assert_eq!(r.sh.s.sel.to_vec(), [Obj::Clip(r.c[2])]);
+    r.run("key right");
+    assert_eq!(here(&r), (3, 3));
+    r.run("key d");
+    assert_eq!(here(&r), (2, 2), "at the end the one before");
+    r.run("key cmd+z");
+    assert_eq!((here(&r), r.clip(3).enabled), ((3, 3), true));
+    r.run("key cmd+z");
+    assert_eq!((here(&r), r.clip(1).enabled), ((1, 1), true));
+    // stars, of one that was not the first
+    for i in 0..4 {
+        let m = format!("media:{}", r.clip(i).media);
+        r.call("media_set", json!({"op": "set", "ids": [m], "values": {"rating": 4}}));
+    }
+    pn_views::photo_grid::view(&mut r.h.ui).ask.text = "rating:>=3".into();
+    r.settle();
+    let cell = r.cell(2);
+    r.run(&format!("click {cell}"));
+    r.run("key 1");
+    assert_eq!(here(&r), (3, 3));
+    // whoever looks at one that is not shown goes on from there
+    r.look(2);
+    r.run("key left");
+    assert_eq!(here(&r), (1, 1));
+}
+
+/// A second range of a mask: both stand as its pieces, each has its rows, the sliders stay those of the mask, and ⌫ takes the piece that is chosen.
+#[test]
+fn a_second_range_is_beside_the_first() {
+    let mut r = Rig::new("second");
+    let n = r.mask(json!({"part": "light", "tones": [0.4, 1.0]}));
+    r.run(&format!("click inspector/parts/part.{n}"));
+    r.run("click inspector/parts/intersect");
+    r.run("click popup/color");
+    let at = r.at(0.8, 0.2);
+    r.press(at);
+    assert!(r.has("parts/piece.range") && r.has("parts/piece.second"), "{}", r.h.dump());
+    assert_eq!(r.masks_lit(), [n], "one mask");
+    assert!(r.has("parts/qual_size/slider") && !r.has("parts/qual_lum/low"), "what came is what is seen");
+    assert!(r.has("parts/pick.1"));
+    r.slide("exposure");
+    let exposure = |r: &Rig| r.node(n).unwrap().params.f(schemas::node(), schemas::np::EXPOSURE, Time::ZERO);
+    assert!(exposure(&r) > 0.1, "the sliders are the mask's");
+    r.run("click inspector/parts/piece.range");
+    assert!(r.has("parts/qual_lum/low") && !r.has("parts/qual_size/slider"));
+    r.run("click inspector/parts/piece.second");
+    r.run("key backspace");
+    assert!(r.node(n).is_some() && !r.has("parts/piece.second") && r.photos() == 4, "{}", r.said());
+    assert_eq!(pn_commands::tools::photo_parts::range_kind(&r.node(n).unwrap()), "light");
+    r.run("key cmd+z");
+    // what came first goes as well, and the mask with it all
+    r.run("click inspector/parts/piece.range");
+    r.run("key backspace");
+    assert_eq!(pn_commands::tools::photo_parts::range_kind(&r.node(n).unwrap()), "color");
+    r.run("key cmd+z");
+    r.run(&format!("click inspector/parts/part.{n}"));
+    r.run("click inspector/parts/part.whole");
+    r.run(&format!("rclick inspector/parts/part.{n}"));
+    r.run("click popup/object.remove");
+    assert!(r.node(n).is_none() && r.masks_lit().is_empty() && !r.h.tree().nodes.iter().any(|x| x.label.contains("range") && x.path.contains("parts/part.")), "{}", r.h.dump());
+}
+/// Words of the page: of photos, one for one thing, and the photo's name in every step.
+#[test]
+fn the_page_speaks_of_photos() {
+    let mut r = Rig::new("words");
+    let name = r.clip(0).name.clone();
+    let last = |r: &Rig| { let h = r.sh.s.app.engine.doc.history(); h.iter().find(|x| x.current).unwrap().label.clone() };
+    // rejected, and taken back
+    let cell = r.cell(0);
+    r.run(&format!("rclick {cell}"));
+    let menu = |r: &Rig| r.h.tree().nodes.iter().filter(|n| n.path.contains("popup/")).map(|n| format!("{} {}", n.path.rsplit('/').next().unwrap(), n.label)).collect::<Vec<_>>();
+    let m = menu(&r);
+    assert!(m.iter().any(|x| x.starts_with("object.enable Reject")) && !m.iter().any(|x| x.starts_with("object.why") || x.starts_with("object.address")), "{m:?}");
+    r.run("key escape");
+    r.run("key d");
+    assert_eq!(last(&r), format!("Reject · {name}"));
+    r.run("key d");
+    assert_eq!(last(&r), format!("Undo reject · {name}"));
+    // a shape is said once, with the photo
+    r.run("click inspector/photo.tabs/photo.frame");
+    r.run("click inspector/photo/1:1");
+    assert_eq!(last(&r), format!("Crop 1:1 · {name}"));
+    // masks and repairs
+    r.run("click inspector/photo.tabs/photo.light");
+    r.run("click inspector/parts/part.new");
+    r.run("click popup/light");
+    assert!(r.until(|r| !r.masks_lit().is_empty()));
+    assert_eq!(last(&r), format!("Light range · {name}"));
+    // a tip of a slider names no node
+    let s = r.h.tree().nodes.iter().find(|n| n.path.ends_with("highlights/slider")).unwrap().rect;
+    r.h.mouse_move(s.x + s.w * 0.4, s.y + s.h * 0.5);
+    for _ in 0..90 {
+        let Rig { sh, h, .. } = &mut r;
+        h.step(1.0 / 60.0, &mut |ui: &mut Ui| sh.ui(ui));
+    }
+    assert!(!r.h.dump().contains("node:") || !r.h.tree().nodes.iter().any(|n| n.path.contains("tooltip") && n.label.contains("node:")), "{}", r.h.dump());
+    // Esc leaves the search
+    r.run("click shots/tools/search\ntype 0712");
+    assert!(r.h.ui.editing_text());
+    r.run("key escape");
+    assert!(!r.h.ui.editing_text() && pn_views::photo_grid::view(&mut r.h.ui).ask.text.is_empty());
+}
+
+/// A right press on an album chooses it, and loses none of the photos that were chosen: its menu makes an album of them, also where the album that is pressed is another one.
+#[test]
+fn an_album_of_what_was_chosen() {
+    for other in [false, true] {
+        let mut r = Rig::new(if other { "of-other" } else { "of-own" });
+        if other {
+            let m = format!("media:{}", r.clip(3).media);
+            r.call("photo", json!({"op": "album", "name": "Second", "ids": [m], "plain": true}));
+            r.settle();
+        }
+        let a = r.cell(1);
+        r.run(&format!("click {a}"));
+        r.sh.s.sel.add(Obj::Clip(r.c[2]));
+        r.settle();
+        assert_eq!(r.sh.s.sel.len(), 2, "{}", r.h.dump());
+        let want: Vec<Id> = [1, 2].map(|i| r.clip(i).media).into();
+        let row = if other { "Second" } else { "Real" };
+        let path = r.h.tree().nodes.iter().find(|n| n.path.contains("albums/") && n.label == row).unwrap_or_else(|| panic!("{}", r.h.dump())).path.clone();
+        r.run(&format!("rclick {path}"));
+        let item = r.h.tree().nodes.iter().find(|n| n.label == "New album of the chosen photos").unwrap_or_else(|| panic!("{}", r.h.dump())).path.clone();
+        r.run(&format!("click {item}"));
+        let p = r.sh.s.app.project();
+        let new = p.sequences.values().find(|q| q.album && !["Real", "Second"].contains(&q.name.as_str())).expect("a new album");
+        assert_eq!(new.video[0].clips.iter().map(|c| c.media).collect::<Vec<_>>(), want);
+    }
 }

@@ -19,6 +19,13 @@ const OTHER: f32 = 0.6;
 const HUE: f32 = 1.0;
 /// How many cells beyond the hole have to agree as well.
 const RIM: i32 = 2;
+/// What it costs a place that is rather sky to be something else, and the other way round; and how surely it is the one or the other where it is never that.
+const RATHER: f32 = 0.25;
+pub const SURELY: f32 = 0.75;
+/// How much more the edge of the sky counts than other places: at the rim of the hole, at a seam, and where areas are moved to meet.
+const ENDS: f32 = 4.0;
+const MEETS: f32 = 2.5;
+const EDGE: f32 = 12.0;
 
 /// The grid, what is to be filled and where nothing is taken from.
 pub struct Grid<'a> {
@@ -34,6 +41,8 @@ pub struct Grid<'a> {
     pub borders: Vec<Border>,
     /// What shows what is plain, and places of the hole that can only be that (`plain`); empty: none.
     pub plain: [Vec<bool>; 2],
+    /// Of a hole that only a part of is plain: how surely a place of it is that (1) or is not (-1), and cells where that ends (`skyline`); empty: there is no such thing.
+    pub line: (Vec<f32>, Vec<bool>),
 }
 impl<'a> Grid<'a> {
     pub fn new(img: &'a Img, hole: &'a [bool], taken: &'a [bool]) -> Grid<'a> {
@@ -71,7 +80,7 @@ impl<'a> Grid<'a> {
                 })
             })
             .collect();
-        Grid { img, hole, taken, odd: vec![], soft, beside, borders: vec![], plain: [vec![], vec![]] }
+        Grid { img, hole, taken, odd: vec![], soft, beside, borders: vec![], plain: [vec![], vec![]], line: (vec![], vec![]) }
     }
     fn size(&self) -> (i32, i32) {
         (self.img.w as i32, self.img.h as i32)
@@ -458,6 +467,10 @@ fn alone(g: &Grid, i: i32, known: f32, s: Way, not: &[(Way, i32)]) -> f32 {
         c += known * differ(g.img.at(x, y), g.img.at(x + s[0], y + s[1]));
         // (edges as well: what goes on has the same steps)
         c += known * 0.5 * (differ_steps(g, x, y, x + s[0], y + s[1]));
+        // (where the sky ends it has to end)
+        if !g.line.1.is_empty() && (g.line.1[i as usize] || g.line.1[((y + s[1]) * w + x + s[0]) as usize]) {
+            c *= ENDS
+        }
     }
     // what is as far down the picture is as far away: the ground goes on sideways
     c += 0.004 * (s[1].abs() as f32 * 2.0 + s[0].abs() as f32) / (w + h) as f32 * 8.0;
@@ -472,6 +485,13 @@ fn alone(g: &Grid, i: i32, known: f32, s: Way, not: &[(Way, i32)]) -> f32 {
         }
         if !g.plain[0].is_empty() && g.plain[1][i as usize] && !g.plain[0][from] {
             c += 1.0
+        }
+        if !g.line.0.is_empty() {
+            let v = g.line.0[i as usize];
+            c += RATHER * if g.plain[0][from] { (-v).max(0.0) } else { v.max(0.0) };
+            if v < -SURELY && g.plain[0][from] {
+                c += 1.0
+            }
         }
         c += OVER * g.borders.iter().map(|b| b.wrong(x, y, s)).fold(0.0, f32::max)
     }
@@ -503,7 +523,9 @@ fn seam(g: &Grid, i: i32, j: i32, a: Way, b: Way) -> f32 {
     let (p, q) = (differ(at(i, a), at(i, b)), differ(at(j, a), at(j, b)));
     // the steps across it, so that no edge ends at it
     let step = differ(sub(at(i, a), at(j, a)), sub(at(i, b), at(j, b)));
-    p + q + 0.6 * step + 0.012
+    // (the edge of the sky goes on across it)
+    let k = if g.line.1.is_empty() { 1.0 } else { let edge = |i: i32, s: Way| g.line.1.get(((i / w + s[1]) * w + i % w + s[0]).max(0) as usize).is_some_and(|v| *v); if edge(i, a) || edge(i, b) || edge(j, a) || edge(j, b) { MEETS } else { 1.0 } };
+    (p + q + 0.6 * step) * k + 0.012
 }
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -801,10 +823,20 @@ pub fn fit(g: &Grid, of: &[Option<Way>], fine: &Img, k: i32) -> Vec<Option<Way>>
     // (what is plain has no edges to meet)
     let mut plain = vec![false; ways.len()];
     if !g.plain[0].is_empty() {
+        let mut other = vec![false; ways.len()];
         for (i, s) in of.iter().enumerate().filter_map(|(i, s)| Some((i as i32, (*s)?))) {
-            plain[piece[i as usize] as usize] |= g.plain[0][((i / w + s[1]) * w + i % w + s[0]) as usize]
+            let of_it = g.plain[0][((i / w + s[1]) * w + i % w + s[0]) as usize];
+            plain[piece[i as usize] as usize] |= of_it;
+            other[piece[i as usize] as usize] |= !of_it
+        }
+        // (what has its edge with it has)
+        if !g.line.1.is_empty() {
+            plain.iter_mut().zip(&other).for_each(|(p, o)| *p &= !o)
         }
     }
+    // the edge of the sky, where it goes through a seam, counts more than all the grass below it
+    let edge = |i: i32, s: Way| -> bool { let (x, y) = (i % w + s[0].div_euclid(k), i / w + s[1].div_euclid(k)); x >= 0 && y >= 0 && x < w && y < h && g.line.1[(y * w + x) as usize] };
+    let firm: Vec<Vec<f32>> = (0..ways.len()).map(|p| meet[p].iter().map(|(i, n)| if !g.line.1.is_empty() && (edge(*i, if *n == u32::MAX { [0, 0] } else { ways[*n as usize] }) || edge(*i, ways[p])) { EDGE } else { 1.0 }).collect()).collect();
     for turn in 0..3 {
         for p in (0..ways.len()).filter(|p| !plain[*p]) {
             // (a long one is asked at some places)
@@ -812,15 +844,18 @@ pub fn fit(g: &Grid, of: &[Option<Way>], fine: &Img, k: i32) -> Vec<Option<Way>>
             let price = |s: Way| -> f32 {
                 meet[p]
                     .iter()
-                    .step_by(step)
-                    .map(|(i, n)| {
+                    .zip(&firm[p])
+                    .enumerate()
+                    // (at the edge of the sky at all of them)
+                    .filter(|(q, (_, f))| q % step == 0 || **f > 1.0)
+                    .map(|(_, ((i, n), f))| {
                         let (x, y) = (i % w * k, i / w * k);
                         let o = if *n == u32::MAX { [0, 0] } else { ways[*n as usize] };
                         let known = *n == u32::MAX && g.hole[*i as usize];
                         if known {
                             return 0.0;
                         }
-                        (0..k).flat_map(|b| (0..k).map(move |a| (a, b))).map(|(a, b)| differ(fine.at(x + a + s[0], y + b + s[1]), fine.at(x + a + o[0], y + b + o[1])).min(0.4)).sum::<f32>()
+                        (0..k).flat_map(|b| (0..k).map(move |a| (a, b))).map(|(a, b)| differ(fine.at(x + a + s[0], y + b + s[1]), fine.at(x + a + o[0], y + b + o[1])).min(0.4)).sum::<f32>() * f
                     })
                     .sum()
             };
@@ -938,6 +973,23 @@ mod tests {
         let less = slide(&g, &mut of, &[]);
         let off = (0..w * h).filter(|i| hole[*i] && of[*i].is_none_or(|s| s[1].rem_euclid(9) != 0)).count();
         assert!(less < -1.0 && off == 0, "{off} places of it lie off, and it costs {less} less")
+    }
+    /// A field under a sky, whose furrows lie a little lower on the right: of a hole that is filled from there the furrows would meet those beside it if all of it were laid half a
+    /// cell higher. It stays where the edge of the sky meets.
+    #[test]
+    fn the_edge_of_the_sky_counts_more_than_furrows() {
+        let (w, h, k) = (80usize, 60usize, 4usize);
+        let px = |x: usize, y: usize| if y < 100 { [0.5, 0.7, 0.9] } else if y >= 116 && (y + if x >= 160 { 2 } else { 0 }) % 6 < 3 { [0.25; 3] } else { [0.35; 3] };
+        let fine = Img { w: w * k, h: h * k, px: (0..w * h * k * k).map(|i| px(i % (w * k), i / (w * k))).collect() };
+        let img = Img { w, h, px: (0..w * h).map(|i| { let mut s = [0f32; 3]; (0..k * k).for_each(|p| { let c = px(i % w * k + p % k, i / w * k + p / k); (0..3).for_each(|n| s[n] += c[n] / (k * k) as f32) }); s }).collect() };
+        let hole: Vec<bool> = (0..w * h).map(|i| (20..30).contains(&(i % w)) && (15..39).contains(&(i / w))).collect();
+        let of: Vec<Option<Way>> = hole.iter().map(|v| v.then_some([30, 0])).collect();
+        let mut g = Grid::new(&img, &hole, &hole);
+        let way = |g: &Grid| { let v = used(&fit(g, &of, &fine, k as i32), 9); (v.len(), v[0].0) };
+        assert_eq!(way(&g), (1, [120, -2]), "the furrows meet");
+        g.plain = [(0..w * h).map(|i| !hole[i] && i / w < 25).collect(), vec![false; w * h]];
+        g.line = (vec![0.0; w * h], (0..w * h).map(|i| !hole[i] && (24..26).contains(&(i / w))).collect());
+        assert_eq!(way(&g), (1, [120, 0]), "the edge of the sky meets")
     }
     /// A dark pavement, as one in a photo developed from raw is looked at, with a road beside it that is as light and a little less warm: a place of a hole in the
     /// pavement costs more made of the road than of the pavement, as far away.

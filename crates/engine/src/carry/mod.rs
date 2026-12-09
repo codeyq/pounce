@@ -1,5 +1,6 @@
 //! Projects that travel: what a project needs from outside, folders and single files that hold it, bringing it back. Nothing is written over,
 //! every copy is read back and compared, names of people and folders of this Mac stay at home.
+mod added;
 pub mod along;
 pub mod bwf;
 pub mod folder;

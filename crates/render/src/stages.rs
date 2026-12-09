@@ -51,6 +51,7 @@ pub(crate) fn looks(w: &Work, k: f32, h: u32) -> f32 {
         Work::Matte(m) => 16.0 + 3.0 * k * (m.blur + m.grow.abs() + m.denoise.min(100.0) * 0.06),
         Work::KeyBlur(r) => 16.0 + 1.5 * r * k,
         Work::Around(light, colour) => fx::photo::reach(*light, *colour, h),
+        Work::Calm => fx::photo::calm_reach(h),
         _ => 0.0,
     }
 }
@@ -137,7 +138,7 @@ impl Renderer {
         let Some(g) = l.grade.as_ref() else { bail!("no grade") };
         let (plan, o) = (env.plan, &env.plan.opts);
         let aspect = plan.seq.width as f32 / plan.seq.height.max(1) as f32;
-        let ge = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key: None, keep: Some(node), white: plan.white_of(l), above: plan.above(l).is_some_and(|a| a > 0.0), picture: plan.under(l) };
+        let ge = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key: None, keep: Some(node), white: plan.white_of(l), full: plan.full_of(l), above: plan.above(l).is_some_and(|a| a > 0.0), picture: plan.under(l) };
         let mut comp = grade::compile_env(g, l.graded.1, &ge, luts::LutStore::global());
         info.warnings.append(&mut comp.warnings);
         self.mattes(cmd, env, l, &p, &mut comp, info)?;
@@ -218,8 +219,12 @@ impl Renderer {
             let weights = ev.imgs.get(&SOURCE).filter(|_| ev.set.alpha).cloned();
             let weights = weights.as_ref();
             let mut c = fx::Ctx::new(cmd, ev.env, ev.l.local_t, ev.env.plan.stages(ev.l).node);
-            if matches!(w, Work::Denoise(s) if s.nr_net > 0.0) && near.is_empty() && !ev.env.plan.hurried() {
-                c.whole = Some(fx::nr::whole(ev.env.plan, ev.l, *v))
+            // (who does not wait for the network has another picture)
+            if let Work::Denoise(s) = w
+                && near.is_empty()
+                && !(s.nr_net > 0.0 && ev.env.plan.hurried())
+            {
+                c.whole = Some(fx::nr::whole(ev.env.plan, ev.l, *v, s))
             }
             // of everything around: over its left and right borders, as far as it looks
             let reach = looks(w, c.k, ev.env.plan.opts.h);
@@ -241,6 +246,7 @@ impl Renderer {
                 Work::KeyBlur(r) => fx::spatial::key_blur(&mut c, &input, *r)?,
                 Work::Size(x, key) => fx::spatial::sized(&mut c, x, &input, weights, *key)?,
                 Work::Around(light, colour) => fx::photo::around(&mut c, &input, *light, *colour)?,
+                Work::Calm => fx::photo::calm(&mut c, &input)?,
                 Work::Keep => input,
                 Work::External(n, channel) => self.external(cmd, ev.env, ev.l, *n, *channel, info)?,
                 Work::Fx(f) => {

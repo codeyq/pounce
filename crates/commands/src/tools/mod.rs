@@ -82,7 +82,7 @@ pub use photo::pairs as photo_pairs;
 pub use photo::print as photo_print;
 pub use photo::proof as photo_proof;
 pub use photo::out as photo_out;
-pub use photo::queued::preset_of as photo_job_preset;
+pub use photo::queued::{draft_for as job_draft, name_of as photo_job_name, preset_of as photo_job_preset};
 pub use photo::merge as photo_merge;
 pub use photo::cull::Facts as PhotoFacts;
 pub use photo::{follow as photo_follow, like as photo_like, moved as photo_moved, point as photo_point, profile as photo_profile, upright as photo_upright, looks as photo_looks, values as photo_values, white as photo_white};

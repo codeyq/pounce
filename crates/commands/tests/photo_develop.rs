@@ -639,7 +639,9 @@ fn white_and_black_stay() {
     for (h, s) in [(-100i32, 0i32), (100, 0), (0, 100), (0, -100), (-100, 100), (100, -100)] {
         let now = tones(json!({"highlights": h, "shadows": s}));
         assert!((now[W as usize - 1] - was[W as usize - 1]).abs() < 0.01, "{h} {s}: white is {}", now[W as usize - 1]);
-        assert!(at(&now, 0.02) - at(&was, 0.02) < 0.012, "{h} {s}: black is {} and was {}", at(&now, 0.02), at(&was, 0.02));
+        // (black; what is nearly so is opened by shadows alone)
+        assert!(now[0] < was[0] + 0.004, "{h} {s}: black is {} and was {}", now[0], was[0]);
+        assert!(at(&now, 0.02) - at(&was, 0.02) < if s > 0 { 0.04 } else { 0.012 }, "{h} {s}: what is nearly black is {} and was {}", at(&now, 0.02), at(&was, 0.02));
         // (the mean of some: what is written is dithered)
         let even: Vec<f32> = now.windows(8).map(|w| w.iter().sum::<f32>() / 8.0).collect();
         let back: Vec<String> = even.windows(2).enumerate().filter(|(_, w)| w[1] < w[0] - 0.0015).map(|(i, w)| format!("{i}: {:.4} {:.4}", w[0], w[1])).collect();
@@ -650,6 +652,397 @@ fn white_and_black_stay() {
     // (nothing is left of them)
     tones(json!({"highlights": 0, "shadows": 0}));
     assert_eq!(tones(json!({"exposure": 0.0})), was);
+}
+/// Grey bars of these codes, 50 pixels wide each.
+const BARS: [u8; 16] = [0, 5, 10, 20, 30, 40, 50, 80, 120, 140, 160, 180, 200, 230, 240, 255];
+/// What codes an exported picture of the bars has.
+fn codes(i: &Image) -> [f32; 16] {
+    std::array::from_fn(|k| (0..40 * 14).map(|n| i.px[(180 + n / 14) as usize * W as usize + k * 50 + 18 + n as usize % 14][1]).sum::<f32>() / 560.0 * 255.0)
+}
+fn code(v: &[f32; 16], of: u8) -> f32 {
+    v[BARS.iter().position(|b| *b == of).unwrap()]
+}
+fn bar(x: u32, _: u32) -> [f32; 3] {
+    [BARS[(x / 50) as usize] as f32 / 255.0; 3]
+}
+/// The node of a whole photo, by its address, and a switch of it.
+fn node_of(d: &Desk, clip: &str) -> String {
+    let p = d.f.app.project();
+    let id: u64 = clip.strip_prefix("clip:").unwrap().parse().unwrap();
+    let c = p.sequences.values().find_map(|s| s.clip(id).cloned()).unwrap();
+    let set = p.groups.iter().find(|g| c.group != 0 && g.id == c.group);
+    let (owner, g) = set.and_then(|g| Some((g.id, g.post.clone()?))).unwrap_or_else(|| (id, c.grade.clone().unwrap()));
+    let n = g.nodes.iter().find(|n| n.kind == pn_model::NodeType::Corrector && n.label.is_empty() && n.windows.is_empty()).unwrap();
+    format!("{}:{owner}/{}", if owner == id { "node" } else { "group" }, n.id)
+}
+fn by_sight(d: &Desk, clip: &str) -> bool {
+    is_by_sight(d, &node_of(d, clip))
+}
+fn is_by_sight(d: &Desk, at: &str) -> bool {
+    let (owner, n) = at.split_once(':').unwrap().1.split_once('/').map(|(a, b)| (a.parse::<u64>().unwrap(), b.parse::<u64>().unwrap())).unwrap();
+    let p = d.f.app.project();
+    let g = p.sequences.values().find_map(|s| s.clip(owner).and_then(|c| c.grade.clone())).or_else(|| p.groups.iter().find(|g| g.id == owner).and_then(|g| g.post.clone())).unwrap();
+    g.node(n).unwrap().params.b(pn_model::schemas::node(), pn_model::schemas::np::TONE_SEEN, pn_base::Time::ZERO)
+}
+/// Highlights reach up to white and shadows down to black, which stay; half of a slider is half of it; whites and blacks move the ends (white itself, where a file has nothing, only a little) and keep apart what lies before them.
+#[test]
+fn tone_sliders_reach_what_is_meant() {
+    let d = Desk::jpegs("reach", &[[1.0; 3]]);
+    let (_, out) = drawn(&d, "BARS", bar);
+    let of = |v: Value| { out(json!({"highlights": 0, "shadows": 0, "whites": 0, "blacks": 0})); codes(&out(v)) };
+    let was = of(json!({"exposure": 0.0}));
+    let (h, half) = (of(json!({"highlights": -100})), of(json!({"highlights": -50})));
+    println!("highlights -100 {h:.0?}");
+    assert!(code(&h, 240) < 224.0 && code(&h, 230) < 208.0 && code(&h, 200) < 175.0, "a bright sky comes back: {h:.0?}");
+    assert!(code(&h, 255) > 253.0 && code(&h, 120) > 110.0 && (code(&h, 50) - 50.0).abs() < 1.5, "white and the dark stay: {h:.0?}");
+    assert!((0..16).all(|i| (half[i] - 0.5 * (h[i] + was[i])).abs() < 3.0), "half of it: {half:.0?} of {h:.0?}");
+    let (l, half) = (of(json!({"shadows": 100})), of(json!({"shadows": 50})));
+    println!("shadows 100 {l:.0?}");
+    assert!(code(&l, 20) > 36.0 && code(&l, 10) > 18.0 && code(&l, 40) > 60.0, "the dark opens: {l:.0?}");
+    assert!(code(&l, 0) < 1.0 && (code(&l, 160) - 160.0).abs() < 1.5 && code(&l, 120) < 130.0, "black and the light stay: {l:.0?}");
+    assert!((0..16).all(|i| (half[i] - 0.5 * (l[i] + was[i])).abs() < 3.0), "half of it: {half:.0?} of {l:.0?}");
+    let w = of(json!({"whites": -100}));
+    println!("whites -100 {w:.0?}");
+    assert!((240.0..250.0).contains(&code(&w, 255)) && code(&w, 240) < 222.0 && code(&w, 240) - code(&w, 160) > 48.0 && (code(&w, 120) - 120.0).abs() < 3.0, "{w:.0?}");
+    let b = of(json!({"blacks": 100}));
+    println!("blacks 100 {b:.0?}");
+    assert!(code(&b, 10) > 20.0 && code(&b, 50) - code(&b, 20) > 22.0 && (code(&b, 120) - 120.0).abs() < 3.0, "{b:.0?}");
+    // whatever is moved at once: no tone turns around
+    for v in [[-100, 100, -100, 100], [100, -100, 100, -100], [-100, 100, 100, -100], [-100, -100, -100, -100]] {
+        for (e, c) in [(0.0, 0), (1.0, 40), (-1.0, -40)] {
+            let t = of(json!({"highlights": v[0], "shadows": v[1], "whites": v[2], "blacks": v[3], "exposure": e, "contrast": c}));
+            assert!(t.windows(2).all(|w| w[1] > w[0] - 0.6), "{v:?} {e} {c}: {t:.0?}");
+        }
+        out(json!({"exposure": 0, "contrast": 0}));
+    }
+}
+/// A photo of before that is opened looks as it did, to the code, also when its sliders are moved; from nothing on it is as photos are now.
+#[test]
+fn tones_of_before_stay_as_they_were() {
+    let d = Desk::jpegs("before", &[[1.0; 3]]);
+    let (c, out) = drawn(&d, "BARS", bar);
+    let c = c.as_str().unwrap().to_string();
+    out(json!({"highlights": -10}));
+    assert!(by_sight(&d, &c), "a new edit goes by what is seen");
+    // (as it is in a file of then; the codes are those of version 0.7.0)
+    d.f.call("param_set", json!({"target": node_of(&d, &c), "timeline": "BARS", "values": {"tone_seen": false, "whites": 1, "blacks": 1, "shadows": 1}}));
+    for (v, then) in [
+        ([-100, 0, 0, 0], [0.0, 5.0, 10.0, 20.0, 30.0, 40.0, 50.0, 80.0, 105.6, 114.8, 130.5, 154.0, 181.9, 225.0, 238.0, 255.0]),
+        ([0, 100, 0, 0], [0.0, 5.0, 10.0, 20.0, 33.0, 50.6, 69.1, 103.0, 124.4, 140.1, 160.0, 180.0, 200.0, 230.0, 240.0, 255.0]),
+        ([0, 0, -100, 0], [0.0, 5.0, 10.0, 20.0, 30.0, 40.0, 50.0, 80.0, 120.0, 140.0, 155.6, 163.7, 167.7, 171.5, 173.0, 175.8]),
+        ([0, 0, 0, 100], [0.0, 18.0, 28.8, 43.3, 47.6, 49.8, 53.5, 80.0, 120.0, 140.0, 160.0, 180.0, 200.0, 230.0, 240.0, 255.0]),
+        ([60, -40, 30, -70], [0.0, 1.9, 3.8, 9.3, 19.8, 31.1, 42.2, 72.1, 127.6, 157.4, 180.9, 201.8, 222.2, 255.0, 255.0, 255.0]),
+    ] {
+        let now = codes(&out(json!({"highlights": v[0], "shadows": v[1], "whites": v[2], "blacks": v[3]})));
+        assert!(!by_sight(&d, &c), "{v:?}: it was edited, and is of another kind");
+        assert!((0..16).all(|i| (now[i] - then[i]).abs() < 0.8), "{v:?}: {now:.1?} and was {then:.1?}");
+    }
+    out(json!({"highlights": 0, "shadows": 0, "whites": 0, "blacks": 0}));
+    out(json!({"shadows": 100}));
+    assert!(by_sight(&d, &c), "nothing was left of it");
+    // film has none of it
+    let p = d.f.app.project();
+    let (q, clip) = p.sequences.values().filter(|s| !s.album).find_map(|s| Some((s.id, s.video.first()?.clips.first()?.id))).unwrap();
+    d.f.call("param_set", json!({"target": format!("node:{clip}/1"), "timeline": format!("timeline:{q}"), "values": {"highlights": -50, "whites": 20}}));
+    let g = d.f.app.project().seq(q).unwrap().clip(clip).unwrap().grade.clone().unwrap();
+    assert!(g.nodes.iter().all(|n| n.params.is_default("tone_seen") && n.params.is_default("keep_ends")) && g.nodes.iter().any(|n| !n.params.is_default("highlights")));
+}
+/// A bright sky in camera RAW that is nearly white has drawing again; what its sensor did not hold stays white.
+#[test]
+fn camera_raw_brings_back_a_bright_sky() {
+    // light, 1: what saturates green
+    const LIGHT: [f64; 8] = [0.02, 0.1, 0.2, 0.35, 0.5, 0.7, 0.9, 3.0];
+    let d = Desk::new("sky", |dir| {
+        let p = dir.join("SKY.DNG");
+        dng::write(&p, W, H, "2026:05:04 10:00:00", |x, _| [LIGHT[(x / 100) as usize]; 3]);
+        vec![p]
+    });
+    let seen = |v: Value| -> [f32; 8] { d.edit(0, v); let i = d.out("sky").swap_remove(0); std::array::from_fn(|k| luma(patch(&i, at(k, false))) * 255.0) };
+    // (as a camera shows it: what is bright lies in the last codes)
+    let was = seen(json!({"exposure": 3.2}));
+    let now = seen(json!({"highlights": -100}));
+    println!("{was:.1?}\n{now:.1?}");
+    assert!(was[4] > 228.0 && was[6] - was[4] < 16.0, "{was:.1?}");
+    // (it is spread up to where the file ends, so it gets less dark than the sky of a picture, and has more drawing)
+    assert!(now[4] < was[4] - 18.0 && now[6] - now[4] > 2.2 * (was[6] - was[4]), "{was:.1?} {now:.1?}");
+    assert!(now[7] > was[7] - 6.0, "what is full stays white: {was:.1?} {now:.1?}");
+    assert!((now[0] - was[0]).abs() < 1.5, "and the rest where it was: {was:.1?} {now:.1?}");
+    // at half of it half of the way, as it is seen
+    let half = seen(json!({"highlights": -50}));
+    assert!((0..8).all(|i| (half[i] - 0.5 * (was[i] + now[i])).abs() < 5.0), "{was:.1?} {half:.1?} {now:.1?}");
+}
+/// White in the shade is seen nearly white, and stays so when highlights or whites make it darker; a blue sky gets its colour back, and so does warm light.
+#[test]
+fn white_in_the_shade_stays_white() {
+    // light, 1: what saturates green. In the shade, the sky, the sky when the sun is low
+    const LIGHT: [[f64; 3]; 4] = [[0.5; 3], [0.36, 0.46, 0.60], [0.13, 0.36, 0.70], [0.62, 0.47, 0.34]];
+    let d = Desk::new("shade", |dir| {
+        let p = dir.join("SHADE.DNG");
+        dng::write(&p, W, H, "2026:05:04 10:00:00", |x, _| LIGHT[(x / 200) as usize]);
+        vec![p]
+    });
+    // how much of its brightest channel a colour has not in its darkest, as it is seen
+    let seen = |v: Value| -> [f32; 4] { d.edit(0, v); let i = d.out("shade").swap_remove(0); std::array::from_fn(|k| { let c = patch(&i, [(k as f64 + 0.5) / 4.0, 0.5]).map(linear); colour(c) / c[0].max(c[1]).max(c[2]) }) };
+    let was = seen(json!({"exposure": 3.0}));
+    for v in [json!({"highlights": -100}), json!({"highlights": 0, "whites": -100})] {
+        let now = seen(v.clone());
+        println!("{v}: {was:.3?} {now:.3?}");
+        assert!(now[1] < 1.4 * was[1], "{v}: white in the shade is as blue as the shade: {was:.3?} {now:.3?}");
+        if v["whites"].is_null() {
+            assert!(now[2] > 1.3 * was[2] && now[3] > 1.3 * was[3], "{v}: the sky is as pale as it was: {was:.3?} {now:.3?}");
+        }
+    }
+}
+/// The glow of a low sun goes to gold when highlights or whites make it darker (of the same hue it would look olive), without rings; the sun stays white. Skin, leaves and skies keep their hue.
+#[test]
+fn a_sunset_goes_to_gold() {
+    // the sun and the glow around it; skin, leaves in the sun, a sky
+    const SEEN: [[u8; 3]; 8] = [[255, 255, 255], [255, 250, 205], [255, 240, 150], [255, 220, 100], [255, 200, 76], [248, 203, 184], [196, 206, 84], [160, 184, 206]];
+    let d = Desk::jpegs("gold", &[[1.0; 3]]);
+    let (_, sun) = drawn(&d, "SUN", |x, _| SEEN[(x / 100) as usize].map(|v| v as f32 / 255.0));
+    let of = |v: Value| -> [[f32; 3]; 8] { let i = sun(v); std::array::from_fn(|k| lch(patch(&i, at(k, false)))) };
+    let was = of(json!({"exposure": 0}));
+    // (from the sun to a dark orange)
+    let (_, glow) = drawn(&d, "GLOW", |x, _| { let t = x as f32 / W as f32; [1.0 - 0.25 * (t - 0.6).max(0.0), 1.0 - 0.42 * t, 1.0 - 0.8 * (t * 1.6).min(1.0)] });
+    for (v, least) in [(json!({"highlights": -50, "whites": 0}), 2.0), (json!({"highlights": -100, "whites": 0}), 4.0), (json!({"highlights": 0, "whites": -100}), 3.0)] {
+        let now = of(v.clone());
+        println!("{v}\n{was:.1?}\n{now:.1?}");
+        for k in 1..5 {
+            assert!(now[k][2] < was[k][2] - least, "{v}: {:?} looks olive: hue {} after {}", SEEN[k], now[k][2], was[k][2]);
+        }
+        for k in 5..8 {
+            assert!((now[k][2] - was[k][2]).abs() < 1.5, "{v}: {:?}: {:?} after {:?}", SEEN[k], now[k], was[k]);
+        }
+        assert!(now[0][0] > 96.0, "{v}: the sun is grey: {:?}", now[0]);
+        let i = glow(v.clone());
+        let along: Vec<[f32; 3]> = (0..75).map(|k| lch(patch(&i, [(k as f64 * 10.0 + 24.0) / W as f64, 0.5]))).collect();
+        for (k, w) in along.windows(2).enumerate() {
+            assert!(w[1][0] < w[0][0] + 0.3 && (w[1][1] < 12.0 || w[1][2] < w[0][2] + 0.6), "{v}: a ring at {k}: {w:?}");
+        }
+    }
+    // camera RAW: light, 1 is what saturates green. The sun, the glow around it
+    const LIGHT: [[f64; 3]; 4] = [[3.0; 3], [0.45, 0.4, 0.17], [0.45, 0.33, 0.06], [0.45, 0.27, 0.045]];
+    let d = Desk::new("goldraw", |dir| {
+        let p = dir.join("SUN.DNG");
+        dng::write(&p, W, H, "2026:05:04 18:00:00", |x, _| LIGHT[(x / 200) as usize]);
+        vec![p]
+    });
+    let of = |v: Value| -> [[f32; 3]; 4] { d.edit(0, v); let i = d.out("gold").swap_remove(0); std::array::from_fn(|k| lch(patch(&i, [(k as f64 + 0.5) / 4.0, 0.5]))) };
+    let was = of(json!({"exposure": 3.0}));
+    for v in [json!({"highlights": -100, "whites": 0}), json!({"highlights": 0, "whites": -100})] {
+        let now = of(v.clone());
+        println!("RAW {v}\n{was:.1?}\n{now:.1?}");
+        assert!(now[0][0] > 95.0, "{v}: the sun is grey: {:?}", now[0]);
+        assert!((1..4).all(|k| now[k][2] < was[k][2] - 2.0), "{v}: {now:?} after {was:?}");
+    }
+}
+/// What glints, a little uneven as a camera writes it, gets no grain when highlights are brought back.
+#[test]
+fn a_glint_gets_no_grain() {
+    let d = Desk::jpegs("glint", &[[1.0; 3]]);
+    let rim = |x: u32, y: u32| (y + x / 3) % 60 < 5;
+    let (_, out) = drawn(&d, "GLINT", |x, y| if rim(x, y) { [0.955 + 0.035 * ((x * 7 + y * 13 + (x * y) % 11) % 17) as f32 / 16.0; 3] } else { [0.62, 0.58, 0.72] });
+    // along the middle of the rims
+    let rough = |i: &Image| { let v: Vec<f32> = (0..W * H).filter(|k| { let (x, y) = (k % W, k / W); (y + x / 3) % 60 == 2 }).map(|k| i.px[k as usize][1] * 255.0).collect(); let m = v.iter().sum::<f32>() / v.len() as f32; (v.iter().map(|x| (x - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt() };
+    let was = rough(&out(json!({"exposure": 0.0})));
+    let now = rough(&out(json!({"highlights": -100})));
+    println!("{was:.2} {now:.2}");
+    assert!(now < 3.4 * was, "what glints was uneven by {was:.2} codes and is by {now:.2}");
+}
+/// Beside a roof the sky is as far from it, and the roof as elsewhere; grass in the sun keeps its contrast.
+#[test]
+fn tone_sliders_leave_no_hem_and_keep_contrast() {
+    let d = Desk::jpegs("hem", &[[1.0; 3]]);
+    let grass = |x: u32, y: u32| ((x * 7 + y * 13 + (x * y) % 11) % 17) as f32 / 16.0;
+    let (_, out) = drawn(&d, "ROOF", |x, y| if x > 400 { let l = 0.35 * (1.6 * grass(x, y) - 0.8).exp2(); [l * 0.9, l, l * 0.5].map(srgb) } else if y + x / 8 < 220 { [0.90, 0.93, 0.95] } else { [0.17, 0.12, 0.11] });
+    let mean = |i: &Image, from: i32| (40..360u32).map(|x| { let y = (220 - x as i32 / 8 + from) as u32; i.px[(y * W + x) as usize][1] }).sum::<f32>() / 320.0 * 255.0;
+    let rough = |i: &Image| { let v: Vec<f32> = (0..120 * 200).map(|k| { let p = i.px[((120 + k / 200) * W + 500 + k % 200) as usize]; linear(luma([p[0], p[1], p[2]])).log2() }).collect(); let m = v.iter().sum::<f32>() / v.len() as f32; (v.iter().map(|x| (x - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt() };
+    let was = rough(&out(json!({"exposure": 0.0})));
+    for v in [json!({"highlights": -100}), json!({"highlights": -100, "shadows": 100})] {
+        let i = out(v.clone());
+        let (sky, roof) = (mean(&i, -90), mean(&i, 90));
+        for k in [2, 3, 5, 8, 14, 25] {
+            assert!((mean(&i, -k) - sky).abs() < 2.5, "{v}: the sky {k} pixels above the roof is {:.1}, and {sky:.1}", mean(&i, -k));
+            assert!((mean(&i, k) - roof).abs() < 2.5, "{v}: the roof {k} pixels below the sky is {:.1}, and {roof:.1}", mean(&i, k));
+        }
+        assert!(rough(&i) > 0.85 * was, "{v}: the contrast of grass was {was:.2} and is {:.2}", rough(&i));
+    }
+}
+/// Of which kinds the values of a photo's node are.
+fn kinds(d: &Desk, clip: &str) -> Vec<&'static str> {
+    let at = node_of(d, clip);
+    let (owner, n) = at.split_once(':').unwrap().1.split_once('/').map(|(a, b)| (a.parse::<u64>().unwrap(), b.parse::<u64>().unwrap())).unwrap();
+    let g = d.f.app.project().sequences.values().find_map(|s| s.clip(owner).and_then(|c| c.grade.clone())).unwrap();
+    ["keep_ends", "keep_hue", "tone_seen"].into_iter().filter(|k| !g.node(n).unwrap().params.is_default(k)).collect()
+}
+/// A preset of a node that 0.7 kept has values and does not say of which kind they are: on a photo they look as they did there. One of now says it.
+#[test]
+fn presets_of_before_look_as_they_did() {
+    let d = Desk::jpegs("presets", &[[1.0; 3]; 4]);
+    let c = d.clips.clone();
+    let apart = |a: &Image, b: &Image| a.px.iter().zip(&b.px).map(|(a, b)| (a[1] - b[1]).abs()).fold(0.0, f32::max);
+    let set = |i: usize, v: Value| d.f.call("param_set", json!({"target": node_of(&d, &c[i]), "timeline": "A", "values": v}));
+    (0..4).for_each(|i| { d.edit(i, if i < 2 { json!({"highlights": -80, "whites": -40, "exposure": 0.4}) } else { json!({"saturation": 0}) }); });
+    // (0.7: the second photo is as one of then)
+    set(1, json!({"tone_seen": false}));
+    let was = d.out("was");
+    let go = |op: &str, name: &str, i: usize| d.f.call("grade_node", match op { "preset_save" => json!({"op": op, "name": name, "node": node_of(&d, &c[i]), "params": ["highlights", "shadows", "whites", "blacks", "exposure"], "overwrite": true, "timeline": "A"}), _ => json!({"op": op, "name": name, "targets": [node_of(&d, &c[i])], "timeline": "A"}) });
+    go("preset_save", "kinds now", 0);
+    set(0, json!({"keep_ends": false, "keep_hue": false, "tone_seen": false}));
+    go("preset_save", "kinds before", 0);
+    go("preset_apply", "kinds before", 2);
+    go("preset_apply", "kinds now", 3);
+    ["kinds now", "kinds before"].iter().for_each(|n| { d.f.call("grade_node", json!({"op": "preset_remove", "name": n})); });
+    let now = d.out("now");
+    assert_eq!((kinds(&d, &c[2]), kinds(&d, &c[3])), (vec!["keep_ends", "keep_hue"], vec!["keep_ends", "keep_hue", "tone_seen"]));
+    assert!(apart(&now[2], &was[1]) < 0.006 && apart(&now[3], &was[0]) < 0.006, "{} {}", apart(&now[2], &was[1]), apart(&now[3], &was[0]));
+}
+/// Settings look where they go as they did where they are from, those of before too: pasted, in a group, as masks.
+#[test]
+fn tones_go_along_as_they_are() {
+    let d = Desk::jpegs("along", &[[1.0; 3]; 4]);
+    let c = d.clips.clone();
+    let apart = |a: &Image, b: &Image| a.px.iter().zip(&b.px).map(|(a, b)| (a[1] - b[1]).abs()).fold(0.0, f32::max);
+    let v = json!({"highlights": -80, "shadows": 70, "whites": -40});
+    d.edit(0, v.clone());
+    d.edit(1, v);
+    d.f.call("param_set", json!({"target": node_of(&d, &c[1]), "timeline": "A", "values": {"tone_seen": false}}));
+    let was = d.out("was");
+    assert!(by_sight(&d, &c[0]) && !by_sight(&d, &c[1]) && apart(&was[0], &was[1]) > 0.08, "they look otherwise");
+    let paste = |from: usize, to: usize| d.f.call("photo", json!({"op": "paste", "from": c[from], "ids": [c[to]], "album": "A"}));
+    // onto one that nothing was done to
+    paste(1, 2);
+    paste(0, 3);
+    let now = d.out("now");
+    assert!(!by_sight(&d, &c[2]) && apart(&now[2], &was[1]) < 0.006, "one of before: {}", apart(&now[2], &was[1]));
+    assert!(by_sight(&d, &c[3]) && apart(&now[3], &was[0]) < 0.006);
+    // onto one that is of the other kind
+    paste(0, 2);
+    paste(1, 3);
+    let now = d.out("now");
+    assert!(by_sight(&d, &c[2]) && apart(&now[2], &was[0]) < 0.006);
+    assert!(!by_sight(&d, &c[3]) && apart(&now[3], &was[1]) < 0.006);
+    // what is changed there goes on as it is
+    d.edit(3, json!({"shadows": 40}));
+    d.edit(3, json!({"shadows": 70}));
+    assert!(!by_sight(&d, &c[3]));
+    // a group gets what its first photo has
+    d.f.call("grade_group", json!({"op": "add", "clips": [c[1], c[3]], "timeline": "A"}));
+    let now = d.out("group");
+    assert!(apart(&now[1], &was[1]) < 0.006 && apart(&now[3], &was[1]) < 0.006, "in a group: {} {}", apart(&now[1], &was[1]), apart(&now[3], &was[1]));
+    // reset, and a new edit: as photos are now
+    d.f.call("photo", json!({"op": "reset", "ids": [c[2]]}));
+    d.edit(2, json!({"blacks": 30}));
+    assert!(by_sight(&d, &c[2]));
+    // a mask by its light: what its sliders do goes by what is around, and its key by what is seen
+    let m = d.f.call("photo", json!({"op": "mask", "ids": [c[0]], "part": "light", "tones": [0.0, 1.0], "soft": 0.1, "values": {"highlights": -80, "shadows": 70}}));
+    let at = m["mask"].as_str().unwrap().to_string();
+    let masked = d.out("mask").swap_remove(0);
+    assert!(is_by_sight(&d, &at), "{m}");
+    // (all of it is in the mask: it does what a node does that has none)
+    d.f.call("param_set", json!({"target": at, "timeline": "A", "values": {"qual_on": false}}));
+    let whole = d.out("whole").swap_remove(0);
+    assert!(apart(&masked, &whole) < 0.012, "the mask of everything and none: {}", apart(&masked, &whole));
+    // a copy that takes values away leaves nothing of their kind: what is left goes on as if they had never been there
+    d.f.call("photo", json!({"op": "reset", "ids": [c[2]]}));
+    d.edit(2, json!({"saturation": 10}));
+    d.edit(0, json!({"exposure": 0.5}));
+    assert_eq!(kinds(&d, &c[0]), ["keep_ends", "keep_hue", "tone_seen"]);
+    d.f.call("grade_node", json!({"op": "copy_to", "from": node_of(&d, &c[2]), "targets": [node_of(&d, &c[0])], "params": ["highlights", "shadows", "whites", "blacks", "exposure"], "timeline": "A"}));
+    assert_eq!(kinds(&d, &c[0]), Vec::<&str>::new());
+    // one of what is bright: there it does as much as without a mask, elsewhere nothing (what is around a place is not what the key is made of)
+    let (b, out) = drawn(&d, "BARS", bar);
+    let was = codes(&out(json!({"exposure": 0.0})));
+    let all = codes(&out(json!({"highlights": -80})));
+    out(json!({"highlights": 0}));
+    d.f.call("photo", json!({"op": "mask", "ids": [b], "part": "light", "tones": [0.7, 1.0], "soft": 0.05, "values": {"highlights": -80}}));
+    let now = codes(&out(json!({"exposure": 0.0})));
+    for (i, c) in BARS.iter().enumerate().filter(|c| !(140..200).contains(c.1)) {
+        let to = if *c < 140 { was[i] } else { all[i] };
+        assert!((now[i] - to).abs() < 1.5, "{c} in a mask of what is bright: {} and not {to}; {was:.0?} {all:.0?} {now:.0?}", now[i]);
+    }
+}
+/// A night and a dusk keep their mood by automatic tone; what is only too dark does not.
+#[test]
+fn automatic_tone_leaves_a_night_dark() {
+    let d = Desk::jpegs("night", &[[1.0; 3]]);
+    let noise = |x: u32, y: u32| ((x * 31 + y * 17 + (x * y) % 23) % 29) as f32 / 29.0;
+    let moon = |x: u32, y: u32| { let r = ((x as f32 - 420.0).powi(2) + (y as f32 - 120.0).powi(2)).sqrt(); let g = 0.6 * (-(r / 90.0).powi(2)).exp(); if r < 42.0 { [0.98, 0.97, 0.93] } else { [0.05 + g + 0.04 * noise(x, y), 0.045 + 0.85 * g + 0.04 * noise(x, y), 0.04 + 0.65 * g + 0.04 * noise(x, y)] } };
+    let dusk = |x: u32, y: u32| if y > 330 { [0.10, 0.11, 0.14].map(|v| v + 0.08 * noise(x, y)) } else if x % 260 < 6 && (200..206).contains(&y) { [1.0, 0.95, 0.8] } else { let k = y as f32 / 330.0; [0.04 + 0.06 * k, 0.18 + 0.14 * k, 0.42 + 0.16 * k] };
+    let dull = |x: u32, y: u32| card(x, y).map(|v| srgb(v * 0.12));
+    let light = |n: &str, see: &dyn Fn(u32, u32) -> [f32; 3]| {
+        let (c, _) = drawn(&d, n, see);
+        let o = d.f.call("photo", json!({"op": "tone", "ids": [c]}));
+        println!("{n}: {}", o["toned"][0]["values"]);
+        o["toned"][0]["values"]["exposure"].as_f64().unwrap()
+    };
+    assert!(light("MOON", &moon) < 0.45);
+    assert!(light("DUSK", &dusk) < 0.45);
+    assert!(light("DULL", &dull) > 0.8);
+}
+/// A strong cast is taken out of a JPEG by itself; one that has none stays, and so does a sunset: both say why.
+#[test]
+fn a_strong_cast_of_a_picture_is_taken_out() {
+    // a room: a grey wall, a floor of wood, a door, paper, a chair, a plant, something black
+    let room = |cast: [f32; 3]| move |x: u32, y: u32| {
+        let inside = |r: [u32; 4]| (r[0]..r[0] + r[2]).contains(&x) && (r[1]..r[1] + r[3]).contains(&y);
+        let things = [([60, 120, 120, 200], [0.14, 0.19, 0.33]), ([230, 60, 90, 120], [0.8; 3]), ([360, 200, 140, 150], [0.38, 0.16, 0.12]), ([540, 40, 70, 220], [0.16, 0.24, 0.12]), ([650, 180, 110, 180], [0.05; 3])];
+        let c = things.iter().find(|t| inside(t.0)).map_or(if y > 280 { [0.30f32, 0.25, 0.19] } else { [0.5; 3] }, |t| t.1);
+        let n = ((x * 31 + y * 17 + (x * y) % 23) % 29) as f32 / 29.0;
+        std::array::from_fn(|k| srgb((c[k] * cast[k] * (0.75 + 0.5 * n) * (0.6 + 0.4 * x as f32 / W as f32) * 0.8).min(1.0)))
+    };
+    let d = Desk::jpegs("cast", &[[1.0; 3]]);
+    for (n, cast) in [("WARM", [1.34f32, 1.0, 0.53]), ("COLD", [0.75, 1.0, 1.3]), ("GREEN", [0.8, 1.05, 0.8])] {
+        let (c, out) = drawn(&d, n, room(cast));
+        let was = colour(patch(&out(json!({"exposure": 0.0})), [0.03, 0.4]));
+        let o = d.f.call("photo", json!({"op": "edit", "ids": [c], "values": {"white_balance": "auto"}}));
+        let now = colour(patch(&out(json!({"hue": 0})), [0.03, 0.4]));
+        println!("{n}: {was:.3} {now:.3} {}", o["white_balance"]);
+        assert!(now < 0.4 * was && now < 0.06, "{n}: {was} became {now}: {o}");
+    }
+    let d = Desk::jpegs("cast-none", &[[0.7; 3]]);
+    let says = |o: &Value, what: &str| o["warnings"].as_array().is_some_and(|w| w.iter().any(|w| w.as_str().unwrap_or("").contains(what)));
+    let o = d.edit(0, json!({"white_balance": "auto"}));
+    assert!(o["white_balance"][0]["temp"] == 0.0 && o["white_balance"][0]["tint"] == 0.0 && says(&o, "no colour cast"), "{o}");
+    let (c, _) = drawn(&d, "SUNSET", |x, y| { let k = y as f32 / 260.0; let n = ((x * 31 + y * 17) % 29) as f32 / 29.0; if y < 260 { [0.75 + 0.22 * k, 0.32 + 0.22 * k, 0.10 + 0.04 * k] } else { [0.16 + 0.05 * n, 0.08 + 0.03 * n, 0.04 + 0.02 * n] } });
+    let o = d.f.call("photo", json!({"op": "edit", "ids": [c], "values": {"white_balance": "auto"}}));
+    assert!(o["white_balance"][0]["temp"] == 0.0 && says(&o, "the light in the photo is coloured"), "{o}");
+}
+/// How long a picture takes while highlights are dragged, as they were and as they are, in turns (by hand: POUNCE_PHOTO is a large photo).
+#[test]
+#[ignore = "by hand"]
+fn how_long_highlights_take() {
+    let Ok(f) = std::env::var("POUNCE_PHOTO") else { return };
+    let d = Desk::new("time", |_| vec![PathBuf::from(&f)]);
+    d.edit(0, json!({"highlights": -10, "shadows": 10}));
+    let (at, id) = (node_of(&d, &d.clips[0]), d.clips[0].strip_prefix("clip:").unwrap().parse::<u64>().unwrap());
+    let mut n = 0;
+    let mut time = |seen: bool, name: &str| -> Vec<f64> {
+        (0..24)
+            .map(|_| {
+                n += 1;
+                d.f.call("param_set", json!({"target": at, "timeline": "A", "values": {"tone_seen": seen, name: -10.0 - (n % 800) as f64 * 0.1}}));
+                let p = d.f.app.project();
+                let s = p.sequences.values().find(|s| s.clip(id).is_some()).unwrap();
+                let plan = pn_render::Plan::build(&p, s, s.clip(id).unwrap().start, &pn_render::RenderOpts::new(2700, 1800));
+                let t = std::time::Instant::now();
+                d.f.app.engine.picture(&plan).unwrap();
+                t.elapsed().as_secs_f64() * 1e3
+            })
+            .skip(6)
+            .collect()
+    };
+    // (whites by themselves need nothing of what is around a place)
+    for (name, rest) in [("highlights", json!({"shadows": 10, "whites": 0})), ("whites", json!({"highlights": 0, "shadows": 0}))] {
+        d.f.call("param_set", json!({"target": at, "timeline": "A", "values": {name: -10, "tone_seen": true}}));
+        d.f.call("param_set", json!({"target": at, "timeline": "A", "values": rest}));
+        let mut all = [vec![], vec![]];
+        for _ in 0..16 {
+            [false, true].iter().for_each(|seen| all[*seen as usize].extend(time(*seen, name)))
+        }
+        let [was, is] = all.map(|mut v| { v.sort_by(f64::total_cmp); [v[v.len() / 4], v[v.len() / 2]] });
+        println!("{name}: as it was {:.2} ms (a quarter of them below {:.2}), as it is {:.2} ({:.2}): {:+.1} % ({:+.1} %)", was[1], was[0], is[1], is[0], 100.0 * (is[1] / was[1] - 1.0), 100.0 * (is[0] / was[0] - 1.0));
+    }
 }
 /// A picture of these codes in an album of its own, and what is exported of it with other values.
 fn drawn(d: &Desk, name: &str, see: impl Fn(u32, u32) -> [f32; 3]) -> (Value, impl Fn(Value) -> Image) {
@@ -706,6 +1099,76 @@ fn a_colour_goes_on_in_the_shade() {
     println!("{off:.3?}");
     assert!(off[..3].iter().all(|v| *v > 0.2), "{off:?}");
     assert!(off[3..].iter().all(|v| *v < 0.02), "{off:?}");
+}
+/// Light of one hue that gets brighter and brighter has one hue, whatever its light is, also where it is stronger than a display has it: a curve of hue draws no ring into a glow or a sky. (Its hue was
+/// told of channels that were clipped. An orange glow was a yellow where red and green were: a curve that takes yellows out drew a ring there. A strong blue was a cyan as soon as its green was
+/// more than nothing: a curve of blues ended there.)
+#[test]
+fn a_curve_of_hue_draws_no_ring() {
+    type Case = (&'static str, fn(f64) -> [f64; 3], Value, &'static str, Value);
+    let all: [Case; 2] = [
+        ("glow", |r| [0.9, 0.234, 0.045].map(|v| v * (1.0 - r).powi(2)), json!({"exposure": 3.0}), "hue_sat", json!([[0.10, 0.5], [0.145, 0.5], [0.167, 0.0], [0.19, 0.5], [0.25, 0.5]])),
+        ("sky", |r| [0.06 + 0.04 * r, 0.14 + 0.10 * r, 0.75].map(|v| v * (1.0 - 0.3 * r)), json!({"exposure": 2.0, "saturation": 70}), "hue_lum", json!([[0.50, 0.5], [0.54, 0.5], [0.59, 0.1], [0.63, 0.5], [0.70, 0.5]])),
+    ];
+    for (what, light, values, curve, points) in all {
+        let d = Desk::new(&format!("ring-{what}"), |dir| {
+            let p = dir.join("R.DNG");
+            dng::write(&p, W, H, "2026:05:04 10:00:00", |x, y| light(((x as f64 - 400.0).hypot(y as f64 - 200.0) / 380.0).min(1.0)));
+            vec![p]
+        });
+        let out = || d.out("ring").swap_remove(0);
+        d.edit(0, values);
+        let was = out();
+        let id = pn_commands::id_of(&json!(d.clips[0])).unwrap();
+        let last = d.f.app.project().sequences.values().find_map(|s| s.clip(id).cloned()).unwrap().grade.clone().unwrap().output;
+        let n = d.f.call("grade_node", json!({"op": "add", "clip": d.clips[0], "timeline": "A", "after": last}))["node"].as_u64().unwrap();
+        let n = format!("node:{id}/{n}");
+        d.f.call("grade", json!({"op": "set_curve", "node": n, "timeline": "A", "curve": curve, "points": points}));
+        // what it changes goes from place to place by how much, along a line through the middle
+        let step = |now: &Image| -> f32 {
+            let by = |x: u32| { let i = (H / 2 * W + x) as usize; [0, 1, 2].map(|k| now.px[i][k] - was.px[i][k]) };
+            (40..W - 50).map(|x| { let (a, b) = (by(x), by(x + 8)); (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0, f32::max) }).fold(0.0, f32::max)
+        };
+        let now = step(&out());
+        // (a photo of before keeps what it had)
+        d.f.call("param_set", json!({"target": n, "timeline": "A", "values": {"hue_bright": false}}));
+        let before = step(&out());
+        println!("{what}: {now:.3}, before {before:.3}");
+        assert!(now < 0.02, "{what}: a ring, {now}");
+        assert!(before > 0.04, "{what}: what is tested is not seen, {before}");
+    }
+}
+/// A part by its light goes by what is seen of camera RAW too, however bright it is made: black is 0 and white is 1, and a blue is as light as it looks.
+#[test]
+fn a_part_of_camera_raw_by_its_light_is_what_is_seen() {
+    let d = Desk::new("raw-light", |dir| {
+        let p = dir.join("R.DNG");
+        dng::write(&p, W, H, "2026:05:04 10:00:00", |x, y| { let k = 0.95 * (x as f64 / W as f64).powi(2); if y < H / 2 { [k; 3] } else { [0.22 * k, 0.45 * k, k] } });
+        vec![p]
+    });
+    for stops in [2.0, 4.0] {
+        d.edit(0, json!({"exposure": stops}));
+        let was = d.out("was").swap_remove(0);
+        for from in [0.3, 0.6, 0.9] {
+            let m = d.f.call("photo", json!({"op": "mask", "ids": [d.clips[0]], "part": "light", "tones": [from, 1.0], "soft": 0, "values": {"exposure": -3}}));
+            let now = d.out("now").swap_remove(0);
+            d.f.call("grade_node", json!({"op": "remove", "node": m["mask"], "timeline": "A"}));
+            let mut seen = [0; 2];
+            for i in 5..196 {
+                for y in [0.25, 0.75] {
+                    let at = [i as f64 / 200.0, y];
+                    let px = |i: &Image| { let p = i.px[(y * i.h as f64) as usize * i.w as usize + (at[0] * i.w as f64) as usize]; [p[0], p[1], p[2]] };
+                    let (a, b) = (px(&was), px(&now));
+                    let l = pn_render::keyed::Keyed::light(a);
+                    if l > 0.06 && (l - from).abs() > 0.04 {
+                        seen[(l > from) as usize] += 1;
+                        assert_eq!(b[2] < 0.85 * a[2], l > from, "{stops} stops, from {from} on, at {at:?}: {a:.2?} is {l:.2}, and became {b:.2?}")
+                    }
+                }
+            }
+            assert!(seen[0] > 10 && (seen[1] > 10 || from > 0.8), "{seen:?}");
+        }
+    }
 }
 /// The white balance is found by what is grey as it was shot, once: the clouds of a lake under a blue sky (iPhone) turned turquoise.
 #[test]
@@ -895,6 +1358,10 @@ mod start {
         let theirs: Vec<[f32; 3]> = ours.iter().enumerate().map(|(i, c)| d.drt.render(look(*c).map(|v| d.space.tf.decode(v))).map(|v| (v * place(i)) as f32)).collect();
         fit(&patches(&Grid { w: W, h: H, at: &|i| ours[i] }, &Grid { w: W, h: H, at: &|i| theirs[i] }, d.space), &d)
     }
+    /// Its light and tones, which are those of greens, without what it does to colours.
+    fn tones(l: &Like) -> Like {
+        Like { exposure: l.exposure, y: l.y.clone(), r: l.g.clone(), g: l.g.clone(), b: l.g.clone(), ..Default::default() }
+    }
     /// How far colours are apart: lightness, and hue in degrees where there is one.
     fn apart(a: [f64; 3], b: [f64; 3]) -> (f64, Option<f64>) {
         let h = |v: [f64; 3]| v[2].atan2(v[1]).to_degrees();
@@ -921,6 +1388,77 @@ mod start {
         let ramp: Vec<f64> = (0..100).map(|i| d.lab(now([i as f32 / 130.0; 3]))[0]).collect();
         assert!(ramp.windows(2).all(|p| p[1] >= p[0] - 0.05), "{ramp:?}");
     }
+    /// The picture of a camera may be the inner nine tenths of what is in its file, as a drone's is, or what its lens bent made straight in another way: what is dark in it is as dark in ours. (Where
+    /// trees of one lay on roofs of the other, what is dark and what is bright became the same grey, and the photo had no black.)
+    #[test]
+    fn a_picture_that_is_a_part_of_the_photo_has_its_dark() {
+        let d = display();
+        let m = pn_color::Gamut::Rec709.to(d.space.gamut);
+        let look = camera().graded(d.space);
+        // trees and roofs, small ones: dark and bright, anywhere
+        let see = |x: f64, y: f64| -> [f32; 3] {
+            let (i, j) = ((x * 80.0).floor() as i64 as u64, (y * 60.0).floor() as i64 as u64);
+            let n = (i.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ j.wrapping_mul(0xC2B2_AE3D_27D4_EB4F)).wrapping_mul(0xFF51_AFD7_ED55_8CCD) >> 40;
+            let v = 0.18 * (-6.0 + 8.0 * (n % 1000) as f64 / 1000.0).exp2();
+            m.apply(light((n / 1000 % 12) as f64 / 12.0, [0.0, 0.2, 0.4][(n % 3) as usize], v)).map(|v| d.space.tf.encode(v) as f32)
+        };
+        let pixel = |i: usize| ((i % W) as f64 + 0.5, (i / W) as f64 + 0.5);
+        let ours: Vec<[f32; 3]> = (0..W * H).map(|i| { let (x, y) = pixel(i); see(x / W as f64, y / H as f64) }).collect();
+        for (part, bent) in [(1.0, 0.0), (0.9, 0.0), (0.82, 0.01), (0.985, -0.05), (1.01, 0.05)] {
+            let theirs: Vec<[f32; 3]> = (0..W * H)
+                .map(|i| {
+                    let (x, y) = { let (x, y) = pixel(i); (x / W as f64 - 0.5, y / H as f64 - 0.5) };
+                    let far = ((x * W as f64).powi(2) + (y * H as f64).powi(2)) * 4.0 / (W * W + H * H) as f64;
+                    let k = part * (1.0 + bent * (far - 0.4));
+                    d.drt.render(look(see(x * k + 0.5, y * k + 0.5)).map(|v| d.space.tf.decode(v))).map(|v| v as f32)
+                })
+                .collect();
+            let f = fit(&patches(&Grid { w: W, h: H, at: &|i| ours[i] }, &Grid { w: W, h: H, at: &|i| theirs[i] }, d.space), &d);
+            println!("{part} of it, bent by {bent}: {:.1?} apart", f.apart);
+            assert!(f.apart[1] < 4.0, "{part} of it, bent by {bent}: {:.1?} apart", f.apart);
+            let now = f.like.graded(d.space);
+            for stops in -5..=2 {
+                let c = [d.space.tf.encode(0.18 * (stops as f64).exp2()) as f32; 3];
+                let (a, b) = (d.lab(now(c))[0], d.lab(look(c))[0]);
+                assert!((a - b).abs() < 2.5, "{part} of it, bent by {bent}: a grey of {stops} stops has a lightness of {a:.1} instead of {b:.1}");
+            }
+        }
+    }
+    /// What is dark and small, as the shade between leaves, is as dark as the camera shows it, which makes it darker than it would be as a wall. Walls stay.
+    #[test]
+    fn small_things_are_as_dark_as_the_camera_has_them() {
+        let d = display();
+        let m = pn_color::Gamut::Rec709.to(d.space.gamut);
+        let look = camera().graded(d.space);
+        let code = |v: f64| m.apply([v; 3]).map(|v| d.space.tf.encode(v) as f32);
+        let wall = |i: usize| 0.1 * (2.3 * ((i % W / 20 * 7 + i / W / 20 * 3) % 20) as f64 / 20.0).exp2();
+        let leaf = |i: usize| i % W < W / 2 && (i % W) % 5 < 2 && (i / W) % 5 < 3;
+        let ours: Vec<[f32; 3]> = (0..W * H).map(|i| code(if leaf(i) { 0.04 } else { wall(i) })).collect();
+        let f = found(&ours, &look, &|i| if leaf(i) { 0.5 } else { 1.0 });
+        let now = f.like.graded(d.space);
+        let seen = |v: f64| d.drt.render(look(code(v)).map(|v| d.space.tf.decode(v)));
+        let (a, b) = (d.lab(now(code(0.04)))[0], lab(seen(0.04).map(|v| v * 0.5))[0]);
+        println!("{a:.1} instead of {b:.1}");
+        assert!((a - b).abs() < 3.0, "small things have a lightness of {a:.1} instead of {b:.1}");
+        for v in [0.1, 0.2, 0.4] {
+            let (a, b) = (d.lab(now(code(v)))[0], lab(seen(v))[0]);
+            assert!((a - b).abs() < 2.5, "a wall of {v} has a lightness of {a:.1} instead of {b:.1}");
+        }
+    }
+    /// A picture in which nothing is fine lies as it is, also where the camera darkens its corners.
+    #[test]
+    fn fog_lies_as_it_is() {
+        let d = display();
+        let m = pn_color::Gamut::Rec709.to(d.space.gamut);
+        let look = camera().graded(d.space);
+        let ours: Vec<[f32; 3]> = (0..W * H).map(|i| m.apply([0.02 * (1.0 + 20.0 * (i / W) as f64 / H as f64); 3]).map(|v| d.space.tf.encode(v) as f32)).collect();
+        let f = found(&ours, &look, &|i| 1.0 - 0.1 * (((i % W) as f64 / W as f64 - 0.5).powi(2) + ((i / W) as f64 / H as f64 - 0.5).powi(2)));
+        let now = f.like.graded(d.space);
+        for c in ours.iter().step_by(W * 10) {
+            let (a, b) = (d.lab(now(*c))[0], d.lab(look(*c))[0]);
+            assert!((a - b).abs() < 2.5, "a lightness of {a:.1} instead of {b:.1}");
+        }
+    }
     /// What the photo does not show is left as it is: a meadow says nothing of skin.
     #[test]
     fn colours_that_are_not_there_stay() {
@@ -929,13 +1467,86 @@ mod start {
         let f = found(&photo(&d, 0.25, 0.42), &look, &|_| 1.0);
         let m = pn_color::Gamut::Rec709.to(d.space.gamut);
         let now = f.like.graded(d.space);
-        let tones = Like { exposure: f.like.exposure, y: f.like.y.clone(), ..Default::default() }.graded(d.space);
+        let tones = tones(&f.like).graded(d.space);
         for (what, c) in [("skin", [0.42, 0.24, 0.17]), ("red", [0.5, 0.04, 0.03]), ("blue", [0.03, 0.07, 0.4]), ("grey", [0.18; 3])] {
             let c = m.apply(c.map(|v| v * 0.5)).map(|v| d.space.tf.encode(v) as f32);
             let (a, b) = (d.lab(now(c)), d.lab(tones(c)));
             let (l, h) = apart(a, b);
             println!("{what}: {a:.0?} {b:.0?}");
             assert!(l < 3.0 && h.is_none_or(|h| h < 6.0) && (a[1].hypot(a[2]) - b[1].hypot(b[2])).abs() < 8.0, "{what}: {a:.1?} instead of {b:.1?}");
+        }
+    }
+    /// A photo whose bright end is a blue sky, over dark bushes: what a camera makes of that sky says nothing of a wall in the sun, whether a little of one is seen or none. (Of a house
+    /// under such a sky an orange wall came out turquoise: red fell at the bright end and blue rose.)
+    #[test]
+    fn no_colour_becomes_another_one() {
+        let d = display();
+        let m = pn_color::Gamut::Rec709.to(d.space.gamut);
+        let (orange, cream) = ([0.95, 0.55, 0.28], [0.95, 0.85, 0.62]);
+        let code = |l: [f64; 3]| m.apply(l.map(|v| v / 4.0)).map(|v| d.space.tf.encode(v) as f32);
+        for wall in [true, false] {
+            let see = |i: usize| -> [f64; 3] {
+                let (x, y) = (i % W, i / W);
+                if wall && (190..210).contains(&x) && (125..140).contains(&y) {
+                    return orange;
+                }
+                if y < 120 {
+                    let k = 0.35 + 0.5 * y as f64 / 120.0 + 0.1 * x as f64 / W as f64;
+                    return [0.42 * k, 0.66 * k, 1.25 * k];
+                }
+                let k = 0.004 * 2f64.powf(5.0 * ((x / 5 * 31 + y / 5 * 57) % 97) as f64 / 97.0);
+                [[1.0, 0.8, 0.6], [0.7, 1.0, 0.5], [1.0; 3], [1.2, 0.8, 0.5]][(x / 10 + y / 10) % 4].map(|v| v * k)
+            };
+            // a camera that shows colours strongly
+            let shown = |l: [f64; 3]| -> [f32; 3] {
+                let c = l.map(|v| (1.0 - (-1.6 * v).exp()).powf(0.5));
+                let y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                c.map(|v| (y + (v - y) * 1.5).clamp(0.0, 1.0).powf(2.2) as f32)
+            };
+            let (ours, theirs): (Vec<[f32; 3]>, Vec<[f32; 3]>) = (0..W * H).map(|i| (code(see(i)), shown(see(i)))).unzip();
+            let f = fit(&patches(&Grid { w: W, h: H, at: &|i| ours[i] }, &Grid { w: W, h: H, at: &|i| theirs[i] }, d.space), &d);
+            for c in [&f.like.y, &f.like.r, &f.like.g, &f.like.b] {
+                assert!(c.windows(2).all(|p| p[1][1] > p[0][1]), "a curve falls: {c:?}")
+            }
+            let now = f.like.graded(d.space);
+            let tones = tones(&f.like).graded(d.space);
+            for (what, l) in [("orange", orange), ("cream", cream), ("skin", [0.7, 0.45, 0.33]), ("yellow", [0.8, 0.7, 0.1])] {
+                let (a, b) = (d.lab(now(code(l))), d.lab(tones(code(l))));
+                let h = apart(a, b).1;
+                println!("wall {wall}, {what}: {a:.0?}, of its tone {b:.0?}, turned by {h:.0?}");
+                assert!(a[2] > 0.5 * b[2] && h.is_none_or(|h| h < 25.0), "wall {wall}: {what} became {a:.0?}, of its tone it is {b:.0?}");
+            }
+            // of colours all around, dark and bright, none goes far
+            for k in 0..24 {
+                for stops in -4..=1 {
+                    let l = light(k as f64 / 24.0, 0.5, 0.5 * (stops as f64).exp2());
+                    let (a, b) = (d.lab(now(code(l))), d.lab(tones(code(l))));
+                    assert!(apart(a, b).1.is_none_or(|h| h < 60.0), "wall {wall}, hue {k}, {stops} stops: {a:.0?} and {b:.0?}");
+                }
+            }
+        }
+    }
+    /// A camera that turns skin and oranges to yellow-green is followed a part of the way: they stay what they are. Blues it may turn further.
+    #[test]
+    fn a_hue_is_turned_by_so_much_at_most() {
+        let d = display();
+        let look = Like { exposure: 0.8, hue_hue: vec![[0.0, 0.8], [0.1, 0.8], [0.2, 0.8], [0.35, 0.5], [0.8, 0.5], [0.9, 0.7]], ..Default::default() }.graded(d.space);
+        let f = found(&photo(&d, 0.0, 1.0), &look, &|_| 1.0);
+        let m = pn_color::Gamut::Rec709.to(d.space.gamut);
+        let (now, tones) = (f.like.graded(d.space), tones(&f.like).graded(d.space));
+        // in OKLab
+        let hue = |c: [f64; 3]| -> f64 {
+            let l = d.drt.render(c.map(|v| d.space.tf.decode(v)));
+            let r = [[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566], [0.0883024619, 0.2817188376, 0.6299787005]].map(|m| (0..3).map(|k| m[k] * l[k]).sum::<f64>().cbrt());
+            (0.0259040371 * r[0] + 0.7827717662 * r[1] - 0.8086757660 * r[2]).atan2(1.9779984951 * r[0] - 2.4285922050 * r[1] + 0.4505937099 * r[2]).to_degrees()
+        };
+        for (what, c) in [("skin", [0.42, 0.24, 0.17]), ("orange", [0.5, 0.2, 0.04]), ("red", [0.5, 0.06, 0.04])] {
+            for stops in [-2.0, -1.0, 0.0, 1.0f64] {
+                let c = m.apply(c.map(|v| v * 0.5 * stops.exp2())).map(|v| d.space.tf.encode(v) as f32);
+                let by = (hue(now(c)) - hue(tones(c)) + 540.0).rem_euclid(360.0) - 180.0;
+                println!("{what} {stops}: turned by {by:.0}");
+                assert!(by.abs() < 24.0, "{what}, {stops} stops: {by:.0} degrees");
+            }
         }
     }
     /// A picture in black and white, or in brown, says what the tones are. The colours are still there.

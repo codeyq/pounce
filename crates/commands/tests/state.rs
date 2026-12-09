@@ -206,8 +206,10 @@ fn what_is_read_is_the_whole_film() {
     let mut bad = vec![];
     let mut q = (*p).clone();
     for o in d["timelines"].as_array().unwrap() {
-        let s = rebuild(o);
+        let mut s = rebuild(o);
         differ(&s.name.clone(), &serde_json::to_value(&*p.sequences[&s.id]).unwrap(), &serde_json::to_value(&s).unwrap(), &mut bad);
+        // (what moved its things is of the file alone, for joins)
+        s.went = p.sequences[&s.id].went.clone();
         q.sequences.insert(s.id, Arc::new(s));
     }
     q.color = serde_json::from_value(d["project"]["color"].clone()).unwrap();

@@ -38,7 +38,7 @@ fn who(v: &[ClipRef]) -> String {
 }
 /// The call that puts groups of settings onto photos, or takes them back: of their sets, unless "This photo" is lit.
 pub fn call(photos: &[String], what: &[&str], remove: bool, alone: bool, label: &str) -> Value {
-    json!({"op": if remove { "reset" } else { "paste" }, "ids": photos, "what": what, "alone": alone, "label": label})
+    json!({"op": if remove { "reset" } else { "paste" }, "ids": photos, "what": what, "alone": alone, "label": label.replace('…', "")})
 }
 /// The photo whose settings `;` puts onto the chosen ones: the `n`th before the first of them, in the order that is shown, of another set (photos of one set have
 /// the same already). None: there is none. Of an album only.

@@ -2,7 +2,7 @@
 //! Two sides that each have some come together here, so that a save of one who shares a film loses none of the others.
 use crate::merge3::{self, Ctx};
 use crate::places::{Rule, Rules};
-use crate::{MediaItem, Project, Snapshot};
+use crate::{MediaItem, Pictures, Project, Snapshot};
 use pn_base::*;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -137,16 +137,18 @@ fn made_of(want: Vec<Snapshot>, l: &[Snapshot], more: &[Snapshot]) -> Vec<Snapsh
             return want.into_iter().zip(have).map(|(w, h)| Snapshot { state: h.state.clone(), ..w }).collect();
         }
     }
-    let mut states: BTreeMap<&str, Value> = BTreeMap::new();
+    // (one of them may be another one on either side: its files lie elsewhere since, `stay`)
+    let mut states: BTreeMap<(String, String), Value> = BTreeMap::new();
     for have in [more, l] {
-        states.extend(have.iter().map(|s| s.uid.as_str()).zip(readable(have)))
+        states.extend(have.iter().map(|s| (s.uid.clone(), s.hash.clone())).zip(readable(have)))
     }
     let (mut whole, mut damaged) = (vec![], vec![]);
     for s in want {
-        match states.remove(s.uid.as_str()).filter(|v| hash(v) == s.hash) {
+        match states.remove(&(s.uid.clone(), s.hash.clone())) {
             Some(v) => whole.push((s, v)),
             None => {
-                let state = l.iter().chain(more).find(|x| x.uid == s.uid).map(|x| x.state.clone()).unwrap_or_default();
+                let all = || l.iter().chain(more).filter(|x| x.uid == s.uid);
+                let state = all().find(|x| x.hash == s.hash).or_else(|| all().next()).map(|x| x.state.clone()).unwrap_or_default();
                 damaged.push(Snapshot { state, ..s })
             }
         }
@@ -229,12 +231,12 @@ fn as_here(p: &Project, q: &mut Project) {
         (0, _) | (_, 0) => file_name(&a.path) == file_name(&b.path),
         (x, y) => x == y,
     };
-    let missing = |m: &MediaItem| !m.lies_there();
+    // (of a run of pictures that was moved some may have stayed, for something else that uses them: it lies where more of it is)
+    let missing = |m: &MediaItem, o: &MediaItem| if matches!(m.pictures(), Pictures::Run { .. }) { m.lie_there() < o.lie_there() } else { !m.lies_there() && o.lies_there() };
     let found: Vec<(Id, String, String)> = q
         .media
         .values()
-        .filter(|m| missing(m))
-        .filter_map(|m| p.media.get(&m.id).filter(|o| o.path != m.path && same(o, m) && !missing(o)).map(|o| (m.id, m.path.clone(), o.path.clone())))
+        .filter_map(|m| p.media.get(&m.id).filter(|o| o.path != m.path && same(o, m) && missing(m, o)).map(|o| (m.id, m.path.clone(), o.path.clone())))
         .collect();
     let mut moved: BTreeMap<String, String> = BTreeMap::new();
     for (_, old, new) in &found {
@@ -255,13 +257,52 @@ fn as_here(p: &Project, q: &mut Project) {
         }
     }
     if !rules.is_empty() {
-        crate::places::rename(q, |k, s| if k.read() && !crate::places::there(k, s) { rules.find(k, s) } else { None });
+        // (what has the name of a recording there may be another one: a part of it that was cut out)
+        let pool: Vec<Arc<MediaItem>> = q.media.values().filter(|m| !m.lies_there()).cloned().collect();
+        let other = |s: &str, at: &str| pool.iter().any(|m| m.path == s && crate::beside::is(m, Path::new(at)) == Some(false));
+        crate::places::rename(q, |k, s| if k.read() && !crate::places::there(k, s) { rules.find(k, s).filter(|at| k != crate::places::Place::Media || !other(s, at)) } else { None });
     }
     for m in q.media.values_mut() {
         let there = m.lies_there();
         if m.offline == there {
             Arc::make_mut(m).offline = !there
         }
+    }
+}
+/// Recordings of the film are somewhere else from now on, or of some the film has only a part: whatever state has one of them has it where all of it lies. (Later nobody could say where that is.)
+/// `lie`: by the number of an item, where the film has it at this moment, and where that file lies from now on.
+pub fn stay(p: &mut Project, lie: &BTreeMap<Id, (String, String)>) {
+    if p.snapshots.is_empty() || lie.is_empty() {
+        return;
+    }
+    let base = folder(p).map(Path::to_path_buf);
+    let mut any = false;
+    let mut values = readable(&p.snapshots);
+    for v in &mut values {
+        let has = |v: &Value, id: &Id| v["media"].get(id.to_string()).is_some();
+        if !lie.keys().any(|id| has(v, id)) {
+            continue;
+        }
+        let Ok(f) = film(p, v.clone()) else { continue };
+        for (id, (was, now)) in lie.iter().filter(|x| f.media.get(x.0).is_some_and(|m| m.path == x.1.0)) {
+            let Some(o) = v["media"].get_mut(id.to_string()).and_then(Value::as_object_mut) else { continue };
+            // (it finds it there by itself)
+            if was == now && o.get("path").and_then(Value::as_str) == Some(now) {
+                continue;
+            }
+            o.insert("path".into(), json!(now));
+            match base.as_ref().and_then(|b| crate::places::relative(b, Path::new(now))) {
+                Some(r) => _ = o.insert("rel".into(), json!(r)),
+                None => _ = o.shift_remove("rel"),
+            }
+            any = true
+        }
+    }
+    if any {
+        let mut all = std::mem::take(&mut p.snapshots);
+        let rest = all.split_off(values.len());
+        p.snapshots = chain(all.into_iter().zip(values).map(|(s, v)| (Snapshot { hash: hash(&v), ..s }, v)).collect());
+        p.snapshots.extend(rest)
     }
 }
 /// The folder that something went from and the one that it went to: the first in which both places differ, from behind.
@@ -275,4 +316,21 @@ fn went(old: &str, new: &str) -> Option<(String, String)> {
     }
     let root = |p: &Path| p.parent().is_none();
     (!root(a) && !root(b) && a != b && a.is_absolute()).then(|| (a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned()))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// One who shares a film has moved media, so that a state of it names its files elsewhere (`stay`); another one has made a state meanwhile: both are there and can be read.
+    #[test]
+    fn a_state_that_names_its_files_elsewhere() {
+        let one = |uid: &str, at: u64, v: &Value| (Snapshot { uid: uid.into(), name: uid.into(), at, hash: hash(v), ..Default::default() }, v.clone());
+        let (a, b) = (json!({"media": {"7": {"path": "/old/B.mp4"}}, "n": 1}), json!({"media": {"7": {"path": "/new/B.mp4"}}, "n": 1}));
+        let c = json!({"media": {"7": {"path": "/old/B.mp4"}}, "n": 2});
+        let (ours, theirs) = (chain(vec![one("a", 1, &b)]), chain(vec![one("a", 1, &a), one("c", 2, &c)]));
+        let want: Vec<Snapshot> = [&ours[0], &theirs[1]].map(|s| Snapshot { state: Arc::default(), ..s.clone() }).into();
+        for (l, more) in [(&theirs, &ours), (&ours, &theirs)] {
+            let v = made_of(want.clone(), l, more);
+            assert_eq!(readable(&v), [b.clone(), c.clone()]);
+        }
+    }
 }

@@ -135,22 +135,58 @@ fn check_outlines(g: &Grade, before: &HashMap<Id, usize>) -> Result<()> {
     Ok(())
 }
 /// What of a node is another kind of photographs, and what it is of: highlights and shadows leave white and black where they are, the colour mixer leaves no hem,
-/// exposure and contrast turn no hue, vibrance spares skin.
-const OF_PHOTOS: [(&str, &[&str]); 4] = [
+/// exposure and contrast turn no hue, vibrance spares skin, a key goes by what is seen, curves of hue know the hue of what is very bright, tones are changed as they are seen.
+const OF_PHOTOS: [(&str, &[&str]); 7] = [
     ("keep_ends", &["highlights", "shadows"]),
     ("slice_even", &["slice_red", "slice_skin", "slice_yellow", "slice_green", "slice_cyan", "slice_blue", "slice_magenta", "slice_purple"]),
     ("keep_hue", &["exposure", "contrast"]),
     ("spare_skin", &["color_boost"]),
+    ("qual_seen", &["qual_on", "qual_mode", "qual_hue", "qual_sat", "qual_lum"]),
+    ("hue_bright", &[]),
+    ("tone_seen", &["highlights", "shadows", "whites", "blacks"]),
 ];
-fn uses(n: &Node, of: &[&str]) -> bool {
-    of.iter().any(|k| !n.params.is_default(k))
+fn uses(n: &Node, (kind, of): (&str, &[&str])) -> bool {
+    let c = &n.curves;
+    of.iter().any(|k| !n.params.is_default(k)) || kind == "hue_bright" && [&c.hue_hue, &c.hue_sat, &c.hue_lum, &c.lum_sat, &c.sat_sat, &c.sat_lum].iter().any(|c| !c.is_empty())
 }
-/// What a node had before (`had`: its number, and the place in `OF_PHOTOS`) looks as it did.
-fn of_photos(g: &mut Grade, had: &[(Id, usize)]) -> Result<()> {
+/// What a node does that is new, and comes with its values (an edit of another program): of every kind that photographs have now.
+pub fn as_photographs(n: &mut Node) -> Result<()> {
+    if n.kind == NodeType::Corrector {
+        for x in OF_PHOTOS.into_iter().filter(|x| uses(n, *x)).map(|x| x.0).collect::<Vec<_>>() {
+            n.params.set_f(crate::schemas::node(), x, 1.0)?
+        }
+    }
+    Ok(())
+}
+/// Values that do not say of which kind they are (a preset of a node that 0.7 kept): of those that photographs had then, which it gave them when they were put onto one.
+pub fn as_in_07(n: &mut Node) -> Result<()> {
+    if n.kind == NodeType::Corrector && OF_PHOTOS.iter().all(|x| n.params.is_default(x.0)) {
+        for x in OF_PHOTOS.into_iter().filter(|x| ["keep_ends", "slice_even", "keep_hue", "spare_skin"].contains(&x.0) && uses(n, *x)).map(|x| x.0).collect::<Vec<_>>() {
+            n.params.set_f(crate::schemas::node(), x, 1.0)?
+        }
+    }
+    Ok(())
+}
+thread_local! {
+    static COPIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// What `f` puts into graphs of photographs is copied from nodes and looks as it does there: of the kind that those have.
+pub fn as_copies<R>(f: impl FnOnce() -> R) -> R {
+    struct Was(bool);
+    impl Drop for Was {
+        fn drop(&mut self) {
+            COPIED.set(self.0)
+        }
+    }
+    let _was = Was(COPIED.replace(true));
+    f()
+}
+/// What a node had before (`had`: its number, and the place in `OF_PHOTOS`) looks as it did. `copied`: what is new has come with its kind.
+fn of_photos(g: &mut Grade, had: &[(Id, usize)], copied: bool) -> Result<()> {
     for n in g.nodes.iter_mut().filter(|n| n.kind == NodeType::Corrector) {
         for (i, (kind, of)) in OF_PHOTOS.iter().enumerate() {
-            match (had.contains(&(n.id, i)), uses(n, of)) {
-                (false, true) => n.params.set_f(crate::schemas::node(), kind, 1.0)?,
+            match (had.contains(&(n.id, i)), uses(n, (kind, of))) {
+                (false, true) if !copied => n.params.set_f(crate::schemas::node(), kind, 1.0)?,
                 // (nothing is left of it)
                 (true, false) => n.params.reset(kind),
                 _ => {}
@@ -187,10 +223,10 @@ pub fn mutate_graph<R>(p: &mut Project, seq: Id, owner: Id, of: impl Into<GraphO
     };
     let points: HashMap<Id, usize> = g.nodes.iter().flat_map(|n| &n.windows).map(|w| (w.id, w.points.len())).collect();
     let album = p.seq(seq).is_some_and(|s| s.album);
-    let had: Vec<(Id, usize)> = g.nodes.iter().filter(|_| album).flat_map(|n| (0..OF_PHOTOS.len()).filter(|i| uses(n, OF_PHOTOS[*i].1)).map(|i| (n.id, i))).collect();
+    let had: Vec<(Id, usize)> = g.nodes.iter().filter(|_| album).flat_map(|n| (0..OF_PHOTOS.len()).filter(|i| uses(n, OF_PHOTOS[*i])).map(|i| (n.id, i))).collect();
     let r = f(&mut g).and_then(|r| check_outlines(&g, &points).map(|_| r)).inspect_err(|_| p.next_id = next_id)?;
     if album {
-        of_photos(&mut g, &had)?
+        of_photos(&mut g, &had, COPIED.get())?
     }
     let g = Some(Arc::new(g));
     match at {
@@ -531,6 +567,8 @@ pub fn add_free_node(p: &mut Project, seq: Id, clip: Id, of: GraphOf, kind: Node
         Ok(id)
     })
 }
+/// The label of a node that is there for its key alone: the second range of a mask of a photo (colour beside light). It lies before the mask, changes nothing, and is the mask's `key_in`.
+pub const SECOND_RANGE: &str = "Second range";
 /// Removes a node and reconnects its readers to its input. Removing the only node of a mixer branch removes the branch; a mixer left
 /// with one input disappears.
 pub fn remove_node(p: &mut Project, seq: Id, clip: Id, node: Id) -> Result<()> {
@@ -563,6 +601,12 @@ pub fn remove_node(p: &mut Project, seq: Id, clip: Id, node: Id) -> Result<()> {
             g.nodes.iter_mut().filter(|x| x.key_in == m).for_each(|x| x.key_in = 0);
             rewire(g, m, left, &[]);
             g.nodes.retain(|x| x.id != m);
+        }
+        // (what was there for its key alone goes with it)
+        if let Some(k) = g.node(n.key_in).filter(|k| k.label == SECOND_RANGE && !g.nodes.iter().any(|x| x.key_in == k.id)) {
+            let (k, up) = (k.id, k.inputs.first().copied().unwrap_or(0));
+            rewire(g, k, up, &[]);
+            g.nodes.retain(|x| x.id != k)
         }
         Ok(())
     })
@@ -840,6 +884,15 @@ pub fn copy_to_node(to: &mut Node, from: &Node, parts: &NodeParts, origin: Time,
             to.params.reset(crate::shapes::CURVES);
         }
     }
+    // values are of the kind that they have there (unless some of the same are left that are of another)
+    if to.kind == NodeType::Corrector {
+        for (kind, of) in OF_PHOTOS {
+            let comes = of.iter().any(|k| chosen.iter().any(|c| c == k) && !src.params.is_default(k)) || kind == "hue_bright" && parts.curves && uses(&src, (kind, of));
+            if comes && !of.iter().any(|k| !chosen.iter().any(|c| c == k) && !to.params.is_default(k)) {
+                to.params.adopt(kind, &src.params, kind)
+            }
+        }
+    }
     if chosen.iter().any(|c| c == "qual_mode") || parts.params.is_none() {
         to.strokes = src.strokes.clone();
     }
@@ -872,6 +925,9 @@ pub fn paste_nodes(p: &mut Project, seq: Id, clip: Id, nodes: &[Node], pos: &[[f
 }
 /// The same in a graph that is said: copies that stay free are behind nothing that tells it.
 pub fn paste_nodes_in(p: &mut Project, seq: Id, clip: Id, of: GraphOf, nodes: &[Node], pos: &[[f32; 2]], after: Option<Id>) -> Result<Vec<Id>> {
+    as_copies(|| paste_copies(p, seq, clip, of, nodes, pos, after))
+}
+fn paste_copies(p: &mut Project, seq: Id, clip: Id, of: GraphOf, nodes: &[Node], pos: &[[f32; 2]], after: Option<Id>) -> Result<Vec<Id>> {
     all_or_nothing(p, |p| {
         ensure!(!nodes.is_empty(), "no nodes to paste");
         let map: HashMap<Id, Id> = nodes.iter().map(|n| (n.id, p.new_id())).collect();

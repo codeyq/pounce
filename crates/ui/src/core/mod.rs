@@ -169,6 +169,9 @@ pub(crate) struct Mem {
     pub subject: String,
     /// The subject only follows the playhead.
     pub follows: bool,
+    pub verbs_go_up: bool,
+    pub part_is_lit: bool,
+    pub no_addresses: bool,
     /// Address of the parameter that is being drawn (hash): what is typed into its numbers is for it alone.
     pub param: u64,
     /// Field that takes only some values and is being typed into, in the last pass; what fields say below themselves in this pass.
@@ -318,6 +321,9 @@ impl Mem {
             drag_refused: false,
             subject: String::new(),
             follows: false,
+            verbs_go_up: false,
+            part_is_lit: false,
+            no_addresses: false,
             param: 0,
             typing: Id::NONE,
             typing_rect: Rect::default(),
@@ -1068,6 +1074,18 @@ impl Ui {
     }
     pub fn set_follows(&mut self, on: bool) {
         self.m.follows = on;
+    }
+    /// A value that is the subject leaves reset, on and off, copy, paste and duplicate to what it belongs to (its menu has them still; a value that was copied there is its to paste).
+    pub fn set_verbs_go_up(&mut self, on: bool) {
+        self.m.verbs_go_up = on;
+    }
+    /// Tooltips name no addresses: where nobody writes to an assistant about nodes and values.
+    pub fn set_no_addresses(&mut self, on: bool) {
+        self.m.no_addresses = on;
+    }
+    /// What the value that is in use is a part of is seen to be chosen (a mask of a photo): what removes and what names is for it.
+    pub fn set_part_is_lit(&mut self, on: bool) {
+        self.m.part_is_lit = on;
     }
     /// The user made this address the subject: also tells the application (`ui.drain::<Subject>()`).
     pub fn choose_subject(&mut self, addr: &str) {

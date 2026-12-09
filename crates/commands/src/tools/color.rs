@@ -1254,7 +1254,9 @@ fn set_cdl(p: &mut Project, sid: Id, clip: Id, c: &pc::cdl::Cdl) -> Result<()> {
 fn reset_node(g: &mut Grade, n: Id, photo: bool) -> Result<()> {
     let x = crate::there::node(g, n)?;
     let mut range = pn_model::ParamSet::default();
+    let mut picked = vec![];
     if photo && super::photo::parts::is_mask(x) {
+        picked = std::mem::take(&mut x.strokes);
         schemas::node().defs.iter().filter(|d| d.group == "qualifier" && !x.params.is_default(d.id)).for_each(|d| range.take(d.id, &x.params))
     }
     *x = Node {
@@ -1273,6 +1275,7 @@ fn reset_node(g: &mut Grade, n: Id, photo: bool) -> Result<()> {
         shared_at: x.shared_at,
         locked: x.locked,
         params: range,
+        strokes: picked,
         ..Default::default()
     };
     if x.kind == NodeType::Fx {
@@ -2195,10 +2198,11 @@ fn copy_to(app: &App, a: &Args, seq: &Sequence) -> Result<Out> {
         for (owner, n) in &t {
             let ids: Vec<Id> = src.windows.iter().map(|_| p.new_id()).collect();
             let origin = Time(origin_of(seq, *owner));
-            ed::mutate_graph(p, seq.id, *owner, *n, |g| {
+            let copy = |g: &mut Grade| {
                 let nid = if *n == 0 { g.output } else { *n };
                 ed::copy_to_node(crate::there::node(g, nid)?, &src, &parts, origin, &ids)
-            })?
+            };
+            ed::as_copies(|| ed::mutate_graph(p, seq.id, *owner, *n, copy))?
         }
         Ok(())
     })?;
@@ -2749,7 +2753,7 @@ fn split_group(app: &App, a: &Args, seq: &SequenceRef, gid: Option<Id>) -> Resul
 }
 
 // ------------------------------------------------------------------ saved grades: looks that live in files and serve every project
-const SAVED_EXT: &str = "pgrade";
+pub(in crate::tools) const SAVED_EXT: &str = "pgrade";
 pub fn grades_dir() -> std::path::PathBuf {
     support_dir().join("Grades")
 }
@@ -2798,6 +2802,13 @@ fn apart(p: &Project) -> pn_model::older_numbers::Apart<'_> {
 /// numbers of now, and what they read of other nodes as those are in `into`.
 fn of_04<'a>(nodes: impl IntoIterator<Item = &'a mut Node>, into: &Project) {
     pn_model::older_numbers::nodes_of_04(nodes, into, None);
+}
+/// A saved grade by its file: the grade, the effects and the colour spaces that it brings.
+pub(in crate::tools) fn saved(path: &str, into: &Project) -> Result<(Grade, Vec<Effect>, Vec<pn_model::own_spaces::OwnSpace>)> {
+    let path = saved_path(path)?;
+    crate::makers::file_used("Grades", &path);
+    let (_, g, spaces) = load_grade(&path, into)?;
+    Ok((g, saved_effects(&path), spaces))
 }
 /// Only files of the library may be loaded or deleted by this tool.
 fn saved_path(s: &str) -> Result<std::path::PathBuf> {
@@ -2897,7 +2908,12 @@ pub fn saved_grades() -> Vec<SavedGrade> {
 }
 fn save_grade(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
     let c = seq.clip(a.clip("clip", app, seq)?).context("no such clip")?.clone();
-    let g = c.grade.clone().with_context(|| format!("clip:{} has no grade to save", c.id))?;
+    // (a photo is kept as it is seen: with what its group does)
+    let (g, fx) = match seq.album {
+        true => super::photo::copy::kept(&app.project(), seq, &c)?,
+        false => (c.grade.as_deref().cloned(), vec![]),
+    };
+    let g = g.with_context(|| format!("clip:{} has no grade to save", c.id))?;
     let own = if c.kind == ClipKind::Media { file_stem(&c.name) } else { c.name.as_str() };
     let asked = a.str("name").filter(|n| !n.trim().is_empty());
     let name = file_safe(asked.unwrap_or(own));
@@ -2951,6 +2967,9 @@ fn save_grade(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
         if !spaces.is_empty() {
             body["spaces"] = json!(spaces)
         }
+        if !fx.is_empty() {
+            body["effects"] = json!(fx)
+        }
         match write_own(&path, serde_json::to_string_pretty(&body)?.as_bytes(), Taken::Fail) {
             Ok(path) => break path,
             Err(_) if path.exists() && place.is_none() => {}
@@ -2974,7 +2993,9 @@ fn save_grade(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
     if let Some(p) = picture(app, seq, t, &o).ok().filter(|p| p.to_keep().is_ok()) {
         let _ = pn_media::save_image(&path.with_extension("jpg"), &p.image, pn_media::ImageFormat::Jpeg, 0.86);
     }
-    leaves::group_is_not_taken(&p, &c, "the saved grade holds");
+    if !seq.album {
+        leaves::group_is_not_taken(&p, &c, "the saved grade holds")
+    }
     // (the group is not in it)
     leaves::without_luts(&p, [&std::sync::Arc::new(Clip { group: 0, ..(*c).clone() })], "is shown, and its grade was saved,");
     let mut j = json!({"path": path, "name": shown, "nodes": g.nodes.len()});

@@ -774,7 +774,7 @@ impl Renderer {
         let aspect = plan.seq.width as f32 / plan.seq.height.max(1) as f32;
         let key = plan.opts.key.filter(|k| k.0 == l.clip.id || k.0 == l.graded.0).map(|k| k.1);
         let keep = l.kept_node.as_ref().map(|k| k.0);
-        let env = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key, keep, white: plan.white_of(l), above: plan.above(l).is_some_and(|a| a > 0.0), picture: plan.under(l) };
+        let env = grade::Env { space: plan.stages(l).node, aspect, shown: plan.rendering(), key, keep, white: plan.white_of(l), full: plan.full_of(l), above: plan.above(l).is_some_and(|a| a > 0.0), picture: plan.under(l) };
         let mut c = crate::grade_cache::GradeCache::global().compile(g, l.graded.1, &env, luts::LutStore::global());
         info.warnings.append(&mut c.warnings);
         c

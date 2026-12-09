@@ -63,6 +63,15 @@ pub fn rgb_to_puck(rgb: [f32; 3], k: f32) -> Vec2 {
     }
     vec2(u, v) * (2.0 / (3.0 * k))
 }
+/// The hue (degrees: 0 red, 120 green, 240 blue) and the distance from the middle of stored channel values; and the channels about `mean` that have them.
+pub fn hue_of(rgb: [f32; 3], k: f32) -> (f32, f32) {
+    let p = rgb_to_puck(rgb, k);
+    ((p.y.atan2(p.x).to_degrees() - CHANNEL[0]).rem_euclid(360.0), p.len())
+}
+pub fn of_hue(hue: f32, len: f32, k: f32, mean: f32) -> [f32; 3] {
+    let (s, c) = (hue + CHANNEL[0]).to_radians().sin_cos();
+    puck_to_rgb(c * len, s * len, k).map(|x| quantize(mean + x, 5))
+}
 /// Nearest hue axis to a direction (degrees).
 fn nearest_axis(deg: f32) -> f32 {
     let dist = |a: f32| {
@@ -87,15 +96,21 @@ pub struct ColorWheel<'a> {
     per_pt: f32,
     xy: bool,
     aside: f32,
+    alone: bool,
 }
 impl<'a> ColorWheel<'a> {
     /// `neutral` and `k` of the mapping, value per point of the dial.
     pub const fn new(d: &'a ParamDesc<'a>, neutral: f32, k: f32, per_pt: f32) -> Self {
-        ColorWheel { d, neutral, k, per_pt, xy: false, aside: 0.0 }
+        ColorWheel { d, neutral, k, per_pt, xy: false, aside: 0.0, alone: false }
     }
     /// Leave room at both sides of the name, for a value that stands before the keyframe diamond.
     pub const fn aside(mut self, w: f32) -> Self {
         self.aside = w;
+        self
+    }
+    /// The ring alone: its numbers stand elsewhere (`hue_of`).
+    pub const fn alone(mut self) -> Self {
+        self.alone = true;
         self
     }
     pub const fn lift(d: &'a ParamDesc<'a>) -> Self {
@@ -112,7 +127,7 @@ impl<'a> ColorWheel<'a> {
     }
     /// HDR zone: the puck writes x and y, the dial exposure, a second dial saturation.
     pub const fn zone(d: &'a ParamDesc<'a>) -> Self {
-        ColorWheel { d, neutral: 0.0, k: 1.0, per_pt: 0.005, xy: true, aside: 0.0 }
+        ColorWheel { d, neutral: 0.0, k: 1.0, per_pt: 0.005, xy: true, aside: 0.0, alone: false }
     }
     /// Height of a cell for a ring diameter.
     pub fn height(&self, diameter: f32) -> f32 {
@@ -154,6 +169,12 @@ impl<'a> ColorWheel<'a> {
         }
         if d.animatable {
             ui.key_cluster(head.right_strip(14.0), v, true, &mut c.acts);
+        }
+        if self.alone {
+            let dia = cell.w.min(cell.h).floor().max(24.0);
+            let ring = ui.draw.snap_rect(rect(cell.cx() - dia * 0.5, cell.y, dia, dia));
+            c.keys = Some(3);
+            return self.disc(ui, ring, d, v, c, dim);
         }
         // Readouts and dials from the bottom.
         let read = cell.cut_b(18.0);
@@ -464,6 +485,16 @@ mod tests {
         let (s, c) = 103f32.to_radians().sin_cos();
         let d = puck_to_rgb(c, s, 0.25);
         assert!(d[0] > 0.2 && d[1] < 0.0 && d[2] < 0.0);
+    }
+    #[test]
+    fn hues_round_trip() {
+        for (h, l) in [(0.0, 0.5), (120.0, 0.2), (240.0, 1.0), (301.0, 0.05)] {
+            let rgb = of_hue(h, l, 0.25, 0.1);
+            let (a, b) = hue_of(rgb, 0.25);
+            assert!((a - h).abs() < 0.2 && (b - l).abs() < 1e-3, "{h} {l}: {a} {b}");
+        }
+        let [r, g, b] = of_hue(0.0, 1.0, 0.25, 0.0);
+        assert!(r > 0.2 && (g - b).abs() < 1e-3 && g < 0.0);
     }
     #[test]
     fn stepped_puck_lands_on_axes() {

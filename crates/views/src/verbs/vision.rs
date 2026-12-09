@@ -353,6 +353,9 @@ fn paint(ui: &mut Ui, s: &mut Session) {
     if s.page == crate::session::Page::Photo && crate::photo_brush::to_edges(ui) {
         a["to_edges"] = json!(true)
     }
+    if s.page == crate::session::Page::Photo {
+        crate::photo_brush::with_flow(ui, &mut a)
+    }
     if all {
         a["from"] = json!(format!("clip:{k}.start"));
         a["to"] = json!(format!("clip:{k}.end"));

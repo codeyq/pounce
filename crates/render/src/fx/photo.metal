@@ -77,9 +77,9 @@ kernel void ph_colour_second(texture2d<float, access::write> o [[texture(0)]], t
 kernel void ph_colour_line(texture2d<float, access::write> o [[texture(0)]], texture2d<float> a [[texture(4)]], texture2d<float> b [[texture(5)]], uint2 g [[thread_position_in_grid]]) {
     const float4 m = a.read(g); const float2 k = (b.read(g).rg - m.x * m.yz) / (max(m.w - m.x * m.x, 0.0f) + 2e-4f); o.write(float4(k, m.yz - k * m.x), g);
 }
-constant int FC_COLOUR [[function_constant(0)]];
+constant int FC_COLOUR [[function_constant(0)]]; // 1: of that brightness, 2: of the one that is around it, whatever its own is (which grain is too)
 kernel void ph_around(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], texture2d<float> base [[texture(5)]], texture2d<float> k [[texture(6)]], uint2 g [[thread_position_in_grid]]) {
     const float4 s = t.read(g); const float3 p = ph_parts(s.rgb); float2 q = p.yz; const float y = base.read(g).r;
-    if (FC_COLOUR == 1) { const float4 v = bspline(k, (float2(g) + 0.5f) * 0.5f, 1.0f / tsize(k)); q += clamp(v.xy * p.x + v.zw - q, -0.03f, 0.03f); }
+    if (FC_COLOUR > 0) { const float4 v = bspline(k, (float2(g) + 0.5f) * 0.5f, 1.0f / tsize(k)); const float most = FC_COLOUR == 2 ? 0.08f : 0.03f; q += clamp(v.xy * (FC_COLOUR == 2 ? y : p.x) + v.zw - q, -most, most); }
     o.write(float4(y + q.x, y - (LUMA.r * q.x + LUMA.b * q.y) / LUMA.g, y + q.y, s.a), g);
 }

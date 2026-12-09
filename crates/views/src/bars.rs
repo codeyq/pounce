@@ -426,7 +426,7 @@ impl Bars {
     fn name(&mut self, s: &mut Session, ui: &mut Ui, r: Rect, o: Obj, name: &str, font: Font, key: &str, kind: &str) {
         let t = ui.theme;
         let on = s.sel.contains(&o);
-        if on && s.sub.is_empty() && ui.command("object.edit") {
+        if on && s.sub.is_empty() && !crate::photo_albums::names(ui, &o) && ui.command("object.edit") {
             self.edit = Some((o.clone(), name.to_string()));
         }
         // the edit of another name in the bar is left alone
@@ -808,10 +808,11 @@ impl Bars {
     fn hint(&mut self, s: &mut Session, ui: &mut Ui, at: Rect, right: f32) {
         let t = ui.theme;
         let mut hr = rect(at.x, at.y, (right - at.x).max(0.0), at.h);
-        // (a node of a photo is the whole photo or a mask)
+        // (a node of a photo is the whole photo or a mask, and a piece of a mask that has no other is the mask)
         let photo = s.page == crate::session::Page::Photo;
         let named = |o: &Obj| match o {
-            Obj::Node(k, n) if photo => s.node(*k, *n).map_or(String::new(), crate::photo_parts::node_name),
+            Obj::Node(k, n) if photo => crate::photo_parts::chip_name(s, *k, *n).or_else(|| s.node(*k, *n).map(crate::photo_parts::node_name)).unwrap_or_default(),
+            Obj::Window(k, n, w) if photo => s.node(*k, *n).filter(|x| x.windows.len() > 1).map_or(String::new(), |x| crate::photo_parts::piece_name(x, *w)),
             o => crate::inspector::header::element(s, o),
         };
         let mut path: Vec<String> = s.path().iter().map(named).collect();

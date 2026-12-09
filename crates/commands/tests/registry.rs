@@ -12,15 +12,16 @@ const READS: &[&str] = &[
 ];
 /// Methods of `Document` that change the project, its history, its file or who has it.
 const CHANGES: &[&str] = &[
-    "show", "activate", "fold_into", "close_beside", "guard_shared", "keep_state", "keep_undone", "open_beside", "refresh", "revert_to_saved", "set_sealed", "share", "stop_sharing", "watch_shared", "adopt", "amend", "autosave", "autosave_at_end", "beat", "brought_back", "edit", "edit_if", "edit_in", "end_gesture", "gesture", "gesture_begin", "gesture_cancel", "gesture_commit", "give_up", "jump_if", "jump_to", "keep", "keep_behind", "keep_now", "keep_safe", "kept_to", "open", "prepare", "prepare_autosave", "recover",
+    "show", "activate", "fold_into", "close_beside", "guard_shared", "keep_state", "keep_undone", "open_beside", "refresh", "come_in", "go_out", "revert_to_saved", "set_sealed", "share", "stop_sharing", "watch_shared", "adopt", "amend", "autosave", "autosave_at_end", "beat", "brought_back", "edit", "edit_if", "edit_in", "end_gesture", "gesture", "gesture_begin", "gesture_cancel", "gesture_commit", "give_up", "jump_if", "jump_to", "keep", "keep_behind", "keep_now", "keep_safe", "kept_to", "open", "prepare", "prepare_autosave", "recover",
     "look", "look_soon", "redo", "refresh_media", "refresh_offline", "refresh_soon", "reset", "save", "save_by_itself", "save_over", "set_looker", "set_undo_limits", "end_undo", "step_if", "superseded", "switch", "switch_from", "take_over", "undo", "unlock",
-    "watch_media", "joined", "queue_in",
+    "watch_media", "joined", "queue_in", "rename_step",
 ];
 /// Ways of `App` that are the inside of a command.
 const INSIDE: &[&str] = &["mutate", "mutate_key", "mutate_grade", "edit_clip", "on_draft"];
 /// (file, method, how often, why it is no command)
 const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("views/src/verbs/sync.rs", "undo", 1, "its own last step, in whose place the next choice of the same popover is done by a command; only while nothing has happened since"),
+    ("views/src/photo_desk.rs", "rename_step", 1, "the name of the step that a command has just made, when it is known what it came to; nothing of the project"),
     ("pounce/src/main.rs", "keep_safe", 1, "unsaved work is kept on disk; no change"),
     ("pounce/src/mcp.rs", "keep_safe", 1, "unsaved work is kept on disk; no change"),
     ("pounce/src/mcp.rs", "watch_media", 1, "looks whether media are there; no step"),

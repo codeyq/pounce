@@ -11,6 +11,7 @@ pub(super) const HOW: &[&str] = &["remove", "heal", "clone", "red_eye", "dust", 
 pub(super) const KIND: &str = "retouch";
 /// Spots of a photo.
 const MOST: usize = 400;
+const LEFT: &str = "something that the stroke is over goes on beyond it and is cut off there (left_at): a stroke over the rest of it takes that too";
 
 /// What a photo has repaired.
 pub fn of(c: &Clip) -> Vec<Spot> {
@@ -56,6 +57,18 @@ fn people(p: &Arc<Picture>) -> Result<Arc<Mask>> {
     v.push((Arc::downgrade(p), m.clone()));
     Ok(m)
 }
+/// Where the sky is in it, found once.
+fn sky(p: &Arc<Picture>) -> Arc<Mask> {
+    static LAST: Mutex<Vec<(std::sync::Weak<Picture>, Arc<Mask>)>> = Mutex::new(vec![]);
+    if let Some(m) = LAST.lock().iter().find(|x| x.0.upgrade().is_some_and(|q| Arc::ptr_eq(&q, p))).map(|x| x.1.clone()) {
+        return m;
+    }
+    let m = Arc::new(pn_vision::sky::mask(p));
+    let mut v = LAST.lock();
+    v.retain(|x| x.0.strong_count() > 0);
+    v.push((Arc::downgrade(p), m.clone()));
+    m
+}
 /// The picture of a photo is looked at soon: a brush was taken up.
 pub fn soon(m: &Arc<MediaItem>) {
     let m = m.clone();
@@ -77,7 +90,8 @@ fn made(how: How, s: &mut Spot, p: &Arc<Picture>, others: &[Spot], seed: u64, wa
         // a small place is like one beside it; what is larger is put together
         How::Remove => {
             // (a speck is no thing)
-            let people = people(p)?;
+            let (people, sky) = std::thread::scope(|t| { let s = t.spawn(|| sky(p)); (people(p), s.join().unwrap_or_else(|e| std::panic::resume_unwind(e))) });
+            let people = people?;
             let thing = if s.whole || s.radius > 0.008 { heal::thing(p, s, Some(&people))? } else { None };
             ensure!(whole != Some(true) || thing.is_some(), "nothing that the stroke is over stands out as one thing: a stroke over all of it takes it");
             let part = thing.as_ref().is_some_and(|t| t.under < 0.88);
@@ -86,8 +100,9 @@ fn made(how: How, s: &mut Spot, p: &Arc<Picture>, others: &[Spot], seed: u64, wa
             let left = if whole != Some(false) && s.radius > 0.008 { heal::rest(p, s, Some(&*people).filter(|m| all.is_some() && heal::over(m, s))) } else { None };
             s.whole = all.is_some() || left.is_some();
             s.more = !s.whole && part;
-            let around = heal::Around { not: others, people: Some(&people), thing: all.as_ref(), left: left.as_ref(), was: was.and_then(|s| s.patches.as_ref()) };
-            let (patches, off) = heal::of_stroke(p, s, &around, seed).context("there is nothing around it to make it from: a smaller radius leaves more")?;
+            let around = heal::Around { not: others, people: Some(&people), sky: Some(&sky), thing: all.as_ref(), left: left.as_ref(), was: was.and_then(|s| s.patches.as_ref()) };
+            let (mut patches, off, left) = heal::of_stroke(p, s, &around, seed).context("there is nothing around it to make it from: a smaller radius leaves more")?;
+            patches.left = left;
             (s.large, s.patches) = (heal::too_much(patches.share(), off), Some(patches))
         }
         _ => {
@@ -241,6 +256,11 @@ pub(super) fn repair(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     if new.iter().flat_map(|x| &x.1).any(|s| s.more) {
         o["part_of"] = json!("the stroke is over a part of a thing that stands out: repair(spot, whole=true) takes all of it")
     }
+    let left: Vec<[f32; 2]> = new.iter().flat_map(|x| &x.1).flat_map(|s| s.left().iter().map(|q| q.map(|v| (v * 1e4).round() / 1e4))).collect();
+    if !left.is_empty() {
+        o["left"] = json!(LEFT);
+        o["left_at"] = json!(left)
+    }
     if let Some(v) = new.iter().flat_map(|x| &x.1).map(|s| s.large).filter(|v| *v > 0.0).max_by(f32::total_cmp) {
         // (no advice: smaller pieces one after the other left the ghost of a face where the whole left blocks, and again=true other blocks)
         o["large"] = json!(format!("{:.0} % of the photo is replaced: so much mostly leaves traces", (v * 100.0).max(1.0)))
@@ -361,6 +381,10 @@ pub(super) fn told(c: &Clip) -> Vec<Value> {
             }
             if s.more {
                 o["part_of"] = json!("a thing that stands out: whole=true takes all of it")
+            }
+            if !s.left().is_empty() {
+                o["left"] = json!(LEFT);
+                o["left_at"] = json!(s.left().iter().map(|q| q.map(r)).collect::<Vec<_>>())
             }
             if s.large > 0.0 {
                 o["large"] = json!(format!("{:.0} % of the photo is replaced: so much mostly leaves traces", (s.large * 100.0).max(1.0)))

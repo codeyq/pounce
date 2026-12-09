@@ -999,6 +999,10 @@ fn differing_each(d: &ParamDesc, a: [f32; 4], b: [f32; 4]) -> Vec<(String, Strin
         let (x, y) = (d.text_of(&ParamVal::new(a)), d.text_of(&ParamVal::new(b)));
         return if matches!(d.kind, ParamKind::Choice | ParamKind::Color) && x != y { vec![(String::new(), x, y)] } else { vec![] };
     }
+    // (the wheels of photos have other numbers below them)
+    if crate::params::look::in_photos() && crate::photo_colour::wheel(d.id).is_some() {
+        return crate::photo_colour::tints(a, b);
+    }
     // (with as many digits as tell them apart)
     let plain = d.fmt();
     let full = (0..4).map(|n| NumFmt { decimals: plain.decimals + n, ..plain }).find(|f| (0..comps).any(|k| f.number(a[k]) != f.number(b[k]))).unwrap_or(plain);

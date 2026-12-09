@@ -175,6 +175,10 @@ pub(super) fn colour(p: &Picture, x: u32, y: u32) -> [f32; 3] {
     let n = (r + g + b).max(0.06);
     [r / n, b / n, y]
 }
+/// A colour that skin may have, of whomever: in the shade of a lamp as well as in the sun, and not only skin.
+pub(super) fn skin_like(c: [f32; 3]) -> bool {
+    (0.365..0.6).contains(&c[0]) && c[1] < 0.31 && c[0] > 1.06 * (1.0 - c[0] - c[1]) && c[2] > 0.03
+}
 /// Mean and spread of what lies around some places.
 pub(super) fn typical(p: &Picture, at: &[P], r: f32) -> ([f32; 3], [f32; 3]) {
     let mut v: Vec<[f32; 3]> = vec![];
@@ -197,21 +201,26 @@ pub(super) fn typical(p: &Picture, at: &[P], r: f32) -> ([f32; 3], [f32; 3]) {
     let a = [one(0), one(1), one(2)];
     (a.map(|x| x.0), a.map(|x| x.1))
 }
-/// Of masks of faces (one for each that `landmarks::look` finds) the one of whoever is at a place. None: no face of theirs is seen.
-pub(super) fn of_one(p: &Picture, masks: Vec<Mask>, q: [f32; 2]) -> Result<Option<Mask>> {
+/// Of masks of faces (one for each that `landmarks::look_at_photo` finds) the one of whoever is at a place; or what can be told of them without a face. None: nothing.
+pub(super) fn of_one(p: &Picture, masks: Vec<Mask>, of: Subject, q: [f32; 2]) -> Result<Option<Mask>> {
     let (w, h) = (p.w as f32, p.h as f32);
-    let faces: Vec<Face> = lm::look(p)?.iter().map(|f| Face::of(f, w, h)).collect();
+    let faces: Vec<Face> = lm::look_at_photo(p)?.iter().map(|f| Face::of(f, w, h)).collect();
     let all = super::figure::each(p)?;
-    let k = match super::who::at(&all, q) {
+    let who = super::who::at(&all, q);
+    let k = match who {
         Some(i) => (0..faces.len()).map(|k| (k, all[i].1.at([faces[k].eyes[0] / w, faces[k].eyes[1] / h]))).filter(|x| x.1 > 0.5).max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0),
         // (so near that nobody is seen as a whole)
         None => faces.iter().position(|f| depth([q[0] * w, q[1] * h], &f.outline()) > 0.0),
     };
-    Ok(k.and_then(|k| masks.into_iter().nth(k)))
+    match (k, who) {
+        (Some(k), _) => Ok(masks.into_iter().nth(k)),
+        (None, Some(i)) if super::behind::tells(of) => super::behind::one(p, &all[i].1, &crate::apple::bodies(p)?, of),
+        _ => Ok(None),
+    }
 }
 /// One mask per face: eyes, brows, lips, teeth.
-pub(super) fn find(p: &Picture, of: Subject) -> Result<Vec<Mask>> {
-    Ok(lm::look(p)?.iter().map(|f| one(p, &Face::of(f, p.w as f32, p.h as f32), of)).collect())
+pub(super) fn find(p: &Picture, of: Subject, photo: bool) -> Result<Vec<Mask>> {
+    Ok(if photo { lm::look_at_photo(p)? } else { lm::look(p)? }.iter().map(|f| one(p, &Face::of(f, p.w as f32, p.h as f32), of)).collect())
 }
 fn one(p: &Picture, f: &Face, of: Subject) -> Mask {
     let (u, of_one) = (f.unit(), of);

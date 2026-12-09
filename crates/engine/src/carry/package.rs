@@ -828,6 +828,19 @@ pub fn shift(p: &mut Project, id: Id, c: &Cut) {
             }
         }
     }
+    // the recording of the right eye, which is seen at the same moment
+    for m in p.media.values_mut().filter(|m| m.decode.right_eye.is_some_and(|e| m.id == id || e.media == id)) {
+        let m = Arc::make_mut(m);
+        let own = m.id == id;
+        if let Some(e) = &mut m.decode.right_eye {
+            if own {
+                e.offset += d
+            }
+            if e.media == id {
+                e.offset -= d
+            }
+        }
+    }
     let ids: Vec<Id> = p.sequences.keys().copied().collect();
     for s in ids {
         let here = |c: &ClipRef| c.media == id && c.kind == ClipKind::Media || c.takes.iter().any(|t| t.media == id);
@@ -1142,6 +1155,9 @@ pub struct Restored {
     /// Files that are not as they were archived and that were to be restored all the same.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub anyway: Vec<String>,
+    /// What people have put into the archive since it was made.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<String>,
 }
 /// Puts a package into a new folder: everything is compared with the list of contents before the folder gets its name.
 pub fn unpack(path: &Path, to: &Path, w: &Watch) -> Result<Restored> {
@@ -1231,14 +1247,16 @@ pub(super) fn restored(dir: &Path, m: &Manifest) -> Result<Restored> {
         p => p?,
     };
     let here = super::fonts::named(&p);
+    let elsewhere = super::added::Uses::of(&p, dir).elsewhere;
     Ok(Restored {
         project,
         files: m.files.len(),
         bytes: m.bytes(),
         offline: p.media.values().filter(|x| x.offline).map(|x| x.id).collect(),
-        left_out: m.left_out.clone(),
+        left_out: m.left_out.iter().cloned().chain(elsewhere.iter().map(|f| super::added::elsewhere(f))).collect(),
         missing_fonts: here.into_iter().filter(|f| !f.installed).map(|f| f.name).collect(),
         anyway: vec![],
+        added: vec![],
     })
 }
 pub(super) fn sum_of(b: &[u8]) -> String {

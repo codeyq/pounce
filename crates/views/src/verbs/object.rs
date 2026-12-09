@@ -22,6 +22,7 @@ pub const STRINGS: &[Entry] = &[
     ("meta.import", "Import · {n}", "导入 · {n}"),
     ("obj.enable", "Enable", "启用"),
     ("obj.disable", "Disable", "停用"),
+    ("obj.take_back", "Undo reject", "取消弃用"),
     ("obj.rename", "Rename", "重命名"),
     ("obj.edit_value", "Edit value", "编辑值"),
     ("obj.edit_open", "Edit", "编辑"),
@@ -703,7 +704,10 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         _ => None,
     };
     // (a photo in an album is a clip: `D` is the same gesture, and what it leaves is called rejected)
+    let photo = matches!(v.first(), Some(Obj::Clip(i)) if s.photo_of(*i).is_some());
     let l = tr(match (sound, on || v.is_empty()) {
+        (None, true) if photo => "browser.reject",
+        (None, false) if photo => "obj.take_back",
         (None, true) => "obj.disable",
         (None, false) => "obj.enable",
         (Some(true), true) => "tl.mute",
@@ -816,7 +820,7 @@ fn run_verb(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     if matches!(v.first(), Some(Obj::CompNode(..))) && crate::comp::verb(s, ui, id, &v) {
         return true;
     }
-    if crate::photo_repair::verb(s, ui, id, &v) {
+    if crate::photo_repair::verb(s, ui, id, &v) || id == "object.edit" && crate::photo_parts::name_it(s, ui, &v) {
         return true;
     }
     if grade::clipboard(s, ui, id, &v) {

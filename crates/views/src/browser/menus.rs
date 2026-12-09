@@ -16,7 +16,10 @@ pub fn menu(ui: &Ui, s: &Session, o: Option<&Obj>) -> Menu {
             return Menu::new().cmd("object.paste").item("luts.restore", tr("browser.restore_presets").text).item("preset.import", tr("browser.presets_import").text).icon("import");
         }
         if s.sel.iter().next().is_some_and(|o| matches!(o, Obj::Lut(_))) || matches!(kind_shown(ui), Some("looks")) {
-            return Menu::new().cmd("lut.import").cmd("space.import").item("luts.restore", tr("browser.restore_luts").text).cmd("media.refresh");
+            // (colour spaces are of footage)
+            let m = Menu::new().cmd("lut.import");
+            let m = if s.page == crate::session::Page::Photo { m } else { m.cmd("space.import") };
+            return m.item("luts.restore", tr("browser.restore_luts").text).cmd("media.refresh");
         }
         return Menu::new().cmd("media.import").cmd("bin.import").cmd("bin.new").cmd("timeline.new").sep().cmd("object.paste").cmd("media.refresh");
     };
@@ -115,6 +118,10 @@ fn extra(ui: &Ui, s: &Session, o: &Obj, v: &[Obj]) -> Menu {
             }
             let f = f.sep().item("number.0", tr("colour.none").text).checked(n.is_none());
             let e = Menu::new().item("apply", tr("browser.apply").text);
+            // (for photos it is a look: what is done with files of LUTs and with colour spaces is for film)
+            if s.page == crate::session::Page::Photo {
+                return e.sub(format!("{}##fav", tr("browser.number")), f).item("star", star_text(ui, v)).icon("star").cmd("media.show");
+            }
             let e = if apply::camera_lut(s, p).is_some() { e.item("rule", tr("browser.for_camera").text).icon("camera") } else { e };
             e.sub(format!("{}##fav", tr("browser.number")), f).item("star", star_text(ui, v)).icon("star").cmd("media.show").cmds(&["lut.convert", "lut.import", "space.import", "space.adopt", "space.keep"])
         }

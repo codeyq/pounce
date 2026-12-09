@@ -54,7 +54,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ]),
     ("photo", &[
         ("album", "name album ids take_out size apart plain"), ("list", "album text limit order reverse folded"), ("get", "album ids"), ("group", "album ids alike even"), ("auto", "album ids"), ("tone", "album ids alone"), ("point", "album ids xy node hue saturation luminance range off remove_it alone"), ("edit", "album ids values alone"),
-        ("mask", "album ids part points pressure mask also join values amount invert tones radius soft erase to_edges name alone"), ("repair", "album ids how points source radius soft amount spot off again whole remove_it sensitivity alone"),
+        ("mask", "album ids part points pressure mask also join values amount invert tones width pick remove_it radius soft flow erase to_edges name alone"), ("repair", "album ids how points source radius soft amount spot off again whole remove_it sensitivity alone"),
         ("tag", "album ids rating color flags notes add remove title artist copyright"),
         ("export", "album ids folder format within quality space name metadata location artist copyright overwrite presets sharpen sharpness watermark watermark_position watermark_size watermark_opacity again hdr"),
         ("paste", "album ids from what alone"), ("reset", "album ids what alone"), ("duplicate", "album ids"), ("sidecar_read", "album ids"), ("sidecar_write", "album ids folder"), ("export_presets", ""), ("export_save", "preset values overwrite"), ("export_remove", "preset"), ("incoming", "folder limit"), ("merge", "album ids kind projection edges folder overwrite"), ("denoise", "album ids amount folder overwrite"), ("enlarge", "album ids folder overwrite"), ("sharpest", "album ids"), ("join", "album ids to"), ("leave", "album ids as_seen"), ("ingest", "album paths to name also new_album ratings apart plain"), ("proof", "album ids space profile"), ("print", "album ids path paper margin columns rows names title profile space perceptual dpi sharpen sharpness overwrite"), ("take_over", "album ids path folder again plain"), ("follow", "album folder new_album plain stop values"),
@@ -62,7 +62,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ("sizing", &[("get", "clip at"), ("presets", ""), ("save", "target targets place name at overwrite"), ("apply", "target targets place name"), ("reset", "target targets place"), ("preset_remove", "name")]),
     ("lens", &[("analyze", "clips at"), ("save", "clip name"), ("apply", "clips"), ("list", "text")]),
     ("mask", &[
-        ("object", "clip subject at point text from to handles target shape size"), ("wipe", "target subject point at size"), ("paint", "target points pressure radius soft erase to_edges at from to"), ("paint_clear", "target at"), ("make", "clip target subject"), ("list", "clip"), ("remove", "files"),
+        ("object", "clip subject at point text from to handles target shape size"), ("wipe", "target subject point at size"), ("paint", "target points pressure radius soft flow erase to_edges at from to"), ("paint_clear", "target at"), ("make", "clip target subject"), ("list", "clip"), ("remove", "files"),
         ("add", "target shape points smooth op_with invert opacity feather expand enabled point at"), ("set", "target shape points smooth key at op_with invert opacity feather expand enabled"), ("delete", "target shape"),
         ("place", "target values key at"), ("get", "target"),
     ]),

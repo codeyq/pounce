@@ -32,6 +32,10 @@ pub(super) fn state_hash(p: &Project, by_file: bool) -> Result<String> {
         for m in o.get_mut("media").and_then(|m| m.as_object_mut()).into_iter().flat_map(|m| m.values_mut()) {
             m.as_object_mut().and_then(|m| m.remove("offline"));
         }
+        // (how things came to their places, as who gave their ids: an older version that saves the film drops it)
+        for s in o.get_mut("sequences").and_then(|s| s.as_object_mut()).into_iter().flat_map(|s| s.values_mut()) {
+            s.as_object_mut().and_then(|s| s.remove("rel"));
+        }
     }
     Ok(hash(&v))
 }

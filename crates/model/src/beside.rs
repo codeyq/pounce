@@ -59,7 +59,7 @@ fn settled(p: &Project, s: &str, base: &Path) -> Option<bool> {
     Some(true)
 }
 /// Whether a file is the one that was imported, by its size and its ends. None: that cannot be told, or it is the very same file.
-fn is(m: &MediaItem, there: &Path) -> Option<bool> {
+pub(crate) fn is(m: &MediaItem, there: &Path) -> Option<bool> {
     let was = m.imported();
     if let Pictures::Run { first, frames, .. } = was.pictures() {
         return is_run(m, there, first, frames);

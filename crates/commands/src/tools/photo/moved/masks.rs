@@ -220,7 +220,7 @@ pub(super) fn nodes(all: &[Mask], m: &MediaItem, lies: Lie) -> Result<Vec<Node>>
                 Shape::Brush(b) => {
                     x.kind = WindowType::Matte;
                     x.params.set(schemas::window(), "softness", [0.0; 4], None)?;
-                    x.paint = b.iter().map(|(r, soft, erase, q)| Arc::new(MaskStroke { erase: *erase, radius: (r * w.max(h) / h).clamp(0.0005, 1.0) as f32, soft: *soft as f32, frame: 0, first: 0, last: i64::from(i32::MAX), media: m.id, points: q.iter().map(|q| lies.at(*q).map(|v| v as f32)).collect(), press: vec![], kept: String::new() })).collect()
+                    x.paint = b.iter().map(|(r, soft, erase, q)| Arc::new(MaskStroke { erase: *erase, radius: (r * w.max(h) / h).clamp(0.0005, 1.0) as f32, soft: *soft as f32, frame: 0, first: 0, last: i64::from(i32::MAX), media: m.id, points: q.iter().map(|q| lies.at(*q).map(|v| v as f32)).collect(), press: vec![], kept: String::new(), flow: 1.0 })).collect()
                 }
                 Shape::Sky | Shape::Subject => {
                     x.kind = WindowType::Matte;
