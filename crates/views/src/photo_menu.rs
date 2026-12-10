@@ -36,6 +36,7 @@ pub const OF: &[&str] = &[
     "photo.mergeFocus",
     "photo.mergeNoise",
     "photo.export",
+    "photo.film",
     "photo.print",
     "viewer.proof",
     "viewer.gamut",
@@ -138,7 +139,7 @@ pub fn items(s: &Session, c: &Clip) -> Menu {
     m = m.sub(name("shot.make", "make"), crate::photo_merge::menu().sep().cmds(&["photo.denoise", "photo.enlarge"]));
     // ------------------------------------------------ where it goes
     let paper = with(Menu::new().cmd("photo.print").sep().section(tr("proof.name").text), crate::photo_proof::menu(s));
-    m.sep().cmd("photo.export").sub(name("shot.paper", "paper"), paper).cmds(&["media.show", "object.note"])
+    m.sep().cmds(&["photo.export", "photo.film"]).sub(name("shot.paper", "paper"), paper).cmds(&["media.show", "object.note"])
 }
 /// What was chosen of it, as far as it is no command and is not the same for clips.
 pub fn choice(s: &mut Session, ui: &mut Ui, c: &ClipRef, choice: &str) -> bool {

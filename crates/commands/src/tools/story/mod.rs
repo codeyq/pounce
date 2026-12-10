@@ -89,6 +89,11 @@ pub(super) fn all_footage(p: &Project) -> Vec<Id> {
     let quiet = p.quiet_bins();
     p.media.values().filter(|m| m.info.has_video() && !m.info.is_still() && !quiet.contains(&m.bin)).map(|m| m.id).collect()
 }
+/// Photos that may be used without being named: not rejected, not in the Trash, not in bins that are off.
+pub(super) fn all_photos(p: &Project) -> Vec<Id> {
+    let quiet = p.quiet_bins();
+    p.media.values().filter(|m| m.info.has_video() && m.info.is_still() && m.rating >= 0 && !m.offline && !quiet.contains(&m.bin)).map(|m| m.id).collect()
+}
 /// When something was recorded, as a number that sorts: the camera's date, else the file's.
 pub(super) fn recorded(m: &MediaItem) -> f64 {
     let d = m.info.meta.get("date").map(String::as_str).unwrap_or("");
@@ -101,15 +106,21 @@ pub(super) fn recorded(m: &MediaItem) -> f64 {
         _ => ((1970 * 372) as f64 * 86400.0) + m.info.mtime_ns as f64 / 1e9,
     }
 }
-/// Facts of media, measured where they are not known yet; what cannot be looked at is named.
-pub(super) fn footage(app: &App, c: &Ctx, ids: &[Id], a: f64, b: f64) -> Result<(Vec<Source>, Vec<String>)> {
+/// Facts of media, measured where they are not known yet; what cannot be looked at is named. `photos`: of photos too.
+pub(super) fn footage(app: &App, c: &Ctx, ids: &[Id], photos: bool, a: f64, b: f64) -> Result<(Vec<Source>, Vec<String>)> {
     let p = app.project();
     let shelf = Shelf::default();
     let (mut out, mut skipped) = (vec![], vec![]);
+    // (photos are many and each is quickly looked at: several at once)
+    let new: Vec<&Arc<MediaItem>> = ids.iter().filter_map(|i| p.media.get(i)).filter(|m| photos && m.info.is_still() && m.info.has_video() && !m.offline && shelf.known(m).is_none()).collect();
+    if new.len() > 1 {
+        let look = |i: usize| drop(shelf.get(new[i], &Ctl { progress: &|_| {}, cancelled: &|| false }));
+        super::photo::all_of(c, new.len(), "looking at photos", &|i| { look(i); Ok(()) })?;
+    }
     for (i, id) in ids.iter().enumerate() {
         ensure!(!(c.cancelled)(), "cancelled");
         let m = p.media.get(id).with_context(|| format!("no media:{id}"))?;
-        if !m.info.has_video() || m.info.is_still() {
+        if !m.info.has_video() || m.info.is_still() && !photos {
             skipped.push(format!("{} {}: no moving picture", mid(*id), m.name));
             continue;
         }

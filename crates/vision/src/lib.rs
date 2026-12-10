@@ -67,6 +67,7 @@ pub mod fringes;
 pub mod lens;
 pub mod lips;
 mod klt;
+pub mod land;
 pub mod landmarks;
 pub mod mask;
 pub mod merge;

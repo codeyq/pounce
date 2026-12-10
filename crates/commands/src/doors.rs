@@ -234,10 +234,21 @@ pub const PANEL: &str = "panel ";
 /// the key that Pounce gave it, not by what it calls itself).
 fn given_by_pounce(name: &str) -> bool {
     let low = name.to_lowercase();
-    if low == chat::NAME.to_lowercase() {
+    if chat::NAMES.contains(&read_as(&low).as_str()) {
         return true;
     }
     [IMPORTED.trim(), "command line", "applescript"].iter().any(|x| low.starts_with(x)) || low.starts_with(PANEL) || low == PANEL.trim()
+}
+/// What a person reads small letters as: those of other alphabets, wide ones and ones with marks for those of the Latin alphabet that they look like.
+fn read_as(low: &str) -> String {
+    const LIKE: &[(char, &str)] = &[('a', "аαàáâãäåāăąǎạɑ"), ('c', "сϲçćč"), ('d', "ԁď"), ('e', "еèéêëēėęě"), ('i', "іιıìíîïīįǐị1|"), ('n', "ոñńňņ"), ('o', "оοòóôõöōő"), ('p', "рρ"), ('s', "ѕśšşșʂ$5"), ('t', "тτţťțṭ"), ('x', "хχ"), ('y', "уγýÿ")];
+    let one = |c: char| match c as u32 {
+        n @ 0xff01..=0xff5e => char::from_u32(n - 0xfee0).unwrap_or(c).to_ascii_lowercase(),
+        // (letters of formulas: bold, slanted, of script)
+        n @ 0x1d400..=0x1d6a3 => char::from(b'a' + ((n - 0x1d400) % 26) as u8),
+        _ => LIKE.iter().find(|l| l.1.contains(c)).map_or(c, |l| l.0),
+    };
+    low.chars().filter(|c| !c.is_whitespace() && !('\u{300}'..='\u{36f}').contains(c)).map(one).collect()
 }
 /// What a program may call itself: names that Pounce gives to what has none are not among them (that of a device of another machine only takes away). A
 /// program that says such a name is "program …" (`renamed` says why).

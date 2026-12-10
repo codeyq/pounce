@@ -254,10 +254,15 @@ fn its(m: &MediaItem, text: &str) -> String {
     format!("its {} {text}", if matches!(m.pictures(), Pictures::Run { .. }) { "sequence" } else { "file" })
 }
 pub(crate) fn basic(m: &MediaItem) -> Value {
-    let mut o = json!({"id": mid(m.id), "name": m.name, "duration_s": (m.info.duration.secs() * 1e4).round() / 1e4});
+    let mut o = json!({"id": mid(m.id), "name": m.name});
+    // (a photo lasts as long as it is wanted)
+    if !m.info.is_still() {
+        o["duration_s"] = json!((m.info.duration.secs() * 1e4).round() / 1e4)
+    }
     if let Some(v) = m.info.video.first() {
         let turn = if v.rotation != 0 { format!(" rot{}", v.rotation) } else { String::new() };
-        o["video"] = json!(format!("{}x{} {} fps {} {}-bit {}{turn}", v.width, v.height, v.rate, v.codec, v.bit_depth, chroma(v.chroma)));
+        let key = if m.info.is_still() { "photo" } else { "video" };
+        o[key] = if m.info.is_still() { json!(format!("{}x{} {}{}-bit{turn}", v.width, v.height, if v.raw { "camera RAW " } else { "" }, v.bit_depth)) } else { json!(format!("{}x{} {} fps {} {}-bit {}{turn}", v.width, v.height, v.rate, v.codec, v.bit_depth, chroma(v.chroma))) };
         o["space"] = json!(m.color_space());
         if m.info.color_confidence < 0.6 && m.color_space_override.is_empty() {
             o["space_note"] = json!(m.info.color_reason)

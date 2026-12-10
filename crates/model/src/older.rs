@@ -91,6 +91,7 @@ fn parts_of_people(p: &Project, minor: u32) -> Option<String> {
     let part = |o: OutlineOf| match o {
         OutlineOf::Skin | OutlineOf::FaceSkin | OutlineOf::Eyes | OutlineOf::Brows | OutlineOf::Lips | OutlineOf::Teeth | OutlineOf::Hair | OutlineOf::Clothes => true,
         OutlineOf::People | OutlineOf::EachPerson | OutlineOf::Objects | OutlineOf::Depth | OutlineOf::Sky | OutlineOf::Faces | OutlineOf::Surface => false,
+        OutlineOf::Water | OutlineOf::Plants | OutlineOf::Buildings | OutlineOf::Mountains | OutlineOf::Ground => false,
     };
     let has = |g: &Arc<Grade>| g.nodes.iter().flat_map(|n| &n.windows).filter_map(|w| w.outline.as_ref()).any(|o| part(o.of));
     let groups: std::collections::HashSet<Id> = p.groups.iter().filter(|g| g.graphs().any(has)).map(|g| g.id).collect();

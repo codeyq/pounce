@@ -22,6 +22,8 @@ pub const STRINGS: &[Entry] = &[
     ("survey.choose", "Choose several photos, or one of a group", "请选择多张照片，或分组里的一张"),
     ("survey.sharpest", "Sharpest", "最清晰"),
     ("survey.eyes", "Of these {of} the sharpest: at the eyes {n} % sharper than the middle one", "这 {of} 张里最清晰：眼睛处比居中的一张清晰 {n}%"),
+    ("survey.closed", "Eyes closed", "闭眼"),
+    ("survey.closed_n", "Eyes closed: {n}", "{n} 人闭眼"),
     ("survey.photo", "Of these {of} the sharpest: {n} % sharper than the middle one", "这 {of} 张里最清晰：比居中的一张清晰 {n}%"),
 ];
 /// No more are beside each other.
@@ -223,7 +225,7 @@ impl Survey {
             ui.repaint_after((REST - since) as f32 + 0.004)
         }
         let one = s.target_clip().map_or(0, |c| c.id);
-        let (sharp, alone) = (self.sharpest(ui, s, q), s.target_video().len() == 1);
+        let (told, alone) = (self.told(ui, s, q).unwrap_or_default(), s.target_video().len() == 1);
         let mut number = None;
         // (what was asked for last is made first: the one that is looked at)
         for (id, cell) in lay.iter().filter(|x| x.0 != one).chain(lay.iter().filter(|x| x.0 == one)) {
@@ -284,8 +286,15 @@ impl Survey {
                 n.addr = format!("clip:{id}");
                 n.flag(Flags::SELECTED, lit);
             });
-            if let Some((_, why)) = sharp.as_ref().filter(|x| x.0 == *id) {
-                let p = ui.plate(seen.x + 6.0, seen.y + 6.0, tr("survey.sharpest").text, T10);
+            let mut y = seen.y + 6.0;
+            if let Some((_, text)) = told.closed.iter().find(|x| x.0 == *id) {
+                let p = ui.plate(seen.x + 6.0, y, text, T10);
+                y = p.b() + 4.0;
+                let mark = ui.make_id(("closed", *id));
+                ui.node(mark, ("closed", *id), p, Role::Text, text, |_| {})
+            }
+            if let Some((_, why)) = told.sharpest.as_ref().filter(|x| x.0 == *id) {
+                let p = ui.plate(seen.x + 6.0, y, tr("survey.sharpest").text, T10);
                 let mark = ui.make_id("sharpest");
                 let h = ui.interact(p, mark, Sense::HOVER);
                 ui.tooltip(&h, why, None, None);
@@ -327,8 +336,8 @@ impl Survey {
             photo_grid::number_on(s, ui, v, n);
         }
     }
-    /// Of a set that is beside each other the sharpest, and why: found in the background, and said only where it is clear.
-    fn sharpest(&mut self, ui: &Ui, s: &Session, q: &Sequence) -> Option<(Num, String)> {
+    /// Of a set that is beside each other the sharpest, and why, and where somebody has closed eyes: found in the background, and said only where it is clear.
+    fn told(&mut self, ui: &Ui, s: &Session, q: &Sequence) -> Option<Told> {
         let v: Vec<&ClipRef> = self.lay.iter().filter_map(|x| q.clip(x.0)).collect();
         let g = v.first()?.group;
         if g == 0 || v.len() < 2 || v.iter().any(|c| c.group != g || s.f.p.media.get(&c.media).is_none_or(|m| m.offline)) {
@@ -339,7 +348,7 @@ impl Survey {
         let (app, ids) = (s.app.clone(), key.iter().map(|i| format!("clip:{i}")).collect::<Vec<_>>());
         let bg = self.sharp.get_or_insert_with(|| Bg::new("pounce.sharpest", 1, 16));
         let found = bg.get(&key, 0, &ui.waker(), move || Ok(Arc::new(app.call(&pn_commands::Ctx::none(), "photo", json!({"op": "sharpest", "ids": ids}))?.json))).0?;
-        told(&found, v.len())
+        Some(Told { sharpest: told(&found, v.len()), closed: closed(&found) })
     }
     pub fn forget(&mut self, r: &Renders) {
         for i in 0..std::mem::take(&mut self.slots).len() {
@@ -359,6 +368,20 @@ fn small(ui: &mut Ui, s: &Session, q: &SequenceRef, c: &ClipRef, m: &Arc<MediaIt
     ui.draw.push_clip(seen);
     ui.draw.image(at, &tex, &ImageOpts { uv: [x, y, x + w, y + h], opaque: true, ..Default::default() });
     ui.draw.pop_clip()
+}
+/// What is said of photos beside each other.
+#[derive(Default)]
+struct Told {
+    sharpest: Option<(Num, String)>,
+    closed: Vec<(Num, String)>,
+}
+/// Photos in which somebody has closed eyes, in words.
+fn closed(found: &Value) -> Vec<(Num, String)> {
+    let one = |x: &Value| {
+        let (n, of) = (x["closed"].as_u64().filter(|n| *n > 0)?, x["people"].as_u64()?);
+        Some((pn_commands::id_of(&x["clip"])?, if of == 1 { tr("survey.closed").text.to_string() } else { trf("survey.closed_n", &[("n", &n.to_string())]) }))
+    };
+    found["sets"][0]["photos"].as_array().into_iter().flatten().filter_map(one).collect()
 }
 /// The photo that was found to be the sharpest, with its reason in words.
 fn told(found: &Value, of: usize) -> Option<(Num, String)> {
@@ -418,9 +441,13 @@ mod tests {
     }
     #[test]
     fn what_was_found_has_a_reason() {
+        crate::strings::register();
         let v = json!({"sets": [{"sharpest": "clip:7", "sharper_percent": 22.0, "seen_at": "eyes"}]});
         let (id, why) = told(&v, 5).unwrap();
         assert!(id == 7 && why.contains("22") && why.contains('5'));
         assert!(told(&json!({"sets": [{"note": "none of them is sharper than the others"}]}), 5).is_none());
+        let v = json!({"sets": [{"photos": [{"clip": "clip:3"}, {"clip": "clip:4", "closed": 1, "people": 1}, {"clip": "clip:5", "closed": 2, "people": 6}]}]});
+        let said = closed(&v);
+        assert!(said.len() == 2 && said[0].0 == 4 && said[1].0 == 5 && said[1].1.contains('2') && !said[0].1.contains('1'), "{said:?}")
     }
 }

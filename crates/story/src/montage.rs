@@ -142,10 +142,10 @@ pub fn plan(sources: &[Source], music: Option<&Music>, o: &Options) -> Result<Pl
                 left.push(Left { media: s.media, name: s.name.clone(), shot: k, why });
                 continue;
             }
-            let guard = GUARD.min((x.secs() - shortest) * 0.4).max(0.0);
+            let guard = if s.facts.still { 0.0 } else { GUARD.min((x.secs() - shortest) * 0.4).max(0.0) };
             let (from, to) = (x.start + guard, x.end - guard);
             // a long shot can be seen more than once, at different moments
-            let parts = (((to - from) / (1.6 * o.pace.longest)).floor() as usize).clamp(1, 8);
+            let parts = if s.facts.still { 1 } else { (((to - from) / (1.6 * o.pace.longest)).floor() as usize).clamp(1, 8) };
             for p in 0..parts {
                 let at = |q: usize| from + (to - from) * q as f64 / parts as f64;
                 let (a, b) = (at(p), at(p + 1));
@@ -523,7 +523,11 @@ impl Film<'_> {
             v.push(Reason::new("shape", x.keep as f64, 0.0, format!("of another shape: {:.0} % of its picture fill the frame", x.keep * 100.0)));
         }
         let w = self.window(c, s.secs()).map_or(0.0, |w| w.1);
-        v.push(Reason::new("moment", at, 0.5 * w, format!("the best {:.2} s of {:.2} s begin at {:.2} s of the source", s.secs(), x.secs(), at)));
+        if self.sources[x.src].facts.still {
+            v.push(Reason::new("moment", at, 0.5 * w, "a photo".into()))
+        } else {
+            v.push(Reason::new("moment", at, 0.5 * w, format!("the best {:.2} s of {:.2} s begin at {:.2} s of the source", s.secs(), x.secs(), at)));
+        }
         v.push(Reason::new("energy", x.energy as f64, -0.40 * (x.energy - s.energy).abs(), format!("liveliness {:.2} for a place of {:.2}; the camera: {}", x.energy, s.energy, shot.movement().replace('_', " "))));
         if let Some(t) = shot.tilt {
             v.push(Reason::new("horizon", t as f64, -((t.abs() - 0.8).max(0.0) * 0.06).min(0.25), format!("horizon off by {t:+.1} degrees")));
@@ -607,7 +611,7 @@ pub(crate) mod tests {
             samples,
             ..Default::default()
         };
-        Source { media: id, name: format!("clip {id}"), when: id as f64, facts: Facts { version: crate::facts::VERSION, fingerprint: id, fps: 30.0, frames: (secs * 30.0) as i64, aspect: 16.0 / 9.0, shots: vec![shot] } }
+        Source { media: id, name: format!("clip {id}"), when: id as f64, facts: Facts { version: crate::facts::VERSION, fingerprint: id, fps: 30.0, frames: (secs * 30.0) as i64, aspect: 16.0 / 9.0, shots: vec![shot], still: false } }
     }
     pub fn set(n: u64, scenes: u64) -> Vec<Source> {
         (0..n).map(|i| footage(i + 1, i % scenes + 1, 5.0, 0.35 + 0.03 * (i % 7) as f32, [if i % 3 == 0 { 0.2 } else { 0.0 }, 0.0], 0.5 + 0.04 * (i % 9) as f32)).collect()

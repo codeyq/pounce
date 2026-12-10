@@ -460,7 +460,7 @@ impl Column {
             });
             let h = IconButton::new("history", Caption::keyed("earlier", tr("chat.earlier").text)).unavailable(look.conversations.is_empty().then(|| tr("chat.none_earlier").text)).show(ui);
             let old = ui.menu_button(&h, || {
-                let row = |m: Menu, c: &chat::kept::Conversation| m.item(&format!("open.{}", c.id), &format!("{}  {}", c.title.replace("##", "#"), crate::files::clock(c.at))).checked(c.id == look.id);
+                let row = |m: Menu, c: &chat::kept::Conversation| m.item(&format!("open.{}", c.id), &format!("{}  {}", if c.title.is_empty() { tr("chat.name").text.to_string() } else { c.title.replace("##", "#") }, crate::files::clock(c.at))).checked(c.id == look.id);
                 look.conversations.iter().take(20).fold(Menu::new(), row)
             });
             IconButton::cmd("assistant.new").show(ui);

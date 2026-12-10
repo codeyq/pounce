@@ -191,10 +191,16 @@ impl LiveIn {
             if s2.info().width != w || s2.info().height != h {
                 return;
             }
-            *s2.now.lock() = Some((Arc::new(f), px));
+            let mut now = s2.now.lock();
+            // (it was held while this one was made ready: no other comes after that)
+            if z2.load(Acquire) {
+                return;
+            }
+            *now = Some((Arc::new(f), px));
             let n = n2.fetch_add(1, AcqRel) + 1;
             // the render knows that it is another picture, and the viewer draws it
             pn_render::identity::live(&p2, Some(n));
+            drop(now);
             plays.iter().for_each(|p| p.invalidate())
         });
         let eye = match fakes {
@@ -229,6 +235,7 @@ impl LiveIn {
     pub fn freeze(&self, on: bool) -> Result<()> {
         let g = self.on.lock();
         let o = g.as_ref().context("no live input is graded")?;
+        let _now = o.src.now.lock();
         o.frozen.store(on, Release);
         Ok(())
     }

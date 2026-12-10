@@ -107,6 +107,44 @@ pub fn group_as(p: &mut Project, group: Id, then: &GradeGroup) -> Result<()> {
     }
     Ok(())
 }
+thread_local! {
+    static RAW: std::cell::RefCell<Vec<(Id, Id, Id)>> = const { std::cell::RefCell::new(vec![]) };
+}
+/// Photos of camera RAW that edits of this thread brought into films, and that were never developed: film, clip and media. Asked once.
+pub fn raw_came() -> Vec<(Id, Id, Id)> {
+    RAW.take()
+}
+/// Photos that are in no album and were never developed are so now (`edits`: as `MediaItem::photo`), and so are their clips in films, where these have nothing of their own. How
+/// many clips there were.
+pub fn photos_developed(p: &mut Project, edits: &[(Id, ClipRef)]) -> Result<usize> {
+    let there = places(p, &|m| edits.iter().any(|e| e.0 == m));
+    for (m, e) in edits.iter().filter(|e| !there.contains_key(&e.0)) {
+        let m = p.media_mut(*m)?;
+        if m.photo.is_none() {
+            m.photo = Some(e.clone())
+        }
+    }
+    let mut n = 0;
+    let films: Vec<SequenceRef> = p.sequences.values().filter(|q| !q.album).cloned().collect();
+    for q in films {
+        let mut new = Sequence::clone(&q);
+        let mut any = false;
+        for (t, k) in q.video.iter().enumerate() {
+            for (i, c) in k.clips.iter().enumerate() {
+                let Some((_, e)) = edits.iter().find(|e| e.0 == c.media && c.grade.is_none() && c.fx.is_empty() && c.group == 0 && is_photo(p, c)) else { continue };
+                // (how it lies in the film is the film's)
+                let mut x = Clip { video: c.video.clone(), ..in_film(p, c, e, KEPT, &q) };
+                own_numbers(p, &mut x, &Clip::default());
+                Arc::make_mut(&mut new.video[t]).clips[i] = Arc::new(x);
+                (any, n) = (true, n + 1)
+            }
+        }
+        if any {
+            p.sequences.insert(q.id, Arc::new(new));
+        }
+    }
+    Ok(n)
+}
 /// A photo that comes into a film comes as it is developed: in an album, or as it was when it left the last one. A clip that has something of its own (a split, a copy, a paste)
 /// keeps it, and so does one that was there before.
 fn into_films(before: &Project, p: &mut Project) {
@@ -136,7 +174,12 @@ fn into_films(before: &Project, p: &mut Project) {
             let c = &q.video[t].clips[i];
             let developed = at.get(&c.media).and_then(|v| v.first()).and_then(|x| Some((clip_at(p, *x)?.clone(), frame(p.seq(x.0)?))));
             let kept = || p.media.get(&c.media).and_then(|m| m.photo.clone()).map(|k| (k, KEPT));
-            let Some((o, from)) = developed.or_else(kept) else { continue };
+            let Some((o, from)) = developed.or_else(kept) else {
+                if p.media.get(&c.media).is_some_and(|m| m.is_raw_photo()) {
+                    RAW.with_borrow_mut(|v| v.push((q.id, c.id, c.media)))
+                }
+                continue;
+            };
             let mut x = in_film(p, c, &o, from, &q);
             own_numbers(p, &mut x, &Clip::default());
             Arc::make_mut(&mut n.video[t]).clips[i] = Arc::new(x);

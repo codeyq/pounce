@@ -61,7 +61,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     ensure!(!words.is_empty() || like.is_some(), "give query (words) or like (an example){}", a.str("query").map_or(String::new(), |q| format!("; '{q}' holds no word that can be searched for")));
     let (mut src, mut missing) = (vec![], vec![]);
     if a.bool("measure") == Some(true) {
-        let (s, skipped) = footage(app, c, &ids, 0.0, 0.95)?;
+        let (s, skipped) = footage(app, c, &ids, true, 0.0, 0.95)?;
         (src, missing) = (s, skipped);
     } else {
         for id in &ids {

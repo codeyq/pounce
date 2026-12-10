@@ -382,6 +382,8 @@ struct Shown {
     at: Instant,
     speed: f64,
     looped: Option<(Time, Time)>,
+    /// `Player::turns` before it was asked.
+    turns: u64,
 }
 /// Where a position that went on from `from` is in a loop: it comes back to the beginning at its end.
 fn wrapped(p: Time, from: Time, looped: Option<(Time, Time)>, speed: f64) -> Time {
@@ -494,9 +496,9 @@ impl MasterClock for Clock {
     fn position(&self) -> Option<Time> {
         // the player's clock stands at the start until the first sample is heard; without a player the wall clock runs
         let pl = self.mine()?;
-        // another thread asks at the same moment: its answer, gone on
+        // another thread asks at the same moment: its answer, gone on, unless the sound has begun again since then
         let st = self.st.try_lock();
-        if let Some(t) = st.is_none().then(|| self.shown.load().as_ref().and_then(|s| s.now())).flatten() {
+        if let Some(t) = st.is_none().then(|| self.shown.load().as_ref().filter(|s| s.turns == pl.turns()).and_then(|s| s.now())).flatten() {
             return Some(t);
         }
         let mut st = st.unwrap_or_else(|| self.st.lock());
@@ -504,12 +506,13 @@ impl MasterClock for Clock {
             return None;
         }
         let (speed, looped) = (st.speed, st.looped);
+        let (turns, runs) = (pl.turns(), pl.runs());
         let dev = between_samples(pl.clock().0, st.from, PlayerConfig::default().rate);
         let b = Beat { dev, callbacks: pl.callbacks(), now: Instant::now() };
         let (t, back) = st.watch.position(b, speed, looped);
         // before the first sample is heard the position stands
-        let speed_now = if st.watch.began.is_some() { 0.0 } else { speed };
-        self.shown.store(Some(Arc::new(Shown { t, at: b.now, speed: speed_now, looped })));
+        let stands = st.watch.began.is_some() || !runs && st.watch.wall.is_none();
+        self.shown.store(Some(Arc::new(Shown { t, at: b.now, speed: if stands { 0.0 } else { speed }, looped, turns })));
         let stalled = st.watch.wall.is_some();
         drop(st);
         self.sound.set_stalled(stalled);
@@ -755,6 +758,39 @@ mod tests {
         std::thread::sleep(Duration::from_millis(60));
         assert!(pl.speed() == 2.0 && c.speed_is(3.0));
     }
+    /// The sound begins again while it plays (another offset of the device): who asks while another thread holds the state is not answered from the clock as it
+    /// was before, nor as if it went on already. The position never goes back.
+    #[test]
+    fn the_position_stands_while_the_sound_begins_again() {
+        let mut p = Project::default();
+        let id = p.add_sequence(Sequence { rate: FrameRate::new(25, 1), width: 64, height: 36, ..Default::default() });
+        let seq = p.seq(id).unwrap().clone();
+        let p: ProjectRef = Arc::new(p);
+        let s = Arc::new(Sound::default());
+        s.set_silent();
+        let c = Clock { sound: s.clone(), who: 1, st: Ranked::default(), shown: ArcSwapOption::empty() };
+        c.start(&seq, &p, Time::from_secs(1.0), 1.0);
+        let t = Instant::now();
+        while c.position().unwrap() < Time::from_secs(1.1) {
+            assert!(t.elapsed() < Duration::from_secs(20), "it does not move");
+            std::thread::sleep(Duration::from_millis(2))
+        }
+        // (the picture waits so long for the sound)
+        s.set_offsets([(String::new(), 400.0)].into());
+        // asked at the moment at which another holds it: what was answered before is of the start before, then of one that is not heard yet
+        for _ in 0..2 {
+            std::thread::sleep(Duration::from_millis(30));
+            let (a, b) = std::thread::scope(|x| {
+                let held = c.st.lock();
+                let asks = x.spawn(|| c.position().unwrap());
+                std::thread::sleep(Duration::from_millis(20));
+                drop(held);
+                (asks.join().unwrap(), c.position().unwrap())
+            });
+            assert!(b >= a, "it goes back: {} {}", a.secs(), b.secs())
+        }
+        c.stop()
+    }
     /// Whoever asks for the position while another thread holds the state (it may have lost the processor) is answered, close to the truth.
     #[test]
     fn the_position_does_not_wait_for_who_holds_the_state() {
@@ -780,14 +816,14 @@ mod tests {
         assert!(t[0] >= from && *t.last().unwrap() < from + Time::from_secs(5.0));
         drop(held);
         // it goes on from the last answer at its speed, but not from one that is old
-        let s = |speed, ago: u64| Shown { t: Time::SECOND, at: Instant::now() - Duration::from_millis(ago), speed, looped: None }.now();
+        let s = |speed, ago: u64| Shown { t: Time::SECOND, at: Instant::now() - Duration::from_millis(ago), speed, looped: None, turns: 0 }.now();
         assert_eq!(s(0.0, 20), Some(Time::SECOND));
         assert!(s(1.0, 20).is_some_and(|t| t > Time::SECOND && t < Time::SECOND + Time::from_secs(0.1)));
         assert!(s(-1.0, 20).is_some_and(|t| t < Time::SECOND));
         assert_eq!(s(1.0, 101), None);
         // in a loop it comes back to the beginning at the end, like the answer itself
         let end = Time::SECOND + Time::from_secs(0.01);
-        let l = Shown { t: Time::SECOND, at: Instant::now() - Duration::from_millis(20), speed: 1.0, looped: Some((Time::from_secs(0.2), end)) }.now();
+        let l = Shown { t: Time::SECOND, at: Instant::now() - Duration::from_millis(20), speed: 1.0, looped: Some((Time::from_secs(0.2), end)), turns: 0 }.now();
         assert!(l.is_some_and(|t| t >= Time::from_secs(0.2) && t < Time::from_secs(0.4)), "{l:?}");
         c.stop();
         assert!(c.position().is_none());

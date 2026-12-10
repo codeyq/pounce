@@ -45,7 +45,8 @@ fn a_wrong_value_is_answered_with_what_is_expected() {
     let (mut n, mut bad) = (0, vec![]);
     for (tool, ops, sc) in tools() {
         for (k, p) in sc["properties"].as_object().unwrap() {
-            if k == "op" {
+            // (the size of a watermark is none of a title, and that of a title is one of its values)
+            if k == "op" || (tool, k.as_str()) == ("title", "size") {
                 continue;
             }
             // (value, words that the answer has)
@@ -143,7 +144,8 @@ fn a_misspelt_name_is_answered_with_the_nearest() {
         }
         // what is required is named, all of it at once
         let want: Vec<&str> = sc["required"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        if !want.is_empty() {
+        // (these tell what there is)
+        if !want.is_empty() && !matches!(tool, "history" | "job") {
             n += 1;
             let e = run(&a, tool, json!({})).expect_err(tool);
             if !want.iter().all(|w| e.contains(w)) {

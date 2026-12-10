@@ -645,7 +645,8 @@ fn a_window_and_agents_at_random() {
             });
             // with what is open and not saved, by the way: in the journal within a moment
             if let Some(t) = win.as_ref().and_then(|w| now(w.doc())).filter(|t| !words.contains(t)) {
-                until("in the journal", || texts(&unsaved::all()).contains_key(&t));
+                let end = log.len().saturating_sub(12);
+                until(&format!("seed {seed} step {step}: {t} is not in the journal, after {:?}", &log[end..]), || texts(&unsaved::all()).contains_key(&t));
             }
         }
         std::fs::remove_dir_all(&d).unwrap();

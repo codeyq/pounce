@@ -191,6 +191,11 @@ pub(crate) const REFUSED: &[Line] = &[
     ("no red eye was found; how=red_eye with points=[[x, y]] takes the one that is there", "No red eye was found: choose Red eye and press on one", "未找到红眼，请选“红眼”并点一下眼睛"),
     ("there is no red pupil at {} of '{}'; radius (0.0005 to 0.5 heights of the photo) says how large it is", "There is no red pupil in {1}", "{1} 此处没有发红的瞳孔"),
     ("no sky was found in it", "No sky was found in it", "未识别到天空"),
+    ("no water was found in it", "No water was found in it", "未识别到水面"),
+    ("no plants were found in it", "No plants were found in it", "未识别到植物"),
+    ("no buildings were found in it", "No buildings were found in it", "未识别到建筑"),
+    ("no mountains were found in it", "No mountains were found in it", "未识别到山"),
+    ("no ground was found in it", "No ground was found in it", "未识别到地面"),
     ("no hair was found in it", "No hair was found in it", "未识别到头发"),
     ("no clothes were found in it", "No clothes were found in it", "未识别到衣服"),
     ("no teeth were found in it", "No teeth are seen in it", "未识别到牙齿"),
@@ -222,8 +227,13 @@ pub(crate) const REFUSED: &[Line] = &[
 ];
 /// What was looked for in a photo is not there. Nothing went wrong.
 pub fn found_nothing(e: &str) -> bool {
-    const NOTHING: [&str; 13] = [
+    const NOTHING: [&str; 18] = [
         "no sky was found",
+        "no water was found",
+        "no plants were found",
+        "no buildings were found",
+        "no mountains were found",
+        "no ground was found",
         "no hair was found",
         "no clothes were found",
         "no teeth were found",

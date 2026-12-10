@@ -20,6 +20,8 @@ use wire::Event;
 
 /// The agent that the assistant is. No program that connects has this name (`doors::agent_name`).
 pub const NAME: &str = "Assistant";
+/// The same in the languages of the window, in small letters.
+pub(crate) const NAMES: &[&str] = &["助手", "アシスタント", "어시스턴트", "assistant", "asistente", "assistent"];
 /// The same as the history has it.
 pub const ACTOR: &str = "agent:Assistant";
 /// A choice that is left to Claude Code as the person has set it.
@@ -448,6 +450,16 @@ impl Chat {
     pub fn on_change(&self, f: impl Fn() + Send + Sync + 'static) {
         *self.0.wake.write() = Some(Box::new(f))
     }
+    /// This project was locked with a key.
+    pub(crate) fn locked(&self, project: &str) {
+        let mut s = self.0.m.lock();
+        if s.kept().conversations.iter().any(|c| c.project == project && !c.title.is_empty()) {
+            s.kept().unsaid(project);
+            if let Err(e) = s.kept().save() {
+                logw!("chat", "the list of conversations was not written: {e:#}")
+            }
+        }
+    }
     pub fn set_host(&self, h: Option<Arc<dyn Host>>) {
         *self.0.host.write() = h
     }
@@ -714,8 +726,32 @@ impl Inner {
     }
     /// The same without waiting for a program that does not read.
     fn write_soon(to: &Arc<Mutex<Option<ChildStdin>>>, v: Value) {
+        // one thread for each program, which writes what there is; one that asks on and on and reads nothing is not answered any more
+        static LEFT: Mutex<Vec<(usize, std::collections::VecDeque<Value>)>> = Mutex::new(vec![]);
+        const MOST: usize = 500;
+        let key = Arc::as_ptr(to) as usize;
+        {
+            let mut g = LEFT.lock();
+            if let Some((_, q)) = g.iter_mut().find(|x| x.0 == key) {
+                if q.len() < MOST {
+                    q.push_back(v)
+                }
+                return;
+            }
+            g.push((key, [v].into()))
+        }
         let to = to.clone();
-        pn_base::sys::spawn("pounce.chat.write", pn_base::sys::Qos::UserInitiated, move || _ = Self::write(&to, &v));
+        pn_base::sys::spawn("pounce.chat.write", pn_base::sys::Qos::UserInitiated, move || loop {
+            let v = {
+                let mut g = LEFT.lock();
+                let Some(i) = g.iter().position(|x| x.0 == key) else { return };
+                match g[i].1.pop_front() {
+                    Some(v) => v,
+                    None => return drop(g.swap_remove(i)),
+                }
+            };
+            Self::write(&to, &v);
+        });
     }
     /// The assistant is free (`ended`: a turn of that conversation is over): the next message that waits is sent, if nothing holds it. What waits in another film or conversation, and behind
     /// something that is wrong or asked, waits for the person.
@@ -1508,7 +1544,7 @@ fn send(app: &App, a: &Args) -> Result<Out> {
 fn begin(app: &Arc<App>, m: Arc<Message>, waited: Option<String>) -> Result<Out> {
     let (me, app) = (&app.chat.0, app.clone());
     let Message { text, shown, about: whole, at, .. } = (*m).clone();
-    let (project, here) = (app.engine.doc.uuid(), app.here());
+    let (project, here, locked) = (app.engine.doc.uuid(), app.here(), app.engine.doc.sealed().is_some());
     let seen = app.activity.log().last().map_or(0, |o| o.id + 1);
     let mut s = me.m.lock();
     // (another one was quicker, or the person is elsewhere since: it waits)
@@ -1544,7 +1580,10 @@ fn begin(app: &Arc<App>, m: Arc<Message>, waited: Option<String>) -> Result<Out>
         match me.go(&app, &format!("{whole}{text}"), at) {
             Ok(()) => {
                 let mut s = me.m.lock();
-                s.kept().met(&id, &project, &text, now());
+                s.kept().met(&id, &project, if locked { "" } else { &text }, now());
+                if locked {
+                    s.kept().unsaid(&project)
+                }
                 let with = s.live.as_ref().filter(|l| l.conversation == id).map_or(String::new(), |l| l.with.model.clone());
                 if let Some(c) = s.kept().conversations.iter_mut().find(|c| c.id == id && !with.is_empty()) {
                     c.model = with

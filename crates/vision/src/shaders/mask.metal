@@ -123,7 +123,7 @@ kernel void gf_solve(texture2d<float> mean [[texture(0)]], texture2d<float> cros
     float3 a = float3(dot(i0, cp), dot(i1, cp), dot(i2, cp)) / max(det, 1e-12);
     coef.write(float4(a, m.a - dot(a, m.rgb)), g);
 }
-struct OutU { float low, high; float2 pad; };
+struct OutU { float low, high, gently, pad; };
 kernel void gf_apply(texture2d<float> picture [[texture(0)]], texture2d<float> coef [[texture(1)]], texture2d<float> mask [[texture(2)]], texture2d<float, access::write> dst [[texture(3)]], sampler lin [[sampler(0)]],
                      constant OutU& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
     float2 uv = (float2(g) + .5) / float2(dst.get_width(), dst.get_height());
@@ -132,5 +132,11 @@ kernel void gf_apply(texture2d<float> picture [[texture(0)]], texture2d<float> c
     // far away from the edge of the original mask the filter has nothing to say
     float near = mask.sample(lin, uv).r;
     q = saturate((q - u.low) / (u.high - u.low));
+    if (u.gently > 0) {
+        // (what the mask is sure of stays, and is sure)
+        near = saturate((near - u.low) / (u.high - u.low));
+        dst.write(float4(mix(near, q, saturate(near * (1 - near) * 5.2))), g);
+        return;
+    }
     dst.write(float4(q * smoothstep(0, .02, near + q * .5)), g);
 }

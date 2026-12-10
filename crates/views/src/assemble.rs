@@ -31,6 +31,7 @@ pub const STRINGS: &[Entry] = &[
     ("assemble.selected", "{n} selected", "已选 {n} 项"),
     ("assemble.all", "All footage", "全部素材"),
     ("assemble.footage", "Footage", "素材"),
+    ("assemble.photos", "Photos", "照片"),
     ("assemble.empty", "A proposed cut shows here, with the reason for every shot", "方案会显示在这里，每个镜头附理由"),
     ("assemble.hint", "Hover a shot for its reasons · press to see another choice in its place", "悬停查看理由 · 按下换成备选镜头"),
     ("assemble.score", "{n} of 100", "{n} 分"),
@@ -72,6 +73,10 @@ pub struct Assemble {
     kind: usize,
     /// Media id, 0 = none.
     music: u64,
+    /// It was chosen by hand: until then it is the only one that there is.
+    chosen: bool,
+    /// The photos of the project as well, where nothing is selected.
+    photos: bool,
     secs: usize,
     pace: usize,
     seed: i64,
@@ -89,7 +94,7 @@ pub struct Assemble {
 }
 impl Default for Assemble {
     fn default() -> Self {
-        Assemble { kind: 0, music: 0, secs: 2, pace: 1, seed: 1, plan: None, swaps: Default::default(), judged: None, review: None, visible: Default::default(), kinds: [true, false, false], task: None, said: Arc::default() }
+        Assemble { kind: 0, music: 0, chosen: false, photos: false, secs: 2, pace: 1, seed: 1, plan: None, swaps: Default::default(), judged: None, review: None, visible: Default::default(), kinds: [true, false, false], task: None, said: Arc::default() }
     }
 }
 /// Kinds that can be covered, and what their entries are called.
@@ -109,6 +114,36 @@ fn media_of(s: &Session) -> Vec<u64> {
     let sel = s.sel.iter().filter_map(|o| if let Obj::Media(i) = o { Some(*i) } else { None });
     sel.filter(|i| s.f.p.media.get(i).is_some_and(|m| m.info.has_video())).collect()
 }
+/// There are photos beside what moves.
+fn photos_too(s: &Session) -> bool {
+    let has = |still: bool| s.f.p.media.values().any(|m| m.info.has_video() && m.info.is_still() == still);
+    has(true) && has(false)
+}
+/// The photos that are chosen, or all of the album where that is one, become a film, which is on the Edit page as soon as it is made.
+pub fn of_photos(s: &mut Session, ui: &mut Ui) {
+    let Some(q) = s.seq().filter(|q| q.album).cloned() else { return };
+    let chosen = crate::photo_grid::meant(s);
+    let v: Vec<pn_model::ClipRef> = if chosen.len() > 1 { chosen } else { q.video.iter().flat_map(|t| &t.clips).filter(|c| c.enabled).cloned().collect() };
+    let mut seen = std::collections::HashSet::new();
+    let ids: Vec<String> = v.iter().filter(|c| s.f.p.media.get(&c.media).is_some_and(|m| m.info.is_still()) && seen.insert(c.media)).map(|c| format!("media:{}", c.media)).collect();
+    if ids.is_empty() {
+        return;
+    }
+    let name = ui.cmds.label("photo.film").to_string();
+    // (all of them: they were chosen)
+    let secs = (ids.len() as f64 * 3.0).clamp(4.0, 1800.0);
+    let a = json!({"op": "montage", "ids": ids, "secs": secs, "shortest": 1.2, "longest": 5.0, "order": "recorded", "flawed": true, "repeat": true, "dissolve": 0.6, "images": false, "name": q.name, "label": name});
+    let (app, here) = (s.app.clone(), s.app.here());
+    ui.run("page.edit");
+    s.tasks.spawn_told(&name, "film", ui.waker(), move |t| {
+        let told = |f: f64, what: &str| t.progress(f as f32, what);
+        let ctx = Ctx { progress: &told, cancelled: &|| t.cancelled(), actor: "person" };
+        let o = app.for_project(&here, || app.call(&ctx, "assemble", a))?.json;
+        let n = o["cuts"].as_array().map_or(0, Vec::len);
+        t.progress(1.0, &trf("assemble.cuts", &[("n", &n.to_string()), ("s", &num!("{:.1}", o["secs"].as_f64().unwrap_or(0.0)))]));
+        Ok(())
+    });
+}
 impl Assemble {
     /// What the buttons ask for.
     pub fn args(&self, s: &Session, dry: bool) -> Value {
@@ -120,6 +155,11 @@ impl Assemble {
         }
         if self.kind < 2 && self.music != 0 && s.f.p.media.contains_key(&self.music) {
             a["music"] = json!(format!("media:{}", self.music));
+        } else if self.kind == 0 {
+            a["music"] = json!("none")
+        }
+        if self.kind < 2 && ids.is_empty() && self.photos && photos_too(s) {
+            a["photos"] = json!(true)
         }
         if self.kind == 0 {
             a["pace"] = json!(PACE[self.pace.min(2)]);
@@ -274,8 +314,13 @@ impl Assemble {
         let keys: Vec<String> = pieces.iter().map(|x| x.0.to_string()).collect();
         let mut items = vec![Choice::new("none", tr("assemble.no_music").text)];
         items.extend(pieces.iter().zip(&keys).map(|(p, k)| Choice::new(k, &p.1)));
+        if let ([one], false) = (&pieces[..], self.chosen) {
+            self.music = one.0
+        }
         let mut i = pieces.iter().position(|p| p.0 == self.music).map_or(0, |i| i + 1);
+        let was = i;
         Dropdown::new(Caption::keyed("music", tr("assemble.music").text), &items).at(row(22.0)).show(ui, &mut i);
+        self.chosen |= i != was;
         self.music = i.checked_sub(1).and_then(|k| pieces.get(k)).map_or(0, |p| p.0);
         let mut two = row(22.0);
         let w = (two.w - 4.0) * 0.5;
@@ -288,7 +333,17 @@ impl Assemble {
         Dropdown::new(Caption::keyed("pace", tr("assemble.pace").text), &paces).at(two).show(ui, &mut self.pace);
         let n = media_of(s).len();
         let text = if n > 0 { trf("assemble.selected", &[("n", &n.to_string())]) } else { tr("assemble.all").text.to_string() };
-        let line = row(18.0);
+        let mut line = row(18.0);
+        if n == 0 && self.kind < 2 && photos_too(s) {
+            let name = tr("assemble.photos");
+            let w = ui.draw.text.width(name.text, T11).ceil() + 34.0;
+            let was = self.photos;
+            let mut on = was;
+            Toggle::new(Caption::keyed("photos", name.text)).at(line.cut_r(w)).show(ui, &mut on);
+            if !self.busy() {
+                self.photos = on
+            }
+        }
         ui.draw.text_in(line, &format!("{}: {text}", tr("assemble.footage").text), T11, t.text_2, Align::Left);
         let mut b = row(24.0);
         if self.busy() {

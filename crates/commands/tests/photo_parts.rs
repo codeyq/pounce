@@ -334,6 +334,8 @@ fn what_cannot_be_is_said() {
     let no = |v: Value| { let mut a = json!({"op": "mask", "ids": [d.clips[0]]}); a.as_object_mut().unwrap().extend(v.as_object().unwrap().clone()); d.f.no("photo", a) };
     for (v, says) in [
         (json!({"part": "sky"}), "no sky was found"),
+        (json!({"part": "water"}), "no water was found"),
+        (json!({"part": "mountains"}), "no mountains were found"),
         (json!({"part": "people"}), "nobody was recognised"),
         (json!({"part": "lips"}), "no face"),
         (json!({"part": "hair"}), "no hair was found"),

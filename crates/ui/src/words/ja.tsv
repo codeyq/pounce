@@ -7939,7 +7939,7 @@ There is no modifier {0}	修飾子 {0} はありません
 There is no mosaic	モザイクがありません
 There is no motion {0}	モーション {0} はありません
 There is no move	動きがありません
-There is no moving picture to cut from	カットする動画がありません
+There is no picture to cut from	編集できる画像がありません
 There is no name {0}	名前 {0} はありません
 There is no node	ノードがありません
 There is no node {0}	ノード {0} はありません
@@ -11544,6 +11544,7 @@ AI noise reduction	AIノイズ除去
 It takes two photos or a group	写真が2枚、またはグループが必要です
 Merge focus	ピントを合成
 Merge photos	写真を合成
+Make film of photos	写真からムービーを作成
 Merge to HDR	HDRに合成
 Merge to HDR panorama	HDRパノラマに合成
 Merge to panorama	パノラマに合成
@@ -13674,3 +13675,16 @@ Bounce	并轨	バウンス
 Checkerboard	分轨交错	トラックに振り分け
 Photographed	撮影した写真
 Paint over it or around it · [ ] size · Esc cancels	上を塗るか囲む · [ ] サイズ · Esc でキャンセル
+Eyes closed	目つぶり
+Eyes closed: {n}	目つぶり：{n} 人
+Landscape	風景
+Water	水
+Plants	植物
+Buildings	建物
+Mountains	山
+Ground	地面
+No water was found in it	水は見つかりませんでした
+No plants were found in it	植物は見つかりませんでした
+No buildings were found in it	建物は見つかりませんでした
+No mountains were found in it	山は見つかりませんでした
+No ground was found in it	地面は見つかりませんでした

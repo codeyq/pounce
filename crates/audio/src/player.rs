@@ -143,17 +143,22 @@ impl Shared {
         self.live.load(Acquire) == self.epoch.load(Acquire)
     }
     fn position(&self, host: u64) -> f64 {
+        self.place(host).0
+    }
+    /// The position, and whether it goes on by itself: it stands until what was begun last is heard, and while there is nothing to hear.
+    fn place(&self, host: u64) -> (f64, bool) {
         if self.settled() && self.playing.load(Acquire) {
             let [h, f, ok] = self.anchor.get();
             let first = self.discard.load(Acquire);
             // until a callback has played something of it, the new position has not sounded; an older anchor says nothing about it
             let frame = if ok == 0 || f < first { first as f64 } else { f as f64 + (host as f64 - h as f64) * 1e-9 * self.rate as f64 };
-            let heard = frame.max(first as f64).min(self.ring.written() as f64) - self.shift.load(Acquire) as f64;
+            let end = self.ring.written() as f64;
+            let heard = frame.max(first as f64).min(end) - self.shift.load(Acquire) as f64;
             if let Some(t) = self.timeline(heard.max(first as f64)) {
-                return t;
+                return (t, heard > first as f64 && frame < end);
             }
         }
-        f64::from_bits(self.rest.load(Acquire))
+        (f64::from_bits(self.rest.load(Acquire)), false)
     }
     /// A transport command is issued: from now on the position is `at` until it takes effect.
     fn issue(&self, at: f64) -> u64 {
@@ -1058,6 +1063,15 @@ impl Player {
     pub fn clock(&self) -> (Time, u64) {
         let now = host_time_ns();
         (self.position_at(now), now)
+    }
+    /// Whether that position goes on by itself (it stands until what was begun last is heard).
+    pub fn runs(&self) -> bool {
+        self.sh.place(host_time_ns()).1
+    }
+    /// How often it was told to begin, to stop or to go elsewhere, also by itself (another device, another offset): what its clock said before the last time is
+    /// nothing to go on from.
+    pub fn turns(&self) -> u64 {
+        self.sh.epoch.load(Acquire)
     }
     /// Timeline position that will be audible at a host time, e.g. the next display refresh.
     pub fn position_at(&self, host_ns: u64) -> Time {

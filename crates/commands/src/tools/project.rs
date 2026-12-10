@@ -414,7 +414,13 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "copy" => together_files::copy(app, a)?,
         "paste" => together_files::paste(app, a)?,
         "merge" => together_files::merge(app, a)?,
-        "seal" => together_files::seal(app, a)?,
+        "seal" => {
+            let o = together_files::seal(app, a)?;
+            if doc.sealed().is_some() {
+                app.chat.locked(&doc.uuid())
+            }
+            o
+        }
         "revert" => together_files::revert(app, a, || {
             let path = doc.path().context("the project has no file")?;
             let next = pn_model::Ready::read(&path).map_err(|e| crate::refused::with_way_out(e, &path))?;

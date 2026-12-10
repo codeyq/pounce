@@ -11,6 +11,11 @@ use pn_vision::mask as vm;
 /// What a part can be: its word, what is looked for, and that what is found is what it leaves out.
 const FOUND: &[(&str, OutlineOf, bool)] = &[
     ("sky", OutlineOf::Sky, false),
+    ("water", OutlineOf::Water, false),
+    ("plants", OutlineOf::Plants, false),
+    ("buildings", OutlineOf::Buildings, false),
+    ("mountains", OutlineOf::Mountains, false),
+    ("ground", OutlineOf::Ground, false),
     ("subject", OutlineOf::Objects, false),
     ("background", OutlineOf::Objects, true),
     ("people", OutlineOf::People, false),
@@ -25,7 +30,7 @@ const FOUND: &[(&str, OutlineOf, bool)] = &[
     ("hair", OutlineOf::Hair, false),
     ("clothes", OutlineOf::Clothes, false),
 ];
-pub(super) const WHAT: &[&str] = &["sky", "subject", "background", "people", "person", "near", "face_skin", "skin", "eyes", "brows", "lips", "teeth", "hair", "clothes", "object", "brush", "linear", "radial", "color", "light"];
+pub(super) const WHAT: &[&str] = &["sky", "water", "plants", "buildings", "mountains", "ground", "subject", "background", "people", "person", "near", "face_skin", "skin", "eyes", "brows", "lips", "teeth", "hair", "clothes", "object", "brush", "linear", "radial", "color", "light"];
 
 /// A node that works on a part of the picture.
 pub fn is_mask(n: &Node) -> bool {
@@ -402,6 +407,11 @@ pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         let face = || every.iter().any(|c| p0.media.get(&c.media).is_some_and(|m| repair::picture(m).and_then(|p| vm::has_face(&p)).unwrap_or(false)));
         ensure!(!none || of == OutlineOf::Depth, "{}", match what {
             "sky" => "no sky was found in it".to_string(),
+            "water" => "no water was found in it".to_string(),
+            "plants" => "no plants were found in it".to_string(),
+            "buildings" => "no buildings were found in it".to_string(),
+            "mountains" => "no mountains were found in it".to_string(),
+            "ground" => "no ground was found in it".to_string(),
             "people" | "person" => "nobody was recognised in it; subject finds things".to_string(),
             "subject" | "background" => "nothing stands out from the background in it".to_string(),
             "hair" => "no hair was found in it".to_string(),

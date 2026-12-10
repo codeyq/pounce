@@ -65,8 +65,10 @@ pub(super) fn lut_at(s: &str) -> Result<String> {
         );
         return Ok(s.into());
     }
-    if pc::looks::LOOKS.iter().any(|l| l.id == s) {
-        return Ok(format!("builtin:{s}"));
+    // (by its name as well)
+    let plain = |x: &str| x.to_lowercase().replace('&', "and").chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    if let Some(l) = pc::looks::LOOKS.iter().find(|l| l.id == s).or_else(|| pc::looks::LOOKS.iter().find(|l| !plain(s).is_empty() && [l.id, l.en, l.zh].iter().any(|n| plain(n) == plain(s)))) {
+        return Ok(format!("builtin:{}", l.id));
     }
     let p = abs_path(s);
     let p = if p.exists() {
@@ -78,7 +80,7 @@ pub(super) fn lut_at(s: &str) -> Result<String> {
             .filter(|_| std::path::Path::new(s).components().all(|c| matches!(c, std::path::Component::Normal(_))))
             .map(|d| d.join(s))
             .find(|x| x.exists())
-            .with_context(|| format!("no LUT at '{s}'. Use lut(op=list)."))?
+            .with_context(|| format!("no LUT at '{s}'. Use lut(op=list). Looks: {}", pc::looks::LOOKS.iter().map(|l| l.id).collect::<Vec<_>>().join(", ")))?
     };
     let id = p.to_string_lossy().into_owned();
     // parsed once and kept, so that previews and repeated commands do not read the file again

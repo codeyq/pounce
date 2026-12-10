@@ -8,7 +8,7 @@ Photos are chosen, developed and rendered on the Photo page (`⌘6`), in the sam
 
 - Photos of the project that are in no album yet come into All photos when you open the page. **Import photos** brings more; you can also drop photos onto the page.
 - A photo is the same in every album: what you change in one is changed in all. Rejected in an album it is rejected there only; rejected in the Pool it is rejected in all albums. Taken out of an album and put back, it is as you left it.
-- A photo that you place in a film comes as it is on the Photo page, and what you change there afterwards is seen in the film too, until you change that clip in the film: from then on it is the film's. A cropped photo fills the frame as a photo of that shape would. Where it lies in the frame and when are always the film's.
+- A photo that you place in a film comes as it is on the Photo page (camera RAW that is in no album: as its camera showed it), and what you change there afterwards is seen in the film too, until you change that clip in the film: from then on it is the film's. A cropped photo fills the frame as a photo of that shape would. Where it lies in the frame and when are always the film's.
 - Camera RAW and the JPEG or HEIC that the camera wrote beside it are one photo. Settings › Appearance › RAW and JPEG are two photos shows both.
 - A photo whose file is damaged says so in the viewer, also where a part of it can be seen.
 - A right press in the list makes a **New album**, also one of the chosen photos. Drag photos onto an album to add them. `↩`, a double press or Rename in its menu renames an album; Delete in its menu deletes it, and its photos stay in the project. Albums can lie in bins.
@@ -61,7 +61,7 @@ To choose among photos of the same thing, show them beside each other (`⌥C`):
 - A press on the chosen photo, or `Z`, shows all of them at 100 % at the same place. They move together. The same again shows them whole.
 - A star or `D` goes on to the next photo.
 - `⎋` shows the chosen photo by itself.
-- Of a group the sharpest photo is marked; the mark says why. Nothing is chosen for you.
+- Of a group the sharpest photo is marked; the mark says why. Photos in which somebody has closed eyes say so, when that person has them open in another photo of the group. Nothing is chosen for you.
 
 ### Keys
 
@@ -147,7 +147,7 @@ A mask limits a change to a part of the photo. Press **+ Mask** and choose:
 
 | | |
 |---|---|
-| Found in the photo | Sky, subject, background, object, people (everybody or one person, facial skin, all skin, eyes, eyebrows, lips, teeth, hair with a beard, clothes), near and far |
+| Found in the photo | Sky, landscape (water, plants, buildings, mountains, ground), subject, background, object, people (everybody or one person, facial skin, all skin, eyes, eyebrows, lips, teeth, hair with a beard, clothes), near and far |
 | Drawn | Brush, gradient, ellipse |
 | By value | Colour range, light range |
 
@@ -157,6 +157,7 @@ A mask limits a change to a part of the photo. Press **+ Mask** and choose:
 - `⌫` removes the mask that is lit; with none lit, the photo.
 - Amount, Edge and Invert are below; Paint and Erase mend what was found. While you paint, Size, Softness and Flow are there too: Flow says how much of the mask one stroke makes.
 - All masks of a photo stand below Group and This photo, each with its name.
+- **Landscape**: water, plants, buildings, mountains or ground. Far hills with woods count as mountains, roads and snow as ground.
 - **Object**: paint roughly over a thing, draw a line around it, or press it. `[` and `]` change the size of the brush. In a group it is found in each photo.
 - **Light range**: drag the ends of the band between black and white, and the small handles that make them soft, or type the numbers from 0 to 100. **Colour range**: press a colour in the photo; the pipettes choose another one or add one, a press on a swatch takes it out. Width says how much is like it, Softness how it ends. The mask is shown while you drag.
 - The menu of a mask (right press) renames, duplicates, inverts, copies, resets or removes it and switches it off. `↩` or a double press renames it.

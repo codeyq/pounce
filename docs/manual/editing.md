@@ -344,4 +344,6 @@ Record macro (menu Pounce, Macros) keeps the commands that you use, Run macro 1 
 
 Assemble (a panel) makes a first cut of the footage, to music or to a narration, from what it measures in the pictures and the sound, and says why it chose each shot. It is a proposal; everything in it is an ordinary clip, and the next best shots are kept beside it as takes.
 
+Photos can be in it too: select them in the pool with the footage, or switch on **Photos** where nothing is selected. They fill the frame and move slowly, towards what one looks at first. On the Photo page, **Make film of photos** in the menu of a photo makes one of the photos you chose, or of the whole album.
+
 Next: [Effects](effects.md).

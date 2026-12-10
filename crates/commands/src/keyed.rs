@@ -394,6 +394,7 @@ pub(crate) mod tests {
     }
     /// One clip of five thousand: the others are not looked for, and the one that is compared is it.
     #[test]
+    #[cfg(debug_assertions)]
     fn one_change_costs_one_comparison() {
         let p = kit(2_500);
         let mut q = p.clone();

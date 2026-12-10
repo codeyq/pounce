@@ -97,7 +97,7 @@ fn goes_on(s: &Small, said: &[f32], p: &mut [f32]) {
     for i in 0..w * h { p[i] = p[i].max(ramp(WAY, WAY * 0.4, way[i]) * ramp(HALF, HALF * 2.0, said[i])) }
 }
 /// Places that hang together and are sky.
-pub(super) fn pieces(w: usize, h: usize, is: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+pub(crate) fn pieces(w: usize, h: usize, is: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
     let mut of = vec![false; w * h];
     let mut all = vec![];
     for i in 0..w * h {

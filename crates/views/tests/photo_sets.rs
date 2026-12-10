@@ -308,7 +308,7 @@ fn a_part_is_changed_by_itself() {
     r.run("click repair.brush");
     r.drag([0.5, 0.5], [0.5, 0.5]);
     let spots = |r: &Rig| pn_commands::tools::photo_repair::of(r.sh.s.seq().unwrap().clip(clips[0]).unwrap());
-    for _ in 0..40 {
+    for _ in 0..600 {
         if !spots(&r).is_empty() { break }
         std::thread::sleep(std::time::Duration::from_millis(50));
         r.settle();

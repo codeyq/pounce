@@ -17,7 +17,7 @@ pub struct Conversation {
     pub id: String,
     /// The project's identity.
     pub project: String,
-    /// How it began.
+    /// How it began; empty: of a project that is locked.
     pub title: String,
     /// Seconds since 1970, of the last message.
     pub at: u64,
@@ -77,6 +77,10 @@ impl Kept {
         c.at = at;
         self.conversations.insert(0, c);
         self.conversations.truncate(MOST);
+    }
+    /// The project is locked with a key: how its conversations began is not kept to be read by anybody.
+    pub fn unsaid(&mut self, project: &str) {
+        self.conversations.iter_mut().filter(|c| c.project == project).for_each(|c| c.title.clear())
     }
     /// Those of a project, the newest first.
     pub fn of(&self, project: &str) -> Vec<Conversation> {

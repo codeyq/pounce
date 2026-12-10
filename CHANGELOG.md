@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.10.0 (preview) — 2026-12-10
+
+- New: films of photos. Photos and video are cut to music together; photos fill the frame and move slowly. On the Photo page: Make film of photos, in the menu of a photo. Camera RAW placed in a film looks as its camera showed it. 新增：照片成片。照片和视频一起按音乐剪成片，照片铺满画面并缓慢移动；在照片页的照片菜单里选“用照片成片”。放进影片的相机 RAW 和相机里看到的一样。
+- Masks in films: people and things are cut out more cleanly; faces, cars and rooms are rarely taken for sky any more, and finding the sky takes longer. Photos: the new mask Landscape finds water, plants, buildings, mountains or ground; photos of a group in which somebody has their eyes closed say so. 影片里的蒙版：人物和物体抠得更干净；人脸、汽车和室内很少再被当成天空，找天空的时间会长一些。照片：新蒙版“风景”识别水面、植物、建筑、山或地面；同组照片里有人闭眼时会标出。
+- AI: assistants that are new to Pounce get along at once far more often: many names that other programs have for things are understood. AI：初次使用 Pounce 的助手，一次做对的时候多了很多：其他软件里的许多叫法都能听懂。
+- Fixed: the first words of conversations about a locked project were kept on the Mac unencrypted. 修正：关于锁定项目的对话，开头几句会不加密地留在 Mac 上。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.9.0 (preview) — 2026-12-09
 
 - Photos: a new mask, Object: paint over a thing, circle it or press it. Every photo has a history that is still there when the project is opened again. As in the camera keeps blue skies blue. Remove joins lines and edges better. 照片：新蒙版“物体”，在一个东西上涂一下、圈一圈或点一下即可选中；每张照片都有历史，重新打开项目后仍在；“相机画面”不再让蓝天偏紫；“移除”能更好地接上线条和边缘。

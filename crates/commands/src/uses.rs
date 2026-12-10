@@ -132,8 +132,8 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ("link", &[("help", ""), ("list", "target at"), ("check", "target expression at"), ("set", "target expression at"), ("remove", "target bake at")]),
     ("generator", &[("list", ""), ("add", "type at dur track clip values points smooth open")]),
     ("assemble", &[
-        ("shots", "ids"), ("music", "ids music"), ("montage", "ids music secs seed pace order shortest longest from size rate must flawed repeat nat reframe name images"),
-        ("rough_cut", "ids music secs seed size rate brief lines titles cover nat reframe name images"), ("highlights", "ids secs shortest longest size rate words flawed repeat nat reframe name images"),
+        ("shots", "ids"), ("music", "ids music"), ("montage", "ids photos album music secs seed pace order shortest longest from size rate must title dissolve flawed repeat nat reframe name images"),
+        ("rough_cut", "ids photos music secs seed size rate brief lines titles cover nat reframe name images"), ("highlights", "ids secs shortest longest size rate words flawed repeat nat reframe name images"),
         ("plan", "plan cut"), ("apply", "plan swap name reframe images"), ("judge", "music limits render"),
     ]),
     ("collab", &[("list", ""), ("changes", "since mine"), ("follow", "after kinds wait mine"), ("lease", "objects seconds note"), ("release", "lease"), ("share", "name"), ("unshare", ""), ("lock", "objects"), ("unlock", "objects"), ("refresh", "prefer resolve discard"), ("say", "note"), ("join", "name"), ("leave", ""), ("cloud", "step bytes copy prefer resolve")]),
@@ -715,7 +715,7 @@ mod tests {
         crate::doors::with_all(); // what this version holds back is tested as if it were there
         let app = App::new(pn_engine::Engine::new());
         let rev = app.engine.doc.revision();
-        let (mut n, mut bad) = (0, vec![]);
+        let (mut n, mut other, mut bad) = (0, vec![], vec![]);
         for t in tools::all().iter().filter(|t| !t.ops.is_empty()) {
             let s = t.input_schema();
             for op in t.ops {
@@ -742,6 +742,11 @@ mod tests {
                     for r in s["required"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|r| *r != "op" && r != k) {
                         a[r] = json!("x")
                     }
+                    // (or as another word for what it uses)
+                    if let Some(x) = crate::otherwise::read(&app, t.name, &a) {
+                        other.push(format!("{} {a}: {x:?}", t.name));
+                        continue;
+                    }
                     for actor in ["agent:t", "cli"] {
                         match app.call(&Ctx { actor, ..Ctx::none() }, t.name, a.clone()) {
                             Ok(_) => bad.push(format!("{} {a} is taken", t.name)),
@@ -758,7 +763,8 @@ mod tests {
             }
         }
         assert_eq!(app.engine.doc.revision(), rev);
-        assert!(bad.is_empty() && n > 2500, "{n} pairs; {} of {:#?}", bad.len(), &bad[..bad.len().min(30)]);
+        println!("{} of {n} are read as another word: {other:#?}", other.len());
+        assert!(bad.is_empty() && n > 2500 && other.len() * 8 < n, "{n} pairs, {} read as others; {} of {:#?}", other.len(), bad.len(), &bad[..bad.len().min(30)]);
     }
     /// Tools whose operations work with the disk, with jobs or the analysis of pictures, or with other tools: their rows are read by a person.
     const OUTSIDE: &[&str] = &[

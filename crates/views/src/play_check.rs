@@ -20,7 +20,6 @@ pub const STRINGS: &[Entry] = &[
     ("ptest.time", "Tested", "测试内容"),
     ("ptest.of", "{s} s, {w} × {h}, {fps} fps", "{s} 秒，{w} × {h}，{fps} fps"),
     ("ptest.display", "Display", "显示器"),
-    ("ptest.hz", "{hz} Hz", "{hz} Hz"),
     ("ptest.short", "Too little was played to say how well it plays", "播放得太短，看不出结果"),
     ("ptest.help", "A lower playback resolution or a cached range plays more smoothly", "降低播放分辨率或缓存范围，播放会更流畅"),
     ("ptest.again", "Test again", "再测一次"),
@@ -77,7 +76,7 @@ fn lines((r, (w, h, fps)): &(Option<Checked>, (u32, u32, f64))) -> (String, Vec<
     }));
     v.push(("ptest.time", trf("ptest.of", &[("s", &n(r.seconds)), ("w", &w.to_string()), ("h", &h.to_string()), ("fps", &rate(*fps))])));
     if r.refresh.is_some() {
-        v.push(("ptest.display", trf("ptest.hz", &[("hz", &hz)])))
+        v.push(("ptest.display", format!("{hz} Hz")))
     }
     (head, v)
 }

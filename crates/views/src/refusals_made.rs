@@ -381,7 +381,7 @@ pub(crate) const REFUSED: &[Line] = &[
     // stories
     ("the plan cannot be applied: {}", "The plan cannot be applied", "该方案无法应用"),
     ("the plan is empty", "The plan is empty", "方案为空"),
-    ("there is no moving picture to cut from{}", "There is no moving picture to cut from", "没有可剪辑的活动画面"),
+    ("there is no picture to cut from{}", "There is no picture to cut from", "没有可剪辑的画面"),
     ("there is no footage{}", "There is no footage", "没有素材"),
     ("nobody speaks in the media that was named{}", "Nobody speaks in these media", "这些媒体中没有人说话"),
     ("'{}' (media:{}) is another recording than when {} was made{}", "{0} is another recording now: make the plan again", "{0} 已是另一录制，请重新制作方案"),

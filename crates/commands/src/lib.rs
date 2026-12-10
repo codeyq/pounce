@@ -51,6 +51,7 @@ mod meant;
 pub mod key_pick;
 pub mod nearest;
 pub mod others;
+mod otherwise;
 pub mod part;
 pub mod permit;
 pub mod printer;
@@ -606,8 +607,18 @@ impl App {
         if let Some(b) = was {
             tools::openfx::followed(self, &b, &doc.snapshot())
         }
+        self.raw_in_films();
         info["rev"] = json!(rev);
         Ok((r, info))
+    }
+    /// Camera RAW that an edit brought into a film begins as its camera showed it. (Asked when an edit is over, also one that was dragged.)
+    pub fn raw_in_films(&self) {
+        if !App::on_a_draft() && self.engine.doc.gesture_base().is_none() {
+            let came = pn_model::edit::raw_came();
+            if !came.is_empty() {
+                tools::photos_in_films(self, &came)
+            }
+        }
     }
     /// Several operations as one undo entry on a draft; nothing is committed when one fails.
     pub fn batch<R>(&self, a: &Args, label: &str, f: impl FnOnce() -> Result<R>) -> Result<(R, Value)> {
@@ -687,6 +698,7 @@ impl App {
         if person {
             tools::openfx::followed(self, &base, &draft)
         }
+        self.raw_in_films();
         info["rev"] = json!(rev);
         Ok((r, info))
     }
@@ -876,6 +888,30 @@ impl App {
         }
     }
     fn call_inner(&self, ctx: &Ctx, tool: &str, args: Value) -> Result<Out> {
+        if ctx.actor == "person" {
+            return self.called(ctx, tool, args);
+        }
+        // (what others call it)
+        let (tool, args, told) = match otherwise::read(self, tool, &args) {
+            Some((t, v)) => {
+                let told = (t != tool || v["op"] != args["op"]).then(|| otherwise::told(&t, &v));
+                (std::borrow::Cow::Owned(t), v, told)
+            }
+            None => (std::borrow::Cow::Borrowed(tool), args, None),
+        };
+        let told: Vec<String> = told.into_iter().chain(otherwise::measures(&tool, &args)).collect();
+        let r = self.called(ctx, &tool, args);
+        r.map(|mut o| {
+            if let Some(m) = o.json.as_object_mut().filter(|_| !told.is_empty()) {
+                match m.entry("warnings").or_insert_with(|| json!([])) {
+                    Value::Array(l) => l.extend(told.into_iter().map(Value::from)),
+                    _ => {}
+                }
+            }
+            o
+        })
+    }
+    fn called(&self, ctx: &Ctx, tool: &str, args: Value) -> Result<Out> {
         let t = find(tool).with_context(|| {
             let near = nearest(tool, tools::all().iter().map(|t| t.name));
             format!("unknown tool '{tool}'. Did you mean {}? Use schema_get(kind=tools) for the full list.", near.join(", "))

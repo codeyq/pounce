@@ -453,7 +453,7 @@ fn every_lesson_finds_its_places() {
         }
     };
     let mut list = vec![];
-    for part in ["sky", "subject", "background", "people", "person", "near", "face_skin", "skin", "eyes", "brows", "lips", "teeth", "hair", "clothes", "color", "light"] {
+    for part in ["sky", "water", "plants", "buildings", "mountains", "ground", "subject", "background", "people", "person", "near", "face_skin", "skin", "eyes", "brows", "lips", "teeth", "hair", "clothes", "color", "light"] {
         list.push(case("photo", json!({"op": "mask", "ids": ids, "part": part}), make(mask(Matte))))
     }
     list.push(case("photo", json!({"op": "mask", "ids": ids, "part": "linear"}), make(mask(Gradient))));

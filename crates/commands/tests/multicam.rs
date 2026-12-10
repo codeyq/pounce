@@ -936,3 +936,24 @@ fn what_is_heard_of_the_angles() {
     call(&app, "compound", json!({"op": "decompose", "clip": "track:V1"}));
     assert_eq!(mix(&app, 0.0, 12.0), after);
 }
+/// A multicam timeline that is placed by its name alone is one clip, and the only one there is need not be named to be switched; nor is what others call it refused.
+#[test]
+fn the_only_one_is_meant() {
+    let app = App::new(Engine::new());
+    let mut ids = vec![];
+    app.engine.doc.edit("media", "", |p| {
+        ids = (0..3).map(|i| format!("media:{}", described(p, &format!("/m/{i}.mov"), ["A7RV", "ZF", "Pocket 4"][i], Some(i as f64), 30.0))).collect();
+        Ok(())
+    }).unwrap();
+    timeline(&app);
+    let say = |tool: &str, a: Value| app.call(&Ctx { actor: "agent:t", ..Ctx::none() }, tool, a).map(|o| o.json).map_err(|e| format!("{e:#}"));
+    let o = say("multicam", json!({"media": ids, "sync": "timecode", "name": "Talk"})).unwrap();
+    let o = say("place", json!({"source": o["timeline"]})).unwrap();
+    assert_eq!(o["video"].as_array().unwrap().len(), 1, "{o}");
+    say("multicam", json!({"op": "switch", "at": "8s", "angle": "ZF"})).unwrap();
+    say("multicam", json!({"op": "cut", "at": "12s", "angle": 2})).unwrap();
+    assert_eq!(snapshot(&app).active().unwrap().video[0].clips.iter().map(|c| c.angle).collect::<Vec<_>>(), [0, 1, 2]);
+    // of three nobody knows which
+    let e = say("multicam", json!({"op": "auto_switch"})).unwrap_err();
+    assert!(e.contains("'clip' or 'multicam'"), "{e}");
+}

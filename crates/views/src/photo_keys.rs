@@ -77,7 +77,7 @@ const COMING: &[&str] = &[
 #[rustfmt::skip]
 const PHOTOS: &[&str] = &[
     "photo.export", "photo.group", "grade.auto", "photo.camera", "clip.removeAttributes", "object.pasteOnto", "grade.fromPrev", "viewer.compare", "viewer.lightbox",
-    "viewer.tiles", "photo.print", "photo.merge", "photo.auto", "viewer.key", "viewer.bypass", "viewer.limits", "viewer.proof", "grade.group", "grade.ungroup",
+    "viewer.tiles", "photo.print", "photo.film", "photo.merge", "photo.auto", "viewer.key", "viewer.bypass", "viewer.limits", "viewer.proof", "grade.group", "grade.ungroup",
     "grade.collapse", "photo.denoise", "photo.enlarge", "photo.mergeHdr", "photo.mergePanorama", "photo.mergeHdrPanorama", "photo.mergeFocus", "photo.mergeNoise",
     "version.new", "version.next", "version.prev", "grade.save", "object.note", "object.label", "photo.takeOver", "crop.r11", "crop.r43", "crop.r916", "crop.r185",
     "crop.r239", "crop.reset", "clip.flipH", "clip.flipV", "job.quick", "job.add", "frame.save", "object.open", "object.paste", "flag.orange", "flag.apricot", "flag.yellow", "flag.lime",

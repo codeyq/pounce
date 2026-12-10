@@ -140,7 +140,9 @@ impl Shot {
     }
     pub fn within(&self, a: f64, b: f64) -> impl Iterator<Item = &Sample> {
         let pad = if b - a < 0.6 { 0.5 } else { 0.0 };
-        self.samples.iter().filter(move |s| s.t >= a - pad && s.t <= b + pad)
+        // (what was looked at once is so all the time)
+        let once = self.samples.len() == 1;
+        self.samples.iter().filter(move |s| once || s.t >= a - pad && s.t <= b + pad)
     }
     /// How lively a stretch is, 0..1: camera and what moves in the picture.
     pub fn energy(&self, a: f64, b: f64) -> f32 {
@@ -176,6 +178,9 @@ pub struct Facts {
     pub frames: i64,
     pub aspect: f64,
     pub shots: Vec<Shot>,
+    /// A photograph: one picture, which stands as long as it is wanted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub still: bool,
 }
 
 // ------------------------------------------------------------------ measuring
@@ -244,7 +249,60 @@ pub fn analyze(src: &Arc<dyn VideoSource>, m: &MediaItem, o: &Options, ctl: &Ctl
             .collect();
     }
     let i = src.info();
-    Ok(Facts { version: VERSION, fingerprint: m.pictured(), fps, frames: n, aspect: i.width.max(1) as f64 / i.height.max(1) as f64, shots })
+    Ok(Facts { version: VERSION, fingerprint: m.pictured(), fps, frames: n, aspect: i.width.max(1) as f64 / i.height.max(1) as f64, shots, still: false })
+}
+/// As long as a photograph can stand, in seconds.
+pub const PHOTO: f64 = 20.0;
+/// A photograph, by the picture that its camera stored (`pn_media::preview`).
+pub fn photo(img: &pn_media::Image, m: &MediaItem) -> Result<Facts> {
+    let (w, h) = (img.w as usize, img.h as usize);
+    ensure!(w >= 32 && h >= 32 && img.px.len() >= w * h, "'{}' has no picture", m.name);
+    // as it was turned by hand
+    let turn = m.decode.turn % 360;
+    let (tw, th) = if turn % 180 == 90 { (h, w) } else { (w, h) };
+    let at = |x: usize, y: usize| {
+        let (x, y) = match turn {
+            90 => (y, h - 1 - x),
+            180 => (w - 1 - x, h - 1 - y),
+            270 => (w - 1 - y, x),
+            _ => (x, y),
+        };
+        let c = img.px[y * w + x];
+        [c[0], c[1], c[2]].map(|v| v.clamp(0.0, 1.0))
+    };
+    let rgb: Vec<u8> = (0..tw * th).flat_map(|i| at(i % tw, i / tw).map(|v| (v * 255.0).round() as u8)).collect();
+    let p = Picture::from_rgb(tw as u32, th as u32, &rgb);
+    let k = tw.max(th).div_ceil(256).max(1);
+    let (sw, sh) = (tw / k, th / k);
+    let px = pn_vision::frames::Pixels { w: sw as u32, h: sh as u32, px: (0..sw * sh).map(|i| at(i % sw * k + k / 2, i / sw * k + k / 2)).collect() };
+    let mut q = quality::judge(0, &p.luma(), &px, Some(&p), pn_color::space("srgb"), &QualityOptions { step: 1, faces: true, aesthetics: false, prints: false })?;
+    let (taste, utility) = apple::aesthetics(&p)?;
+    q.aesthetics = Some(taste);
+    let fps = 25.0;
+    let frames = (PHOTO * fps) as i64;
+    let judged = quality::shots(std::slice::from_ref(&q), &[(0, frames - 1)], None, &[]);
+    let l = look(q, utility, &p, m.pictured())?;
+    let s = Sample { good: l.q.total(0.0), ..l.s };
+    let mut labels: Vec<(String, f32)> = s.labels.iter().filter(|x| x.1 >= 0.15).cloned().collect();
+    labels.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    let shot = Shot {
+        first: 0,
+        last: frames - 1,
+        start: 0.0,
+        end: PHOTO,
+        keeper: judged.first().map_or(0.0, |j| j.keeper),
+        sharp: s.sharp,
+        exposure: judged.first().map_or(0.0, |j| j.exposure),
+        flaws: judged.first().map(|j| j.flaws.iter().map(flaw).collect()).unwrap_or_default(),
+        utility,
+        size: shot::typical_size(&[l.size]),
+        people: s.people.max(s.faces) as u32,
+        labels,
+        // (one picture alone does not tell a horizon from another line)
+        samples: vec![s],
+        ..Default::default()
+    };
+    Ok(Facts { version: VERSION, fingerprint: m.pictured(), fps, frames, aspect: tw as f64 / th as f64, shots: vec![shot], still: true })
 }
 fn name_of(m: Move) -> String {
     serde_json::to_value(m).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
@@ -468,8 +526,15 @@ impl Shelf {
         if let Some(f) = self.known(m) {
             return Ok(f);
         }
-        ensure!(m.info.has_video() && !m.info.is_still(), "'{}' has no moving picture", m.name);
+        ensure!(m.info.has_video(), "'{}' has no picture", m.name);
         ensure!(!m.offline, "'{}' is offline; relink it with media_relink", m.name);
+        if m.info.is_still() {
+            let path = std::path::Path::new(&m.path);
+            let f = photo(&pn_media::preview(path, 1280).with_context(|| m.path.clone())?, m)?;
+            ensure!(pn_media::still(path, &m.info), "'{}' was replaced while it was looked at; ask again", m.name);
+            self.keep(m, &f)?;
+            return Ok(f);
+        }
         let o = pn_media::OpenOptions { decode: m.source(), ..Default::default() };
         let src = pn_media::open_video(std::path::Path::new(&m.path), 0, o).with_context(|| m.path.clone())?;
         let src = pn_vision::frames::of_media(src, m);

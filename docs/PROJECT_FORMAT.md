@@ -39,7 +39,7 @@ A package (`.pouncepkg`) is a zip archive whose entries are stored uncompressed;
 | Field | |
 |---|---|
 | `format` | `"pounce"` |
-| `version`, `minor` | 1, 12 |
+| `version`, `minor` | 1, 13 |
 | `uuid` | identity; a copy has another one |
 | `name`, `notes` | |
 | `next_id` | first id that is not used |
@@ -457,6 +457,12 @@ What is new is written only where it is used. A version before 12 opens such a f
 
 - **Skies of photos.** `late_blue` of a node of a photo, `true`: while the node is on, bright blue of the photo goes to white later in the rendering `pounce2`. "As in the camera" writes it. A version before 12 shows the same photo with paler bright blue.
 
+## Minor version 13
+
+What is new is written only where it is used. A version before 13 opens such a file with a note, keeps what it does not know to the letter, and does without it:
+
+- **Landscapes.** `of` of an outline can be `water`, `plants`, `buildings`, `mountains` and `ground`. A version before 13 takes such a mask for one of people.
+
 New types of effects, generators and nodes of compositions are in the tables of `schema_get`; a version that does not know one leaves it out or hands on what comes in.
 
 ## Proposals for a later minor version
@@ -480,3 +486,4 @@ Nothing of this is written yet.
 | 1.9 | no `output_lut` (of `color`) | none |
 | 1.10 | no `flow` (of a stroke), `flows` (of a window) with `mark`, `points` and `flow`, `rel` (of a timeline); nothing behind the cells of what Remove filled | none. New besides: `tone_seen`, `qual_seen` and `hue_bright` of a node of a photo, `raw.full` in `meta` of camera RAW. Tones (highlights, shadows, whites, blacks), keys and curves of hue that a photo has already do without them and look as they did |
 | 1.11 | no `late_blue` (of a node) | none. Photos keep the rendering that they have |
+| 1.12 | no landscapes in outlines | none |

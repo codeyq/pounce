@@ -308,7 +308,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         || crate::photo_moved::ALL.contains(&id)
         || id == crate::photo_follow::ID
         || id == crate::photo_tether::ID
-        || matches!(id, "photo.denoise" | "photo.enlarge" | "clip.fitFill" | "gap.mark" | "gap.fill" | "gap.fillSpeed" | "go.timeline" | "go.uses" | "play.scrub" | "viewer.bypassGrades" | "viewer.bypassEffects" | "viewer.bypassComps" | "viewer.look" | "viewer.leftEye" | "viewer.rightEye" | "viewer.sideBySide" | "viewer.topBottom" | "viewer.anaglyph" | "clip.alignEyes" | "media.pairEyes" | "clip.splitLayers" | "media.album" | "photo.export" | "photo.print" | "photo.group" | "photo.auto" | "photo.camera" | "still.markers" | "place.replaceSync" | "timeline.byName" | "timeline.byTimecode" | "timeline.handles");
+        || matches!(id, "photo.film" | "photo.denoise" | "photo.enlarge" | "clip.fitFill" | "gap.mark" | "gap.fill" | "gap.fillSpeed" | "go.timeline" | "go.uses" | "play.scrub" | "viewer.bypassGrades" | "viewer.bypassEffects" | "viewer.bypassComps" | "viewer.look" | "viewer.leftEye" | "viewer.rightEye" | "viewer.sideBySide" | "viewer.topBottom" | "viewer.anaglyph" | "clip.alignEyes" | "media.pairEyes" | "clip.splitLayers" | "media.album" | "photo.export" | "photo.print" | "photo.group" | "photo.auto" | "photo.camera" | "still.markers" | "place.replaceSync" | "timeline.byName" | "timeline.byTimecode" | "timeline.handles");
     if !mine || !super::acts(phase) {
         return false;
     }
@@ -442,6 +442,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         crate::photo_follow::ID => crate::photo_follow::run(s, ui),
         crate::photo_tether::ID => crate::photo_tether::run(s, ui),
         _ if id.starts_with("photo.merge") || crate::photo_merge::OF_ONE.iter().any(|o| o.0 == id) => crate::photo_merge::run(s, ui, id),
+        "photo.film" => crate::assemble::of_photos(s, ui),
         "still.markers" | "photo.export" => {
             let Some(q) = s.seq().map(|q| q.id) else { return true };
             let album = id == "photo.export";

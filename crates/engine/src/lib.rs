@@ -397,7 +397,7 @@ impl Engine {
                     next = from + 1
                 }
             };
-            let ((t, info), lacks) = self.collected(plan, &mut |frames, once| {
+            let ((t, info), lacks) = self.collected(plan, format, &mut |frames, once| {
                 // (in 32 bits a channel it is for a file: the whole picture is never there, where that can be)
                 if format == pn_gpu::fmt::RGBA32F && let Some(info) = render_rows(q, plan, frames, format, part, &mut give)? {
                     return Ok((None, info));
@@ -410,13 +410,13 @@ impl Engine {
         })
     }
     fn texture(&self, plan: &Plan, format: pn_gpu::Fmt) -> Result<(pn_gpu::Tex, RenderInfo, Vec<frames::FrameFault>)> {
-        let ((t, info), lacks) = self.collected(plan, &mut |frames, once| render_texture(&gpu().background, plan, frames, format, once))?;
+        let ((t, info), lacks) = self.collected(plan, format, &mut |frames, once| render_texture(&gpu().background, plan, frames, format, once))?;
         Ok((t, info, lacks))
     }
     /// What is drawn of the frames of a plan, which are read for it, and what it lacks. `draw` is told whether it is a photo for a file.
-    fn collected<T>(&self, plan: &Plan, draw: &mut dyn FnMut(&dyn pn_render::Frames, bool) -> Result<T>) -> Result<(T, Vec<frames::FrameFault>)> {
-        // a photo for a file is developed for this: neither it nor the engine that made it waits to be looked at again
-        let once = plan.seq.album && plan.opts.exact;
+    fn collected<T>(&self, plan: &Plan, format: pn_gpu::Fmt, draw: &mut dyn FnMut(&dyn pn_render::Frames, bool) -> Result<T>) -> Result<(T, Vec<frames::FrameFault>)> {
+        // a photo for a file is developed for this: neither it nor the engine that made it waits to be looked at again (one that an agent looks at does)
+        let once = plan.seq.album && plan.opts.exact && format == pn_gpu::fmt::RGBA32F;
         let new: Vec<&Need> = plan.needs.iter().filter(|n| once && !self.frames.at_hand(n)).collect();
         let set = self.frames.collect(plan);
         if once {

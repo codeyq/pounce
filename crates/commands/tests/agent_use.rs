@@ -368,7 +368,8 @@ fn errors_name_the_next_call() {
         }
     };
     let n = format!("node:{pic}/1");
-    has("param_set", json!({"target": c, "values": {"exposure": 1}}), &["exposure is a grade value", &n]);
+    // (of one clip it is read as that of its first node; of a selector it is said)
+    has("param_set", json!({"target": "video", "values": {"exposure": 1}}), &["exposure is a grade value"]);
     has("param_set", json!({"target": "track:A1", "values": {"fade_in": 1}}), &["parameter of clips", "A1"]);
     has("param_set", json!({"target": n, "values": {"opacity": 1}}), &[&c]);
     k.ok("track", json!({"op": "set", "track": "V1", "values": {"locked": true}}));

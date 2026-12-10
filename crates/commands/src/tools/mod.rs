@@ -64,7 +64,7 @@ pub(crate) use manage::{goes as manage_goes, place as manage_to};
 pub(crate) use photo::ending as photo_ending;
 pub(crate) use photo::made_of_a_photo as photo_made;
 pub(crate) use photo::out::presets as photo_presets;
-pub(crate) use photo::{PASS as IN_PARTS, later::wait as photos_begun};
+pub(crate) use photo::{PASS as IN_PARTS, later::{in_films as photos_in_films, wait as photos_begun}};
 pub(crate) use models::replaces as network_of_the_person;
 pub(crate) use render::{any_replaces as render_replaces, carried as render_carried, saved as render_saved, written as render_written};
 pub use render::{hooks_of_person, replaced as jobs_replace};

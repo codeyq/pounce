@@ -31,6 +31,12 @@ pub const STRINGS: &[Entry] = &[
     ("part.drawn", "Drawn", "手绘"),
     ("part.by_value", "By value", "按数值"),
     ("part.sky", "Sky", "天空"),
+    ("part.land", "Landscape", "风景"),
+    ("part.water", "Water", "水面"),
+    ("part.plants", "Plants", "植物"),
+    ("part.buildings", "Buildings", "建筑"),
+    ("part.mountains", "Mountains", "山"),
+    ("part.ground", "Ground", "地面"),
     ("part.subject", "Subject", "主体"),
     ("part.background", "Background", "背景"),
     ("part.object", "Object", "物体"),
@@ -77,7 +83,8 @@ pub const STRINGS: &[Entry] = &[
     ("part.soft", "Softness", "柔和度"),
     ("part.tones", "Tones", "亮度"),
 ];
-const FOUND: [&str; 6] = ["sky", "subject", "background", "object", "people", "near"];
+const FOUND: [&str; 7] = ["sky", "land", "subject", "background", "object", "people", "near"];
+const LAND: [&str; 5] = ["water", "plants", "buildings", "mountains", "ground"];
 const FACE: [&str; 8] = ["face_skin", "skin", "eyes", "brows", "lips", "teeth", "hair", "clothes"];
 
 /// Name of a kind of part.
@@ -559,7 +566,12 @@ fn menu(join: Option<&str>) -> Menu {
     let one = |m: Menu, k: &&str| m.item(k, name_of(k));
     let faces = FACE.iter().fold(Menu::new().item("people", name_of("everybody")).item("person", name_of("person")).sep(), one);
     let m = Menu::new().section(tr("part.found").text);
-    let m = FOUND.iter().fold(m, |m, k| if *k == "people" { m.sub(name_of("people"), faces.clone()) } else { one(m, k) });
+    let land = LAND.iter().fold(Menu::new(), one);
+    let m = FOUND.iter().fold(m, |m, k| match *k {
+        "people" => m.sub(name_of("people"), faces.clone()),
+        "land" => m.sub(name_of("land"), land.clone()),
+        _ => one(m, k),
+    });
     let m = ["brush", "linear", "radial"].iter().fold(m.section(tr("part.drawn").text), one);
     // (a range is the key of the node)
     if join == Some("add") { m } else { ["color", "light"].iter().fold(m.section(tr("part.by_value").text), one) }
@@ -698,7 +710,7 @@ fn who(ui: &mut Ui, s: &mut Session, c: &Clip, r: Rect) {
     s.apart = if at == 0 { vec![] } else { chosen.iter().map(|c| c.group).filter(|g| *g != 0).collect() };
     // a found part of the set goes on as one of this photo alone
     let lit = s.target_node().and_then(|(k, n)| s.node(k, n)).filter(|n| at == 1 && parts::is_mask(n)).and_then(|n| n.windows.first()).map(parts::kind);
-    if let Some(what) = lit.filter(|w| FOUND.contains(w) || FACE.contains(w)) {
+    if let Some(what) = lit.filter(|w| FOUND.contains(w) || LAND.contains(w) || FACE.contains(w)) {
         let a = args(s, c, true, None, what);
         return start(ui, s, name_of(what), a);
     }

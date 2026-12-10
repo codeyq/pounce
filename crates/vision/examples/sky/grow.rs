@@ -27,7 +27,7 @@ const BINS: usize = 64;
 /// Rows of numbers in bins, and what each of them is.
 pub struct Rows {
     x: Vec<Vec<u8>>,
-    y: Vec<f32>,
+    pub y: Vec<f32>,
     w: Vec<f32>,
     cuts: Vec<Vec<f32>>,
 }

@@ -133,7 +133,7 @@ fn shared(w: u32, h: u32, f: Fmt) -> Tex {
     gpu().background.texture_desc(&TexDesc { w, h, fmt: f, shared: true, ..Default::default() })
 }
 /// Edges of `mask` moved onto the edges of `plate` (color guided filter). `radius` in pixels of the result, which has the size of the mask.
-fn guided(cmd: &mut pn_gpu::Cmd, plate: &Plate, mask: &Tex, radius: i32, sh: &Shaders) -> Tex {
+fn guided(cmd: &mut pn_gpu::Cmd, plate: &Plate, mask: &Tex, radius: i32, gently: bool, sh: &Shaders) -> Tex {
     let q = &gpu().background;
     let (w, h) = (mask.width(), mask.height());
     let (gw, gh) = (w as usize, h as usize);
@@ -183,13 +183,34 @@ fn guided(cmd: &mut pn_gpu::Cmd, plate: &Plate, mask: &Tex, radius: i32, sh: &Sh
         e.tex(2, mask);
         e.tex(3, &out);
         e.sampler(0, Samp::Linear);
-        e.data(0, &[0.06f32, 0.94, 0.0, 0.0]);
+        e.data(0, &[0.06f32, 0.94, gently as u8 as f32, 0.0]);
         e.dispatch(gw, gh);
     });
     out
 }
+/// What becomes of the edges of a mask.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Edges {
+    Stay,
+    /// They are the picture's where the mask itself is not sure (hair). What tells people and things from what is around them is sure of the rest, and right: what
+    /// looks for other edges there finds those of clothes, shadows and the ground.
+    Gently,
+    /// They go onto the edges of the picture, of a mask that is rough.
+    Moved,
+}
 /// Finishes the mask of one frame. `near`: up to four neighbours (distance in frames, plate, raw mask).
 pub fn finish(plate: &Plate, mask: &Mask, near: &[(i64, &Plate, &Mask)], steady: f32, refine: bool) -> Result<Mask> {
+    finish_with(plate, mask, near, steady, if refine { Edges::Moved } else { Edges::Stay })
+}
+pub fn finish_with(plate: &Plate, mask: &Mask, near: &[(i64, &Plate, &Mask)], steady: f32, edges: Edges) -> Result<Mask> {
+    finished(plate, mask, 1.0, near, steady, edges)
+}
+/// The mask of a frame on which nobody looked for it: those of its neighbours (one at least, the nearest first), along the motion.
+pub(super) fn between(plate: &Plate, near: &[(i64, &Plate, &Mask)], edges: Edges) -> Result<Mask> {
+    finished(plate, near[0].2, 0.02, near, 1.0, edges)
+}
+/// `own_counts`: how much `mask` counts beside its neighbours.
+fn finished(plate: &Plate, mask: &Mask, own_counts: f32, near: &[(i64, &Plate, &Mask)], steady: f32, edges: Edges) -> Result<Mask> {
     autorelease(|| {
         let (q, sh) = (&gpu().background, shaders()?);
         let upload = |m: &Mask| q.texture_from(m.w, m.h, fmt::R8, &m.v);
@@ -205,7 +226,7 @@ pub fn finish(plate: &Plate, mask: &Mask, near: &[(i64, &Plate, &Mask)], steady:
                 sigma: 0.045,
                 strength: steady.clamp(0.0, 1.0) * 1.6,
                 pad: 0.0,
-                weight: [[0.0, 0.0, 0.0, 1.0]; 4],
+                weight: [[0.0, 0.0, 0.0, own_counts]; 4],
             };
             for (i, (d, _, _)) in near.iter().enumerate() {
                 u.weight[i][0] = (-0.25 * (*d as f32).powi(2)).exp();
@@ -228,11 +249,13 @@ pub fn finish(plate: &Plate, mask: &Mask, near: &[(i64, &Plate, &Mask)], steady:
             });
             t = out;
         }
-        if refine {
+        if edges == Edges::Gently {
+            t = guided(&mut cmd, plate, &t, (mask.w.max(mask.h) as i32 / 200).clamp(3, 16), true, sh)
+        } else if edges == Edges::Moved {
             // the window must be wide enough to see the true edge from a wrong one; the second pass starts from the corrected mask
             let r = (mask.w.max(mask.h) as i32 / 48).clamp(4, 40);
             for _ in 0..2 {
-                t = guided(&mut cmd, plate, &t, r, sh);
+                t = guided(&mut cmd, plate, &t, r, false, sh);
             }
         } else {
             let out = shared(mask.w, mask.h, fmt::R8);
@@ -320,19 +343,47 @@ mod tests {
             let m = v.iter().sum::<f32>() / v.len() as f32;
             (v.iter().map(|x| (x - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt() / m
         };
-        let mut done = vec![];
+        let (mut done, mut gently) = (vec![], vec![]);
         for t in 2..8i64 {
             let near: Vec<(i64, &Plate, &Mask)> =
                 [-2, -1, 1, 2].iter().map(|d| (*d, &plates[(t + d) as usize], &raws[(t + d) as usize])).collect();
             done.push(finish(&plates[t as usize], &raws[t as usize], &near, 1.0, true).unwrap());
+            gently.push(finish_with(&plates[t as usize], &raws[t as usize], &near, 1.0, Edges::Gently).unwrap());
         }
         let before = spread(&raws[2..8].iter().map(|m| m.area()).collect::<Vec<_>>());
         let after = spread(&done.iter().map(|m| m.area()).collect::<Vec<_>>());
         assert!(after < before * 0.15, "{before} -> {after}");
+        let after = spread(&gently.iter().map(|m| m.area()).collect::<Vec<_>>());
+        assert!(after < before * 0.35, "gently: {before} -> {after}");
         // and it did not smear along the motion
         for (k, m) in done.iter().enumerate() {
             let truth = disc(w, h, place(k as i64 + 2), 60.0, 1.5);
             assert!(m.iou(&truth) > 0.96, "frame {k}: {}", m.iou(&truth));
         }
+    }
+    /// A mask that is right stays so, however many edges there are beside its own, and what it is not sure of is the picture's.
+    #[test]
+    fn what_is_sure_stays() {
+        let (w, h, c) = (640u32, 360u32, [330.0f32, 190.0f32]);
+        let truth = disc(w, h, c, 90.0, 2.0);
+        // light and dark patches that have nothing to do with it, and a disc of nearly the same ones
+        let mut r = Rng::new(9);
+        let patch: Vec<f32> = (0..64 * 36 * 2).map(|_| r.normal() as f32 * 45.0).collect();
+        let rgb: Vec<u8> = (0..w * h)
+            .flat_map(|i| {
+                let k = truth.v[i as usize] as f32 / 255.0;
+                let at = |o: usize| patch[(i / w / 10) as usize * 64 + (i % w / 10) as usize + o];
+                let v = 120.0 + at(0) * (1.0 - k) + at(64 * 36) * k;
+                [v + 12.0 * k, v, v - 12.0 * k].map(|v| v.clamp(0.0, 255.0) as u8)
+            })
+            .collect();
+        let plate = Plate::new(&Picture::from_rgb(w, h, &rgb)).unwrap();
+        let of = |e: Edges| finish_with(&plate, &truth, &[], 0.0, e).unwrap().iou(&truth);
+        let (gently, moved) = (of(Edges::Gently), of(Edges::Moved));
+        assert!(gently > 0.985 && gently > moved, "{gently} {moved}");
+        // hardly a trace of something is none, and nearly all of it is all of it
+        let faint = Mask { w, h, v: truth.v.iter().map(|v| (*v as u32 * 243 / 255 + 6) as u8).collect() };
+        let m = finish_with(&plate, &faint, &[], 0.0, Edges::Gently).unwrap();
+        assert!(m.at([0.1, 0.1]) == 0.0 && m.at([c[0] / w as f32, c[1] / h as f32]) == 1.0);
     }
 }

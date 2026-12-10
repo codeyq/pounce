@@ -811,6 +811,7 @@ cmd.photo.camera	Takes back all you changed; the photo is as it was imported.	�
 cmd.photo.denoise	Makes a new photo without noise from camera RAW; the original stays.	用 RAW 生成一张没有噪点的新照片，原片保留。
 cmd.photo.enlarge	Makes a new photo twice as wide and high, with more detail for large prints.	生成一张宽高都是两倍的新照片，适合大幅打印。
 cmd.photo.merge	Makes one photo of several; Pounce finds out of which kind they are.	把几张合成一张，由 Pounce 判断是哪一种。
+cmd.photo.film	Makes a film of the photos you chose, or of the whole album, to the music in the project.	把选中的照片或整个相册做成影片，配上项目里的音乐。
 cmd.photo.mergeHdr	Makes one photo of different exposures, with detail in bright and dark parts.	把不同曝光合成一张，亮处暗处都有细节。
 cmd.photo.mergePanorama	Joins photos that overlap into one wide one.	把互相重叠的照片拼成一张宽幅。
 cmd.photo.mergeHdrPanorama	Joins overlapping photos, each taken at several exposures, into one wide one with all the light.	把多种曝光的重叠照片拼成一张光线完整的全景。

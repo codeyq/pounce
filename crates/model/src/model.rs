@@ -33,7 +33,7 @@ pub const FORMAT: u32 = 1;
 /// 10: a rendering that keeps the hue of saturated colours (`drt` `pounce2`), a LUT for the output of a video card, the effect style_transfer with a network of the person's.
 /// 11: how much of it a stroke of a mask makes; what hands did to places (`went`).
 /// 12: photos whose bright blue goes to white later.
-pub const FORMAT_MINOR: u32 = 12;
+pub const FORMAT_MINOR: u32 = 13;
 
 // ------------------------------------------------------------------ media
 /// ISO/IEC 23091-2 (H.273) code points; 2 = unspecified.
@@ -717,6 +717,12 @@ pub enum OutlineOf {
     Clothes,
     /// All of it: face, ears, neck, arms and hands.
     Skin,
+    /// What a landscape is made of.
+    Water,
+    Plants,
+    Buildings,
+    Mountains,
+    Ground,
 }
 /// The subject of a matte window in the frames of its clip's media.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

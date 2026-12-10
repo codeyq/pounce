@@ -842,7 +842,7 @@ impl Maker<'_> {
 }
 pub const PHOTO_TABS: [&str; 6] = ["photo.light", "photo.colour", "photo.detail", "photo.frame", "photo.repair", "photo.info"];
 /// The parts of a photo that a mask can be of, as the menu has them.
-const PARTS: [&str; 20] = ["sky", "subject", "background", "people", "person", "near", "face_skin", "skin", "eyes", "brows", "lips", "teeth", "hair", "clothes", "object", "brush", "linear", "radial", "color", "light"];
+const PARTS: [&str; 25] = ["sky", "water", "plants", "buildings", "mountains", "ground", "subject", "background", "people", "person", "near", "face_skin", "skin", "eyes", "brows", "lips", "teeth", "hair", "clothes", "object", "brush", "linear", "radial", "color", "light"];
 /// The tab of the Photo page that has the control.
 fn photo_tab(c: &Change) -> Option<&'static str> {
     let What::Value(id) = &c.what else { return None };

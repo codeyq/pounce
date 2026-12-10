@@ -31,6 +31,15 @@ pub(super) fn target(app: &App, a: &Args) -> Result<(SequenceRef, Option<(Sequen
         let s = p.seq(c.sequence).filter(|s| s.multicam).with_context(|| format!("'{}' is not a multicam clip", c.name))?.clone();
         return Ok((s, Some((seq, c))));
     }
+    // the one that is meant, where there is only one
+    if a.get("multicam").is_none() && a.get("timeline").is_none() && let Ok(seq) = app.seq(a) {
+        let at = a.time("at", app, &seq)?;
+        let mut l = seq.video.iter().flat_map(|t| &t.clips).filter(|c| c.is_nested() && p.seq(c.sequence).is_some_and(|s| s.multicam) && at.is_none_or(|t| c.start <= t && t < c.end()));
+        if let (Some(c), None) = (l.next(), l.next()) {
+            let s = p.seq(c.sequence).context("timeline")?.clone();
+            return Ok((s, Some((seq.clone(), c.clone()))));
+        }
+    }
     let key = if a.get("multicam").is_some() { "multicam" } else { "timeline" };
     let v = a.get(key).context("'clip' or 'multicam' (a multicam timeline) is required")?;
     let s = match id_of(v) {

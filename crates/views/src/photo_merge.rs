@@ -81,6 +81,9 @@ pub fn enable(s: &mut Session, ui: &mut Ui) {
     ui.cmds.enable("photo.denoise", why.map_or(Ok(()), |w| Err(tr(w).text)));
     let why = if !album { Some("day.not_album") } else if photo_grid::meant(s).is_empty() { Some("photo.none") } else { None };
     ui.cmds.enable("photo.enlarge", why.map_or(Ok(()), |w| Err(tr(w).text)));
+    let many = |q: &pn_model::Sequence| q.video.iter().flat_map(|t| &t.clips).filter(|c| c.enabled).count() > 1;
+    let why = if !album { Some("day.not_album") } else if !s.seq().is_some_and(|q| many(q)) { Some("photo.none") } else { None };
+    ui.cmds.enable("photo.film", why.map_or(Ok(()), |w| Err(tr(w).text)));
     for (id, kind) in ALL {
         let why = if !album { Some("day.not_album") } else if few && !kind.is_empty() { Some("merge.few") } else { None };
         ui.cmds.enable(id, why.map_or(Ok(()), |w| Err(tr(w).text)));

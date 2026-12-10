@@ -269,8 +269,6 @@ fn printer_points_are_twelfths_of_a_stop() {
         let e = r.err("param_set", json!({"target": n, "values": bad}));
         assert!(e.contains(says), "{bad}: {e}");
     }
-    let e = r.err("param_set", json!({"target": r.clip(0), "values": {"offset": {"points": 1}}}));
-    assert!(e.contains("grade node"), "{e}");
 }
 // ------------------------------------------------------------------ color-curves
 /// "Per-channel intensity": so much of the curve of that channel as it says, of every channel by itself.

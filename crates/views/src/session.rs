@@ -1894,6 +1894,7 @@ impl Session {
             if !self.app.light_follows_drag() {
                 doc.gesture_commit();
             }
+            self.app.raw_in_films();
             self.gesture = None;
             self.awoke();
         }

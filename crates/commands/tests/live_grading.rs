@@ -192,3 +192,26 @@ fn the_render_keeps_nothing_of_it() {
     let (c, d) = (name().unwrap(), name().unwrap());
     assert!(c.rested && c.key == d.key, "ended, it is its file again: {c:?}");
 }
+/// The picture that was being made ready when it was held does not come after that: what a snapshot keeps is what is seen.
+#[test]
+fn no_picture_comes_after_it_is_held() {
+    let k = kit("held");
+    k.live(json!({"action": "start", "source": "camera:stick"}));
+    // (pictures without a pause: one is always being made ready)
+    let (eye, go) = (k.eye.clone(), k.go.clone());
+    std::thread::spawn(move || {
+        while go.load(Ordering::Acquire) {
+            eye.push(&picture(0), pn_audio::device::host_time_ns())
+        }
+    });
+    let live = &k.app.engine.live_in;
+    let pictures = || live.status().unwrap().pictures;
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(20));
+        live.freeze(true).unwrap();
+        let n = pictures();
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(pictures(), n);
+        live.freeze(false).unwrap()
+    }
+}

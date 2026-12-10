@@ -223,7 +223,8 @@ fn playback_is_kept() {
         s.folder = kept.to_string_lossy().into_owned();
     });
     let o = x.k.ok("cache", json!({"op": "render", "from": "0f", "to": "10f", "timeout": 25}));
-    assert!(o["rendered"] == 10 && o["failed"] == 0 && o["left"] == 0, "{o}");
+    // (one may have been kept when it was shown)
+    assert!(o["rendered"].as_i64().unwrap() + o["were_there"].as_i64().unwrap() == 10 && o["failed"] == 0 && o["left"] == 0, "{o}");
     // they are what would be shown, and are there a second time
     let v = x.k.ok("cache", json!({"op": "verify", "from": "0f", "to": "10f", "samples": 10}));
     assert_eq!((v["compared"].as_i64(), v["equal"].as_i64()), (Some(10), Some(10)), "{v}");

@@ -141,7 +141,7 @@ Those that a film can meet.
 
 ### Photos
 
-- **Masks**: in crowds, and where people wear the same and cover one another, one can be taken for another. Hills in the haze and leaves before a white sky can be taken for the sky. Hair and clothes are told apart by colour: where those are alike, the mask is wrong. A beard is hair; short stubble is skin. Near and far is a guess. Parts of a face may be some pixels off.
+- **Masks**: in crowds, and where people wear the same and cover one another, one can be taken for another. Hills in the haze and leaves before a white sky can be taken for the sky. Of landscapes, a town in the haze can be taken for water, and rock, bare ground and dry grass for each other. Hair and clothes are told apart by colour: where those are alike, the mask is wrong. A beard is hair; short stubble is skin. Near and far is a guess. Parts of a face may be some pixels off.
 - **Remove** fills a place with other parts of the same photo. A large thing can leave traces: lines and edges that do not meet, above all at the border of the photo. People in the background who are partly hidden can leave smudges.
 - **Enlarge** is for photos of up to 8192 pixels a side.
 - **Exporting many RAW photos as TIFF** at once needs a lot of memory, up to about 12 GB. On a Mac with less it can become slow.

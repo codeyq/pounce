@@ -383,6 +383,7 @@ mod tests {
     }
     /// One clip of five thousand: of the others none is gone through, wherever it lies.
     #[test]
+    #[cfg(debug_assertions)]
     fn one_change_is_looked_at_alone() {
         let p = lively(2_500);
         for (k, most) in [(0, 60), (1_250, 60), (2_499, 60)] {

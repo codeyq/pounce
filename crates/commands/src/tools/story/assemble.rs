@@ -12,8 +12,8 @@ use pn_story::rough::{self, Line};
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "assemble", title: "Assemble a cut", zh: "自动成片", core: false, ro: false, destr: false, idem: false, ops: &["shots", "music", "montage", "rough_cut", "highlights", "plan", "apply", "judge"],
-            desc: "Cuts made by rule on this Mac (no model, no service), every cut with its reasons. First look with dry_run=true: it returns plan (\"plan:3\"), one line per cut and a numbered contact sheet, and changes nothing. Without dry_run the same call makes a new timeline as one undoable step; everything on it is an ordinary clip with the reasons in its note. The same seed gives the same cut; another seed gives another one. op=montage(music, secs, seed, pace, order, ids, must, shortest, longest, size, rate): shots on beats of the music, none seen twice ; rough_cut(lines or ids with speech, brief, secs, ids): takes chosen, joints covered with footage that shows what is said, lower thirds, markers ; highlights(ids, secs, words): moments of long footage that stand out ; plan(plan, cut?) every reason and alternative of a plan ; apply(plan, swap: [{cut: 4, to: 1}] puts alternative 1 in place of cut 4, name) ; judge(timeline, music?) measures any cut, also one made by hand: cuts on beats, repeats, jump cuts, steps of light and colour, direction, horizon, shake, lengths ; shots(ids) what the footage is like ; music(ids: one) beats and sections. Seconds are numbers (secs: 45), not timeline times. The footage is measured on first use (about real time) and remembered.",
-            schema: || obj(json!({"ids": strs("Media ids of the footage (default: all moving pictures that are not in the Trash). op=music: the music."), "music": st("Media id of the music, e.g. media:21."), "secs": num("Wanted length of the film in seconds."), "seed": int("Another number gives another cut (default 1)."), "pace": num("1 = as the music asks, 2 = twice as many cuts, 0.5 = half."), "order": en(&["free", "recorded"], "recorded keeps the order in which the footage was recorded."), "shortest": num("Seconds of the shortest shot."), "longest": num("Seconds of the longest shot."), "from": num("Second of the music where the film begins (default: chosen)."), "size": nums("[width, height] (default: the project's)."), "rate": st("Frame rate (default: the project's)."), "must": strs("Media that has to be in it."), "flawed": boolean("Use blurred, badly exposed and utility pictures as well."), "repeat": boolean("montage, highlights: use shots that show the same picture as another one as well."), "nat": num("Keep the sound of the footage at this volume in dB (e.g. -18); left out: only with speech."), "reframe": boolean("Keep the subject in the frame of clips of another shape (default true)."), "brief": st("rough_cut: what the film is about; text in quotes has to be in it."), "lines": objs("rough_cut: [{media, start, end, text, speaker}] in source seconds, e.g. from a transcript; left out: the transcript of the media, else stretches of speech."), "titles": boolean("rough_cut: a lower third when a speaker is seen first (default true)."), "cover": boolean("rough_cut: footage over jumps (default true)."), "words": strs("highlights: words that make a line a highlight."), "plan": st("plan:<n> of an earlier call."), "cut": int("op=plan: only this cut, counted from 1."), "swap": objs("[{cut, to}]: cut counted from 1, to = number of its alternative from 1."), "name": st("Name of the new timeline."), "images": boolean("Contact sheet of the plan (default: with dry_run)."), "limits": free("judge: other limits {light, colour, tilt, shake, shortest, longest, eye, alike, good}."), "render": boolean("judge: measure light and colour of the finished pictures (default true)."), "timeline": tl_s()})), run }.into(),
+            desc: "Cuts made by rule on this Mac (no model, no service), every cut with its reasons. First look with dry_run=true: it returns plan (\"plan:3\"), one line per cut and a numbered contact sheet, and changes nothing. Without dry_run the same call makes a new timeline as one undoable step; everything on it is an ordinary clip with the reasons in its note. The same seed gives the same cut; another seed gives another one. op=montage(music, secs, seed, pace, order, ids, photos, album, must, shortest, longest, size, rate, title, dissolve): shots on beats of the music, none seen twice; photos are developed and move slowly ; rough_cut(lines or ids with speech, brief, secs, ids): takes chosen, joints covered with footage that shows what is said, lower thirds, markers ; highlights(ids, secs, words): moments of long footage that stand out ; plan(plan, cut?) every reason and alternative of a plan ; apply(plan, swap: [{cut: 4, to: 1}] puts alternative 1 in place of cut 4, name) ; judge(timeline, music?) measures any cut, also one made by hand: cuts on beats, repeats, jump cuts, steps of light and colour, direction, horizon, shake, lengths ; shots(ids) what the footage is like ; music(ids: one) beats and sections. Seconds are numbers (secs: 45), not timeline times. The footage is measured on first use (about real time) and remembered.",
+            schema: || obj(json!({"ids": strs("Media ids of the footage and photos (default: all moving pictures that are not in the Trash). op=music: the music."), "music": st("Media id of the music, e.g. media:21 (montage: default the only one in the project; none: an even pulse)."), "secs": num("Wanted length of the film in seconds."), "seed": int("Another number gives another cut (default 1)."), "pace": num("1 = as the music asks, 2 = twice as many cuts, 0.5 = half."), "order": en(&["free", "recorded"], "recorded keeps the order in which the footage was recorded (default of photos alone)."), "shortest": num("Seconds of the shortest shot."), "longest": num("Seconds of the longest shot."), "from": num("Second of the music where the film begins (default: chosen)."), "size": nums("[width, height] (default: the project's)."), "rate": st("Frame rate (default: the project's)."), "must": strs("Media that has to be in it."), "dissolve": num("montage: seconds in which a shot goes over into the next (default 0: cuts)."), "title": st("montage: what is written over its beginning."), "photos": boolean("montage, rough_cut: the photos of the project as well (default: where nothing moves)."), "album": st("montage: the photos of this album (timeline:<id> or its name); without ids of these alone."), "flawed": boolean("Use blurred, badly exposed and utility pictures as well."), "repeat": boolean("montage, highlights: use shots that show the same picture as another one as well."), "nat": num("Keep the sound of the footage at this volume in dB (e.g. -18); left out: only with speech."), "reframe": boolean("Keep the subject in the frame of clips of another shape (default true)."), "brief": st("rough_cut: what the film is about; text in quotes has to be in it."), "lines": objs("rough_cut: [{media, start, end, text, speaker}] in source seconds, e.g. from a transcript; left out: the transcript of the media, else stretches of speech."), "titles": boolean("rough_cut: a lower third when a speaker is seen first (default true)."), "cover": boolean("rough_cut: footage over jumps (default true)."), "words": strs("highlights: words that make a line a highlight."), "plan": st("plan:<n> of an earlier call."), "cut": int("op=plan: only this cut, counted from 1."), "swap": objs("[{cut, to}]: cut counted from 1, to = number of its alternative from 1."), "name": st("Name of the new timeline."), "images": boolean("Contact sheet of the plan (default: with dry_run)."), "limits": free("judge: other limits {light, colour, tilt, shake, shortest, longest, eye, alike, good}."), "render": boolean("judge: measure light and colour of the finished pictures (default true)."), "timeline": tl_s()})), run }.into(),
     ]
 }
 // ------------------------------------------------------------------ plans that were made
@@ -78,7 +78,8 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             };
             let name = a.str("name").map_or_else(|| format!("{kind} {:.0} s, seed {}", plan.secs(), plan.seed), String::from);
             let nat = a.f64("nat").or((plan.kind != "montage").then_some(0.0));
-            make(app, c, a, plan, apply::Look { name, nat }, a.bool("reframe").unwrap_or(true), skipped)
+            let dissolve = a.f64("dissolve").unwrap_or(0.0);
+            make(app, c, a, plan, apply::Look { name, nat, dissolve }, a.bool("reframe").unwrap_or(true), skipped)
         }
     }
 }
@@ -105,33 +106,58 @@ fn propose(app: &App, c: &Ctx, a: &Args) -> Result<(Plan, Vec<String>)> {
     let seed = a.i64("seed").unwrap_or(1) as u64;
     match a.op() {
         "montage" => {
-            let m = media_arg(&p, a, "music")?.cloned();
+            let mut told = vec![];
+            let m = match a.str("music") {
+                Some("none") => None,
+                None => only_music(app, &p, &mut told),
+                _ => media_arg(&p, a, "music")?.cloned(),
+            };
             let piece = m.as_ref().map(|m| music(app, m)).transpose()?;
-            let ids = media_ids(&p, a)?;
-            ensure!(!ids.is_empty(), "there is no moving picture to cut from; import some, or name ids");
-            let (src, skipped) = footage(app, c, &ids, 0.0, 0.95)?;
+            let ids = pictures(&p, a, &mut told)?;
+            ensure!(!ids.is_empty(), "there is no picture to cut from; import some, or name ids");
+            let (src, skipped) = footage(app, c, &ids, true, 0.0, 0.95)?;
             let pace = Pace { speed: a.f64("pace").unwrap_or(1.0), shortest: a.f64("shortest").unwrap_or(0.7), longest: a.f64("longest").unwrap_or(7.0) };
             ensure!((0.05..=20.0).contains(&pace.speed), "pace: {} is outside 0.05 to 20", pace.speed);
             ensure!(pace.shortest >= 0.1 && pace.longest >= pace.shortest, "shortest {} and longest {} leave no length for a shot", pace.shortest, pace.longest);
             let all = piece.as_ref().map_or(60.0, |m| m.secs);
+            // (photos alone are shown in the order in which they were taken, all of them)
+            let photos = !src.is_empty() && src.iter().all(|s| s.facts.still);
+            let usual = if photos { (src.len() as f64 * 3.0).clamp(4.0, all.max(4.0)) } else { all.min(60.0) };
             let o = montage::Options {
                 seed,
                 rate,
                 size,
-                secs: secs_arg(a, all.min(60.0))?,
+                secs: secs_arg(a, usual)?,
                 pace,
-                order: if a.str("order") == Some("recorded") { Order::Recorded } else { Order::Free },
+                order: if a.str("order").map_or(photos, |o| o == "recorded") { Order::Recorded } else { Order::Free },
                 from: a.f64("from"),
                 must: a.ids("must", "media")?,
                 flawed: a.bool("flawed") == Some(true),
                 repeat: a.bool("repeat") == Some(true),
             };
             let mut plan = montage::plan(&src, piece.as_deref(), &o)?;
+            // (each has a place: as much quicker as it takes)
+            if photos && a.get("pace").is_none() {
+                let mut q = o.clone();
+                while plan.cuts.len() < src.len() && q.pace.speed < 4.0 {
+                    q.pace.speed *= 1.2;
+                    let more = montage::plan(&src, piece.as_deref(), &q)?;
+                    if more.cuts.len() > plan.cuts.len() {
+                        plan = more
+                    }
+                }
+            }
             if let (Some(m), Some(x)) = (&m, &piece) {
                 plan.beds.push(bed(m, x, &plan, rate));
             }
             if m.is_none() {
                 plan.notes.push("no music was given: cuts follow an even pulse of 100 a minute".into());
+            }
+            plan.notes.extend(told);
+            if let Some(text) = a.str("title").map(str::trim).filter(|t| !t.is_empty()) {
+                let f = |s: f64| (s * rate.fps()).round() as i64;
+                let start = f(0.5).min(plan.frames / 8);
+                plan.titles.push(pn_story::plan::Words { start, frames: f(3.5).min(plan.frames - start).max(1), preset: "cinematic".into(), text: text.into() })
             }
             Ok((plan, skipped))
         }
@@ -142,8 +168,13 @@ fn propose(app: &App, c: &Ctx, a: &Args) -> Result<(Plan, Vec<String>)> {
             let seen = |ids: &[Id]| ids.iter().copied().filter(|i| p.media[i].info.has_video()).collect::<Vec<_>>();
             // (a voice alone: what there is of pictures lies over it)
             let alone = seen(&ids).is_empty();
-            let pictures = if alone { seen(&all_footage(&p)) } else { seen(&ids) };
-            let (src, skipped) = footage(app, c, &pictures, 0.1, 0.95)?;
+            let mut pictures = if alone { seen(&all_footage(&p)) } else { seen(&ids) };
+            // (photos where they are wanted, or where there is nothing else)
+            if a.bool("photos").unwrap_or(alone && pictures.is_empty()) {
+                let more: Vec<Id> = all_photos(&p).into_iter().filter(|i| !pictures.contains(i)).collect();
+                pictures.extend(more)
+            }
+            let (src, skipped) = footage(app, c, &pictures, true, 0.1, 0.95)?;
             let faces = spoken.iter().copied().filter(|i| p.media.get(i).is_some_and(|m| m.info.has_video())).collect();
             let o = rough::Options { seed, rate, size, secs: if a.get("secs").is_some() { secs_arg(a, 60.0)? } else { 0.0 }, brief: a.str("brief").unwrap_or("").into(), faces, titles: a.bool("titles").unwrap_or(true), cover: a.bool("cover").unwrap_or(true) };
             let mut plan = rough::plan(&lines, &src, &o)?;
@@ -160,7 +191,7 @@ fn propose(app: &App, c: &Ctx, a: &Args) -> Result<(Plan, Vec<String>)> {
         _ => {
             let ids = media_ids(&p, a)?;
             ensure!(!ids.is_empty(), "there is no footage; name ids");
-            let (src, skipped) = footage(app, c, &ids, 0.0, 0.7)?;
+            let (src, skipped) = footage(app, c, &ids, false, 0.0, 0.7)?;
             let words = a.strings("words");
             let mut longs = vec![];
             for (i, s) in src.into_iter().enumerate() {
@@ -174,6 +205,45 @@ fn propose(app: &App, c: &Ctx, a: &Args) -> Result<(Plan, Vec<String>)> {
             Ok((moments::plan(&longs, &o)?, skipped))
         }
     }
+}
+/// The one piece of music that the project has, where none is named.
+fn only_music(app: &App, p: &Project, told: &mut Vec<String>) -> Option<Arc<MediaItem>> {
+    let quiet = p.quiet_bins();
+    let all: Vec<&Arc<MediaItem>> = p.media.values().filter(|m| m.info.has_audio() && !m.info.has_video() && !m.offline && !quiet.contains(&m.bin) && m.info.duration.secs() >= 15.0).collect();
+    match all[..] {
+        [m] if music(app, m).is_ok_and(|x| x.confidence >= 0.3) => {
+            told.push(format!("the music is {} '{}', the only one in the project (music=none: without it)", mid(m.id), m.name));
+            Some(m.clone())
+        }
+        [_, _, ..] => {
+            told.push(format!("there are {} recordings of sound in the project: music={} cuts to that one", all.len(), mid(all[0].id)));
+            None
+        }
+        _ => None,
+    }
+}
+/// What a montage is made of: what is named, the photos of an album, or all that moves in the project, and its photos where they are wanted or nothing else is there.
+fn pictures(p: &Project, a: &Args, told: &mut Vec<String>) -> Result<Vec<Id>> {
+    let mut ids = media_ids(p, a)?;
+    let named = !a.ids("ids", "media")?.is_empty();
+    if let Some(s) = super::super::photo::named(p, a)? {
+        let of: Vec<Id> = s.video.iter().flat_map(|t| &t.clips).filter(|c| c.enabled && c.kind == ClipKind::Media && p.media.get(&c.media).is_some_and(|m| m.info.is_still())).map(|c| c.media).collect();
+        if !named {
+            ids.clear()
+        }
+        ids.extend(of)
+    } else if !named {
+        let photos = all_photos(p);
+        match a.bool("photos") {
+            Some(true) => ids.extend(photos),
+            None if ids.is_empty() => ids = photos,
+            None if !photos.is_empty() => told.push(format!("the {} photos of the project are not in it: photos=true takes them along", photos.len())),
+            _ => {}
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    ids.retain(|i| seen.insert(*i));
+    Ok(ids)
 }
 /// Music from the beat where the film begins to its end, faded out over a bar unless the music itself ends there.
 fn bed(m: &MediaItem, x: &Music, plan: &Plan, rate: FrameRate) -> Bed {
@@ -276,9 +346,29 @@ fn make(app: &App, c: &Ctx, a: &Args, plan: Plan, look: apply::Look, reframe: bo
     let k = keep(app, plan, look, reframe);
     let plan = &k.plan;
     let mut made = 0;
+    let still = |p: &Project, i: Id| p.media.get(&i).is_some_and(|m| m.info.is_still());
     let (clips, info) = app.batch(a, &format!("Assemble: {}", k.look.name), || {
+        let p = app.project();
+        let photos: std::collections::BTreeSet<Id> = plan.cuts.iter().map(|x| x.media).filter(|i| still(&p, *i)).collect();
+        if !dry && !photos.is_empty() && let Err(e) = super::super::photo::later::for_film(app, c, &photos) {
+            // (the film is there, and they can be developed later)
+            crate::value::warn(format!("photos of camera RAW are as their files hold them: {e:#}"))
+        }
         let ((sid, clips), _) = app.mutate(&Args::new(json!({}))?, "Assemble", |p| apply::timeline(p, plan, &k.look))?;
         made = sid;
+        let of: Vec<(Id, Id)> = plan.cuts.iter().zip(&clips).map(|(x, c)| (*c, x.media)).filter(|x| photos.contains(&x.1)).collect();
+        if !of.is_empty() {
+            app.mutate(&Args::new(json!({}))?, "Assemble", |p| apply::moves(p, sid, &of))?;
+        }
+        if k.look.dissolve > 0.0 {
+            // (as much of it as the shortest shot has room for)
+            let least = plan.cuts.iter().map(|x| x.secs(plan.rate)).fold(f64::MAX, f64::min);
+            let d = k.look.dissolve.min(least * 0.6);
+            let r = app.call(c, "transition", json!({"op": "add", "track": "V1", "type": "cross_dissolve", "dur": d, "timeline": format!("timeline:{sid}")}));
+            if let Err(e) = r {
+                crate::value::warn(format!("shots are cut, not dissolved: {e:#}"))
+            }
+        }
         if k.reframe && !dry {
             let p = app.project();
             let want = plan.size[0] as f64 / plan.size[1].max(1) as f64;
@@ -286,7 +376,7 @@ fn make(app: &App, c: &Ctx, a: &Args, plan: Plan, look: apply::Look, reframe: bo
                 .cuts
                 .iter()
                 .zip(&clips)
-                .filter(|(x, _)| p.media.get(&x.media).and_then(|m| m.info.video.first()).is_some_and(|v| (v.width.max(1) as f64 / v.height.max(1) as f64 / want).ln().abs() > 0.05))
+                .filter(|(x, _)| !photos.contains(&x.media) && p.media.get(&x.media).and_then(|m| m.info.video.first()).is_some_and(|v| (v.width.max(1) as f64 / v.height.max(1) as f64 / want).ln().abs() > 0.05))
                 .map(|x| cid(*x.1))
                 .collect();
             if !other.is_empty() {
@@ -444,7 +534,7 @@ fn details(app: &App, a: &Args) -> Result<Out> {
 fn shots(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let p = app.project();
     let ids = media_ids(&p, a)?;
-    let (src, skipped) = footage(app, c, &ids, 0.0, 1.0)?;
+    let (src, skipped) = footage(app, c, &ids, true, 0.0, 1.0)?;
     let line = |s: &pn_story::facts::Shot, k: usize| {
         let label = s.labels.iter().take(4).map(|l| format!("{} {:.2}", l.0, l.1)).collect::<Vec<_>>().join(", ");
         let m = s.moves.iter().map(|m| format!("{} {:.1}-{:.1} s", m.kind, m.start, m.end)).collect::<Vec<_>>().join(", ");

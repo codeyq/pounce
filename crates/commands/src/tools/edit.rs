@@ -649,9 +649,10 @@ pub(super) fn spec(app: &App, v: &Value, seq: &Sequence) -> Result<SourceSpec> {
     let short = v.as_str().map(|s| match s.strip_prefix("timeline:").and_then(|i| i.parse::<Id>().ok()) {
         // the clips between its in and out, as they are
         Some(i) => {
-            let mut x = json!({"kind": "timeline", "timeline": v, "decompose": true});
             let p = app.project();
             let q = p.seq(i);
+            // (a multicam is one clip of which the angles are switched)
+            let mut x = if q.is_some_and(|q| q.multicam) { json!({"kind": "multicam", "timeline": v}) } else { json!({"kind": "timeline", "timeline": v, "decompose": true}) };
             for (k, t) in [("in", q.and_then(|q| q.mark_in)), ("out", q.and_then(|q| q.mark_out))] {
                 if let Some(t) = t {
                     x[k] = json!(t.secs())

@@ -7939,7 +7939,7 @@ There is no modifier {0}	수정자 {0}이(가) 없습니다
 There is no mosaic	모자이크가 없습니다
 There is no motion {0}	모션 {0}이(가) 없습니다
 There is no move	움직임이 없습니다
-There is no moving picture to cut from	편집할 움직이는 영상이 없습니다
+There is no picture to cut from	편집할 화면이 없습니다
 There is no name {0}	이름 {0}이(가) 없습니다
 There is no node	노드가 없습니다
 There is no node {0}	노드 {0}이(가) 없습니다
@@ -11536,6 +11536,7 @@ AI noise reduction	AI 노이즈 제거
 It takes two photos or a group	사진 두 장이나 그룹이 필요합니다
 Merge focus	초점 합성
 Merge photos	사진 병합
+Make film of photos	사진으로 영상 만들기
 Merge to HDR	HDR로 병합
 Merge to HDR panorama	HDR 파노라마로 병합
 Merge to panorama	파노라마로 병합
@@ -13666,3 +13667,16 @@ Bounce	并轨	바운스
 Checkerboard	分轨交错	트랙에 번갈아 배치
 Photographed	촬영한 사진
 Paint over it or around it · [ ] size · Esc cancels	위에 칠하거나 둘러싸기 · [ ] 크기 · Esc로 취소
+Eyes closed	눈 감음
+Eyes closed: {n}	눈 감음: {n}명
+Landscape	풍경
+Water	물
+Plants	식물
+Buildings	건물
+Mountains	산
+Ground	지면
+No water was found in it	물을 찾지 못했습니다
+No plants were found in it	식물을 찾지 못했습니다
+No buildings were found in it	건물을 찾지 못했습니다
+No mountains were found in it	산을 찾지 못했습니다
+No ground was found in it	지면을 찾지 못했습니다

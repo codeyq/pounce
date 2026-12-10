@@ -247,6 +247,13 @@ fn journals() -> Vec<PathBuf> {
         v.extend(homes.into_iter().flat_map(|h| h.1))
     }
     for p in entries(&pointers()).into_iter().filter(|p| *p != all) {
+        // (one that is being written has another name until it is whole: nobody reads it, and it is left to who writes it)
+        if !p.file_name().is_some_and(|n| n.len() == 16 && n.as_encoded_bytes().iter().all(u8::is_ascii_hexdigit)) {
+            if age(&p) > EMPTY {
+                let _ = std::fs::remove_file(&p);
+            }
+            continue;
+        }
         let Ok(d) = std::fs::read_to_string(&p).map(PathBuf::from) else { continue };
         let here = journals_in(&d);
         if here.is_empty() && crate::saves::gone(&d) {

@@ -7939,7 +7939,7 @@ There is no modifier {0}	Il n’y a pas de modificateur {0}
 There is no mosaic	Il n’y a pas de mosaïque
 There is no motion {0}	Il n’y a pas de mouvement {0}
 There is no move	Il n’y a pas de mouvement
-There is no moving picture to cut from	Il n’y a pas d’images animées à monter
+There is no picture to cut from	Il n’y a aucune image à monter
 There is no name {0}	Il n’y a pas de nom {0}
 There is no node	Il n’y a pas de nœud
 There is no node {0}	Il n’y a pas de nœud {0}
@@ -11542,6 +11542,7 @@ AI noise reduction	Réduction du bruit par IA
 It takes two photos or a group	Il faut deux photos ou un groupe
 Merge focus	Fusionner la mise au point
 Merge photos	Fusionner les photos
+Make film of photos	Créer un film avec les photos
 Merge to HDR	Fusionner en HDR
 Merge to HDR panorama	Fusionner en panorama HDR
 Merge to panorama	Fusionner en panorama
@@ -13672,3 +13673,16 @@ Bounce	并轨	Consolider
 Checkerboard	分轨交错	Répartir sur les pistes
 Photographed	Photographié
 Paint over it or around it · [ ] size · Esc cancels	Peignez dessus ou entourez-le · [ ] taille · Échap annule
+Eyes closed	Yeux fermés
+Eyes closed: {n}	Yeux fermés : {n}
+Landscape	Paysage
+Water	Eau
+Plants	Plantes
+Buildings	Bâtiments
+Mountains	Montagnes
+Ground	Sol
+No water was found in it	Aucune eau n’y a été trouvée
+No plants were found in it	Aucune plante n’y a été trouvée
+No buildings were found in it	Aucun bâtiment n’y a été trouvé
+No mountains were found in it	Aucune montagne n’y a été trouvée
+No ground was found in it	Aucun sol n’y a été trouvé

@@ -426,7 +426,8 @@ fn z5_no_argument_is_dropped() {
     let f = film();
     let (v, c) = (&f.v, &f.v[1]);
     for (tool, a, words) in [
-        ("place", json!({"source": f.media[0], "at": "10"}), &["at", "mode"][..]),
+        // (a time without a mode is read as above what is there; on a track where something is, it is not)
+        ("place", json!({"source": f.media[0], "at": "2", "track": "V1"}), &["at", "mode"][..]),
         ("place", json!({"source": f.media[0], "at": "10", "mode": "append"}), &["at", "append"]),
         ("edit", json!({"op": "delete", "clips": [c], "from": 6, "to": 7}), &["clips or a range", "from", "to", "not both"]),
         ("edit", json!({"op": "delete", "clips": [c], "tracks": ["A1"]}), &["tracks"]),

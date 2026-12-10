@@ -78,6 +78,13 @@ fn a_look_costs_the_same() {
     let n = || std::fs::read_dir(support_dir().join("Unsaved")).unwrap().count();
     let says = |d: &Path| std::fs::read_dir(support_dir().join("Unsaved")).unwrap().flatten().any(|e| std::fs::read_to_string(e.path()).is_ok_and(|s| Path::new(&s) == d));
     assert!(n() == 2 && says(&moved) && !says(&home), "one for all, and one for where it is");
+    // one that is being written is left to who writes it, however much of it is there
+    let half = support_dir().join("Unsaved").join(".0123456789abcdef.part");
+    for text in ["", "/nowhere/at/a"] {
+        std::fs::write(&half, text).unwrap();
+        assert!(found() == [moved.join("journal.pounce")] && half.exists());
+    }
+    std::fs::remove_file(&half).unwrap();
     // a library of a version before has no pointers; and they cannot be written
     std::fs::remove_dir_all(support_dir().join("Unsaved")).unwrap();
     std::fs::write(support_dir().join("Unsaved"), "").unwrap();

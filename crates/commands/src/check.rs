@@ -341,6 +341,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("assemble", "longest", 0.04, 3600.0),
     ("assemble", "from", 0.0, 86_400.0),
     ("assemble", "nat", -100.0, 24.0),
+    ("assemble", "dissolve", 0.0, 10.0),
     ("assemble", "cut", 1.0, 1e5),
     ("variant", "secs", 0.0, 36_000.0),
 ];

@@ -329,7 +329,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .cmds(&["grade.auto", "grade.suggested", "grade.match", "grade.chart", "grade.chartShown", "grade.fromPrev", "grade.fromPrev2"])
         .sub(sub("menu.ripple"), list(&RIPPLE))
         .sub(crate::photo_merge::sub().0, crate::photo_merge::menu())
-        .cmds(&["photo.group", "photo.auto", "photo.camera", "photo.denoise", "photo.enlarge", "photo.takeOver", "grade.group", "grade.ungroup", "grade.collapse", "grade.save"])
+        .cmds(&["photo.group", "photo.auto", "photo.camera", "photo.denoise", "photo.enlarge", "photo.film", "photo.takeOver", "grade.group", "grade.ungroup", "grade.collapse", "grade.save"])
         .sub(sub("menu.favourites"), list(&all("favourite.")))
         .sub(sub("menu.memories"), list(&all("memory.")))
         .sep()

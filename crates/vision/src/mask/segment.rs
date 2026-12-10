@@ -1,5 +1,5 @@
 //! From pictures to mask tracks: segmentation per frame, instances followed through the clip.
-use super::finish::{Plate, finish};
+use super::finish::{Edges, Plate, between, finish_with};
 use super::{Mask, MaskTrack, Subject};
 use crate::apple::{self, Instances, Level, PersonSegmenter};
 use crate::frames::*;
@@ -159,6 +159,21 @@ const SEEN: f64 = 0.25;
 const WITNESS: i64 = 5;
 /// Neighbours used on either side.
 pub(super) const REACH: i64 = 2;
+/// The sky is looked for in every so many frames, and goes along with the picture between them: what knows it takes as long as ten frames of film may.
+const SKY: i64 = 4;
+/// Frames that are so much unlike (on average, of 255) are of two shots.
+const CUT: f32 = 24.0;
+/// How unlike two pictures are.
+fn unlike(a: &Picture, b: &[u8]) -> f32 {
+    let v = spots(a);
+    if v.len() != b.len() { return f32::MAX }
+    v.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as f32).sum::<f32>() / v.len().max(1) as f32
+}
+/// Some of its pixels.
+fn spots(p: &Picture) -> Vec<u8> {
+    let (w, h) = (p.w as usize, p.h as usize);
+    (0..64 * 36).flat_map(|i| { let o = ((i / 64 * 2 + 1) * h / 72 * w + (i % 64 * 2 + 1) * w / 128) * 4; [p.bgra[o], p.bgra[o + 1], p.bgra[o + 2]] }).collect()
+}
 struct Entry {
     index: i64,
     plate: Plate,
@@ -180,10 +195,21 @@ pub fn segment(
     ensure!(from <= to, "no frames to segment");
     // a photo is one picture, and looked at longer
     let photo = o.size >= super::PHOTO && src.frame_count() == 1;
+    let land = o.subject.of_land();
     let mut seg = (o.subject == Subject::People && !photo).then(|| PersonSegmenter::new(Level::Accurate));
     // (the edges of small parts of a face, and of the sky between leaves, are finer than what looks for edges)
     let looked = photo && matches!(o.subject, Subject::People | Subject::EachPerson);
-    let refine = o.refine && (!o.subject.of_face() || o.subject == Subject::Hair && !photo || o.subject == Subject::Clothes) && !(photo && o.subject == Subject::Sky);
+    let refine = o.refine && (!o.subject.of_face() || o.subject == Subject::Hair && !photo || o.subject == Subject::Clothes) && !(photo && o.subject == Subject::Sky) && land.is_none();
+    let edges = match o.subject {
+        _ if !refine => Edges::Stay,
+        Subject::People | Subject::EachPerson | Subject::Objects | Subject::Sky => Edges::Gently,
+        _ => Edges::Moved,
+    };
+    let raw = matches!(view, View::Display(s) if s.tf.is_log() || s.tf == pn_color::Transfer::Linear);
+    let film_sky = o.subject == Subject::Sky && !photo;
+    let reach = if film_sky { SKY } else { REACH };
+    // (of the sky: the frame that was looked at last, and what the last one of all was like)
+    let (mut looked_at, mut like): (Option<i64>, _) = (None, vec![]);
     let mut follow = Follower::default();
     let mut window: VecDeque<Entry> = VecDeque::new();
     let mut tracks: Vec<MaskTrack> = vec![];
@@ -203,16 +229,19 @@ pub fn segment(
             // a frame on which the subject was missed takes part only through its neighbours
             let around: Vec<(i64, &Plate, Mask)> = window
                 .iter()
-                .filter(|w| w.index != e.index && (w.index - e.index).abs() <= REACH)
+                .filter(|w| w.index != e.index && (w.index - e.index).abs() <= reach)
                 .filter_map(|w| Some((w.index - e.index, &w.plate, find(w)?)))
                 .collect();
             if own.is_none() && around.len() < 2 {
                 continue;
             }
-            let near: Vec<(i64, &Plate, &Mask)> = around.iter().map(|(d, p, m)| (*d, *p, m)).collect();
+            let mut near: Vec<(i64, &Plate, &Mask)> = around.iter().map(|(d, p, m)| (*d, *p, m)).collect();
             let m = match &own {
-                Some(m) => finish(&e.plate, m, &near, o.steady, refine)?,
-                None => finish(&e.plate, near[0].2, &near[1..], 1.0, refine)?,
+                Some(m) => finish_with(&e.plate, m, &near, o.steady, edges)?,
+                None => {
+                    near.sort_by_key(|x| x.0.abs());
+                    between(&e.plate, &near, edges)?
+                }
             };
             let t = match tracks.iter_mut().find(|t| t.instance == id) {
                 Some(t) => t,
@@ -260,8 +289,18 @@ pub fn segment(
             (None, Subject::EachPerson) => {
                 apple::instance_masks(&p, Instances::Person)?.iter().map(|m| Mask::from_raw(m, p.w, p.h)).collect()
             }
-            (None, Subject::Sky) if photo => vec![super::photo::sky(&p, matches!(view, View::Display(s) if s.tf.is_log() || s.tf == pn_color::Transfer::Linear))?],
-            (None, Subject::Sky) => vec![crate::sky::mask(&p)],
+            (None, Subject::Sky) if photo => vec![super::photo::sky(&p, raw)?],
+            (None, _) if land.is_some() => vec![super::photo::land(&p, raw, land.unwrap_or(&[]))?],
+            (None, Subject::Sky) => {
+                let cut = unlike(&p, &like) > CUT;
+                like = spots(&p);
+                if cut || looked_at.is_none_or(|i| f.index - i >= SKY) || f.index == to {
+                    looked_at = Some(f.index);
+                    vec![super::photo::film_sky(&p, raw)?]
+                } else {
+                    vec![]
+                }
+            }
             (None, of) if of.of_face() => {
                 let all = if matches!(of, Subject::FaceSkin | Subject::Skin | Subject::Hair | Subject::Clothes) { super::hair::find(&p, of, photo)? } else { super::parts::find(&p, of, photo)? };
                 match o.at.filter(|_| photo) {
@@ -272,12 +311,13 @@ pub fn segment(
             (None, _) => apple::instance_masks(&p, Instances::Foreground)?.iter().map(|m| Mask::from_raw(m, p.w, p.h)).collect(),
         };
         let least = if o.subject.of_face() { 1e-6 } else if photo { 2e-5 } else { 2e-4 };
-        let masks: Vec<Mask> = masks.into_iter().filter(|m| m.area() > least).collect();
-        let ids = if matches!(o.subject, Subject::People | Subject::Sky) { vec![1; masks.len()] } else { follow.assign(&masks) };
+        // (that there is no sky is known as well)
+        let masks: Vec<Mask> = masks.into_iter().filter(|m| film_sky || m.area() > least).collect();
+        let ids = if matches!(o.subject, Subject::People | Subject::Sky) || land.is_some() { vec![1; masks.len()] } else { follow.assign(&masks) };
         if looked {
             confirmed = ids.clone()
         }
-        if !matches!(o.subject, Subject::Objects | Subject::Sky) && !looked && !o.subject.of_face() && (f.index - from) % WITNESS == 0 && ids.iter().any(|i| !confirmed.contains(i)) {
+        if !matches!(o.subject, Subject::Objects | Subject::Sky) && land.is_none() && !looked && !o.subject.of_face() && (f.index - from) % WITNESS == 0 && ids.iter().any(|i| !confirmed.contains(i)) {
             let boxes = witnesses(&p)?;
             confirmed.extend(
                 ids.iter()
@@ -288,9 +328,9 @@ pub fn segment(
             );
         }
         window.push_back(Entry { index: f.index, plate: Plate::new(&p)?, raw: ids.into_iter().zip(masks).collect() });
-        if window.len() as i64 > REACH {
+        if window.len() as i64 > reach {
             emit(&window, k, &mut tracks, dims)?;
-            if k as i64 == REACH {
+            if k as i64 == reach {
                 window.pop_front();
             } else {
                 k += 1
@@ -305,7 +345,7 @@ pub fn segment(
     let total = (to - from + 1) as usize;
     let least = (total / 20).clamp(1, 5);
     tracks.retain(|t| {
-        (matches!(o.subject, Subject::Objects | Subject::Sky) || o.subject.of_face() || confirmed.contains(&t.instance)) && t.frames.iter().filter(|f| !f.is_empty()).count() >= least
+        (matches!(o.subject, Subject::Objects | Subject::Sky) || land.is_some() || o.subject.of_face() || confirmed.contains(&t.instance)) && t.frames.iter().filter(|f| !f.is_empty()).count() >= least
     });
     let empty = Mask::empty(dims.0, dims.1);
     for t in &mut tracks {

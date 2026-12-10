@@ -96,7 +96,7 @@ pub use multicam_gaps::*;
 pub use nest::*;
 pub(crate) use refit::filled;
 pub use refit::{Followed, Left, along, clip_into, clip_reshaped, following, grade_into, resize, set_frame};
-pub use photos::{PhotoLook, PhotoLooks, group_as, painted_too, photo_as, photo_edit, photo_edit_plain, second, spread_photos};
+pub use photos::{PhotoLook, PhotoLooks, group_as, painted_too, photo_as, photo_edit, photo_edit_plain, photos_developed, raw_came, second, spread_photos};
 pub(crate) use photos::{apart as photos_apart, rejected as photos_rejected};
 pub use place::*;
 pub use points::*;

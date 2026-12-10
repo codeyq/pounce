@@ -353,8 +353,8 @@ impl Roll {
                 let relevance = hit.map_or(0.0, |h| h.score);
                 // around the best moment, inside of the shot
                 let mid = hit.map_or((x.start + x.end) / 2.0, |h| h.best);
-                let at = (mid - secs / 2.0).clamp(x.start, x.end - secs);
-                let clash = self.used.iter().filter(|u| u.0 == s.media && u.1 == k && u.2 < at + secs && at < u.3).count();
+                let at = if s.facts.still { 0.0 } else { (mid - secs / 2.0).clamp(x.start, x.end - secs) };
+                let clash = self.used.iter().filter(|u| u.0 == s.media && u.1 == k && (s.facts.still || u.2 < at + secs && at < u.3)).count();
                 if clash > 0 {
                     continue;
                 }

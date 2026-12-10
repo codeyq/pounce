@@ -228,11 +228,14 @@ fn refused(app: &App, hist: &[pn_model::HistoryItem], step: usize, pos: usize, c
             together::touched(&a, &b).show().iter().any(|s| *s == c.object || s.starts_with(&format!("{} ", c.object)))
         };
         // the last one that did it and is there: no step that was taken back, and none that took back what was
-        let did = |i: &usize| {
+        let stands = |i: &usize| {
             let h = &hist[*i];
-            !takes(h.serial) && !taken(h.serial, &serials) && touched(i) && doc.state(i - 1).zip(doc.state(*i)).is_some_and(|(a, b)| in_the_way(&a, c) != in_the_way(&b, c))
+            !takes(h.serial) && !taken(h.serial, &serials)
         };
-        (step + 1..=pos).rev().find(did).or_else(|| (step + 1..=pos).rev().find(touched))
+        let brought = |i: &usize| doc.state(i - 1).zip(doc.state(*i)).is_some_and(|(a, b)| in_the_way(&a, c) != in_the_way(&b, c));
+        let all = || (step + 1..=pos).rev();
+        // (what is of no object of its own, a marker, is known by what it brought alone)
+        all().find(|i| stands(i) && touched(i) && brought(i)).or_else(|| all().find(touched)).or_else(|| all().find(|i| stands(i) && brought(i)))
     };
     let mut lines: Vec<String> = c
         .iter()

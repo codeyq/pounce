@@ -20,13 +20,13 @@ mod hat;
 mod kept;
 mod named;
 mod parts;
-mod photo;
+pub mod photo;
 mod segment;
 pub(crate) mod skin;
 mod touched;
 mod tresses;
 pub mod who;
-pub use finish::{Plate, finish};
+pub use finish::{Edges, Plate, finish, finish_with};
 pub use kept::{Kept, keep, kept_turned};
 pub use named::{Named, asked, named};
 pub use photo::sky as sky_of_photo;
@@ -158,8 +158,26 @@ pub enum Subject {
     Hair,
     Clothes,
     Skin,
+    /// What a landscape is made of (`land`).
+    Water,
+    Plants,
+    Buildings,
+    Mountains,
+    Ground,
 }
 impl Subject {
+    /// What of a landscape it is: the kinds of `land`.
+    pub fn of_land(self) -> Option<&'static [usize]> {
+        use crate::land::*;
+        Some(match self {
+            Subject::Water => &[WATER],
+            Subject::Plants => &[PLANTS],
+            Subject::Buildings => &[BUILT],
+            Subject::Mountains => &[MOUNTAINS],
+            Subject::Ground => &[EARTH, PAVED],
+            _ => return None,
+        })
+    }
     pub fn of_face(self) -> bool {
         matches!(self, Subject::FaceSkin | Subject::Eyes | Subject::Brows | Subject::Lips | Subject::Teeth | Subject::Hair | Subject::Clothes | Subject::Skin)
     }
@@ -182,6 +200,11 @@ impl From<pn_model::OutlineOf> for Subject {
             pn_model::OutlineOf::Hair => Subject::Hair,
             pn_model::OutlineOf::Clothes => Subject::Clothes,
             pn_model::OutlineOf::Skin => Subject::Skin,
+            pn_model::OutlineOf::Water => Subject::Water,
+            pn_model::OutlineOf::Plants => Subject::Plants,
+            pn_model::OutlineOf::Buildings => Subject::Buildings,
+            pn_model::OutlineOf::Mountains => Subject::Mountains,
+            pn_model::OutlineOf::Ground => Subject::Ground,
         }
     }
 }

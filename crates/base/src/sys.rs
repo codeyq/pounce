@@ -274,13 +274,18 @@ fn composed(s: &str) -> std::borrow::Cow<'_, str> {
 /// In the normal forms of CoreFoundation, one after the other: 0 = D, 2 = C.
 fn normal<'a>(s: &'a str, forms: &[isize]) -> std::borrow::Cow<'a, str> {
     type Ref = *const libc::c_void;
+    #[repr(C)]
+    struct Range {
+        from: isize,
+        n: isize,
+    }
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
         fn CFStringCreateWithBytes(a: Ref, bytes: *const u8, n: isize, enc: u32, external: u8) -> Ref;
         fn CFStringCreateMutableCopy(a: Ref, max: isize, s: Ref) -> Ref;
         fn CFStringNormalize(s: Ref, form: isize);
         fn CFStringGetLength(s: Ref) -> isize;
-        fn CFStringGetBytes(s: Ref, r: [isize; 2], enc: u32, loss: u8, external: u8, buf: *mut u8, max: isize, used: *mut isize) -> isize;
+        fn CFStringGetBytes(s: Ref, r: Range, enc: u32, loss: u8, external: u8, buf: *mut u8, max: isize, used: *mut isize) -> isize;
         fn CFRelease(s: Ref);
     }
     const UTF8: u32 = 0x0800_0100;
@@ -300,7 +305,7 @@ fn normal<'a>(s: &'a str, forms: &[isize]) -> std::borrow::Cow<'a, str> {
         let n = CFStringGetLength(m);
         let mut buf = vec![0u8; n as usize * 3];
         let mut used = 0isize;
-        let done = CFStringGetBytes(m, [0, n], UTF8, 0, 0, buf.as_mut_ptr(), buf.len() as isize, &mut used);
+        let done = CFStringGetBytes(m, Range { from: 0, n }, UTF8, 0, 0, buf.as_mut_ptr(), buf.len() as isize, &mut used);
         CFRelease(m);
         buf.truncate(used.max(0) as usize);
         match String::from_utf8(buf) {
@@ -1066,7 +1071,7 @@ pub fn local_name() -> String {
     }
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
-        fn CFStringGetCString(s: Ref, buf: *mut libc::c_char, n: isize, enc: u32) -> u8;
+        fn CFStringGetCString(s: Ref, buf: *mut libc::c_char, n: isize, enc: u32) -> bool;
         fn CFRelease(s: Ref);
     }
     const UTF8: u32 = 0x0800_0100;

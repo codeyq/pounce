@@ -861,6 +861,7 @@ pub const CMDS: &[CmdDef] = &[
     cmd("photo.mergeHdrPanorama", "Merge to HDR panorama", "合并为 HDR 全景").icon("split_screen").acts("selected photos"),
     cmd("photo.mergeFocus", "Merge focus", "合并焦点").icon("focus_peaking").acts("selected photos"),
     cmd("photo.mergeNoise", "Merge to reduce noise", "合并降噪").icon("denoise").acts("selected photos"),
+    cmd("photo.film", "Make film of photos", "用照片成片").icon("film").acts("selected photos"),
     cmd("photo.follow", "Shoot into an album…", "联机拍摄…").icon("camera").toggle().acts("application"),
     cmd("photo.tether", "Connect camera", "连接相机").icon("camera").toggle().acts("application"),
     cmd("photo.fromLightroom", "Import from Lightroom…", "从 Lightroom 导入…").icon("import").acts("application"),

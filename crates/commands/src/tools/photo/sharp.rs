@@ -1,5 +1,5 @@
-//! Which photo of several of one thing is the sharpest, and why: looked at in the picture that its camera stored, at the eyes where a person looks into the camera. It is
-//! said; nothing is decided and nothing is changed.
+//! Which photo of several of one thing is the sharpest, and why: looked at in the picture that its camera stored, at the eyes where a person looks into the camera; and in
+//! which of them somebody has their eyes closed. It is said; nothing is decided and nothing is changed.
 use super::*;
 use pn_vision::frames::Picture;
 use pn_vision::geom::Box2;
@@ -10,8 +10,13 @@ const SIDE: u32 = 4096;
 const SMALL: usize = 1400;
 /// As much sharper than the middle one of them is seen.
 const SEEN: f64 = 0.06;
-/// Eyes that are less open than this are closed.
+/// Eyes that are less open than this are closed, when those of the same person are as open as this in a third of the other photos: somebody who looks down, laughs or
+/// wears dark glasses is as they are.
 const OPEN: f32 = 0.3;
+const WIDE: f32 = 0.6;
+/// Faces of a photo whose eyes are looked at, and the pixels that one is wide at the least.
+const FACES: usize = 16;
+const FACE: f32 = 110.0;
 
 /// Light of a picture, 0..1.
 struct Grey {
@@ -86,9 +91,73 @@ fn sharpness(g: &Grey, noise: [f64; 2], part: Option<Box2>) -> Option<f64> {
 #[derive(Clone, Debug, Default)]
 struct Seen {
     whole: Option<f64>,
-    /// At the eyes of the largest face, and how far they are open.
+    /// At the eyes of the largest face.
     eyes: Option<f64>,
-    open: Option<f32>,
+    /// Everybody whose eyes can be told: where their face is, and how far their eyes are open.
+    faces: Vec<(Box2, f32)>,
+}
+/// How far the eyes of a face are open, looked at closely.
+fn open(img: &pn_media::Image, b: &Box2) -> Option<f32> {
+    let (w, h) = (img.w as f32, img.h as f32);
+    if b.w * w < FACE {
+        return None;
+    }
+    let side = (b.w * w).max(b.h * h) * 2.0;
+    let (cx, cy) = (b.center()[0] * w, b.center()[1] * h);
+    let k = (side / 480.0).max(1.0);
+    let n = (side / k) as u32;
+    let rgb: Vec<u8> = (0..n * n)
+        .flat_map(|i| {
+            let at = |v: f32, most: f32| v.clamp(0.0, most - 1.0) as usize;
+            let (x, y) = (at(cx - side / 2.0 + ((i % n) as f32 + 0.5) * k, w), at(cy - side / 2.0 + ((i / n) as f32 + 0.5) * k, h));
+            // (as much as a pixel of it is wide)
+            let m = k.round().max(1.0) as usize;
+            let mut s = [0f32; 3];
+            for j in 0..m * m {
+                let p = img.px[(y + j / m).min(img.h as usize - 1) * img.w as usize + (x + j % m).min(img.w as usize - 1)];
+                (0..3).for_each(|c| s[c] += p[c].clamp(0.0, 1.0))
+            }
+            s.map(|v| (v / (m * m) as f32 * 255.0).round() as u8)
+        })
+        .collect();
+    let pic = Picture::from_rgb(n, n, &rgb);
+    let off = |f: &apple::Face| (f.bounds.center()[0] - 0.5).hypot(f.bounds.center()[1] - 0.5);
+    let found = apple::faces(&pic, true, false).ok()?;
+    let f = found.iter().min_by(|a, b| off(a).total_cmp(&off(b))).filter(|f| off(f) < 0.2)?;
+    // (of a head that is turned away, or lies, nothing can be told)
+    if f.yaw.abs() > 0.5 || f.roll.abs() > 0.6 {
+        return None;
+    }
+    faces::eye_openness(&pic, f)
+}
+/// Two faces that may be one: the one as large as the other, and how far apart they are, in widths, when the camera went by `by` meanwhile.
+fn apart(a: &Box2, b: &Box2, by: [f32; 2]) -> Option<f32> {
+    let (p, q) = (a.center(), b.center());
+    (0.6..1.7).contains(&(b.h / a.h)).then(|| ((q[0] - p[0] - by[0]) / a.w).hypot((q[1] - p[1] - by[1]) / a.h))
+}
+/// How far everything went from one photo to another: so that the most faces meet one.
+fn went(a: &Seen, b: &Seen) -> [f32; 2] {
+    let by = |p: &Box2, q: &Box2| [q.center()[0] - p.center()[0], q.center()[1] - p.center()[1]];
+    let meet = |d: &[f32; 2]| a.faces.iter().filter(|f| b.faces.iter().any(|g| apart(&f.0, &g.0, *d).is_some_and(|x| x < 0.4))).count();
+    let mut all = vec![[0.0; 2]];
+    all.extend(a.faces.iter().flat_map(|f| b.faces.iter().map(move |g| by(&f.0, &g.0))));
+    // (of several the one that is the least of a way)
+    all.sort_by(|x, y| x[0].hypot(x[1]).total_cmp(&y[0].hypot(y[1])));
+    all.into_iter().rev().max_by_key(meet).unwrap_or_default()
+}
+/// Of each photo how many have their eyes closed, and how many people there are.
+fn closed(v: &[Seen]) -> Vec<(usize, usize)> {
+    let there = |i: usize, j: usize, f: &(Box2, f32)| {
+        let by = went(&v[i], &v[j]);
+        let near = v[j].faces.iter().filter_map(|g| Some((apart(&f.0, &g.0, by)?, g.1))).min_by(|a, b| a.0.total_cmp(&b.0));
+        near.filter(|x| x.0 < 0.7).map(|x| x.1)
+    };
+    let shut = |i: usize, f: &(Box2, f32)| {
+        let others: Vec<f32> = (0..v.len()).filter(|j| *j != i).filter_map(|j| there(i, j, f)).collect();
+        let wide = others.iter().filter(|o| **o >= WIDE).count();
+        wide > 0 && wide * 3 >= others.len()
+    };
+    (0..v.len()).map(|i| (v[i].faces.iter().filter(|f| f.1 < OPEN && shut(i, f)).count(), v[i].faces.len())).collect()
 }
 fn look(m: &MediaItem) -> Result<Seen> {
     let img = pn_media::preview(std::path::Path::new(&m.path), SIDE)?;
@@ -111,20 +180,24 @@ fn look(m: &MediaItem) -> Result<Seen> {
         None => f.bounds,
     });
     let grain = noise(&g);
-    Ok(Seen { whole: sharpness(&g, grain, None), eyes: eyes.and_then(|b| sharpness(&g, grain, Some(b))), open: face.and_then(|f| faces::eye_openness(&pic, f)) })
+    let mut all: Vec<&apple::Face> = found.iter().collect();
+    all.sort_by(|a, b| b.bounds.area().total_cmp(&a.bounds.area()));
+    let faces = all.iter().take(FACES).filter_map(|f| Some((f.bounds, open(&img, &f.bounds)?))).collect();
+    Ok(Seen { whole: sharpness(&g, grain, None), eyes: eyes.and_then(|b| sharpness(&g, grain, Some(b))), faces })
 }
 /// Which of them, how much sharper than the one in the middle, and whether the eyes were what was looked at. None: none is sharper than the others.
 fn best(v: &[Seen]) -> Option<(usize, f64, bool)> {
     // what is compared is the same in all of them
     let eyes = v.len() > 1 && v.iter().all(|s| s.eyes.is_some());
     let of = |s: &Seen| if eyes { s.eyes } else { s.whole };
-    // closed eyes are no choice where others are open
-    let open = |s: &Seen| s.open.is_none_or(|o| o >= OPEN);
-    let some = eyes && v.iter().any(open);
-    let mut all: Vec<f64> = v.iter().filter(|s| !some || open(s)).filter_map(of).collect();
+    // closed eyes are no choice where others are open: one of those in which the fewest are closed
+    let closed = closed(v);
+    let least = closed.iter().map(|c| c.0).min().unwrap_or(0);
+    let of_those = || v.iter().enumerate().filter(|(i, _)| closed[*i].0 == least);
+    let mut all: Vec<f64> = of_those().filter_map(|(_, s)| of(s)).collect();
     all.sort_by(f64::total_cmp);
     let middle = *all.get((all.len().max(1) - 1) / 2)?;
-    let (i, s) = v.iter().enumerate().filter(|(_, s)| !some || open(s)).filter_map(|(i, s)| Some((i, of(s)?))).max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))?;
+    let (i, s) = of_those().filter_map(|(i, s)| Some((i, of(s)?))).max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))?;
     let by = s / middle.max(1e-9) - 1.0;
     (all.len() > 1 && by > SEEN).then_some((i, by, eyes))
 }
@@ -161,15 +234,16 @@ pub(super) fn sharpest(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let of = &seen[at..at + u.len()];
             at += u.len();
             let v: Vec<Seen> = of.iter().map(|s| s.clone().unwrap_or_default()).collect();
-            let rows: Vec<Value> = u.iter().zip(of).map(|(x, s)| match s {
+            let shut = closed(&v);
+            let rows: Vec<Value> = u.iter().zip(of).zip(shut).map(|((x, s), (shut, people))| match s {
                 Err(why) => json!({"clip": cid(x.1.id), "why_not": why}),
                 Ok(s) => {
                     let mut o = json!({"clip": cid(x.1.id), "sharpness": s.whole.map(|v| round(v, 3))});
                     if let Some(e) = s.eyes {
                         o["at_the_eyes"] = json!(round(e, 3))
                     }
-                    if s.open.is_some_and(|e| e < OPEN) {
-                        o["eyes_closed"] = json!(true)
+                    if shut > 0 {
+                        (o["eyes_closed"], o["closed"], o["people"]) = (json!(true), json!(shut), json!(people))
                     }
                     o
                 }
@@ -224,8 +298,17 @@ mod tests {
         assert_eq!(best(&[of(1.0), of(1.03), of(1.02)]).map(|b| b.0), None, "as sharp as one another");
         assert_eq!(best(&[of(1.0), Seen::default()]).map(|b| b.0), None, "there is nothing to compare it with");
         // a person: the eyes count, and whether they are open
-        let eye = |e: f64, open: f32| Seen { whole: Some(2.0 - e), eyes: Some(e), open: Some(open) };
+        let eye = |e: f64, open: f32| Seen { whole: Some(2.0 - e), eyes: Some(e), faces: vec![(Box2::new(0.4, 0.3, 0.1, 0.15), open)] };
         assert_eq!(best(&[eye(0.6, 0.9), eye(0.9, 0.8), eye(0.7, 0.9)]).map(|b| (b.0, b.2)), Some((1, true)));
         assert_eq!(best(&[eye(0.6, 0.9), eye(0.9, 0.1), eye(0.8, 0.9)]).map(|b| b.0), Some(2));
+        assert_eq!(best(&[eye(0.6, 0.1), eye(0.9, 0.1), eye(0.7, 0.2)]).map(|b| b.0), Some(1), "who never has them open is as they are");
+    }
+    /// Somebody's eyes are closed where they are open in another photo, also when the camera moved; nobody is taken for who sits beside them.
+    #[test]
+    fn who_has_closed_eyes_is_told() {
+        let row = |by: f32, open: &[f32]| Seen { faces: open.iter().enumerate().map(|(i, o)| (Box2::new(0.1 + by + i as f32 * 0.15, 0.3, 0.1, 0.15), *o)).collect(), ..Default::default() };
+        let v = [row(0.0, &[0.9, 0.1, 0.8, 0.1]), row(0.06, &[0.9, 0.9, 0.1, 0.1]), row(-0.08, &[0.8, 0.8, 0.9, 0.2]), row(0.02, &[0.7, 0.9])];
+        assert_eq!(closed(&v), [(1, 4), (1, 4), (0, 4), (0, 2)]);
+        assert_eq!(closed(&[row(0.0, &[0.1, 0.9])]), [(0, 2)], "one alone says nothing");
     }
 }

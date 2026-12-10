@@ -31,6 +31,25 @@ fn open(app: &App) -> Vec<Arc<Open>> {
     }
     lock(&OPEN).iter().filter(|o| o.app == app.session).cloned().collect()
 }
+/// Nobody waits for what nobody does any more.
+struct Over(Arc<Open>);
+impl Over {
+    /// These are being made.
+    fn of(app: &App, photos: HashMap<Id, Id>) -> Over {
+        let o = Arc::new(Open { app: app.session, left: Mutex::new(Left { photos, wanted: HashSet::new() }), came: Condvar::new() });
+        lock(&OPEN).push(o.clone());
+        COUNT.fetch_add(1, AcqRel);
+        Over(o)
+    }
+}
+impl Drop for Over {
+    fn drop(&mut self) {
+        lock(&OPEN).retain(|o| !Arc::ptr_eq(o, &self.0));
+        COUNT.fetch_sub(1, AcqRel);
+        lock(&self.0.left).photos.clear();
+        self.0.came.notify_all()
+    }
+}
 /// These photos of an album begin as their camera showed them, behind what is going on. False: there is nobody who could do it.
 pub(super) fn begin(app: &App, actor: &str, album: Id, photos: HashMap<Id, Id>) -> bool {
     let Some(me) = app.me.get().and_then(std::sync::Weak::upgrade) else { return false };
@@ -38,20 +57,7 @@ pub(super) fn begin(app: &App, actor: &str, album: Id, photos: HashMap<Id, Id>) 
     let mut ids: Vec<Id> = photos.keys().copied().collect();
     ids.sort_unstable();
     let ids: Vec<String> = ids.into_iter().map(cid).collect();
-    let o = Arc::new(Open { app: app.session, left: Mutex::new(Left { photos, wanted: HashSet::new() }), came: Condvar::new() });
-    lock(&OPEN).push(o.clone());
-    COUNT.fetch_add(1, AcqRel);
-    /// Nobody waits for what nobody does any more.
-    struct Over(Arc<Open>);
-    impl Drop for Over {
-        fn drop(&mut self) {
-            lock(&OPEN).retain(|o| !Arc::ptr_eq(o, &self.0));
-            COUNT.fetch_sub(1, AcqRel);
-            lock(&self.0.left).photos.clear();
-            self.0.came.notify_all()
-        }
-    }
-    let over = Over(o);
+    let over = Over::of(app, photos);
     sys::spawn("pounce.photo.begin", sys::Qos::UserInitiated, move || {
         let _over = over;
         INSIDE.set(true);
@@ -61,6 +67,58 @@ pub(super) fn begin(app: &App, actor: &str, album: Id, photos: HashMap<Id, Id>) 
         }
     });
     true
+}
+/// Camera RAW that goes into a film and was never in an album begins there as it does in one: as its camera showed it. Inside of a batch, where nothing is done behind it.
+pub(in crate::tools) fn for_film(app: &App, c: &Ctx, photos: &std::collections::BTreeSet<Id>) -> Result<()> {
+    let p = app.project();
+    let in_album: HashSet<Id> = albums(&p).flat_map(|s| s.video.iter().flat_map(|t| &t.clips)).map(|c| c.media).collect();
+    let raw = |i: &&Id| !in_album.contains(i) && p.media.get(i).is_some_and(|m| m.is_raw_photo() && !m.offline && m.photo.is_none());
+    let ids: Vec<String> = photos.iter().filter(raw).map(|i| mid(*i)).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    // (what leaves its last album is kept as it was developed, and comes so into a film)
+    let o = app.call(c, "photo", json!({"op": "album", "name": "Photos", "ids": ids, "apart": true}))?.json;
+    app.call(c, "timeline", json!({"op": "delete", "timeline": o["album"]}))?;
+    Ok(())
+}
+/// Camera RAW that came into a film (`came`: film, clip, media) begins as its camera showed it, behind what is going on; in the step that brought it, if nothing else was done
+/// meanwhile.
+pub(crate) fn in_films(app: &App, came: &[(Id, Id, Id)]) {
+    let Some(me) = app.me.get().and_then(std::sync::Weak::upgrade) else { return };
+    let p = app.engine.doc.snapshot();
+    let bare = |x: &&(Id, Id, Id)| p.seq(x.0).and_then(|q| q.clip(x.1)).is_some_and(|c| c.media == x.2 && c.grade.is_none()) && p.media.get(&x.2).is_some_and(|m| !m.offline && m.photo.is_none());
+    let photos: HashMap<Id, Id> = came.iter().filter(bare).map(|x| (x.1, x.2)).collect();
+    if photos.is_empty() {
+        return;
+    }
+    let (here, actor, step) = (app.here(), pn_model::actor(), app.engine.doc.history().last().map(|h| h.serial));
+    let (clips, media): (Vec<Id>, std::collections::BTreeSet<Id>) = (photos.keys().copied().collect(), photos.values().copied().collect());
+    let over = Over::of(app, photos);
+    sys::spawn("pounce.photo.film", sys::Qos::UserInitiated, move || {
+        let _over = over;
+        INSIDE.set(true);
+        let c = Ctx { actor: &actor, ..Ctx::none() };
+        let done = me.for_project(&here, || -> Result<()> {
+            let base = me.engine.doc.snapshot();
+            let (_, draft) = me.on_draft(&base, || for_film(&me, &c, &media))?;
+            let edits: Vec<(Id, ClipRef)> = media.iter().filter_map(|m| Some((*m, draft.media.get(m)?.photo.clone()?))).collect();
+            if edits.is_empty() {
+                return Ok(());
+            }
+            let a = Args::new(json!({}))?;
+            pn_model::acting_as(&actor, || me.drafts.behind(|| me.mutate_key(&a, "As the camera showed it", &format!("{PASS}film"), |p| ed::photos_developed(p, &edits))))?;
+            if let Some(s) = step {
+                me.engine.doc.fold_into(s);
+            }
+            me.engine.playback.invalidate();
+            self::came(&me, &clips);
+            Ok(())
+        });
+        if let Err(e) = done {
+            logw!("photo", "{e:#}")
+        }
+    });
 }
 /// It is done behind a command.
 pub(super) fn inside() -> bool {
