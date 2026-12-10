@@ -1358,10 +1358,15 @@ impl Plan {
             Content::Comp(c) => c.space.clip,
             _ => l.src_space.tf.sensor_clip().filter(|_| l.media.is_some()).map(|c| c * gain),
         };
-        match self.above(l) {
+        let p = match self.above(l) {
             Some(a) => self.rendering().params(from, ColorSpace { tf: Transfer::Gamma24, ..self.out }).clip(clip).above(self.out, self.project.color.paper_white as f64, a as f64),
             None => self.rendering().params(from, self.out).clip(clip),
-        }
+        };
+        p.late_blue(self.late_blue(l))
+    }
+    /// A node that is on was made for a rendering in which blue goes to white later (`Node::late_blue`).
+    pub(crate) fn late_blue(&self, l: &Layer) -> bool {
+        l.pipeline.late_blue && !self.opts.bypass_grades && !self.opts.raw
     }
     /// A photograph on an HDR display: how much of its light above white that gets (`ColorPipeline::hdr`).
     pub(crate) fn above(&self, l: &Layer) -> Option<f32> {

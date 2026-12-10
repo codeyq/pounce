@@ -18,6 +18,15 @@ impl Drawable {
     pub fn tex(&self) -> &Tex {
         &self.tex
     }
+    /// `f` is told when it came to the screen (host time, s; 0: it never did), on a thread of the system. Before it is presented.
+    pub fn on_presented(&self, f: impl Fn(f64) + Send + 'static) {
+        let block = block2::RcBlock::new(move |d: std::ptr::NonNull<ProtocolObject<dyn objc2_metal::MTLDrawable>>| {
+            // SAFETY: the drawable that is told of lives while this is called.
+            f(unsafe { d.as_ref() }.presentedTime())
+        });
+        // SAFETY: a block of the type that is asked for; the drawable keeps a copy of it.
+        unsafe { self.d.addPresentedHandler(block2::RcBlock::as_ptr(&block)) }
+    }
 }
 impl Default for Surface {
     fn default() -> Self {

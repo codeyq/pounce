@@ -296,7 +296,7 @@ const PLACES: &[(&str, usize, &str)] = &[
     ("tools/edit.rs", 1, r#"timeline {"op":"create"}; timeline {"op":"from_media"}; timeline {"op":"activate"}"#),
     ("tools/everyday/build.rs", 1, r#"timeline_build {"op":"media"}; timeline_build {"op":"handles"}"#),
     ("tools/everyday/matching.rs", 1, r#"match_frame {"op":"timeline","show":true}; match_frame {"op":"source","show":true}"#),
-    ("tools/everyday/playback.rs", 6, r#"playback {"op":"range"}; playback {"op":"around"}; playback {"op":"again"}; playback {"op":"loop"}; playback {"op":"stop"}"#),
+    ("tools/everyday/playback.rs", 8, r#"playback {"op":"range"}; playback {"op":"around"}; playback {"op":"again"}; playback {"op":"loop"}; playback {"op":"stop"}; playback {"op":"check"}"#),
     ("tools/markers.rs", 1, r#"marker {"op":"next"}; marker {"op":"prev"}"#),
     ("tools/meta.rs", 6, r#"ui_control {"op":"play"}; ui_control {"op":"pause"}; ui_control {"op":"seek"}; ui_control {"op":"step"}; ui_control {"op":"command"}; ui_control {"op":"act"}; ui_control {"op":"gesture"}; command_run {"id":"play.stop"}"#),
     ("tools/project.rs", 2, r#"project {"op":"new"}; project {"op":"open"}; project {"op":"close"}; project {"op":"recover"}; project {"op":"revert"}; project {"op":"restore"}"#),

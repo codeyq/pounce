@@ -459,12 +459,13 @@ fn every_lesson_finds_its_places() {
     list.push(case("photo", json!({"op": "mask", "ids": ids, "part": "linear"}), make(mask(Gradient))));
     list.push(case("photo", json!({"op": "mask", "ids": ids, "part": "radial"}), make(mask(Circle))));
     list.push(case("photo", json!({"op": "mask", "ids": ids, "part": "brush", "points": [[0.3, 0.3], [0.5, 0.5]]}), make(mask(Matte))));
+    list.push(case("photo", json!({"op": "mask", "ids": ids, "part": "object", "points": [[0.3, 0.3], [0.5, 0.5]]}), make(mask(Matte))));
     for (part, k) in [("radial", Circle), ("linear", Gradient), ("person", Matte), ("color", Matte)] {
         list.push(case("photo", json!({"op": "mask", "ids": ids, "part": part, "points": [[0.3, 0.3], [0.5, 0.5]], "values": {"exposure": 0.5}}), make(mask(k))))
     }
-    for (join, part) in ["add", "subtract", "intersect"].iter().flat_map(|j| [(*j, "sky"), (*j, "brush")]) {
+    for (join, part) in ["add", "subtract", "intersect"].iter().flat_map(|j| [(*j, "sky"), (*j, "brush"), (*j, "object")]) {
         let mut a = json!({"op": "mask", "ids": ids, "mask": format!("node:{c}/8001"), "part": part, "join": join});
-        if part == "brush" {
+        if part != "sky" {
             a["points"] = json!([[0.3, 0.3], [0.5, 0.5]])
         }
         list.push(Case { first: Some(Box::new(mask(Matte))), ..case("photo", a, make(move |p| node_mut(p, c, 8001).windows.push(pn_model::Window { outline: Some(Outline::default()), ..window(8003, Matte) }))) })

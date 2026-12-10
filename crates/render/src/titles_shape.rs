@@ -791,7 +791,10 @@ fn items(text: &str, cl: &[Cl], rubies: &[RubyShape], spec: &Spec, lang: &str) -
                     brk = f32::INFINITY
                 }
             }
-            Item { w: c.pre + c.adv + c.gap, gap: c.gap, space: c.space, brk }
+            // (and what closes behind it)
+            let ends = |c: char| matches!(c, '，' | '。' | '；' | '：' | '？' | '！' | '、' | '…');
+            let clause = ends(c.ch) || matches!(c.ch, '”' | '’' | '」' | '』' | '）') && i > 0 && ends(cl[i - 1].ch);
+            Item { w: c.pre + c.adv + c.gap, gap: c.gap, space: c.space, brk, clause }
         })
         .collect()
 }

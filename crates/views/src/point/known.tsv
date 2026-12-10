@@ -131,6 +131,7 @@ cmd.play.inOut	Plays only what is between the in and the out mark.	只播放入�
 cmd.play.loop	Begins again when it reaches the end, instead of stopping.	播到结尾不停下，自动从头再来。
 cmd.play.loopEdit	Plays around the edit point again and again, while you trim it.	反复播放剪辑点前后，可以边听边修剪。
 cmd.play.scrub	Lets you hear the sound while the playhead is dragged.	拖动播放头时能听到声音。
+cmd.play.check	Plays a minute of the timeline and says how many frames were not shown, and whether picture and sound go together.	播放一分钟时间线，告诉你有没有掉帧、画面和声音是否对得上。
 cmd.play.resolution	Shows the picture coarser while it plays, so that it runs smoothly; renders are always full size.	播放时降低清晰度让它更流畅，渲染始终是全尺寸。
 cmd.play.follow	Chooses how the timeline scrolls while it plays: page by page, steadily, or not at all.	选择播放时时间线怎样跟随：按页、连续或不动。
 cmd.go.back	Takes the playhead back to where it was before.	播放头回到之前的位置。

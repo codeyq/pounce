@@ -109,6 +109,29 @@ fn a_lut_is_its_grade_on_random_colours() {
             let mean = all.iter().sum::<f64>() / all.len() as f64;
             let what = format!("{drt} {space} {size} {shaper}: mean {:.3}, 19 of 20 {:.3}, 99 of 100 {:.3}, worst {:.3} at {:?}", mean, of(0.95), of(0.99), worst.0, worst.1);
             println!("{what}");
+            if worst.0 > 5.0 {
+                // which of the two is wrong
+                let again = r.picture(1.0);
+                let off = |a: &Image, b: &Image| a.px.iter().zip(&b.px).map(|(a, b)| (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0f32, f32::max)).fold(0.0f32, f32::max);
+                let by = |p: &Image| {
+                    let mut m = 0.0f32;
+                    for y in (1..H).step_by(2) {
+                        for x in (1..W).step_by(2) {
+                            let code = random(11)(x / 2, y / 2).map(|v| 0.05 + 0.75 * v);
+                            let l = l.sample(code);
+                            m = (0..3).map(|k| (l[k] - p.px[(y * W + x) as usize][k]).abs()).fold(m, f32::max)
+                        }
+                    }
+                    m
+                };
+                println!("again: the picture differs from before by {}, the LUT from the new picture by {}; first pixels {:?} now {:?}, LUT {:?}", off(&shown, &again), by(&again), &shown.px[..3], &again.px[..3], l.sample(random(11)(0, 0).map(|v| 0.05 + 0.75 * v)));
+                let d = std::env::temp_dir().join("b-color-wrong");
+                let _ = std::fs::create_dir_all(&d);
+                for (n, i) in [("shown", &shown), ("again", &again)] {
+                    let _ = pn_media::save_image(&d.join(format!("{n}.png")), i, ImageFormat::Png16, 1.0);
+                }
+                let _ = std::fs::copy(&f, d.join("lut.cube"));
+            }
             assert!(match (size, shaper) { (65, _) | (33, true) => worst.0 <= 1.0, (33, _) => of(0.99) <= 1.0 && worst.0 <= 1.1, _ => of(share) <= 1.0 && worst.0 <= most }, "{what}");
         }
     }

@@ -236,8 +236,8 @@ pub fn dng_to(l: &Light, d: &Dng, write: &mut dyn FnMut(&[u8]) -> Result<()>) ->
     let strips: Vec<std::ops::Range<usize>> = (0..l.h).step_by(ROWS).map(|y| y..(y + ROWS).min(l.h)).collect();
     let bytes = |r: &std::ops::Range<usize>| r.len() * l.w * 6;
     let said = |k: &str| d.says.get(k).map(String::as_str).unwrap_or("").trim();
-    let number = |k: &str| said(k).trim_start_matches("f/").trim_end_matches("mm").trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0);
-    let seconds = match said("shutter").split_once('/') {
+    let number = |k: &str| said(k).trim_start_matches("f/").trim_end_matches("mm").trim_end_matches('s').trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0);
+    let seconds = match said("shutter").trim_end_matches('s').trim().split_once('/') {
         Some((a, b)) => a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).filter(|x| x.1 > 0.0).map(|x| x.0 / x.1),
         None => number("shutter"),
     };

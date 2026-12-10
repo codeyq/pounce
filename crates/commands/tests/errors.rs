@@ -123,9 +123,9 @@ fn a_misspelt_name_is_answered_with_the_nearest() {
             let args = call(&ops, json!({wrong.clone(): 1}));
             match run(&a, tool, args.clone()) {
                 Ok(_) => bad.push(format!("{tool} {args} is taken")),
-                // the nearest one is named first, and all that there are
+                // the nearest one is named first, and all that there are, or that the operation takes
                 Err(e) => {
-                    if !e.contains(&wrong) || !e.contains("Did you mean") || !props.keys().all(|p| e.contains(p.as_str())) {
+                    if !e.contains(&wrong) || !e.contains("Did you mean") || !(e.contains(" takes ") && e.contains("op=") || props.keys().all(|p| e.contains(p.as_str()))) {
                         bad.push(format!("{tool}: {e}"))
                     } else if !e.split("Did you mean ").nth(1).unwrap().starts_with(k.as_str()) && !props.keys().any(|p| p != k && e.split("Did you mean ").nth(1).unwrap().starts_with(p.as_str()) && p.starts_with(&k[..2])) {
                         bad.push(format!("{tool}.{wrong}: {}", &e[..e.len().min(200)]))
@@ -202,4 +202,17 @@ fn a_batch_says_which_step_it_was() {
     assert!(e.contains("nme") && e.contains("name") && e.contains('1') && e.contains("marker"), "{e}");
     assert!(a.project() == p);
     unchanged(&a, rev, "a failed batch");
+}
+/// A word that is like none of them is answered with what the operation takes, not with a guess; and the usual words of others are read.
+#[test]
+fn nothing_is_guessed() {
+    let a = app();
+    for (tool, args, takes) in [("variant", json!({"op": "create", "wide": 1}), "shape"), ("audio_process", json!({"op": "normalize", "target": "master", "zz": -14}), "level"), ("subtitle", json!({"op": "add_many", "things": []}), "items")] {
+        let e = run(&a, tool, args.clone()).expect_err(tool);
+        assert!(!e.contains("Did you mean") && e.contains(takes) && e.contains("op=") && e.len() < 300, "{tool} {args}: {e}")
+    }
+    for (tool, args) in [("subtitle", json!({"op": "add_many", "lines": [{"text": "A", "start": 0, "end": 1}], "dry_run": true})), ("variant", json!({"op": "create", "aspect": "1:1", "dry_run": true}))] {
+        let e = run(&a, tool, args.clone()).err().unwrap_or_default();
+        assert!(!e.contains("unknown argument"), "{tool} {args}: {e}")
+    }
 }

@@ -361,7 +361,7 @@ fn what_is_read_of_the_pool_is_the_whole_pool() {
         m.color_space_override = text("color_space");
         m.range_override = match text("range").as_str() { "video" => Some(false), "full" => Some(true), _ => None };
         m.exposure = float("exposure");
-        m.pipeline = ColorPipeline { mode: serde_json::from_value(v("mode")).unwrap(), lut: text("lut"), lut_input: text("lut_input"), lut_output: text("lut_output"), lut_mix: float("lut_mix"), look: text("look"), look_mix: float("look_mix"), hdr: None };
+        m.pipeline = ColorPipeline { mode: serde_json::from_value(v("mode")).unwrap(), lut: text("lut"), lut_input: text("lut_input"), lut_output: text("lut_output"), lut_mix: float("lut_mix"), look: text("look"), look_mix: float("look_mix"), hdr: None, late_blue: false };
         let modes = ["stereo", "left", "right", "mono"];
         m.channel_mode = modes.iter().position(|x| *x == text("channel_mode")).unwrap_or_else(|| panic!("{}", text("channel_mode"))) as u8;
         m.channel_order = text("channel_order").split(' ').filter(|x| !x.is_empty()).map(|x| x.parse().unwrap()).collect();

@@ -287,8 +287,8 @@ fn table() -> Vec<Case> {
         // ---- another size of the frame
         case("project_settings, twice the size", No, |_| vec![("project_settings", json!({"op": "set", "values": {"timeline_size": [1280, 720]}}))]),
         case("project_settings, upright", But(&["center"], "what lies on a picture that moves is where that is at the keyframes alone (and that is said)"), |_| vec![("project_settings", json!({"op": "set", "values": {"timeline_size": [360, 640]}}))]),
-        case("variant create, upright", No, |_| vec![("fx", json!({"op": "clear", "target": "track:V1"})), ("variant", json!({"op": "create", "shape": "9:16"}))]),
-        case("variant create, square", No, |_| vec![("fx", json!({"op": "clear", "target": "track:V1"})), ("variant", json!({"op": "create", "shape": "1:1"}))]),
+        case("variant create, upright", But(&["center"], "what lies on a picture that moves is where that is at the keyframes alone"), |_| vec![("fx", json!({"op": "clear", "target": "track:V1"})), ("variant", json!({"op": "create", "shape": "9:16"}))]),
+        case("variant create, square", But(&["center"], "what lies on a picture that moves is where that is at the keyframes alone"), |_| vec![("fx", json!({"op": "clear", "target": "track:V1"})), ("variant", json!({"op": "create", "shape": "1:1"}))]),
         // ---- presets, copies of grades and effects
         case("library save and apply, a section", No, |f| vec![("trim", json!({"op": "ripple", "clip": clip(f.a), "edge": "head", "delta": "15f"})), ("library", json!({"op": "save", "from": clip(f.a), "kind": "section", "section": "transform", "name": "s"})), ("library", json!({"op": "apply", "keys": ["$1.key"], "clips": [clip(f.b)]}))]),
         case("library save and apply, effects", No, |f| vec![("trim", json!({"op": "ripple", "clip": clip(f.a), "edge": "head", "delta": "15f"})), ("library", json!({"op": "save", "from": clip(f.a), "kind": "fx", "name": "e"})), ("fx", json!({"op": "add", "target": clip(f.b), "type": "$1.key"}))]),

@@ -3,6 +3,7 @@
 use super::areas::{self, Grid, Way};
 use super::border;
 use super::focus;
+use super::guide::{Guide, guide};
 use super::plain::{self, Plain};
 use super::seams::seams;
 use super::skyline;
@@ -25,7 +26,7 @@ impl Img {
         self.px[y.clamp(0, self.h as i32 - 1) as usize * self.w + x.clamp(0, self.w as i32 - 1) as usize]
     }
     /// Half as large; what is in the hole says nothing.
-    fn half(&self, hole: &[bool]) -> (Img, Vec<bool>) {
+    pub fn half(&self, hole: &[bool]) -> (Img, Vec<bool>) {
         let (w, h) = (self.w.div_ceil(2), self.h.div_ceil(2));
         let mut px = Vec::with_capacity(w * h);
         let mut gone = Vec::with_capacity(w * h);
@@ -83,6 +84,10 @@ const LONG: f32 = 112.0;
 const ISLAND: usize = 60;
 /// How nearly what is plain is looked at as if it were of one colour.
 const EVEN: f32 = 0.5;
+/// How much what a place should show counts beside the patch around it.
+const TOLD: f32 = 98.0;
+/// Who says what a hole should show (`guide`): of the cells, which of them are the hole, and which are not there any more.
+type Say<'a> = &'a dyn Fn(&Img, &[bool], &[bool]) -> Option<Guide>;
 /// Where everything in a hole is copied from.
 pub struct Filled {
     /// Left, top, right, bottom of what was looked at, in shares of the photo.
@@ -116,11 +121,11 @@ pub struct Filled {
 /// `covered`: whether a place (shares of the photo) belongs to the hole. `area`: what it lies in. `not`: from where nothing is taken. `o`: what it is made
 /// anew with. `was`: what another result had.
 pub fn fill(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync), not: &(dyn Fn([f32; 2]) -> bool + Sync), o: &Around, seed: u64, was: &[[f32; 2]]) -> Option<Filled> {
-    let f = hole(p, area, covered, not, o, seed, was)?;
+    let f = hole(p, area, covered, not, o, seed, was, &guide)?;
     // (of the whole of a thing nothing stays in the middle of it, unless it is somebody else)
     Some(if o.left.is_some() || o.thing.is_some_and(|t| t.stay.is_none()) { f.without_islands() } else { f })
 }
-fn hole(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync), not: &(dyn Fn([f32; 2]) -> bool + Sync), o: &Around, seed: u64, was: &[[f32; 2]]) -> Option<Filled> {
+fn hole(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync), not: &(dyn Fn([f32; 2]) -> bool + Sync), o: &Around, seed: u64, was: &[[f32; 2]], say: Say) -> Option<Filled> {
     let Around { people, sky, .. } = *o;
     let aspect = p.w as f32 / p.h.max(1) as f32;
     let (hw, hh) = ((area[2] - area[0]) * aspect, area[3] - area[1]);
@@ -155,7 +160,7 @@ fn hole(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync)
     let near = (w.max(h) / 24) as i32 + 2;
     let before: Vec<(Way, i32)> = was.iter().map(|s| ([(s[0] * aspect / cell).round() as i32, (s[1] / cell).round() as i32], near)).collect();
     // `look`: the picture as places are held against each other, `base`: as it goes on on every side; `close`: the first in parts of cells; `taken`: where nothing is taken from
-    let work = |look: &Img, base: &Img, close: &Img, taken: &[bool], plain: Option<&Plain>| -> Option<Work> {
+    let work = |look: &Img, base: &Img, close: &Img, taken: &[bool], plain: Option<&Plain>, guide: Option<&Guide>| -> Option<Work> {
         let mut rng = Rng::new(seed ^ 0xa11);
         let mut g = Grid::new(base, &hole, taken);
         g.img = look;
@@ -177,17 +182,28 @@ fn hole(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync)
         }
         // a large hole can be filled in many ways: from several beginnings, and what meets best at its seams stays
         let begins: &[u64] = if long > 0.12 { &[0, 0x9e37, 0x51f1] } else { &[0] };
-        let one = |b: &u64| -> Option<(Vec<Option<Way>>, f32)> {
-            let found: Vec<Option<Way>> = solve(look, &hole, taken, seed ^ b)?.into_iter().map(|w| w.map(|w| w.map(i32::from))).collect();
+        let one = |b: &u64, g: &Grid| -> Option<(Vec<Option<Way>>, f32)> {
+            let found: Vec<Option<Way>> = solve(look, &hole, taken, seed ^ b, g.guide)?.into_iter().map(|w| w.map(|w| w.map(i32::from))).collect();
             // what patches found
             let mut ways: Vec<Way> = areas::used(&found, 24).into_iter().filter(|u| u.1 > 2).map(|u| u.0).collect();
             again.iter().chain(&all).chain(&lines).for_each(|s| if !ways.contains(s) { ways.push(*s) });
-            Some(areas::cut(&g, &ways, Some(&found), 4, &before))
+            Some(areas::cut(g, &ways, Some(&found), 4, &before))
         };
-        let (l, off) = begins.par_iter().filter_map(one).min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let best = |g: &Grid| begins.par_iter().filter_map(|b| one(b, g)).min_by(|a, b| a.1.total_cmp(&b.1));
+        // what is found without being told anything stays, unless there is something in it that hardly can be
+        let mut told = g.clone();
+        told.guide = guide;
+        let (own, said) = rayon::join(|| best(&g), || guide.and_then(|_| best(&told)));
+        let own = own?;
+        let said = said.filter(|_| guide.is_some_and(|s| s.refuses(&hole, &own.0)));
+        let wrong = said.is_some();
+        let (l, off) = said.unwrap_or(own);
         // areas that lie a little off are moved to where they meet
         let (mut l, mut off) = (l, off);
-        off += areas::slide(&g, &mut l, &before);
+        off += areas::slide(if wrong { &told } else { &g }, &mut l, &before);
+        if wrong {
+            off = areas::cost(&g, &l, &before)
+        }
         let rim = (0..w * h).filter(|i| hole[*i] && (i % w == 0 || i % w + 1 == w || *i < w || i + w >= w * h || [i - 1, i + 1, i - w, i + w].iter().any(|n| !hole[*n]))).count();
         let of = areas::fit(&g, &l, close, part);
         let light = areas::light(&g, &of, part);
@@ -201,11 +217,14 @@ fn hole(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync)
     let whole = plain::find(&img, &fine, part, &hole, &taken);
     let soft = if whole.is_some() { None } else { focus::find(&fine, part as usize, &hole, &gone, &theirs) };
     let line = if above.is_empty() || soft.is_some() { None } else { skyline::find(&img, &hole, &taken, &above, whole.is_some()) };
+    // what it should show (a sky goes on by itself)
+    let say = if line.is_none() && whole.is_some() { None } else { say(&img, &hole, &gone) };
     if let Some(pl) = line.or(whole) {
         let (look, close, base) = (pl.without(&img, 1, EVEN), pl.without(&fine, part as usize, EVEN), pl.without(&img, 1, 0.0));
         // nothing is copied from what lies in front of it, nor goes on from there
         let out: Vec<bool> = (0..w * h).map(|i| taken[i] || pl.front[i]).collect();
-        if let Some(d) = work(&look, &base, &close, &out, Some(&pl)).filter(|d| (0..w * h).all(|i| !hole[i] || d.of[i].is_some())) {
+        let below = pl.line.as_ref().and_then(|l| say.as_ref().map(|s| s.only(&|i| l.sure[i] <= -0.5)));
+        if let Some(d) = work(&look, &base, &close, &out, Some(&pl), below.as_ref()).filter(|d| (0..w * h).all(|i| !hole[i] || d.of[i].is_some())) {
             // (a way is told in parts of cells: what is beside the cell that it comes from counts as well)
             let around = |i: usize, s: Way| { let at = |v: usize, s: i32, n: usize| (v as i32 + (s as f32 / part as f32).round() as i32, n as i32 - 1); let ((x, r), (y, b)) = (at(i % w, s[0], w), at(i / w, s[1], h)); (0..9).map(move |k| ((y + k / 3 - 1).clamp(0, b) * w as i32 + (x + k % 3 - 1).clamp(0, r)) as usize) };
             let from = |i: usize, s: Way| around(i, s).any(|j| pl.shows[j]);
@@ -222,7 +241,7 @@ fn hole(p: &Picture, area: [f32; 4], covered: &(dyn Fn([f32; 2]) -> bool + Sync)
             return Some(Filled { area: wide, w, h, part, ways: d.of, light, off: d.off, parts: d.parts, fine, hole, taken: out, plain: goes, open, soft: vec![], over: 0.0, sky: above });
         }
     }
-    let d = work(&img, &img, &fine, &taken, None)?;
+    let d = work(&img, &img, &fine, &taken, None, say.as_ref())?;
     let (soft, over) = soft.map_or((vec![], 0.0), |s| (s.cells, s.over));
     Some(Filled { area: wide, w, h, part, ways: d.of, light: d.light, off: d.off, parts: d.parts, fine, hole, taken, plain: vec![], open: vec![], soft, over, sky: above })
 }
@@ -351,8 +370,16 @@ struct Level {
     hole: Vec<bool>,
     /// Middles of patches that have nothing of the hole.
     free: Vec<bool>,
+    /// What the hole should show.
+    guide: Option<Guide>,
 }
 impl Level {
+    /// How far two patches differ, and what is there from what there should be; more than `most` is as good as any.
+    fn off(&self, x: i32, y: i32, a: i32, b: i32, most: f32) -> f32 {
+        let w = self.img.w as i32;
+        let e = self.guide.as_ref().map_or(0.0, |g| TOLD * g.off((y * w + x) as usize, (b * w + a) as usize));
+        if e > most { e } else { e + apart(&self.img, x, y, a, b, most - e) }
+    }
     fn new(img: Img, hole: Vec<bool>, taken: &[bool]) -> Level {
         let (w, h) = (img.w as i32, img.h as i32);
         let free = (0..w * h)
@@ -362,7 +389,7 @@ impl Level {
                 x >= R && y >= R && x < w - R && y < h - R && (-R..=R).all(|j| (-R..=R).all(|k| !taken[((y + j) * w + x + k) as usize]))
             })
             .collect();
-        Level { img, hole, free }
+        Level { img, hole, free, guide: None }
     }
     fn fits(&self, a: i32, b: i32) -> bool {
         a >= 0 && b >= 0 && a < self.img.w as i32 && b < self.img.h as i32 && self.free[(b * self.img.w as i32 + a) as usize]
@@ -382,7 +409,7 @@ pub fn apart(v: &Img, x: i32, y: i32, a: i32, b: i32, most: f32) -> f32 {
     }
     s
 }
-fn solve(img: &Img, hole: &[bool], taken: &[bool], seed: u64) -> Option<Vec<Option<[i16; 2]>>> {
+fn solve(img: &Img, hole: &[bool], taken: &[bool], seed: u64, guide: Option<&Guide>) -> Option<Vec<Option<[i16; 2]>>> {
     // from fine to coarse, until the hole is small
     let mut levels = vec![(img.clone(), hole.to_vec(), taken.to_vec())];
     let thick = |hole: &[bool], w: usize| {
@@ -399,6 +426,13 @@ fn solve(img: &Img, hole: &[bool], taken: &[bool], seed: u64) -> Option<Vec<Opti
         levels.push((img, gone, out))
     }
     let mut levels: Vec<Level> = levels.into_iter().map(|(i, h, t)| Level::new(i, h, &t)).collect();
+    if let Some(g) = guide {
+        let mut g = g.clone();
+        for l in &mut levels {
+            let next = g.half();
+            l.guide = Some(std::mem::replace(&mut g, next))
+        }
+    }
     while levels.last().is_some_and(|l| !l.free.iter().any(|v| *v)) {
         levels.pop();
     }
@@ -428,7 +462,10 @@ fn solve(img: &Img, hole: &[bool], taken: &[bool], seed: u64) -> Option<Vec<Opti
         }
         // the first guess: what is around spread into it, or what the coarser one says
         if was.is_none() {
-            smear(&mut l.img, &l.hole)
+            smear(&mut l.img, &l.hole);
+            if let Some(g) = &l.guide {
+                all.iter().map(|i| *i as usize).filter(|i| g.sure[*i] > 0.3).for_each(|i| l.img.px[i] = g.at(i))
+            }
         } else {
             vote(l, &all, &f)
         }
@@ -438,7 +475,7 @@ fn solve(img: &Img, hole: &[bool], taken: &[bool], seed: u64) -> Option<Vec<Opti
             for i in &all {
                 let (x, y) = (i % w, i / w);
                 let q = f[*i as usize];
-                best[*i as usize] = apart(&l.img, x, y, q[0], q[1], f32::MAX)
+                best[*i as usize] = l.off(x, y, q[0], q[1], f32::MAX)
             }
             for pass in 0..2 {
                 let back = (turn + pass) % 2 == 1;
@@ -448,7 +485,7 @@ fn solve(img: &Img, hole: &[bool], taken: &[bool], seed: u64) -> Option<Vec<Opti
                     let k = i as usize;
                     let mut test = |q: [i32; 2], f: &mut Vec<[i32; 2]>, best: &mut Vec<f32>| {
                         if l.fits(q[0], q[1]) && q != f[k] {
-                            let c = apart(&l.img, x, y, q[0], q[1], best[k]);
+                            let c = l.off(x, y, q[0], q[1], best[k]);
                             if c < best[k] {
                                 (best[k], f[k]) = (c, q)
                             }
@@ -517,7 +554,7 @@ fn smear(v: &mut Img, hole: &[bool]) {
 /// Every place becomes what the patches over it say, those that fit better count more.
 fn vote(l: &mut Level, all: &[i32], f: &[[i32; 2]]) {
     let (w, h) = (l.img.w as i32, l.img.h as i32);
-    let cost: Vec<f32> = all.par_iter().map(|i| { let q = f[*i as usize]; apart(&l.img, i % w, i / w, q[0], q[1], f32::MAX) }).collect();
+    let cost: Vec<f32> = all.par_iter().map(|i| { let q = f[*i as usize]; l.off(i % w, i / w, q[0], q[1], f32::MAX) }).collect();
     let mut sorted = cost.clone();
     sorted.sort_by(f32::total_cmp);
     let sigma = sorted[sorted.len() * 3 / 4].max(1e-4);
@@ -550,7 +587,7 @@ fn vote(l: &mut Level, all: &[i32], f: &[[i32; 2]]) {
 fn together(l: &Level, all: &[i32], f: &mut [[i32; 2]], turns: usize) {
     let (w, h) = (l.img.w as i32, l.img.h as i32);
     const NEAR: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)];
-    let mut costs: Vec<f32> = all.par_iter().map(|i| { let q = f[*i as usize]; apart(&l.img, i % w, i / w, q[0], q[1], f32::MAX) }).collect();
+    let mut costs: Vec<f32> = all.par_iter().map(|i| { let q = f[*i as usize]; l.off(i % w, i / w, q[0], q[1], f32::MAX) }).collect();
     costs.sort_by(f32::total_cmp);
     let seam = (costs[costs.len() / 2] * 0.35).max(2e-3);
     for turn in 0..turns {
@@ -564,12 +601,54 @@ fn together(l: &Level, all: &[i32], f: &mut [[i32; 2]], turns: usize) {
             let best = tries
                 .into_iter()
                 .filter(|o| l.fits(x + o[0], y + o[1]))
-                .map(|o| (apart(&l.img, x, y, x + o[0], y + o[1], f32::MAX) + seam * around.iter().filter(|n| **n != o).count() as f32, o))
+                .map(|o| (l.off(x, y, x + o[0], y + o[1], f32::MAX) + seam * around.iter().filter(|n| **n != o).count() as f32, o))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((_, o)) = best {
                 f[i as usize] = [x + o[0], y + o[1]]
             }
         };
         if turn % 2 == 0 { all.iter().for_each(|i| one(*i)) } else { all.iter().rev().for_each(|i| one(*i)) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A hole between a light wall and a dark one, from top to bottom: nothing tells where in it the edge is but what it is said to show. Where the edge is said to be (shares
+    /// of the hole), and where everything comes from (shares of the photo).
+    fn between(say: Option<&dyn Fn(f32) -> f32>) -> Vec<[f32; 2]> {
+        let (w, h) = (300u32, 200u32);
+        let mut rng = Rng::new(5);
+        let rgb: Vec<u8> = (0..w * h).flat_map(|i| { let v = if i % w < w / 2 { 190.0 } else { 80.0 } + (rng.unit() as f32 - 0.5) * 50.0; [v as u8; 3] }).collect();
+        let p = Picture::from_rgb(w, h, &rgb);
+        let o = Around { not: &[], people: None, sky: None, thing: None, left: None, was: None };
+        let says = |img: &Img, hole: &[bool], gone: &[bool]| {
+            let (w, say) = (img.w, say?);
+            let all = || (0..hole.len()).filter(|i| hole[*i]).map(|i| (i % w) as f32);
+            let (x0, x1) = (all().fold(f32::MAX, f32::min), all().fold(0.0, f32::max));
+            let said: Vec<[f32; 3]> = (0..hole.len()).map(|i| [say(((i % w) as f32 - x0) / (x1 - x0)); 3]).collect();
+            Some(Guide::new(img, hole, gone, &said, vec![1.0; hole.len()]))
+        };
+        let f = hole(&p, [0.4, 0.0, 0.6, 1.0], &|q| (0.4..0.6).contains(&q[0]), &|_| false, &o, 1, &[], &says).unwrap();
+        let at = |k: usize, v: f32, n: usize| f.area[k] + (f.area[k + 2] - f.area[k]) * (v + 0.5) / n as f32;
+        (0..f.w * f.h).filter_map(|i| { let s = f.ways[i]?.map(|v| v as f32 / f.part as f32); Some([at(0, (i % f.w) as f32 + s[0], f.w), at(1, (i / f.w) as f32 + s[1], f.h)]) }).collect()
+    }
+    fn dark(v: &[[f32; 2]]) -> f32 {
+        v.iter().filter(|q| q[0] > 0.5).count() as f32 / v.len() as f32
+    }
+    #[test]
+    fn a_hole_is_filled_as_it_is_said() {
+        let (left, right) = (dark(&between(Some(&|x| if x < 0.25 { 0.745 } else { 0.314 }))), dark(&between(Some(&|x| if x < 0.75 { 0.745 } else { 0.314 }))));
+        assert!(left > 0.65 && right < 0.35 && right > 0.1, "an edge at a quarter: {left} of it dark, at three quarters: {right}; nothing said: {}", dark(&between(None)))
+    }
+    /// What was found without being told anything and can be is not made again: it stays to the last cell.
+    #[test]
+    fn what_can_be_stays_as_it_is() {
+        let own = between(None);
+        let wall = if dark(&own) > 0.5 { 0.314 } else { 0.745 };
+        assert_eq!(own, between(Some(&|_| wall)));
+        // (and a little of something else is nothing)
+        assert!(dark(&own) < 0.01, "{}", dark(&own));
+        assert_eq!(own, between(Some(&|x| if x < 0.97 { wall } else { 0.314 })))
     }
 }

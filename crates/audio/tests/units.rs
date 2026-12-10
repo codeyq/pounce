@@ -5,8 +5,10 @@ use pn_audio::au;
 use pn_audio::{Mixer, RenderOpts};
 use pn_base::Time;
 use pn_model::*;
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Mutex, Once};
 
+/// What went wrong with plug-ins is one list of the process: who clears it is alone.
+static FAULTS: Mutex<()> = Mutex::new(());
 fn setup() {
     static S: Once = Once::new();
     S.call_once(|| {
@@ -138,6 +140,7 @@ fn state_is_kept_and_presets_apply() {
 #[test]
 fn crashes_hangs_and_nonsense_stay_outside() {
     setup();
+    let _one = FAULTS.lock().unwrap_or_else(|e| e.into_inner());
     let n = 48000 * 2;
     let x = stereo_noise(6, 0.1, n);
     // looking at them says what is wrong, and remembers it
@@ -182,6 +185,7 @@ fn crashes_hangs_and_nonsense_stay_outside() {
 #[test]
 fn a_block_that_is_no_sound_is_left_out() {
     setup();
+    let _one = FAULTS.lock().unwrap_or_else(|e| e.into_inner());
     let n = 48000 * 3;
     let x = stereo_noise(17, 0.1, n);
     let loudest = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));

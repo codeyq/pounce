@@ -106,6 +106,7 @@ const PLACES: &[(&str, &str, usize, &str)] = &[
     ("commands/src/tools/photo/moved/catalogue.rs", "fs::copy(", 1, "own: the catalogue into that folder; the catalogue itself is only read"),
     ("commands/src/tools/photo/out.rs", "rename_new(", 1, "own: a preset of photo exports, to the folder of those that were removed, never over anything"),
     ("commands/src/tools/photo/out.rs", "write_own(", 1, "own: a preset of photo exports, in the library; over one of that name only with overwrite=true, else never over anything"),
+    ("commands/src/tools/photo/past.rs", "write_atomic(", 1, "own: the history of the photos of a project, in the library"),
     ("commands/src/tools/photo/proof.rs", "write_atomic(", 1, "own: a table that shows paper, in the library, named after what it is made of"),
     ("commands/src/tools/plug.rs", "write_own(", 2, "chosen: two files in a folder that this call makes, never over anything; files::admit"),
     ("commands/src/tools/prefs.rs", "remove_file(", 1, "library, which may hold a person's files: the preset of settings that is named; its values are in the answer"),

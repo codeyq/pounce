@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.9.0 (preview) — 2026-12-09
+
+- Photos: a new mask, Object: paint over a thing, circle it or press it. Every photo has a history that is still there when the project is opened again. As in the camera keeps blue skies blue. Remove joins lines and edges better. 照片：新蒙版“物体”，在一个东西上涂一下、圈一圈或点一下即可选中；每张照片都有历史，重新打开项目后仍在；“相机画面”不再让蓝天偏紫；“移除”能更好地接上线条和边缘。
+- Vertical, square and shorter versions of a film: upright shots fill the frame, colour masks stay on what they were drawn around, the framing is kept when the film changes, and a narration ends with a whole sentence. 影片的竖版、方版和短版：竖拍的镜头铺满画面，调色选区留在原来的位置上，影片改动后取景不变，旁白说完整句才结束。
+- Playback: picture and sound are matched at the screen. New: Test playback (menu Playback) says how many frames were missed and how far picture and sound are apart on your Mac. 播放：画面与声音按屏幕实际显示的时刻对齐。新增：测试播放（“播放”菜单），告诉你漏了多少帧、画面和声音差多少。
+- AI and scripts: films made from a narration no longer fail when shots are close together; Auto on photos that have just come in is no longer too bright; Chinese subtitles of two lines break at punctuation. 智能体和脚本：由旁白生成影片时，不再因为镜头挨得太近而失败；对刚导入的照片用“自动”不再过亮；两行的中文字幕在标点处换行。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.8.0 (preview) — 2026-12-09
 
 - Photos: Highlights, Shadows, Whites, Blacks and Auto are made anew, for skies, dark places and sunsets; photos you have already edited look as before. DJI RAW comes closer to the camera's own picture. 照片：高光、阴影、白色、黑色和自动全部重做，天空、暗处和日落的效果更好；已经调过的照片看起来不变。大疆 RAW 更接近相机的画面。

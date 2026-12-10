@@ -211,7 +211,9 @@ pub const OTHER_NAMES: &[(&str, &str)] = &[
 ];
 /// The same for operations whose tool has an argument of the other name for other operations (tool, operations, another name, what it is called here).
 pub const OTHER_NAMES_OF: &[(&str, &[&str], &str, &str)] =
-    &[("color_manage", &["input", "input_lut", "rule_set"], "path", "lut"), ("color_manage", &["input", "input_lut"], "media", "ids")];
+    &[("color_manage", &["input", "input_lut", "rule_set"], "path", "lut"), ("color_manage", &["input", "input_lut"], "media", "ids"),
+        ("variant", &["create"], "aspect", "shape"), ("variant", &["create"], "ratio", "shape"), ("subtitle", &["add_many"], "lines", "items"), ("subtitle", &["add_many"], "subtitles", "items"), ("subtitle", &["add_many"], "captions", "items"),
+        ("audio_process", &["normalize"], "lufs", "level"), ("audio_process", &["normalize"], "loudness", "level")];
 /// What an operation calls an argument that its tool has for others.
 pub fn other_name_of(tool: &str, op: &str, k: &str) -> Option<&'static str> {
     OTHER_NAMES_OF.iter().find(|x| x.0 == tool && x.2 == k && x.1.contains(&op)).map(|x| x.3)

@@ -13482,3 +13482,188 @@ No teeth are seen in it	No se ven dientes
 {name}: no longer looked for	{name}: ya no se busca
 It removes a photo or a mask: press that first	Elimina una foto o una máscara: haga clic primero en ella
 Undo reject	Anular el rechazo
+Before the first edit	Antes de la primera edición
+Show all {n}	Mostrar los {n}
+Back to: {what}	Volver a: {what}
+Test playback	Probar la reproducción
+Playback test	Prueba de reproducción
+Testing playback. Space stops it	Probando la reproducción. Espacio la detiene
+All {n} frames were shown in time	Los {n} fotogramas se mostraron a tiempo
+{m} of {n} frames were not shown	{m} de {n} fotogramas no se mostraron
+The display shows {hz} frames a second, the timeline has {fps}	La pantalla muestra {hz} fotogramas por segundo; la línea de tiempo tiene {fps}
+Between two frames	Entre dos fotogramas
+Picture behind sound	Imagen tras el sonido
+{a} ms, at most {b} ms	{a} ms, como máximo {b} ms
+No sound was played	No se reprodujo sonido
+Tested	Probado
+{s} s, {w} × {h}, {fps} fps	{s} s, {w} × {h}, {fps} fps
+Too little was played to say how well it plays	Se reprodujo demasiado poco para saberlo
+A lower playback resolution or a cached range plays more smoothly	Con menos resolución de reproducción o un rango en caché se reproduce con más fluidez
+Test again	Probar de nuevo
+Copy result	Copiar el resultado
+The result was copied	Resultado copiado
+Plays a minute of the timeline and says how many frames were not shown, and whether picture and sound go together.	Reproduce un minuto de la línea de tiempo y dice cuántos fotogramas no se mostraron y si imagen y sonido coinciden.
+Playback is tested in the window of Pounce	La reproducción se prueba en la ventana de Pounce
+{0} is too short: a test of playback takes 3 seconds at least	{0} es demasiado corto: una prueba de reproducción dura al menos 3 segundos
+Add angle	Añadir ángulo
+Add graphic	Añadir gráfico
+Add sound	Añadir sonido
+Add to album	Añadir al álbum
+Align script	Alinear guion
+Animation texts and colours	Textos y colores de la animación
+Append node	Añadir nodo al final
+Apply difference	Aplicar diferencia
+As the camera showed it	Como lo mostró la cámara
+Attach sound	Adjuntar sonido
+Attach to motion	Adjuntar al movimiento
+Audio type	Tipo de audio
+Auto tone	Tono automático
+Automation follows edits	La automatización sigue la edición
+Automation mode	Modo de automatización
+Batch fades	Fundidos por lotes
+Beats	Pulsos
+Change voice	Cambiar voz
+Choose a network	Elegir modelo
+Choose take	Elegir toma
+Classify sound	Clasificar sonido
+Clean up tracks	Ordenar pistas
+Clear automation	Borrar automatización
+Colour space of the library	Espacio de color de la biblioteca
+Composition of its own	Composición propia
+Compound clip to multicam	Clip compuesto a multicámara
+Corrected transcript	Transcripción corregida
+Cover for privacy	Ocultar por privacidad
+Detach sound	Separar sonido
+Duplicate photos	Duplicar fotos
+Dust stamp	Tampón de polvo
+Edit angle	Editar ángulo
+Edit media table	Editar tabla de medios
+Extend clip	Extender clip
+Face of effect	Rostro del efecto
+Foley	Foley
+Fonts that may be used	Fuentes permitidas
+Forget words	Olvidar palabras
+Frames as they were	Fotogramas originales
+Generate	Generar
+Grade of the angle	Etalonaje del ángulo
+Group photos	Agrupar fotos
+Group version	Versión del grupo
+Import Dolby Vision metadata	Importar metadatos Dolby Vision
+Import switcher recording	Importar grabación del mezclador
+Input LUT	LUT de entrada
+Join angles	Unir ángulos
+Key as transparency	Clave como transparencia
+Keyframe policy	Comportamiento de claves
+Learn noise	Aprender ruido
+Lens profile	Perfil de lente
+Link camera originals	Vincular originales de cámara
+Make multicam clips	Crear clips multicámara
+Mask of clip	Máscara del clip
+Mask of effect	Máscara del efecto
+Match sound	Igualar sonido
+Measure light	Medir luz
+Move external sound	Mover sonido externo
+Multicam sound	Sonido multicámara
+Music to length	Música a la duración
+Name people	Nombrar personas
+Name shots	Nombrar planos
+Notes of an instrument	Notas de un instrumento
+Nudge sound	Desplazar sonido
+Open beds and objects	Abrir camas y objetos
+Pair eyes	Emparejar ojos
+Pan follows	El panorama sigue
+Patch 360	Parche 360
+Photos and albums	Fotos y álbumes
+Pick key	Elegir clave
+Plug-in preset	Preajuste del plug-in
+Promote layer	Usar capa
+Read sidecars	Leer archivos anexos
+Release titles	Liberar títulos
+Remove Dolby Vision metadata	Quitar metadatos Dolby Vision
+Remove angle	Quitar ángulo
+Remove point colour	Quitar color puntual
+Repair frames	Reparar fotogramas
+Repair samples	Reparar muestras
+Replace media	Reemplazar medios
+Separate dialogue	Separar diálogo
+Shared version	Versión compartida
+Show no target	No mostrar destino
+Speak text	Leer texto
+Split compounds	Dividir clips compuestos
+Switch angle	Cambiar ángulo
+Switch by voice	Cambiar por voz
+Sync comments	Sincronizar comentarios
+Synced angle	Ángulo sincronizado
+Synchronise angles	Sincronizar ángulos
+Take over a catalogue	Importar catálogo
+Take over changes	Incorporar cambios
+Take photos out	Sacar fotos
+Template version	Versión de plantilla
+Timecode overlay	Superponer por código de tiempo
+Timeline to multicam	Línea de tiempo a multicámara
+Timeline with handles	Línea de tiempo con colas
+Titles from clips	Títulos desde clips
+To zero crossings	A cruces por cero
+Track camera	Rastrear cámara
+Track mask	Rastrear máscara
+Track node	Rastrear nodo
+Track to parameters	Rastreo a parámetros
+Translate subtitles	Traducir subtítulos
+Trim: extend	Extender edición
+Uncover	Descubrir
+Unlock conform	Desbloquear conformado
+Unpair eyes	Separar ojos
+Update titles	Actualizar títulos
+Update variants	Actualizar variantes
+VFX versions	Versiones de VFX
+Words that are right	Palabras correctas
+Variant	Variante
+Detach	Separar
+Recipe	Receta
+Align frame	Alinear al cuadro
+Distribute frame	Distribuir en el cuadro
+set range	definir intervalo
+clear range	borrar intervalo
+settings	ajustes
+cleanup	limpiar
+resize	cambiar duración
+extend	extender
+set source	definir origen
+dynamic	dinámico
+set curve	curva
+cdl set	definir CDL
+cdl import	importar CDL
+pick	tomar color
+pick white	tomar blanco
+pick grey	tomar gris
+pick black	tomar negro
+match	igualar
+pipeline	canalización
+load	cargar
+disconnect	desconectar
+insert	insertar
+copy to	copiar a
+share	compartir
+lock	bloquear
+preset apply	aplicar preajuste
+alpha out	salida alfa
+decompose	descomponer
+convert	convertir
+collapse	contraer
+loop	bucle
+smooth	suavizar
+scale	escalar
+reverse	invertir
+separate	separar
+expression	expresión
+modifier	modificador
+measure	medir
+sample	muestrear
+stamp	tampón
+dead pixels	píxeles muertos
+new	nuevo
+Template	Plantilla
+Bounce	并轨	Consolidar
+Checkerboard	分轨交错	Repartir en pistas
+Photographed	Fotografiado
+Paint over it or around it · [ ] size · Esc cancels	Pinta encima o rodéalo · [ ] tamaño · Esc cancela

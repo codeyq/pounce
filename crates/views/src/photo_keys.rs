@@ -138,7 +138,7 @@ const FILM: &[&str] = &[
     "audio.recordCue", "audio.speak", "media.generate", "audio.sayAgain", "audio.changeVoice", "audio.consents", "audio.fieldAmbix", "audio.field514", "audio.field714",
     "audio.objects", "audio.bed714", "audio.bed222", "audio.monitorMute", "audio.normalize", "audio.analyse", "audio.loudnessReset", "bus.add", "audio.arm",
     "audio.unitWindow", "tab.close", "still.next", "still.prev", "still.show", "track.display", "track.lanes", "view.quickStrip", "viewer.nodes", "viewer.beside",
-    "toggle.snap", "toggle.linked", "toggle.keepSync", "toggle.skim", "toggle.gang", "viewer.synced", "toggle.automation", "play.resolution", "play.follow", "cache.mark",
+    "toggle.snap", "toggle.linked", "toggle.keepSync", "toggle.skim", "toggle.gang", "viewer.synced", "toggle.automation", "play.resolution", "play.check", "play.follow", "cache.mark",
     "cache.unmark", "cache.keep", "cache.letGo", "clip.renderInPlace", "clip.revertInPlace", "track.taller", "track.shorter", "assemble.judge", "variant.vertical",
     "variant.square", "variant.update", "media.autoBins", "clip.reframe", "layer.alignLeft", "layer.alignCenter", "layer.alignRight", "layer.alignTop", "layer.alignMiddle",
     "layer.alignBottom", "layer.distributeX", "layer.distributeY", "clip.connect", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle",

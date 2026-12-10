@@ -63,6 +63,16 @@ pub(crate) fn moved_on(doc: &Document) {
         }
     })
 }
+/// The call has waited for what was still being done to its project: it begins with that.
+pub(crate) fn waited(doc: &Document) {
+    OF.with_borrow_mut(|o| {
+        if let Some(o) = o
+            && let Ok(p) = doc.snapshot_in(Some(o.opened))
+        {
+            o.then = p
+        }
+    })
+}
 /// Calls on an application of its own, made within a call on another one: each is about its own project.
 pub(crate) fn apart<R>(doc: &Document, f: impl FnOnce() -> R) -> R {
     struct Back(Option<Here>);

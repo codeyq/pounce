@@ -42,7 +42,7 @@ fn what_is_left_out_is_said() {
     let f = film();
     let (app, v) = (&f.app, &f.v);
     ok(app, "param_set", json!({"target": v[0], "values": {"opacity": 50, "fade_in": "10f", "fade_out": "5f"}}));
-    ok(app, "transition", json!({"op": "set", "clips": [v[0]], "edge": "tail", "type": "cross_dissolve", "dur": "4f"}));
+    ok(app, "transition", json!({"op": "set", "clips": [v[0]], "edge": "head", "type": "cross_dissolve", "dur": "4f"}));
     ok(app, "grade_node", json!({"op": "add", "clip": v[0]}));
     ok(app, "grade_version", json!({"op": "add", "clips": [v[0]], "name": "2"}));
     ok(app, "edit", json!({"op": "copy", "clips": [v[0]]}));
@@ -50,7 +50,7 @@ fn what_is_left_out_is_said() {
         let o = ok(app, "edit", json!({"op": "paste_attributes", "clips": [v[2]], "dry_run": dry}));
         let w = said(&o);
         assert!(w.iter().any(|w| w.contains(&v[0]) && w.contains("fades (0.40 s in, 0.20 s out)") && w.contains("what=[\"fades\"]")), "{o}");
-        assert!(w.iter().any(|w| w.contains("transitions (cross_dissolve at its tail)")), "{o}");
+        assert!(w.iter().any(|w| w.contains("transitions (cross_dissolve at its head)")), "{o}");
         assert!(w.iter().any(|w| w.contains("1 other version of its grade, which was not pasted")), "{o}");
     }
     // where they are pasted, or the clip has none, nothing is said

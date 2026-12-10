@@ -84,6 +84,7 @@ fn switched(app: &App, next: pn_model::Ready, mut held: Held) -> Result<Left> {
         Some(Ok(to)) => to,
         None => None,
     };
+    app.past.catch_up();
     // and until this very moment, also while it was thrown away
     if let Some(b) = app.engine.doc.switch_from(next, held.rev) {
         match Document::keep_behind(b) {
@@ -364,6 +365,7 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             pn_model::serialize::save_project(&p, &path)?;
             pn_model::saves::copied(&p.uuid, &doc.uuid());
             super::render_carried(app, &doc.snapshot(), &p);
+            app.past.copied(&p);
             crate::files::remember_of(app, &path, Some(doc.snapshot().uuid.clone()));
             app.met.lock().insert(path.clone());
             through(&to, &path, json!({"saved": path}))

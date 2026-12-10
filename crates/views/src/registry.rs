@@ -583,6 +583,7 @@ pub const CMDS: &[CmdDef] = &[
     cmd("toggle.automation", "Write automation", "写自动化").icon("automation").toggle().acts("application"),
     cmd("toggle.autoKey", "Auto keyframe", "自动关键帧").icon("keyframe_add").toggle().acts("application"),
     cmd("play.resolution", "Playback resolution", "播放分辨率").icon("cache").acts("application"),
+    cmd("play.check", "Test playback", "测试播放").icon("play").acts("application"),
     cmd("play.follow", "Follow", "跟随").icon("swap").acts("timeline"),
     cmd("cache.clear", "Clear cache", "清除缓存").icon("cache").acts("application"),
     cmd("cache.mark", "Cache range", "缓存范围").icon("cache_filled").acts("timeline"),

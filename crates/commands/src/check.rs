@@ -125,6 +125,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("immersive", "window_left", 0.0, 20.0),
     ("immersive", "window_right", 0.0, 20.0),
     ("photo", "rating", -1.0, 5.0),
+    ("photo", "step", 0.0, 1e12),
     ("photo", "quality", 0.0, 1.0),
     ("photo", "alike", 0.0, 1.0),
     ("photo", "radius", 0.0005, 1.0),
@@ -229,6 +230,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("speed", "percent", -10_000.0, 10_000.0),
     ("speed", "fps", 0.001, 1e6),
     ("playback", "speed", -32.0, 32.0),
+    ("playback", "seconds", 3.0, 600.0),
     ("nudge", "steps", -1e6, 1e6),
     ("render_in_place", "handles", 0.0, 600.0),
     ("variables", "start", -1e9, 1e9),
@@ -564,9 +566,9 @@ fn object(sc: &Value, m: &mut Map<String, Value>, path: &str, out: &mut Vec<Stri
             // (a word of before that means the other way round: said, not guessed)
             None if k == "held" && props.contains_key("enabled") => out.push(format!("unknown argument '{}': {HELD}", at(k))),
             None if sc["additionalProperties"] == false => out.push(format!(
-                "unknown argument '{}'. Did you mean {}? Valid: {}",
+                "unknown argument '{}'.{} Valid: {}",
                 at(k),
-                crate::nearest(k, props.keys().map(String::as_str)).first().cloned().unwrap_or_default(),
+                crate::meant_by(k, props.keys().map(String::as_str)).map_or(String::new(), |n| format!(" Did you mean {n}?")),
                 props.keys().cloned().collect::<Vec<_>>().join(", ")
             )),
             None => {}

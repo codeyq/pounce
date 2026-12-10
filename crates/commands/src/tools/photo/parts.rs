@@ -2,7 +2,7 @@
 //! window, found in the picture (the sky, people, what is in front, parts of faces, how near things are) or laid over it (a gradient, an ellipse, a brush).
 //!
 //! In a set what is found is found in each of its photos, one person (and what is of one person) wherever they are there; gradients, ellipses and ranges of colour and light lie and work alike in all of them. What is painted is
-//! of one photo: a new mask by a brush is its own, and strokes over a mask of the set are there in the photo that they were painted in.
+//! of one photo: a new mask by a brush is its own, and strokes over a mask of the set are there in the photo that they were painted in. A thing that was painted over is looked for in all of them.
 use super::*;
 use pn_vision::geom::{self, Mat3};
 pub use pn_vision::geom::{apply, inverse};
@@ -25,7 +25,7 @@ const FOUND: &[(&str, OutlineOf, bool)] = &[
     ("hair", OutlineOf::Hair, false),
     ("clothes", OutlineOf::Clothes, false),
 ];
-pub(super) const WHAT: &[&str] = &["sky", "subject", "background", "people", "person", "near", "face_skin", "skin", "eyes", "brows", "lips", "teeth", "hair", "clothes", "brush", "linear", "radial", "color", "light"];
+pub(super) const WHAT: &[&str] = &["sky", "subject", "background", "people", "person", "near", "face_skin", "skin", "eyes", "brows", "lips", "teeth", "hair", "clothes", "object", "brush", "linear", "radial", "color", "light"];
 
 /// A node that works on a part of the picture.
 pub fn is_mask(n: &Node) -> bool {
@@ -46,12 +46,17 @@ pub fn ranged(n: &Node) -> bool {
 /// What a window of a mask is, by the words of `photo op=mask`.
 pub fn kind(w: &Window) -> &'static str {
     match (w.kind, w.outline.as_ref()) {
+        (WindowType::Matte, None) if w.paint.first().is_some_and(|s| is_thing(s)) => "object",
         (WindowType::Matte, None) => "brush",
         (WindowType::Matte, Some(o)) => FOUND.iter().find(|f| f.1 == o.of && f.2 == (w.invert && o.of == OutlineOf::Objects)).map_or("subject", |f| f.0),
         (WindowType::Gradient, _) => "linear",
         (WindowType::Circle, _) => "radial",
         _ => "shape",
     }
+}
+/// A stroke that stands for a thing (`vm::touched`).
+fn is_thing(s: &MaskStroke) -> bool {
+    !s.kept.is_empty() && s.soft == 0.0 && !s.erase && matches!(s.points[..], [a, b] if a[0] == b[0] || a[1] == b[1])
 }
 /// What a range of a mask is.
 pub fn range_kind(n: &Node) -> &'static str {
@@ -113,8 +118,12 @@ fn owners(app: &App, p: &Project, a: &Args, what: &str) -> Result<Vec<Place>> {
     }
     Ok(out)
 }
+/// It is painted: over the photo itself.
+fn by_hand(what: &str) -> bool {
+    matches!(what, "brush" | "object")
+}
 /// The part that is asked for, as a window; when it is drawn it lies on the photo. `o`: what is looked for.
-fn window(a: &Args, what: &str, o: Option<&Outline>, invert: bool, m: &MediaItem, kept: &str) -> Result<Window> {
+fn window(a: &Args, what: &str, o: Option<&Outline>, invert: bool, m: &MediaItem, kept: &str, things: &[(Id, vm::Touched)]) -> Result<Window> {
     let sc = schemas::window();
     let op = match a.str("join") {
         None | Some("add") => MaskOp::Add,
@@ -134,10 +143,15 @@ fn window(a: &Args, what: &str, o: Option<&Outline>, invert: bool, m: &MediaItem
     let p = places(a)?;
     let aspect = m.info.video.first().map_or(1.0, |v| v.width.max(1) as f64 / v.height.max(1) as f64);
     match what {
-        "brush" => {
+        "brush" | "object" => {
             w.kind = WindowType::Matte;
             w.params.set(sc, "softness", [0.0; 4], None)?;
-            w.paint.push(stroke(a, p, m, kept)?)
+            let s = stroke(a, p, m, kept)?;
+            match what {
+                "brush" => w.paint.push(s),
+                // (in every photo it is where it is there)
+                _ => w.paint.extend(things.iter().map(|(media, t)| std::sync::Arc::new(MaskStroke { media: *media, points: t.points.clone(), radius: t.radius, kept: t.kept.clone(), soft: 0.0, press: vec![], flow: 1.0, ..MaskStroke::clone(&s) })))
+            }
         }
         "linear" => {
             let l = match p[..] {
@@ -427,6 +441,26 @@ pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             *k = vm::keep(&*repair::picture(m)?, &line, a.f64("radius").unwrap_or(0.03) as f32)
         }
     }
+    // the thing that was painted over, and where it is in the other photos of a set
+    let mut things: Vec<Vec<(Id, vm::Touched)>> = vec![vec![]; list.len()];
+    if what == "object" {
+        ensure!(!at.is_empty(), "points: a stroke over the thing, or around it, [x, y] each in shares of the photo");
+        let (line, radius): (Vec<[f32; 2]>, f32) = (at.iter().map(|p| p.map(|v| v as f32)).collect(), a.f64("radius").unwrap_or(0.03) as f32);
+        for (x, t) in list.iter().zip(&mut things) {
+            let media = |id: Id| p0.media.get(&id).with_context(|| format!("media:{id}"));
+            let here = named(x).context("photo")?.media;
+            let p = repair::picture(media(here)?)?;
+            let thing = vm::touched(&p, &line, radius)?.context("nothing that the stroke is over stands out as one thing: a stroke over all of it takes it")?;
+            let mut others: Vec<Id> = x.photos.iter().map(|c| c.media).filter(|m| *m != here).collect();
+            others.sort_unstable();
+            others.dedup();
+            let look = |i: usize| vm::again(&p, &thing, &line, radius, &repair::seen(media(others[i])?)?);
+            let found = all_of(c, others.len(), "looking for it in the set", &look)?;
+            t.push((here, thing));
+            t.extend(others.into_iter().zip(found).filter_map(|(m, t)| Some((m, t?))));
+            rows.extend(x.photos.iter().map(|c| json!({"photo": cid(c.id), "covers": round(t.iter().find(|t| t.0 == c.media).map_or(0.0, |t| t.1.covers as f64), 4)})))
+        }
+    }
     // a name of one's own; an empty one: what it is of
     let name = a.str("name").map(str::trim);
     if let Some(n) = name {
@@ -448,10 +482,10 @@ pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 "" | "color" | "light" => None,
                 _ => {
                     // (what is drawn is drawn over the first, and lies at the same place of the others; a stroke is over the photo itself)
-                    let c = named(if what == "brush" { x } else { &list[0] }).context("photo")?;
+                    let c = named(if by_hand(what) { x } else { &list[0] }).context("photo")?;
                     let m = p.media.get(&c.media).cloned().context("media")?;
                     let id = p.new_id();
-                    Some(Window { id, ..window(a, what, outline.as_ref(), found.is_some_and(|f| f.2), &m, &kept[i])? })
+                    Some(Window { id, ..window(a, what, outline.as_ref(), found.is_some_and(|f| f.2), &m, &kept[i], &things[i])? })
                 }
             };
             let wid = w.as_ref().map(|w| w.id);
@@ -476,10 +510,10 @@ pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 let mut at = wid;
                 if let Some(w) = w {
                     // another stroke goes over the one before
-                    let brush = y.windows.last_mut().filter(|l| what == "brush" && l.kind == WindowType::Matte && l.op == w.op && a.str("join").is_none());
+                    let brush = y.windows.last_mut().filter(|l| by_hand(what) && l.kind == WindowType::Matte && l.op == w.op && a.str("join").is_none());
                     match brush {
                         Some(l) => {
-                            ensure!(l.paint.len() < MaskStroke::MOST, "there are {} strokes already", l.paint.len());
+                            ensure!(l.paint.len() + w.paint.len() <= MaskStroke::MOST, "there are {} strokes already", l.paint.len());
                             l.paint.extend(w.paint);
                             at = Some(l.id)
                         }

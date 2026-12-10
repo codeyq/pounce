@@ -200,6 +200,8 @@ pub(crate) const REFUSED: &[Line] = &[
     ("there is no checksum list (.mhl) in {}", "There is no checksum list (.mhl) in this folder", "该文件夹中没有校验清单（.mhl）"),
     ("rate: {} pictures a second are not possible; {}", "This frame rate is not possible", "不支持此帧率"),
     ("{} is not in the Trash: {}", "It is not in the Trash", "它不在废纸篓中"),
+    ("playback is tested in the window of Pounce: open it", "Playback is tested in the window of Pounce", "播放测试要在 Pounce 的窗口里进行"),
+    ("'{}' is too short for a test of playback, which takes 3 seconds at least", "{0} is too short: a test of playback takes 3 seconds at least", "{0} 太短，播放测试至少需要 3 秒"),
     ("rating must be -1 (rejected) to 5", "A rating is 0 to 5, or rejected", "评分为 0 到 5，或标为弃用"),
     ("growing is true or false", "Still being written is on or off", "“仍在写入”只能打开或关闭"),
     ("media:{} is not another item of this bin", "It is not another item of this bin", "它不是此素材箱中的其他项目"),

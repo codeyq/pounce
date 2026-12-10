@@ -115,11 +115,15 @@ inline float3 hue_kept(constant DrtU& u, float3 lin, float3 o) {
     float s = length(c) / l / max(lo, 1e-9f); if (s > 0.9f) s = 0.9f + 0.1f * (1.0f - exp(-(s - 0.9f) / 0.1f)); s *= lo;
     return saturate(cube * (1.0f + s * (k1 + s * (k2 + s * k3))));
 }
-// mode 4 (pn_color::Vivid): the hue of light, and how colourful it is
-inline float3 vivid_of(constant DrtU& u, float3 lin) {
-    float3 d = u.hueOf * lin; float top = max3(d.x, d.y, d.z); if (top <= 0.0f) return float3(0);
+// mode 4 (pn_color::Vivid): the hue of light, and how colourful it is; with `sky`, by how much more it goes to white later because it is blue
+inline float4 vivid_of(constant DrtU& u, float3 lin, bool sky) {
+    float3 d = u.hueOf * lin; float top = max3(d.x, d.y, d.z); if (top <= 0.0f) return float4(0);
     d /= top; float3 p = ok_roots(u.shown * (0.5f * (d + sqrt(d * d + 1e-4f)))); float2 h = float2(dot(OK_A, p), dot(OK_B, p)); float c = dot(h, h), l = dot(OK_L, p);
-    if (c <= 0.0144f * l * l) return float3(0); float n = rsqrt(c); return float3(h * n, smoothstep(0.12f, 0.22f, c * n / l));
+    if (sky && h.y < 0.0f && h.y * h.y > 0.5f * c) {
+        float n = rsqrt(c), x = c * n / l, b = 2.0f * smoothstep(0.86602540f, 1.0f, dot(h, float2(-0.17364818f, -0.98480775f)) * n) * smoothstep(0.02f, 0.2f, x);
+        return float4(h * n, smoothstep(0.12f, 0.22f, x), b);
+    }
+    if (c <= 0.0144f * l * l) return float4(0); float n = rsqrt(c); return float4(h * n, smoothstep(0.12f, 0.22f, c * n / l), 0);
 }
 // a picture `o` with the lightness and the chroma that it has, turned to the hue `v.xy` by `v.z`; what is then outside of the display goes towards grey
 inline float3 vivid_turned(constant DrtU& u, float3 o, float3 v) {
@@ -133,15 +137,16 @@ inline float3 vivid_turned(constant DrtU& u, float3 o, float3 v) {
 }
 // `drt_render` of the default look, in which colourful light keeps its hue and goes to white later. Most of a picture is neither colourful nor near the edge of the display and is
 // not asked: there is no colourful light whose darkest channel is less than 0.36 below the brightest (X'Y'Z': 0.2).
-inline float3 vivid_render(constant DrtU& u, float3 lin) {
+// (with `sky`: no blue that counts has another brightest channel, or a darkest one that is less than 0.04 below.)
+inline float3 vivid_render(constant DrtU& u, float3 lin, bool sky) {
     float3 d = u.toDisplay * lin; float a = max3(d.x, d.y, d.z);
     if (a <= 0.0f) return float3(0);
-    float3 e = (a - d) / a, v = float3(0); float m = max3(e.x, e.y, e.z);
-    if (m > (u.luma.x > 0.0f ? 0.36f : 0.2f)) v = vivid_of(u, lin);
+    float3 e = (a - d) / a; float4 v = float4(0); float m = max3(e.x, e.y, e.z);
+    if (m > (u.luma.x > 0.0f ? 0.36f : 0.2f) || (sky && m > 0.04f && d.z == a)) v = vivid_of(u, lin, sky);
     if (m > u.rgc.w) e = rgc_compress(e, u.rgc.w, u.rgc.xyz);
     float3 n = max(1.0f - e, 0.0f);
     float b = saturate(n.z - max(n.x, n.y)); b *= b * b; n.y += u.look.w * b;
-    float4 y = tonescale(u, float4(a * n, a)) / u.peak; float t = min(y.w, 1.0f), w = t * t * t; if (v.z > 0.0f) w *= pow(w, v.z);
+    float4 y = tonescale(u, float4(a * n, a)) / u.peak; float t = min(y.w, 1.0f), w = t * t * t; if (sky) { if (v.z + v.w > 0.0f) w *= pow(w, v.z + v.w); } else if (v.z > 0.0f) w *= pow(w, v.z);
     float3 hp = n * t; hp += (t - hp) * float3(w, w + u.luma.w * b * (sqrt(w) - w), w);
     float3 o = mix(hp, y.xyz, u.look.x * t / max(t + u.look.z, 1e-9f));
     if (u.from > 0.0f && a > u.from) { float s = camera_shoulder(u, a); o *= s / t; o += (s - o) * smoothstep(0.75f, 0.98f, min3(d.x, d.y, d.z) / u.clipped); }
@@ -211,8 +216,8 @@ inline float3 drt_apply(constant DrtU& d, float3 lin) {
     return tf_encode(d.outTf.kind, d.outTf.k, nits / d.scale);
 }
 // the same of mode 4, in programs of their own: what others render by does not carry it along
-inline float3 vivid_apply(constant DrtU& d, float3 lin) {
-    float3 nits = vivid_render(d, lin) * (d.power.y > 0.0f ? d.scale * above_white(d, lin) : d.peak);
+inline float3 vivid_apply(constant DrtU& d, float3 lin, bool sky = false) {
+    float3 nits = vivid_render(d, lin, sky) * (d.power.y > 0.0f ? d.scale * above_white(d, lin) : d.peak);
     if (d.outTf.kind == TF_PQ) return nits_to_pq(nits);
     if (d.outTf.kind == TF_HLG) { float3 e = hlg_scene(d, nits); return hlg_oetf(e / max(max3(e.x, e.y, e.z), 1.0f)); }
     return tf_encode(d.outTf.kind, d.outTf.k, nits / d.scale);

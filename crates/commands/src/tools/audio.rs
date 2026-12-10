@@ -16,8 +16,8 @@ const PROCESS: &str = concat!(
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "audio_measure", title: "Measure sound", zh: "测量音频", core: false, ro: true, destr: false, idem: true, ops: &["loudness", "clips", "spectrum", "spectrogram", "phase", "silence", "picture", "excerpt", "state"],
-            desc: "Levels and loudness (BS.1770-4 / EBU R128). op=loudness(target?, from?, to?, history?) measures the mix of the timeline, one track by itself (track:A1) or a media item (media:7): integrated LUFS, loudness range, maximum momentary and short-term, true peak, sample peak, RMS, phase correlation, clipped runs; history=true adds momentary, short-term and true peak every 0.1 s ; clips(clips) measures the used part of each clip's media before its volume ; spectrum(target?, from?, to?, size?) average level in dB of 60 bands, 20 Hz to 20 kHz, and the strongest tones; with size (1024 to 65536) every line of a spectrum of that many samples, a full-scale sine is 0 dB ; spectrogram(target?, from?, to?, width?, height?) as a picture, time to the right, 20 Hz to 20 kHz upwards (equal steps per octave) ; phase(target?, from?, to?, width?) correlation of left and right, as a whole and every 0.1 s, levels of left, right, middle and side, and a goniometer as a picture (the same on both sides: straight up) ; silence(target?, from?, to?, threshold?, min_silence=0.35) lists silent spans in seconds, to the sample and without a pad, and the gate (dBFS RMS in 10 ms): given as threshold, else found, never above -50; sounds under 60 ms do not end a silence ; picture(target?, from?, to?, width?, height?) the waveform as a picture: extent and RMS of every column, full scale red ; excerpt(target?, from, to, channels?, rate?) up to 10 seconds of it to listen to, a WAV of 16 bit ; state = what the meters show now (playback). Times of a media item are seconds from its start. Long programmes take about a second per minute.",
-            schema: || obj(json!({"target": st("master (default), track:A1 or media:7."), "from": time_s(), "to": time_s(), "history": boolean("Include the curves."), "clips": clips_s(), "threshold": num("dBFS below which it is silent; chosen from the material when left out."), "min_silence": num("Seconds; shorter pauses do not count."), "width": int("picture, spectrogram: pixels (1200); phase: 300."), "height": int("picture, spectrogram: pixels (300)."), "size": int("spectrum: samples, a power of two."), "channels": en(&["mono", "stereo"], "excerpt: mono by default."), "rate": int("excerpt: 16000 (default), 24000 or 48000."), "timeline": tl_s()})), run: measure_run }.into(),
+            desc: "Levels and loudness (BS.1770-4 / EBU R128). op=loudness(target?, from?, to?, history?) measures the mix of the timeline, one track (track:A1) or clip (clip:12) by itself or a media item (media:7): integrated LUFS, loudness range, maximum momentary and short-term, true peak, sample peak, RMS, phase correlation, clipped runs; history=true adds momentary, short-term and true peak every 0.1 s ; clips(clips) measures the used part of each clip's media before its volume ; spectrum(target?, from?, to?, size?) average level in dB of 60 bands, 20 Hz to 20 kHz, and the strongest tones; with size (1024 to 65536) every line of a spectrum of that many samples, a full-scale sine is 0 dB ; spectrogram(target?, from?, to?, width?, height?) as a picture, time to the right, 20 Hz to 20 kHz upwards (equal steps per octave) ; phase(target?, from?, to?, width?) correlation of left and right, as a whole and every 0.1 s, levels of left, right, middle and side, and a goniometer as a picture (the same on both sides: straight up) ; silence(target?, from?, to?, threshold?, min_silence=0.35) lists silent spans in seconds, to the sample and without a pad, and the gate (dBFS RMS in 10 ms): given as threshold, else found, never above -50; sounds under 60 ms do not end a silence ; picture(target?, from?, to?, width?, height?) the waveform as a picture: extent and RMS of every column, full scale red ; excerpt(target?, from, to, channels?, rate?) up to 10 seconds of it to listen to, a WAV of 16 bit ; state = what the meters show now (playback). Times of a media item are seconds from its start. Long programmes take about a second per minute.",
+            schema: || obj(json!({"target": st("master (default), track:A1, clip:12 (as it sounds where it lies) or media:7."), "from": time_s(), "to": time_s(), "history": boolean("Include the curves."), "clips": clips_s(), "threshold": num("dBFS below which it is silent; chosen from the material when left out."), "min_silence": num("Seconds; shorter pauses do not count."), "width": int("picture, spectrogram: pixels (1200); phase: 300."), "height": int("picture, spectrogram: pixels (300)."), "size": int("spectrum: samples, a power of two."), "channels": en(&["mono", "stereo"], "excerpt: mono by default."), "rate": int("excerpt: 16000 (default), 24000 or 48000."), "timeline": tl_s()})), run: measure_run }.into(),
         D { name: "audio_process", title: "Process sound", zh: "处理音频", core: false, ro: false, destr: false, idem: true, ops: super::produce::OPS,
             desc: PROCESS,
             schema: || super::produce::props(obj(json!({"clips": clips_s(), "target": en(&["master"], "Normalise the main fader instead of clips."), "mode": en(&["lufs", "true_peak", "peak"], "What is brought to the level."), "level": num("LUFS, dBTP or dBFS."), "max_true_peak": num("dBTP that lufs mode does not pass (default -1)."), "relative": boolean("One gain for all clips."), "threshold": num("remove_silence: dBFS below which it is silent; chosen from the material when left out."), "min_silence": num("Seconds; shorter pauses stay."), "pad": num("Seconds kept on both sides of every sound."), "action": en(&["preview", "delete", "lift", "mark"], "Default preview."), "ripple_tracks": crate::ripple::arg(), "from": time_s(), "to": time_s(), "timeline": tl_s()}))), run: process }.into(),
@@ -271,11 +271,32 @@ fn source_of(app: &App, a: &Args, p: &ProjectRef, seq: &SequenceRef) -> Result<S
         ensure!(r.1 > r.0, "nothing to measure: the range is empty, {:.3} to {:.3} s", r.0 as f64 / 48000.0, r.1 as f64 / 48000.0);
         return Ok(Sound::Media(x, st.layout.clone(), r, m.clone()));
     }
-    let range = range_of(app, a, seq)?;
+    // a clip where it lies, as it sounds there; of a picture the sound that goes with it
+    let clip = match target.strip_prefix("clip:") {
+        None => None,
+        Some(id) => {
+            let id = parse_id(id).with_context(|| format!("bad clip id in '{target}'"))?;
+            let Some(c) = seq.clip(id) else { return Err(no_clip(p, seq, id)) };
+            let sounds = seq.audio.iter().flat_map(|t| t.clips.iter().map(move |x| (t.id, x))).filter(|(_, x)| x.id == c.id || c.link != 0 && x.link == c.link);
+            Some(sounds.min_by_key(|(_, x)| x.id != c.id).with_context(|| format!("'{}' has no sound", c.name))?)
+        }
+    };
+    let range = match clip {
+        Some((_, c)) => {
+            let (f, t) = crate::there::range(app, a, seq)?;
+            let (f, t) = (f.unwrap_or(c.start).max(c.start), t.unwrap_or(c.end()).min(c.end()));
+            ensure!(t > f, "nothing to measure: the range is empty, {} to {}", tc(seq, f), tc(seq, t));
+            (f, t)
+        }
+        None => range_of(app, a, seq)?,
+    };
     if matches!(target, "master" | "timeline") {
         return Ok(Sound::Mix(p.clone(), seq.clone(), range));
     }
-    let id = track_of(&json!(target.strip_prefix("track:").unwrap_or(target)), seq)?;
+    let id = match clip {
+        Some((t, _)) => t,
+        None => track_of(&json!(target.strip_prefix("track:").unwrap_or(target)), seq)?,
+    };
     let mut q = (**p).clone();
     let s = q.seq_mut(seq.id)?;
     ensure!(s.audio.iter().any(|t| t.id == id), "'{target}' is not an audio track");
@@ -284,7 +305,11 @@ fn source_of(app: &App, a: &Args, p: &ProjectRef, seq: &SequenceRef) -> Result<S
     s.master = Default::default();
     s.master_muted = false;
     s.master_fx.clear();
-    s.track_mut(id).context("track")?.muted = false;
+    let t = s.track_mut(id).context("track")?;
+    t.muted = false;
+    if let Some((_, c)) = clip {
+        t.clips.retain(|x| x.id == c.id)
+    }
     let q = std::sync::Arc::new(q);
     let s = q.seq(seq.id).cloned().context("timeline")?;
     Ok(Sound::Mix(q, s, range))

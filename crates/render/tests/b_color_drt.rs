@@ -274,3 +274,28 @@ fn the_gpu_is_the_formula() {
         }
     }
 }
+/// A node of a photograph that was found for it (`Node::late_blue`) has blue go to white later, as the formula says; one that is off, and none, do not.
+#[test]
+fn blue_goes_to_white_later_where_a_node_says_so() {
+    use pn_model::*;
+    let (light, di) = (colours(), pn_color::Gamut::DavinciWide);
+    let by = |out: &str, peak: f64, late_blue: bool, enabled: bool| {
+        shown_by("pounce2", 1.0, out, peak as f32, &light, |s| {
+            let n = [(4, true, false), (5, enabled, late_blue)].map(|(id, enabled, late_blue)| Node { id, enabled, late_blue, inputs: vec![if id == 5 { 4 } else { 0 }], ..Default::default() });
+            s.clip.grade = Some(std::sync::Arc::new(Grade { output: 5, nodes: n.into(), ..Default::default() }));
+        })
+    };
+    for (out, peak, _) in OUTS {
+        let plain = by(out, peak, false, true);
+        assert!(by(out, peak, true, false) == by(out, peak, false, false), "{out}: a node that is off");
+        let p = pn_color::DrtParams::new(pn_color::Drt::Pounce2, di, pn_color::space(out), peak).white(203.0).late_blue(true);
+        let mut moved = 0.0f64;
+        for ((l, c), was) in light.iter().zip(by(out, peak, true, true)).zip(plain) {
+            let want = p.apply(*l);
+            let d = (0..3).map(|k| (c[k] - want[k]).abs().min(40.0 * (lit(out, peak, c[k]) - lit(out, peak, want[k])).abs())).fold(0.0, f64::max);
+            assert!(d < 3e-3, "{out} {peak}: {l:?} is {c:?}, the formula has {want:?}");
+            moved = moved.max((0..3).map(|k| was[k] - c[k]).fold(0.0, f64::max))
+        }
+        assert!(moved > if peak == 100.0 { 0.03 } else { 0.0 }, "{out} {peak}: {moved}");
+    }
+}

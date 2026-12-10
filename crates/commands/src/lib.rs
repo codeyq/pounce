@@ -32,6 +32,7 @@ pub mod chat;
 mod cost;
 pub mod control;
 pub mod doors;
+mod drafts;
 pub mod doubt;
 pub mod errors;
 pub mod events;
@@ -143,8 +144,12 @@ pub struct App {
     /// `keyframe op=auto`.
     pub(crate) auto_key: std::sync::atomic::AtomicBool,
     clipboard: Mutex<Value>,
+    /// What was done to every photo, also before the project was opened.
+    pub past: Arc<tools::photo_past::Past>,
     /// Photos whose white balance Auto gave.
     pub white_autos: tools::photo_white::Autos,
+    /// What is worked on that is not in the project yet.
+    pub(crate) drafts: drafts::Drafts,
     last_notes: Mutex<Vec<String>>,
     /// The commit that the application is built from; empty when it does not say.
     pub commit: std::sync::OnceLock<&'static str>,
@@ -346,6 +351,7 @@ impl App {
             together: together::Together::of(&engine.doc),
             along: Default::default(),
             events: events::Events::of(&engine),
+            past: tools::photo_past::Past::of(&engine.doc),
             engine,
             ui: RwLock::new(None),
             prefs: RwLock::new(None),
@@ -355,6 +361,7 @@ impl App {
             auto_key: Default::default(),
             clipboard: Mutex::new(Value::Null),
             white_autos: Default::default(),
+            drafts: Default::default(),
             last_notes: Mutex::default(),
             commit: Default::default(),
             rights: Mutex::default(),
@@ -571,6 +578,7 @@ impl App {
             false => doc.edit_in(bound::opened(), expect, &label, key, change),
             true => {
                 bound::still_here(doc)?;
+                let _open = self.drafts.open();
                 let (base, rev) = doc.now();
                 unchanged_since(expect, rev)?;
                 let mut draft = doc.draft_of(&base);
@@ -633,6 +641,7 @@ impl App {
         let since = std::time::Instant::now();
         let (expect, force) = (expected(a), nested::forced(a));
         bound::still_here(&self.engine.doc)?;
+        let _open = self.drafts.open();
         let (base, rev) = self.engine.doc.now();
         unchanged_since(expect, rev)?;
         BATCH.with(|b| *b.borrow_mut() = Some(self.engine.doc.draft_of(&base)));
@@ -788,6 +797,10 @@ impl App {
         if let (Some((before, a)), Ok(_)) = (&wrote, &r) {
             tools::comp_code::written(self, ctx, before, &self.project(), a)
         }
+        // (who calls may be gone in a moment)
+        if outer && ctx.actor != "person" {
+            self.past.catch_up()
+        }
         if outer {
             self.observe()
         }
@@ -937,8 +950,8 @@ impl App {
         let outer = DEPTH.replace(DEPTH.get() + 1) == 0;
         let _d = Scope(DRY.replace(dry), OVER_LOCKS.replace(matches!((t.name, a.op()), ("project", "restore") | ("project_settings", _) | ("track", _) | ("interchange", _) | ("lut", "relink"))), TOOL.replace(t.name));
         // (photos that came in a moment ago are seen and written as they begin)
-        if outer && !dry && ctx.actor != "person" {
-            tools::photos_begun(self, ctx, t.name, &a)
+        if outer && !dry && ctx.actor != "person" && tools::photos_begun(self, ctx, t.name, &a) {
+            bound::waited(&self.engine.doc)
         }
         // long work is a line of the list of background work. What a person waits for (pressed in the window) goes on at once, without rests, also when the
         // Mac is warm: only what is played or recorded holds it, so that nothing of that drops. Work of agents and work behind what is shown (`nobody_waits`)
@@ -1309,6 +1322,24 @@ pub fn nearest<'a>(s: &str, it: impl Iterator<Item = &'a str>) -> Vec<String> {
     v.sort();
     v.into_iter().take(3).map(|x| x.1).collect()
 }
+/// The one that a word was meant to be, if one is like it: a wrong guess is worse than none.
+pub fn meant_by<'a>(s: &str, it: impl Iterator<Item = &'a str>) -> Option<String> {
+    let near = nearest(s, it).into_iter().next()?;
+    let (a, b): (Vec<char>, Vec<char>) = (s.chars().collect(), near.chars().collect());
+    // (it begins alike, has as many letters in their order as two thirds of the longer one, or the one is in the other)
+    let begins = a.iter().zip(&b).take_while(|x| x.0 == x.1).count();
+    let mut row = vec![0usize; b.len() + 1];
+    for x in &a {
+        let mut before = 0;
+        for (j, y) in b.iter().enumerate() {
+            let up = row[j + 1];
+            row[j + 1] = if x == y { before + 1 } else { up.max(row[j]) };
+            before = up
+        }
+    }
+    let (short, long) = (a.len().min(b.len()), a.len().max(b.len()));
+    (begins >= 3 || 3 * row[b.len()] >= 2 * long || short >= 3 && (near.contains(s) || s.contains(&near))).then_some(near)
+}
 /// Arguments as the tool reads them: converted where the meaning is clear, refused with words otherwise (same rules as the MCP layer).
 /// Arguments under other names that mean one of the tool's own (duration for dur): there is one word per idea, but the usual others are read.
 pub fn rename(t: &ToolDef, v: &mut Value) {
@@ -1368,6 +1399,15 @@ fn validate(t: &ToolDef, mut v: Value, actor: &str) -> Result<Value> {
     // (one that tells of less than there is, as long as that is held back, has a schema of its own)
     let s = schemas.get(t.name).filter(|_| find(t.name).is_none_or(|x| std::ptr::eq(x, t))).unwrap_or_else(|| own.insert(t.input_schema()));
     let mut bad = check::coerce(s, &mut v);
+    // (the arguments of the operation, not those of all of them)
+    if let Some((op, row)) = v["op"].as_str().and_then(|op| uses::row(t.name, op).map(|r| (op, r))) {
+        for b in &mut bad {
+            if b.starts_with("unknown argument '") && let Some(i) = b.find(" Valid: ") {
+                b.truncate(i);
+                *b += &if row.is_empty() { format!(" op={op} takes no arguments of its own") } else { format!(" op={op} takes {}", row.split(' ').filter(|x| s["properties"].get(*x).is_some()).collect::<Vec<_>>().join(", ")) }
+            }
+        }
+    }
     bad.extend(check::inside(t.name, &mut v));
     ensure!(bad.is_empty(), "{}: {}", t.name, bad.join("; "));
     ensure!(t.ops.is_empty() || v["op"].is_string(), "{}: 'op' is required. One of: {}", t.name, t.ops.join(", "));

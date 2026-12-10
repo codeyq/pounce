@@ -24,12 +24,16 @@ motion_track	run	film direction=backward	page color > node > shape > tab tracker
 motion_track	run	film	page color > node > shape > tab tracker > press track.both
 grade	pick	film xy	page color > node > tab qualifier > at qualifier/desk.pick > spot xy
 # ---------------------------------------------------------------- masks on the Photo page
+photo	mask	album mask join=subtract part=object points	page photo > node > open parts/subtract > item object > stroke points > set
+photo	mask	album mask join=intersect part=object points	page photo > node > open parts/intersect > item object > stroke points > set
+photo	mask	album mask part=object points	page photo > node > open parts/add > item object > stroke points > set
 photo	mask	album mask join=subtract part=brush points	page photo > node > open parts/subtract > item brush > stroke points > set
 photo	mask	album mask join=intersect part=brush points	page photo > node > open parts/intersect > item brush > stroke points > set
 photo	mask	album mask part=brush points	page photo > node > open parts/add > item brush > stroke points > set
 photo	mask	album mask join=subtract	page photo > node > open parts/subtract > item @part > set
 photo	mask	album mask join=intersect	page photo > node > open parts/intersect > item @part > set
 photo	mask	album mask part	page photo > node > open parts/add > item @part > set
+photo	mask	album part=object points	page photo > clip > open parts/part.new > item object > stroke points > set
 photo	mask	album part=brush points	page photo > clip > open parts/part.new > item brush > stroke points > set
 photo	mask	album part=radial points	page photo > clip > open parts/part.new > item radial > draw points > set
 photo	mask	album part=linear points	page photo > clip > open parts/part.new > item linear > draw points > set

@@ -309,7 +309,7 @@ pub const GUESTS: &[(&str, &str)] = &[
     ("conform", "report lock conflicts compare"),
     ("vfx", "name list"),
     ("interchange", "formats"),
-    ("photo", "album list get group auto tone point edit mask repair tag paste reset duplicate merge denoise enlarge sharpest join leave proof"),
+    ("photo", "album list get group auto tone point edit mask repair tag paste reset duplicate merge denoise enlarge sharpest join leave proof history go_back"),
     // pictures
     ("param_get", ""),
     ("param_set", ""),
@@ -340,7 +340,7 @@ pub const GUESTS: &[(&str, &str)] = &[
     ("frame_sheet", "compare lightbox"),
     ("scope_read", ""),
     ("qc", "visual scan flash verify pace spelling"),
-    ("playback", "range around again loop bypass scrub stop state get set draw_again"),
+    ("playback", "range around again loop bypass scrub stop state get set check checked draw_again"),
     // sound
     ("audio_measure", "loudness clips spectrum spectrogram phase silence picture excerpt state"),
     ("audio_process", "normalize remove_silence bounce type_preset auto_mix fit_music beats learn_noise renew checkerboard match zero_crossing repair_samples field_mix separate"),

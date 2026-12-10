@@ -1121,6 +1121,7 @@ pub fn tables() -> Vec<&'static [Entry]> {
         // masks
         crate::photo_parts::STRINGS,
         crate::photo_repair::STRINGS,
+        crate::photo_past::STRINGS,
         crate::photo_versions::STRINGS,
         crate::photo_card::STRINGS,
         crate::photo_join::STRINGS,
@@ -1167,6 +1168,7 @@ pub fn tables() -> Vec<&'static [Entry]> {
         crate::unsaved::STRINGS,
         crate::notes::read::STRINGS,
         crate::diagnostics::STRINGS,
+        crate::play_check::STRINGS,
         crate::health::STRINGS,
         crate::replaced::STRINGS,
         crate::verbs::document::STRINGS,

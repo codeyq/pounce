@@ -16,6 +16,7 @@ pub const STRINGS: &[Entry] = &[
     ("brush.radial", "Drag from the middle to a corner · Esc cancels", "从中心向一角拖动 · Esc 取消"),
     ("brush.color", "Press a colour in the photo · Esc cancels", "点按照片中的颜色 · Esc 取消"),
     ("brush.person", "Press the person · Esc cancels", "点按人物 · Esc 取消"),
+    ("brush.object", "Paint over it or around it · [ ] size · Esc cancels", "在物体上涂抹或圈出 · [ ] 大小 · Esc 取消"),
     ("brush.repair", "Press or paint · [ ] size · Esc ends", "点按或涂抹 · [ ] 大小 · Esc 结束"),
     ("brush.flow", "Flow", "流量"),
     ("brush.end", "Stop painting", "停止涂抹"),
@@ -28,6 +29,8 @@ pub enum Tool {
     Radial,
     Colour,
     Person,
+    /// Something that is painted over roughly.
+    Thing,
     /// Until it is put away.
     Repair,
 }
@@ -52,7 +55,7 @@ fn id() -> Id {
 /// The next press or drag in the photo is for this; `args`: the command that it becomes.
 pub fn arm(ui: &mut Ui, s: &mut Session, tool: Tool, args: Value) {
     s.pick.aim = None;
-    if matches!(tool, Tool::Paint | Tool::Repair) {
+    if matches!(tool, Tool::Paint | Tool::Thing | Tool::Repair) {
         soon(s)
     }
     let st = ui.state::<State>(id());
@@ -72,6 +75,7 @@ pub fn says(tool: Tool) -> &'static str {
         Tool::Radial => "brush.radial",
         Tool::Colour => "brush.color",
         Tool::Person => "brush.person",
+        Tool::Thing => "brush.object",
         Tool::Repair => "brush.repair",
     })
     .text
@@ -190,7 +194,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
     }
     let area = pic.visible();
     let o = ui.interact(area, Id::new("photo.brush.area"), Sense::CLICK | Sense::DRAG).cursor(ui, Cursor::Crosshair);
-    let brush = matches!(tool, Tool::Paint | Tool::Repair);
+    let brush = matches!(tool, Tool::Paint | Tool::Thing | Tool::Repair);
     if brush {
         let (r, soft, all) = brush_of(ui);
         for (key, k) in [(Key::Char('['), 1.0 / 1.15), (Key::Char(']'), 1.15)] {
@@ -247,7 +251,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
     ui.draw.push_clip(area);
     let pts: Vec<Vec2> = st.iter().map(to).collect();
     match tool {
-        Tool::Paint | Tool::Repair => {
+        Tool::Paint | Tool::Thing | Tool::Repair => {
             if pts.len() > 1 {
                 ui.draw.polyline(&pts, (px * 2.0).max(1.0), col.fade(0.35), false);
             }
@@ -290,7 +294,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
     let points: Vec<Value> = v.iter().map(|p| { let a = at(p); json!([a[0], a[1]]) }).collect();
     let mut a = args;
     // (a stroke of a mask is of the photo that it is painted over; everything else is for all that are chosen)
-    a["ids"] = if tool == Tool::Paint { json!([format!("clip:{}", c.id)]) } else { json!(crate::photo_desk::ids(s, &c)) };
+    a["ids"] = if matches!(tool, Tool::Paint | Tool::Thing) { json!([format!("clip:{}", c.id)]) } else { json!(crate::photo_desk::ids(s, &c)) };
     a["points"] = json!(points);
     if less {
         a["erase"] = json!(true)
@@ -311,10 +315,10 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
         }
     }
     let name = match tool { Tool::Repair => tr("repair.repair").text, _ => crate::photo_parts::name_of(a["part"].as_str().unwrap_or("")) };
-    if tool == Tool::Person || tool == Tool::Repair {
+    if matches!(tool, Tool::Person | Tool::Thing | Tool::Repair) {
         // (it is looked for: not in the way of the next stroke)
         crate::photo_parts::start(ui, s, name, a);
-        if tool == Tool::Person {
+        if tool != Tool::Repair {
             put_away(ui)
         }
         return;

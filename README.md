@@ -73,9 +73,11 @@ To remove it, delete Pounce.app. Settings, the library and caches are in `~/Libr
 |---|---|
 | ![Colour page: shots, viewer, nodes, scopes, wheels and curves](docs/images/color-en.jpg) | ![Audio page: timeline, mixer, loudness](docs/images/audio-en.jpg) |
 
-![Deliver page: queue, viewer and timeline](docs/images/deliver-en.jpg)
+| Photos | Deliver |
+|---|---|
+| ![Photo page: album, photo, its settings and the strip of photos](docs/images/photo-en.jpg) | ![Deliver page: queue, viewer and timeline](docs/images/deliver-en.jpg) |
 
-The pictures show the program itself, drawn without a window, with footage generated for tests. The file names, the cameras and the conversation in them are made up.
+The pictures show the program itself, drawn without a window, with footage generated for tests. The file names, the cameras and the conversation in them are made up. The photos are camera files under CC0 from raw.pixls.us.
 
 ## How it is built
 

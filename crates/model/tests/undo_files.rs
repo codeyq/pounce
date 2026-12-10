@@ -8,6 +8,13 @@ use std::sync::{Mutex, MutexGuard};
 
 static ONE: Mutex<()> = Mutex::new(());
 fn alone() -> MutexGuard<'static, ()> {
+    // (in a folder of its own: some of these tests shut it, and other tests that run beside this one write there too)
+    static HOME: std::sync::Once = std::sync::Once::new();
+    HOME.call_once(|| {
+        let d = std::env::temp_dir().join(format!("pn-undo-files-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        set_cache_dir(Some(d))
+    });
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 /// Steps that each carry something of their own, 24 KB that cannot be made smaller, so that each has a file of its own.

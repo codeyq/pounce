@@ -6,7 +6,7 @@
     {"id": "footage", "kind": "media_list", "about": "Long recordings.", "required": true},
     {"id": "secs", "kind": "number", "about": "Wanted length in seconds.", "default": 60, "min": 3, "max": 1800},
     {"id": "words", "kind": "data", "about": "Words that make a line a highlight, as a list."},
-    {"id": "size", "kind": "data", "about": "[width, height].", "default": [1920, 1080]}
+    {"id": "size", "kind": "data", "about": "[width, height]; left out: as the project says."}
   ],
   "steps": [
     {"id": "cut", "about": "Find and cut the moments", "tool": "assemble", "args": {"op": "highlights", "ids": "${footage}", "secs": "${secs}", "words": "${words}", "size": "${size}", "images": false}, "look": true}

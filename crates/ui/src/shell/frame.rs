@@ -121,6 +121,11 @@ impl Core {
             loge!("ui", "frame failed: {e:#}");
             return;
         }
+        if id.is_main()
+            && let Some(n) = crate::presented::goes()
+        {
+            d.on_presented(move |at| crate::presented::came(n, at))
+        }
         if sync {
             cmd.commit_present_sync(d);
         } else {

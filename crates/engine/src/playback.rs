@@ -20,7 +20,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering::*};
 use std::time::{Duration, Instant};
 
+mod check;
 mod seen;
+pub use check::{Came, Checked};
 pub use seen::Detail;
 
 pub struct ViewerFrame {
@@ -225,6 +227,10 @@ pub trait MasterClock: Send + Sync {
     fn scrub(&self, p: &ProjectRef, seq: &SequenceRef, t: Time);
     fn position(&self) -> Option<Time>;
     fn project_changed(&self, p: &ProjectRef);
+    /// What is heard at this moment of the host clock (ns). None: nothing goes out that could be heard.
+    fn heard_at(&self, _host: u64) -> Option<Time> {
+        None
+    }
     /// The playhead rests at `t`; playing would go on from there at `speed`. `may`: files that may be opened for it. Returns at once.
     fn rested(&self, _p: &ProjectRef, _seq: &SequenceRef, _t: Time, _speed: f64, _may: &(dyn Fn(&Path) -> bool + Sync)) {}
     /// Playback that follows repeats [from, to) without a gap; the position wraps.
@@ -401,6 +407,10 @@ pub struct Playback {
     serial: AtomicU64,
     /// Still pictures that were shown.
     stills: AtomicU64,
+    /// It is being checked (`check`), with what; and what came of it the last time.
+    checks: AtomicBool,
+    check: Mutex<Option<check::Check>>,
+    checked: Mutex<Option<Checked>>,
     tally: Ranked<{ rank::WINDOW }, Tally>,
     /// The last frame that is due, as the thread that draws knows it, and since which jump.
     end: AtomicI64,
@@ -530,7 +540,9 @@ fn superseded(newer: bool, since_shown: Option<Duration>, waited: Duration) -> b
 }
 /// A picture that could not be made is tried again after this long.
 const RETRY: u64 = 200;
-const AHEAD: usize = 5;
+const AHEAD: usize = 6;
+/// A display that shows what is drawn later than this (ns) does not say so truly.
+const FAR: u64 = 100_000_000;
 /// A playhead that has not been moved for this long (ms) has been put down.
 const REST: u64 = 150;
 /// Frames that are made ahead of it, so that playing begins with them.
@@ -570,6 +582,9 @@ impl Playback {
             cur: ArcSwapOption::empty(),
             serial: AtomicU64::new(1),
             stills: 0.into(),
+            checks: false.into(),
+            check: Mutex::default(),
+            checked: Mutex::default(),
             tally: Ranked::default(),
             end: 0.into(),
             end_of: 0.into(),
@@ -1339,18 +1354,28 @@ impl Playback {
     }
     /// Frame to show right now. Call once per display refresh.
     pub fn current(&self) -> Option<Arc<ViewerFrame>> {
-        self.asked.store(pn_audio::device::host_time_ns(), Relaxed);
-        self.due()
+        self.current_at(None)
+    }
+    /// The same for a display that shows it at this moment of the host clock (ns): what is drawn now is seen one or two refreshes later, and is what is heard then.
+    pub fn current_at(&self, host: Option<u64>) -> Option<Arc<ViewerFrame>> {
+        let now = pn_audio::device::host_time_ns();
+        self.asked.store(now, Relaxed);
+        self.due_in(host.map_or(0, |h| h.saturating_sub(now)).min(FAR))
     }
     /// The frame that is due, for a display or for who takes the place of one.
     pub(crate) fn due(&self) -> Option<Arc<ViewerFrame>> {
+        self.due_in(0)
+    }
+    /// The same of the moment in so many ns.
+    fn due_in(&self, ahead: u64) -> Option<Arc<ViewerFrame>> {
         // first the count, then the clock
         let jump = self.jump.load(Acquire);
         let live = **self.live.load();
         let due = live.playing.then(|| {
             let read = self.read();
             // only a loop counts its passes with the transport held
-            let u = if live.lap.is_some() { Self::here(&mut self.m.lock(), read).u } else { live.rate.to_frame(live.clock(read.0)) };
+            // (and near its seam the clock does not say what comes behind it)
+            let u = if live.lap.is_some() { Self::here(&mut self.m.lock(), read).u } else { live.rate.to_frame(live.clock(read.0) + Time::from_secs(ahead as f64 * 1e-9 * live.speed)) };
             (if live.speed >= 0.0 { 1 } else { -1 }, u)
         });
         if let Some((dir, u)) = due {

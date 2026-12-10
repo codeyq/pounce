@@ -345,6 +345,21 @@ pub fn rectangles(p: &Picture, smallest: f32) -> Result<Vec<([[f32; 2]; 4], f32)
 }
 
 // ------------------------------------------------------------------ masks
+/// Vision gets ready when people are first cut out, and falls when two threads have it do so at the same time (macOS 27.2: up to one process in eight). Whoever comes first is
+/// alone; from then on nobody waits.
+fn first_alone<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    static READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static ALONE: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let ready = || READY.load(std::sync::atomic::Ordering::Acquire);
+    let alone = (!ready()).then(|| ALONE.lock());
+    if ready() {
+        drop(alone);
+        return f();
+    }
+    let r = f();
+    READY.store(r.is_ok(), std::sync::atomic::Ordering::Release);
+    r
+}
 /// All people in a picture as one soft mask. The request is stateful: feeding consecutive frames to the same segmenter steadies the mask.
 pub struct PersonSegmenter {
     r: Retained<VNGeneratePersonSegmentationRequest>,
@@ -371,8 +386,8 @@ impl PersonSegmenter {
             let pb = p.buffer()?;
             let r: &VNRequest = &self.r;
             // SAFETY: the handler and the request stay on this thread (the type is !Send); the buffer outlives the call.
-            unsafe { self.h.performRequests_onCVPixelBuffer_error(&NSArray::from_slice(&[r]), pb.cf()) }
-                .or_else(|e| failed("person segmentation", e))?;
+            first_alone(|| unsafe { self.h.performRequests_onCVPixelBuffer_error(&NSArray::from_slice(&[r]), pb.cf()) }
+                .or_else(|e| failed("person segmentation", e)))?;
             // SAFETY: results of a performed request.
             let o = unsafe { self.r.results() }.and_then(|v| v.firstObject()).context("person segmentation returned nothing")?;
             // SAFETY: plain property read; the buffer is retained by the result.

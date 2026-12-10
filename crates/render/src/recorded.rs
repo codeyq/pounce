@@ -69,7 +69,7 @@ impl Plan {
         let alone = *opacity == 1.0 && *blend == 0 && near.is_empty() && woven.is_empty() && echoes.is_empty() && stages.is_none() && comps.is_empty() && notes.is_empty() && sharp.is_none() && mattes.is_empty() && stand_in.is_none() && kept_node.is_none() && deep.is_none();
         let st = self.stages(l);
         let Stages { node: _, convert, out } = st;
-        let ColorPipeline { mode: _ /* the stages */, lut: _, lut_input: _, lut_output: _, lut_mix: _, look, look_mix: _, hdr: _ } = pipeline;
+        let ColorPipeline { mode: _ /* the stages */, lut: _, lut_input: _, lut_output: _, lut_mix: _, look, look_mix: _, hdr: _, late_blue: _ } = pipeline;
         let light = !convert && out == OutStage::None && !self.compresses(l) && look.is_empty() && no_grade(grade, opts);
         let m = media.as_ref()?;
         if !(alone && light && neutral_media(m) && neutral_clip(clip)) {

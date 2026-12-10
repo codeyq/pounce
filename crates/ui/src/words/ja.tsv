@@ -13489,3 +13489,188 @@ No teeth are seen in it	歯は見えません
 {name}: no longer looked for	{name}：検出をキャンセルしました
 It removes a photo or a mask: press that first	写真またはマスクを削除します。先にクリックしてください
 Undo reject	不採用を取り消す
+Before the first edit	最初の編集の前
+Show all {n}	{n} 件をすべて表示
+Back to: {what}	次の状態に戻す：{what}
+Test playback	再生をテスト
+Playback test	再生テスト
+Testing playback. Space stops it	再生をテスト中。スペースキーで停止
+All {n} frames were shown in time	{n} フレームすべてが時間どおりに表示されました
+{m} of {n} frames were not shown	{n} フレームのうち {m} フレームが表示されませんでした
+The display shows {hz} frames a second, the timeline has {fps}	ディスプレイは毎秒 {hz} フレーム、タイムラインは {fps} フレームです
+Between two frames	フレームの間隔
+Picture behind sound	映像の音声からの遅れ
+{a} ms, at most {b} ms	{a} ms、最大 {b} ms
+No sound was played	音声は再生されませんでした
+Tested	テスト内容
+{s} s, {w} × {h}, {fps} fps	{s} 秒、{w} × {h}、{fps} fps
+Too little was played to say how well it plays	再生時間が短く、判定できません
+A lower playback resolution or a cached range plays more smoothly	再生解像度を下げるか、範囲をキャッシュすると滑らかに再生できます
+Test again	もう一度テスト
+Copy result	結果をコピー
+The result was copied	結果をコピーしました
+Plays a minute of the timeline and says how many frames were not shown, and whether picture and sound go together.	タイムラインを 1 分間再生し、表示されなかったフレームの数と、映像と音声が合っているかを知らせます。
+Playback is tested in the window of Pounce	再生のテストは Pounce のウインドウで行います
+{0} is too short: a test of playback takes 3 seconds at least	{0} は短すぎます。再生のテストには 3 秒以上必要です
+Add angle	アングルを追加
+Add graphic	グラフィックを追加
+Add sound	音声を追加
+Add to album	アルバムに追加
+Align script	台本を合わせる
+Animation texts and colours	アニメーションの文字と色
+Append node	ノードを末尾に追加
+Apply difference	差分を適用
+As the camera showed it	カメラの見え方
+Attach sound	音声を付ける
+Attach to motion	動きに付ける
+Audio type	オーディオの種類
+Auto tone	自動階調
+Automation follows edits	オートメーションを編集に追従
+Automation mode	オートメーションモード
+Batch fades	フェードを一括設定
+Beats	ビート
+Change voice	声を変える
+Choose a network	モデルを選択
+Choose take	テイクを選択
+Classify sound	音声を分類
+Clean up tracks	トラックを整理
+Clear automation	オートメーションを消去
+Colour space of the library	ライブラリの色空間
+Composition of its own	独立したコンポジション
+Compound clip to multicam	複合クリップをマルチカムに
+Corrected transcript	文字起こしを修正
+Cover for privacy	プライバシーのために隠す
+Detach sound	音声を切り離す
+Duplicate photos	写真を複製
+Dust stamp	ごみを修復
+Edit angle	アングルを編集
+Edit media table	メディア表を編集
+Extend clip	クリップを延長
+Face of effect	エフェクトの顔
+Foley	フォーリー
+Fonts that may be used	使用できるフォント
+Forget words	単語を忘れる
+Frames as they were	フレームを元に戻す
+Generate	生成
+Grade of the angle	アングルのグレード
+Group photos	写真をグループ化
+Group version	グループのバージョン
+Import Dolby Vision metadata	Dolby Vision メタデータを読み込む
+Import switcher recording	スイッチャーの収録を読み込む
+Input LUT	入力 LUT
+Join angles	アングルを結合
+Key as transparency	キーを透明度に
+Keyframe policy	キーフレームの追従
+Learn noise	ノイズを学習
+Lens profile	レンズプロファイル
+Link camera originals	カメラ原版をリンク
+Make multicam clips	マルチカムクリップを作成
+Mask of clip	クリップのマスク
+Mask of effect	エフェクトのマスク
+Match sound	音声を合わせる
+Measure light	明るさを測定
+Move external sound	外部音声を移動
+Multicam sound	マルチカムの音声
+Music to length	音楽を長さに合わせる
+Name people	人物に名前を付ける
+Name shots	ショットに名前を付ける
+Notes of an instrument	楽器の音符
+Nudge sound	音声を微移動
+Open beds and objects	ベッドとオブジェクトを開く
+Pair eyes	左右の目を組にする
+Pan follows	パンを追従
+Patch 360	360° を修正
+Photos and albums	写真とアルバム
+Pick key	キーの色を選ぶ
+Plug-in preset	プラグインのプリセット
+Promote layer	レイヤーを採用
+Read sidecars	サイドカーを読み込む
+Release titles	タイトルを表から切り離す
+Remove Dolby Vision metadata	Dolby Vision メタデータを取り除く
+Remove angle	アングルを取り除く
+Remove point colour	ポイントカラーを取り除く
+Repair frames	フレームを修復
+Repair samples	サンプルを修復
+Replace media	メディアを置き換える
+Separate dialogue	台詞を分離
+Shared version	共有バージョン
+Show no target	ターゲットを表示しない
+Speak text	テキストを読み上げ
+Split compounds	複合クリップを分割
+Switch angle	アングルを切り替え
+Switch by voice	声でアングルを切り替え
+Sync comments	コメントを同期
+Synced angle	同期したアングル
+Synchronise angles	アングルを同期
+Take over a catalogue	カタログを取り込む
+Take over changes	変更を取り込む
+Take photos out	写真を外す
+Template version	テンプレートのバージョン
+Timecode overlay	タイムコードで重ねる
+Timeline to multicam	タイムラインをマルチカムに
+Timeline with handles	のりしろ付きタイムライン
+Titles from clips	クリップからタイトルを作成
+To zero crossings	ゼロクロスへ
+Track camera	カメラを追跡
+Track mask	マスクを追跡
+Track node	ノードを追跡
+Track to parameters	追跡をパラメータに
+Translate subtitles	字幕を翻訳
+Trim: extend	編集点を延長
+Uncover	隠しを外す
+Unlock conform	コンフォームのロックを解除
+Unpair eyes	左右の目の組を解く
+Update titles	タイトルを更新
+Update variants	バリエーションを更新
+VFX versions	VFX のバージョン
+Words that are right	正しい単語
+Variant	バリエーション
+Detach	切り離す
+Recipe	レシピ
+Align frame	フレームに揃える
+Distribute frame	フレームに分布
+set range	範囲を設定
+clear range	範囲を消去
+settings	設定
+cleanup	整理
+resize	長さを変更
+extend	延長
+set source	ソースを設定
+dynamic	ダイナミック
+set curve	カーブ
+cdl set	CDL を設定
+cdl import	CDL を読み込む
+pick	色を拾う
+pick white	白を拾う
+pick grey	グレーを拾う
+pick black	黒を拾う
+match	マッチ
+pipeline	パイプライン
+load	読み込み
+disconnect	切断
+insert	挿入
+copy to	コピー先
+share	共有
+lock	ロック
+preset apply	プリセットを適用
+alpha out	アルファ出力
+decompose	分解
+convert	変換
+collapse	まとめる
+loop	ループ
+smooth	滑らかに
+scale	スケール
+reverse	反転
+separate	分離
+expression	エクスプレッション
+modifier	モディファイア
+measure	測定
+sample	サンプル
+stamp	スタンプ
+dead pixels	デッドピクセル
+new	新規
+Template	テンプレート
+Bounce	并轨	バウンス
+Checkerboard	分轨交错	トラックに振り分け
+Photographed	撮影した写真
+Paint over it or around it · [ ] size · Esc cancels	上を塗るか囲む · [ ] サイズ · Esc でキャンセル

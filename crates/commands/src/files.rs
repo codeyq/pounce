@@ -1003,6 +1003,9 @@ mod tests {
             ("tools/photo/moved/catalogue.rs", "remove_dir(", 1),
             ("tools/photo/moved/catalogue.rs", "remove_file(", 2),
             ("tools/photo/proof.rs", "write_atomic(", 1),
+            // the history of photos, beside the project in the folder of the program
+            ("tools/photo/past.rs", "OpenOptions", 1),
+            ("tools/photo/past.rs", "write_atomic(", 1),
             ("tools/prefs.rs", "remove_file(", 1),
             ("tools/project.rs", "save_project(", 1),
             ("tools/snapshots.rs", "remove_file(", 1),

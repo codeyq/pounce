@@ -115,7 +115,9 @@ impl Rig {
     }
 }
 /// What has nothing to do with the settings of photos: it opens, chooses what the next thing is for, or is of something else.
-const QUIET: [&str; 29] = [
+const QUIET: [&str; 30] = [
+    // (lines of the history: they are of one photo, and the newest is what is there)
+    "info/past.",
     // (the hue of a colour of which there is none yet: it is kept for when there is)
     "grading_hue/",
     "/open", "parts/", "scope/", "merge/", "photo.tabs", "channels/", "curves/list", "photo.grading/", "photo.grading~2/", "repair.how/", "repair.brush", "repair.size/", "repair.soft/", "look.spots", "photo.denoise", "photo.enlarge",

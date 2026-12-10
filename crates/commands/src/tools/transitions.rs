@@ -509,7 +509,8 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             })?
         }
         "set" => {
-            let list = edits(app, &seq, a, false)?;
+            // (of a cut there is one, whichever of its clips was named)
+            let list = edits(app, &seq, a, true)?;
             let wish = Wish::of(a, rate)?;
             let alone = wish.fits(&seq, &list)?;
             told.assumed = wish.assumed();

@@ -4,6 +4,7 @@
 pub mod color;
 pub mod core;
 pub mod i18n;
+pub mod presented;
 pub mod render;
 pub mod shell;
 pub mod text;

@@ -131,6 +131,9 @@ fn strokes(w: &mut Window, t: &Turn, media: Id) {
         if t.side() {
             s.radius /= t.shape
         }
+        if !s.kept.is_empty() {
+            s.kept = pn_vision::mask::kept_turned(&s.kept, t.quarters)
+        }
     }
 }
 /// Where a window lies on the picture.

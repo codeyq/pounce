@@ -12,7 +12,7 @@
 //! What cannot stay is named with its clip.
 use super::transaction::all_or_nothing;
 use crate::model::*;
-use crate::params::{ParamDef, ParamSchema, ParamSet, ParamType};
+use crate::params::{Keyframe, ParamDef, ParamSchema, ParamSet, ParamType};
 use crate::schemas::{self, np};
 use crate::vector::VShape;
 use pn_base::*;
@@ -442,6 +442,10 @@ fn through(m: &M3, p: V2) -> Option<V2> {
 // ------------------------------------------------------------------ a clip
 /// A clip of a picture track or of subtitles in another frame. `src`: the size of its picture before and after (none: that of the frame).
 fn clip(c: &mut Clip, f: Frames, src: Option<(V2, V2)>, left: &mut BTreeSet<Left>) {
+    clip_as(c, f, src, None, left)
+}
+/// `version`: in a version of the timeline, whose pictures cover the frame where they covered it; true: this one fills it.
+fn clip_as(c: &mut Clip, f: Frames, src: Option<(V2, V2)>, version: Option<bool>, left: &mut BTreeSet<Left>) {
     // (a photo whose effects go by the frame of its album has them as large in another one as they were carried over until 0.4)
     let f = Frames { photos: f.photos && !c.by_frame, ..f };
     let was = c.clone();
@@ -449,12 +453,16 @@ fn clip(c: &mut Clip, f: Frames, src: Option<(V2, V2)>, left: &mut BTreeSet<Left
     let (from, to) = src.unwrap_or((f.from, f.to));
     let at0 = was.key_origin;
     let fit = |t: Time| fit_of(&was, t, f.usual);
+    let fills = version == Some(true);
+    if fills && let Err(e) = c.video.set_f(s, "fit", 1.0) {
+        logd!("refit", "fit: {e:#}")
+    }
     // of the picture before its zoom; and one that is shown pixel by pixel has the factor of a fitted one by its zoom
     let k = |t: Time| {
-        let (a, b) = (layer(fit(t), from, f.from), layer(fit(t), to, f.to));
+        let (a, b) = (layer(fit(t), from, f.from), layer(if fills { 1 } else { fit(t) }, to, f.to));
         each(|i| b[i] / a[i])
     };
-    let z = |t: Time| if fit(t) == 3 && src.is_some() { layer(0, to, f.to)[0] / layer(0, from, f.from)[0] / k(t)[0] } else { 1.0 };
+    let z = |t: Time| if fit(t) == 3 && !fills && src.is_some() { layer(0, to, f.to)[0] / layer(0, from, f.from)[0] / k(t)[0] } else { 1.0 };
     let mut w = Work { left, places: false };
     w.map(&mut c.video, s, "zoom", at0, &|t, v| mul(z(t))(t, v));
     w.map(&mut c.video, s, "anchor", at0, &|t, v| mul2(k(t))(t, v));
@@ -472,9 +480,20 @@ fn clip(c: &mut Clip, f: Frames, src: Option<(V2, V2)>, left: &mut BTreeSet<Left
     if alike {
         w.map(&mut c.video, s, "position", at0, &|t, v| mul2(by)(t, v))
     } else {
-        // the middle of the picture keeps its share of the frame
-        w.map(&mut c.video, s, "position", at0, &|_, v| {
-            let q = each(|i| by[i] * (v[i] as f64 + p0.off[i]) - p1.off[i]);
+        // the middle of the picture keeps its share of the frame; of one that covers it, what is seen in the middle stays there, as far as there is more of it
+        let (sized, covers) = (c.clone(), version.is_some() && src.is_some() && was.video.is_default("crop"));
+        let covering = |t: Time, v: [f32; 4], i: usize| {
+            let (a, b) = (pose(&was, t, from, f.from, f.usual), pose(&sized, t, to, f.to, f.usual));
+            let large = |p: &Pose| p.turn[i][i].abs() * p.layer[i];
+            let (mid, flat) = (v[i] as f64 + a.off[i], a.turn[0][1].abs().max(a.turn[1][0].abs()) < 1e-6);
+            if !flat || mid.abs() > (large(&a) - f.from[i]) * 0.5 + 1.0 {
+                return None;
+            }
+            let room = ((large(&b) - f.to[i]) * 0.5).max(0.0);
+            Some((mid / large(&a).max(1.0) * large(&b)).clamp(-room, room) - b.off[i])
+        };
+        w.map(&mut c.video, s, "position", at0, &|t, v| {
+            let q = each(|i| covers.then(|| covering(t, v, i)).flatten().unwrap_or(by[i] * (v[i] as f64 + p0.off[i]) - p1.off[i]));
             // (nobody moved it: it is not moved by what a sum leaves)
             let q = q.map(|x| if x.abs() < 1e-3 { 0.0 } else { x });
             [q[0] as f32, q[1] as f32, v[2], v[3]]
@@ -594,6 +613,109 @@ pub fn clip_into(p: &Project, c: &Clip, from: (u32, u32), to: &Sequence) -> Clip
     let mut n = c.clone();
     Met::new(p, from, to, std::iter::once(c)).clip(p, &mut n);
     n
+}
+/// A clip of a timeline in a version of it that has another shape: the picture lies over as much of the frame, and what lies on the picture stays on it. `fill`: whatever shape
+/// it has, it fills the frame.
+pub fn clip_reshaped(p: &Project, c: &Clip, of: &Sequence, to: (u32, u32), fill: bool) -> Clip {
+    let mut n = c.clone();
+    let all = of.video.iter().flat_map(|t| &t.clips).map(|c| &**c);
+    // (what lies over the whole frame lies over pictures that fill it)
+    if let Some(f) = Frames::new((of.width, of.height), to, main_of(p, all), 1, of.album) {
+        clip_as(&mut n, Frames { usual: of.scaling as i32, ..f }, picture(p, c).map(|s| (s, s)), Some(fill), &mut BTreeSet::new())
+    }
+    n
+}
+/// The picture of a clip was put elsewhere in its frame (`was`: before that, where it lay still): its windows, and the places of its effects, go with it.
+pub fn along(p: &Project, was: &Clip, c: &mut Clip, of: &Sequence) {
+    let Some(src) = picture(p, was) else { return };
+    let (frame, usual) = ([of.width.max(1) as f64, of.height.max(1) as f64], of.scaling as i32);
+    let f = Frames { from: frame, to: frame, whole: 1.0, usual, photos: of.album };
+    let now = c.clone();
+    let onto = |t: Time| {
+        let (a, b) = (pose(was, t, src, frame, usual), pose(&now, t, src, frame, usual));
+        let k = |i: usize| if a.turn[i][i].abs() > 1e-6 { (b.turn[i][i] / a.turn[i][i]).abs() } else { 1.0 };
+        Onto { f, along: true, from: each(|i| a.at[i] + a.off[i]), to: each(|i| b.at[i] + b.off[i]), k: each(k) }
+    };
+    // when it is where: as its keys say, and where it is sized as well, often enough
+    let mut path: Vec<Keyframe> = now.video.keys("position").map(|k| k.iter().filter(|k| !k.off).cloned().collect()).unwrap_or_default();
+    if now.video.animated("zoom") || path.iter().any(|k| k.gathered || k.h != [[0.0; 4]; 2]) {
+        let step = of.rate.from_frame(2);
+        let n = (was.dur.0 / step.0.max(1)).clamp(1, 2000);
+        path = (0..=n).map(|i| Keyframe::vec(was.key_origin + step * i, [0.0; 4])).collect()
+    }
+    let at = path.first().map_or(was.key_origin, |k| k.t);
+    let first = onto(at);
+    let there = |i: usize, q: V2| onto(path[i].t).place(first.back(q));
+    let mut none = BTreeSet::new();
+    let mut w = Work { left: &mut none, places: false };
+    // how a place that lay still moves from now on
+    let moves = |s: &ParamSchema, set: &mut ParamSet, id: &str, q: V2, add: bool| {
+        let old = set.value(s, id, at);
+        let keys: Vec<Keyframe> = path.iter().enumerate().map(|(i, k)| { let t = there(i, q); Keyframe { v: if add { [old[0] + (t[0] - q[0]) as f32, old[1] + (t[1] - q[1]) as f32, 0.0, 0.0] } else { [t[0] as f32, t[1] as f32, 0.0, 0.0] }, ..k.clone() } }).collect();
+        if keys.iter().any(|k| k.v != keys[0].v) && let Err(e) = set.replace_keys(s, id, keys) {
+            logd!("refit", "{id}: {e:#}")
+        }
+    };
+    let places = |kind: &str, set: &mut ParamSet, was: &ParamSet| {
+        let Some(s) = schemas::video_fx(kind).filter(|_| kind != "corner_pin") else { return };
+        for d in s.defs.iter().filter(|d| is_place(d) && !was.animated(d.id)) {
+            let v = set.value(s, d.id, at);
+            if !(kind == "vignette" && was.is_default(d.id)) {
+                moves(s, set, d.id, [v[0] as f64, v[1] as f64], false)
+            }
+        }
+    };
+    let old = c.fx.clone();
+    w.effects(&mut c.fx, at, true, &onto);
+    c.fx.iter_mut().zip(&old).for_each(|(e, o)| places(&e.kind.clone(), &mut e.params, &o.params));
+    for g in c.grade.iter_mut().chain(&mut c.versions) {
+        let mut n = Grade::clone(g);
+        w.grade(&mut n, first.size(), false, at, &onto);
+        for (n, o) in n.nodes.iter_mut().zip(&g.nodes) {
+            places(&n.fx.clone(), &mut n.params, &o.params);
+            for x in n.windows.iter_mut().filter(|x| x.on_picture == 0.0 && !matches!(x.kind, WindowType::Unknown | WindowType::Matte)) {
+                window_moves(x, at, &path, &onto, &moves)
+            }
+        }
+        if n != **g {
+            *g = Arc::new(n)
+        }
+    }
+}
+/// A window that was put where the picture is at first moves with it from there on, beside what tracking says of it.
+fn window_moves(x: &mut Window, at: Time, path: &[Keyframe], onto: &dyn Fn(Time) -> Onto, moves: &dyn Fn(&ParamSchema, &mut ParamSet, &str, V2, bool)) {
+    let s = schemas::window();
+    // (keys of its middle are where the picture is then already)
+    if path.len() < 2 || x.params.animated("center") {
+        return;
+    }
+    let n = x.points.len().max(1) as f64;
+    let c = x.params.value(s, "center", at);
+    let mid = if x.points.is_empty() { [c[0] as f64, c[1] as f64] } else { each(|i| x.points.iter().map(|q| q[i] as f64).sum::<f64>() / n) };
+    let first = onto(at);
+    let tracked = x.params.keys("track_pos").cloned();
+    match tracked.filter(|k| !k.is_empty()) {
+        None => moves(s, &mut x.params, "track_pos", mid, true),
+        Some(k) => {
+            let mut times: Vec<Time> = k.iter().map(|k| k.t).chain(path.iter().map(|k| k.t)).collect();
+            times.sort();
+            times.dedup();
+            let own = x.params.clone();
+            let keys = times.into_iter().map(|t| { let (v, q) = (own.value(s, "track_pos", t), onto(t).place(first.back(mid))); Keyframe::vec(t, [v[0] + (q[0] - mid[0]) as f32, v[1] + (q[1] - mid[1]) as f32, 0.0, 0.0]) }).collect();
+            if let Err(e) = x.params.replace_keys(s, "track_pos", keys) {
+                logd!("refit", "track_pos: {e:#}")
+            }
+        }
+    }
+    // how large it is seen
+    let size = |t: Time| (onto(t).size() / first.size().max(1e-6)) as f32;
+    if path.iter().any(|k| (size(k.t) - 1.0).abs() > 1e-3) && !x.params.animated("track_scale") {
+        let own = x.params.value(s, "track_scale", at)[0];
+        let keys = path.iter().map(|k| Keyframe { v: [own * size(k.t), 0.0, 0.0, 0.0], ..k.clone() }).collect();
+        if let Err(e) = x.params.replace_keys(s, "track_scale", keys) {
+            logd!("refit", "track_scale: {e:#}")
+        }
+    }
 }
 /// A photo that is cropped, in the frame of a film: what is left of it fills the frame as a photo of that shape would (as the Scaling of the clip says), and
 /// what lies over it on the frame goes with it. Its anchor is the middle of what is left, so that this lies where the clip is placed (its position is the

@@ -122,12 +122,47 @@ pub fn now(m: &MediaItem) -> [f64; 2] {
     let (k, t) = shot(m).unwrap_or((5500.0, 0.0));
     if r.kelvin == 0 { [k, t] } else { [r.kelvin as f64, r.tint as f64 / 10.0] }
 }
+/// Mired of the light that camera RAW is developed for, and its tint, for one of the temperature and tint of a node (`pn_render::grade::balance_matrix`).
+const OF_NODE: [f64; 2] = [-0.75, 1.0 / 1.5];
+/// Temperature and tint that are asked of camera RAW as they are of a picture (`temp`, `tint`: so much warmer, so much more magenta than it was shot) are those that it is developed for:
+/// the Photo page shows these, and whoever looks at it goes on from there. None: nothing of it is asked, or a picture is among them, and all of them get it alike, in their nodes.
+pub(super) fn developed(p: &Project, list: &[Photo], v: &serde_json::Map<String, Value>) -> Result<Option<serde_json::Map<String, Value>>> {
+    let both = [("temp", "raw_temperature"), ("tint", "raw_tint")];
+    if !both.iter().any(|k| v.contains_key(k.0)) || !list.iter().all(|x| p.media.get(&x.1.media).is_some_and(|m| m.is_raw_photo())) {
+        return Ok(None);
+    }
+    let mut o = v.clone();
+    for (k, raw) in both {
+        let Some(x) = o.remove(k) else { continue };
+        let x = match values::By::of(k, Some(&x))? {
+            None => Value::Null,
+            // (a white balance that is asked for with it comes first)
+            Some(b) => match b.said().filter(|_| !v.contains_key("white_balance")) {
+                Some(n) => json!({"than_shot": n}),
+                None => json!({"than_now": b.added().or(b.said())}),
+            },
+        };
+        // (one in kelvin that is named beside it has the last word)
+        o.entry(raw).or_insert(x);
+    }
+    Ok(Some(o))
+}
 /// A value of its development, or how much more of it: {add: 300}. Without one it is as it came in: a set (`came`) has a white balance from then on.
 pub(super) fn more(m: &MediaItem, k: &str, x: &Value, came: Option<[f32; 2]>) -> Result<Value> {
     match (k, came) {
         ("raw_temperature", Some([t, _])) if x.is_null() => return Ok(json!(t)),
         ("raw_tint", Some([_, t])) if x.is_null() => return Ok(json!(t)),
         _ => (),
+    }
+    // (what `developed` says)
+    let than = |from: &str| x.get(from).and_then(Value::as_f64);
+    if let Some(n) = than("than_shot").or(than("than_now")) {
+        let shot = came.map(|c| c.map(f64::from)).or(shot(m).map(|w| [w.0, w.1])).unwrap_or([5500.0, 0.0]);
+        let [kelvin, tint] = if than("than_now").is_some() { now(m) } else { shot };
+        return Ok(match k {
+            "raw_temperature" => json!((1e6 / (1e6 / kelvin + n * OF_NODE[0]).max(20.0)).clamp(2000.0, 50_000.0).round()),
+            _ => json!(round((tint + n * OF_NODE[1]).clamp(-150.0, 150.0), 1)),
+        });
     }
     match k {
         "raw_temperature" => values::from(k, x, now(m)[0], (2000.0, 50_000.0)),

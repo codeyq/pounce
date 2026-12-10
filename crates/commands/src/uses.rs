@@ -57,7 +57,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("mask", "album ids part points pressure mask also join values amount invert tones width pick remove_it radius soft flow erase to_edges name alone"), ("repair", "album ids how points source radius soft amount spot off again whole remove_it sensitivity alone"),
         ("tag", "album ids rating color flags notes add remove title artist copyright"),
         ("export", "album ids folder format within quality space name metadata location artist copyright overwrite presets sharpen sharpness watermark watermark_position watermark_size watermark_opacity again hdr"),
-        ("paste", "album ids from what alone"), ("reset", "album ids what alone"), ("duplicate", "album ids"), ("sidecar_read", "album ids"), ("sidecar_write", "album ids folder"), ("export_presets", ""), ("export_save", "preset values overwrite"), ("export_remove", "preset"), ("incoming", "folder limit"), ("merge", "album ids kind projection edges folder overwrite"), ("denoise", "album ids amount folder overwrite"), ("enlarge", "album ids folder overwrite"), ("sharpest", "album ids"), ("join", "album ids to"), ("leave", "album ids as_seen"), ("ingest", "album paths to name also new_album ratings apart plain"), ("proof", "album ids space profile"), ("print", "album ids path paper margin columns rows names title profile space perceptual dpi sharpen sharpness overwrite"), ("take_over", "album ids path folder again plain"), ("follow", "album folder new_album plain stop values"),
+        ("paste", "album ids from what alone"), ("reset", "album ids what alone"), ("duplicate", "album ids"), ("sidecar_read", "album ids"), ("sidecar_write", "album ids folder"), ("export_presets", ""), ("export_save", "preset values overwrite"), ("export_remove", "preset"), ("incoming", "folder limit"), ("merge", "album ids kind projection edges folder overwrite"), ("denoise", "album ids amount folder overwrite"), ("enlarge", "album ids folder overwrite"), ("sharpest", "album ids"), ("join", "album ids to"), ("leave", "album ids as_seen"), ("ingest", "album paths to name also new_album ratings apart plain"), ("proof", "album ids space profile"), ("print", "album ids path paper margin columns rows names title profile space perceptual dpi sharpen sharpness overwrite"), ("take_over", "album ids path folder again plain"), ("follow", "album folder new_album plain stop values"), ("history", "album ids"), ("go_back", "album ids step alone"),
     ]),
     ("sizing", &[("get", "clip at"), ("presets", ""), ("save", "target targets place name at overwrite"), ("apply", "target targets place name"), ("reset", "target targets place"), ("preset_remove", "name")]),
     ("lens", &[("analyze", "clips at"), ("save", "clip name"), ("apply", "clips"), ("list", "text")]),
@@ -251,7 +251,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ("nudge", &[("clips", "clips by steps step linked"), ("cuts", "cuts by steps step how linked ripple_tracks"), ("sound", "clips by steps step how"), ("frames", "clips")]),
     ("pan_zoom", &[("set", "clips start end preset amount ease lock"), ("swap", "clips"), ("clear", "clips"), ("get", "clips")]),
     ("playback", &[
-        ("range", "from to loop speed"), ("around", "at pre post loop speed"), ("again", ""), ("loop", "on"), ("bypass", "grades effects compositions"), ("scrub", "on"), ("stop", "back"), ("state", ""), ("get", ""), ("set", "decode"), ("draw_again", ""),
+        ("range", "from to loop speed"), ("around", "at pre post loop speed"), ("again", ""), ("loop", "on"), ("bypass", "grades effects compositions"), ("scrub", "on"), ("stop", "back"), ("state", ""), ("get", ""), ("set", "decode"), ("check", "seconds"), ("checked", ""), ("draw_again", ""),
     ]),
     ("replace", &[("clip", "clip source align at source_at keep"), ("media", "media with keep")]),
     ("still_export", &[
@@ -368,7 +368,7 @@ pub(crate) const UNREAD: &[(&str, &str, &str)] = &[
 pub fn unread(tool: &str, op: &str) -> bool {
     UNREAD.iter().any(|u| u.0 == tool && (u.1.is_empty() || u.1.split(' ').any(|o| o == op)))
 }
-fn row(tool: &str, op: &str) -> Option<&'static str> {
+pub(crate) fn row(tool: &str, op: &str) -> Option<&'static str> {
     USES.iter().find(|t| t.0 == tool)?.1.iter().find(|o| o.0 == op).map(|o| o.1)
 }
 pub(crate) fn takes(tool: &str, op: &str, arg: &str) -> bool {

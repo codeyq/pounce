@@ -146,6 +146,16 @@ fn a_narration_is_covered_with_what_it_says() {
     assert!(o["sound"].to_string().matches("voice").count() >= 2, "{o}");
     let full = r.call("assemble", json!({"op": "plan", "plan": o["plan"]}));
     assert!(full["full"]["markers"].to_string().contains("driven all night"), "{full}");
+    // the voice alone is named, at a rate at which one of its lines begins at half a frame: what there is of footage lies over it, from end to end
+    let voice = r.id("narration-en.wav");
+    let said = [(0.5, 3.46, "日出之前，山谷里一片寂静。"), (4.86, 10.21, "第一缕光落在山顶，短短几分钟，一切都变成了金色。"), (11.61, 14.62, "为了这一刻，我们开了一整夜的车。"), (16.02, 20.36, "在开阔的海面上，风从来不会真正停下来。"), (21.76, 23.0, "在沙漠与城市之间，我们渐渐忘记了日期。")];
+    let lines: Vec<Value> = said.iter().map(|l| json!({"media": voice, "start": l.0, "end": l.1, "text": l.2})).collect();
+    let o = r.call("recipe", json!({"op": "run", "id": "narrated_film", "params": {"voice": voice, "lines": lines, "size": [1280, 720]}}));
+    let s = r.seq();
+    assert!((s.width, s.audio[0].clips.len()) == (1280, 5) && s.video[0].clips.len() >= 5 && s.video[0].clips.windows(2).all(|w| w[0].end() == w[1].start), "{o}");
+    let o = r.call("assemble", json!({"op": "rough_cut", "ids": [voice], "lines": lines, "rate": "25"}));
+    let s = r.seq();
+    assert!(s.rate.fps() == 25.0 && s.video[0].clips.len() >= 5 && s.video[0].clips.windows(2).all(|w| w[0].end() == w[1].start), "{o}");
 }
 #[test]
 fn footage_is_found_by_words_and_by_example() {

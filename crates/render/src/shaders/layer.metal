@@ -732,7 +732,7 @@ inline float3 to_node(float3 v, constant LayerU& u) {
 
 // light rendered for the display, and the way back
 //@@OCIO@@
-inline float3 rendered(constant LayerU& u, constant float* aces, float3 l) { if (FC_BITS & 262144) return ocio_run(aces + u.drt.light, u.drt, aces, l); if (FC_BITS & 1048576) return vivid_apply(u.drt, l); return FC_BITS & 65536 ? aces2_apply(u.drt, aces, l) : drt_apply(u.drt, l); }
+inline float3 rendered(constant LayerU& u, constant float* aces, float3 l) { if (FC_BITS & 262144) return ocio_run(aces + u.drt.light, u.drt, aces, l); if (FC_BITS & 1048576) return vivid_apply(u.drt, l, (FC_BITS & 2097152) != 0); return FC_BITS & 65536 ? aces2_apply(u.drt, aces, l) : drt_apply(u.drt, l); }
 inline float3 unrendered(constant LayerU& u, constant float* aces, float3 l) { return FC_BITS & 65536 ? u.fromDisplay * aces2_unrender(u.drt, aces, saturate(l)) : drt_inverse(u.drt, u.fromDisplay, l); }
 
 struct FOut { float4 c [[color(0)]]; };

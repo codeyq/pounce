@@ -32,7 +32,8 @@ pub const FORMAT: u32 = 1;
 /// 9: the word of real people about their voices, HTML graphics, timelines that came from other programs and metadata of Dolby Vision, the text encoding of tables of titles, seams of what was removed; what versions before 8 keep by its place, beside it (`hdrs`, `pressed`). (0.6.0 was published with it.)
 /// 10: a rendering that keeps the hue of saturated colours (`drt` `pounce2`), a LUT for the output of a video card, the effect style_transfer with a network of the person's.
 /// 11: how much of it a stroke of a mask makes; what hands did to places (`went`).
-pub const FORMAT_MINOR: u32 = 11;
+/// 12: photos whose bright blue goes to white later.
+pub const FORMAT_MINOR: u32 = 12;
 
 // ------------------------------------------------------------------ media
 /// ISO/IEC 23091-2 (H.273) code points; 2 = unspecified.
@@ -281,8 +282,10 @@ pub struct ColorPipeline {
     #[serde(skip_serializing_if = "is_one32")] pub look_mix: f32,
     /// Of a photograph: how much of its light above white an HDR display gets: 0 none, 1 all of it, 2 twice as many stops. None: as its file has it.
     #[serde(skip_serializing_if = "Option::is_none")] pub hdr: Option<f32>,
+    /// Of a resolved one (`Project::resolve_pipeline`): a node that is on says `late_blue`. In no file.
+    #[serde(skip)] pub late_blue: bool,
 }
-impl Default for ColorPipeline { fn default() -> Self { ColorPipeline { mode: PipelineMode::Inherit, lut: String::new(), lut_input: String::new(), lut_output: String::new(), lut_mix: 1.0, look: String::new(), look_mix: 1.0, hdr: None } } }
+impl Default for ColorPipeline { fn default() -> Self { ColorPipeline { mode: PipelineMode::Inherit, lut: String::new(), lut_input: String::new(), lut_output: String::new(), lut_mix: 1.0, look: String::new(), look_mix: 1.0, hdr: None, late_blue: false } } }
 
 /// How the file that lies under the path of an item differs from the one that was imported.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -896,8 +899,10 @@ pub struct Node {
     #[serde(skip_serializing_if = "dflt")] pub inside: Id,
     /// Of a compound node: the node of its graph whose picture comes out of it; 0 = what goes in.
     #[serde(skip_serializing_if = "dflt")] pub output: Id,
+    /// Of a photograph: what it does was found for a rendering in which bright blue keeps its colour for longer, and so the photograph is rendered.
+    #[serde(skip_serializing_if = "dflt")] pub late_blue: bool,
 }
-impl Default for Node { fn default() -> Self { Node { id: 0, kind: NodeType::Corrector, label: String::new(), color: LabelColor::None, enabled: true, held: false, pos: [0.0; 2], inputs: vec![0], key_in: 0, params: ParamSet::default(), curves: Curves::default(), shapes: vec![], windows: vec![], lut: String::new(), lut_mix: 1.0, fx: String::new(), strokes: vec![], warp: vec![], shared: String::new(), shared_at: Time::ZERO, locked: false, inside: 0, output: 0 } } }
+impl Default for Node { fn default() -> Self { Node { id: 0, kind: NodeType::Corrector, label: String::new(), color: LabelColor::None, enabled: true, held: false, pos: [0.0; 2], inputs: vec![0], key_in: 0, params: ParamSet::default(), curves: Curves::default(), shapes: vec![], windows: vec![], lut: String::new(), lut_mix: 1.0, fx: String::new(), strokes: vec![], warp: vec![], shared: String::new(), shared_at: Time::ZERO, locked: false, inside: 0, output: 0, late_blue: false } } }
 impl Window {
     /// Its points at a moment. Of two outlines with as many points each goes its way; of others the nearer one is there.
     pub fn points_at(&self, t: Time) -> std::borrow::Cow<'_, [[f32; 2]]> {
@@ -2097,6 +2102,7 @@ impl Project {
         if let Some(l) = chain.iter().find(|p| !p.look.is_empty()) { out.look = l.look.clone(); out.look_mix = l.look_mix }
         // (it is of the photograph that was developed)
         out.hdr = grade.and_then(|g| g.pipeline.hdr);
+        out.late_blue = grade.is_some_and(|g| g.nodes.iter().any(|n| n.late_blue && n.enabled));
         out
     }
 }

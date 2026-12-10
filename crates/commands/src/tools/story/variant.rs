@@ -8,7 +8,7 @@ use std::mem::take;
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         D { name: "variant", title: "Variants of a timeline", zh: "多版本", core: false, ro: false, destr: false, idem: false, ops: &["create", "list", "update", "detach", "render"],
-            desc: "Versions of one timeline that follow it: op=create(timeline?, shape: \"9:16\" | \"1:1\" | \"4:5\" | \"16:9\" or size [w,h], secs?, language?, name?, reframe=true) makes a timeline of that shape in which the subject stays in the frame, titles stay readable, and (secs) the weakest shots are left out until it is short enough while the music goes on and is faded, (language: zh, en ...) tracks of other languages are left out: a track belongs to a language when its name holds it, such as \"Subtitles zh\" ; list() what follows what, how much it is behind, what was changed by hand ; update(timeline: a variant, or a master for all of its variants) brings the master's changes over: clips changed by hand keep what was changed, the rest of them follows; conflicts and what was kept are told ; detach(timeline) ends it, the timeline stays ; render(timeline: master, folder, preset?, settings?) renders every variant (and master=true the master) into a folder. Clips of a variant are ordinary clips.",
+            desc: "Versions of one timeline that follow it: op=create(timeline?, shape: \"9:16\" | \"1:1\" | \"4:5\" | \"16:9\" or size [w,h], secs?, language?, name?, reframe=true) makes a timeline of that shape in which the subject stays in the frame, windows stay on what they cover, titles stay readable, and (secs) the weakest shots are left out until it is short enough while the music goes on and is faded and a narration (role dialogue, what music ducks under, or transcribed) goes on to the end of its last whole sentence, with its subtitles, (language: zh, en ...) tracks of other languages are left out: a track belongs to a language when its name holds it, such as \"Subtitles zh\" ; list() what follows what, how much it is behind, what was changed by hand ; update(timeline: a variant, or a master for all of its variants) brings the master's changes over: clips changed by hand keep what was changed, the rest of them follows; conflicts and what was kept are told ; detach(timeline) ends it, the timeline stays ; render(timeline: master, folder, preset?, settings?) renders every variant (and master=true the master) into a folder. Clips of a variant are ordinary clips.",
             schema: || obj(json!({"shape": st("width:height."), "size": nums("[width, height]"), "secs": num("Length in seconds."), "language": st("zh, en, ja ..."), "name": st("Name of the variant."), "reframe": boolean("Keep the subject in the frame (default true)."), "folder": st("render: folder."), "preset": st("render: preset id."), "settings": free("render: export settings."), "master": boolean("render: the master as well."), "start": boolean("render: at once (default true)."), "timeline": tl_s()})), run }.into(),
     ]
 }
@@ -66,8 +66,8 @@ impl Kept {
         out
     }
 }
-/// Leaves out the weakest shots until the rest is short enough; the first and the last stay.
-fn shorten(p: &Project, m: &Sequence, secs: f64) -> Kept {
+/// Leaves out the weakest shots until the rest is short enough; the first and the last stay. `said`: what is said where; nobody is cut off in the middle of that, if it can be had.
+fn shorten(p: &Project, m: &Sequence, secs: f64, said: &[(Time, Time)]) -> Kept {
     let whole = Kept { parts: vec![(Time::ZERO, m.duration())], notes: vec![] };
     if secs <= 0.0 || m.duration().secs() <= secs + 0.05 {
         return whole;
@@ -76,9 +76,42 @@ fn shorten(p: &Project, m: &Sequence, secs: f64) -> Kept {
     let mut edges: Vec<i64> = runs.iter().map(|r| r.start).chain([0, m.frame_count()]).collect();
     edges.sort_unstable();
     edges.dedup();
+    let frames = (secs * m.rate.fps()).round() as i64;
+    let little = (m.rate.fps() * 0.25).round() as i64;
+    let between = |e: i64| said.iter().all(|(a, b)| e - m.rate.to_frame_round(*a) <= little || m.rate.to_frame_round(*b) - e <= little);
+    let whole: Vec<i64> = edges.iter().copied().filter(|e| between(*e)).collect();
+    if whole.len() < edges.len() {
+        let k = leave_out(p, m, &runs, &whole, frames);
+        if k.len() <= m.rate.from_frame(frames) {
+            return k;
+        }
+    }
+    let k = leave_out(p, m, &runs, &edges, frames);
+    // two shots cannot be left out: the end is cut
+    if k.len().secs() > secs + 0.5 {
+        let mut k = k;
+        let mut over = k.len() - m.rate.from_frame(frames);
+        while over.0 > 0 {
+            let Some(l) = k.parts.last_mut() else { break };
+            let cut = over.min(l.1 - l.0 - m.rate.frame_dur());
+            l.1 = l.1 - cut;
+            over = over - cut;
+            if over.0 > 0 && k.parts.len() > 1 {
+                over = over - m.rate.frame_dur();
+                k.parts.pop();
+            } else {
+                break;
+            }
+        }
+        k.notes.push("the end was cut to the wanted length".into());
+        return k;
+    }
+    k
+}
+/// What is between the `edges`, without the weakest, until it is as short as that.
+fn leave_out(p: &Project, m: &Sequence, runs: &[seen::Run], edges: &[i64], frames: i64) -> Kept {
     let shots: Vec<(i64, i64)> = edges.windows(2).map(|w| (w[0], w[1])).collect();
-    let worth = |s: &(i64, i64)| -> f32 {
-        let Some(r) = runs.iter().find(|r| r.start == s.0) else { return 0.0 };
+    let of_run = |r: &seen::Run, s: (i64, i64)| -> f32 {
         match known(p, r.clip.media).filter(|_| r.clip.kind == ClipKind::Media) {
             Some(f) => {
                 let t = r.clip.source_time(m.rate.from_frame(s.0)).secs();
@@ -90,9 +123,14 @@ fn shorten(p: &Project, m: &Sequence, secs: f64) -> Kept {
             None => 0.5,
         }
     };
+    // (as much as its pictures are, as long as they stand)
+    let worth = |s: &(i64, i64)| -> f32 {
+        let own: Vec<(i64, &seen::Run)> = runs.iter().filter(|r| r.start >= s.0 && r.start < s.1).map(|r| (r.start, r)).collect();
+        let till = |i: usize| own.get(i + 1).map_or(s.1, |x| x.0);
+        own.iter().enumerate().map(|(i, (a, r))| of_run(r, (*a, till(i))) * (till(i) - a) as f32).sum::<f32>() / own.first().map_or(1, |x| (s.1 - x.0).max(1)) as f32
+    };
     let w: Vec<f32> = shots.iter().map(worth).collect();
     let mut keep = vec![true; shots.len()];
-    let frames = (secs * m.rate.fps()).round() as i64;
     let mut notes = vec![];
     loop {
         let total: i64 = shots.iter().zip(&keep).filter(|x| *x.1).map(|x| x.0.1 - x.0.0).sum();
@@ -123,37 +161,48 @@ fn shorten(p: &Project, m: &Sequence, secs: f64) -> Kept {
             _ => parts.push((a, b)),
         }
     }
-    // two shots cannot be left out: the end is cut
-    let k = Kept { parts, notes };
-    if k.len().secs() > secs + 0.5 {
-        let mut k = k;
-        let mut over = k.len() - m.rate.from_frame(frames);
-        while over.0 > 0 {
-            let Some(l) = k.parts.last_mut() else { break };
-            let cut = over.min(l.1 - l.0 - m.rate.frame_dur());
-            l.1 = l.1 - cut;
-            over = over - cut;
-            if over.0 > 0 && k.parts.len() > 1 {
-                over = over - m.rate.frame_dur();
-                k.parts.pop();
-            } else {
-                break;
-            }
-        }
-        k.notes.push("the end was cut to the wanted length".into());
-        return k;
+    Kept { parts, notes }
+}
+/// A narration: sound of its own, most of the film long, in which somebody speaks.
+fn narrates(p: &Project, m: &Sequence, t: &Track, c: &Clip) -> bool {
+    let under = |x: &pn_model::ParamSet| pn_model::duck::switched(x) && pn_model::duck::source(x) == Some(t.id);
+    pn_model::roles::of(t, c) == "dialogue" || m.audio.iter().any(|x| under(&x.audio)) || m.buses.iter().any(|b| under(&b.audio)) || p.media.get(&c.media).is_some_and(|x| !x.transcripts.is_empty())
+}
+/// What is said during a clip, sentence by sentence: as the subtitles over it say, else as the pauses between its words do.
+fn sentences(p: &Project, subs: &[&Clip], c: &Clip) -> Vec<(Time, Time)> {
+    let over: Vec<(Time, Time)> = subs.iter().filter(|s| s.start >= c.start && s.start < c.end()).map(|s| (s.start, s.end())).collect();
+    if !over.is_empty() {
+        return over;
     }
-    k
+    let plain = c.remap.len() < 2 && !c.reverse && !c.freeze && c.speed > 0.0;
+    let words = p.media.get(&c.media).filter(|_| plain).and_then(|x| x.transcripts.first()).map(|x| &x.words[..]).unwrap_or_default();
+    let here = |t: Time| c.start + (t - c.src_in).mul_f64(1.0 / c.speed);
+    let mut out: Vec<(Time, Time)> = vec![];
+    for w in words {
+        let (a, b) = (here(w.start), here(w.end));
+        if b <= c.start || a >= c.end() {
+            continue;
+        }
+        match out.last_mut() {
+            Some(l) if (a - l.1).secs() < 0.4 => l.1 = l.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
 }
 fn same_shape(m: &Sequence, size: [u32; 2]) -> bool {
     (m.width as f64 * size[1] as f64 / (m.height as f64 * size[0] as f64)).ln().abs() <= 0.02
 }
 /// A clip of the master as it is in the variant; `id` and `link` are given by the caller.
 fn adapt(p: &Project, c: &Clip, m: &Sequence, size: [u32; 2], src: Option<f64>) -> Result<Clip> {
-    // in a frame of the same shape it looks the same
-    let mut n = if same_shape(m, size) { pn_model::edit::clip_into(p, c, (m.width, m.height), &Sequence { width: size[0], height: size[1], scaling: m.scaling, ..Default::default() }) } else { c.clone() };
     let (k, was) = (size[0] as f64 / size[1] as f64, m.width as f64 / m.height as f64);
-    let (kx, ky) = (size[0] as f32 / m.width.max(1) as f32, size[1] as f32 / m.height.max(1) as f32);
+    // in a frame of the same shape it looks the same; in another one a picture of another shape fills it
+    let mut n = if same_shape(m, size) {
+        ed::clip_into(p, c, (m.width, m.height), &Sequence { width: size[0], height: size[1], scaling: m.scaling, ..Default::default() })
+    } else {
+        let shown = matches!(c.kind, ClipKind::Media | ClipKind::Compound | ClipKind::Multicam);
+        ed::clip_reshaped(p, c, m, (size[0], size[1]), shown && c.video.is_default("fit") && src.is_none_or(|a| (a / k).ln().abs() > 0.02))
+    };
     if c.kind == ClipKind::Title && k < 0.75 && was >= 0.75 {
         // where the buttons of the player are nothing is written
         let s = schemas::title();
@@ -168,17 +217,6 @@ fn adapt(p: &Project, c: &Clip, m: &Sequence, size: [u32; 2], src: Option<f64>) 
             n.gen_params.set_f(s, "max_width", 0.86)?;
         }
     }
-    let shown = matches!(c.kind, ClipKind::Media | ClipKind::Compound | ClipKind::Multicam);
-    if shown && (k / was).ln().abs() > 0.02 {
-        let s = schemas::clip_video();
-        if c.video.is_default("fit") && src.is_none_or(|a| (a / k).ln().abs() > 0.02) {
-            n.video.set_json(s, "fit", &json!("fill"), None)?;
-        }
-        // places are pixels of the timeline
-        if !c.video.is_default("position") {
-            n.video.map_values(s, "position", Time::ZERO, &|_, v| [v[0] * kx, v[1] * ky, 0.0, 0.0]);
-        }
-    }
     Ok(n)
 }
 /// What the master gives now: tracks in their order, clips by a key that stays the same (master clip, and number of the piece).
@@ -190,13 +228,24 @@ struct Made {
     notes: Vec<String>,
 }
 fn generate(p: &Project, m: &Sequence, v: &Variant) -> Result<Made> {
-    let kept = shorten(p, m, v.secs);
+    let other = |t: &Track| !v.language.is_empty() && language(&t.name).is_some_and(|l| l != v.language);
+    let alone = |t: &Track, c: &Clip| t.kind == TrackKind::Audio && c.kind == ClipKind::Media && p.media.get(&c.media).is_some_and(|x| !x.info.has_video());
+    // music goes on under the cut and ends with the film
+    let bed = |t: &Track, c: &Clip| alone(t, c) && c.dur.secs() > 0.6 * m.duration().secs();
+    // so does a narration, to the end of a sentence; and what is said in it is not where the pictures are
+    let subs: Vec<&Clip> = m.subs.iter().filter(|t| !other(t)).flat_map(|t| &t.clips).map(|c| &**c).filter(|c| c.enabled).collect();
+    let spoken: Vec<(&Clip, Vec<(Time, Time)>)> = m.audio.iter().filter(|t| !t.muted && !other(t)).flat_map(|t| t.clips.iter().filter(|c| c.enabled && bed(t, c) && narrates(p, m, t, c)).map(|c| &**c)).map(|c| (c, sentences(p, &subs, c))).filter(|x| !x.1.is_empty()).collect();
+    let told = |s: &Clip| spoken.iter().find(|x| s.start >= x.0.start && s.start < x.0.end());
+    let said: Vec<(Time, Time)> = subs.iter().filter(|s| told(s).is_none()).map(|s| (s.start, s.end())).collect();
+    let kept = shorten(p, m, v.secs, &said);
     let whole = kept.parts.len() == 1 && kept.len() == m.duration();
     let end = kept.len();
+    // where a narration ends: behind its last sentence that there is time for
+    let last = |x: &[(Time, Time)]| x.iter().map(|s| s.1).filter(|e| *e <= end).max();
     let mut out = Made { tracks: vec![], clips: vec![], markers: vec![], notes: kept.notes.clone() };
     for (kind, list) in [(TrackKind::Video, &m.video), (TrackKind::Audio, &m.audio), (TrackKind::Subtitle, &m.subs)] {
         for t in list {
-            if !v.language.is_empty() && language(&t.name).is_some_and(|l| l != v.language) {
+            if other(t) {
                 out.notes.push(format!("track {} is in another language", if t.name.is_empty() { m.track_label(t.id) } else { t.name.clone() }));
                 continue;
             }
@@ -205,15 +254,31 @@ fn generate(p: &Project, m: &Sequence, v: &Variant) -> Result<Made> {
                 let media = p.media.get(&c.media).filter(|_| c.kind == ClipKind::Media);
                 let src = media.and_then(|x| x.info.video.first()).map(|x| x.width.max(1) as f64 / x.height.max(1) as f64);
                 let made = adapt(p, c, m, v.size, src)?;
-                let alone = kind == TrackKind::Audio && c.kind == ClipKind::Media && media.is_some_and(|x| !x.info.has_video());
-                // music goes on under the cut and ends with the film
-                let bed = alone && c.dur.secs() > 0.6 * m.duration().secs();
-                if whole || bed {
+                // what is said in a narration is seen while it is said
+                if let Some((_, x)) = told(c).filter(|_| kind == TrackKind::Subtitle && !whole) {
+                    if last(x).is_some_and(|e| c.end() <= e) {
+                        out.clips.push((key(c.id), t.id, made))
+                    }
+                    continue;
+                }
+                let speaks = spoken.iter().find(|x| x.0.id == c.id && !whole && c.end() > end);
+                if whole || bed(t, c) {
                     if c.start >= end {
                         continue;
                     }
                     let mut n = made;
-                    if n.end() > end {
+                    if let Some((_, x)) = speaks {
+                        let Some(e) = last(x) else {
+                            out.notes.push(format!("{} is left out: there is no time for a whole sentence of it", c.name));
+                            continue;
+                        };
+                        // (what comes next is not begun)
+                        let next = x.iter().map(|s| s.0).filter(|a| *a >= e).min().unwrap_or(end).min(end);
+                        n.dur = m.rate.snap(e + Time::SECOND.mul_f64(0.3)).min(next).min(end).max(e) - n.start;
+                        n.set_fade_out(m.rate.snap(Time::SECOND.mul_f64(0.12)).min(n.dur));
+                        n.tail = None;
+                        out.notes.push(format!("{} ends with a sentence, at {:.1} s", c.name, n.end().secs()))
+                    } else if n.end() > end {
                         n.dur = end - n.start;
                         n.set_fade_out(n.fade_out.max(m.rate.snap(Time::SECOND * 2)).min(n.dur));
                         n.tail = None;
@@ -439,10 +504,14 @@ fn follow(p: &mut Project, sid: Id) -> Result<Told> {
             (Some(o), Some((at, cur))) => {
                 // what reframing did belongs to what was made
                 if !moved_source {
+                    let (there, able) = (fresh.clone(), v.reframe && framed(p, &fresh, v.size));
                     for key in ["position", "zoom"] {
-                        if o.video.animated(key) && !fresh.video.animated(key) {
+                        if o.video.animated(key) && !fresh.video.animated(key) || able && fresh.video.is_default(key) && !o.video.is_default(key) {
                             fresh.video.take(key, &o.video)
                         }
+                    }
+                    if there.video != fresh.video {
+                        ed::along(p, &there, &mut fresh, &Sequence { width: v.size[0], height: v.size[1], scaling: now.scaling, rate: now.rate, ..Default::default() })
                     }
                 }
                 let by_hand = bare(cur) != bare(o);
@@ -594,31 +663,34 @@ fn keep_ids(p: &mut Project, c: &mut Clip, old: &Clip) {
     c.versions.clear();
 }
 // ------------------------------------------------------------------ the command
+/// The picture of a clip has another shape than the frame, and nobody moves it there: what it is about is kept in the frame.
+fn framed(p: &Project, c: &Clip, size: [u32; 2]) -> bool {
+    let k = size[0] as f64 / size[1].max(1) as f64;
+    c.kind == ClipKind::Media && c.stabilization.is_none() && !c.video.animated("position") && !c.video.animated("zoom") && p.media.get(&c.media).is_some_and(|m| !m.offline && !m.info.is_still() && m.info.video.first().is_some_and(|v| (v.width.max(1) as f64 / v.height.max(1) as f64 / k).ln().abs() > 0.02))
+}
 /// Keeps the subject in the frame of the clips that are new or show something else now; what cannot be reframed stays in the middle.
 fn keep_subjects(app: &App, c: &Ctx, sid: Id, clips: &[Id], notes: &mut Vec<String>) -> Result<usize> {
     let p = app.project();
     let s = p.seq(sid).cloned().context("timeline")?;
-    let k = s.width as f64 / s.height.max(1) as f64;
-    let able: Vec<String> = clips
-        .iter()
-        .filter(|id| {
-            s.video.iter().any(|t| t.clips.iter().any(|x| {
-                x.id == **id && x.kind == ClipKind::Media && x.stabilization.is_none() && p.media.get(&x.media).is_some_and(|m| !m.offline && !m.info.is_still() && m.info.video.first().is_some_and(|v| (v.width.max(1) as f64 / v.height.max(1) as f64 / k).ln().abs() > 0.02))
-            }))
-        })
-        .map(|id| cid(*id))
-        .collect();
+    let able: Vec<String> = clips.iter().filter(|id| s.video.iter().flat_map(|t| &t.clips).any(|x| x.id == **id && framed(&p, x, [s.width, s.height]))).map(|id| cid(*id)).collect();
     if able.is_empty() {
         return Ok(0);
     }
     let n = able.len();
-    if let Err(e) = app.call(c, "stabilize", json!({"op": "reframe", "clips": able, "timeline": format!("timeline:{sid}")})) {
+    // (that windows stayed behind is not so: they come along below)
+    if let Err(e) = crate::value::quietly(|| app.call(c, "stabilize", json!({"op": "reframe", "clips": able, "timeline": format!("timeline:{sid}")}))) {
         ensure!(!(c.cancelled)(), "cancelled");
         notes.push(format!("the frame stays in the middle: {e:#}"));
         return Ok(0);
     }
     // what was found is part of what was made, not a change by hand
     app.mutate(&Args::new(json!({}))?, "Reframe", |p| {
+        // (and what lies on a picture went with it)
+        let there = p.clone();
+        for was in s.video.iter().flat_map(|t| &t.clips).filter(|x| clips.contains(&x.id)) {
+            let Some(c) = p.seq_mut(sid)?.clip_mut(was.id).filter(|c| c.video != was.video) else { continue };
+            ed::along(&there, was, c, &s)
+        }
         let s = p.seq(sid).cloned().context("timeline")?;
         let v = Arc::make_mut(&mut p.story).variants.get_mut(&sid).context("variant")?;
         for x in v.made.values_mut() {

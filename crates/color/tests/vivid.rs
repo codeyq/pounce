@@ -243,3 +243,27 @@ fn a_lut_holds_it() {
         assert!(new < if n == 65 { 0.0015 } else { 0.005 }, "{n}: {new} {old}");
     }
 }
+/// A photograph that was made to look as its camera showed it (`late_blue`): bright blue has more colour; whatever is not blue, and what is hardly coloured, is the same to the bit; light
+/// that gets brighter goes evenly to white all the same.
+#[test]
+fn blue_goes_to_white_later() {
+    for (out, peak) in OUTS {
+        let was = drt(Drt::Pounce2, Gamut::Rec709, out, peak);
+        let now = was.clone().late_blue(true);
+        let at = |d: &DrtParams, c: C, stops: f64| d.apply(c.map(|x| x * stops.exp2()));
+        for c in [[1.0; 3], [0.99, 1.0, 1.03], [1.0, 0.1, 0.05], [1.0, 0.65, 0.5], [0.5, 0.32, 0.25], [1.0, 0.8, 0.1], [0.3, 0.6, 0.15], [0.1, 1.0, 0.2], [0.1, 1.0, 0.95], [1.0, 0.1, 0.9]] {
+            (-40..40).for_each(|s| assert_eq!(at(&was, c, s as f64 / 8.0), at(&now, c, s as f64 / 8.0), "{out}: {c:?}"));
+        }
+        for c in [[0.12, 0.35, 1.0], [0.05, 0.35, 1.0], [0.02, 0.12, 1.0], [0.0, 0.0, 1.0], [0.25, 0.45, 1.0]] {
+            if peak == 100.0 {
+                let (a, b) = (at(&was, c, 1.0), at(&now, c, 1.0));
+                assert!(a[0] - b[0] > 0.03 && (a[2] - b[2]).abs() < 0.01, "{out}: {c:?} was {a:.3?}, is {b:.3?}");
+            }
+            // (no channel falls, and none rises in steps that are larger than they were)
+            let most = |d: &DrtParams| (-40..96).map(|s| { let (p, q) = (at(d, c, s as f64 / 8.0), at(d, c, (s + 1) as f64 / 8.0)); (0..3).map(|k| { assert!(q[k] > p[k] - 2e-3, "{out}: {c:?} {s}: {p:?}, then {q:?}"); q[k] - p[k] }).fold(0.0, f64::max) }).fold(0.0, f64::max);
+            assert!(most(&now) < 1.3 * most(&was), "{out}: {c:?} {} {}", most(&was), most(&now));
+            let end = at(&now, c, 12.0);
+            assert!(end.iter().all(|v| end[2] - v < 0.02), "{out}: {c:?} ends at {end:?}");
+        }
+    }
+}

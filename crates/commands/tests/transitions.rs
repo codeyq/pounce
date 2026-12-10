@@ -79,6 +79,12 @@ fn put_on_cuts_and_said_where() {
     let o = undone(&k, "transition", json!({"op": "toggle", "edits": [format!("clip:{}.tail", v[0])], "to": "cut"}));
     assert_eq!(o["now"], "cut");
     assert!(head(&k, v[1]).is_none());
+    let o = undone(&k, "transition", json!({"op": "set", "clip": format!("clip:{}", v[0]), "edge": "tail", "type": "cross_dissolve", "dur": "6f"}));
+    assert!(head(&k, v[1]).is_some_and(|t| t.kind == "cross_dissolve") && k.p().active().unwrap().clip(v[0]).unwrap().tail.is_none() && o["warnings"].is_null(), "{o}");
+    // (where nothing follows it is the end)
+    undone(&k, "transition", json!({"op": "set", "clip": format!("clip:{}", v[3]), "edge": "tail", "type": "cross_dissolve", "dur": "6f"}));
+    assert!(k.p().active().unwrap().clip(v[3]).unwrap().tail.is_some());
+    k.ok("transition", json!({"op": "remove", "edits": [format!("clip:{}.tail", v[3]), edit(v[1])]}));
     assert!(k.no("transition", json!({"op": "add", "clips": [format!("clip:{}", v[0])], "type": "dissolve_of_dreams"})).contains("cross_dissolve"));
     assert!(k.no("transition", json!({"op": "set", "edits": ["clip:1.middle"]})).contains("head"));
     assert!(k.no("transition", json!({"op": "set", "edits": [edit(v[1])], "align": 2})).contains("0 to 1") || k.no("transition", json!({"op": "set", "edits": [edit(v[1])], "align": 2})).contains("from 0"));

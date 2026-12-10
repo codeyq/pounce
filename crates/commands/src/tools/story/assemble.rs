@@ -139,10 +139,17 @@ fn propose(app: &App, c: &Ctx, a: &Args) -> Result<(Plan, Vec<String>)> {
             let ids = media_ids(&p, a)?;
             let lines = lines(app, c, a, &ids)?;
             let spoken: std::collections::HashSet<Id> = lines.iter().map(|l| l.media).collect();
-            let (src, skipped) = footage(app, c, &ids.iter().copied().filter(|i| p.media[i].info.has_video()).collect::<Vec<_>>(), 0.1, 0.95)?;
+            let seen = |ids: &[Id]| ids.iter().copied().filter(|i| p.media[i].info.has_video()).collect::<Vec<_>>();
+            // (a voice alone: what there is of pictures lies over it)
+            let alone = seen(&ids).is_empty();
+            let pictures = if alone { seen(&all_footage(&p)) } else { seen(&ids) };
+            let (src, skipped) = footage(app, c, &pictures, 0.1, 0.95)?;
             let faces = spoken.iter().copied().filter(|i| p.media.get(i).is_some_and(|m| m.info.has_video())).collect();
             let o = rough::Options { seed, rate, size, secs: if a.get("secs").is_some() { secs_arg(a, 60.0)? } else { 0.0 }, brief: a.str("brief").unwrap_or("").into(), faces, titles: a.bool("titles").unwrap_or(true), cover: a.bool("cover").unwrap_or(true) };
             let mut plan = rough::plan(&lines, &src, &o)?;
+            if alone && !pictures.is_empty() {
+                plan.notes.push("only a voice was named: the pictures are chosen from all that the project has".into())
+            }
             if let Some(m) = media_arg(&p, a, "music")? {
                 let len = m.info.audio.first().map_or(m.info.duration, |x| x.duration).secs();
                 let frames = plan.frames.min((len * rate.fps()) as i64);

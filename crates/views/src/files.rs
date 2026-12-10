@@ -390,6 +390,7 @@ fn run(app: &Arc<App>, s: &Mutex<State>, w: &mut Worker, job: Job) {
                         c.uuid = pn_model::saves::copy_uuid(&to, &p.uuid);
                         serialize::save_project(&c, &to).map(|_| {
                             pn_model::saves::copied(&c.uuid, &p.uuid);
+                            app.past.copied(&c);
                             to.clone()
                         })
                     }
@@ -438,6 +439,7 @@ fn run(app: &Arc<App>, s: &Mutex<State>, w: &mut Worker, job: Job) {
             journal.mark(&doc.snapshot());
         }
         Job::Leave { then, write, drop: unwanted, steps: keep } => {
+            app.past.catch_up();
             let ((p, seen), opening) = (doc.now(), doc.opening());
             // an older state that was only looked at is not written over the file
             if doc.dirty() && doc.untouched() != Some(Unsaved::Older) && !p.path.is_empty() && write {

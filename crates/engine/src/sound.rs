@@ -486,6 +486,11 @@ impl MasterClock for Clock {
         pl.set_speed(speed, pl.clock().0);
         false
     }
+    fn heard_at(&self, host: u64) -> Option<Time> {
+        let pl = self.mine().filter(|p| !self.sound.none() && p.output_latency().is_some())?;
+        let st = self.st.lock();
+        (st.on && st.watch.wall.is_none() && st.watch.began.is_none()).then(|| pl.position_at(host))
+    }
     fn position(&self) -> Option<Time> {
         // the player's clock stands at the start until the first sample is heard; without a player the wall clock runs
         let pl = self.mine()?;

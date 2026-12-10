@@ -273,16 +273,16 @@ pub fn frame(d: &[u8]) -> Result<Option<Frame>> {
         meta.push(("iso", format!("{v}")))
     }
     if let Some(v) = said(33434) {
-        meta.push(("shutter", if v < 1.0 { format!("1/{:.0}", 1.0 / v) } else { format!("{v}") }))
+        meta.push(("shutter", super::image::exposed(v)))
     }
     if let Some(v) = said(33437) {
-        meta.push(("aperture", format!("f/{v}")))
+        meta.push(("aperture", format!("f/{}", super::image::plain(v, 2))))
     }
     if let Some(v) = said(51058) {
-        meta.push(("t_stop", format!("T{v}")))
+        meta.push(("t_stop", format!("T{}", super::image::plain(v, 2))))
     }
     if let Some(v) = said(37386) {
-        meta.push(("focal_length", format!("{v} mm")))
+        meta.push(("focal_length", format!("{} mm", super::image::plain(v, 2))))
     }
     let c = colour(&t, main);
     let exposure = t.number(main, 50730).filter(|v| v.abs() <= 8.0).unwrap_or(0.0);

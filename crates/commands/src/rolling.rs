@@ -10,7 +10,7 @@ const LEAVES: &[(&str, &[&str])] = &[("project", &["new", "open", "close", "acti
 const MOVES: &[(&str, &[&str])] = &[
     ("ui_control", &["play", "pause", "seek", "step", "command", "menu", "act", "gesture", "script", "stack", "page"]),
     ("command_run", &[""]),
-    ("playback", &["range", "around", "again", "loop", "stop"]),
+    ("playback", &["range", "around", "again", "loop", "stop", "check"]),
     ("marker", &["next", "prev"]),
     ("match_frame", &["source", "timeline", "elsewhere", "uses"]),
     ("timeline", &["create", "from_media", "activate"]),

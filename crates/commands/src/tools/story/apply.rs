@@ -52,11 +52,14 @@ pub fn timeline(p: &mut Project, plan: &Plan, o: &Look) -> Result<(Id, Vec<Id>)>
         let v = m.info.video.first().with_context(|| format!("cuts[{i}]: {} has no picture", m.name))?;
         let at = if v.rate.num > 0 { v.rate.snap(Time::from_secs(c.at)) } else { Time::from_secs(c.at) };
         // rounding to the grid of the timeline must not run past the end of the source
-        let room = m.info.duration.0.max(v.duration.0) - t(c.frames).0;
-        let at = Time(at.0.min(room.max(0)));
+        let long = if v.duration.0 > 0 { v.duration } else { m.info.duration };
+        let room = (long - t(c.frames)).max(Time::ZERO);
+        let at = at.min(if v.rate.num > 0 { v.rate.snap_down(room) } else { room });
+        // (what is longer than its source ends with it)
+        let frames = c.frames.min(r.to_frame(long - at)).max(1);
         let sound = o.nat.is_some() && c.sound && m.info.has_audio();
         let s = SourceSpec { media: c.media, src_in: Some(at), want_video: true, want_audio: sound, ..Default::default() };
-        let got = ed::place(p, sid, &s, PlaceMode::Overwrite, t(c.start), Some(tracks[c.track as usize - 1]), Some(a1), Some(t(c.frames))).with_context(|| format!("cuts[{i}] {} from {:.2} s", m.name, c.at))?;
+        let got = ed::place(p, sid, &s, PlaceMode::Overwrite, t(c.start), Some(tracks[c.track as usize - 1]), Some(a1), Some(t(frames))).with_context(|| format!("cuts[{i}] {} from {:.2} s", m.name, c.at))?;
         let id = *got.video.first().with_context(|| format!("cuts[{i}]: nothing was placed"))?;
         let (va, sa) = (v.width.max(1) as f64 / v.height.max(1) as f64, plan.size[0] as f64 / plan.size[1].max(1) as f64);
         let k = p.clip_mut(sid, id)?;
@@ -74,12 +77,14 @@ pub fn timeline(p: &mut Project, plan: &Plan, o: &Look) -> Result<(Id, Vec<Id>)>
     }
     let voice = plan.beds.iter().any(|b| b.role == "voice") || plan.cuts.iter().any(|c| c.sound);
     for (i, b) in plan.beds.iter().enumerate() {
-        let name = p.media.get(&b.media).map(|m| m.name.clone()).with_context(|| format!("beds[{i}]: no media:{}", b.media))?;
+        let m = p.media.get(&b.media).cloned().with_context(|| format!("beds[{i}]: no media:{}", b.media))?;
+        let long = m.info.audio.first().map_or(m.info.duration, |x| x.duration);
+        let frames = if long.0 > 0 { b.frames.min(r.to_frame(long - Time::from_secs(b.at))).max(1) } else { b.frames };
         let track = if b.role == "voice" { a1 } else { a2 };
         let s = SourceSpec { media: b.media, src_in: Some(Time::from_secs(b.at)), want_video: false, want_audio: true, ..Default::default() };
-        let got = ed::place(p, sid, &s, PlaceMode::Overwrite, t(b.start), None, Some(track), Some(t(b.frames))).with_context(|| format!("beds[{i}] {name}"))?;
+        let got = ed::place(p, sid, &s, PlaceMode::Overwrite, t(b.start), None, Some(track), Some(t(frames))).with_context(|| format!("beds[{i}] {}", m.name))?;
         for x in got.audio {
-            p.clip_mut(sid, x)?.fade_out = t(b.fade_out.clamp(0, b.frames));
+            p.clip_mut(sid, x)?.fade_out = t(b.fade_out.clamp(0, frames));
             takes(p, sid, x, &b.others, true)?;
         }
         if b.role == "music" && voice {

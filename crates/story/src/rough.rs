@@ -225,11 +225,15 @@ pub fn plan(lines: &[Line], sources: &[Source], o: &Options) -> Result<Plan> {
         let l = &lines[p.line];
         let seen = o.faces.contains(&l.media);
         let at = (l.start - PAD).max(0.0);
-        let d = l.end + PAD - at;
+        // a recording ends, and whoever speaks in it is seen no longer than that
+        let long = sources.iter().find(|s| seen && s.media == l.media).map_or(f64::MAX, |s| s.facts.frames as f64 / s.facts.fps.max(1.0) - 1.0 / o.rate.fps()).max(l.end);
+        let d = (l.end + PAD).min(long) - at;
+        let pause = pause.min(long - at - d);
         let start = f(t);
         let end = f(t + d);
-        // the pause after it shows the same picture: nobody is cut off
-        let hold = if k + 1 < n { f(t + d + pause) } else { end };
+        // the pause after it shows the same picture: nobody is cut off (up to where the next one begins, to the bit: half a frame is rounded once)
+        let next = t + d + pause;
+        let hold = if k + 1 < n { f(next) } else { end };
         let others = p.others.iter().map(|i| Other { media: lines[*i].media, name: name_of(lines[*i].media), shot: 0, at: (lines[*i].start - PAD).max(0.0), behind: 0.0, text: format!("another take: \"{}\"", lines[*i].text), secs: lines[*i].end + PAD - (lines[*i].start - PAD).max(0.0) }).collect();
         let text = p.why.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("; ");
         if seen {
@@ -247,7 +251,7 @@ pub fn plan(lines: &[Line], sources: &[Source], o: &Options) -> Result<Plan> {
             let from = start + f(0.4);
             titles.push(Words { start: from, frames: (hold - from).clamp(f(1.0), f(3.5)), preset: "lower_third".into(), text: l.speaker.clone() });
         }
-        t += d + pause;
+        t = next;
     }
     let frames = cuts.iter().map(Cut::end).chain(beds.iter().map(|b| b.start + b.frames)).chain(bare.iter().map(|b| b.1)).max().unwrap_or(0);
     // ------------------------------------------------ pictures
@@ -262,8 +266,16 @@ pub fn plan(lines: &[Line], sources: &[Source], o: &Options) -> Result<Plan> {
         wants.extend((0..parts).map(|q| (*i, a + (b - a) * q / parts, a + (b - a) * (q + 1) / parts, 1, None)));
     }
     if o.cover && !roll.sources.is_empty() {
-        // from a second before the joint to a second and a half after it
-        wants.extend(joints.iter().map(|(at, i)| (*i, (at - f(1.0)).max(0), (at + f(1.5)).min(frames), 2, Some(*at))));
+        // from a second before the joint to a second and a half after it; the next one is covered by that as well, or begins there rather than show who speaks for a blink
+        let mut till = 0;
+        for (at, i) in joints.iter().filter(|j| j.0 > 0) {
+            if *at >= till {
+                let from = (at - f(1.0)).max(till);
+                let from = if from - till < f(0.7) { till } else { from };
+                till = (at + f(1.5)).min(frames);
+                wants.push((*i, from, till, 2, Some(*at)))
+            }
+        }
     }
     // a line that something shows chooses before one that nothing shows
     let mut order: Vec<(f32, usize)> = wants.iter().enumerate().map(|(k, w)| (roll.relevance(&lines[w.0]), k)).collect();
@@ -452,6 +464,32 @@ mod tests {
         let ocean = p.beds.iter().position(|b| (b.at - 24.92).abs() < 0.01).unwrap();
         let b = &p.beds[ocean];
         assert!(p.cuts.iter().any(|c| c.start >= b.start && c.start < b.start + b.frames && c.media == 3), "{:#?}", p.cuts);
+    }
+    /// However long what is said is, pictures follow each other: none lies over another on its track, and where somebody is heard something is seen.
+    #[test]
+    fn nothing_lies_over_anything() {
+        let mut x = 7u64;
+        let mut some = |n: u64| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) % n };
+        let said = |v: &[(f64, f64)]| v.iter().enumerate().map(|(i, (a, b))| Line { text: format!("{} line {i}", ["mountain", "ocean", "road"][i % 3].repeat(i % 5 + 1)), ..line(*a, b - a, "") }).collect::<Vec<_>>();
+        // (the fifth of these begins at half a frame)
+        let mut all = vec![said(&[(0.5, 3.46), (4.86, 10.21), (11.61, 14.62), (16.02, 20.36), (21.76, 25.84)])];
+        for _ in 0..200 {
+            let mut t = 0.0;
+            all.push(said(&(0..2 + some(12)).map(|_| { let a = t + some(150) as f64 / 100.0; t = a + 0.3 + some(400) as f64 / 100.0; (a, t) }).collect::<Vec<_>>()))
+        }
+        // (everybody in a recording of their own, which is at its end when they are)
+        let alone = said(&[(0.05, 1.95), (2.0, 2.0), (0.0, 1.5)]).into_iter().enumerate().map(|(i, l)| Line { media: 2 + i as u64, start: 0.4, end: 5.95, ..l }).collect::<Vec<_>>();
+        let p = plan(&alone, &rolls(), &Options { faces: vec![2, 3, 4], cover: false, ..o(0.0) }).unwrap();
+        assert!(p.cuts.len() == 3 && p.cuts.iter().all(|c| c.at + c.secs(p.rate) <= 6.0 && c.at + c.secs(p.rate) >= 5.95), "{:?}", p.cuts);
+        for (i, l) in all.iter().enumerate() {
+            for rate in [FrameRate::new(25, 1), FrameRate::new(24000, 1001), FrameRate::new(60, 1)] {
+                for faces in [vec![], vec![1]] {
+                    let p = plan(l, &rolls(), &Options { rate, faces, ..o(0.0) }).unwrap();
+                    assert!(p.problems().is_empty(), "{i} at {rate:?}: {:?}\n{l:?}", p.problems());
+                    assert!(p.cuts.iter().filter(|c| c.track == 2).collect::<Vec<_>>().windows(2).all(|w| w[0].end() <= w[1].start))
+                }
+            }
+        }
     }
     #[test]
     fn alike_is_by_letters() {

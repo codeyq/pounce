@@ -369,7 +369,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .sep()
         .cmds(&["step.back", "step.forward", "step.backStepped", "step.forwardStepped", "step.backFine", "step.forwardFine"])
         .sep()
-        .cmds(&["play.resolution", "cache.mark", "cache.unmark", "cache.keep", "cache.letGo", "cache.clear"]);
+        .cmds(&["play.resolution", "play.check", "cache.mark", "cache.unmark", "cache.keep", "cache.letGo", "cache.clear"]);
     let view = m("menu.view")
         .sub(sub("menu.pages"), list(&all("page.")))
         .sub(sub("menu.panels"), list(&all("panel.")))

@@ -131,7 +131,7 @@ pub fn rich() -> (Project, Id) {
 }
 /// Every field that has a default has another value somewhere.
 fn settings(p: &mut Project, s: Id) {
-    let look = ColorPipeline { mode: PipelineMode::Lut, lut: "/l/a.cube".into(), lut_input: "slog3".into(), lut_output: "srgb".into(), lut_mix: 0.5, look: "/l/b.cube".into(), look_mix: 0.25, hdr: Some(0.5) };
+    let look = ColorPipeline { mode: PipelineMode::Lut, lut: "/l/a.cube".into(), lut_input: "slog3".into(), lut_output: "srgb".into(), lut_mix: 0.5, look: "/l/b.cube".into(), look_mix: 0.25, hdr: Some(0.5), late_blue: false };
     p.camera_rules.push(CameraRule { matches: "nlog".into(), pipeline: look.clone() });
     p.lut_dirs.push("/l".into());
     p.luts.push(LutFile { path: "/l/a.cube".into(), content: u64::MAX });
@@ -197,7 +197,7 @@ fn settings(p: &mut Project, s: Id) {
     let window = Window { id: w, kind: WindowType::Matte, name: "w".into(), disabled: true, invert: true, op: MaskOp::Subtract, points: vec![[0.1, 0.2]], outline: Some(outline), paint: vec![Arc::new(MaskStroke { points: vec![[0.5, 0.5]], press: vec![0.5], kept: "1".into(), flow: 0.5, ..Default::default() })], on_picture: 2.5, ..Default::default() };
     let line = || vec![[0.0, 0.1], [1.0, 0.9]];
     let curves = Curves { y: line(), r: line(), g: line(), b: line(), hue_hue: line(), hue_sat: line(), hue_lum: line(), lum_sat: line(), sat_sat: line(), sat_lum: line() };
-    grade.nodes.push(Node { id: n, kind: NodeType::Fx, label: "l".into(), color: LabelColor::Pink, enabled: false, inputs: vec![grade.output], key_in: grade.output, curves, windows: vec![window], lut: "/l/c.cube".into(), lut_mix: 0.5, fx: "glow".into(), strokes: vec![KeyStroke { sub: true, colors: vec![[0.1, 0.2, 0.3]] }], shared: "n".into(), shared_at: Time(7), locked: true, warp: vec![WarpPoint { from: [0.1, 0.5], to: [0.2, 0.5], ..Default::default() }], ..Default::default() });
+    grade.nodes.push(Node { id: n, kind: NodeType::Fx, label: "l".into(), color: LabelColor::Pink, enabled: false, inputs: vec![grade.output], key_in: grade.output, curves, windows: vec![window], lut: "/l/c.cube".into(), lut_mix: 0.5, fx: "glow".into(), strokes: vec![KeyStroke { sub: true, colors: vec![[0.1, 0.2, 0.3]] }], shared: "n".into(), shared_at: Time(7), locked: true, late_blue: true, warp: vec![WarpPoint { from: [0.1, 0.5], to: [0.2, 0.5], ..Default::default() }], ..Default::default() });
     (grade.output, grade.pipeline) = (n, look);
     let version = Arc::new(default_grade(p));
     let ids: Vec<Id> = (0..8).map(|_| p.new_id()).collect();

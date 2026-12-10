@@ -444,6 +444,7 @@ fn everything() -> (Project, Id) {
                 look: "builtin:teal_orange".into(),
                 look_mix: 0.5,
                 hdr: None,
+                late_blue: false,
             },
             channel_mode: 1,
             channel_order: vec![2, 1],
@@ -529,6 +530,7 @@ fn everything() -> (Project, Id) {
         shared_at: Time::ZERO,
         locked: false,
         inside: 0,
+        late_blue: true,
         output: 0,
     };
     n1.params.set_f(ns, "exposure", 0.7).unwrap();

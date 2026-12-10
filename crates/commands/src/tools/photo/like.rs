@@ -11,7 +11,7 @@ use pn_color::{ColorSpace, DrtParams, Gamut};
 pub struct Patch {
     /// Ours, as it reaches the node.
     pub ours: [f32; 3],
-    /// CIE L*a*b* of the camera's.
+    /// The camera's (`even`).
     pub want: [f64; 3],
     pub weight: f64,
     /// How much its colour says, 0 to 1: one that the camera could not show brighter says less. 0: it is no place, and says only how dark what is darkest is (`darkest`); these come last.
@@ -44,6 +44,18 @@ pub fn lab(light: [f64; 3]) -> [f64; 3] {
     };
     let (x, y, z) = (f(0), f(1), f(2));
     [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+}
+
+/// The same light by its L* and by the a and b of OKLab, about as large as those of CIE L*a*b*. There blue that gets paler goes to violet while its hue is said to be the same: a sky that
+/// the display cannot show as strong as the camera did would be violet.
+pub fn even(light: [f64; 3]) -> [f64; 3] {
+    let [a, b] = oklab(light);
+    [lab(light)[0], 350.0 * a, 350.0 * b]
+}
+/// The a and b of light of Rec.709 in OKLab.
+fn oklab(l: [f64; 3]) -> [f64; 2] {
+    let r = [[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566], [0.0883024619, 0.2817188376, 0.6299787005]].map(|m| (0..3).map(|k| m[k] * l[k]).sum::<f64>().max(0.0).cbrt());
+    [1.9779984951 * r[0] - 2.4285922050 * r[1] + 0.4505937099 * r[2], 0.0259040371 * r[0] + 0.7827717662 * r[1] - 0.8086757660 * r[2]]
 }
 
 // ------------------------------------------------------------------ patches
@@ -91,7 +103,7 @@ pub fn patches(ours: &Grid, theirs: &Grid, space: ColorSpace) -> Vec<Patch> {
         }
         (s.map(|v| v / k), (hi / lo).log2())
     };
-    let mut out = Vec::with_capacity(nx * ny);
+    let (mut out, mut kinds) = (Vec::with_capacity(nx * ny), Vec::with_capacity(nx * ny));
     for y in 0..ny {
         for x in 0..nx {
             let (tx, ty) = ([x, x + 1].map(|v| v as f64 / nx as f64), [y, y + 1].map(|v| v as f64 / ny as f64));
@@ -107,15 +119,15 @@ pub fn patches(ours: &Grid, theirs: &Grid, space: ColorSpace) -> Vec<Patch> {
             }
             let calm = 1.0 / (1.0 + (da.max(db) / 0.5).powi(2));
             let top = b[0].max(b[1]).max(b[2]);
-            out.push(Patch { ours: a.map(|v| space.tf.encode(v) as f32), want: lab(b), weight: calm, colour: 1.0 - 0.25 * ((top - 0.85) / 0.12).clamp(0.0, 1.0) })
+            kinds.push(lab(b).map(|v| (v / 10.0).floor() as i32));
+            out.push(Patch { ours: a.map(|v| space.tf.encode(v) as f32), want: even(b), weight: calm, colour: 1.0 - 0.25 * ((top - 0.85) / 0.12).clamp(0.0, 1.0) })
         }
     }
     // a sky counts more than a flower, not a thousand times as much
-    let key = |p: &Patch| p.want.map(|v| (v / 10.0).floor() as i32);
     let mut many = std::collections::HashMap::new();
-    out.iter().for_each(|p| *many.entry(key(p)).or_insert(0.0) += p.weight);
+    out.iter().zip(&kinds).for_each(|(p, k)| *many.entry(*k).or_insert(0.0) += p.weight);
     let all: f64 = out.len() as f64;
-    out.iter_mut().for_each(|p| p.weight *= (all / (many[&key(p)] + 0.004 * all)).powf(0.6));
+    out.iter_mut().zip(&kinds).for_each(|(p, k)| p.weight *= (all / (many[k] + 0.004 * all)).powf(0.6));
     let sum: f64 = out.iter().map(|p| p.weight).sum::<f64>().max(1e-9);
     out.iter_mut().for_each(|p| p.weight /= sum);
     out.extend(darkest(ours, theirs, &laid, space));
@@ -441,8 +453,16 @@ impl Display {
         if self.drt.drt == pn_color::Drt::None { self.drt.out.tf.decode(self.drt.apply(v)[1]) } else { self.drt.render(v)[1] }
     }
     pub fn lab(&self, code: [f64; 3]) -> [f64; 3] {
+        lab(self.shown(code))
+    }
+    /// As patches are compared (`even`).
+    fn seen(&self, code: [f64; 3]) -> [f64; 3] {
+        even(self.shown(code))
+    }
+    /// Light of Rec.709.
+    fn shown(&self, code: [f64; 3]) -> [f64; 3] {
         let out = self.drt.render(code.map(|v| self.space.tf.decode(v)));
-        lab(if self.drt.out.gamut == Gamut::Rec709 { out } else { self.drt.out.gamut.to(Gamut::Rec709).apply(out) })
+        if self.drt.out.gamut == Gamut::Rec709 { out } else { self.drt.out.gamut.to(Gamut::Rec709).apply(out) }
     }
 }
 pub struct Fitted {
@@ -487,7 +507,7 @@ pub fn fit(patches: &[Patch], d: &Display) -> Fitted {
     // as bright in the middle: the curve has the rest
     let all = patches;
     let patches = &all[..all.iter().take_while(|p| p.colour > 0.0).count()];
-    let plain: Vec<[f64; 3]> = patches.iter().map(|p| d.lab(p.ours.map(|v| v as f64))).collect();
+    let plain: Vec<[f64; 3]> = patches.iter().map(|p| d.seen(p.ours.map(|v| v as f64))).collect();
     let apart = |now: &dyn Fn(usize) -> [f64; 3]| {
         let mut e: Vec<(f64, f64)> = patches.iter().enumerate().map(|(i, p)| ((0..3).map(|k| (now(i)[k] - p.want[k]).powi(2)).sum::<f64>().sqrt(), p.weight)).collect();
         middle(&mut e)
@@ -498,7 +518,7 @@ pub fn fit(patches: &[Patch], d: &Display) -> Fitted {
         let (mut lo, mut hi) = (-3.0f64, 4.0f64);
         for _ in 0..14 {
             let m = 0.5 * (lo + hi);
-            let mut e: Vec<(f64, f64)> = patches.iter().map(|p| (d.lab(p.ours.map(|v| space.tf.encode(space.tf.decode(v as f64) * m.exp2())))[0] - p.want[0], p.weight)).collect();
+            let mut e: Vec<(f64, f64)> = patches.iter().map(|p| (d.seen(p.ours.map(|v| space.tf.encode(space.tf.decode(v as f64) * m.exp2())))[0] - p.want[0], p.weight)).collect();
             if middle(&mut e) < 0.0 { lo = m } else { hi = m }
         }
         (0.5 * (lo + hi) * 100.0).round() / 100.0
@@ -521,7 +541,7 @@ pub fn fit(patches: &[Patch], d: &Display) -> Fitted {
     // a photo that is hazy where the camera's is not
     let t = job.tables(&v);
     let (dark, t) = (&all[patches.len()..], std::array::from_fn(|k| t.0[k].as_slice()));
-    let haze = dark.iter().zip(&colours[patches.len()..]).map(|(p, c)| d.lab(c.graded(t))[0] - p.want[0]).sum::<f64>() / dark.len().max(1) as f64;
+    let haze = dark.iter().zip(&colours[patches.len()..]).map(|(p, c)| d.seen(c.graded(t))[0] - p.want[0]).sum::<f64>() / dark.len().max(1) as f64;
     if haze > HAZE {
         Job { patches: all, ..job }.settle(&mut v, blocks, colour)
     }
@@ -532,7 +552,7 @@ pub fn fit(patches: &[Patch], d: &Display) -> Fitted {
     let round = |p: Vec<[f32; 2]>| -> Vec<[f32; 2]> { p.into_iter().map(|q| q.map(|x| (x * 1e4).round() / 1e4)).collect() };
     let of = |k: usize| round(shape.points(&v, k));
     let t = std::array::from_fn(|k| now.0[k].as_slice());
-    let after = apart(&|i| d.lab(colours[i].graded(t)));
+    let after = apart(&|i| d.seen(colours[i].graded(t)));
     let like = Like { exposure: exposure as f32, y: of(0), hue_hue: of(1), hue_sat: of(2), hue_lum: of(3), lum_sat: of(4), r: of(5), g: of(6), b: of(7) };
     Fitted { like, apart: [before, after], grey }
 }
@@ -549,18 +569,19 @@ impl Job<'_> {
     fn tables(&self, v: &[f64; COUNT]) -> Tables {
         Tables(std::array::from_fn(|k| self.shape.table(v, k)))
     }
-    /// A difference of colours as it counts: in lightness, in how much of a colour there is, and in its hue, which is seen first.
+    /// A difference of colours as it counts: in lightness, in how much of a colour there is, and in its hue, which is seen first. Of a strong colour lightness counts twice: one that the
+    /// camera shows brighter and stronger than the display can here is as bright and has less of its colour; it is not darker.
     fn counts(p: &Patch, colour: f64, d: [f64; 3]) -> [f64; 3] {
         let c = p.want[1].hypot(p.want[2]).max(1e-6);
         let (x, y) = (p.want[1] / c, p.want[2] / c);
         let w = colour * p.colour;
         let hue = 1.0 + 1.5 * (c / 20.0).min(1.0);
-        [d[0], w * (d[1] * x + d[2] * y), w * hue * (d[2] * x - d[1] * y)]
+        [d[0] * (1.0 + (c / 40.0).min(1.0)), w * (d[1] * x + d[2] * y), w * hue * (d[2] * x - d[1] * y)]
     }
     fn cost(&self, t: &Tables, v: &[f64; COUNT], colour: f64) -> f64 {
         let t = std::array::from_fn(|k| t.0[k].as_slice());
         let one = |(c, p): (&Colour, &Patch)| {
-            let l = self.d.lab(c.graded(t));
+            let l = self.d.seen(c.graded(t));
             p.weight * robust(Self::counts(p, colour, [0, 1, 2].map(|k| l[k] - p.want[k])).iter().map(|x| x * x).sum())
         };
         self.colours.iter().zip(self.patches).map(one).sum::<f64>() + tied(v, &self.stiff).iter().map(|r| r.1 * r.1).sum::<f64>()
@@ -580,12 +601,7 @@ impl Job<'_> {
                 }
             }
         }
-        let ok = |c: [f64; 3]| -> [f64; 2] {
-            let l = self.d.drt.render(c.map(|v| space.tf.decode(v)));
-            let l = if self.d.drt.out.gamut == Gamut::Rec709 { l } else { self.d.drt.out.gamut.to(Gamut::Rec709).apply(l) };
-            let r = [[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566], [0.0883024619, 0.2817188376, 0.6299787005]].map(|m| (0..3).map(|k| m[k] * l[k]).sum::<f64>().max(0.0).cbrt());
-            [1.9779984951 * r[0] - 2.4285922050 * r[1] + 0.4505937099 * r[2], 0.0259040371 * r[0] + 0.7827717662 * r[1] - 0.8086757660 * r[2]]
-        };
+        let ok = |c: [f64; 3]| oklab(self.d.shown(c));
         // what turns hues: their own curve, and what red and blue differ by
         let without = |v: &[f64; COUNT], blocks: &[usize]| -> Tables { self.tables(&std::array::from_fn(|i| if blocks.contains(&part(i).0) { 0.0 } else { v[i] })) };
         let seen = |c: &Colour, t: &Tables| ok(c.graded(std::array::from_fn(|k| t.0[k].as_slice())));
@@ -642,14 +658,14 @@ impl Job<'_> {
             let mut those: Vec<(usize, [f64; 3])> = Vec::with_capacity(n);
             for (c, p) in self.colours.iter().zip(self.patches) {
                 let g = c.graded(t0);
-                let l = self.d.lab(g);
+                let l = self.d.seen(g);
                 let e = Self::counts(p, colour, [0, 1, 2].map(|k| p.want[k] - l[k]));
                 let w = p.weight * slope(e.iter().map(|x| x * x).sum());
                 // how what is seen follows each channel, and each of the curves
                 let j: [[f64; 3]; 3] = std::array::from_fn(|k| {
                     let mut x = g;
                     x[k] += 1e-3;
-                    let s = self.d.lab(x);
+                    let s = self.d.seen(x);
                     Self::counts(p, colour, [0, 1, 2].map(|r| (s[r] - l[r]) / 1e-3))
                 });
                 let by: [[f64; 3]; KINDS] = std::array::from_fn(|k| {
@@ -689,7 +705,8 @@ impl Job<'_> {
                 }
             }
             let mut better = false;
-            for _ in 0..5 {
+            // (a long step that is cut off at a limit may lead to nothing better; a shorter one does)
+            for _ in 0..10 {
                 let s = solved(&a, &b, damp);
                 let mut w = *v;
                 free.iter().zip(&s).for_each(|(i, s)| w[*i] = (v[*i] + s.clamp(-0.12, 0.12)).clamp(-MOST[part(*i).0], MOST[part(*i).0]));
@@ -713,7 +730,7 @@ impl Job<'_> {
 const TURN: (f64, f64) = (22.0, 40.0);
 /// How far a value goes: the code of a tone, hue (a turn of 0.5 is 60 degrees), saturation (0.5 is none or twice), lightness of a hue, saturation of a tone, red, blue.
 const MOST: [f64; BLOCKS.len()] = [0.2, 0.3, 0.3, 0.2, 0.3, 0.02, 0.02];
-/// From this distance on (in L*a*b*) a patch counts by its distance, no more by the square of it: a camera does some things by places. It counts all the same: of a wall that came out in
+/// From this distance on (`even`) a patch counts by its distance, no more by the square of it: a camera does some things by places. It counts all the same: of a wall that came out in
 /// another colour none of it may be given up for a sky.
 const FAR: f64 = 8.0;
 fn robust(e: f64) -> f64 {

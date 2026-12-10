@@ -39,41 +39,73 @@ pub(in crate::tools) fn picture(m: &Arc<MediaItem>) -> Result<Arc<Picture>> {
     if let Some(p) = LAST.lock().iter().find(|x| x.0 == key).map(|x| x.1.clone()) {
         return Ok(p);
     }
-    let p = Arc::new(vision::picture_of_photo(m, pn_vision::mask::PHOTO)?);
+    let p = Arc::new(seen(m)?);
     let mut v = LAST.lock();
     v.insert(0, (key, p.clone()));
     v.truncate(3);
     Ok(p)
 }
+/// The same, read anew.
+pub(super) fn seen(m: &Arc<MediaItem>) -> Result<Picture> {
+    let p = vision::picture_of_photo(m, pn_vision::mask::PHOTO)?;
+    // (camera RAW is dark until it is developed, and what is dark all looks alike)
+    Ok(if m.is_raw_photo() { pn_vision::sky::photo::lit(&p).unwrap_or(p) } else { p })
+}
 /// Where people are in it, found once.
 fn people(p: &Arc<Picture>) -> Result<Arc<Mask>> {
-    static LAST: Mutex<Vec<(std::sync::Weak<Picture>, Arc<Mask>)>> = Mutex::new(vec![]);
-    if let Some(m) = LAST.lock().iter().find(|x| x.0.upgrade().is_some_and(|q| Arc::ptr_eq(&q, p))).map(|x| x.1.clone()) {
-        return Ok(m);
+    static LAST: Found = Mutex::new(vec![]);
+    static LOOKS: Mutex<()> = Mutex::new(());
+    let _l = LOOKS.lock();
+    match known(&LAST, p) {
+        Some(m) => Ok(m),
+        None => Ok(keep(&LAST, p, heal::people(p)?)),
     }
-    let m = Arc::new(heal::people(p)?);
-    let mut v = LAST.lock();
-    v.retain(|x| x.0.strong_count() > 0);
-    v.push((Arc::downgrade(p), m.clone()));
-    Ok(m)
 }
-/// Where the sky is in it, found once.
-fn sky(p: &Arc<Picture>) -> Arc<Mask> {
-    static LAST: Mutex<Vec<(std::sync::Weak<Picture>, Arc<Mask>)>> = Mutex::new(vec![]);
-    if let Some(m) = LAST.lock().iter().find(|x| x.0.upgrade().is_some_and(|q| Arc::ptr_eq(&q, p))).map(|x| x.1.clone()) {
-        return m;
-    }
-    let m = Arc::new(pn_vision::sky::mask(p));
-    let mut v = LAST.lock();
+type Found = Mutex<Vec<(std::sync::Weak<Picture>, Arc<Mask>)>>;
+fn known(of: &Found, p: &Arc<Picture>) -> Option<Arc<Mask>> {
+    of.lock().iter().find(|x| x.0.upgrade().is_some_and(|q| Arc::ptr_eq(&q, p))).map(|x| x.1.clone())
+}
+fn keep(of: &Found, p: &Arc<Picture>, m: Mask) -> Arc<Mask> {
+    let m = Arc::new(m);
+    let mut v = of.lock();
     v.retain(|x| x.0.strong_count() > 0);
     v.push((Arc::downgrade(p), m.clone()));
     m
 }
-/// The picture of a photo is looked at soon: a brush was taken up.
+static SKY: Found = Mutex::new(vec![]);
+/// Where the sky is in it, found once.
+fn sky(p: &Arc<Picture>) -> Result<Arc<Mask>> {
+    // (who comes while it is looked for waits for that)
+    static LOOKS: Mutex<()> = Mutex::new(());
+    let _l = LOOKS.lock();
+    if let Some(m) = known(&SKY, p) {
+        return Ok(m);
+    }
+    let (w, h) = (p.w / 2, p.h / 2);
+    let mean = |x: u32, y: u32| { let at = |i: u32, j: u32, c: usize| p.bgra[((y * 2 + j) * p.w + x * 2 + i) as usize * 4 + c] as u16; [0, 1, 2, 3].map(|c| ((at(0, 0, c) + at(1, 0, c) + at(0, 1, c) + at(1, 1, c)) / 4) as u8) };
+    let small = (w.max(h) >= 1024).then(|| Picture { w, h, bgra: (0..w * h).flat_map(|i| mean(i % w, i / w)).collect() });
+    Ok(keep(&SKY, p, pn_vision::mask::sky_of_photo(small.as_ref().unwrap_or(p), false)?))
+}
+/// The same, or nothing if nothing near a stroke looks like it: to look closely takes a while.
+fn sky_at(p: &Arc<Picture>, s: &Spot) -> Result<Option<Arc<Mask>>> {
+    static QUICK: Found = Mutex::new(vec![]);
+    if let Some(m) = known(&SKY, p) {
+        return Ok(Some(m));
+    }
+    let quick = known(&QUICK, p).unwrap_or_else(|| keep(&QUICK, p, pn_vision::sky::mask(p)));
+    let end = |k: usize, f: fn(f32, f32) -> f32| s.points.iter().map(|q| q[k]).reduce(f).unwrap_or(0.5);
+    let wide = (s.radius * 3.0).max(0.1);
+    let near = |k: usize, n: i32| { let (a, b) = (end(k, f32::min) - wide, end(k, f32::max) + wide); a + (b - a) * n as f32 / 23.0 };
+    let some = (0..24 * 24).map(|n| [near(0, n % 24), near(1, n / 24)]).any(|q| q.iter().all(|v| (0.0..=1.0).contains(v)) && quick.at(q) > 0.3);
+    if some { sky(p).map(Some) } else { Ok(None) }
+}
+/// A photo is looked at soon: a brush was taken up.
 pub fn soon(m: &Arc<MediaItem>) {
     let m = m.clone();
     sys::spawn("pounce.photo", sys::Qos::Utility, move || {
-        let _ = picture(&m);
+        if let Ok(p) = picture(&m) {
+            let _ = (people(&p), sky(&p));
+        }
     });
 }
 /// A place of a photo on its sensor, and back: cameras are held upright and lying.
@@ -90,8 +122,8 @@ fn made(how: How, s: &mut Spot, p: &Arc<Picture>, others: &[Spot], seed: u64, wa
         // a small place is like one beside it; what is larger is put together
         How::Remove => {
             // (a speck is no thing)
-            let (people, sky) = std::thread::scope(|t| { let s = t.spawn(|| sky(p)); (people(p), s.join().unwrap_or_else(|e| std::panic::resume_unwind(e))) });
-            let people = people?;
+            let (people, sky) = std::thread::scope(|t| { let s = t.spawn(|| sky_at(p, s)); (people(p), s.join().unwrap_or_else(|e| std::panic::resume_unwind(e))) });
+            let (people, sky) = (people?, sky?);
             let thing = if s.whole || s.radius > 0.008 { heal::thing(p, s, Some(&people))? } else { None };
             ensure!(whole != Some(true) || thing.is_some(), "nothing that the stroke is over stands out as one thing: a stroke over all of it takes it");
             let part = thing.as_ref().is_some_and(|t| t.under < 0.88);
@@ -100,7 +132,7 @@ fn made(how: How, s: &mut Spot, p: &Arc<Picture>, others: &[Spot], seed: u64, wa
             let left = if whole != Some(false) && s.radius > 0.008 { heal::rest(p, s, Some(&*people).filter(|m| all.is_some() && heal::over(m, s))) } else { None };
             s.whole = all.is_some() || left.is_some();
             s.more = !s.whole && part;
-            let around = heal::Around { not: others, people: Some(&people), sky: Some(&sky), thing: all.as_ref(), left: left.as_ref(), was: was.and_then(|s| s.patches.as_ref()) };
+            let around = heal::Around { not: others, people: Some(&people), sky: sky.as_deref(), thing: all.as_ref(), left: left.as_ref(), was: was.and_then(|s| s.patches.as_ref()) };
             let (mut patches, off, left) = heal::of_stroke(p, s, &around, seed).context("there is nothing around it to make it from: a smaller radius leaves more")?;
             patches.left = left;
             (s.large, s.patches) = (heal::too_much(patches.share(), off), Some(patches))
@@ -398,4 +430,24 @@ pub(super) fn told(c: &Clip) -> Vec<Value> {
             o
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Something even and blue below a wall looks like a sky at first and is none.
+    #[test]
+    fn what_is_blue_below_is_no_sky() {
+        let (w, h) = (600u32, 400u32);
+        let px = |i: u32| {
+            let (x, y) = (((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32);
+            let g = (((x * 60.0).floor() * 127.1 + (y * 60.0).floor() * 311.7).sin() * 43758.547f32).rem_euclid(1.0);
+            (if y < 0.45 { [0.5, 0.4, 0.3].map(|v| v * (0.4 + 0.6 * g)) } else { [0.35, 0.55, 0.85] }).map(|v: f32| (v * 255.0) as u8)
+        };
+        let p = Arc::new(Picture::from_rgb(w, h, &(0..w * h).flat_map(px).collect::<Vec<_>>()));
+        assert!(pn_vision::sky::mask(&p).area() > 0.3, "it does not look like a sky at all");
+        let s = Spot { points: vec![[0.5, 0.5]], radius: 0.03, ..Default::default() };
+        let m = sky_at(&p, &s).unwrap().expect("looked at closely");
+        assert!(m.area() < 0.01, "{} of it is sky", m.area())
+    }
 }

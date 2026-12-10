@@ -586,7 +586,7 @@ fn a_sky_goes_on_down_to_the_edge_of_a_hill() {
         let (now, with) = (off(), copied());
         println!("{what}: off by {now:?}, with the colours that are copied by {with:?}");
         assert!(now.0 < most && now.1 < most * 4.0, "{what}: the sky is off by {} on the whole and {} at most", now.0, now.1);
-        assert!(now.0 < with.0 * 0.8, "{what}: off by {} on the whole, with the colours that are copied by {}", now.0, with.0);
+        assert!(now.0 < with.0 && now.1 < with.1 * 0.5, "{what}: off by {now:?}, with the colours that are copied by {with:?}");
         assert!(now.2.iter().all(|v| v.abs() <= 5) && now.2.windows(2).all(|w| (w[0] - w[1]).abs() <= 4), "{what}: the edge of the hill is off by {:?}", now.2)
     }
 }
@@ -670,6 +670,42 @@ fn a_stroke_keeps_to_the_edge_of_what_it_is_over() {
         assert_eq!([0.41, 0.48, 0.515, 0.6].map(moved), [true, true, !edges, false], "to_edges {edges}");
         d.f.call("grade_node", json!({"op": "remove", "node": m["mask"], "timeline": "A"}));
     }
+}
+/// Something that is painted over roughly is taken whole, in every photo of a set where it is there; with `alone` in that one.
+#[test]
+fn a_thing_is_taken_whole_in_every_photo_of_a_set() {
+    // (a ball that rolls)
+    const BALL: [[f32; 2]; 3] = [[0.4, 0.5], [0.46, 0.52], [0.52, 0.5]];
+    let d = desk("thing", 3, &|i, x, y| {
+        let g = ground(x, y).map(|v| v * 0.7);
+        let k = 0.8 - ((x - BALL[i][0]) * 1.5).hypot(y - BALL[i][1] + 0.06) * 2.0;
+        if in_spot(x, y, BALL[i], 0.16) { [k, k * 0.25, k * 0.15] } else { [g[0] * 0.8, g[1], g[2] * 0.8] }
+    });
+    d.set();
+    let was = d.out();
+    let line = json!([[0.36, 0.47], [0.43, 0.52]]);
+    let m = d.photo(json!({"op": "mask", "ids": [d.clips[0]], "part": "object", "points": line, "radius": 0.06, "values": {"exposure": UP}}));
+    assert!(m["found"].as_array().unwrap().iter().all(|f| (0.03..0.08).contains(&f["covers"].as_f64().unwrap())) && m["masks"][0]["photos"] == 3, "{m}");
+    let now = d.out();
+    let changed = |now: &[Image], i: usize, x: f32, y: f32| (at(&now[i], x, y)[1] - at(&was[i], x, y)[1]).abs() > 0.01;
+    for (i, c) in BALL.iter().enumerate() {
+        for (dx, dy) in [(0.0, 0.0), (0.09, 0.0), (-0.09, 0.0), (0.0, 0.13), (0.0, -0.13)] {
+            assert!(changed(&now, i, c[0] + dx, c[1] + dy), "the ball of photo {i} at {dx} {dy}")
+        }
+        for (dx, dy) in [(0.13, 0.0), (-0.13, 0.0), (0.0, 0.2), (0.0, -0.2)] {
+            assert!(!changed(&now, i, c[0] + dx, c[1] + dy), "beside the ball of photo {i} at {dx} {dy}")
+        }
+    }
+    let told = d.photo(json!({"op": "get", "ids": [d.clips[1]]}))["photos"][0]["masks"].clone();
+    assert_eq!(told[0]["parts"][0]["part"], "object", "{told}");
+    d.f.undo();
+    d.photo(json!({"op": "mask", "ids": [d.clips[0]], "part": "object", "alone": true, "points": line, "radius": 0.06, "values": {"exposure": UP}}));
+    let now = d.out();
+    assert!(changed(&now, 0, BALL[0][0], BALL[0][1]) && !changed(&now, 1, BALL[1][0], BALL[1][1]), "of one photo alone");
+    d.f.undo();
+    // where nothing is there is nothing
+    let no = d.f.no("photo", json!({"op": "mask", "ids": [d.clips[0]], "part": "object", "points": [[0.85, 0.8], [0.9, 0.85]], "radius": 0.03}));
+    assert!(no.contains("stands out as one thing"), "{no}")
 }
 #[test]
 fn a_red_eye_becomes_dark() {
@@ -853,4 +889,54 @@ fn two_ranges_hold_both() {
         assert!(told().as_array().is_none_or(Vec::is_empty));
         is(0, [0.0; 4], "gone");
     }
+}
+
+/// A painted mask that has a range of light and one of colour keeps both where it goes: into a photo of a set, and with its photo into a set.
+#[test]
+fn a_painted_part_keeps_both_ranges_in_a_set() {
+    const TWO: [[f32; 3]; 2] = [[0.9, 0.5, 0.2], [0.4, 0.55, 0.95]];
+    let d = desk("painted-both", 4, &|_, x, y| TWO[(x >= 0.5) as usize].map(|v| v * if y < 0.5 { 1.0 } else { 0.55 }));
+    let l = |k: f32| TWO.map(|c| light(c.map(|v| v * k)));
+    let from = (l(0.55)[0].max(l(0.55)[1]) + l(1.0)[0].min(l(1.0)[1])) / 2.0;
+    let (was, all) = ends(&d);
+    d.f.call("grade_group", json!({"op": "add", "clips": d.clips[1..3], "name": "G", "timeline": "A"}));
+    let is = |i: usize, want: [f32; 4], what: &str| {
+        let o = d.out().swap_remove(i);
+        let v = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].map(|(x, y)| share(&was, &all, &o, x, y));
+        v.iter().zip(want).for_each(|(a, b)| near(*a, b, &format!("{what} {v:?}")))
+    };
+    // no second range is left without its mask
+    let tidy = |what: &str| {
+        let p = d.f.app.project();
+        let ids: Vec<u64> = d.clips.iter().map(|c| c.trim_start_matches("clip:").parse().unwrap()).collect();
+        let clips = p.sequences.values().flat_map(|s| ids.iter().filter_map(|c| s.clip(*c)?.grade.clone()).collect::<Vec<_>>());
+        for g in clips.chain(p.groups.iter().filter_map(|g| g.post.clone())) {
+            for n in g.nodes.iter().filter(|n| n.label == pn_model::edit::SECOND_RANGE) {
+                assert!(g.nodes.iter().any(|m| m.key_in == n.id), "{what}: a range without its mask")
+            }
+        }
+    };
+    let want = [1.0, 0.0, 0.0, 0.0];
+    let ring = json!([[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]]);
+    let m = d.photo(json!({"op": "mask", "ids": [d.clips[0]], "part": "brush", "points": ring, "radius": 0.08, "soft": 0, "values": {"exposure": UP}}))["mask"].clone();
+    is(0, [1.0; 4], "painted");
+    d.photo(json!({"op": "mask", "ids": [d.clips[0]], "mask": m, "part": "light", "join": "intersect", "tones": [from, 1.0], "soft": 0.02}));
+    d.photo(json!({"op": "mask", "ids": [d.clips[0]], "mask": m, "part": "color", "join": "intersect", "points": [[0.25, 0.25]], "width": 30}));
+    is(0, want, "both");
+    // into a photo of a set
+    d.photo(json!({"op": "paste", "from": d.clips[0], "ids": [d.clips[1]], "what": ["masks"]}));
+    is(1, want, "pasted into a set");
+    is(2, [0.0; 4], "the other one of the set");
+    tidy("pasted");
+    // from a photo of a set, and once more over itself
+    d.photo(json!({"op": "paste", "from": d.clips[1], "ids": [d.clips[2]], "what": ["masks"]}));
+    is(2, want, "pasted within the set");
+    d.photo(json!({"op": "paste", "from": d.clips[0], "ids": [d.clips[1]], "what": ["masks"]}));
+    is(1, want, "pasted again");
+    tidy("again");
+    // with its photo into a set
+    d.photo(json!({"op": "join", "ids": [d.clips[0]], "to": d.clips[3]}));
+    is(0, want, "joined");
+    is(3, [0.0; 4], "what it was joined to");
+    tidy("joined");
 }

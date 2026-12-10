@@ -8,7 +8,7 @@
     {"id": "secs", "kind": "number", "about": "Wanted length in seconds.", "default": 45, "min": 5, "max": 600},
     {"id": "seed", "kind": "integer", "about": "Another number gives another cut.", "default": 1},
     {"id": "pace", "kind": "number", "about": "1 = as the music asks, 2 = twice as many cuts.", "default": 1, "min": 0.25, "max": 4},
-    {"id": "size", "kind": "data", "about": "[width, height].", "default": [1920, 1080]},
+    {"id": "size", "kind": "data", "about": "[width, height]; left out: as the project says."},
     {"id": "balance", "kind": "boolean", "about": "Balance exposure and white of every shot.", "default": true}
   ],
   "steps": [

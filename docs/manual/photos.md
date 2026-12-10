@@ -124,10 +124,11 @@ Camera RAW begins with the tones and colours of the picture that the camera stor
 | Detail | Sharpening with radius and masking, luminance and colour noise, AI noise reduction, enlarge, texture, clarity, dehaze, lens blur, vignette, grain |
 | Frame | Crop, straighten, quarter turns, mirror; perspective; lens |
 | Repair | [below](#repair) |
-| Info | Rating, label, keywords, note, title, artist, copyright, versions, and what the camera wrote. The magnifier beside a line finds the other photos with the same |
+| Info | Rating, label, keywords, note, title, artist, copyright, versions, history, and what the camera wrote. The magnifier beside a line finds the other photos with the same |
 
 Contrast and saturation have the numbers that they have on the Colour page: 0 is as it is, −100 is none, up to 100 on the slider and 700 typed.
 
+- **History** (Info) lists what was done to the photo, newest first, also before the project was last opened. Point at a line to see the photo as it was then, press it to go back there. Nothing goes from the list, and `⌘Z` takes the step back. A photo in a group takes its group along; with This photo lit it leaves the group where the group looks different now. The last 100 steps of each photo are kept on this Mac, not in the project file.
 - The small lamps in the corners of the histogram say that shadows or highlights are clipped. Press one to see where.
 - **Highlights** brings back a bright sky, **Shadows** opens what is dark; pure white and pure black stay. **Whites** and **Blacks** move the two ends.
 - **White balance**: Auto, or the eyedropper on a place that should have no colour. Where nothing in the photo is surely grey, Auto leaves it as shot and says so. Camera RAW also has Daylight, Cloudy, Shade, Tungsten, Fluorescent and Flash.
@@ -146,7 +147,7 @@ A mask limits a change to a part of the photo. Press **+ Mask** and choose:
 
 | | |
 |---|---|
-| Found in the photo | Sky, subject, background, people (everybody or one person, facial skin, all skin, eyes, eyebrows, lips, teeth, hair with a beard, clothes), near and far |
+| Found in the photo | Sky, subject, background, object, people (everybody or one person, facial skin, all skin, eyes, eyebrows, lips, teeth, hair with a beard, clothes), near and far |
 | Drawn | Brush, gradient, ellipse |
 | By value | Colour range, light range |
 
@@ -156,6 +157,7 @@ A mask limits a change to a part of the photo. Press **+ Mask** and choose:
 - `⌫` removes the mask that is lit; with none lit, the photo.
 - Amount, Edge and Invert are below; Paint and Erase mend what was found. While you paint, Size, Softness and Flow are there too: Flow says how much of the mask one stroke makes.
 - All masks of a photo stand below Group and This photo, each with its name.
+- **Object**: paint roughly over a thing, draw a line around it, or press it. `[` and `]` change the size of the brush. In a group it is found in each photo.
 - **Light range**: drag the ends of the band between black and white, and the small handles that make them soft, or type the numbers from 0 to 100. **Colour range**: press a colour in the photo; the pipettes choose another one or add one, a press on a swatch takes it out. Width says how much is like it, Softness how it ends. The mask is shown while you drag.
 - The menu of a mask (right press) renames, duplicates, inverts, copies, resets or removes it and switches it off. `↩` or a double press renames it.
 - A chosen gradient has handles in the photo: at both ends, at its middle, and one that turns it.

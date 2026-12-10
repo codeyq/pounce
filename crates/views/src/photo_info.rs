@@ -52,6 +52,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &Clip, area: Rect) {
         }
         fields(ui, s, &v.iter().map(|c| format!("clip:{}", c.id)).collect::<Vec<_>>(), &media);
         crate::photo_versions::ui(ui, s, c);
+        crate::photo_past::ui(ui, s, c);
         if crate::photo_desk::head(ui, "info.camera") {
             camera(ui, &media)
         }

@@ -385,6 +385,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             ui.say(tr(if on { "agent.off" } else { "replay.live_on" }).text)
         }
         "play.resolution" => s.win.pop = Some(Pop::Resolution),
+        "play.check" => crate::play_check::start(s, ui),
         "play.follow" => {
             s.tl.follow = match s.tl.follow {
                 Follow::Page => Follow::Continuous,

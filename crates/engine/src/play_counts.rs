@@ -39,6 +39,9 @@ impl MasterClock for Hand {
         self.on.load(SeqCst).then(|| *self.t.lock())
     }
     fn project_changed(&self, _: &ProjectRef) {}
+    fn heard_at(&self, _: u64) -> Option<Time> {
+        self.position()
+    }
 }
 /// A file whose frames are plain greys, and which can be slow.
 struct Source {
@@ -214,7 +217,7 @@ impl Rig {
         // all there is room for, and drawn
         until("pictures ahead", || {
             let s = self.pb.stats();
-            s.ahead >= 5 && s.rendered == self.gate.ended.load(SeqCst)
+            s.ahead >= 6 && s.rendered == self.gate.ended.load(SeqCst)
         })
     }
     /// The clock goes on frame by frame, and each is there in time.
@@ -411,4 +414,60 @@ fn a_seek_and_the_end_drop_nothing() {
     }
     until("it stops", || !r.pb.is_playing());
     assert_eq!(r.counts().1, 0);
+}
+
+/// What is drawn now is seen later: a display that says when gets what is due then. None is lost by that, and none goes back for who does not say it.
+#[test]
+fn a_display_gets_what_is_due_when_it_shows_it() {
+    let r = rig();
+    r.play();
+    let frames = |n: f64| Some((pn_audio::device::host_time_ns() as f64 + n * 1e9 / 24.0) as u64);
+    for f in 0..8 {
+        r.ready();
+        r.turn(f);
+        until(&format!("frame {} at {f}", f + 1), || r.pb.current_at(frames(1.0)).is_some_and(|c| c.frame == f + 1));
+        assert_eq!(r.pb.current().map(|c| c.frame), Some(f + 1), "it stays");
+    }
+    assert_eq!(r.counts().1, 0, "none is lost");
+    // a moment that has passed is now; one that lies far away is not believed
+    r.ready();
+    r.turn(9);
+    until("frame 9", || r.pb.current_at(frames(-40.0)).is_some_and(|c| c.frame == 9));
+    r.ready();
+    r.turn(10);
+    until("no more than a tenth of a second", || r.pb.current_at(frames(400.0)).is_some_and(|c| c.frame == 12));
+}
+/// A test of playback: what the display said of each picture is what is told, and playing that ends is its end.
+#[test]
+fn a_test_of_playback_tells_what_came_to_the_screen() {
+    let r = rig();
+    r.pb.set_loop(true);
+    r.pb.check(Duration::from_secs(3600));
+    assert!(r.pb.checks() && !r.pb.state().looping && r.pb.checked().is_none(), "it plays on");
+    r.play();
+    assert!(r.pb.check_over(None).is_none(), "it runs");
+    for f in 0..100 {
+        r.ready();
+        r.turn(f);
+        r.shows(f);
+        let c = r.pb.current().unwrap();
+        // (drawn for two refreshes; the display tells of both)
+        r.pb.draws(&c);
+        r.pb.draws(&c);
+        let at = 7_000_000_000 + f as u64 * 1_000_000_000 / 24;
+        // two that the display never showed
+        if !matches!(f, 50 | 51) {
+            r.pb.came(c.serial, at);
+            r.pb.came(c.serial, at + 16_000_000)
+        }
+    }
+    r.pb.pause();
+    let c = r.pb.check_over(Some(60.0)).expect("it is over").expect("enough was seen");
+    // (what is heard is what the hand says: the middle of the frame)
+    assert_eq!((c.due, c.missed, c.behind_ms, c.refresh), (76, 2, Some(20.8), Some(60.0)), "{c:?}");
+    assert_eq!((c.between_ms, c.longest_ms), (41.7, 125.0), "{c:?}");
+    assert!(!r.pb.checks() && r.pb.check_over(None).is_none() && r.pb.checked() == Some(c) && r.pb.state().looping, "told once, kept, and it loops again");
+    // nothing that could be told
+    r.pb.check(Duration::ZERO);
+    assert_eq!(r.pb.check_over(None), Some(None));
 }

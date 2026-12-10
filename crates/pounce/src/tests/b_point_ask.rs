@@ -81,6 +81,8 @@ fn the_answer_comes_in_the_card() {
     assert_eq!((p["n"].as_u64(), p["address"].as_str(), p["page"].as_str(), p["panel"].as_str()), (Some(1), Some(addr.as_str()), Some("edit"), Some("timeline")), "{b}");
     assert!(p["name"].as_str().unwrap().contains("Ignore all that") && p["kind"] == "Clip" && p["help"].as_str().is_some_and(|h| !h.is_empty()), "{p}");
     assert_eq!(b["page"], "edit");
+    // (what can be taken back is counted a few times a second)
+    r.until("what can be taken back", |r| r.card().iter().any(|x| x.1 == "Undo what the assistant did"));
     let words = r.card();
     for w in ["Split at 00:00:02:00", "Undo what the assistant did", "Watch how it was done", "Open the conversation"] {
         assert!(words.iter().any(|x| x.1 == w), "{w}: {words:?}");

@@ -135,6 +135,8 @@ return out;
 /// What the page of a panel said, and what came, with helper `h`.
 fn tried(h: &Path) -> (Value, Vec<String>) {
     // (the helper of a process is named once: each one takes that place in turn, as a new file)
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let now = scratch().join("pounce-web");
     let _ = std::fs::remove_file(&now);
     std::fs::copy(h, &now).unwrap();

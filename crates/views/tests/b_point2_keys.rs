@@ -125,8 +125,8 @@ impl Rig {
     }
     /// Everything in the window but the card, and all that the window knows.
     fn state(&self) -> Vec<String> {
-        // (what moves by itself: the room on the disk, fonts that are being read, the hint line; what is out of sight is built or not)
-        let own = |n: &&Node| n.visible.w > 0.0 && n.visible.h > 0.0 && !["point", "bottom/", "cinema/"].iter().any(|p| n.path.starts_with(p)) && !["locations/places/", "font/popup/"].iter().any(|p| n.path.contains(p)) && !matches!(n.role, Role::Toast | Role::Meter | Role::Tooltip | Role::Progress);
+        // (what moves by itself: the room on the disk, fonts that are being read, the hint line, that the picture is a draft; what is out of sight is built or not)
+        let own = |n: &&Node| n.visible.w > 0.0 && n.visible.h > 0.0 && !["point", "bottom/", "cinema/"].iter().any(|p| n.path.starts_with(p)) && !["locations/places/", "font/popup/"].iter().any(|p| n.path.contains(p)) && !n.path.ends_with("viewer/draft") && !matches!(n.role, Role::Toast | Role::Meter | Role::Tooltip | Role::Progress);
         let mut v: Vec<String> = self.h.tree().nodes.iter().filter(own).map(|n| format!("{} | {} | {}", n.path, n.label, n.value)).collect();
         let mut w = pn_views::host::state(&self.sh.s, &self.h.ui);
         for k in ["pointed", "hint", "preview", "focus", "editing", "toasts"] {

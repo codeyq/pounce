@@ -13487,3 +13487,188 @@ No teeth are seen in it	Aucune dent n’y est visible
 {name}: no longer looked for	{name} : recherche annulée
 It removes a photo or a mask: press that first	Supprime une photo ou un masque : cliquez d’abord dessus
 Undo reject	Annuler le rejet
+Before the first edit	Avant la première retouche
+Show all {n}	Tout afficher ({n})
+Back to: {what}	Retour à : {what}
+Test playback	Tester la lecture
+Playback test	Test de lecture
+Testing playback. Space stops it	Test de la lecture en cours. Espace l’arrête
+All {n} frames were shown in time	Les {n} images ont été affichées à temps
+{m} of {n} frames were not shown	{m} images sur {n} n’ont pas été affichées
+The display shows {hz} frames a second, the timeline has {fps}	L’écran affiche {hz} images par seconde, la timeline en a {fps}
+Between two frames	Entre deux images
+Picture behind sound	Retard de l’image sur le son
+{a} ms, at most {b} ms	{a} ms, au plus {b} ms
+No sound was played	Aucun son n’a été lu
+Tested	Testé
+{s} s, {w} × {h}, {fps} fps	{s} s, {w} × {h}, {fps} i/s
+Too little was played to say how well it plays	La lecture a été trop courte pour conclure
+A lower playback resolution or a cached range plays more smoothly	Une résolution de lecture plus basse ou une plage en cache rend la lecture plus fluide
+Test again	Tester à nouveau
+Copy result	Copier le résultat
+The result was copied	Le résultat a été copié
+Plays a minute of the timeline and says how many frames were not shown, and whether picture and sound go together.	Lit une minute de la timeline et indique combien d’images n’ont pas été affichées et si l’image et le son concordent.
+Playback is tested in the window of Pounce	La lecture se teste dans la fenêtre de Pounce
+{0} is too short: a test of playback takes 3 seconds at least	{0} est trop court : un test de lecture dure au moins 3 secondes
+Add angle	Ajouter un angle
+Add graphic	Ajouter un graphisme
+Add sound	Ajouter un son
+Add to album	Ajouter à l’album
+Align script	Aligner le script
+Animation texts and colours	Textes et couleurs de l’animation
+Append node	Ajouter un nœud à la fin
+Apply difference	Appliquer la différence
+As the camera showed it	Comme l’appareil l’a montré
+Attach sound	Attacher le son
+Attach to motion	Attacher au mouvement
+Audio type	Type de son
+Auto tone	Tonalité automatique
+Automation follows edits	L’automation suit le montage
+Automation mode	Mode d’automation
+Batch fades	Fondus par lot
+Beats	Temps musicaux
+Change voice	Changer de voix
+Choose a network	Choisir un modèle
+Choose take	Choisir la prise
+Classify sound	Classer le son
+Clean up tracks	Nettoyer les pistes
+Clear automation	Effacer l’automation
+Colour space of the library	Espace colorimétrique de la bibliothèque
+Composition of its own	Composition indépendante
+Compound clip to multicam	Clip composé en multicam
+Corrected transcript	Transcription corrigée
+Cover for privacy	Masquer par confidentialité
+Detach sound	Détacher le son
+Duplicate photos	Dupliquer les photos
+Dust stamp	Tampon anti-poussière
+Edit angle	Modifier l’angle
+Edit media table	Modifier le tableau des médias
+Extend clip	Prolonger le clip
+Face of effect	Visage de l’effet
+Foley	Bruitage
+Fonts that may be used	Polices autorisées
+Forget words	Oublier des mots
+Frames as they were	Images d’origine
+Generate	Générer
+Grade of the angle	Étalonnage de l’angle
+Group photos	Grouper les photos
+Group version	Version du groupe
+Import Dolby Vision metadata	Importer les métadonnées Dolby Vision
+Import switcher recording	Importer l’enregistrement du mélangeur
+Input LUT	LUT d’entrée
+Join angles	Réunir les angles
+Key as transparency	Clé comme transparence
+Keyframe policy	Suivi des images clés
+Learn noise	Apprendre le bruit
+Lens profile	Profil d’objectif
+Link camera originals	Lier les originaux caméra
+Make multicam clips	Créer des clips multicam
+Mask of clip	Masque du clip
+Mask of effect	Masque de l’effet
+Match sound	Accorder le son
+Measure light	Mesurer la lumière
+Move external sound	Déplacer le son externe
+Multicam sound	Son du multicam
+Music to length	Musique à la durée
+Name people	Nommer les personnes
+Name shots	Nommer les plans
+Notes of an instrument	Notes d’un instrument
+Nudge sound	Décaler le son
+Open beds and objects	Ouvrir lits et objets
+Pair eyes	Associer les yeux
+Pan follows	Le panoramique suit
+Patch 360	Retouche 360
+Photos and albums	Photos et albums
+Pick key	Choisir la clé
+Plug-in preset	Préréglage du module
+Promote layer	Retenir le calque
+Read sidecars	Lire les fichiers annexes
+Release titles	Libérer les titres
+Remove Dolby Vision metadata	Retirer les métadonnées Dolby Vision
+Remove angle	Retirer l’angle
+Remove point colour	Retirer la couleur ponctuelle
+Repair frames	Réparer les images
+Repair samples	Réparer les échantillons
+Replace media	Remplacer le média
+Separate dialogue	Séparer les dialogues
+Shared version	Version partagée
+Show no target	Ne montrer aucune cible
+Speak text	Dire le texte
+Split compounds	Scinder les clips composés
+Switch angle	Changer d’angle
+Switch by voice	Changer selon la voix
+Sync comments	Synchroniser les commentaires
+Synced angle	Angle synchronisé
+Synchronise angles	Synchroniser les angles
+Take over a catalogue	Reprendre un catalogue
+Take over changes	Reprendre les modifications
+Take photos out	Retirer des photos
+Template version	Version du modèle
+Timecode overlay	Superposer par timecode
+Timeline to multicam	Timeline en multicam
+Timeline with handles	Timeline avec poignées
+Titles from clips	Titres depuis les clips
+To zero crossings	Aux passages par zéro
+Track camera	Suivre la caméra
+Track mask	Suivre le masque
+Track node	Suivre le nœud
+Track to parameters	Suivi vers les paramètres
+Translate subtitles	Traduire les sous-titres
+Trim: extend	Étendre le point de montage
+Uncover	Démasquer
+Unlock conform	Déverrouiller la conformation
+Unpair eyes	Dissocier les yeux
+Update titles	Mettre à jour les titres
+Update variants	Mettre à jour les variantes
+VFX versions	Versions VFX
+Words that are right	Mots corrects
+Variant	Variante
+Detach	Détacher
+Recipe	Recette
+Align frame	Aligner sur le cadre
+Distribute frame	Répartir dans le cadre
+set range	définir la plage
+clear range	effacer la plage
+settings	réglages
+cleanup	nettoyer
+resize	changer la durée
+extend	étendre
+set source	définir la source
+dynamic	dynamique
+set curve	courbe
+cdl set	définir la CDL
+cdl import	importer une CDL
+pick	prélever
+pick white	prélever le blanc
+pick grey	prélever le gris
+pick black	prélever le noir
+match	accorder
+pipeline	chaîne
+load	charger
+disconnect	déconnecter
+insert	insérer
+copy to	copier vers
+share	partager
+lock	verrouiller
+preset apply	appliquer le préréglage
+alpha out	sortie alpha
+decompose	décomposer
+convert	convertir
+collapse	réunir
+loop	boucle
+smooth	lisser
+scale	mettre à l’échelle
+reverse	inverser
+separate	séparer
+expression	expression
+modifier	modificateur
+measure	mesurer
+sample	échantillonner
+stamp	tampon
+dead pixels	pixels morts
+new	nouveau
+Template	Modèle
+Bounce	并轨	Consolider
+Checkerboard	分轨交错	Répartir sur les pistes
+Photographed	Photographié
+Paint over it or around it · [ ] size · Esc cancels	Peignez dessus ou entourez-le · [ ] taille · Échap annule

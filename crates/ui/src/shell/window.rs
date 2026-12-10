@@ -188,6 +188,10 @@ pub(super) fn of_link(link: &objc2::runtime::AnyObject) -> Option<WindowId> {
     });
     id
 }
+/// The refresh that the display link of a window is about: when it comes, and how long one lasts (host time, s).
+pub(super) fn refresh_of(id: WindowId) -> Option<(f64, f64)> {
+    with(id, |w| (w.link.targetTimestamp(), w.link.targetTimestamp() - w.link.timestamp()))
+}
 /// Window under a point of the screen.
 pub(super) fn at_screen(p: NSPoint) -> Option<WindowId> {
     let mtm = MainThreadMarker::new()?;

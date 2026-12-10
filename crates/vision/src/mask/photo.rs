@@ -36,7 +36,7 @@ pub(super) fn everybody(p: &Picture) -> Result<Vec<Mask>> {
     Ok(all.into_iter().collect())
 }
 /// The sky, without those who stand in front of it. `raw`: of camera RAW, which is dark as long as it is not developed.
-pub(super) fn sky(p: &Picture, raw: bool) -> Result<Mask> {
+pub fn sky(p: &Picture, raw: bool) -> Result<Mask> {
     let light = if raw { crate::sky::photo::lit(p) } else { None };
     let p = light.as_ref().unwrap_or(p);
     // what is said of a part is said of it small

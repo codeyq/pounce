@@ -5,6 +5,7 @@
 use super::border::{Border, OVER};
 use super::cut::Cut;
 use super::fill::{Img, R, apart};
+use super::guide::Guide;
 use crate::fit::Rng;
 use rayon::prelude::*;
 
@@ -17,6 +18,8 @@ const ODD: f32 = 0.06;
 const OTHER: f32 = 0.6;
 /// How much it counts that a colour is another one however light it is: a road and a pavement are of one grey and lightness, and the one is a little warmer.
 const HUE: f32 = 1.0;
+/// What it costs to fill a place with something else than it should show (`guide`).
+const TOLD: f32 = 1.0;
 /// How many cells beyond the hole have to agree as well.
 const RIM: i32 = 2;
 /// What it costs a place that is rather sky to be something else, and the other way round; and how surely it is the one or the other where it is never that.
@@ -28,6 +31,7 @@ const MEETS: f32 = 2.5;
 const EDGE: f32 = 12.0;
 
 /// The grid, what is to be filled and where nothing is taken from.
+#[derive(Clone)]
 pub struct Grid<'a> {
     pub img: &'a Img,
     pub hole: &'a [bool],
@@ -43,6 +47,8 @@ pub struct Grid<'a> {
     pub plain: [Vec<bool>; 2],
     /// Of a hole that only a part of is plain: how surely a place of it is that (1) or is not (-1), and cells where that ends (`skyline`); empty: there is no such thing.
     pub line: (Vec<f32>, Vec<bool>),
+    /// What the hole should show.
+    pub guide: Option<&'a Guide>,
 }
 impl<'a> Grid<'a> {
     pub fn new(img: &'a Img, hole: &'a [bool], taken: &'a [bool]) -> Grid<'a> {
@@ -80,7 +86,7 @@ impl<'a> Grid<'a> {
                 })
             })
             .collect();
-        Grid { img, hole, taken, odd: vec![], soft, beside, borders: vec![], plain: [vec![], vec![]], line: (vec![], vec![]) }
+        Grid { img, hole, taken, odd: vec![], soft, beside, borders: vec![], plain: [vec![], vec![]], line: (vec![], vec![]), guide: None }
     }
     fn size(&self) -> (i32, i32) {
         (self.img.w as i32, self.img.h as i32)
@@ -483,6 +489,9 @@ fn alone(g: &Grid, i: i32, known: f32, s: Way, not: &[(Way, i32)]) -> f32 {
         if off < f32::MAX {
             c += OTHER * (off - 0.02).clamp(0.0, 0.15)
         }
+        if let Some(s) = g.guide {
+            c += TOLD * (s.off(i as usize, from).sqrt() - 0.02).clamp(0.0, 0.3)
+        }
         if !g.plain[0].is_empty() && g.plain[1][i as usize] && !g.plain[0][from] {
             c += 1.0
         }
@@ -596,6 +605,12 @@ pub fn cut(g: &Grid, ways: &[Way], first: Option<&[Option<Way>]>, most: usize, n
         }
     }
     (of, now)
+}
+/// How badly it all meets, as `cut` says it.
+pub fn cost(g: &Grid, of: &[Option<Way>], not: &[(Way, i32)]) -> f32 {
+    let p = places(g);
+    let way = |k: usize| of[p.at[k] as usize];
+    (0..p.at.len()).map(|k| way(k).map_or(0.0, |s| alone(g, p.at[k], p.known[k], s, not) + [0usize, 2].iter().filter(|d| p.near[k][**d] != u32::MAX).filter_map(|d| { let q = p.near[k][*d] as usize; Some(seam(g, p.at[k], p.at[q], s, way(q)?)) }).sum::<f32>())).sum()
 }
 fn between(g: &Grid, p: &Places, ways: &[Way], k: usize, q: usize, a: u32, b: u32) -> f32 {
     if a == b {

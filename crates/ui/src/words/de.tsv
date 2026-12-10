@@ -13482,3 +13482,188 @@ No teeth are seen in it	Darin sind keine Zähne zu sehen
 {name}: no longer looked for	{name}: wird nicht mehr gesucht
 It removes a photo or a mask: press that first	Entfernt ein Foto oder eine Maske: erst darauf klicken
 Undo reject	Ablehnen aufheben
+Before the first edit	Vor der ersten Bearbeitung
+Show all {n}	Alle {n} anzeigen
+Back to: {what}	Zurück zu: {what}
+Test playback	Wiedergabe testen
+Playback test	Wiedergabetest
+Testing playback. Space stops it	Wiedergabe wird getestet. Leertaste beendet es
+All {n} frames were shown in time	Alle {n} Bilder wurden rechtzeitig gezeigt
+{m} of {n} frames were not shown	{m} von {n} Bildern wurden nicht gezeigt
+The display shows {hz} frames a second, the timeline has {fps}	Der Bildschirm zeigt {hz} Bilder pro Sekunde, die Timeline hat {fps}
+Between two frames	Zwischen zwei Bildern
+Picture behind sound	Bild hinter dem Ton
+{a} ms, at most {b} ms	{a} ms, höchstens {b} ms
+No sound was played	Es wurde kein Ton wiedergegeben
+Tested	Getestet
+{s} s, {w} × {h}, {fps} fps	{s} s, {w} × {h}, {fps} fps
+Too little was played to say how well it plays	Es lief zu kurz, um etwas zu sagen
+A lower playback resolution or a cached range plays more smoothly	Mit niedrigerer Wiedergabeauflösung oder Bereich im Cache läuft es flüssiger
+Test again	Erneut testen
+Copy result	Ergebnis kopieren
+The result was copied	Das Ergebnis wurde kopiert
+Plays a minute of the timeline and says how many frames were not shown, and whether picture and sound go together.	Spielt eine Minute der Timeline und sagt, wie viele Bilder nicht gezeigt wurden und ob Bild und Ton zusammenpassen.
+Playback is tested in the window of Pounce	Die Wiedergabe wird im Fenster von Pounce getestet
+{0} is too short: a test of playback takes 3 seconds at least	{0} ist zu kurz: Ein Wiedergabetest dauert mindestens 3 Sekunden
+Add angle	Winkel hinzufügen
+Add graphic	Grafik hinzufügen
+Add sound	Ton hinzufügen
+Add to album	Zum Album hinzufügen
+Align script	Skript abgleichen
+Animation texts and colours	Texte und Farben der Animation
+Append node	Node anhängen
+Apply difference	Unterschied anwenden
+As the camera showed it	Wie die Kamera es zeigte
+Attach sound	Ton anhängen
+Attach to motion	An Bewegung anheften
+Audio type	Audiotyp
+Auto tone	Automatische Tonwerte
+Automation follows edits	Automation folgt dem Schnitt
+Automation mode	Automationsmodus
+Batch fades	Stapelblenden
+Beats	Beats
+Change voice	Stimme ändern
+Choose a network	Modell wählen
+Choose take	Take wählen
+Classify sound	Ton klassifizieren
+Clean up tracks	Spuren aufräumen
+Clear automation	Automation löschen
+Colour space of the library	Farbraum der Bibliothek
+Composition of its own	Eigene Komposition
+Compound clip to multicam	Verbundclip in Multicam
+Corrected transcript	Transkript korrigiert
+Cover for privacy	Zum Schutz abdecken
+Detach sound	Ton lösen
+Duplicate photos	Fotos duplizieren
+Dust stamp	Staub stempeln
+Edit angle	Winkel bearbeiten
+Edit media table	Medientabelle bearbeiten
+Extend clip	Clip verlängern
+Face of effect	Gesicht des Effekts
+Foley	Foley
+Fonts that may be used	Erlaubte Schriften
+Forget words	Wörter vergessen
+Frames as they were	Bilder wie zuvor
+Generate	Erzeugen
+Grade of the angle	Grading des Winkels
+Group photos	Fotos gruppieren
+Group version	Gruppenversion
+Import Dolby Vision metadata	Dolby-Vision-Metadaten importieren
+Import switcher recording	Mischer-Aufzeichnung importieren
+Input LUT	Eingangs-LUT
+Join angles	Winkel verbinden
+Key as transparency	Key als Transparenz
+Keyframe policy	Verhalten der Keyframes
+Learn noise	Rauschen lernen
+Lens profile	Objektivprofil
+Link camera originals	Kameraoriginale verknüpfen
+Make multicam clips	Multicam-Clips erstellen
+Mask of clip	Maske des Clips
+Mask of effect	Maske des Effekts
+Match sound	Ton angleichen
+Measure light	Licht messen
+Move external sound	Externen Ton verschieben
+Multicam sound	Multicam-Ton
+Music to length	Musik auf Länge
+Name people	Personen benennen
+Name shots	Einstellungen benennen
+Notes of an instrument	Noten eines Instruments
+Nudge sound	Ton schieben
+Open beds and objects	Betten und Objekte öffnen
+Pair eyes	Augen paaren
+Pan follows	Panorama folgt
+Patch 360	360-Grad-Korrektur
+Photos and albums	Fotos und Alben
+Pick key	Key aufnehmen
+Plug-in preset	Plug-in-Vorgabe
+Promote layer	Ebene übernehmen
+Read sidecars	Begleitdateien lesen
+Release titles	Titel lösen
+Remove Dolby Vision metadata	Dolby-Vision-Metadaten entfernen
+Remove angle	Winkel entfernen
+Remove point colour	Punktfarbe entfernen
+Repair frames	Bilder reparieren
+Repair samples	Samples reparieren
+Replace media	Medien ersetzen
+Separate dialogue	Dialog trennen
+Shared version	Geteilte Version
+Show no target	Kein Ziel anzeigen
+Speak text	Text sprechen
+Split compounds	Verbundclips teilen
+Switch angle	Winkel wechseln
+Switch by voice	Nach Stimme wechseln
+Sync comments	Kommentare abgleichen
+Synced angle	Synchroner Winkel
+Synchronise angles	Winkel synchronisieren
+Take over a catalogue	Katalog übernehmen
+Take over changes	Änderungen übernehmen
+Take photos out	Fotos herausnehmen
+Template version	Vorlagenversion
+Timecode overlay	Nach Timecode überlagern
+Timeline to multicam	Timeline in Multicam
+Timeline with handles	Timeline mit Anfassern
+Titles from clips	Titel aus Clips
+To zero crossings	Auf Nulldurchgänge
+Track camera	Kamera verfolgen
+Track mask	Maske verfolgen
+Track node	Node verfolgen
+Track to parameters	Verfolgung auf Parameter
+Translate subtitles	Untertitel übersetzen
+Trim: extend	Schnitt erweitern
+Uncover	Aufdecken
+Unlock conform	Conform entsperren
+Unpair eyes	Augen trennen
+Update titles	Titel aktualisieren
+Update variants	Varianten aktualisieren
+VFX versions	VFX-Versionen
+Words that are right	Richtige Wörter
+Variant	Variante
+Detach	Lösen
+Recipe	Rezept
+Align frame	Am Bild ausrichten
+Distribute frame	Im Bild verteilen
+set range	Bereich setzen
+clear range	Bereich löschen
+settings	Einstellungen
+cleanup	aufräumen
+resize	Länge ändern
+extend	erweitern
+set source	Quelle setzen
+dynamic	dynamisch
+set curve	Kurve
+cdl set	CDL setzen
+cdl import	CDL importieren
+pick	Farbe aufnehmen
+pick white	Weiß aufnehmen
+pick grey	Grau aufnehmen
+pick black	Schwarz aufnehmen
+match	angleichen
+pipeline	Pipeline
+load	laden
+disconnect	trennen
+insert	einfügen
+copy to	kopieren nach
+share	teilen
+lock	sperren
+preset apply	Vorgabe anwenden
+alpha out	Alpha-Ausgang
+decompose	zerlegen
+convert	umwandeln
+collapse	zusammenfassen
+loop	Schleife
+smooth	glätten
+scale	skalieren
+reverse	umkehren
+separate	trennen
+expression	Ausdruck
+modifier	Modifikator
+measure	messen
+sample	aufnehmen
+stamp	stempeln
+dead pixels	tote Pixel
+new	neu
+Template	Vorlage
+Bounce	并轨	Bouncen
+Checkerboard	分轨交错	Auf Spuren verteilen
+Photographed	Fotografiert
+Paint over it or around it · [ ] size · Esc cancels	Darüber malen oder umkreisen · [ ] Größe · Esc bricht ab

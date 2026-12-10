@@ -788,6 +788,8 @@ photo	proof	reads
 photo	print	cmd photo.print	changes
 photo	take_over	cmd photo.takeOver | cmd photo.fromLightroom | cmd photo.lightroomFolder	changes
 photo	follow	cmd photo.follow	changes
+photo	history	reads
+photo	go_back	in photo inspector	changes
 place		cmd place.overwrite | cmd place.insert | cmd place.append	changes
 playback	range	cmd play.inOut	changes
 playback	around	cmd play.around	changes
@@ -799,6 +801,8 @@ playback	stop	cmd play.stop	changes
 playback	state	reads
 playback	get	reads
 playback	set	cmd play.resolution	changes
+playback	check	cmd play.check	changes
+playback	checked	reads
 playback	draw_again	only program
 prefs	get	reads
 prefs	set	value | in edit inspector	changes

@@ -25,9 +25,9 @@ pub(super) fn camera(m: &MediaItem) -> String {
 }
 /// Stops of light that the camera let in.
 pub(super) fn exposure(m: &MediaItem) -> Option<f64> {
-    let seconds = m.info.meta.get("shutter").and_then(|v| match v.split_once('/') {
+    let seconds = m.info.meta.get("shutter").and_then(|v| match v.trim_end_matches('s').trim().split_once('/') {
         Some((a, b)) => Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?),
-        None => v.parse().ok(),
+        None => v.trim_end_matches('s').trim().parse().ok(),
     });
     seconds.zip(number(m, "aperture")).zip(number(m, "iso")).and_then(|((t, n), i)| Shot::stops(t, n, i))
 }
@@ -96,7 +96,7 @@ pub(super) fn has(c: &Clip, label: &str) -> Option<Node> {
 }
 /// The node does what that one does.
 pub(super) fn same(n: &mut Node, of: &Node) -> Result<()> {
-    (n.params, n.curves) = (of.params.clone(), of.curves.clone());
+    (n.params, n.curves, n.late_blue) = (of.params.clone(), of.curves.clone(), of.late_blue);
     Ok(())
 }
 /// Camera RAW becomes what the picture is that the camera made of it. A set is judged by one of its photos: they stay alike.
@@ -176,12 +176,13 @@ pub(super) fn auto_in(app: &App, c: &Ctx, a: &Args, p0: ProjectRef, soon: bool) 
         let _ = (of(first[i]), of(i));
         Ok(i)
     };
+    let soon = soon && !App::on_a_draft() && !app.rehearsing(a) && a.get("expect_rev").is_none();
     static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let pass = format!("{PASS}{}", RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     // photos that came into a set meanwhile: that one is judged by one of them
     let other = parking_lot::Mutex::new(std::collections::BTreeSet::new());
     let put = |of: &[usize]| -> Result<Value> {
-        let (_, info) = app.mutate_key(a, "As the camera showed it", &pass, |p| {
+        let all = |p: &mut Project| {
             for i in of {
                 let moved = |x: &Photo| p.seq(x.0.id).and_then(|q| q.clip(x.1.id)).is_some_and(|c| c.group != x.1.group);
                 if sets[*i].iter().any(moved) {
@@ -192,12 +193,13 @@ pub(super) fn auto_in(app: &App, c: &Ctx, a: &Args, p0: ProjectRef, soon: bool) 
                 begin(p, &sets[*i], e, edges(*i).unwrap_or_default(), *detail)?
             }
             Ok(())
-        })?;
+        };
+        let put = || app.mutate_key(a, "As the camera showed it", &pass, all);
+        let (_, info) = if soon { app.drafts.behind(put) } else { put() }?;
         let o = other.lock();
         later::came(app, &of.iter().filter(|i| !o.contains(i)).flat_map(|i| sets[*i].iter().map(|x| x.1.id)).collect::<Vec<_>>());
         Ok(info)
     };
-    let soon = soon && !App::on_a_draft() && !app.rehearsing(a) && a.get("expect_rev").is_none();
     let doc = &app.engine.doc;
     let (mut ready, mut done, mut part, mut info, mut last) = (vec![], 0, FIRST, json!({}), std::time::Instant::now());
     let n = sets.len();
@@ -330,7 +332,8 @@ impl Plain {
     }
     /// What makes it look like the picture that its camera made of it.
     fn like(&self, app: &App, cam: &pn_media::Image, m: &MediaItem) -> Result<like::Fitted> {
-        let d = shown(&self.p, &self.s, &self.c).context("there is no picture to go by")?;
+        let mut d = shown(&self.p, &self.s, &self.c).context("there is no picture to go by")?;
+        d.drt.late_blue = true;
         let seen = white::Seen::of(app, &self.p, &white::Unit { photos: vec![(self.s.clone(), self.c.clone())], group: 0 }, None)?;
         let ours = like::Grid { w: seen.w as usize, h: seen.h as usize, at: &|i| seen.px[i] };
         // (a telephone stores its pictures in P3)
@@ -448,6 +451,7 @@ impl like::Like {
         let hue = |c: &Vec<[f32; 2]>| if c.iter().all(|p| (p[1] - 0.5).abs() < 1e-3) { vec![] } else { c.clone() };
         // (what the curves of hue go by was found with it)
         n.params.set_f(schemas::node(), "hue_bright", 1.0)?;
+        n.late_blue = true;
         n.curves = Curves { y: self.y.clone(), r: tone(&self.r), g: tone(&self.g), b: tone(&self.b), hue_hue: hue(&self.hue_hue), hue_sat: hue(&self.hue_sat), hue_lum: hue(&self.hue_lum), lum_sat: hue(&self.lum_sat), ..Default::default() };
         Ok(())
     }

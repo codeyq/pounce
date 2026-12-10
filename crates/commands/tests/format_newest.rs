@@ -1,5 +1,5 @@
-//! Films of minor version 11 in the versions that were published before it (release builds, `POUNCE_REL041`, `POUNCE_REL050`, `POUNCE_REL060`, `POUNCE_REL070`): they open one, say that a newer
-//! version made it, and lose nothing that they know; what they do not know comes back as it was, and the film still says 11.
+//! Films of minor version 12 in the versions that were published before it (release builds, `POUNCE_REL041`, `POUNCE_REL050`, `POUNCE_REL060`, `POUNCE_REL070`, `POUNCE_REL080`): they open one, say that a newer
+//! version made it, and lose nothing that they know; what they do not know comes back as it was, and the film still says 12.
 mod cutting;
 mod photos;
 mod releases;
@@ -34,19 +34,19 @@ fn apart(a: &Value, b: &Value, at: &str, out: &mut Vec<String>) {
     }
 }
 #[test]
-fn published_versions_open_a_film_of_eleven_and_lose_nothing() {
-    assert_eq!(pn_model::FORMAT_MINOR, 11);
+fn published_versions_open_a_film_of_twelve_and_lose_nothing() {
+    assert_eq!(pn_model::FORMAT_MINOR, 12);
     let mut bad = vec![];
-    for (var, writes) in [("POUNCE_REL041", "1.7"), ("POUNCE_REL050", "1.8"), ("POUNCE_REL060", "1.9"), ("POUNCE_REL070", "1.10")] {
+    for (var, writes) in [("POUNCE_REL041", "1.7"), ("POUNCE_REL050", "1.8"), ("POUNCE_REL060", "1.9"), ("POUNCE_REL070", "1.10"), ("POUNCE_REL080", "1.11")] {
         let Some(rel) = release(var) else { continue };
-        let d = photos::desk(&format!("eleven-{var}"));
+        let d = photos::desk(&format!("twelve-{var}"));
         let c = d.album(&[photos::USUAL])[0].clone();
         // what every version knows, what 8 brought (light above white, a brush with its pressure, a recording that is a fisheye) what 9 and 10 did and what 11 does
         d.f.call("photo", json!({"op": "edit", "ids": [c], "values": {"exposure": 0.4, "hdr": 150, "contrast": 20}}));
         d.f.call("photo", json!({"op": "mask", "ids": [c], "part": "brush", "points": [[0.2, 0.2], [0.4, 0.2]], "pressure": [0.3, 0.8], "flow": 0.4, "values": {"exposure": 1}}));
         d.f.call("color_manage", json!({"op": "set", "values": {"monitor_lut": {"output": "builtin:slog3-sgamut3cine_to_rec709"}}}));
         assert_eq!(d.f.app.project().color.drt, "pounce2");
-        d.f.call("title", json!({"op": "add", "text": "Eleven", "at": "0s", "dur": "1s"}));
+        d.f.call("title", json!({"op": "add", "text": "Twelve", "at": "0s", "dur": "1s"}));
         let word = json!({"op": "consent", "who": "Ann Example", "agreed": false, "when": "2026-12-02", "for": "the film"});
         pn_gpu::autorelease(|| d.f.app.call(&pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() }, "audio_process", word)).unwrap();
         let film = d.dir.join("film.pounce");
@@ -54,14 +54,14 @@ fn published_versions_open_a_film_of_eleven_and_lose_nothing() {
         let was = content(&d.f.app.project());
         d.f.call("project", json!({"op": "close"}));
         let minor = || serde_json::from_slice::<Value>(&std::fs::read(&film).unwrap()).unwrap()["minor"].clone();
-        assert_eq!(minor(), 11);
+        assert_eq!(minor(), 12);
         let a = run(&rel, &d.dir.join(format!("home-{var}")), &[("project", json!({"op": "open", "path": film})), ("marker", json!({"op": "add", "at": "0"})), ("project", json!({"op": "save"}))]);
         all_well(var, &a, 3);
-        let said = format!("made by a newer Pounce (format 1.11, this one writes {writes})");
+        let said = format!("made by a newer Pounce (format 1.12, this one writes {writes})");
         if !a[0].to_string().contains(&said) {
             bad.push(format!("{var} does not say '{said}': {}", a[0]))
         }
-        if minor() != 11 {
+        if minor() != 12 {
             bad.push(format!("{var}: the film says {} then", minor()))
         }
         let o = d.f.call("project", json!({"op": "open", "path": film}));

@@ -533,7 +533,7 @@ impl<'a> Walk<'a> {
             self.num(from.0 as u64);
             self.num(dur.0 as u64)
         }
-        let ColorPipeline { mode, lut, lut_input, lut_output, lut_mix, look, look_mix, hdr: _ /* above */ } = pipeline;
+        let ColorPipeline { mode, lut, lut_input, lut_output, lut_mix, look, look_mix, hdr: _ /* above */, late_blue } = pipeline;
         canon::write(self.out, mode);
         self.named(lut);
         text(self.out, lut_input);
@@ -543,6 +543,9 @@ impl<'a> Walk<'a> {
         self.f32(*lut_mix);
         self.named(look);
         self.f32(*look_mix);
+        if *late_blue {
+            text(self.out, "late_blue")
+        }
         if let Some(h) = p.above(l) {
             self.f32(h)
         }
@@ -856,7 +859,7 @@ fn grade_part(g: &Grade) -> Part {
         canon::write(&mut b, layers);
     }
     for n in nodes {
-        let Node { id, kind, label: _, color: _, enabled, held: _, pos: _, inputs, key_in, params, curves, windows, lut, lut_mix, fx, strokes, shapes, warp, shared: _, shared_at: _, locked: _, inside, output } = n;
+        let Node { id, kind, label: _, color: _, enabled, held: _, pos: _, inputs, key_in, params, curves, windows, lut, lut_mix, fx, strokes, shapes, warp, shared: _, shared_at: _, locked: _, inside, output, late_blue: _ /* Layer::pipeline */ } = n;
         num(&mut b, *id);
         canon::write(&mut b, kind);
         num(&mut b, *enabled as u64);

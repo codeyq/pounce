@@ -199,7 +199,12 @@ define_class!(
         }
         #[unsafe(method(pounceTick:))]
         fn tick(&self, link: &AnyObject) {
-            frame::tick(window::of_link(link).unwrap_or_default());
+            let id = window::of_link(link).unwrap_or_default();
+            if let Some((at, lasts)) = window::refresh_of(id).filter(|_| id.is_main()) {
+                crate::presented::begins(at, lasts)
+            }
+            frame::tick(id);
+            crate::presented::ends()
         }
         #[unsafe(method(pounceCommand:))]
         fn command(&self, sender: &NSMenuItem) {

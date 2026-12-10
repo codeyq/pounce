@@ -1316,7 +1316,7 @@ fn what_a_lens_does_stays_with_its_photo() {
 // ------------------------------------------------------------------ the start: as the camera showed it
 mod start {
     use pn_color::{Drt, DrtParams, space};
-    use pn_commands::tools::photo_like::{Display, Fitted, Grid, Like, fit, lab, patches};
+    use pn_commands::tools::photo_like::{Display, Fitted, Grid, Like, even, fit, lab, patches};
 
     const W: usize = 400;
     const H: usize = 300;
@@ -1571,6 +1571,38 @@ mod start {
         }
         assert!(!found(&ours, &plain, &|_| 1.0).grey);
     }
+    /// A blue sky that the camera shows brighter and stronger than the display can here is as bright, and as blue: not darker, and not violet. (By CIE L*a*b* blue that is less strong has the same
+    /// hue when it is violet, and what it has not in strength was made up for by dark.)
+    #[test]
+    fn a_blue_sky_is_bright_and_not_violet() {
+        let s = space("davinci-intermediate");
+        let d = Display { space: s, drt: DrtParams::new(Drt::Pounce2, s.gamut, space("rec709-g24"), 100.0) };
+        let m = pn_color::Gamut::Rec709.to(s.gamut);
+        let srgb = pn_color::Transfer::Srgb;
+        // from the top to the horizon: the light of it, and what the camera makes of that
+        let (from, to) = ([[0.034, 0.085, 0.228], [0.072, 0.155, 0.334], [0.147, 0.203, 0.303]], [[67.0, 119.0, 216.0], [105.0, 161.0, 249.0], [151.0, 181.0, 227.0]]);
+        let between = |p: &[[f64; 3]; 3], x: f64| -> [f64; 3] { let i = ((x * 2.0) as usize).min(1); std::array::from_fn(|k| p[i][k] + (p[i + 1][k] - p[i][k]) * (x * 2.0 - i as f64)) };
+        let sky = |i: usize| (i / W) as f64 / (0.6 * H as f64);
+        let ground = photo(&d, 0.0, 0.45);
+        let ours: Vec<[f32; 3]> = (0..W * H).map(|i| if sky(i) < 1.0 { m.apply(between(&from, sky(i))).map(|v| s.tf.encode(v) as f32) } else { ground[i] }).collect();
+        let theirs: Vec<[f32; 3]> = (0..W * H)
+            .map(|i| if sky(i) < 1.0 { between(&to, sky(i)).map(|v| srgb.decode(v / 255.0) as f32) } else { d.drt.render(ours[i].map(|v| s.tf.decode(v as f64) * 4.5)).map(|v| v as f32) })
+            .collect();
+        let f = fit(&patches(&Grid { w: W, h: H, at: &|i| ours[i] }, &Grid { w: W, h: H, at: &|i| theirs[i] }, s), &d);
+        let now = f.like.graded(s);
+        let (mut dark, mut violet) = (vec![], vec![]);
+        for y in (0..(0.6 * H as f64) as usize).step_by(6) {
+            let i = y * W + W / 2;
+            let (a, b) = (theirs[i].map(|v| v as f64), d.drt.render(now(ours[i]).map(|v| s.tf.decode(v))));
+            dark.push(lab(a)[0] - lab(b)[0]);
+            // (hue in OKLab: more is violet)
+            let h = |l: [f64; 3]| { let x = even(l); x[2].atan2(x[1]).to_degrees() };
+            violet.push(h(b) - h(a));
+        }
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        println!("darker by {:.2} L ({dark:.1?}), more violet by {:.2} degrees ({violet:.1?})", mean(&dark), mean(&violet));
+        assert!(mean(&dark) < 1.6 && mean(&violet).abs() < 1.0, "darker by {:.2} L, more violet by {:.2} degrees", mean(&dark), mean(&violet));
+    }
     /// Real files: what is exported after `op=auto` against the picture that the camera stored, in 24 by 16 patches, and the same without it.
     #[test]
     #[ignore = "needs camera RAW files: POUNCE_RAW_SAMPLES=folder"]
@@ -1755,4 +1787,69 @@ fn what_is_fine_is_as_the_camera_showed_it() {
         assert_eq!(v.len(), some as usize, "{file}: {v:?}");
         assert!(v.iter().all(|v| (20.0..=40.0).contains(v)), "{file}: {v:?}")
     }
+}
+/// A photo that begins as its camera showed it keeps the colour of a bright sky for longer (`late_blue` of that node), and nothing else changes. One of before (a file without it) looks as it
+/// did and stays so; what is pasted and taken back changes nothing of how a photo began.
+#[test]
+fn a_bright_sky_stays_blue() {
+    let d = Desk::jpegs("late-blue", &[[0.8; 3]]);
+    let files: Vec<PathBuf> = (0..2).map(|i| {
+        let p = d.dir.join(format!("RAW_{i}.DNG"));
+        dng::write(&p, 600, 400, "2026:05:04 10:00:00", |x, y| {
+            let k = 0.1 + 0.8 * x as f64 / 600.0;
+            match y / 100 { 0 | 1 => [0.15, 0.4, 1.0], 2 => [1.0; 3], _ => [1.0, 0.2, 0.12] }.map(|v| v * k)
+        });
+        p
+    }).collect();
+    let o = d.f.call("media_import", json!({"paths": files}));
+    let ids: Vec<&str> = o["imported"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    let o = d.f.call("photo", json!({"op": "album", "plain": true, "name": "R", "ids": ids}));
+    let c: Vec<String> = o["added"].as_array().unwrap().iter().map(|c| c["clip"].as_str().unwrap().to_string()).collect();
+    let out = |name: &str| {
+        let o = d.f.call("photo", json!({"op": "export", "ids": [c[0]], "folder": d.dir.join(name), "format": "png", "space": "srgb", "metadata": "none", "overwrite": true}));
+        pn_media::load_image(Path::new(o["photos"][0]["path"].as_str().unwrap())).unwrap()
+    };
+    let late = |i: usize| {
+        let p = d.f.app.project();
+        let id = pn_commands::id_of(&json!(c[i])).unwrap();
+        p.sequences.values().find_map(|s| s.clip(id).cloned()).unwrap().grade.iter().flat_map(|g| &g.nodes).filter(|n| n.late_blue).count()
+    };
+    assert_eq!((late(0), late(1)), (0, 0));
+    d.f.call("photo", json!({"op": "auto", "album": "R"}));
+    assert_eq!((late(0), late(1)), (1, 1));
+    // (with an effect what is seen is made in another way)
+    d.f.call("photo", json!({"op": "edit", "ids": [c[0]], "values": {"exposure": 1.0, "aberration_red": 10}}));
+    let now = out("now");
+    // the same film as a version before wrote it
+    let film = d.dir.join("film.pounce");
+    d.f.call("project", json!({"op": "save_as", "path": film}));
+    fn strip(v: &mut Value) {
+        match v {
+            Value::Object(o) => { o.remove("late_blue"); o.values_mut().for_each(strip) }
+            Value::Array(l) => l.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&film).unwrap()).unwrap();
+    strip(&mut v);
+    let old = d.dir.join("old.pounce");
+    std::fs::write(&old, v.to_string()).unwrap();
+    d.f.call("project", json!({"op": "open", "path": old}));
+    let was = out("was");
+    let at = |i: &Image, y: usize| (60..580).step_by(20).map(|x| [0, 1, 2].map(|k| i.px[y * i.w as usize + x][k])).collect::<Vec<_>>();
+    let far = |y: usize, k: usize| at(&was, y).iter().zip(at(&now, y)).map(|(a, b)| a[k] - b[k]).fold(0.0f32, |m, v| if v.abs() > m.abs() { v } else { m });
+    println!("sky {:.3} {:.3} {:.3}, grey {:.4}, red {:.4}", far(100, 0), far(100, 1), far(100, 2), far(250, 1), far(350, 1));
+    assert!(far(100, 0) > 0.03 && far(100, 1) > 0.01 && far(100, 2).abs() < 0.01, "the sky");
+    assert!([250, 350].iter().all(|y| (0..3).all(|k| far(*y, k).abs() < 1.0 / 255.0)), "grey and red");
+    d.f.call("photo", json!({"op": "edit", "ids": [c[0]], "values": {"contrast": 10}}));
+    d.f.call("project", json!({"op": "save"}));
+    assert!(!std::fs::read_to_string(&old).unwrap().contains("late_blue"));
+    // one of both begins anew
+    d.f.call("photo", json!({"op": "auto", "ids": [c[1]]}));
+    assert_eq!((late(0), late(1)), (0, 1));
+    d.f.call("photo", json!({"op": "paste", "ids": [c[0]], "from": c[1]}));
+    d.f.call("photo", json!({"op": "paste", "ids": [c[1]], "from": c[0]}));
+    assert_eq!((late(0), late(1)), (0, 1));
+    d.f.call("photo", json!({"op": "reset", "ids": c}));
+    assert_eq!((late(0), late(1)), (0, 1));
 }

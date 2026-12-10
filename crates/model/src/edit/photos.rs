@@ -69,6 +69,44 @@ fn own_numbers(p: &mut Project, c: &mut Clip, old: &Clip) {
         crate::links::follow_copy(&o, c)
     }
 }
+/// The edit of a photo by itself, as its history keeps it. Versions that a person made lie beside it, and which of them is in use.
+pub fn photo_edit(c: &Clip) -> Clip {
+    let mut x = with(&Clip::default(), c);
+    (x.versions, x.shared) = Default::default();
+    if let Some(g) = x.grade.as_mut().filter(|g| !g.name.is_empty()) {
+        Arc::make_mut(g).name.clear()
+    }
+    x
+}
+/// The same without the numbers of its nodes and effects: two edits that look alike are the same.
+pub fn photo_edit_plain(c: &Clip) -> Clip {
+    plain(&photo_edit(c))
+}
+/// A photo of an album has an edit that it had (`photo_edit`), as it was in a frame of the size `from`. Its versions stay.
+pub fn photo_as(p: &mut Project, album: Id, clip: Id, then: &Clip, from: (u32, u32)) -> Result<()> {
+    let s = p.seq(album).cloned().with_context(|| format!("timeline:{album}"))?;
+    let now = s.clip(clip).cloned().with_context(|| format!("clip:{clip}"))?;
+    let mut x = into(p, &with(&now, &photo_edit(then)), from, &s);
+    if let Some(name) = now.grade.as_ref().map(|g| g.name.clone()).filter(|n| !n.is_empty()) {
+        Arc::make_mut(x.grade.get_or_insert_default()).name = name
+    }
+    own_numbers(p, &mut x, &Clip { versions: vec![], ..Clip::clone(&now) });
+    (x.versions, x.shared) = (now.versions.clone(), now.shared.clone());
+    *p.clip_mut(album, clip)? = x;
+    Ok(())
+}
+/// A group does to its photos what it did. Its versions stay.
+pub fn group_as(p: &mut Project, group: Id, then: &GradeGroup) -> Result<()> {
+    let now = p.groups.iter().find(|g| g.id == group).cloned().with_context(|| format!("group:{group}"))?;
+    let of = |grade: &Option<Arc<Grade>>, fx: &[Effect]| Clip { grade: grade.clone(), fx: fx.to_vec(), ..Default::default() };
+    let (mut pre, mut post) = (of(&then.pre, &[]), of(&then.post, &then.fx));
+    own_numbers(p, &mut pre, &of(&now.pre, &[]));
+    own_numbers(p, &mut post, &of(&now.post, &now.fx));
+    if let Some(g) = p.groups.iter_mut().find(|g| g.id == group) {
+        (g.pre, g.post, g.fx, g.white) = (pre.grade, post.grade, post.fx, then.white)
+    }
+    Ok(())
+}
 /// A photo that comes into a film comes as it is developed: in an album, or as it was when it left the last one. A clip that has something of its own (a split, a copy, a paste)
 /// keeps it, and so does one that was there before.
 fn into_films(before: &Project, p: &mut Project) {

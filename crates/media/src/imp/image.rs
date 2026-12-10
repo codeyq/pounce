@@ -991,16 +991,25 @@ impl Source {
                 put("lens", get_str(&e, kCGImagePropertyExifLensModel));
                 put("camera.serial", get_str(&e, kCGImagePropertyExifBodySerialNumber));
                 put("iso", e.get(kCGImagePropertyExifISOSpeedRatings).and_then(|v| numbers(&v).first().map(|n| format!("{n}"))));
-                put(
-                    "shutter",
-                    get_f64(&e, kCGImagePropertyExifExposureTime)
-                        .map(|t| if t < 1. && t > 0. { format!("1/{:.0}", 1. / t) } else { format!("{t}") }),
-                );
-                put("aperture", get_f64(&e, kCGImagePropertyExifFNumber).map(|n| format!("f/{}", n as f32)));
-                put("focal_length", get_f64(&e, kCGImagePropertyExifFocalLength).map(|n| format!("{n} mm")));
+                put("shutter", get_f64(&e, kCGImagePropertyExifExposureTime).map(exposed));
+                put("aperture", get_f64(&e, kCGImagePropertyExifFNumber).map(|n| format!("f/{}", plain(n, 2))));
+                put("focal_length", get_f64(&e, kCGImagePropertyExifFocalLength).map(|n| format!("{} mm", plain(n, 2))));
             }
         }
         m
+    }
+}
+/// A number as people say it: 19.35, where a file says 19.350000381513386.
+pub(super) fn plain(v: f64, digits: usize) -> String {
+    let s = format!("{v:.digits$}");
+    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+}
+/// For how long a photo was exposed: 1/250, 1/2.5, 0.8 s. Photos of a group are evened by it: a third of a stop is kept.
+pub(super) fn exposed(t: f64) -> String {
+    match 1.0 / t {
+        _ if !(t > 0.0 && t.is_finite()) => String::new(),
+        n if n > 2.5 => format!("1/{}", plain(n, (n < 10.0) as usize)),
+        _ => format!("{} s", plain(t, 2)),
     }
 }
 /// What a photograph shows, as fast as the file allows: the preview of the camera, upright, no side longer than `max`. Not what it is developed into.
@@ -1509,6 +1518,13 @@ pub fn save(path: &Path, img: &Image, f: ImageFormat, quality: f32) -> Result<()
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn exposures_are_said_as_people_say_them() {
+        for (t, want) in [(1.0 / 8000.0, "1/8000"), (0.004, "1/250"), (1.0 / 60.1, "1/60"), (0.125, "1/8"), (1.0 / 3.0, "1/3"), (0.3, "1/3.3"), (0.4, "0.4 s"), (1.0 / 1.3, "0.77 s"), (0.8, "0.8 s"), (1.3, "1.3 s"), (30.0, "30 s"), (0.0, ""), (f64::NAN, ""), (f64::INFINITY, "")] {
+            assert_eq!(super::exposed(t), want, "{t}");
+        }
+        assert_eq!([super::plain(19.350000381513386, 2), super::plain(50.0, 2), super::plain(2.799999952316284, 2)], ["19.35", "50", "2.8"]);
+    }
     use super::*;
     /// When a photo was taken is what the system says.
     #[test]

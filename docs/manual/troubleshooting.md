@@ -16,7 +16,7 @@
 
 **The picture is flat or the colours are wrong.** Look at the pipeline chip in the top bar: is the Input right, is the way Managed, LUT or Bypass? A movie that has only an ICC profile is taken for Rec.709; set its input.
 
-**Playback drops frames.** The count is at the bottom right. Lower the playback resolution (the chip `1/1`), create proxies, cache a range, keep a slow clip, effect, node or track in the cache alone, or render a clip in place ([Editing in depth](editing.md#playing-what-is-slow)). Decode while playing (the cache at the lower right) decodes ProRes, CineForm, JPEG 2000 and RAW smaller in this project (CineForm and JPEG 2000 at most at half size); files are never made so. Noise reduction, optical flow and large blurs cost most.
+**Playback drops frames.** The count is at the bottom right. **Test playback** (menu Playback) plays a minute and says how many frames were not shown, and how far picture and sound are apart on this Mac. Lower the playback resolution (the chip `1/1`), create proxies, cache a range, keep a slow clip, effect, node or track in the cache alone, or render a clip in place ([Editing in depth](editing.md#playing-what-is-slow)). Decode while playing (the cache at the lower right) decodes ProRes, CineForm, JPEG 2000 and RAW smaller in this project (CineForm and JPEG 2000 at most at half size); files are never made so. Noise reduction, optical flow and large blurs cost most.
 
 **An effect, transition or generator does nothing.** Its plug-in is not on this Mac, or nobody has reviewed it here: Settings, Plug-ins ([Effects](effects.md#plug-ins)). The section of the effect says which.
 

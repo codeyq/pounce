@@ -13481,3 +13481,188 @@ No teeth are seen in it	치아가 보이지 않습니다
 {name}: no longer looked for	{name}: 찾기를 취소했습니다
 It removes a photo or a mask: press that first	사진이나 마스크를 제거합니다. 먼저 클릭하세요
 Undo reject	거부 취소
+Before the first edit	첫 편집 전
+Show all {n}	{n}개 모두 보기
+Back to: {what}	다음으로 돌아가기: {what}
+Test playback	재생 테스트
+Playback test	재생 테스트 결과
+Testing playback. Space stops it	재생을 테스트하는 중입니다. 스페이스바로 중지합니다
+All {n} frames were shown in time	{n}개 프레임이 모두 제때 표시되었습니다
+{m} of {n} frames were not shown	{n}개 프레임 중 {m}개가 표시되지 않았습니다
+The display shows {hz} frames a second, the timeline has {fps}	디스플레이는 초당 {hz}프레임, 타임라인은 {fps}프레임입니다
+Between two frames	프레임 간격
+Picture behind sound	소리보다 늦은 화면
+{a} ms, at most {b} ms	{a}ms, 최대 {b}ms
+No sound was played	소리가 재생되지 않았습니다
+Tested	테스트 내용
+{s} s, {w} × {h}, {fps} fps	{s}초, {w} × {h}, {fps}fps
+Too little was played to say how well it plays	재생 시간이 짧아 알 수 없습니다
+A lower playback resolution or a cached range plays more smoothly	재생 해상도를 낮추거나 범위를 캐시하면 더 부드럽게 재생됩니다
+Test again	다시 테스트
+Copy result	결과 복사
+The result was copied	결과를 복사했습니다
+Plays a minute of the timeline and says how many frames were not shown, and whether picture and sound go together.	타임라인을 1분간 재생하고 표시되지 않은 프레임 수와 화면과 소리가 맞는지 알려 줍니다.
+Playback is tested in the window of Pounce	재생 테스트는 Pounce 윈도우에서 합니다
+{0} is too short: a test of playback takes 3 seconds at least	{0}이(가) 너무 짧습니다. 재생 테스트에는 최소 3초가 필요합니다
+Add angle	앵글 추가
+Add graphic	그래픽 추가
+Add sound	사운드 추가
+Add to album	앨범에 추가
+Align script	대본 맞추기
+Animation texts and colours	애니메이션 텍스트와 색상
+Append node	노드 덧붙이기
+Apply difference	차이 적용
+As the camera showed it	카메라에 보인 대로
+Attach sound	사운드 연결
+Attach to motion	움직임에 붙이기
+Audio type	오디오 유형
+Auto tone	자동 톤
+Automation follows edits	오토메이션이 편집을 따라감
+Automation mode	오토메이션 모드
+Batch fades	페이드 일괄 적용
+Beats	비트
+Change voice	목소리 변경
+Choose a network	모델 선택
+Choose take	테이크 선택
+Classify sound	사운드 분류
+Clean up tracks	트랙 정리
+Clear automation	오토메이션 지우기
+Colour space of the library	라이브러리의 색 공간
+Composition of its own	독립 컴포지션
+Compound clip to multicam	컴파운드 클립을 멀티캠으로
+Corrected transcript	녹취록 수정
+Cover for privacy	개인정보 가리기
+Detach sound	사운드 분리
+Duplicate photos	사진 복제
+Dust stamp	먼지 지우기
+Edit angle	앵글 편집
+Edit media table	미디어 표 편집
+Extend clip	클립 연장
+Face of effect	효과의 얼굴
+Foley	폴리
+Fonts that may be used	사용할 수 있는 글꼴
+Forget words	단어 잊기
+Frames as they were	프레임 되돌리기
+Generate	생성
+Grade of the angle	앵글의 그레이드
+Group photos	사진 그룹화
+Group version	그룹 버전
+Import Dolby Vision metadata	Dolby Vision 메타데이터 가져오기
+Import switcher recording	스위처 녹화 가져오기
+Input LUT	입력 LUT
+Join angles	앵글 합치기
+Key as transparency	키를 투명도로
+Keyframe policy	키프레임 따라가기
+Learn noise	노이즈 학습
+Lens profile	렌즈 프로파일
+Link camera originals	카메라 원본 연결
+Make multicam clips	멀티캠 클립 만들기
+Mask of clip	클립 마스크
+Mask of effect	효과 마스크
+Match sound	사운드 매칭
+Measure light	밝기 측정
+Move external sound	외부 사운드 이동
+Multicam sound	멀티캠 사운드
+Music to length	음악 길이 맞추기
+Name people	인물 이름 지정
+Name shots	샷 이름 지정
+Notes of an instrument	악기의 음표
+Nudge sound	사운드 미세 이동
+Open beds and objects	베드와 오브젝트 열기
+Pair eyes	양안 짝짓기
+Pan follows	팬 따라가기
+Patch 360	360도 보정
+Photos and albums	사진과 앨범
+Pick key	키 색상 선택
+Plug-in preset	플러그인 프리셋
+Promote layer	레이어 채택
+Read sidecars	사이드카 읽기
+Release titles	타이틀 연결 해제
+Remove Dolby Vision metadata	Dolby Vision 메타데이터 제거
+Remove angle	앵글 제거
+Remove point colour	포인트 색상 제거
+Repair frames	프레임 복구
+Repair samples	샘플 복구
+Replace media	미디어 교체
+Separate dialogue	대사 분리
+Shared version	공유 버전
+Show no target	대상 표시 안 함
+Speak text	텍스트 읽기
+Split compounds	컴파운드 나누기
+Switch angle	앵글 전환
+Switch by voice	목소리로 앵글 전환
+Sync comments	코멘트 동기화
+Synced angle	동기화된 앵글
+Synchronise angles	앵글 동기화
+Take over a catalogue	카탈로그 가져오기
+Take over changes	변경 사항 가져오기
+Take photos out	사진 빼기
+Template version	템플릿 버전
+Timecode overlay	타임코드로 겹치기
+Timeline to multicam	타임라인을 멀티캠으로
+Timeline with handles	핸들 있는 타임라인
+Titles from clips	클립에서 타이틀 만들기
+To zero crossings	제로 크로싱으로
+Track camera	카메라 추적
+Track mask	마스크 추적
+Track node	노드 추적
+Track to parameters	추적을 매개변수로
+Translate subtitles	자막 번역
+Trim: extend	편집점 연장
+Uncover	가리기 해제
+Unlock conform	컨폼 잠금 해제
+Unpair eyes	양안 짝 해제
+Update titles	타이틀 업데이트
+Update variants	변형 업데이트
+VFX versions	VFX 버전
+Words that are right	올바른 단어
+Variant	변형
+Detach	분리
+Recipe	레시피
+Align frame	프레임에 정렬
+Distribute frame	프레임에 분배
+set range	범위 설정
+clear range	범위 지우기
+settings	설정
+cleanup	정리
+resize	길이 변경
+extend	연장
+set source	소스 설정
+dynamic	다이내믹
+set curve	커브
+cdl set	CDL 설정
+cdl import	CDL 가져오기
+pick	색상 추출
+pick white	흰색 추출
+pick grey	회색 추출
+pick black	검은색 추출
+match	매칭
+pipeline	파이프라인
+load	불러오기
+disconnect	연결 해제
+insert	삽입
+copy to	복사 대상
+share	공유
+lock	잠금
+preset apply	프리셋 적용
+alpha out	알파 출력
+decompose	분해
+convert	변환
+collapse	합치기
+loop	반복
+smooth	부드럽게
+scale	스케일
+reverse	반전
+separate	분리
+expression	표현식
+modifier	수정자
+measure	측정
+sample	샘플
+stamp	스탬프
+dead pixels	데드 픽셀
+new	새로 만들기
+Template	템플릿
+Bounce	并轨	바운스
+Checkerboard	分轨交错	트랙에 번갈아 배치
+Photographed	촬영한 사진
+Paint over it or around it · [ ] size · Esc cancels	위에 칠하거나 둘러싸기 · [ ] 크기 · Esc로 취소

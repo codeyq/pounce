@@ -79,6 +79,7 @@ pub use photo::repair as photo_repair;
 pub use photo::copy as photo_copy;
 pub use photo::cull as photo_cull;
 pub use photo::pairs as photo_pairs;
+pub use photo::past as photo_past;
 pub use photo::print as photo_print;
 pub use photo::proof as photo_proof;
 pub use photo::out as photo_out;
@@ -304,7 +305,7 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
         ("photo", "export" | "sidecar_write" | "print") => (false, false),
         ("photo", "merge" | "denoise" | "enlarge") => (true, false),
         ("photo", "export_save" | "export_remove") => (true, false),
-        ("photo", "list" | "get" | "export_presets" | "incoming" | "sharpest" | "proof") | ("immersive", "view" | "get" | "author") => (true, true),
+        ("photo", "list" | "get" | "export_presets" | "incoming" | "sharpest" | "proof" | "history") | ("immersive", "view" | "get" | "author") => (true, true),
         // where the viewer of the app looks
         ("immersive", "viewer") => (false, true),
         ("conform", "edl") => (false, false),

@@ -864,6 +864,43 @@ fn the_brush_of_a_mask_is_seen() {
     r.run("key escape");
     assert!(rows.iter().all(|k| !r.has(k)));
 }
+/// Something in the photo that is painted over roughly becomes a mask of all of it.
+#[test]
+fn a_thing_is_painted_over() {
+    let mut r = Rig::new("thing");
+    let (w, h) = (900u32, 600u32);
+    let px = (0..w * h)
+        .map(|k| {
+            let (x, y) = ((k % w) as f32 / w as f32, (k / w) as f32 / h as f32);
+            let n = (k.wrapping_mul(2654435761) >> 24) as f32 / 255.0 * 0.05;
+            if ((x - 0.5) * 1.5).hypot(y - 0.5) < 0.2 { [0.85 - n, 0.4 + y * 0.1, 0.1 + n, 1.0] } else { [0.25 + n, 0.4 + n, 0.3 + y * 0.1, 1.0] }
+        })
+        .collect();
+    let f = r.dir.join("DSC_0801.png");
+    pn_media::save_image(&f, &pn_media::Image { w, h, px, color_space: "srgb".into() }, pn_media::ImageFormat::Png8, 1.0).unwrap();
+    let m = r.call("media_import", json!({"paths": [f]}))["imported"][0]["id"].clone();
+    let o = r.call("photo", json!({"op": "album", "album": "Real", "ids": [m]}));
+    r.c[0] = id_of(&o["added"][0]["clip"]).unwrap();
+    r.settle();
+    r.look(0);
+    let steps = r.steps();
+    r.run("click inspector/parts/part.new");
+    r.run("click popup/object");
+    assert!(r.h.tree().nodes.iter().any(|n| n.path.ends_with("part.expected") && n.label.contains("Paint over it")), "{}", r.h.dump());
+    r.run("key escape");
+    assert!(!r.has("inspector/parts/part.expected") && r.steps() == steps, "Esc ends it");
+    r.run("click inspector/parts/part.new");
+    r.run("click popup/object");
+    let (a, b) = (r.at(0.42, 0.48), r.at(0.58, 0.52));
+    r.pull(a, b);
+    assert!(r.until(|r| !r.masks_lit().is_empty()), "{}", r.said());
+    let m = r.only_mask();
+    assert!(m.windows.len() == 1 && m.windows[0].paint.len() == 1, "{m:?}");
+    assert_eq!((pn_commands::tools::photo_parts::kind(&m.windows[0]), pn_views::photo_parts::name(&m).as_str()), ("object", "Object"));
+    let k = pn_vision::mask::Kept::read(&m.windows[0].paint[0].kept).unwrap();
+    assert!(k.at([0.5, 0.33]) > 0.5 && k.at([0.5, 0.67]) > 0.5 && k.at([0.39, 0.5]) > 0.5, "all of it");
+    assert!(r.steps().0 == steps.0 + 1 && !r.has("inspector/parts/part.expected"), "one step, and the brush is put away")
+}
 /// A photo at 100 % goes along with the hand where no tool is on; one that is seen whole stays where it is.
 #[test]
 fn a_photo_is_moved_by_hand() {
@@ -1578,4 +1615,55 @@ fn an_album_of_what_was_chosen() {
         let new = p.sequences.values().find(|q| q.album && !["Real", "Second"].contains(&q.name.as_str())).expect("a new album");
         assert_eq!(new.video[0].clips.iter().map(|c| c.media).collect::<Vec<_>>(), want);
     }
+}
+/// What was done to a photo stands in Info, newest first: seen while the pointer is on it, gone back to with a press, and that is one step.
+#[test]
+fn the_history_of_a_photo_is_in_info() {
+    let mut r = Rig::grouped("past");
+    let lines = |r: &Rig| -> Vec<(String, bool)> { r.h.tree().nodes.iter().filter(|n| n.path.rsplit('/').next().is_some_and(|k| k.strip_prefix("past.").is_some_and(|k| k.parse::<u32>().is_ok()))).map(|n| (n.label.clone(), n.flags.has(Flags::CHECKED))).collect() };
+    let with = |r: &Rig, n: usize, first: &str| lines(r).len() == n && lines(r)[0].0.starts_with(first) && lines(r)[0].1;
+    // (nothing is said of one that nothing was done to)
+    r.look(3);
+    r.run("click photo.tabs/photo.info");
+    assert!(lines(&r).is_empty() && !r.label("History"), "{}", r.h.dump());
+    r.run("click photo.tabs/photo.light");
+    // a slider that is pulled twice is one line
+    r.run("drag inspector/photo/exposure/slider 12 0");
+    let one = r.exposure().1[3];
+    r.run("drag inspector/photo/exposure/slider 12 0");
+    let two = r.exposure().1[3];
+    assert!(two > one && one > 0.0, "{one} {two}");
+    r.run("drag inspector/photo/contrast/slider 12 0");
+    r.run("click photo.tabs/photo.info");
+    assert!(r.until(|r| with(r, 3, "Contrast +")), "{:?}", lines(&r));
+    let l = lines(&r);
+    assert!(l[1].0.starts_with("Exposure +") && !l[1].0.contains("DSC"), "{l:?}");
+    assert_eq!(l[2].0, "Before the first edit");
+    // under the pointer it is seen, and nothing is changed
+    let at = r.steps();
+    r.run("hover inspector/info/past.2");
+    assert_eq!((r.steps(), r.exposure().1[3], r.sh.s.preview.is_some()), (at, two, true));
+    // a press goes there, ⌘Z comes back, and the list stays
+    r.run("click inspector/info/past.1");
+    assert_eq!(r.steps().0, at.0 + 1);
+    assert_eq!(lines(&r).iter().map(|l| l.1).collect::<Vec<_>>(), [false, true, false]);
+    let step = r.sh.s.app.engine.doc.history().last().unwrap().label.clone();
+    assert!(step.starts_with("Back to: Exposure +") && step.ends_with(" · DSC_0713.png"), "{step}");
+    r.run("click inspector/info/past.2");
+    assert_eq!(r.exposure().1[3], 0.0);
+    r.run("key cmd+z");
+    r.run("key cmd+z");
+    assert_eq!((r.steps().0, r.exposure().1[3]), (at.0, two));
+    assert!(r.until(|r| with(r, 3, "Contrast +")), "{:?}", lines(&r));
+    // a group has it in each of its photos, and goes along
+    r.look(0);
+    r.run("click photo.tabs/photo.light");
+    let was = r.exposure();
+    r.run("drag inspector/photo/exposure/slider 12 0");
+    r.run("click photo.tabs/photo.info");
+    assert!(r.until(|r| lines(r).first().is_some_and(|l| l.0.starts_with("Exposure +") && l.1)), "{:?}", lines(&r));
+    r.look(1);
+    assert!(r.until(|r| lines(r).first().is_some_and(|l| l.0.starts_with("Exposure +") && l.1)), "{:?}", lines(&r));
+    r.run("click inspector/info/past.1");
+    assert_eq!(r.exposure(), was);
 }

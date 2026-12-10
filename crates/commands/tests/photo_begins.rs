@@ -128,3 +128,91 @@ fn an_agent_has_its_album_at_once() {
     agent("project", json!({"op": "save_as", "path": d.dir.join("a.pounce")}));
     assert!(clips.iter().all(|c| began(&d, c)));
 }
+/// Several things at once (batch) that take their time are done, while photos begin: those wait, and come then.
+#[test]
+fn a_batch_is_not_for_nothing() {
+    let d = desk("begins-batch");
+    let ids = taken_in(&d, 30);
+    let agent = |tool: &str, v: Value| d.f.app.call(&Ctx { actor: "agent:test", ..Ctx::none() }, tool, v).unwrap().json;
+    let o = agent("photo", json!({"op": "album", "name": "A", "ids": ids}));
+    let clips: Vec<String> = o["added"].as_array().unwrap().iter().map(|c| c["clip"].as_str().unwrap().to_string()).collect();
+    let there = || clips.iter().filter(|c| began(&d, c)).count();
+    assert!(there() < 30);
+    for k in 0..3 {
+        d.f.app
+            .batch(&pn_commands::Args::new(json!({})).unwrap(), "Slow", || {
+                agent("photo", json!({"op": "edit", "ids": [clips[k]], "values": {"dehaze": 10}}));
+                std::thread::sleep(Duration::from_millis(1500));
+                Ok(())
+            })
+            .unwrap();
+    }
+    agent("project", json!({"op": "save_as", "path": d.dir.join("a.pounce")}));
+    assert_eq!(there(), 30);
+}
+/// What judges a photo that came in a moment ago judges it as it begins, by whatever way an agent asks: Auto for what the camera's file holds would come on top of the camera's light.
+#[test]
+fn an_agent_judges_photos_as_they_begin() {
+    let d = desk("begins-judged");
+    let agent = |tool: &str, v: Value| d.f.app.call(&Ctx { actor: "agent:test", ..Ctx::none() }, tool, v).unwrap().json;
+    let o = agent("photo", json!({"op": "album", "name": "A", "ids": taken_in(&d, 30)}));
+    let clips: Vec<String> = o["added"].as_array().unwrap().iter().map(|c| c["clip"].as_str().unwrap().to_string()).collect();
+    let tone = |c: &str| json!({"op": "tone", "ids": [c]});
+    let first = [agent("photo", tone(&clips[29]))["toned"][0]["values"].clone(), agent("command_run", json!({"id": "photo", "args": tone(&clips[28])}))["toned"][0]["values"].clone()];
+    agent("batch", json!({"ops": [{"tool": "photo", "args": tone(&clips[27])}]}));
+    assert!(clips[27..].iter().all(|c| began(&d, c)), "{:?}", clips.iter().map(|c| began(&d, c)).collect::<Vec<_>>());
+    agent("project", json!({"op": "save_as", "path": d.dir.join("a.pounce")}));
+    // the same again, when all of it is long there
+    for (c, then) in [&clips[29], &clips[28]].into_iter().zip(first) {
+        agent("photo", json!({"op": "reset", "ids": [c], "what": ["light", "color"]}));
+        if !began(&d, c) {
+            agent("photo", json!({"op": "auto", "ids": [c]}));
+        }
+        assert_eq!(agent("photo", tone(c))["toned"][0]["values"], then, "{c}");
+    }
+}
+/// Warmer or colder than it was shot, as an agent asks it of any photo, is the light that camera RAW is developed for: the sliders of the Photo page show it. It looks as the node would
+/// make it.
+#[test]
+fn warmer_is_how_camera_raw_is_developed() {
+    let d = desk("begins-warmer");
+    let (q, clips) = album(&d, 3);
+    let q = format!("timeline:{q}");
+    let edit = |c: &str, v: Value| d.f.call("photo", json!({"op": "edit", "ids": [c], "values": v}));
+    let get = |c: &str| d.f.call("grade", json!({"op": "get", "clip": c, "timeline": q}))["grades"][0]["nodes"][0].clone();
+    clips.iter().for_each(|c| drop(edit(c, json!({"exposure": 0.2}))));
+    let was = d.out("was");
+    // by the node, as before
+    let n = get(&clips[0])["id"].as_u64().unwrap();
+    d.f.call("param_set", json!({"target": format!("node:{}/{n}", clips[0].trim_start_matches("clip:")), "values": {"temp": 30, "tint": -15}, "timeline": q}));
+    let node = d.out("node");
+    d.f.call("param_set", json!({"target": format!("node:{}/{n}", clips[0].trim_start_matches("clip:")), "values": {"temp": 0, "tint": 0}, "timeline": q}));
+    let shot = edit(&clips[0], json!({"temp": 0}))["developed_for"][0].clone();
+    let o = edit(&clips[0], json!({"temp": 30, "tint": -15}));
+    let (to, v) = (o["developed_for"][0].clone(), get(&clips[0])["values"].clone());
+    println!("{shot} {to} {v}");
+    let num = |v: &Value, k: &str| v[k].as_f64().unwrap();
+    assert!(num(&to, "kelvin") > num(&shot, "kelvin") + 300.0 && (num(&to, "tint") - num(&shot, "tint") + 10.0).abs() < 0.11, "{shot} {to}");
+    assert!(v["temp"].is_null() && v["tint"].is_null() && v["exposure"] == 0.2, "{v}");
+    let raw = d.out("raw");
+    let mean = |i: &pn_media::Image| -> [f64; 3] { std::array::from_fn(|k| i.px.iter().map(|p| p[k] as f64).sum::<f64>() / i.px.len() as f64) };
+    let [a, b, c] = [&was, &node, &raw].map(|x| mean(&x[0].0));
+    println!("{a:.3?} {b:.3?} {c:.3?}");
+    // (warmer and greener, by as much)
+    assert!((0..3).all(|k| (b[k] - c[k]).abs() < 0.02) && a[2] - c[2] > 0.03, "{a:?} {b:?} {c:?}");
+    // more of it, back again, and in kelvin, which has the last word
+    let more = edit(&clips[0], json!({"temp": {"add": 10}}))["developed_for"][0].clone();
+    assert!(num(&more, "kelvin") > num(&to, "kelvin") && more["tint"] == to["tint"], "{to} {more}");
+    assert_eq!(edit(&clips[0], json!({"temp": 0, "tint": 0}))["developed_for"][0], shot);
+    assert!(edit(&clips[0], json!({"temp": 40, "raw_temperature": 4000}))["developed_for"][0]["kelvin"] == 4000.0);
+    let warm = edit(&clips[0], json!({"white_balance": "tungsten", "temp": 5}))["developed_for"][0].clone();
+    assert!((2860.0..3000.0).contains(&num(&warm, "kelvin")), "{warm}");
+    // a picture among them: all of them get it alike
+    let j = d.photo("A.jpg", USUAL);
+    let j = d.f.call("photo", json!({"op": "album", "album": "A", "ids": [j]}))["added"][0]["clip"].as_str().unwrap().to_string();
+    let o = d.f.call("photo", json!({"op": "edit", "ids": [clips[1], j], "values": {"temp": 12}}));
+    assert!(o["developed_for"].is_null() && get(&clips[1])["values"]["temp"] == 12.0 && get(&j)["values"]["temp"] == 12.0, "{o}");
+    // the others are as they were
+    let end = d.out("end");
+    assert_eq!(mean(&end[2].0), mean(&was[2].0));
+}

@@ -13,6 +13,7 @@ mod fill;
 mod find;
 mod focus;
 mod gain;
+mod guide;
 mod hangs;
 mod outline;
 mod plain;

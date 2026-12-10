@@ -368,7 +368,16 @@ impl Side {
         self.asked_at = ui.frame_no();
         if self.picked != ui.frame_no() || self.frame.is_none() {
             self.picked = ui.frame_no();
-            self.frame = pb.current();
+            self.frame = pb.current_at(pn_ui::presented::at());
+            if let Some(f) = self.frame.as_ref().filter(|_| pb.is_playing()) {
+                pn_ui::presented::draws(f.serial);
+                pb.draws(f)
+            }
+            if pb.checks() {
+                for (serial, host) in pn_ui::presented::take() {
+                    pb.came(serial, host)
+                }
+            }
         }
         let Some(seq) = pb.sequence() else {
             self.frame = None;

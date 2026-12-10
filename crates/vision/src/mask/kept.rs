@@ -1,6 +1,7 @@
 //! Strokes of a brush that stop at the edges of the picture: from the middle of a stroke on, as far as nothing changes much on the way.
 use super::away;
 use crate::frames::Picture;
+use crate::geom::Box2;
 use rayon::prelude::*;
 
 /// Where a stroke is laid: places of a part of the picture, read once for all of them.
@@ -31,6 +32,10 @@ impl Kept {
         on.resize(w * h, 0);
         Some(Kept { area, w, h, on })
     }
+    /// What of the picture it is of: left, top, right, bottom.
+    pub(super) fn area(&self) -> Box2 {
+        Box2::new(self.area[0], self.area[1], self.area[2] - self.area[0], self.area[3] - self.area[1])
+    }
     /// How much of a stroke is there at a place (0..1 of the picture).
     pub fn at(&self, q: [f32; 2]) -> f32 {
         let p = |k: usize, n: usize| ((q[k] - self.area[k]) / (self.area[k + 2] - self.area[k]) * n as f32 - 0.5).clamp(0.0, n as f32 - 1.0);
@@ -41,8 +46,23 @@ impl Kept {
         (g(i, j) * (1.0 - fx) + g(i + 1, j) * fx) * (1.0 - fy) + (g(i, j + 1) * (1.0 - fx) + g(i + 1, j + 1) * fx) * fy
     }
 }
+/// The same in a photo that was turned by quarters (`heal::turned`).
+pub fn kept_turned(text: &str, quarters: u16) -> String {
+    let Some(k) = Kept::read(text) else { return text.to_string() };
+    let at = |q: [f32; 2]| crate::heal::turned(q, quarters);
+    let (a, b) = (at([k.area[0], k.area[1]]), at([k.area[2], k.area[3]]));
+    let area = [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])];
+    let (w, h) = if quarters % 2 == 1 { (k.h, k.w) } else { (k.w, k.h) };
+    let cell = |v: f32, lo: f32, hi: f32, n: usize| (((v - lo) / (hi - lo) * n as f32) as usize).min(n - 1);
+    let on = (0..w * h).map(|i| {
+        let q = [area[0] + (area[2] - area[0]) * ((i % w) as f32 + 0.5) / w as f32, area[1] + (area[3] - area[1]) * ((i / w) as f32 + 0.5) / h as f32];
+        let q = crate::heal::turned(q, (4 - quarters % 4) % 4);
+        k.on[cell(q[1], k.area[1], k.area[3], k.h) * k.w + cell(q[0], k.area[0], k.area[2], k.w)] == 1
+    });
+    write(area, w, h, on)
+}
 /// Places that are looked at along a stroke.
-const LONG: usize = 1400;
+pub(super) const LONG: usize = 1400;
 /// How much may change on the way from the middle of a stroke, beyond what always changes there.
 const MOST: f32 = 0.09;
 /// Where a stroke (shares of the picture, its radius in heights) is laid when it stops at edges, as `Kept::read` reads it.
@@ -106,6 +126,10 @@ pub fn keep(p: &Picture, points: &[[f32; 2]], radius: f32) -> String {
     // (single places go with what is around them)
     let on = |x: i32, y: i32| x >= 0 && y >= 0 && x < w as i32 && y < h as i32 && d[y as usize * w + x as usize] < MOST;
     let v: Vec<bool> = (0..w * h).map(|i| (-1..=1).map(|b| (-1..=1).filter(|a| on((i % w) as i32 + a, (i / w) as i32 + b)).count()).sum::<usize>() > 4).collect();
+    write(area, w, h, v.into_iter())
+}
+/// Places of an area, row by row, as `Kept::read` reads them.
+pub(super) fn write(area: [f32; 4], w: usize, h: usize, v: impl Iterator<Item = bool>) -> String {
     let mut o = format!("{:.5} {:.5} {:.5} {:.5} {w} {h}", area[0], area[1], area[2], area[3]);
     let (mut now, mut n) = (false, 0);
     for x in v {
@@ -121,6 +145,20 @@ pub fn keep(p: &Picture, points: &[[f32; 2]], radius: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A photo that is turned takes along where a stroke is, and back.
+    #[test]
+    fn what_is_kept_is_turned() {
+        let on = (0..40 * 30).map(|i| i % 40 < 10 && i / 40 < 20);
+        let was = write([0.2, 0.1, 0.6, 0.5], 40, 30, on);
+        for n in 0..4u16 {
+            let now = kept_turned(&was, n);
+            let (a, b) = (Kept::read(&was).unwrap(), Kept::read(&now).unwrap());
+            for q in [[0.22, 0.12], [0.28, 0.35], [0.35, 0.2], [0.25, 0.45]] {
+                assert_eq!(a.at(q) > 0.5, b.at(crate::heal::turned(q, n)) > 0.5, "{n} {q:?}")
+            }
+            assert_eq!(Kept::read(&kept_turned(&now, (4 - n) % 4)).unwrap().on, a.on, "{n}")
+        }
+    }
     /// A stroke along the edge between two colours stays on its side, over a weave it covers all of its width.
     #[test]
     fn a_stroke_stops_at_an_edge() {

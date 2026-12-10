@@ -274,6 +274,8 @@ pub struct DrtParams {
     pub aces: Option<Arc<Aces2>>,
     /// Light above white of a photograph.
     pub above: Option<Above>,
+    /// Blue goes to white later still (`Vivid::blue`): of photographs that were made to look as their cameras showed them.
+    pub late_blue: bool,
 }
 /// A photograph on an HDR display is the one that an SDR display shows, to the last colour, up to half of its white. From there on its highlights keep the contrast
 /// that they have at that place instead of being pressed into white: in display code over stops a straight line. So what is nearly white stays at white, and what the
@@ -365,6 +367,12 @@ pub const VIVID: [f64; 2] = [0.12, 0.22];
 pub const VIVID_NEAR: f64 = 0.5;
 /// How much more the power of its way to white is then.
 pub const VIVID_LATER: f64 = 3.0;
+/// With `late_blue`: the hue of skies in OKLab (260°: cosine and sine), from where on one is near it (30° to either side), the chroma per lightness with which it begins and at which
+/// it is whole, and how much more the power is then. Cameras show a sky that is bright and strong at once; what is paler has none of it.
+pub const BLUE: [f64; 2] = [-0.17364817766693, -0.98480775301221];
+pub const BLUE_NEAR: f64 = 0.86602540378444;
+pub const BLUE_FROM: [f64; 2] = [0.02, 0.2];
+pub const BLUE_LATER: f64 = 6.0;
 /// A channel has at least about half of this share of the brightest one: what the display cannot show has the hue of what it shows instead.
 pub const VIVID_FLOOR: f64 = 0.01;
 /// From this share of the way from grey to what the display can show on, colours come nearer to it without reaching it.
@@ -377,18 +385,20 @@ impl Vivid {
     fn new(from: Gamut, out: Gamut) -> Vivid {
         Vivid { light: from.to(out), shown: HueOf::new(out, out).shown }
     }
-    /// The hue of light (a direction) and how colourful it is, 0 to 1.
-    fn of(&self, light: [f64; 3]) -> ([f64; 2], f64) {
+    /// The hue of light (a direction) and how colourful it is, 0 to 1; and how much it is the blue of skies.
+    fn of(&self, light: [f64; 3]) -> ([f64; 2], f64, f64) {
         let d = self.light.apply(light);
         let top = d[0].max(d[1]).max(d[2]);
         if top <= 0.0 {
-            return ([0.0; 2], 0.0);
+            return ([0.0; 2], 0.0, 0.0);
         }
         let floor = |x: f64| 0.5 * (x + (x * x + VIVID_FLOOR * VIVID_FLOOR).sqrt());
         let [l, a, b] = OPPONENTS.apply(self.shown.apply(d.map(|x| floor(x / top))).map(f64::cbrt));
         let c = a.hypot(b);
         let x = (c / l - VIVID[0]) / (VIVID[1] - VIVID[0]);
-        if x > 0.0 { ([a / c, b / c], smooth(x)) } else { ([0.0; 2], 0.0) }
+        let near = (a * BLUE[0] + b * BLUE[1]) / c.max(1e-9);
+        let blue = smooth((near - BLUE_NEAR) / (1.0 - BLUE_NEAR)) * smooth((c / l - BLUE_FROM[0]) / (BLUE_FROM[1] - BLUE_FROM[0]));
+        if x > 0.0 { ([a / c, b / c], smooth(x), blue) } else { ([0.0; 2], 0.0, blue) }
     }
     /// `o` (display linear 0..1) with the lightness and the chroma that it has, turned to `hue` by `share`; what is then outside of the display goes towards grey.
     fn turned(&self, o: [f64; 3], hue: [f64; 2], share: f64) -> [f64; 3] {
@@ -457,7 +467,7 @@ impl DrtParams {
         let aces = (drt == Drt::Aces2).then(|| Aces2::of(peak, out.gamut));
         let to_display = if aces.is_some() { from.to(Gamut::Ap1) } else { to_display };
         let scale = if hdr { HDR_WHITE_NITS } else { 100.0 };
-        let p = DrtParams { drt, to_display, rgc_scale, ch, green, ts, peak, scale, out, hue, vivid, contrast: 1.0, aces, above: None };
+        let p = DrtParams { drt, to_display, rgc_scale, ch, green, ts, peak, scale, out, hue, vivid, contrast: 1.0, aces, above: None, late_blue: false };
         p.white(HDR_WHITE_NITS)
     }
     /// Colours stay in `limit`, which the gamut of the output holds (ACES 2.0 alone: its output transforms are made for one).
@@ -506,6 +516,10 @@ impl DrtParams {
         (self.out, self.scale) = (out, white);
         self
     }
+    pub fn late_blue(mut self, yes: bool) -> DrtParams {
+        self.late_blue = yes;
+        self
+    }
     /// linear node RGB -> display linear 0..1 (1 = peak).
     pub fn render(&self, v: [f64; 3]) -> [f64; 3] {
         let d = self.to_display.apply(v);
@@ -522,10 +536,11 @@ impl DrtParams {
         let blue = (n[2] - n[0].max(n[1])).clamp(0.0, 1.0).powi(3);
         n[1] += self.green * blue;
         let t = (self.ts.plain(a) / self.peak).min(1.0);
-        let (hue, vivid) = self.vivid.map_or(([0.0; 2], 0.0), |x| x.of(v));
-        let w = t.powf(ch.white_power + VIVID_LATER * vivid);
+        let (hue, vivid, sky) = self.vivid.map_or(([0.0; 2], 0.0, 0.0), |x| x.of(v));
+        let sky = if self.late_blue { sky } else { 0.0 };
+        let w = t.powf(ch.white_power + VIVID_LATER * vivid + BLUE_LATER * sky);
         // (of `t³` that is `t √t`, to the bit)
-        let soon = if vivid > 0.0 { w.sqrt() } else { t * t.sqrt() };
+        let soon = if vivid > 0.0 || sky > 0.0 { w.sqrt() } else { t * t.sqrt() };
         let w = [w, w + ch.blue.1 * blue * (soon - w), w];
         let k = ch.per_channel * t / (t + ch.toe).max(1e-9);
         // a camera's shoulder is brightness alone: hue and purity are those of the light, the same for every camera

@@ -108,12 +108,14 @@ In a track header: the track's number (bright on a target track, where placed ma
 
 ## Photo
 
+![The Photo page](images/photo.jpg)
+
 Photos are developed here, without a timeline and without sound. The page opens an album; every other page opens the film that was there before, as you left it. Film that plays stops.
 
 - **Albums**, at the left: those of the project, smart albums and the cards of cameras. The tab Looks is beside it.
 - **Viewer**: the photo alone; `⌥⇧C` shows all photos of the album.
 - **Inspector**: the histogram, what a change is for (the group or this photo), masks, and the tabs Light, Colour, Detail, Frame, Repair and Info.
-- **Photos**, below: all photos of the album. Those of a set stand on one ground.
+- **Photos**, below: all photos of the album. Those of a group stand on one ground.
 
 [Photos](photos.md) has the rest.
 

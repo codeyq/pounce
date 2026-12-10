@@ -42,6 +42,10 @@ fn whole(n: &Node) -> bool {
 fn is_painted(n: &Node) -> bool {
     parts::is_mask(n) && n.windows.first().is_some_and(|w| w.kind == WindowType::Matte && w.outline.is_none())
 }
+/// Masks that begin with a stroke, and their second ranges: these are of no use without them.
+fn painted_of(v: &[Node]) -> std::collections::BTreeSet<Id> {
+    v.iter().filter(|n| is_painted(n)).flat_map(|n| v.iter().filter(move |k| k.id == n.id || k.id == n.key_in && parts::is_second(k))).map(|n| n.id).collect()
+}
 fn is_repair(e: &Effect) -> bool {
     settings::of_effect(&e.kind) == Some("repair")
 }
@@ -53,12 +57,15 @@ impl Look {
         let mut then = all(g);
         let mut painted: Vec<Node> = vec![];
         if set.is_some() {
-            painted = all(&c.grade).into_iter().filter(is_painted).collect()
+            painted = all(&c.grade);
+            let brush = painted_of(&painted);
+            painted.retain(|n| brush.contains(&n.id))
         }
         let i = then.iter().position(whole);
         let node = i.map(|i| then.remove(i));
         let first: Vec<Node> = then.drain(..i.unwrap_or(0)).collect();
-        painted.extend(then.extract_if(.., |n| is_painted(n)));
+        let brush = painted_of(&then);
+        painted.extend(then.extract_if(.., |n| brush.contains(&n.id)));
         let l = Lies::of(s, c, m);
         let raw = RAW.iter().filter(|_| m.is_raw_photo()).filter_map(|r| Some((r.0, decode::get(m, r.0)?))).collect();
         // what its lens left at edges is of this photo
@@ -85,7 +92,9 @@ impl Look {
     }
     /// A grade that was saved, or the one of a still. (What was painted in the photo that it is from is of that one.)
     fn saved(g: &Grade, fx: Vec<Effect>) -> Look {
-        let mut then: Vec<Node> = pn_render::grade::topo(g).into_iter().filter(|n| n.inside == 0 && !settings::began(n) && !is_painted(n)).cloned().collect();
+        let mut then: Vec<Node> = pn_render::grade::topo(g).into_iter().filter(|n| n.inside == 0 && !settings::began(n)).cloned().collect();
+        let brush = painted_of(&then);
+        then.retain(|n| !brush.contains(&n.id));
         let i = then.iter().position(whole);
         let node = i.map(|i| then.remove(i));
         let first = then.drain(..i.unwrap_or(0)).collect();
@@ -337,8 +346,12 @@ pub(super) fn like(p: &mut Project, album: Id, from: Id, to: Id, same: bool) -> 
     if !same {
         // (what was found in all of the view is found in all of the new one)
         let placed = |n: &Node| n.windows.iter().any(|w| w.outline.as_ref().is_none_or(|o| o.at.is_some()));
-        look.then.retain(|n| !placed(n));
-        look.first.retain(|n| !placed(n));
+        for v in [&mut look.then, &mut look.first] {
+            v.retain(|n| !placed(n));
+            // (a second range goes with its mask)
+            let keys: Vec<Id> = v.iter().map(|n| n.key_in).collect();
+            v.retain(|n| !parts::is_second(n) || keys.contains(&n.id))
+        }
         look.painted.clear();
         look.repaired.clear()
     }
@@ -363,7 +376,7 @@ pub(super) fn like(p: &mut Project, album: Id, from: Id, to: Id, same: bool) -> 
 /// A photo looks otherwise than its set does: light, colour or detail of its own. (How it began, what evened it, its frame, what was painted or repaired in it are no difference.)
 pub fn differs(p: &Project, c: &Clip) -> bool {
     let look = |g: &&'static str| !["masks", "frame", "repair"].contains(g);
-    let node = |n: &Node| n.enabled && crate::strip::does(n) && settings::of_this(n).iter().any(|g| look(&g)) || parts::is_mask(n) && n.enabled && !is_painted(n);
+    let node = |n: &Node| n.enabled && crate::strip::does(n) && settings::of_this(n).iter().any(|g| look(&g)) || parts::is_mask(n) && n.enabled && !is_painted(n) && !parts::is_second(n);
     let effect = |e: &Effect| e.enabled && !sets::began(c, e) && settings::of_effect(&e.kind).is_some_and(|g| look(&g));
     c.group != 0 && p.groups.iter().any(|g| g.id == c.group) && (c.grade.iter().flat_map(|g| &g.nodes).any(node) || c.fx.iter().any(effect))
 }
@@ -387,6 +400,13 @@ pub(super) fn as_the_set(p: &mut Project, album: Id, clip: Id, like: Id, set: Id
     put_fx(p, album, clip, 0, &Look::default(), usual)?;
     put_nodes(p, album, clip, 0, &Look::default(), usual, &[c.media])?;
     put_painted(p, album, &c, &own)
+}
+/// A photo of a set has what the whole set had when it was like `then` (its clip, the frame of its album, its file, the set): how its file is developed, the look over it and
+/// what it begins by. What is of one photo stays.
+pub(super) fn with_the_set(p: &mut Project, album: Id, c: &Clip, (then, frame, m, set): (&Clip, (u32, u32), &MediaItem, &GradeGroup)) -> Result<()> {
+    let look = Look::of(&Sequence { width: frame.0, height: frame.1, album: true, ..Default::default() }, then, m, Some(set));
+    put_raw(p, c, &look, &PARTS[..USUAL])?;
+    put_over(p, album, c.id, &look, &PARTS[..USUAL])
 }
 /// What another program did to a photo.
 pub(super) struct Took<'a> {
@@ -509,7 +529,8 @@ pub(in crate::tools) fn dress(p: &mut Project, seq: Id, clips: &[Id], g: &Grade,
         let (began, rest): (Vec<Node>, Vec<Node>) = old.into_iter().partition(settings::began);
         chain(p, seq, c.id, GraphOf::Node(0), 0, &began)?;
         let last = now(p).map_or(0, |g| g.output);
-        chain(p, seq, c.id, GraphOf::Node(last), last, &rest.into_iter().filter(is_painted).collect::<Vec<_>>())?
+        let brush = painted_of(&rest);
+        chain(p, seq, c.id, GraphOf::Node(last), last, &rest.into_iter().filter(|n| brush.contains(&n.id)).collect::<Vec<_>>())?
     }
     Ok(())
 }

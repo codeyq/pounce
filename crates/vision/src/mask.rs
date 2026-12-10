@@ -23,12 +23,15 @@ mod parts;
 mod photo;
 mod segment;
 pub(crate) mod skin;
+mod touched;
 mod tresses;
 pub mod who;
 pub use finish::{Plate, finish};
-pub use kept::{Kept, keep};
+pub use kept::{Kept, keep, kept_turned};
 pub use named::{Named, asked, named};
+pub use photo::sky as sky_of_photo;
 pub use segment::{Follower, SegmentOptions, pick, segment, subject_at};
+pub use touched::{Touched, again, touched};
 pub(crate) use segment::covered as covers;
 
 /// Where between `a` and `b` a place is, 0..1.

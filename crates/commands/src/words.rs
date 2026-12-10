@@ -213,6 +213,7 @@ fn node(w: &mut Vec<String>, a: &Node, b: &Node) {
     field(w, &format!("{who} key"), &a.key_in, &b.key_in);
     field(w, &format!("{who} inside"), &a.inside, &b.inside);
     field(w, &format!("{who} output"), &a.output, &b.output);
+    field(w, &format!("{who} late_blue"), &a.late_blue, &b.late_blue);
     if a.strokes != b.strokes {
         w.push(format!("{who} key strokes {}→{}", a.strokes.len(), b.strokes.len()))
     }
@@ -1217,7 +1218,7 @@ mod tests {
         let full = Node {
             id, kind: NodeType::Corrector, label: "l".into(), color: LabelColor::Teal, enabled: false, held: true, pos: [5.0, 6.0], inputs: vec![0, 3], key_in: 4,
             params: set(schemas::node(), &[("exposure", 0.5)]), curves: Curves { y: vec![[0.0, 0.1], [1.0, 1.0]], ..Default::default() },
-            windows: vec![Window { id: 9, ..Default::default() }], lut: "/a".into(), lut_mix: 0.5, fx: "glow".into(), strokes: vec![KeyStroke { sub: false, colors: vec![[0.5; 3]] }], shared: "s".into(), shared_at: Time::SECOND, locked: true, inside: 7, output: 8,
+            windows: vec![Window { id: 9, ..Default::default() }], lut: "/a".into(), lut_mix: 0.5, fx: "glow".into(), strokes: vec![KeyStroke { sub: false, colors: vec![[0.5; 3]] }], shared: "s".into(), shared_at: Time::SECOND, locked: true, inside: 7, output: 8, late_blue: true,
             shapes: vec![Curves { y: vec![[0.0, 0.2], [1.0, 1.0]], ..Default::default() }], warp: vec![WarpPoint { from: [0.1, 0.5], to: [0.2, 0.5], ..Default::default() }],
         };
         assert!(every_field(&full, &["id", "pos", "shared_at"], |a, b| { let mut w = vec![]; node(&mut w, a, b); w }) >= 8);

@@ -57,6 +57,8 @@ pub(crate) mod bit {
     pub const OCIO: u32 = 262144;
     /// The rendering keeps the hue of colourful light.
     pub const VIVID: u32 = 1048576;
+    /// And blue goes to white later (`DrtParams::late_blue`).
+    pub const LATE_BLUE: u32 = 2097152;
 }
 /// Sampling patterns of the layer shader besides n×n boxes (`FC_TAPS`).
 pub(crate) mod taps {
@@ -215,7 +217,7 @@ impl Setup {
     /// Stops before the output stage: the picture stays in node space.
     pub fn unshown(&mut self) {
         self.out_kind = 0;
-        self.bits &= !(bit::LOOK | bit::LUT_OUT | bit::INVERSE | bit::ACES | bit::VIVID);
+        self.bits &= !(bit::LOOK | bit::LUT_OUT | bit::INVERSE | bit::ACES | bit::VIVID | bit::LATE_BLUE);
         (self.cam, self.look, self.aces, self.ocio) = (None, None, None, None)
     }
     /// Transform, crop, distortion, motion blur, sampling. False: nothing visible.
@@ -454,7 +456,7 @@ impl Setup {
             self.aces = aces
         }
         if u.drt.mode == 4 {
-            self.bits |= bit::VIVID
+            self.bits |= if plan.late_blue(l) { bit::VIVID | bit::LATE_BLUE } else { bit::VIVID }
         }
         let keyed = plan.opts.key.is_some_and(|k| k.0 == l.clip.id);
         if !l.pipeline.look.is_empty() && !plan.opts.raw && !keyed && l.media.is_some() {

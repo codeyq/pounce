@@ -33,6 +33,7 @@ pub const STRINGS: &[Entry] = &[
     ("part.sky", "Sky", "天空"),
     ("part.subject", "Subject", "主体"),
     ("part.background", "Background", "背景"),
+    ("part.object", "Object", "物体"),
     ("part.people", "People", "人物"),
     ("part.everybody", "Everybody", "所有人"),
     ("part.person", "One person", "一个人"),
@@ -76,7 +77,7 @@ pub const STRINGS: &[Entry] = &[
     ("part.soft", "Softness", "柔和度"),
     ("part.tones", "Tones", "亮度"),
 ];
-const FOUND: [&str; 5] = ["sky", "subject", "background", "people", "near"];
+const FOUND: [&str; 6] = ["sky", "subject", "background", "object", "people", "near"];
 const FACE: [&str; 8] = ["face_skin", "skin", "eyes", "brows", "lips", "teeth", "hair", "clothes"];
 
 /// Name of a kind of part.
@@ -488,7 +489,7 @@ fn args(s: &Session, c: &Clip, alone: bool, mask: Option<(String, &str)>, what: 
         a["mask"] = json!(m);
         a["join"] = json!(join);
         // (a stroke is of the photo that it is painted over)
-        if !also.is_empty() && what != "brush" {
+        if !also.is_empty() && !matches!(what, "brush" | "object") {
             a["also"] = json!(also)
         }
     }
@@ -571,6 +572,7 @@ fn begin(ui: &mut Ui, s: &mut Session, c: &Clip, alone: bool, mask: Option<(Stri
         "radial" => Some(Tool::Radial),
         "color" => Some(Tool::Colour),
         "person" => Some(Tool::Person),
+        "object" => Some(Tool::Thing),
         _ => None,
     };
     let a = args(s, c, alone, mask, what);

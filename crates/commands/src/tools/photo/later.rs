@@ -78,31 +78,40 @@ pub(super) fn wanted(app: &App, clips: impl IntoIterator<Item = Id>) -> bool {
     let all = open(app);
     !all.is_empty() && clips.into_iter().any(|c| all.iter().any(|o| lock(&o.left).wanted.contains(&c)))
 }
-/// What shows photos, or writes them, and the project with them.
-fn looks(tool: &str, op: &str) -> bool {
+/// What shows photos, judges or copies how they look, or writes them, and the project with them; also behind what runs other commands (most of these are not listed to agents, who
+/// call them through `command_run`).
+fn looks(tool: &str, a: &Value) -> bool {
+    let op = a["op"].as_str().unwrap_or("");
     match tool {
-        "photo" => matches!(op, "export" | "print" | "proof" | "merge" | "tone" | "auto" | "sidecar_write" | "denoise" | "enlarge"),
+        "command_run" => a["id"].as_str().is_some_and(|t| t != tool && looks(t, &a["args"])),
+        "batch" => a["ops"].as_array().is_some_and(|l| l.iter().any(|o| o["tool"].as_str().is_some_and(|t| t != tool && looks(t, &o["args"])))),
+        "photo" if op == "edit" => ["white_balance", "upright"].iter().any(|k| a["values"].get(k).is_some()),
+        "photo" => matches!(op, "export" | "print" | "proof" | "merge" | "tone" | "auto" | "point" | "mask" | "paste" | "duplicate" | "sidecar_write" | "denoise" | "enlarge"),
+        "grade" => matches!(op, "auto" | "match"),
         "project" => op.starts_with("save") || op == "close",
         "frame_get" | "frame_save" | "frame_sheet" | "still" | "still_export" | "render" | "scope_read" | "review" | "match_frame" | "project_package" => true,
         _ => false,
     }
 }
-/// Before a command that shows or writes photos: until those that it names are as they begin, or all of them where it names none.
-pub(crate) fn wait(app: &App, c: &Ctx, tool: &str, a: &Args) {
+/// Before a command that shows or writes photos: until those that it names are as they begin, or all of them where it names none. True: it had to wait.
+pub(crate) fn wait(app: &App, c: &Ctx, tool: &str, a: &Args) -> bool {
     let all = open(app);
-    if all.is_empty() || inside() || !looks(tool, a.str("op").unwrap_or("")) {
-        return;
+    if all.is_empty() || inside() || !looks(tool, a.raw()) {
+        return false;
     }
     let of = |kind: &str| -> HashSet<Id> { crate::activity::addresses(a.raw()).iter().filter_map(|s| s.strip_prefix(kind)?.parse().ok()).collect() };
     let (clips, media) = (of("clip:"), of("media:"));
     let meant = |x: (&Id, &Id)| clips.is_empty() && media.is_empty() || clips.contains(x.0) || media.contains(x.1);
+    let mut waited = false;
     for o in all {
         let mut g = lock(&o.left);
         let mine: Vec<Id> = g.photos.iter().filter(|x| meant(*x)).map(|x| *x.0).collect();
         g.wanted.extend(&mine);
         while mine.iter().any(|c| g.photos.contains_key(c)) && !(c.cancelled)() {
+            waited = true;
             g = o.came.wait_timeout(g, std::time::Duration::from_millis(200)).unwrap_or_else(|e| e.into_inner()).0
         }
         g.wanted.retain(|c| !mine.contains(c))
     }
+    waited
 }

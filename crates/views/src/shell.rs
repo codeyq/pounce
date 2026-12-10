@@ -201,6 +201,8 @@ impl Shell {
         e.health.on_change(move || w.wake());
         let w = ui.waker();
         self.s.app.activity.listen(move || w.wake());
+        let w = ui.waker();
+        self.s.app.past.listen(move || w.wake());
         self.s.agent.set_waker(ui.waker());
         self.s.files.set_waker(ui.waker());
         self.host.attach(ui.waker());
@@ -254,6 +256,7 @@ impl Shell {
             crate::history::frame(&mut self.s, ui);
             crate::notes::frame(&mut self.s, ui);
             crate::diagnostics::frame(&mut self.s, ui);
+            crate::play_check::frame(&mut self.s, ui);
             crate::updates::frame(&mut self.s, ui);
         }
         crate::inspector::formulas::frame(&mut self.s, ui);
@@ -300,6 +303,7 @@ impl Shell {
         self.palette.ui(&mut self.s, ui);
         crate::notes::popups(&mut self.s, ui);
         crate::diagnostics::popups(&mut self.s, ui);
+        crate::play_check::popups(&mut self.s, ui);
         crate::gestures::frame(&mut self.s, ui);
         crate::unsaved::popups(&mut self.s, ui);
         crate::writing::frame(&mut self.s, ui);

@@ -202,6 +202,7 @@ pub struct Win {
     /// What was repaired, or refused.
     pub notes: crate::notes::Notes,
     pub diagnostics: crate::diagnostics::Diagnostics,
+    pub play_check: crate::play_check::PlayCheck,
     pub unsaved: crate::unsaved::Unsaved,
     /// Position and serial of the history as last seen.
     pub step: (usize, u64),
