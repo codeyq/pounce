@@ -172,6 +172,7 @@ mod usage;
 pub(crate) mod templates;
 mod variables;
 pub(crate) mod story;
+mod punch;
 mod sounds;
 pub(crate) mod render;
 mod patch_movie;

@@ -79,7 +79,7 @@ fn fnv(b: &[u8], h: u64) -> u64 {
 }
 /// Where cargo keeps the units of this build: the folder of the profile (target/debug), two trees that share it share their units. It is the
 /// parent of the last `build` in the path of the script's output; looking for the target folder from outside would find the one of another tree
-/// that this one lies in (target/wt/NAME lies in the target folder of the main tree).
+/// that this one lies in (one may lie in the target folder of another).
 fn units(out: &Path) -> Option<&Path> {
     out.ancestors().find(|p| p.file_name().is_some_and(|n| n == "build"))?.parent()
 }

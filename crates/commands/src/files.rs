@@ -815,6 +815,8 @@ mod tests {
     use super::*;
     /// Arguments that are text but no path. A new name goes here, or into PATHS with what it is for.
     const NO_PATH: &[&str] = &[
+        // (words of a cover, and a preset of titles)
+        "small", "style",
         // (what a plug-in remembers, and a score that an instrument plays)
         "score",
         // (ids of jobs whose files of more than one name are read: `deliver op=node_add allow`)
@@ -984,6 +986,9 @@ mod tests {
             ("providers.rs", "write_atomic(", 1),
             // (what a provider made: new names in the folder Generated beside the project)
             ("tools/generate.rs", "Output::clone_of(", 1),
+            ("tools/story/cover.rs", "Output::create(", 1),
+            // (a sound that comes with Pounce, beside the project)
+            ("tools/sounds.rs", "Output::clone_of(", 1),
             ("tools/manage.rs", "remove_file(", 1),
             // (folders that a call made for copies that it did not finish, when they are empty)
             ("tools/manage.rs", "remove_dir(", 1),

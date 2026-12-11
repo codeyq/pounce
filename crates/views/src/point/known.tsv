@@ -577,6 +577,13 @@ cmd.assistant.new	Begins a new conversation; the old ones stay in the list.	开�
 cmd.assistant.stop	Stops the assistant at once; what it has done stays and can be undone.	让助手立刻停下，已做的保留，也可以撤销。
 cmd.assistant.undo	Takes back all that the assistant did for your last message, as one step.	把助手为上一条消息做的全部撤回，算一步。
 cmd.assemble.judge	Measures what is good and what is weak in the cut; nothing is changed.	分析剪辑哪里好、哪里弱，不做任何改动。
+cmd.talk.finish	Finishes the recording of somebody who speaks: filler words and long pauses go, subtitles come, every other shot comes closer, the loudness is right.	把一段口播做成成片：去掉口头语和长停顿，加字幕，镜头隔段推近，响度达标。
+cmd.punch.in	Of somebody who speaks, every other shot comes closer, so that jump cuts look meant. Long shots are cut between sentences first.	说话的镜头隔段放大，让跳剪显得自然。太长的镜头先在句子之间切开。
+cmd.accents.add	Puts sound effects where transitions and titles move: a whoosh, a pop, a hit. Dissolves and fades stay silent.	在会动的转场和标题处加上音效：嗖、啵、重击。叠化和淡入淡出保持安静。
+cmd.cover.best	Picks the picture of the film that makes the best cover, puts words over it and shows it. Change the words, then save the frame.	挑出影片里最适合当封面的画面，加上文字并打开。改好文字后存储当前帧。
+cmd.cover.here	Makes a cover of the picture you see, with words over it.	用你看到的这一帧做封面，加上文字。
+cmd.cover.mark	Puts markers where the film has good pictures for a cover. Go through them and make a cover of the one you like.	在影片里适合做封面的画面处打上标记，逐个看过后用喜欢的那一帧做封面。
+cmd.cover.upright	Makes an upright cover (3:4) of the best picture of the film.	用影片里最合适的画面做竖版封面（3:4）。
 cmd.variant.vertical	Makes an upright version of the film for phones, which follows your changes.	为手机做一个竖屏版，会跟随原片更新。
 cmd.variant.square	Makes a square version of the film, which follows your changes.	做一个方形版，会跟随原片更新。
 cmd.variant.update	Brings your latest changes into the other versions; what you changed there by hand stays.	把最新改动带到各版本，手工改过的地方保留。
@@ -2002,7 +2009,7 @@ at.browser/tabs/transitions	Transitions from one clip to the next.	片段之间�
 at.browser/tabs/titles	Ready-made titles.	现成的标题。
 at.browser/tabs/generators	Colours, bars, shapes and other pictures that Pounce makes itself.	纯色、彩条、图形等由 Pounce 生成的画面。
 at.browser/tabs/looks	Ready-made looks and LUTs.	现成的风格和 LUT。
-at.browser/tabs/sounds	Sounds from your own folders.	你自己文件夹里的音效。
+at.browser/tabs/sounds	Sound effects that come with Pounce, and sounds from your own folders.	Pounce 自带的音效，和你自己文件夹里的音效。
 at.browser/tabs/index	A list of everything in the timeline.	时间线里所有内容的清单。
 at.browser/tabs/transcript	What is said, as text: the film can be cut by its words.	把说的话变成文字，可以按文字剪片。
 at.browser/tabs/albums	Your albums of photos.	你的照片相册。
@@ -2127,6 +2134,7 @@ at.media/path/*	A folder on the way here. Click it to go there.	上层的文件�
 at.media/grid/rows/*	A file or a folder on this Mac. A double-click opens it.	本机上的文件或文件夹，双击打开。
 at.media/list/rows/*	A file or a folder on this Mac. A double-click opens it.	本机上的文件或文件夹，双击打开。
 at.media/strip/rows/*	A file or a folder on this Mac. A double-click opens it.	本机上的文件或文件夹，双击打开。
+at.sounds/rows/rows/*	A sound. A click plays it; drag it onto the timeline to use it.	一个音效。单击试听，拖到时间线上使用。
 at.locations/places/rows/no-favourites/note	Folders that you use often can be kept here.	常用的文件夹可以收在这里。
 at.locations/places/rows/places∕*	A group of places. Click it to open or close it.	一组位置，点一下展开或收起。
 at.viewer/program	The picture of the film at the playhead.	影片在播放头处的画面。

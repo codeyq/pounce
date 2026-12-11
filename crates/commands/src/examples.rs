@@ -213,6 +213,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("diff", r#"{"op": "compare", "a": "snapshot:before", "as": "json"}"#),
     ("variables", r#"{"op": "set", "name": "client", "value": "Sea"}"#),
     ("variant", r#"{"op": "create", "shape": "9:16"}"#),
+    ("cover", r#"{"op": "make", "at": "1s", "text": "Three days in the hills", "shape": ["16:9", "3:4"]}"#),
     ("assemble", r#"{"op": "judge", "render": false}"#),
     ("recipe", r#"{"op": "get", "id": "beat_montage"}"#),
     ("macro", r#"{"op": "set", "name": "Quiet", "steps": [{"tool": "param_set", "args": {"target": "track:A1", "values": {"volume": -6}}}]}"#),

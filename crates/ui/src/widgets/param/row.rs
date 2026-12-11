@@ -188,7 +188,7 @@ impl Ui {
             self.m.text_of = f;
         }
         let mut c =
-            ParamCtx { row, subject, acts: vec![], num, pressed: row.pressed || row.right_clicked, open: row.double_clicked, carry: None, on_name: false, keys: None };
+            ParamCtx { row, subject, acts: vec![], num, pressed: row.pressed || row.right_clicked, open: row.double_clicked, carry: None, on_name: false, named: d.kind.numeric(), back: false, keys: None };
         c.drag(self, &row);
         let outer = std::mem::replace(&mut self.m.param, pn_base::hash64(addr.as_bytes(), 0));
         // what stands in the row is one group; its numbers and what uses the arrows are stops of their own
@@ -201,10 +201,12 @@ impl Ui {
         if c.pressed && !subject {
             self.choose_subject(&addr);
         }
-        if c.open && self.is_enabled() {
+        let mut acts = std::mem::take(&mut c.acts);
+        if c.back && self.is_enabled() {
+            self.param_reset(d, v, &mut acts);
+        } else if c.open && self.is_enabled() {
             self.param_open(d, c.num);
         }
-        let mut acts = std::mem::take(&mut c.acts);
         if let Some(o) = c.carry {
             let (kind, vals, def, text, a) = (d.kind, v.v, d.def, d.text_of(v), addr.clone());
             let label = format!("{} {}", d.name, text);
@@ -215,7 +217,7 @@ impl Ui {
         if subject {
             self.param_verbs(d, v, c.num, c.keys.unwrap_or(0), &mut acts);
         }
-        self.param_hint(&row, d, c.on_name || row.hovered);
+        self.param_hint(&row, d, if c.on_name { "ui.hint_label" } else if row.hovered { "ui.hint_row" } else { "ui.hint_value" });
         let val = d.text_of(v);
         let (help, key, off) = (d.help, v.key, v.off);
         self.pop_scope();
@@ -260,6 +262,14 @@ impl Ui {
             k if k.numeric() => self.open_number(num),
             _ => {}
         }
+    }
+    /// Back to its default (G-31); one that is there says so.
+    fn param_reset(&mut self, d: &ParamDesc, v: &ParamVal, acts: &mut Vec<ParamAct>) {
+        if d.is_modified(v) || v.mixed {
+            return acts.push(ParamAct::Reset);
+        }
+        let t = format!("{} · {}", self.cmds.label("object.reset"), tr("ui.is_default").text);
+        self.say(&t);
     }
     /// Id of the number of a component. Two of them can have the same short name in one of the languages.
     fn comp_id(&self, d: &ParamDesc, i: usize) -> Id {
@@ -1053,8 +1063,7 @@ impl Ui {
             }
         }
         match id {
-            "object.reset" if !d.is_modified(v) && !v.mixed => refuse(self, tr("ui.is_default").text),
-            "object.reset" => acts.push(ParamAct::Reset),
+            "object.reset" => self.param_reset(d, v, acts),
             "object.enable" => acts.push(ParamAct::Enable(v.off)),
             "object.edit" | "object.open" => self.param_open(d, num),
             "object.copy" => {
@@ -1139,15 +1148,15 @@ impl Ui {
         }
         self.tooltip(o, d.name, None, (!sub.is_empty()).then_some(sub.as_str()));
     }
-    /// `beside`: the pointer is on the name or between the parts, where nothing is dragged.
-    fn param_hint(&mut self, row: &Response, d: &ParamDesc, beside: bool) {
+    /// `what`: the words for where the pointer is: on the name, between the parts, where nothing is dragged, or on the value.
+    fn param_hint(&mut self, row: &Response, d: &ParamDesc, what: &'static str) {
         if !self.over_free(row.rect) || self.refused_in(row.rect) {
             return;
         }
         if let Some(why) = self.unavailable_reason().map(str::to_string) {
             self.set_hint(&format!("{} · {why}", d.name));
         } else if d.kind.numeric() {
-            let s = format!("{} · {}", d.name, tr(if beside { "ui.hint_label" } else { "ui.hint_value" }).text);
+            let s = format!("{} · {}", d.name, tr(what).text);
             self.set_hint(&s);
         } else {
             self.set_hint(d.name);
@@ -1338,6 +1347,9 @@ pub struct ParamCtx {
     carry: Option<Response>,
     /// The pointer is on the name, which is chosen but not dragged.
     on_name: bool,
+    /// It has a number to type: a double-click on that opens it, one on the name puts it back (G-31). What has none opens by its name too.
+    named: bool,
+    back: bool,
     /// The component that `[` and `]` change: the one of the part that has the keyboard, else the first.
     pub(crate) keys: Option<usize>,
 }
@@ -1352,9 +1364,13 @@ impl ParamCtx {
     pub fn part_keys(&mut self, ui: &Ui, o: &Response, comp: usize) {
         self.part(ui, o, comp)
     }
-    /// The name of the parameter: chooses it, opens it, carries its value with ⌥.
+    /// The name of the parameter: chooses it, puts it back (opens it, where there is no number), carries its value with ⌥.
     pub fn take_name(&mut self, ui: &mut Ui, o: &Response) {
+        let was = self.open;
         self.take(ui, o);
+        if self.named && o.double_clicked {
+            (self.open, self.back) = (was, true);
+        }
         self.on_name |= o.hovered;
     }
     /// A number: a double-click opens the one that was meant, not the first of several.

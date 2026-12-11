@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.11.0 (preview) — 2026-12-10
+
+- New: covers. Make cover, in the menu Timeline, picks the picture of the film that makes the best cover and puts a title over it, away from faces; AI makes wide, square and upright ones at once. 新增：封面。“时间线”菜单里的“制作封面”从影片里挑出最适合的画面，加上避开人脸的标题；AI 可以一次做出横版、方版和竖版。
+- New: sound effects. Thirty-one come with Pounce, free to use; Add sounds to transitions and titles lays them where something moves. 新增：音效。自带 31 种，可免费使用；“给转场和标题加音效”把它们放到会动的地方。
+- New: talking heads. Finish talking head, in the menu Timeline, takes filler words and long pauses out, adds subtitles, lets every other shot come closer and sets the loudness; Punch in does the closer shots alone. AI: the new recipe Short video makes an upright film out of footage and music. 新增：口播成片。“时间线”菜单里的“口播成片”去掉口头语和长停顿，加字幕，镜头隔段推近，并调好响度；“口播推近”只做推近。AI：新工作流“竖屏短视频”用素材和音乐做一条竖屏影片。
+- A double-click on the name of a number resets it. 双击数字的名称，恢复默认值。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.10.0 (preview) — 2026-12-10
 
 - New: films of photos. Photos and video are cut to music together; photos fill the frame and move slowly. On the Photo page: Make film of photos, in the menu of a photo. Camera RAW placed in a film looks as its camera showed it. 新增：照片成片。照片和视频一起按音乐剪成片，照片铺满画面并缓慢移动；在照片页的照片菜单里选“用照片成片”。放进影片的相机 RAW 和相机里看到的一样。

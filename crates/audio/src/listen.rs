@@ -542,7 +542,7 @@ mod tests {
     }
     /// What the ear costs the device's thread for 512 frames: untouched, and with everything on (level, mute's ramp, trims, delays, a test signal).
     #[test]
-    #[ignore = "a timing: in the lead's window (--release)"]
+    #[ignore = "a timing, on a Mac with nothing else to do (--release)"]
     fn what_the_ear_costs() {
         let time = |l: &Listen| {
             let mut e = Ear::new(48000);

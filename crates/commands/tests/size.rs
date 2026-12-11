@@ -170,7 +170,7 @@ fn at(n: f32) -> [f32; 4] {
     [n, 0.0, 0.0, 0.0]
 }
 
-/// As the reviewer found it.
+/// As it was found.
 #[test]
 fn a_picture_in_a_picture_stays_in_its_corner() {
     for way in ["param_set", "project_settings", "batch"] {

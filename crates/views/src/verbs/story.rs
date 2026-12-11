@@ -14,10 +14,21 @@ pub const STRINGS: &[Entry] = &[
     ("story.no_variants", "Nothing follows this timeline", "没有版本跟随这条时间线"),
     ("story.bins", "{n} smart bins", "{n} 个智能素材箱"),
     ("story.variant", "Version made", "已生成版本"),
+    ("talk.done", "Finished. One undo takes all of it back", "口播成片做好了，撤销一步即可全部还原"),
+    ("punch.done", "{n} shots came closer", "{n} 个镜头已推近"),
+    ("punch.none", "Nothing came closer: the shots of one recording come closer in turn", "没有可推近的镜头：同一段素材连续的镜头才会隔段推近"),
+    ("sound.accented", "{n} sounds added", "已加 {n} 个音效"),
+    ("sound.quiet", "No transition or title that moves lacks a sound", "没有需要加音效的转场或标题"),
+    ("cover.marked", "{n} good covers are marked", "已标出 {n} 个适合做封面的画面"),
+    ("cover.words", "Title", "标题"),
+    ("cover.name", "{film} cover", "{film} 封面"),
+    ("cover.made", "Cover made. Change the words, then choose Save frame", "封面已生成。改好文字后选“存储当前帧”"),
 ];
 #[derive(Default)]
 struct State {
     said: std::sync::Arc<parking_lot::Mutex<Vec<(ToastKind, String)>>>,
+    /// A clip that was made: it is chosen as soon as it is there.
+    made: std::sync::Arc<parking_lot::Mutex<Option<pn_base::Id>>>,
 }
 fn state_id() -> Id {
     Id::new("story.work")
@@ -31,8 +42,15 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         s.toast(ui, Toast::new(k, t));
         ui.repaint();
     }
+    // (it waits until its timeline is the one that is shown)
+    let made = ui.state::<State>(state_id()).made.clone();
+    let made = made.lock().take_if(|c| s.f.seq.as_ref().is_some_and(|q| q.clip(*c).is_some()));
+    if let Some(c) = made {
+        s.click(crate::objects::Obj::Clip(c), None);
+        s.hold();
+    }
     let timeline = if s.seq().is_some() { Ok(()) } else { Err(tr("story.no_timeline").text) };
-    for c in ["variant.vertical", "variant.square", "variant.update", "assemble.judge"] {
+    for c in ["variant.vertical", "variant.square", "variant.update", "assemble.judge", "cover.mark", "cover.best", "cover.here", "cover.upright", "accents.add", "punch.in", "talk.finish"] {
         ui.cmds.enable(c, timeline);
     }
     let clips = s.target_clips().into_iter().any(|c| s.is_video(c.id) && c.kind == pn_model::ClipKind::Media);
@@ -60,7 +78,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "variant.square" => Some("1:1"),
         _ => None,
     };
-    if !matches!(id, "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
+    if !matches!(id, "talk.finish" | "cover.mark" | "punch.in" | "accents.add" | "cover.best" | "cover.here" | "cover.upright" | "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
         return false;
     }
     if !acts(phase) {
@@ -79,6 +97,59 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let n = o["bins"].as_array().map_or(0, Vec::len);
             Ok((ToastKind::Ok, trf("story.bins", &[("n", &n.to_string())])))
         }),
+        "talk.finish" => {
+            let Some(q) = s.seq().cloned() else { return true };
+            // (what was transcribed is not listened to again: it may have been corrected)
+            let said = |c: &pn_model::ClipRef| s.f.p.media.get(&c.media).is_none_or(|m| !m.transcripts.is_empty());
+            let heard = q.audio.first().is_some_and(|t| t.clips.iter().all(said));
+            let a = json!({"op": "run", "id": "talking_head", "params": {"listen": !heard}, "label": label});
+            spawn(s, ui, label, "film", move |call| {
+                call("recipe", a)?;
+                Ok((ToastKind::Ok, tr("talk.done").text.into()))
+            });
+        }
+        "cover.mark" => {
+            // (what a cover is called in the name of one)
+            let name = trf("cover.name", &[("film", "")]).trim().to_string();
+            spawn(s, ui, label.clone(), "marker", move |call| {
+                let n = call("cover", json!({"op": "find", "mark": true, "name": name, "label": label}))?["moments"].as_array().map_or(0, Vec::len);
+                Ok((ToastKind::Ok, trf("cover.marked", &[("n", &n.to_string())])))
+            });
+        }
+        "punch.in" => {
+            let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id)).map(|c| format!("clip:{}", c.id)).collect();
+            let mut a = json!({"op": "punch", "label": label});
+            // (one clip is where one is, several are those that are meant)
+            if clips.len() > 1 {
+                a["clips"] = json!(clips)
+            }
+            spawn(s, ui, label, "crop", move |call| {
+                let n = call("pan_zoom", a)?["closer"].as_array().map_or(0, Vec::len);
+                Ok(if n > 0 { (ToastKind::Ok, trf("punch.done", &[("n", &n.to_string())])) } else { (ToastKind::Info, tr("punch.none").text.into()) })
+            });
+        }
+        "accents.add" => spawn(s, ui, label.clone(), "music", move |call| {
+            let n = call("sound_library", json!({"op": "accent", "label": label}))?["placed"].as_array().map_or(0, Vec::len);
+            Ok(if n > 0 { (ToastKind::Ok, trf("sound.accented", &[("n", &n.to_string())])) } else { (ToastKind::Info, tr("sound.quiet").text.into()) })
+        }),
+        "cover.best" | "cover.here" | "cover.upright" => {
+            let Some(q) = s.seq().cloned() else { return true };
+            let mut a = json!({"op": "make", "text": tr("cover.words").text, "name": trf("cover.name", &[("film", &q.name)]), "open": true, "label": label, "timeline": format!("timeline:{}", q.id)});
+            match id {
+                "cover.here" => a["at"] = json!(format!("{}f", q.rate.to_frame(s.f.t))),
+                "cover.upright" => {
+                    a["shape"] = json!("3:4");
+                    a["name"] = json!(format!("{} 3:4", trf("cover.name", &[("film", &q.name)])));
+                }
+                _ => {}
+            }
+            let made = ui.state::<State>(state_id()).made.clone();
+            spawn(s, ui, label, "still_grab", move |call| {
+                let o = call("cover", a)?;
+                *made.lock() = o["covers"][0]["titles"][0].as_str().and_then(|c| c.strip_prefix("clip:")?.parse().ok());
+                Ok((ToastKind::Ok, tr("cover.made").text.into()))
+            });
+        }
         // found, shown and decided upon in the panel: nothing is covered that nobody looked at
         "clip.privacy" => {
             s.win.assemble = Some("faces");

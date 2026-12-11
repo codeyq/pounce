@@ -195,7 +195,7 @@ fn into_films(before: &Project, p: &mut Project) {
 fn in_film(p: &Project, c: &Clip, o: &Clip, from: (u32, u32), q: &Sequence) -> Clip {
     as_placed(p, c, o, from, q, true)
 }
-/// `fills`: false as it was placed until 0.4.1, with the scale of the photo without its crop.
+/// `fills`: false as it was placed until 0.4, with the scale of the photo without its crop.
 fn as_placed(p: &Project, c: &Clip, o: &Clip, from: (u32, u32), q: &Sequence, fills: bool) -> Clip {
     let mut y = into(p, o, from, q);
     // (the anchor of a crop that fills the frame is its middle; else it is the film's)
@@ -221,7 +221,7 @@ fn follow_in_films(before: &Project, p: &mut Project, changed: &[(Id, ClipRef, C
                 if !before.seq(q.id).and_then(|b| b.clip(c.id)).is_some_and(|b| Arc::ptr_eq(b, c) || **b == **c) {
                     continue;
                 }
-                // (one that was placed until 0.4.1 has the scale of the photo without its crop, and gets the right one now)
+                // (one that was placed until 0.4 has the scale of the photo without its crop, and gets the right one now)
                 if plain(&in_film(before, c, old, *from, &q)) != plain(c) && plain(&as_placed(before, c, old, *from, &q, false)) != plain(c) {
                     continue;
                 }
@@ -548,7 +548,7 @@ pub(crate) fn apart(p: &mut Project) -> usize {
                 let known = seen.entry(c.media).or_default();
                 let free = |x: &&Seen| !known.iter().any(|y| y.media == x.media && y.album == q.id);
                 let is = known.iter().filter(free).find(|x| alike(&with(c, &into(p, &x.clip, x.frame, &q)), c)).map(|x| x.media);
-                // (as it was carried over until 0.4.1: it is the same, and as large as elsewhere now)
+                // (as it was carried over until 0.4: it is the same, and as large as elsewhere now)
                 let by_frame = |x: &&Seen| is.is_none() && x.frame != frame(&q) && alike(&with(c, &clip_into_by_frame(p, &x.clip, x.frame, &q)), c);
                 let as_elsewhere = known.iter().filter(free).find(by_frame).map(|x| (x.media, with(c, &into(p, &x.clip, x.frame, &q))));
                 let is = is.or(as_elsewhere.as_ref().map(|x| x.0));

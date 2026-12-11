@@ -131,7 +131,7 @@ fn a_gradient_is_taken_hold_of() {
     r.run("key backspace");
     assert!(r.node(n).is_none(), "its settings are on the whole photo: {:?}", r.node(n));
 }
-/// The menu of a photo says what stays, once, and has no number for a name. No single key takes the edit away: `R` is the crop tool (judge 41, eye 6), ⌥⌘R goes
+/// The menu of a photo says what stays, once, and has no number for a name. No single key takes the edit away: `R` is the crop tool, ⌥⌘R goes
 /// back to the camera's picture.
 #[test]
 fn the_menu_of_a_photo_says_what_it_takes_back() {

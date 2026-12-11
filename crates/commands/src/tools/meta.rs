@@ -5,7 +5,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
             desc: "Version, hardware, capabilities and a short how-to. topic: overview (default), version (this one, and a newer one if the person has Pounce look for it), server (version, commit, MCP protocol versions, what this session may do, capabilities), fonts (those of this Mac, liked, allowed in the project, used in it, missing; dictionaries), workflow, time, selectors, performance, media_extensions (who decodes which codec on this Mac: hardware, system, an installed media extension, Pounce; RAW photographs of which cameras), display (the displays of the window: how much brighter than white they can be, now and at most, and whether they are in a reference mode, with the output of the timeline), health (what is wrong with this Mac right now: a full disk, a volume that is gone, no memory, no sound, a GPU that gives up; each with a command that helps).",
             schema: || obj(json!({"topic": en(&["overview", "version", "server", "workflow", "time", "selectors", "performance", "media_extensions", "diagnostics", "display", "fonts", "health"], "Topic.")})), run: info }.into(),
         D { name: "schema_get", title: "Describe commands and parameters", zh: "查询参数表", core: true, ro: true, destr: false, idem: true, ops: &[],
-            desc: "Describe anything before using it. kind=tools (all tools, also those not listed), tool (id), coverage (id: a milestone such as M1, or an item: verbs and what was tested), params (id: clip_video, clip_audio, node, window, title, track_audio), effect(id), transition(id), generator(id), effects/transitions/generators lists, spaces, presets.",
+            desc: "Describe anything before using it. kind=tools (all tools, also those not listed), tool (id), coverage (id: an area such as edit, color or audio, or one function: its verbs and what was tested), params (id: clip_video, clip_audio, node, window, title, track_audio), effect(id), transition(id), generator(id), effects/transitions/generators lists, spaces, presets.",
             schema: || req(obj(json!({"kind": en(&["tools", "tool", "params", "effect", "effects", "transition", "transitions", "generator", "generators", "spaces", "presets", "blend_modes", "coverage", "errors"], "What to describe."), "id": st("Item id."), "text": st("Filter.")})), &["kind"]), run: schema }.into(),
         D { name: "command_run", title: "Run any command", zh: "运行命令", core: false, ro: false, destr: true, idem: false, ops: &[],
             desc: "Run any registered tool by id with args, including tools that are not listed to this client (schema_get kind=tools), or a command of the interface by its id (cut.split, panel.nodes; value for those that take one), which needs the app window.",
@@ -114,7 +114,7 @@ fn schema(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     };
     let _ = app;
     Ok(match a.need("kind")? {
-        "tools" => json!({"tools": tools::there().filter(|x| hit(x.name) || hit(x.desc)).map(|x| json!({"name": x.name, "title": x.title, "title_zh": x.title_zh, "ops": x.ops, "core": x.core})).collect::<Vec<_>>()}),
+        "tools" => json!({"tools": tools::there().filter(|x| hit(x.name) || hit(x.desc) || hit(x.title) || hit(x.title_zh) || hit(crate::help_zh::tool(x.name))).map(|x| json!({"name": x.name, "title": x.title, "title_zh": x.title_zh, "ops": x.ops, "core": x.core})).collect::<Vec<_>>()}),
         "tool" => { let n = a.need("id")?; let x = tools::there().find(|t| t.name == n).with_context(|| format!("unknown tool '{n}'. Similar: {}. schema_get(kind=tools, text=...) searches names and descriptions.", nearest(n, tools::there().map(|t| t.name)).join(", ")))?; with(json!({"name": x.name, "description": x.desc, "input_schema": x.input_schema(), "listed": x.core || x.name == "command_run", "examples": crate::examples::of(x.name)}), listed::about_arguments(x)) }
         "params" => full(match a.need("id")? { "clip_video" => schemas::clip_video(), "clip_audio" => schemas::clip_audio(), "node" => schemas::node(), "window" => schemas::window(), "title" => schemas::title(), "track_audio" => schemas::track_audio(), "mixer" => schemas::layer(), "transform_node" => schemas::transform_node(), x => bail!("unknown parameter table '{x}'. Tables: clip_video, clip_audio, node, window, title, track_audio, mixer, transform_node; of effects: schema_get(kind=effect, id=...)") }),
         "effects" => json!({"video": list(schemas::all_video_fx().collect()), "audio": list(schemas::AUDIO_FX.iter().collect())}),
@@ -132,20 +132,20 @@ fn schema(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         "generators" => json!({"generators": list(schemas::all_generators().collect())}),
         "generator" => shown("generator", "", schemas::generator(a.need("id")?).context("unknown generator")?),
         "errors" => json!({"errors": crate::errors::list(), "note": "A refusal has its words and, as structured content, error: {code, message, en, zh, hint, hint_zh, field, valid, nearest, call}."}),
-        "coverage" => coverage(a.str("id").unwrap_or("M1"))?,
+        "coverage" => coverage(a.str("id").unwrap_or("core"))?,
         "spaces" => json!({"spaces": pn_color::spaces().into_iter().filter(|s| hit(s.id) || hit(s.name)).map(|s| json!({"id": s.id, "name": s.name})).collect::<Vec<_>>()}),
         "presets" => json!({"render": pn_engine::export::PRESETS.iter().map(|p| p.id).collect::<Vec<_>>(), "titles": schemas::TITLE_PRESETS.iter().map(|p| p.id).collect::<Vec<_>>(), "looks": pn_color::looks::LOOKS.iter().map(|l| l.id).collect::<Vec<_>>()}),
         _ => json!({"blend_modes": schemas::BLEND_MODES}),
     }.into())
 }
-/// The items of a milestone (or one item) with their verbs and what was tested when this was built.
+/// The functions of an area (or one of them) with their verbs and what was tested when this was built.
 fn coverage(id: &str) -> Result<Value> {
     let items: Vec<Value> = serde_json::from_str(include_str!("../../../../docs/roadmap.json"))?;
     let tested: Vec<Value> = serde_json::from_str(include_str!("../../../../docs/qa/coverage.json"))?;
     // (what this version holds back is none of its items)
     let held = |i: &&Value| i["mcp"].as_array().is_some_and(|l| !l.is_empty() && l.iter().all(|m| m["params"].as_str().and_then(|p| p.split([',', ' ']).find_map(|x| x.trim().strip_prefix("op="))).is_some_and(|op| crate::doors::held_call(m["tool"].as_str().unwrap_or(""), op).is_some())));
-    let mine: Vec<&Value> = items.iter().filter(|i| i["milestone"] == id || i["id"] == id).filter(|i| !held(i)).collect();
-    ensure!(!mine.is_empty(), "'{id}' is neither a milestone (M1 to M12) nor an item of the roadmap");
+    let mine: Vec<&Value> = items.iter().filter(|i| i.as_object().is_some_and(|o| o.values().any(|v| v == id))).filter(|i| !held(i)).collect();
+    ensure!(!mine.is_empty(), "'{id}' is neither an area nor a function of Pounce");
     let verbs = |i: &Value| -> Vec<String> {
         let all = i["mcp"].as_array().into_iter().flatten().filter_map(|m| m["tool"].as_str());
         all.filter(|t| find(t).is_some()).map(str::to_string).collect()

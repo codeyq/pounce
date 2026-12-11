@@ -1,5 +1,5 @@
 //! Usual wishes, done as an assistant does them (calls of a client of the MCP server, on the footage of media/kit), and the lesson that comes of each, walked through from its first card to
-//! its last: how many of its steps are taught by hand, how many show only what came of them, how many are told and no more. That number is the measure of b-replay3.
+//! its last: how many of its steps are taught by hand, how many show only what came of them, how many are told and no more.
 //!
 //! `POUNCE_WISH=name` takes one of them, `POUNCE_WISH_PICTURES=folder` saves a picture of every card, `POUNCE_WISH_LANG=de` another language.
 use crate::mcp::server;

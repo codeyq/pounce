@@ -281,12 +281,25 @@ fn every_bundled_recipe_passes_on_the_kit() {
     let voice = r.id("narration-en.wav");
     let lines = json!([{"media": voice, "start": 0.5, "end": 3.5, "text": "Before sunrise, the valley is completely silent."}, {"media": voice, "start": 13.68, "end": 16.6, "text": "Out on the open sea, the wind never really stops."}]);
     let mut all = three.clone();
-    all.push(voice);
+    all.push(voice.clone());
     run("narrated_film", json!({"voice": all, "lines": lines}));
     let v = run("rough_cut", json!({"media": all, "lines": lines, "brief": "the valley and the open sea", "target_dur": 6.6}));
     assert!(v["steps"][0]["result"]["timeline"].is_string() || v["steps"][0]["result"][0]["timeline"].is_string(), "{v}");
     run("privacy", json!({"clips": ["track:V1 and first"]}));
-    assert_eq!(ids.len(), 9, "a new recipe is tested here: {ids:?}");
+    let v = run("short_video", json!({"music": r.id("music-travel-104bpm.wav"), "secs": 12, "footage": three, "title": "Morning light"}));
+    // (the track of sound effects has holes, and may)
+    let held = |v: &Value| v["checks"].as_array().unwrap().iter().all(|c| !c.as_str().unwrap().starts_with("note"));
+    assert!(held(&v), "{v}");
+    let q = r.seq();
+    assert_eq!((q.width, q.height), (1080, 1920));
+    // somebody who speaks, with a picture of it
+    r.call("timeline", json!({"op": "create", "name": "Talk", "rate": "29.97", "size": [1920, 1080]}));
+    r.call("place", json!({"source": {"media": r.id("C0011.MP4"), "in": "0s", "out": "4s"}, "mode": "append"}));
+    r.call("place", json!({"source": {"media": voice, "in": "0s", "out": "4s"}, "mode": "overwrite", "at": 0, "audio_track": "A1"}));
+    r.call("transcript", json!({"op": "import", "id": voice, "language": "en", "items": [{"text": "Before sunrise, the valley", "start": 0.5, "end": 1.9}, {"text": "is completely silent.", "start": 2.0, "end": 3.5}]}));
+    let v = run("talking_head", json!({"listen": false}));
+    assert!(held(&v), "{v}");
+    assert_eq!(ids.len(), 11, "a new recipe is tested here: {ids:?}");
     // a check that does not hold leaves nothing behind
     let n = r.app.engine.doc.history().len();
     let e = r.no("recipe", json!({"op": "run", "id": "beat_montage", "params": {"music": r.id("music-travel-104bpm.wav"), "secs": 14, "pace": 99}}));

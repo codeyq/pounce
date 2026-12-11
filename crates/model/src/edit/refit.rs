@@ -812,7 +812,7 @@ pub(super) fn crop_fills(p: &Project, c: &mut Clip, to: &Sequence) -> bool {
     }
     true
 }
-/// The same as it was until 0.4.1: how large effects of photos are went by the frame of their album.
+/// The same as it was until 0.4: how large effects of photos are went by the frame of their album.
 pub(super) fn clip_into_by_frame(p: &Project, c: &Clip, from: (u32, u32), to: &Sequence) -> Clip {
     let mut n = c.clone();
     let mut m = Met::new(p, from, to, std::iter::once(c));

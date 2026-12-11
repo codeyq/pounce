@@ -323,6 +323,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("crop", "x", 0.0, 1.0),
     ("crop", "y", 0.0, 1.0),
     ("pan_zoom", "amount", 1.01, 4.0),
+    ("pan_zoom", "longest", 2.0, 600.0),
     ("motion_track", "offset", -1e5, 1e5),
     ("stabilize", "point", 0.0, 1.0),
     ("mask", "opacity", 0.0, 1.0),
@@ -344,6 +345,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("assemble", "dissolve", 0.0, 10.0),
     ("assemble", "cut", 1.0, 1e5),
     ("variant", "secs", 0.0, 36_000.0),
+    ("cover", "count", 1.0, 24.0),
 ];
 /// How many numbers a list of them has.
 const LENGTHS: &[(&str, &str, u64, u64)] = &[

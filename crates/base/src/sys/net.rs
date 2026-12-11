@@ -157,7 +157,7 @@ mod tests {
         let mac = own(&said(&[
             ("lo0", "127.0.0.1", "255.0.0.0"),
             ("lo0", "::1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
-            ("en0", "192.168.110.23", "255.255.255.0"),
+            ("en0", "192.168.50.23", "255.255.255.0"),
             ("en0", "fe80::1c2b:3a4d:5e6f:7081", "ffff:ffff:ffff:ffff::"),
             ("en0", "fd12:3456:789a:1::23", "ffff:ffff:ffff:ffff::"),
             ("en5", "169.254.12.7", "255.255.0.0"),
@@ -172,17 +172,17 @@ mod tests {
             "127.0.0.1",
             "127.3.4.5",
             "::1",
-            "192.168.110.1",
-            "192.168.110.254",
+            "192.168.50.1",
+            "192.168.50.254",
             "fd12:3456:789a:1::99",
             "169.254.200.1",
-            "::ffff:192.168.110.9",
+            "::ffff:192.168.50.9",
         ] {
             assert!(near_in(&ip(a), &mac), "{a} is on a network of this Mac: {mac:?}")
         }
         // private addresses of networks that a router or a tunnel joins, the open Internet, and what no peer can be
         for a in [
-            "192.168.111.5",
+            "192.168.51.5",
             "10.250.250.250",
             "10.8.0.7",
             "172.16.0.1",

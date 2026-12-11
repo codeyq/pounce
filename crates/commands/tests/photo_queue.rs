@@ -167,7 +167,7 @@ fn export_goes_through_the_queue_and_answers_as_before() {
     // and says no as before
     assert!(d.f.no("photo", json!({"op": "export", "album": "A", "folder": to, "format": "png"})).contains("overwrite=true"));
 }
-/// Seen by the owner: after an export ⌘Z took the job out of the queue, and not the last edit back.
+/// After an export ⌘Z took the job out of the queue, and not the last edit back.
 #[test]
 fn undo_after_an_export_takes_back_the_edit_and_leaves_the_job() {
     let d = desk("pq-undo");

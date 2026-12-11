@@ -478,6 +478,44 @@ fn the_hint_of_a_slider_is_whole() {
         assert!(size.0 < 1700.0 || shown[0].ends_with("double-click to type"), "{shown:?}");
     }
 }
+/// A double-click on the name of a slider puts it back; on the slider it opens the number.
+#[test]
+fn the_name_of_a_slider_puts_it_back() {
+    let mut r = Rig::new("names_back", (1728.0, 1117.0), 3, Lang::En);
+    let mut tried = 0;
+    for tab in ["photo.light", "photo.colour", "photo.detail", "photo.optics"] {
+        let t = format!("photo.tabs/{tab}");
+        if !r.h.tree().nodes.iter().any(|n| n.path.ends_with(&t)) {
+            continue;
+        }
+        r.run(&format!("click {t}"));
+        let rows: Vec<String> = r.h.tree().nodes.iter().filter(|n| n.role == pn_ui::prelude::Role::Number && n.path.contains("inspector/photo/") && n.path.ends_with("/value") && n.visible.h > 10.0).map(|n| n.path.trim_end_matches("/value").to_string()).collect();
+        for row in rows {
+            let value = |r: &Rig| r.h.tree().nodes.iter().find(|n| n.path == format!("{row}/value")).map(|n| n.value.clone());
+            let dot = |r: &Rig| r.h.tree().nodes.iter().any(|n| n.path == format!("{row}/modified"));
+            let was = value(&r);
+            if dot(&r) || r.h.tree().nodes.iter().any(|n| n.path == format!("{row}/value") && n.flags.has(pn_ui::prelude::Flags::UNAVAILABLE)) {
+                continue;
+            }
+            r.run(&format!("click {row}/value\nkey ]"));
+            if !dot(&r) {
+                continue;
+            }
+            let b = r.h.tree().nodes.iter().find(|n| n.path == row).unwrap().rect;
+            let p = vec2(b.x + 22.0, b.y + b.h.min(24.0) * 0.5);
+            r.run(&format!("mouse {} {}", p.x, p.y));
+            assert!(r.h.ui.hint().ends_with("double-click to reset"), "{row}: {}", r.h.ui.hint());
+            for clicks in [1, 2] {
+                r.h.event(pn_ui::core::Event::MouseDown { pos: p, button: pn_ui::core::MouseButton::Left, clicks });
+                r.h.event(pn_ui::core::Event::MouseUp { pos: p, button: pn_ui::core::MouseButton::Left });
+            }
+            r.settle();
+            assert!(!dot(&r) && value(&r) == was && !r.h.ui.is_editing(r.h.focus()), "{row}: {was:?}, {:?}", value(&r));
+            tried += 1;
+        }
+    }
+    assert!(tried > 12, "{tried}");
+}
 /// The crop by hand of a photo that is looked at at 100 % shows all of it.
 #[test]
 fn a_crop_by_hand_shows_the_whole_photo() {

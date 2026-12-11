@@ -654,6 +654,8 @@ fn noise_is_learnt_from_a_place_without_signal() {
 }
 #[test]
 fn the_sound_library_indexes_searches_and_lays_sounds_on_time() {
+    // (other programs of tests have the shared one open)
+    let _home = Home::new();
     let r = Rig::new("library");
     let lib = r.dir.join("SFX");
     std::fs::create_dir_all(lib.join("Impacts")).unwrap();

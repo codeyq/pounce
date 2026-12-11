@@ -251,7 +251,7 @@ fn the_old_rule_in_saved_projects() {
     for k in 1..=12 {
         put(&d.join(format!("q_{k:04}.png")), k)
     }
-    // as 2beb40f0 wrote it: under the path that was named, with the facts of the whole run
+    // as an earlier version wrote it: under the path that was named, with the facts of the whole run
     let mut p = Project::default();
     let first = pn_media::probe(&d.join("q_0001.png")).unwrap();
     let mut info = MediaInfo { container: "image_sequence".into(), duration: FrameRate::new(24, 1).from_frame(12), ..first };
@@ -260,7 +260,7 @@ fn the_old_rule_in_saved_projects() {
     info.video[0].rate = FrameRate::new(24, 1);
     info.meta.insert("sequence.first".into(), "1".into());
     info.file_size = (1..=12).map(|k| std::fs::metadata(d.join(format!("q_{k:04}.png"))).unwrap().len()).sum();
-    // (the size and the time of a run are those of 2beb40f0: all of them, and the first)
+    // (the size and the time of a run are those of that version: all of them, and the first)
     let m = p.add_media(MediaItem { name: "q_0005.png".into(), path: d.join("q_0005.png").to_string_lossy().into_owned(), info: info.clone(), ..Default::default() });
     let c = Clip { id: p.new_id(), media: m, name: "q".into(), dur: FrameRate::new(24, 1).from_frame(12), ..Default::default() };
     let t = Track { id: p.new_id(), clips: vec![Arc::new(c)], ..Default::default() };

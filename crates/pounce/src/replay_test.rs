@@ -1,4 +1,4 @@
-//! Replays of what came through the MCP server (b-replay): real runs of a client, recorded as every run is, shown in the window. (The window is one without a display.)
+//! Replays of what came through the MCP server: real runs of a client, recorded as every run is, shown in the window. (The window is one without a display.)
 use crate::mcp::server;
 use pn_commands::{App, Ctx};
 use pn_mcp::TestClient;

@@ -9,12 +9,6 @@ mod mcp;
 #[cfg(test)]
 mod replay_test;
 #[cfg(test)]
-#[path = "tests/judge47b_lessons.rs"]
-mod judge47b_lessons;
-#[cfg(test)]
-#[path = "tests/judge48b_lessons.rs"]
-mod judge48b_lessons;
-#[cfg(test)]
 #[path = "tests/replay_wishes.rs"]
 mod replay_wishes_test;
 

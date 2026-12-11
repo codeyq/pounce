@@ -208,6 +208,16 @@ Compressed codecs round pictures; a check says that the file is what the encoder
 
 Make a vertical version and Make a square version make a timeline that follows the first one, with the subject in the frame; Update versions brings later changes over and keeps what you changed by hand.
 
+## Covers
+
+**Timeline > Covers > Make cover** picks the picture of the film that makes the best cover: sharp, colourful, people with open eyes, without subtitles, titles and black bars. It makes a timeline of it with a title over it, away from faces, and opens it. Write over the title, then choose **Save frame** (`⇧⌘E`).
+
+- **Mark good covers** puts markers on several good moments. Go through them; **Make cover of this frame** takes the picture at the playhead.
+- **Make upright cover** makes one of 3:4.
+- The assistant, or an agent, shows you several pictures to choose from, and makes covers of 16:9, 4:3, 1:1, 3:4 and 9:16 at once (`cover`).
+
+The picture is kept in the folder Covers beside the project.
+
 ## Other programs
 
 Save timeline as and Import timeline (menu File): OpenTimelineIO (also bundles), FCPXML, Final Cut Pro 7 XML, CMX 3600 EDL, AAF; markers, shot lists and ALE; subtitles. Most effects and grades have no place in these files; what could not be taken over is listed.

@@ -9,11 +9,11 @@ pub(crate) const TARGET: [f64; 2] = [0.5, 0.42];
 const CLOSER: f64 = 1.6;
 
 /// A face of the picture of a clip, in the frame of the timeline (0 to 1).
-struct Found {
-    at: [f64; 2],
-    size: [f64; 2],
+pub(super) struct Found {
+    pub at: [f64; 2],
+    pub size: [f64; 2],
 }
-fn face(app: &App, seq: &SequenceRef, c: &ClipRef, t: Time) -> Result<Found> {
+pub(super) fn face(app: &App, seq: &SequenceRef, c: &ClipRef, t: Time) -> Result<Found> {
     // the clip alone, as it lies
     let mut one = (**seq).clone();
     for k in &mut one.video {
@@ -132,7 +132,7 @@ pub(super) fn run(app: &App, a: &Args) -> Result<Out> {
     Ok(with(info, o).into())
 }
 /// The picture of a clip in the frame: left, top, right, bottom; None where it is turned.
-fn edges(p: &Project, seq: &Sequence, c: &Clip, lt: Time) -> Option<(f64, f64, f64, f64)> {
+pub(super) fn edges(p: &Project, seq: &Sequence, c: &Clip, lt: Time) -> Option<(f64, f64, f64, f64)> {
     let s = schemas::clip_video();
     if ["rotation", "pitch", "yaw"].iter().any(|k| c.video.float(s, k, lt) != 0.0) {
         return None;

@@ -390,7 +390,7 @@ fn of_event(event: &str, named: &str) -> (Vec<Hook>, Vec<String>) {
     (v, none)
 }
 /// A job as a hook is told of it. `path` (and POUNCE_FILE) is a file that the render writes (render.before) or has written (render.after), of several the first one, and
-/// `files` all of them; nothing where it wrote nothing: never only the name that a call gave, under which a sequence of pictures writes nothing (judged-eb44a8e0e-j 6).
+/// `files` all of them; nothing where it wrote nothing: never only the name that a call gave, under which a sequence of pictures writes nothing.
 pub fn job_json(s: &pn_engine::export::JobStatus) -> Value {
     let path = s.files.first().cloned().unwrap_or_default();
     json!({"id": s.id, "name": s.name, "path": path, "files": s.files, "state": s.state, "project": s.project_name, "frames": s.frames_total, "seconds": (s.elapsed * 1e3).round() / 1e3, "bytes": s.size, "error": s.error, "warnings": s.warnings})

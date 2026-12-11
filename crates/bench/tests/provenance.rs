@@ -61,7 +61,7 @@ fn copy(from: &Path, to: &Path) {
 fn a_tree_whose_target_folder_was_there_before_cargo_builds() {
     let d = scratch("pre-existing");
     // the main tree, and a work tree inside its target folder, whose own target folder has only links in it and no tag of cargo
-    let (main, wt) = (d.join("main"), d.join("main/target/wt/a"));
+    let (main, wt) = (d.join("main"), d.join("main/target/trees/a"));
     tree(&main, "main");
     assert!(cargo(&main, None, false).ok);
     assert!(main.join("target/CACHEDIR.TAG").exists(), "cargo tags the main tree's target folder");

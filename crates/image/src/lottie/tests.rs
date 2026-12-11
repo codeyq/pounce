@@ -288,7 +288,7 @@ fn colours_of_old_files() {
     }
 }
 
-// ------------------------------------------------------------------ stops of gradients (b-mend21)
+// ------------------------------------------------------------------ stops of gradients
 /// A gradient fill of a rectangle of 200 by 10 along x, its stops as a file has them (`p` colour stops, then opacity stops); `h`: the highlight of a radial one.
 fn ramped(stops: &[f64], p: usize, radial: bool, h: f64) -> (Paint, Mat) {
     let g = format!(r#"{{"ty":"rc","p":{{"k":[100,50]}},"s":{{"k":[400,200]}},"r":{{"k":0}}}},{{"ty":"gf","o":{{"k":100}},"t":{},"s":{{"k":[0,5]}},"e":{{"k":[200,5]}},"h":{{"k":{h}}},"a":{{"k":30}},"g":{{"p":{p},"k":{{"k":{stops:?}}}}}}}"#, 1 + radial as u8);

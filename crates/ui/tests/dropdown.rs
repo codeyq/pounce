@@ -617,7 +617,7 @@ fn other_menus_rest_too() {
     drop(f);
     assert!(got.is_empty(), "{got:?}");
 }
-/// Judge 41, eye 7, #1: with a submenu open, Escape did nothing three times over, and ← neither: the submenu closed and opened again at once under the pointer that
+/// With a submenu open, Escape did nothing three times over, and ← neither: the submenu closed and opened again at once under the pointer that
 /// rested on its row. Escape closes the submenu, a second Escape the menu; ← closes the submenu; a pointer that moves on its row opens it again.
 #[test]
 fn escape_and_left_close_the_submenu_first() {

@@ -1,4 +1,4 @@
-//! `rich`: a project that uses every part of the model (tests/validate.rs, and the guard of what 0.4.x keeps of it, crates/v041/model/tests/fields_041.rs).
+//! `rich`: a project that uses every part of the model (tests/validate.rs, and the guard of what 0.4 keeps of it).
 #![allow(unused_imports, dead_code)]
 use crate::common::*;
 use pn_base::*;

@@ -3,6 +3,7 @@
 use super::*;
 use pn_engine::{cinema, farm, looks};
 use pn_model::edit as ed;
+use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 
 pub(super) fn tools() -> Vec<ToolDef> {
@@ -114,7 +115,9 @@ fn chapter_faults(list: &[(Time, String)], length: Time) -> Vec<String> {
 /// of the movie's own shape.
 const COVER: (u32, u32) = (1280, 720);
 const COVER_BYTES: usize = 2 << 20;
-/// A cover of the movie, where the job named none: the picture that stands for its first chapter, else one a third into it; as JPEG beside the movie. One that lies
+/// Pictures of a movie that are looked at for its cover.
+const LOOKS: i32 = 8;
+/// A cover of the movie, where the job named none: the picture that stands for its first chapter, else the best of a few (`pn_story::cover`); as JPEG beside the movie. One that lies
 /// there already and was made after the movie is the cover in hand (the person may have made it another one); one of an earlier movie of that name is left as it
 /// is, and the cover of this one is made beside it.
 fn cover_of(app: &App, a: &Args, movie: &Path, at: Option<Time>) -> Result<PathBuf> {
@@ -128,10 +131,23 @@ fn cover_of(app: &App, a: &Args, movie: &Path, at: Option<Time>) -> Result<PathB
     }
     let info = pn_media::probe(movie)?;
     ensure!(info.has_video(), "{} has no pictures for a cover", movie.display());
-    let t = at.filter(|t| *t < info.duration).unwrap_or(Time(info.duration.0 / 3));
     let (w, h) = (info.video.first().map_or(16, |v| v.width), info.video.first().map_or(9, |v| v.height));
     let (mw, mh) = if h > w { (COVER.1, COVER.0) } else { COVER };
-    let (w, h, px) = pn_media::thumbnail(movie, 0, t, mw, mh, true)?;
+    let (w, h, px) = match at.filter(|t| *t < info.duration) {
+        Some(t) => pn_media::thumbnail(movie, 0, t, mw, mh, true)?,
+        None => {
+            // (somebody waits for it: pictures that are quick to have, small, side by side)
+            let of = |i: i32| info.duration.mul_f64((i as f64 + 0.5) / LOOKS as f64);
+            let score = |i: i32| {
+                let (w, h, bgra) = pn_media::thumbnail(movie, 0, of(i), 640, 640, false).ok()?;
+                pn_story::cover::see(&pn_vision::frames::Picture { w, h, bgra }).ok().map(|s| (s.score, i))
+            };
+            let seen: Vec<(f32, i32)> = (0..LOOKS).into_par_iter().filter_map(score).collect();
+            // (of equal ones the first; of none that could be looked at one a third into it)
+            let best = seen.into_iter().reduce(|a, b| if b.0 > a.0 { b } else { a }).map_or(Time(info.duration.0 / 3), |x| of(x.1));
+            pn_media::thumbnail(movie, 0, best, mw, mh, false)?
+        }
+    };
     let img = pn_media::Image { w, h, px: px.chunks_exact(4).map(|b| [b[2] as f32 / 255.0, b[1] as f32 / 255.0, b[0] as f32 / 255.0, 1.0]).collect(), color_space: "srgb".into() };
     let mut q = 0.92;
     let bytes = loop {

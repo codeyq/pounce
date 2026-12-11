@@ -1187,8 +1187,8 @@ fn clouds_over_a_lake_stay_white() {
     println!("{was:.3} {now:.3}");
     assert!((now - was).abs() < 0.03, "{was} {now}");
 }
-/// Judge 41, eye 7, #3, on the photos it was seen on: where nothing is surely grey Auto leaves them as they were shot, also the blue evening over the woods (7823): what
-/// told its blue light from blue things took lakes and clear skies for a blue light too (judge 45b).
+/// On the photos it was seen on: where nothing is surely grey Auto leaves them as they were shot, also the blue evening over the woods (7823): what
+/// told its blue light from blue things took lakes and clear skies for a blue light too.
 #[test]
 #[ignore = "needs media/photos"]
 fn the_light_of_ten_photos() {

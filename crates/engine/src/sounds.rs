@@ -1,6 +1,7 @@
 //! Sound library of the person at this Mac: folders of sound effects and music, their metadata, search. The files stay where they are; what
 //! is known about them is one file in the support folder.
 use parking_lot::Mutex;
+use pn_audio::sfx;
 use pn_base::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,6 +41,12 @@ fn unknown(m: &u64) -> bool {
 pub struct Library {
     pub roots: Vec<String>,
     pub sounds: Vec<SoundFile>,
+    /// The sounds that come with Pounce were put into it, as of this edition of them (`OWN`).
+    #[serde(skip_serializing_if = "never")]
+    pub own: u32,
+}
+fn never(n: &u32) -> bool {
+    *n == 0
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Report {
@@ -80,6 +87,72 @@ fn edit<T>(f: impl FnOnce(&mut Library) -> Result<T>) -> Result<T> {
     write_atomic(&file(), &serde_json::to_vec(&l)?)?;
     *cell().lock() = Some(Arc::new(l));
     Ok(r)
+}
+// ------------------------------------------------------------------ sounds that come with Pounce
+/// Raised when there are more of them.
+const OWN: u32 = 1;
+/// Where the sounds that come with Pounce lie, once they are made (`pn_audio::sfx`).
+pub fn own_dir() -> PathBuf {
+    support_dir().join("Sound").join("Pounce")
+}
+pub fn own_file(s: &sfx::Sound) -> PathBuf {
+    own_dir().join(format!("{} {}", s.folder.0, s.folder.1)).join(format!("{} {}.wav", s.en, s.zh))
+}
+/// The sound that a file of that folder is.
+pub fn own_of(f: &Path) -> Option<&'static sfx::Sound> {
+    sfx::SOUNDS.iter().find(|s| own_file(s) == f)
+}
+/// One of them by what it is called.
+pub fn own_named(name: &str) -> Option<&'static sfx::Sound> {
+    let n = name.trim().to_lowercase().replace([' ', '-'], "_");
+    sfx::SOUNDS.iter().find(|s| s.id == n || s.en.to_lowercase().replace(' ', "_") == n || s.zh == name.trim())
+}
+/// Its file, which is made if it is not there.
+pub fn own_ready(s: &sfx::Sound) -> Result<PathBuf> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock();
+    let f = own_file(s);
+    if f.is_file() {
+        return Ok(f);
+    }
+    pn_base::ground::folder(f.parent().context("no folder")?)?;
+    let x = sfx::make(s.id).unwrap_or_default();
+    pn_audio::offline::write_wav(&f, sfx::RATE, 2, 24, x.as_flattened())?;
+    Ok(f)
+}
+/// The same for a rehearsal, after which the library is as it was: one that is not there is made among what goes by itself.
+pub fn own_for_now(s: &sfx::Sound) -> Result<PathBuf> {
+    let f = own_file(s);
+    if f.is_file() {
+        return Ok(f);
+    }
+    let d = std::env::temp_dir().join(format!("pounce-sounds-{}", std::process::id()));
+    pn_base::ground::folder(&d)?;
+    let t = d.join(format!("{} {}.wav", s.en, s.zh));
+    if !t.is_file() {
+        pn_audio::offline::write_wav(&t, sfx::RATE, 2, 24, sfx::make(s.id).unwrap_or_default().as_flattened())?;
+    }
+    Ok(t)
+}
+/// They are in the library from the start. Whoever takes their folder out of it does not get it again.
+pub fn with_own() -> Result<()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock();
+    if library().own >= OWN {
+        return Ok(());
+    }
+    for s in sfx::SOUNDS {
+        own_ready(s)?;
+    }
+    index(&[own_dir().to_string_lossy().into_owned()], &|_| {}, &|| false)?;
+    edit(|l| {
+        l.own = OWN;
+        Ok(())
+    })
+}
+/// They were put into it already.
+pub fn has_own() -> bool {
+    library().own >= OWN
 }
 pub fn is_sound(p: &Path) -> bool {
     p.extension().is_some_and(|e| ["wav", "wave", "bwf", "aif", "aiff", "aifc", "caf", "flac", "mp3", "m4a", "aac", "ogg", "oga", "opus", "ac3", "eac3", "ec3", "au", "m4b"].contains(&e.to_string_lossy().to_ascii_lowercase().as_str()))

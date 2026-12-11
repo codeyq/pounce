@@ -431,6 +431,8 @@ ACES AP0	ACES AP0
 ACES AP1	ACES AP1
 ACES output	ACES 출력
 ACES tone	ACES 톤
+Add sounds	효과음 추가
+Add sounds to transitions and titles	전환과 타이틀에 효과음 추가
 AIFF files end at 4 GB: choose WAV	AIFF 파일은 최대 4 GB입니다. WAV를 선택하세요
 AIFF files hold PCM: choose 16, 24 or 32 bit PCM	AIFF 파일에는 PCM만 담을 수 있습니다. 16, 24 또는 32비트 PCM을 선택하세요
 ARRI ColorGammaSxS={0}	ARRI ColorGammaSxS={0}
@@ -1385,6 +1387,7 @@ Click a parameter first	먼저 파라미터를 클릭하세요
 Click a parameter, then learn a control	파라미터를 클릭한 다음 컨트롤을 학습하세요
 Click its four corners in this frame: top left, top right, bottom right, bottom left; Esc gives up	이 프레임에서 네 모서리를 클릭하세요: 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래. Esc로 취소합니다
 Click the person or thing · Esc cancels	사람이나 사물을 클릭 · Esc로 취소
+Click to choose · ⌥-drag to copy the value · double-click to reset	클릭하여 선택 · ⌥-드래그하여 값 복사 · 이중 클릭하여 재설정
 Click to choose · ⌥-drag to copy the value · double-click to type	클릭하여 선택 · ⌥-드래그하여 값 복사 · 이중 클릭하여 입력
 Click what is black · ⇧ only takes its colour out · Esc cancels	검은색이어야 할 곳을 클릭 · ⇧는 색만 제거 · Esc로 취소
 Click what is grey · Esc cancels	회색이어야 할 곳을 클릭 · Esc로 취소
@@ -1630,9 +1633,11 @@ Counts	계수 방식
 Course	진행
 Cover	덮기
 Cover faces, plates and screens	얼굴, 번호판, 화면 가리기
+Cover made. Change the words, then choose Save frame	커버를 만들었습니다. 문구를 바꾼 다음 프레임 저장을 선택하세요
 Cover picture	표지 이미지
 Cover {n}	{n}개 가리기
 Covered · look at every picture before you deliver	가림 처리됨 · 납품 전에 모든 화면을 확인하세요
+Covers	커버
 Crackle	크래클
 Crawl left	왼쪽 크롤
 Cream Skin	크림 피부
@@ -2121,6 +2126,17 @@ Expected {0} at character {1}	{1}번째 문자에 {0}이(가) 와야 합니다
 Expected {0} at character {1}, not {2}	{1}번째 문자에 {2}이(가) 아니라 {0}이(가) 와야 합니다
 Expects {space}	{space} 입력
 Exponential	지수
+Finish talking head	말하는 영상 완성
+Finished. One undo takes all of it back	완성했습니다. 한 번 실행 취소하면 모두 되돌아갑니다
+Make cover	커버 만들기
+Make cover of this frame	이 프레임으로 커버 만들기
+Make upright cover	세로 커버 만들기
+Mark covers	커버 표시
+Mark good covers	커버로 좋은 장면 표시
+No sound that comes with Pounce is called {0}	{0}(이)라는 기본 효과음이 없습니다
+No transition or title that moves lacks a sound	효과음이 필요한 움직이는 전환이나 타이틀이 없습니다
+Nothing came closer: the shots of one recording come closer in turn	확대할 컷이 없습니다. 같은 녹화의 컷이 이어질 때 번갈아 확대합니다
+Punch in	한 컷씩 번갈아 확대
 Save to a file	파일로 저장
 Save as file…	파일로 저장…
 Save camera…	카메라 저장…
@@ -3255,6 +3271,7 @@ Its white ({0}) does not lie above its black ({1})	화이트 레벨({0})이 블�
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	{1}:{2} 픽셀의 {0}열이 폭과 맞지 않았습니다: 지금은 {3}열입니다
 JPEG 2000 (J2C)	JPEG 2000(J2C)
 JPEG 2000 depth	JPEG 2000 비트 심도
+Sounds go on transitions or titles, not on {0}	효과음은 전환이나 타이틀에 넣습니다({0}에는 넣을 수 없음)
 Stop if something is missing	누락된 항목이 있으면 중지
 JPEG 2000 is written in 8, 10, 12 or 16 bits, not {0}	JPEG 2000은 8, 10, 12, 16비트로 기록되며 {0}비트는 지원되지 않습니다
 JPEG Damage	JPEG 손상
@@ -4047,6 +4064,7 @@ Pounce's own stands in for it	Pounce의 것이 대신합니다
 {0} here, {1} there	여기 {0}, 상대 {1}
 {0} of a correction has to be three numbers	보정의 {0}은(는) 숫자 세 개여야 합니다
 {0} s ({1} frames)	{0}초({1}프레임)
+{film} cover	{film} 커버
 {name} is in the library	{name}을(를) 라이브러리에 추가함
 Install a network…	네트워크 설치…
 Use {name} in this project	이 프로젝트에서 {name} 사용
@@ -10673,6 +10691,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {name}: “{text}” was not taken. {why}	{name}: “{text}” 값이 적용되지 않았습니다. {why}
 {n} % certain	신뢰도 {n} %
 {n} / {of} fps	{n} / {of} fps
+{n} good covers are marked	커버로 좋은 장면 {n}곳을 표시했습니다
 {n} LUTs relinked	LUT {n}개 다시 링크됨
 {n} after the end	끝 이후 {n}개
 {n} beeps	비프 {n}회
@@ -10787,8 +10806,10 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} scenes	장면 {n}개
 {n} selected	{n}개 선택됨
 {n} shorter than 10 s	{n}개가 10 s보다 짧음
+{n} shots came closer	{n}개 컷을 확대했습니다
 {n} shots, {s} s	샷 {n}개, {s} s
 {n} smart bins	스마트 빈 {n}개
+{n} sounds added	효과음 {n}개 추가됨
 {n} speakers	화자 {n}명
 {n} speed points	속도 포인트 {n}개
 {n} steps	{n}단계

@@ -1,4 +1,4 @@
-//! The demo kit: a small travel film shot on the owner's cameras, one clip per format that matters, with slightly mismatched exposure and white
+//! The demo kit: a small travel film shot on several cameras, one clip per format that matters, with slightly mismatched exposure and white
 //! balance, plus music, narration and effects. Generation is resumable: finished items are skipped while their recipe is unchanged.
 use crate::clip::*;
 use crate::engine::*;

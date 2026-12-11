@@ -1,5 +1,5 @@
 //! Twins (`pn_model::twin`,  with the builds that were published (`POUNCE_REL041`, `POUNCE_REL050`): whatever they do to the versions of a
-//! grade and to the strokes of a mask, here the HDR light of each version and the pressure of each stroke is as 0.5.0 left it, and where 0.4.1, which knows
+//! grade and to the strokes of a mask, here the HDR light of each version and the pressure of each stroke is as 0.5.0 left it, and where 0.4, which knows
 //! neither, changed the lists, as it was.
 mod cutting;
 mod photos;
@@ -137,7 +137,7 @@ fn lights_are_as_the_release_050_left_them() {
     // (what 0.5.0 leaves exactly as 0.4.x would cannot be told from that: few)
     assert!(without.len() * 20 <= films.len(), "{} of {} films without their note:\n{}", without.len(), films.len(), without.join("\n"));
 }
-/// What 0.4.1 does to versions, whose lights it does not know: each version that was there has its own.
+/// What 0.4 does to versions, whose lights it does not know: each version that was there has its own.
 #[test]
 fn versions_keep_their_light_whatever_the_release_041_does_to_their_list() {
     let Some(rel) = release("POUNCE_REL041") else { return };

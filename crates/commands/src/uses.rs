@@ -149,6 +149,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ("variant", &[
         ("create", "shape size secs language name reframe"), ("list", ""), ("update", ""), ("detach", ""), ("render", "folder preset settings master start"),
     ]),
+    ("cover", &[("find", "count from to mark name"), ("make", "at text small shape style place name open")]),
     ("transcribe", &[("create", "ids clips language stream hints again instead"), ("speakers", "ids clips count stream")]),
     ("transcript", &[
         ("languages", ""), ("get", "ids id from to words detail stream speaker name"), ("set", "id words text stream"), ("import", "id path items language stream corrected"), ("export", "path id ids stream from to words speaker name detail overwrite"), ("remove", "ids id stream"),
@@ -169,8 +170,8 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ("model", &[("list", ""), ("check", "id"), ("install", "path overwrite"), ("use", "id"), ("remove", "id"), ("write", "id path overwrite"), ("providers", "id"), ("provider_add", "path"), ("provider_allow", "id hash per_day"), ("provider_key", "id key"), ("provider_remove", "id"), ("generate", "kind prompt provider dur size seed cost clip edge at track")]),
     ("openfx", &[("list", "text"), ("look", "id bundle again"), ("folders", "folders"), ("allow", "id"), ("block", "id why"), ("state", "fx"), ("overlay", "fx pixel"), ("pen", "fx phase xy pixel"), ("press", "fx param")]),
     ("sound_library", &[
-        ("state", ""), ("index", "paths"), ("search", "text shorter longer channels favourite folder limit"), ("tag", "path paths add remove favourite"), ("forget", "path"), ("audition", "path from"),
-        ("stop", ""), ("add", "path at track sync mode volume from"),
+        ("state", ""), ("index", "paths"), ("search", "text shorter longer channels favourite folder limit"), ("tag", "path paths add remove favourite"), ("forget", "path"), ("audition", "path sound from"),
+        ("stop", ""), ("add", "path sound at track sync mode volume from"), ("accent", "on volume"),
     ]),
     ("color_manage", &[
         ("get", ""), ("set", "values"), ("spaces", ""), ("register", "def"), ("unregister", "space"), ("adopt", "space"), ("keep", "space"), ("input", "ids clips space range exposure lut alike"), ("input_lut", "ids clips lut lut_input lut_output lut_mix mode look look_mix"),
@@ -249,7 +250,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ("match_frame", &[("source", "at clip track show"), ("timeline", "media source_at show limit"), ("elsewhere", "at clip track show limit"), ("uses", "media clip limit")]),
     ("media_table", &[("columns", ""), ("rows", "columns text bin ids sort limit offset"), ("set", "cells"), ("export", "path columns text bin ids sort overwrite"), ("import", "path match columns"), ("fields", ""), ("define", "name kind choices"), ("undefine", "name")]),
     ("nudge", &[("clips", "clips by steps step linked"), ("cuts", "cuts by steps step how linked ripple_tracks"), ("sound", "clips by steps step how"), ("frames", "clips")]),
-    ("pan_zoom", &[("set", "clips start end preset amount ease lock"), ("swap", "clips"), ("clear", "clips"), ("get", "clips")]),
+    ("pan_zoom", &[("set", "clips start end preset amount ease lock"), ("swap", "clips"), ("clear", "clips"), ("get", "clips"), ("punch", "clips amount split longest")]),
     ("playback", &[
         ("range", "from to loop speed"), ("around", "at pre post loop speed"), ("again", ""), ("loop", "on"), ("bypass", "grades effects compositions"), ("scrub", "on"), ("stop", "back"), ("state", ""), ("get", ""), ("set", "decode"), ("check", "seconds"), ("checked", ""), ("draw_again", ""),
     ]),
@@ -550,6 +551,7 @@ pub(crate) fn check(t: &ToolDef, a: &Args) -> Result<()> {
         ("audio_record", "takes") if has("track") && has("clip") => "takes track or clip, not both",
         ("sound_library", "tag") if !has("add") && !has("remove") && !has("favourite") => "needs add, remove or favourite: there is nothing to do",
         ("sound_library", "tag") if has("path") && has("paths") => "takes path or paths, not both",
+        ("sound_library", "add" | "audition") if has("path") && has("sound") => "takes path or sound, not both",
         ("sound_library", "add") if has("at") && a.str("mode") == Some("append") => "takes no at with mode=append: it puts the sound behind the last clip of the track",
         ("sound_library", "add") if a.str("mode") == Some("append") && matches!(a.str("sync"), Some("peak" | "mark")) => "takes sync with a time it is laid on: mode=append has none",
         ("sound_library", "add") if has("from") && a.str("sync") != Some("mark") => "takes from with sync=mark only: it is the place of the sound that lies on at",
@@ -1075,6 +1077,8 @@ mod tests {
             "comp variants ", "comp export_3d ",
             // b_masters.rs (a package with keys, a certificate of a device and one's own, comments that others see, Macs that share a folder: what writes outside of the project is told, not rehearsed)
             "deliver kdm ", "deliver node_add ", "deliver dispatch ", "deliver recall ", "deliver retry ", "review sync ",
+            // cover.rs (a film with pictures)
+            "cover make name", "cover make open", "cover find mark", "cover find name",
             // b_midi.rs (keys of the sampler, which play sounds that have a key)
             "audio_record pad group", "audio_record hit note", "audio_record hit velocity",
         ];

@@ -93,6 +93,7 @@ fn a_tool(name: &str) -> Option<(&'static str, &'static str)> {
         "set_speed" | "retime" => ("speed", "set"),
         "save" => ("project", "save"),
         "stabilise" | "stabilization" => ("stabilize", ""),
+        "thumbnail" | "thumbnails" | "covers" | "poster" | "make_cover" | "make_thumbnail" => ("cover", ""),
         _ => return None,
     })
 }
@@ -117,6 +118,7 @@ fn an_operation(t: &mut String, m: &mut M) {
             "crop" if has(m, &["ratio", "aspect"]) => "aspect",
             "stabilize" if clip => "analyze",
             "variant" if has(m, &["shape", "aspect", "ratio", "size"]) => "create",
+            "cover" if has(m, &["text", "title", "headline", "at", "time", "shape", "aspect", "ratio", "style"]) => "make",
             "frame_get" if m.get("at").or_else(|| m.get("time")).is_some_and(Value::is_array) => "grid",
             "frame_get" if clip || has(m, &["at", "time"]) => "frame",
             "keyframe" if has(m, &["value", "v", "vec"]) => "add",
@@ -145,6 +147,8 @@ fn an_operation(t: &mut String, m: &mut M) {
     let other = match (d.name, op.as_str()) {
         ("title" | "subtitle" | "marker" | "track" | "fx" | "transition" | "keyframe", "create" | "new" | "insert" | "put") => "add",
         ("timeline" | "variant", "add" | "new" | "make") => "create",
+        ("cover", "create" | "add" | "new" | "generate" | "render") => "make",
+        ("cover", "suggest" | "candidates" | "best" | "list" | "pick" | "search") => "find",
         ("edit", "remove") => "delete",
         ("edit", "razor" | "blade") => "split",
         ("edit", "mute") => "disable",
@@ -640,7 +644,7 @@ fn shape(app: &App, t: &mut String, m: &mut M) {
                 m.insert("percent".into(), json!(x));
             }
         }
-        ("variant", _) => {
+        ("variant" | "cover", _) => {
             for k in ["shape", "aspect", "ratio", "format", "orientation"] {
                 let s = match m.get(k).and_then(Value::as_str).map(str::to_lowercase).as_deref() {
                     Some("vertical" | "portrait" | "tall") => "9:16",
@@ -677,7 +681,7 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("title", "caption", "text"), ("title", "template", "preset"), ("title", "type", "preset"), ("keyframe", "property", "param"), ("keyframe", "parameter", "param"), ("pan_zoom", "type", "preset"), ("pan_zoom", "style", "preset"), ("fx", "settings", "values"), ("param_set", "id", "target"),
     ("param_get", "id", "target"), ("fx", "fx", "type"), ("fx", "category", "text"), ("marker", "comment", "note"), ("marker", "description", "note"), ("timeline", "fps", "rate"), ("timeline", "frame_rate", "rate"), ("media_get", "query", "text"), ("media_get", "search", "text"),
     ("select", "query", "clips"), ("select", "selector", "clips"), ("frame_get", "times", "at"), ("grade", "to", "reference"), ("grade", "reference_clip", "reference"), ("grade", "source", "reference"), ("audio_process", "target_lufs", "level"), ("audio_process", "target_level", "level"),
-    ("variant", "format", "shape"), ("variant", "orientation", "shape"), ("render", "format", "preset"), ("fade", "fade_in", "in"), ("fade", "fade_out", "out"), ("transition", "duration", "dur"), ("transition", "style", "type"), ("fx", "style", "type"),
+    ("place", "dur", "duration"), ("place", "length", "duration"), ("variant", "format", "shape"), ("variant", "orientation", "shape"), ("cover", "format", "shape"), ("cover", "orientation", "shape"), ("cover", "aspect", "shape"), ("cover", "ratio", "shape"), ("cover", "shapes", "shape"), ("cover", "title", "text"), ("cover", "headline", "text"), ("cover", "subtitle", "small"), ("cover", "tagline", "small"), ("cover", "time", "at"), ("cover", "position", "place"), ("cover", "preset", "style"), ("render", "format", "preset"), ("fade", "fade_in", "in"), ("fade", "fade_out", "out"), ("transition", "duration", "dur"), ("transition", "style", "type"), ("fx", "style", "type"),
 ];
 /// Seconds, where a time says them plainly.
 fn seconds(v: &Value) -> Option<f64> {
@@ -1066,6 +1070,7 @@ mod tests {
             ("track", json!({"op": "mute", "track": "A2"}), "track", json!({"op": "set", "track": "A2", "values": {"muted": true}})),
             ("timeline", json!({"op": "list"}), "project_get", json!({"fields": ["timelines"]})),
             ("variant", json!({"aspect": "1:1"}), "variant", json!({"aspect": "1:1", "op": "create"})),
+            ("thumbnail", json!({"title": "Hills", "ratio": "vertical"}), "cover", json!({"op": "make", "text": "Hills", "shape": "9:16"})),
             ("render", json!({"op": "add", "path": "/x.mp4", "codec": "h264"}), "render", json!({"op": "add", "path": "/x.mp4", "settings": {"codec": "h264"}})),
         ] {
             let got = read(&a, tool, &said);

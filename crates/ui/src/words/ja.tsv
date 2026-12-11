@@ -431,6 +431,8 @@ ACES AP0	ACES AP0
 ACES AP1	ACES AP1
 ACES output	ACES 出力
 ACES tone	ACES トーン
+Add sounds	効果音を追加
+Add sounds to transitions and titles	トランジションとタイトルに効果音を追加
 AIFF files end at 4 GB: choose WAV	AIFFファイルは4 GBまでです。WAVを選んでください
 AIFF files hold PCM: choose 16, 24 or 32 bit PCM	AIFFファイルはPCMを格納します。16、24、または32ビットPCMを選んでください
 ARRI ColorGammaSxS={0}	ARRI ColorGammaSxS={0}
@@ -1385,6 +1387,7 @@ Click a parameter first	先にパラメーターをクリックしてくださ�
 Click a parameter, then learn a control	パラメーターをクリックしてから、コントロールを学習します
 Click its four corners in this frame: top left, top right, bottom right, bottom left; Esc gives up	このフレームで4隅を順にクリック：左上、右上、右下、左下。Escで中止
 Click the person or thing · Esc cancels	人や物をクリック · Escでキャンセル
+Click to choose · ⌥-drag to copy the value · double-click to reset	クリックで選択 · ⌥ドラッグで値をコピー · ダブルクリックでリセット
 Click to choose · ⌥-drag to copy the value · double-click to type	クリックで選択 · ⌥ドラッグで値をコピー · ダブルクリックで入力
 Click what is black · ⇧ only takes its colour out · Esc cancels	黒い部分をクリック · ⇧で色かぶりのみ除去 · Escでキャンセル
 Click what is grey · Esc cancels	グレーの部分をクリック · Escでキャンセル
@@ -1630,9 +1633,11 @@ Counts	カウント方式
 Course	進行
 Cover	カバー
 Cover faces, plates and screens	顔、ナンバープレート、画面を隠す
+Cover made. Change the words, then choose Save frame	カバーを作成しました。文字を変えて「フレームを保存」を選びます
 Cover picture	カバー画像
 Cover {n}	{n} 件を隠す
 Covered · look at every picture before you deliver	隠しました · 納品前にすべての映像を確認してください
+Covers	カバー
 Crackle	クラックル
 Crawl left	左へクロール
 Cream Skin	クリーム・スキン
@@ -2121,6 +2126,17 @@ Expected {0} at character {1}	{1} 文字目には {0} が必要です
 Expected {0} at character {1}, not {2}	{1} 文字目には {2} ではなく {0} が必要です
 Expects {space}	入力は{space}
 Exponential	指数
+Finish talking head	トーク動画を仕上げる
+Finished. One undo takes all of it back	仕上がりました。1回の取り消しですべて元に戻ります
+Make cover	カバーを作成
+Make cover of this frame	このフレームでカバーを作成
+Make upright cover	縦長カバーを作成
+Mark covers	カバーをマーク
+Mark good covers	カバーに良い場面をマーク
+No sound that comes with Pounce is called {0}	{0}という付属の効果音はありません
+No transition or title that moves lacks a sound	効果音が必要な動きのあるトランジションやタイトルはありません
+Nothing came closer: the shots of one recording come closer in turn	寄りにできるカットがありません。同じ素材のカットが続くときに1つおきに寄ります
+Punch in	1カットおきに寄る
 Save to a file	ファイルに保存
 Save as file…	ファイルとして保存…
 Save camera…	カメラを保存…
@@ -3255,6 +3271,7 @@ Its white ({0}) does not lie above its black ({1})	ホワイトレベル（{0}�
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	{1}:{2}ピクセルの{0}列が幅に合いませんでした：{3}列になりました
 JPEG 2000 (J2C)	JPEG 2000（J2C）
 JPEG 2000 depth	JPEG 2000のビット深度
+Sounds go on transitions or titles, not on {0}	効果音はトランジションかタイトルに付けます（{0}には付けられません）
 Stop if something is missing	不足があれば停止
 JPEG 2000 is written in 8, 10, 12 or 16 bits, not {0}	JPEG 2000は8、10、12、16ビットで書き込まれます（{0}ビットは不可）
 JPEG Damage	JPEG破損
@@ -4047,6 +4064,7 @@ Pounce's own stands in for it	代わりに Pounce 付属のものを使用
 {0} here, {1} there	こちらは{0}、相手は{1}
 {0} of a correction has to be three numbers	補正の{0}は3つの数値でなければなりません
 {0} s ({1} frames)	{0}秒（{1}フレーム）
+{film} cover	{film} カバー
 {name} is in the library	{name} をライブラリに追加しました
 Install a network…	ネットワークをインストール…
 Use {name} in this project	このプロジェクトで {name} を使用
@@ -10673,6 +10691,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {name}: “{text}” was not taken. {why}	{name}：「{text}」は受け付けられませんでした。{why}
 {n} % certain	確度 {n} %
 {n} / {of} fps	{n} / {of} fps
+{n} good covers are marked	カバーに良い場面を{n}か所マークしました
 {n} LUTs relinked	{n} 個の LUT を再リンクしました
 {n} after the end	終了点より後に{n}個
 {n} beeps	{n}回のビープ
@@ -10787,8 +10806,10 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} scenes	{n} シーン
 {n} selected	{n}個を選択中
 {n} shorter than 10 s	{n}個が10 s未満
+{n} shots came closer	{n}カットを寄りにしました
 {n} shots, {s} s	{n} ショット、{s} 秒
 {n} smart bins	スマートビン{n}個
+{n} sounds added	効果音を{n}個追加しました
 {n} speakers	話者{n}人
 {n} speed points	速度ポイント{n}個
 {n} steps	{n} ステップ

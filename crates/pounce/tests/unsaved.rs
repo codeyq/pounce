@@ -10,7 +10,7 @@ fn work(o: &Value) -> Vec<Value> {
     o["unsaved_work"].as_array().cloned().unwrap_or_default()
 }
 
-/// As the reviewer found it, in every way in which a session can end.
+/// As it was found, in every way in which a session can end.
 #[test]
 fn the_next_session_is_told_and_writes_over_nothing() {
     let mut bad = vec![];

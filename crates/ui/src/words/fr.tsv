@@ -431,6 +431,8 @@ ACES AP0	ACES AP0
 ACES AP1	ACES AP1
 ACES output	Sortie ACES
 ACES tone	Tonalité ACES
+Add sounds	Ajouter des sons
+Add sounds to transitions and titles	Ajouter des sons aux transitions et titres
 AIFF files end at 4 GB: choose WAV	Les fichiers AIFF s’arrêtent à 4 GB : choisissez WAV
 AIFF files hold PCM: choose 16, 24 or 32 bit PCM	Les fichiers AIFF contiennent du PCM : choisissez du PCM 16, 24 ou 32 bits
 ARRI ColorGammaSxS={0}	ARRI ColorGammaSxS={0}
@@ -1385,6 +1387,7 @@ Click a parameter first	Cliquez d’abord sur un paramètre
 Click a parameter, then learn a control	Cliquez sur un paramètre, puis apprenez un contrôle
 Click its four corners in this frame: top left, top right, bottom right, bottom left; Esc gives up	Cliquez sur ses quatre coins dans cette image : haut gauche, haut droit, bas droit, bas gauche ; Esc abandonne
 Click the person or thing · Esc cancels	Cliquez sur la personne ou l’objet · Esc annule
+Click to choose · ⌥-drag to copy the value · double-click to reset	Clic pour choisir · ⌥-glisser pour copier la valeur · double-clic pour réinitialiser
 Click to choose · ⌥-drag to copy the value · double-click to type	Clic pour choisir · ⌥-glisser pour copier la valeur · double-clic pour saisir
 Click what is black · ⇧ only takes its colour out · Esc cancels	Cliquez sur ce qui est noir · ⇧ en retire seulement la couleur · Esc annule
 Click what is grey · Esc cancels	Cliquez sur ce qui est gris · Esc annule
@@ -1630,9 +1633,11 @@ Counts	Compte
 Course	Progression
 Cover	Recouvrir
 Cover faces, plates and screens	Masquer visages, plaques et écrans
+Cover made. Change the words, then choose Save frame	Couverture créée. Modifiez le texte, puis choisissez Enregistrer l’image
 Cover picture	Image de couverture
 Cover {n}	Masquer {n}
 Covered · look at every picture before you deliver	Masqué · vérifiez chaque image avant de livrer
+Covers	Couvertures
 Crackle	Craquements
 Crawl left	Défilement vers la gauche
 Cream Skin	Peau crème
@@ -2121,6 +2126,17 @@ Expected {0} at character {1}	{0} attendu au caractère {1}
 Expected {0} at character {1}, not {2}	{0} attendu au caractère {1}, pas {2}
 Expects {space}	Attend {space}
 Exponential	Exponentielle
+Finish talking head	Finaliser la vidéo face caméra
+Finished. One undo takes all of it back	Terminé. Une seule annulation suffit pour tout rétablir
+Make cover	Créer une couverture
+Make cover of this frame	Créer une couverture avec cette image
+Make upright cover	Créer une couverture verticale
+Mark covers	Marquer les couvertures
+Mark good covers	Marquer les bonnes couvertures
+No sound that comes with Pounce is called {0}	Aucun son fourni ne s’appelle {0}
+No transition or title that moves lacks a sound	Aucune transition ni aucun titre animé ne manque de son
+Nothing came closer: the shots of one recording come closer in turn	Rien n’a été rapproché : seuls les plans d’un même enregistrement le sont, un sur deux
+Punch in	Rapprocher un plan sur deux
 Save to a file	Enregistrer dans un fichier
 Save as file…	Enregistrer comme fichier…
 Save camera…	Enregistrer la caméra…
@@ -3255,6 +3271,7 @@ Its white ({0}) does not lie above its black ({1})	Son blanc ({0}) n’est pas a
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	Ses {0} colonnes de pixels {1}:{2} ne correspondaient pas à sa largeur : elles sont {3}
 JPEG 2000 (J2C)	JPEG 2000 (J2C)
 JPEG 2000 depth	Profondeur du JPEG 2000
+Sounds go on transitions or titles, not on {0}	Les sons vont sur les transitions ou les titres, pas sur {0}
 Stop if something is missing	Arrêter s’il manque quelque chose
 JPEG 2000 is written in 8, 10, 12 or 16 bits, not {0}	Le JPEG 2000 s’écrit en 8, 10, 12 ou 16 bits, pas en {0}
 JPEG Damage	Dégâts JPEG
@@ -4047,6 +4064,7 @@ Pounce's own stands in for it	Celui de Pounce le remplace
 {0} here, {1} there	{0} ici, {1} là-bas
 {0} of a correction has to be three numbers	{0} d’une correction doit être trois nombres
 {0} s ({1} frames)	{0} s ({1} images)
+{film} cover	{film} couverture
 {name} is in the library	{name} est dans la bibliothèque
 Install a network…	Installer un réseau…
 Use {name} in this project	Utiliser {name} dans ce projet
@@ -10673,6 +10691,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {name}: “{text}” was not taken. {why}	{name} : « {text} » n’a pas été accepté. {why}
 {n} % certain	fiable à {n} %
 {n} / {of} fps	{n} / {of} fps
+{n} good covers are marked	{n} bonnes couvertures marquées
 {n} LUTs relinked	{n} LUT reconnectées
 {n} after the end	{n} après la fin
 {n} beeps	{n} bips
@@ -10787,8 +10806,10 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} scenes	{n} scènes
 {n} selected	{n} sélectionnés
 {n} shorter than 10 s	{n} de moins de 10 s
+{n} shots came closer	{n} plans rapprochés
 {n} shots, {s} s	{n} plans, {s} s
 {n} smart bins	{n} chutiers intelligents
+{n} sounds added	{n} sons ajoutés
 {n} speakers	{n} intervenants
 {n} speed points	{n} points de vitesse
 {n} steps	{n} étapes

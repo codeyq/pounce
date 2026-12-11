@@ -1137,7 +1137,7 @@ mod tests {
             let s = Setup { scale, count: 4, ..Default::default() };
             let t = kept(&s).unwrap();
             let v: serde_json::Value = serde_json::from_str(&t).unwrap();
-            assert!(then.contains(&v["scale"].as_str().unwrap()), "0.4.1 reads {t}");
+            assert!(then.contains(&v["scale"].as_str().unwrap()), "0.4 reads {t}");
             assert_eq!(read(&t).unwrap(), s);
             // 0.4.x chose another one, and kept what it does not know
             let mut v = v.clone();

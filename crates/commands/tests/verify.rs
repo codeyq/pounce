@@ -430,7 +430,7 @@ fn seventeen_files_of_a_timeline() {
     }
 }
 /// A still passage in a file of a low rate, whose coder makes the same picture now better and now worse: no frame of it is said to be somewhere else (the check
-/// after a delivery did, on the encoder, on f228500a). A shift that is there is told all the same, also in a film of stills, where only its cuts can tell.
+/// after a delivery did, on the encoder). A shift that is there is told all the same, also in a film of stills, where only its cuts can tell.
 #[test]
 fn what_stands_still_is_in_its_place() {
     if !there() {

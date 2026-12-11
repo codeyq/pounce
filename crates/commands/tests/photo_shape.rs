@@ -69,7 +69,7 @@ fn what_is_removed_at_the_rim_leaves_no_black() {
     let dark = i.px.iter().enumerate().filter(|(_, p)| p[1] < 0.6).map(|(k, _)| (k as u32 % i.w, k as u32 / i.w)).collect::<Vec<_>>();
     assert!(dark.is_empty(), "{} black pixels, from {:?} on", dark.len(), dark[0]);
 }
-/// A picture with tones, fine detail and coarse shapes, of whole codes (as it was made for 0.4.1); its first pixel says which one it is.
+/// A picture with tones, fine detail and coarse shapes, of whole codes (as it was made for 0.4); its first pixel says which one it is.
 fn pattern(w: u32, h: u32, n: u32) -> Image {
     let px = (0..h)
         .flat_map(|y| (0..w).map(move |x| (x, y)))
@@ -87,7 +87,7 @@ fn pattern(w: u32, h: u32, n: u32) -> Image {
         .collect();
     Image { w, h, px, color_space: "srgb".into() }
 }
-/// An album that 0.4.1 saved, of photos of both orientations in a square frame: clarity, texture, less haze and sharpening look as they looked there (how large these
+/// An album that 0.4 saved, of photos of both orientations in a square frame: clarity, texture, less haze and sharpening look as they looked there (how large these
 /// are went by the frame then; by the photo, a landscape one is two thirds as large here, and differs by 0.6 to 1.5 codes in the mean, by 6.4 at most).
 #[test]
 fn effects_of_an_album_of_0_4_are_as_they_were() {
@@ -104,7 +104,7 @@ fn effects_of_an_album_of_0_4_are_as_they_were() {
         let p = o["photos"].as_array().unwrap().iter().find(|p| p["path"].as_str().unwrap().ends_with(name)).unwrap();
         pn_media::load_image(Path::new(p["path"].as_str().unwrap())).unwrap()
     };
-    // red of 8 bits as 0.4.1 exported it, where it is most otherwise by the photo
+    // red of 8 bits as 0.4 exported it, where it is most otherwise by the photo
     let was = [
         ("l1.png", "clarity", [(226, 154, 82.0), (274, 181, 161.5), (241, 241, 116.1)]),
         ("l2.png", "texture", [(133, 193, 140.7), (193, 133, 150.9), (574, 94, 236.1)]),

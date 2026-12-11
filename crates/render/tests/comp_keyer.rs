@@ -206,7 +206,7 @@ fn soft_edges_beside_the_chroma_key() {
     let new = draw(&keyed("rec709", "key.screen", json!({"screen": srgb(screen)}), false, |_, _, _| {}), &shot, &empty);
     let (a, b) = (off(&old, 0, &t, soft), off(&new, 3, &t, soft));
     eprintln!("ramp: chroma key {a:?}, screen key {b:?}");
-    // It was: b.mean * 3.0 < a.mean && b.worst < 0.2. The chroma key has soft edges of its own since c0278dc, so it is no longer three times as
+    // It was: b.mean * 3.0 < a.mean && b.worst < 0.2. The chroma key has soft edges of its own now, so it is no longer three times as
     // far off. Measured again: chroma key mean 0.01332, p99 0.1119, worst 0.1670; screen key 0.01113, 0.0540, 0.0965.
     assert!(b.mean < 0.015 && b.worst < 0.12, "{b:?}");
     assert!(b.mean < a.mean && b.p99 * 1.5 < a.p99, "{a:?} {b:?}");

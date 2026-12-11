@@ -1643,13 +1643,5 @@ fn pictures() {
         shot(&mut r, all.join("working-en-dark.png"));
     }
 }
-#[path = "judge46a_chat.rs"]
-mod judge46a_chat;
 #[path = "ask_column.rs"]
 mod ask_column;
-#[path = "b_point_ask.rs"]
-mod b_point_ask;
-#[path = "judge51b_ask.rs"]
-mod judge51b_ask;
-#[path = "b_point2_ask.rs"]
-mod b_point2_ask;

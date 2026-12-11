@@ -1081,6 +1081,7 @@ fn what_is_seen_of_damage() {
 /// The tools that read pictures, and those that do not (a new one has to be put on one of the lists).
 const READ: &[&str] = &[
     "frame_get",
+    "cover",
     "frame_save",
     "frame_sheet",
     "scope_read",
@@ -1360,6 +1361,11 @@ fn numbers_of_no_picture() {
         // nothing is written
         refused("frame_save", json!({"op": "frame", "clip": gone, "path": o.join("f.png")}));
         assert!(!o.join("f.png").exists());
+        // a cover is of what can be seen
+        refused("cover", json!({"op": "make", "at": at(0)}));
+        let v = call(&app, "cover", json!({"op": "find"}));
+        let from = s.clip(clips[1]).unwrap().start.secs();
+        assert!(v["moments"].as_array().is_some_and(|m| !m.is_empty() && m.iter().all(|m| m["seconds"].as_f64().unwrap() >= from)), "{v}");
         for (a, b) in [(&gone, &stays), (&stays, &gone)] {
             refused("frame_compare", json!({"a": a, "b": b}));
         }
@@ -1379,7 +1385,7 @@ fn numbers_of_no_picture() {
         refused("lens", json!({"op": "analyze", "clips": [gone]}));
         refused("mask", json!({"op": "object", "clip": gone}));
         refused("motion_track", json!({"op": "point", "clip": gone, "points": [[0.5, 0.5]]}));
-        // what the next milestones read
+        // what came later reads
         refused("media_analyze", json!({"op": "palette", "at": at(0)}));
         refused("privacy", json!({"op": "check", "clips": [gone]}));
         refused("media_search", json!({"like": format!("timeline@{}", at(0))}));

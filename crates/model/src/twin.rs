@@ -14,7 +14,7 @@
 //!
 //! # Lists whose elements have no id
 //! Versions before 8 (0.4.x) keep a field that they do not know by the nearest thing with an id and the way from there, and name an element of a list
-//! by its place (`foreign::element` of 0.4.1): when they select, move or take away a version, or clear the strokes of a frame, what stood at a place goes
+//! by its place (`foreign::element` of 0.4): when they select, move or take away a version, or clear the strokes of a frame, what stood at a place goes
 //! to the element that stands there now. So the HDR light of versions and the pressure of strokes are written beside their list as well, at the thing
 //! with an id that holds it, in the order of the list, each with what 0.4.x knows the element by: the name of a version, the mark of a stroke. That is the
 //! mark of the list too: where each stood, and what it had there. 0.5.0 knows the light and the pressure, moves them with their elements, and keeps what

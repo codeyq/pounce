@@ -1,4 +1,4 @@
-//! What a job of another Mac reads (b-mend55, judge 43a's fault 7).
+//! What a job of another Mac reads.
 use super::*;
 
 /// What a configuration of colour names in a folder of its search path, and the picture that a file of things in space is drawn with in a folder below

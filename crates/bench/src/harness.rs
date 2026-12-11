@@ -31,7 +31,7 @@ impl Default for Opts {
         Opts { speed: Speed::Quick, soak: Duration::from_secs(20), sites: false, hold: None }
     }
 }
-/// Longest soak without `--long`: the owner's Mac is not a toaster.
+/// Longest soak without `--long`: a Mac is not a toaster.
 pub const MAX_SOAK: Duration = Duration::from_secs(180);
 
 /// The key tier answers "are the promises kept" in under 90 s; everything else runs on request, at version gates.

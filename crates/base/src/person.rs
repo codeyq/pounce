@@ -102,7 +102,7 @@ mod tests {
             ("/repo/target/agent-x/debug/build/pn-base/0123/out/base-0123", true),
             ("/repo/target/debug/deps/base-0123", true),
             ("/repo/target/debug/examples/demo_server", true),
-            ("/repo/target/wt/all/target/scratch/stage/target/debug/pn-e2e", true),
+            ("/repo/target/a/b/target/scratch/c/target/debug/pn-e2e", true),
             // what looks like an application and is none
             ("/repo/target/debug/Contents/MacOS/pounce", true),
             ("/repo/target/release/Pounce.app/Contents/Helpers/pounce", true),

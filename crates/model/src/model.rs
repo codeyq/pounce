@@ -973,7 +973,7 @@ pub struct Grade {
     #[serde(skip_serializing_if = "dflt")] pub layers: Vec<Id>,
     /// `hdr` of its pipeline is written here too, beside it: versions before 8 (0.4.x) write `pipeline` from what they know and leave it out where that is
     /// all as by default (as it is of a photo), and with it what they did not know there, but keep what they do not know of the grade itself (measured with
-    /// the release build of 0.4.1; `crates/v041/model/tests/fields_041.rs` holds it). (It stays in `pipeline` as well, where builds before this one read
+    /// the release build of 0.4). (It stays in `pipeline` as well, where builds before this one read
     /// it.) Only while the grade is written into a file or read (`twin`); it is always empty, and `pipeline` has it.
     #[doc(hidden)] #[serde(rename = "hdr", skip_serializing_if = "Option::is_none")] pub hdr_beside: Option<f32>,
 }

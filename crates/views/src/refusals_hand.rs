@@ -66,13 +66,13 @@ pub(crate) const REFUSED: &[Line] = &[
     ("cancelled: what {} has got until now stays there", "Cancelled", "已取消"),
     ("movie: one version at a time", "Choose one movie", "请选择一部影片"),
     ("what lies there are no comments of a review", "The comments in the folder cannot be read", "无法读取文件夹中的批注"),
-    // a file of more than one name, read for others only where the person allows it (b-mend51)
+    // a file of more than one name, read for others only where the person allows it
     ("{} has more than one name (a hard link): {}", "{0} has more than one name (a hard link): the person at the Mac that renders may allow it for this job", "{0} 有多个名称（硬链接）：渲染它的那台 Mac 前的人可以为此任务允许读取"),
     ("{} cannot be cloned on this Mac: {}", "{0} cannot be read on this Mac", "无法在这台 Mac 上读取 {0}"),
     ("{}, {} times: what lies on the way to the footage changes all the time", "What lies on the way to the footage changes all the time: the film is not put into the folder", "通往素材的文件夹一直在变动，影片不会放入共享文件夹"),
     ("a file without a folder", "A file without a folder", "没有所在文件夹的文件"),
     ("only the person at this Mac lets it read a file of more than one name for a job of others{}", "Only the person at this Mac allows files of more than one name for a job", "只有本机前的人才能为任务允许读取有多个名称的文件"),
-    // what the person allows is for the job as it is when they allow it (b-mend55)
+    // what the person allows is for the job as it is when they allow it
     ("no shared folder that this Mac renders for has a job {}{}", "This job is not in a shared folder that this Mac renders for: nothing was allowed", "这个任务不在本机为其渲染的共享文件夹中：未允许任何内容"),
     ("the job {} is not what was shown any more: nothing was allowed{}", "The job is not what was shown any more: nothing was allowed", "任务已不是所显示的内容：未允许任何内容"),
     ("{} was made again while this Mac read it: nothing was allowed", "The job was made again while this Mac read it: nothing was allowed", "这台 Mac 读取任务时它被重新建立：未允许任何内容"),

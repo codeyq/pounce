@@ -50,11 +50,11 @@ enum Is {
 use Is::*;
 /// The inventory: a file, a text of its lines, what it is.
 const PLACES: &[(&str, &str, Is)] = &[
-    // the recovery code of a project locked with the keychain: the question that shows it once (fault 11 of judge 42a)
+    // the recovery code of a project locked with the keychain: the question that shows it once
     ("views/src/verbs/document.rs", r#"o.json["recovery"]"#, Marked("secret: code.clone()")),
     ("views/src/verbs/document.rs", ".secret(&a.secret)", Marked("Question::new(a.key")),
     ("ui/src/widgets/sheet.rs", "n.value(self.body).secret(self.secret)", Marked("pub fn secret(mut self, s: &'a str)")),
-    // the recovery code that the person types to open a locked project whose key is not in this keychain (judge 43a's fault 9)
+    // the recovery code that the person types to open a locked project whose key is not in this keychain
     ("views/src/notes.rs", r#"TextField::new(Caption::keyed("recovery-code""#, Marked(".secret().at(b).show(ui, &mut l.code)")),
     ("views/src/notes.rs", "l.code", Marked(".secret().at(b).show(ui, &mut l.code)")),
     ("views/src/files.rs", r#"args["recovery"]"#, Plain("the recovery code that the person typed, given to project op=open: drawn nowhere")),

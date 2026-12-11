@@ -110,7 +110,7 @@ Pounce keeps the state before the first edit of an agent since the project was o
 
 ## Recipes
 
-A recipe is a named list of commands with parameters and checks, as a JSON file. Pounce brings some: rough cut, montage to music, film to a narration, highlights, balance and match, versions for other screens, organise footage, cover for privacy, check before delivery.
+A recipe is a named list of commands with parameters and checks, as a JSON file. Pounce brings some: rough cut, montage to music, film to a narration, talking head, short video, highlights, balance and match, versions for other screens, organise footage, cover for privacy, check before delivery.
 
 ```sh
 pounce call recipe '{"op":"list"}'

@@ -2,9 +2,9 @@ use super::*;
 use pn_model::schemas::cv;
 
 pub(super) fn tool() -> D {
-    D { name: "pan_zoom", title: "Pan and zoom", zh: "平移缩放", core: false, ro: false, destr: false, idem: true, ops: &["set", "swap", "clear", "get"],
-        desc: "Moves over a picture: the part of it that fills the frame at the first frame of the clip (start) and at the last (end), written as keyframes of position and zoom. A part: {x, y, w, h} of the frame as the fitted picture fills it, in percent (\"25%\") or px of the timeline; w alone (or h) gives the shape of the frame; or {zoom: 1.2, cx, cy} (centre, 0..1). op=set(clips, start, end, ease) or set(clips, preset, amount?) presets: zoom_in, zoom_out, pan_left, pan_right, pan_up, pan_down, push_in_left, push_in_right; amount: 1.15 = the picture is enlarged by 15 %. ease: linear, ease_in, ease_out, ease_both (default: as the move of the clip is, else ease_both). In between zoom and position follow the same curve, so every point of the picture moves on a straight line. lock=false allows parts of another shape than the frame (the picture is stretched). ; swap(clips) exchanges start and end ; clear(clips) takes the move away ; get(clips) both parts.",
-        schema: || obj(json!({"clips": clips_s(), "start": free("Part at the first frame."), "end": free("Part at the last frame."), "preset": en(PRESETS, "Ready-made move."), "amount": num("Presets: enlargement, 1.01 to 4 (default 1.15)."), "ease": en(EASES, "How it begins and ends (default: as it is)."), "lock": boolean("Parts have the shape of the frame (default true)."), "timeline": tl_s()})), run }
+    D { name: "pan_zoom", title: "Pan and zoom", zh: "平移缩放", core: false, ro: false, destr: false, idem: true, ops: &["set", "swap", "clear", "get", "punch"],
+        desc: "op=punch(clips? default the lowest track with recordings, amount=1.15, split=true, longest=8): somebody speaks, and every other shot of the same recording comes closer around their face, so that jump cuts look meant; shots longer than `longest` seconds are cut where a sentence begins first (subtitles or a transcript say where); shots that move are left alone. The other ops: Moves over a picture: the part of it that fills the frame at the first frame of the clip (start) and at the last (end), written as keyframes of position and zoom. A part: {x, y, w, h} of the frame as the fitted picture fills it, in percent (\"25%\") or px of the timeline; w alone (or h) gives the shape of the frame; or {zoom: 1.2, cx, cy} (centre, 0..1). op=set(clips, start, end, ease) or set(clips, preset, amount?) presets: zoom_in, zoom_out, pan_left, pan_right, pan_up, pan_down, push_in_left, push_in_right; amount: 1.15 = the picture is enlarged by 15 %. ease: linear, ease_in, ease_out, ease_both (default: as the move of the clip is, else ease_both). In between zoom and position follow the same curve, so every point of the picture moves on a straight line. lock=false allows parts of another shape than the frame (the picture is stretched). ; swap(clips) exchanges start and end ; clear(clips) takes the move away ; get(clips) both parts.",
+        schema: || obj(json!({"clips": clips_s(), "start": free("Part at the first frame."), "end": free("Part at the last frame."), "preset": en(PRESETS, "Ready-made move."), "amount": num("Presets: enlargement, 1.01 to 4 (default 1.15)."), "ease": en(EASES, "How it begins and ends (default: as it is)."), "lock": boolean("Parts have the shape of the frame (default true)."), "split": boolean("punch: cut long shots first (default true)."), "longest": num("punch: seconds that a shot may last."), "timeline": tl_s()})), run }
 }
 const PRESETS: &[&str] = &["zoom_in", "zoom_out", "pan_left", "pan_right", "pan_up", "pan_down", "push_in_left", "push_in_right"];
 const EASES: &[&str] = &["linear", "ease_in", "ease_out", "ease_both"];
@@ -108,7 +108,10 @@ pub fn parts(seq: &Sequence, c: &Clip) -> [[f64; 4]; 2] {
     let (a, b) = both(seq, c);
     [a, b].map(|p| [p.x, p.y, p.w, p.h])
 }
-fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
+fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
+    if a.op() == "punch" {
+        return crate::tools::punch::run(app, c, a);
+    }
     let seq = app.seq(a)?;
     let clips = a.need_clips("clips", app, &seq)?;
     let sc = schemas::clip_video();

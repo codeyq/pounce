@@ -9,6 +9,7 @@
 //! | Rough cut from what is said | [`rough::plan`] |
 //! | Key moments of long footage | [`moments::plan`] |
 //! | How good is a cut | [`judge::judge`] |
+//! | A picture that stands for a film | [`cover::see`], [`cover::choose`] |
 //! | Footage by words or by example | [`find::search`] |
 //! | Workflows as data | [`recipe::Recipe`] |
 //!
@@ -18,6 +19,7 @@
 //! * Source times are seconds of the media; frames of a plan are frames of the timeline it is for.
 #![forbid(unsafe_code)]
 
+pub mod cover;
 pub mod facts;
 pub mod find;
 pub mod horizon;

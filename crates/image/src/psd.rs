@@ -1195,7 +1195,7 @@ mod tests {
             assert!(!grey_by_profile(&d[..d.len() - 1]));
         }
         assert!(head_len(b"PNG").is_none() && !grey_by_profile(b"8BPS"));
-        // a whole document of 8 and of 16 bits: its picture by the tone curve (a gamma of 2.2), as codes of sRGB (b-mend20: "8 and 16 bits")
+        // a whole document of 8 and of 16 bits: its picture by the tone curve (a gamma of 2.2), as codes of sRGB
         let codes: Vec<u16> = (0..16).map(|i| i * 4369).collect();
         let srgb = |y: f32| if y <= 0.003_130_8 { 12.92 * y } else { 1.055 * y.powf(1.0 / 2.4) - 0.055 };
         for depth in [8u16, 16] {
@@ -1213,7 +1213,7 @@ mod tests {
             assert!(f.px.iter().zip(&codes).all(|(g, c)| (g[0] - if depth == 8 { (c >> 8) as f32 / 255.0 } else { *c as f32 / 65535.0 }).abs() < 1e-6));
         }
     }
-    /// The mask of a group is applied to the layers in it (b-mend20: "now applied"): of a red layer in a group whose mask is white on the left half and black
+    /// The mask of a group is applied to the layers in it: of a red layer in a group whose mask is white on the left half and black
     /// on the right, the left half is red and the right one transparent; without the mask all of it is red.
     #[test]
     fn the_mask_of_a_group_is_applied_to_its_layers() {

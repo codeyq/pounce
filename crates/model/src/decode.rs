@@ -598,7 +598,7 @@ mod tests {
 
 /// What `decode` holds that versions before 8 (0.4.x) do not know is written beside it, as fields of the media item: they write `decode` from what they know
 /// and leave it out where that is all as by default (and with it what they did not know there), but keep what they do not know of the item itself
-/// (measured with the release builds of 0.4.0 and 0.4.1; `crates/v041/model/tests` holds it). A fisheye says `around` "flat" in `decode`: so it is shown there.
+/// (measured with the release builds of 0.4). A fisheye says `around` "flat" in `decode`: so it is shown there.
 pub mod beside {
     use super::*;
     use crate::around::Around;

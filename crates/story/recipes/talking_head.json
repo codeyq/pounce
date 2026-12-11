@@ -1,0 +1,28 @@
+{
+  "recipe": 2, "id": "talking_head", "version": "1.0", "author": "Pounce",
+  "name": {"en": "Talking head", "zh": "口播成片"},
+  "about": {"en": "Finishes the recording of somebody who speaks, as it lies on the timeline: filler words and long pauses go, subtitles come, every other shot comes closer, transitions and titles that move are heard, the loudness is right.", "zh": "把时间线上的一段口播做成成片：去掉口头语和长停顿，加字幕，镜头隔段推近，给会动的转场和标题配音效，响度达标。"},
+  "params": [
+    {"id": "listen", "kind": "boolean", "about": "Transcribe it first (needs the permission for speech recognition; false: it is transcribed).", "default": true},
+    {"id": "voice", "kind": "data", "about": "Clips whose sound is transcribed.", "default": ["track:A1"]},
+    {"id": "fillers", "kind": "boolean", "about": "Take um, uh, 嗯 and the like out.", "default": true},
+    {"id": "longest", "kind": "number", "about": "Pauses of more seconds are shortened.", "default": 0.6, "min": 0.2, "max": 10},
+    {"id": "subtitles", "kind": "boolean", "about": "Subtitles of what is said.", "default": true},
+    {"id": "closer", "kind": "number", "about": "How much closer every other shot comes.", "default": 1.15, "min": 1.01, "max": 2},
+    {"id": "sounds", "kind": "boolean", "about": "Sound effects on transitions and titles that move.", "default": true},
+    {"id": "loudness", "kind": "number", "about": "Loudness in LUFS.", "default": -14, "min": -40, "max": -5}
+  ],
+  "steps": [
+    {"id": "hear", "about": "Transcribe what is said", "tool": "transcribe", "args": {"op": "create", "clips": "${voice}"}, "when": "${listen}"},
+    {"id": "clean", "about": "Take filler words out", "tool": "transcript", "args": {"op": "fillers", "action": "delete"}, "when": "${fillers}"},
+    {"id": "tighten", "about": "Shorten long pauses", "tool": "transcript", "args": {"op": "pauses", "longest": "${longest}", "action": "delete"}},
+    {"id": "caption", "about": "Add subtitles", "tool": "subtitle", "args": {"op": "from_speech", "replace": true}, "when": "${subtitles}", "look": true},
+    {"id": "punch", "about": "Every other shot comes closer", "tool": "pan_zoom", "args": {"op": "punch", "amount": "${closer}"}, "look": true},
+    {"id": "accent", "about": "Add sounds to transitions and titles", "tool": "sound_library", "args": {"op": "accent"}, "when": "${sounds}"},
+    {"id": "level", "about": "Set the loudness", "tool": "audio_process", "args": {"op": "normalize", "target": "master", "level": "${loudness}"}}
+  ],
+  "checks": [
+    {"about": "no holes", "tool": "gap", "args": {"op": "list", "tracks": ["V1"]}, "path": "gaps.#", "is": "==", "to": 0, "soft": true},
+    {"about": "true peak", "tool": "audio_measure", "args": {"op": "loudness"}, "path": "true_peak_dbtp", "is": "<=", "to": -0.9, "soft": true}
+  ]
+}

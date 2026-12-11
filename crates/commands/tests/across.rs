@@ -1,4 +1,4 @@
-//! What two milestones mean together: things that no branch could test by itself.
+//! What several functions mean together.
 mod common;
 use common::*;
 use pn_base::*;

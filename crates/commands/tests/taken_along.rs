@@ -74,7 +74,7 @@ fn a1_an_archive_says_what_is_not_in_it() {
     let out = |n: &str| f.dir.join(n);
     let o = f.ok("project", json!({"op": "archive", "path": out("whole")}));
     assert!(said(&o).is_empty() && o["files"] == 1, "{o}");
-    // a LUT in a node, one as an effect, a recording that is gone, a sequence with a hole, a still, a font (LUTs and pictures of stills are in it: b-mend69)
+    // a LUT in a node, one as an effect, a recording that is gone, a sequence with a hole, a still, a font (LUTs and pictures of stills are in it)
     let cube = "LUT_3D_SIZE 2\n".to_string() + &(0..8).map(|i| format!("{} {} {}\n", i & 1, i >> 1 & 1, i >> 2)).collect::<String>();
     for n in ["node.cube", "effect.cube", "group.cube"] {
         std::fs::write(f.dir.join(n), &cube).unwrap();

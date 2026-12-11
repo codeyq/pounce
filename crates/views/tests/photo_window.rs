@@ -389,7 +389,7 @@ fn the_crop_has_a_tool() {
 fn item(r: &Rig, id: &str) -> pn_ui::core::Node {
     r.h.tree().nodes.iter().find(|n| n.role == Role::MenuItem && (n.command == id || n.path.ends_with(id))).cloned().unwrap_or_else(|| panic!("{id}\n{}", r.h.dump()))
 }
-/// Judge 41, eye 6, #10: the menu of 18 chosen photos was titled with one name and acted on all 18; "Settings of the photo before" was greyed with "There is no clip
+/// The menu of 18 chosen photos was titled with one name and acted on all 18; "Settings of the photo before" was greyed with "There is no clip
 /// before it". The title is their number; the settings of the photo before the first of them go onto all of them, and where there is none it says so of a photo.
 #[test]
 fn the_menu_of_several_photos_is_of_all_of_them() {
@@ -417,7 +417,7 @@ fn the_menu_of_several_photos_is_of_all_of_them() {
     r.run(&format!("click {}", before.path));
     assert_eq!((0..4).map(|i| r.exposure(i)).collect::<Vec<_>>(), [-0.5, -0.5, -0.5, -0.5]);
 }
-/// Judge 41, eye 6: flags were set by command only; the page neither showed nor set them. The menu sets and clears them for all chosen photos, and the strip shows them.
+/// Flags were set by command only; the page neither showed nor set them. The menu sets and clears them for all chosen photos, and the strip shows them.
 #[test]
 fn flags_are_set_in_the_menu_and_seen_in_the_strip() {
     let mut r = Rig::new("flags", 3);
@@ -439,7 +439,7 @@ fn flags_are_set_in_the_menu_and_seen_in_the_strip() {
     r.run(&format!("click {}", item(&r, "flag.clear").path));
     assert_eq!(flags(&r), [vec![], vec![], vec![]]);
 }
-/// Judge 41, eye 6: an album opened from the Pool showed a photo, and the Inspector said "Choose a photo to develop it". The photo in the viewer is the one it changes.
+/// An album opened from the Pool showed a photo, and the Inspector said "Choose a photo to develop it". The photo in the viewer is the one it changes.
 #[test]
 fn an_album_from_the_pool_is_developed_at_once() {
     let mut r = Rig::new("pool", 3);
@@ -454,7 +454,7 @@ fn an_album_from_the_pool_is_developed_at_once() {
     assert!(!texts.iter().any(|t| t == "Choose a photo to develop it"), "{texts:?}");
     assert!(texts.iter().any(|t| t == "Exposure" || t == "Saturation" || t == "Sharpening"), "{texts:?}");
 }
-/// Judge 41, eye 6, #5: Auto in the White balance menu changed nothing and said nothing where the command finds nothing surely grey. The page says the command's reason.
+/// Auto in the White balance menu changed nothing and said nothing where the command finds nothing surely grey. The page says the command's reason.
 #[test]
 fn white_balance_auto_says_why_nothing_changed() {
     let mut r = Rig::new("white", 2);
@@ -480,7 +480,7 @@ fn white_balance_auto_says_why_nothing_changed() {
     let said = r.h.ui.said().map(|s| s.0.to_string()).unwrap_or_default();
     assert!(said.contains("grey") && said.contains("As shot"), "{said:?} {:?}", r.h.ui.hint());
 }
-/// Judge 41, eye 6, #9: radius and masking of sharpening were there by command only (their rows were hidden while the amount was 0).
+/// Radius and masking of sharpening were there by command only (their rows were hidden while the amount was 0).
 #[test]
 fn sharpening_has_its_radius_and_masking_beside_it() {
     let mut r = Rig::new("sharp", 2);
@@ -497,7 +497,7 @@ fn sharpening_has_its_radius_and_masking_beside_it() {
     let fx = r.clips()[0].fx.clone();
     assert!((pn_commands::tools::photo_effects::value(&fx, "sharpening_radius") - 2.0).abs() < 0.05, "{fx:?}\n{}", r.h.dump());
 }
-/// Judge 41, eye 6, #11: `R` wiped the photo's edit; Enter in the crop tool said "nothing to do here"; the crop button did not close it; in Compare it showed nothing.
+/// `R` wiped the photo's edit; Enter in the crop tool said "nothing to do here"; the crop button did not close it; in Compare it showed nothing.
 /// `R` opens and closes the crop tool, Enter keeps the crop and leaves it, so does a press on its title; it leaves Compare, and Compare ends it; ⌥⌘R goes back to the camera.
 #[test]
 fn the_keys_of_the_crop() {
@@ -536,7 +536,7 @@ fn the_keys_of_the_crop() {
     r.run(&format!("click {}\nkey alt+cmd+r", r.cell(0)));
     assert!(r.exposure(0) == 0.0 && crop(&r) != was, "{}", r.h.dump());
 }
-/// Judge 41, eye 7, #1: in the menu of a photo, with Rating, Label colour or Flags open, Escape did nothing three times over, and ← neither. Escape closes the
+/// In the menu of a photo, with Rating, Label colour or Flags open, Escape did nothing three times over, and ← neither. Escape closes the
 /// submenu, a second one the menu, and ← closes the submenu. (Every menu of every page is drawn by one code.)
 #[test]
 fn escape_closes_the_submenu_of_a_photo_then_its_menu() {
@@ -558,7 +558,7 @@ fn escape_closes_the_submenu_of_a_photo_then_its_menu() {
     r.run(&format!("hover {}\nwait 0.4\nkey left\nwait 0.4", item(&r, "sub.rate").path));
     assert!(rows(&r) == menu && r.h.ui.any_popup(), "← closes the submenu\n{}", r.h.dump());
 }
-/// Judge 41, eye 7, #3: after Auto the White balance list read Camera where Auto found nothing surely grey, and Custom on a JPEG. It reads Auto, on camera RAW
+/// After Auto the White balance list read Camera where Auto found nothing surely grey, and Custom on a JPEG. It reads Auto, on camera RAW
 /// and on a JPEG alike; undone it reads what it read before, done again Auto, and what is chosen afterwards is what it reads.
 #[test]
 fn white_balance_reads_auto_after_auto() {
@@ -619,7 +619,7 @@ fn white_balance_reads_auto_after_auto() {
         assert_eq!(list(&r).value, "Camera", "{i}: as it was shot, by command");
     }
 }
-/// Judge 41, eye 7, #3 and taste: the reason of white balance and the hint of the crop ended in "…" in the hint line at 1728×1117 and at 1280×800, in English
+/// The reason of white balance and the hint of the crop ended in "…" in the hint line at 1728×1117 and at 1280×800, in English
 /// and in Chinese. They are whole, beside the name of the photo.
 #[test]
 fn the_hints_of_photos_are_whole() {
@@ -651,7 +651,7 @@ fn the_hints_of_photos_are_whole() {
         }
     }
 }
-/// Judge 41, eye 7: when `R` opened the crop tool the hint line said "Reset: nothing to do here", and the menu item Crop by hand had the icon of Reset. The hint
+/// When `R` opened the crop tool the hint line said "Reset: nothing to do here", and the menu item Crop by hand had the icon of Reset. The hint
 /// says what the handles do, and the item has the icon of the crop.
 #[test]
 fn r_is_the_crop_in_its_words_and_icon() {
@@ -674,7 +674,7 @@ fn r_is_the_crop_in_its_words_and_icon() {
     });
     assert_eq!(reset, Some(("Crop by hand".to_string(), "crop".to_string())));
 }
-/// Judge 41, eye 7: at Sharpening 0, Radius and Masking read 0.0 and 0 with the dot of a changed value; at 60 they read 1.0 and 20 without one. They read what
+/// At Sharpening 0, Radius and Masking read 0.0 and 0 with the dot of a changed value; at 60 they read 1.0 and 20 without one. They read what
 /// sharpening begins with, without a dot, until somebody changes them.
 #[test]
 fn radius_and_masking_read_their_defaults_without_sharpening() {
@@ -694,7 +694,7 @@ fn radius_and_masking_read_their_defaults_without_sharpening() {
     r.settle();
     assert_eq!((row(&r, "sharpening_radius").value, row(&r, "sharpening_masking").value), ("2.0".to_string(), "20".to_string()), "changed by somebody");
 }
-/// Judge 41, eye 7: the outline of the photo that is chosen beside others was white: on a white photo it could not be seen. It is that of tiles, `accent` beyond a
+/// The outline of the photo that is chosen beside others was white: on a white photo it could not be seen. It is that of tiles, `accent` beyond a
 /// dark hair, and it is seen on white and on black alike.
 #[test]
 fn the_outline_of_a_tile_is_seen_on_white_and_on_black() {

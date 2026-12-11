@@ -30,7 +30,7 @@ fn work(k: &Kit) {
     }
 }
 /// A move in the history by the person: one that an agent makes past the steps of others is a step of that agent, noted with what it changes of the
-/// film (ai-provenance, b-mend55), so that it is not the state that the step led to.
+/// film (ai-provenance), so that it is not the state that the step led to.
 fn by_person(k: &Kit, a: Value) -> Value {
     k.run_as(&Ctx { actor: "person", ..Ctx::none() }, "history", a.clone()).unwrap_or_else(|e| panic!("{a}: {e:#}"))
 }

@@ -104,9 +104,15 @@ fn import(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         Some(false) => Numbered::Single,
         None => Numbered::Auto,
     };
+    // (a sound that comes with Pounce goes with the project)
+    let paths = a.strings("paths").into_iter().map(|p| match pn_engine::sounds::own_of(&abs_path(&p)) {
+        Some(s) => Ok(super::sounds::beside(app, a, s)?.to_string_lossy().into_owned()),
+        None => Ok(p),
+    });
+    let paths = paths.collect::<Result<Vec<String>>>()?;
     let rep = pn_engine::import::import_numbers(
         &app.engine.doc,
-        &a.strings("paths"),
+        &paths,
         bin,
         &if a.bool("bins").unwrap_or(true) { pn_engine::import::folders(&a.strings("paths")) } else { vec![] },
         a.label(""),

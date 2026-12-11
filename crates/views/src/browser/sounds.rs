@@ -41,6 +41,19 @@ pub struct Sounds {
 }
 /// Height of the waveform below the list.
 const WAVE: f32 = 64.0;
+/// The sounds that come with Pounce are made when somebody first looks for sounds, once.
+fn fetch(waker: Waker) {
+    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    pn_base::sys::spawn("pounce.sounds", pn_base::sys::Qos::Utility, move || {
+        if let Err(e) = sounds::with_own() {
+            pn_base::logw!("sounds", "the sounds that come with Pounce are not there: {e:#}")
+        }
+        waker.wake()
+    });
+}
 impl Sounds {
     pub fn ui(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {
         let mut r = area;
@@ -81,6 +94,9 @@ impl Sounds {
         let o = SearchField::new("search").at(b).placeholder(tr("ui.search").text).show(ui, &mut self.search);
         self.field = Some(o.id);
         let lib = sounds::library();
+        if !sounds::has_own() {
+            fetch(ui.waker())
+        }
         if lib.roots.is_empty() {
             EmptyState { icon: "music", text: tr("sounds.empty").text, hint: "", cmds: &[] }.show(ui, r);
             let w = 160.0;

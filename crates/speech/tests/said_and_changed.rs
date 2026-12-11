@@ -103,10 +103,10 @@ fn a_voice_of_the_system_says_a_text_into_memory() {
     assert!(format!("{e:#}").contains("no voice no.such.voice"), "{e:#}");
 }
 /// The test of the roadmap: what a voice of the system says is understood again by speech recognition, at least 95 % of the words. The recogniser of the
-/// system needs the person's permission, which no test asks for: this runs only with the owner's word, `POUNCE_REAL_SPEECH=1 … --ignored`, from a
+/// system needs the person's permission, which no test asks for: this runs only with the word of whoever is at the Mac, `POUNCE_REAL_SPEECH=1 … --ignored`, from a
 /// program that was allowed to listen. Nothing is sent anywhere (on this Mac only, as `apple` asks it).
 #[test]
-#[ignore = "needs the permission of speech recognition: POUNCE_REAL_SPEECH=1, with the owner's word"]
+#[ignore = "needs the permission of speech recognition: POUNCE_REAL_SPEECH=1, with the word of whoever is at the Mac"]
 fn what_is_said_is_understood_again() {
     if std::env::var("POUNCE_REAL_SPEECH").as_deref() != Ok("1") {
         eprintln!("not run: POUNCE_REAL_SPEECH=1 says that the person allowed speech recognition");

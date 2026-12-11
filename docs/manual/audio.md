@@ -77,6 +77,14 @@ Audio › **Speak text…** opens Voices in the Inspector of the application. Wr
 
 A voice that is a real person's (the package says whose it is) is used only where the project has their word: who, that they agreed, the day, and what for. **Voice consents…** writes it down; only you can, not an agent. Your last word counts. A no holds in every project on this Mac, in copies, backups and older versions too, until you write down that they agree; a yes is for the project in which you wrote it. Your word is kept on this Mac, and a project takes its records along to other Macs. Undo takes back what you wrote down last; no agent writes, changes or takes back a record. The content credentials of a movie say that speech was made or a voice changed by a model.
 
+## Sound effects
+
+**Sounds**, in the Browser, has sound effects that come with Pounce and are free to use in your films: whooshes, hits, pops, bells, a camera shutter, typing, glitches, wind, rain, waves and more. A click plays one. Drag it onto the timeline, or press the button that lays its loudest moment on the playhead. Add folder adds sounds of your own.
+
+**Timeline > Add sounds to transitions and titles** lays them where a transition or a title moves, on the track SFX. Dissolves and fades stay silent.
+
+The sounds that a project uses lie in the folder Sounds beside it.
+
 ## Silence, beats and length
 
 - **Cut out silence** (`audio_process` with `remove_silence`): the threshold is found from the recording, between its noise and what is said, and told in the answer; look at it when the noise is loud. `preview` only lists, `mark` sets markers, `delete` closes the gaps, `lift` leaves them. Clips that run backwards, stand still, or have a ramp or a warp marker are refused.

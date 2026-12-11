@@ -33,6 +33,7 @@ pub mod recorded;
 pub mod player;
 pub mod record;
 mod ring;
+pub mod sfx;
 pub mod source;
 mod placed;
 pub mod sound_field;

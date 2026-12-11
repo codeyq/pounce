@@ -16,7 +16,7 @@ fn folder() -> &'static Path {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../media/tests/card");
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("b-probe-cards-{}", std::process::id()));
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("cards-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let empty = dir.join("none.c");
         std::fs::write(&empty, "int nothing(void) { return 1; }\n").unwrap();

@@ -1297,6 +1297,9 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
     ("model", "track", "where what was made goes, looked at before anything is: b_others_providers.rs what_is_not_there"),
     ("model", "at", "where what was made goes, also after the end of the timeline: b_others_providers.rs pictures_films_and_sounds_from_words"),
     ("model", "key", "the key of a provider, a secret of the person's: b_others_providers.rs"),
+    ("cover", "at", "a moment of the film, which has to be one: cover.rs nothing_is_written_before_it_is_made"),
+    ("cover", "from", "a range of the film: cover.rs moments_are_found"),
+    ("cover", "to", "a range of the film: cover.rs moments_are_found"),
     ("capture", "at", "recording is off in a test until the person begins it: b_capture.rs"),
     ("capture", "source", "a camera that is not there: live_grading.rs `a_snapshot_is_the_live_grade`"),
     ("audio_record", "group", "a choke group of the sampler, a number: b_midi.rs"),
@@ -1369,7 +1372,7 @@ fn changes(s: &Stage) -> Vec<(&'static str, Value)> {
 /// answered; each has tests of its own with it.
 const WITH_FOOTAGE: &[&str] = &[
     "assemble", "conform", "diff", "interchange", "lens", "media_analyze", "media_location", "media_manage", "media_proxy", "media_relink", "media_sync", "media_text", "motion_track", "privacy", "project_check", "project_package", "vfx",
-    "immersive", "recipe", "render_in_place", "shared_bin", "stabilize", "timeline_backup", "transcribe", "variant", "macro", "audio_units", "openfx", "model", "audio_monitor", "media_release", "still_export", "bin_file", "audio_record",
+    "immersive", "recipe", "render_in_place", "shared_bin", "stabilize", "timeline_backup", "transcribe", "variant", "cover", "macro", "audio_units", "openfx", "model", "audio_monitor", "media_release", "still_export", "bin_file", "audio_record",
 ];
 /// Tools that change no project, or work outside of the history.
 const NO_STEP: &[&str] = &[

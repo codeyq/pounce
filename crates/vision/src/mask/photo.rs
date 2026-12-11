@@ -65,7 +65,7 @@ pub fn film_sky(p: &Picture, raw: bool) -> Result<Mask> {
     Ok(into(p, &b, &part, &sky(&part, raw)?))
 }
 /// What lies between black bars, of a picture that has some.
-fn inside_bars(p: &Picture) -> Option<Box2> {
+pub fn inside_bars(p: &Picture) -> Option<Box2> {
     let (w, h) = (p.w as usize, p.h as usize);
     let black = |x: usize, y: usize| p.bgra[(y * w + x) * 4..][..3].iter().all(|v| *v < 18);
     let row = |y: &usize| (0..w).step_by((w / 97).max(1)).all(|x| black(x, *y));

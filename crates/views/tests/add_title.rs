@@ -1,4 +1,4 @@
-//! `title.add` (the owner: "where do I add text?"): every way to it, what it makes, what stands in its way, and that it is found by the words
+//! `title.add`: every way to it, what it makes, what stands in its way, and that it is found by the words
 //! people look for.
 use pn_base::{FrameRate, Id, Time, Vec2, vec2};
 use pn_commands::{App, Ctx};

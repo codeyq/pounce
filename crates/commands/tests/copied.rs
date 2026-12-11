@@ -244,7 +244,7 @@ fn what_lies_beside_is_the_recording_or_it_is_not_taken() {
     assert!(notes(&o).is_empty(), "nothing is known of it: {o}");
     let _ = std::fs::remove_dir_all(&d);
 }
-/// S6, as the reviewer found it: the file is cut, an older version is opened and saved.
+/// The file is cut, an older version is opened and saved.
 #[test]
 fn a_damaged_file_takes_no_ones_place() {
     let _home = Home::new();

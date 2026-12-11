@@ -17,6 +17,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
 const BUILTIN: &[&str] = &[
     include_str!("../../../../story/recipes/beat_montage.json"),
     include_str!("../../../../story/recipes/narrated_film.json"),
+    include_str!("../../../../story/recipes/talking_head.json"),
+    include_str!("../../../../story/recipes/short_video.json"),
     include_str!("../../../../story/recipes/highlight_reel.json"),
     include_str!("../../../../story/recipes/social_versions.json"),
     include_str!("../../../../story/recipes/balance_and_match.json"),

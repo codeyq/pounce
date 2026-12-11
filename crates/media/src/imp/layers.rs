@@ -206,7 +206,7 @@ mod tests {
     /// A document in grey with a profile is told by its beginning: also with colour mode data before its resources, and not when the file is cut short in them.
     #[test]
     fn grey_by_profile_reads_the_beginning() {
-        let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch/b-mend23/media");
+        let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch/layers/media");
         std::fs::create_dir_all(&d).unwrap();
         let mut icc = vec![0u8; 128];
         icc[16..20].copy_from_slice(b"GRAY");

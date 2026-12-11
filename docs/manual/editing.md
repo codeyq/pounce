@@ -43,6 +43,10 @@ By dragging from the Pool or the Finder: the upper third of a track inserts, bel
 
 **Close-up** (menu Clip) lays the shot under the playhead once more above itself, closer and framed on the largest face, to the end of the shot. Without a face it is refused; a place in the picture can be given by command.
 
+**Finish talking head** (menu Timeline) finishes the recording of somebody who speaks on the timeline: it is transcribed, if it was not yet; filler words and long pauses go, subtitles come, every other shot comes closer, transitions and titles that move are heard, and the loudness is right. One undo takes all of it back.
+
+**Punch in** (menu Timeline) is for somebody who speaks: every other shot of the same recording comes closer, around the face, so that jump cuts look meant. Shots longer than eight seconds are cut first where a sentence begins, if there are subtitles or a transcript. With several clips selected it works on those, else on the lowest track with recordings.
+
 ## Trimming
 
 Without any key, what happens depends on where the pointer takes a clip; the pointer says which it is:

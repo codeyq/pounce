@@ -12,6 +12,7 @@ use std::sync::Arc;
 mod apply;
 mod assemble;
 pub(crate) mod bins;
+mod cover;
 pub(crate) mod glyphs;
 mod eval;
 pub(crate) mod preview;
@@ -30,6 +31,7 @@ mod seen;
 mod variant;
 
 pub use seen::{Run, runs};
+pub(crate) use variant::sentences;
 /// Workflows that come with Pounce.
 pub fn bundled_recipes() -> &'static [pn_story::recipe::Recipe] {
     recipe::builtin()
@@ -64,6 +66,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
     v.extend(recipe::tools());
     v.extend(qc::tools());
     v.extend(variant::tools());
+    v.extend(cover::tools());
     v.extend(search::tools());
     v.extend(super::vision::privacy::tools());
     v.push(

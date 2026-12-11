@@ -4,6 +4,8 @@ use crate::said::Line;
 
 pub(crate) const REFUSED: &[Line] = &[
     // keys of the commands
+    ("on: '{}' is neither transitions nor titles", "Sounds go on transitions or titles, not on {0}", "音效只能加在转场或标题上，不能加在 {0} 上"),
+    ("sound: none that comes with Pounce is called '{}'. They are: {}", "No sound that comes with Pounce is called {0}", "Pounce 自带的音效里没有 {0}"),
     ("{} is not a list of shortcuts: {}. Nothing was changed", "{0} is not a list of shortcuts", "{0} 不是快捷键列表"),
     ("conflict: {} is used by {} ({}). take=true takes it over; nothing was changed", "{0} is used by {2}", "{0} 已用于{2}"),
     ("{}: {} stands for {} and for {}. Nothing was changed", "{0}: {1} stands for {2} and for {3}", "{0}：{1} 同时用于 {2} 和 {3}"),

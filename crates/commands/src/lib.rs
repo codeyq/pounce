@@ -289,7 +289,7 @@ pub struct ToolDef {
 impl ToolDef {
     /// May run longer than a client waits for an answer (analysis of whole clips); callers run it as a job.
     pub fn slow(&self) -> bool {
-        matches!(self.name, "media_analyze" | "media_ingest" | "audio_measure" | "audio_process" | "audio_units" | "light_report" | "sound_library" | "media_sync" | "motion_track" | "multicam" | "stabilize" | "lens" | "mask" | "transcribe" | "assemble" | "recipe" | "qc" | "variant" | "media_search" | "privacy") || tools::slow(self.name)
+        matches!(self.name, "media_analyze" | "media_ingest" | "audio_measure" | "audio_process" | "audio_units" | "light_report" | "sound_library" | "media_sync" | "motion_track" | "multicam" | "stabilize" | "lens" | "mask" | "transcribe" | "assemble" | "recipe" | "qc" | "variant" | "cover" | "media_search" | "privacy") || tools::slow(self.name)
     }
     /// The same of one call.
     pub fn slow_with(&self, a: &Value) -> bool {

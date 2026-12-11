@@ -944,7 +944,7 @@ fn sound(a: &Args, p: &Project, j: &RenderJob) -> Result<()> {
 /// Begins a job. What it may replace are the files that are there now under the names that it writes, and which nobody else has to say yes to: every other one stays.
 fn begin(app: &App, over: bool, id: Id, out: &Path, j: &RenderJob, s: &SequenceRef) -> Result<Vec<PathBuf>> {
     let ex = &app.engine.exporter;
-    // the hooks that it names run when the person has named them (judged-eb44a8e0e-j 6, judged-915bff66d-c 1)
+    // the hooks that it names run when the person has named them
     let p = app.project();
     let q = p.queue.iter().find(|x| x.id == id).unwrap_or(j);
     app.hooks.vouch(&p.uuid, id, hooks_theirs(app, &p, q));

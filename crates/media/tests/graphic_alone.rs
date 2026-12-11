@@ -1,4 +1,4 @@
-//! b-mend62 , title-html: a frame of a graphic is made of its fields, its actions and its time, and of nothing else: not of the Mac's clock,
+//! A frame of a graphic is made of its fields, its actions and its time, and of nothing else: not of the Mac's clock,
 //! its time zone or language, of chance, or of what the page kept of the frames before. The helper is signed as the application has it; nothing reaches the network.
 use pn_media::web::{self, Ask, Template};
 use serde_json::json;

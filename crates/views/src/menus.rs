@@ -34,6 +34,7 @@ pub const STRINGS: &[Entry] = &[
     ("menu.macros", "Macros", "宏"),
     ("menu.recent_commands", "Used last", "最近使用"),
     ("menu.variants", "Variants", "变体"),
+    ("menu.covers", "Covers", "封面"),
     ("menu.subtitles", "Subtitles", "字幕"),
     ("menu.photos", "Photos", "照片"),
     ("menu.deliver", "Check and deliver", "检查与交付"),
@@ -305,6 +306,8 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .cmds(&["timeline.new", "timeline.fromMedia", "timeline.byName", "timeline.byTimecode", "timeline.handles", "timeline.open", "timeline.settings", "bin.new"])
         .sep()
         .cmds(&["assemble.judge", "variant.vertical", "variant.square", "variant.update"])
+        .sub(sub("menu.covers"), list(&["cover.best", "cover.here", "cover.upright", "cover.mark"]))
+        .cmds(&["talk.finish", "punch.in", "accents.add"])
         .sep()
         .cmds(&["gap.close", "gap.closeAll", "gap.insert", "gap.mark", "gap.fill", "gap.fillSpeed", "range.pick", "range.focus", "range.split", "range.remove", "range.removeClose"])
         .sep()
@@ -592,12 +595,13 @@ pub fn timeline_items(s: &Session, id: pn_base::Id) -> Menu {
         return Menu::new().cmds(&["photo.group", "photo.auto", "photo.export", "photo.print"]);
     }
     let sub = |k: &'static str, ids: &[&str]| (format!("{}##{k}", tr(k).text), Menu::new().cmds(ids));
-    let mut m = Menu::new().cmds(&["timeline.settings", "timeline.save", "timeline.new", "tab.close", "timeline.stack", "timeline.gapless", "timeline.toSource"]).sep();
+    let mut m = Menu::new().cmds(&["timeline.settings", "timeline.save", "timeline.new", "tab.close", "timeline.stack", "timeline.gapless", "timeline.toSource"]).sep().cmds(&["talk.finish", "punch.in", "accents.add"]).sep();
     for (name, part) in [
         sub("menu.marks", &["mark.in", "mark.out", "mark.extent", "mark.clear", "marker.add", "marker.next", "marker.prev"]),
         sub("menu.tracks", &["track.add", "tracks.lowest", "tracks.compact", "tracks.byKind", "tracks.removeEmpty", "timeline.positionLock", "timeline.rippleMarkers", "track.taller", "track.shorter", "play.follow"]),
         sub("menu.subtitles", &["subtitle.fromSpeech", "subtitle.fix", "subtitle.import", "subtitle.save", "transcript.save", "transcript.fillers", "transcript.pauses"]),
         sub("menu.variants", &["variant.vertical", "variant.square", "variant.update", "assemble.judge"]),
+        sub("menu.covers", &["cover.best", "cover.here", "cover.upright", "cover.mark"]),
         sub("menu.titles", &["title.watermark", "title.removeWatermark", "title.palette", "title.fromTable", "title.spelling"]),
         sub("menu.deliverables", &["deliverable.sdr", "deliverable.hdr", "deliverable.next", "deliverable.remove"]),
         sub("menu.conform", &["color.trace", "color.traceApply", "conform.conflicts", "conform.resolve", "conform.folder", "conform.bin", "conform.compare"]),

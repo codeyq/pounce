@@ -534,7 +534,7 @@ fn grip(r: &Rig, how: &str) -> (Vec2, Vec2) {
         _ => panic!("{how}"),
     }
 }
-/// By hand, where the review found silence (R5): why nothing moves stands at the pointer as long as the hand pulls, one message says it, the
+/// By hand: why nothing moves stands at the pointer as long as the hand pulls, one message says it, the
 /// model is as it was; and what is switched on says so.
 #[test]
 fn a_pull_of_what_is_off_moves_it_or_says_why_not() {

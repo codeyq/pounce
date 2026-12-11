@@ -9,6 +9,7 @@ diff and can be previewed with dry_run; use batch for several edits as one step.
 Objects have addresses: media:3, timeline:1, clip:12, node:12/1 (node 1 of clip 12), track:V1, fx:5, job:2. Times are seconds (\"4.5\"), frames (\"120f\"), timecode (\"01:00:04:12\") or \
 words (\"playhead\", \"end\", \"clip:12.start\", \"+12f\"). Clips can be named by selectors: \"track:V1 and camera:sony\", \"selected\", \"ungraded\". \
 schema_get describes every tool in full, parameter, effect, transition, generator and colour space; command_run reaches tools that are not listed here. \
+Whole jobs have tools of their own: assemble (a film from footage, photos, music or a narration), recipe (workflows, such as talking_head), variant (vertical and shorter versions), subtitle, cover (thumbnails), sound_library (sound effects). \
 Tools that change something take dry_run (rehearse, returns the diff), expect_rev (fail when the revision is another one) and label (name of the undo step). \
 Files that exist are replaced only with overwrite=true, recordings, other sources and other projects never; what this session did not make, as moving files of the person, take_over, eject, taking off the lock of a project, writing outside of the project's folder and recording the microphone, \
 only with the person's word (without a window: pounce mcp --allow replace,move,take_over,eject,unlock,place,record). job(op=list | wait) is for renders and long tools, render(op=cancel) stops either. \

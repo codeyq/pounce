@@ -245,6 +245,8 @@ conform	conflicts	reads
 conform	resolve	cmd conform.resolve	changes
 conform	reconform	cmd conform.folder | cmd conform.bin	changes
 conform	compare	reads
+cover	find	cmd cover.mark	changes
+cover	make	cmd cover.best | cmd cover.here | cmd cover.upright	changes
 crop	set	value | cmd crop.stays	adds
 crop	aspect	cmd crop.r239 | cmd crop.r185 | cmd crop.r916	adds
 crop	reset	cmd crop.reset	changes
@@ -752,6 +754,7 @@ openfx	press	in edit inspector	changes
 pan_zoom	set	cmd pan.in | cmd pan.rects | in edit viewer	changes
 pan_zoom	swap	cmd pan.swap	changes
 pan_zoom	clear	cmd pan.clear	changes
+pan_zoom	punch	cmd punch.in	changes
 pan_zoom	get	reads
 param_get		reads
 param_set		value	adds
@@ -1002,6 +1005,7 @@ sound_library	forget	only none
 sound_library	audition	in edit browser	changes
 sound_library	stop	cmd play.stop	changes
 sound_library	add	in edit browser	changes
+sound_library	accent	cmd accents.add	changes
 speed	set	cmd clip.speed | cmd clip.reverse | in edit timeline	changes
 speed	fit	cmd clip.fitFill	changes
 speed	ramp	cmd ramp.slow_in | cmd ramp.hero | cmd ramp.bullet	changes

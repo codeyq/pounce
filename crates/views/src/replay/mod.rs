@@ -1,4 +1,4 @@
-//! Replay (b-replay): what an agent did is played in the interface, on a copy of the project, the way somebody does it by hand. The window is the same window with another world in
+//! Replay: what an agent did is played in the interface, on a copy of the project, the way somebody does it by hand. The window is the same window with another world in
 //! it (`Ui::enter_world`) and another session around a copy (`App::copy_of`): nothing of it reaches the person's project, and leaving brings back page, choice, playhead, scrolling and
 //! the keyboard as they were. Only the person opens it, goes through it and leaves it.
 pub mod changes;

@@ -21,6 +21,8 @@ const LISTED: [Lang; 5] = [Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De];
 /// Not words of the interface: the manual (not translated), readings of Chinese characters, words that searches understand in both languages,
 /// what files and test material say.
 const SKIP: &[&str] = &[
+    // (names of files: sounds that come with Pounce, in English and Chinese for everybody)
+    "audio/src/sfx.rs",
     "commands/src/help.rs",
     "commands/src/help_zh.rs",
     "render/src/titles_readings.rs",

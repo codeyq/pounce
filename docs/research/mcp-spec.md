@@ -233,6 +233,8 @@ of another one.
 | `commands/src/tools/spelling.rs` | `write_atomic(` | 1 | own: the fonts that this person likes, in the library |
 | `commands/src/tools/snapshots.rs` | `remove_file(` | 1 | own: timeline backups beyond 40, in the folder of kept states |
 | `commands/src/tools/snapshots.rs` | `write_atomic(` | 1 | own: a timeline backup, named by its second |
+| `commands/src/tools/sounds.rs` | `Output::clone_of(` | 1 | beside the project, in a folder of its own: a sound that comes with Pounce; what has the name already stays (Taken::Number) |
+| `commands/src/tools/story/cover.rs` | `Output::create(` | 1 | beside the project, in a folder of its own, under a name that is free; what has the name meanwhile stays (Taken::Number) |
 | `commands/src/tools/story/eval.rs` | `write_atomic(` | 1 | own: recordings that tasks of the evaluation are made of, in the cache |
 | `commands/src/tools/story/preview.rs` | `remove_file(` | 2 | own: a preview that was made just now and is too large, and the sound of one when it has been read, in the cache |
 | `commands/src/tools/story/recipe.rs` | `rename_new(` | 1 | library, which may hold a person's files: aside, never over anything |
@@ -316,6 +318,7 @@ of another one.
 | `engine/src/render_presets.rs` | `write_own(` | 1 | library: presets, by a name that the command checked; over one of that name only with a word, else never over anything |
 | `engine/src/sounds.rs` | `rename_new(` | 1 | own: a list that cannot be read, aside, never over anything |
 | `engine/src/sounds.rs` | `write_atomic(` | 1 | own: the list of sounds |
+| `engine/src/sounds.rs` | `write_wav(` | 2 | own: the sounds that come with Pounce, in the library, each once; for a rehearsal one in the temporary folder |
 | `engine/src/spaces.rs` | `rename_new(` | 1 | library: a colour space that is taken away is kept aside, never over anything |
 | `engine/src/spaces.rs` | `write_own(` | 1 | library: colour spaces, by an id that was checked, never over anything: one of that id is aside before |
 | `engine/src/speakers.rs` | `write_atomic(` | 1 | own: the sets of loudspeakers of this Mac, in the library |
@@ -387,7 +390,7 @@ of another one.
 | `model/src/unsaved.rs` | `File::create(` | 1 | own: that an opening lives, an empty file with a name of ten digits in the library |
 | `model/src/unsaved.rs` | `fs::rename(` | 1 | own: the same, when it is locked |
 | `model/src/unsaved.rs` | `fs::write(` | 1 | own: that all folders were looked into, an empty file in `Unsaved` in the library |
-| `model/src/unsaved.rs` | `remove_file(` | 8 | own: work that was copied to the place where it is kept for a month (another volume), and a copy that was not finished; that an opening lives, when it has ended (a name of ten digits in the library, twice); what was put aside a month ago, .pounce files only; an autosave behind the newest 20 whose state is, byte for byte of its content, in the file that it belongs to or in a backup of it; in `Unsaved`, which folder of the library had journals, when there is none (or it lies elsewhere and that is written there) |
+| `model/src/unsaved.rs` | `remove_file(` | 9 | own: work that was copied to the place where it is kept for a month (another volume), and a copy that was not finished; that an opening lives, when it has ended (a name of ten digits in the library, twice); what was put aside a month ago, .pounce files only; an autosave behind the newest 20 whose state is, byte for byte of its content, in the file that it belongs to or in a backup of it; in `Unsaved`, which folder of the library had journals, when there is none (or it lies elsewhere and that is written there), and what is no such name and is a day old |
 | `model/src/unsaved.rs` | `rename_new(` | 2 | own: work that was saved by who took it up, or that somebody throws away, to the place where it is kept for a month, never over anything |
 | `model/src/unsaved.rs` | `sys::copy_file(` | 1 | own: work that somebody throws away, to the place where it is kept for a month, on another volume: a part with a name that only Pounce makes |
 | `model/src/unsaved.rs` | `write_atomic(` | 2 | own: which folder of the library has journals, in `Unsaved` there; which files were put aside, in the library |

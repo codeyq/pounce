@@ -2912,7 +2912,7 @@ fn mixed_dialogue_is_parted_onto_tracks() {
     }
     assert_eq!(k.seq(), locked);
 }
-/// aud-checkerboard: a clip whose volume moves, one that plays a quarter faster: the parts together are what was heard (judged on fcab7fa9).
+/// aud-checkerboard: a clip whose volume moves, one that plays a quarter faster: the parts together are what was heard.
 #[test]
 fn parts_of_a_clip_with_a_volume_and_a_speed_add_up() {
     parts_add_up(&[("plain", 100.0, false), ("volume", 100.0, false), ("faster", 125.0, false), ("short fades", 100.0, false)]);
@@ -3048,7 +3048,7 @@ fn what_a_ripple_takes_of_captions_is_told() {
     assert!(o["ripple"]["captions"].is_null() && k.seq().subs[0].clips[..3] == q.subs[0].clips[..3], "{o}");
 }
 /// sub-link-convert, "linked move preserves offset", as a property: whatever moves the clip as a whole (moves, ripples before it, inserts in front of it, another
-/// place in the order), its captions stay as far from its head as they were (judged on fcab7fa9).
+/// place in the order), its captions stay as far from its head as they were.
 #[test]
 fn whatever_moves_a_clip_moves_its_captions() {
     captions_follow(&|c: &dyn Fn(Id) -> String, v: &[Id], s: &[Id]| {
@@ -3122,7 +3122,6 @@ fn captions_follow(edits: Edits) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 /// sub-link-convert: a clip that is copied takes its captions along as captions of the copy, as far from its head, and keeps its own
-/// (judged on fcab7fa9).
 #[test]
 fn copies_of_a_clip_have_captions_of_their_own() {
     let _g = ONE.lock();

@@ -210,7 +210,7 @@ fn over_every_frame_of_sound_stands_its_caption() {
     assert!(wrong.is_empty(), "{by:#?}\n{}", examples.join("\n\n"));
 }
 /// A clip that was made shorter by hand, without a ripple, has a caption that lies behind its end and is still linked. A copy of it that is inserted opens the time that the clip
-/// takes ("captions limit nothing: an insert, a removal or a copy does with pictures and sounds what it would do without them"; judged on a5a9f8ab).
+/// takes ("captions limit nothing: an insert, a removal or a copy does with pictures and sounds what it would do without them").
 #[test]
 fn a_caption_behind_its_clip_opens_no_time() {
     let mut wrong = vec![];
@@ -301,7 +301,7 @@ fn a_copy_with_captions_goes_where_it_goes_without_them() {
     assert_eq!((c["clips"].as_array().unwrap().len(), copied_at(&c)), (3, f(&g, 50)), "picture, sound and what is said in them");
 }
 /// One edit after the other, on two caption tracks of which one also has captions that are linked to nothing: pictures and sounds are, after every edit, what they are without
-/// captions, and what is refused is refused without them too; everything stays whole (judged on a5a9f8ab).
+/// captions, and what is refused is refused without them too; everything stays whole.
 #[test]
 fn many_edits_do_what_they_do_without_captions() {
     let shape = |p: &Project, s: Id| p.sequences[&s].video.iter().chain(&p.sequences[&s].audio).map(|t| t.clips.iter().map(|c| (c.start, c.dur, c.media, c.source_time(c.start), c.speed.to_bits(), c.remap.len())).collect::<Vec<_>>()).collect::<Vec<_>>();

@@ -691,7 +691,7 @@ fn bars_show_what_an_angle_hears() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!((seen[0] - 0.9).abs() < 0.05 && (seen[1] - 0.33).abs() < 0.05 && seen[2] == 0.0, "{seen:?}");
 }
-/// To be measured in the lead's window (a Mac with nothing else to do): nine angles of 1080p at 60 fps, every picture of every angle, none of the programme
+/// To be measured on a Mac with nothing else to do: nine angles of 1080p at 60 fps, every picture of every angle, none of the programme
 /// dropped. `cargo test --release -p pn-views --test multicam -- --ignored nine_angles`, POUNCE_CLIP = a 1080p 60 fps recording of 12 s or more.
 #[test]
 #[ignore]

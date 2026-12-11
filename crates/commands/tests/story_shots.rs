@@ -442,14 +442,18 @@ fn every_bundled_recipe_goes_step_by_step() {
     let mut voice = footage.clone();
     voice.push(music.clone());
     // in an order in which each finds what it works on
-    let runs: [(&str, Value); 9] = [
+    let said: Vec<Value> = lines.as_array().unwrap().iter().map(|l| json!({"text": l["text"], "start": l["start"], "end": l["end"]})).collect();
+    call(&app, "transcript", json!({"op": "import", "id": music, "language": "en", "items": said}));
+    let runs: [(&str, Value); 11] = [
         ("organise_footage", json!({"footage": footage, "kinds": ["rate", "quality", "unused"]})),
         ("beat_montage", json!({"music": music, "secs": 12, "footage": footage, "size": [640, 360]})),
         ("balance_and_match", json!({"strength": 0.5})),
         ("social_versions", json!({"shapes": ["9:16"], "reframe": false})),
         ("check_before_delivery", json!({})),
+        ("short_video", json!({"music": music, "footage": footage, "secs": 8, "title": "Three days in the hills", "size": [360, 640]})),
         ("highlight_reel", json!({"footage": footage[..2], "secs": 5, "size": [640, 360]})),
         ("narrated_film", json!({"voice": voice, "lines": lines, "size": [640, 360]})),
+        ("talking_head", json!({"listen": false})),
         ("rough_cut", json!({"media": voice, "lines": lines, "brief": "\"the light comes\"", "target_dur": 6.4})),
         ("privacy", json!({"clips": ["track:V1 and first"], "kinds": ["screens"]})),
     ];

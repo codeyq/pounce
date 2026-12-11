@@ -169,7 +169,7 @@ fn narrates(p: &Project, m: &Sequence, t: &Track, c: &Clip) -> bool {
     pn_model::roles::of(t, c) == "dialogue" || m.audio.iter().any(|x| under(&x.audio)) || m.buses.iter().any(|b| under(&b.audio)) || p.media.get(&c.media).is_some_and(|x| !x.transcripts.is_empty())
 }
 /// What is said during a clip, sentence by sentence: as the subtitles over it say, else as the pauses between its words do.
-fn sentences(p: &Project, subs: &[&Clip], c: &Clip) -> Vec<(Time, Time)> {
+pub(crate) fn sentences(p: &Project, subs: &[&Clip], c: &Clip) -> Vec<(Time, Time)> {
     let over: Vec<(Time, Time)> = subs.iter().filter(|s| s.start >= c.start && s.start < c.end()).map(|s| (s.start, s.end())).collect();
     if !over.is_empty() {
         return over;

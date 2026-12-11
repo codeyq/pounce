@@ -431,6 +431,8 @@ ACES AP0	ACES AP0
 ACES AP1	ACES AP1
 ACES output	Salida ACES
 ACES tone	Tonal ACES
+Add sounds	Añadir sonidos
+Add sounds to transitions and titles	Añadir sonidos a transiciones y títulos
 AIFF files end at 4 GB: choose WAV	Los archivos AIFF terminan en 4 GB: elige WAV
 AIFF files hold PCM: choose 16, 24 or 32 bit PCM	Los archivos AIFF contienen PCM: elige PCM de 16, 24 o 32 bits
 ARRI ColorGammaSxS={0}	ARRI ColorGammaSxS={0}
@@ -1385,6 +1387,7 @@ Click a parameter first	Haz clic primero en un parámetro
 Click a parameter, then learn a control	Haz clic en un parámetro y luego aprende un control
 Click its four corners in this frame: top left, top right, bottom right, bottom left; Esc gives up	Haz clic en sus cuatro esquinas en este fotograma: arriba a la izquierda, arriba a la derecha, abajo a la derecha, abajo a la izquierda; Esc cancela
 Click the person or thing · Esc cancels	Haz clic en la persona u objeto · Esc cancela
+Click to choose · ⌥-drag to copy the value · double-click to reset	Haz clic para elegir · ⌥-arrastrar copia el valor · doble clic para restablecer
 Click to choose · ⌥-drag to copy the value · double-click to type	Haz clic para elegir · ⌥-arrastrar copia el valor · doble clic para escribir
 Click what is black · ⇧ only takes its colour out · Esc cancels	Haz clic en lo que es negro · ⇧ solo le quita el color · Esc cancela
 Click what is grey · Esc cancels	Haz clic en lo que es gris · Esc cancela
@@ -1630,9 +1633,11 @@ Counts	Cuenta
 Course	Progreso
 Cover	Cubrir
 Cover faces, plates and screens	Ocultar caras, matrículas y pantallas
+Cover made. Change the words, then choose Save frame	Portada creada. Cambia el texto y elige Guardar fotograma
 Cover picture	Imagen de portada
 Cover {n}	Tapar {n}
 Covered · look at every picture before you deliver	Tapado · revisar cada imagen antes de entregar
+Covers	Portadas
 Crackle	Crepitación
 Crawl left	Desplazar a la izquierda
 Cream Skin	Piel crema
@@ -2121,6 +2126,17 @@ Expected {0} at character {1}	Se esperaba {0} en el carácter {1}
 Expected {0} at character {1}, not {2}	Se esperaba {0} en el carácter {1}, no {2}
 Expects {space}	Espera {space}
 Exponential	Exponencial
+Finish talking head	Terminar vídeo hablado
+Finished. One undo takes all of it back	Terminado. Un solo deshacer lo revierte todo
+Make cover	Crear portada
+Make cover of this frame	Crear portada con este fotograma
+Make upright cover	Crear portada vertical
+Mark covers	Marcar portadas
+Mark good covers	Marcar buenas portadas
+No sound that comes with Pounce is called {0}	Ningún sonido incluido se llama {0}
+No transition or title that moves lacks a sound	Ninguna transición ni título con movimiento carece de sonido
+Nothing came closer: the shots of one recording come closer in turn	Nada se acercó: se acercan por turnos los planos de una misma grabación
+Punch in	Acercar alternando planos
 Save to a file	Guardar en un archivo
 Save as file…	Guardar como archivo…
 Save camera…	Guardar cámara…
@@ -3255,6 +3271,7 @@ Its white ({0}) does not lie above its black ({1})	Su blanco ({0}) no está por 
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	Sus {0} columnas de píxeles {1}:{2} no encajaban con su anchura: ahora son {3}
 JPEG 2000 (J2C)	JPEG 2000 (J2C)
 JPEG 2000 depth	Profundidad de JPEG 2000
+Sounds go on transitions or titles, not on {0}	Los sonidos van en transiciones o títulos, no en {0}
 Stop if something is missing	Detener si falta algo
 JPEG 2000 is written in 8, 10, 12 or 16 bits, not {0}	JPEG 2000 se escribe en 8, 10, 12 o 16 bits, no en {0}
 JPEG Damage	Daño JPEG
@@ -4047,6 +4064,7 @@ Pounce's own stands in for it	La de Pounce la sustituye
 {0} here, {1} there	{0} aquí, {1} allí
 {0} of a correction has to be three numbers	{0} de una corrección debe ser tres números
 {0} s ({1} frames)	{0} s ({1} fotogramas)
+{film} cover	{film} portada
 {name} is in the library	{name} está en la biblioteca
 Install a network…	Instalar una red…
 Use {name} in this project	Usar {name} en este proyecto
@@ -10673,6 +10691,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {name}: “{text}” was not taken. {why}	{name}: no se ha aceptado «{text}». {why}
 {n} % certain	{n} % de certeza
 {n} / {of} fps	{n} / {of} fps
+{n} good covers are marked	{n} buenas portadas marcadas
 {n} LUTs relinked	{n} LUT vinculadas de nuevo
 {n} after the end	{n} después del final
 {n} beeps	{n} pitidos
@@ -10787,8 +10806,10 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} scenes	{n} escenas
 {n} selected	{n} seleccionados
 {n} shorter than 10 s	{n} de menos de 10 s
+{n} shots came closer	{n} planos se acercan
 {n} shots, {s} s	{n} planos, {s} s
 {n} smart bins	{n} bandejas inteligentes
+{n} sounds added	{n} sonidos añadidos
 {n} speakers	{n} hablantes
 {n} speed points	{n} puntos de velocidad
 {n} steps	{n} pasos
