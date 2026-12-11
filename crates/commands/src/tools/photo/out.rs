@@ -9,12 +9,13 @@ use std::sync::Arc;
 
 pub(super) const SHARPEN: &[&str] = &["off", "screen", "paper"];
 /// What a preset of an export holds: arguments of `export`.
-const KEYS: &[&str] = &["format", "within", "quality", "space", "name", "metadata", "location", "artist", "copyright", "sharpen", "sharpness", "watermark", "watermark_position", "watermark_size", "watermark_opacity", "folder", "hdr"];
+const KEYS: &[&str] = &["format", "within", "quality", "space", "name", "metadata", "location", "artist", "copyright", "sharpen", "sharpness", "watermark", "watermark_position", "watermark_size", "watermark_opacity", "border", "border_shape", "border_words", "folder", "hdr"];
 /// Presets that are always there.
-const BUILT_IN: [(&str, &str, &str, &str); 4] = [
+const BUILT_IN: [(&str, &str, &str, &str); 5] = [
     ("full", "Full size", "原尺寸", r#"{"format": "jpeg", "quality": 0.95, "space": "srgb"}"#),
     ("web", "For the web, 2048 px", "网页 2048 像素", r#"{"format": "jpeg", "quality": 0.85, "space": "srgb", "within": {"long": 2048}, "sharpen": "screen", "metadata": "all"}"#),
     ("small", "Small, 1200 px", "小图 1200 像素", r#"{"format": "jpeg", "quality": 0.8, "space": "srgb", "within": {"long": 1200}, "sharpen": "screen", "metadata": "none"}"#),
+    ("border", "With a border, 2048 px", "带边框 2048 像素", r#"{"format": "jpeg", "quality": 0.9, "space": "srgb", "within": {"long": 2048}, "sharpen": "screen", "metadata": "all", "border": "white"}"#),
     ("print", "For printing, 16 bit", "打印 16 位", r#"{"format": "tiff", "space": "adobe-rgb", "sharpen": "paper"}"#),
 ];
 /// The preset that the new job of an album has until another one is chosen, and what it says.
@@ -92,12 +93,15 @@ impl Sharper {
     }
 }
 /// What lies over a picture, where something does: of each row from where on, and its pixels, multiplied by how much they cover.
-struct Over {
+pub(super) struct Over {
     w: usize,
     rows: Vec<(usize, Vec<[f32; 4]>)>,
 }
 impl Over {
-    fn put(&mut self, from: usize, px: &[[f32; 4]]) {
+    pub fn new(w: usize) -> Over {
+        Over { w, rows: vec![] }
+    }
+    pub fn put(&mut self, from: usize, px: &[[f32; 4]]) {
         let of = |r: &[[f32; 4]]| {
             let seen = |p: &[f32; 4]| *p != [0.0; 4];
             let Some(a) = r.iter().position(seen) else { return (0, vec![]) };
@@ -107,7 +111,7 @@ impl Over {
         self.rows.truncate(from);
         self.rows.par_extend(px.par_chunks(self.w).map(of))
     }
-    fn lie(&self, from: usize, px: &mut [[f32; 4]]) {
+    pub fn lie(&self, from: usize, px: &mut [[f32; 4]]) {
         px.par_chunks_mut(self.w).enumerate().for_each(|(i, r)| {
             let none = (0, vec![]);
             let (at, over) = self.rows.get(from + i).unwrap_or(&none);
@@ -170,24 +174,37 @@ pub(super) fn ready(p: &Project, album: &SequenceRef, c: &Clip, a: &Args) -> Res
 fn marked(app: &App, p: &ProjectRef, (w, h): (u32, u32), space: &str, album: &SequenceRef, c: &Clip, set: &ExportSettings) -> Result<Option<Over>> {
     let Some(marks) = unread(p, album, c, set)? else { return Ok(None) };
     let t = moment(album, c);
-    let mut q = Project::clone(p);
-    let first = q.next_id;
+    let first = p.next_id;
     let media = marks.media(first);
-    let free = first + media.len() as u64;
-    let clips = marks.clips(p, album, t, (w, h), free + 1, first);
+    let clips = marks.clips(p, album, t, (w, h), first + media.len() as u64 + 1, first);
+    // (what is transparent comes multiplied)
+    let mut over = Over::new(w as usize);
+    laid(app, p, Laid { size: (w, h), space, rate: album.rate, at: t, clear: true }, media, clips, &mut |from, px| over.put(from, px))?;
+    Ok(Some(over))
+}
+/// A picture of clips that lie over one another: how large it is, in which colours, at which time, and whether nothing is where none of them is.
+pub(super) struct Laid<'a> {
+    pub size: (u32, u32),
+    pub space: &'a str,
+    pub rate: FrameRate,
+    pub at: Time,
+    pub clear: bool,
+}
+/// Draws clips of a timeline of their own. Media that they need has the ids from the next of the project on.
+pub(super) fn laid(app: &App, p: &ProjectRef, l: Laid, media: Vec<MediaItem>, clips: Vec<Clip>, take: &mut dyn FnMut(usize, &[[f32; 4]])) -> Result<()> {
+    let (w, h) = l.size;
+    let mut q = Project::clone(p);
+    let free = q.next_id + media.len() as u64;
     let n = clips.len() as u64;
     media.into_iter().for_each(|m| drop(q.media.insert(m.id, Arc::new(m))));
-    let mut s = Sequence { id: free, rate: album.rate, width: w, height: h, ..Default::default() };
-    s.video = clips.into_iter().enumerate().map(|(k, c)| Arc::new(Track { id: free + 1 + n + k as u64, clips: vec![Arc::new(c)], ..Default::default() })).collect();
+    let mut s = Sequence { id: free, rate: l.rate, width: w, height: h, ..Default::default() };
+    s.video = clips.into_iter().enumerate().map(|(k, c)| Arc::new(Track { id: free + 1 + n + k as u64, clips: vec![Arc::new(Clip { id: free + 1 + k as u64, ..c })], ..Default::default() })).collect();
     q.next_id = free + 2 + 2 * n;
     let s = Arc::new(s);
     q.sequences.insert(s.id, s.clone());
     let q = Arc::new(q);
-    let o = RenderOpts { quality: Quality::High, exact: true, transparent: true, output: Some(space.into()), ..RenderOpts::new(w, h) };
-    // (what is transparent comes multiplied)
-    let mut over = Over { w: w as usize, rows: vec![] };
-    app.engine.picture_rows(&Plan::build(&q, &s, album.rate.snap_down(t), &o), pn_gpu::fmt::RGBA32F, [0, 0, w, h], &mut |from, px| over.put(from, px))?;
-    Ok(Some(over))
+    let o = RenderOpts { quality: Quality::High, exact: true, transparent: l.clear, output: Some(l.space.into()), ..RenderOpts::new(w, h) };
+    app.engine.picture_rows(&Plan::build(&q, &s, l.rate.snap_down(l.at), &o), pn_gpu::fmt::RGBA32F, [0, 0, w, h], take).map(drop)
 }
 /// The settings of a watermark that a call has, by the names of renders.
 fn mark(a: &Args) -> Result<Option<ExportSettings>> {
@@ -204,6 +221,7 @@ pub(super) fn check(a: &Args) -> Result<()> {
     ensure!(SHARPEN.contains(&s), "sharpen: '{s}' is none of {}", SHARPEN.join(", "));
     let k = a.f64("sharpness").unwrap_or(50.0);
     ensure!((0.0..=100.0).contains(&k), "sharpness {k} is outside of 0..100");
+    border::of(a)?;
     mark(a).map(drop)
 }
 /// The same of a picture that is there.
@@ -377,7 +395,7 @@ mod tests {
                 want.iter_mut().zip(&over).for_each(|(p, m)| (0..3).for_each(|c| p[c] = p[c] * (1.0 - m[3]) + m[c]))
             }
             for n in [1, 2, 7, 40, h] {
-                let mut o = Over { w, rows: vec![] };
+                let mut o = Over::new(w);
                 over.chunks(n * w).enumerate().for_each(|(i, r)| o.put(i * n, r));
                 let mut last = Last { sharper: Sharper::of((w as u32, h as u32), sigma, amount), over: marked.then_some(o) };
                 let mut got: Vec<[f32; 4]> = vec![];

@@ -148,6 +148,7 @@ pub const PATHS: &[PathArg] = &[
     p("photo", &["ingest"], "also", Into),
     p("photo", &["proof", "print"], "profile", Refer),
     p("photo", &["print"], "path", Write(&["pdf"])),
+    p("photo", &["collage"], "path", Write(&["jpg", "jpeg", "png", "tif", "tiff"])),
     // (a text, or the path of a picture)
     p("photo", &["export"], "watermark", Refer),
     p("openfx", &["look"], "bundle", Read),
@@ -839,7 +840,7 @@ mod tests {
         "glossary", "known", "provider", "instead",
         "filter", "frame", "shared", "def", "thumbnail", "min", "of", "marker",
         "anyway", "hash", "jump", "section", "chart", "display",
-        "code", "mark", "page", "script",
+        "code", "mark", "page", "script", "border_shape", "border_words",
         "expr", "file", "fonts", "mapping",
         "control", "command", "profile", "on", "url", "sound", "scopes", "request",
         "guides", "changes", "role", "choices", "long", "short", "watch", "pattern", "prefer",
@@ -986,6 +987,8 @@ mod tests {
             ("providers.rs", "write_atomic(", 1),
             // (what a provider made: new names in the folder Generated beside the project)
             ("tools/generate.rs", "Output::clone_of(", 1),
+            // (beside the project, under a name that is free; of a rehearsal among what goes by itself)
+            ("tools/score.rs", "write_wav(", 2),
             ("tools/story/cover.rs", "Output::create(", 1),
             // (a sound that comes with Pounce, beside the project)
             ("tools/sounds.rs", "Output::clone_of(", 1),

@@ -1,4 +1,4 @@
-//! Performance budgets of titles, scopes and the viewer (docs/PRINCIPLES.md E-7) for an M4 Pro: 14 % above what they take at the highest GPU
+//! Performance budgets of titles, scopes and the viewer for an M4 Pro: 14 % above what they take at the highest GPU
 //! clock, so that a regression of 30 % fails. Only runs between two runs of a reference workload that take what they take at that clock count. A
 //! row without enough of them in every round (other processes draw, or keep the clock down) is not judged and the result says so:
 //! POUNCE_STRICT_PERF=1 makes that a failure, POUNCE_BENCH=1 judges it anyway.

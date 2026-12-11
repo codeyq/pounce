@@ -39,7 +39,7 @@ A package (`.pouncepkg`) is a zip archive whose entries are stored uncompressed;
 | Field | |
 |---|---|
 | `format` | `"pounce"` |
-| `version`, `minor` | 1, 13 |
+| `version`, `minor` | 1, 14 |
 | `uuid` | identity; a copy has another one |
 | `name`, `notes` | |
 | `next_id` | first id that is not used |
@@ -463,6 +463,12 @@ What is new is written only where it is used. A version before 13 opens such a f
 
 - **Landscapes.** `of` of an outline can be `water`, `plants`, `buildings`, `mountains` and `ground`. A version before 13 takes such a mask for one of people.
 
+## Minor version 14
+
+What is new is written only where it is used. A version before 14 opens such a file with a note, keeps what it does not know to the letter, and does without it:
+
+- **Borders of photos.** `border`, `border_shape` and `border_words` of a job of photos (`photos`), by the names of `photo op=export`. A version before 14 renders the photos without a border.
+
 New types of effects, generators and nodes of compositions are in the tables of `schema_get`; a version that does not know one leaves it out or hands on what comes in.
 
 ## Proposals for a later minor version
@@ -487,3 +493,4 @@ Nothing of this is written yet.
 | 1.10 | no `flow` (of a stroke), `flows` (of a window) with `mark`, `points` and `flow`, `rel` (of a timeline); nothing behind the cells of what Remove filled | none. New besides: `tone_seen`, `qual_seen` and `hue_bright` of a node of a photo, `raw.full` in `meta` of camera RAW. Tones (highlights, shadows, whites, blacks), keys and curves of hue that a photo has already do without them and look as they did |
 | 1.11 | no `late_blue` (of a node) | none. Photos keep the rendering that they have |
 | 1.12 | no landscapes in outlines | none |
+| 1.13 | no `border`, `border_shape` and `border_words` (of a job of photos) | none |

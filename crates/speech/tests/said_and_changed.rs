@@ -102,7 +102,7 @@ fn a_voice_of_the_system_says_a_text_into_memory() {
     let e = voices::say("x", "no.such.voice", Way { speed: 1.0, pitch: 1.0 }, &|| false).unwrap_err();
     assert!(format!("{e:#}").contains("no voice no.such.voice"), "{e:#}");
 }
-/// The test of the roadmap: what a voice of the system says is understood again by speech recognition, at least 95 % of the words. The recogniser of the
+/// What a voice of the system says is understood again by speech recognition, at least 95 % of the words. The recogniser of the
 /// system needs the person's permission, which no test asks for: this runs only with the word of whoever is at the Mac, `POUNCE_REAL_SPEECH=1 … --ignored`, from a
 /// program that was allowed to listen. Nothing is sent anywhere (on this Mac only, as `apple` asks it).
 #[test]

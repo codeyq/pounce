@@ -737,6 +737,8 @@ fn the_table_of_a_search_is_the_index() {
         tags: Vec<String>,
         fav: bool,
     }
+    // (other programs of tests have the shared one open)
+    let _home = Home::new();
     let r = Rig::new("table");
     let lib = r.dir.join("Table");
     let mut all: Vec<File> = vec![];

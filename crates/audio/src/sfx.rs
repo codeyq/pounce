@@ -70,30 +70,30 @@ pub fn make(id: &str) -> Option<Vec<[f32; 2]>> {
 
 // ------------------------------------------------------------------ what they are made of
 /// Numbers by chance, the same ones every time.
-struct Chance(u32);
+pub(crate) struct Chance(pub(crate) u32);
 impl Chance {
-    fn next(&mut self) -> u32 {
+    pub(crate) fn next(&mut self) -> u32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
         self.0 ^= self.0 << 5;
         self.0
     }
     /// 0..1
-    fn part(&mut self) -> f32 {
+    pub(crate) fn part(&mut self) -> f32 {
         (self.next() >> 8) as f32 / 16_777_216.0
     }
-    fn between(&mut self, a: f32, b: f32) -> f32 {
+    pub(crate) fn between(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.part()
     }
-    fn white(&mut self) -> f32 {
+    pub(crate) fn white(&mut self) -> f32 {
         self.part() * 2.0 - 1.0
     }
 }
 /// Noise that has less the higher it is, 3 dB an octave: white noise through filters of first order, two octaves apart, each half as loud as the one below it.
 #[derive(Default)]
-struct Pink([f32; 5]);
+pub(crate) struct Pink([f32; 5]);
 impl Pink {
-    fn next(&mut self, c: &mut Chance) -> f32 {
+    pub(crate) fn next(&mut self, c: &mut Chance) -> f32 {
         const CORNER: [f32; 5] = [25.0, 100.0, 400.0, 1600.0, 6400.0];
         let w = c.white();
         let (mut sum, mut g) = (0.0, 1.0);
@@ -109,10 +109,10 @@ impl Pink {
 }
 /// A filter of second order whose corner may move with every sample (trapezoidal integration).
 #[derive(Default, Clone, Copy)]
-struct Filter([f32; 2]);
+pub(crate) struct Filter([f32; 2]);
 impl Filter {
     /// Low, band and high.
-    fn run(&mut self, x: f32, hz: f32, q: f32) -> [f32; 3] {
+    pub(crate) fn run(&mut self, x: f32, hz: f32, q: f32) -> [f32; 3] {
         let g = (PI * hz.clamp(10.0, R * 0.45) / R).tan();
         let k = 1.0 / q.max(0.1);
         let a = 1.0 / (1.0 + g * (g + k));
@@ -125,45 +125,45 @@ impl Filter {
 }
 /// The phase of a tone, 0..1.
 #[derive(Default)]
-struct Phase(f32);
+pub(crate) struct Phase(pub(crate) f32);
 impl Phase {
     fn next(&mut self, hz: f32) -> f32 {
         let p = self.0;
         self.0 = (self.0 + hz / R).fract();
         p
     }
-    fn sine(&mut self, hz: f32) -> f32 {
+    pub(crate) fn sine(&mut self, hz: f32) -> f32 {
         (self.next(hz) * TAU).sin()
     }
     /// A sawtooth without what folds back (a polynomial at its step).
-    fn saw(&mut self, hz: f32) -> f32 {
+    pub(crate) fn saw(&mut self, hz: f32) -> f32 {
         let (p, d) = (self.next(hz), hz / R);
         let step = if p < d { let t = p / d; t + t - t * t - 1.0 } else if p > 1.0 - d { let t = (p - 1.0) / d; t * t + t + t + 1.0 } else { 0.0 };
         2.0 * p - 1.0 - step
     }
 }
-fn n(secs: f32) -> usize {
+pub(crate) fn n(secs: f32) -> usize {
     (secs * R) as usize
 }
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
+pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t.clamp(0.0, 1.0)
 }
 /// From `a` to `b` by equal steps of the ear.
-fn glide(a: f32, b: f32, t: f32) -> f32 {
+pub(crate) fn glide(a: f32, b: f32, t: f32) -> f32 {
     a * (b / a).powf(t.clamp(0.0, 1.0))
 }
 /// Up to 1 at `top` and down to 0 at 1, softly.
-fn hump(t: f32, top: f32) -> f32 {
+pub(crate) fn hump(t: f32, top: f32) -> f32 {
     let x = if t < top { t / top } else { (1.0 - t) / (1.0 - top) };
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }
 /// Halved every `half` seconds.
-fn dies(t: f32, half: f32) -> f32 {
+pub(crate) fn dies(t: f32, half: f32) -> f32 {
     0.5f32.powf(t / half)
 }
 /// To the left (-1) and to the right (1), as loud everywhere.
-fn pan(x: f32, p: f32) -> [f32; 2] {
+pub(crate) fn pan(x: f32, p: f32) -> [f32; 2] {
     let a = (p.clamp(-1.0, 1.0) + 1.0) * PI * 0.25;
     [x * a.cos(), x * a.sin()]
 }
@@ -173,7 +173,7 @@ fn mix(a: &mut [[f32; 2]], b: [f32; 2], i: usize) {
     }
 }
 /// A room: eight delays that feed each other, darker with every turn. `secs`: until it is a thousandth; `wet`: how much of it is heard.
-fn room(x: &[[f32; 2]], secs: f32, dark: f32, wet: f32, tail: f32) -> Vec<[f32; 2]> {
+pub(crate) fn room(x: &[[f32; 2]], secs: f32, dark: f32, wet: f32, tail: f32) -> Vec<[f32; 2]> {
     const LONG: [usize; 8] = [1427, 1637, 1811, 1987, 2239, 2477, 2707, 2971];
     let mut lines: Vec<Vec<f32>> = LONG.iter().map(|l| vec![0.0; *l]).collect();
     let keep = LONG.map(|l| 0.001f32.powf(l as f32 / R / secs.max(0.05)));
@@ -246,7 +246,7 @@ fn around(x: Vec<[f32; 2]>, over: f32) -> Vec<[f32; 2]> {
     let top = y.iter().flatten().fold(0.0f32, |a, v| a.max(v.abs())).max(1e-9);
     y.iter().map(|v| v.map(|a| a * 0.5 / top)).collect()
 }
-fn soft(x: f32) -> f32 {
+pub(crate) fn soft(x: f32) -> f32 {
     x.tanh()
 }
 /// A bell at `hz`: partials as they are in one.
@@ -652,7 +652,7 @@ impl Wander {
     fn new(c: &mut Chance, secs: f32) -> Wander {
         Wander { from: c.part(), to: c.part(), at: c.part(), step: 1.0 / secs / R }
     }
-    fn next(&mut self, c: &mut Chance) -> f32 {
+    pub(crate) fn next(&mut self, c: &mut Chance) -> f32 {
         self.at += self.step;
         if self.at >= 1.0 {
             (self.from, self.to, self.at) = (self.to, c.part(), self.at - 1.0)

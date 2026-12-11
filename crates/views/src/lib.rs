@@ -37,6 +37,7 @@ pub mod photo_tether;
 pub mod photo_moved;
 pub mod photo_jobs;
 pub mod photo_out;
+pub mod photo_collage;
 pub mod photo_print;
 pub mod photo_blur;
 pub mod photo_hdr;

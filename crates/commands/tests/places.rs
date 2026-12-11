@@ -119,6 +119,7 @@ const PLACES: &[(&str, &str, usize, &str)] = &[
     ("commands/src/tools/spelling.rs", "write_atomic(", 1, "own: the fonts that this person likes, in the library"),
     ("commands/src/tools/snapshots.rs", "remove_file(", 1, "own: timeline backups beyond 40, in the folder of kept states"),
     ("commands/src/tools/snapshots.rs", "write_atomic(", 1, "own: a timeline backup, named by its second"),
+    ("commands/src/tools/score.rs", "write_wav(", 2, "beside the project, in a folder of its own, under a name that is free: music that was made; of a rehearsal, among what goes by itself"),
     ("commands/src/tools/sounds.rs", "Output::clone_of(", 1, "beside the project, in a folder of its own: a sound that comes with Pounce; what has the name already stays (Taken::Number)"),
     ("commands/src/tools/story/cover.rs", "Output::create(", 1, "beside the project, in a folder of its own, under a name that is free; what has the name meanwhile stays (Taken::Number)"),
     ("commands/src/tools/story/eval.rs", "write_atomic(", 1, "own: recordings that tasks of the evaluation are made of, in the cache"),

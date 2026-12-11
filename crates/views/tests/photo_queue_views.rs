@@ -149,3 +149,76 @@ fn undo_after_rendering_is_of_the_photo() {
         r.call("job", json!({"op": "wait", "job": format!("job:{}", j.id), "timeout": 20}));
     }
 }
+/// A border is chosen in the popover, is seen there before anything is written, and the job has it; its words are asked for only where there is a border.
+#[test]
+fn a_border_is_chosen_and_seen() {
+    for size in [(1728.0, 1117.0), (1280.0, 720.0)] {
+        let mut r = Rig::new("border");
+        r.h = Headless::new(size.0, size.1, 1.0);
+        r.h.platform().inset = 84.0;
+        r.settle();
+        let to = r.dir.join("out");
+        r.h.platform().open_answers.push_back(vec![to.clone()]);
+        r.run("command photo.export");
+        let has = |r: &Rig, n: &str| r.h.tree().nodes.iter().find(|x| x.path.ends_with(&format!("tools/popup/{n}"))).map(|x| x.rect);
+        assert!(has(&r, "border").is_some() && has(&r, "border_words").is_none() && has(&r, "look").is_none(), "{}", r.h.dump());
+        let path = r.h.tree().nodes.iter().find(|x| x.path.ends_with("popup/border")).unwrap().path.clone();
+        r.run(&format!("click {path}\nwait 0.3\nkey down\nkey enter"));
+        assert!(has(&r, "border_words").is_some(), "{}", r.h.dump());
+        let look = has(&r, "look").expect("a picture of it");
+        let go = has(&r, "go").unwrap();
+        assert!(look.h >= 96.0 && go.b() <= size.1 && has(&r, "out.which").unwrap().y >= 0.0, "all of it is in the window of {size:?}: {look:?} {go:?}");
+        // it comes
+        let dark = |r: &mut Rig| {
+            let i = r.h.pixels().unwrap();
+            let (w, x, y) = (size.0 as usize, look.cx() as usize, look.cy() as usize);
+            let at = (y * w + x) * 4;
+            i[at] as u32 + i[at + 1] as u32 + i[at + 2] as u32
+        };
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while dark(&mut r) < 200 {
+            assert!(std::time::Instant::now() < end, "no picture comes");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            r.settle();
+        }
+        r.press("Render this photo…");
+        for _ in 0..3 {
+            r.settle();
+        }
+        let p = r.sh.s.app.project();
+        let j = p.queue.first().cloned().unwrap_or_else(|| panic!("{}", r.h.dump()));
+        assert_eq!(j.photos.as_ref().unwrap().border, "strip");
+        let s = r.call("job", json!({"op": "wait", "job": format!("job:{}", j.id), "timeout": 20}));
+        assert_eq!(s["state"], "done", "{s}");
+        let f = std::fs::read_dir(&to).unwrap().flatten().map(|e| e.path()).find(|f| f.extension().is_some_and(|e| e == "jpg")).unwrap();
+        let i = pn_media::load_image(&f).unwrap();
+        assert!(i.w == 240 && i.h > 170, "{}x{}", i.w, i.h);
+    }
+}
+/// A collage: seen in the popover as it will be, saved where the person says.
+#[test]
+fn a_collage_is_seen_and_saved() {
+    for size in [(1728.0, 1117.0), (1280.0, 720.0)] {
+        let mut r = Rig::new("collage");
+        r.h = Headless::new(size.0, size.1, 1.0);
+        r.h.platform().inset = 84.0;
+        r.settle();
+        let to = r.dir.join("both.jpg");
+        r.h.platform().save_answers.push_back(Some(to.clone()));
+        r.run("command photo.collage");
+        // one photo is chosen: both of the album are meant
+        assert!(r.h.tree().nodes.iter().any(|n| n.path.ends_with("out.which/all") && n.flags.has(pn_ui::core::Flags::CHECKED)), "{}", r.h.dump());
+        let page = r.h.tree().nodes.iter().find(|n| n.path.ends_with("popup/page")).unwrap_or_else(|| panic!("{}", r.h.dump())).rect;
+        assert!((page.w / page.h - 0.75).abs() < 0.02 && page.y >= 0.0 && page.b() <= size.1, "{page:?}");
+        r.press("Save collage…");
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !to.is_file() {
+            assert!(std::time::Instant::now() < end, "{}", r.h.dump());
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            r.settle();
+        }
+        r.settle();
+        let i = pn_media::load_image(&to).unwrap();
+        assert_eq!((i.w, i.h), (2250, 3000));
+    }
+}

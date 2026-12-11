@@ -292,6 +292,11 @@ fn every_bundled_recipe_passes_on_the_kit() {
     assert!(held(&v), "{v}");
     let q = r.seq();
     assert_eq!((q.width, q.height), (1080, 1920));
+    // without music: it is made
+    let v = run("short_video", json!({"secs": 10, "footage": three, "style": "travel"}));
+    assert!(held(&v), "{v}");
+    let q = r.seq();
+    assert!(q.audio.iter().flat_map(|t| &t.clips).any(|c| r.app.project().media[&c.media].name.starts_with("Travel")), "{v}");
     // somebody who speaks, with a picture of it
     r.call("timeline", json!({"op": "create", "name": "Talk", "rate": "29.97", "size": [1920, 1080]}));
     r.call("place", json!({"source": {"media": r.id("C0011.MP4"), "in": "0s", "out": "4s"}, "mode": "append"}));

@@ -107,3 +107,40 @@ fn what_somebody_said_is_finished() {
     drop((sh, h));
     let _ = std::fs::remove_dir_all(&dir);
 }
+/// Music from the menu: it lies under the film; chosen again it is another piece.
+#[test]
+fn music_is_made_from_the_menu() {
+    pn_views::strings::register();
+    pn_ui::i18n::set_thread_lang(Some(Lang::Zh));
+    let _home = pn_base::Home::new();
+    let app = App::new(Engine::new());
+    app.engine.sound.set_silent();
+    let call = |tool: &str, a: Value| app.call(&Ctx { actor: "person", ..Ctx::none() }, tool, a.clone()).unwrap_or_else(|e| panic!("{tool} {a}: {e:#}")).json;
+    call("project", json!({"op": "new", "name": "T", "rate": "25", "size": [640, 360], "discard": true}));
+    call("timeline", json!({"op": "create", "name": "Hills", "rate": "25", "size": [640, 360]}));
+    call("place", json!({"source": {"kind": "generator", "generator": "gradient", "duration": "12"}, "mode": "append"}));
+    let mut h = Headless::new(1728.0, 1117.0, 1.0);
+    let mut sh = Shell::new(app.clone());
+    sh.s.page = Page::Edit;
+    let music = || app.project().active().map(|q| q.audio.iter().filter(|t| t.name == "Music").flat_map(|t| t.clips.iter().map(|c| (c.media, c.end().secs()))).collect::<Vec<_>>()).unwrap_or_default();
+    let mut before = vec![];
+    for _ in 0..2 {
+        (0..6).for_each(|_| h.step(1.0 / 60.0, &mut |ui: &mut Ui| sh.ui(ui)));
+        assert_eq!(h.ui.cmds.reason("music.travel"), None);
+        h.ui.run("music.travel");
+        let end = Instant::now() + Duration::from_secs(60);
+        while music().len() != 1 || music() == before {
+            h.step(1.0 / 60.0, &mut |ui: &mut Ui| sh.ui(ui));
+            assert!(Instant::now() < end, "no music was made: {:?}", music());
+            std::thread::sleep(Duration::from_millis(10))
+        }
+        // (the task that made it ends)
+        while sh.s.tasks.list().iter().any(|t| t.state() == pn_views::tasks::TaskState::Running) {
+            std::thread::sleep(Duration::from_millis(10))
+        }
+        before = music();
+        assert_eq!(before[0].1, 12.0);
+    }
+    (0..6).for_each(|_| h.step(1.0 / 60.0, &mut |ui: &mut Ui| sh.ui(ui)));
+    assert!(h.dump().contains("已配上旅行配乐，再选一次换一首"), "{}", h.dump());
+}

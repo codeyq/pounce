@@ -23,6 +23,19 @@ pub const STRINGS: &[Entry] = &[
     ("out.sh.screen", "Screens", "屏幕"),
     ("out.sh.paper", "Paper", "打印"),
     ("out.mark", "Watermark", "水印"),
+    ("out.border", "Border", "边框"),
+    ("out.b.none", "None", "无"),
+    ("out.b.strip", "White strip", "白色参数条"),
+    ("out.b.strip_dark", "Black strip", "黑色参数条"),
+    ("out.b.white", "White", "白边"),
+    ("out.b.black", "Black", "黑边"),
+    ("out.b.blur", "Blurred photo", "模糊背景"),
+    ("out.b.instant", "Instant film", "拍立得"),
+    ("out.shape", "Aspect", "比例"),
+    ("out.sh.own", "As the photo", "随照片"),
+    ("out.words", "Text", "文字"),
+    ("out.words_own", "Camera and settings", "相机和拍摄参数"),
+    ("out.look", "How it will look", "效果预览"),
     ("out.names", "Names", "文件名"),
     ("out.says", "Metadata", "元数据"),
     ("out.m.all", "All", "全部"),
@@ -52,6 +65,8 @@ const FORMATS: [(&str, &str); 7] = [("jpeg", "JPEG"), ("heic", "HEIC"), ("avif",
 /// The last two are HDR: a file of eight bits has no room for them.
 const SPACES: [(&str, &str); 6] = [("", "out.sp.own"), ("srgb", "sRGB"), ("display-p3", "Display P3"), ("adobe-rgb", "Adobe RGB"), ("pq", "HDR PQ"), ("hlg", "HDR HLG")];
 const SHARPEN: [(&str, &str); 3] = [("off", "out.sh.off"), ("screen", "out.sh.screen"), ("paper", "out.sh.paper")];
+const BORDERS: [(&str, &str); 7] = [("none", "out.b.none"), ("strip", "out.b.strip"), ("strip_dark", "out.b.strip_dark"), ("white", "out.b.white"), ("black", "out.b.black"), ("blur", "out.b.blur"), ("instant", "out.b.instant")];
+const SHAPES: [(&str, &str); 8] = [("", "out.sh.own"), ("1:1", "1:1"), ("4:5", "4:5"), ("3:4", "3:4"), ("9:16", "9:16"), ("4:3", "4:3"), ("3:2", "3:2"), ("16:9", "16:9")];
 const SAYS: [(&str, &str); 3] = [("all", "out.m.all"), ("camera", "out.m.camera"), ("none", "out.m.none")];
 
 /// What the next export is made with.
@@ -116,7 +131,8 @@ pub fn button(ui: &mut Ui, s: &mut Session, album: Num) {
     if ui.popup_open(id) {
         ui.popup(id, &PopupOpts::new(o.rect, 320.0).side(Side::Above).align(1.0).pad(12.0), |ui| body(ui, s, album));
     }
-    crate::photo_print::ui(ui, s, album, o.id, o.rect)
+    crate::photo_print::ui(ui, s, album, o.id, o.rect);
+    crate::photo_collage::ui(ui, s, album, o.id, o.rect)
 }
 pub(crate) fn line(ui: &mut Ui, name: &str) -> Rect {
     let mut r = ui.alloc_fill(26.0);
@@ -169,6 +185,7 @@ fn body(ui: &mut Ui, s: &mut Session, album: Num) {
         (x.values, x.preset) = (own, String::new())
     }
     ui.space(6.0);
+    seen(ui, s, &x.values, if x.all { every.first() } else { chosen.first().or(every.first()) });
     if x.preset.is_empty() {
         let mut r = ui.alloc_fill(26.0);
         let b = r.cut_r(120.0);
@@ -192,6 +209,55 @@ fn body(ui: &mut Ui, s: &mut Session, album: Num) {
         ui.close_popups();
         ui.run("photo.export")
     }
+}
+/// How the first photo would be written: made beside the window, again whenever something of it changes.
+#[derive(Default)]
+struct Seen {
+    /// What is being made, and what is shown.
+    making: String,
+    shown: Option<(String, pn_gpu::Tex)>,
+    failed: String,
+    came: std::sync::Arc<parking_lot::Mutex<Option<(String, Option<pn_media::Image>)>>>,
+}
+fn seen(ui: &mut Ui, s: &Session, values: &Map<String, Value>, photo: Option<&String>) {
+    let framed = ["border", "border_shape"].iter().any(|k| values.contains_key(*k));
+    let Some(clip) = photo.and_then(|p| p.strip_prefix("clip:")?.parse::<Num>().ok()).filter(|_| framed) else { return };
+    let of: Map<String, Value> = values.iter().filter(|v| ["border", "border_shape", "border_words", "watermark", "watermark_position", "watermark_size", "watermark_opacity"].contains(&v.0.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+    // (the settings have room in every window)
+    let r = ui.alloc_fill((ui.screen().h - 560.0).clamp(96.0, 190.0));
+    let long = (r.w.max(r.h) * ui.draw.scale).round().max(64.0) as u32;
+    let key = format!("{clip} {} {long} {}", s.f.rev, Value::Object(of.clone()));
+    let id = Id::new("photo.out.seen");
+    let mut x = ui.remove_state::<Seen>(id).unwrap_or_default();
+    if let Some((k, i)) = x.came.lock().take() {
+        x.making.clear();
+        match i {
+            Some(i) => {
+                let px: Vec<u8> = i.px.iter().flat_map(|p| [p[0], p[1], p[2], 1.0].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
+                x.shown = Some((k, pn_gpu::gpu().main.texture_from(i.w, i.h, pn_gpu::fmt::RGBA8, &px)))
+            }
+            // (why is said where it is rendered)
+            None => x.failed = k,
+        }
+    }
+    let now = x.shown.as_ref().is_some_and(|v| v.0 == key) || x.failed == key;
+    if !now && x.making.is_empty() {
+        x.making = key.clone();
+        let (app, here, wake, came) = (s.app.clone(), s.app.here(), ui.waker(), x.came.clone());
+        pn_base::sys::spawn("pounce.photo.look", pn_base::sys::Qos::UserInitiated, move || {
+            let i = app.for_project(&here, || pn_gpu::autorelease(|| pn_commands::tools::photo_look(&app, clip, of, long))).ok();
+            *came.lock() = Some((key, i));
+            wake.wake()
+        });
+    }
+    let node = ui.make_id("look");
+    ui.draw.rrect(r, R4, ui.theme.bg_well);
+    if let Some((_, t)) = &x.shown {
+        ui.draw.image(crate::desk::fit_picture(r.inset(8.0), t), t, &ImageOpts { opaque: true, ..Default::default() })
+    }
+    ui.node(node, "look", r, Role::Image, tr("out.look").text, |_| {});
+    *ui.state::<Seen>(id) = x;
+    ui.space(8.0)
 }
 /// What photos are written as: format, colour space, sharpening, metadata, size, quality, watermark, names. Of the popover, and of a job in the Inspector.
 pub(crate) fn rows(ui: &mut Ui, out: &mut Map<String, Value>, preset: &str) {
@@ -254,7 +320,16 @@ pub(crate) fn rows(ui: &mut Ui, out: &mut Map<String, Value>, preset: &str) {
             own.insert("quality".into(), json!((v.round() as f64) / 100.0));
         }
     }
-    for (key, name, hint) in [("watermark", "out.mark", tr("out.no_mark").text), ("name", "out.names", tr("out.same_name").text)] {
+    for (key, name, of, d) in [("border", "out.border", &BORDERS[..], "none"), ("border_shape", "out.shape", &SHAPES[..], "")] {
+        if let Some(v) = choice(ui, key, name, of, &text(&own, key, d)) {
+            if v == d { drop(own.remove(key)) } else { drop(own.insert(key.into(), json!(v))) }
+        }
+    }
+    let framed = own.contains_key("border");
+    for (key, name, hint) in [("border_words", "out.words", tr("out.words_own").text), ("watermark", "out.mark", tr("out.no_mark").text), ("name", "out.names", tr("out.same_name").text)] {
+        if key == "border_words" && !framed {
+            continue;
+        }
         let r = line(ui, tr(name).text);
         let mut t = text(&own, key, "");
         if TextField::new(Caption::keyed(key, tr(name).text)).placeholder(hint).at(r).show(ui, &mut t).changed {

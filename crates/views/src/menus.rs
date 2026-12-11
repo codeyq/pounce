@@ -35,6 +35,7 @@ pub const STRINGS: &[Entry] = &[
     ("menu.recent_commands", "Used last", "最近使用"),
     ("menu.variants", "Variants", "变体"),
     ("menu.covers", "Covers", "封面"),
+    ("menu.music", "Music", "配乐"),
     ("menu.subtitles", "Subtitles", "字幕"),
     ("menu.photos", "Photos", "照片"),
     ("menu.deliver", "Check and deliver", "检查与交付"),
@@ -220,7 +221,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .sep()
         .cmds(&["tab.close", "project.close"])
         .sep()
-        .cmd("photo.print");
+        .cmds(&["photo.collage", "photo.print"]);
     let edit = m("menu.edit")
         .cmds(&["edit.undo", "edit.redo", "history.goTo"])
         .sep()
@@ -307,6 +308,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .sep()
         .cmds(&["assemble.judge", "variant.vertical", "variant.square", "variant.update"])
         .sub(sub("menu.covers"), list(&["cover.best", "cover.here", "cover.upright", "cover.mark"]))
+        .sub(sub("menu.music"), list(&all("music.")))
         .cmds(&["talk.finish", "punch.in", "accents.add"])
         .sep()
         .cmds(&["gap.close", "gap.closeAll", "gap.insert", "gap.mark", "gap.fill", "gap.fillSpeed", "range.pick", "range.focus", "range.split", "range.remove", "range.removeClose"])
@@ -329,7 +331,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .sub(sub("menu.printer"), list(&all("printer.")))
         .sub(sub("menu.channels"), list(&all("channels.")))
         .sep()
-        .cmds(&["grade.auto", "grade.suggested", "grade.match", "grade.chart", "grade.chartShown", "grade.fromPrev", "grade.fromPrev2"])
+        .cmds(&["grade.auto", "grade.suggested", "grade.match", "grade.chart", "grade.chartShown", "grade.fromPrev", "grade.fromPrev2", "grade.beforeAfter"])
         .sub(sub("menu.ripple"), list(&RIPPLE))
         .sub(crate::photo_merge::sub().0, crate::photo_merge::menu())
         .cmds(&["photo.group", "photo.auto", "photo.camera", "photo.denoise", "photo.enlarge", "photo.film", "photo.takeOver", "grade.group", "grade.ungroup", "grade.collapse", "grade.save"])
@@ -524,7 +526,7 @@ pub fn clip_items(ui: &Ui, s: &Session, id: pn_base::Id) -> Menu {
     let picture = list(&["clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.reframe", "clip.closeUp", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen", "fx.add"]);
     let picture = family(family(family(picture, "menu.pan", "pan."), "menu.crop", "crop."), "menu.align", "layer.");
     let together = family(list(&all("pip.")), "menu.collage", "collage.");
-    let grade = list(&["grade.fromPrev", "grade.fromPrev2", "grade.auto", "grade.suggested", "grade.match", "grade.chart", "grade.chartShown"]);
+    let grade = list(&["grade.fromPrev", "grade.fromPrev2", "grade.auto", "grade.suggested", "grade.match", "grade.chart", "grade.chartShown", "grade.beforeAfter"]);
     let grade = if RIPPLE.iter().any(|x| has.contains(x)) { add(grade.sep().section(tr("menu.ripple").text), &RIPPLE) } else { grade };
     let grade = add(grade.sep(), &["grade.group", "grade.ungroup", "grade.collapse", "still.grab", "deliverable.reset"]);
     let grade = add(grade.sep(), &["grade.save", "grade.saveLut", "grade.saveLutLog", "grade.saveCdl", "grade.saveAmf", "grade.importCdl", "grade.importAmf"]);
@@ -592,7 +594,7 @@ pub fn timeline_items(s: &Session, id: pn_base::Id) -> Menu {
     }
     // (an album, on the page that shows it: nothing of film)
     if s.page == crate::session::Page::Photo {
-        return Menu::new().cmds(&["photo.group", "photo.auto", "photo.export", "photo.print"]);
+        return Menu::new().cmds(&["photo.group", "photo.auto", "photo.export", "photo.collage", "photo.print"]);
     }
     let sub = |k: &'static str, ids: &[&str]| (format!("{}##{k}", tr(k).text), Menu::new().cmds(ids));
     let mut m = Menu::new().cmds(&["timeline.settings", "timeline.save", "timeline.new", "tab.close", "timeline.stack", "timeline.gapless", "timeline.toSource"]).sep().cmds(&["talk.finish", "punch.in", "accents.add"]).sep();
@@ -602,10 +604,11 @@ pub fn timeline_items(s: &Session, id: pn_base::Id) -> Menu {
         sub("menu.subtitles", &["subtitle.fromSpeech", "subtitle.fix", "subtitle.import", "subtitle.save", "transcript.save", "transcript.fillers", "transcript.pauses"]),
         sub("menu.variants", &["variant.vertical", "variant.square", "variant.update", "assemble.judge"]),
         sub("menu.covers", &["cover.best", "cover.here", "cover.upright", "cover.mark"]),
+        sub("menu.music", &["music.lofi", "music.piano", "music.upbeat", "music.travel", "music.cinematic", "music.ambient", "music.tech"]),
         sub("menu.titles", &["title.watermark", "title.removeWatermark", "title.palette", "title.fromTable", "title.spelling"]),
         sub("menu.deliverables", &["deliverable.sdr", "deliverable.hdr", "deliverable.next", "deliverable.remove"]),
         sub("menu.conform", &["color.trace", "color.traceApply", "conform.conflicts", "conform.resolve", "conform.folder", "conform.bin", "conform.compare"]),
-        sub("menu.photos", &["photo.group", "photo.auto", "photo.export", "photo.print"]),
+        sub("menu.photos", &["photo.group", "photo.auto", "photo.export", "photo.collage", "photo.print"]),
         sub("menu.deliver", &["job.quick", "job.add", "timeline.handles", "timeline.turnover", "timeline.shotFolder", "timeline.dolbyImport", "timeline.dolbySave", "chapter.copy", "frame.saveSheet", "still.markers", "cache.mark", "cache.unmark", "cache.keep", "cache.letGo", "audio.analyse", "audio.loudnessReset", "audio.fieldAmbix", "audio.field514", "audio.field714", "audio.objects"]),
     ] {
         m = m.sub(name, part)

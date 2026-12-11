@@ -113,6 +113,7 @@ A 3D LUT cannot be inverted here	ここでは 3D LUT を反転できません
 A 3D table has the same size in all three directions	3Dテーブルは3方向すべてで同じサイズです
 A CDL with a 0 cannot be turned round	0を含むCDLは反転できません
 A Cineon picture of {0} x {1} is out of range	{0} x {1}のCineon画像は範囲外です
+A collage takes 30 photos at most	コラージュは最大 30 枚です
 A DCP decides it: X'Y'Z' JPEG 2000 of its picture, full range	DCPで決まります：映像サイズに応じたX'Y'Z'のJPEG 2000、フルレンジ
 A DPX picture of {0} x {1} is out of range	{0} x {1}のDPX画像は範囲外です
 A LUT is missing: what is made of it would be without	LUT が見つかりません：作成されるものには LUT が含まれません
@@ -431,11 +432,14 @@ ACES AP0	ACES AP0
 ACES AP1	ACES AP1
 ACES output	ACES 出力
 ACES tone	ACES トーン
+Add music	音楽を追加
 Add sounds	効果音を追加
 Add sounds to transitions and titles	トランジションとタイトルに効果音を追加
 AIFF files end at 4 GB: choose WAV	AIFFファイルは4 GBまでです。WAVを選んでください
 AIFF files hold PCM: choose 16, 24 or 32 bit PCM	AIFFファイルはPCMを格納します。16、24、または32ビットPCMを選んでください
+Ambient music	アンビエント音楽
 ARRI ColorGammaSxS={0}	ARRI ColorGammaSxS={0}
+As the photos make it	写真に合わせる
 ASS event '{0}'	ASSイベント「{0}」
 ASS event '{}'	ASSイベント「{}」
 ASS style field '{0}'	ASSスタイルフィールド「{0}」
@@ -839,6 +843,9 @@ B-frames	Bフレーム
 B-roll	Bロール
 B-roll role	役割：Bロール
 B-spline	B スプライン
+Black strip	黒い帯
+Blurred photo	ぼかした写真
+border	枠
 BT.2111 HDR Bars	BT.2111 HDRカラーバー
 Back	戻る
 Back Colour	背面のカラー
@@ -1116,8 +1123,11 @@ Bytes	バイト
 Bézier	ベジェ
 C	C
 CAF of {0} bits is not supported	{0}ビットのCAFには対応していません
+Camera and settings	カメラと撮影設定
 CDL Power	CDLパワー
+Choose two photos or more	写真を 2 枚以上選んでください
 CIE	CIE
+Cinematic music	映画風の音楽
 CJK–Latin Spacing	和欧文間隔
 Cache	キャッシュ
 Cache alone	単独でキャッシュ
@@ -1447,6 +1457,7 @@ Code that the device shows	デバイスに表示されたコード
 Codec	コーデック
 Codec padding	コーデックのパディング
 Collage	コラージュ
+Collage…	コラージュ…
 Collapse group	グループをクリップに統合
 Color boost	カラーブースト
 Color page	カラーページ
@@ -2001,6 +2012,7 @@ EBU Bars	EBUカラーバー
 EBU STL	EBU STL
 EBU-TT	EBU-TT
 EBU-TT-D	EBU-TT-D
+Electronic music	電子音楽
 EXR sequence (ACEScg)	EXR連番（ACEScg）
 EXR with alpha (ACEScg)	EXR、アルファ付き（ACEScg）
 Earlier by 1 ms	1 ms早く
@@ -2128,6 +2140,11 @@ Expects {space}	入力は{space}
 Exponential	指数
 Finish talking head	トーク動画を仕上げる
 Finished. One undo takes all of it back	仕上がりました。1回の取り消しですべて元に戻ります
+How it will look	仕上がりのプレビュー
+Instant film	インスタント写真
+Lo-fi	ローファイ
+Lo-fi music	ローファイ音楽
+Long picture	縦長の画像
 Make cover	カバーを作成
 Make cover of this frame	このフレームでカバーを作成
 Make upright cover	縦長カバーを作成
@@ -2136,7 +2153,11 @@ Mark good covers	カバーに良い場面をマーク
 No sound that comes with Pounce is called {0}	{0}という付属の効果音はありません
 No transition or title that moves lacks a sound	効果音が必要な動きのあるトランジションやタイトルはありません
 Nothing came closer: the shots of one recording come closer in turn	寄りにできるカットがありません。同じ素材のカットが続くときに1つおきに寄ります
+Piano	ピアノ
+Piano music	ピアノ音楽
 Punch in	1カットおきに寄る
+Round corners	角丸
+Save collage…	コラージュを保存…
 Save to a file	ファイルに保存
 Save as file…	ファイルとして保存…
 Save camera…	カメラを保存…
@@ -3271,6 +3292,8 @@ Its white ({0}) does not lie above its black ({1})	ホワイトレベル（{0}�
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	{1}:{2}ピクセルの{0}列が幅に合いませんでした：{3}列になりました
 JPEG 2000 (J2C)	JPEG 2000（J2C）
 JPEG 2000 depth	JPEG 2000のビット深度
+shape of the border	枠の形
+Show before and after	前後の比較を作る
 Sounds go on transitions or titles, not on {0}	効果音はトランジションかタイトルに付けます（{0}には付けられません）
 Stop if something is missing	不足があれば停止
 JPEG 2000 is written in 8, 10, 12 or 16 bits, not {0}	JPEG 2000は8、10、12、16ビットで書き込まれます（{0}ビットは不可）
@@ -4008,6 +4031,7 @@ Networks	ネットワーク
 SCC	SCC
 Scenarist closed captions	Scenarist クローズドキャプション
 Subtitles of the file	ファイル内の字幕を取り出す
+Tech	エレクトロ
 The pictures cannot take closed captions	この映像にはクローズドキャプションを入れられません
 The recording holds no subtitles	素材に字幕が含まれていません
 The subtitle at {0} is too long for STL	{0} の字幕は STL には長すぎます
@@ -4017,6 +4041,9 @@ The ACES Metadata File says nothing of a picture	ACESメタデータファイル
 The clip shows no recording: an ACES Metadata File is of one	クリップに収録素材がありません。ACESメタデータファイルは収録素材のためのものです
 The saturation of a correction has to be a number of at least 0	補正の彩度は0以上の数値でなければなりません
 This table is no look of ACES	このテーブルはACESのルックではありません
+Travel music	旅の音楽
+Upbeat	軽快
+Upbeat music	軽快な音楽
 Where the sky is	空の場所
 Noise of photos	写真のノイズ
 Noise of film	動画のノイズ
@@ -4048,6 +4075,9 @@ put behind the end at {1}; the timeline is {2} frames shorter now	末尾より�
 subtitle tracks from the third on (closed captions hold two)	3 つ目以降の字幕トラック（クローズドキャプションは 2 つまで）
 time codes are those of the timeline	タイムコードはタイムラインのものとして読み取り
 times: written in 25 frames a second	時間：毎秒 25 フレームで書き出し
+White strip	白い帯
+With a border, 2048 px	枠付き、2048 px
+words on the border	枠の文字
 {0} comes with Pounce	{0} は Pounce に付属しています
 {0} does not run on this Mac	{0} はこの Mac では動作しません
 The package is damaged	パッケージが破損しています
@@ -10660,6 +10690,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {name} is paired	{name}をペアリングしました
 {name} is reviewed on this Mac	{name}はこのMacで確認済みです
 {name} is still being read; try again in a moment	{name}をまだ読み込み中です。しばらくしてからもう一度お試しください
+{name} is under the film. Choose it again for another piece	{name}を付けました。もう一度選ぶと別の曲になります
 {name} is watched: what is written into it is imported when it is whole	{name}を監視中：書き込みが完了したファイルは読み込まれます
 {name} knows Pounce; restart it	{name}がPounceを認識しました。再起動してください
 {name} only follows the playhead · press it first	{name}は再生ヘッドに追従するだけです · 先に押してください
@@ -11003,6 +11034,7 @@ As in the camera	カメラの見た目
 A composition is kept as a template	合成请存为模板	コンポジションはテンプレートとして保存してください
 Add	相加	加算
 After	之后	アフター
+After	调色后	補正後
 All	全满	全面
 Alpha	Alpha 通道	アルファチャンネル
 Alpha	透明度	アルファ
@@ -11030,6 +11062,7 @@ Ball	球面	球面
 Baseline	基线偏移	ベースラインシフト
 Beat	拍	拍
 Before	之前	ビフォー
+Before	原片	補正前
 Begins at	起点	開始点
 Below	频率上限	上限周波数
 Best	最好	最高

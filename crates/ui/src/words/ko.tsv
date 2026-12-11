@@ -113,6 +113,7 @@ A 3D LUT cannot be inverted here	여기서는 3D LUT를 반전할 수 없습니�
 A 3D table has the same size in all three directions	3D 테이블은 세 방향의 크기가 같아야 합니다
 A CDL with a 0 cannot be turned round	0이 포함된 CDL은 반전할 수 없습니다
 A Cineon picture of {0} x {1} is out of range	{0} x {1} Cineon 이미지는 범위를 벗어납니다
+A collage takes 30 photos at most	콜라주에는 사진을 30장까지 넣을 수 있습니다
 A DCP decides it: X'Y'Z' JPEG 2000 of its picture, full range	DCP로 정해집니다: 해당 영상의 X'Y'Z' JPEG 2000, 전체 범위
 A DPX picture of {0} x {1} is out of range	{0} x {1} DPX 이미지는 범위를 벗어납니다
 A LUT is missing: what is made of it would be without	LUT가 없습니다: 결과물에 그 LUT가 빠지게 됩니다
@@ -431,11 +432,14 @@ ACES AP0	ACES AP0
 ACES AP1	ACES AP1
 ACES output	ACES 출력
 ACES tone	ACES 톤
+Add music	음악 추가
 Add sounds	효과음 추가
 Add sounds to transitions and titles	전환과 타이틀에 효과음 추가
 AIFF files end at 4 GB: choose WAV	AIFF 파일은 최대 4 GB입니다. WAV를 선택하세요
 AIFF files hold PCM: choose 16, 24 or 32 bit PCM	AIFF 파일에는 PCM만 담을 수 있습니다. 16, 24 또는 32비트 PCM을 선택하세요
+Ambient music	앰비언트 음악
 ARRI ColorGammaSxS={0}	ARRI ColorGammaSxS={0}
+As the photos make it	사진에 맞춤
 ASS event '{0}'	ASS 이벤트 ‘{0}’
 ASS event '{}'	ASS 이벤트 ‘{}’
 ASS style field '{0}'	ASS 스타일 필드 ‘{0}’
@@ -839,6 +843,9 @@ B-frames	B 프레임
 B-roll	B롤
 B-roll role	B롤 역할
 B-spline	B-스플라인
+Black strip	검은색 띠
+Blurred photo	흐린 사진
+border	테두리
 BT.2111 HDR Bars	BT.2111 HDR 컬러 바
 Back	뒤로
 Back Colour	뒷면 색상
@@ -1116,8 +1123,11 @@ Bytes	바이트
 Bézier	베지어
 C	C
 CAF of {0} bits is not supported	{0}비트 CAF는 지원되지 않습니다
+Camera and settings	카메라와 촬영 설정
 CDL Power	CDL 파워
+Choose two photos or more	사진을 두 장 이상 선택하세요
 CIE	CIE
+Cinematic music	영화 같은 음악
 CJK–Latin Spacing	CJK–라틴 간격
 Cache	캐시
 Cache alone	단독 캐시
@@ -1447,6 +1457,7 @@ Code that the device shows	장치에 표시된 코드
 Codec	코덱
 Codec padding	코덱 패딩
 Collage	콜라주
+Collage…	콜라주…
 Collapse group	그룹을 클립에 합치기
 Color boost	컬러 부스트
 Color page	컬러 페이지
@@ -2001,6 +2012,7 @@ EBU Bars	EBU 컬러 바
 EBU STL	EBU STL
 EBU-TT	EBU-TT
 EBU-TT-D	EBU-TT-D
+Electronic music	전자 음악
 EXR sequence (ACEScg)	EXR 시퀀스(ACEScg)
 EXR with alpha (ACEScg)	EXR, 알파 포함(ACEScg)
 Earlier by 1 ms	1 ms 앞당기기
@@ -2128,6 +2140,11 @@ Expects {space}	{space} 입력
 Exponential	지수
 Finish talking head	말하는 영상 완성
 Finished. One undo takes all of it back	완성했습니다. 한 번 실행 취소하면 모두 되돌아갑니다
+How it will look	결과 미리보기
+Instant film	즉석 사진
+Lo-fi	로파이
+Lo-fi music	로파이 음악
+Long picture	긴 이미지
 Make cover	커버 만들기
 Make cover of this frame	이 프레임으로 커버 만들기
 Make upright cover	세로 커버 만들기
@@ -2136,7 +2153,11 @@ Mark good covers	커버로 좋은 장면 표시
 No sound that comes with Pounce is called {0}	{0}(이)라는 기본 효과음이 없습니다
 No transition or title that moves lacks a sound	효과음이 필요한 움직이는 전환이나 타이틀이 없습니다
 Nothing came closer: the shots of one recording come closer in turn	확대할 컷이 없습니다. 같은 녹화의 컷이 이어질 때 번갈아 확대합니다
+Piano	피아노
+Piano music	피아노 음악
 Punch in	한 컷씩 번갈아 확대
+Round corners	둥근 모서리
+Save collage…	콜라주 저장…
 Save to a file	파일로 저장
 Save as file…	파일로 저장…
 Save camera…	카메라 저장…
@@ -3271,6 +3292,8 @@ Its white ({0}) does not lie above its black ({1})	화이트 레벨({0})이 블�
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	{1}:{2} 픽셀의 {0}열이 폭과 맞지 않았습니다: 지금은 {3}열입니다
 JPEG 2000 (J2C)	JPEG 2000(J2C)
 JPEG 2000 depth	JPEG 2000 비트 심도
+shape of the border	테두리 모양
+Show before and after	전후 비교 만들기
 Sounds go on transitions or titles, not on {0}	효과음은 전환이나 타이틀에 넣습니다({0}에는 넣을 수 없음)
 Stop if something is missing	누락된 항목이 있으면 중지
 JPEG 2000 is written in 8, 10, 12 or 16 bits, not {0}	JPEG 2000은 8, 10, 12, 16비트로 기록되며 {0}비트는 지원되지 않습니다
@@ -4008,6 +4031,7 @@ Networks	네트워크
 SCC	SCC
 Scenarist closed captions	Scenarist 폐쇄 자막
 Subtitles of the file	파일 안의 자막 가져오기
+Tech	일렉트로닉
 The pictures cannot take closed captions	이 화면에는 폐쇄 자막을 넣을 수 없습니다
 The recording holds no subtitles	원본에 자막이 없습니다
 The subtitle at {0} is too long for STL	{0}의 자막이 STL에는 너무 깁니다
@@ -4017,6 +4041,9 @@ The ACES Metadata File says nothing of a picture	ACES 메타데이터 파일에 
 The clip shows no recording: an ACES Metadata File is of one	클립에 녹화본이 없습니다. ACES 메타데이터 파일은 녹화본에 대한 것입니다
 The saturation of a correction has to be a number of at least 0	보정의 채도는 0 이상의 숫자여야 합니다
 This table is no look of ACES	이 테이블은 ACES 룩이 아닙니다
+Travel music	여행 음악
+Upbeat	경쾌함
+Upbeat music	경쾌한 음악
 Where the sky is	하늘의 위치
 Noise of photos	사진 노이즈
 Noise of film	영상 노이즈
@@ -4048,6 +4075,9 @@ put behind the end at {1}; the timeline is {2} frames shorter now	끝 뒤의 {1}
 subtitle tracks from the third on (closed captions hold two)	셋째 자막 트랙부터(폐쇄 자막은 둘까지)
 time codes are those of the timeline	타임코드는 타임라인의 것으로 읽음
 times: written in 25 frames a second	시간: 초당 25프레임으로 기록
+White strip	흰색 띠
+With a border, 2048 px	테두리 포함, 2048 px
+words on the border	테두리 글자
 {0} comes with Pounce	{0}은(는) Pounce에 포함되어 있습니다
 {0} does not run on this Mac	{0}은(는) 이 Mac에서 실행되지 않습니다
 The package is damaged	패키지가 손상되었습니다
@@ -10660,6 +10690,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {name} is paired	{name} 페어링됨
 {name} is reviewed on this Mac	{name}이(가) 이 Mac에서 검토되었습니다
 {name} is still being read; try again in a moment	아직 {name}을(를) 읽는 중이므로 잠시 후 다시 시도하세요
+{name} is under the film. Choose it again for another piece	{name}을(를) 넣었습니다. 다시 선택하면 다른 곡이 됩니다
 {name} is watched: what is written into it is imported when it is whole	{name}을(를) 감시 중입니다: 쓰기가 완료된 파일을 가져옵니다
 {name} knows Pounce; restart it	{name}에서 Pounce를 사용할 수 있습니다. 다시 시작하세요
 {name} only follows the playhead · press it first	{name}은(는) 재생헤드만 따라갑니다 · 먼저 누르세요
@@ -10995,6 +11026,7 @@ As in the camera	카메라 그대로
 A composition is kept as a template	合成请存为模板	컴포지션은 템플릿으로 저장하세요
 Add	相加	더하기
 After	之后	이후
+After	调色后	보정 후
 All	全满	전체
 Alpha	Alpha 通道	알파 채널
 Alpha	透明度	알파
@@ -11022,6 +11054,7 @@ Ball	球面	구면
 Baseline	基线偏移	기준선 이동
 Beat	拍	비트
 Before	之前	이전
+Before	原片	보정 전
 Begins at	起点	시작점
 Below	频率上限	주파수 상한
 Best	最好	최상

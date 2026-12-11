@@ -1,4 +1,4 @@
-//! What the roadmap says of decoding, as assertions that fail when it is not so : hardware where it is said, depths and
+//! What decoding has to do, as assertions that fail when it does not: hardware where it is said, depths and
 //! chromas to the code value, the families of ProRes, matrices, sound at high rates and from anywhere, what a probe tells and does not do.
 #![cfg(debug_assertions)]
 mod common;

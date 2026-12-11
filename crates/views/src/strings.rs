@@ -1135,6 +1135,7 @@ pub fn tables() -> Vec<&'static [Entry]> {
         crate::photo_out::STRINGS,
         crate::photo_jobs::STRINGS,
         crate::photo_print::STRINGS,
+        crate::photo_collage::STRINGS,
         crate::photo_blur::STRINGS,
         crate::photo_hdr::STRINGS,
         crate::photo_proof::STRINGS,

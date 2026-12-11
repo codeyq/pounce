@@ -470,6 +470,8 @@ const WORDS: &[(&str, &str)] = &[
     ("Make cover", "制作封面"),
     ("Mark covers", "标出封面"),
     ("Punch in", "口播推近"),
+    ("Add music", "添加配乐"),
+    ("Before and after", "前后对比"),
     ("Add sounds", "添加音效"),
     ("Detach", "脱离"),
     ("Recipe", "工作流"),

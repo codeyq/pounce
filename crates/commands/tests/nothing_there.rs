@@ -1292,6 +1292,7 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
     ("capture", "to", "a choice"),
     ("capture", "clip", "a multicam clip, which has to be one: b_others_replay.rs what_cannot_be_done_is_said"),
     ("capture", "before", "seconds before a moment"),
+    ("grade", "before", "a choice, as recorded or not graded: before_after.rs"),
     ("capture", "after", "seconds after it"),
     ("model", "clip", "a clip that a provider makes more of: b_others_providers.rs what_is_not_there"),
     ("model", "track", "where what was made goes, looked at before anything is: b_others_providers.rs what_is_not_there"),

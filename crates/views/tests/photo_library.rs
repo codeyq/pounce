@@ -208,7 +208,7 @@ fn a_photo_has_a_menu_of_its_own() {
     for has in ["Reject", "Rating", "Label colour", "Back to the camera's picture", "Render photos…", "Show in Finder"] {
         assert!(menu.iter().any(|l| l.contains(has)), "{has}\n{}", menu.join("\n"));
     }
-    for film in ["Speed", "Transitions", "Collage", "Match frame", "and close"] {
+    for film in ["Speed", "Transitions", "\"Collage\"", "Match frame", "and close"] {
         assert!(!menu.iter().any(|l| l.contains(film)), "{film}\n{}", menu.join("\n"));
     }
     let back = path(&r, "\"Back to the camera's picture\"");

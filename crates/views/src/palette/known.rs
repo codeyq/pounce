@@ -10,7 +10,8 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("job.add", "export, add to render queue, queue export, 导出, 添加到渲染队列"),
     ("page.deliver", "export, deliver, render page, 导出, 交付页面"),
     ("job.renderAll", "export all, render queue, 导出全部"),
-    ("photo.export", "export photos, export, save photos, 导出照片, 导出"),
+    ("photo.export", "export photos, export, save photos, border, frame, 导出照片, 导出, 边框, 水印边框"),
+    ("photo.collage", "collage, grid, montage of photos, 拼图, 九宫格, 长图"),
     // editing
     ("object.removeClose", "ripple delete, extract, delete and close gap, 波纹删除, 提取"),
     ("object.remove", "lift, delete, 删除, 提升"),

@@ -33,6 +33,7 @@ pub mod recorded;
 pub mod player;
 pub mod record;
 mod ring;
+pub mod score;
 pub mod sfx;
 pub mod source;
 mod placed;

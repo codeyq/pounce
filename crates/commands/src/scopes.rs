@@ -310,7 +310,7 @@ pub const GUESTS: &[(&str, &str)] = &[
     ("conform", "report lock conflicts compare"),
     ("vfx", "name list"),
     ("interchange", "formats"),
-    ("photo", "album list get group auto tone point edit mask repair tag paste reset duplicate merge denoise enlarge sharpest join leave proof history go_back"),
+    ("photo", "album list get group auto tone point edit mask repair tag paste reset duplicate merge denoise enlarge sharpest join leave proof history go_back export_look"),
     // pictures
     ("param_get", ""),
     ("param_set", ""),
@@ -330,7 +330,7 @@ pub const GUESTS: &[(&str, &str)] = &[
     ("comp", "kinds list get create effect unique reset delete add write remove connect disconnect insert set move group ungroup publish unpublish copy paste duplicate shape_add shape_set shape_remove curve publish_set annotate instance independent version_add version_choose version_remove cache check passes crypto pick calibrate variants"),
     ("color_manage", "get set input input_lut rule_set rule_remove cameras ocio trim hdr10plus hdrvivid"),
     ("lut", "apply look clear missing"),
-    ("grade", "get set_curve copy apply reset enable disable look cdl_set auto warp pick ripple pick_white pick_grey pick_black match chart pipeline trace"),
+    ("grade", "get set_curve copy apply reset enable disable look cdl_set auto warp pick ripple pick_white pick_grey pick_black match chart pipeline trace before_after"),
     ("grade_node", "add remove connect disconnect insert extract swap set move copy paste duplicate copy_to swap_channels window_add window_set window_remove window_duplicate window_convert share unlink lock rename uses matte alpha_out compound decompose layer"),
     ("grade_version", "add list select remove rename move share unshare default"),
     ("grade_group", "add remove list rename grade split collapse"),

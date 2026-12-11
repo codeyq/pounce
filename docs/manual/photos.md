@@ -190,8 +190,11 @@ What moved is taken from one of the photos. The new photo is a DNG beside the or
 
 The button at the right end of the strip's header, and **Render photos…** in the menu of a photo, show the settings; **Render n photos…** asks for the folder and puts a job of the chosen photos, or of all that are shown, into the render queue, the same queue as films. It is rendered in its turn: the Deliver page shows it as a card with the number of photos, the folder and how far it is, and its Inspector shows what it writes, which can be changed while it waits. The queue can be shown on the Photo page too (`⌥⌘8`): its new job is all photos of the open album. `D` disables it, as any job. `⌘E` queues the last one again, into the same folder. Undo leaves the queue alone: `⌘Z` after that takes back your last change of a photo, and the job stays.
 
-- Presets: Full size; For the web, 2048 px; Small, 1200 px; For printing, 16 bit. Save as preset keeps your own.
+- Presets: Full size; For the web, 2048 px; Small, 1200 px; With a border, 2048 px; For printing, 16 bit. Save as preset keeps your own.
 - Formats: JPEG, HEIC, AVIF, PNG, TIFF 16 and 8 bit, OpenEXR. A JPEG or HEIC of an HDR photo shows its light on HDR displays and is an ordinary picture everywhere else; HEIC, AVIF, PNG and TIFF can also be HDR PQ or HLG. Also the size (choose one, or type the long side in pixels), quality, colour space, sharpening for screens or paper, and a watermark.
+- **Border**: a white or black strip below the photo, a white or black border around it, the photo itself out of focus behind it, or the edge of an instant film. Camera, lens, focal length, aperture, shutter, ISO and date are written on it as the photo has them; a small picture shows how it will look. The photo keeps all of its pixels, and the size that you choose is that of the whole. A photo with a border is written without HDR light.
+  - **Aspect** makes photo and border together 1:1, 4:5, 3:4, 9:16 and so on, without cropping anything.
+  - **Text** replaces what is written: `{camera}`, `{lens}`, `{focal}`, `{aperture}`, `{shutter}`, `{iso}`, `{date}`, `{time}`, `{title}`, `{artist}` and `{name}` stand for what the photo has, `|` begins the next line (on a strip: left, below it, right, below it), `none` writes nothing.
 - Names take `{name}`, `{n}`, `{date}`, `{rating}` and `{camera}`.
 - Metadata: all, those of the camera only, or none. Where a photo was taken is left out, unless a command asks for it (`location`).
 - Rendering never replaces an original, and never the file of another photo: where two photos have one name, the second file gets a number.
@@ -207,6 +210,10 @@ Soft proof (menu of a photo › Print and proof) shows the photo as it will be i
 ### Printing
 
 `⌘P` prints the chosen photos or all that are shown: one on a page, or a contact sheet with as many columns and rows as you choose. Choose the paper, the margin and the profile of the printer, then **Print…** or **Save PDF…**. Rejected photos are not printed.
+
+### Collages
+
+**Collage…**, in the menu of a photo and in menu File, puts 2 to 30 photos into one picture: the ones that you chose, or all that are shown. They are laid out so that as little as possible is cut off, in their order. Choose the aspect (3:4, 1:1, 4:5, 9:16, 4:3, 16:9, a long picture with all of them below one another, or as the photos make it), the gap, round corners and a white or black background; the popover shows the result. Save collage… writes a JPEG, PNG or TIFF of 3000 pixels.
 
 ## By command
 

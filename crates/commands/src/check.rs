@@ -153,6 +153,8 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("photo", "columns", 1.0, 20.0),
     ("photo", "rows", 1.0, 30.0),
     ("photo", "dpi", 72.0, 1200.0),
+    ("photo", "gap", 0.0, 20.0),
+    ("photo", "round", 0.0, 50.0),
     ("stabilize", "step", 1.0, 1e4),
     ("mask", "point", 0.0, 1.0),
     ("transition", "align", 0.0, 1.0),
@@ -314,6 +316,9 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("sound_library", "channels", 1.0, 64.0),
     ("sound_library", "from", 0.0, 86_400.0),
     ("sound_library", "volume", -1000.0, 1000.0),
+    ("sound_library", "secs", 6.0, 1200.0),
+    ("sound_library", "bpm", 40.0, 200.0),
+    ("sound_library", "seed", 0.0, 1e9),
     // pictures
     ("frame_get", "max_bytes", 50_000.0, 5e7),
     ("frame_get", "fps", 0.02, 60.0),

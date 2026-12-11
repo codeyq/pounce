@@ -197,7 +197,7 @@ fn pair(k: &Kit) -> (Id, Id, Id) {
 fn seq(k: &Kit) -> SequenceRef {
     k.app.project().active().cloned().unwrap()
 }
-/// Item 8 and D: every kind of edit says what it changed, with the values before and after.
+/// Every kind of edit says what it changed, with the values before and after.
 #[test]
 fn item_8_every_edit_says_what_changed() {
     let k = kit();
@@ -231,7 +231,7 @@ fn item_8_every_edit_says_what_changed() {
     assert!(o["grades"][0]["side"] == "before" && o["grades"][0]["nodes"][0]["address"].as_str().unwrap().starts_with(&format!("node:{group}/")), "{o}");
     let _ = (snd, g);
 }
-/// Item 11, M3: a length on the timeline is kept to the frame, whatever the rate of the source.
+/// A length on the timeline is kept to the frame, whatever the rate of the source.
 #[test]
 fn item_11_exact_lengths() {
     let k = kit();
@@ -456,7 +456,7 @@ fn s16_the_curves_of_a_media_item() {
     let part = k.ok("audio_measure", json!({"op": "loudness", "target": m, "history": true, "from": "1", "to": "2"}));
     assert_eq!((part["history"]["momentary"].as_array().unwrap().len(), part["from"]["s"].as_f64(), part["to"]["s"].as_f64()), (10, Some(1.0), Some(2.0)), "{part}");
 }
-/// Item 10: the key of a node, even cells, a line of scopes per clip.
+/// The key of a node, even cells, a line of scopes per clip.
 #[test]
 fn item_10_looking_at_things() {
     let k = kit();

@@ -406,6 +406,7 @@ grade	load	at color inspector secondary/tabs/looks | cmd favourite.1	changes
 grade	saved	reads
 grade	saved_remove	cmd object.remove	changes
 grade	trace	cmd color.trace | cmd color.traceApply	changes
+grade	before_after	cmd grade.beforeAfter	changes
 grade_group	add	cmd grade.group	changes
 grade_group	remove	cmd grade.ungroup	changes
 grade_group	list	reads
@@ -776,6 +777,7 @@ photo	reset	cmd clip.removeAttributes | cmd photo.camera	changes
 photo	duplicate	cmd object.duplicate	changes
 photo	sidecar_read	in photo browser	changes
 photo	sidecar_write	in photo browser	changes
+photo	export_look	reads
 photo	export_presets	reads
 photo	export_save	in photo shots	changes
 photo	export_remove	only none
@@ -789,6 +791,7 @@ photo	leave	in photo viewer | cmd grade.ungroup	changes
 photo	ingest	in photo inspector	changes
 photo	proof	reads
 photo	print	cmd photo.print	changes
+photo	collage	cmd photo.collage	changes
 photo	take_over	cmd photo.takeOver | cmd photo.fromLightroom | cmd photo.lightroomFolder	changes
 photo	follow	cmd photo.follow	changes
 photo	history	reads
@@ -1006,6 +1009,7 @@ sound_library	audition	in edit browser	changes
 sound_library	stop	cmd play.stop	changes
 sound_library	add	in edit browser	changes
 sound_library	accent	cmd accents.add	changes
+sound_library	compose	cmd music.lofi | cmd music.piano | cmd music.upbeat | cmd music.travel | cmd music.cinematic | cmd music.ambient | cmd music.tech	changes
 speed	set	cmd clip.speed | cmd clip.reverse | in edit timeline	changes
 speed	fit	cmd clip.fitFill	changes
 speed	ramp	cmd ramp.slow_in | cmd ramp.hero | cmd ramp.bullet	changes

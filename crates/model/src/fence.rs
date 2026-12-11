@@ -118,7 +118,7 @@ pub const WORDS: &[&str] = &[
     "lines", "words", "query", "glossary", "prompt", "brief", "with", "find", "about", "file_name", "prefix", "suffix", "burn_top_left", "burn_top", "burn_top_right", "burn_bottom_left", "burn_bottom", "burn_bottom_right", "burn_track", "matte", "matte_of",
     "fill_stops", "renamed", "why", "album", "reason", "page", "code", "matrix", "pick", "over", "character", "store_provider", "store_title",
     // who made a photo and whose it is, and the name in the content credentials of a movie
-    "artist", "copyright", "credentials_name",
+    "artist", "copyright", "credentials_name", "border_words",
     // what somebody agreed to whose voice is used (`Consent::purpose`, "for" in the file)
     "purpose", "for",
 ];

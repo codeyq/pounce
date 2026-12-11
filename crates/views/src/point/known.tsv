@@ -424,6 +424,7 @@ cmd.pick.grey	Then click something that should be grey, and the whole picture lo
 cmd.pick.black	Then click something that should be black, and the dark parts lose their colour cast.	接着点一处应该是黑色的地方，去掉暗部的偏色。
 cmd.grade.auto	A first balance of light and colour to go on from.	先自动调好明暗和颜色，再继续细调。
 cmd.grade.suggested	Sets the brightness that Pounce guesses to be right, where the picture gives no proof of it.	采用 Pounce 猜测的曝光；画面里没有确切依据时用。
+cmd.grade.beforeAfter	Shows in the film what the grade does: each shot begins as it was recorded, then a line wipes to the graded picture.	在影片里展示调色效果：镜头先显示原片，再由一条线划到调色后的画面。
 cmd.grade.match	Brings the clip near to the look of the reference; look at the result afterwards.	让片段接近参考的样子，做完请看一下结果。
 cmd.grade.chart	Finds the colour chart in the picture and makes its patches the colours they should be.	找出画面里的色卡，把颜色校准到应有的样子。
 cmd.grade.chartShown	Makes the colours of a chart in the picture right as the display shows them.	按色卡校准，以显示出来的颜色为准。
@@ -579,6 +580,13 @@ cmd.assistant.undo	Takes back all that the assistant did for your last message, 
 cmd.assemble.judge	Measures what is good and what is weak in the cut; nothing is changed.	分析剪辑哪里好、哪里弱，不做任何改动。
 cmd.talk.finish	Finishes the recording of somebody who speaks: filler words and long pauses go, subtitles come, every other shot comes closer, the loudness is right.	把一段口播做成成片：去掉口头语和长停顿，加字幕，镜头隔段推近，响度达标。
 cmd.punch.in	Of somebody who speaks, every other shot comes closer, so that jump cuts look meant. Long shots are cut between sentences first.	说话的镜头隔段放大，让跳剪显得自然。太长的镜头先在句子之间切开。
+cmd.music.lofi	Makes relaxed music for the whole film, with an end. Choose it again for another piece.	为整部影片生成轻松的配乐，有完整的结尾。再选一次换一首。
+cmd.music.piano	Makes warm, quiet piano music for the whole film. Choose it again for another piece.	为整部影片生成温暖安静的钢琴配乐。再选一次换一首。
+cmd.music.upbeat	Makes bright, quick music for the whole film. Choose it again for another piece.	为整部影片生成明快的配乐。再选一次换一首。
+cmd.music.travel	Makes sunny music with guitar and marimba for the whole film. Choose it again for another piece.	为整部影片生成带吉他和马林巴的阳光配乐。再选一次换一首。
+cmd.music.cinematic	Makes music that grows from quiet to large. Choose it again for another piece.	生成由静到强的大气配乐。再选一次换一首。
+cmd.music.ambient	Makes floating music without a beat, which goes well under a voice. Choose it again for another piece.	生成没有节拍的空灵配乐，适合垫在人声下面。再选一次换一首。
+cmd.music.tech	Makes steady electronic music for the whole film. Choose it again for another piece.	为整部影片生成律动稳定的电子配乐。再选一次换一首。
 cmd.accents.add	Puts sound effects where transitions and titles move: a whoosh, a pop, a hit. Dissolves and fades stay silent.	在会动的转场和标题处加上音效：嗖、啵、重击。叠化和淡入淡出保持安静。
 cmd.cover.best	Picks the picture of the film that makes the best cover, puts words over it and shows it. Change the words, then save the frame.	挑出影片里最适合当封面的画面，加上文字并打开。改好文字后存储当前帧。
 cmd.cover.here	Makes a cover of the picture you see, with words over it.	用你看到的这一帧做封面，加上文字。
@@ -830,6 +838,7 @@ cmd.photo.fromLightroom	Brings your photo catalog in with its albums, stars and 
 cmd.photo.lightroomFolder	Says where the photos of the imported catalog are now, if they were not found.	没找到照片时，指出目录里的照片现在在哪里。
 cmd.photo.takeOver	Takes over the edits that were saved beside or in the photo, in place of yours.	采用存在照片旁或照片里的调整，代替现有的。
 cmd.photo.export	Writes the photos as image files, with the size and format that you choose.	把照片渲染成图片文件，尺寸和格式可以选。
+cmd.photo.collage	Puts several photos into one picture, for posts.	把几张照片拼成一张图，方便发布。
 cmd.photo.print	Prints photos, one on a page or many as a contact sheet.	打印照片，每页一张或排成联系表。
 # ---- what notices offer
 cmd.undo.goToIt	Goes to where the last step was undone.	转到刚才撤销的地方。

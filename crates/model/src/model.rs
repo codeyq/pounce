@@ -33,7 +33,9 @@ pub const FORMAT: u32 = 1;
 /// 10: a rendering that keeps the hue of saturated colours (`drt` `pounce2`), a LUT for the output of a video card, the effect style_transfer with a network of the person's.
 /// 11: how much of it a stroke of a mask makes; what hands did to places (`went`).
 /// 12: photos whose bright blue goes to white later.
-pub const FORMAT_MINOR: u32 = 13;
+/// 13: masks of landscapes. (0.10.0 and 0.11.0 were published with it.)
+/// 14: borders of photos that are rendered.
+pub const FORMAT_MINOR: u32 = 14;
 
 // ------------------------------------------------------------------ media
 /// ISO/IEC 23091-2 (H.273) code points; 2 = unspecified.
@@ -1912,6 +1914,10 @@ pub struct PhotoJob {
     #[serde(skip_serializing_if = "dflt")] pub watermark_position: String,
     #[serde(skip_serializing_if = "Option::is_none")] pub watermark_size: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")] pub watermark_opacity: Option<f64>,
+    /// A border around the photo (`photo::border`): its kind, the shape of the whole, and what is written on it.
+    #[serde(skip_serializing_if = "dflt")] pub border: String,
+    #[serde(skip_serializing_if = "dflt")] pub border_shape: String,
+    #[serde(skip_serializing_if = "dflt")] pub border_words: String,
     /// Names of the files ({name}_{n}); "" = that of the photo.
     #[serde(skip_serializing_if = "dflt")] pub name: String,
     /// Light above white in a gain map (None = yes).

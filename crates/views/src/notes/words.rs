@@ -459,6 +459,9 @@ const NOUNS: &[(&str, &str, &str)] = &[
     ("place of the watermark", "place of the watermark", "水印位置"),
     ("size of the watermark", "size of the watermark", "水印大小"),
     ("opacity of the watermark", "opacity of the watermark", "水印不透明度"),
+    ("border", "border", "边框"),
+    ("shape of the border", "shape of the border", "边框的形状"),
+    ("words on the border", "words on the border", "边框上的文字"),
     ("names of files", "names of files", "文件名"),
     ("codec", "codec", "编码"),
     ("role of a track", "role of a track", "轨道用途"),
@@ -1090,7 +1093,7 @@ mod tests {
         }
         // the lists of texts
         for name in
-            ["name", "album", "path", "generator", "note", "LUT", "effect", "proxy's path", "colour space", "notes", "container", "reel", "format", "quality", "sharpening", "sharpness", "metadata", "artist", "copyright", "watermark", "place of the watermark", "size of the watermark", "opacity of the watermark", "names of files"]
+            ["name", "album", "path", "generator", "note", "LUT", "effect", "proxy's path", "colour space", "notes", "container", "reel", "format", "quality", "sharpening", "sharpness", "metadata", "artist", "copyright", "watermark", "place of the watermark", "size of the watermark", "opacity of the watermark", "border", "shape of the border", "words on the border", "names of files"]
         {
             assert!(load.contains(&format!("\"{name}\")")) && NOUNS.iter().any(|n| n.0 == name), "{name}");
         }

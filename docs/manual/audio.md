@@ -77,6 +77,12 @@ Audio › **Speak text…** opens Voices in the Inspector of the application. Wr
 
 A voice that is a real person's (the package says whose it is) is used only where the project has their word: who, that they agreed, the day, and what for. **Voice consents…** writes it down; only you can, not an agent. Your last word counts. A no holds in every project on this Mac, in copies, backups and older versions too, until you write down that they agree; a yes is for the project in which you wrote it. Your word is kept on this Mac, and a project takes its records along to other Macs. Undo takes back what you wrote down last; no agent writes, changes or takes back a record. The content credentials of a movie say that speech was made or a voice changed by a model.
 
+## Music
+
+**Timeline > Music** makes music for the film on your Mac, free to use in your films: lo-fi, piano, upbeat, travel, cinematic, ambient or electronic. It is as long as the film and ends with it. It lies on a track of its own, quieter where something else is heard. Choose the style again for another piece, or another style: the one before goes. Undo brings it back.
+
+The files are in the folder Music beside the project. The beats of the music are found like those of any other, so montages can be cut to it.
+
 ## Sound effects
 
 **Sounds**, in the Browser, has sound effects that come with Pounce and are free to use in your films: whooshes, hits, pops, bells, a camera shutter, typing, glitches, wind, rain, waves and more. A click plays one. Drag it onto the timeline, or press the button that lays its loudest moment on the playhead. Add folder adds sounds of your own.

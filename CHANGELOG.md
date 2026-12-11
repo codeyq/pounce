@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.12.0 (preview) — 2026-12-10
+
+- New: music. Timeline > Music makes music for the film on your Mac, free to use, in seven styles; it is as long as the film and ends with it. 新增：配乐。“时间线”菜单的“配乐”在本机为影片作曲，七种风格，可免费使用；和影片一样长，有完整的结尾。
+- New: borders for photos. A strip, a white or black border, the blurred photo or an instant film, with camera, lens and settings, in shapes such as 3:4 and 9:16; seen before you render. 新增：照片边框。参数条、白边、黑边、模糊背景或拍立得，写上相机、镜头和拍摄参数，可补成 3:4、9:16 等比例；渲染前就能看到效果。
+- New: collages. 2 to 30 photos become one picture, laid out so that little is cut off. 新增：拼图。2 到 30 张照片拼成一张，自动排版，尽量少裁切。
+- New: Show before and after, in the menu Color: each shot begins as it was recorded, and a line wipes to your grade. 新增：“调色”菜单里的“做成前后对比”：镜头先显示原片，再由一条线划到调色后的画面。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.11.0 (preview) — 2026-12-10
 
 - New: covers. Make cover, in the menu Timeline, picks the picture of the film that makes the best cover and puts a title over it, away from faces; AI makes wide, square and upright ones at once. 新增：封面。“时间线”菜单里的“制作封面”从影片里挑出最适合的画面，加上避开人脸的标题；AI 可以一次做出横版、方版和竖版。

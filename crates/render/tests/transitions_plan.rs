@@ -329,7 +329,7 @@ fn everything_can_be_on_a_side() {
     }
 }
 /// A jump in a talking picture. Spike: how far the worst step between two frames falls below the ordinary motion of the shot (the median of its own
-/// steps), in dB. The roadmap (trans-jump-smooth) asks for half of the hard cut's spike; at 12 frames that is NOT reached: 43 to 48 % less in dB,
+/// steps), in dB. The aim is half of the hard cut's spike; at 12 frames that is NOT reached: 43 to 48 % less in dB,
 /// depending on how much of the shot the median is taken from (20 or 32 steps), and 78 % less in RMS. The steps are one even bell: the head has to
 /// travel in that time and every frame shows a uniform part of it, so a longer transition has less (24 frames: 59 %). This holds what is there. A
 /// dissolve has smaller steps than both, and two faces: that is what `morph_cut_moves_instead_of_dissolving` measures.

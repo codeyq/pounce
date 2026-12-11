@@ -744,7 +744,7 @@ pub fn of_job(p: &Project, a: &RenderJob, b: &RenderJob) -> Vec<&'static str> {
     if photos != &a.photos {
         let none = PhotoJob::default();
         let (x, y) = (a.photos.as_ref().unwrap_or(&none), photos.as_ref().unwrap_or(&none));
-        let PhotoJob { format: _, quality: _, metadata: _, location: _, artist: _, copyright: _, name: _, again: _, overwrite: _, clips, within, space, sharpen, sharpness, watermark, watermark_position, watermark_size, watermark_opacity, hdr } = y;
+        let PhotoJob { format: _, quality: _, metadata: _, location: _, artist: _, copyright: _, name: _, again: _, overwrite: _, clips, within, space, sharpen, sharpness, watermark, watermark_position, watermark_size, watermark_opacity, border, border_shape, border_words, hdr } = y;
         if (&x.clips, a.photos.is_some()) != (clips, photos.is_some()) {
             on(&["cut"])
         }
@@ -758,6 +758,12 @@ pub fn of_job(p: &Project, a: &RenderJob, b: &RenderJob) -> Vec<&'static str> {
             on(&["effects"])
         }
         if (&x.watermark, &x.watermark_position, &x.watermark_size, &x.watermark_opacity) != (watermark, watermark_position, watermark_size, watermark_opacity) {
+            on(&["text"])
+        }
+        if (&x.border, &x.border_shape) != (border, border_shape) {
+            on(&["picture"])
+        }
+        if x.border_words != *border_words {
             on(&["text"])
         }
     }

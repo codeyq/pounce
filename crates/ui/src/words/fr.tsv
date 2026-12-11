@@ -113,6 +113,7 @@ A 3D LUT cannot be inverted here	Une LUT 3D ne peut pas être inversée ici
 A 3D table has the same size in all three directions	Une table 3D a la même taille dans les trois directions
 A CDL with a 0 cannot be turned round	Un CDL avec un 0 ne peut pas être inversé
 A Cineon picture of {0} x {1} is out of range	Une image Cineon de {0} x {1} est hors limites
+A collage takes 30 photos at most	Un collage contient 30 photos au maximum
 A DCP decides it: X'Y'Z' JPEG 2000 of its picture, full range	Le DCP en décide : JPEG 2000 X'Y'Z' de son image, plage complète
 A DPX picture of {0} x {1} is out of range	Une image DPX de {0} x {1} est hors limites
 A LUT is missing: what is made of it would be without	Une LUT est manquante : ce qui en est fait en serait dépourvu
@@ -431,11 +432,14 @@ ACES AP0	ACES AP0
 ACES AP1	ACES AP1
 ACES output	Sortie ACES
 ACES tone	Tonalité ACES
+Add music	Ajouter de la musique
 Add sounds	Ajouter des sons
 Add sounds to transitions and titles	Ajouter des sons aux transitions et titres
 AIFF files end at 4 GB: choose WAV	Les fichiers AIFF s’arrêtent à 4 GB : choisissez WAV
 AIFF files hold PCM: choose 16, 24 or 32 bit PCM	Les fichiers AIFF contiennent du PCM : choisissez du PCM 16, 24 ou 32 bits
+Ambient music	Musique d’ambiance
 ARRI ColorGammaSxS={0}	ARRI ColorGammaSxS={0}
+As the photos make it	Selon les photos
 ASS event '{0}'	événement ASS « {0} »
 ASS event '{}'	événement ASS « {} »
 ASS style field '{0}'	champ de style ASS « {0} »
@@ -839,6 +843,9 @@ B-frames	Images B
 B-roll	Plans de coupe
 B-roll role	Rôle Plans de coupe
 B-spline	B-spline
+Black strip	Bande noire
+Blurred photo	Photo floue
+border	bordure
 BT.2111 HDR Bars	Mire HDR BT.2111
 Back	Retour
 Back Colour	Couleur de l’arrière
@@ -1116,8 +1123,11 @@ Bytes	Octets
 Bézier	Bézier
 C	C
 CAF of {0} bits is not supported	Le CAF {0} bits n’est pas pris en charge
+Camera and settings	Appareil et réglages
 CDL Power	Puissance CDL
+Choose two photos or more	Choisissez deux photos ou plus
 CIE	CIE
+Cinematic music	Musique cinématographique
 CJK–Latin Spacing	Espacement CJK–latin
 Cache	Cache
 Cache alone	Mettre en cache isolément
@@ -1447,6 +1457,7 @@ Code that the device shows	Code affiché par l’appareil
 Codec	Codec
 Codec padding	Remplissage du codec
 Collage	Collage
+Collage…	Collage…
 Collapse group	Aplatir le groupe
 Color boost	Renfort couleur
 Color page	Page Couleur
@@ -2001,6 +2012,7 @@ EBU Bars	Mire EBU
 EBU STL	EBU STL
 EBU-TT	EBU-TT
 EBU-TT-D	EBU-TT-D
+Electronic music	Musique électronique
 EXR sequence (ACEScg)	Séquence EXR (ACEScg)
 EXR with alpha (ACEScg)	EXR avec alpha (ACEScg)
 Earlier by 1 ms	1 ms plus tôt
@@ -2128,6 +2140,11 @@ Expects {space}	Attend {space}
 Exponential	Exponentielle
 Finish talking head	Finaliser la vidéo face caméra
 Finished. One undo takes all of it back	Terminé. Une seule annulation suffit pour tout rétablir
+How it will look	Aperçu du résultat
+Instant film	Photo instantanée
+Lo-fi	Lo-fi
+Lo-fi music	Musique lo-fi
+Long picture	Image longue
 Make cover	Créer une couverture
 Make cover of this frame	Créer une couverture avec cette image
 Make upright cover	Créer une couverture verticale
@@ -2136,7 +2153,11 @@ Mark good covers	Marquer les bonnes couvertures
 No sound that comes with Pounce is called {0}	Aucun son fourni ne s’appelle {0}
 No transition or title that moves lacks a sound	Aucune transition ni aucun titre animé ne manque de son
 Nothing came closer: the shots of one recording come closer in turn	Rien n’a été rapproché : seuls les plans d’un même enregistrement le sont, un sur deux
+Piano	Piano
+Piano music	Musique de piano
 Punch in	Rapprocher un plan sur deux
+Round corners	Coins arrondis
+Save collage…	Enregistrer le collage…
 Save to a file	Enregistrer dans un fichier
 Save as file…	Enregistrer comme fichier…
 Save camera…	Enregistrer la caméra…
@@ -3271,6 +3292,8 @@ Its white ({0}) does not lie above its black ({1})	Son blanc ({0}) n’est pas a
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	Ses {0} colonnes de pixels {1}:{2} ne correspondaient pas à sa largeur : elles sont {3}
 JPEG 2000 (J2C)	JPEG 2000 (J2C)
 JPEG 2000 depth	Profondeur du JPEG 2000
+shape of the border	forme de la bordure
+Show before and after	Montrer avant et après
 Sounds go on transitions or titles, not on {0}	Les sons vont sur les transitions ou les titres, pas sur {0}
 Stop if something is missing	Arrêter s’il manque quelque chose
 JPEG 2000 is written in 8, 10, 12 or 16 bits, not {0}	Le JPEG 2000 s’écrit en 8, 10, 12 ou 16 bits, pas en {0}
@@ -4008,6 +4031,7 @@ Networks	Réseaux
 SCC	SCC
 Scenarist closed captions	Sous-titres codés Scenarist
 Subtitles of the file	Sous-titres du fichier
+Tech	Électronique
 The pictures cannot take closed captions	Les images n’acceptent pas de sous-titres codés
 The recording holds no subtitles	L’enregistrement ne contient pas de sous-titres
 The subtitle at {0} is too long for STL	Le sous-titre à {0} est trop long pour STL
@@ -4017,6 +4041,9 @@ The ACES Metadata File says nothing of a picture	Le fichier de métadonnées ACE
 The clip shows no recording: an ACES Metadata File is of one	Le plan ne montre aucun enregistrement : un fichier de métadonnées ACES en décrit un
 The saturation of a correction has to be a number of at least 0	La saturation d’une correction doit être un nombre d’au moins 0
 This table is no look of ACES	Cette table n’est pas un look ACES
+Travel music	Musique de voyage
+Upbeat	Entraînante
+Upbeat music	Musique entraînante
 Where the sky is	Où est le ciel
 Noise of photos	Bruit des photos
 Noise of film	Bruit de la vidéo
@@ -4048,6 +4075,9 @@ put behind the end at {1}; the timeline is {2} frames shorter now	placé après 
 subtitle tracks from the third on (closed captions hold two)	pistes de sous-titres à partir de la troisième (les sous-titres codés en ont deux)
 time codes are those of the timeline	les timecodes sont ceux de la timeline
 times: written in 25 frames a second	temps : écrits à 25 images par seconde
+White strip	Bande blanche
+With a border, 2048 px	Avec bordure, 2048 px
+words on the border	texte de la bordure
 {0} comes with Pounce	{0} est fourni avec Pounce
 {0} does not run on this Mac	{0} ne fonctionne pas sur ce Mac
 The package is damaged	Le paquet est endommagé
@@ -10660,6 +10690,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {name} is paired	{name} est jumelé
 {name} is reviewed on this Mac	{name} est vérifié sur ce Mac
 {name} is still being read; try again in a moment	{name} est encore en lecture ; réessayez dans un instant
+{name} is under the film. Choose it again for another piece	{name} accompagne le film. Choisissez-la à nouveau pour un autre morceau
 {name} is watched: what is written into it is imported when it is whole	{name} est surveillé : ce qui y est écrit est importé une fois complet
 {name} knows Pounce; restart it	{name} connaît Pounce ; redémarrez-le
 {name} only follows the playhead · press it first	{name} suit seulement la tête de lecture · cliquez d’abord dessus
@@ -11001,6 +11032,7 @@ As in the camera	Comme dans l’appareil
 A composition is kept as a template	合成请存为模板	Une composition s’enregistre comme modèle
 Add	相加	Addition
 After	之后	Après
+After	调色后	Après
 All	全满	Tout
 Alpha	Alpha 通道	Alpha
 Alpha	透明度	Alpha
@@ -11028,6 +11060,7 @@ Ball	球面	Sphère
 Baseline	基线偏移	Ligne de base
 Beat	拍	Temps
 Before	之前	Avant
+Before	原片	Avant
 Begins at	起点	Commence à
 Below	频率上限	Sous
 Best	最好	Optimal

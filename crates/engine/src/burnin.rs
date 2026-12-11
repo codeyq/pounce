@@ -34,7 +34,7 @@ pub fn own_words(s: &ExportSettings, p: &Project) -> ExportSettings {
     s
 }
 /// What is in braces.
-fn words(text: &str) -> Vec<&str> {
+pub fn words(text: &str) -> Vec<&str> {
     let mut out = vec![];
     let mut rest = text;
     while let Some(i) = rest.find('{') {

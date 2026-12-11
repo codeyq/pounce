@@ -77,7 +77,7 @@ const COMING: &[&str] = &[
 #[rustfmt::skip]
 const PHOTOS: &[&str] = &[
     "photo.export", "photo.group", "grade.auto", "photo.camera", "clip.removeAttributes", "object.pasteOnto", "grade.fromPrev", "viewer.compare", "viewer.lightbox",
-    "viewer.tiles", "photo.print", "photo.film", "photo.merge", "photo.auto", "viewer.key", "viewer.bypass", "viewer.limits", "viewer.proof", "grade.group", "grade.ungroup",
+    "viewer.tiles", "photo.print", "photo.collage", "photo.film", "photo.merge", "photo.auto", "viewer.key", "viewer.bypass", "viewer.limits", "viewer.proof", "grade.group", "grade.ungroup",
     "grade.collapse", "photo.denoise", "photo.enlarge", "photo.mergeHdr", "photo.mergePanorama", "photo.mergeHdrPanorama", "photo.mergeFocus", "photo.mergeNoise",
     "version.new", "version.next", "version.prev", "grade.save", "object.note", "object.label", "photo.takeOver", "crop.r11", "crop.r43", "crop.r916", "crop.r185",
     "crop.r239", "crop.reset", "clip.flipH", "clip.flipV", "job.quick", "job.add", "frame.save", "object.open", "object.paste", "flag.orange", "flag.apricot", "flag.yellow", "flag.lime",
@@ -140,9 +140,9 @@ const FILM: &[&str] = &[
     "audio.unitWindow", "tab.close", "still.next", "still.prev", "still.show", "track.display", "track.lanes", "view.quickStrip", "viewer.nodes", "viewer.beside",
     "toggle.snap", "toggle.linked", "toggle.keepSync", "toggle.skim", "toggle.gang", "viewer.synced", "toggle.automation", "play.resolution", "play.check", "play.follow", "cache.mark",
     "cache.unmark", "cache.keep", "cache.letGo", "clip.renderInPlace", "clip.revertInPlace", "track.taller", "track.shorter", "assemble.judge", "variant.vertical",
-    "variant.square", "variant.update", "cover.mark", "cover.best", "cover.here", "cover.upright", "accents.add", "punch.in", "talk.finish", "media.autoBins", "clip.reframe", "layer.alignLeft", "layer.alignCenter", "layer.alignRight", "layer.alignTop", "layer.alignMiddle",
+    "variant.square", "variant.update", "cover.mark", "cover.best", "cover.here", "cover.upright", "accents.add", "punch.in", "talk.finish", "music.lofi", "music.piano", "music.upbeat", "music.travel", "music.cinematic", "music.ambient", "music.tech", "media.autoBins", "clip.reframe", "layer.alignLeft", "layer.alignCenter", "layer.alignRight", "layer.alignTop", "layer.alignMiddle",
     "layer.alignBottom", "layer.distributeX", "layer.distributeY", "clip.connect", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle",
-    "layout.fastCut", "clip.privacy", "pipeline.show", "timeline.open", "timecode.show", "timeline.stack", "timeline.gapless", "timeline.toSource", "media.importSwitcher",
+    "layout.fastCut", "clip.privacy", "grade.beforeAfter", "pipeline.show", "timeline.open", "timecode.show", "timeline.stack", "timeline.gapless", "timeline.toSource", "media.importSwitcher",
     "media.importSequence", "bin.new", "timeline.new", "title.picture", "title.attach", "title.attachUpright", "title.attachHidden", "title.detach", "title.watermark",
     "title.removeWatermark", "title.palette", "title.fonts", "title.spelling", "title.fromTable", "title.fromClips", "title.dataUpdate", "title.dataRelease",
     "template.publish", "template.save", "template.update", "template.export", "template.import", "media.listen", "media.transcode", "media.proxies", "media.proxyAttach",

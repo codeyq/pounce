@@ -144,7 +144,7 @@ fn looks(tool: &str, a: &Value) -> bool {
         "command_run" => a["id"].as_str().is_some_and(|t| t != tool && looks(t, &a["args"])),
         "batch" => a["ops"].as_array().is_some_and(|l| l.iter().any(|o| o["tool"].as_str().is_some_and(|t| t != tool && looks(t, &o["args"])))),
         "photo" if op == "edit" => ["white_balance", "upright"].iter().any(|k| a["values"].get(k).is_some()),
-        "photo" => matches!(op, "export" | "print" | "proof" | "merge" | "tone" | "auto" | "point" | "mask" | "paste" | "duplicate" | "sidecar_write" | "denoise" | "enlarge"),
+        "photo" => matches!(op, "export" | "export_look" | "print" | "collage" | "proof" | "merge" | "tone" | "auto" | "point" | "mask" | "paste" | "duplicate" | "sidecar_write" | "denoise" | "enlarge"),
         "grade" => matches!(op, "auto" | "match"),
         "project" => op.starts_with("save") || op == "close",
         "frame_get" | "frame_save" | "frame_sheet" | "still" | "still_export" | "render" | "scope_read" | "review" | "match_frame" | "project_package" => true,

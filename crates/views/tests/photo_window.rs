@@ -729,7 +729,7 @@ fn the_outline_of_a_tile_is_seen_on_white_and_on_black() {
         assert!(seen, "the outline of a photo of {v} is not seen: {around:?}");
     }
 }
-/// Judge 41, eye 7: ⇧⌘E did nothing on the Photo page. It is Save frame on every page, the Photo page too (one key, one command): it asks where the photo in the
+/// ⇧⌘E is Save frame on every page, the Photo page too (one key, one command): it asks where the photo in the
 /// viewer is saved.
 #[test]
 fn shift_cmd_e_is_save_frame_here_too() {

@@ -2369,7 +2369,7 @@ fn job(n: &mut Notes, j: &mut RenderJob, known: bool) {
 }
 /// What a job of photos writes: names of things are names, numbers lie where `photo op=export` takes them.
 fn photo_job(n: &mut Notes, x: &mut PhotoJob, who: &dyn Fn() -> String) {
-    for (s, what) in [(&mut x.format, "format"), (&mut x.space, "colour space"), (&mut x.sharpen, "sharpening"), (&mut x.metadata, "metadata"), (&mut x.artist, "artist"), (&mut x.copyright, "copyright"), (&mut x.watermark, "watermark"), (&mut x.watermark_position, "place of the watermark"), (&mut x.name, "names of files")] {
+    for (s, what) in [(&mut x.format, "format"), (&mut x.space, "colour space"), (&mut x.sharpen, "sharpening"), (&mut x.metadata, "metadata"), (&mut x.artist, "artist"), (&mut x.copyright, "copyright"), (&mut x.watermark, "watermark"), (&mut x.watermark_position, "place of the watermark"), (&mut x.border, "border"), (&mut x.border_shape, "shape of the border"), (&mut x.border_words, "words on the border"), (&mut x.name, "names of files")] {
         cut(n, s, NAME, who, what);
     }
     for (v, (lo, hi), what) in [(&mut x.quality, (0.0, 1.0), "quality"), (&mut x.sharpness, (0.0, 100.0), "sharpness"), (&mut x.watermark_size, (0.0, 100.0), "size of the watermark"), (&mut x.watermark_opacity, (0.0, 100.0), "opacity of the watermark")] {

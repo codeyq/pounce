@@ -19,7 +19,10 @@ pub const STRINGS: &[Entry] = &[
     ("punch.none", "Nothing came closer: the shots of one recording come closer in turn", "没有可推近的镜头：同一段素材连续的镜头才会隔段推近"),
     ("sound.accented", "{n} sounds added", "已加 {n} 个音效"),
     ("sound.quiet", "No transition or title that moves lacks a sound", "没有需要加音效的转场或标题"),
+    ("music.done", "{name} is under the film. Choose it again for another piece", "已配上{name}，再选一次换一首"),
     ("cover.marked", "{n} good covers are marked", "已标出 {n} 个适合做封面的画面"),
+    ("before.word", "Before", "原片"),
+    ("after.word", "After", "调色后"),
     ("cover.words", "Title", "标题"),
     ("cover.name", "{film} cover", "{film} 封面"),
     ("cover.made", "Cover made. Change the words, then choose Save frame", "封面已生成。改好文字后选“存储当前帧”"),
@@ -50,11 +53,13 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         s.hold();
     }
     let timeline = if s.seq().is_some() { Ok(()) } else { Err(tr("story.no_timeline").text) };
-    for c in ["variant.vertical", "variant.square", "variant.update", "assemble.judge", "cover.mark", "cover.best", "cover.here", "cover.upright", "accents.add", "punch.in", "talk.finish"] {
+    for c in ["variant.vertical", "variant.square", "variant.update", "assemble.judge", "cover.mark", "cover.best", "cover.here", "cover.upright", "accents.add", "punch.in", "talk.finish", "music.lofi", "music.piano", "music.upbeat", "music.travel", "music.cinematic", "music.ambient", "music.tech"] {
         ui.cmds.enable(c, timeline);
     }
     let clips = s.target_clips().into_iter().any(|c| s.is_video(c.id) && c.kind == pn_model::ClipKind::Media);
-    ui.cmds.enable("clip.privacy", if clips { Ok(()) } else { Err(tr("story.no_clips").text) });
+    for c in ["clip.privacy", "grade.beforeAfter"] {
+        ui.cmds.enable(c, if clips { Ok(()) } else { Err(tr("story.no_clips").text) });
+    }
 }
 /// Runs commands in the background and says what came of them.
 fn spawn(s: &mut Session, ui: &mut Ui, name: String, icon: &'static str, f: impl FnOnce(&dyn Fn(&str, serde_json::Value) -> pn_base::Result<serde_json::Value>) -> pn_base::Result<(ToastKind, String)> + Send + 'static) {
@@ -78,13 +83,22 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "variant.square" => Some("1:1"),
         _ => None,
     };
-    if !matches!(id, "talk.finish" | "cover.mark" | "punch.in" | "accents.add" | "cover.best" | "cover.here" | "cover.upright" | "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
+    let music = id.strip_prefix("music.").and_then(pn_audio::score::style);
+    if music.is_none() && !matches!(id, "grade.beforeAfter" | "talk.finish" | "cover.mark" | "punch.in" | "accents.add" | "cover.best" | "cover.here" | "cover.upright" | "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
         return false;
     }
     if !acts(phase) {
         return true;
     }
     let label = ui.cmds.label(id).to_string();
+    if let Some(st) = music {
+        let done = trf("music.done", &[("name", &label)]);
+        spawn(s, ui, label.clone(), "music", move |call| {
+            call("sound_library", json!({"op": "compose", "style": st.id, "label": label}))?;
+            Ok((ToastKind::Ok, done))
+        });
+        return true;
+    }
     match id {
         "variant.update" => spawn(s, ui, label.clone(), "duplicate", move |call| {
             let o = call("variant", json!({"op": "update", "label": label}))?;
@@ -97,6 +111,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let n = o["bins"].as_array().map_or(0, Vec::len);
             Ok((ToastKind::Ok, trf("story.bins", &[("n", &n.to_string())])))
         }),
+        "grade.beforeAfter" => {
+            let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id)).map(|c| format!("clip:{}", c.id)).collect();
+            s.run(ui, "grade", json!({"op": "before_after", "clips": clips, "words": [tr("before.word").text, tr("after.word").text], "label": label}));
+        }
         "talk.finish" => {
             let Some(q) = s.seq().cloned() else { return true };
             // (what was transcribed is not listened to again: it may have been corrected)

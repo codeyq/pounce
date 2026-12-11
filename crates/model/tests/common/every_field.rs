@@ -177,7 +177,7 @@ fn settings(p: &mut Project, s: Id) {
     let made = place(p, t, &media, PlaceMode::Append, Time::ZERO, None, None, None).unwrap();
     let (mark, fx, bin) = (p.new_id(), p.new_id(), p.bins[0].id);
     let within = [("long".to_string(), 2048.0)].into();
-    let photos = PhotoJob { clips: vec![made.video[0]], format: "heic".into(), within, quality: Some(0.8), space: "p3".into(), sharpen: "screen".into(), sharpness: Some(40.0), metadata: "camera".into(), location: true, artist: "A".into(), copyright: "C".into(), watermark: "W".into(), watermark_position: "bottom_right".into(), watermark_size: Some(10.0), watermark_opacity: Some(50.0), name: "n".into(), hdr: Some(false), again: true, overwrite: true };
+    let photos = PhotoJob { clips: vec![made.video[0]], format: "heic".into(), within, quality: Some(0.8), space: "p3".into(), sharpen: "screen".into(), sharpness: Some(40.0), metadata: "camera".into(), location: true, artist: "A".into(), copyright: "C".into(), watermark: "W".into(), watermark_position: "bottom_right".into(), watermark_size: Some(10.0), watermark_opacity: Some(50.0), border: "white".into(), border_shape: "3:4".into(), border_words: "{camera}".into(), name: "n".into(), hdr: Some(false), again: true, overwrite: true };
     let id = p.new_id();
     p.queue.push(RenderJob { id, sequence: t, preset: "photo".into(), photos: Some(photos), ..Default::default() });
     let c = p.clip_mut(t, made.video[0]).unwrap();

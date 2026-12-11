@@ -73,6 +73,7 @@ fn has(m: &M, k: &[&str]) -> bool {
 fn a_tool(name: &str) -> Option<(&'static str, &'static str)> {
     Some(match name.to_lowercase().as_str() {
         "undo" => ("history", "undo"),
+        "music" | "compose" | "compose_music" | "generate_music" | "make_music" | "background_music" | "bgm" => ("sound_library", "compose"),
         "redo" => ("history", "redo"),
         "split" | "razor" | "blade" => ("edit", "split"),
         "delete" => ("edit", "delete"),
@@ -329,6 +330,7 @@ fn an_operation(t: &mut String, m: &mut M) {
         ("photo", "rate" | "star" | "stars" | "flag" | "rating" | "keyword" | "keywords") => "tag",
         ("photo", "auto_tone" | "auto_enhance" | "enhance") => "tone",
         ("photo", "develop" | "as_camera") => "auto",
+        ("photo", "preview" | "export_preview" | "preview_export") => "export_look",
         ("photo", "best" | "pick_best" | "cull" | "pick") => "sharpest",
         ("photo", "undo" | "redo") => {
             *t = "history".into();
@@ -400,6 +402,16 @@ fn a_photo(app: &App, op: &str, m: &mut M) {
     for k in ["photos", "photo", "media", "clips", "clip", "id"] {
         if !has(m, &["ids"]) && let Some(x) = m.shift_remove(k) {
             m.insert("ids".into(), if x.is_array() { x } else { json!([x]) });
+        }
+    }
+    // what others call a border, and the shape of it
+    if op.starts_with("export") {
+        for (own, all) in [("border", &["frame", "frame_style", "border_style"][..]), ("border_shape", &["aspect", "aspect_ratio", "ratio", "shape"]), ("border_words", &["border_text", "caption"])] {
+            for k in all {
+                if !has(m, &[own]) && m.get(*k).is_some_and(Value::is_string) && let Some(x) = m.shift_remove(*k) {
+                    m.insert(own.into(), x);
+                }
+            }
         }
     }
     if op == "export" && !has(m, &["within"]) {
@@ -475,6 +487,31 @@ fn shape(app: &App, t: &mut String, m: &mut M) {
     let op = m.get("op").and_then(Value::as_str).unwrap_or("").to_string();
     match (t.clone().as_str(), op.as_str()) {
         ("photo", _) => a_photo(app, &op, m),
+        // music by its mood
+        ("sound_library", "compose") => {
+            for k in ["mood", "genre", "type", "kind"] {
+                if !has(m, &["style"]) && let Some(x) = m.shift_remove(k) {
+                    m.insert("style".into(), x);
+                }
+            }
+            for k in ["duration", "dur", "length", "seconds"] {
+                if !has(m, &["secs"]) && m.get(k).is_some_and(Value::is_number) && let Some(x) = m.shift_remove(k) {
+                    m.insert("secs".into(), x);
+                }
+            }
+            let style = m.get("style").and_then(Value::as_str).map(|s| s.to_lowercase().replace([' ', '-'], "_"));
+            let own = style.as_deref().and_then(|s| Some(match s {
+                "lo_fi" | "chill" | "relaxed" | "relaxing" | "chillhop" | "cozy" | "jazz" | "jazzy" => "lofi",
+                "calm" | "soft" | "warm" | "emotional" | "romantic" | "sentimental" | "sad" | "wedding" | "gentle" => "piano",
+                "happy" | "energetic" | "pop" | "fun" | "cheerful" | "bright" | "upbeat_pop" | "sport" | "sports" => "upbeat",
+                "acoustic" | "folk" | "ukulele" | "vlog" | "summer" | "tropical" | "sunny" => "travel",
+                "epic" | "dramatic" | "trailer" | "inspiring" | "orchestral" | "inspirational" => "cinematic",
+                "atmospheric" | "dreamy" | "meditation" | "drone" | "peaceful" => "ambient",
+                "electronic" | "edm" | "techno" | "synth" | "house" | "corporate" | "technology" => "tech",
+                _ => return None,
+            }));
+            own.map(|s| m.insert("style".into(), json!(s)));
+        }
         // one subtitle, and several
         ("subtitle", "add") if has(m, &["items", "lines", "subtitles", "captions"]) && !has(m, &["text"]) => drop(m.insert("op".into(), json!("add_many"))),
         // at an end of a clip, not on every cut between several

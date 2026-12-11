@@ -5,7 +5,7 @@ use pn_engine::export::{Doing, Work, WorkDone};
 use serde_json::Map;
 
 /// What a job of photos keeps of a call: arguments of the writer, as `PhotoJob` names them.
-pub const KEYS: &[&str] = &["format", "within", "quality", "space", "sharpen", "sharpness", "metadata", "location", "artist", "copyright", "watermark", "watermark_position", "watermark_size", "watermark_opacity", "name", "hdr", "again", "overwrite"];
+pub const KEYS: &[&str] = &["format", "within", "quality", "space", "sharpen", "sharpness", "metadata", "location", "artist", "copyright", "watermark", "watermark_position", "watermark_size", "watermark_opacity", "border", "border_shape", "border_words", "name", "hdr", "again", "overwrite"];
 
 /// Where the writer of a job puts what it answered, for the call that waits for it: that call's own. (Not of the process by project and job: two
 /// applications in one process may have copies of one project, with its uuid and its ids, and each export of theirs is a job of the same number.)
