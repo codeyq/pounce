@@ -12,6 +12,9 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("job.renderAll", "export all, render queue, 导出全部"),
     ("photo.export", "export photos, export, save photos, border, frame, 导出照片, 导出, 边框, 水印边框"),
     ("photo.collage", "collage, grid, montage of photos, 拼图, 九宫格, 长图"),
+    ("frame.live", "live photo, motion photo, moving photo, 实况照片, 动态照片, live图"),
+    ("photo.cutout", "cut out, remove background, transparent, sticker, 抠图, 去背景, 透明背景, 贴纸"),
+    ("photo.document", "passport photo, visa photo, headshot, avatar, 证件照, 一寸照, 二寸照, 护照, 签证, 头像, 换背景"),
     ("photo.tiles", "grid, tiles, nine pictures, carousel, 九宫格, 切图, 朋友圈"),
     // editing
     ("object.removeClose", "ripple delete, extract, delete and close gap, 波纹删除, 提取"),

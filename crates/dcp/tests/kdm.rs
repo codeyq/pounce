@@ -135,6 +135,11 @@ fn a_message_opens_for_its_device_in_its_time() {
     let doc = m.write().unwrap();
     let o = kdm::open(&doc, &key, NOW).unwrap();
     assert_eq!((o.cpl, o.title.as_str(), o.keys == keys, o.window), (cpl, "A film & more", true, (NOW, NOW + 7 * DAY)));
+    // the signer is named by the part of the certificate that is signed (ST 430-2, 5.4), the kind of message as ST 430-1 (6.2) has it
+    let (c, print) = (&by.chain[0], |b: &[u8]| pn_dcp::sha1::sha1(b).to_vec());
+    let n = u16::from_be_bytes([c.der[6], c.der[7]]) as usize;
+    assert!(c.der[..2] == [0x30, 0x82] && c.der[4..6] == [0x30, 0x82] && c.thumbprint() == print(&c.der[4..8 + n]) && c.thumbprint() != print(&c.der));
+    assert!(doc.contains("<MessageType>http://www.smpte-ra.org/430-1/2006/KDM#kdm-key-type</MessageType>"), "{doc}");
     // before, after, for another device, with a longer time written into it, with another title
     let why = |d: &str, k: &Key, t: i64| kdm::open(d, k, t).unwrap_err();
     assert!(why(&doc, &key, NOW - 1).contains("are good from") && why(&doc, &key, NOW + 7 * DAY).contains("were good until"));

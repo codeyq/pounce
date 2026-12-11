@@ -62,6 +62,7 @@ mod index;
 mod before_after;
 mod flight;
 mod introduce;
+mod live_photo;
 mod score;
 mod photo;
 pub(crate) use manage::{goes as manage_goes, place as manage_to};
@@ -74,7 +75,7 @@ pub(crate) use render::{any_replaces as render_replaces, carried as render_carri
 pub use render::{hooks_of_person, replaced as jobs_replace};
 pub use speech::{As, HeardAs};
 use photo::named as photo_named;
-pub use photo::{border as photo_border, collage as photo_collage, look_of as photo_look, bytes as photo_bytes, part as photo_part, room as photo_room, shown as photo_shown, whole as photo_whole};
+pub use photo::{border as photo_border, collage as photo_collage, document as photo_document, look_of as photo_look, bytes as photo_bytes, part as photo_part, room as photo_room, shown as photo_shown, whole as photo_whole};
 pub use photo::blur as photo_blur;
 pub use photo::effects as photo_effects;
 pub use photo::hdr as photo_hdr;
@@ -307,7 +308,7 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
         ("project_manager", "list" | "info" | "library_list") | ("project_template", "list" | "preset_list") | ("media_location", "get" | "check") => (true, true),
         ("project_template", "preset_apply") | ("media_location", "set" | "apply") => (true, true),
         ("help", op) => (op != "write", op != "write"),
-        ("photo", "export" | "sidecar_write" | "print" | "collage" | "tiles") => (false, false),
+        ("photo", "export" | "sidecar_write" | "print" | "collage" | "tiles" | "document" | "cutout") => (false, false),
         ("photo", "merge" | "denoise" | "enlarge") => (true, false),
         ("photo", "export_save" | "export_remove") => (true, false),
         ("photo", "list" | "get" | "export_look" | "export_presets" | "incoming" | "sharpest" | "proof" | "history") | ("immersive", "view" | "get" | "author") => (true, true),

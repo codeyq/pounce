@@ -20,6 +20,7 @@ pub const STRINGS: &[Entry] = &[
     ("shot.group", "Group", "分组"),
     ("shot.make", "Merge, denoise, enlarge", "合并、降噪与放大"),
     ("shot.kept", "Versions and looks", "版本与风格"),
+    ("shot.of_it", "Collage, ID photo, cutout", "拼图、证件照与抠图"),
     ("shot.paper", "Print and proof", "打印与校样"),
 ];
 /// Commands that a photo has; what an agent is told of its menu as well.
@@ -40,6 +41,8 @@ pub const OF: &[&str] = &[
     "photo.print",
     "photo.collage",
     "photo.tiles",
+    "photo.document",
+    "photo.cutout",
     "viewer.proof",
     "viewer.gamut",
     "grade.auto",
@@ -141,7 +144,8 @@ pub fn items(s: &Session, c: &Clip) -> Menu {
     m = m.sub(name("shot.make", "make"), crate::photo_merge::menu().sep().cmds(&["photo.denoise", "photo.enlarge"]));
     // ------------------------------------------------ where it goes
     let paper = with(Menu::new().cmd("photo.print").sep().section(tr("proof.name").text), crate::photo_proof::menu(s));
-    m.sep().cmds(&["photo.export", "photo.collage", "photo.tiles", "photo.film"]).sub(name("shot.paper", "paper"), paper).cmds(&["media.show", "object.note"])
+    let made = Menu::new().cmds(&["photo.collage", "photo.tiles", "photo.document", "photo.cutout"]).sep().cmd("photo.film");
+    m.sep().cmd("photo.export").sub(name("shot.of_it", "of_it"), made).sub(name("shot.paper", "paper"), paper).cmds(&["media.show", "object.note"])
 }
 /// What was chosen of it, as far as it is no command and is not the same for clips.
 pub fn choice(s: &mut Session, ui: &mut Ui, c: &ClipRef, choice: &str) -> bool {

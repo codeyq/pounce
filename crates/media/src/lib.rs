@@ -1489,6 +1489,7 @@ pub use pn_dcp::font;
 /// What a movie says of how it was made.
 pub use pn_demux::credentials;
 pub use pn_demux::flight;
+pub mod moving_photo;
 /// Encrypted packages and what opens them.
 pub use pn_dcp::{Id as CinemaId, crypt::ContentKey, kdm, sign::Signer};
 /// Who signs an encrypted package, and where its keys go when it is whole: what the first says, keys must be kept, or there is no package.

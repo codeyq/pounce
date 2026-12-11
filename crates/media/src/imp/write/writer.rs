@@ -852,6 +852,7 @@ fn closed(m: &mut Muxer, s: &WriterSettings, light: Option<[u8; 4]>) -> Result<u
     let length = Time::from_scale(last + unit as i64, m.tracks[0].timescale as i64);
     super::text::add(m, &s.subtitles, length, s.webvtt)?;
     super::closed::add(m, s)?;
+    super::still::add(m, s)?;
     if let Some(v) = light {
         m.set_light(v)?
     }

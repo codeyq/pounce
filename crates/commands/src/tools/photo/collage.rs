@@ -4,7 +4,6 @@ use rayon::prelude::*;
 
 /// The most photos that go into one.
 pub const MOST: usize = 30;
-pub const BACKGROUNDS: &[&str] = &["white", "black"];
 const FORMATS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff"];
 
 /// Where each photo goes.
@@ -138,7 +137,7 @@ pub(super) fn collage(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         Some(v) => v["long"].as_f64().filter(|n| (64.0..=16384.0).contains(n)).context("within: a collage has {long: 3000}, its longer side, from 64 to 16384")?,
         None => 3000.0,
     };
-    let ground = if a.str("background") == Some("black") { [0.0, 0.0, 0.0, 1.0] } else { [1.0; 4] };
+    let ground = document::GROUNDS.iter().find(|g| Some(g.0) == a.str("background")).map_or([1.0; 4], |g| [g.1[0] as f32 / 255.0, g.1[1] as f32 / 255.0, g.1[2] as f32 / 255.0, 1.0]);
     let m = |x: &Photo| p.media.get(&x.1.media).cloned().with_context(|| format!("media:{}", x.1.media));
     let shapes: Vec<f64> = list.iter().map(|x| { let [w, h] = Lies::of(&x.0, &x.1, &*m(x)?).pixels(); Ok(w as f64 / h.max(1) as f64) }).collect::<Result<_>>()?;
     let page = arrange(&shapes, want, gap / 100.0, a.i64("columns").map(|n| n as usize));

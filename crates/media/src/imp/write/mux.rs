@@ -24,6 +24,8 @@ pub enum Media {
     Chapters,
     /// Closed captions (CEA-608).
     Captions,
+    /// What is said of moments (QuickTime File Format, timed metadata).
+    Moments,
 }
 #[derive(Copy, Clone, Debug)]
 struct Sample {
@@ -322,7 +324,7 @@ fn trak(t: &Track, id: u32, brand: Brand, movie: u32, link: (Option<u32>, Option
         Media::Audio => (0x100, 0, 0),
         // as wide as it is seen
         Media::Video { w, h } => (0, seen(t, w), h << 16),
-        Media::Timecode | Media::Subtitles { .. } | Media::Chapters | Media::Captions => (0, 0, 0),
+        Media::Timecode | Media::Subtitles { .. } | Media::Chapters | Media::Captions | Media::Moments => (0, 0, 0),
     };
     // of sounds and of subtitles players offer one
     let group = match t.media {
@@ -366,6 +368,7 @@ fn trak(t: &Track, id: u32, brand: Brand, movie: u32, link: (Option<u32>, Option
         Media::Subtitles { .. } => (b"sbtl", "Core Media Subtitle"),
         Media::Chapters => (b"text", "Core Media Text"),
         Media::Captions => (b"clcp", "Core Media Closed Caption"),
+        Media::Moments => (b"meta", "Core Media Metadata"),
     };
     let name = if t.name.is_empty() { name } else { &t.name };
     let language = if let Media::Subtitles { language, .. } = t.media { language } else { language(&t.language) };
@@ -377,7 +380,7 @@ fn trak(t: &Track, id: u32, brand: Brand, movie: u32, link: (Option<u32>, Option
         Media::Video { .. } => full(b"vmhd", 0, 1, [0; 8]),
         Media::Audio => full(b"smhd", 0, 0, [0; 4]),
         Media::Subtitles { .. } => full(b"nmhd", 0, 0, []),
-        Media::Captions => bx(b"gmhd", full(b"gmin", 0, 0, Out::default().u16(0x40).u16(0x8000).u16(0x8000).u16(0x8000).u32(0).0)),
+        Media::Captions | Media::Moments => bx(b"gmhd", full(b"gmin", 0, 0, Out::default().u16(0x40).u16(0x8000).u16(0x8000).u16(0x8000).u32(0).0)),
         Media::Chapters => {
             let gmin = full(b"gmin", 0, 0, Out::default().u16(0x40).u16(0x8000).u16(0x8000).u16(0x8000).u32(0).0);
             bx(b"gmhd", [gmin, bx(b"text", matrix(Out::default()).0)].concat())

@@ -2,6 +2,7 @@
 pub mod animation;
 pub mod audio_enc;
 pub mod closed;
+mod still;
 pub mod encoder;
 pub mod held;
 pub mod mux;

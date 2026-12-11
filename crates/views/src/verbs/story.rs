@@ -21,6 +21,8 @@ pub const STRINGS: &[Entry] = &[
     ("sound.quiet", "No transition or title that moves lacks a sound", "没有需要加音效的转场或标题"),
     ("music.done", "{name} is under the film. Choose it again for another piece", "已配上{name}，再选一次换一首"),
     ("cover.marked", "{n} good covers are marked", "已标出 {n} 个适合做封面的画面"),
+    ("dolly.done", "Dolly zoom made", "希区柯克变焦做好了"),
+    ("live.done", "The photo is saved, its movie is being rendered. Send both files to the iPhone together", "照片已存好，视频正在渲染。两个文件要一起传到 iPhone"),
     ("beat.done", "{n} clips go with the music", "{n} 个片段已跟着音乐变速"),
     ("intro.none", "Put the playhead on a picture of somebody first", "先把播放头停在人物的画面上"),
     ("intro.name", "Name", "名字"),
@@ -41,6 +43,8 @@ struct State {
     said: std::sync::Arc<parking_lot::Mutex<Vec<(ToastKind, String)>>>,
     /// A clip that was made: it is chosen as soon as it is there.
     made: std::sync::Arc<parking_lot::Mutex<Option<pn_base::Id>>>,
+    /// A photo that moves: where it goes is being said, and what it is of.
+    live: Option<(Ticket<Option<std::path::PathBuf>>, serde_json::Value)>,
 }
 fn state_id() -> Id {
     Id::new("story.work")
@@ -54,6 +58,25 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         s.toast(ui, Toast::new(k, t));
         ui.repaint();
     }
+    if let Some((t, mut a)) = ui.state::<State>(state_id()).live.take() {
+        match t.poll() {
+            Some(None) => {}
+            Some(Some(to)) => {
+                // (the panel asked whether the photo is replaced; its movie goes with it)
+                a["overwrite"] = json!(to.is_file());
+                a["path"] = json!(to);
+                let (label, done) = (ui.cmds.label("frame.live").trim_end_matches('…').to_string(), tr("live.done").text);
+                spawn(s, ui, label, "camera", move |call| {
+                    call("render", a)?;
+                    Ok((ToastKind::Ok, done.into()))
+                });
+            }
+            None => {
+                ui.state::<State>(state_id()).live = Some((t, a));
+                ui.repaint_after(0.1)
+            }
+        }
+    }
     // (it waits until its timeline is the one that is shown)
     let made = ui.state::<State>(state_id()).made.clone();
     let made = made.lock().take_if(|c| s.f.seq.as_ref().is_some_and(|q| q.clip(*c).is_some()));
@@ -62,11 +85,11 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         s.hold();
     }
     let timeline = if s.seq().is_some() { Ok(()) } else { Err(tr("story.no_timeline").text) };
-    for c in ["variant.vertical", "variant.square", "variant.update", "assemble.judge", "cover.mark", "cover.best", "cover.here", "cover.upright", "accents.add", "punch.in", "talk.finish", "music.lofi", "music.piano", "music.upbeat", "music.travel", "music.cinematic", "music.ambient", "music.tech"] {
+    for c in ["frame.live", "variant.vertical", "variant.square", "variant.update", "assemble.judge", "cover.mark", "cover.best", "cover.here", "cover.upright", "accents.add", "punch.in", "talk.finish", "music.lofi", "music.piano", "music.upbeat", "music.travel", "music.cinematic", "music.ambient", "music.tech"] {
         ui.cmds.enable(c, timeline);
     }
     let clips = s.target_clips().into_iter().any(|c| s.is_video(c.id) && c.kind == pn_model::ClipKind::Media);
-    for c in ["clip.privacy", "grade.beforeAfter", "beat.ramp"] {
+    for c in ["clip.privacy", "grade.beforeAfter", "beat.ramp", "clip.dolly"] {
         ui.cmds.enable(c, if clips { Ok(()) } else { Err(tr("story.no_clips").text) });
     }
     ui.cmds.enable("clip.introduce", if shown(s).is_some() { Ok(()) } else { Err(tr("intro.none").text) });
@@ -105,7 +128,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         _ => None,
     };
     let music = id.strip_prefix("music.").and_then(pn_audio::score::style);
-    if music.is_none() && !matches!(id, "beat.ramp" | "clip.flight" | "clip.introduce" | "grade.beforeAfter" | "talk.finish" | "cover.mark" | "punch.in" | "accents.add" | "cover.best" | "cover.here" | "cover.upright" | "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
+    if music.is_none() && !matches!(id, "clip.dolly" | "frame.live" | "beat.ramp" | "clip.flight" | "clip.introduce" | "grade.beforeAfter" | "talk.finish" | "cover.mark" | "punch.in" | "accents.add" | "cover.best" | "cover.here" | "cover.upright" | "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
         return false;
     }
     if !acts(phase) {
@@ -135,6 +158,21 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "grade.beforeAfter" => {
             let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id)).map(|c| format!("clip:{}", c.id)).collect();
             s.run(ui, "grade", json!({"op": "before_after", "clips": clips, "words": [tr("before.word").text, tr("after.word").text], "label": label}));
+        }
+        "clip.dolly" => {
+            let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id) && c.kind == pn_model::ClipKind::Media).map(|c| format!("clip:{}", c.id)).collect();
+            let done = tr("dolly.done").text;
+            spawn(s, ui, label.clone(), "zoom", move |call| {
+                call("stabilize", json!({"op": "dolly", "clips": clips, "label": label}))?;
+                Ok((ToastKind::Ok, done.into()))
+            });
+        }
+        "frame.live" => {
+            let Some(q) = s.seq().cloned() else { return true };
+            let t = ui.plat.save_panel(SavePanel { title: label.trim_end_matches('…').into(), name: format!("{}.jpg", q.name.replace(['/', ':'], "-")), extensions: vec!["jpg".into()], ..Default::default() });
+            let a = json!({"op": "live", "at": format!("{}f", q.rate.to_frame(s.f.t)), "timeline": format!("timeline:{}", q.id)});
+            ui.state::<State>(state_id()).live = Some((t, a));
+            ui.repaint_after(0.1)
         }
         "beat.ramp" => {
             let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id) && c.has_source()).map(|c| format!("clip:{}", c.id)).collect();

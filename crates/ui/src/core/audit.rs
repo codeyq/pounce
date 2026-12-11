@@ -302,8 +302,9 @@ fn commands(ui: &Ui, out: &mut Out) {
     }
 }
 /// Every longer word capitalised.
-/// Names are written the same in Chinese, or belong to macOS.
+/// Names are written the same in Chinese, or belong to Apple.
 fn title_case(en: &str, zh: &str) -> bool {
+    let en = &en.replace("Live Photo", "photo");
     const MACOS: &[&str] = &["Finder", "Dock", "Services", "Spotlight"];
     let plain = |w: &&str| w.chars().next().is_some_and(char::is_alphabetic) && w.len() > 3 && !zh.contains(w) && !MACOS.contains(w);
     let mut words = en.split(' ');

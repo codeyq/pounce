@@ -370,6 +370,20 @@ fn timing_gaps_and_rates() {
     }
 }
 #[test]
+fn a_movie_says_which_picture_its_photo_is() {
+    use pn_media::moving_photo::{PAIR, STILL};
+    let _turn = encoder();
+    let p = out("moving-photo.mov");
+    let s = WriterSettings { metadata: vec![(PAIR.into(), "2E04FF65-7958-283F-CAA9-037075C5FB35".into()), (STILL.into(), "0.2".into())], ..settings(VideoCodec::H264) };
+    write(&p, &s, &(0..10).collect::<Vec<_>>());
+    let b = std::fs::read(&p).unwrap();
+    let at = |what: &[u8]| b.windows(what.len()).filter(|w| *w == what).count();
+    // the pair is said of the movie; the moment in a track of its own, and nowhere else
+    assert_eq!((at(b"2E04FF65-7958-283F-CAA9-037075C5FB35"), at(PAIR.as_bytes()), at(STILL.as_bytes()), at(b"mebx")), (1, 1, 1, 1));
+    assert_eq!(probe(&p).unwrap().video[0].frames, 10);
+    std::fs::remove_file(&p).unwrap();
+}
+#[test]
 fn timecode_and_metadata() {
     let _turn = encoder();
     if !have_ffmpeg() {

@@ -444,8 +444,10 @@ ASS event '{0}'	ASS 이벤트 ‘{0}’
 ASS event '{}'	ASS 이벤트 ‘{}’
 ASS style field '{0}'	ASS 스타일 필드 ‘{0}’
 ASS style field '{}'	ASS 스타일 필드 ‘{}’
+At most 50 photos at once	한 번에 최대 50장입니다
 At most {0} photos at once	한 번에 최대 {0}장입니다
 AV1 10 bit	AV1 10 bit
+Avatar, square	프로필 사진, 정사각형
 AVC-Intra in MXF without its levels: video range, although its stream is flagged full range (as P2 cameras, Avid and Premiere write it)	MXF 안의 AVC-Intra에 레벨이 없음: 스트림이 전체 범위로 표시되어 있지만 비디오 범위로 읽습니다(P2 카메라, Avid, Premiere가 이렇게 기록함)
 About	정보
 About Pounce	Pounce에 관하여
@@ -1127,6 +1129,7 @@ CAF of {0} bits is not supported	{0}비트 CAF는 지원되지 않습니다
 Camera and settings	카메라와 촬영 설정
 CDL Power	CDL 파워
 Choose a photo first	먼저 사진을 선택하세요
+Choose a photo of somebody first	먼저 인물 사진을 선택하세요
 Choose two photos or more	사진을 두 장 이상 선택하세요
 CIE	CIE
 Cinematic music	영화 같은 음악
@@ -1459,6 +1462,7 @@ Code that the device shows	장치에 표시된 코드
 Codec	코덱
 Codec padding	코덱 패딩
 Collage	콜라주
+Collage, ID photo, cutout	콜라주, 증명사진, 오려 내기
 Collage…	콜라주…
 Collapse group	그룹을 클립에 합치기
 Color boost	컬러 부스트
@@ -1737,12 +1741,15 @@ DJI {0} 8-bit tagged {1}: normal colour (D-Cinelike looks the same in the file)	
 DJI {0} 8-bit: normal colour (D-Log M and HLG are 10-bit)	DJI {0} 8-bit: 일반 색상(D-Log M과 HLG는 10-bit)
 DJI {0}: HLG transfer tag	DJI {0}: HLG 전달 함수 태그
 DNxUncompressed packed as '{0}' is not read	'{0}'(으)로 패킹된 DNxUncompressed는 읽지 않습니다
+Dolly zoom	돌리 줌
+Dolly zoom made	돌리 줌을 만들었습니다
 DOMAIN_MAX must be above DOMAIN_MIN	DOMAIN_MAX는 DOMAIN_MIN보다 커야 합니다
 DPX 10 bit sequence	DPX 10 bit 시퀀스
 DPX of {0} bits is not supported	{0}비트 DPX는 지원되지 않습니다
 DPX of {0} bits is not written	{0}비트 DPX는 쓰지 않습니다
 DPX transfer characteristic {0}	DPX 전달 특성 {0}
 DPX whose colours have several depths is not supported	색상마다 비트 심도가 다른 DPX는 지원되지 않습니다
+Driving licence of China, 22 × 32 mm	중국 운전면허증, 22 × 32mm
 DWAA (small loss)	DWAA (약간 손실)
 DWAB (small loss)	DWAB (약간 손실)
 DaVinci Wide Gamut	DaVinci Wide Gamut
@@ -2145,9 +2152,11 @@ Finished. One undo takes all of it back	완성했습니다. 한 번 실행 취�
 Flight data	비행 데이터
 Freeze and introduce	정지 화면으로 소개
 From 0.5 to 30 seconds	0.5~30초
+From 1 to 10 seconds	1~10초
 From 2 to {3} pieces	2~{3}장으로 나눌 수 있습니다
 From 64 to 16384 pixels	64~16384픽셀
 How it will look	결과 미리보기
+ID photo…	증명사진…
 Instant film	즉석 사진
 Introduction	소개
 Introduction made. Change the words	소개를 만들었습니다. 문구를 바꾸세요
@@ -2159,17 +2168,27 @@ Make cover of this frame	이 프레임으로 커버 만들기
 Make upright cover	세로 커버 만들기
 Mark covers	커버 표시
 Mark good covers	커버로 좋은 장면 표시
+More of the shoulders has to be seen	어깨가 더 보여야 합니다
+No face is seen in this photo	이 사진에 얼굴이 보이지 않습니다
+No face is seen in {0}	{0}에 얼굴이 보이지 않습니다
 No recording is seen there	그곳에는 촬영 영상이 없습니다
 No sound that comes with Pounce is called {0}	{0}(이)라는 기본 효과음이 없습니다
 No transition or title that moves lacks a sound	효과음이 필요한 움직이는 전환이나 타이틀이 없습니다
+Nobody is seen for long enough	사람이 보이는 시간이 너무 짧습니다
 Nothing came closer: the shots of one recording come closer in turn	확대할 컷이 없습니다. 같은 녹화의 컷이 이어질 때 번갈아 확대합니다
+Nothing stands out of {0}	{0}에서 오려 낼 대상이 없습니다
+One inch, 25 × 35 mm	1인치, 25 × 35mm
+Passport of China, 33 × 48 mm	중국 여권, 33 × 48mm
 Piano	피아노
 Piano music	피아노 음악
 Punch in	한 컷씩 번갈아 확대
 Put the playhead on a picture of somebody first	먼저 재생 헤드를 인물이 나오는 화면에 두세요
+Remove the stabilisation first	먼저 흔들림 보정을 제거하세요
 Round corners	둥근 모서리
 Save collage…	콜라주 저장…
+Save cutout…	오려 내기 저장…
 Save here	여기에 저장
+Save Live Photo…	Live Photo 저장…
 Save to a file	파일로 저장
 Save as file…	파일로 저장…
 Save camera…	카메라 저장…
@@ -3304,8 +3323,10 @@ Its white ({0}) does not lie above its black ({1})	화이트 레벨({0})이 블�
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	{1}:{2} 픽셀의 {0}열이 폭과 맞지 않았습니다: 지금은 {3}열입니다
 JPEG 2000 (J2C)	JPEG 2000(J2C)
 JPEG 2000 depth	JPEG 2000 비트 심도
+Save…	저장…
 Select a recording of a drone first	먼저 드론 영상을 선택하세요
 shape of the border	테두리 모양
+Sheet to print, 6 × 4 inches	인쇄용 시트, 6 × 4인치
 Show before and after	전후 비교 만들기
 Sounds go on transitions or titles, not on {0}	효과음은 전환이나 타이틀에 넣습니다({0}에는 넣을 수 없음)
 Speed to the beat	비트에 맞춰 속도 변화
@@ -4047,9 +4068,14 @@ SCC	SCC
 Scenarist closed captions	Scenarist 폐쇄 자막
 Subtitles of the file	파일 안의 자막 가져오기
 Tech	일렉트로닉
+The clip shows nothing	클립에 화면이 없습니다
+The film is too short	영상이 너무 짧습니다
 The flight data of these clips does not say this	이 클립의 비행 데이터에는 이 항목이 없습니다
+The person stays the same size: move the camera towards them or away while you record	인물의 크기가 변하지 않습니다. 촬영할 때 카메라를 가까이하거나 멀리하세요
+The photo is saved, its movie is being rendered. Send both files to the iPhone together	사진을 저장했고 동영상을 렌더링하고 있습니다. 두 파일을 함께 iPhone으로 보내세요
 The picture could not be frozen	화면을 정지할 수 없습니다
 The pictures cannot take closed captions	이 화면에는 폐쇄 자막을 넣을 수 없습니다
+The playhead is not in the film	재생 헤드가 영상 안에 없습니다
 The playhead is not on {2}	재생 헤드가 {2} 위에 없습니다
 The recording holds no subtitles	원본에 자막이 없습니다
 The subtitle at {0} is too long for STL	{0}의 자막이 STL에는 너무 깁니다
@@ -4063,9 +4089,12 @@ There is no music with a clear beat on the timeline	타임라인에 비트가 �
 This table is no look of ACES	이 테이블은 ACES 룩이 아닙니다
 Three words are needed: height, speed and distance	높이, 속도, 거리의 세 단어가 필요합니다
 Travel music	여행 음악
+Two inches, 35 × 49 mm	2인치, 35 × 49mm
 Type a name first	먼저 이름을 입력하세요
 Upbeat	경쾌함
 Upbeat music	경쾌한 음악
+Visa of the USA, 51 × 51 mm	미국 비자, 51 × 51mm
+Visa, 35 × 45 mm	비자, 35 × 45mm
 What they do	한 줄 소개
 Where the sky is	하늘의 위치
 Noise of photos	사진 노이즈

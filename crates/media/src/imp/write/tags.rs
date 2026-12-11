@@ -65,6 +65,9 @@ fn chpl(chapters: &[(Time, String)]) -> Vec<u8> {
 }
 pub fn metadata(brand: Brand, items: &[(String, String)], cover: &[u8], chapters: &[(Time, String)]) -> Vec<u8> {
     let art = picture(cover);
+    // (said of a moment, in a track of its own)
+    let items: Vec<(String, String)> = items.iter().filter(|i| i.0 != crate::moving_photo::STILL).cloned().collect();
+    let items = &items[..];
     if brand == Brand::Mov {
         return if items.is_empty() && art.is_none() { vec![] } else { bx(b"meta", mdta(items, cover)) };
     }

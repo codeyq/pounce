@@ -47,7 +47,7 @@ members = [
 default-members = ["crates/pounce"]
 
 [workspace.package]
-version = "0.13.0"
+version = "0.14.0"
 edition = "2024"
 license-file = "LICENSE"
 publish = false

@@ -346,9 +346,9 @@ impl Certificate {
         };
         (tag == 0x30).then_some(c)
     }
-    /// SHA-1 of all of it: how devices of cinemas are named.
+    /// SHA-1 of the part of it that is signed (SMPTE ST 430-2, 5.4): how devices and signers of cinemas are named.
     pub fn thumbprint(&self) -> Vec<u8> {
-        sha1(&self.der)
+        sha1(next(&self.der).and_then(|x| next(x.1)).map_or(&[], |x| x.2))
     }
     fn key(&self) -> IoResult<Own> {
         let (s, d) = (sec::get()?, cf::data(&self.der));

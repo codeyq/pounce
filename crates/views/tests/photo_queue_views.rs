@@ -245,3 +245,17 @@ fn a_photo_becomes_nine() {
     let i = pn_media::load_image(&v[0]).unwrap();
     assert_eq!(i.w, i.h);
 }
+/// A photo for documents: where nobody is seen that is said, and nothing can be saved.
+#[test]
+fn a_photo_for_documents_needs_a_face() {
+    let mut r = Rig::new("document");
+    r.settle();
+    r.run("command photo.document");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let said = |r: &Rig| r.h.dump().lines().any(|l| l.contains("button \"Save…\"") && l.contains("No face is seen"));
+    while !said(&r) {
+        assert!(std::time::Instant::now() < end, "{}", r.h.dump());
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        r.settle();
+    }
+}

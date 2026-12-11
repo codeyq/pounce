@@ -144,7 +144,7 @@ pub fn offered(s: &Session, o: &Obj) -> Vec<&'static str> {
                     // (where the timeline has both eyes, as the commands of a multicam clip where it is one)
                     "clip.alignEyes" => !sound && s.seq().is_some_and(|q| q.stereo),
                     "clip.flight" => !sound && c.is_some_and(|c| crate::verbs::story::flew(s, c)),
-                    "clip.stabilize" | "clip.stabilizeRecorded" | "clip.unstabilize" | "clip.splitLayers" | "clip.flipH" | "clip.flipV" | "clip.privacy" | "beat.ramp" | "clip.introduce" | "clip.reframe" | "clip.closeUp" | "lens.straighten" | "lens.profile" | "lens.save" | "mask.ellipse" | "mask.rectangle" | "mask.pen" | "cut.scenes" | "cut.scenesHeld" | "pipeline.show" => !sound,
+                    "clip.stabilize" | "clip.stabilizeRecorded" | "clip.unstabilize" | "clip.splitLayers" | "clip.flipH" | "clip.flipV" | "clip.privacy" | "clip.dolly" | "beat.ramp" | "clip.introduce" | "clip.reframe" | "clip.closeUp" | "lens.straighten" | "lens.profile" | "lens.save" | "mask.ellipse" | "mask.rectangle" | "mask.pen" | "cut.scenes" | "cut.scenesHeld" | "pipeline.show" => !sound,
                     _ => true,
                 },
             });

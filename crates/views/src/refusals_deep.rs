@@ -14,6 +14,8 @@ pub(crate) const REFUSED: &[Line] = &[
     ("a short configuration", "The coded picture is damaged", "编码后的画面已损坏"),
     ("a short unit", "The coded picture is damaged", "编码后的画面已损坏"),
     ("the VP9 encoder of the stream does not take {} x {} (error {})", "The picture for others cannot be coded at this size", "无法以此尺寸编码给他人看的画面"),
+    // photos for documents
+    ("too little is seen below the face: a photo for documents has shoulders", "More of the shoulders has to be seen", "照片里肩膀露得太少"),
     // networks and their packages
     ("this is no package of a network: it has no network.json", "This is no package of a network", "这不是模型包"),
     ("the package is written in a form of its own ({}) that this version does not read", "This version does not read the package", "此版本无法读取该模型包"),

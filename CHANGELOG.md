@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.14.0 (preview) — 2026-12-11
+
+- New: ID photos. The person in a photo is cut out and put before white, blue or red, with a head of the size that passports, visas and forms ask for. Save cutout saves the people or things of a photo as a PNG with a transparent background. 新增：证件照。把照片里的人抠出来，换成白、蓝或红底，头部按护照、签证和表格的要求裁好。“抠图存为 PNG”把照片里的人物或物体存成透明背景的图。
+- New: Save Live Photo saves the picture at the playhead and the seconds around it as a photo that moves on an iPhone. 新增：“存为实况照片”，把播放头处的画面和前后几秒存成 iPhone 上会动的照片。
+- New: Dolly zoom, in the menu Clip: while the camera comes or goes the person stays the same size, and what is behind them seems to move. 新增：“片段”菜单里的“希区柯克变焦”：镜头推近或拉远时人物大小不变，背景像在移动。
+- Fixed: keys for encrypted cinema packages (DCP) named their signer in a way that cinema servers may refuse; make those keys again. 修正：加密影院包（DCP）的密钥里，签发者的写法可能被影院服务器拒绝；之前做的密钥请重新生成。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.13.0 (preview) — 2026-12-11
 
 - New: Flight data, in the menu Clip: height, speed, distance and route of a DJI drone lie over its picture, from the .SRT file beside the recording. 新增：“片段”菜单里的“飞行数据”：把大疆无人机的高度、速度、距离和航线显示在画面上，数据来自视频旁边的 .SRT 文件。

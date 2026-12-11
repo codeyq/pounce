@@ -794,6 +794,8 @@ photo	proof	reads
 photo	print	cmd photo.print	changes
 photo	collage	cmd photo.collage	changes
 photo	tiles	cmd photo.tiles	changes
+photo	document	cmd photo.document	changes
+photo	cutout	cmd photo.cutout	changes
 photo	take_over	cmd photo.takeOver | cmd photo.fromLightroom | cmd photo.lightroomFolder	changes
 photo	follow	cmd photo.follow	changes
 photo	history	reads
@@ -937,6 +939,7 @@ render	check	reads
 render	presets	reads
 render	validate	reads
 render	clear	cmd job.removeDone	changes
+render	live	cmd frame.live	changes
 render_in_place	start	cmd clip.renderInPlace	changes
 render_in_place	status	reads
 render_in_place	revert	cmd clip.revertInPlace	changes
@@ -1028,6 +1031,7 @@ stabilize	set	value | in edit inspector	adds
 stabilize	remove	cmd clip.unstabilize	changes
 stabilize	get	reads
 stabilize	reframe	cmd clip.reframe	adds
+stabilize	dolly	cmd clip.dolly	adds
 still	grab	cmd still.grab	changes
 still	list	reads
 still	apply	at color inspector secondary/tabs/looks | cmd favourite.1	changes

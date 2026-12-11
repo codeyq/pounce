@@ -217,6 +217,10 @@ Soft proof (menu of a photo › Print and proof) shows the photo as it will be i
 
 **Split into nine…**, beside it, cuts each chosen photo into nine square pictures (`name_1.jpg` to `name_9.jpg`, row by row) in a folder that you choose. Posted in that order they are one large picture. The middle of the photo is used: crop it first where something else matters.
 
+**ID photo…** makes photos for passports, visas, licences and forms out of chosen portraits. The person is cut out, put upright before white, blue or red, and the head gets the size that is asked for; you see it before you save. A sheet of 6 × 4 inches for printing can come with it. The person should look into the camera, with the shoulders in the picture. Whether an office takes the photo it decides itself.
+
+**Save cutout…** cuts people out of each chosen photo, or the things that stand out of it where nobody is, and saves them as PNG files that are transparent around them.
+
 ## By command
 
 ```sh

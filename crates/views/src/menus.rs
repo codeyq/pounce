@@ -156,7 +156,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .sep()
         .cmds(&["media.import", "media.photos", "media.importSwitcher", "photo.follow", "photo.tether", "media.ingest", "media.ingestCard", "media.ingestPresets", "media.verifyCopies"])
         .sub(sub("menu.import"), list(&["media.importSequence", "media.asOneClip", "timeline.import", "timeline.dolbyImport", "subtitle.import", "subtitle.ofFile", "transcript.load", "bin.import", "photo.fromLightroom", "photo.lightroomFolder", "media.importList", "media.watch", "lut.import", "lut.relink", "lut.convert", "space.import", "space.adopt", "space.keep", "ocio.config", "ocio.cg", "ocio.studio", "ocio.none", "grade.importCdl", "grade.importAmf"]))
-        .sub(sub("menu.save_as"), list(&["timeline.save", "timeline.dolbySave", "timeline.turnover", "timeline.shotFolder", "subtitle.save", "transcript.save", "bin.save", "media.exportList", "grade.saveLut", "grade.saveLutLog", "grade.saveCdl", "grade.saveAmf", "frame.save", "frame.saveSheet", "still.markers", "photo.export"]))
+        .sub(sub("menu.save_as"), list(&["timeline.save", "timeline.dolbySave", "timeline.turnover", "timeline.shotFolder", "subtitle.save", "transcript.save", "bin.save", "media.exportList", "grade.saveLut", "grade.saveLutLog", "grade.saveCdl", "grade.saveAmf", "frame.save", "frame.saveSheet", "frame.live", "still.markers", "photo.export"]))
         .sub(sub("menu.reel"), reel_items())
         .sub(
             sub("menu.media"),
@@ -221,7 +221,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .sep()
         .cmds(&["tab.close", "project.close"])
         .sep()
-        .cmds(&["photo.collage", "photo.tiles", "photo.print"]);
+        .cmds(&["photo.collage", "photo.tiles", "photo.document", "photo.cutout", "photo.print"]);
     let edit = m("menu.edit")
         .cmds(&["edit.undo", "edit.redo", "history.goTo"])
         .sep()
@@ -287,7 +287,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .cmds(&["title.add", "subtitle.add"])
         .sub(sub("menu.titles"), list(&["title.attach", "title.attachUpright", "title.attachHidden", "title.detach", "title.watermark", "title.removeWatermark", "title.palette", "title.fonts", "title.spelling", "title.fromTable", "title.fromClips", "title.dataUpdate", "title.dataRelease", "template.publish", "template.save", "template.update", "template.export", "template.import"]))
         .sep()
-        .cmds(&["clip.speed", "clip.fitFill", "clip.freeze", "clip.introduce", "clip.reverse", "beat.ramp", "clip.swap", "clip.swapPrevious", "clip.link", "clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen"])
+        .cmds(&["clip.speed", "clip.fitFill", "clip.freeze", "clip.introduce", "clip.reverse", "beat.ramp", "clip.swap", "clip.swapPrevious", "clip.link", "clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "clip.dolly", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen"])
         .sub(sub("menu.ramps"), list(&all("ramp.")))
         .sub(sub("menu.pan"), list(&all("pan.")))
         .sub(sub("menu.crop"), list(&all("crop.")))
@@ -523,7 +523,7 @@ pub fn clip_items(ui: &Ui, s: &Session, id: pn_base::Id) -> Menu {
     let sound = add(list(&["sound.back", "sound.forward", "sound.slipBack", "sound.slipForward", "sound.headBack", "sound.headForward", "sound.tailBack", "sound.tailForward", "sound.frames"]).sep(), &["audio.normalize"]);
     // (a clip that was said from a text is said again; the voice of clips is changed in Voices)
     let sound = add(sound.sep(), &["audio.sayAgain", "audio.changeVoice"]);
-    let picture = list(&["clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen", "fx.add"]);
+    let picture = list(&["clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "clip.dolly", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen", "fx.add"]);
     let picture = family(family(family(picture, "menu.pan", "pan."), "menu.crop", "crop."), "menu.align", "layer.");
     let together = family(list(&all("pip.")), "menu.collage", "collage.");
     let grade = list(&["grade.fromPrev", "grade.fromPrev2", "grade.auto", "grade.suggested", "grade.match", "grade.chart", "grade.chartShown", "grade.beforeAfter"]);
@@ -594,7 +594,7 @@ pub fn timeline_items(s: &Session, id: pn_base::Id) -> Menu {
     }
     // (an album, on the page that shows it: nothing of film)
     if s.page == crate::session::Page::Photo {
-        return Menu::new().cmds(&["photo.group", "photo.auto", "photo.export", "photo.collage", "photo.tiles", "photo.print"]);
+        return Menu::new().cmds(&["photo.group", "photo.auto", "photo.export", "photo.collage", "photo.tiles", "photo.document", "photo.cutout", "photo.print"]);
     }
     let sub = |k: &'static str, ids: &[&str]| (format!("{}##{k}", tr(k).text), Menu::new().cmds(ids));
     let mut m = Menu::new().cmds(&["timeline.settings", "timeline.save", "timeline.new", "tab.close", "timeline.stack", "timeline.gapless", "timeline.toSource"]).sep().cmds(&["talk.finish", "punch.in", "accents.add"]).sep();
@@ -608,8 +608,8 @@ pub fn timeline_items(s: &Session, id: pn_base::Id) -> Menu {
         sub("menu.titles", &["title.watermark", "title.removeWatermark", "title.palette", "title.fromTable", "title.spelling"]),
         sub("menu.deliverables", &["deliverable.sdr", "deliverable.hdr", "deliverable.next", "deliverable.remove"]),
         sub("menu.conform", &["color.trace", "color.traceApply", "conform.conflicts", "conform.resolve", "conform.folder", "conform.bin", "conform.compare"]),
-        sub("menu.photos", &["photo.group", "photo.auto", "photo.export", "photo.collage", "photo.tiles", "photo.print"]),
-        sub("menu.deliver", &["job.quick", "job.add", "timeline.handles", "timeline.turnover", "timeline.shotFolder", "timeline.dolbyImport", "timeline.dolbySave", "chapter.copy", "frame.saveSheet", "still.markers", "cache.mark", "cache.unmark", "cache.keep", "cache.letGo", "audio.analyse", "audio.loudnessReset", "audio.fieldAmbix", "audio.field514", "audio.field714", "audio.objects"]),
+        sub("menu.photos", &["photo.group", "photo.auto", "photo.export", "photo.collage", "photo.tiles", "photo.document", "photo.cutout", "photo.print"]),
+        sub("menu.deliver", &["job.quick", "job.add", "timeline.handles", "timeline.turnover", "timeline.shotFolder", "timeline.dolbyImport", "timeline.dolbySave", "chapter.copy", "frame.saveSheet", "frame.live", "still.markers", "cache.mark", "cache.unmark", "cache.keep", "cache.letGo", "audio.analyse", "audio.loudnessReset", "audio.fieldAmbix", "audio.field514", "audio.field714", "audio.objects"]),
     ] {
         m = m.sub(name, part)
     }

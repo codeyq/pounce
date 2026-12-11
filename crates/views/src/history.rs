@@ -297,6 +297,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Collage", "拼贴"),
     ("Flight data", "飞行数据"),
     ("Introduction", "定格介绍"),
+    ("Dolly zoom", "希区柯克变焦"),
     ("Speed to the beat", "跟音乐变速"),
     ("Collapse group", "合并分组到片段"),
     ("Colour chart", "色卡"),

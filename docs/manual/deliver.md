@@ -208,6 +208,10 @@ Compressed codecs round pictures; a check says that the file is what the encoder
 
 Make a vertical version and Make a square version make a timeline that follows the first one, with the subject in the frame; Update versions brings later changes over and keeps what you changed by hand.
 
+## Photos that move
+
+**Save Live Photo…** (menu File, Save as) makes of the picture at the playhead and the three seconds around it what an iPhone shows as one photo that moves. It is two files of one name, a JPG and a MOV: send both together, by AirDrop or through Photos. Live Photo is a trademark of Apple Inc.
+
 ## Covers
 
 **Timeline > Covers > Make cover** picks the picture of the film that makes the best cover: sharp, colourful, people with open eyes, without subtitles, titles and black bars. It makes a timeline of it with a title over it, away from faces, and opens it. Write over the title, then choose **Save frame** (`⇧⌘E`).

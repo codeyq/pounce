@@ -444,8 +444,10 @@ ASS event '{0}'	Evento ASS «{0}»
 ASS event '{}'	Evento ASS «{}»
 ASS style field '{0}'	Campo de estilo ASS «{0}»
 ASS style field '{}'	Campo de estilo ASS «{}»
+At most 50 photos at once	Como máximo 50 fotos a la vez
 At most {0} photos at once	Como máximo {0} fotos a la vez
 AV1 10 bit	AV1 10 bits
+Avatar, square	Avatar, cuadrado
 AVC-Intra in MXF without its levels: video range, although its stream is flagged full range (as P2 cameras, Avid and Premiere write it)	AVC-Intra en MXF sin sus niveles: rango de vídeo, aunque el flujo está marcado como rango completo (así lo escriben las cámaras P2, Avid y Premiere)
 About	Acerca de
 About Pounce	Acerca de Pounce
@@ -1127,6 +1129,7 @@ CAF of {0} bits is not supported	No se admite CAF de {0} bits
 Camera and settings	Cámara y ajustes
 CDL Power	Potencia CDL
 Choose a photo first	Elija primero una foto
+Choose a photo of somebody first	Elija primero una foto de alguien
 Choose two photos or more	Elige dos fotos o más
 CIE	CIE
 Cinematic music	Música cinematográfica
@@ -1459,6 +1462,7 @@ Code that the device shows	Código que muestra el dispositivo
 Codec	Códec
 Codec padding	Relleno del códec
 Collage	Collage
+Collage, ID photo, cutout	Collage, foto de carné, recorte
 Collage…	Collage…
 Collapse group	Contraer grupo
 Color boost	Realce de color
@@ -1737,12 +1741,15 @@ DJI {0} 8-bit tagged {1}: normal colour (D-Cinelike looks the same in the file)	
 DJI {0} 8-bit: normal colour (D-Log M and HLG are 10-bit)	DJI {0} de 8 bits: color normal (D-Log M y HLG son de 10 bits)
 DJI {0}: HLG transfer tag	DJI {0}: etiqueta de transferencia HLG
 DNxUncompressed packed as '{0}' is not read	No se lee DNxUncompressed empaquetado como «{0}»
+Dolly zoom	Dolly zoom
+Dolly zoom made	Dolly zoom creado
 DOMAIN_MAX must be above DOMAIN_MIN	DOMAIN_MAX debe ser mayor que DOMAIN_MIN
 DPX 10 bit sequence	Secuencia DPX 10 bits
 DPX of {0} bits is not supported	DPX de {0} bits no es compatible
 DPX of {0} bits is not written	DPX de {0} bits no se escribe
 DPX transfer characteristic {0}	Característica de transferencia DPX {0}
 DPX whose colours have several depths is not supported	DPX cuyos colores tienen distintas profundidades no es compatible
+Driving licence of China, 22 × 32 mm	Permiso de conducir de China, 22 × 32 mm
 DWAA (small loss)	DWAA (poca pérdida)
 DWAB (small loss)	DWAB (poca pérdida)
 DaVinci Wide Gamut	DaVinci Wide Gamut
@@ -2145,9 +2152,11 @@ Finished. One undo takes all of it back	Terminado. Un solo deshacer lo revierte 
 Flight data	Datos de vuelo
 Freeze and introduce	Congelar y presentar
 From 0.5 to 30 seconds	De 0,5 a 30 segundos
+From 1 to 10 seconds	De 1 a 10 segundos
 From 2 to {3} pieces	De 2 a {3} partes
 From 64 to 16384 pixels	De 64 a 16384 píxeles
 How it will look	Así se verá
+ID photo…	Foto de carné…
 Instant film	Foto instantánea
 Introduction	Presentación
 Introduction made. Change the words	Presentación creada. Cambie el texto
@@ -2159,17 +2168,27 @@ Make cover of this frame	Crear portada con este fotograma
 Make upright cover	Crear portada vertical
 Mark covers	Marcar portadas
 Mark good covers	Marcar buenas portadas
+More of the shoulders has to be seen	Deben verse más los hombros
+No face is seen in this photo	No se ve ninguna cara en esta foto
+No face is seen in {0}	No se ve ninguna cara en {0}
 No recording is seen there	Ahí no se ve ninguna grabación
 No sound that comes with Pounce is called {0}	Ningún sonido incluido se llama {0}
 No transition or title that moves lacks a sound	Ninguna transición ni título con movimiento carece de sonido
+Nobody is seen for long enough	No se ve a nadie el tiempo suficiente
 Nothing came closer: the shots of one recording come closer in turn	Nada se acercó: se acercan por turnos los planos de una misma grabación
+Nothing stands out of {0}	Nada destaca en {0}
+One inch, 25 × 35 mm	Una pulgada, 25 × 35 mm
+Passport of China, 33 × 48 mm	Pasaporte de China, 33 × 48 mm
 Piano	Piano
 Piano music	Música de piano
 Punch in	Acercar alternando planos
 Put the playhead on a picture of somebody first	Coloque primero el cursor sobre una imagen de alguien
+Remove the stabilisation first	Quite primero la estabilización
 Round corners	Esquinas redondeadas
 Save collage…	Guardar collage…
+Save cutout…	Guardar recorte…
 Save here	Guardar aquí
+Save Live Photo…	Guardar Live Photo…
 Save to a file	Guardar en un archivo
 Save as file…	Guardar como archivo…
 Save camera…	Guardar cámara…
@@ -3304,8 +3323,10 @@ Its white ({0}) does not lie above its black ({1})	Su blanco ({0}) no está por 
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	Sus {0} columnas de píxeles {1}:{2} no encajaban con su anchura: ahora son {3}
 JPEG 2000 (J2C)	JPEG 2000 (J2C)
 JPEG 2000 depth	Profundidad de JPEG 2000
+Save…	Guardar…
 Select a recording of a drone first	Seleccione primero una grabación de dron
 shape of the border	forma del borde
+Sheet to print, 6 × 4 inches	Hoja para imprimir, 6 × 4 pulgadas
 Show before and after	Mostrar antes y después
 Sounds go on transitions or titles, not on {0}	Los sonidos van en transiciones o títulos, no en {0}
 Speed to the beat	Velocidad al ritmo
@@ -4047,9 +4068,14 @@ SCC	SCC
 Scenarist closed captions	Subtítulos ocultos Scenarist
 Subtitles of the file	Subtítulos del archivo
 Tech	Electrónica
+The clip shows nothing	El clip no muestra nada
+The film is too short	La película es demasiado corta
 The flight data of these clips does not say this	Los datos de vuelo de estos clips no lo indican
+The person stays the same size: move the camera towards them or away while you record	La persona no cambia de tamaño: acerque o aleje la cámara mientras graba
+The photo is saved, its movie is being rendered. Send both files to the iPhone together	La foto está guardada y su vídeo se está renderizando. Envíe ambos archivos juntos al iPhone
 The picture could not be frozen	No se pudo congelar la imagen
 The pictures cannot take closed captions	Las imágenes no admiten subtítulos ocultos
+The playhead is not in the film	El cursor no está dentro de la película
 The playhead is not on {2}	El cursor no está sobre {2}
 The recording holds no subtitles	La grabación no contiene subtítulos
 The subtitle at {0} is too long for STL	El subtítulo en {0} es demasiado largo para STL
@@ -4063,9 +4089,12 @@ There is no music with a clear beat on the timeline	No hay música con un ritmo 
 This table is no look of ACES	Esta tabla no es un look de ACES
 Three words are needed: height, speed and distance	Se necesitan tres palabras: altura, velocidad y distancia
 Travel music	Música de viaje
+Two inches, 35 × 49 mm	Dos pulgadas, 35 × 49 mm
 Type a name first	Escriba primero un nombre
 Upbeat	Animada
 Upbeat music	Música animada
+Visa of the USA, 51 × 51 mm	Visado de EE. UU., 51 × 51 mm
+Visa, 35 × 45 mm	Visado, 35 × 45 mm
 What they do	A qué se dedica
 Where the sky is	Dónde está el cielo
 Noise of photos	Ruido de fotos

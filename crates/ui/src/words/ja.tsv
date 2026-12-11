@@ -444,8 +444,10 @@ ASS event '{0}'	ASSイベント「{0}」
 ASS event '{}'	ASSイベント「{}」
 ASS style field '{0}'	ASSスタイルフィールド「{0}」
 ASS style field '{}'	ASSスタイルフィールド「{}」
+At most 50 photos at once	一度に最大 50 枚です
 At most {0} photos at once	一度に最大 {0} 枚です
 AV1 10 bit	AV1 10 bit
+Avatar, square	プロフィール画像（正方形）
 AVC-Intra in MXF without its levels: video range, although its stream is flagged full range (as P2 cameras, Avid and Premiere write it)	MXF内のAVC-Intraにレベルの記載がありません：ストリームはフルレンジとされていますが、ビデオレンジとして読み込みます（P2カメラ、Avid、Premiereはこのように書き出します）
 About	説明
 About Pounce	Pounceについて
@@ -1127,6 +1129,7 @@ CAF of {0} bits is not supported	{0}ビットのCAFには対応していませ�
 Camera and settings	カメラと撮影設定
 CDL Power	CDLパワー
 Choose a photo first	先に写真を選択してください
+Choose a photo of somebody first	先に人物の写真を選択してください
 Choose two photos or more	写真を 2 枚以上選んでください
 CIE	CIE
 Cinematic music	映画風の音楽
@@ -1459,6 +1462,7 @@ Code that the device shows	デバイスに表示されたコード
 Codec	コーデック
 Codec padding	コーデックのパディング
 Collage	コラージュ
+Collage, ID photo, cutout	コラージュ、証明写真、切り抜き
 Collage…	コラージュ…
 Collapse group	グループをクリップに統合
 Color boost	カラーブースト
@@ -1737,12 +1741,15 @@ DJI {0} 8-bit tagged {1}: normal colour (D-Cinelike looks the same in the file)	
 DJI {0} 8-bit: normal colour (D-Log M and HLG are 10-bit)	DJI {0} 8 ビット：ノーマルカラー（D-Log M と HLG は 10 ビット）
 DJI {0}: HLG transfer tag	DJI {0}：HLG 伝達特性タグ
 DNxUncompressed packed as '{0}' is not read	「{0}」でパックされたDNxUncompressedは読み込めません
+Dolly zoom	ドリーズーム
+Dolly zoom made	ドリーズームを作成しました
 DOMAIN_MAX must be above DOMAIN_MIN	DOMAIN_MAXはDOMAIN_MINより大きい必要があります
 DPX 10 bit sequence	DPX 10 bit連番
 DPX of {0} bits is not supported	{0}ビットのDPXには対応していません
 DPX of {0} bits is not written	{0}ビットのDPXは書き出せません
 DPX transfer characteristic {0}	DPX 伝達特性 {0}
 DPX whose colours have several depths is not supported	色ごとにビット深度が異なるDPXには対応していません
+Driving licence of China, 22 × 32 mm	中国運転免許証、22 × 32 mm
 DWAA (small loss)	DWAA（わずかに劣化）
 DWAB (small loss)	DWAB（わずかに劣化）
 DaVinci Wide Gamut	DaVinci Wide Gamut
@@ -2145,9 +2152,11 @@ Finished. One undo takes all of it back	仕上がりました。1回の取り消
 Flight data	フライトデータ
 Freeze and introduce	静止して紹介
 From 0.5 to 30 seconds	0.5～30 秒
+From 1 to 10 seconds	1～10 秒
 From 2 to {3} pieces	2～{3} 枚に分割できます
 From 64 to 16384 pixels	64～16384 ピクセル
 How it will look	仕上がりのプレビュー
+ID photo…	証明写真…
 Instant film	インスタント写真
 Introduction	紹介
 Introduction made. Change the words	紹介を作成しました。文字を変更してください
@@ -2159,17 +2168,27 @@ Make cover of this frame	このフレームでカバーを作成
 Make upright cover	縦長カバーを作成
 Mark covers	カバーをマーク
 Mark good covers	カバーに良い場面をマーク
+More of the shoulders has to be seen	肩がもっと写っている必要があります
+No face is seen in this photo	この写真には顔が見つかりません
+No face is seen in {0}	{0} に顔が見つかりません
 No recording is seen there	そこには映像がありません
 No sound that comes with Pounce is called {0}	{0}という付属の効果音はありません
 No transition or title that moves lacks a sound	効果音が必要な動きのあるトランジションやタイトルはありません
+Nobody is seen for long enough	人物が写っている時間が短すぎます
 Nothing came closer: the shots of one recording come closer in turn	寄りにできるカットがありません。同じ素材のカットが続くときに1つおきに寄ります
+Nothing stands out of {0}	{0} には切り抜ける被写体がありません
+One inch, 25 × 35 mm	1 インチ、25 × 35 mm
+Passport of China, 33 × 48 mm	中国パスポート、33 × 48 mm
 Piano	ピアノ
 Piano music	ピアノ音楽
 Punch in	1カットおきに寄る
 Put the playhead on a picture of somebody first	先に再生ヘッドを人物の映像に合わせてください
+Remove the stabilisation first	先にスタビライズを解除してください
 Round corners	角丸
 Save collage…	コラージュを保存…
+Save cutout…	切り抜きを保存…
 Save here	ここに保存
+Save Live Photo…	Live Photo を保存…
 Save to a file	ファイルに保存
 Save as file…	ファイルとして保存…
 Save camera…	カメラを保存…
@@ -3304,8 +3323,10 @@ Its white ({0}) does not lie above its black ({1})	ホワイトレベル（{0}�
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	{1}:{2}ピクセルの{0}列が幅に合いませんでした：{3}列になりました
 JPEG 2000 (J2C)	JPEG 2000（J2C）
 JPEG 2000 depth	JPEG 2000のビット深度
+Save…	保存…
 Select a recording of a drone first	先にドローンの映像を選択してください
 shape of the border	枠の形
+Sheet to print, 6 × 4 inches	印刷用シート、6 × 4 インチ
 Show before and after	前後の比較を作る
 Sounds go on transitions or titles, not on {0}	効果音はトランジションかタイトルに付けます（{0}には付けられません）
 Speed to the beat	ビートに合わせて速度変化
@@ -4047,9 +4068,14 @@ SCC	SCC
 Scenarist closed captions	Scenarist クローズドキャプション
 Subtitles of the file	ファイル内の字幕を取り出す
 Tech	エレクトロ
+The clip shows nothing	クリップに映像がありません
+The film is too short	映像が短すぎます
 The flight data of these clips does not say this	これらのクリップのフライトデータにはこの項目がありません
+The person stays the same size: move the camera towards them or away while you record	人物の大きさが変わっていません。撮影時にカメラを近づけるか遠ざけてください
+The photo is saved, its movie is being rendered. Send both files to the iPhone together	写真を保存し、動画をレンダリングしています。2 つのファイルを一緒に iPhone へ送ってください
 The picture could not be frozen	画面を静止できませんでした
 The pictures cannot take closed captions	この映像にはクローズドキャプションを入れられません
+The playhead is not in the film	再生ヘッドが映像の中にありません
 The playhead is not on {2}	再生ヘッドが {2} の上にありません
 The recording holds no subtitles	素材に字幕が含まれていません
 The subtitle at {0} is too long for STL	{0} の字幕は STL には長すぎます
@@ -4063,9 +4089,12 @@ There is no music with a clear beat on the timeline	タイムラインに拍の�
 This table is no look of ACES	このテーブルはACESのルックではありません
 Three words are needed: height, speed and distance	高さ・速度・距離の 3 語が必要です
 Travel music	旅の音楽
+Two inches, 35 × 49 mm	2 インチ、35 × 49 mm
 Type a name first	先に名前を入力してください
 Upbeat	軽快
 Upbeat music	軽快な音楽
+Visa of the USA, 51 × 51 mm	米国ビザ、51 × 51 mm
+Visa, 35 × 45 mm	ビザ、35 × 45 mm
 What they do	ひとこと紹介
 Where the sky is	空の場所
 Noise of photos	写真のノイズ

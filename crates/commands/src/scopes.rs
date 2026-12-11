@@ -142,6 +142,7 @@ fn reads(tool: &str, op: &str) -> bool {
 pub(crate) fn renders(tool: &str, op: &str, a: &Value) -> bool {
     match (tool, op) {
         ("render", "add" | "patch") => a["start"] != false,
+        ("render", "live") => true,
         ("render", "start" | "resume")
         | ("render_in_place", "start")
         | ("media_proxy", "generate" | "optimize" | "watch" | "auto")
@@ -323,7 +324,7 @@ pub const GUESTS: &[(&str, &str)] = &[
     ("generator", "list add flight"),
     ("mask", "object wipe paint paint_clear make list remove add set delete place get"),
     ("motion_track", "run point planar clear features frame_mode node attach surface camera"),
-    ("stabilize", "analyze set remove get reframe"),
+    ("stabilize", "analyze set remove get reframe dolly"),
     ("lens", "analyze apply"),
     ("privacy", "find apply check list remove"),
     ("immersive", "view viewer reframe turn place off stereo align pair patch get"),
@@ -348,7 +349,7 @@ pub const GUESTS: &[(&str, &str)] = &[
     ("audio_bus", "list add remove set move route send send_remove group group_remove coalesce link unlink objects"),
     ("audio_automation", "list mode write draw clear follow"),
     // films
-    ("render", "add patch set start pause resume cancel remove move duplicate check validate clear"),
+    ("render", "add patch set start pause resume cancel remove move duplicate check validate clear live"),
     ("render_in_place", "start status revert"),
     ("job", "get wait"),
     ("deliver", "credentials"),

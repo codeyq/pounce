@@ -1,6 +1,6 @@
 //! Key delivery messages (SMPTE ST 430-1, in the envelope of ST 430-3): the keys of a composition, sealed for one device of one cinema, good from one moment to another.
 //! Elements and their order are those of the published schemas (SMPTE-430-1-2006-KDM.xsd, SMPTE-430-3-2006-ETM.xsd); what is sealed is laid out as ClairMeta (BSD) reads it
-//! by ST 430-1 6.1.2. Interop messages differ in names alone and are not written.
+//! by ST 430-1 (7.2.3 of 2023). Interop messages differ in names alone and are not written.
 use crate::crypt::ContentKey;
 use crate::sign::{self, DSIG, Part, Signer};
 use crate::xml::escape;
@@ -11,7 +11,7 @@ use std::io;
 const ETM: &str = "http://www.smpte-ra.org/schemas/430-3/2006/ETM";
 const KDM: &str = "http://www.smpte-ra.org/schemas/430-1/2006/KDM";
 const TYPE: &str = "http://www.smpte-ra.org/430-1/2006/KDM#kdm-key-type";
-/// What the sealed block of a SMPTE message begins with (ST 430-1 6.1.2, StructureID). From memory: the document could not be read here .
+/// What the sealed block of a SMPTE message begins with (ST 430-1:2023, 7.2.3, Structure ID).
 const STRUCTURE: [u8; 16] = [0xf1, 0xdc, 0x12, 0x44, 0x60, 0x16, 0x9a, 0x0e, 0x85, 0xbc, 0x30, 0x06, 0x42, 0xf8, 0x66, 0xab];
 /// Any device may play it (ST 430-1, the thumbprint of "assume trust"): the SHA-1 of nothing.
 const ANYBODY: &str = "2jmj7l5rSw0yVb/vlWAYkK/YBwk=";
@@ -65,7 +65,7 @@ impl Message<'_> {
         let title = escape(self.title);
         let doc = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<DCinemaSecurityMessage xmlns=\"{ETM}\" xmlns:dsig=\"{DSIG}\" xmlns:enc=\"http://www.w3.org/2001/04/xmlenc#\">\n  \
-             <AuthenticatedPublic Id=\"ID_AuthenticatedPublic\">\n    <MessageId>{}</MessageId>\n    <MessageType>http://www.smpte-ra.org/430-1/2006/KDM</MessageType>\n    \
+             <AuthenticatedPublic Id=\"ID_AuthenticatedPublic\">\n    <MessageId>{}</MessageId>\n    <MessageType>{TYPE}</MessageType>\n    \
              <AnnotationText>{title}</AnnotationText>\n    <IssueDate>{}</IssueDate>\n    <Signer>{}</Signer>\n    <RequiredExtensions>\n      <KDMRequiredExtensions xmlns=\"{KDM}\">\n        \
              <Recipient>\n          <X509IssuerSerial>{}</X509IssuerSerial>\n          <X509SubjectName>{}</X509SubjectName>\n        </Recipient>\n        \
              <CompositionPlaylistId>{}</CompositionPlaylistId>\n        <ContentTitleText>{title}</ContentTitleText>\n        \
