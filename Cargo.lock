@@ -600,14 +600,14 @@ dependencies = [
 
 [[package]]
 name = "pn-adm"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-base",
 ]
 
 [[package]]
 name = "pn-audio"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -629,11 +629,11 @@ dependencies = [
 
 [[package]]
 name = "pn-avc"
-version = "0.12.0"
+version = "0.13.0"
 
 [[package]]
 name = "pn-base"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "block2",
@@ -644,7 +644,7 @@ dependencies = [
 
 [[package]]
 name = "pn-base-041"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "block2",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "pn-bench"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "libc",
  "pn-audio",
@@ -679,18 +679,18 @@ dependencies = [
 
 [[package]]
 name = "pn-cea"
-version = "0.12.0"
+version = "0.13.0"
 
 [[package]]
 name = "pn-cineform"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-demux",
 ]
 
 [[package]]
 name = "pn-color"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "bytemuck",
  "pn-base",
@@ -700,7 +700,7 @@ dependencies = [
 
 [[package]]
 name = "pn-commands"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "half",
  "pn-adm",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "pn-dav1d"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "cc",
  "hwcodec-dav1d-src",
@@ -741,7 +741,7 @@ dependencies = [
 
 [[package]]
 name = "pn-dcp"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-base",
  "pn-demux",
@@ -751,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "pn-demux"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-base",
  "pn-cea",
@@ -764,14 +764,14 @@ dependencies = [
 
 [[package]]
 name = "pn-dnx"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-base",
 ]
 
 [[package]]
 name = "pn-e2e"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "pn-audio",
@@ -791,7 +791,7 @@ dependencies = [
 
 [[package]]
 name = "pn-engine"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "arc-swap",
  "bytemuck",
@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "pn-ffv1"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-base",
  "pn-demux",
@@ -824,7 +824,7 @@ dependencies = [
 
 [[package]]
 name = "pn-gpu"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "block2",
  "bytemuck",
@@ -844,11 +844,11 @@ dependencies = [
 
 [[package]]
 name = "pn-htj2k"
-version = "0.12.0"
+version = "0.13.0"
 
 [[package]]
 name = "pn-image"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "half",
  "serde_json",
@@ -856,7 +856,7 @@ dependencies = [
 
 [[package]]
 name = "pn-interchange"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-base",
  "pn-cea",
@@ -867,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "pn-j2k"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-base",
  "pn-demux",
@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "pn-live"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-base",
  "pn-lock",
@@ -887,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "pn-lock"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "libc",
  "lock_api",
@@ -896,7 +896,7 @@ dependencies = [
 
 [[package]]
 name = "pn-mcp"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "crossbeam-channel",
  "pn-base",
@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "pn-media"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "block2",
  "bytemuck",
@@ -958,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "pn-model"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "arc-swap",
  "pn-base",
@@ -970,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "pn-model-041"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "arc-swap",
  "pn-base",
@@ -989,11 +989,11 @@ dependencies = [
 
 [[package]]
 name = "pn-mp3"
-version = "0.12.0"
+version = "0.13.0"
 
 [[package]]
 name = "pn-mxf"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-demux",
  "pn-vc3",
@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "pn-qtrle"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-base",
  "pn-demux",
@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "pn-render"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "bytemuck",
  "half",
@@ -1032,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "pn-speech"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -1050,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "pn-story"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-audio",
  "pn-base",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "pn-svtav1"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "cc",
  "hwcodec-svt-av1-src",
@@ -1073,7 +1073,7 @@ dependencies = [
 
 [[package]]
 name = "pn-testgen"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "bytemuck",
  "half",
@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "pn-three"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "bytemuck",
  "pn-base",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "pn-ui"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "block2",
  "bytemuck",
@@ -1120,7 +1120,7 @@ dependencies = [
 
 [[package]]
 name = "pn-vc3"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-base",
  "pn-dnx",
@@ -1128,7 +1128,7 @@ dependencies = [
 
 [[package]]
 name = "pn-views"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "bytemuck",
  "half",
@@ -1152,7 +1152,7 @@ dependencies = [
 
 [[package]]
 name = "pn-vision"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1179,11 +1179,11 @@ dependencies = [
 
 [[package]]
 name = "pn-vorbis"
-version = "0.12.0"
+version = "0.13.0"
 
 [[package]]
 name = "pn-vpx"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "cc",
  "hwcodec-libvpx-src",
@@ -1191,7 +1191,7 @@ dependencies = [
 
 [[package]]
 name = "pounce"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "pn-audio",
  "pn-base",

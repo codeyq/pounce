@@ -21,6 +21,15 @@ pub const STRINGS: &[Entry] = &[
     ("sound.quiet", "No transition or title that moves lacks a sound", "没有需要加音效的转场或标题"),
     ("music.done", "{name} is under the film. Choose it again for another piece", "已配上{name}，再选一次换一首"),
     ("cover.marked", "{n} good covers are marked", "已标出 {n} 个适合做封面的画面"),
+    ("beat.done", "{n} clips go with the music", "{n} 个片段已跟着音乐变速"),
+    ("intro.none", "Put the playhead on a picture of somebody first", "先把播放头停在人物的画面上"),
+    ("intro.name", "Name", "名字"),
+    ("intro.what", "What they do", "一句话介绍"),
+    ("intro.made", "Introduction made. Change the words", "定格介绍做好了，改一下文字"),
+    ("flight.none", "Select a recording of a drone first", "先选中无人机拍的片段"),
+    ("flight.height", "Height", "高度"),
+    ("flight.speed", "Speed", "速度"),
+    ("flight.distance", "Distance", "距离"),
     ("before.word", "Before", "原片"),
     ("after.word", "After", "调色后"),
     ("cover.words", "Title", "标题"),
@@ -57,9 +66,21 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         ui.cmds.enable(c, timeline);
     }
     let clips = s.target_clips().into_iter().any(|c| s.is_video(c.id) && c.kind == pn_model::ClipKind::Media);
-    for c in ["clip.privacy", "grade.beforeAfter"] {
+    for c in ["clip.privacy", "grade.beforeAfter", "beat.ramp"] {
         ui.cmds.enable(c, if clips { Ok(()) } else { Err(tr("story.no_clips").text) });
     }
+    ui.cmds.enable("clip.introduce", if shown(s).is_some() { Ok(()) } else { Err(tr("intro.none").text) });
+    let flown = s.target_clips().into_iter().any(|c| s.is_video(c.id) && flew(s, &c));
+    ui.cmds.enable("clip.flight", if flown { Ok(()) } else { Err(tr("flight.none").text) });
+}
+/// The chosen recording that is seen at the playhead.
+fn shown(s: &Session) -> Option<pn_model::ClipRef> {
+    s.target_clips().into_iter().find(|c| s.is_video(c.id) && c.kind == pn_model::ClipKind::Media && c.contains(s.f.t))
+}
+/// A drone recorded it: one that knows where it was.
+pub fn flew(s: &Session, c: &pn_model::Clip) -> bool {
+    let of = |k: &str, m: &pn_model::MediaItem| m.info.meta.get(k).cloned().unwrap_or_default();
+    c.kind == pn_model::ClipKind::Media && s.f.p.media.get(&c.media).is_some_and(|m| !of("gps", m).is_empty() && (of("camera.make", m) + &of("camera", m)).contains("DJI"))
 }
 /// Runs commands in the background and says what came of them.
 fn spawn(s: &mut Session, ui: &mut Ui, name: String, icon: &'static str, f: impl FnOnce(&dyn Fn(&str, serde_json::Value) -> pn_base::Result<serde_json::Value>) -> pn_base::Result<(ToastKind, String)> + Send + 'static) {
@@ -84,7 +105,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         _ => None,
     };
     let music = id.strip_prefix("music.").and_then(pn_audio::score::style);
-    if music.is_none() && !matches!(id, "grade.beforeAfter" | "talk.finish" | "cover.mark" | "punch.in" | "accents.add" | "cover.best" | "cover.here" | "cover.upright" | "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
+    if music.is_none() && !matches!(id, "beat.ramp" | "clip.flight" | "clip.introduce" | "grade.beforeAfter" | "talk.finish" | "cover.mark" | "punch.in" | "accents.add" | "cover.best" | "cover.here" | "cover.upright" | "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
         return false;
     }
     if !acts(phase) {
@@ -114,6 +135,29 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "grade.beforeAfter" => {
             let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id)).map(|c| format!("clip:{}", c.id)).collect();
             s.run(ui, "grade", json!({"op": "before_after", "clips": clips, "words": [tr("before.word").text, tr("after.word").text], "label": label}));
+        }
+        "beat.ramp" => {
+            let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id) && c.has_source()).map(|c| format!("clip:{}", c.id)).collect();
+            spawn(s, ui, label.clone(), "music", move |call| {
+                let n = call("speed", json!({"op": "beats", "clips": clips, "label": label}))?["clips"].as_array().map_or(0, Vec::len);
+                Ok((ToastKind::Ok, trf("beat.done", &[("n", &n.to_string())])))
+            });
+        }
+        "clip.introduce" => {
+            let (Some(q), Some(c)) = (s.seq().cloned(), shown(s)) else { return true };
+            let text = format!("{}\n{}", tr("intro.name").text, tr("intro.what").text);
+            let a = json!({"op": "introduce", "clip": format!("clip:{}", c.id), "at": format!("{}f", q.rate.to_frame(s.f.t)), "text": text, "label": label, "timeline": format!("timeline:{}", q.id)});
+            let (made, done) = (ui.state::<State>(state_id()).made.clone(), tr("intro.made").text);
+            spawn(s, ui, label, "freeze_frame", move |call| {
+                let o = call("title", a)?;
+                *made.lock() = o["title"].as_str().and_then(|c| c.strip_prefix("clip:")?.parse().ok());
+                Ok((ToastKind::Ok, done.into()))
+            });
+        }
+        "clip.flight" => {
+            let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id) && flew(s, c)).map(|c| format!("clip:{}", c.id)).collect();
+            let words = ["flight.height", "flight.speed", "flight.distance"].map(|k| tr(k).text);
+            s.run(ui, "generator", json!({"op": "flight", "clips": clips, "words": words, "label": label}));
         }
         "talk.finish" => {
             let Some(q) = s.seq().cloned() else { return true };

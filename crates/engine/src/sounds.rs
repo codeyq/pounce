@@ -82,6 +82,9 @@ pub fn library() -> Arc<Library> {
     c.insert(Arc::new(l)).clone()
 }
 fn edit<T>(f: impl FnOnce(&mut Library) -> Result<T>) -> Result<T> {
+    // (one after the other: what another thread changes meanwhile would be lost)
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock();
     let mut l = (*library()).clone();
     let r = f(&mut l)?;
     write_atomic(&file(), &serde_json::to_vec(&l)?)?;
@@ -247,7 +250,8 @@ pub fn index(roots: &[String], progress: &(dyn Fn(f64) + Sync), cancelled: &(dyn
             }
             l.sounds.push(s);
         }
-        l.sounds.extend(same.iter().cloned());
+        // (with what a person said of them while they were looked at)
+        l.sounds.extend(same.iter().map(|s| before.get(&s.path).unwrap_or(s).clone()));
         let now: BTreeSet<&str> = l.sounds.iter().map(|s| s.path.as_str()).collect();
         rep.gone = before.keys().filter(|p| inside(p) && !now.contains(p.as_str())).count();
         l.sounds.sort_by(|a, b| a.path.cmp(&b.path));

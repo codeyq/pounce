@@ -57,7 +57,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("mask", "album ids part points pressure mask also join values amount invert tones width pick remove_it radius soft flow erase to_edges name alone"), ("repair", "album ids how points source radius soft amount spot off again whole remove_it sensitivity alone"),
         ("tag", "album ids rating color flags notes add remove title artist copyright"),
         ("export", "album ids folder format within quality space name metadata location artist copyright overwrite presets sharpen sharpness watermark watermark_position watermark_size watermark_opacity border border_shape border_words again hdr"),
-        ("paste", "album ids from what alone"), ("reset", "album ids what alone"), ("duplicate", "album ids"), ("sidecar_read", "album ids"), ("sidecar_write", "album ids folder"), ("export_look", "album ids preset within sharpen sharpness watermark watermark_position watermark_size watermark_opacity border border_shape border_words"), ("export_presets", ""), ("export_save", "preset values overwrite"), ("export_remove", "preset"), ("incoming", "folder limit"), ("merge", "album ids kind projection edges folder overwrite"), ("denoise", "album ids amount folder overwrite"), ("enlarge", "album ids folder overwrite"), ("sharpest", "album ids"), ("join", "album ids to"), ("leave", "album ids as_seen"), ("ingest", "album paths to name also new_album ratings apart plain"), ("proof", "album ids space profile"), ("print", "album ids path paper margin columns rows names title profile space perceptual dpi sharpen sharpness overwrite"), ("collage", "album ids path shape gap round background columns within quality overwrite"), ("take_over", "album ids path folder again plain"), ("follow", "album folder new_album plain stop values"), ("history", "album ids"), ("go_back", "album ids step alone"),
+        ("paste", "album ids from what alone"), ("reset", "album ids what alone"), ("duplicate", "album ids"), ("sidecar_read", "album ids"), ("sidecar_write", "album ids folder"), ("export_look", "album ids preset within sharpen sharpness watermark watermark_position watermark_size watermark_opacity border border_shape border_words"), ("export_presets", ""), ("export_save", "preset values overwrite"), ("export_remove", "preset"), ("incoming", "folder limit"), ("merge", "album ids kind projection edges folder overwrite"), ("denoise", "album ids amount folder overwrite"), ("enlarge", "album ids folder overwrite"), ("sharpest", "album ids"), ("join", "album ids to"), ("leave", "album ids as_seen"), ("ingest", "album paths to name also new_album ratings apart plain"), ("proof", "album ids space profile"), ("print", "album ids path paper margin columns rows names title profile space perceptual dpi sharpen sharpness overwrite"), ("collage", "album ids path shape gap round background columns within quality overwrite"), ("tiles", "album ids folder columns rows shape within quality overwrite"), ("take_over", "album ids path folder again plain"), ("follow", "album folder new_album plain stop values"), ("history", "album ids"), ("go_back", "album ids step alone"),
     ]),
     ("sizing", &[("get", "clip at"), ("presets", ""), ("save", "target targets place name at overwrite"), ("apply", "target targets place name"), ("reset", "target targets place"), ("preset_remove", "name")]),
     ("lens", &[("analyze", "clips at"), ("save", "clip name"), ("apply", "clips"), ("list", "text")]),
@@ -90,7 +90,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("set", "clips clip speed reverse ripple keep_duration preserve_pitch linked ripple_tracks percent fps duration mode"), ("fit", "clips clip to"),
         ("ramp", "clips clip preset segments smooth jump linked ripple_tracks"), ("points", "clips clip points ripple dur linked ripple_tracks"),
         ("curve", "clips clip keys ripple dur linked ripple_tracks"), ("stretch", "clips clip at percent ripple linked ripple_tracks"), ("smooth", "clips clip at linked"), ("freeze", "clips clip at"),
-        ("reset", "clips clip ripple linked ripple_tracks"), ("quality", "clips clip mode flow_range flow_quality"),
+        ("reset", "clips clip ripple linked ripple_tracks"), ("quality", "clips clip mode flow_range flow_quality"), ("beats", "clips clip strength linked"),
     ]),
     ("compound", &[("create", "clips name force"), ("decompose", "clip"), ("multicam", "media name offsets"), ("switch", "clip at angle cut"), ("split", "clips name")]),
     ("keyframe", &[
@@ -130,7 +130,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("script_save", "comp clip fx node name overwrite"), ("script_list", ""), ("passes", "comp clip fx media group"), ("crypto", "comp clip fx node at"), ("pick", "comp clip fx node at at_xy names add"), ("calibrate", "comp clip fx node lines"), ("template_save", "comp clip fx kind name path overwrite dur intro outro"), ("import_3d", "comp clip fx path group values pos"), ("export_camera", "comp clip fx node path overwrite at dur"), ("variants", "comp clip fx node set choice prim"), ("export_3d", "comp clip fx node path overwrite at dur"), ("review", "comp clip fx node values"),
     ]),
     ("link", &[("help", ""), ("list", "target at"), ("check", "target expression at"), ("set", "target expression at"), ("remove", "target bake at")]),
-    ("generator", &[("list", ""), ("add", "type at dur track clip values points smooth open")]),
+    ("generator", &[("list", ""), ("add", "type at dur track clip values points smooth open"), ("flight", "clips units show words")]),
     ("assemble", &[
         ("shots", "ids"), ("music", "ids music"), ("montage", "ids photos album music secs seed pace order shortest longest from size rate must title dissolve flawed repeat nat reframe name images"),
         ("rough_cut", "ids photos music secs seed size rate brief lines titles cover nat reframe name images"), ("highlights", "ids secs shortest longest size rate words flawed repeat nat reframe name images"),
@@ -352,7 +352,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("replace", "find with regex case whole clips track"), ("check", "clips"), ("fit", "clips lines width"), ("animations", ""),
         ("watermark", "text media position size opacity margin from to remove"), ("burnin", "values preset reset clips"), ("template_save", "clip clips name path overwrite intro outro"), ("template_apply", "name path version at dur track values media"),
         ("template_list", ""), ("template_update", "clips version"), ("template_import", "path name"),
-        ("from_csv", "path mapping preset template values at dur gap track rows key encoding"), ("from_clips", "clips mapping preset template values dur track"), ("data", "clips path encoding"), ("data_update", "clips path encoding"), ("data_release", "clips"), ("slots", "clips"), ("override", "clips values"), ("font_set", "fonts favourite allowed"), ("words", "words remove"),
+        ("from_csv", "path mapping preset template values at dur gap track rows key encoding"), ("from_clips", "clips mapping preset template values dur track"), ("data", "clips path encoding"), ("data_update", "clips path encoding"), ("data_release", "clips"), ("slots", "clips"), ("override", "clips values"), ("font_set", "fonts favourite allowed"), ("words", "words remove"), ("introduce", "text at clip dur sound"),
     ]),
     ("transition", &[
         ("set", "clips edits edge type dur align values handles template media"), ("add", "clips edits type dur align values handles track from until template media"), ("toggle", "clips edits edge to type dur align values handles"),
@@ -1077,6 +1077,8 @@ mod tests {
             "comp variants ", "comp export_3d ",
             // b_masters.rs (a package with keys, a certificate of a device and one's own, comments that others see, Macs that share a folder: what writes outside of the project is told, not rehearsed)
             "deliver kdm ", "deliver node_add ", "deliver dispatch ", "deliver recall ", "deliver retry ", "review sync ",
+            // beat_speed.rs (music with a beat)
+            "speed beats ",
             // cover.rs (a film with pictures)
             "cover make name", "cover make open", "cover find mark", "cover find name",
             // b_midi.rs (keys of the sampler, which play sounds that have a key)

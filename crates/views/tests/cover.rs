@@ -144,3 +144,45 @@ fn music_is_made_from_the_menu() {
     (0..6).for_each(|_| h.step(1.0 / 60.0, &mut |ui: &mut Ui| sh.ui(ui)));
     assert!(h.dump().contains("已配上旅行配乐，再选一次换一首"), "{}", h.dump());
 }
+/// Freeze and introduce: the name is chosen then, to be changed.
+#[test]
+fn somebody_is_introduced_and_their_name_is_chosen() {
+    pn_views::strings::register();
+    pn_ui::i18n::set_thread_lang(Some(Lang::Zh));
+    let _home = pn_base::Home::new();
+    let app = App::new(Engine::new());
+    app.engine.sound.set_silent();
+    let call = |tool: &str, a: Value| app.call(&Ctx { actor: "person", ..Ctx::none() }, tool, a.clone()).unwrap_or_else(|e| panic!("{tool} {a}: {e:#}")).json;
+    call("project", json!({"op": "new", "name": "T", "rate": "25", "size": [640, 360], "discard": true}));
+    call("timeline", json!({"op": "create", "name": "Two", "rate": "25", "size": [640, 360]}));
+    let m = call("media_import", json!({"paths": [std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../vision/tests/people/cupola_two.jpg")]}))["imported"][0]["id"].clone();
+    let c: pn_base::Id = call("place", json!({"source": {"media": m, "in": "0s", "out": "6s"}, "mode": "append"}))["video"][0].as_str().unwrap()[5..].parse().unwrap();
+    let mut h = Headless::new(1728.0, 1117.0, 1.0);
+    h.platform().inset = 84.0;
+    let mut sh = Shell::new(app.clone());
+    sh.s.page = Page::Edit;
+    let mut step = |sh: &mut Shell, h: &mut Headless| h.step(1.0 / 60.0, &mut |ui: &mut Ui| sh.ui(ui));
+    (0..6).for_each(|_| step(&mut sh, &mut h));
+    sh.s.place_playhead(pn_base::Time::from_secs(2.0), false);
+    sh.s.click(Obj::Clip(c), None);
+    sh.s.place_playhead(pn_base::Time::from_secs(2.0), false);
+    (0..4).for_each(|_| step(&mut sh, &mut h));
+    assert_eq!(h.ui.cmds.reason("clip.introduce"), None);
+    h.ui.run("clip.introduce");
+    let end = Instant::now() + Duration::from_secs(60);
+    let name = |sh: &Shell| {
+        let p = app.project();
+        let t = p.active()?.video.iter().flat_map(|t| &t.clips).find(|c| c.kind == ClipKind::Title)?.clone();
+        sh.s.sel.iter().eq([&Obj::Clip(t.id)]).then(|| t.gen_params.text("text").to_string())
+    };
+    while name(&sh).is_none() {
+        step(&mut sh, &mut h);
+        assert!(Instant::now() < end, "nobody was introduced");
+        std::thread::sleep(Duration::from_millis(10))
+    }
+    assert_eq!(name(&sh).unwrap(), "名字\n一句话介绍");
+    let p = app.project();
+    assert_eq!(p.active().unwrap().video[0].clips.iter().map(|c| (c.start.secs(), c.dur.secs())).collect::<Vec<_>>(), [(0.0, 2.0), (2.0, 2.52), (4.52, 1.48)]);
+    call("history", json!({"op": "undo"}));
+    assert_eq!(app.project().active().unwrap().video[0].clips.len(), 1);
+}

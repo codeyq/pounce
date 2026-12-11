@@ -20,6 +20,8 @@ pub const STRINGS: &[Entry] = &[
     ("collage.save", "Save collage…", "存储拼图…"),
     ("collage.file", "Collage", "拼图"),
     ("collage.two", "Choose two photos or more", "请选择两张或更多照片"),
+    ("nine.none", "Choose a photo first", "请先选择照片"),
+    ("nine.choose", "Save here", "存到这里"),
     ("collage.most", "A collage takes 30 photos at most", "一张拼图最多 30 张照片"),
 ];
 const KEPT: &str = "photo.collage";
@@ -54,6 +56,9 @@ struct State {
     open: bool,
     set: Option<Settings>,
     save: Option<(Ticket<Option<PathBuf>>, Num)>,
+    /// Photos are cut into pieces: asked for by its command; which, where that goes is being said.
+    tiles: bool,
+    into: Option<(Ticket<Vec<PathBuf>>, Vec<String>)>,
 }
 fn id() -> Id {
     Id::new(KEPT)
@@ -62,6 +67,35 @@ fn id() -> Id {
 pub fn ask(ui: &mut Ui) {
     ui.state::<State>(id()).open = true;
     ui.relayout()
+}
+/// `photo.tiles`.
+pub fn ask_tiles(ui: &mut Ui) {
+    ui.state::<State>(id()).tiles = true;
+    ui.relayout()
+}
+/// The folder that photos are cut into pieces for is asked for; then they are.
+fn tiles(ui: &mut Ui, s: &mut Session, album: Num, st: &mut State) {
+    if std::mem::take(&mut st.tiles) {
+        let [chosen, _] = meant(ui, s, album);
+        if chosen.is_empty() {
+            ui.set_hint(tr("nine.none").text)
+        } else {
+            let mut o = OpenPanel::folder().title(ui.cmds.label("photo.tiles").trim_end_matches('…'));
+            o.prompt = tr("nine.choose").text.into();
+            st.into = Some((ui.plat.open_panel(o), chosen));
+            ui.repaint_after(0.1)
+        }
+    }
+    let Some((t, ids)) = st.into.take() else { return };
+    let Some(v) = t.poll() else {
+        st.into = Some((t, ids));
+        return ui.repaint_after(0.1);
+    };
+    if let Some(to) = v.first().cloned() {
+        let a = json!({"op": "tiles", "ids": ids, "folder": to});
+        let name = ui.cmds.label("photo.tiles").trim_end_matches('…').to_string();
+        in_background(ui, s, &name, a, to)
+    }
 }
 /// Beside the button of the exports. `at`: what the settings stand at.
 pub fn ui(ui: &mut Ui, s: &mut Session, album: Num, owner: Id, at: Rect) {
@@ -83,6 +117,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, album: Num, owner: Id, at: Rect) {
         }
         st.set = Some(x)
     }
+    tiles(ui, s, album, &mut st);
     // where it goes was said
     if let Some((t, q)) = st.save.take() {
         match t.poll() {
@@ -174,13 +209,16 @@ fn picture(ui: &mut Ui, s: &Session, x: &Settings, ids: &[String]) {
 fn write(ui: &mut Ui, s: &mut Session, album: Num, x: &Settings, to: &Path) {
     let [chosen, every] = meant(ui, s, album);
     let ids = if x.all || chosen.is_empty() { every } else { chosen };
-    let (a, to) = (x.call(&ids, to), to.to_path_buf());
     let name = ui.cmds.label("photo.collage").trim_end_matches('…').to_string();
+    in_background(ui, s, &name, Value::Object(x.call(&ids, to)), to.to_path_buf())
+}
+/// `to`: what is said when it is done.
+fn in_background(ui: &mut Ui, s: &mut Session, name: &str, a: Value, to: PathBuf) {
     let (app, here) = (s.app.clone(), s.app.here());
-    s.tasks.spawn_told(&name, "grid_view", ui.waker(), move |t| {
+    s.tasks.spawn_told(name, "grid_view", ui.waker(), move |t| {
         let told = |f: f64, what: &str| t.progress(f as f32, what);
         let ctx = pn_commands::Ctx { progress: &told, cancelled: &|| t.cancelled(), actor: "person" };
-        app.for_project(&here, || app.call(&ctx, "photo", Value::Object(a)))?;
+        app.for_project(&here, || app.call(&ctx, "photo", a))?;
         t.progress(1.0, pn_base::file_name(&to.to_string_lossy()));
         Ok(())
     });

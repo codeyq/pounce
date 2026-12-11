@@ -237,6 +237,7 @@ mod codec;
 pub mod credentials;
 mod detect;
 pub mod dynamic;
+pub mod flight;
 mod index;
 mod isobmff;
 mod matroska;

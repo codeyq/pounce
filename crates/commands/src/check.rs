@@ -230,6 +230,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("trim", "rate", -64.0, 64.0),
     ("trim", "seconds", 0.0, 86_400.0),
     ("speed", "percent", -10_000.0, 10_000.0),
+    ("speed", "strength", 0.05, 1.0),
     ("speed", "fps", 0.001, 1e6),
     ("playback", "speed", -32.0, 32.0),
     ("playback", "seconds", 3.0, 600.0),

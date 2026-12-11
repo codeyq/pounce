@@ -118,7 +118,7 @@ pub(super) fn beside(app: &App, a: &Args, s: &sfx::Sound) -> Result<std::path::P
     pn_base::output::Output::clone_of(&to, &f, pn_base::Taken::Number)?.commit()
 }
 /// The name of the track that accents are on.
-const TRACK: &str = "SFX";
+pub(super) const TRACK: &str = "SFX";
 /// The sound of a transition of this kind: what moves is heard, what fades is not.
 fn of_transition(kind: &str, secs: f64) -> Option<&'static str> {
     match schemas::transition(kind)?.category {

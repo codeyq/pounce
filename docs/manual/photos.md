@@ -215,6 +215,8 @@ Soft proof (menu of a photo › Print and proof) shows the photo as it will be i
 
 **Collage…**, in the menu of a photo and in menu File, puts 2 to 30 photos into one picture: the ones that you chose, or all that are shown. They are laid out so that as little as possible is cut off, in their order. Choose the aspect (3:4, 1:1, 4:5, 9:16, 4:3, 16:9, a long picture with all of them below one another, or as the photos make it), the gap, round corners and a white or black background; the popover shows the result. Save collage… writes a JPEG, PNG or TIFF of 3000 pixels.
 
+**Split into nine…**, beside it, cuts each chosen photo into nine square pictures (`name_1.jpg` to `name_9.jpg`, row by row) in a folder that you choose. Posted in that order they are one large picture. The middle of the photo is used: crop it first where something else matters.
+
 ## By command
 
 ```sh

@@ -27,7 +27,7 @@ pub(crate) mod reel;
 mod search;
 pub(crate) mod summary;
 pub mod reviews;
-mod seen;
+pub(crate) mod seen;
 mod variant;
 
 pub use seen::{Run, runs};

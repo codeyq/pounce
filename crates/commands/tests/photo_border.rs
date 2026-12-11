@@ -140,3 +140,37 @@ fn photos_become_one_picture() {
         assert!(e.contains(words), "{e}");
     }
 }
+/// Nine pictures that are the middle of the photo when they lie side by side.
+#[test]
+fn a_photo_is_cut_into_pieces() {
+    let d = desk("tiles");
+    d.album(&[USUAL]);
+    let whole = written(&d, json!({}));
+    let to = d.dir.join("tiles");
+    std::fs::create_dir_all(&to).unwrap();
+    let o = d.f.call("photo", json!({"op": "tiles", "album": "A", "folder": to, "quality": 1.0}));
+    let files: Vec<&str> = o["photos"][0]["files"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
+    assert_eq!((files.len(), o["columns"].as_u64(), o["rows"].as_u64()), (9, Some(3), Some(3)), "{o}");
+    let side = whole.w.min(whole.h) / 3;
+    let left = ((whole.w - side * 3) as f64 / 2.0).round() as u32;
+    let top = ((whole.h - side * 3) as f64 / 2.0).round() as u32;
+    for (n, f) in files.iter().enumerate() {
+        assert!(f.ends_with(&format!("_{}.jpg", n + 1)), "{f}");
+        let i = pn_media::load_image(Path::new(f)).unwrap();
+        assert_eq!((i.w, i.h), (side, side));
+        let (x, y) = (left + n as u32 % 3 * side, top + n as u32 / 3 * side);
+        let apart = (0..side).step_by(3).flat_map(|v| (0..side).step_by(3).map(move |u| (u, v))).map(|(u, v)| (0..3).map(|k| (i.px[(v * side + u) as usize][k] - whole.px[((y + v) * whole.w + x + u) as usize][k]).abs()).fold(0.0, f32::max)).fold(0.0, f32::max);
+        assert!(apart < 0.12, "{n}: {apart}");
+    }
+    // what is there stays; other numbers, another shape, smaller
+    let e = d.f.no("photo", json!({"op": "tiles", "album": "A", "folder": to}));
+    assert!(e.contains("_1.jpg"), "{e}");
+    let o = d.f.call("photo", json!({"op": "tiles", "album": "A", "folder": to, "columns": 3, "rows": 1, "shape": "4:5", "within": {"long": 240}, "overwrite": true}));
+    assert_eq!((o["photos"][0]["files"].as_array().unwrap().len(), &o["photos"][0]["size"]), (3, &json!([80, 100])), "{o}");
+    for (a, words) in [(json!({"columns": 1, "rows": 1}), "from 2 to 36"), (json!({"shape": "long"}), "that of a piece")] {
+        let mut v = json!({"op": "tiles", "album": "A", "folder": to, "overwrite": true});
+        a.as_object().unwrap().iter().for_each(|(k, x)| v[k] = x.clone());
+        let e = d.f.no("photo", v);
+        assert!(e.contains(words), "{e}");
+    }
+}

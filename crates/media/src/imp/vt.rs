@@ -223,6 +223,8 @@ pub struct Decoder {
     pub hardware: bool,
     pub native: bool,
     pub reduced: bool,
+    /// One picture after the other.
+    alone: bool,
 }
 // SAFETY: VTDecompressionSession is thread-safe for decode/wait/invalidate; Cb is Sync.
 unsafe impl Send for Decoder {}
@@ -255,7 +257,8 @@ impl Decoder {
             crate::inject::note(r, true);
             return Err(AnyError::from(Status(r)).context("cannot create a decoder"));
         };
-        let mut d = Decoder { s, cb, hardware: false, native: false, reduced: false };
+        // (HEVC with alpha: several pictures at once, and one in some ten thousand is the picture before it, on a Mac that has much to do)
+        let mut d = Decoder { s, cb, hardware: false, native: false, reduced: false, alone: format == pn_gpu::fourcc(b"v0a8") };
         let p: &VTSession = d.s.as_ref();
         // SAFETY: constant keys exported by VideoToolbox.
         unsafe {
@@ -291,7 +294,7 @@ impl Decoder {
     }
     /// Asynchronous decode; on error the sink is NOT called for this tag.
     pub fn decode(&self, sample: &SampleBuf, tag: u64, output: bool) -> std::result::Result<(), i32> {
-        let mut flags = VTDecodeFrameFlags::Frame_EnableAsynchronousDecompression;
+        let mut flags = if self.alone { VTDecodeFrameFlags(0) } else { VTDecodeFrameFlags::Frame_EnableAsynchronousDecompression };
         if !output {
             flags |= VTDecodeFrameFlags::Frame_DoNotOutputFrame
         }

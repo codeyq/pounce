@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.13.0 (preview) — 2026-12-11
+
+- New: Flight data, in the menu Clip: height, speed, distance and route of a DJI drone lie over its picture, from the .SRT file beside the recording. 新增：“片段”菜单里的“飞行数据”：把大疆无人机的高度、速度、距离和航线显示在画面上，数据来自视频旁边的 .SRT 文件。
+- New: Freeze and introduce, in the menu Clip: the picture stands still, whoever is in it keeps their colour while the rest turns grey, and a name comes beside them. 新增：“片段”菜单里的“定格介绍”：画面定格，人物保持彩色、其余变灰，旁边出现名字。
+- New: Speed to the beat, in the menu Clip: pictures go slow on a beat of the music and fast towards the next one. Photos: Split into nine cuts a photo into nine squares to post side by side. 新增：“片段”菜单里的“跟音乐变速”：画面在拍点上放慢，拍点之间加速。照片：“切成九宫格”把一张照片切成九张方图。
+- Fixed: on a Mac with much to do, HEVC video with transparency could show the frame before the right one, about once in tens of thousands of frames; the sound could stop until a restart when the loop was changed from two sides at the same moment. 修正：电脑很忙时，带透明通道的 HEVC 视频偶尔会显示前一帧，大约几万帧一次；循环范围同时被两处修改时，声音可能停住，直到重启。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.12.0 (preview) — 2026-12-10
 
 - New: music. Timeline > Music makes music for the film on your Mac, free to use, in seven styles; it is as long as the film and ends with it. 新增：配乐。“时间线”菜单的“配乐”在本机为影片作曲，七种风格，可免费使用；和影片一样长，有完整的结尾。

@@ -18,10 +18,10 @@ pub const PRESETS: &[(&str, &[(f64, f64)])] = &[
 ];
 /// The speed of what is left out: it takes no time.
 pub const JUMP: f64 = f64::INFINITY;
-pub(crate) const OPS: &[&str] = &["set", "fit", "ramp", "points", "curve", "stretch", "smooth", "freeze", "reset", "quality"];
-pub(crate) const DESC: &str = "op=set(clips, one of: speed (factor, 0.5), percent (50; negative plays backwards), fps (source frames shown per second: 24 of 120 fps media is 20 %), duration (length on the timeline), reverse?, ripple?=true (see ripple_tracks), keep_duration?, preserve_pitch?, mode?) ; fit(clips, to?) the speed at which the clip fills its place: up to the next clip on its track, or to a time ; ramp(clip, preset | segments, smooth?, jump?) several speeds over the same source range: presets slow_in, slow_out, speed_up, flash_in, flash_out, bullet, hero, montage, jump_cut (leaves out 'jump', default 10f, at every marker of the clip, without markers a twentieth at two places), rewind (plays, runs back four times as fast, plays again); segments: [{part: 0..1 of the source, percent}], a negative percent runs back over its part; forward parts less those that run back add up to 1; smooth: length of the transitions on the timeline (default 0.3 s, 0 = steps; shorter where a segment is); what follows ripples ; points(clip, points:[{t, src, interp, ease}], ripple?=true, dur?, linked?=true) speed ramp: local clip seconds -> source seconds, interp linear|hold|bezier, ease [x1, y1, x2, y2] (each 0..1, default 0.42 0 0.58 1) the inner points of a bezier; the clip ends with the last point and what follows moves, ripple=false keeps its length, dur sets it (without ripple there has to be room); linked sound takes the same ramp ; curve(clip, keys:[{t, percent}], ripple?=true, dur?, linked?=true) speed over time: at local clip seconds t it is percent (negative runs back, 0 stands) and goes evenly from key to key, the first frame stays ; stretch(clip, at, percent, ripple?=true, linked?=true) the stretch between two points of its ramp at that time gets this speed and shows what it shows, the others keep theirs ; smooth(clip, at?, linked?=true) the speed without a corner at the point next to at, at all of them without ; freeze(clip, at) whole clip frozen ; reset(clips) ; quality(clips, mode=nearest|blend|optical_flow|ml, flow_range?, flow_quality?) frames between frames: repeated, blended, made by optical flow, or (ml) by the frame processor of macOS where only one of the two shows something, optical flow where there is none; flow_range=small|medium|large: how far something may move from frame to frame; flow_quality=faster|better|best: how finely motion is estimated.";
+pub(crate) const OPS: &[&str] = &["set", "fit", "ramp", "points", "curve", "stretch", "smooth", "freeze", "reset", "quality", "beats"];
+pub(crate) const DESC: &str = "op=set(clips, one of: speed (factor, 0.5), percent (50; negative plays backwards), fps (source frames shown per second: 24 of 120 fps media is 20 %), duration (length on the timeline), reverse?, ripple?=true (see ripple_tracks), keep_duration?, preserve_pitch?, mode?) ; fit(clips, to?) the speed at which the clip fills its place: up to the next clip on its track, or to a time ; ramp(clip, preset | segments, smooth?, jump?) several speeds over the same source range: presets slow_in, slow_out, speed_up, flash_in, flash_out, bullet, hero, montage, jump_cut (leaves out 'jump', default 10f, at every marker of the clip, without markers a twentieth at two places), rewind (plays, runs back four times as fast, plays again); segments: [{part: 0..1 of the source, percent}], a negative percent runs back over its part; forward parts less those that run back add up to 1; smooth: length of the transitions on the timeline (default 0.3 s, 0 = steps; shorter where a segment is); what follows ripples ; beats(clips?: none = the pictures of the lowest track, strength? 0..1) the speed goes with the music of the timeline: slow on a beat, fast towards the next one; every clip keeps its place, its length and what it begins and ends with ; points(clip, points:[{t, src, interp, ease}], ripple?=true, dur?, linked?=true) speed ramp: local clip seconds -> source seconds, interp linear|hold|bezier, ease [x1, y1, x2, y2] (each 0..1, default 0.42 0 0.58 1) the inner points of a bezier; the clip ends with the last point and what follows moves, ripple=false keeps its length, dur sets it (without ripple there has to be room); linked sound takes the same ramp ; curve(clip, keys:[{t, percent}], ripple?=true, dur?, linked?=true) speed over time: at local clip seconds t it is percent (negative runs back, 0 stands) and goes evenly from key to key, the first frame stays ; stretch(clip, at, percent, ripple?=true, linked?=true) the stretch between two points of its ramp at that time gets this speed and shows what it shows, the others keep theirs ; smooth(clip, at?, linked?=true) the speed without a corner at the point next to at, at all of them without ; freeze(clip, at) whole clip frozen ; reset(clips) ; quality(clips, mode=nearest|blend|optical_flow|ml, flow_range?, flow_quality?) frames between frames: repeated, blended, made by optical flow, or (ml) by the frame processor of macOS where only one of the two shows something, optical flow where there is none; flow_range=small|medium|large: how far something may move from frame to frame; flow_quality=faster|better|best: how finely motion is estimated.";
 pub(crate) fn schema() -> Value {
-    obj(json!({"clips": clips_s(), "clip": st("One clip."), "speed": num("Factor, 1 = normal."), "percent": num("100 = normal, negative = backwards."), "fps": num("Source frames shown per second."), "duration": dur_s("Length on the timeline."), "to": time_s(), "preset": en(&PRESETS.iter().map(|p| p.0).collect::<Vec<_>>(), "Ready-made ramp."), "segments": objs("[{part, percent}]"), "smooth": dur_s("Transitions between segments."), "jump": dur_s("preset jump_cut: how much is left out at each place."), "keys": objs("op=curve: [{t, percent}]"), "reverse": boolean("Play backwards."), "ripple": boolean("Ripple later clips (default true)."), "keep_duration": boolean("Keep timeline duration, use more/less source."), "preserve_pitch": boolean("Pitch-corrected audio."), "points": objs("Speed curve."), "dur": dur_s("op=points: new length of the clip."), "linked": boolean("op=points: the linked sound follows (default true)."), "at": time_s(), "mode": en(&["nearest", "blend", "optical_flow", "ml"], "Retime quality."), "flow_range": en(&["small", "medium", "large"], "Optical flow: how far something may move from frame to frame (default medium)."), "flow_quality": en(&["faster", "better", "best"], "Optical flow: how finely motion is estimated (default better)."), "ripple_tracks": crate::ripple::arg(), "timeline": tl_s()}))
+    obj(json!({"clips": clips_s(), "clip": st("One clip."), "speed": num("Factor, 1 = normal."), "percent": num("100 = normal, negative = backwards."), "fps": num("Source frames shown per second."), "duration": dur_s("Length on the timeline."), "to": time_s(), "preset": en(&PRESETS.iter().map(|p| p.0).collect::<Vec<_>>(), "Ready-made ramp."), "segments": objs("[{part, percent}]"), "smooth": dur_s("Transitions between segments."), "jump": dur_s("preset jump_cut: how much is left out at each place."), "keys": objs("op=curve: [{t, percent}]"), "reverse": boolean("Play backwards."), "ripple": boolean("Ripple later clips (default true)."), "keep_duration": boolean("Keep timeline duration, use more/less source."), "preserve_pitch": boolean("Pitch-corrected audio."), "points": objs("Speed curve."), "dur": dur_s("op=points: new length of the clip."), "linked": boolean("op=points: the linked sound follows (default true)."), "at": time_s(), "strength": num("op=beats: how far the speed goes up and down, 0..1 (default 0.7)."), "mode": en(&["nearest", "blend", "optical_flow", "ml"], "Retime quality."), "flow_range": en(&["small", "medium", "large"], "Optical flow: how far something may move from frame to frame (default medium)."), "flow_quality": en(&["faster", "better", "best"], "Optical flow: how finely motion is estimated (default better)."), "ripple_tracks": crate::ripple::arg(), "timeline": tl_s()}))
 }
 fn quality(m: &str) -> RetimeMode {
     match m {
@@ -36,6 +36,7 @@ pub(crate) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "set" if ["percent", "fps", "duration", "mode"].iter().any(|k| a.get(k).is_some()) || a.get("speed").is_none() => set(app, a),
         "fit" => fit(app, a),
         "ramp" => ramp(app, a),
+        "beats" => beats(app, a),
         "curve" | "stretch" | "smooth" => course(app, a),
         _ => super::super::edit::speed(app, c, a),
     }
@@ -221,6 +222,73 @@ fn jumps(span: f64, at: &[f64], d: f64, one: f64) -> Vec<(f64, f64)> {
     }
     v.push(((span - s) / span, 1.0));
     v
+}
+/// No two changes are nearer than this, seconds; nor is one this near to the end of a clip.
+const APART: f64 = 0.75;
+const FROM_ENDS: f64 = 0.25;
+/// Those of the beats that the speed changes on: all, or every second, fourth, eighth one.
+fn struck(beats: &[f64]) -> Vec<f64> {
+    let mut d: Vec<f64> = beats.windows(2).map(|w| w[1] - w[0]).collect();
+    d.sort_by(f64::total_cmp);
+    let Some(mid) = d.get(d.len() / 2) else { return beats.to_vec() };
+    let n = [1usize, 2, 4, 8].into_iter().find(|n| *mid * *n as f64 >= APART).unwrap_or(8);
+    beats.iter().step_by(n).copied().collect()
+}
+/// What a clip shows when, where its speed goes with beats (of the timeline, in order). None: no beat is in it.
+fn with_beats(c: &Clip, rate: FrameRate, beats: &[f64], strength: f64) -> Option<Vec<RemapPoint>> {
+    let inside = |b: &f64| *b > c.start.secs() + FROM_ENDS && *b < c.end().secs() - FROM_ENDS;
+    let at: Vec<Time> = beats.iter().copied().filter(|b| inside(b)).map(|b| rate.snap(Time::from_secs(b)) - c.start).collect();
+    if at.is_empty() {
+        return None;
+    }
+    let (lo, hi) = c.source_range();
+    let k = (hi - lo).secs() / c.dur.secs();
+    // slow when it is struck, then faster and faster; what is seen of the source between two beats stays the same
+    let (slow, fast) = (1.0 - 0.75 * strength, 1.0 + 2.4 * strength);
+    let ease = [0.45, 0.45 * slow, 0.75, 1.0 - 0.25 * fast].map(|x| x as f32);
+    let one = |t: Time| RemapPoint { t: c.key_origin + t, src: (lo + Time::from_secs(t.secs() * k)).min(hi), interp: Interp::Bezier, ease };
+    Some([Time::ZERO].into_iter().chain(at).chain([c.dur]).map(one).collect())
+}
+fn beats(app: &App, a: &Args) -> Result<Out> {
+    let seq = app.seq(a)?;
+    let chosen = match a.get("clips").or(a.get("clip")) {
+        Some(_) => heads(&seq, &named(app, a, &seq)?),
+        None => seq.video.iter().find(|t| !t.muted && t.clips.iter().any(|c| c.has_source())).map_or(vec![], |t| t.clips.iter().map(|c| c.id).collect()),
+    };
+    let strength = a.f64("strength").unwrap_or(0.7);
+    let (found, music) = super::super::story::seen::beats(app, &seq, None);
+    let found = found.with_context(|| format!("there is no music with a beat on the timeline: {music}"))?;
+    let struck = struck(&found);
+    let (mut plan, mut left) = (vec![], vec![]);
+    for id in chosen {
+        let Some((t, _, c)) = seq.find(id) else { continue };
+        let why = match () {
+            _ if t.kind != TrackKind::Video || !c.has_source() || c.freeze => Some("is no footage in motion"),
+            _ if c.reverse => Some("plays backwards"),
+            _ if t.locked => Some("is on a locked track"),
+            _ => None,
+        };
+        match (why, with_beats(c, seq.rate, &struck, strength)) {
+            (Some(why), _) => left.push(json!({"clip": cid(id), "why": why})),
+            (None, None) => left.push(json!({"clip": cid(id), "why": "has no beat inside"})),
+            (None, Some(v)) => plan.push((c.clone(), v)),
+        }
+    }
+    ensure!(!plan.is_empty(), "no clip of these can go with the beat{}", left.first().map_or(String::new(), |x| format!(": {} {}", x["clip"].as_str().unwrap_or(""), x["why"].as_str().unwrap_or(""))));
+    let linked = a.bool("linked").unwrap_or(true);
+    let (made, info) = edited(app, a, &seq, "Speed to the beat", "", |p| {
+        let mut out = vec![];
+        for (c, v) in &plan {
+            super::super::edit::set_points(p, seq.id, c.id, v.clone(), false, linked, Some(c.dur))?;
+            out.push(json!({"clip": cid(c.id), "beats": v.len() - 2}))
+        }
+        Ok(out)
+    })?;
+    let mut o = json!({"clips": made, "music": music});
+    if !left.is_empty() {
+        o["left"] = json!(left)
+    }
+    Ok(with(info, o).into())
 }
 fn ramp(app: &App, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;

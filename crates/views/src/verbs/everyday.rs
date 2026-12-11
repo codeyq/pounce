@@ -212,7 +212,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let footage = s.seq().is_some_and(|q| q.video.iter().any(|t| t.clips.iter().any(|c| c.kind == ClipKind::Media)));
     ui.cmds.enable("timeline.handles", if footage { Ok(()) } else { Err(tr("day.no_media").text) });
     let markers = s.seq().is_some_and(|q| q.markers.iter().any(|m| !m.off));
-    for id in ["photo.export", "photo.print", "photo.collage", "photo.group", "photo.auto", "photo.camera"] {
+    for id in ["photo.export", "photo.print", "photo.collage", "photo.tiles", "photo.group", "photo.auto", "photo.camera"] {
         ui.cmds.enable(id, if s.seq().is_some_and(|q| q.album) { Ok(()) } else { Err(tr("day.not_album").text) });
     }
     crate::photo_merge::enable(s, ui);
@@ -308,7 +308,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         || crate::photo_moved::ALL.contains(&id)
         || id == crate::photo_follow::ID
         || id == crate::photo_tether::ID
-        || matches!(id, "photo.film" | "photo.collage" | "photo.denoise" | "photo.enlarge" | "clip.fitFill" | "gap.mark" | "gap.fill" | "gap.fillSpeed" | "go.timeline" | "go.uses" | "play.scrub" | "viewer.bypassGrades" | "viewer.bypassEffects" | "viewer.bypassComps" | "viewer.look" | "viewer.leftEye" | "viewer.rightEye" | "viewer.sideBySide" | "viewer.topBottom" | "viewer.anaglyph" | "clip.alignEyes" | "media.pairEyes" | "clip.splitLayers" | "media.album" | "photo.export" | "photo.print" | "photo.group" | "photo.auto" | "photo.camera" | "still.markers" | "place.replaceSync" | "timeline.byName" | "timeline.byTimecode" | "timeline.handles");
+        || matches!(id, "photo.film" | "photo.collage" | "photo.tiles" | "photo.denoise" | "photo.enlarge" | "clip.fitFill" | "gap.mark" | "gap.fill" | "gap.fillSpeed" | "go.timeline" | "go.uses" | "play.scrub" | "viewer.bypassGrades" | "viewer.bypassEffects" | "viewer.bypassComps" | "viewer.look" | "viewer.leftEye" | "viewer.rightEye" | "viewer.sideBySide" | "viewer.topBottom" | "viewer.anaglyph" | "clip.alignEyes" | "media.pairEyes" | "clip.splitLayers" | "media.album" | "photo.export" | "photo.print" | "photo.group" | "photo.auto" | "photo.camera" | "still.markers" | "place.replaceSync" | "timeline.byName" | "timeline.byTimecode" | "timeline.handles");
     if !mine || !super::acts(phase) {
         return false;
     }
@@ -415,11 +415,15 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 ui.set_hint(tr("cut.no_replace").text);
             }
         }
-        "photo.print" | "photo.collage" => {
+        "photo.print" | "photo.collage" | "photo.tiles" => {
             if s.page != crate::session::Page::Photo {
                 super::view::go_page(s, ui, crate::session::Page::Photo)
             }
-            if id == "photo.print" { crate::photo_print::ask(ui) } else { crate::photo_collage::ask(ui) }
+            match id {
+                "photo.print" => crate::photo_print::ask(ui),
+                "photo.tiles" => crate::photo_collage::ask_tiles(ui),
+                _ => crate::photo_collage::ask(ui),
+            }
         }
         "photo.auto" => {
             let Some(q) = s.seq().filter(|q| q.album).map(|q| q.id) else { return true };

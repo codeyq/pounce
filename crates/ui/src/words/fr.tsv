@@ -444,6 +444,7 @@ ASS event '{0}'	événement ASS « {0} »
 ASS event '{}'	événement ASS « {} »
 ASS style field '{0}'	champ de style ASS « {0} »
 ASS style field '{}'	champ de style ASS « {} »
+At most {0} photos at once	{0} photos au plus à la fois
 AV1 10 bit	AV1 10 bit
 AVC-Intra in MXF without its levels: video range, although its stream is flagged full range (as P2 cameras, Avid and Premiere write it)	AVC-Intra en MXF sans ses niveaux : plage vidéo, alors que le flux est marqué plage complète (ainsi l’écrivent les caméras P2, Avid et Premiere)
 About	À propos
@@ -1125,6 +1126,7 @@ C	C
 CAF of {0} bits is not supported	Le CAF {0} bits n’est pas pris en charge
 Camera and settings	Appareil et réglages
 CDL Power	Puissance CDL
+Choose a photo first	Choisissez d’abord une photo
 Choose two photos or more	Choisissez deux photos ou plus
 CIE	CIE
 Cinematic music	Musique cinématographique
@@ -2140,8 +2142,15 @@ Expects {space}	Attend {space}
 Exponential	Exponentielle
 Finish talking head	Finaliser la vidéo face caméra
 Finished. One undo takes all of it back	Terminé. Une seule annulation suffit pour tout rétablir
+Flight data	Données de vol
+Freeze and introduce	Figer et présenter
+From 0.5 to 30 seconds	De 0,5 à 30 secondes
+From 2 to {3} pieces	De 2 à {3} morceaux
+From 64 to 16384 pixels	De 64 à 16384 pixels
 How it will look	Aperçu du résultat
 Instant film	Photo instantanée
+Introduction	Présentation
+Introduction made. Change the words	Présentation créée. Modifiez le texte
 Lo-fi	Lo-fi
 Lo-fi music	Musique lo-fi
 Long picture	Image longue
@@ -2150,14 +2159,17 @@ Make cover of this frame	Créer une couverture avec cette image
 Make upright cover	Créer une couverture verticale
 Mark covers	Marquer les couvertures
 Mark good covers	Marquer les bonnes couvertures
+No recording is seen there	Aucun enregistrement n’y est visible
 No sound that comes with Pounce is called {0}	Aucun son fourni ne s’appelle {0}
 No transition or title that moves lacks a sound	Aucune transition ni aucun titre animé ne manque de son
 Nothing came closer: the shots of one recording come closer in turn	Rien n’a été rapproché : seuls les plans d’un même enregistrement le sont, un sur deux
 Piano	Piano
 Piano music	Musique de piano
 Punch in	Rapprocher un plan sur deux
+Put the playhead on a picture of somebody first	Placez d’abord la tête de lecture sur l’image d’une personne
 Round corners	Coins arrondis
 Save collage…	Enregistrer le collage…
+Save here	Enregistrer ici
 Save to a file	Enregistrer dans un fichier
 Save as file…	Enregistrer comme fichier…
 Save camera…	Enregistrer la caméra…
@@ -3292,9 +3304,12 @@ Its white ({0}) does not lie above its black ({1})	Son blanc ({0}) n’est pas a
 Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	Ses {0} colonnes de pixels {1}:{2} ne correspondaient pas à sa largeur : elles sont {3}
 JPEG 2000 (J2C)	JPEG 2000 (J2C)
 JPEG 2000 depth	Profondeur du JPEG 2000
+Select a recording of a drone first	Sélectionnez d’abord un enregistrement de drone
 shape of the border	forme de la bordure
 Show before and after	Montrer avant et après
 Sounds go on transitions or titles, not on {0}	Les sons vont sur les transitions ou les titres, pas sur {0}
+Speed to the beat	Vitesse au rythme
+Split into nine…	Découper en neuf…
 Stop if something is missing	Arrêter s’il manque quelque chose
 JPEG 2000 is written in 8, 10, 12 or 16 bits, not {0}	Le JPEG 2000 s’écrit en 8, 10, 12 ou 16 bits, pas en {0}
 JPEG Damage	Dégâts JPEG
@@ -4032,7 +4047,10 @@ SCC	SCC
 Scenarist closed captions	Sous-titres codés Scenarist
 Subtitles of the file	Sous-titres du fichier
 Tech	Électronique
+The flight data of these clips does not say this	Les données de vol de ces plans ne l’indiquent pas
+The picture could not be frozen	L’image n’a pas pu être figée
 The pictures cannot take closed captions	Les images n’acceptent pas de sous-titres codés
+The playhead is not on {2}	La tête de lecture n’est pas sur {2}
 The recording holds no subtitles	L’enregistrement ne contient pas de sous-titres
 The subtitle at {0} is too long for STL	Le sous-titre à {0} est trop long pour STL
 There are no subtitles to write	Il n’y a pas de sous-titres à écrire
@@ -4040,10 +4058,15 @@ There are too many subtitles for STL	Il y a trop de sous-titres pour STL
 The ACES Metadata File says nothing of a picture	Le fichier de métadonnées ACES ne dit rien d’une image
 The clip shows no recording: an ACES Metadata File is of one	Le plan ne montre aucun enregistrement : un fichier de métadonnées ACES en décrit un
 The saturation of a correction has to be a number of at least 0	La saturation d’une correction doit être un nombre d’au moins 0
+There is no flight data: turn on Video Subtitles in the app of the drone, and keep the .SRT file beside the video	Pas de données de vol : activez les sous-titres vidéo dans l’app du drone et gardez le fichier .SRT à côté de la vidéo
+There is no music with a clear beat on the timeline	Aucune musique au rythme net sur la timeline
 This table is no look of ACES	Cette table n’est pas un look ACES
+Three words are needed: height, speed and distance	Il faut trois mots : hauteur, vitesse et distance
 Travel music	Musique de voyage
+Type a name first	Saisissez d’abord un nom
 Upbeat	Entraînante
 Upbeat music	Musique entraînante
+What they do	Ce qu’elle ou il fait
 Where the sky is	Où est le ciel
 Noise of photos	Bruit des photos
 Noise of film	Bruit de la vidéo
@@ -4092,6 +4115,8 @@ Neural	IA
 Nothing is downloaded: a network comes as a file	Rien n'est téléchargé : un réseau arrive sous forme de fichier
 Pounce's own stands in for it	Celui de Pounce le remplace
 {0} here, {1} there	{0} ici, {1} là-bas
+{0} is no aspect	{0} n’est pas un format
+{0} is not a value of the flight	{0} n’est pas une valeur du vol
 {0} of a correction has to be three numbers	{0} d’une correction doit être trois nombres
 {0} s ({1} frames)	{0} s ({1} images)
 {film} cover	{film} couverture
@@ -10722,6 +10747,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {name}: “{text}” was not taken. {why}	{name} : « {text} » n’a pas été accepté. {why}
 {n} % certain	fiable à {n} %
 {n} / {of} fps	{n} / {of} fps
+{n} clips go with the music	{n} plans suivent la musique
 {n} good covers are marked	{n} bonnes couvertures marquées
 {n} LUTs relinked	{n} LUT reconnectées
 {n} after the end	{n} après la fin

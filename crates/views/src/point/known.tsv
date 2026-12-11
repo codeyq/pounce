@@ -208,6 +208,7 @@ cmd.ramp.flash_in	Rushes in at four times the speed, then goes on as usual.	开�
 cmd.ramp.flash_out	Goes as usual, then rushes off at four times the speed.	先正常，结尾四倍速冲出去。
 cmd.ramp.bullet	Slows down to a quarter in the middle, for the moment that matters.	中间放慢到四分之一，突出关键一刻。
 cmd.ramp.hero	Fast, slow in the middle, fast again: the middle is the hero.	快、慢、快：中间放慢，突出主角。
+cmd.beat.ramp	Lets the speed of the chosen pictures go with the music: slow on a beat, fast towards the next one.	让所选画面的速度跟着音乐走：拍点上放慢，拍点之间加速。
 cmd.ramp.montage	Goes fast and slow by turns, as in a montage to music.	快慢交替，适合配音乐的蒙太奇。
 cmd.ramp.jump_cut	Leaves out a few frames at each marker of the clip, so that the picture jumps.	在片段的每个标记处跳过几帧，形成跳切。
 cmd.ramp.rewind	Plays, runs back fast like a tape, and plays again.	播放一遍，快速倒回，再播一遍。
@@ -615,6 +616,8 @@ cmd.mask.pen	Draw the mask yourself: click for a corner, drag for a curve, click
 cmd.workspace.save	Keeps where all panels are under a name, to come back to it later.	把现在的面板布局存起来，以后可以再用。
 cmd.layout.fastCut	Arranges the window for fast cutting: a larger picture and the most used values over the timeline.	切换到快剪布局：画面更大，常用参数在时间线上方。
 cmd.layout.reset	Puts all panels of this page back where they were at first.	把这个页面的面板恢复到最初的位置。
+cmd.clip.flight	Shows height, speed, distance and route of a drone over its picture, from the file that the drone wrote beside the recording.	把无人机的高度、速度、距离和航线显示在画面上，数据来自素材旁边的文件。
+cmd.clip.introduce	Stops the picture at the playhead to introduce who is in it: they keep their colour, all else turns grey, and a name comes beside them.	让播放头处的画面定格，介绍里面的人：人物保持彩色，其余变灰，旁边出现名字。
 cmd.clip.privacy	Finds faces, number plates and screens and lists them, so that you can cover them.	找出人脸、车牌和屏幕并列出来，由你决定打码哪些。
 cmd.pipeline.show	Shows how the camera's colours become what you see, and lets you change it.	显示相机的颜色怎样变成眼前的画面，可以在这里改。
 cmd.timeline.open	Lists all timelines of the project, to open one.	列出项目的所有时间线，选一条打开。
@@ -838,6 +841,7 @@ cmd.photo.fromLightroom	Brings your photo catalog in with its albums, stars and 
 cmd.photo.lightroomFolder	Says where the photos of the imported catalog are now, if they were not found.	没找到照片时，指出目录里的照片现在在哪里。
 cmd.photo.takeOver	Takes over the edits that were saved beside or in the photo, in place of yours.	采用存在照片旁或照片里的调整，代替现有的。
 cmd.photo.export	Writes the photos as image files, with the size and format that you choose.	把照片渲染成图片文件，尺寸和格式可以选。
+cmd.photo.tiles	Cuts a photo into nine square pictures, to post side by side.	把一张照片切成九张方图，发出来拼成一张大图。
 cmd.photo.collage	Puts several photos into one picture, for posts.	把几张照片拼成一张图，方便发布。
 cmd.photo.print	Prints photos, one on a page or many as a contact sheet.	打印照片，每页一张或排成联系表。
 # ---- what notices offer

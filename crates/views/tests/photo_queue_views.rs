@@ -222,3 +222,26 @@ fn a_collage_is_seen_and_saved() {
         assert_eq!((i.w, i.h), (2250, 3000));
     }
 }
+/// A photo in nine pieces, in a folder that the person chooses.
+#[test]
+fn a_photo_becomes_nine() {
+    let mut r = Rig::new("nine");
+    r.settle();
+    let to = r.dir.join("nine");
+    std::fs::create_dir_all(&to).unwrap();
+    r.h.platform().open_answers.push_back(vec![to.clone()]);
+    r.run("command photo.tiles");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let there = || std::fs::read_dir(&to).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().ends_with(".jpg")).count();
+    while there() < 9 {
+        assert!(std::time::Instant::now() < end, "{} {}", there(), r.h.dump());
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        r.settle();
+    }
+    r.settle();
+    let mut v: Vec<_> = std::fs::read_dir(&to).unwrap().flatten().map(|f| f.path()).collect();
+    v.sort();
+    assert_eq!(v.len(), 9, "{v:?}");
+    let i = pn_media::load_image(&v[0]).unwrap();
+    assert_eq!(i.w, i.h);
+}

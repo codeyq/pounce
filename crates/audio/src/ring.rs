@@ -44,7 +44,7 @@ impl Ring {
     }
 }
 
-/// A small value written by one thread and read by any without locks.
+/// A small value that is read without locks. Whoever writes it waits for another one who does.
 pub(crate) struct Cell3 {
     ver: AtomicU64,
     v: [AtomicU64; 3],
@@ -54,8 +54,20 @@ impl Cell3 {
         Cell3 { ver: AtomicU64::new(0), v: v.map(AtomicU64::new) }
     }
     pub fn set(&self, v: [u64; 3]) {
-        let k = self.ver.load(Relaxed);
-        self.ver.store(k + 1, Relaxed);
+        // (two who write at once would leave it odd, and whoever reads it would wait for ever)
+        let mut k = self.ver.load(Relaxed);
+        loop {
+            match k & 1 == 0 {
+                true => match self.ver.compare_exchange_weak(k, k + 1, Acquire, Relaxed) {
+                    Ok(_) => break,
+                    Err(now) => k = now,
+                },
+                false => {
+                    std::hint::spin_loop();
+                    k = self.ver.load(Relaxed)
+                }
+            }
+        }
         fence(Release);
         for (a, b) in self.v.iter().zip(v) {
             a.store(b, Relaxed);
@@ -81,6 +93,25 @@ impl Cell3 {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    /// Many write and many read: nobody waits for ever, and nothing is half of one value and half of another.
+    #[test]
+    fn a_cell_that_many_write() {
+        let c = Arc::new(Cell3::new([0; 3]));
+        let all: Vec<_> = (0..8u64).map(|k| {
+            let c = c.clone();
+            std::thread::spawn(move || for i in 0..40_000u64 {
+                if k < 5 {
+                    let v = k << 32 | i;
+                    c.set([v; 3])
+                } else {
+                    let v = c.get();
+                    assert!(v[0] == v[1] && v[1] == v[2], "{v:?}")
+                }
+            })
+        }).collect();
+        all.into_iter().for_each(|t| t.join().unwrap());
+        assert_eq!(c.ver.load(Relaxed), 5 * 40_000 * 2);
+    }
     #[test]
     fn ring_keeps_order_across_threads() {
         let r = Arc::new(Ring::new(1000));

@@ -11,14 +11,14 @@ use std::sync::Arc;
 
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "generator", title: "Shapes and callouts", zh: "图形与标注", core: false, ro: false, destr: false, idem: false, ops: &["list", "add"],
-            desc: "Drawn graphics as clips: op=list what there is, with parameters ; add(type, at?, dur?, track?, values?) shape (rectangle, ellipse, polygon, star, line, arrow) or callout.arrow / callout.circle / callout.box (drawn on), callout.counter (a number that runs from one value to another), callout.progress (a bar with its percentage), values.anim of callouts: draw (default), fade, pop, none ; shape with values.type=path takes points of a pen path (smooth?, open?) ; callout.magnifier(clip, at?, dur?) enlarges a part of the picture of a clip, as an effect of it: it comes at the beginning of the clip and leaves at its end, or at `at` and after `dur`. Set values later with param_set target generator:<clip> (fx:<id> for the magnifier); every graphic is a composition, so comp and keyframe work on it too. Other generators: edit place.",
-            schema: || obj(json!({"type": en(&TYPES, "What to add."), "at": time_s(), "dur": dur_s("Length (default 5 s)."), "track": st("Video track."), "clip": st("callout.magnifier: the clip."), "points": super::comp::points_s("shape, values.type=path: the pen path, 0..1 of the frame."), "smooth": boolean("points: a curve through them."), "open": boolean("points: a line that is not closed."), "values": free("Parameters by id."), "timeline": tl_s()})), run: generator }.into(),
+        D { name: "generator", title: "Shapes and callouts", zh: "图形与标注", core: false, ro: false, destr: false, idem: false, ops: &["list", "add", "flight"],
+            desc: "Drawn graphics as clips: op=list what there is, with parameters ; add(type, at?, dur?, track?, values?) shape (rectangle, ellipse, polygon, star, line, arrow) or callout.arrow / callout.circle / callout.box (drawn on), callout.counter (a number that runs from one value to another), callout.progress (a bar with its percentage), values.anim of callouts: draw (default), fade, pop, none ; shape with values.type=path takes points of a pen path (smooth?, open?) ; callout.magnifier(clip, at?, dur?) enlarges a part of the picture of a clip, as an effect of it: it comes at the beginning of the clip and leaves at its end, or at `at` and after `dur`. Set values later with param_set target generator:<clip> (fx:<id> for the magnifier); every graphic is a composition, so comp and keyframe work on it too ; flight(clips?: none = all of the timeline, units?, show?, words?) lays what a drone wrote of its flight over its clips, changing with the picture: height, speed, distance flown and the route. Other generators: edit place.",
+            schema: || obj(json!({"type": en(&TYPES, "What to add."), "at": time_s(), "dur": dur_s("Length (default 5 s)."), "track": st("Video track."), "clip": st("callout.magnifier: the clip."), "points": super::comp::points_s("shape, values.type=path: the pen path, 0..1 of the frame."), "smooth": boolean("points: a curve through them."), "open": boolean("points: a line that is not closed."), "values": free("Parameters by id."), "clips": strs("flight: the clips."), "units": en(super::flight::UNITS, "flight: metres and km/h (default), or feet and mph."), "show": strs("flight: of height, speed, distance, route (default: all that are known)."), "words": strs("flight: what height, speed and distance are called in the picture."), "timeline": tl_s()})), run: generator }.into(),
     ]
 }
 const TYPES: [&str; 7] = ["shape", "callout.arrow", "callout.circle", "callout.box", "callout.counter", "callout.progress", MAGNIFIER];
 /// What their settings are called, in Chinese. (A name that the setting has by itself has its own translation.)
-const WORDS: [(&str, &str); 22] = [
+const WORDS: [(&str, &str); 25] = [
     ("Center", "中心"),
     ("Size", "大小"),
     ("Rotation", "旋转"),
@@ -41,16 +41,22 @@ const WORDS: [(&str, &str); 22] = [
     ("Ring Width", "边框粗细"),
     ("Comes after", "出现于（秒）"),
     ("Stays for", "停留时长（秒）"),
+    ("Height", "高度"),
+    ("Speed", "速度"),
+    ("Distance", "距离"),
 ];
 
 // ------------------------------------------------------------------ building
-struct Build<'a> {
-    p: &'a mut Project,
-    id: Id,
+pub(super) struct Build<'a> {
+    pub(super) p: &'a mut Project,
+    pub(super) id: Id,
     x: f32,
 }
-impl Build<'_> {
-    fn node(&mut self, kind: &str, label: &str, values: Value) -> Result<Id> {
+impl<'a> Build<'a> {
+    pub(super) fn new(p: &'a mut Project, id: Id) -> Build<'a> {
+        Build { p, id, x: -160.0 }
+    }
+    pub(super) fn node(&mut self, kind: &str, label: &str, values: Value) -> Result<Id> {
         let k = comp_kinds::kind(kind).with_context(|| format!("no kind '{kind}'"))?;
         let mut params = ParamSet::default();
         for (id, v) in values.as_object().into_iter().flatten() {
@@ -59,14 +65,14 @@ impl Build<'_> {
         self.x += 160.0;
         ed::add_comp_node(self.p, self.id, &ed::NewNode { kind: kind.into(), label: label.into(), pos: Some([self.x, 0.0]), params, ..Default::default() })
     }
-    fn wire(&mut self, from: Id, to: Id, port: &str) -> Result<()> {
+    pub(super) fn wire(&mut self, from: Id, to: Id, port: &str) -> Result<()> {
         let i = match to {
             0 => 0,
             _ => self.p.comp(self.id).and_then(|c| c.find(to)).and_then(|n| n.info()).and_then(|k| k.port_named(port)).with_context(|| format!("no port {port}"))?,
         };
         ed::connect_comp_nodes(self.p, self.id, from, to, i)
     }
-    fn change(&mut self, node: Id, f: impl FnOnce(&mut ParamSet, &'static ParamSchema) -> Result<()>) -> Result<()> {
+    pub(super) fn change(&mut self, node: Id, f: impl FnOnce(&mut ParamSet, &'static ParamSchema) -> Result<()>) -> Result<()> {
         ed::mutate_comp(self.p, self.id, |_, c| {
             let n = c.find_mut(node).context("node")?;
             let s = n.schema().context("kind")?;
@@ -83,10 +89,10 @@ impl Build<'_> {
         let k: Vec<Keyframe> = keys.iter().map(|(t, v)| Keyframe { interp: Interp::Bezier, ease: [0.3, 0.0, 0.1, 1.0], ..Keyframe::vec(Time::from_secs(*t), [*v, *v, 0.0, 0.0]) }).collect();
         self.change(node, |p, s| p.set_keys(s, param, k))
     }
-    fn link(&mut self, node: Id, param: &str, text: String) -> Result<()> {
+    pub(super) fn link(&mut self, node: Id, param: &str, text: String) -> Result<()> {
         self.change(node, |p, s| p.set_link(s, param, &text))
     }
-    fn publish(&mut self, node: Id, params: &[(&str, &str)]) -> Result<()> {
+    pub(super) fn publish(&mut self, node: Id, params: &[(&str, &str)]) -> Result<()> {
         let schema = self.p.comp(self.id).and_then(|c| c.find(node)).and_then(|n| n.schema()).context("kind")?;
         for (p, name) in params {
             let id = ed::publish(self.p, self.id, node, p, name)?;
@@ -131,7 +137,7 @@ fn built(p: &mut Project, kind: &str, anim: &str) -> Result<Id> {
         }
         Ok(())
     })?;
-    let b = &mut Build { p, id, x: -160.0 };
+    let b = &mut Build::new(p, id);
     let end = [(LENGTH - DRAW, 100.0), (LENGTH - 0.05, 0.0)];
     let fade = [(0.0, 0.0), (DRAW, 100.0), end[0], end[1]];
     let accent = "#ffc400";
@@ -323,8 +329,10 @@ pub(super) fn values(a: &Args) -> serde_json::Map<String, Value> {
     a.get("values").and_then(Value::as_object).cloned().unwrap_or_default()
 }
 fn generator(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
-    if a.op() == "list" {
-        return Ok(list()?.into());
+    match a.op() {
+        "list" => return Ok(list()?.into()),
+        "flight" => return super::flight::run(app, a),
+        _ => {}
     }
     let seq = app.seq(a)?;
     let pts = super::comp::points(a, a.bool("open") == Some(true))?;

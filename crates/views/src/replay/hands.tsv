@@ -378,6 +378,7 @@ gap	cut	cmd object.cut	changes
 gap	paste	cmd object.paste	changes
 generator	list	reads
 generator	add	at edit browser tabs/generators	changes
+generator	flight	cmd clip.flight	adds
 grade	get	reads
 grade	set_curve	at color inspector secondary/tabs/curves	adds
 grade	copy	cmd object.copy	changes
@@ -792,6 +793,7 @@ photo	ingest	in photo inspector	changes
 photo	proof	reads
 photo	print	cmd photo.print	changes
 photo	collage	cmd photo.collage	changes
+photo	tiles	cmd photo.tiles	changes
 photo	take_over	cmd photo.takeOver | cmd photo.fromLightroom | cmd photo.lightroomFolder	changes
 photo	follow	cmd photo.follow	changes
 photo	history	reads
@@ -1020,6 +1022,7 @@ speed	smooth	cmd keyframe.spline	changes
 speed	freeze	cmd clip.freeze	changes
 speed	reset	value | cmd clip.freeze	changes
 speed	quality	value | in edit inspector	adds
+speed	beats	cmd beat.ramp	changes
 stabilize	analyze	cmd clip.stabilize | cmd clip.stabilizeRecorded	adds
 stabilize	set	value | in edit inspector	adds
 stabilize	remove	cmd clip.unstabilize	changes
@@ -1122,6 +1125,7 @@ title	slots	reads
 title	override	value | in edit inspector	adds
 title	font_set	cmd title.fonts	changes
 title	words	cmd title.spelling	changes
+title	introduce	cmd clip.introduce	adds
 track	add	cmd track.add	changes
 track	remove	cmd object.remove	changes
 track	move	in edit timeline | cmd object.nudgeForward	changes
