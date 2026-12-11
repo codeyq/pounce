@@ -8,6 +8,36 @@ use pn_vision::reframe::sight;
 const LEAST: f64 = 1.08;
 const MOST: f64 = 4.0;
 
+/// How a clip lies in its frame where it begins.
+pub(super) struct Lies {
+    pub zoom: [f32; 4],
+    pub position: [f32; 4],
+    /// The size of its picture, pixels of the timeline.
+    pub layer: [f64; 2],
+    /// -1 where it is turned over.
+    pub flip: [f64; 2],
+}
+/// Refuses a clip that shows what its source has somewhere else.
+pub(super) fn lies(seq: &SequenceRef, s: &Shot) -> Result<Lies> {
+    let (size, vs) = ([seq.width.max(1) as f64, seq.height.max(1) as f64], schemas::clip_video());
+    let mut clip = Clip::clone(&s.clip);
+    seq.spell_out(&mut clip);
+    let now = clip.local_time(clip.start);
+    for k in ["rotation", "pitch", "yaw", "anchor", "distort"] {
+        ensure!(!clip.video.animated(k) && clip.video.is_default(k), "the clip's {k} is changed: what it shows is not where its source says; reset it first")
+    }
+    // the picture before it is made larger
+    let (sw, sh) = s.f.size();
+    let k = match clip.video.i(vs, schemas::cv::FIT, now) {
+        1 => [(size[0] / sw).max(size[1] / sh); 2],
+        2 => [size[0] / sw, size[1] / sh],
+        3 => [1.0; 2],
+        _ => [(size[0] / sw).min(size[1] / sh); 2],
+    };
+    let flip = [schemas::cv::FLIP_H, schemas::cv::FLIP_V].map(|i| if clip.video.b(vs, i, now) { -1.0 } else { 1.0 });
+    let (zoom, position) = (clip.video.value(vs, "zoom", now), clip.video.value(vs, "position", now));
+    Ok(Lies { zoom, position, layer: [sw * k[0] * zoom[0] as f64, sh * k[1] * zoom[1] as f64], flip })
+}
 pub(super) fn run(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, clips: &[Id]) -> Result<Out> {
     let size = [seq.width.max(1) as f64, seq.height.max(1) as f64];
     let vs = schemas::clip_video();
@@ -19,23 +49,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, clips: &[Id])
         let (first, last) = s.used();
         let seen = part.step(0.0, 1.0, |ctl| sight(&s.f.src, first, last, s.f.step(a, 8.0), s.f.view(), ctl))?;
         let course = Course::of(&follow(&seen)).with_context(|| format!("clip:{id}: nobody is seen in it for long enough"))?;
-        let mut clip = Clip::clone(&s.clip);
-        seq.spell_out(&mut clip);
-        let now = clip.local_time(clip.start);
-        for k in ["rotation", "pitch", "yaw", "anchor", "distort"] {
-            ensure!(!clip.video.animated(k) && clip.video.is_default(k), "the clip's {k} is changed: what it shows is not where its source says; reset it first")
-        }
-        // the picture before it is made larger, pixels of the timeline
-        let (sw, sh) = s.f.size();
-        let k = match clip.video.i(vs, schemas::cv::FIT, now) {
-            1 => [(size[0] / sw).max(size[1] / sh); 2],
-            2 => [size[0] / sw, size[1] / sh],
-            3 => [1.0; 2],
-            _ => [(size[0] / sw).min(size[1] / sh); 2],
-        };
-        let flip = [schemas::cv::FLIP_H, schemas::cv::FLIP_V].map(|i| if clip.video.b(vs, i, now) { -1.0 } else { 1.0 });
-        let (z, p) = (clip.video.value(vs, "zoom", now), clip.video.value(vs, "position", now));
-        let layer = [sw * k[0] * z[0] as f64, sh * k[1] * z[1] as f64];
+        let Lies { zoom: z, position: p, layer, flip } = lies(seq, &s)?;
         let all: Vec<(f64, [f64; 2])> = s.shows.iter().map(|x| course.at(x.2)).collect();
         let (nearest, place) = all.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0)).context("the clip shows nothing")?;
         let farthest = all.iter().map(|x| x.0).fold(f64::MAX, f64::min);

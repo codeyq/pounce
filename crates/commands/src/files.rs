@@ -816,7 +816,7 @@ mod tests {
     use super::*;
     /// Arguments that are text but no path. A new name goes here, or into PATHS with what it is for.
     const NO_PATH: &[&str] = &[
-        // (words of a cover, and a preset of titles)
+        "parts", // (words of a cover, and a preset of titles)
         "small", "style",
         // (what a plug-in remembers, and a score that an instrument plays)
         "score",

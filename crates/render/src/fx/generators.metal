@@ -29,6 +29,25 @@ struct BoxU { float4 r; float4 a; float4 b; };
 kernel void gn_boxes(texture2d<float, access::write> o [[texture(0)]], constant GenU& u [[buffer(0)]], constant BoxU* boxes [[buffer(2)]], uint2 g [[thread_position_in_grid]]) {
     float2 p = float2(g); float4 c = u.a; int n = int(u.b.x); for (int i = 0; i < n; i++) { constant BoxU& b = boxes[i]; if (all(p >= b.r.xy) && all(p < b.r.zw)) { float len = b.r.z - b.r.x, t = len > 1 ? (p.x - b.r.x) / (len - 1) : 0.0f; if (b.a.w > 1.5f) t = floor((p.x - b.r.x) * b.a.w / len + 1e-3f) / (b.a.w - 1); c = float4(mix(b.a.rgb, b.b.rgb, t), 1); } } o.write(c, g);
 }
+// the bands of a sound: bars that stand on a line, bars on both sides of it, a wave, bars around a ring
+inline float spectrum_level(constant float4* v, int n, int i) { i = clamp(i, 0, n - 1); return v[i >> 2][i & 3]; }
+inline float spectrum_bar(float2 p, float2 half_size, float r) { float2 q = abs(p) - half_size + r; return saturate(0.5f - (min(max(q.x, q.y), 0.0f) + length(max(q, 0.0f)) - r)); }
+kernel void gn_spectrum(texture2d<float, access::write> o [[texture(0)]], constant GenU& u [[buffer(0)]], constant float4* v [[buffer(2)]], uint2 g [[thread_position_in_grid]]) {
+    float2 p = float2(g) + 0.5f - u.c.xy; float W = u.c.z, H = u.c.w, along, k = 0; int n = int(u.d.x), style = int(u.d.y);
+    if (style == 2) {
+        float x = (p.x / W + 0.5f) * n - 0.5f; along = p.x / W + 0.5f;
+        auto high = [&](float x) { int i = int(floor(x)); float t = x - i; t = t * t * (3 - 2 * t); float e = saturate((x + 0.5f) / n); return (mix(spectrum_level(v, n, i), spectrum_level(v, n, i + 1), t) * H * 0.5f + 1) * sqrt(saturate(8 * e * (1 - e))); };
+        float y = high(x), d = (high(x + 0.5f * n / W) - high(x - 0.5f * n / W)); if (along >= 0 && along <= 1) k = saturate(0.5f + (y - abs(p.y)) / sqrt(1 + d * d));
+    } else if (style == 3) {
+        // the lowest at the top, the same on both sides
+        float R = W * 0.5f, r = length(p), a = abs(atan2(p.x, -p.y)) / (PI2 * 0.5f); along = a; float step = (PI2 * 0.5f) / n, hw = max(0.5f * u.d.z * step * R, 0.5f); int i = clamp(int(a * n), 0, n - 1);
+        for (int j = i - 1; j <= i + 1; j++) { int b = j < 0 ? -1 - j : j >= n ? 2 * n - 1 - j : j; float high = max(spectrum_level(v, n, b) * H, 2 * hw); float2 q = float2((a * (PI2 * 0.5f) - (j + 0.5f) * step) * r, r - R - high * 0.5f); k = max(k, spectrum_bar(q, float2(hw, high * 0.5f), u.d.w > 0.5f ? hw : 0.0f)); }
+    } else {
+        float step = W / n, x = p.x + W * 0.5f, hw = max(0.5f * u.d.z * step, 0.5f); along = x / W; int i = int(floor(x / step));
+        for (int j = max(i - 1, 0); j <= min(i + 1, n - 1); j++) { float high = max(spectrum_level(v, n, j) * H, 2 * hw); float2 q = float2(x - (j + 0.5f) * step, style == 0 ? p.y + high * 0.5f : p.y); k = max(k, spectrum_bar(q, float2(hw, high * 0.5f), u.d.w > 0.5f ? hw : 0.0f)); }
+    }
+    float4 c = mix(u.a, u.b, saturate(along)); k *= c.a; o.write(float4(c.rgb * k, k), g);
+}
 // film leader: cross, circles, a clock hand sweeping once per second
 kernel void gn_leader(texture2d<float, access::write> o [[texture(0)]], constant GenU& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
     float2 sz = float2(o.get_width(), o.get_height()), p = float2(g) + 0.5f - sz * 0.5f; float H = sz.y, r = length(p), lw = H * 0.0022f, px = 1; float th = clock_angle(p) / PI2; if (th < 0) th += 1;

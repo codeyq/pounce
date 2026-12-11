@@ -85,6 +85,7 @@ pub(crate) fn generator(cmd: &mut Cmd, env: &Env, l: &Layer, info: &mut RenderIn
             boxes(c, [0.0, 0.0, 0.0, 1.0], &bt2111_bars(w, h, p.i("signal")))
         }
         "palette" => palette(c, &p),
+        pn_model::spectrum::ID => spectrum(c, &p, l),
         // it is heard, not seen
         "tone" | "ltc" => solid(c, [0.0; 4]),
         k => bail!("generator '{k}' is not implemented"),
@@ -262,6 +263,24 @@ fn palette(c: &mut Ctx, p: &P) -> Result<Tex> {
         }
     }
     Ok(t)
+}
+/// The bands of a sound as bars, a wave or a ring (`pn_model::spectrum`).
+fn spectrum(c: &mut Ctx, p: &P, l: &Layer) -> Result<Tex> {
+    let (w, h) = (c.size().0 as f32, c.size().1 as f32);
+    let n = p.i("count").clamp(4, 128) as usize;
+    let v = pn_model::spectrum::bars(&pn_model::spectrum::at(p.text(pn_model::spectrum::KEPT), l.local_t.secs()), n);
+    let list: Vec<[f32; 4]> = v.chunks(4).map(|x| std::array::from_fn(|i| x.get(i).copied().unwrap_or(0.0))).collect();
+    let pos = p.v("position");
+    let (style, wide, high) = (p.i("style"), p.pct("width") * w, p.pct("height") * h);
+    // (a ring is as wide as it may be in both directions)
+    let wide = if style == 3 { p.pct("width") * w.min(h) } else { wide };
+    let u = [
+        c.code_color(p.v("color")),
+        c.code_color(p.v("color_b")),
+        [pos[0] * w, pos[1] * h, wide.max(1.0), high.max(1.0)],
+        [n as f32, style as f32, p.pct("thickness").clamp(0.02, 1.0), p.f("round")],
+    ];
+    c.pass(&M, "gn_spectrum").u(&u).data(&list).at(w as u32, h as u32, fmt::RGBA16F)
 }
 /// X-Rite ColorChecker Classic (after November 2014), CIE L*a*b* under D50.
 pub const COLOR_CHECKER: [[f64; 3]; 24] = [

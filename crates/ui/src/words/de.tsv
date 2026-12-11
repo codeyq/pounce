@@ -72,6 +72,7 @@
 3D	3D
 3D camera	3D-Kamera
 3D light	3D-Licht
+3D photo	3D-Foto
 3Spline_TH_enable_MB is there in modes 0 and 2 alone	3Spline_TH_enable_MB gibt es nur in den Modi 0 und 2
 4 angles at a time	4 Winkel auf einmal
 47.952 fps	47,952 fps
@@ -110,6 +111,7 @@ A 1D table of raw half floats cannot be read	Eine 1D-Tabelle aus rohen 16-Bit-Gl
 A 1D table over half floats has 65536 entries, not {0}	Eine 1D-Tabelle über 16-Bit-Gleitkommazahlen hat 65536 Einträge, nicht {0}
 A 360 picture is twice as wide as high: set the size of {0} first	Ein 360-Bild ist doppelt so breit wie hoch: Legen Sie zuerst die Größe von {0} fest
 A 3D LUT cannot be inverted here	Eine 3D-LUT kann hier nicht invertiert werden
+A 3D photo can be one of {0}	Ein 3D-Foto kann eines von {0} sein
 A 3D table has the same size in all three directions	Eine 3D-Tabelle hat in allen drei Richtungen dieselbe Größe
 A CDL with a 0 cannot be turned round	Eine CDL mit einer 0 kann nicht umgekehrt werden
 A Cineon picture of {0} x {1} is out of range	Ein Cineon-Bild mit {0} x {1} liegt außerhalb des Bereichs
@@ -432,20 +434,27 @@ ACES AP0	ACES AP0
 ACES AP1	ACES AP1
 ACES output	ACES-Ausgabe
 ACES tone	ACES-Tonkurve
+Add audio spectrum	Audiospektrum hinzufügen
 Add music	Musik hinzufügen
 Add sounds	Klänge hinzufügen
 Add sounds to transitions and titles	Übergängen und Titeln Klänge geben
 AIFF files end at 4 GB: choose WAV	AIFF-Dateien enden bei 4 GB: Wählen Sie WAV
 AIFF files hold PCM: choose 16, 24 or 32 bit PCM	AIFF-Dateien enthalten PCM: Wählen Sie PCM mit 16, 24 oder 32 Bit
 Ambient music	Ambient-Musik
+An audio spectrum has no “{0}”	Ein Audiospektrum hat kein „{0}“
 ARRI ColorGammaSxS={0}	ARRI ColorGammaSxS={0}
 As the photos make it	Wie die Fotos es ergeben
 ASS event '{0}'	ASS-Ereignis „{0}“
 ASS event '{}'	ASS-Ereignis „{}“
 ASS style field '{0}'	ASS-Stilfeld „{0}“
 ASS style field '{}'	ASS-Stilfeld „{}“
+At least half a second	Mindestens eine halbe Sekunde
 At most 50 photos at once	Höchstens 50 Fotos auf einmal
+At most {0} minutes at once: mark a part of the timeline	Höchstens {0} Minuten auf einmal: einen Teil der Timeline markieren
+At most {0} parts at once	Höchstens {0} Teile auf einmal
 At most {0} photos at once	Höchstens {0} Fotos auf einmal
+Audio Spectrum	Audiospektrum
+Audio spectrum	Audiospektrum
 AV1 10 bit	AV1 10 Bit
 Avatar, square	Profilbild, quadratisch
 AVC-Intra in MXF without its levels: video range, although its stream is flagged full range (as P2 cameras, Avid and Premiere write it)	AVC-Intra in MXF ohne Pegelangabe: Videobereich, obwohl der Stream als voller Bereich gekennzeichnet ist (so schreiben es P2-Kameras, Avid und Premiere)
@@ -1480,6 +1489,7 @@ Colour 7	Farbe 7
 Colour 8	Farbe 8
 Colour A	Farbe A
 Colour Amount	Farbanteil
+Colour at the End	Farbe am Ende
 Colour B	Farbe B
 Colour Bleed	Farbbluten
 Colour C	Farbe C
@@ -1698,7 +1708,10 @@ Cut begins at	Schnitt beginnt bei
 Cut by voice	Nach Stimme schneiden
 Cut ends at	Schnitt endet bei
 Cut frames	Schnitt-Frames
+Cut into shorts	In Kurzvideos schneiden
 Cut out range	Bereich ausschneiden
+Cut out subject	Motiv freistellen
+Cut out. What lies below is seen around it	Freigestellt. Ringsum ist zu sehen, was darunter liegt
 Cut to angle	Zu Winkel schneiden
 Cut to angle 1	Zu Winkel 1 schneiden
 Cut to angle 2	Zu Winkel 2 schneiden
@@ -2147,19 +2160,27 @@ Expected {0} at character {1}	Erwartet {0} bei Zeichen {1}
 Expected {0} at character {1}, not {2}	Erwartet {0} bei Zeichen {1}, nicht {2}
 Expects {space}	Erwartet {space}
 Exponential	Exponentiell
+Finds passages of a long film that stand by themselves and makes an upright timeline with captions of each. What is said is transcribed first.	Findet Abschnitte eines langen Films, die für sich stehen, und macht aus jedem eine hochkante Timeline mit Untertiteln. Gesprochenes wird vorher transkribiert.
 Finish talking head	Sprechvideo fertigstellen
 Finished. One undo takes all of it back	Fertig. Ein Widerrufen nimmt alles zurück
 Flight data	Flugdaten
 Freeze and introduce	Standbild mit Vorstellung
 From 0.5 to 30 seconds	Von 0,5 bis 30 Sekunden
 From 1 to 10 seconds	Von 1 bis 10 Sekunden
+From 1 to {0}	Von 1 bis {0}
+From 1.02 to 1.5	Von 1,02 bis 1,5
+From 1.1 to 4 times as close	Von 1,1- bis 4-mal so nah
 From 2 to {3} pieces	Von 2 bis {3} Teilen
 From 64 to 16384 pixels	Von 64 bis 16384 Pixel
+Gives a photo depth: whoever is in front comes nearer faster than the background.	Gibt einem Foto Tiefe: Wer vorne ist, kommt schneller näher als der Hintergrund.
 How it will look	So wird es aussehen
 ID photo…	Passfoto …
+In a screen recording the picture comes closer to where somebody types, points or opens something, and goes away again.	In einer Bildschirmaufnahme kommt das Bild dorthin näher, wo jemand tippt, zeigt oder etwas öffnet, und geht wieder weg.
 Instant film	Sofortbild
 Introduction	Vorstellung
 Introduction made. Change the words	Vorstellung erstellt. Text anpassen
+Lays bars over the picture that move with the sound: of the chosen clip, or of the whole film. With a spectrum chosen, it hears the sound again.	Legt Balken über das Bild, die sich mit dem Ton bewegen: dem des gewählten Clips oder des ganzen Films. Ist ein Spektrum gewählt, hört es den Ton neu.
+Lengths go from 3 to 600 seconds, and the longest has to be longer than the shortest	Längen gehen von 3 bis 600 Sekunden, und die längste muss länger als die kürzeste sein
 Lo-fi	Lo-Fi
 Lo-fi music	Lo-Fi-Musik
 Long picture	Langes Bild
@@ -2173,18 +2194,25 @@ No face is seen in this photo	Auf diesem Foto ist kein Gesicht zu sehen
 No face is seen in {0}	In {0} ist kein Gesicht zu sehen
 No recording is seen there	Dort ist keine Aufnahme zu sehen
 No sound that comes with Pounce is called {0}	Kein mitgelieferter Klang heißt {0}
+No timeline was made	Es wurde keine Timeline erstellt
 No transition or title that moves lacks a sound	Keinem bewegten Übergang oder Titel fehlt ein Klang
+Nobody and nothing stands out in these photos	In diesen Fotos hebt sich niemand und nichts ab
+Nobody and nothing stands out in “{0}”	In „{0}“ hebt sich niemand und nichts ab
 Nobody is seen for long enough	Niemand ist lange genug zu sehen
 Nothing came closer: the shots of one recording come closer in turn	Nichts rückte näher: Einstellungen derselben Aufnahme rücken im Wechsel näher
 Nothing stands out of {0}	In {0} hebt sich nichts ab
+Nothing to zoom in on: this is for screen recordings in which somebody types or points at something	Nichts zum Heranzoomen: gedacht für Bildschirmaufnahmen, in denen jemand tippt oder auf etwas zeigt
 One inch, 25 × 35 mm	Ein Zoll, 25 × 35 mm
+Only sound of the timeline can be shown	Nur Ton der Timeline kann gezeigt werden
 Passport of China, 33 × 48 mm	Reisepass Chinas, 33 × 48 mm
 Piano	Klavier
 Piano music	Klaviermusik
 Punch in	Näher heran im Wechsel
 Put the playhead on a picture of somebody first	Zuerst den Abspielkopf auf ein Bild einer Person setzen
+Puts large words behind whoever is in the picture: they stand in front of the letters.	Setzt große Wörter hinter die Person im Bild: Sie steht vor den Buchstaben.
 Remove the stabilisation first	Zuerst die Stabilisierung entfernen
 Round corners	Runde Ecken
+Rounded	Abgerundet
 Save collage…	Collage sichern …
 Save cutout…	Freisteller sichern …
 Save here	Hier sichern
@@ -3324,10 +3352,13 @@ Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	Seine {0} 
 JPEG 2000 (J2C)	JPEG 2000 (J2C)
 JPEG 2000 depth	Bittiefe von JPEG 2000
 Save…	Sichern …
+Say where each part begins and ends	Für jeden Teil Anfang und Ende angeben
 Select a recording of a drone first	Zuerst eine Drohnenaufnahme auswählen
+Select photos on the timeline first	Zuerst Fotos in der Timeline auswählen
 shape of the border	Form des Rahmens
 Sheet to print, 6 × 4 inches	Druckbogen, 6 × 4 Zoll
 Show before and after	Vorher und nachher zeigen
+Shows only whoever or whatever is in the clip, so that the picture below is seen around it. With nothing below, a copy on the track above is cut out.	Zeigt nur, wer oder was im Clip ist, sodass ringsum das Bild darunter zu sehen ist. Liegt nichts darunter, wird eine Kopie auf der Spur darüber freigestellt.
 Sounds go on transitions or titles, not on {0}	Klänge kommen auf Übergänge oder Titel, nicht auf {0}
 Speed to the beat	Tempo im Takt
 Split into nine…	In neun Teile schneiden …
@@ -4068,17 +4099,22 @@ SCC	SCC
 Scenarist closed captions	Scenarist-Untertitel
 Subtitles of the file	Untertitel der Datei
 Tech	Elektronisch
+Text behind subject	Text hinter dem Motiv
 The clip shows nothing	Der Clip zeigt nichts
 The film is too short	Der Film ist zu kurz
 The flight data of these clips does not say this	Die Flugdaten dieser Clips enthalten das nicht
 The person stays the same size: move the camera towards them or away while you record	Die Person bleibt gleich groß: Die Kamera beim Aufnehmen auf sie zu oder von ihr weg bewegen
 The photo is saved, its movie is being rendered. Send both files to the iPhone together	Das Foto ist gesichert, sein Film wird gerendert. Beide Dateien zusammen auf das iPhone senden
+The photos have depth. Both layers can be changed	Die Fotos haben Tiefe. Beide Ebenen lassen sich ändern
+The picture comes closer where something happens	Das Bild kommt näher, wo etwas geschieht
 The picture could not be frozen	Das Bild konnte nicht angehalten werden
 The pictures cannot take closed captions	Die Bilder können keine verdeckten Untertitel aufnehmen
 The playhead is not in the film	Der Abspielkopf steht nicht im Film
 The playhead is not on {2}	Der Abspielkopf steht nicht auf {2}
 The recording holds no subtitles	Die Aufnahme enthält keine Untertitel
+The spectrum lies over the picture. Style and colours are in the Inspector.	Das Spektrum liegt über dem Bild. Stil und Farben sind im Inspektor.
 The subtitle at {0} is too long for STL	Der Untertitel bei {0} ist zu lang für STL
+The words are behind. Change them	Der Text ist dahinter. Jetzt ändern
 There are no subtitles to write	Es gibt keine Untertitel zu schreiben
 There are too many subtitles for STL	Es sind zu viele Untertitel für STL
 The ACES Metadata File says nothing of a picture	Die ACES-Metadatendatei sagt nichts über ein Bild
@@ -4086,11 +4122,14 @@ The clip shows no recording: an ACES Metadata File is of one	Der Clip zeigt kein
 The saturation of a correction has to be a number of at least 0	Die Sättigung einer Korrektur muss eine Zahl ab 0 sein
 There is no flight data: turn on Video Subtitles in the app of the drone, and keep the .SRT file beside the video	Keine Flugdaten: In der App der Drohne Videountertitel einschalten und die .SRT-Datei neben dem Video lassen
 There is no music with a clear beat on the timeline	Auf der Timeline ist keine Musik mit klarem Takt
+There is no sound from {0} to {1}	Von {0} bis {1} gibt es keinen Ton
 This table is no look of ACES	Diese Tabelle ist kein ACES-Look
 Three words are needed: height, speed and distance	Drei Wörter werden gebraucht: Höhe, Geschwindigkeit, Strecke
+TITLE	TITEL
 Travel music	Reisemusik
 Two inches, 35 × 49 mm	Zwei Zoll, 35 × 49 mm
 Type a name first	Zuerst einen Namen eingeben
+Type the words first	Zuerst den Text eingeben
 Upbeat	Fröhlich
 Upbeat music	Fröhliche Musik
 Visa of the USA, 51 × 51 mm	US-Visum, 51 × 51 mm
@@ -4130,6 +4169,8 @@ times: written in 25 frames a second	Zeiten: mit 25 Bildern pro Sekunde geschrie
 White strip	Weißer Streifen
 With a border, 2048 px	Mit Rahmen, 2048 px
 words on the border	Text auf dem Rahmen
+Zoom in on screen	Bildschirm heranzoomen
+Zoom in on screen recording	Bildschirmaufnahme heranzoomen
 {0} comes with Pounce	{0} gehört zu Pounce
 {0} does not run on this Mac	{0} läuft auf diesem Mac nicht
 The package is damaged	Das Paket ist beschädigt
@@ -4148,6 +4189,7 @@ Pounce's own stands in for it	Das von Pounce vertritt es
 {0} is not a value of the flight	{0} ist kein Wert des Flugs
 {0} of a correction has to be three numbers	{0} einer Korrektur muss aus drei Zahlen bestehen
 {0} s ({1} frames)	{0} s ({1} Frames)
+{1} to {2} is not in the timeline	{1} bis {2} liegt nicht in der Timeline
 {film} cover	{film} Titelbild
 {name} is in the library	{name} ist in der Bibliothek
 Install a network…	Netzwerk installieren…
@@ -10891,6 +10933,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} sampled frames leave the output range, up to {s} %	{n} Stichproben-Frames verlassen den Ausgabebereich, bis zu {s} %
 {n} scenes	{n} Szenen
 {n} selected	{n} ausgewählt
+{n} short films are among the timelines, the best first	{n} Kurzvideos liegen bei den Timelines, das beste zuerst
 {n} shorter than 10 s	{n} kürzer als 10 s
 {n} shots came closer	{n} Einstellungen rücken näher
 {n} shots, {s} s	{n} Einstellungen, {s} s
@@ -10978,6 +11021,12 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 §short.shadows	Tief
 §short.tint	Tint
 ± Width	± Breite
+“{0}” has no passage of {1} to {2} seconds that stands by itself	„{0}“ hat keinen Abschnitt von {1} bis {2} Sekunden, der für sich steht
+“{0}” has no transcript yet: transcribe it first	„{0}“ hat noch kein Transkript: zuerst transkribieren
+“{0}” is neither a recording nor a photo	„{0}“ ist weder Aufnahme noch Foto
+“{0}” is not an audio spectrum	„{0}“ ist kein Audiospektrum
+“{1}” is not a photo	„{1}“ ist kein Foto
+“{1}” is too short to move	„{1}“ ist zu kurz für eine Bewegung
 “{name}” is being played or rendered from and cannot be ejected now	Aus „{name}“ wird gerade abgespielt oder gerendert; es kann jetzt nicht ausgeworfen werden
 “{name}” shows this timeline: {n} of {all} frames are black there now	„{name}“ zeigt diese Timeline: Dort sind jetzt {n} von {all} Frames schwarz
 “{name}” uses this timeline: it is silent there now	„{name}“ verwendet diese Timeline: Dort ist es jetzt still

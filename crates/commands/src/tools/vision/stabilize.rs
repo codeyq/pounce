@@ -27,6 +27,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             Ok(info.into())
         }
         "dolly" => super::dolly::run(app, c, a, &seq, &clips),
+        "screen" => super::screen::run(app, c, a, &seq, &clips),
         _ => reframe(app, c, a, &seq, &clips),
     }
 }

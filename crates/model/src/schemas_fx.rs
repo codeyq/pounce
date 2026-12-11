@@ -179,6 +179,25 @@ static PALETTE: [ParamDef; 11] = [
     col("color7", "Colour 7", "颜色 7", [0.28, 0.17, 0.17, 1.], "palette"),
     col("color8", "Colour 8", "颜色 8", [0.93, 0.92, 0.88, 1.], "palette"),
 ];
+/// Made of a sound by a command (`crate::spectrum`), and not in the list of those that anybody can place.
+pub static SPECTRUM: ParamSchema = ParamSchema {
+    id: "spectrum",
+    en: "Audio Spectrum",
+    zh: "音频频谱",
+    category: "utility",
+    flags: GENERATIVE | ANIMATES | ALPHA,
+    defs: &[
+        ch("style", "Style", "样式", &["bars", "mirrored", "wave", "ring"], 0, "spectrum"),
+        col("color", "Colour", "颜色", WHITE, "spectrum"),
+        col("color_b", "Colour at the End", "末端颜色", WHITE, "spectrum"),
+        int("count", "Bars", "条数", 48., [4., 128.], "spectrum"),
+        pct("thickness", "Thickness", "粗细", 60., "spectrum"),
+        on("round", "Rounded", "圆角", true, "spectrum"),
+        pct("width", "Width", "宽度", 70., "spectrum"),
+        pct("height", "Height", "高度", 25., "spectrum"),
+        v2("position", "Position", "位置", [0.5, 0.88], [-4., 5.], [0., 1.], "", "spectrum"),
+    ],
+};
 static TIMECODE: [ParamDef; 2] = [f("size", "Font Size", "字号", 64., [1., 1000.], [8., 300.], "px@1080", "generator"), pt("position", "Position", "位置", [0.5, 0.92], "generator")];
 pub static GENERATORS: &[ParamSchema] = table! {
     "solid", "Solid Colour", "纯色", "color", GENERATIVE | PIXELWISE | ALPHA, SOLID;

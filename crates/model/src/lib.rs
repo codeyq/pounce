@@ -88,6 +88,7 @@ mod schemas_title;
 pub mod serialize;
 pub mod shared;
 pub mod shown;
+pub mod spectrum;
 pub mod spoken;
 pub mod story;
 pub mod sync;

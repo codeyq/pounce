@@ -14,6 +14,7 @@ pub const STRINGS: &[Entry] = &[
     ("story.no_variants", "Nothing follows this timeline", "没有版本跟随这条时间线"),
     ("story.bins", "{n} smart bins", "{n} 个智能素材箱"),
     ("story.variant", "Version made", "已生成版本"),
+    ("story.shorts", "{n} short films are among the timelines, the best first", "切出 {n} 条短视频，在时间线列表里"),
     ("talk.done", "Finished. One undo takes all of it back", "口播成片做好了，撤销一步即可全部还原"),
     ("punch.done", "{n} shots came closer", "{n} 个镜头已推近"),
     ("punch.none", "Nothing came closer: the shots of one recording come closer in turn", "没有可推近的镜头：同一段素材连续的镜头才会隔段推近"),
@@ -22,6 +23,13 @@ pub const STRINGS: &[Entry] = &[
     ("music.done", "{name} is under the film. Choose it again for another piece", "已配上{name}，再选一次换一首"),
     ("cover.marked", "{n} good covers are marked", "已标出 {n} 个适合做封面的画面"),
     ("dolly.done", "Dolly zoom made", "希区柯克变焦做好了"),
+    ("cutout.done", "Cut out. What lies below is seen around it", "已抠出，周围露出下面的画面"),
+    ("depth.none", "Select photos on the timeline first", "先在时间线上选中照片"),
+    ("depth.done", "The photos have depth. Both layers can be changed", "照片有了立体感，两层都可以再调"),
+    ("behind.word", "TITLE", "标题"),
+    ("behind.made", "The words are behind. Change them", "文字已放到后面，改一下内容"),
+    ("screen.done", "The picture comes closer where something happens", "已加上推近，画面会跟着操作走"),
+    ("spectrum.done", "The spectrum lies over the picture. Style and colours are in the Inspector.", "频谱已加到画面上，样式和颜色在检查器里调。"),
     ("live.done", "The photo is saved, its movie is being rendered. Send both files to the iPhone together", "照片已存好，视频正在渲染。两个文件要一起传到 iPhone"),
     ("beat.done", "{n} clips go with the music", "{n} 个片段已跟着音乐变速"),
     ("intro.none", "Put the playhead on a picture of somebody first", "先把播放头停在人物的画面上"),
@@ -85,13 +93,16 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         s.hold();
     }
     let timeline = if s.seq().is_some() { Ok(()) } else { Err(tr("story.no_timeline").text) };
-    for c in ["frame.live", "variant.vertical", "variant.square", "variant.update", "assemble.judge", "cover.mark", "cover.best", "cover.here", "cover.upright", "accents.add", "punch.in", "talk.finish", "music.lofi", "music.piano", "music.upbeat", "music.travel", "music.cinematic", "music.ambient", "music.tech"] {
+    for c in ["frame.live", "variant.vertical", "variant.square", "variant.shorts", "variant.update", "assemble.judge", "cover.mark", "cover.best", "cover.here", "cover.upright", "accents.add", "spectrum.add", "punch.in", "talk.finish", "music.lofi", "music.piano", "music.upbeat", "music.travel", "music.cinematic", "music.ambient", "music.tech"] {
         ui.cmds.enable(c, timeline);
     }
     let clips = s.target_clips().into_iter().any(|c| s.is_video(c.id) && c.kind == pn_model::ClipKind::Media);
-    for c in ["clip.privacy", "grade.beforeAfter", "beat.ramp", "clip.dolly"] {
+    for c in ["clip.privacy", "grade.beforeAfter", "beat.ramp", "clip.dolly", "clip.screen", "clip.cutOut"] {
         ui.cmds.enable(c, if clips { Ok(()) } else { Err(tr("story.no_clips").text) });
     }
+    ui.cmds.enable("clip.textBehind", if shown(s).is_some() { Ok(()) } else { Err(tr("intro.none").text) });
+    let photos = s.target_clips().into_iter().any(|c| s.is_video(c.id) && still(s, &c));
+    ui.cmds.enable("clip.depth", if photos { Ok(()) } else { Err(tr("depth.none").text) });
     ui.cmds.enable("clip.introduce", if shown(s).is_some() { Ok(()) } else { Err(tr("intro.none").text) });
     let flown = s.target_clips().into_iter().any(|c| s.is_video(c.id) && flew(s, &c));
     ui.cmds.enable("clip.flight", if flown { Ok(()) } else { Err(tr("flight.none").text) });
@@ -99,6 +110,10 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
 /// The chosen recording that is seen at the playhead.
 fn shown(s: &Session) -> Option<pn_model::ClipRef> {
     s.target_clips().into_iter().find(|c| s.is_video(c.id) && c.kind == pn_model::ClipKind::Media && c.contains(s.f.t))
+}
+/// It is a photo.
+pub fn still(s: &Session, c: &pn_model::Clip) -> bool {
+    c.kind == pn_model::ClipKind::Media && s.f.p.media.get(&c.media).is_some_and(|m| m.info.is_still())
 }
 /// A drone recorded it: one that knows where it was.
 pub fn flew(s: &Session, c: &pn_model::Clip) -> bool {
@@ -128,7 +143,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         _ => None,
     };
     let music = id.strip_prefix("music.").and_then(pn_audio::score::style);
-    if music.is_none() && !matches!(id, "clip.dolly" | "frame.live" | "beat.ramp" | "clip.flight" | "clip.introduce" | "grade.beforeAfter" | "talk.finish" | "cover.mark" | "punch.in" | "accents.add" | "cover.best" | "cover.here" | "cover.upright" | "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
+    if music.is_none() && !matches!(id, "variant.shorts" | "clip.cutOut" | "clip.textBehind" | "clip.depth" | "clip.dolly" | "clip.screen" | "frame.live" | "beat.ramp" | "clip.flight" | "clip.introduce" | "grade.beforeAfter" | "talk.finish" | "cover.mark" | "punch.in" | "accents.add" | "spectrum.add" | "cover.best" | "cover.here" | "cover.upright" | "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
         return false;
     }
     if !acts(phase) {
@@ -144,6 +159,22 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         return true;
     }
     match id {
+        "variant.shorts" => {
+            let Some(q) = s.seq().cloned() else { return true };
+            // (what was transcribed is not listened to again: it may have been corrected)
+            let known = q.audio.iter().flat_map(|t| &t.clips).any(|c| s.f.p.media.get(&c.media).is_some_and(|m| !m.transcripts.is_empty()));
+            let of = format!("timeline:{}", q.id);
+            let mut voice: Vec<String> = q.audio.iter().find(|t| !t.clips.is_empty()).into_iter().flat_map(|t| &t.clips).filter(|c| c.media != 0).map(|c| format!("media:{}", c.media)).collect();
+            voice.sort();
+            voice.dedup();
+            spawn(s, ui, label.clone(), "cut", move |call| {
+                if !known && !voice.is_empty() {
+                    call("transcribe", json!({"op": "create", "ids": voice}))?;
+                }
+                let n = call("variant", json!({"op": "shorts", "timeline": of, "label": label}))?["shorts"].as_array().map_or(0, Vec::len);
+                Ok((ToastKind::Ok, trf("story.shorts", &[("n", &n.to_string())])))
+            });
+        }
         "variant.update" => spawn(s, ui, label.clone(), "duplicate", move |call| {
             let o = call("variant", json!({"op": "update", "label": label}))?;
             let n = o["updated"].as_array().map_or(0, Vec::len);
@@ -159,11 +190,11 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id)).map(|c| format!("clip:{}", c.id)).collect();
             s.run(ui, "grade", json!({"op": "before_after", "clips": clips, "words": [tr("before.word").text, tr("after.word").text], "label": label}));
         }
-        "clip.dolly" => {
+        "clip.dolly" | "clip.screen" => {
             let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id) && c.kind == pn_model::ClipKind::Media).map(|c| format!("clip:{}", c.id)).collect();
-            let done = tr("dolly.done").text;
+            let (op, done) = if id == "clip.dolly" { ("dolly", tr("dolly.done").text) } else { ("screen", tr("screen.done").text) };
             spawn(s, ui, label.clone(), "zoom", move |call| {
-                call("stabilize", json!({"op": "dolly", "clips": clips, "label": label}))?;
+                call("stabilize", json!({"op": op, "clips": clips, "label": label}))?;
                 Ok((ToastKind::Ok, done.into()))
             });
         }
@@ -179,6 +210,40 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             spawn(s, ui, label.clone(), "music", move |call| {
                 let n = call("speed", json!({"op": "beats", "clips": clips, "label": label}))?["clips"].as_array().map_or(0, Vec::len);
                 Ok((ToastKind::Ok, trf("beat.done", &[("n", &n.to_string())])))
+            });
+        }
+        "clip.cutOut" => {
+            let Some(q) = s.seq().cloned() else { return true };
+            let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id) && c.kind == pn_model::ClipKind::Media).map(|c| format!("clip:{}", c.id)).collect();
+            let (of, done) = (format!("timeline:{}", q.id), tr("cutout.done").text);
+            spawn(s, ui, label.clone(), "matte", move |call| {
+                for c in clips {
+                    call("mask", json!({"op": "cut_out", "clip": c, "timeline": of, "label": label}))?;
+                }
+                Ok((ToastKind::Ok, done.into()))
+            });
+        }
+        "clip.depth" => {
+            let Some(q) = s.seq().cloned() else { return true };
+            let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id) && still(s, c)).map(|c| format!("clip:{}", c.id)).collect();
+            let a = json!({"op": "depth", "clips": clips, "label": label, "timeline": format!("timeline:{}", q.id)});
+            let done = tr("depth.done").text;
+            spawn(s, ui, label, "image", move |call| {
+                call("pan_zoom", a)?;
+                Ok((ToastKind::Ok, done.into()))
+            });
+        }
+        "clip.textBehind" => {
+            let (Some(q), Some(c)) = (s.seq().cloned(), shown(s)) else { return true };
+            let mut a = json!({"op": "behind", "clip": format!("clip:{}", c.id), "text": tr("behind.word").text, "label": label, "timeline": format!("timeline:{}", q.id)});
+            if c.dur.secs() > 10.0 {
+                a["at"] = json!(format!("{}f", q.rate.to_frame(s.f.t)))
+            }
+            let (made, done) = (ui.state::<State>(state_id()).made.clone(), tr("behind.made").text);
+            spawn(s, ui, label, "title", move |call| {
+                let o = call("title", a)?;
+                *made.lock() = o["title"].as_str().and_then(|c| c.strip_prefix("clip:")?.parse().ok());
+                Ok((ToastKind::Ok, done.into()))
             });
         }
         "clip.introduce" => {
@@ -226,6 +291,24 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             spawn(s, ui, label, "crop", move |call| {
                 let n = call("pan_zoom", a)?["closer"].as_array().map_or(0, Vec::len);
                 Ok(if n > 0 { (ToastKind::Ok, trf("punch.done", &[("n", &n.to_string())])) } else { (ToastKind::Info, tr("punch.none").text.into()) })
+            });
+        }
+        "spectrum.add" => {
+            let chosen = s.target_clips();
+            // one that is there hears again; else whose sound is chosen, else that of the film
+            let old = chosen.iter().find(|c| c.generator == pn_model::spectrum::ID).map(|c| format!("clip:{}", c.id));
+            let heard = |c: &&pn_model::ClipRef| s.seq().is_some_and(|q| q.audio.iter().any(|t| t.clips.iter().any(|x| x.id == c.id || c.link != 0 && x.link == c.link)));
+            let of = chosen.iter().find(heard).map(|c| format!("clip:{}", c.id));
+            let mut a = json!({"op": "spectrum", "label": label});
+            match (old, of) {
+                (Some(c), _) => a["clip"] = json!(c),
+                (None, Some(c)) => a["target"] = json!(c),
+                _ => {}
+            }
+            let done = tr("spectrum.done").text;
+            spawn(s, ui, label, "waveform", move |call| {
+                call("generator", a)?;
+                Ok((ToastKind::Ok, done.into()))
             });
         }
         "accents.add" => spawn(s, ui, label.clone(), "music", move |call| {

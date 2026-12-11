@@ -379,6 +379,7 @@ gap	paste	cmd object.paste	changes
 generator	list	reads
 generator	add	at edit browser tabs/generators	changes
 generator	flight	cmd clip.flight	adds
+generator	spectrum	cmd spectrum.add	adds
 grade	get	reads
 grade	set_curve	at color inspector secondary/tabs/curves	adds
 grade	copy	cmd object.copy	changes
@@ -1032,6 +1033,10 @@ stabilize	remove	cmd clip.unstabilize	changes
 stabilize	get	reads
 stabilize	reframe	cmd clip.reframe	adds
 stabilize	dolly	cmd clip.dolly	adds
+stabilize	screen	cmd clip.screen	adds
+mask	cut_out	cmd clip.cutOut	changes
+title	behind	cmd clip.textBehind	changes
+pan_zoom	depth	cmd clip.depth	changes
 still	grab	cmd still.grab	changes
 still	list	reads
 still	apply	at color inspector secondary/tabs/looks | cmd favourite.1	changes
@@ -1203,6 +1208,7 @@ variables	fields	value | in media browser	changes
 variant	create	cmd variant.vertical | cmd variant.square	changes
 variant	list	reads
 variant	update	cmd variant.update	changes
+variant	shorts	cmd variant.shorts	changes
 variant	detach	only none
 variant	render	cmd job.add | cmd job.quick	changes
 vfx	name	cmd object.edit	changes

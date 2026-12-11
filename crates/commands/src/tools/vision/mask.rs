@@ -12,6 +12,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "add" if a.str("shape") == Some("face") => super::face::add(app, c, a),
         "add" | "set" | "delete" | "place" | "get" => super::super::graphics::fx_mask(app, a),
         "object" => object(app, c, a),
+        "cut_out" => super::front::cut_out(app, c, a),
         "wipe" => super::wipe::run(app, c, a),
         "make" => again(app, c, a),
         "paint" => paint(app, a),

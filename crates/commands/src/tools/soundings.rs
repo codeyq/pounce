@@ -9,14 +9,14 @@ pub(super) const LONGEST: f64 = 10.0;
 const RATE: i64 = 48000;
 pub(super) const RATES: [i64; 3] = [16000, 24000, 48000];
 impl Sound {
-    fn samples(&self) -> (i64, i64) {
+    pub(super) fn samples(&self) -> (i64, i64) {
         match self {
             Sound::Mix(_, _, (f, t)) => (f.to_scale(RATE), t.to_scale(RATE)),
             Sound::Media(_, _, (f, t), _) => (*f, *t),
         }
     }
     /// Interleaved stereo at 48 kHz, piece by piece, with the sample that each begins with.
-    fn each(&self, app: &App, c: &Ctx, (a, b): (i64, i64), f: &mut dyn FnMut(i64, &[f32])) -> Result<()> {
+    pub(super) fn each(&self, app: &App, c: &Ctx, (a, b): (i64, i64), f: &mut dyn FnMut(i64, &[f32])) -> Result<()> {
         const PIECE: i64 = RATE;
         let mut at = a;
         let mut buf = vec![0f32; PIECE as usize * 2];

@@ -42,6 +42,7 @@
 
 pub mod alike;
 pub mod apple;
+pub mod busy;
 pub mod camera;
 pub mod clap;
 pub mod clean;

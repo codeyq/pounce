@@ -47,7 +47,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ]),
     ("stabilize", &[
         ("analyze", "clips mode smooth lock max_zoom zoom_mode rolling_shutter strength zoom handles again focal sync"), ("set", "clips mode smooth lock max_zoom zoom_mode rolling_shutter strength zoom"), ("remove", "clips"), ("get", "clips"),
-        ("reframe", "clips margin max_zoom pan tilt step aspect subject point at"), ("dolly", "clips step"),
+        ("reframe", "clips margin max_zoom pan tilt step aspect subject point at"), ("dolly", "clips step"), ("screen", "clips zoom step"),
     ]),
     ("immersive", &[
         ("view", "at yaw pitch fov eye width format"), ("viewer", "on yaw pitch fov eye"), ("reframe", "clips yaw pitch roll fov at"), ("turn", "clips yaw pitch roll at"), ("place", "clips yaw pitch roll fov at"), ("off", "clips"), ("stereo", "clips convergence swap up roll size window_left window_right at"), ("align", "clips at converge"), ("pair", "left right offset"), ("patch", "clips yaw pitch fov"), ("get", "clips"), ("author", "path"),
@@ -62,7 +62,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ("sizing", &[("get", "clip at"), ("presets", ""), ("save", "target targets place name at overwrite"), ("apply", "target targets place name"), ("reset", "target targets place"), ("preset_remove", "name")]),
     ("lens", &[("analyze", "clips at"), ("save", "clip name"), ("apply", "clips"), ("list", "text")]),
     ("mask", &[
-        ("object", "clip subject at point text from to handles target shape size"), ("wipe", "target subject point at size"), ("paint", "target points pressure radius soft flow erase to_edges at from to"), ("paint_clear", "target at"), ("make", "clip target subject"), ("list", "clip"), ("remove", "files"),
+        ("object", "clip subject at point text from to handles target shape size"), ("cut_out", "clip at above"), ("wipe", "target subject point at size"), ("paint", "target points pressure radius soft flow erase to_edges at from to"), ("paint_clear", "target at"), ("make", "clip target subject"), ("list", "clip"), ("remove", "files"),
         ("add", "target shape points smooth op_with invert opacity feather expand enabled point at"), ("set", "target shape points smooth key at op_with invert opacity feather expand enabled"), ("delete", "target shape"),
         ("place", "target values key at"), ("get", "target"),
     ]),
@@ -130,7 +130,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("script_save", "comp clip fx node name overwrite"), ("script_list", ""), ("passes", "comp clip fx media group"), ("crypto", "comp clip fx node at"), ("pick", "comp clip fx node at at_xy names add"), ("calibrate", "comp clip fx node lines"), ("template_save", "comp clip fx kind name path overwrite dur intro outro"), ("import_3d", "comp clip fx path group values pos"), ("export_camera", "comp clip fx node path overwrite at dur"), ("variants", "comp clip fx node set choice prim"), ("export_3d", "comp clip fx node path overwrite at dur"), ("review", "comp clip fx node values"),
     ]),
     ("link", &[("help", ""), ("list", "target at"), ("check", "target expression at"), ("set", "target expression at"), ("remove", "target bake at")]),
-    ("generator", &[("list", ""), ("add", "type at dur track clip values points smooth open"), ("flight", "clips units show words")]),
+    ("generator", &[("list", ""), ("add", "type at dur track clip values points smooth open"), ("flight", "clips units show words"), ("spectrum", "target from to clip values")]),
     ("assemble", &[
         ("shots", "ids"), ("music", "ids music"), ("montage", "ids photos album music secs seed pace order shortest longest from size rate must title dissolve flawed repeat nat reframe name images"),
         ("rough_cut", "ids photos music secs seed size rate brief lines titles cover nat reframe name images"), ("highlights", "ids secs shortest longest size rate words flawed repeat nat reframe name images"),
@@ -148,6 +148,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ]),
     ("variant", &[
         ("create", "shape size secs language name reframe"), ("list", ""), ("update", ""), ("detach", ""), ("render", "folder preset settings master start"),
+        ("shorts", "count shortest longest words shape size parts captions"),
     ]),
     ("cover", &[("find", "count from to mark name"), ("make", "at text small shape style place name open")]),
     ("transcribe", &[("create", "ids clips language stream hints again instead"), ("speakers", "ids clips count stream")]),
@@ -250,7 +251,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ("match_frame", &[("source", "at clip track show"), ("timeline", "media source_at show limit"), ("elsewhere", "at clip track show limit"), ("uses", "media clip limit")]),
     ("media_table", &[("columns", ""), ("rows", "columns text bin ids sort limit offset"), ("set", "cells"), ("export", "path columns text bin ids sort overwrite"), ("import", "path match columns"), ("fields", ""), ("define", "name kind choices"), ("undefine", "name")]),
     ("nudge", &[("clips", "clips by steps step linked"), ("cuts", "cuts by steps step how linked ripple_tracks"), ("sound", "clips by steps step how"), ("frames", "clips")]),
-    ("pan_zoom", &[("set", "clips start end preset amount ease lock"), ("swap", "clips"), ("clear", "clips"), ("get", "clips"), ("punch", "clips amount split longest")]),
+    ("pan_zoom", &[("set", "clips start end preset amount ease lock"), ("swap", "clips"), ("clear", "clips"), ("get", "clips"), ("punch", "clips amount split longest"), ("depth", "clips preset amount")]),
     ("playback", &[
         ("range", "from to loop speed"), ("around", "at pre post loop speed"), ("again", ""), ("loop", "on"), ("bypass", "grades effects compositions"), ("scrub", "on"), ("stop", "back"), ("state", ""), ("get", ""), ("set", "decode"), ("check", "seconds"), ("checked", ""), ("draw_again", ""),
     ]),
@@ -352,7 +353,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("replace", "find with regex case whole clips track"), ("check", "clips"), ("fit", "clips lines width"), ("animations", ""),
         ("watermark", "text media position size opacity margin from to remove"), ("burnin", "values preset reset clips"), ("template_save", "clip clips name path overwrite intro outro"), ("template_apply", "name path version at dur track values media"),
         ("template_list", ""), ("template_update", "clips version"), ("template_import", "path name"),
-        ("from_csv", "path mapping preset template values at dur gap track rows key encoding"), ("from_clips", "clips mapping preset template values dur track"), ("data", "clips path encoding"), ("data_update", "clips path encoding"), ("data_release", "clips"), ("slots", "clips"), ("override", "clips values"), ("font_set", "fonts favourite allowed"), ("words", "words remove"), ("introduce", "text at clip dur sound"),
+        ("from_csv", "path mapping preset template values at dur gap track rows key encoding"), ("from_clips", "clips mapping preset template values dur track"), ("data", "clips path encoding"), ("data_update", "clips path encoding"), ("data_release", "clips"), ("slots", "clips"), ("override", "clips values"), ("font_set", "fonts favourite allowed"), ("words", "words remove"), ("introduce", "text at clip dur sound"), ("behind", "text clip at dur values"),
     ]),
     ("transition", &[
         ("set", "clips edits edge type dur align values handles template media"), ("add", "clips edits type dur align values handles track from until template media"), ("toggle", "clips edits edge to type dur align values handles"),
@@ -516,7 +517,7 @@ pub(crate) fn check(t: &ToolDef, a: &Args) -> Result<()> {
         ("transcript", "assemble") if has("text") && has("path") => "takes text or path, not both",
         ("transcript", "assemble") if has("name") && has("timeline") => "takes name for a new timeline: timeline is one that is there",
         ("assemble", "music") if has("ids") && has("music") => "takes ids or music, not both: they name the same here",
-        ("variant", "create") if has("shape") && has("size") => "takes shape or size, not both",
+        ("variant", "create" | "shorts") if has("shape") && has("size") => "takes shape or size, not both",
         ("frame_get", "clip") if has("ids") && has("clip") => "takes clip or ids, not both",
         ("frame_get", "clip") if has("clip") && (has("from") || has("to")) => "takes clip or from and to, not both: a clip is shown whole",
         ("frame_get", "clip") if a.str("as") == Some("video") && (has("max_tokens") || has("fps")) => "takes max_tokens and fps with as=strip",

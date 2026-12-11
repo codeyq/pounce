@@ -287,7 +287,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .cmds(&["title.add", "subtitle.add"])
         .sub(sub("menu.titles"), list(&["title.attach", "title.attachUpright", "title.attachHidden", "title.detach", "title.watermark", "title.removeWatermark", "title.palette", "title.fonts", "title.spelling", "title.fromTable", "title.fromClips", "title.dataUpdate", "title.dataRelease", "template.publish", "template.save", "template.update", "template.export", "template.import"]))
         .sep()
-        .cmds(&["clip.speed", "clip.fitFill", "clip.freeze", "clip.introduce", "clip.reverse", "beat.ramp", "clip.swap", "clip.swapPrevious", "clip.link", "clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "clip.dolly", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen"])
+        .cmds(&["clip.speed", "clip.fitFill", "clip.freeze", "clip.introduce", "clip.reverse", "beat.ramp", "clip.swap", "clip.swapPrevious", "clip.link", "clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "clip.cutOut", "clip.textBehind", "clip.depth", "clip.dolly", "clip.screen", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen"])
         .sub(sub("menu.ramps"), list(&all("ramp.")))
         .sub(sub("menu.pan"), list(&all("pan.")))
         .sub(sub("menu.crop"), list(&all("crop.")))
@@ -306,10 +306,10 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
     let timeline = m("menu.timeline")
         .cmds(&["timeline.new", "timeline.fromMedia", "timeline.byName", "timeline.byTimecode", "timeline.handles", "timeline.open", "timeline.settings", "bin.new"])
         .sep()
-        .cmds(&["assemble.judge", "variant.vertical", "variant.square", "variant.update"])
+        .cmds(&["assemble.judge", "variant.vertical", "variant.square", "variant.shorts", "variant.update"])
         .sub(sub("menu.covers"), list(&["cover.best", "cover.here", "cover.upright", "cover.mark"]))
         .sub(sub("menu.music"), list(&all("music.")))
-        .cmds(&["talk.finish", "punch.in", "accents.add"])
+        .cmds(&["talk.finish", "punch.in", "accents.add", "spectrum.add"])
         .sep()
         .cmds(&["gap.close", "gap.closeAll", "gap.insert", "gap.mark", "gap.fill", "gap.fillSpeed", "range.pick", "range.focus", "range.split", "range.remove", "range.removeClose"])
         .sep()
@@ -523,7 +523,7 @@ pub fn clip_items(ui: &Ui, s: &Session, id: pn_base::Id) -> Menu {
     let sound = add(list(&["sound.back", "sound.forward", "sound.slipBack", "sound.slipForward", "sound.headBack", "sound.headForward", "sound.tailBack", "sound.tailForward", "sound.frames"]).sep(), &["audio.normalize"]);
     // (a clip that was said from a text is said again; the voice of clips is changed in Voices)
     let sound = add(sound.sep(), &["audio.sayAgain", "audio.changeVoice"]);
-    let picture = list(&["clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "clip.dolly", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen", "fx.add"]);
+    let picture = list(&["clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "clip.cutOut", "clip.textBehind", "clip.depth", "clip.dolly", "clip.screen", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen", "fx.add"]);
     let picture = family(family(family(picture, "menu.pan", "pan."), "menu.crop", "crop."), "menu.align", "layer.");
     let together = family(list(&all("pip.")), "menu.collage", "collage.");
     let grade = list(&["grade.fromPrev", "grade.fromPrev2", "grade.auto", "grade.suggested", "grade.match", "grade.chart", "grade.chartShown", "grade.beforeAfter"]);
@@ -597,12 +597,12 @@ pub fn timeline_items(s: &Session, id: pn_base::Id) -> Menu {
         return Menu::new().cmds(&["photo.group", "photo.auto", "photo.export", "photo.collage", "photo.tiles", "photo.document", "photo.cutout", "photo.print"]);
     }
     let sub = |k: &'static str, ids: &[&str]| (format!("{}##{k}", tr(k).text), Menu::new().cmds(ids));
-    let mut m = Menu::new().cmds(&["timeline.settings", "timeline.save", "timeline.new", "tab.close", "timeline.stack", "timeline.gapless", "timeline.toSource"]).sep().cmds(&["talk.finish", "punch.in", "accents.add"]).sep();
+    let mut m = Menu::new().cmds(&["timeline.settings", "timeline.save", "timeline.new", "tab.close", "timeline.stack", "timeline.gapless", "timeline.toSource"]).sep().cmds(&["talk.finish", "punch.in", "accents.add", "spectrum.add"]).sep();
     for (name, part) in [
         sub("menu.marks", &["mark.in", "mark.out", "mark.extent", "mark.clear", "marker.add", "marker.next", "marker.prev"]),
         sub("menu.tracks", &["track.add", "tracks.lowest", "tracks.compact", "tracks.byKind", "tracks.removeEmpty", "timeline.positionLock", "timeline.rippleMarkers", "track.taller", "track.shorter", "play.follow"]),
         sub("menu.subtitles", &["subtitle.fromSpeech", "subtitle.fix", "subtitle.import", "subtitle.save", "transcript.save", "transcript.fillers", "transcript.pauses"]),
-        sub("menu.variants", &["variant.vertical", "variant.square", "variant.update", "assemble.judge"]),
+        sub("menu.variants", &["variant.vertical", "variant.square", "variant.shorts", "variant.update", "assemble.judge"]),
         sub("menu.covers", &["cover.best", "cover.here", "cover.upright", "cover.mark"]),
         sub("menu.music", &["music.lofi", "music.piano", "music.upbeat", "music.travel", "music.cinematic", "music.ambient", "music.tech"]),
         sub("menu.titles", &["title.watermark", "title.removeWatermark", "title.palette", "title.fromTable", "title.spelling"]),

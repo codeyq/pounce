@@ -351,6 +351,9 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("assemble", "dissolve", 0.0, 10.0),
     ("assemble", "cut", 1.0, 1e5),
     ("variant", "secs", 0.0, 36_000.0),
+    ("variant", "count", 1.0, 20.0),
+    ("variant", "shortest", 3.0, 600.0),
+    ("variant", "longest", 3.0, 600.0),
     ("cover", "count", 1.0, 24.0),
 ];
 /// How many numbers a list of them has.
@@ -447,6 +450,7 @@ pub const MEMBERS: &[(&str, &str, Members)] = &[
     ("assemble", "limits", || numbers(&["light", "colour", "tilt", "shake", "shortest", "longest", "eye", "alike", "good"])),
     ("assemble", "lines", || json!({"media": id(), "start": number(), "end": number(), "text": text(), "speaker": text()})),
     ("assemble", "swap", || json!({"cut": count(), "to": count()})),
+    ("variant", "parts", || json!({"from": time(), "to": time(), "name": text()})),
     ("qc", "limits", || numbers(&["clip", "crush", "cast", "gamut", "black", "light", "colour", "black_s", "flash", "still", "frozen_s", "short", "silence_db", "silence_s", "phase", "phase_s", "levels", "duplicate_s"])),
     ("media_table", "cells", || json!({"id": id(), "column": text(), "value": {}})),
     ("multicam", "angles", || json!({"name": text(), "media": {"type": ["string", "integer", "array"], "items": id()}})),

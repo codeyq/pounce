@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.15.0 (preview) — 2026-12-11
+
+- New, in the menu Clip: Text behind subject puts large words behind whoever is in the picture; Cut out subject shows only a person or a thing, over another picture; 3D photo lets whoever is in front of a photo come nearer faster than the background. 新增（“片段”菜单）：“文字放到人物后面”把大字放到人物身后；“抠出主体”只留下人或物，叠在别的画面上；“立体照片”让照片里前面的人比背景推近得更快。
+- New: Cut into shorts finds passages of a long film that stand by themselves and makes an upright timeline with captions of each. 新增：“切成短视频”从长视频里找出能独立成段的内容，各做成一条带字幕的竖屏时间线。
+- New: Zoom in on screen recording comes closer to where somebody types, points or opens something. 新增：“录屏推近”，打字、点击或打开菜单的地方自动推近。
+- New: Add audio spectrum lays bars, a wave or a ring over the picture that move with the sound. 新增：“添加音频频谱”，画面上出现随声音跳动的柱子、波浪或圆环。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.14.0 (preview) — 2026-12-11
 
 - New: ID photos. The person in a photo is cut out and put before white, blue or red, with a head of the size that passports, visas and forms ask for. Save cutout saves the people or things of a photo as a PNG with a transparent background. 新增：证件照。把照片里的人抠出来，换成白、蓝或红底，头部按护照、签证和表格的要求裁好。“抠图存为 PNG”把照片里的人物或物体存成透明背景的图。

@@ -350,6 +350,8 @@ fn projects_on_disk() {
 }
 #[test]
 fn templates_and_presets() {
+    // (what new projects begin with is for this test alone: others begin some at the same time)
+    let _home = pn_base::Home::new();
     let k = plain("template", 3);
     let t = format!("T{}", std::process::id());
     k.ok("media_set", json!({"op": "bin_create", "name": "Music"}));

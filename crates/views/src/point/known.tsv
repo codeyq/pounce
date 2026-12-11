@@ -589,6 +589,7 @@ cmd.music.travel	Makes sunny music with guitar and marimba for the whole film. C
 cmd.music.cinematic	Makes music that grows from quiet to large. Choose it again for another piece.	生成由静到强的大气配乐。再选一次换一首。
 cmd.music.ambient	Makes floating music without a beat, which goes well under a voice. Choose it again for another piece.	生成没有节拍的空灵配乐，适合垫在人声下面。再选一次换一首。
 cmd.music.tech	Makes steady electronic music for the whole film. Choose it again for another piece.	为整部影片生成律动稳定的电子配乐。再选一次换一首。
+cmd.spectrum.add	Lays bars over the picture that move with the sound: of the chosen clip, or of the whole film. With a spectrum chosen, it hears the sound again.	在画面上加随声音跳动的频谱：选中片段的声音，或整部影片的声音。选中已有的频谱时，按现在的声音重新生成。
 cmd.accents.add	Puts sound effects where transitions and titles move: a whoosh, a pop, a hit. Dissolves and fades stay silent.	在会动的转场和标题处加上音效：嗖、啵、重击。叠化和淡入淡出保持安静。
 cmd.cover.best	Picks the picture of the film that makes the best cover, puts words over it and shows it. Change the words, then save the frame.	挑出影片里最适合当封面的画面，加上文字并打开。改好文字后存储当前帧。
 cmd.cover.here	Makes a cover of the picture you see, with words over it.	用你看到的这一帧做封面，加上文字。
@@ -596,6 +597,7 @@ cmd.cover.mark	Puts markers where the film has good pictures for a cover. Go thr
 cmd.cover.upright	Makes an upright cover (3:4) of the best picture of the film.	用影片里最合适的画面做竖版封面（3:4）。
 cmd.variant.vertical	Makes an upright version of the film for phones, which follows your changes.	为手机做一个竖屏版，会跟随原片更新。
 cmd.variant.square	Makes a square version of the film, which follows your changes.	做一个方形版，会跟随原片更新。
+cmd.variant.shorts	Finds passages of a long film that stand by themselves and makes an upright timeline with captions of each. What is said is transcribed first.	从长视频里找出能独立成段的内容，各做成一条带字幕的竖屏时间线。没有转写过的会先转写。
 cmd.variant.update	Brings your latest changes into the other versions; what you changed there by hand stays.	把最新改动带到各版本，手工改过的地方保留。
 cmd.media.autoBins	Sorts the Pool by itself: by camera, date, people, what is seen and more.	自动按相机、日期、人物、画面内容等整理素材池。
 cmd.clip.reframe	Keeps what matters in the picture when the frame has another shape, for example upright.	换成其他画幅（如竖屏）时，自动让主体留在画面里。
@@ -617,6 +619,10 @@ cmd.mask.pen	Draw the mask yourself: click for a corner, drag for a curve, click
 cmd.workspace.save	Keeps where all panels are under a name, to come back to it later.	把现在的面板布局存起来，以后可以再用。
 cmd.layout.fastCut	Arranges the window for fast cutting: a larger picture and the most used values over the timeline.	切换到快剪布局：画面更大，常用参数在时间线上方。
 cmd.layout.reset	Puts all panels of this page back where they were at first.	把这个页面的面板恢复到最初的位置。
+cmd.clip.cutOut	Shows only whoever or whatever is in the clip, so that the picture below is seen around it. With nothing below, a copy on the track above is cut out.	只留下片段里的人或物，周围露出下面的画面。下面没有画面时，会在上方轨道放一个抠好的副本。
+cmd.clip.textBehind	Puts large words behind whoever is in the picture: they stand in front of the letters.	把大字放到人物身后，人挡在字前面。
+cmd.clip.depth	Gives a photo depth: whoever is in front comes nearer faster than the background.	让照片有立体感：前面的人比背景推近得更快。
+cmd.clip.screen	In a screen recording the picture comes closer to where somebody types, points or opens something, and goes away again.	录屏里打字、点击或打开菜单的地方会自动推近，做完再拉回来。
 cmd.clip.dolly	Keeps whoever is in the picture as large as they are while the camera comes or goes, so that what is behind them seems to move.	镜头推近或拉远时让人物保持大小不变，背景像在移动。
 cmd.clip.flight	Shows height, speed, distance and route of a drone over its picture, from the file that the drone wrote beside the recording.	把无人机的高度、速度、距离和航线显示在画面上，数据来自素材旁边的文件。
 cmd.clip.introduce	Stops the picture at the playhead to introduce who is in it: they keep their colour, all else turns grey, and a name comes beside them.	让播放头处的画面定格，介绍里面的人：人物保持彩色，其余变灰，旁边出现名字。

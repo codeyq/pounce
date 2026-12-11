@@ -251,7 +251,7 @@ pub(super) enum Sound {
     /// Asset, channel layout, samples [from, to) at 48 kHz, and whose it is.
     Media(std::sync::Arc<dyn AudioAsset>, String, (i64, i64), std::sync::Arc<MediaItem>),
 }
-fn source_of(app: &App, a: &Args, p: &ProjectRef, seq: &SequenceRef) -> Result<Sound> {
+pub(super) fn source_of(app: &App, a: &Args, p: &ProjectRef, seq: &SequenceRef) -> Result<Sound> {
     let target = a.str("target").unwrap_or("master");
     if let Some(id) = target.strip_prefix("media:") {
         let id = parse_id(id).with_context(|| format!("bad media id in '{target}'"))?;

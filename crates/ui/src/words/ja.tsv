@@ -72,6 +72,7 @@
 3D	3D
 3D camera	3D カメラ
 3D light	3D ライト
+3D photo	立体写真
 3Spline_TH_enable_MB is there in modes 0 and 2 alone	3Spline_TH_enable_MBがあるのはモード0と2だけです
 4 angles at a time	4アングルずつ表示
 47.952 fps	47.952 fps
@@ -110,6 +111,7 @@ A 1D table of raw half floats cannot be read	半精度浮動小数点の生デ�
 A 1D table over half floats has 65536 entries, not {0}	半精度浮動小数点で索引する1Dテーブルのエントリは65536です。{0}ではありません
 A 360 picture is twice as wide as high: set the size of {0} first	360 度映像の幅は高さの2倍です：先に {0} のサイズを設定してください
 A 3D LUT cannot be inverted here	ここでは 3D LUT を反転できません
+A 3D photo can be one of {0}	立体写真は {0} のいずれかです
 A 3D table has the same size in all three directions	3Dテーブルは3方向すべてで同じサイズです
 A CDL with a 0 cannot be turned round	0を含むCDLは反転できません
 A Cineon picture of {0} x {1} is out of range	{0} x {1}のCineon画像は範囲外です
@@ -432,20 +434,27 @@ ACES AP0	ACES AP0
 ACES AP1	ACES AP1
 ACES output	ACES 出力
 ACES tone	ACES トーン
+Add audio spectrum	オーディオスペクトラムを追加
 Add music	音楽を追加
 Add sounds	効果音を追加
 Add sounds to transitions and titles	トランジションとタイトルに効果音を追加
 AIFF files end at 4 GB: choose WAV	AIFFファイルは4 GBまでです。WAVを選んでください
 AIFF files hold PCM: choose 16, 24 or 32 bit PCM	AIFFファイルはPCMを格納します。16、24、または32ビットPCMを選んでください
 Ambient music	アンビエント音楽
+An audio spectrum has no “{0}”	オーディオスペクトラムに「{0}」はありません
 ARRI ColorGammaSxS={0}	ARRI ColorGammaSxS={0}
 As the photos make it	写真に合わせる
 ASS event '{0}'	ASSイベント「{0}」
 ASS event '{}'	ASSイベント「{}」
 ASS style field '{0}'	ASSスタイルフィールド「{0}」
 ASS style field '{}'	ASSスタイルフィールド「{}」
+At least half a second	0.5 秒以上にしてください
 At most 50 photos at once	一度に最大 50 枚です
+At most {0} minutes at once: mark a part of the timeline	一度に最大 {0} 分です。タイムラインの一部をマークしてください
+At most {0} parts at once	一度に最大 {0} 個です
 At most {0} photos at once	一度に最大 {0} 枚です
+Audio Spectrum	オーディオスペクトラム
+Audio spectrum	オーディオスペクトラム
 AV1 10 bit	AV1 10 bit
 Avatar, square	プロフィール画像（正方形）
 AVC-Intra in MXF without its levels: video range, although its stream is flagged full range (as P2 cameras, Avid and Premiere write it)	MXF内のAVC-Intraにレベルの記載がありません：ストリームはフルレンジとされていますが、ビデオレンジとして読み込みます（P2カメラ、Avid、Premiereはこのように書き出します）
@@ -1480,6 +1489,7 @@ Colour 7	カラー7
 Colour 8	カラー8
 Colour A	カラーA
 Colour Amount	カラー量
+Colour at the End	端の色
 Colour B	カラーB
 Colour Bleed	色にじみ
 Colour C	カラーC
@@ -1698,7 +1708,10 @@ Cut begins at	カット開始フレーム
 Cut by voice	声でアングルを切り替え
 Cut ends at	カット終了フレーム
 Cut frames	カットのフレーム数
+Cut into shorts	ショート動画に切り分ける
 Cut out range	範囲を切り出す
+Cut out subject	被写体を切り抜く
+Cut out. What lies below is seen around it	切り抜きました。周りには下の映像が見えます
 Cut to angle	アングルにカット
 Cut to angle 1	アングル1にカット
 Cut to angle 2	アングル2にカット
@@ -2147,19 +2160,27 @@ Expected {0} at character {1}	{1} 文字目には {0} が必要です
 Expected {0} at character {1}, not {2}	{1} 文字目には {2} ではなく {0} が必要です
 Expects {space}	入力は{space}
 Exponential	指数
+Finds passages of a long film that stand by themselves and makes an upright timeline with captions of each. What is said is transcribed first.	長い動画から、それだけで成り立つ部分を見つけ、字幕付きの縦型タイムラインにします。話している内容は先に文字起こしします。
 Finish talking head	トーク動画を仕上げる
 Finished. One undo takes all of it back	仕上がりました。1回の取り消しですべて元に戻ります
 Flight data	フライトデータ
 Freeze and introduce	静止して紹介
 From 0.5 to 30 seconds	0.5～30 秒
 From 1 to 10 seconds	1～10 秒
+From 1 to {0}	1 から {0} まで
+From 1.02 to 1.5	1.02 から 1.5 まで
+From 1.1 to 4 times as close	1.1 から 4 倍まで
 From 2 to {3} pieces	2～{3} 枚に分割できます
 From 64 to 16384 pixels	64～16384 ピクセル
+Gives a photo depth: whoever is in front comes nearer faster than the background.	写真に奥行きを付けます。手前の人が背景より速く近づきます。
 How it will look	仕上がりのプレビュー
 ID photo…	証明写真…
+In a screen recording the picture comes closer to where somebody types, points or opens something, and goes away again.	画面収録で、入力、クリック、メニューを開いた場所に寄り、終わると戻ります。
 Instant film	インスタント写真
 Introduction	紹介
 Introduction made. Change the words	紹介を作成しました。文字を変更してください
+Lays bars over the picture that move with the sound: of the chosen clip, or of the whole film. With a spectrum chosen, it hears the sound again.	音に合わせて動くバーを映像の上に置きます。選んだクリップの音、または全体の音です。スペクトラムを選んでいるときは、音を聞き直します。
+Lengths go from 3 to 600 seconds, and the longest has to be longer than the shortest	長さは 3 から 600 秒で、最長は最短より長くしてください
 Lo-fi	ローファイ
 Lo-fi music	ローファイ音楽
 Long picture	縦長の画像
@@ -2173,18 +2194,25 @@ No face is seen in this photo	この写真には顔が見つかりません
 No face is seen in {0}	{0} に顔が見つかりません
 No recording is seen there	そこには映像がありません
 No sound that comes with Pounce is called {0}	{0}という付属の効果音はありません
+No timeline was made	タイムラインは作られませんでした
 No transition or title that moves lacks a sound	効果音が必要な動きのあるトランジションやタイトルはありません
+Nobody and nothing stands out in these photos	これらの写真には、目立つ人や物が見つかりません
+Nobody and nothing stands out in “{0}”	「{0}」には、目立つ人や物が見つかりません
 Nobody is seen for long enough	人物が写っている時間が短すぎます
 Nothing came closer: the shots of one recording come closer in turn	寄りにできるカットがありません。同じ素材のカットが続くときに1つおきに寄ります
 Nothing stands out of {0}	{0} には切り抜ける被写体がありません
+Nothing to zoom in on: this is for screen recordings in which somebody types or points at something	寄る場所がありません。入力や操作のある画面収録に使います
 One inch, 25 × 35 mm	1 インチ、25 × 35 mm
+Only sound of the timeline can be shown	表示できるのはタイムラインの音だけです
 Passport of China, 33 × 48 mm	中国パスポート、33 × 48 mm
 Piano	ピアノ
 Piano music	ピアノ音楽
 Punch in	1カットおきに寄る
 Put the playhead on a picture of somebody first	先に再生ヘッドを人物の映像に合わせてください
+Puts large words behind whoever is in the picture: they stand in front of the letters.	大きな文字を人物の後ろに置きます。人物が文字の前に立ちます。
 Remove the stabilisation first	先にスタビライズを解除してください
 Round corners	角丸
+Rounded	角丸
 Save collage…	コラージュを保存…
 Save cutout…	切り抜きを保存…
 Save here	ここに保存
@@ -3324,10 +3352,13 @@ Its {0} columns of {1}:{2} pixels did not fit its width: they are {3}	{1}:{2}ピ
 JPEG 2000 (J2C)	JPEG 2000（J2C）
 JPEG 2000 depth	JPEG 2000のビット深度
 Save…	保存…
+Say where each part begins and ends	各部分の始まりと終わりを指定してください
 Select a recording of a drone first	先にドローンの映像を選択してください
+Select photos on the timeline first	先にタイムラインの写真を選んでください
 shape of the border	枠の形
 Sheet to print, 6 × 4 inches	印刷用シート、6 × 4 インチ
 Show before and after	前後の比較を作る
+Shows only whoever or whatever is in the clip, so that the picture below is seen around it. With nothing below, a copy on the track above is cut out.	クリップの中の人や物だけを残し、周りに下の映像を見せます。下に何もないときは、上のトラックに切り抜いた複製を置きます。
 Sounds go on transitions or titles, not on {0}	効果音はトランジションかタイトルに付けます（{0}には付けられません）
 Speed to the beat	ビートに合わせて速度変化
 Split into nine…	9 分割…
@@ -4068,17 +4099,22 @@ SCC	SCC
 Scenarist closed captions	Scenarist クローズドキャプション
 Subtitles of the file	ファイル内の字幕を取り出す
 Tech	エレクトロ
+Text behind subject	被写体の後ろに文字
 The clip shows nothing	クリップに映像がありません
 The film is too short	映像が短すぎます
 The flight data of these clips does not say this	これらのクリップのフライトデータにはこの項目がありません
 The person stays the same size: move the camera towards them or away while you record	人物の大きさが変わっていません。撮影時にカメラを近づけるか遠ざけてください
 The photo is saved, its movie is being rendered. Send both files to the iPhone together	写真を保存し、動画をレンダリングしています。2 つのファイルを一緒に iPhone へ送ってください
+The photos have depth. Both layers can be changed	写真に奥行きが付きました。二つの層はどちらも変更できます
+The picture comes closer where something happens	操作している場所に寄るようにしました
 The picture could not be frozen	画面を静止できませんでした
 The pictures cannot take closed captions	この映像にはクローズドキャプションを入れられません
 The playhead is not in the film	再生ヘッドが映像の中にありません
 The playhead is not on {2}	再生ヘッドが {2} の上にありません
 The recording holds no subtitles	素材に字幕が含まれていません
+The spectrum lies over the picture. Style and colours are in the Inspector.	スペクトラムを映像の上に置きました。スタイルと色はインスペクタで変えられます。
 The subtitle at {0} is too long for STL	{0} の字幕は STL には長すぎます
+The words are behind. Change them	文字を後ろに置きました。内容を変えてください
 There are no subtitles to write	書き出す字幕がありません
 There are too many subtitles for STL	字幕が多すぎて STL に収まりません
 The ACES Metadata File says nothing of a picture	ACESメタデータファイルに映像の記述がありません
@@ -4086,11 +4122,14 @@ The clip shows no recording: an ACES Metadata File is of one	クリップに収�
 The saturation of a correction has to be a number of at least 0	補正の彩度は0以上の数値でなければなりません
 There is no flight data: turn on Video Subtitles in the app of the drone, and keep the .SRT file beside the video	フライトデータがありません。ドローンのアプリで動画字幕をオンにし、.SRT ファイルを動画と同じ場所に置いてください
 There is no music with a clear beat on the timeline	タイムラインに拍のはっきりした音楽がありません
+There is no sound from {0} to {1}	{0} から {1} までは音がありません
 This table is no look of ACES	このテーブルはACESのルックではありません
 Three words are needed: height, speed and distance	高さ・速度・距離の 3 語が必要です
+TITLE	タイトル
 Travel music	旅の音楽
 Two inches, 35 × 49 mm	2 インチ、35 × 49 mm
 Type a name first	先に名前を入力してください
+Type the words first	先に文字を入力してください
 Upbeat	軽快
 Upbeat music	軽快な音楽
 Visa of the USA, 51 × 51 mm	米国ビザ、51 × 51 mm
@@ -4130,6 +4169,8 @@ times: written in 25 frames a second	時間：毎秒 25 フレームで書き出
 White strip	白い帯
 With a border, 2048 px	枠付き、2048 px
 words on the border	枠の文字
+Zoom in on screen	画面をズーム
+Zoom in on screen recording	画面収録をズーム
 {0} comes with Pounce	{0} は Pounce に付属しています
 {0} does not run on this Mac	{0} はこの Mac では動作しません
 The package is damaged	パッケージが破損しています
@@ -4148,6 +4189,7 @@ Pounce's own stands in for it	代わりに Pounce 付属のものを使用
 {0} is not a value of the flight	{0} はフライトの値ではありません
 {0} of a correction has to be three numbers	補正の{0}は3つの数値でなければなりません
 {0} s ({1} frames)	{0}秒（{1}フレーム）
+{1} to {2} is not in the timeline	{1} から {2} はタイムラインにありません
 {film} cover	{film} カバー
 {name} is in the library	{name} をライブラリに追加しました
 Install a network…	ネットワークをインストール…
@@ -10891,6 +10933,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} sampled frames leave the output range, up to {s} %	{n}個のサンプルフレームが出力範囲を超えています（最大{s} %）
 {n} scenes	{n} シーン
 {n} selected	{n}個を選択中
+{n} short films are among the timelines, the best first	{n} 本のショート動画をタイムラインに作りました（良い順）
 {n} shorter than 10 s	{n}個が10 s未満
 {n} shots came closer	{n}カットを寄りにしました
 {n} shots, {s} s	{n} ショット、{s} 秒
@@ -10985,6 +11028,12 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 §short.temp	色温
 §short.tint	色合
 ± Width	±幅
+“{0}” has no passage of {1} to {2} seconds that stands by itself	「{0}」に、それだけで成り立つ {1} から {2} 秒の部分はありません
+“{0}” has no transcript yet: transcribe it first	「{0}」はまだ文字起こしされていません。先に文字起こししてください
+“{0}” is neither a recording nor a photo	「{0}」は撮影素材でも写真でもありません
+“{0}” is not an audio spectrum	「{0}」はオーディオスペクトラムではありません
+“{1}” is not a photo	「{1}」は写真ではありません
+“{1}” is too short to move	「{1}」は短すぎて動かせません
 “{name}” is being played or rendered from and cannot be ejected now	「{name}」は再生またはレンダーに使用中のため、今は取り出せません
 “{name}” shows this timeline: {n} of {all} frames are black there now	「{name}」がこのタイムラインを表示しています：現在そこでは{all}フレーム中{n}フレームが黒です
 “{name}” uses this timeline: it is silent there now	「{name}」がこのタイムラインを使用しています：現在そこでは音が出ません

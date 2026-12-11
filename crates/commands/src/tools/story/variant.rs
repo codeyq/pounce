@@ -7,9 +7,9 @@ use std::mem::take;
 
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
-        D { name: "variant", title: "Variants of a timeline", zh: "多版本", core: false, ro: false, destr: false, idem: false, ops: &["create", "list", "update", "detach", "render"],
-            desc: "Versions of one timeline that follow it: op=create(timeline?, shape: \"9:16\" | \"1:1\" | \"4:5\" | \"16:9\" or size [w,h], secs?, language?, name?, reframe=true) makes a timeline of that shape in which the subject stays in the frame, windows stay on what they cover, titles stay readable, and (secs) the weakest shots are left out until it is short enough while the music goes on and is faded and a narration (role dialogue, what music ducks under, or transcribed) goes on to the end of its last whole sentence, with its subtitles, (language: zh, en ...) tracks of other languages are left out: a track belongs to a language when its name holds it, such as \"Subtitles zh\" ; list() what follows what, how much it is behind, what was changed by hand ; update(timeline: a variant, or a master for all of its variants) brings the master's changes over: clips changed by hand keep what was changed, the rest of them follows; conflicts and what was kept are told ; detach(timeline) ends it, the timeline stays ; render(timeline: master, folder, preset?, settings?) renders every variant (and master=true the master) into a folder. Clips of a variant are ordinary clips.",
-            schema: || obj(json!({"shape": st("width:height."), "size": nums("[width, height]"), "secs": num("Length in seconds."), "language": st("zh, en, ja ..."), "name": st("Name of the variant."), "reframe": boolean("Keep the subject in the frame (default true)."), "folder": st("render: folder."), "preset": st("render: preset id."), "settings": free("render: export settings."), "master": boolean("render: the master as well."), "start": boolean("render: at once (default true)."), "timeline": tl_s()})), run }.into(),
+        D { name: "variant", title: "Variants of a timeline", zh: "多版本", core: false, ro: false, destr: false, idem: false, ops: &["create", "list", "update", "detach", "render", "shorts"],
+            desc: "Versions of one timeline that follow it: op=create(timeline?, shape: \"9:16\" | \"1:1\" | \"4:5\" | \"16:9\" or size [w,h], secs?, language?, name?, reframe=true) makes a timeline of that shape in which the subject stays in the frame, windows stay on what they cover, titles stay readable, and (secs) the weakest shots are left out until it is short enough while the music goes on and is faded and a narration (role dialogue, what music ducks under, or transcribed) goes on to the end of its last whole sentence, with its subtitles, (language: zh, en ...) tracks of other languages are left out: a track belongs to a language when its name holds it, such as \"Subtitles zh\" ; list() what follows what, how much it is behind, what was changed by hand ; update(timeline: a variant, or a master for all of its variants) brings the master's changes over: clips changed by hand keep what was changed, the rest of them follows; conflicts and what was kept are told ; detach(timeline) ends it, the timeline stays ; render(timeline: master, folder, preset?, settings?) renders every variant (and master=true the master) into a folder ; shorts(timeline?, count=5, shortest=15, longest=60, words?, shape=\"9:16\", captions=true) cuts a long film in which somebody speaks into short ones: passages that stand by themselves, each a timeline of its own (dry_run=true lists them) ; better: read transcript(op=get), choose the passages yourself and give parts: [{from, to, name}]. Clips of a variant are ordinary clips.",
+            schema: || obj(json!({"shape": st("width:height."), "size": nums("[width, height]"), "secs": num("Length in seconds."), "language": st("zh, en, ja ..."), "name": st("Name of the variant."), "reframe": boolean("Keep the subject in the frame (default true)."), "folder": st("render: folder."), "preset": st("render: preset id."), "settings": free("render: export settings."), "master": boolean("render: the master as well."), "start": boolean("render: at once (default true)."), "count": int("shorts: how many at most (default 5)."), "shortest": num("shorts: seconds at least (default 15)."), "longest": num("shorts: seconds at most (default 60)."), "words": strs("shorts: words of what they should be about."), "parts": objs("shorts: [{from, to, name?}]: these passages of the timeline, instead of those that are found."), "captions": boolean("shorts: captions of what is said, where there are none (default true)."), "timeline": tl_s()})), run }.into(),
     ]
 }
 fn key(c: Id) -> String {
@@ -30,12 +30,16 @@ fn language(name: &str) -> Option<&'static str> {
     let words: Vec<&str> = n.split(|c: char| !c.is_alphanumeric()).collect();
     LANGUAGES.iter().find(|(_, l)| l.iter().any(|w| if w.is_ascii() { words.contains(w) } else { n.contains(w) })).map(|l| l.0)
 }
-fn size_of(a: &Args, m: &Sequence) -> Result<[u32; 2]> {
+pub(super) fn size_of(a: &Args, m: &Sequence) -> Result<[u32; 2]> {
     if let Some(v) = a.get("size") {
         let (w, h) = super::super::project::size_of(v)?;
         return Ok([w, h]);
     }
-    let Some(s) = a.str("shape") else { return Ok([m.width, m.height]) };
+    a.str("shape").map_or(Ok([m.width, m.height]), |s| shaped(m, s))
+}
+/// The size that a timeline has in a shape, "9:16".
+pub(super) fn shaped(m: &Sequence, shape: &str) -> Result<[u32; 2]> {
+    let s = shape;
     let k = super::super::vision::look::aspect(s)?;
     // 1080 pixels on the short side, 2160 when the master has them
     let short = if m.width.min(m.height) >= 2160 { 2160.0 } else { 1080.0f64.min(m.width.min(m.height) as f64) };
@@ -664,7 +668,7 @@ fn keep_ids(p: &mut Project, c: &mut Clip, old: &Clip) {
 }
 // ------------------------------------------------------------------ the command
 /// The picture of a clip has another shape than the frame, and nobody moves it there: what it is about is kept in the frame.
-fn framed(p: &Project, c: &Clip, size: [u32; 2]) -> bool {
+pub(super) fn framed(p: &Project, c: &Clip, size: [u32; 2]) -> bool {
     let k = size[0] as f64 / size[1].max(1) as f64;
     c.kind == ClipKind::Media && c.stabilization.is_none() && !c.video.animated("position") && !c.video.animated("zoom") && p.media.get(&c.media).is_some_and(|m| !m.offline && !m.info.is_still() && m.info.video.first().is_some_and(|v| (v.width.max(1) as f64 / v.height.max(1) as f64 / k).ln().abs() > 0.02))
 }
@@ -716,6 +720,9 @@ fn tell(t: &Told, n: usize) -> Value {
 }
 fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let p = app.project();
+    if a.op() == "shorts" {
+        return super::shorts::run(app, c, a);
+    }
     Ok(match a.op() {
         "create" => {
             let m = app.seq(a)?;

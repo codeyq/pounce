@@ -181,6 +181,7 @@ mod punch;
 mod sounds;
 pub(crate) mod render;
 mod patch_movie;
+mod spectrum;
 mod speech;
 pub mod spelling;
 mod subtitles;

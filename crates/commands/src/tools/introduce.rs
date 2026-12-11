@@ -10,10 +10,10 @@ const LONG: f64 = 2.5;
 const CLOSER: f32 = 1.07;
 
 /// Where somebody is in the picture, 0..1 of it: left, top, right, bottom.
-type Place = [f64; 4];
+pub(super) type Place = [f64; 4];
 
 /// The recording that is seen at a time.
-fn seen(seq: &Sequence, at: Time) -> Option<ClipRef> {
+pub(super) fn seen(seq: &Sequence, at: Time) -> Option<ClipRef> {
     let solo = seq.video.iter().any(|t| t.solo);
     seq.video.iter().rev().filter(|t| !t.muted && (!solo || t.solo)).flat_map(|t| &t.clips).find(|c| c.enabled && c.contains(at) && c.kind == ClipKind::Media).cloned()
 }
@@ -97,9 +97,8 @@ fn part(app: &App, seq: Id, clip: Id, at: Time, dur: Time) -> Result<Id> {
     })
     .map(|r| r.0)
 }
-/// What is not somebody has no colour and less light; where they are. None: nobody and nothing was found, and the whole picture has it.
-fn background(call: &dyn Fn(&str, Value) -> Result<Value>, clip: Id, at: &str) -> Result<Option<Place>> {
-    let node = call("grade_node", json!({"op": "add", "clip": cid(clip), "label": "Background"}))?["address"].clone();
+/// Who or what is seen in a clip: a node of its grade works there alone. The answer of the search, where it is (shares of the picture), and what it is: people or things.
+pub(super) fn subject(call: &dyn Fn(&str, Value) -> Result<Value>, clip: Id, at: &str, node: &Value) -> Result<Option<(Value, Place, &'static str)>> {
     let find = |v: Value| -> Result<Option<Value>> {
         match call("mask", with(json!({"op": "object", "clip": cid(clip), "at": at}), v)) {
             Ok(o) => Ok(Some(o)),
@@ -113,19 +112,22 @@ fn background(call: &dyn Fn(&str, Value) -> Result<Value>, clip: Id, at: &str) -
         let [Some(x), Some(y), Some(w), Some(h)] = v else { return None };
         (w > 0.02 && h > 0.02).then_some([x, y, x + w, y + h])
     };
-    let mut found = None;
     if let Some(o) = find(json!({"subject": "people", "target": node}))? {
-        found = o["masks"][0].as_object().and_then(|_| of(&o["masks"][0])).map(|b| (o, b))
-    } else if let Some(o) = find(json!({"subject": "objects"}))? {
-        // the largest thing
-        let largest = o["masks"].as_array().into_iter().flatten().max_by(|x, y| x["area"].as_f64().unwrap_or(0.0).total_cmp(&y["area"].as_f64().unwrap_or(0.0))).and_then(of);
-        if let Some(b) = largest {
-            found = find(json!({"subject": "objects", "target": node, "point": [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]}))?.map(|o| (o, b))
-        }
+        return Ok(o["masks"][0].as_object().and_then(|_| of(&o["masks"][0])).map(|b| (o, b, "people")));
     }
+    let Some(o) = find(json!({"subject": "objects"}))? else { return Ok(None) };
+    // the largest thing
+    let largest = o["masks"].as_array().into_iter().flatten().max_by(|x, y| x["area"].as_f64().unwrap_or(0.0).total_cmp(&y["area"].as_f64().unwrap_or(0.0))).and_then(of);
+    let Some(b) = largest else { return Ok(None) };
+    Ok(find(json!({"subject": "objects", "target": node, "point": [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]}))?.map(|o| (o, b, "objects")))
+}
+/// What is not somebody has no colour and less light; where they are. None: nobody and nothing was found, and the whole picture has it.
+fn background(call: &dyn Fn(&str, Value) -> Result<Value>, clip: Id, at: &str) -> Result<Option<Place>> {
+    let node = call("grade_node", json!({"op": "add", "clip": cid(clip), "label": "Background"}))?["address"].clone();
+    let found = subject(call, clip, at, &node)?;
     let values = if found.is_some() { json!({"saturation": -100, "exposure": -1.3}) } else { json!({"saturation": -70, "exposure": -0.8}) };
     call("param_set", json!({"target": node, "values": values}))?;
-    let Some((o, b)) = found else { return Ok(None) };
+    let Some((o, b, _)) = found else { return Ok(None) };
     for w in o["windows"].as_array().into_iter().flatten() {
         call("grade_node", json!({"op": "window_set", "window": w, "invert": true}))?;
     }

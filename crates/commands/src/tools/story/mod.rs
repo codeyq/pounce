@@ -28,6 +28,7 @@ mod search;
 pub(crate) mod summary;
 pub mod reviews;
 pub(crate) mod seen;
+mod shorts;
 mod variant;
 
 pub use seen::{Run, runs};
