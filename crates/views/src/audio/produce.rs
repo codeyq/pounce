@@ -15,6 +15,7 @@ pub const STRINGS: &[Entry] = &[
     ("produce.bounce", "Bounce in place", "原位并轨"),
     ("produce.beats", "Mark beats", "标记节拍"),
     ("produce.bars", "Mark bars", "标记小节"),
+    ("produce.key", "Find the key", "识别调性"),
     ("produce.by_speaker", "Part by speaker", "按说话人分轨"),
     ("produce.by_shot", "Part by shots", "按镜头分到两轨"),
     ("produce.fit", "Fit music to the in and out marks", "音乐适配到入出点长度"),
@@ -83,7 +84,7 @@ pub fn button(ui: &mut Ui, s: &mut Session, r: Rect, clips: &[ClipRef], addrs: &
         }
         m = m.sub(format!("{}##warp", tr("produce.warp").text), warps()).sep();
         m = m.item("by_speaker", tr("produce.by_speaker").text).item("by_shot", tr("produce.by_shot").text).sep();
-        m = m.item("beats", tr("produce.beats").text).item("bars", tr("produce.bars").text);
+        m = m.item("beats", tr("produce.beats").text).item("bars", tr("produce.bars").text).item("key", tr("produce.key").text);
         for (id, key) in FITS {
             m = m.item(id, tr(key).text);
             if !one {
@@ -135,6 +136,7 @@ pub fn button(ui: &mut Ui, s: &mut Session, r: Rect, clips: &[ClipRef], addrs: &
         }
         "beats" => go(s, ui, "produce.beats", "marker", "audio_process", json!({"op": "beats", "clips": addrs, "every": "beat"})),
         "bars" => go(s, ui, "produce.bars", "marker", "audio_process", json!({"op": "beats", "clips": addrs, "every": "bar"})),
+        "key" => go(s, ui, "produce.key", "music", "audio_process", json!({"op": "key", "clips": addrs})),
         f if let Some(way) = FITS.iter().position(|x| x.0 == f) => {
             if let Some((a, b)) = marks {
                 go(s, ui, FITS[way].1, "music", "audio_process", json!({"op": "fit_music", "clips": addrs, "dur": (b - a).secs(), "way": way}));

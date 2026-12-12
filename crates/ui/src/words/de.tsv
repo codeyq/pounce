@@ -101,6 +101,7 @@
 <{0}> of an event	<{0}> eines Ereignisses
 <{}> of an event	<{}> eines Ereignisses
 @comp/… is of the nodes of a composition	@comp/… gilt für die Nodes einer Komposition
+A	A
 A .cc file holds one correction: choose one clip, or .ccc or .cdl	Eine .cc-Datei enthält eine Korrektur: Wählen Sie einen Clip oder .ccc oder .cdl
 A .dcp is a package for cinemas: choose Package DCP	.dcp ist ein Paket für Kinos: Wählen Sie unter „Paket“ DCP
 A .imf is an IMF master: choose Package IMF	.imf ist ein IMF-Master: Wählen Sie unter „Paket“ IMF
@@ -853,11 +854,14 @@ Autosave after	Automatisch sichern nach
 Average	Durchschnitt
 Avid Log Exchange	Avid Log Exchange
 Axis	Achse
+A♭	As
+B	H
 B-frames	B-Frames
 B-roll	Schnittbilder
 B-roll role	Rolle B-Roll
 B-spline	B-Spline
 Background Opacity	Deckkraft des Hintergrunds
+Bass Below	Bass unter
 Black and white negative	Schwarzweißnegativ
 Black strip	Schwarzer Streifen
 Blurred photo	Unscharfes Foto
@@ -1138,15 +1142,19 @@ Bypassed	Auf Bypass
 Byte for byte the file that {vendor} published: {name}	Byte für Byte die Datei, die {vendor} veröffentlicht hat: {name}
 Bytes	Bytes
 Bézier	Bézier
+B♭	B
 C	C
 CAF of {0} bits is not supported	CAF mit {0} Bit wird nicht unterstützt
 Camera and settings	Kamera und Einstellungen
+Cartoon	Cartoon
 CDL Power	CDL-Power
 Chapter bar	Kapitelleiste
+Child	Kind
 Choose a photo first	Zuerst ein Foto auswählen
 Choose a photo of somebody first	Zuerst ein Foto einer Person auswählen
 Choose three or more photos of the same place	Wählen Sie drei oder mehr Fotos desselben Ortes
 Choose two photos or more	Wähle zwei oder mehr Fotos
+Chromatic	Chromatisch
 CIE	CIE
 Cinematic music	Filmische Musik
 CJK–Latin Spacing	CJK–Latein-Abstand
@@ -1574,7 +1582,10 @@ Compiled apart…	Wird separat kompiliert …
 Compiling its kernels took longer than {0} s and was ended	Das Kompilieren seiner Kernel dauerte länger als {0} s und wurde beendet
 Compiling its kernels took more than {0} MB of memory and was ended	Das Kompilieren seiner Kernel brauchte mehr als {0} MB Speicher und wurde beendet
 Compiling…	Wird kompiliert …
+Compose	Automatisch komponieren
+Compose is on or off	Automatisch komponieren ist ein oder aus
 Compose page	Compositing-Seite
+Compose places a crop of a shape: choose the shape too	Automatisch komponieren setzt einen Zuschnitt eines Formats: wähle auch das Format
 Composite	Kompositmodus
 Composition	Comp
 Compositions	Kompositionen
@@ -1743,6 +1754,8 @@ Cyan slice	Cyan-Segment
 Cyan softness	Cyan-Weichheit
 Cycle wipe style	Wischstil wechseln
 Cylinder	Zylinder
+C♯	Cis
+D	D
 D-Log M is an approximation: DJI publishes no formula	D-Log M ist eine Näherung: DJI veröffentlicht keine Formel
 DCP (a folder for cinemas)	DCP (Ordner für Kinos)
 DCP 2K flat	DCP 2K Flat
@@ -1750,6 +1763,7 @@ DCP 2K scope	DCP 2K Scope
 DCP 4K flat	DCP 4K Flat
 DCP picture	DCP-Bild
 DCP standard	DCP-Standard
+Deep voice	Tiefe Stimme
 Densest	Dichteste Stelle
 DJI .SRT color_md=d_cinelike (a flat Rec.709 look, not a log curve)	DJI .SRT color_md=d_cinelike (ein flacher Rec.709-Look, keine Log-Kurve)
 DJI .SRT color_md={0}	DJI .SRT color_md={0}
@@ -2043,6 +2057,7 @@ Dynamic metadata file	Datei dynamischer Metadaten
 Dynamic metadata is read of H.265; this file is {0}	Dynamische Metadaten werden aus H.265 gelesen; diese Datei ist {0}
 Dynamic trim	Dynamisches Trimmen
 Dynamics	Dynamik
+E	E
 EBU +18 scale	Skala EBU +18
 EBU +9 scale	Skala EBU +9
 EBU Bars	EBU-Farbbalken
@@ -2175,17 +2190,21 @@ Expected {0} at character {1}	Erwartet {0} bei Zeichen {1}
 Expected {0} at character {1}, not {2}	Erwartet {0} bei Zeichen {1}, nicht {2}
 Expects {space}	Erwartet {space}
 Exponential	Exponentiell
+E♭	Es
 Fastest is between 100 and {1} %	Am schnellsten liegt zwischen 100 und {1} %
+Fifth above	Quinte darüber
 Film Base	Filmträger
 Film from text	Film aus Text
 Film from text…	Film aus Text …
 Film Negative	Filmnegativ
 Film negative	Filmnegativ
 Films are cut quickly on this page	Auf dieser Seite wird schnell geschnitten
+Find the key	Tonart finden
 Finds passages of a long film that stand by themselves and makes an upright timeline with captions of each. What is said is transcribed first.	Findet Abschnitte eines langen Films, die für sich stehen, und macht aus jedem eine hochkante Timeline mit Untertiteln. Gesprochenes wird vorher transkribiert.
 Finish talking head	Sprechvideo fertigstellen
 Finished. One undo takes all of it back	Fertig. Ein Widerrufen nimmt alles zurück
 Flight data	Flugdaten
+Forget places	Orte vergessen
 Freeze and introduce	Standbild mit Vorstellung
 From 0.5 to 30 seconds	Von 0,5 bis 30 Sekunden
 From 1 to 10 seconds	Von 1 bis 10 Sekunden
@@ -2194,14 +2213,20 @@ From 1.02 to 1.5	Von 1,02 bis 1,5
 From 1.1 to 4 times as close	Von 1,1- bis 4-mal so nah
 From 2 to {3} pieces	Von 2 bis {3} Teilen
 From 64 to 16384 pixels	Von 64 bis 16384 Pixel
+F♯	Fis
+G	G
 Gives a photo depth: whoever is in front comes nearer faster than the background.	Gibt einem Foto Tiefe: Wer vorne ist, kommt schneller näher als der Hintergrund.
+Harmony	Harmonie
+Harmony Level	Pegel der Harmonie
 How it will look	So wird es aussehen
 ID photo…	Passfoto …
 Import recordings or photos first	Zuerst Aufnahmen oder Fotos importieren
 In a screen recording the picture comes closer to where somebody types, points or opens something, and goes away again.	In einer Bildschirmaufnahme kommt das Bild dorthin näher, wo jemand tippt, zeigt oder etwas öffnet, und geht wieder weg.
 Instant film	Sofortbild
+Interval	Intervall
 Introduction	Vorstellung
 Introduction made. Change the words	Vorstellung erstellt. Text anpassen
+Keep alone	Nur behalten
 Lays a bar along the lower edge of the picture that says how far the film is, with the names of its chapters.	Legt eine Leiste an den unteren Bildrand, die zeigt, wie weit der Film ist, mit den Namen der Kapitel.
 Lays bars over the picture that move with the sound: of the chosen clip, or of the whole film. With a spectrum chosen, it hears the sound again.	Legt Balken über das Bild, die sich mit dem Ton bewegen: dem des gewählten Clips oder des ganzen Films. Ist ein Spektrum gewählt, hört es den Ton neu.
 Lengths go from 3 to 600 seconds, and the longest has to be longer than the shortest	Längen gehen von 3 bis 600 Sekunden, und die längste muss länger als die kürzeste sein
@@ -2211,6 +2236,7 @@ Long picture	Langes Bild
 Lowering is between 0 and 40 dB	Absenkung liegt zwischen 0 und 40 dB
 Made a sticker. Edge and shadow are in the Inspector	Sticker erstellt. Rand und Schatten sind im Inspektor
 Made automatically	Automatisch erstellt
+Major	Dur
 Make a film	Film erstellen
 Make cover	Titelbild erstellen
 Make cover of this frame	Titelbild aus diesem Frame erstellen
@@ -2224,11 +2250,16 @@ Mark good covers	Gute Titelbilder markieren
 Merge to long exposure	Zu Langzeitbelichtung zusammenfügen
 Merge to remove people	Zusammenfügen und Personen entfernen
 Merge to star trails	Zu Sternspuren zusammenfügen
+Minor	Moll
+Monster	Monster
 More of the shoulders has to be seen	Die Schultern müssen weiter zu sehen sein
+Musical Scale	Tonleiter
 Negative to positive	Negativ zu Positiv
 No face is seen in this photo	Auf diesem Foto ist kein Gesicht zu sehen
 No face is seen in {0}	In {0} ist kein Gesicht zu sehen
 No faces and no number plates were found	Keine Gesichter oder Kennzeichen gefunden
+No key stands out: it is too short, has no notes or is in no key	Keine Tonart erkennbar: zu kurz, ohne Noten oder in keiner Tonart
+No key was found	Keine Tonart gefunden
 No recording is seen there	Dort ist keine Aufnahme zu sehen
 No sound that comes with Pounce is called {0}	Kein mitgelieferter Klang heißt {0}
 No timeline was made	Es wurde keine Timeline erstellt
@@ -2239,17 +2270,28 @@ Nobody is seen for long enough	Niemand ist lange genug zu sehen
 Nothing came closer: the shots of one recording come closer in turn	Nichts rückte näher: Einstellungen derselben Aufnahme rücken im Wechsel näher
 Nothing stands out of {0}	In {0} hebt sich nichts ab
 Nothing to zoom in on: this is for screen recordings in which somebody types or points at something	Nichts zum Heranzoomen: gedacht für Bildschirmaufnahmen, in denen jemand tippt oder auf etwas zeigt
+Octave above	Oktave darüber
+Octave below	Oktave darunter
+On a beat it comes closer or shakes	Auf einem Schlag kommt es näher oder wackelt
+On the beats of the music the chosen pictures come closer for a moment, and then go back.	Auf den Schlägen der Musik kommen die gewählten Bilder kurz näher und gehen dann zurück.
+On the beats of the music the chosen pictures shake for a moment.	Auf den Schlägen der Musik wackeln die gewählten Bilder kurz.
 One inch, 25 × 35 mm	Ein Zoll, 25 × 35 mm
 Only sound of the timeline can be shown	Nur Ton der Timeline kann gezeigt werden
 Passport of China, 33 × 48 mm	Reisepass Chinas, 33 × 48 mm
 Piano	Klavier
 Piano music	Klaviermusik
+Pitch Correction	Tonhöhenkorrektur
+Places the crop where it lies best on what is in the photo: no face cut in two, the main one on a line of thirds	Setzt den Zuschnitt dorthin, wo er am besten zum Bildinhalt passt: kein Gesicht wird geteilt, das Hauptmotiv liegt auf einer Drittellinie
 Plays the clip, runs it back at the same speed, and plays it again.	Spielt den Clip ab, lässt ihn gleich schnell zurücklaufen und spielt ihn wieder ab.
+Pulse to the beat	Im Takt pulsieren
 Punch in	Näher heran im Wechsel
+Put here	Hier ablegen
 Put the playhead on a picture of somebody first	Zuerst den Abspielkopf auf ein Bild einer Person setzen
 Puts large words behind whoever is in the picture: they stand in front of the letters.	Setzt große Wörter hinter die Person im Bild: Sie steht vor den Buchstaben.
 Quick page	Schnellschnitt-Seite
 Remove the stabilisation first	Zuerst die Stabilisierung entfernen
+Retune Speed	Korrekturgeschwindigkeit
+Robot	Roboter
 Round corners	Runde Ecken
 Round picture	Rundes Bild
 Rounded	Abgerundet
@@ -3396,6 +3438,8 @@ Say where each part begins and ends	Für jeden Teil Anfang und Ende angeben
 Scene Range	Umfang der Szene
 Select a recording of a drone first	Zuerst eine Drohnenaufnahme auswählen
 Select photos on the timeline first	Zuerst Fotos in der Timeline auswählen
+Set places	Orte festlegen
+Shake to the beat	Im Takt wackeln
 shape of the border	Form des Rahmens
 Sheet to print, 6 × 4 inches	Druckbogen, 6 × 4 Zoll
 Show before and after	Vorher und nachher zeigen
@@ -4142,6 +4186,7 @@ Subtitles of the file	Untertitel der Datei
 Tech	Elektronisch
 Text behind subject	Text hinter dem Motiv
 The clip shows nothing	Der Clip zeigt nichts
+The clock is -14 to 14 hours ahead of UTC	Die Uhr geht -14 bis 14 Stunden gegenüber UTC vor
 The film has no chapters yet: name markers, then add the bar again	Der Film hat noch keine Kapitel: Marker benennen und die Leiste erneut hinzufügen
 The film is too short	Der Film ist zu kurz
 The flight data of these clips does not say this	Die Flugdaten dieser Clips enthalten das nicht
@@ -4156,6 +4201,7 @@ The playhead is not on {2}	Der Abspielkopf steht nicht auf {2}
 The recording holds no subtitles	Die Aufnahme enthält keine Untertitel
 The spectrum lies over the picture. Style and colours are in the Inspector.	Das Spektrum liegt über dem Bild. Stil und Farben sind im Inspektor.
 The speed goes from {1} to {2} %	Die Geschwindigkeit geht von {1} bis {2} %
+The strength lies between 0 and 1	Die Stärke liegt zwischen 0 und 1
 The subtitle at {0} is too long for STL	Der Untertitel bei {0} ist zu lang für STL
 The text has {0} letters; at most {1} make a film	Der Text hat {0} Zeichen; höchstens {1} ergeben einen Film
 The voice {0} cannot be used for this	Die Stimme {0} ist hierfür nicht geeignet
@@ -4172,21 +4218,31 @@ There is no flight data: turn on Video Subtitles in the app of the drone, and ke
 There is no music with a clear beat on the timeline	Auf der Timeline ist keine Musik mit klarem Takt
 There is no sound from {0} to {1}	Von {0} bis {1} gibt es keinen Ton
 Thinnest	Dünnste Stelle
+Third above	Terz darüber
+Third and fifth above	Terz und Quinte darüber
+Third below	Terz darunter
+This is no GPX track	Das ist keine GPX-Spur
 This table is no look of ACES	Diese Tabelle ist kein ACES-Look
 Three words are needed: height, speed and distance	Drei Wörter werden gebraucht: Höhe, Geschwindigkeit, Strecke
 TITLE	TITEL
 Track {0} has no subtitles to say	Spur {0} hat keine Untertitel zum Sprechen
 Travel music	Reisemusik
+Tuning	Stimmung
 Two inches, 35 × 49 mm	Zwei Zoll, 35 × 49 mm
 Type a name first	Zuerst einen Namen eingeben
 Type the words first	Zuerst den Text eingeben
+Up to a day apart: 0 to 1440 minutes	Höchstens einen Tag auseinander: 0 bis 1440 Minuten
 Upbeat	Fröhlich
 Upbeat music	Fröhliche Musik
 Visa of the USA, 51 × 51 mm	US-Visum, 51 × 51 mm
 Visa, 35 × 45 mm	Visum, 35 × 45 mm
+Vocal Remover	Gesangsentferner
+Vocals	Gesang
+Voice Changer	Stimmverzerrer
 Web gallery	Web-Galerie
 Web gallery…	Web-Galerie…
 What they do	Was sie tun
+Where it was taken	Aufnahmeort
 Where the sky is	Wo der Himmel ist
 Noise of photos	Rauschen von Fotos
 Noise of film	Rauschen von Filmen
@@ -4223,6 +4279,7 @@ With a border, 2048 px	Mit Rahmen, 2048 px
 words on the border	Text auf dem Rahmen
 Zoom in on screen	Bildschirm heranzoomen
 Zoom in on screen recording	Bildschirmaufnahme heranzoomen
+Zoom to the beat	Im Takt zoomen
 {0} chapters are too many: at most {1} have room	{0} Kapitel sind zu viele: höchstens {1} haben Platz
 {0} comes with Pounce	{0} gehört zu Pounce
 {0} does not run on this Mac	{0} läuft auf diesem Mac nicht
@@ -10873,6 +10930,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} % certain	{n} % sicher
 {n} / {of} fps	{n} / {of} fps
 {n} clips go with the music	{n} Clips folgen der Musik
+{n} clips move on the beats of the music	{n} Clips bewegen sich auf den Schlägen der Musik
 {n} faces and plates are covered. Look at the photos before you share them	{n} Gesichter und Kennzeichen sind abgedeckt. Vor dem Teilen die Fotos ansehen
 {n} good covers are marked	{n} gute Titelbilder markiert
 {n} LUTs relinked	{n} LUTs neu verknüpft
@@ -11393,6 +11451,8 @@ It is there already	已在该处	Es ist bereits dort
 It is too large	它太大	Es ist zu groß
 Jitter	抖动	Zittern
 Key	按键	Taste
+Key	调	Tonart
+Key	调性	Tonart
 Kind	种类	Art
 Last	最后	Zuletzt
 Last	末帧	Letzter Frame
@@ -13896,3 +13956,15 @@ No plants were found in it	Darin wurden keine Pflanzen gefunden
 No buildings were found in it	Darin wurden keine Gebäude gefunden
 No mountains were found in it	Darin wurden keine Berge gefunden
 No ground was found in it	Darin wurde kein Boden gefunden
+Map	地图	Karte
+Put the chosen photos here	Ausgewählte Fotos hierher setzen
+Forget where the chosen photos are	Ort der ausgewählten Fotos vergessen
+Places from a track…	Orte aus einem Track…
+Show all of them	Alle zeigen
+{n} of {of} photos have a place	{n} von {of} Fotos haben einen Ort
+None of these photos has a place. Choose photos and put them on the map with its menu, or give a track of where you were	Keines dieser Fotos hat einen Ort. Wählen Sie Fotos und setzen Sie sie mit dem Menü der Karte darauf, oder geben Sie einen Track an, wo Sie waren
+No map: {why}	Keine Karte: {why}
+Map: Apple	Karte: Apple
+On the map	Auf die Karte
+Choose photos first	Wählen Sie zuerst Fotos
+Only for photos: the map of an album	Nur für Fotos: die Karte eines Albums

@@ -285,6 +285,7 @@
 | `⇧C` | 切换划像样式 | `viewer.wipe` |
 | `⌥C` | 多画面 | `viewer.tiles` |
 | `⌥⇧C` | 灯箱 | `viewer.lightbox` |
+| `⌥⇧M` | 地图 | `viewer.map` |
 | `P` | 旁路全部 | `viewer.bypass` |
 | `H` | 显示键 | `viewer.key` |
 | `⌥1` | 安全框 | `viewer.safe` |

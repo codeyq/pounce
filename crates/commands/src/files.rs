@@ -144,6 +144,7 @@ pub const PATHS: &[PathArg] = &[
     p("capture", &["batch"], "path", Read),
     p("photo", &["ingest"], "to", Into),
     p("photo", &["take_over"], "path", Read),
+    p("photo", &["locate"], "track", Read),
     p("photo", &["take_over", "follow"], "folder", Read),
     p("photo", &["ingest"], "also", Into),
     p("photo", &["proof", "print"], "profile", Refer),

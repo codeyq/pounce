@@ -311,7 +311,7 @@ pub const GUESTS: &[(&str, &str)] = &[
     ("conform", "report lock conflicts compare"),
     ("vfx", "name list"),
     ("interchange", "formats"),
-    ("photo", "album list get group auto tone point edit mask repair tag paste reset duplicate merge denoise enlarge sharpest join leave proof history go_back export_look"),
+    ("photo", "album list get group auto tone point edit mask repair tag paste reset duplicate merge denoise enlarge sharpest join leave proof history go_back export_look locate"),
     // pictures
     ("param_get", ""),
     ("param_set", ""),

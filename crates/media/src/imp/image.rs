@@ -988,6 +988,8 @@ impl Source {
             }
             if let Some(e) = sub(&self.props, kCGImagePropertyExifDictionary) {
                 put("date", get_str(&e, kCGImagePropertyExifDateTimeOriginal));
+                // (the time zone of its clock, "+08:00", of cameras since 2016)
+                put("date.zone", get_str(&e, kCGImagePropertyExifOffsetTimeOriginal));
                 put("lens", get_str(&e, kCGImagePropertyExifLensModel));
                 put("camera.serial", get_str(&e, kCGImagePropertyExifBodySerialNumber));
                 put("iso", e.get(kCGImagePropertyExifISOSpeedRatings).and_then(|v| numbers(&v).first().map(|n| format!("{n}"))));
@@ -1357,8 +1359,16 @@ fn said_of(said: &Said) -> Vec<(&'static CFString, Vec<(CFRetained<CFString>, CF
     // what is about the pixels of the file it is from, or that only its maker reads, stays there
     out.push((exif, own(exif, &|k| !k.starts_with("Pixel") && k != "MakerNote" && k != "ColorSpace" && !k.starts_with("ComponentsConfiguration"))));
     let mut t = own(tiff, &|k| matches!(k, "Make" | "Model" | "DateTime" | "Artist" | "Copyright"));
-    if said.place {
-        out.push((gps, own(gps, &|_| true)))
+    match said.at.filter(|_| said.place) {
+        // SAFETY: constant keys.
+        Some([a, o]) => out.push((gps, unsafe {
+            [(kCGImagePropertyGPSLatitude, CFRetained::from(&*cfnumf(a.abs()))), (kCGImagePropertyGPSLatitudeRef, text(if a < 0.0 { "S" } else { "N" })), (kCGImagePropertyGPSLongitude, CFRetained::from(&*cfnumf(o.abs()))), (kCGImagePropertyGPSLongitudeRef, text(if o < 0.0 { "W" } else { "E" }))]
+                .into_iter()
+                .map(|(k, v)| (CFRetained::from(k), v))
+                .collect()
+        })),
+        None if said.place => out.push((gps, own(gps, &|_| true))),
+        None => {}
     }
     let mut i: Vec<(CFRetained<CFString>, CFRetained<CFType>)> = vec![];
     let set = |v: &mut Vec<(CFRetained<CFString>, CFRetained<CFType>)>, k: &CFString, x: CFRetained<CFType>| {
@@ -1636,7 +1646,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pounce-tiff-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let raw = std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../media/photos")).into_iter().flatten().flatten().map(|e| e.path()).find(|p| file_ext(&p.to_string_lossy()) == "nef");
-        let said = Said { from: raw.clone(), place: false, title: "A title".into(), caption: "What it shows".into(), artist: "Somebody".into(), copyright: "CC0".into(), keywords: vec!["one".into(), "two".into()], rating: Some(4) };
+        let said = Said { from: raw.clone(), place: false, at: None, title: "A title".into(), caption: "What it shows".into(), artist: "Somebody".into(), copyright: "CC0".into(), keywords: vec!["one".into(), "two".into()], rating: Some(4) };
         let (w, h) = (1203u32, 611u32);
         let mut x = 7u64;
         // smooth, with noise in the lowest bits as photographs have; a part half transparent
@@ -1672,6 +1682,21 @@ mod tests {
             assert!((pa.w, pa.h) == (w, h) && pa.px == pb.px, "{what}: other pixels");
             let off = pa.px.iter().zip(&img.px).map(|(p, q)| (0..4).map(|c| (p[c] - q[c]).abs()).fold(0.0, f32::max)).fold(0.0, f32::max);
             assert!(off < if bits == 8 { 1.0 / 255.0 } else { 0.51 / 65535.0 }, "{what}: {off}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// A place that was told goes into the file in place of the one of the file it is from, south and west as they are written; without `place` none does.
+    #[test]
+    fn a_place_that_was_told_is_written() {
+        let img = Image { w: 64, h: 48, px: vec![[0.4, 0.5, 0.6, 1.0]; 64 * 48], color_space: "srgb".into() };
+        let dir = std::env::temp_dir().join(format!("pounce-place-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (place, want) in [(true, Some("-33.8568-70.2153/")), (false, None)] {
+            let said = Said { place, at: Some([-33.856784, -70.215297]), ..Default::default() };
+            let f = dir.join(format!("{place}.jpg"));
+            std::fs::write(&f, encode_said(img.clone(), ImageFormat::Jpeg, 0.9, Some(&said), None).unwrap()).unwrap();
+            let got = says(&f).unwrap().get("gps").cloned();
+            assert_eq!(got.as_deref(), want);
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

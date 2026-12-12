@@ -267,7 +267,7 @@ INSERT INTO AgLibraryFolderStackImage VALUES(1,50,24,2),(2,50,22,1);
 INSERT INTO Adobe_imageDevelopSettings VALUES(1,21,'s = {{ Exposure2012 = 1, ProcessVersion = "11.0" }}'),(2,26,'s = {{ ConvertToGrayscale = true, ProcessVersion = "11.0" }}'),(3,22,'s = {{ ProcessVersion = "11.0" }}');
 "#, root.display()));
     // a packet as it is stored: its length, and a zlib stream (here one that only stores)
-    let x = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Contrast2012="+40" crs:ProcessVersion="11.0"><dc:description><rdf:Alt><rdf:li xml:lang="x-default">Morning</rdf:li></rdf:Alt></dc:description></rdf:Description></rdf:RDF></x:xmpmeta>"#.as_bytes();
+    let x = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/" crs:Contrast2012="+40" crs:ProcessVersion="11.0" exif:GPSLatitude="31,14.5N" exif:GPSLongitude="121,28.9E"><dc:description><rdf:Alt><rdf:li xml:lang="x-default">Morning</rdf:li></rdf:Alt></dc:description></rdf:Description></rdf:RDF></x:xmpmeta>"#.as_bytes();
     let n = x.len() as u16;
     let z = [&(n as u32).to_be_bytes()[..], &[0x78, 0x01, 1], &n.to_le_bytes(), &(!n).to_le_bytes(), x, &[0; 4]].concat();
     let hex: String = z.iter().map(|b| format!("{b:02x}")).collect();
@@ -300,6 +300,8 @@ fn a_catalogue_comes_in() {
     let (a, b) = (of(&dunes.video[0].clips[0]), of(&dunes.video[0].clips[2]));
     assert_eq!((a.rating, a.label, &a.keywords, a.notes.as_str(), &a.flags), (4, pn_model::LabelColor::Orange, &vec!["travel".to_string(), "沙丘".into()], "Morning", &vec![pn_model::LabelColor::Green]));
     assert_eq!((b.rating, a.id != b.id, of(&dunes.video[0].clips[1]).rating), (3, true, 2), "a virtual copy is a photo of its own; a rejected one keeps its stars");
+    // where it was put on the map of Lightroom
+    assert!(a.located().is_some_and(|p| (p[0] - 31.241_667).abs() < 1e-5 && (p[1] - 121.481_667).abs() < 1e-5), "{:?}", a.located());
     // the table of settings decides over the packet, which is as old as it is
     let (i, k) = (seen(&d, &format!("clip:{}", dunes.video[0].clips[0].id)), seen(&d, &format!("clip:{}", dunes.video[0].clips[2].id)));
     assert!(light(&i, 0.5, 0.5) > 1.6 * light(&k, 0.5, 0.5), "a stop more than its copy");

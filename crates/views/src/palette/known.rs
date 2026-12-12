@@ -45,6 +45,10 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("take.add", "audition, 试演"),
     ("title.add", "text, essential graphics, 基本图形"),
     ("generator:adjustment", "adjustment layer, 调整图层"),
+    ("fx:vocal_remover", "vocal remover, remove vocals, karaoke, instrumental, backing track, acapella, centre channel, 去人声, 消除人声, 伴奏, 卡拉OK, 提取人声, 清唱"),
+    ("fx:harmony", "harmony, harmonizer, backing vocals, second voice, choir, 和声, 和声器, 和音, 伴唱"),
+    ("fx:pitch_correct", "pitch correction, tune vocals, vocal tuning, in tune, off key, 修音, 音准, 校音, 自动修音, 电音"),
+    ("fx:voice_changer", "voice changer, change voice, robot voice, chipmunk, monster voice, 变声, 变声器, 机器人声音, 萝莉音, 大叔音"),
     ("generator:solid", "solid, matte, colour matte, color matte, 颜色遮罩"),
     // colour
     ("still.grab", "snapshot, grab still, 快照"),

@@ -40,7 +40,7 @@ pub use interact::{Response, Sense};
 pub use layout::{Place, RectExt, Track, tracks};
 pub use pasteboard::Plat;
 pub use persist::Persist;
-pub use platform::{Alert, Cursor, FrameOut, FrameStats, HeadlessPlatform, ImeState, OpenPanel, PanelChoice, Picked, Platform, SavePanel, Ticket, Waker};
+pub use platform::{Alert, Cursor, FrameOut, FrameStats, HeadlessPlatform, ImeState, MapAsk, MapPicture, OpenPanel, PanelChoice, Picked, Platform, SavePanel, Ticket, Waker};
 pub use popup::{Demo, DemoBox, DemoKind, DemoPicture, PopupOpts, Side, Toast, ToastKind};
 pub use surface::Surface;
 pub use select::{ItemEvent, ItemOut, Items, ItemsMove, ItemsOpts, Selection};

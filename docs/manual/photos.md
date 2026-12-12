@@ -21,7 +21,7 @@ Photos are chosen, developed and rendered on the Photo page (`⌘6`), in the sam
 
 **Import from Lightroom…** (File › Import, and the Photo page while it has no album) opens a Lightroom Classic catalog (`.lrcat`) or a preset (`.xmp`). The catalog is only read; the photos stay where they are.
 
-- Photos come in with their albums, stars, picked and rejected, labels, keywords, titles and captions, virtual copies, stacks and edits. Photos that are in no collection get an album of their folder.
+- Photos come in with their albums, stars, picked and rejected, labels, keywords, titles and captions, places on the map, virtual copies, stacks and edits. Photos that are in no collection get an album of their folder.
 - A red label comes in as orange: Pounce has no red label.
 - If photos are not where the catalog says, a message has **Choose their folder…**. A second import brings what was missing and changes nothing else.
 - Edits look alike, not the same: the scales of the settings are estimates, and the camera profiles are other ones. A message names what could not be taken over, for example healed places, perspective or the rules of smart collections.
@@ -62,6 +62,18 @@ To choose among photos of the same thing, show them beside each other (`⌥C`):
 - A star or `D` goes on to the next photo.
 - `⎋` shows the chosen photo by itself.
 - Of a group the sharpest photo is marked; the mark says why. Photos in which somebody has closed eyes say so, when that person has them open in another photo of the group. Nothing is chosen for you.
+
+### Map
+
+**Map** (`⌥⇧M`) shows the photos of the album where they were taken; those that lie close together are one mark with their number. A press on a mark chooses its photos (`⇧` adds them), a double press comes nearer. Drag or scroll to move the map, pinch or `⌥`-scroll to come nearer; **Show all of them** in its menu brings all of them into view. The filter and the search of the strip count here too, and the search finds photos by place: `place:yes`, `place:no`, `place:48.85,2.35` (within 10 km) or `place:48.85,2.35,50` (within 50 km).
+
+Photos have the place that their camera wrote: phones, drones and cameras with a receiver. Other photos get one from the map's menu (right press):
+
+- **Put the chosen photos here** places them where you pressed.
+- **Places from a track…** reads GPX files of a phone, a watch or a receiver and places each photo where you were when it was taken: the chosen photos, or all of the album. The camera's clock is taken to be in the time zone that the photo names, else in that of this Mac; a command can give another one (`offset`, in hours).
+- **Forget where the chosen photos are** takes back what was placed here; what the camera wrote counts again.
+
+Each is one step that `⌘Z` takes back. A sidecar (XMP) carries a place that was given here; rendered photos carry the place only when a command asks for it (`location`). The map is Apple Maps, fetched over the internet for the part that is seen; without a connection there are only lines of latitude and longitude.
 
 ### Keys
 
@@ -133,6 +145,7 @@ Contrast and saturation have the numbers that they have on the Colour page: 0 is
 - **Highlights** brings back a bright sky, **Shadows** opens what is dark; pure white and pure black stay. **Whites** and **Blacks** move the two ends.
 - **White balance**: Auto, or the eyedropper on a place that should have no colour. Where nothing in the photo is surely grey, Auto leaves it as shot and says so. Camera RAW also has Daylight, Cloudy, Shade, Tungsten, Fluorescent and Flash.
 - **Crop**: press `R`, the button beside the title Crop, or the title. A corner keeps the shape, a side changes it, a drag beside the crop turns the photo. No corner is ever empty. Press a shape such as 5:4 again for the upright one. `R`, the button or the title again, `↩` or `⎋` ends it; the crop stays. Crop by hand ends Compare.
+- **Compose**, under the shapes of the crop, places the crop of the shape that the photo has now where it lies best on what is in it (a photo that is not cropped gets one of its own shape, four fifths as wide and high, if a person or a thing stands out in it): no face is cut in two, people are inside, and the main one is on a line of thirds or in the middle, a face about a third from the top.
 - **Profile** (camera RAW): As in the camera, Neutral, the profile in the file, or a `.dcp` file that you import.
 - **Point colour**: press the pipette in Mixer, then a colour in the photo. Its sliders change that colour and what is like it; Range says how much that is.
 - **Perspective**: Auto, Vertical, Horizontal and Full find the lines that should stand or lie; the two sliders set it by hand. With **Draw lines**, draw two to four lines along what should stand or lie.
@@ -237,6 +250,7 @@ pounce call photo '{"op":"group","album":"Wedding","dry_run":true}' -p set.pounc
 pounce call photo '{"op":"mask","ids":["media:3"],"part":"sky","values":{"exposure":-0.5}}' -p set.pounce
 pounce call photo '{"op":"repair","album":"Wedding","how":"dust"}' -p set.pounce
 pounce call photo '{"op":"merge","album":"Wedding","dry_run":true}' -p set.pounce
+pounce call photo '{"op":"locate","album":"Wedding","track":["~/walk.gpx"]}' -p set.pounce
 pounce call render '{"op":"add","photos":"Wedding","path":"~/Out","preset":"web","values":{"within":{"long":3000}}}' -p set.pounce
 pounce call photo '{"op":"take_over","path":"~/Pictures/Photos.lrcat","dry_run":true}' -p set.pounce
 pounce call photo '{"op":"print","album":"Wedding","path":"~/Out/sheet.pdf","columns":4,"rows":5}' -p set.pounce

@@ -9,6 +9,11 @@ mod cursor;
 mod frame;
 mod input;
 mod language;
+mod map;
+/// A part of the map as the system draws it (see `Platform::map`), on the main thread; the waker is woken when it has come.
+pub fn map_picture(a: crate::core::MapAsk, waker: crate::core::Waker) -> crate::core::Ticket<Result<crate::core::MapPicture, String>> {
+    map::picture(a, waker)
+}
 mod menu;
 mod photos;
 mod plat;

@@ -101,6 +101,7 @@
 <{0}> of an event	이벤트의 <{0}>
 <{}> of an event	이벤트의 <{}>
 @comp/… is of the nodes of a composition	@comp/…는 컴포지션의 노드에만 사용합니다
+A	A
 A .cc file holds one correction: choose one clip, or .ccc or .cdl	.cc 파일에는 보정 하나만 담깁니다: 클립 하나를 선택하거나 .ccc 또는 .cdl을 사용하세요
 A .dcp is a package for cinemas: choose Package DCP	.dcp는 극장용 패키지입니다: ‘패키지’에서 DCP를 선택하세요
 A .imf is an IMF master: choose Package IMF	.imf는 IMF 마스터입니다: ‘패키지’에서 IMF를 선택하세요
@@ -853,11 +854,14 @@ Autosave after	자동 저장 지연
 Average	평균
 Avid Log Exchange	Avid Log Exchange
 Axis	축
+A♭	A♭
+B	B
 B-frames	B 프레임
 B-roll	B롤
 B-roll role	B롤 역할
 B-spline	B-스플라인
 Background Opacity	배경 불투명도
+Bass Below	저음 경계
 Black and white negative	흑백 네거티브
 Black strip	검은색 띠
 Blurred photo	흐린 사진
@@ -1138,15 +1142,19 @@ Bypassed	바이패스됨
 Byte for byte the file that {vendor} published: {name}	{vendor}이(가) 배포한 파일과 바이트 단위로 같습니다: {name}
 Bytes	바이트
 Bézier	베지어
+B♭	B♭
 C	C
 CAF of {0} bits is not supported	{0}비트 CAF는 지원되지 않습니다
 Camera and settings	카메라와 촬영 설정
+Cartoon	만화
 CDL Power	CDL 파워
 Chapter bar	챕터 막대
+Child	어린이
 Choose a photo first	먼저 사진을 선택하세요
 Choose a photo of somebody first	먼저 인물 사진을 선택하세요
 Choose three or more photos of the same place	같은 장소의 사진을 3장 이상 선택하세요
 Choose two photos or more	사진을 두 장 이상 선택하세요
+Chromatic	반음계
 CIE	CIE
 Cinematic music	영화 같은 음악
 CJK–Latin Spacing	CJK–라틴 간격
@@ -1574,7 +1582,10 @@ Compiled apart…	별도로 컴파일 중…
 Compiling its kernels took longer than {0} s and was ended	커널 컴파일이 {0} s를 넘어 중단되었습니다
 Compiling its kernels took more than {0} MB of memory and was ended	커널 컴파일이 메모리를 {0} MB 넘게 사용하여 중단되었습니다
 Compiling…	컴파일 중…
+Compose	자동 구도
+Compose is on or off	자동 구도는 켜기 또는 끄기입니다
 Compose page	합성 페이지
+Compose places a crop of a shape: choose the shape too	자동 구도는 비율의 자르기를 배치합니다: 비율도 고르세요
 Composite	합성 모드
 Composition	컴포지션
 Compositions	컴포지션
@@ -1743,6 +1754,8 @@ Cyan slice	시안 슬라이스
 Cyan softness	시안 부드러움
 Cycle wipe style	와이프 스타일 전환
 Cylinder	원기둥
+C♯	C♯
+D	D
 D-Log M is an approximation: DJI publishes no formula	D-Log M은 근사치입니다: DJI가 공식을 공개하지 않았습니다
 DCP (a folder for cinemas)	DCP(극장용 폴더)
 DCP 2K flat	DCP 2K 플랫
@@ -1750,6 +1763,7 @@ DCP 2K scope	DCP 2K 스코프
 DCP 4K flat	DCP 4K 플랫
 DCP picture	DCP 영상
 DCP standard	DCP 표준
+Deep voice	낮은 목소리
 Densest	가장 짙은 부분
 DJI .SRT color_md=d_cinelike (a flat Rec.709 look, not a log curve)	DJI .SRT color_md=d_cinelike(밋밋한 Rec.709 룩, 로그 커브 아님)
 DJI .SRT color_md={0}	DJI .SRT color_md={0}
@@ -2043,6 +2057,7 @@ Dynamic metadata file	동적 메타데이터 파일
 Dynamic metadata is read of H.265; this file is {0}	동적 메타데이터는 H.265에서 읽습니다. 이 파일은 {0}입니다
 Dynamic trim	다이내믹 트림
 Dynamics	다이내믹스
+E	E
 EBU +18 scale	EBU +18 스케일
 EBU +9 scale	EBU +9 스케일
 EBU Bars	EBU 컬러 바
@@ -2175,17 +2190,21 @@ Expected {0} at character {1}	{1}번째 문자에 {0}이(가) 와야 합니다
 Expected {0} at character {1}, not {2}	{1}번째 문자에 {2}이(가) 아니라 {0}이(가) 와야 합니다
 Expects {space}	{space} 입력
 Exponential	지수
+E♭	E♭
 Fastest is between 100 and {1} %	최대 속도는 100~{1}%입니다
+Fifth above	5도 위
 Film Base	필름 베이스
 Film from text	글로 영상 만들기
 Film from text…	글로 영상 만들기…
 Film Negative	필름 네거티브
 Film negative	필름 네거티브
 Films are cut quickly on this page	빠른 편집은 이 페이지에서 합니다
+Find the key	조 찾기
 Finds passages of a long film that stand by themselves and makes an upright timeline with captions of each. What is said is transcribed first.	긴 영상에서 그 자체로 완결된 부분을 찾아 자막이 있는 세로 타임라인으로 만듭니다. 말한 내용은 먼저 받아 적습니다.
 Finish talking head	말하는 영상 완성
 Finished. One undo takes all of it back	완성했습니다. 한 번 실행 취소하면 모두 되돌아갑니다
 Flight data	비행 데이터
+Forget places	촬영 장소 지우기
 Freeze and introduce	정지 화면으로 소개
 From 0.5 to 30 seconds	0.5~30초
 From 1 to 10 seconds	1~10초
@@ -2194,14 +2213,20 @@ From 1.02 to 1.5	1.02부터 1.5까지
 From 1.1 to 4 times as close	1.1배에서 4배까지
 From 2 to {3} pieces	2~{3}장으로 나눌 수 있습니다
 From 64 to 16384 pixels	64~16384픽셀
+F♯	F♯
+G	G
 Gives a photo depth: whoever is in front comes nearer faster than the background.	사진에 깊이를 줍니다. 앞에 있는 사람이 배경보다 빨리 다가옵니다.
+Harmony	하모니
+Harmony Level	하모니 레벨
 How it will look	결과 미리보기
 ID photo…	증명사진…
 Import recordings or photos first	먼저 영상이나 사진을 가져오세요
 In a screen recording the picture comes closer to where somebody types, points or opens something, and goes away again.	화면 녹화에서 입력하거나 클릭하거나 여는 곳으로 화면이 다가갔다가 다시 멀어집니다.
 Instant film	즉석 사진
+Interval	음정
 Introduction	소개
 Introduction made. Change the words	소개를 만들었습니다. 문구를 바꾸세요
+Keep alone	이것만 남기기
 Lays a bar along the lower edge of the picture that says how far the film is, with the names of its chapters.	화면 아래쪽에 재생 위치와 챕터 이름을 보여 주는 막대를 놓습니다.
 Lays bars over the picture that move with the sound: of the chosen clip, or of the whole film. With a spectrum chosen, it hears the sound again.	소리에 맞춰 움직이는 막대를 화면 위에 올립니다. 선택한 클립의 소리 또는 영화 전체의 소리입니다. 스펙트럼을 선택했으면 소리를 다시 듣습니다.
 Lengths go from 3 to 600 seconds, and the longest has to be longer than the shortest	길이는 3초에서 600초이며, 최장은 최단보다 길어야 합니다
@@ -2211,6 +2236,7 @@ Long picture	긴 이미지
 Lowering is between 0 and 40 dB	낮추는 양은 0~40dB입니다
 Made a sticker. Edge and shadow are in the Inspector	스티커를 만들었습니다. 테두리와 그림자는 인스펙터에 있습니다
 Made automatically	자동으로 만들기
+Major	장조
 Make a film	영상 만들기
 Make cover	커버 만들기
 Make cover of this frame	이 프레임으로 커버 만들기
@@ -2224,11 +2250,16 @@ Mark good covers	커버로 좋은 장면 표시
 Merge to long exposure	장노출로 병합
 Merge to remove people	병합하여 사람 제거
 Merge to star trails	별 궤적으로 병합
+Minor	단조
+Monster	괴물
 More of the shoulders has to be seen	어깨가 더 보여야 합니다
+Musical Scale	음계
 Negative to positive	네거티브를 포지티브로
 No face is seen in this photo	이 사진에 얼굴이 보이지 않습니다
 No face is seen in {0}	{0}에 얼굴이 보이지 않습니다
 No faces and no number plates were found	얼굴이나 번호판을 찾지 못했습니다
+No key stands out: it is too short, has no notes or is in no key	조를 알 수 없습니다: 너무 짧거나, 음이 없거나, 어떤 조에도 속하지 않습니다
+No key was found	조를 찾지 못했습니다
 No recording is seen there	그곳에는 촬영 영상이 없습니다
 No sound that comes with Pounce is called {0}	{0}(이)라는 기본 효과음이 없습니다
 No timeline was made	타임라인이 만들어지지 않았습니다
@@ -2239,17 +2270,28 @@ Nobody is seen for long enough	사람이 보이는 시간이 너무 짧습니다
 Nothing came closer: the shots of one recording come closer in turn	확대할 컷이 없습니다. 같은 녹화의 컷이 이어질 때 번갈아 확대합니다
 Nothing stands out of {0}	{0}에서 오려 낼 대상이 없습니다
 Nothing to zoom in on: this is for screen recordings in which somebody types or points at something	확대할 곳이 없습니다. 입력하거나 가리키는 화면 녹화에 씁니다
+Octave above	한 옥타브 위
+Octave below	한 옥타브 아래
+On a beat it comes closer or shakes	박자에서 다가오거나 흔들립니다
+On the beats of the music the chosen pictures come closer for a moment, and then go back.	음악 박자에 맞춰 선택한 화면이 잠시 다가왔다가 돌아갑니다.
+On the beats of the music the chosen pictures shake for a moment.	음악 박자에 맞춰 선택한 화면이 잠시 흔들립니다.
 One inch, 25 × 35 mm	1인치, 25 × 35mm
 Only sound of the timeline can be shown	타임라인의 소리만 표시할 수 있습니다
 Passport of China, 33 × 48 mm	중국 여권, 33 × 48mm
 Piano	피아노
 Piano music	피아노 음악
+Pitch Correction	피치 보정
+Places the crop where it lies best on what is in the photo: no face cut in two, the main one on a line of thirds	사진 내용에 맞게 자르기를 배치합니다: 얼굴을 자르지 않고 주인공을 삼분할선에 둡니다
 Plays the clip, runs it back at the same speed, and plays it again.	클립을 재생하고 같은 속도로 되돌린 뒤 다시 재생합니다.
+Pulse to the beat	비트에 맞춰 확대
 Punch in	한 컷씩 번갈아 확대
+Put here	여기에 놓기
 Put the playhead on a picture of somebody first	먼저 재생 헤드를 인물이 나오는 화면에 두세요
 Puts large words behind whoever is in the picture: they stand in front of the letters.	큰 글자를 화면 속 사람 뒤에 놓습니다. 사람이 글자 앞에 섭니다.
 Quick page	빠른 편집 페이지
 Remove the stabilisation first	먼저 흔들림 보정을 제거하세요
+Retune Speed	보정 속도
+Robot	로봇
 Round corners	둥근 모서리
 Round picture	둥근 작은 화면
 Rounded	둥글게
@@ -3396,6 +3438,8 @@ Say where each part begins and ends	각 부분의 시작과 끝을 알려 주세
 Scene Range	장면 범위
 Select a recording of a drone first	먼저 드론 영상을 선택하세요
 Select photos on the timeline first	먼저 타임라인에서 사진을 선택하세요
+Set places	촬영 장소 설정
+Shake to the beat	비트에 맞춰 흔들기
 shape of the border	테두리 모양
 Sheet to print, 6 × 4 inches	인쇄용 시트, 6 × 4인치
 Show before and after	전후 비교 만들기
@@ -4142,6 +4186,7 @@ Subtitles of the file	파일 안의 자막 가져오기
 Tech	일렉트로닉
 Text behind subject	피사체 뒤에 글자
 The clip shows nothing	클립에 화면이 없습니다
+The clock is -14 to 14 hours ahead of UTC	시계는 UTC보다 -14에서 14시간 빠릅니다
 The film has no chapters yet: name markers, then add the bar again	아직 챕터가 없습니다. 마커에 이름을 붙인 뒤 다시 추가하세요
 The film is too short	영상이 너무 짧습니다
 The flight data of these clips does not say this	이 클립의 비행 데이터에는 이 항목이 없습니다
@@ -4156,6 +4201,7 @@ The playhead is not on {2}	재생 헤드가 {2} 위에 없습니다
 The recording holds no subtitles	원본에 자막이 없습니다
 The spectrum lies over the picture. Style and colours are in the Inspector.	스펙트럼을 화면 위에 올렸습니다. 스타일과 색은 인스펙터에서 바꿀 수 있습니다.
 The speed goes from {1} to {2} %	속도는 {1}%에서 {2}%까지입니다
+The strength lies between 0 and 1	강도는 0에서 1 사이입니다
 The subtitle at {0} is too long for STL	{0}의 자막이 STL에는 너무 깁니다
 The text has {0} letters; at most {1} make a film	글자가 {0}자입니다. 최대 {1}자입니다
 The voice {0} cannot be used for this	목소리 “{0}”은(는) 사용할 수 없습니다
@@ -4172,21 +4218,31 @@ There is no flight data: turn on Video Subtitles in the app of the drone, and ke
 There is no music with a clear beat on the timeline	타임라인에 비트가 뚜렷한 음악이 없습니다
 There is no sound from {0} to {1}	{0}부터 {1}까지 소리가 없습니다
 Thinnest	가장 얇은 부분
+Third above	3도 위
+Third and fifth above	3도와 5도 위
+Third below	3도 아래
+This is no GPX track	GPX 트랙이 아닙니다
 This table is no look of ACES	이 테이블은 ACES 룩이 아닙니다
 Three words are needed: height, speed and distance	높이, 속도, 거리의 세 단어가 필요합니다
 TITLE	제목
 Track {0} has no subtitles to say	트랙 {0}에 읽을 자막이 없습니다
 Travel music	여행 음악
+Tuning	튜닝
 Two inches, 35 × 49 mm	2인치, 35 × 49mm
 Type a name first	먼저 이름을 입력하세요
 Type the words first	먼저 글자를 입력하세요
+Up to a day apart: 0 to 1440 minutes	최대 하루 차이: 0에서 1440분
 Upbeat	경쾌함
 Upbeat music	경쾌한 음악
 Visa of the USA, 51 × 51 mm	미국 비자, 51 × 51mm
 Visa, 35 × 45 mm	비자, 35 × 45mm
+Vocal Remover	보컬 제거
+Vocals	보컬
+Voice Changer	음성 변조
 Web gallery	웹 갤러리
 Web gallery…	웹 갤러리…
 What they do	한 줄 소개
+Where it was taken	촬영 장소
 Where the sky is	하늘의 위치
 Noise of photos	사진 노이즈
 Noise of film	영상 노이즈
@@ -4223,6 +4279,7 @@ With a border, 2048 px	테두리 포함, 2048 px
 words on the border	테두리 글자
 Zoom in on screen	화면 확대
 Zoom in on screen recording	화면 녹화 확대
+Zoom to the beat	비트에 맞춰 확대
 {0} chapters are too many: at most {1} have room	챕터가 너무 많습니다({0}개). 최대 {1}개입니다
 {0} comes with Pounce	{0}은(는) Pounce에 포함되어 있습니다
 {0} does not run on this Mac	{0}은(는) 이 Mac에서 실행되지 않습니다
@@ -10873,6 +10930,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} % certain	신뢰도 {n} %
 {n} / {of} fps	{n} / {of} fps
 {n} clips go with the music	클립 {n}개가 음악을 따라갑니다
+{n} clips move on the beats of the music	클립 {n}개가 음악 박자에 맞춰 움직입니다
 {n} faces and plates are covered. Look at the photos before you share them	{n}곳을 가렸습니다. 공유하기 전에 사진을 확인하세요
 {n} good covers are marked	커버로 좋은 장면 {n}곳을 표시했습니다
 {n} LUTs relinked	LUT {n}개 다시 링크됨
@@ -11392,6 +11450,8 @@ It is there already	已在该处	이미 그 위치에 있습니다
 It is too large	它太大	너무 큽니다
 Jitter	抖动	지터
 Key	按键	건반
+Key	调	조
+Key	调性	조
 Kind	种类	종류
 Last	最后	마지막
 Last	末帧	마지막 프레임
@@ -13895,3 +13955,15 @@ No plants were found in it	식물을 찾지 못했습니다
 No buildings were found in it	건물을 찾지 못했습니다
 No mountains were found in it	산을 찾지 못했습니다
 No ground was found in it	지면을 찾지 못했습니다
+Map	地图	지도
+Put the chosen photos here	선택한 사진을 여기에 놓기
+Forget where the chosen photos are	선택한 사진의 위치 지우기
+Places from a track…	트랙으로 위치 지정…
+Show all of them	모두 보기
+{n} of {of} photos have a place	사진 {of}장 중 {n}장에 위치가 있음
+None of these photos has a place. Choose photos and put them on the map with its menu, or give a track of where you were	이 사진들에는 위치가 없습니다. 사진을 선택해 지도 메뉴로 놓거나, 이동한 트랙을 지정하세요
+No map: {why}	지도 없음: {why}
+Map: Apple	지도: Apple
+On the map	지도에 놓기
+Choose photos first	먼저 사진을 선택하세요
+Only for photos: the map of an album	사진 전용: 앨범의 지도

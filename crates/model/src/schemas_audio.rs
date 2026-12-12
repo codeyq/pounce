@@ -101,6 +101,32 @@ static FILTER: [ParamDef; 5] = [
     ch("slope", "Slope (dB/oct)", "斜率 (dB/oct)", SLOPE, 1, "filter"),
     MIX,
 ];
+const VOICE_STYLE: &[&str] = &["child", "deep", "robot", "monster", "cartoon"];
+static VOICE_CHANGER: [ParamDef; 1] = [ch("style", "Voice", "声音", VOICE_STYLE, 0, "voice")];
+const TUNE_KEYS: &[&str] = &["c", "c_sharp", "d", "e_flat", "e", "f", "f_sharp", "g", "a_flat", "a", "b_flat", "b"];
+const TUNE_SCALES: &[&str] = &["chromatic", "major", "minor"];
+static PITCH_CORRECT: [ParamDef; 6] = [
+    ch("tonic", "Key", "调", TUNE_KEYS, 0, "tune"),
+    ch("scale", "Musical Scale", "音阶", TUNE_SCALES, 0, "tune"),
+    ms("speed", "Retune Speed", "修正速度", 40., [0., 500.], [0., 400.], "tune"),
+    pct("amount", "Amount", "强度", 100., "tune"),
+    on("formant", "Preserve Formants", "保留共振峰", true, "tune"),
+    MIX,
+];
+const HARMONIES: &[&str] = &["third_up", "fifth_up", "third_fifth_up", "octave_up", "third_down", "octave_down"];
+static HARMONY: [ParamDef; 5] = [
+    ch("tonic", "Key", "调", TUNE_KEYS, 0, "harmony"),
+    ch("scale", "Musical Scale", "音阶", TUNE_SCALES, 1, "harmony"),
+    ch("harmony", "Interval", "音程", HARMONIES, 0, "harmony"),
+    pct("level", "Harmony Level", "和声音量", 70., "harmony"),
+    on("formant", "Preserve Formants", "保留共振峰", true, "harmony"),
+];
+const VOCALS: &[&str] = &["remove", "keep"];
+static VOCAL_REMOVER: [ParamDef; 3] = [
+    ch("vocals", "Vocals", "人声", VOCALS, 0, "vocals"),
+    pct("amount", "Amount", "强度", 100., "vocals"),
+    f("bass", "Bass Below", "低音分界", 120., [40., 500.], [60., 300.], "Hz", "vocals"),
+];
 static PITCH_SHIFT: [ParamDef; 4] = [
     f("semitones", "Semitones", "半音", 0., [-24., 24.], [-12., 12.], "st", "pitch"),
     f("cents", "Cents", "音分", 0., [-100., 100.], [-100., 100.], "¢", "pitch"),
@@ -327,6 +353,10 @@ pub static AUDIO_FX: &[ParamSchema] = table! {
     "noise_reduction", "Noise Reduction", "降噪", "restore", NOISE_REDUCTION;
     "filter", "Filter", "滤波器", "eq", FILTER;
     "pitch_shift", "Pitch Shift", "变调", "pitch", PITCH_SHIFT;
+    "voice_changer", "Voice Changer", "变声", "pitch", VOICE_CHANGER;
+    "pitch_correct", "Pitch Correction", "音高校正", "pitch", PITCH_CORRECT;
+    "harmony", "Harmony", "和声", "pitch", HARMONY;
+    "vocal_remover", "Vocal Remover", "去人声", "voice", VOCAL_REMOVER;
     "chorus", "Chorus", "合唱", "modulation", CHORUS;
     "flanger", "Flanger", "镶边", "modulation", FLANGER;
     "distortion", "Distortion", "失真", "modulation", DISTORTION;

@@ -61,6 +61,7 @@ audio_process	type_preset	in audio inspector	changes
 audio_process	auto_mix	in audio mixer	changes
 audio_process	fit_music	in audio inspector	changes
 audio_process	beats	in audio inspector	changes
+audio_process	key	in audio inspector	changes
 audio_process	learn_noise	only none
 audio_process	renew	cmd media.renewSound	changes
 audio_process	checkerboard	in audio inspector	changes
@@ -760,6 +761,7 @@ pan_zoom	set	cmd pan.in | cmd pan.rects | in edit viewer	changes
 pan_zoom	swap	cmd pan.swap	changes
 pan_zoom	clear	cmd pan.clear	changes
 pan_zoom	punch	cmd punch.in	changes
+pan_zoom	beats	cmd beat.pulse | cmd beat.shake	changes
 pan_zoom	get	reads
 param_get		reads
 param_set		value	adds
@@ -805,6 +807,7 @@ photo	take_over	cmd photo.takeOver | cmd photo.fromLightroom | cmd photo.lightro
 photo	follow	cmd photo.follow	changes
 photo	history	reads
 photo	go_back	in photo inspector	changes
+photo	locate	in photo viewer	changes
 place		cmd place.overwrite | cmd place.insert | cmd place.append	changes
 playback	range	cmd play.inOut	changes
 playback	around	cmd play.around	changes

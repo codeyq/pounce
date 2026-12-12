@@ -557,3 +557,128 @@ mod tests {
         assert!(ReframePath::plan(&[], 0, 4, &[], A, &ReframeOptions { max_zoom: 20.0, ..Default::default() }).is_err());
     }
 }
+
+// ------------------------------------------------------------------ the crop of a photo
+/// How far apart the mean colours of what catches the eye and of the ring around it have to be (0..1 a channel) for it to stand out: the system names a
+/// place in the middle of a grey picture too.
+const APART: f32 = 0.1;
+/// Of what was found, what stands out: faces and people, and what catches the eye where its colour is not that of what is around it.
+pub fn standing(p: &Picture, seen: Vec<Interest>) -> Vec<Interest> {
+    let (w, h) = (p.w as usize, p.h as usize);
+    let mean = |b: &Box2, not: Option<&Box2>| {
+        let (x0, y0) = (((b.x.max(0.0)) * w as f32) as usize, ((b.y.max(0.0)) * h as f32) as usize);
+        let (x1, y1) = ((((b.x + b.w).min(1.0)) * w as f32) as usize, (((b.y + b.h).min(1.0)) * h as f32) as usize);
+        let (mut s, mut n) = ([0f32; 3], 0f32);
+        for y in (y0..y1.min(h)).step_by(2) {
+            for x in (x0..x1.min(w)).step_by(2) {
+                let q = [(x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32];
+                if not.is_some_and(|o| q[0] >= o.x && q[0] < o.x + o.w && q[1] >= o.y && q[1] < o.y + o.h) {
+                    continue;
+                }
+                let i = (y * w + x) * 4;
+                (0..3).for_each(|k| s[k] += p.bgra[i + 2 - k] as f32 / 255.0);
+                n += 1.0
+            }
+        }
+        (n > 0.0).then(|| s.map(|v| v / n))
+    };
+    seen.into_iter()
+        .filter(|i| {
+            if i.kind != Kind::Salient {
+                return true;
+            }
+            let b = i.bounds;
+            let ring = Box2::new(b.x - b.w * 0.5, b.y - b.h * 0.5, b.w * 2.0, b.h * 2.0);
+            match (mean(&b, None), mean(&ring, Some(&b))) {
+                (Some(a), Some(o)) => (0..3).map(|k| (a[k] - o[k]).powi(2)).sum::<f32>().sqrt() > APART,
+                _ => false,
+            }
+        })
+        .collect()
+}
+/// Where a crop of `size` (shares of the photo) lies best on what is in it: no face cut in two, people and what catches the eye inside, the main one on a line
+/// of thirds or in the middle (a face a third from the top), and otherwise near the middle of the photo. `fits`: whether a crop lies on the photo (one that is
+/// turned has less room). None: no place fits.
+pub fn composed(seen: &[Interest], size: [f64; 2], fits: impl Fn([f64; 4]) -> bool) -> Option<[f64; 4]> {
+    let [w, h] = size;
+    let steps = |room: f64| if room > 1e-6 { 60 } else { 0 };
+    let (nx, ny) = (steps(1.0 - w), steps(1.0 - h));
+    let main = seen.iter().max_by(|a, b| {
+        let k = |i: &Interest| i.weight as f64 * (i.bounds.area() as f64).sqrt() * match i.kind { Kind::Face => 3.0, Kind::Person => 2.0, _ => 1.0 };
+        k(a).total_cmp(&k(b))
+    });
+    let mut best: Option<(f64, [f64; 4])> = None;
+    for j in 0..=ny {
+        for i in 0..=nx {
+            let r = [if nx > 0 { (1.0 - w) * i as f64 / nx as f64 } else { (1.0 - w) * 0.5 }, if ny > 0 { (1.0 - h) * j as f64 / ny as f64 } else { (1.0 - h) * 0.5 }, w, h];
+            if !fits(r) {
+                continue;
+            }
+            let b = Box2::new(r[0] as f32, r[1] as f32, r[2] as f32, r[3] as f32);
+            let inside = |i: &Interest| (i.bounds.intersect(&b).area() / i.bounds.area().max(1e-9)) as f64;
+            let mut s = 0.0;
+            for x in seen {
+                let (k, q) = (x.weight as f64, inside(x));
+                s += match x.kind {
+                    Kind::Face if q > 0.97 => 3.0 * k,
+                    Kind::Face if q > 0.02 => -6.0 * k,
+                    Kind::Face => -1.5 * k,
+                    Kind::Person => 2.0 * k * q - if q > 0.05 && q < 0.6 { k } else { 0.0 },
+                    _ => 1.5 * k * q - if q > 0.05 && q < 0.9 { 0.5 * k } else { 0.0 },
+                }
+            }
+            if let Some(m) = main.filter(|m| inside(m) > 0.5) {
+                let c = m.bounds.center();
+                let (u, v) = ((c[0] as f64 - r[0]) / w, (c[1] as f64 - r[1]) / h);
+                let near = |t: f64| [1.0 / 3.0, 0.5, 2.0 / 3.0].iter().map(|l| (t - l).abs()).fold(f64::MAX, f64::min);
+                s -= 2.0 * near(u) + 2.0 * if m.kind == Kind::Face { (v - 1.0 / 3.0).abs() } else { near(v) };
+            }
+            s -= 0.2 * (r[0] + w * 0.5 - 0.5).hypot(r[1] + h * 0.5 - 0.5);
+            if best.is_none_or(|x| s > x.0) {
+                best = Some((s, r))
+            }
+        }
+    }
+    best.map(|x| x.1)
+}
+
+#[cfg(test)]
+mod composed_tests {
+    use super::*;
+    fn one(kind: Kind, x: f32, y: f32, w: f32, h: f32) -> Interest {
+        Interest { kind, bounds: Box2::new(x, y, w, h), weight: 1.0 }
+    }
+    /// An upright crop of a wide photo goes where the person is, the face a third from the top; with nothing in it, it stays in the middle.
+    #[test]
+    fn the_crop_goes_where_somebody_is() {
+        let seen = [one(Kind::Face, 0.12, 0.2, 0.08, 0.14), one(Kind::Person, 0.08, 0.15, 0.16, 0.85)];
+        let r = composed(&seen, [0.375, 1.0], |_| true).unwrap();
+        assert!(r[0] <= 0.12 && r[0] + r[2] >= 0.2, "{r:?}");
+        let r = composed(&[], [0.375, 1.0], |_| true).unwrap();
+        assert!((r[0] + r[2] * 0.5 - 0.5).abs() < 0.02, "{r:?}");
+    }
+    /// What the system names in the middle of a grey picture or of a gradient does not stand out; a red disc on blue does.
+    #[test]
+    fn what_has_the_colours_around_it_does_not_stand_out() {
+        let (w, h) = (300u32, 200u32);
+        let pic = |f: &dyn Fn(u32, u32) -> [u8; 3]| Picture { w, h, bgra: (0..w * h).flat_map(|i| { let c = f(i % w, i / w); [c[2], c[1], c[0], 255] }).collect() };
+        let middle = Interest { kind: Kind::Salient, bounds: Box2::new(0.4, 0.3, 0.2, 0.3), weight: 0.45 };
+        assert!(standing(&pic(&|_, _| [128, 128, 128]), vec![middle]).is_empty());
+        assert!(standing(&pic(&|x, y| [(x * 255 / w) as u8, (y * 255 / h) as u8, 120]), vec![middle]).is_empty());
+        let disc = Interest { kind: Kind::Salient, bounds: Box2::new(0.17, 0.25, 0.33, 0.5), weight: 0.55 };
+        assert_eq!(standing(&pic(&|x, y| if (x as f32 - 100.0).hypot(y as f32 - 100.0) < 45.0 { [230, 60, 40] } else { [70, 90, 110] }), vec![disc]).len(), 1);
+        let face = Interest { kind: Kind::Face, ..middle };
+        assert_eq!(standing(&pic(&|_, _| [128, 128, 128]), vec![face]).len(), 1);
+    }
+    /// Of two faces neither is cut in two where both fit; a square of a tall photo keeps the face a third from its top.
+    #[test]
+    fn no_face_is_cut() {
+        let seen = [one(Kind::Face, 0.3, 0.3, 0.1, 0.15), one(Kind::Face, 0.6, 0.32, 0.1, 0.15)];
+        let r = composed(&seen, [0.5, 1.0], |_| true).unwrap();
+        let b = Box2::new(r[0] as f32, r[1] as f32, r[2] as f32, r[3] as f32);
+        assert!(seen.iter().all(|f| { let q = f.bounds.intersect(&b).area() / f.bounds.area(); q > 0.97 }), "{r:?}");
+        let r = composed(&[one(Kind::Face, 0.45, 0.5, 0.1, 0.06)], [1.0, 0.5625], |_| true).unwrap();
+        let v = (0.53 - r[1]) / r[3];
+        assert!((v - 1.0 / 3.0).abs() < 0.05, "{v} {r:?}");
+    }
+}

@@ -133,7 +133,11 @@ pub fn subject_at(src: &Arc<dyn VideoSource>, frame: i64, view: View, size: u32,
             return Ok(Some(Subject::EachPerson));
         }
     }
-    Ok(pick(&masks(Instances::Foreground)?, p).map(|_| Subject::Objects))
+    if pick(&masks(Instances::Foreground)?, p).is_some() {
+        return Ok(Some(Subject::Objects));
+    }
+    // (one that stands out from what is around it, though not in the whole frame)
+    Ok(super::pressed::stands_out(&pic, p)?.then_some(Subject::Objects))
 }
 /// Share of a box that a mask covers.
 pub(crate) fn covered(m: &Mask, b: &Box2) -> f32 {

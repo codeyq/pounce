@@ -721,9 +721,12 @@ pub fn found_in(p: &Project, owner: Id, node: Id) -> Option<Vec<(Id, bool)>> {
     let g = p.groups.iter().find(|g| g.id == owner)?;
     let n = g.pre.iter().chain(&g.post).flat_map(|g| &g.nodes).find(|n| n.id == node)?;
     let outlines: Vec<&Outline> = n.windows.iter().filter(|w| w.op == MaskOp::Add && w.kind == WindowType::Matte).filter_map(|w| w.outline.as_ref()).filter(|o| o.of != OutlineOf::Depth).collect();
-    if outlines.is_empty() {
+    // a thing that was chosen by a stroke has a stroke of its own in each photo where it was found again
+    let things: Vec<&Window> = n.windows.iter().filter(|w| w.op == MaskOp::Add && kind(w) == "object").collect();
+    if outlines.is_empty() && things.is_empty() {
         return None;
     }
+    let thing = |c: &Clip| things.iter().any(|w| w.paint.iter().any(|s| s.media == c.media && is_thing(s)));
     let there = |c: &Clip, o: &Outline| -> Option<bool> {
         let m = p.media.get(&c.media)?;
         let file = vm::file(m.pictured(), c.stream, &vm::piece(&*o.in_photo(m.id)?, 0));
@@ -735,7 +738,7 @@ pub fn found_in(p: &Project, owner: Id, node: Id) -> Option<Vec<(Id, bool)>> {
         SEEN.lock().insert(file, (at, v));
         Some(v)
     };
-    let mut v: Vec<(Id, bool)> = albums(p).flat_map(|s| of_album(p, &s)).filter(|c| c.group == owner).map(|c| (c.id, outlines.iter().any(|o| there(&c, o) == Some(true)))).collect();
+    let mut v: Vec<(Id, bool)> = albums(p).flat_map(|s| of_album(p, &s)).filter(|c| c.group == owner).map(|c| (c.id, thing(&c) || outlines.iter().any(|o| there(&c, o) == Some(true)))).collect();
     v.dedup_by_key(|x| x.0);
     Some(v)
 }

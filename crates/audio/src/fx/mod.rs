@@ -87,6 +87,10 @@ mod convolution;
 mod level;
 mod matching;
 mod modulation;
+mod centre;
+mod changer;
+mod tune;
+mod harmony;
 mod pitch;
 mod repair;
 mod restore;
@@ -95,6 +99,7 @@ mod spectral;
 mod time;
 pub mod voice;
 pub use repair::mend;
+pub use tune::KEYS;
 pub use spectral::{NoiseProfile, learn_noise_profile};
 
 type Factory = fn(f64, &'static ParamSchema, &ParamSet) -> Box<dyn Fx>;
@@ -116,6 +121,10 @@ fn factory(kind: &str) -> Option<Factory> {
         "flanger" => time::FlangerFx::create,
         "distortion" => color::DistortionFx::create,
         "pitch_shift" => pitch::PitchFx::create,
+        "voice_changer" => changer::ChangerFx::create,
+        "pitch_correct" => tune::TuneFx::create,
+        "harmony" => harmony::HarmonyFx::create,
+        "vocal_remover" => centre::CentreFx::create,
         "leveler" => level::LevelerFx::create,
         "voice_enhance" => level::VoiceEnhanceFx::create,
         "vocal_channel" => level::VocalChannelFx::create,
@@ -143,7 +152,7 @@ pub fn supported(kind: &str) -> bool {
     factory(kind).is_some() && schemas::audio_fx(kind).is_some()
 }
 /// Every effect id implemented by the engine.
-pub const KINDS: [&str; 34] = [
+pub const KINDS: [&str; 38] = [
     "eq",
     "compressor",
     "gate",
@@ -154,6 +163,10 @@ pub const KINDS: [&str; 34] = [
     "noise_reduction",
     "filter",
     "pitch_shift",
+    "voice_changer",
+    "pitch_correct",
+    "harmony",
+    "vocal_remover",
     "chorus",
     "flanger",
     "distortion",

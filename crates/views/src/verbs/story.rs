@@ -36,6 +36,7 @@ pub const STRINGS: &[Entry] = &[
     ("spectrum.done", "The spectrum lies over the picture. Style and colours are in the Inspector.", "频谱已加到画面上，样式和颜色在检查器里调。"),
     ("live.done", "The photo is saved, its movie is being rendered. Send both files to the iPhone together", "照片已存好，视频正在渲染。两个文件要一起传到 iPhone"),
     ("beat.done", "{n} clips go with the music", "{n} 个片段已跟着音乐变速"),
+    ("pulse.done", "{n} clips move on the beats of the music", "{n} 个片段已在音乐拍点上加了特效"),
     ("intro.none", "Put the playhead on a picture of somebody first", "先把播放头停在人物的画面上"),
     ("intro.name", "Name", "名字"),
     ("intro.what", "What they do", "一句话介绍"),
@@ -101,7 +102,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         ui.cmds.enable(c, timeline);
     }
     let clips = s.target_clips().into_iter().any(|c| s.is_video(c.id) && c.kind == pn_model::ClipKind::Media);
-    for c in ["clip.privacy", "grade.beforeAfter", "beat.ramp", "clip.dolly", "clip.screen", "clip.cutOut", "clip.sticker"] {
+    for c in ["clip.privacy", "grade.beforeAfter", "beat.ramp", "beat.pulse", "beat.shake", "clip.dolly", "clip.screen", "clip.cutOut", "clip.sticker"] {
         ui.cmds.enable(c, if clips { Ok(()) } else { Err(tr("story.no_clips").text) });
     }
     ui.cmds.enable("clip.textBehind", if shown(s).is_some() { Ok(()) } else { Err(tr("intro.none").text) });
@@ -147,7 +148,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         _ => None,
     };
     let music = id.strip_prefix("music.").and_then(pn_audio::score::style);
-    if music.is_none() && !matches!(id, "photo.privacy" | "variant.shorts" | "clip.cutOut" | "clip.sticker" | "clip.textBehind" | "clip.depth" | "clip.dolly" | "clip.screen" | "frame.live" | "beat.ramp" | "clip.flight" | "clip.introduce" | "grade.beforeAfter" | "talk.finish" | "cover.mark" | "punch.in" | "accents.add" | "spectrum.add" | "chapter.bar" | "cover.best" | "cover.here" | "cover.upright" | "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
+    if music.is_none() && !matches!(id, "photo.privacy" | "variant.shorts" | "clip.cutOut" | "clip.sticker" | "clip.textBehind" | "clip.depth" | "clip.dolly" | "clip.screen" | "frame.live" | "beat.ramp" | "beat.pulse" | "beat.shake" | "clip.flight" | "clip.introduce" | "grade.beforeAfter" | "talk.finish" | "cover.mark" | "punch.in" | "accents.add" | "spectrum.add" | "chapter.bar" | "cover.best" | "cover.here" | "cover.upright" | "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
         return false;
     }
     if !acts(phase) {
@@ -208,6 +209,14 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let a = json!({"op": "live", "at": format!("{}f", q.rate.to_frame(s.f.t)), "timeline": format!("timeline:{}", q.id)});
             ui.state::<State>(state_id()).live = Some((t, a));
             ui.repaint_after(0.1)
+        }
+        "beat.pulse" | "beat.shake" => {
+            let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id) && c.has_source()).map(|c| format!("clip:{}", c.id)).collect();
+            let kind = if id == "beat.shake" { "shake" } else { "zoom" };
+            spawn(s, ui, label.clone(), "music", move |call| {
+                let n = call("pan_zoom", json!({"op": "beats", "clips": clips, "kind": kind, "label": label}))?["clips"].as_array().map_or(0, Vec::len);
+                Ok((ToastKind::Ok, trf("pulse.done", &[("n", &n.to_string())])))
+            });
         }
         "beat.ramp" => {
             let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id) && c.has_source()).map(|c| format!("clip:{}", c.id)).collect();

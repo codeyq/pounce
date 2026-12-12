@@ -308,7 +308,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         || crate::photo_moved::ALL.contains(&id)
         || id == crate::photo_follow::ID
         || id == crate::photo_tether::ID
-        || matches!(id, "photo.film" | "photo.collage" | "photo.tiles" | "photo.gallery" | "photo.document" | "photo.cutout" | "photo.denoise" | "photo.enlarge" | "clip.fitFill" | "gap.mark" | "gap.fill" | "gap.fillSpeed" | "go.timeline" | "go.uses" | "play.scrub" | "viewer.bypassGrades" | "viewer.bypassEffects" | "viewer.bypassComps" | "viewer.look" | "viewer.leftEye" | "viewer.rightEye" | "viewer.sideBySide" | "viewer.topBottom" | "viewer.anaglyph" | "clip.alignEyes" | "media.pairEyes" | "clip.splitLayers" | "media.album" | "photo.export" | "photo.print" | "photo.group" | "photo.auto" | "photo.camera" | "still.markers" | "place.replaceSync" | "timeline.byName" | "timeline.byTimecode" | "timeline.handles");
+        || matches!(id, "photo.film" | "photo.collage" | "photo.tiles" | "photo.gallery" | "photo.document" | "photo.cutout" | "photo.denoise" | "photo.enlarge" | "photo.negative" | "clip.fitFill" | "gap.mark" | "gap.fill" | "gap.fillSpeed" | "go.timeline" | "go.uses" | "play.scrub" | "viewer.bypassGrades" | "viewer.bypassEffects" | "viewer.bypassComps" | "viewer.look" | "viewer.leftEye" | "viewer.rightEye" | "viewer.sideBySide" | "viewer.topBottom" | "viewer.anaglyph" | "clip.alignEyes" | "media.pairEyes" | "clip.splitLayers" | "media.album" | "photo.export" | "photo.print" | "photo.group" | "photo.auto" | "photo.camera" | "still.markers" | "place.replaceSync" | "timeline.byName" | "timeline.byTimecode" | "timeline.handles");
     if !mine || !super::acts(phase) {
         return false;
     }

@@ -655,7 +655,7 @@ fn numbers_for_people_follow_the_language() {
         "views/src/browser/previews.rs",
         "views/src/timeline/gfx.rs",
     ];
-    const PLACES: [(&str, &str); 8] = [
+    const PLACES: [(&str, &str); 9] = [
         ("ui/src/core/value.rs", "{:.*}"),
         ("ui/src/widgets/curve.rs", "{:.4} {:.4}"),
         ("ui/src/widgets/sheet.rs", "{v:.6}"),
@@ -664,6 +664,8 @@ fn numbers_for_people_follow_the_language() {
         ("views/src/bars.rs", "{f:.3}"),
         ("views/src/inspector/item.rs", "{f:.3}"),
         ("views/src/timeline/keyrows_paint.rs", "{:.*}"),
+        // (the shape of a crop that a command is asked for)
+        ("views/src/photo_frame.rs", "{now:.6}:1"),
     ];
     // ("{x:.1}", "{:+.2}", "{v:.digits$}", "{:.*}")
     let name = |n: &str| n.chars().all(|c| c.is_ascii_alphanumeric() || "_$*".contains(c));

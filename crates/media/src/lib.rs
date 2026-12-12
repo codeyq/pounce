@@ -1333,6 +1333,8 @@ pub struct Said {
     pub from: Option<std::path::PathBuf>,
     /// Where that was taken goes along.
     pub place: bool,
+    /// Where it was taken as it was told, latitude and longitude in degrees, in place of what the file says.
+    pub at: Option<[f64; 2]>,
     pub title: String,
     pub caption: String,
     pub artist: String,

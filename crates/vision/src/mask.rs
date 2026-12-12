@@ -19,7 +19,9 @@ mod hair;
 mod hat;
 mod kept;
 mod named;
+mod one;
 mod parts;
+pub mod pressed;
 pub mod photo;
 mod segment;
 pub(crate) mod skin;
@@ -29,6 +31,7 @@ pub mod who;
 pub use finish::{Edges, Plate, finish, finish_with};
 pub use kept::{Kept, keep, kept_turned};
 pub use named::{Named, asked, named};
+pub use one::{one_at, one_like};
 pub use photo::sky as sky_of_photo;
 pub use segment::{Follower, SegmentOptions, pick, segment, subject_at};
 pub use touched::{Touched, again, touched};
@@ -320,7 +323,10 @@ pub fn make_piece(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: Vie
     let tracks = segment(src, media, stream, a, b, view, &s, ctl)?;
     let t = match chosen(tracks, &pn_model::Outline { at: o.at.filter(|_| at.is_none()), ..o.clone() }) {
         Some(t) => t.within(o.first, o.last.min(end)),
-        None => MaskTrack::new(media, stream, s.subject, 1, o.first, 8, 8),
+        None => match pressed_on(src, media, stream, view, o, ctl)? {
+            Some(t) => t,
+            None => MaskTrack::new(media, stream, s.subject, 1, o.first, 8, 8),
+        },
     };
     src.unchanged()?;
     t.keep(o)?;
@@ -335,10 +341,20 @@ pub fn make(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: View, o: 
     ensure!(o.first <= o.last && o.first <= last, "frames {} to {} are not in the media", o.first, o.last);
     let s = SegmentOptions { subject: o.of.into(), size: o.size.clamp(128, 3840), ..Default::default() };
     let tracks = segment(src, media, stream, o.first.max(0), o.last.min(last), view, &s, ctl)?;
-    let t = chosen(tracks, o).context("the subject was not found")?;
+    let t = match chosen(tracks, o) {
+        Some(t) => t,
+        None => pressed_on(src, media, stream, view, o, ctl)?.context("the subject was not found")?,
+    };
     src.unchanged()?;
     t.keep(o)?;
     Ok(t)
+}
+/// A thing pressed on that the system does not tell from the background in the whole frame, as on a photo (`pressed`).
+pub fn pressed_on(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: View, o: &pn_model::Outline, ctl: &Ctl) -> Result<Option<MaskTrack>> {
+    if o.of != pn_model::OutlineOf::Objects || o.at.is_none() {
+        return Ok(None);
+    }
+    pressed::track(src, media, stream, view, o, ctl)
 }
 /// The track of an outline among everything that was found; all of it when the outline names no place.
 pub fn chosen(mut tracks: Vec<MaskTrack>, o: &pn_model::Outline) -> Option<MaskTrack> {
@@ -346,11 +362,30 @@ pub fn chosen(mut tracks: Vec<MaskTrack>, o: &pn_model::Outline) -> Option<MaskT
         Some(p) => {
             let here: Vec<Mask> = tracks.iter().map(|t| t.get(o.frame).unwrap_or_else(|| Mask::empty(t.w, t.h))).collect();
             let k = pick(&here, p)?;
-            (k < tracks.len()).then(|| tracks.swap_remove(k))
+            (k < tracks.len()).then(|| tracks.swap_remove(k)).map(|t| if t.subject == Subject::Objects { only_one(&t, o.frame, p) } else { t })
         }
         None if tracks.len() < 2 => tracks.pop(),
         None => Some(together(&tracks)),
     }
+}
+/// Of things that came as one, the one pressed on at `p` of `frame`, and in the frames before and after the one that has most of it there.
+fn only_one(t: &MaskTrack, frame: i64, p: [f32; 2]) -> MaskTrack {
+    let Some(m) = t.get(frame) else { return t.clone() };
+    let end = t.first + t.len() as i64;
+    let mut all: Vec<Option<Mask>> = vec![None; t.len()];
+    let at = |f: i64| (f - t.first) as usize;
+    all[at(frame)] = Some(one_at(&m, p));
+    for (from, step) in [(frame + 1, 1i64), (frame - 1, -1)] {
+        let mut f = from;
+        while f >= t.first && f < end {
+            let was = all[at(f - step)].clone();
+            all[at(f)] = t.get(f).map(|m| match &was { Some(w) => one_like(&m, w), None => m });
+            f += step
+        }
+    }
+    let mut out = MaskTrack::new(t.media, t.stream, t.subject, t.instance, t.first, t.w, t.h);
+    all.iter().for_each(|m| out.push(m.as_ref().unwrap_or(&Mask::empty(t.w, t.h))));
+    out
 }
 /// What any of the tracks covers.
 fn together(tracks: &[MaskTrack]) -> MaskTrack {

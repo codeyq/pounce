@@ -10,6 +10,8 @@ pub const STRINGS: &[Entry] = &[
     ("photo.crop", "Crop", "裁切"),
     ("photo.straighten", "Straighten", "拉直"),
     ("photo.original", "Original", "原图"),
+    ("photo.compose", "Compose", "自动构图"),
+    ("photo.compose_tip", "Places the crop where it lies best on what is in the photo: no face cut in two, the main one on a line of thirds", "按画面内容放置裁切框：不切到人脸，主体放在三分线上"),
     ("photo.perspective", "Perspective", "透视"),
     ("photo.upright", "Upright", "校正"),
     ("photo.upright.auto", "Auto", "自动"),
@@ -115,6 +117,13 @@ fn crop(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip) {
             let says = if lies && !stands || !lies && !stands && upright { &turned } else { shape };
             act(ui, s, c, serde_json::json!({"aspect": to}), &crate::photo_desk::step(s, c, true, &format!("{} {}", tr("photo.crop").text, says.replace('/', ":"))))
         }
+    }
+    // (the shape that it has, placed where it lies best on what is in the photo)
+    ui.space(4.0);
+    let b = ui.alloc_fill(dim::CTL_S).inset2(dim::PAD + 1.0, 0.0);
+    if Button::new(Caption::keyed("compose", tr("photo.compose").text)).small().tip(tr("photo.compose_tip").text).at(b).show(ui).clicked {
+        let to = if whole { "original".to_string() } else { format!("{now:.6}:1") };
+        act(ui, s, c, serde_json::json!({"aspect": to, "compose": true}), &crate::photo_desk::step(s, c, true, tr("photo.compose").text))
     }
     ui.space(6.0);
 }

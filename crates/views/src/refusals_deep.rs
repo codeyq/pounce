@@ -67,6 +67,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("macOS finds no pictures in it", "macOS finds no pictures in it", "macOS 在其中找不到画面"),
     // a style of one's own
     ("this is no model of Core ML", "This is no model of Core ML", "这不是 Core ML 模型"),
+    ("this is no GPX track: it begins with <{}>", "This is no GPX track", "这不是 GPX 轨迹文件"),
     ("the model wants '{}' besides a picture: {}", "The model wants {0} besides a picture: it is no style", "模型除画面外还需要 {0}：不能用作风格"),
     ("the model does not make a picture of a picture: {}", "The model does not make a picture of a picture: it is no style", "模型不能把画面变成画面：不能用作风格"),
     ("the model makes a picture of {} x {} of one of {} x {}: {}", "A style keeps the size of the picture, this model does not", "风格模型应保持画面尺寸，此模型不保持"),

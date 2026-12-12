@@ -700,6 +700,8 @@ fn a_thing_is_taken_whole_in_every_photo_of_a_set() {
     }
     let told = d.photo(json!({"op": "get", "ids": [d.clips[1]]}))["photos"][0]["masks"].clone();
     assert_eq!(told[0]["parts"][0]["part"], "object", "{told}");
+    // and it is told in how many of them it was found
+    assert_eq!((&told[0]["found_in"], &told[0]["not_in"]), (&json!(3), &json!([])), "{told}");
     d.f.undo();
     d.photo(json!({"op": "mask", "ids": [d.clips[0]], "part": "object", "alone": true, "points": line, "radius": 0.06, "values": {"exposure": UP}}));
     let now = d.out();

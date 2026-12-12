@@ -10,7 +10,7 @@ use pn_model::edit as ed;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub(super) const OPS: &[&str] = &["normalize", "remove_silence", "bounce", "type_preset", "auto_mix", "fit_music", "beats", "learn_noise", "renew", "checkerboard", "match", "zero_crossing", "repair_samples", "field_mix", "separate", "tts", "convert", "voices", "consent", "consent_remove"];
+pub(super) const OPS: &[&str] = &["normalize", "remove_silence", "bounce", "type_preset", "auto_mix", "fit_music", "beats", "key", "learn_noise", "renew", "checkerboard", "match", "zero_crossing", "repair_samples", "field_mix", "separate", "tts", "convert", "voices", "consent", "consent_remove"];
 pub(super) fn props(mut o: Value) -> Value {
     for (k, v) in [
         ("ids", strs("renew: media:7 ...")),
@@ -22,6 +22,7 @@ pub(super) fn props(mut o: Value) -> Value {
         ("duck", boolean("auto_mix: music goes down under speech.")),
         ("every", en(&["beat", "bar"], "beats: what is marked.")),
         ("mark", boolean("beats: puts markers on the clips (default true).")),
+        ("apply", boolean("key: sets the key of the first clip on every pitch correction and harmony of the timeline (default true).")),
         ("fx", st("learn_noise: fx:88.")),
         ("by", en(&["speaker", "shot"], "checkerboard: what parts it.")),
         ("edge", en(&["head", "tail", "both"], "zero_crossing: which (default both).")),
@@ -62,6 +63,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         "auto_mix" => auto_mix(app, c, a),
         "fit_music" => fit_music(app, c, a),
         "beats" => beats(app, c, a),
+        "key" => key(app, c, a),
         "checkerboard" => super::checkerboard::run(app, a),
         "match" => super::matching::run(app, c, a),
         "zero_crossing" => super::samples::zero_crossing(app, a),
@@ -626,6 +628,66 @@ fn fit_music(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         Ok(clips.iter().map(|c| json!({"clip": cid(c.id), "start": time_json(&seq, c.start), "from_s": round(c.src_in.secs())})).collect::<Vec<_>>())
     })?;
     Ok(with(info, json!({"clips": out, "length_s": dur.secs(), "seams": r.pieces.len() - 1, "roughness": round(r.roughness as f64), "speed": r.speed, "cut_at_end_s": round(r.cut as f64 / 48000.0), "bpm": round(r.bpm)})).into())
+}
+/// The key of music clips, by what notes they hold; it is set on the pitch correction and the harmony of the timeline.
+fn key(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
+    use pn_audio::analysis::key;
+    let seq = app.seq(a)?;
+    let p = app.project();
+    let ids = a.need_clips("clips", app, &seq)?;
+    let (mut out, mut skipped, mut first) = (vec![], vec![], None);
+    for id in ids {
+        cancel(c)?;
+        let k = seq.clip(id).context("clip")?;
+        let heard = song(app, &p, k).and_then(|x| {
+            let (lo, hi) = k.source_range();
+            let (a, b) = ((lo.to_scale(48000).max(0) as usize).min(x.len()), (hi.to_scale(48000).max(0) as usize).min(x.len()));
+            key::key(&x[a..b.max(a)], 48000).context("no key stands out in it (too short, no notes or no key)")
+        });
+        match heard {
+            Ok(g) => {
+                first.get_or_insert(g);
+                out.push(json!({"clip": cid(id), "name": k.name, "key": g.name(), "tonic": pn_audio::fx::KEYS[g.tonic as usize], "scale": if g.minor { "minor" } else { "major" }, "confidence": round(g.confidence as f64)}))
+            }
+            Err(e) => skipped.push(json!({"clip": cid(id), "name": k.name, "reason": format!("{e:#}")})),
+        }
+    }
+    let g = first.with_context(|| format!("no key: {}", skipped.first().map_or("", |s| s["reason"].as_str().unwrap_or(""))))?;
+    let mut o = json!({"clips": out, "skipped": skipped, "key": g.name()});
+    if a.bool("apply").unwrap_or(true) {
+        let is = |e: &Effect| matches!(e.kind.as_str(), "pitch_correct" | "harmony");
+        let set = |e: &mut Effect| -> Result<()> {
+            let s = schemas::audio_fx(&e.kind).context("effect")?;
+            let scale = s.find("scale").and_then(|i| s.defs[i].choices.iter().position(|c| *c == if g.minor { "minor" } else { "major" })).context("scale")?;
+            e.params.set_f(s, "tonic", g.tonic as f32)?;
+            e.params.set_f(s, "scale", scale as f32)
+        };
+        if seq.audio.iter().any(|t| t.afx.iter().any(is) || t.clips.iter().any(|c| c.afx.iter().any(is))) {
+            let (n, info) = app.mutate(a, "Key", |p| {
+                let mut n = 0;
+                for t in p.seq_mut(seq.id)?.audio.iter_mut() {
+                    if t.afx.iter().any(is) || t.clips.iter().any(|c| c.afx.iter().any(is)) {
+                        let t = Arc::make_mut(t);
+                        for e in t.afx.iter_mut().filter(|e| is(e)) {
+                            set(e)?;
+                            n += 1
+                        }
+                        for c in t.clips.iter_mut().filter(|c| c.afx.iter().any(is)) {
+                            for e in Arc::make_mut(c).afx.iter_mut().filter(|e| is(e)) {
+                                set(e)?;
+                                n += 1
+                            }
+                        }
+                    }
+                }
+                Ok(n)
+            })?;
+            o = with(with(info, o), json!({"set": n}));
+        } else {
+            o["set"] = json!(0);
+        }
+    }
+    Ok(o.into())
 }
 fn beats(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;

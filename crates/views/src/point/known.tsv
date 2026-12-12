@@ -211,6 +211,8 @@ cmd.ramp.bullet	Slows down to a quarter in the middle, for the moment that matte
 cmd.ramp.hero	Fast, slow in the middle, fast again: the middle is the hero.	快、慢、快：中间放慢，突出主角。
 cmd.frame.live	Saves a photo that moves: the picture at the playhead and the seconds around it, as two files that an iPhone shows as one.	存成会动的照片：播放头处的画面加上前后几秒，两个文件传到 iPhone 上就是一张实况照片。
 cmd.beat.ramp	Lets the speed of the chosen pictures go with the music: slow on a beat, fast towards the next one.	让所选画面的速度跟着音乐走：拍点上放慢，拍点之间加速。
+cmd.beat.pulse	On the beats of the music the chosen pictures come closer for a moment, and then go back.	所选画面在音乐的拍点上放大一下，再回到原样。
+cmd.beat.shake	On the beats of the music the chosen pictures shake for a moment.	所选画面在音乐的拍点上抖动一下。
 cmd.ramp.montage	Goes fast and slow by turns, as in a montage to music.	快慢交替，适合配音乐的蒙太奇。
 cmd.ramp.jump_cut	Leaves out a few frames at each marker of the clip, so that the picture jumps.	在片段的每个标记处跳过几帧，形成跳切。
 cmd.ramp.boomerang	Plays the clip, runs it back at the same speed, and plays it again.	正放一遍，按原速倒放回来，再正放一遍。
@@ -491,6 +493,7 @@ cmd.viewer.wipe	Changes how the two pictures are compared: with a line between t
 cmd.viewer.nodes	Opens two viewers for nodes of a composition, to look at any step of it.	打开两个节点查看器，看合成的任意一步。
 cmd.viewer.tiles	Shows several pictures at once, to choose between them: versions, stills, clips or photos.	同时显示多个画面来挑选：版本、静帧、片段或照片。
 cmd.viewer.lightbox	Shows all pictures at once: every clip of the film, or every photo of the album.	一次看到全部：影片的每个片段，或相册的每张照片。
+cmd.viewer.map	Shows the photos of the album where they were taken, on a map; its menu puts chosen photos on it, or places them by a track of where you were.	在地图上显示相册里的照片是在哪里拍的；地图的菜单可以把选中的照片放上去，或按你走过的轨迹定位。
 cmd.viewer.bypass	Shows the picture without grades and effects, to see what you have changed.	显示没有调色和特效的画面，看看改了什么。
 cmd.viewer.look	Lets you look around in a 360 picture by dragging it.	在 360 画面里拖动，四处环视。
 cmd.viewer.leftEye	Shows what the left eye sees.	只显示左眼看到的画面。
@@ -1786,6 +1789,10 @@ fx.leveler	Keeps a voice equally loud, near to the microphone or far from it.	�
 fx.reverb	Lets it sound like a room, a hall or a church.	加上空间感，像房间、大厅或教堂。
 fx.convolution	Lets it sound like a real room, by a recording made in it.	用真实空间的录音，还原那里的混响。
 fx.delay	Repeats the sound as an echo.	让声音像回声一样重复。
+fx.voice_changer	Turns a voice into another kind: a child, a deep voice, a robot, a monster or a cartoon.	把声音变成另一种：孩童、低沉、机器人、怪兽或卡通。
+fx.pitch_correct	Moves a voice to the nearest note of a key and scale as it sings: quickly for a hard, even sound, slowly so that it still wavers as it does.	把歌声校正到所选调式音阶里最近的音：快则音准生硬平直，慢则保留原本的颤音。
+fx.harmony	Adds one or two voices that sing a third, a fifth or an octave above or below, as the key and scale have it.	加上一两个和声声部，按所选调和音阶唱高或低三度、五度或八度。
+fx.vocal_remover	Takes out what lies in the middle of a stereo song, the voice of most songs, to sing along; or keeps it alone. Bass and drums below the crossover stay.	去掉立体声歌曲正中间的声音（多数歌曲的人声就在中间），用来做伴奏；也可以只留人声。分界以下的低音和鼓保留。
 fx.pitch_shift	Makes the sound higher or lower; its speed stays.	让声音变高或变低，速度不变。
 fx.chorus	Makes one voice or instrument sound like several.	让一个声音像好几个一起。
 fx.flanger	Gives the sound a whirling, jet-like sweep.	让声音带上飞机掠过般的扫频感。
@@ -3013,6 +3020,20 @@ param.afx.filter.type	What is left: low tones, high tones, only a range, or all 
 param.afx.filter.freq	At which pitch it cuts: lower numbers are deeper.	在哪个频率上切，数值越小越低沉。
 param.afx.filter.q	How pointed it is at that pitch: higher is narrower or rings more.	在那个频率上多尖锐，越大越突出。
 param.afx.filter.slope	How steeply it cuts: the higher, the less is left beyond the pitch.	切得多陡，越大切得越干净。
+param.afx.voice_changer.style	What kind of voice it becomes.	变成哪一种声音。
+param.afx.pitch_correct.tonic	The key of the song: its notes are those that a voice is moved to.	歌曲的调：声音被校正到这个调里的音。
+param.afx.pitch_correct.scale	Chromatic: every semitone; major or minor: the notes of that scale in the key.	半音阶：每个半音都可以；大调或小调：只用这个调里音阶上的音。
+param.afx.pitch_correct.speed	How quickly a voice comes to its note: 0 at once, a few hundred milliseconds lets it waver as it does.	声音被拉到音上的快慢：0 为立即，几百毫秒则保留自然的颤音。
+param.afx.pitch_correct.amount	How much of the way to its note it is moved.	向目标音校正多少。
+param.afx.pitch_correct.formant	Keeps the character of the voice while its pitch is moved.	校正音高时保留嗓音的特点。
+param.afx.harmony.tonic	The key of the song: the voices sing its notes.	歌曲的调：和声唱这个调里的音。
+param.afx.harmony.scale	Major or minor: the voices go by the notes of the scale; chromatic: by semitones, a third is four.	大调或小调：和声按音阶上的音走；半音阶：按半音算，三度是四个半音。
+param.afx.harmony.harmony	Which voices sing, and how far from the voice.	唱哪几个声部，离原声多远。
+param.afx.harmony.level	How loud the voices are against the voice itself.	和声相对原声的音量。
+param.afx.harmony.formant	Keeps the character of the voice in the voices.	和声保留原来嗓音的特点。
+param.afx.vocal_remover.vocals	Remove: what is in the middle goes. Keep alone: only what is in the middle stays.	去掉：正中间的声音去掉。只留人声：只留下正中间的声音。
+param.afx.vocal_remover.amount	How much of the middle is taken out, or how much of the rest.	去掉多少正中间的声音，或去掉多少其余的声音。
+param.afx.vocal_remover.bass	Below this nothing changes: bass and kick drum lie in the middle too.	低于这个频率的声音不变：贝斯和底鼓通常也在正中间。
 param.afx.pitch_shift.semitones	Higher or lower by so many semitones: 12 is an octave.	升高或降低几个半音，12 为一个八度。
 param.afx.pitch_shift.cents	Fine tuning of the pitch: 100 is a semitone.	微调音高，100 为一个半音。
 param.afx.pitch_shift.formant	Keeps the character of a voice, so that it does not sound like a cartoon.	保留嗓音的特点，变调后不会像卡通人物。

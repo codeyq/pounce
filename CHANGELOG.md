@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.18.0 (preview) — 2026-12-12
+
+- Sound: Pitch correction, Harmony, Voice changer and Vocal remover are new effects; Find the key tells the key of music and sets it on them. 声音：新增音高校正、和声、变声和去人声效果；“识别调性”听出音乐的调，并设到这些效果里。
+- New: Zoom to the beat and Shake to the beat move pictures on the beats of the music. 新增：“卡点放大”和“卡点抖动”，画面在音乐拍点上放大或抖动。
+- Photos: a Map shows where photos were taken; places come from the camera, from GPX tracks or by hand. Compose places a crop by what is in the photo. Negative to positive works from the menu again. 照片：“地图”显示照片在哪里拍的，地点来自相机、GPX 轨迹或手动设定；“自动构图”按画面内容放置裁切。菜单里的“负片转正”恢复可用。
+- Films: the sky keeps dark clouds and the light below them; pressing on one of several things that stand together masks that one alone. 影片：天空识别包括暗云和下面的晚霞；在挨在一起的几样东西里点一个，只选中被点的那一样。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.17.0 (preview) — 2026-12-11
 
 - New pages: Quick (`⌘7`), for cutting fast, and Comp (`⌘8`), for compositions. 新页面：快剪（`⌘7`）用来快速剪辑，合成（`⌘8`）用来做合成。

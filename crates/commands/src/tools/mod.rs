@@ -180,6 +180,7 @@ pub(crate) mod templates;
 mod variables;
 pub(crate) mod story;
 mod punch;
+mod pulse;
 mod sounds;
 pub(crate) mod render;
 mod patch_movie;

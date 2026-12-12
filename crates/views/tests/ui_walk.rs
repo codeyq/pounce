@@ -540,6 +540,8 @@ fn every_control_is_reached_by_keys() {
                 Page::Audio => &["top", "editbar", "viewer", "timeline", "inspector", "mixer", "loudness", "bottom"],
                 Page::Deliver => &["top", "queue", "viewer", "inspector", "timeline", "bottom"],
                 Page::Photo => &["top", "browser", "viewer", "inspector", "shots", "bottom"],
+                Page::Cut => &["top", "browser", "viewer", "inspector", "editbar", "timeline", "bottom"],
+                Page::Compose => &["top", "browser", "viewer", "nodes", "inspector", "keyframes", "timeline", "bottom"],
             };
             // the edges between the panels come last, one stop
             let edge = r.h.tree().find(&way.last().unwrap()[0]).is_some_and(|n| n.role == Role::Splitter);

@@ -285,6 +285,7 @@ Without a default key: Record cue, Speak text…, Say again, Change voice…, Vo
 | `⇧C` | Cycle wipe style | `viewer.wipe` |
 | `⌥C` | Tiles | `viewer.tiles` |
 | `⌥⇧C` | Lightbox | `viewer.lightbox` |
+| `⌥⇧M` | Map | `viewer.map` |
 | `P` | Bypass everything | `viewer.bypass` |
 | `H` | Show key | `viewer.key` |
 | `⌥1` | Safe areas | `viewer.safe` |

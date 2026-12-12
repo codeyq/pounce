@@ -220,6 +220,21 @@ impl Picked {
         Ok(())
     }
 }
+/// A part of the map of the world that is asked for: `of` its square (Web Mercator), [west, north, east, south] from 0 to 1, as `w` by `h` pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapAsk {
+    pub of: [f64; 4],
+    pub w: u32,
+    pub h: u32,
+    pub dark: bool,
+}
+/// That part of the map: RGBA of 8 bits, sRGB, row after row.
+#[derive(Clone, Debug)]
+pub struct MapPicture {
+    pub w: u32,
+    pub h: u32,
+    pub px: Vec<u8>,
+}
 pub trait Platform {
     fn clipboard_text(&mut self) -> Option<String>;
     fn set_clipboard_text(&mut self, s: &str);
@@ -235,6 +250,10 @@ pub trait Platform {
     /// The picker of the photo library of the system: the person sees it, and Pounce only what they choose.
     fn pick_photos(&mut self) -> Ticket<Picked> {
         Ticket::ready(Picked::default())
+    }
+    /// A part of the map as the system draws it, fetched over the network. Err: why there is none (empty: there is no map where there is no window).
+    fn map(&mut self, _a: MapAsk) -> Ticket<Result<MapPicture, String>> {
+        Ticket::ready(Err(String::new()))
     }
     /// Index of the chosen button.
     fn alert(&mut self, a: Alert) -> Ticket<usize>;

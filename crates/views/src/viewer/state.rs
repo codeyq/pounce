@@ -29,6 +29,8 @@ pub enum Tiles {
     Compare,
     /// A picture of every clip that the filter of Shots keeps.
     Lightbox,
+    /// Photos of an album where they were taken.
+    Map,
 }
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

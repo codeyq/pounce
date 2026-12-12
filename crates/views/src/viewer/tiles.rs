@@ -79,6 +79,7 @@ pub struct Grid {
     /// Of an album: all photos, and some beside each other.
     photos: crate::shots::Shots,
     pub survey: crate::photo_survey::Survey,
+    pub map: crate::photo_map::Map,
 }
 impl Grid {
     /// What is compared with the target, at the moment that is shown.

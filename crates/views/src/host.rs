@@ -664,6 +664,7 @@ fn control(s: &mut Session, ui: &mut Ui, op: &str, a: &Value) -> Result<Value> {
                 None => {}
                 Some("off") => s.viewer.tiles = Tiles::Off,
                 Some("lightbox") => s.viewer.tiles = Tiles::Lightbox,
+                Some("map") if s.seq().is_some_and(|q| q.album) => s.viewer.tiles = Tiles::Map,
                 Some(m) => {
                     s.viewer.with = With::of(m).with_context(|| format!("no mode '{m}'"))?;
                     s.viewer.tiles = Tiles::Compare;
@@ -682,6 +683,7 @@ fn control(s: &mut Session, ui: &mut Ui, op: &str, a: &Value) -> Result<Value> {
             let mode = match s.viewer.tiles {
                 Tiles::Off => "off",
                 Tiles::Lightbox => "lightbox",
+                Tiles::Map => "map",
                 Tiles::Compare => s.viewer.with.name(),
             };
             Ok(json!({"mode": mode, "value": if s.viewer.parts { "parts" } else { "grid" }}))

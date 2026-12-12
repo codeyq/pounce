@@ -60,9 +60,36 @@ pub fn sky(p: &Picture, raw: bool) -> Result<Mask> {
 }
 /// The sky of a frame of film, which may have black bars.
 pub fn film_sky(p: &Picture, raw: bool) -> Result<Mask> {
-    let Some(b) = inside_bars(p) else { return sky(p, raw) };
+    let Some(b) = inside_bars(p) else { return Ok(with_footage(p, sky(p, raw)?)) };
     let part = p.crop(&b);
-    Ok(into(p, &b, &part, &sky(&part, raw)?))
+    let m = with_footage(&part, sky(&part, raw)?);
+    Ok(into(p, &b, &part, &m))
+}
+/// How much of a piece of the sky as footage has it has to be that of the photo, and how little of what the photo has may be it.
+const SHARED: f32 = 0.5;
+const NONE_OF_IT: f32 = 0.1;
+/// The sky of a photo, with what was made for footage (`sky::mask`): that one keeps clouds that are darker than the sky and the light below them down to the land, and
+/// finds no sky in the sand below a ridge; but it takes faces and rooms for sky. So it only counts where the photo has a sky: a piece of its sky of which the photo has
+/// half is taken whole, and a piece of that of the photo that does not reach the upper edge and of which it has nearly nothing is none.
+fn with_footage(p: &Picture, photo: Mask) -> Mask {
+    if photo.area() <= 0.0 {
+        return photo;
+    }
+    let film = crate::sky::mask(p);
+    let (w, h) = (p.w as usize, p.h as usize);
+    let mut out = photo.clone();
+    for v in crate::sky::photo::pieces(w, h, |i| film.v[i] > 127) {
+        if v.iter().filter(|i| photo.v[**i] > 127).count() as f32 >= SHARED * v.len() as f32 {
+            v.iter().for_each(|i| out.v[*i] = out.v[*i].max(film.v[*i]))
+        }
+    }
+    for v in crate::sky::photo::pieces(w, h, |i| photo.v[i] > 127) {
+        let said = v.iter().map(|i| film.v[*i] as f32).sum::<f32>() / 255.0 / v.len() as f32;
+        if said < NONE_OF_IT && v.iter().all(|i| *i >= w) {
+            v.iter().for_each(|i| out.v[*i] = film.v[*i])
+        }
+    }
+    out
 }
 /// What lies between black bars, of a picture that has some.
 pub fn inside_bars(p: &Picture) -> Option<Box2> {

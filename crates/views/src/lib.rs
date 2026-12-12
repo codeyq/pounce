@@ -51,6 +51,7 @@ pub mod photo_repair;
 pub mod photo_past;
 pub mod photo_versions;
 pub mod photo_survey;
+pub mod photo_map;
 pub mod photo_scope;
 pub mod point;
 pub mod posters;

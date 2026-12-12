@@ -341,14 +341,13 @@ fn object(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let v: Vec<(Outline, MaskTrack)> = match (point, one) {
                 (Some(p), _) => {
                     let masks: Vec<Mask> = tracks.iter().map(|t| t.get(here).unwrap_or_else(|| Mask::empty(t.w, t.h))).collect();
-                    ensure!(
-                        o.at.is_some_and(|q| pick(&masks, q).is_some()),
-                        "nothing was recognised at [{}, {}] in the frame {}",
-                        p[0],
-                        p[1],
-                        tc(&seq, s.shows[at].0)
-                    );
-                    chosen(tracks, &o).map(|t| (o.clone(), t)).into_iter().collect()
+                    if o.at.is_some_and(|q| pick(&masks, q).is_some()) {
+                        chosen(tracks, &o).map(|t| (o.clone(), t)).into_iter().collect()
+                    } else {
+                        // (what stands out only from what is around it)
+                        let t = part.run(|ctl| mask::pressed_on(&s.f.src, s.f.media.pictured(), s.f.stream, s.f.view(), &o, ctl))?;
+                        vec![(o.clone(), t.with_context(|| format!("nothing was recognised at [{}, {}] in the frame {}", p[0], p[1], tc(&seq, s.shows[at].0)))?)]
+                    }
                 }
                 _ => {
                     let w: Vec<Option<Outline>> = (0..tracks.len()).map(|k| outline(&tracks, k, &o, here)).collect();

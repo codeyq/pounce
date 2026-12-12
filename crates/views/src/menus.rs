@@ -288,7 +288,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .cmds(&["title.add", "subtitle.add"])
         .sub(sub("menu.titles"), list(&["title.attach", "title.attachUpright", "title.attachHidden", "title.detach", "title.watermark", "title.removeWatermark", "title.palette", "title.fonts", "title.spelling", "title.fromTable", "title.fromClips", "title.dataUpdate", "title.dataRelease", "template.publish", "template.save", "template.update", "template.export", "template.import"]))
         .sep()
-        .cmds(&["clip.speed", "clip.fitFill", "clip.freeze", "clip.introduce", "clip.reverse", "beat.ramp", "clip.swap", "clip.swapPrevious", "clip.link", "clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "clip.cutOut", "clip.sticker", "clip.textBehind", "clip.depth", "clip.dolly", "clip.screen", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen"])
+        .cmds(&["clip.speed", "clip.fitFill", "clip.freeze", "clip.introduce", "clip.reverse", "beat.ramp", "beat.pulse", "beat.shake", "clip.swap", "clip.swapPrevious", "clip.link", "clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "clip.cutOut", "clip.sticker", "clip.textBehind", "clip.depth", "clip.dolly", "clip.screen", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen"])
         .sub(sub("menu.ramps"), list(&all("ramp.")))
         .sub(sub("menu.pan"), list(&all("pan.")))
         .sub(sub("menu.crop"), list(&all("crop.")))
@@ -400,6 +400,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
                 "viewer.tiles",
                 "viewer.nodes",
                 "viewer.lightbox",
+                "viewer.map",
                 "viewer.bypass",
                 "viewer.look",
                 "viewer.leftEye",
@@ -515,7 +516,7 @@ pub fn clip_items(ui: &Ui, s: &Session, id: pn_base::Id) -> Menu {
     let cutting = add(cutting.sep(), &["keyframe.rows"]);
     let ends = list(&["transition.add", "fade.in", "fade.out"]);
     let words = list(&["subtitle.split", "subtitle.merge", "subtitle.snap", "subtitle.snapSpeech", "subtitle.pull", "subtitle.push", "subtitle.link", "subtitle.unlink", "subtitle.toTitles", "subtitle.fromTitles", "subtitle.cues", "subtitle.ofFile"]);
-    let speed = list(&["clip.speed", "clip.fitFill", "clip.freeze", "clip.introduce", "clip.reverse", "beat.ramp"]);
+    let speed = list(&["clip.speed", "clip.fitFill", "clip.freeze", "clip.introduce", "clip.reverse", "beat.ramp", "beat.pulse", "beat.shake"]);
     let speed = family(speed, "menu.ramps", "ramp.");
     let speed = match has.contains(&"clip.speed") {
         true => speed.sep().item("tl.speed_lane", tr("tl.speed_lane").text).icon("speed").unavailable((!lane).then(|| tr("reason.no_timeline_here").text)),

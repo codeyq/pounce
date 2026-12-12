@@ -238,6 +238,24 @@ impl MediaInfo {
 #[serde(rename_all = "snake_case", remote = "Self")]
 pub enum LabelColor { #[default] None, Orange, Apricot, Yellow, Lime, Olive, Green, Teal, Navy, Blue, Purple, Violet, Pink, Tan, Beige, Brown, Chocolate }
 
+/// A place as files and this program write it (ISO 6709: "+48.858400+002.294500/", a height may follow) or as people do ("48.8584, 2.2945"): latitude and
+/// longitude in degrees. None: no place, also 0, 0, which is what a receiver says that has not found one.
+pub fn place_of(s: &str) -> Option<[f64; 2]> {
+    let s = s.trim().trim_end_matches('/');
+    let v: Vec<f64> = if s.contains([',', ' ', ';']) {
+        s.split([',', ' ', ';']).filter(|x| !x.is_empty()).map(|x| x.parse().ok()).collect::<Option<Vec<f64>>>()?
+    } else {
+        // signed numbers, one after the other
+        let starts: Vec<usize> = s.char_indices().filter(|(i, c)| matches!(c, '+' | '-') && (*i == 0 || !s[..*i].ends_with(['e', 'E']))).map(|x| x.0).collect();
+        (0..starts.len()).map(|k| s[starts[k]..starts.get(k + 1).copied().unwrap_or(s.len())].parse().ok()).collect::<Option<Vec<f64>>>()?
+    };
+    let (a, o) = (*v.first()?, *v.get(1)?);
+    (v.len() <= 3 && a.abs() <= 90.0 && o.abs() <= 180.0 && (a, o) != (0.0, 0.0) && a.is_finite() && o.is_finite()).then_some([a, o])
+}
+/// A place as it is kept (the field `gps` of an item): six digits are a tenth of a metre.
+pub fn place_text([a, o]: [f64; 2]) -> String {
+    format!("{a:+010.6}{o:+011.6}/")
+}
 /// `Clip::channel_order` as it is written and read: "2 1", a place without a channel is "–".
 pub fn channel_text(order: &[u8]) -> String {
     order.iter().map(|n| if *n == 0 { "–".to_string() } else { n.to_string() }).collect::<Vec<_>>().join(" ")
@@ -520,6 +538,10 @@ impl MediaItem {
             _ => None,
         };
         self.fields.get(name).map(String::as_str).filter(|s| !s.is_empty()).or_else(|| meta(&format!("slate.{name}"))).or_else(file).or_else(|| meta(name)).unwrap_or("")
+    }
+    /// Where it was taken, latitude and longitude in degrees: as it was told here (the field `gps`), else as its file says. None: nowhere that is known.
+    pub fn located(&self) -> Option<[f64; 2]> {
+        place_of(self.field("gps"))
     }
     /// How its file, or its files, are read.
     pub fn pictures(&self) -> Pictures { self.imported().pictures() }

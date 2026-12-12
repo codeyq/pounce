@@ -53,6 +53,10 @@ pub(super) fn take(m: &mut MediaItem, x: &Xmp) -> Vec<&'static str> {
         m.notes = t.clone();
         v.push("notes")
     }
+    if let Some(at) = x.place.filter(|a| m.located().is_none_or(|b| (a[0] - b[0]).abs() > 5e-5 || (a[1] - b[1]).abs() > 5e-5)) {
+        super::place::set(m, Some(at));
+        v.push("place")
+    }
     for (k, t) in FIELDS.iter().zip([&x.title, &x.artist, &x.copyright]) {
         if let Some(t) = t.as_ref().filter(|t| t.as_str() != m.field(k)) {
             super::super::objects::set_field(m, k, t);
@@ -85,6 +89,7 @@ fn fill(m: &mut MediaItem, x: &Xmp) -> Vec<&'static str> {
         title: x.title.clone().filter(|_| free("title")),
         artist: x.artist.clone().filter(|_| free("artist")),
         copyright: x.copyright.clone().filter(|_| free("copyright")),
+        place: x.place.filter(|_| m.located().is_none()),
     };
     take(m, &x)
 }
@@ -146,7 +151,7 @@ pub(super) fn sidecar_write(app: &App, a: &Args) -> Result<Out> {
     for id in ids {
         let m = p.media.get(&id).with_context(|| format!("media:{id}"))?;
         let says = |k: &str| Some(m.field(k).to_string()).filter(|t| !t.is_empty());
-        let x = Xmp { rating: Some(m.rating), label: written(m.label), keywords: Some(m.keywords.clone()), title: says("title"), caption: Some(m.notes.clone()).filter(|t| !t.is_empty()), artist: says("artist"), copyright: says("copyright") };
+        let x = Xmp { rating: Some(m.rating), label: written(m.label), keywords: Some(m.keywords.clone()), title: says("title"), caption: Some(m.notes.clone()).filter(|t| !t.is_empty()), artist: says("artist"), copyright: says("copyright"), place: super::place::told(m) };
         let name = Path::new(&m.path).with_extension("xmp");
         let f = match &folder {
             Some(d) => d.join(name.file_name().with_context(|| format!("'{}' has no name", m.name))?),

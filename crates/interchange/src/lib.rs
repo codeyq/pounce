@@ -20,6 +20,7 @@ mod edl;
 mod exact;
 mod fcpxml;
 mod format;
+pub mod gpx;
 mod ids;
 mod jianying;
 mod labels;

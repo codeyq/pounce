@@ -1315,6 +1315,8 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
     ("photo", "from", "a photo of an album: photo_library.rs"),
     ("photo", "to", "a photo or a set, which has to be one; a folder: photo_choose.rs"),
     ("photo", "node", "a colour of a photo: photo_develop.rs"),
+    ("photo", "at", "a place on the earth, which is no thing that is there or not: photo_places.rs a_track_that_is_not_there_is_said"),
+    ("photo", "track", "GPX files, which have to be there: photo_places.rs a_track_that_is_not_there_is_said"),
     ("deliver", "job", "a job that is rendered: b_masters.rs a_platform_gets_nothing_and_the_person_has_everything_in_hand"),
     ("deliver", "id", "a job that waits for other Macs: b_masters.rs what_another_mac_does_not_do"),
     ("deliver", "to", "the file that is written: b_masters.rs"),

@@ -543,9 +543,10 @@ fn counted(ui: &mut Ui, s: &Session, list: &[Chip]) -> Vec<Found> {
     let done = ui.state::<Work>(work_id()).done;
     list.iter()
         .map(|x| {
-            let n = s.node(x.owner, x.node).filter(|n| x.set && n.windows.iter().any(|w| w.outline.is_some()))?;
+            let n = s.node(x.owner, x.node).filter(|n| x.set && n.windows.iter().any(|w| w.outline.is_some() || parts::kind(w) == "object"))?;
             let photos = s.seq().map_or(0, |q| q.video.iter().flat_map(|t| &t.clips).filter(|c| c.group == x.owner).fold(0, |a: u64, c| a.wrapping_mul(31).wrapping_add(c.id)));
-            let key = n.windows.iter().fold(done ^ photos, |k, w| k.wrapping_mul(31).wrapping_add(w.id));
+            // (a thing is found again in a stroke of each photo)
+            let key = n.windows.iter().fold(done ^ photos, |k, w| k.wrapping_mul(31).wrapping_add(w.id).wrapping_mul(31).wrapping_add(w.paint.len() as u64));
             let counts = ui.state::<Counts>(Id::new("photo.parts.counts"));
             if let Some((_, c)) = counts.of.get(&(x.owner, x.node)).filter(|c| c.0 == key) {
                 return c.lock().clone().flatten();

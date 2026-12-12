@@ -168,6 +168,11 @@ impl LiveSet {
     pub fn moving(&self) -> bool {
         !self.moving.is_empty()
     }
+    /// A value that whoever owns the set gives at once (an effect made of others that steers one of them as it goes).
+    pub fn put(&mut self, i: usize, v: f32) {
+        let s = &mut self.slots[i];
+        (s.off, s.cur) = (0.0, v)
+    }
     #[inline]
     pub fn f(&self, i: usize) -> f32 {
         self.slots[i].cur

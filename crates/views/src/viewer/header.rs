@@ -317,7 +317,7 @@ fn badges(s: &Session, info: &Info) -> Vec<Badge> {
     let how = if s.seq().is_some_and(|q| q.album) && w.wipe == super::state::Wipe::Vertical { String::new() } else { format!(" · {}", tr(w.wipe.key()).text) };
     add(g.compare, "compare", format!("{}{how}", tr("viewer.compare_on").text), w.wipe.icon(), false, Act::Compare);
     let tiles = w.tiles != Tiles::Off && !g.compare;
-    add(tiles, "tiles", if w.tiles == Tiles::Lightbox { name(if s.seq().is_some_and(|q| q.album) { "tiles.grid" } else { "tiles.lightbox" }) } else if s.seq().is_some_and(|q| q.album) { name("tiles.on") } else { format!("{} · {}", tr("tiles.on").text, tr(super::tiles::WITH[w.with as usize]).text) }, "grid_view", false, Act::Tiles);
+    add(tiles, "tiles", if w.tiles == Tiles::Map { name("map.badge") } else if w.tiles == Tiles::Lightbox { name(if s.seq().is_some_and(|q| q.album) { "tiles.grid" } else { "tiles.lightbox" }) } else if s.seq().is_some_and(|q| q.album) { name("tiles.on") } else { format!("{} · {}", tr("tiles.on").text, tr(super::tiles::WITH[w.with as usize]).text) }, "grid_view", false, Act::Tiles);
     let film = s.page != crate::session::Page::Photo;
     add(g.bypass, "bypass", name(if film { "viewer.bypassed" } else { "here.hidden_badge" }), "bypass", true, Act::Run("viewer.bypass"));
     let without = s.playback().view();
@@ -462,7 +462,7 @@ fn badge(ui: &mut Ui, s: &mut Session, b: &Badge, r: Rect, words: bool) -> Optio
         }
         Act::Tiles => {
             if o.clicked {
-                ui.run(if s.viewer.tiles == Tiles::Lightbox { "viewer.lightbox" } else { "viewer.tiles" })
+                ui.run(match s.viewer.tiles { Tiles::Lightbox => "viewer.lightbox", Tiles::Map => "viewer.map", _ => "viewer.tiles" })
             }
             let id = ui.context_menu(&o, || super::tiles::menu(s));
             if let Some(x) = id {

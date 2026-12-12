@@ -42,6 +42,7 @@ pub const FIELDS: &[(&str, &str)] = &[
     ("edited", "photo that was developed: yes, no"),
     ("group", "photos that are developed with it: yes, no, a number"),
     ("album", "album that it is in; yes, no"),
+    ("place", "where it was taken: yes, no, or near a place: 48.85,2.35 (within 10 km), 48.85,2.35,50 (km)"),
 ];
 /// Fields that albums answer (`Around::edited`, `set` as `group:`, `albums`).
 const ALBUMS: [&str; 3] = ["edited", "group", "album"];
@@ -246,6 +247,20 @@ pub struct Around<'a> {
     pub set: usize,
     pub albums: &'a str,
 }
+/// A place and how far from it, of `place:48.85,2.35,20`: in km, 10 when it is not said.
+fn near(v: &str) -> Option<([f64; 2], f64)> {
+    let n: Vec<f64> = v.split(',').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
+    let at = place_of(&format!("{}, {}", n.first()?, n.get(1)?))?;
+    let km = n.get(2).copied().unwrap_or(10.0);
+    (n.len() <= 3 && km > 0.0 && km.is_finite()).then_some((at, km))
+}
+/// Kilometres between two places on the earth (as a sphere of the same volume: a few in a thousand off).
+pub fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let r = |d: f64| d.to_radians();
+    let (p, q) = (r(a[0]), r(b[0]));
+    let h = ((q - p) / 2.0).sin().powi(2) + p.cos() * q.cos() * ((r(b[1]) - r(a[1])) / 2.0).sin().powi(2);
+    2.0 * 6371.0 * h.sqrt().min(1.0).asin()
+}
 /// Something that can be seen.
 fn visible(c: char) -> bool {
     !(c.is_whitespace() || c.is_control() || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}'))
@@ -347,6 +362,7 @@ impl Query {
                 "date" => date_like(v),
                 "meta" => v.contains('='),
                 "label" => v == "any" || serde_json::from_value::<LabelColor>(serde_json::json!(v)).is_ok(),
+                "place" => word(&["yes", "no", "1", "0", "true", "false", "是", "否"]) || near(v).is_some(),
                 _ => true,
             };
             (!good).then(|| format!("{f}:{v} can match nothing: {f} is {}", FIELDS[t.field.unwrap_or(0)].1))
@@ -657,6 +673,10 @@ impl Term {
             "key" => m.keywords.iter().any(|k| has(k, v)),
             "bin" => has(a.bin, v) || self.op == Op::Same && a.bin.rsplit('/').next().is_some_and(|b| b.to_lowercase() == v),
             "offline" => a.offline == yes(v),
+            "place" => match near(v) {
+                Some((at, km)) => m.located().is_some_and(|p| apart(p, at) <= km),
+                None => m.located().is_some() == yes(v),
+            },
             "proxy" => m.proxy().is_empty() != yes(v),
             "log" => (m.info.has_video() && pn_color::space(m.color_space()).scene_referred()) == yes(v),
             "seen" => match v {
@@ -793,6 +813,22 @@ mod tests {
         ] {
             assert_eq!(Query::parse(q).matches(&m, &a), want, "{q}");
         }
+    }
+    /// Where it was taken: as the file says it, or as it was told, and near a place by kilometres; what cannot be a place is said.
+    #[test]
+    fn places() {
+        let (mut m, a) = (zf(), Around::default());
+        let is = |m: &MediaItem, q: &str| Query::parse(q).matches(m, &a);
+        assert!(is(&m, "place:no") && !is(&m, "place:yes") && !is(&m, "place:48.85,2.35"));
+        m.info.meta.insert("gps".into(), "+48.8584+2.2945/".into());
+        // (the Louvre is 3.2 km from the Eiffel tower)
+        for (q, want) in [("place:yes", true), ("place:48.8606,2.3376", true), ("place:48.8606,2.3376,3", false), ("place:48.8606,2.3376,3.5", true), ("place:-33.86,151.21,1000", false), ("-place:no", true)] {
+            assert_eq!(is(&m, q), want, "{q}")
+        }
+        m.fields.insert("gps".into(), "-33.856784+151.215297/".into());
+        assert!(is(&m, "place:-33.86,151.21") && !is(&m, "place:48.8606,2.3376"));
+        assert!((apart([48.8584, 2.2945], [48.8606, 2.3376]) - 3.16).abs() < 0.05, "{}", apart([48.8584, 2.2945], [48.8606, 2.3376]));
+        assert!(Query::parse("place:paris place:91,0 place:yes place:1,2,0").unknown().len() == 3, "{:?}", Query::parse("place:paris place:91,0").unknown());
     }
     /// A question that nobody means is read all the same, and ends.
     #[test]

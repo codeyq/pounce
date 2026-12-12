@@ -332,6 +332,7 @@ fn an_operation(t: &mut String, m: &mut M) {
         ("photo", "develop" | "as_camera") => "auto",
         ("photo", "preview" | "export_preview" | "preview_export") => "export_look",
         ("photo", "best" | "pick_best" | "cull" | "pick") => "sharpest",
+        ("photo", "geotag" | "set_location" | "gps" | "place") => "locate",
         ("photo", "undo" | "redo") => {
             *t = "history".into();
             return;

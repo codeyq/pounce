@@ -407,7 +407,8 @@ impl Viewer {
         }
         let album = s.page == Page::Photo || s.seq().is_some_and(|q| q.album);
         ui.cmds.set_label("viewer.lightbox", album.then(|| tr("tiles.grid").text));
-        for (id, t) in [("viewer.tiles", Tiles::Compare), ("viewer.lightbox", Tiles::Lightbox)] {
+        ui.cmds.enable("viewer.map", if album { Ok(()) } else { Err(tr("map.only").text) });
+        for (id, t) in [("viewer.tiles", Tiles::Compare), ("viewer.lightbox", Tiles::Lightbox), ("viewer.map", Tiles::Map)] {
             ui.cmds.set_on(id, s.viewer.tiles == t && !s.toggles.compare);
             if ui.command(id) {
                 s.viewer.toggle_tiles(t);
@@ -736,6 +737,8 @@ impl Viewer {
             if q.album && s.viewer.tiles == Tiles::Lightbox {
                 ui.draw.rect(p.area, surround(t, s.viewer.surround));
                 self.tiles.album(ui, s, &q, p.area);
+            } else if q.album && s.viewer.tiles == Tiles::Map {
+                self.tiles.map.show(ui, s, &q, p.area);
             } else if let (Some(f), Some(r)) = (pic.frame.clone(), &self.renders) {
                 ui.draw.rect(p.area, surround(t, s.viewer.surround));
                 squares(ui, s, p.area);

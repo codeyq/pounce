@@ -275,7 +275,8 @@ fn edges_are_pulled_by_keys() {
         r.none();
         let list: Vec<Node> = r.h.tree().nodes.iter().filter(|n| n.role == Role::Splitter && n.visible.w > 0.0 && n.visible.h > 0.0).cloned().collect();
         for e in list {
-            let at = |r: &Rig| r.h.tree().find(&e.path).map(|n| (n.rect.x.round(), n.rect.y.round(), n.rect.w.round(), n.rect.h.round())).unwrap_or_default();
+            // (where it is, and what it says: the edge under a video track stays where it is while the track grows upwards)
+            let at = |r: &Rig| r.h.tree().find(&e.path).map(|n| (n.rect.x.round(), n.rect.y.round(), n.rect.w.round(), n.rect.h.round(), n.value.clone())).unwrap_or_default();
             r.h.ui.set_focus(e.id, true);
             r.step();
             let was = at(&r);

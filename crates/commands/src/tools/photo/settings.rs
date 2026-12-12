@@ -8,7 +8,7 @@ pub const PARTS: &[&str] = &["light", "color", "detail", "effects", "lens", "mas
 pub(super) const USUAL: usize = 6;
 
 /// What is of the one photo that it was done to, whoever it is developed with: values of `photo op=edit`.
-pub(super) const OF_ONE: [&str; 10] = ["crop", "aspect", "straighten", "flip_h", "flip_v", "turn", "upright", "vertical", "horizontal", "distortion"];
+pub(super) const OF_ONE: [&str; 11] = ["crop", "aspect", "compose", "straighten", "flip_h", "flip_v", "turn", "upright", "vertical", "horizontal", "distortion"];
 /// How camera RAW is developed, as far as it is seen. (What is not here says how its file is read: size, space, gamut.)
 pub(super) const RAW: [(&str, &str); 9] = [
     ("raw_exposure", "light"),

@@ -101,6 +101,7 @@
 <{0}> of an event	イベントの<{0}>
 <{}> of an event	イベントの<{}>
 @comp/… is of the nodes of a composition	@comp/… はコンポジションのノード用です
+A	A
 A .cc file holds one correction: choose one clip, or .ccc or .cdl	.ccファイルには補正を1つしか保存できません：クリップを1つ選択するか、.cccまたは.cdlを使用してください
 A .dcp is a package for cinemas: choose Package DCP	.dcpは劇場用パッケージです：「パッケージ」でDCPを選んでください
 A .imf is an IMF master: choose Package IMF	.imfはIMFマスターです：「パッケージ」でIMFを選んでください
@@ -853,11 +854,14 @@ Autosave after	自動保存までの時間
 Average	平均
 Avid Log Exchange	Avid Log Exchange
 Axis	軸
+A♭	A♭
+B	B
 B-frames	Bフレーム
 B-roll	Bロール
 B-roll role	役割：Bロール
 B-spline	B スプライン
 Background Opacity	背景の不透明度
+Bass Below	低音の境目
 Black and white negative	白黒ネガ
 Black strip	黒い帯
 Blurred photo	ぼかした写真
@@ -1138,15 +1142,19 @@ Bypassed	バイパス中
 Byte for byte the file that {vendor} published: {name}	{vendor}が公開したファイルとバイト単位で一致：{name}
 Bytes	バイト
 Bézier	ベジェ
+B♭	B♭
 C	C
 CAF of {0} bits is not supported	{0}ビットのCAFには対応していません
 Camera and settings	カメラと撮影設定
+Cartoon	アニメ声
 CDL Power	CDLパワー
 Chapter bar	チャプターバー
+Child	子ども
 Choose a photo first	先に写真を選択してください
 Choose a photo of somebody first	先に人物の写真を選択してください
 Choose three or more photos of the same place	同じ場所の写真を3枚以上選んでください
 Choose two photos or more	写真を 2 枚以上選んでください
+Chromatic	クロマチック
 CIE	CIE
 Cinematic music	映画風の音楽
 CJK–Latin Spacing	和欧文間隔
@@ -1574,7 +1582,10 @@ Compiled apart…	別プロセスでコンパイル中…
 Compiling its kernels took longer than {0} s and was ended	カーネルのコンパイルが{0} sを超えたため中止しました
 Compiling its kernels took more than {0} MB of memory and was ended	カーネルのコンパイルが{0} MBを超えるメモリを使ったため中止しました
 Compiling…	コンパイル中…
+Compose	自動構図
+Compose is on or off	自動構図はオンかオフです
 Compose page	合成ページ
+Compose places a crop of a shape: choose the shape too	自動構図は比率の切り抜きを配置します：比率も選んでください
 Composite	コンポジット
 Composition	コンポ
 Compositions	コンポジション
@@ -1743,6 +1754,8 @@ Cyan slice	シアンスライス
 Cyan softness	シアンのソフトネス
 Cycle wipe style	ワイプスタイルを切り替え
 Cylinder	円柱
+C♯	C♯
+D	D
 D-Log M is an approximation: DJI publishes no formula	D-Log M は近似です：DJI は式を公開していません
 DCP (a folder for cinemas)	DCP（劇場用フォルダ）
 DCP 2K flat	DCP 2K フラット
@@ -1750,6 +1763,7 @@ DCP 2K scope	DCP 2K スコープ
 DCP 4K flat	DCP 4K フラット
 DCP picture	DCPの映像
 DCP standard	DCPの規格
+Deep voice	低い声
 Densest	最も濃い部分
 DJI .SRT color_md=d_cinelike (a flat Rec.709 look, not a log curve)	DJI .SRT color_md=d_cinelike（フラットな Rec.709 ルックで、ログカーブではありません）
 DJI .SRT color_md={0}	DJI .SRT color_md={0}
@@ -2043,6 +2057,7 @@ Dynamic metadata file	ダイナミックメタデータのファイル
 Dynamic metadata is read of H.265; this file is {0}	ダイナミックメタデータはH.265から読み取ります。このファイルは{0}です
 Dynamic trim	ダイナミックトリム
 Dynamics	ダイナミクス
+E	E
 EBU +18 scale	EBU +18スケール
 EBU +9 scale	EBU +9スケール
 EBU Bars	EBUカラーバー
@@ -2175,17 +2190,21 @@ Expected {0} at character {1}	{1} 文字目には {0} が必要です
 Expected {0} at character {1}, not {2}	{1} 文字目には {2} ではなく {0} が必要です
 Expects {space}	入力は{space}
 Exponential	指数
+E♭	E♭
 Fastest is between 100 and {1} %	最大速度は 100～{1} % です
+Fifth above	5度上
 Film Base	フィルムベース
 Film from text	テキストから動画
 Film from text…	テキストから動画…
 Film Negative	フィルムネガ
 Film negative	フィルムネガ
 Films are cut quickly on this page	すばやいカットはこのページで行います
+Find the key	キーを検出
 Finds passages of a long film that stand by themselves and makes an upright timeline with captions of each. What is said is transcribed first.	長い動画から、それだけで成り立つ部分を見つけ、字幕付きの縦型タイムラインにします。話している内容は先に文字起こしします。
 Finish talking head	トーク動画を仕上げる
 Finished. One undo takes all of it back	仕上がりました。1回の取り消しですべて元に戻ります
 Flight data	フライトデータ
+Forget places	撮影場所を消去
 Freeze and introduce	静止して紹介
 From 0.5 to 30 seconds	0.5～30 秒
 From 1 to 10 seconds	1～10 秒
@@ -2194,14 +2213,20 @@ From 1.02 to 1.5	1.02 から 1.5 まで
 From 1.1 to 4 times as close	1.1 から 4 倍まで
 From 2 to {3} pieces	2～{3} 枚に分割できます
 From 64 to 16384 pixels	64～16384 ピクセル
+F♯	F♯
+G	G
 Gives a photo depth: whoever is in front comes nearer faster than the background.	写真に奥行きを付けます。手前の人が背景より速く近づきます。
+Harmony	ハーモニー
+Harmony Level	ハーモニーの音量
 How it will look	仕上がりのプレビュー
 ID photo…	証明写真…
 Import recordings or photos first	先に素材や写真を読み込んでください
 In a screen recording the picture comes closer to where somebody types, points or opens something, and goes away again.	画面収録で、入力、クリック、メニューを開いた場所に寄り、終わると戻ります。
 Instant film	インスタント写真
+Interval	音程
 Introduction	紹介
 Introduction made. Change the words	紹介を作成しました。文字を変更してください
+Keep alone	これだけ残す
 Lays a bar along the lower edge of the picture that says how far the film is, with the names of its chapters.	映像の下端に、再生位置とチャプター名を示すバーを置きます。
 Lays bars over the picture that move with the sound: of the chosen clip, or of the whole film. With a spectrum chosen, it hears the sound again.	音に合わせて動くバーを映像の上に置きます。選んだクリップの音、または全体の音です。スペクトラムを選んでいるときは、音を聞き直します。
 Lengths go from 3 to 600 seconds, and the longest has to be longer than the shortest	長さは 3 から 600 秒で、最長は最短より長くしてください
@@ -2211,6 +2236,7 @@ Long picture	縦長の画像
 Lowering is between 0 and 40 dB	下げる量は 0～40 dB です
 Made a sticker. Edge and shadow are in the Inspector	ステッカーにしました。縁と影はインスペクタで変えられます
 Made automatically	自動で作成
+Major	メジャー
 Make a film	動画を作る
 Make cover	カバーを作成
 Make cover of this frame	このフレームでカバーを作成
@@ -2224,11 +2250,16 @@ Mark good covers	カバーに良い場面をマーク
 Merge to long exposure	長時間露光に合成
 Merge to remove people	合成して人を消す
 Merge to star trails	星の軌跡に合成
+Minor	マイナー
+Monster	モンスター
 More of the shoulders has to be seen	肩がもっと写っている必要があります
+Musical Scale	音階
 Negative to positive	ネガをポジに
 No face is seen in this photo	この写真には顔が見つかりません
 No face is seen in {0}	{0} に顔が見つかりません
 No faces and no number plates were found	顔もナンバープレートも見つかりませんでした
+No key stands out: it is too short, has no notes or is in no key	調を判別できません：短すぎるか、音符がないか、どの調でもありません
+No key was found	調が見つかりません
 No recording is seen there	そこには映像がありません
 No sound that comes with Pounce is called {0}	{0}という付属の効果音はありません
 No timeline was made	タイムラインは作られませんでした
@@ -2239,17 +2270,28 @@ Nobody is seen for long enough	人物が写っている時間が短すぎます
 Nothing came closer: the shots of one recording come closer in turn	寄りにできるカットがありません。同じ素材のカットが続くときに1つおきに寄ります
 Nothing stands out of {0}	{0} には切り抜ける被写体がありません
 Nothing to zoom in on: this is for screen recordings in which somebody types or points at something	寄る場所がありません。入力や操作のある画面収録に使います
+Octave above	1オクターブ上
+Octave below	1オクターブ下
+On a beat it comes closer or shakes	拍で寄るか揺れます
+On the beats of the music the chosen pictures come closer for a moment, and then go back.	音楽の拍で、選んだ映像が一瞬寄ってから元に戻ります。
+On the beats of the music the chosen pictures shake for a moment.	音楽の拍で、選んだ映像が一瞬揺れます。
 One inch, 25 × 35 mm	1 インチ、25 × 35 mm
 Only sound of the timeline can be shown	表示できるのはタイムラインの音だけです
 Passport of China, 33 × 48 mm	中国パスポート、33 × 48 mm
 Piano	ピアノ
 Piano music	ピアノ音楽
+Pitch Correction	ピッチ補正
+Places the crop where it lies best on what is in the photo: no face cut in two, the main one on a line of thirds	写真の内容に合わせて切り抜きを配置します：顔を切らず、主役を三分割線に置きます
 Plays the clip, runs it back at the same speed, and plays it again.	クリップを再生し、同じ速さで逆再生して、もう一度再生します。
+Pulse to the beat	ビートでズーム
 Punch in	1カットおきに寄る
+Put here	ここに置く
 Put the playhead on a picture of somebody first	先に再生ヘッドを人物の映像に合わせてください
 Puts large words behind whoever is in the picture: they stand in front of the letters.	大きな文字を人物の後ろに置きます。人物が文字の前に立ちます。
 Quick page	クイックカットページ
 Remove the stabilisation first	先にスタビライズを解除してください
+Retune Speed	補正スピード
+Robot	ロボット
 Round corners	角丸
 Round picture	丸い小窓
 Rounded	角丸
@@ -3396,6 +3438,8 @@ Say where each part begins and ends	各部分の始まりと終わりを指定�
 Scene Range	シーンの範囲
 Select a recording of a drone first	先にドローンの映像を選択してください
 Select photos on the timeline first	先にタイムラインの写真を選んでください
+Set places	撮影場所を設定
+Shake to the beat	ビートで揺らす
 shape of the border	枠の形
 Sheet to print, 6 × 4 inches	印刷用シート、6 × 4 インチ
 Show before and after	前後の比較を作る
@@ -4142,6 +4186,7 @@ Subtitles of the file	ファイル内の字幕を取り出す
 Tech	エレクトロ
 Text behind subject	被写体の後ろに文字
 The clip shows nothing	クリップに映像がありません
+The clock is -14 to 14 hours ahead of UTC	時計は UTC より -14 から 14 時間進んでいます
 The film has no chapters yet: name markers, then add the bar again	まだチャプターがありません。マーカーに名前を付けてから、もう一度追加してください
 The film is too short	映像が短すぎます
 The flight data of these clips does not say this	これらのクリップのフライトデータにはこの項目がありません
@@ -4156,6 +4201,7 @@ The playhead is not on {2}	再生ヘッドが {2} の上にありません
 The recording holds no subtitles	素材に字幕が含まれていません
 The spectrum lies over the picture. Style and colours are in the Inspector.	スペクトラムを映像の上に置きました。スタイルと色はインスペクタで変えられます。
 The speed goes from {1} to {2} %	速さは {1} から {2}% までです
+The strength lies between 0 and 1	強さは 0 から 1 の間です
 The subtitle at {0} is too long for STL	{0} の字幕は STL には長すぎます
 The text has {0} letters; at most {1} make a film	テキストは {0} 文字です。最大 {1} 文字です
 The voice {0} cannot be used for this	声「{0}」は使えません
@@ -4172,21 +4218,31 @@ There is no flight data: turn on Video Subtitles in the app of the drone, and ke
 There is no music with a clear beat on the timeline	タイムラインに拍のはっきりした音楽がありません
 There is no sound from {0} to {1}	{0} から {1} までは音がありません
 Thinnest	最も薄い部分
+Third above	3度上
+Third and fifth above	3度と5度上
+Third below	3度下
+This is no GPX track	GPX トラックではありません
 This table is no look of ACES	このテーブルはACESのルックではありません
 Three words are needed: height, speed and distance	高さ・速度・距離の 3 語が必要です
 TITLE	タイトル
 Track {0} has no subtitles to say	トラック {0} に読み上げる字幕がありません
 Travel music	旅の音楽
+Tuning	チューニング
 Two inches, 35 × 49 mm	2 インチ、35 × 49 mm
 Type a name first	先に名前を入力してください
 Type the words first	先に文字を入力してください
+Up to a day apart: 0 to 1440 minutes	最大 1 日の差：0 から 1440 分
 Upbeat	軽快
 Upbeat music	軽快な音楽
 Visa of the USA, 51 × 51 mm	米国ビザ、51 × 51 mm
 Visa, 35 × 45 mm	ビザ、35 × 45 mm
+Vocal Remover	ボーカル除去
+Vocals	ボーカル
+Voice Changer	ボイスチェンジャー
 Web gallery	Webギャラリー
 Web gallery…	Webギャラリー…
 What they do	ひとこと紹介
+Where it was taken	撮影場所
 Where the sky is	空の場所
 Noise of photos	写真のノイズ
 Noise of film	動画のノイズ
@@ -4223,6 +4279,7 @@ With a border, 2048 px	枠付き、2048 px
 words on the border	枠の文字
 Zoom in on screen	画面をズーム
 Zoom in on screen recording	画面収録をズーム
+Zoom to the beat	ビートでズーム
 {0} chapters are too many: at most {1} have room	チャプターが多すぎます（{0} 個）。最大 {1} 個です
 {0} comes with Pounce	{0} は Pounce に付属しています
 {0} does not run on this Mac	{0} はこの Mac では動作しません
@@ -10873,6 +10930,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} % certain	確度 {n} %
 {n} / {of} fps	{n} / {of} fps
 {n} clips go with the music	{n} 個のクリップが音楽に合いました
+{n} clips move on the beats of the music	{n} 個のクリップが音楽の拍で動きます
 {n} faces and plates are covered. Look at the photos before you share them	{n} か所を隠しました。共有する前に写真を確認してください
 {n} good covers are marked	カバーに良い場面を{n}か所マークしました
 {n} LUTs relinked	{n} 個の LUT を再リンクしました
@@ -11400,6 +11458,8 @@ It is there already	已在该处	すでにその位置にあります
 It is too large	它太大	大きすぎます
 Jitter	抖动	ジッター
 Key	按键	キー
+Key	调	キー
+Key	调性	調
 Kind	种类	種類
 Last	最后	最後
 Last	末帧	末尾
@@ -13903,3 +13963,15 @@ No plants were found in it	植物は見つかりませんでした
 No buildings were found in it	建物は見つかりませんでした
 No mountains were found in it	山は見つかりませんでした
 No ground was found in it	地面は見つかりませんでした
+Map	地图	地図
+Put the chosen photos here	選択した写真をここに置く
+Forget where the chosen photos are	選択した写真の場所を消去
+Places from a track…	トラックから場所を設定…
+Show all of them	すべて表示
+{n} of {of} photos have a place	{of} 枚中 {n} 枚に場所があります
+None of these photos has a place. Choose photos and put them on the map with its menu, or give a track of where you were	これらの写真には場所がありません。写真を選択して地図のメニューで置くか、移動したトラックを指定してください
+No map: {why}	地図なし：{why}
+Map: Apple	地図：Apple
+On the map	地図に置く
+Choose photos first	先に写真を選択してください
+Only for photos: the map of an album	写真専用：アルバムの地図

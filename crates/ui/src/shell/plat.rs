@@ -174,6 +174,9 @@ impl Platform for MacPlatform {
     fn pick_photos(&mut self) -> Ticket<crate::core::Picked> {
         super::photos::pick(self.mtm, self.waker())
     }
+    fn map(&mut self, a: crate::core::MapAsk) -> Ticket<Result<crate::core::MapPicture, String>> {
+        super::map::picture(a, self.waker())
+    }
     fn save_panel(&mut self, o: SavePanel) -> Ticket<Option<PathBuf>> {
         let t = Ticket::new();
         let p = NSSavePanel::savePanel(self.mtm);

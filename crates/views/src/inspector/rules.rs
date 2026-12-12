@@ -76,9 +76,10 @@ pub const STRINGS: &[Entry] = &[
     ("rules.f.edited", "Edited photo", "已调整的照片"),
     ("rules.f.group", "Photos in its group", "同一分组的照片数"),
     ("rules.f.album", "Album", "相册"),
+    ("rules.f.place", "Where it was taken", "拍摄地点"),
 ];
 /// What the fields of `FIELDS` are called here, the one for any text first.
-const NAMES: [&str; 37] = [
+const NAMES: [&str; 38] = [
     "rules.f",
     "rules.f.name",
     "rules.f.cam",
@@ -116,6 +117,7 @@ const NAMES: [&str; 37] = [
     "rules.f.edited",
     "rules.f.group",
     "rules.f.album",
+    "rules.f.place",
 ];
 /// What a rule of this field begins with.
 fn first(field: &str) -> (&'static str, &'static str) {

@@ -125,7 +125,7 @@ const QUIET: [&str; 30] = [
     "pick.grey", "point_pick", "guides.draw", "crop.tool", "photo.red", "photo.orange", "photo.yellow", "photo.green", "photo.aqua", "photo.blue", "photo.purple", "photo.magenta",
 ];
 /// What there is nothing to find for in these pictures: `what_is_found_is_looked_for_in_all`.
-const FINDS: [&str; 4] = ["repair.find_dust", "repair.find_eyes", "repair.people", "photo.as_camera"];
+const FINDS: [&str; 5] = ["repair.find_dust", "repair.find_eyes", "repair.people", "photo.as_camera", "photo/compose"];
 /// Every control of every tab changes the three photos that are chosen and no other, in one step.
 #[test]
 fn every_control_of_the_column() {

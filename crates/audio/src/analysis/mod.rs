@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod clap;
 pub mod group;
+pub mod key;
 pub mod measure;
 pub mod retime;
 pub mod rhythm;

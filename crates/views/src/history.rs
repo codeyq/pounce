@@ -99,6 +99,10 @@ pub fn who(actor: &str) -> (&'static str, String) {
 const WORDS: &[(&str, &str)] = &[
     ("Add to queue", "加入队列"),
     ("Develop", "调整照片"),
+    ("Forget places", "清除拍摄地点"),
+    ("Pulse to the beat", "卡点放大"),
+    ("Set places", "设定拍摄地点"),
+    ("Shake to the beat", "卡点抖动"),
     ("Tag photos", "标记照片"),
     ("New mask", "新建蒙版"),
     ("Change mask", "修改蒙版"),
@@ -413,6 +417,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Import switcher recording", "导入切换台录制"),
     ("Input LUT", "输入 LUT"),
     ("Join angles", "合并机位"),
+    ("Key", "调性"),
     ("Key as transparency", "键作为透明度"),
     ("Keyframe policy", "关键帧跟随"),
     ("Learn noise", "学习噪声"),
