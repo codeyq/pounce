@@ -797,6 +797,8 @@ photo	proof	reads
 photo	print	cmd photo.print	changes
 photo	collage	cmd photo.collage	changes
 photo	tiles	cmd photo.tiles	changes
+photo	gallery	cmd photo.gallery	changes
+photo	negative	cmd photo.negative	changes
 photo	document	cmd photo.document	changes
 photo	cutout	cmd photo.cutout	changes
 photo	take_over	cmd photo.takeOver | cmd photo.fromLightroom | cmd photo.lightroomFolder	changes
@@ -1071,6 +1073,7 @@ subtitle	unlink	cmd subtitle.unlink	changes
 subtitle	convert	cmd subtitle.toTitles | cmd subtitle.fromTitles	changes
 subtitle	check	reads
 subtitle	fix	cmd subtitle.fix	changes
+subtitle	dub	cmd subtitle.dub	changes
 subtitle	spell	reads
 subtitle	export	cmd subtitle.save	changes
 subtitle	language	only none

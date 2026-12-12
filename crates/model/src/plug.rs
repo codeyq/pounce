@@ -2,6 +2,7 @@
 //! compositions), a transition or a generator, with the parameters, keyframes, schema and rows of the built-in ones. Here is what a plug-in says of itself, whether
 //! it is sound, and which are known; where they lie and who reviewed them is `pn_engine::plug`, how they are drawn `pn_render::fx::plug`.
 mod emit;
+pub mod dctl;
 pub mod kernel;
 mod types;
 use crate::params::{ParamDef, ParamSchema, ParamType};
@@ -356,6 +357,11 @@ impl Package {
         }
         let file = "kernels.metal".to_string();
         Package::parse(&v.to_string(), Some([(file.clone(), text.to_string())].into()), String::new()).map_err(|e| e.into_iter().map(|e| e.replace(&file, name).replace(MANIFEST, name)).collect())
+    }
+    /// A DCTL file (`dctl`).
+    pub fn parse_dctl(name: &str, text: &str) -> Result<Package, Vec<String>> {
+        let metal = dctl::to_metal(name, text).map_err(|v| v.into_iter().map(|e| format!("{name}: {e}")).collect::<Vec<_>>())?;
+        Package::parse_file(name, &metal)
     }
     /// What is different from an older one of the same major version that projects use; empty: whatever names that one can have this one.
     pub fn breaks(&self, old: &Manifest) -> Vec<String> {

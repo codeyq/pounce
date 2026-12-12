@@ -1,5 +1,12 @@
 # Changelog / 更新记录
 
+## 0.17.0 (preview) — 2026-12-11
+
+- New pages: Quick (`⌘7`), for cutting fast, and Comp (`⌘8`), for compositions. 新页面：快剪（`⌘7`）用来快速剪辑，合成（`⌘8`）用来做合成。
+- Photos: Merge to star trails, long exposure or without people; Negative to positive for scans of film; Web gallery writes a page with the photos. 照片：合并星轨、慢门、去除路人；负片转正，用于胶片扫描；“网页相册”把照片做成网页。
+- New: Dub subtitles says them with a voice of the Mac, each when it is shown, and the other sound goes down. DCTL files of DaVinci Resolve install as plug-ins. 新增：“字幕配音”用 Mac 的声音按字幕时间朗读，其他声音自动压低。达芬奇的 DCTL 文件可以作为插件安装。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.16.0 (preview) — 2026-12-11
 
 - New: Film from text. Type or paste a text: a voice of the Mac says it, recordings and photos of the project lie over it, with captions and music. 新增：“文稿成片”。写一段文字，用 Mac 的声音朗读，配上项目里的素材和照片、字幕和音乐。

@@ -2,7 +2,7 @@
 
 [中文](zh-CN/pages.md) · [Contents](index.md)
 
-The window has six pages, one for each kind of work: Media (`⌘1`), Edit (`⌘2`), Colour (`⌘3`), Audio (`⌘4`), Deliver (`⌘5`) and Photo (`⌘6`). They show the same project, the same selection and the same playhead. `⌘0` goes back to the last page.
+The window has six pages, one for each kind of work: Media (`⌘1`), Edit (`⌘2`), Colour (`⌘3`), Audio (`⌘4`), Deliver (`⌘5`) and Photo (`⌘6`). Two more, Quick (`⌘7`) and Comp (`⌘8`), come into the page bar when you open them once; right press the page bar to take any page out of it or put it back. All of them show the same project, the same selection and the same playhead. `⌘0` goes back to the last page.
 
 The footage in the pictures of this manual is generated; no camera recorded it. The names of cameras in it are those that a file of such a camera would have.
 
@@ -70,6 +70,14 @@ A card that Pounce has ejected may be taken out; if it is in use Pounce says wha
 - **Timeline**: subtitle tracks on top, video tracks, then audio tracks; at the left the header of each track; below, the overview of the whole timeline. **Meters** at the right.
 
 In a track header: the track's number (bright on a target track, where placed material lands), lock, sync lock (the track follows ripples), the eye or M (shown, heard), S (solo), auto-select (the track takes part in pasting, marks and navigation), on audio tracks the button that arms recording.
+
+## Quick
+
+For cutting fast: the Browser is wide at the left, the picture large beside it, and the whole timeline below with the edit bar. Nothing else is in the way; the Inspector and other panels come in when you ask for them.
+
+## Comp
+
+For compositions: the picture on top; below it the graph of the composition under the playhead, and beside the graph its keyframes; the Inspector at the right shows the node that you chose. A clip without a composition offers to make one.
 
 ## Colour
 

@@ -189,6 +189,9 @@ fn a_page_shows_one_overview() {
 fn bars_are_identical_on_all_pages() {
     for (w, h) in SIZES {
         let mut r = Rig::new(w, h);
+        // (all of them in the bar)
+        r.page(Page::Cut);
+        r.page(Page::Compose);
         r.page(Page::Media);
         let first = r.bars();
         assert!(first.len() > 25, "{} things in the bars", first.len());
@@ -788,7 +791,7 @@ fn every_page_at_every_size() {
             for p in PAGES {
                 r.page(p);
                 let shown: Vec<(PanelId, Rect)> = r.sh.s.win.rects.clone();
-                assert!(shown.len() >= 4, "{} panels on {}", shown.len(), p.id());
+                assert!(shown.len() >= if p == Page::Cut { 3 } else { 4 }, "{} panels on {}", shown.len(), p.id());
                 for (id, a) in &shown {
                     assert!(
                         a.w >= 40.0 && a.h >= 20.0 && a.x >= -0.5 && a.r() <= w + 0.5 && a.y >= 37.5 && a.b() <= h - 29.5,

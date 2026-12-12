@@ -122,7 +122,7 @@ pub const OVERLAYS: [&str; 18] = [
     "viewer.controls",
     "viewer.data",
 ];
-const PAGE_IDS: [&str; 7] = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.photo", "page.last"];
+const PAGE_IDS: [&str; 9] = ["page.media", "page.cut", "page.edit", "page.compose", "page.color", "page.audio", "page.deliver", "page.photo", "page.last"];
 
 /// The other playhead goes as far as the one that went (`toggle.gang`): as far apart as they were when they were put together.
 fn gang(s: &mut Session) {
@@ -211,6 +211,10 @@ pub fn go_page(s: &mut Session, ui: &mut Ui, p: Page) {
     crate::photo_desk::turn(s, ui);
     if p == Page::Deliver {
         s.win.deliver_dot = None;
+    }
+    // what somebody opened stays where they find it again, and the bar does not move under them
+    if p.for_some() {
+        let _ = layout::hide_page(ui, p, false);
     }
     ui.relayout();
 }

@@ -33,6 +33,8 @@ A parameter: `id`, `name` (`{"en", "zh"}`), `type` (`float`, `int`, `bool`, `cho
 
 A pass: `kernel` (a function), `inputs` (names of pictures: `source` of an effect, `from` and `to` of a transition, and the names of passes before), `name` (default: that of its function), `scale` (of the frame, 1/64 to 1; the last one has 1). The picture of the last pass is the result. Passes that are sealed lie in `kernels.sealed` instead of the files.
 
+**DCTL.** A DCTL file of DaVinci Resolve is a plug-in too: its `transform` (of the colours of a pixel, or of its three pictures) is written anew in the part of Metal below, `DEFINE_UI_PARAMS` become parameters, macros without arguments are put in. It is reviewed and bounded as any kernel; what has no place is told with its line.
+
 **One file.** A `.metal` file is a plug-in too: its first comment may hold the same object, in braces; without one it is an effect without parameters that is called as its file.
 
 ## Kernels

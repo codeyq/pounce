@@ -183,7 +183,18 @@ fn pages_are_hidden_and_shown() {
     let mut r = Rig::new();
     let all = ["media", "edit", "color", "audio", "deliver", "photo"];
     assert_eq!(r.pages(), all);
+    // those for some are asked for, and stay
+    assert!(r.h.ui.cmds.reason("page.showAll").is_none());
+    r.run("command page.cut");
+    r.run("command page.compose");
+    let every = ["media", "cut", "edit", "compose", "color", "audio", "deliver", "photo"];
+    assert_eq!(r.pages(), every);
     assert!(r.h.ui.cmds.reason("page.showAll").is_some());
+    r.run("command page.hide");
+    assert_eq!(r.sh.s.page, Page::Cut, "the one before");
+    r.run("command page.hide");
+    r.run("command page.media");
+    assert_eq!(r.pages(), all);
     r.sh.s.page = Page::Audio;
     r.settle();
     r.run("command page.hide");
@@ -218,7 +229,7 @@ fn pages_are_hidden_and_shown() {
     assert!(e.contains("One page stays") && r.h.ui.cmds.reason("page.hide").is_some(), "{e}");
     assert_eq!(r.agent(json!({"op": "state"})).unwrap()["pages"], json!(["edit"]));
     r.run("command page.showAll");
-    assert_eq!(r.pages(), all);
+    assert_eq!(r.pages(), every);
 }
 /// What is kept is, after everything else and after a new start, loaded as it was, to the pixel: splitters, panels, tabs, panels with windows, hidden pages and the
 /// second window; one press takes it back.

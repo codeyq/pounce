@@ -134,7 +134,7 @@ fn neutral(id: &str) -> Option<Value> {
         "optics_diffraction" | "optics_reflections" => json!({"amount": 0}),
         "sky" => json!({"shrink": 60, "feather": 0, "edges": 0, "relight": 0, "mix": 0}),
         // these always change the picture
-        "edge_detect" | "posterize" | "mirror" | "invert" | "kaleidoscope" | "threshold" | "jpeg_damage" | "pencil" | "watercolor" | "abstraction" | "halftone" => return None,
+        "edge_detect" | "posterize" | "mirror" | "invert" | "kaleidoscope" | "threshold" | "jpeg_damage" | "pencil" | "watercolor" | "abstraction" | "halftone" | "negative" => return None,
         _ => panic!("no neutral settings for {id}"),
     })
 }
@@ -339,6 +339,14 @@ fn previews_match_the_final_size() {
                         38.0
                     } else {
                         34.0
+                    }
+                }
+                // (densities are stops: what is a little off in the dark of a film is more in the scene)
+                "negative" => {
+                    if full {
+                        33.0
+                    } else {
+                        30.0
                     }
                 }
                 _ if full => 38.0f64.min(floor - 3.0),

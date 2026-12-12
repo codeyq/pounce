@@ -683,7 +683,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "still.show" => {
             match s.page {
                 Page::Color => {}
-                Page::Media | Page::Edit => {
+                Page::Media | Page::Edit | Page::Cut => {
                     ui.post(crate::browser::ShowTab("looks"));
                     if !ui.cmds.is_on("panel.browser") {
                         ui.run("panel.browser");

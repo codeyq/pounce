@@ -596,7 +596,7 @@ pub fn tell(s: &Session, ui: &Ui, t: &Thing) -> Told {
     }
     if t.sort == Sort::Page && s.open {
         o.key = ui.cmds.shortcut(&t.command);
-        o.does = tr(["lesson.page.media", "lesson.page.edit", "lesson.page.color", "lesson.page.audio", "lesson.page.deliver", "lesson.page.photo"][s.page as usize]).text.into()
+        o.does = tr(["lesson.page.media", "lesson.page.edit", "lesson.page.color", "lesson.page.audio", "lesson.page.deliver", "lesson.page.photo", "lesson.page.cut", "lesson.page.compose"][s.page as usize]).text.into()
     }
     if let Some(x) = object(s, &t.addr).filter(|_| o.does.is_empty() && t.picture.is_none()) {
         o.does = object_says(s, &x);
@@ -608,6 +608,10 @@ pub fn tell(s: &Session, ui: &Ui, t: &Thing) -> Told {
     if o.does.is_empty() && t.picture.is_none() {
         let fact = t.role == Role::Text && t.path.contains("inspector/body/scroll/") && !["duration", "clips"].iter().any(|x| t.path.ends_with(x));
         o.does = of_place(&t.path).or_else(|| of_section(t)).filter(|_| !fact).map(Into::into).unwrap_or_default()
+    }
+    // a choice of a row of them says what the row is for
+    if o.does.is_empty() && t.role == Role::Radio {
+        o.does = t.path.rsplit_once('/').and_then(|x| of_place(x.0)).map(Into::into).unwrap_or_default()
     }
     // a tab of a dock is its panel
     if o.does.is_empty()

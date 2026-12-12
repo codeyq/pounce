@@ -5,6 +5,9 @@ use pn_ui::i18n::Entry;
 pub const CHOICES: &[Entry] = &[
     // how a timeline is edited
     ("mode.tracks", "Tracks", "轨道"),
+    // what film a negative is
+    ("film.colour", "Colour negative", "彩色负片"),
+    ("film.bw", "Black and white negative", "黑白负片"),
     // what a render of a timeline of both eyes writes into a picture
     ("eyes.shown", "The eye that is shown", "显示的那只眼"),
     ("eyes.side_by_side", "Both eyes side by side", "双眼并排"),
@@ -1051,6 +1054,8 @@ pub const SHELL: &[Entry] = &[
     ("page.audio", "Audio", "音频"),
     ("page.deliver", "Deliver", "交付"),
     ("page.photo", "Photo", "照片"),
+    ("page.cut", "Quick", "快剪"),
+    ("page.compose", "Comp", "合成"),
     ("panel.browser", "Browser", "浏览器"),
     ("panel.viewer", "Viewer", "查看器"),
     ("panel.inspector", "Inspector", "检查器"),

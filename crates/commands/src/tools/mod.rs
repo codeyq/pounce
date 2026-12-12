@@ -80,6 +80,7 @@ pub use photo::{border as photo_border, collage as photo_collage, document as ph
 pub use photo::blur as photo_blur;
 pub use photo::effects as photo_effects;
 pub use photo::hdr as photo_hdr;
+pub use photo::negative as photo_negative;
 pub use photo::parts as photo_parts;
 pub use photo::repair as photo_repair;
 pub use photo::copy as photo_copy;
@@ -310,7 +311,7 @@ pub(crate) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {
         ("project_manager", "list" | "info" | "library_list") | ("project_template", "list" | "preset_list") | ("media_location", "get" | "check") => (true, true),
         ("project_template", "preset_apply") | ("media_location", "set" | "apply") => (true, true),
         ("help", op) => (op != "write", op != "write"),
-        ("photo", "export" | "sidecar_write" | "print" | "collage" | "tiles" | "document" | "cutout") => (false, false),
+        ("photo", "export" | "sidecar_write" | "print" | "collage" | "tiles" | "gallery" | "document" | "cutout") => (false, false),
         ("photo", "merge" | "denoise" | "enlarge") => (true, false),
         ("photo", "export_save" | "export_remove") => (true, false),
         ("photo", "list" | "get" | "export_look" | "export_presets" | "incoming" | "sharpest" | "proof" | "history") | ("immersive", "view" | "get" | "author") => (true, true),

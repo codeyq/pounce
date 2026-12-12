@@ -19,11 +19,31 @@ pub enum Page {
     Audio,
     Deliver,
     Photo,
+    /// The whole film and what comes into it.
+    Cut,
+    /// Graphs of compositions.
+    Compose,
 }
-pub const PAGES: [Page; 6] = [Page::Media, Page::Edit, Page::Color, Page::Audio, Page::Deliver, Page::Photo];
+/// In the order of the page bar.
+pub const PAGES: [Page; 8] = [Page::Media, Page::Cut, Page::Edit, Page::Compose, Page::Color, Page::Audio, Page::Deliver, Page::Photo];
+/// As `Page` counts them: their ids, their commands, their icons.
+const IDS: [&str; 8] = ["media", "edit", "color", "audio", "deliver", "photo", "cut", "compose"];
+const COMMANDS: [&str; 8] = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.photo", "page.cut", "page.compose"];
+const ICONS: [&str; 8] = ["page_media", "page_edit", "page_color", "page_audio", "page_deliver", "gallery", "cut", "node_layer"];
 impl Page {
     pub fn id(self) -> &'static str {
-        ["media", "edit", "color", "audio", "deliver", "photo"][self as usize]
+        IDS[self as usize]
+    }
+    /// The command that opens it, which is the word for it too.
+    pub fn command(self) -> &'static str {
+        COMMANDS[self as usize]
+    }
+    pub fn icon(self) -> &'static str {
+        ICONS[self as usize]
+    }
+    /// Those that are for some: in the page bar once they were opened.
+    pub fn for_some(self) -> bool {
+        matches!(self, Page::Cut | Page::Compose)
     }
     pub fn parse(s: &str) -> Option<Page> {
         PAGES.into_iter().find(|p| p.id() == s)

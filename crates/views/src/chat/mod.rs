@@ -1384,7 +1384,7 @@ fn lead(s: &mut Session, ui: &mut Ui, objs: Vec<crate::objects::Obj>) {
         [one] => s.click(one.clone(), None),
         _ => crate::host::select(s, same),
     }
-    if matches!(s.page, Page::Edit | Page::Audio | Page::Deliver) {
+    if matches!(s.page, Page::Edit | Page::Cut | Page::Audio | Page::Deliver) {
         crate::layout::show(ui, s.page, crate::layout::PanelId::Timeline)
     }
 }

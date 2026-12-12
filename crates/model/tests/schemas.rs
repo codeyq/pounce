@@ -36,7 +36,7 @@ fn presets_of_effects_fit() {
 }
 #[test]
 fn tables_are_well_formed() {
-    for (t, n) in [(VIDEO_FX, 94), (TRANSITIONS, 35), (GENERATORS, 17), (AUDIO_FX, 34)] {
+    for (t, n) in [(VIDEO_FX, 95), (TRANSITIONS, 35), (GENERATORS, 17), (AUDIO_FX, 34)] {
         assert_eq!(t.len(), n);
         assert_eq!(t.iter().map(|s| s.id).collect::<BTreeSet<_>>().len(), n, "ids are unique");
         t.iter().for_each(check);

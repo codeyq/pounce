@@ -280,6 +280,11 @@ impl LiveIn {
     /// It ends: the clip shows the first picture again.
     pub fn stop(&self) -> bool {
         let Some(o) = self.on.lock().take() else { return false };
+        // no picture comes after this: one being made ready is waited for, any later one finds it held (else it would call the file live again)
+        {
+            let _now = o.src.now.lock();
+            o.frozen.store(true, Release);
+        }
         self.frames.set_live(None);
         pn_render::identity::live(&o.path, None);
         if o.ear.is_some()

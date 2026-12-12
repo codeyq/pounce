@@ -250,7 +250,9 @@ impl<'a> Section<'a> {
         let come = ui.state::<String>(Id::new(COME));
         if *come == pkey {
             come.clear();
-            ui.reveal(rect(r.x, r.y, r.w, r.h + 240.0))
+            // at the top of what is seen: as much of it as there is room for
+            let room = ui.draw.clip_rect().h - 8.0;
+            ui.reveal(rect(r.x, r.y, r.w, room.max(r.h + 240.0)))
         }
         let subject = !self.addr.is_empty() && ui.subject() == self.addr;
         let o = ui.interact(r, id, Sense::CLICK | Sense::DRAG);

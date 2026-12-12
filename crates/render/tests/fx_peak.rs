@@ -10,7 +10,8 @@ use serde_json::json;
 const W: usize = 480;
 const H: usize = 270;
 /// Effects that say that they add light or contrast, and how: the picture's own peak is no limit to them. In HDR they add no more than in SDR.
-const ADDS: [(&str, &str); 23] = [
+const ADDS: [(&str, &str); 24] = [
+    ("negative", "a scene of its own: its brightest is the densest part of the film"),
     ("relight", "lights of its own"),
     ("sky", "a sky of its own, and its light on what stands before it"),
     ("haze", "light of the air"),

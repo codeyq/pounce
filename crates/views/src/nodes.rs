@@ -5,7 +5,7 @@ use crate::desk::source;
 use crate::desk::target::{Level, owner_address};
 use crate::favourites;
 use crate::objects::*;
-use crate::session::Session;
+use crate::session::{Page, Session};
 use crate::stamp;
 use crate::verbs::grade as verbs;
 use pn_base::*;
@@ -116,6 +116,9 @@ pub struct Nodes {
     comp: crate::comp::CompGraph,
     /// The graph of the composition is shown.
     composing: bool,
+    /// The same before the page of compositions was opened, and the page that was open last.
+    was_composing: bool,
+    page: Page,
     /// The graph that is shown of each owner: inside a compound node or of a layer (0: the first one).
     inside: HashMap<(Id, bool), Id>,
     /// That graph as the editor draws it, of a grade.
@@ -125,7 +128,7 @@ pub struct Nodes {
 }
 impl Default for Nodes {
     fn default() -> Self {
-        Nodes { level: Level::Clip, after: false, views: HashMap::new(), thumbs: HashMap::new(), rename: None, place: None, missing: Bg::new("pounce.luts", 1, 256), laid: None, comp: Default::default(), composing: false, inside: HashMap::new(), scoped: None, at: 0 }
+        Nodes { level: Level::Clip, after: false, was_composing: false, page: Page::Edit, views: HashMap::new(), thumbs: HashMap::new(), rename: None, place: None, missing: Bg::new("pounce.luts", 1, 256), laid: None, comp: Default::default(), composing: false, inside: HashMap::new(), scoped: None, at: 0 }
     }
 }
 /// One card of the graph that is shown.
@@ -527,8 +530,17 @@ fn add_menu(p: &Project, reason: Option<&str>) -> Menu {
 impl Nodes {
     pub fn ui(&mut self, ui: &mut Ui, s: &mut Session, area: Rect) {
         let _p = perf::scope("ui.nodes");
+        // the page of compositions shows theirs; elsewhere it is as it was there
+        if self.page != s.page {
+            if s.page == Page::Compose {
+                self.was_composing = std::mem::replace(&mut self.composing, true)
+            } else if self.page == Page::Compose {
+                self.composing = self.was_composing
+            }
+            self.page = s.page
+        }
         // the subject says which graph is meant
-        if let Some((k, _)) = s.sub.iter().last().cloned().and_then(|o| s.node_of(&o)) {
+        if let Some((k, _)) = s.sub.iter().last().cloned().and_then(|o| s.node_of(&o)).filter(|_| s.page != Page::Compose) {
             if s.is_level(k) && self.owner(s).is_none_or(|o| o != k) {
                 self.level = s.level();
                 self.after = self.level == Level::GroupAfter;

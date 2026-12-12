@@ -352,3 +352,115 @@ fn one_enlargement() {
     pn_media::dng_to(&big, &Dng::default(), &mut |b| { n += b.len(); Ok(()) }).unwrap();
     println!("{w}x{h} -> {}x{}: {after:.1} s, as a DNG of {} MB {:.1} s", big.w, big.h, n >> 20, t.elapsed().as_secs_f32());
 }
+/// Many of one view: stars draw their lines over a sky that is as even as their mean, water is the mean of all, and who walks through is gone, also where the camera was held by hand.
+#[test]
+fn many_of_one_view() {
+    let d = desk("merge-many");
+    let t = Texture::new(8);
+    let ground = |x: f64, y: f64| { let v = 0.02 + 0.25 * t.at(x, y).powi(2); [v * 0.9, v, v * 0.8] };
+    // a dark sky with a star that wanders by four pixels, over the ground
+    let star = |k: usize| move |x: f64, y: f64| -> [f32; 3] {
+        let d2 = (x - (100.0 + 4.0 * k as f64)).powi(2) + (y - 100.5).powi(2);
+        let s = 0.6 * (-d2 / 6.0).exp() as f32;
+        if y < 240.0 { [0.004 + s, 0.005 + s, 0.008 + s] } else { [0.0; 3] }
+    };
+    let mut ids = vec![];
+    for k in 0..8 {
+        let s = star(k);
+        let g = &ground;
+        ids.push(raw(&d, &format!("S{k}.dng"), k as u32, 0, [0.0; 2], &move |x, y| if y < 240.0 { s(x, y) } else { g(x, y) }));
+    }
+    // somebody in red who walks through, from the hand
+    for k in 0..7 {
+        let g = &ground;
+        let by = [[0.0, 0.0], [2.3, -1.2], [-3.4, 0.7], [1.1, 2.8], [4.2, -2.0], [-1.7, -3.1], [0.4, 1.9]][k];
+        ids.push(raw(&d, &format!("P{k}.dng"), 1000 + k as u32, 0, by, &move |x, y| {
+            let px = 80.0 + 90.0 * k as f64;
+            if (px..px + 60.0).contains(&x) && (150.0..380.0).contains(&y) { [0.5, 0.02, 0.02] } else { g(x, y) }
+        }));
+    }
+    let c = album(&d, &ids);
+    let read = |o: &Value| (o["merged"][0].clone(), pn_media::light(&PathBuf::from(o["merged"][0]["path"].as_str().unwrap()), &Default::default()).unwrap());
+    let (m, l) = read(&d.f.call("photo", json!({"op": "merge", "ids": c[..8], "kind": "star_trails"})));
+    assert_eq!((m["kind"].as_str(), PathBuf::from(m["path"].as_str().unwrap())), (Some("star_trails"), d.dir.join("S4-Trails.dng")), "{m}");
+    let line: Vec<f32> = (100..=128).map(|x| l.at(x, 100)[1]).collect();
+    assert!(line.iter().all(|v| *v > 0.3), "a line: {line:?}");
+    assert!(l.at(160, 100)[1] < 0.02 && l.at(80, 100)[1] < 0.02);
+    // (as even as the mean of eight, and no brighter than one: the brightest of eight would be both)
+    let sky = |l: &Light| -> Vec<f32> { (140..200).flat_map(|y| (300..600).map(move |x| (x, y))).map(|(x, y)| l.at(x, y)[1]).collect() };
+    let mean = |l: &Light| { let v = sky(l); v.iter().sum::<f32>() / v.len() as f32 };
+    let one = pn_media::light(&d.dir.join("S0.dng"), &Default::default()).unwrap();
+    let sd = |l: &Light| { let (v, m) = (sky(l), mean(l)); (v.iter().map(|x| (x - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt() };
+    println!("sky {:.5} {:.5}, noise {:.6} of {:.6}", mean(&l), mean(&one), sd(&l), sd(&one));
+    assert!((mean(&l) / mean(&one) - 1.0).abs() < 0.05 && sd(&l) < sd(&one) * 0.6, "{} {}", sd(&l), sd(&one));
+    // one long exposure: the star is an eighth as bright, all along
+    let (m, l) = read(&d.f.call("photo", json!({"op": "merge", "ids": c[..8], "kind": "long_exposure"})));
+    assert!(m["photos"].as_array().unwrap().iter().all(|p| p["moved_pixels"] == 0.0), "the camera stood still: {m}");
+    let line: Vec<f32> = (104..=124).map(|x| l.at(x, 100)[1]).collect();
+    assert!(line.iter().all(|v| *v > 0.05 && *v < 0.3), "{line:?}");
+    // nobody is left
+    assert!(d.f.no("photo", json!({"op": "merge", "ids": c[8..10], "kind": "without_people"})).contains("three photos"));
+    let (m, l) = read(&d.f.call("photo", json!({"op": "merge", "ids": c[8..], "kind": "without_people"})));
+    assert_eq!(m["photos"].as_array().unwrap().len(), 6, "{m}");
+    let by = [1.1, 2.8];
+    let (mut red, mut off, mut n) = (0, 0.0, 0.0);
+    for y in (30..H - 30).step_by(3) {
+        for x in (30..W - 30).step_by(3) {
+            let (v, g) = (l.at(x, y), ground(x as f64 + 0.5 - by[0], y as f64 + 0.5 - by[1]));
+            red += (v[0] > v[1] * 2.5) as usize;
+            (off, n) = (off + (v[1] / g[1]).log2().abs(), n + 1.0)
+        }
+    }
+    println!("red {red} of {n}, off {:.4} stops", off / n);
+    assert!(red == 0 && off / n < 0.06, "{red} {}", off / n);
+    // what is something else is left out, and says so
+    let u = Texture::new(23);
+    let other = raw(&d, "X.dng", 2000, 0, [0.0; 2], &|x, y| { let v = 0.02 + 0.25 * u.at(x, y).powi(2); [v, v, v] });
+    let x: Vec<String> = d.f.call("photo", json!({"op": "album", "album": "A", "ids": [other]}))["added"].as_array().unwrap().iter().map(|c| c["clip"].as_str().unwrap().into()).collect();
+    let (m, _) = read(&d.f.call("photo", json!({"op": "merge", "ids": [c[8], c[9], c[10], x[x.len() - 1]], "kind": "without_people"})));
+    assert_eq!(m["not_merged"].as_array().map(Vec::len), Some(1), "{m}");
+}
+/// A scan of a colour negative, orange, with film without picture at its edge, becomes the scene again: as bright from place to place, and grey where the scene was grey.
+#[test]
+fn a_negative_becomes_the_scene() {
+    let d = desk("negative");
+    let t = Texture::new(31);
+    // the scene: a grey ramp above, colours below
+    let scene = |x: f64, y: f64| -> [f32; 3] {
+        let v = 0.01 + 0.9 * (x / W as f64).powf(2.2) as f32;
+        if y < 200.0 { [v, v, v] } else { let k = (t.at(x, y) * 0.8 + 0.2) as f32; [v * k, v * (1.2 - k * 0.5), v * 0.6] }
+    };
+    // density as film makes it: each layer by its own steepness, and the orange mask of the base
+    let base = [0.92f32, 0.55, 0.30];
+    let gamma = [0.62f32, 0.58, 0.66];
+    let film = move |x: f64, y: f64| -> [f32; 3] {
+        if x < 24.0 { return base }
+        let s = scene(x - 24.0, y);
+        [0, 1, 2].map(|c| base[c] * 2f32.powf(-gamma[c] * (s[c] / 0.005).log2().max(0.0)))
+    };
+    let id = raw(&d, "NEG.dng", 0, 0, [0.0; 2], &film);
+    let c = album(&d, &[id]);
+    let o = d.f.call("photo", json!({"op": "negative", "ids": [c[0]]}));
+    println!("{o}");
+    let base_found = o["photos"][0]["base"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
+    assert!(base_found[0] > base_found[1] && base_found[1] > base_found[2], "the base is orange: {base_found:?}");
+    // as the scene: brighter where it was brighter, and grey where it was grey
+    let out = d.dir.join("out");
+    let e = d.f.call("photo", json!({"op": "export", "ids": [c[0]], "folder": out, "format": "png", "space": "srgb"}));
+    let i = pn_media::load_image(std::path::Path::new(e["photos"][0]["path"].as_str().unwrap())).unwrap();
+    let at = |x: u32, y: u32| i.px[(y * i.w + x) as usize];
+    let ramp: Vec<f32> = (0..8).map(|k| at(60 + k * 80, 100)[1]).collect();
+    println!("ramp {ramp:?}");
+    assert!(ramp.windows(2).all(|w| w[1] > w[0] + 0.01), "it rises: {ramp:?}");
+    for k in 1..7 {
+        let p = at(60 + k * 80, 100);
+        let off = (p[0] - p[1]).abs().max((p[2] - p[1]).abs());
+        assert!(off < 0.06, "grey stays grey: {p:?} at {k}");
+    }
+    // the same again does nothing new; off takes it away
+    let again = d.f.call("photo", json!({"op": "negative", "ids": [c[0]]}));
+    assert_eq!(again["photos"][0]["node"], o["photos"][0]["node"]);
+    d.f.call("photo", json!({"op": "negative", "ids": [c[0]], "off": true}));
+    assert!(d.f.no("photo", json!({"op": "negative", "ids": [c[0]], "off": true})).contains("none of these photos"));
+    assert!(d.f.no("photo", json!({"op": "negative", "ids": [c[0]], "film": "slide"})).contains("colour, bw"));
+}

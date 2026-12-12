@@ -229,15 +229,22 @@ pub fn read(path: &Path, password: Option<&str>) -> Result<Package> {
     let m = std::fs::metadata(path).with_context(|| format!("there is nothing at {}", path.display()))?;
     if m.is_file() {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        ensure!(name.ends_with(".metal"), "{name} is no plug-in: a folder with {MANIFEST}, or one file that ends with .metal");
+        if name.to_lowercase().ends_with(".dctl") {
+            return Package::parse_dctl(&name, &text(path, plug::kernel::MAX_TEXT)?).map_err(wrong);
+        }
+        ensure!(name.ends_with(".metal"), "{name} is no plug-in: a folder with {MANIFEST}, one file that ends with .metal, or a DCTL file");
         return Package::parse_file(&name, &text(path, plug::kernel::MAX_TEXT)?).map_err(wrong);
     }
     // a shader that was installed lies there as the file that it was
     if !path.join(MANIFEST).exists()
-        && let Some(f) = std::fs::read_dir(path)?.flatten().map(|e| e.path()).find(|f| f.extension().is_some_and(|e| e == "metal"))
+        && let Some(f) = std::fs::read_dir(path)?.flatten().map(|e| e.path()).find(|f| f.extension().is_some_and(|e| e == "metal" || e.eq_ignore_ascii_case("dctl")))
         && path.starts_with(folder())
     {
-        return Package::parse_file(&f.file_name().unwrap_or_default().to_string_lossy(), &text(&f, plug::kernel::MAX_TEXT)?).map_err(wrong);
+        let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if name.to_lowercase().ends_with(".dctl") {
+            return Package::parse_dctl(&name, &text(&f, plug::kernel::MAX_TEXT)?).map_err(wrong);
+        }
+        return Package::parse_file(&name, &text(&f, plug::kernel::MAX_TEXT)?).map_err(wrong);
     }
     ensure!(path.join(MANIFEST).exists(), "{} is no plug-in: there is no {MANIFEST} in it", path.display());
     let manifest = text(&path.join(MANIFEST), 1 << 18)?;
@@ -271,7 +278,7 @@ pub fn read(path: &Path, password: Option<&str>) -> Result<Package> {
 fn stamp(path: &Path) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
     let one = |p: PathBuf| std::fs::symlink_metadata(&p).ok().map(|m| (p, m.modified().ok(), m.len()));
     let mut v: Vec<_> = match std::fs::read_dir(path) {
-        Ok(d) => d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "metal" || e == "json" || e == "sealed")).filter_map(one).collect(),
+        Ok(d) => d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "metal" || e == "json" || e == "sealed" || e.eq_ignore_ascii_case("dctl"))).filter_map(one).collect(),
         Err(_) => one(path.to_path_buf()).into_iter().collect(),
     };
     v.sort();

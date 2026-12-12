@@ -336,6 +336,8 @@ const WORDS: &[(&str, &str)] = &[
     ("Picture in picture", "画中画"),
     ("Plug-in settings", "插件设置"),
     ("Point colour", "点颜色"),
+    ("Film negative", "负片转正"),
+    ("Dub subtitles", "字幕配音"),
     ("Prompter text", "提词文本"),
     ("Record", "录制"),
     ("Reframe", "自动重构图"),

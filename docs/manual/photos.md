@@ -139,6 +139,7 @@ Contrast and saturation have the numbers that they have on the Colour page: 0 is
 - **HDR** shows the light above white on a display that has it: clouds, snow in the sun, lamps. Everything darker stays as it is. HDR amount says how much. HEIC photos of phones that hold such light show it by themselves. Displays without it, and print, get the photo as it is with HDR off.
 - **Lens blur** puts out of focus what is nearer and farther than the subject. Focus: the subject, or the place that you press in the photo. Aperture: round, or with 5 to 9 blades. In a group each photo finds its own subject.
 - **AI noise reduction** takes the noise out of camera RAW, on this Mac. It makes a new photo (`-NR.dng`) in front of the old one.
+- **Negative to positive** (menu of a photo, or menu Colour) turns photos or scans of film negatives into the scene. Each one is measured by itself: the film without picture at its edge, else its brightest part, is the base; its thinnest and densest parts are black and white. It is the first node of the photo, Negative, where Film (colour or black and white) and Scene range can be changed; everything else in Developing works on the positive. Press it again to take it away.
 - **Enlarge to twice the size** makes a new photo twice as wide and high. After both, the new photo is the chosen one.
 
 ## Masks
@@ -183,6 +184,9 @@ Choose photos, or a photo of a group, and take one of these from their menu (rig
 | Merge to HDR panorama | The same, of views with several exposures each |
 | Merge focus | Views that are sharp in different places become one that is sharp everywhere |
 | Merge to reduce noise | A burst becomes one photo with less noise |
+| Merge to star trails | Many photos of the night sky, taken one after the other from where the camera stands, become one in which the stars draw lines. The sky stays as calm as the mean of all of them |
+| Merge to long exposure | Water and clouds become soft, as in one long exposure; photos taken by hand are laid on each other first |
+| Merge to remove people | Three or more photos of one place become one without those who walked through it |
 
 What moved is taken from one of the photos. The new photo is a DNG beside the originals, stands at the head of their group, and is developed like camera RAW. It takes 6 bytes for each pixel: 145 MB for 24 megapixels. A group of different exposures says so on its first photo; a press merges it.
 
@@ -218,6 +222,8 @@ Soft proof (menu of a photo › Print and proof) shows the photo as it will be i
 **Split into nine…**, beside it, cuts each chosen photo into nine square pictures (`name_1.jpg` to `name_9.jpg`, row by row) in a folder that you choose. Posted in that order they are one large picture. The middle of the photo is used: crop it first where something else matters.
 
 **ID photo…** makes photos for passports, visas, licences and forms out of chosen portraits. The person is cut out, put upright before white, blue or red, and the head gets the size that is asked for; you see it before you save. A sheet of 6 × 4 inches for printing can come with it. The person should look into the camera, with the shoulders in the picture. Whether an office takes the photo it decides itself.
+
+**Web gallery…** writes a folder with a page for the web: `index.html`, the photos large (2048 pixels on the longer side) and small, numbered. The page shows them side by side and, pressed, one by one (arrow keys, Esc, swiping on a phone). It works from a disk or on any web server and fetches nothing; the pictures say nothing of the camera or of where they were taken. Below each photo stands its title, if it has one.
 
 **Save cutout…** cuts people out of each chosen photo, or the things that stand out of it where nobody is, and saves them as PNG files that are transparent around them.
 

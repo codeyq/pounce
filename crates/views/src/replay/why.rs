@@ -10,6 +10,8 @@ pub const STRINGS: &[Entry] = &[
     ("lesson.page.color", "Colour is changed on this page", "颜色都在这一页调"),
     ("lesson.page.audio", "Sound is mixed on this page", "声音都在这一页调"),
     ("lesson.page.edit", "Films are cut on this page", "剪辑都在这一页做"),
+    ("lesson.page.cut", "Films are cut quickly on this page", "快速剪辑在这一页做"),
+    ("lesson.page.compose", "Compositions are made on this page", "合成都在这一页做"),
     ("lesson.page.photo", "Photos are edited on this page", "照片都在这一页修"),
     ("lesson.page.deliver", "Films are exported on this page", "成片从这一页导出"),
     ("lesson.page.media", "Footage is brought in on this page", "素材从这一页导入"),

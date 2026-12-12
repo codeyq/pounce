@@ -81,6 +81,8 @@ pub(crate) const REFUSED: &[Line] = &[
     ),
     ("there is no picture to judge", "There is no picture to judge", "没有可以判断的画面"),
     ("it does not show the same thing", "A photo does not show the same thing", "有照片拍的不是同一个画面"),
+    ("it is not as large as the first one", "A photo is not as large as the others", "有照片和其他照片尺寸不同"),
+    ("it takes three photos to tell who walked through them", "Choose three or more photos of the same place", "请选择同一地点的三张或更多照片"),
     ("these photos are of different sizes, or some stand upright", "The photos have different sizes, or some stand upright", "照片尺寸不同，或有横有竖"),
     ("no two of these photos overlap", "No two of these photos overlap", "这些照片没有重叠的部分"),
     ("these photos were not taken from one place", "These photos were not taken from one place", "这些照片不是在同一位置拍的"),

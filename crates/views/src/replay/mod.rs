@@ -1074,7 +1074,7 @@ fn along(way: &[Vec2], k: f32) -> Vec2 {
     }
     way.last().copied().unwrap_or(vec2(0.0, 0.0))
 }
-pub(crate) const PAGE_NAMES: [&str; 6] = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.photo"];
+pub(crate) const PAGE_NAMES: [&str; 8] = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.photo", "page.cut", "page.compose"];
 /// Between the parts of a list.
 pub(crate) fn list_mark() -> &'static str {
     let plain = ", ";

@@ -110,6 +110,7 @@ Effects, transitions and generators of others, or of your own. A plug-in is a fo
 - An update takes the place of an older version with the same first number (1.2.0 for 1.0.0). With another first number it stands beside it, and projects keep the one they were made with. Pounce refuses an older version in place of a newer one, and an update without a parameter that was there.
 - A **sealed** plug-in shows no kernels. Its password is typed once on each Mac: Settings, Plug-ins, Open it.
 - A project whose plug-in is not on this Mac opens, says so, keeps the values, and shows the picture without it; the check before a render names it. Packages and archives hold no plug-ins: install them on the other Mac.
+- **DCTL files** of DaVinci Resolve are installed the same way. A file with `transform` of a pixel's colours (or of its three pictures) becomes an effect of the category Colour, named as the file; its controls (sliders, value boxes, check boxes, combo boxes) become its parameters. It works on the numbers of the working space, as a DCTL does on those of the timeline. What has no place here is said with the line: LUTs of the file, transitions, structures, macros with arguments, `#include`, loops without a known end.
 - A plug-in works with its pictures and values alone. It reaches no files and no network. A heavy one can slow down playing and rendering.
 
 ```sh

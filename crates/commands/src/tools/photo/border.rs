@@ -91,7 +91,7 @@ pub(super) fn camera(make: &str, model: &str) -> String {
         }
     }
 }
-fn word(m: &MediaItem, w: &str) -> String {
+pub(super) fn word(m: &MediaItem, w: &str) -> String {
     let says = |k: &str| m.info.meta.get(k).map_or("", |v| v.trim());
     let date = || {
         let d = says("date");

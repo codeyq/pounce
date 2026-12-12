@@ -855,7 +855,7 @@ fn photo_tab(c: &Change) -> Option<&'static str> {
         _ => "photo.colour",
     })
 }
-const PAGES: [&str; 6] = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.photo"];
+const PAGES: [&str; 8] = super::PAGE_NAMES;
 fn tab_of(c: &Change) -> Option<usize> {
     match (&c.obj, &c.what) {
         (Obj::Window(..), _) => desk::tab_named("windows"),

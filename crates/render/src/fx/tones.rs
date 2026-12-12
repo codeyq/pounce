@@ -43,6 +43,12 @@ pub(crate) fn split_tone(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     };
     split(c, t, &s)
 }
+/// A scanned negative as the scene was: density above the base, from the thinnest to the densest part, is light from the darkest to the brightest.
+pub(crate) fn negative(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
+    let (base, thin, dense) = (p.v("base"), p.v("thin"), p.v("dense"));
+    let bw = (p.i("film") == 1) as u8 as f32;
+    c.pass(&M, "to_negative").ins(&[t]).u(&[[base[0], base[1], base[2], bw], [thin[0], thin[1], thin[2], p.f("range")], [dense[0], dense[1], dense[2], 0.0]]).like(t)
+}
 pub(crate) fn monochrome(c: &mut Ctx, p: &P, t: &Tex) -> Result<Tex> {
     let amount = p.pct("amount");
     if amount <= 0.0 {

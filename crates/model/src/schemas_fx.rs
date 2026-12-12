@@ -375,6 +375,13 @@ static BEAUTY: [ParamDef; 9] = [
 ];
 
 // ------------------------------------------------------------------ appended: tones, texture, light, tape, mattes
+const NEGATIVE_FILM: &[&str] = &["colour", "bw"];
+/// What a negative let through where nothing was exposed, and the densities of the darkest and the brightest of the scene, in stops, as the scan has them.
+static NEGATIVE: [ParamDef; 6] = [
+    ch("film", "Film", "胶片", NEGATIVE_FILM, 0, "film"), p("base", "Film Base", "片基", Vec3, [1., 1., 1., 0.], [0., 64.], [0., 4.], "", "film"),
+    p("thin", "Thinnest", "最薄处", Vec3, [0., 0., 0., 0.], [0., 24.], [0., 8.], "", "film"), p("dense", "Densest", "最密处", Vec3, [6., 6., 6., 0.], [0., 24.], [0., 12.], "", "film"),
+    f("range", "Scene Range", "场景范围", 9., [3., 16.], [4., 14.], "stops", "film"), MIX,
+];
 static SPLIT_TONE: [ParamDef; 6] = [
     col("shadows", "Shadows", "阴影", [0.2, 0.42, 0.5, 1.], "tint"), col("highlights", "Highlights", "高光", [0.95, 0.75, 0.5, 1.], "tint"), pct("strength", "Strength", "强度", 50., "tint"),
     bi("balance", "Balance", "平衡", 0., "tint"), on("preserve", "Preserve Luminance", "保留亮度", true, "tint"), MIX,
@@ -615,6 +622,7 @@ pub static VIDEO_FX: &[ParamSchema] = table! {
     "gamut_compress", "Gamut Compress", "色域压缩", "color", PIXELWISE | ANYWHERE, GAMUT_COMPRESS;
     "background_fill", "Background Fill", "背景填充", "matte", ALPHA, BACKGROUND_FILL;
     "split_tone", "Split Tone", "分离色调", "color", PIXELWISE | ANYWHERE, SPLIT_TONE;
+    "negative", "Film Negative", "负片转正", "color", PIXELWISE | ANYWHERE, NEGATIVE;
     "monochrome", "Monochrome", "黑白", "color", PIXELWISE | ANYWHERE, MONOCHROME;
     "color_compress", "Colour Compression", "颜色归拢", "color", PIXELWISE | ANYWHERE, COLOR_COMPRESS;
     "threshold", "Threshold", "阈值", "stylize", PIXELWISE | ANYWHERE, THRESHOLD;

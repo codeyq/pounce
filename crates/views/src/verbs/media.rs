@@ -1114,7 +1114,7 @@ fn verified(s: &mut Session, ui: &mut Ui, out: &Value) {
 }
 /// Bring an object into view in the pool; pages without a pool give way to the Edit page.
 pub fn reveal(s: &mut Session, ui: &mut Ui, o: Obj) {
-    if !matches!(s.page, Page::Media | Page::Edit) {
+    if !matches!(s.page, Page::Media | Page::Edit | Page::Cut) {
         s.last_page = s.page;
         s.page = Page::Edit;
     }

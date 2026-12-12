@@ -53,7 +53,7 @@ const EVERYWHERE: &[&str] = &[
     "view.actual", "view.zoomIn", "view.zoomOut", "view.verticalLayout", "view.maximize", "channel.rgb", "channel.red", "channel.green", "channel.blue", "channel.luma",
     "channel.alpha", "channel.saturation", "viewer.rulers", "viewer.ownGuides", "viewer.rulerPercent", "guides.clear", "viewer.guides", "viewer.falseColor",
     "viewer.peaking", "viewer.zebra", "viewer.controls", "viewer.data", "viewer.cinema", "scope.waveform", "scope.parade", "scope.vector", "scope.histogram", "scope.cie",
-    "scope.window", "cache.clear", "page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.photo", "page.last", "panel.browser", "panel.inspector",
+    "scope.window", "cache.clear", "page.media", "page.cut", "page.compose", "page.edit", "page.color", "page.audio", "page.deliver", "page.photo", "page.last", "panel.browser", "panel.inspector",
     "panel.timeline", "panel.nodes", "panel.scopes", "panel.keyframes", "panel.mixer", "panel.queue", "panel.history", "panel.loudness", "panel.meters", "panel.assemble",
     "panel.extensions", "extensions.install", "panel.assistant", "assistant.ask", "assistant.point", "assistant.new", "assistant.stop", "assistant.undo", "workspace.save",
     "page.hide", "page.showAll", "layout.reset", "window.fullscreen", "window.second", "viewer.feed", "display.calibrate", "agent.panel", "agent.replay", "agent.watch",
@@ -77,8 +77,8 @@ const COMING: &[&str] = &[
 #[rustfmt::skip]
 const PHOTOS: &[&str] = &[
     "photo.export", "photo.group", "grade.auto", "photo.camera", "clip.removeAttributes", "object.pasteOnto", "grade.fromPrev", "viewer.compare", "viewer.lightbox",
-    "viewer.tiles", "photo.print", "photo.collage", "photo.tiles", "photo.document", "photo.cutout", "photo.privacy", "photo.film", "photo.merge", "photo.auto", "viewer.key", "viewer.bypass", "viewer.limits", "viewer.proof", "grade.group", "grade.ungroup",
-    "grade.collapse", "photo.denoise", "photo.enlarge", "photo.mergeHdr", "photo.mergePanorama", "photo.mergeHdrPanorama", "photo.mergeFocus", "photo.mergeNoise",
+    "viewer.tiles", "photo.print", "photo.collage", "photo.tiles", "photo.gallery", "photo.document", "photo.cutout", "photo.privacy", "photo.film", "photo.merge", "photo.auto", "viewer.key", "viewer.bypass", "viewer.limits", "viewer.proof", "grade.group", "grade.ungroup",
+    "grade.collapse", "photo.denoise", "photo.enlarge", "photo.mergeHdr", "photo.mergePanorama", "photo.mergeHdrPanorama", "photo.mergeFocus", "photo.mergeNoise", "photo.mergeTrails", "photo.mergeLong", "photo.mergeEmpty", "photo.negative",
     "version.new", "version.next", "version.prev", "grade.save", "object.note", "object.label", "photo.takeOver", "crop.r11", "crop.r43", "crop.r916", "crop.r185",
     "crop.r239", "crop.reset", "clip.flipH", "clip.flipV", "job.quick", "job.add", "frame.save", "object.open", "object.paste", "flag.orange", "flag.apricot", "flag.yellow", "flag.lime",
     "flag.olive", "flag.green", "flag.teal", "flag.navy", "flag.blue", "flag.purple", "flag.violet", "flag.pink", "flag.tan", "flag.beige", "flag.brown", "flag.chocolate",
@@ -122,7 +122,7 @@ const FILM: &[&str] = &[
     "sound.frames", "angle.1", "angle.2", "angle.3", "angle.4", "angle.5", "angle.6", "angle.7", "angle.8", "angle.9", "clip.closeUp", "track.add", "tracks.lowest",
     "tracks.compact", "tracks.byKind", "tracks.removeEmpty", "track.lock", "track.positionLock", "timeline.positionLock", "timeline.rippleMarkers", "track.sync",
     "track.autoSelect", "target.v1", "target.v2", "target.v3", "target.v4", "target.v5", "target.v6", "target.v7", "target.v8", "target.a1", "target.a2", "target.a3",
-    "target.a4", "target.a5", "target.a6", "target.a7", "target.a8", "title.add", "subtitle.add", "subtitle.fromSpeech", "subtitle.fix", "subtitle.split", "subtitle.merge",
+    "target.a4", "target.a5", "target.a6", "target.a7", "target.a8", "title.add", "subtitle.add", "subtitle.fromSpeech", "subtitle.fix", "subtitle.dub", "subtitle.split", "subtitle.merge",
     "subtitle.snap", "subtitle.snapSpeech", "subtitle.pull", "subtitle.push", "subtitle.link", "subtitle.unlink", "subtitle.toTitles", "subtitle.cues",
     "subtitle.fromTitles", "transcript.fillers", "transcript.pauses", "transcript.mark", "transcript.assemble", "transcript.alignScript", "place.insert", "place.nearest",
     "place.overwrite", "place.append", "place.onTop", "place.insertPicture", "place.overwritePicture", "place.appendPicture", "place.onTopPicture", "place.insertSound",

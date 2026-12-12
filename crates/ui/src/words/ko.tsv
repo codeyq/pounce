@@ -303,6 +303,7 @@ A percentage is above 127	백분율이 127을 넘습니다
 A person decides about that	그것은 사람이 결정합니다
 A person reviews plug-ins	플러그인은 사람이 직접 검토해야 합니다
 A person reviews recipes	레시피는 사람이 검토합니다
+A photo is not as large as the others	다른 사진과 크기가 다른 사진이 있습니다
 A photo is turned by quarter turns	사진은 90° 단위로 회전합니다
 A picture has another size than the animation	애니메이션과 크기가 다른 이미지가 있습니다
 A picture has one curve for both ends	이미지는 양 끝에 커브 하나를 씁니다
@@ -857,6 +858,7 @@ B-roll	B롤
 B-roll role	B롤 역할
 B-spline	B-스플라인
 Background Opacity	배경 불투명도
+Black and white negative	흑백 네거티브
 Black strip	검은색 띠
 Blurred photo	흐린 사진
 Boomerang	부메랑
@@ -1143,6 +1145,7 @@ CDL Power	CDL 파워
 Chapter bar	챕터 막대
 Choose a photo first	먼저 사진을 선택하세요
 Choose a photo of somebody first	먼저 인물 사진을 선택하세요
+Choose three or more photos of the same place	같은 장소의 사진을 3장 이상 선택하세요
 Choose two photos or more	사진을 두 장 이상 선택하세요
 CIE	CIE
 Cinematic music	영화 같은 음악
@@ -1503,6 +1506,7 @@ Colour Compression	색상 압축
 Colour Cycle	색상 주기
 Colour D	색상 D
 Colour Density	색 농도
+Colour negative	컬러 네거티브
 Colour Palette	색상 팔레트
 Colour Shift	색상 이동
 Colour Space	색 공간
@@ -1557,6 +1561,7 @@ Comment at the playhead	재생헤드 위치에 코멘트
 Comments	코멘트
 Comments and review	코멘트 및 검토
 Comments to markers	코멘트를 마커로
+Comp	합성
 Compact	간결하게
 Compare	비교
 Compare frames	프레임 비교
@@ -1569,9 +1574,11 @@ Compiled apart…	별도로 컴파일 중…
 Compiling its kernels took longer than {0} s and was ended	커널 컴파일이 {0} s를 넘어 중단되었습니다
 Compiling its kernels took more than {0} MB of memory and was ended	커널 컴파일이 메모리를 {0} MB 넘게 사용하여 중단되었습니다
 Compiling…	컴파일 중…
+Compose page	합성 페이지
 Composite	합성 모드
 Composition	컴포지션
 Compositions	컴포지션
+Compositions are made on this page	합성은 이 페이지에서 합니다
 Compound	복합 클립
 Compound and multicam	복합 및 멀티캠
 Compound node	복합 노드
@@ -1743,6 +1750,7 @@ DCP 2K scope	DCP 2K 스코프
 DCP 4K flat	DCP 4K 플랫
 DCP picture	DCP 영상
 DCP standard	DCP 표준
+Densest	가장 짙은 부분
 DJI .SRT color_md=d_cinelike (a flat Rec.709 look, not a log curve)	DJI .SRT color_md=d_cinelike(밋밋한 Rec.709 룩, 로그 커브 아님)
 DJI .SRT color_md={0}	DJI .SRT color_md={0}
 DJI .SRT color_md={0} is unknown	DJI .SRT color_md={0}은(는) 알 수 없는 값입니다
@@ -1769,6 +1777,7 @@ DPX of {0} bits is not written	{0}비트 DPX는 쓰지 않습니다
 DPX transfer characteristic {0}	DPX 전달 특성 {0}
 DPX whose colours have several depths is not supported	색상마다 비트 심도가 다른 DPX는 지원되지 않습니다
 Driving licence of China, 22 × 32 mm	중국 운전면허증, 22 × 32mm
+Dub subtitles	자막 더빙
 DWAA (small loss)	DWAA (약간 손실)
 DWAB (small loss)	DWAB (약간 손실)
 DaVinci Wide Gamut	DaVinci Wide Gamut
@@ -2166,8 +2175,13 @@ Expected {0} at character {1}	{1}번째 문자에 {0}이(가) 와야 합니다
 Expected {0} at character {1}, not {2}	{1}번째 문자에 {2}이(가) 아니라 {0}이(가) 와야 합니다
 Expects {space}	{space} 입력
 Exponential	지수
+Fastest is between 100 and {1} %	최대 속도는 100~{1}%입니다
+Film Base	필름 베이스
 Film from text	글로 영상 만들기
 Film from text…	글로 영상 만들기…
+Film Negative	필름 네거티브
+Film negative	필름 네거티브
+Films are cut quickly on this page	빠른 편집은 이 페이지에서 합니다
 Finds passages of a long film that stand by themselves and makes an upright timeline with captions of each. What is said is transcribed first.	긴 영상에서 그 자체로 완결된 부분을 찾아 자막이 있는 세로 타임라인으로 만듭니다. 말한 내용은 먼저 받아 적습니다.
 Finish talking head	말하는 영상 완성
 Finished. One undo takes all of it back	완성했습니다. 한 번 실행 취소하면 모두 되돌아갑니다
@@ -2194,6 +2208,7 @@ Lengths go from 3 to 600 seconds, and the longest has to be longer than the shor
 Lo-fi	로파이
 Lo-fi music	로파이 음악
 Long picture	긴 이미지
+Lowering is between 0 and 40 dB	낮추는 양은 0~40dB입니다
 Made a sticker. Edge and shadow are in the Inspector	스티커를 만들었습니다. 테두리와 그림자는 인스펙터에 있습니다
 Made automatically	자동으로 만들기
 Make a film	영상 만들기
@@ -2206,7 +2221,11 @@ Makes faces and number plates in the chosen photos unrecognisable.	선택한 사
 Makes the picture small and round at the lower right, for somebody who speaks beside what they show.	화면을 오른쪽 아래의 둥근 작은 창으로 만듭니다. 보여 주면서 설명할 때 씁니다.
 Mark covers	커버 표시
 Mark good covers	커버로 좋은 장면 표시
+Merge to long exposure	장노출로 병합
+Merge to remove people	병합하여 사람 제거
+Merge to star trails	별 궤적으로 병합
 More of the shoulders has to be seen	어깨가 더 보여야 합니다
+Negative to positive	네거티브를 포지티브로
 No face is seen in this photo	이 사진에 얼굴이 보이지 않습니다
 No face is seen in {0}	{0}에 얼굴이 보이지 않습니다
 No faces and no number plates were found	얼굴이나 번호판을 찾지 못했습니다
@@ -2229,6 +2248,7 @@ Plays the clip, runs it back at the same speed, and plays it again.	클립을 �
 Punch in	한 컷씩 번갈아 확대
 Put the playhead on a picture of somebody first	먼저 재생 헤드를 인물이 나오는 화면에 두세요
 Puts large words behind whoever is in the picture: they stand in front of the letters.	큰 글자를 화면 속 사람 뒤에 놓습니다. 사람이 글자 앞에 섭니다.
+Quick page	빠른 편집 페이지
 Remove the stabilisation first	먼저 흔들림 보정을 제거하세요
 Round corners	둥근 모서리
 Round picture	둥근 작은 화면
@@ -3373,6 +3393,7 @@ JPEG 2000 (J2C)	JPEG 2000(J2C)
 JPEG 2000 depth	JPEG 2000 비트 심도
 Save…	저장…
 Say where each part begins and ends	각 부분의 시작과 끝을 알려 주세요
+Scene Range	장면 범위
 Select a recording of a drone first	먼저 드론 영상을 선택하세요
 Select photos on the timeline first	먼저 타임라인에서 사진을 선택하세요
 shape of the border	테두리 모양
@@ -4138,8 +4159,10 @@ The speed goes from {1} to {2} %	속도는 {1}%에서 {2}%까지입니다
 The subtitle at {0} is too long for STL	{0}의 자막이 STL에는 너무 깁니다
 The text has {0} letters; at most {1} make a film	글자가 {0}자입니다. 최대 {1}자입니다
 The voice {0} cannot be used for this	목소리 “{0}”은(는) 사용할 수 없습니다
+The voice {0} cannot say these subtitles	{0} 음성으로는 이 자막을 읽을 수 없습니다
 The voice {0} cannot say this text: choose one of its language	목소리 “{0}”은(는) 이 글을 읽을 수 없습니다. 해당 언어의 목소리를 고르세요
 The words are behind. Change them	글자를 뒤에 놓았습니다. 내용을 바꾸세요
+There are no subtitles to say	읽을 자막이 없습니다
 There are no subtitles to write	기록할 자막이 없습니다
 There are too many subtitles for STL	자막이 너무 많아 STL에 담을 수 없습니다
 The ACES Metadata File says nothing of a picture	ACES 메타데이터 파일에 화면에 대한 내용이 없습니다
@@ -4148,9 +4171,11 @@ The saturation of a correction has to be a number of at least 0	보정의 채도
 There is no flight data: turn on Video Subtitles in the app of the drone, and keep the .SRT file beside the video	비행 데이터가 없습니다. 드론 앱에서 동영상 자막을 켜고 .SRT 파일을 동영상 옆에 두세요
 There is no music with a clear beat on the timeline	타임라인에 비트가 뚜렷한 음악이 없습니다
 There is no sound from {0} to {1}	{0}부터 {1}까지 소리가 없습니다
+Thinnest	가장 얇은 부분
 This table is no look of ACES	이 테이블은 ACES 룩이 아닙니다
 Three words are needed: height, speed and distance	높이, 속도, 거리의 세 단어가 필요합니다
 TITLE	제목
+Track {0} has no subtitles to say	트랙 {0}에 읽을 자막이 없습니다
 Travel music	여행 음악
 Two inches, 35 × 49 mm	2인치, 35 × 49mm
 Type a name first	먼저 이름을 입력하세요
@@ -4159,6 +4184,8 @@ Upbeat	경쾌함
 Upbeat music	경쾌한 음악
 Visa of the USA, 51 × 51 mm	미국 비자, 51 × 51mm
 Visa, 35 × 45 mm	비자, 35 × 45mm
+Web gallery	웹 갤러리
+Web gallery…	웹 갤러리…
 What they do	한 줄 소개
 Where the sky is	하늘의 위치
 Noise of photos	사진 노이즈
@@ -4212,6 +4239,7 @@ Nothing is downloaded: a network comes as a file	아무것도 다운로드하지
 Pounce's own stands in for it	Pounce의 것이 대신합니다
 {0} here, {1} there	여기 {0}, 상대 {1}
 {0} is no aspect	{0}은(는) 비율이 아닙니다
+{0} is no plug-in: a folder with {1}, a .metal file or a DCTL file	{0}은(는) 플러그인이 아닙니다: {1}이(가) 있는 폴더, .metal 파일 또는 DCTL 파일이어야 합니다
 {0} is not a value of the flight	{0}은(는) 비행 값이 아닙니다
 {0} of a correction has to be three numbers	보정의 {0}은(는) 숫자 세 개여야 합니다
 {0} s ({1} frames)	{0}초({1}프레임)
@@ -10983,6 +11011,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} subtitles moved to cuts	자막 {n}개를 컷에 맞춰 이동함
 {n} subtitles moved to what is said	자막 {n}개를 말에 맞춰 이동함
 {n} subtitles put right, {m} left	자막 {n}개 수정됨, {m}개 남음
+{n} subtitles said, on track {track}	자막 {n}개를 읽었습니다 (트랙 {track})
 {n} subtitles unlinked	자막 {n}개 링크 해제됨
 {n} subtitles, {m} with remarks	자막 {n}개, 주석 있음 {m}개
 {n} texts have no dictionary on this Mac	텍스트 {n}개에 해당하는 사전이 이 Mac에 없습니다

@@ -16,6 +16,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("photo.privacy", "blur faces, mosaic, anonymise, number plates, 打码, 马赛克, 隐私, 人脸模糊"),
     ("photo.cutout", "cut out, remove background, transparent, sticker, 抠图, 去背景, 透明背景, 贴纸"),
     ("photo.document", "passport photo, visa photo, headshot, avatar, 证件照, 一寸照, 二寸照, 护照, 签证, 头像, 换背景"),
+    ("photo.gallery", "web gallery, website, html, portfolio, share online, 网页相册, 网页, 作品集"),
     ("photo.tiles", "grid, tiles, nine pictures, carousel, 九宫格, 切图, 朋友圈"),
     // editing
     ("object.removeClose", "ripple delete, extract, delete and close gap, 波纹删除, 提取"),
@@ -38,6 +39,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("media.syncSound", "dual system, sync audio, merge clips, 同步音频, 合并片段"),
     ("media.relink", "missing, missing media, offline, 丢失, 媒体脱机"),
     ("media.proxies", "optimised media, optimized media, 优化媒体"),
+    ("subtitle.dub", "dub, dubbing, voice over, read subtitles aloud, text to speech, 配音, 字幕配音, 朗读字幕, 翻译配音"),
     ("subtitle.fromSpeech", "auto captions, captions, closed captions, speech to text, 自动字幕, 语音转字幕"),
     ("transcript.create", "speech-to-text, speech to text, transcription, captions, 语音转文字"),
     ("take.add", "audition, 试演"),
@@ -62,6 +64,10 @@ pub const KNOWN: &[(&str, &str)] = &[
     // photos
     ("object.duplicate", "virtual copy, 虚拟副本"),
     ("page.photo", "develop, library module, lightroom, 修改照片, 图库"),
+    ("photo.negative", "negative, film scan, invert film, orange mask, 负片, 底片, 胶片扫描, 反转"),
+    ("photo.mergeTrails", "star trails, startrails, night sky, 星轨, 星空"),
+    ("photo.mergeLong", "long exposure, slow shutter, silky water, 慢门, 长曝光, 丝滑流水"),
+    ("photo.mergeEmpty", "remove tourists, remove people, crowd, 去除路人, 去掉游客"),
     ("photo.group", "stack, stacks, auto stack, 堆叠"),
     ("photo.follow", "tethered capture, tethered shooting, tether, 联机"),
     // the application

@@ -32,7 +32,7 @@ fn page(s: &Session, o: &Obj, addr: &str) -> Page {
         Kind::Node | Kind::Window | Kind::Still | Kind::Version => Page::Color,
         Kind::Bus => Page::Audio,
         Kind::Track if addr.contains('.') => Page::Audio,
-        _ if matches!(s.page, Page::Edit | Page::Audio | Page::Color | Page::Deliver) && !addr.contains('.') => s.page,
+        _ if matches!(s.page, Page::Edit | Page::Cut | Page::Audio | Page::Color | Page::Deliver) && !addr.contains('.') => s.page,
         _ => Page::Edit,
     }
 }

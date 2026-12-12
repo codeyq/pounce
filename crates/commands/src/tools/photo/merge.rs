@@ -5,11 +5,11 @@ use pn_media::{Dng, Light};
 use pn_model::Develop;
 use pn_vision::alike;
 use pn_vision::merge::kind::{self, Kind, One};
-use pn_vision::merge::{focus, pano, stack};
+use pn_vision::merge::{focus, many, pano, stack};
 use rayon::prelude::*;
 use std::sync::Arc;
 
-pub(super) const KINDS: &[&str] = &["hdr", "panorama", "hdr_panorama", "focus", "noise"];
+pub(super) const KINDS: &[&str] = &["hdr", "panorama", "hdr_panorama", "focus", "noise", "star_trails", "long_exposure", "without_people"];
 pub(super) const PROJECTIONS: &[&str] = &["perspective", "cylindrical", "spherical"];
 pub(super) const EDGES: &[&str] = &pano::Edges::ALL;
 /// Longest side of the pictures that say what belongs together.
@@ -22,6 +22,9 @@ fn ending(k: Kind) -> &'static str {
         Kind::HdrPanorama => "HDR-Pano",
         Kind::Focus => "Focus",
         Kind::Noise => "Stack",
+        Kind::Trails => "Trails",
+        Kind::Long => "Long",
+        Kind::Empty => "Empty",
     }
 }
 /// Photos that become one, or one that becomes another.
@@ -122,7 +125,7 @@ fn series(p: &Project, list: &[Photo]) -> Result<usize> {
 fn reference(p: &Project, f: &Plan1) -> Result<usize> {
     let shots: Vec<alike::Shot> = f.photos.iter().map(|x| Ok(alike::Shot { exposure: sets::exposure(&*item(p, x)?), ..Default::default() })).collect::<Result<_>>()?;
     Ok(match f.kind {
-        Kind::Noise | Kind::Panorama => f.photos.len() / 2,
+        Kind::Noise | Kind::Panorama | Kind::Trails | Kind::Long | Kind::Empty => f.photos.len() / 2,
         Kind::Focus => 0,
         // of the view in the middle
         Kind::HdrPanorama => { let v = f.photos.len() / f.each / 2 * f.each; v + alike::middle(&shots[v..v + f.each]) }
@@ -237,6 +240,35 @@ fn focused(p: &Project, c: &Ctx, f: &Plan1, done: &dyn Fn(f64, &str)) -> Result<
     }
     Ok(Made { light, of: 0, told, preview })
 }
+/// Lines of stars, a long exposure, a place without people.
+fn of_many(p: &Project, c: &Ctx, f: &Plan1, way: many::Way, done: &dyn Fn(f64, &str)) -> Result<Made> {
+    let items: Vec<Arc<MediaItem>> = f.photos.iter().map(|x| item(p, x)).collect::<Result<_>>()?;
+    ensure!(way != many::Way::Often || items.len() > 2, "it takes three photos to tell who walked through them");
+    let of = reference(p, f)?;
+    let gain = gains(&items, of);
+    done(0.0, &items[of].name);
+    let first = light(&items[of], None, true)?;
+    let white = (first.kelvin, first.tint);
+    let like = first.clone();
+    let mut job = many::Many::new(way, first);
+    let (mut rows, mut out) = (vec![], vec![]);
+    for (n, (i, m)) in items.iter().enumerate().filter(|x| x.0 != of).enumerate() {
+        ensure!(!(c.cancelled)(), "cancelled; nothing was made");
+        done((n + 1) as f64 / items.len() as f64, &m.name);
+        match job.add(&light(m, Some(white), true)?, gain[i]) {
+            Ok(t) => rows.push(json!({"clip": cid(f.photos[i].1.id), "stops": round(-t.gain.log2() as f64, 2), "moved_pixels": round(t.moved, 1)})),
+            Err(e) => out.push(json!({"clip": cid(f.photos[i].1.id), "why": e})),
+        }
+    }
+    ensure!(!rows.is_empty(), "none of these photos shows what '{}' shows: nothing was merged", items[of].name);
+    let light = job.light();
+    let preview = shown(&light, &items[of], &like);
+    let mut told = json!({"laid_on": cid(f.photos[of].1.id), "photos": rows});
+    if !out.is_empty() {
+        told["not_merged"] = json!(out)
+    }
+    Ok(Made { light, of, told, preview })
+}
 /// Photographs that are held in memory until they are laid into the panorama take no more than this; others are developed twice.
 const HELD: usize = 5 << 30;
 fn wide(p: &Project, c: &Ctx, a: &Args, f: &Plan1, done: &dyn Fn(f64, &str)) -> Result<Made> {
@@ -302,6 +334,9 @@ pub(super) fn merge(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     each(app, c, a, &p0, &found, "Merge photos", &|f, done| match f.kind {
         Kind::Hdr | Kind::Noise => stacked(&p0, c, f, None, done),
         Kind::Focus => focused(&p0, c, f, done),
+        Kind::Trails => of_many(&p0, c, f, many::Way::Brightest, done),
+        Kind::Long => of_many(&p0, c, f, many::Way::Mean, done),
+        Kind::Empty => of_many(&p0, c, f, many::Way::Often, done),
         Kind::Panorama | Kind::HdrPanorama => wide(&p0, c, a, f, done),
     })
 }

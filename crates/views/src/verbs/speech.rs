@@ -49,6 +49,8 @@ pub const STRINGS: &[Entry] = &[
     ("speech.another", "{what} is probably in {l}, which is not on this Mac", "{what}可能是{l}，本机还没有安装"),
     ("speech.speakers", "{n} speakers", "{n} 位说话人"),
     ("speech.captions", "{n} subtitles made", "已生成 {n} 条字幕"),
+    ("speech.dubbed", "{n} subtitles said, on track {track}", "已朗读 {n} 条字幕，在轨道 {track}"),
+    ("speech.no_subtitles", "There are no subtitles", "没有字幕"),
     ("speech.pauses", "{n} pauses shortened", "已缩短 {n} 处停顿"),
     ("speech.one_subtitle", "Select one subtitle", "选择一条字幕"),
     ("speech.two_subtitles", "Select subtitles that follow each other", "选择相邻的多条字幕"),
@@ -247,6 +249,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.enable("subtitle.unlink", need(linked, "speech.not_linked"));
     ui.cmds.enable("subtitle.toTitles", need(true, ""));
     ui.cmds.enable("subtitle.cues", need(true, ""));
+    ui.cmds.enable("subtitle.dub", if subs { Ok(()) } else { err("speech.no_subtitles") });
     ui.cmds.enable("subtitle.fromTitles", if chosen_titles(s).is_empty() { err("speech.no_titles") } else { Ok(()) });
     ui.cmds.enable("subtitle.snapSpeech", if any { need(n > 0, "speech.one_subtitle") } else { err("speech.no_transcript") });
 }
@@ -388,6 +391,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             | "subtitle.toTitles"
             | "subtitle.fromTitles"
             | "subtitle.cues"
+            | "subtitle.dub"
     ) {
         return false;
     }
@@ -456,6 +460,12 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             if let Some(o) = s.run(ui, "subtitle", json!({"op": "from_speech", "label": name})) {
                 let n = o.json["count"].as_u64().unwrap_or(0);
                 s.toast(ui, Toast::new(ToastKind::Ok, trf("speech.captions", &[("n", &n.to_string())])))
+            }
+        }
+        "subtitle.dub" => {
+            if let Some(o) = s.run(ui, "subtitle", json!({"op": "dub", "label": name})) {
+                let (n, t) = (o.json["subtitles"].as_u64().unwrap_or(0), o.json["track"].as_str().unwrap_or("").to_string());
+                s.toast(ui, Toast::new(ToastKind::Ok, trf("speech.dubbed", &[("n", &n.to_string()), ("track", &t)])))
             }
         }
         "subtitle.fix" => {

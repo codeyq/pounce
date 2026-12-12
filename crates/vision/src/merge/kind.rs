@@ -13,11 +13,14 @@ pub enum Kind {
     HdrPanorama,
     Focus,
     Noise,
+    Trails,
+    Long,
+    Empty,
 }
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Hdr, Kind::Panorama, Kind::HdrPanorama, Kind::Focus, Kind::Noise];
+    pub const ALL: [Kind; 8] = [Kind::Hdr, Kind::Panorama, Kind::HdrPanorama, Kind::Focus, Kind::Noise, Kind::Trails, Kind::Long, Kind::Empty];
     pub fn id(self) -> &'static str {
-        ["hdr", "panorama", "hdr_panorama", "focus", "noise"][Kind::ALL.iter().position(|k| *k == self).unwrap_or(0)]
+        ["hdr", "panorama", "hdr_panorama", "focus", "noise", "star_trails", "long_exposure", "without_people"][Kind::ALL.iter().position(|k| *k == self).unwrap_or(0)]
     }
     pub fn of(id: &str) -> Option<Kind> {
         Kind::ALL.into_iter().find(|k| k.id() == id)

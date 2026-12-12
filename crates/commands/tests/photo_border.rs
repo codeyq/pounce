@@ -174,3 +174,36 @@ fn a_photo_is_cut_into_pieces() {
         assert!(e.contains(words), "{e}");
     }
 }
+/// A gallery for the web: a page, the photos large and small, numbered, with their words made harmless; nothing of a rehearsal is written, nothing is overwritten unasked.
+#[test]
+fn a_gallery_for_the_web() {
+    let d = desk("gallery");
+    let ids = d.album(&[USUAL, Taken { at: 5, scene: 1, ..USUAL }, Taken { at: 9, scene: 2, ..USUAL }]);
+    d.f.call("photo", json!({"op": "tag", "ids": [ids[0]], "title": "<Tom & \"Jerry\">"}));
+    let to = d.dir.join("web");
+    let o = d.f.call("photo", json!({"op": "gallery", "album": "A", "folder": to, "dry_run": true}));
+    assert_eq!(o["dry_run"], true, "{o}");
+    assert!(!to.exists(), "a rehearsal writes nothing");
+    let o = d.f.call("photo", json!({"op": "gallery", "album": "A", "folder": to, "title": "Paris & more", "info": true, "within": {"long": 640}}));
+    println!("{o}");
+    let page = std::fs::read_to_string(to.join("index.html")).unwrap();
+    for n in ["001", "002", "003"] {
+        assert!(to.join("large").join(format!("{n}.jpg")).is_file() && to.join("small").join(format!("{n}.jpg")).is_file(), "{n}");
+        assert!(page.contains(&format!("href=\"large/{n}.jpg\"")), "{n}");
+    }
+    assert!(page.contains("<title>Paris &amp; more</title>") && page.contains("&lt;Tom &amp; &quot;Jerry&quot;&gt;") && !page.contains("<Tom"), "{page}");
+    assert!(page.contains("Nikon Zf") || page.contains("ISO"), "how it was taken: {page}");
+    assert!(!page.contains("http://") && !page.contains("https://"), "it fetches nothing");
+    let big = pn_media::load_image(&to.join("large/001.jpg")).unwrap();
+    assert_eq!(big.w.max(big.h), 600, "no larger than the photo is");
+    let small = pn_media::load_image(&to.join("small/001.jpg")).unwrap();
+    assert!(small.w.max(small.h) <= 480);
+    // (nothing of the camera, nor of where)
+    let bytes = std::fs::read(to.join("large/001.jpg")).unwrap();
+    assert!(!bytes.windows(5).any(|w| w == b"NIKON") && !bytes.windows(3).any(|w| w == b"GPS"), "the picture says nothing of how and where");
+    assert!(d.f.no("photo", json!({"op": "gallery", "album": "A", "folder": to})).contains("index.html"));
+    assert!(d.f.no("photo", json!({"op": "gallery", "album": "A", "folder": to, "overwrite": true, "captions": "all"})).contains("title, name, none"));
+    d.f.call("photo", json!({"op": "gallery", "album": "A", "folder": to, "overwrite": true, "captions": "none", "dark": false}));
+    let page = std::fs::read_to_string(to.join("index.html")).unwrap();
+    assert!(!page.contains("<figcaption>") && page.contains("--bg:#fafafa"));
+}

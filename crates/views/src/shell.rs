@@ -376,6 +376,8 @@ impl Shell {
                 Page::Audio => self.audio(ui, r),
                 Page::Deliver => self.deliver(ui, r),
                 Page::Photo => self.photo(ui, r),
+                Page::Cut => self.cut(ui, r),
+                Page::Compose => self.compose(ui, r),
             },
         }
         ui.pop_scope();
@@ -759,6 +761,46 @@ impl Shell {
             self.dock(ui, d, r);
         }
     }
+    /// The picture is large, beside it what there is, and all of the time below.
+    fn cut(&mut self, ui: &mut Ui, r: Rect) {
+        let (w, ch) = (r.w, r.h);
+        let left = clamp(0.32 * w, 300.0, 640.0);
+        let upper = clamp(((w - left - 18.0) * 9.0 / 16.0).round() + 80.0, (0.40 * ch).round(), (0.62 * ch).round());
+        let rows = Split::y("cut.rows").pane(Pane::fixed(upper, 260.0, 0.8 * ch)).pane(Pane::flex(180.0)).show(ui, r);
+        let guest = !layout::guests(ui, Page::Cut, "CU4").is_empty();
+        let main = Split::x("cut.main").pane(Pane::fixed(left, 240.0, 900.0).rail("panel_left", tr("panel.browser").text)).pane(Pane::flex(480.0));
+        let c = if guest { main.pane(Pane::fixed(clamp(0.2 * w, 272.0, 400.0), 256.0, 560.0)).show(ui, rows[0]) } else { main.show(ui, rows[0]) };
+        let mut low = rows[1];
+        self.edit_bar(ui, low.cut_t(dim::TOOL));
+        for (d, r) in [("CU1", c[0]), ("CU2", c[1]), ("CU6", low)] {
+            self.dock(ui, d, r);
+        }
+        if guest {
+            self.dock(ui, "CU4", c[2])
+        }
+    }
+    /// The picture over the graph that makes it; beside the graph what moves in it, at the right what a node is.
+    fn compose(&mut self, ui: &mut Ui, r: Rect) {
+        let (w, page) = (r.w, Page::Compose);
+        let mut r = r;
+        if !layout::guests(ui, page, "CM1").is_empty() {
+            let g = Split::x("compose.column").pane(Pane::fixed(clamp(0.205 * w, 264.0, 480.0), 220.0, 640.0)).pane(Pane::flex(640.0)).show(ui, r);
+            self.dock(ui, "CM1", g[0]);
+            r = g[1]
+        }
+        let c = Split::x("compose.main").pane(Pane::flex(560.0)).pane(Pane::fixed(clamp(0.2 * w, 288.0, 420.0), 256.0, 560.0).rail("sliders", tr("panel.inspector").text)).show(ui, r);
+        let mut stage = c[0];
+        if !layout::guests(ui, page, "CM6").is_empty() {
+            let g = Split::y("compose.time").pane(Pane::flex(360.0)).pane(Pane::fixed(220.0, 140.0, 600.0)).show(ui, stage);
+            self.dock(ui, "CM6", g[1]);
+            stage = g[0]
+        }
+        let rows = Split::y("compose.rows").pane(Pane::frac(0.5, 220.0, 4000.0)).pane(Pane::flex(200.0)).show(ui, stage);
+        let low = Split::x("compose.low").pane(Pane::flex(380.0)).pane(Pane::fixed(clamp(0.26 * w, 280.0, 560.0), 240.0, 900.0).rail("keyframes", tr("panel.keyframes").text)).show(ui, rows[1]);
+        for (d, r) in [("CM2", rows[0]), ("CM3", low[0]), ("CM7", low[1]), ("CM4", c[1])] {
+            self.dock(ui, d, r);
+        }
+    }
     fn edit_bar(&mut self, ui: &mut Ui, r: Rect) {
         self.panels.timeline.bar(ui, &mut self.s, r);
     }
@@ -946,6 +988,8 @@ impl Shell {
         let viewer = match self.s.page {
             Page::Color => "CO2",
             Page::Photo => "PH2",
+            Page::Cut => "CU2",
+            Page::Compose => "CM2",
             _ => "ED2",
         };
         self.dock(ui, viewer, rows[0]);
@@ -983,6 +1027,15 @@ impl Shell {
                 let v = Split::y("portrait.photo").pane(Pane::fixed(132.0, 104.0, 320.0)).pane(Pane::flex(240.0)).show(ui, low);
                 self.dock(ui, "PH4", v[0]);
                 self.dock(ui, "PH3", v[1]);
+            }
+            Page::Cut => {
+                self.edit_bar(ui, low.cut_t(dim::TOOL));
+                self.dock(ui, "CU6", low);
+            }
+            Page::Compose => {
+                let v = Split::y("portrait.compose").pane(Pane::frac(0.6, 200.0, 4000.0)).pane(Pane::flex(160.0)).show(ui, low);
+                self.dock(ui, "CM3", v[0]);
+                self.dock(ui, "CM7", v[1]);
             }
         }
         // drawers, 320 wide, above everything
@@ -1259,7 +1312,7 @@ fn max_dock(page: Page, p: PanelId) -> Dock {
     }
 }
 /// All pages in order, for tests and screenshots.
-pub fn pages() -> [Page; 6] {
+pub fn pages() -> [Page; 8] {
     PAGES
 }
 /// The toggles of the state cluster.

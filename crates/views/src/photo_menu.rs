@@ -36,11 +36,16 @@ pub const OF: &[&str] = &[
     "photo.mergeHdrPanorama",
     "photo.mergeFocus",
     "photo.mergeNoise",
+    "photo.mergeTrails",
+    "photo.mergeLong",
+    "photo.mergeEmpty",
+    "photo.negative",
     "photo.export",
     "photo.film",
     "photo.print",
     "photo.collage",
     "photo.tiles",
+    "photo.gallery",
     "photo.document",
     "photo.cutout",
     "photo.privacy",
@@ -145,7 +150,7 @@ pub fn items(s: &Session, c: &Clip) -> Menu {
     m = m.sub(name("shot.make", "make"), crate::photo_merge::menu().sep().cmds(&["photo.denoise", "photo.enlarge"]));
     // ------------------------------------------------ where it goes
     let paper = with(Menu::new().cmd("photo.print").sep().section(tr("proof.name").text), crate::photo_proof::menu(s));
-    let made = Menu::new().cmds(&["photo.collage", "photo.tiles", "photo.document", "photo.cutout", "photo.privacy"]).sep().cmd("photo.film");
+    let made = Menu::new().cmds(&["photo.collage", "photo.tiles", "photo.gallery", "photo.document", "photo.cutout", "photo.privacy"]).sep().cmd("photo.film");
     m.sep().cmd("photo.export").sub(name("shot.of_it", "of_it"), made).sub(name("shot.paper", "paper"), paper).cmds(&["media.show", "object.note"])
 }
 /// What was chosen of it, as far as it is no command and is not the same for clips.

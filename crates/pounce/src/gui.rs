@@ -279,7 +279,7 @@ pub fn shot(app: Arc<App>, o: Shot) -> Result<()> {
     let mut h = Headless::new(o.size.0, o.size.1, o.scale);
     h.platform().inset = 84.0;
     let pages: Vec<Page> = match &o.page {
-        Some(p) => vec![Page::parse(p).with_context(|| format!("no page '{p}'. Pages: media, edit, color, audio, deliver"))?],
+        Some(p) => vec![Page::parse(p).with_context(|| format!("no page '{p}'. Pages: media, cut, edit, compose, color, audio, deliver, photo"))?],
         None => PAGES.to_vec(),
     };
     let one = pages.len() == 1 && o.out.extension().is_some();

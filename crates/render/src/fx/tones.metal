@@ -34,3 +34,11 @@ kernel void to_threshold(texture2d<float, access::write> o [[texture(0)]], textu
     // a step is never sharper than a pixel
     const float w = max(max(u.c.y * 0.5f, 1e-4f), min(0.25f * length(d) / range, 0.25f)); o.write(shown(float4(mix(u.a.rgb, u.b.rgb, saturate((y - u.c.x) / (2 * w) + 0.5f)) * s.a, s.a)), g);
 }
+// a negative: density in stops above the base, between its thinnest and densest part, is the light of the scene over so many stops; the darkest is black
+kernel void to_negative(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant ToneU& u [[buffer(0)]], constant EncU& e [[buffer(1)]], uint2 g [[thread_position_in_grid]]) {
+    float4 s = t.read(g); if (s.a <= 1e-5f) { o.write(s, g); return; } const float4 c = to_linear(e, s); const float3 l = max(c.rgb / c.a, float3(1e-7f));
+    const float3 d = log2(max(u.a.rgb, float3(1e-6f)) / l); float3 x = (d - u.b.rgb) / max(u.c.rgb - u.b.rgb, float3(1e-3f));
+    if (u.a.w > 0.5f) { x = float3(dot(x, float3(0.25f, 0.5f, 0.25f))); }
+    const float top = 0.9f, range = clamp(u.b.w, 1.0f, 24.0f), e0 = top * exp2(-range); const float3 v = max(top * exp2(range * (min(x, 1 + 1 / range) - 1)) - e0, 0) * (top / (top - e0));
+    o.write(from_linear(e, float4(v * c.a, c.a)), g);
+}

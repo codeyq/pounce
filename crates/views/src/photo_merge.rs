@@ -20,7 +20,7 @@ pub const STRINGS: &[Entry] = &[
     ("merge.few", "It takes two photos or a group", "需要两张照片或一个分组"),
 ];
 /// The commands, and what each makes; the first finds out what is meant.
-pub const ALL: [(&str, &str); 6] = [("photo.merge", ""), ("photo.mergeHdr", "hdr"), ("photo.mergePanorama", "panorama"), ("photo.mergeHdrPanorama", "hdr_panorama"), ("photo.mergeFocus", "focus"), ("photo.mergeNoise", "noise")];
+pub const ALL: [(&str, &str); 9] = [("photo.merge", ""), ("photo.mergeHdr", "hdr"), ("photo.mergePanorama", "panorama"), ("photo.mergeHdrPanorama", "hdr_panorama"), ("photo.mergeFocus", "focus"), ("photo.mergeNoise", "noise"), ("photo.mergeTrails", "star_trails"), ("photo.mergeLong", "long_exposure"), ("photo.mergeEmpty", "without_people")];
 /// Those that make another photo of each.
 pub const OF_ONE: [(&str, &str); 2] = [("photo.denoise", "denoise"), ("photo.enlarge", "enlarge")];
 pub fn menu() -> Menu {
@@ -84,12 +84,17 @@ pub fn enable(s: &mut Session, ui: &mut Ui) {
     let many = |q: &pn_model::Sequence| q.video.iter().flat_map(|t| &t.clips).filter(|c| c.enabled).count() > 1;
     let why = if !album { Some("day.not_album") } else if !s.seq().is_some_and(|q| many(q)) { Some("photo.none") } else { None };
     ui.cmds.enable("photo.film", why.map_or(Ok(()), |w| Err(tr(w).text)));
+    let why = if !album { Some("day.not_album") } else if photo_grid::meant(s).is_empty() { Some("photo.none") } else { None };
+    ui.cmds.enable("photo.negative", why.map_or(Ok(()), |w| Err(tr(w).text)));
     for (id, kind) in ALL {
         let why = if !album { Some("day.not_album") } else if few && !kind.is_empty() { Some("merge.few") } else { None };
         ui.cmds.enable(id, why.map_or(Ok(()), |w| Err(tr(w).text)));
     }
 }
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str) {
+    if id == "photo.negative" {
+        return negative(s, ui);
+    }
     let Some(kind) = ALL.into_iter().find(|a| a.0 == id).map(|a| a.1).or(OF_ONE.iter().any(|o| o.0 == id).then_some("")) else { return };
     if let Some((_, op)) = OF_ONE.iter().find(|o| o.0 == id) {
         let ids = addrs(photo_grid::meant(s).iter().map(|c| c.id));
@@ -191,4 +196,14 @@ pub fn foot(ui: &mut Ui, s: &mut Session, r: &mut Rect) {
 /// For menus of photos: the title and what is in it.
 pub fn sub() -> (String, Menu) {
     (format!("{}##merge.menu", tr("merge.menu").text), menu())
+}
+/// Scans of negatives become the scene; where all of them are, that is taken away again.
+fn negative(s: &mut Session, ui: &mut Ui) {
+    let v = photo_grid::meant(s);
+    if v.is_empty() {
+        return;
+    }
+    let off = v.iter().all(|c| s.seq().and_then(|q| q.clip(c.id)).is_some_and(|c| pn_commands::tools::photo_negative::of_photo(c).is_some()));
+    let name = ui.cmds.label("photo.negative").to_string();
+    s.run(ui, "photo", json!({"op": "negative", "ids": addrs(v.iter().map(|c| c.id)), "off": off, "label": name}));
 }

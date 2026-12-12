@@ -758,3 +758,120 @@ pub(super) fn fix(app: &App, a: &Args) -> Result<Out> {
     })?;
     Ok(with(info, json!({"changed": done.iter().map(|n| n.0).sum::<usize>(), "left": done.into_iter().map(|n| n.1).collect::<Vec<_>>()})).into())
 }
+
+// ------------------------------------------------------------------ said in another voice
+/// The fastest that a voice is made where a subtitle has little time, in per cent of its own.
+const FASTEST: f64 = 140.0;
+/// `subtitle op=dub`: the subtitles of a track said by a voice of this Mac, each when it is shown, as one recording on a track of its own, under which the other
+/// tracks go down. What does not fit into the time of its subtitle is said faster, at most `fastest`, and what is still longer ends where the next begins.
+pub(super) fn dub(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
+    use super::super::produce::{bin, unmade};
+    use super::super::voices;
+    let seq = app.seq(a)?;
+    let t = match a.track("track", &seq)? {
+        Some(t) => seq.subs.iter().find(|x| x.id == t).cloned().context("track: that is not a subtitle track")?,
+        // (the last one that has some: a translation is put below what it is of)
+        None => seq.subs.iter().rev().find(|t| t.clips.iter().any(|k| k.enabled && !text_of(k).trim().is_empty())).cloned().context("there are no subtitles to say")?,
+    };
+    let label = seq.track_label(t.id);
+    let mut v: Vec<ClipRef> = t.clips.iter().filter(|k| k.enabled && !text_of(k).trim().is_empty()).cloned().collect();
+    v.sort_by_key(|k| k.start);
+    ensure!(!v.is_empty(), "track {label}: there are no subtitles to say");
+    let language = language_of(&t);
+    let all: String = v.iter().take(40).map(|k| text_of(k)).collect();
+    let lang = if !language.is_empty() { language.split(['-', '_']).next().unwrap_or("en").to_string() } else if pn_speech::language::looks_wide(&all) { "zh".into() } else { "en".into() };
+    let voice = match a.str("voice") {
+        Some(v) => v.to_string(),
+        None => voices::voice_for(&lang)?,
+    };
+    let fastest = a.f64("fastest").unwrap_or(FASTEST);
+    ensure!((100.0..=voices::SPEED.1).contains(&fastest), "fastest: {fastest} %; 100 to {} % of the voice's own", voices::SPEED.1);
+    let duck = a.f64("duck").unwrap_or(15.0);
+    ensure!((0.0..=40.0).contains(&duck), "duck: {duck} dB; 0 (nothing goes down) to 40");
+    let t0 = v[0].start;
+    let (mut samples, mut rate, mut by): (Vec<f32>, u32, String) = (vec![], 0, String::new());
+    let (mut faster, mut cut) = (vec![], vec![]);
+    let loud = |x: &f32| x.abs() > 0.003;
+    for (i, k) in v.iter().enumerate() {
+        ensure!(!(c.cancelled)(), "cancelled; nothing was made");
+        (c.progress)(0.9 * i as f64 / v.len() as f64, "saying it");
+        let text = text_of(k).split_whitespace().collect::<Vec<_>>().join(" ");
+        // until the next one begins, or a little after the last one ends
+        let room = v.get(i + 1).map_or(k.end() + Time::SECOND, |n| n.start).secs() - k.start.secs();
+        let mut speed = 100.0;
+        let said = loop {
+            let (x, who) = voices::say(app, c, &text, &voice, speed, 0.0)?;
+            ensure!(rate == 0 || rate == x.rate, "the voice {voice} changes its sample rate");
+            (rate, by) = (x.rate, who);
+            let (from, to) = (x.samples.iter().position(loud).unwrap_or(0), x.samples.iter().rposition(loud).map_or(x.samples.len(), |n| n + 1));
+            let part = x.samples[from..to.max(from)].to_vec();
+            let long = part.len() as f64 / rate as f64;
+            if long <= room || speed >= fastest {
+                break part;
+            }
+            speed = (speed * long / room * 1.02).min(fastest).ceil();
+            faster.push(cid(k.id))
+        };
+        let most = (room * rate as f64) as usize;
+        let mut said = said;
+        if said.len() > most {
+            // a short fade where the next one begins
+            said.truncate(most);
+            let fade = (rate as usize / 50).min(said.len());
+            let n = said.len();
+            said[n - fade..].iter_mut().enumerate().for_each(|(j, x)| *x *= 1.0 - j as f32 / fade as f32);
+            cut.push(cid(k.id))
+        }
+        let at = ((k.start - t0).secs() * rate as f64).round() as usize;
+        if samples.len() < at + said.len() {
+            samples.resize(at + said.len(), 0.0)
+        }
+        samples[at..at + said.len()].iter_mut().zip(&said).for_each(|(s, x)| *s += x);
+    }
+    ensure!(samples.iter().any(loud), "the voice {voice} has no sound for these subtitles");
+    faster.dedup();
+    let r = seq.rate;
+    let mut m = voices::recording(app, "Speech", &format!("Dub {label}"), rate, &samples)?;
+    m.fields.insert(voices::KEPT[1].to_string(), voice.clone());
+    let file = m.path.clone();
+    let long = Some(m.info.duration).filter(|d| d.0 > 0).unwrap_or_else(|| Time::from_secs(samples.len() as f64 / rate as f64));
+    let st = schemas::track_audio();
+    let done = pn_model::by_ai::with(Some((&by, "speech")), || {
+        app.mutate(a, "Dub subtitles", |p| {
+            let b = bin(p, "Speech");
+            let media = p.add_media(MediaItem { bin: b, ..m.clone() });
+            let to = ed::add_track(p, seq.id, TrackKind::Audio, None, &format!("Dub {label}"))?;
+            let src = ed::SourceSpec { media, want_video: false, ..Default::default() };
+            let placed = ed::place(p, seq.id, &src, ed::PlaceMode::Overwrite, t0, None, Some(to), None)?;
+            let id = *placed.audio.first().context("nothing was placed")?;
+            // what was heard goes down while the voice speaks
+            let mut under = vec![];
+            if duck > 0.0 {
+                let others: Vec<Id> = seq.audio.iter().filter(|x| !x.muted && x.clips.iter().any(|k| k.enabled)).map(|x| x.id).collect();
+                for o in others {
+                    let x = p.track_mut(seq.id, o)?;
+                    for (k, v) in [("duck_on", 1.0), ("duck_amount", duck as f32), ("duck_threshold", -40.0), ("duck_attack", 80.0), ("duck_release", 500.0)] {
+                        x.audio.set_f(st, k, v)?
+                    }
+                    pn_model::duck::set_source(&mut x.audio, Some(to));
+                    under.push(o)
+                }
+            }
+            let s = p.seq(seq.id).context("timeline")?;
+            Ok(json!({"clip": cid(id), "media": mid(media), "track": s.track_label(to), "at": t0.secs(), "seconds": r.snap_down(long).secs(),
+                "under": under.iter().map(|o| s.track_label(*o)).collect::<Vec<_>>()}))
+        })
+    });
+    let (mut o, info) = done.map_err(|e| unmade(&[file.clone()], e))?;
+    o["subtitles"] = json!(v.len());
+    o["voice"] = json!(voice);
+    o["by"] = json!(by);
+    if !faster.is_empty() {
+        o["said_faster"] = json!(faster)
+    }
+    if !cut.is_empty() {
+        o["cut_short"] = json!(cut);
+        value::warn(format!("subtitles longer than their time even at {fastest:.0} %: {} (each ends where the next begins)", cut.len()))
+    }
+    Ok(with(info, o).into())
+}

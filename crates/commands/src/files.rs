@@ -137,7 +137,7 @@ pub const PATHS: &[PathArg] = &[
     p("frame_save", &[], "path", Write(PICTURES)),
     p("still_export", &["markers", "clips", "times"], "folder", Into),
     p("still_export", &["plan"], "folder", Refer),
-    p("photo", &["export", "sidecar_write", "merge", "denoise", "enlarge", "tiles", "document", "cutout"], "folder", Into),
+    p("photo", &["export", "sidecar_write", "merge", "denoise", "enlarge", "tiles", "gallery", "document", "cutout"], "folder", Into),
     p("photo", &["incoming"], "folder", Read),
     p("photo", &["ingest"], "paths", Read),
     p("capture", &["tether"], "folder", Into),

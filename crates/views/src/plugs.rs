@@ -179,7 +179,7 @@ pub fn show(s: &mut Session, ui: &mut Ui, key: Option<&str>) {
 }
 fn panel(s: &mut Session, ui: &mut Ui, follow: bool) {
     let title = tr(if follow { "plugs.follow" } else { "plugs.install" }).text.trim_end_matches('…').to_string();
-    let o = OpenPanel { title: title.clone(), prompt: title, extensions: vec!["metal".into()], directories: true, files: true, multiple: false, dir: None, choice: None };
+    let o = OpenPanel { title: title.clone(), prompt: title, extensions: vec!["metal".into(), "dctl".into()], directories: true, files: true, multiple: false, dir: None, choice: None };
     s.win.plugs.panel = Some((follow, ui.plat.open_panel(o)))
 }
 /// The commands; false when it is none of them.

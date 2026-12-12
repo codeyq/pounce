@@ -171,15 +171,15 @@ pub const BESIDE_W: f32 = 420.0;
 /// Panels at home in a dock, in tab order.
 pub fn home(d: Dock) -> &'static [PanelId] {
     match d {
-        "ME1" | "ME2" | "ME4" | "ED1" | "PH1" => &[Browser],
-        "ME3" | "ED2" | "CO2" | "AU2" | "DE2" | "PH2" => &[Viewer],
-        "ME5" | "ED4" | "CO5" | "DE3" | "PH3" => &[Inspector],
-        "ED6" | "AU1" | "DE4" => &[Timeline],
+        "ME1" | "ME2" | "ME4" | "ED1" | "PH1" | "CU1" => &[Browser],
+        "ME3" | "ED2" | "CO2" | "AU2" | "DE2" | "PH2" | "CU2" | "CM2" => &[Viewer],
+        "ME5" | "ED4" | "CO5" | "DE3" | "PH3" | "CM4" => &[Inspector],
+        "ED6" | "AU1" | "DE4" | "CU6" => &[Timeline],
         "ED7" => &[Meters],
         "CO1" | "PH4" => &[Shots],
-        "CO3" => &[Nodes],
+        "CO3" | "CM3" => &[Nodes],
         "CO4" => &[Scopes],
-        "CO7" => &[Keyframes],
+        "CO7" | "CM7" => &[Keyframes],
         "AU3" if beside() => &[Inspector],
         "AU3" => &[Inspector, Loudness],
         "AU5" if beside() => &[Loudness],
@@ -197,6 +197,8 @@ pub fn home_dock(page: Page, p: PanelId) -> Option<Dock> {
         Page::Audio => &["AU1", "AU2", "AU3", "AU4", "AU5"],
         Page::Deliver => &["DE1", "DE2", "DE3", "DE4"],
         Page::Photo => &["PH1", "PH2", "PH3", "PH4"],
+        Page::Cut => &["CU1", "CU2", "CU6"],
+        Page::Compose => &["CM2", "CM3", "CM4", "CM7"],
     };
     docks.iter().copied().find(|d| home(d).contains(&p))
 }
@@ -207,9 +209,9 @@ pub fn guest_dock(page: Page, p: PanelId) -> Option<Dock> {
         // (photos have no time)
         (_, Timeline | Mixer | Keyframes | Loudness) if page == Page::Photo => return None,
         (_, Meters) => return matches!(page, Page::Audio | Page::Deliver).then_some("MG"),
-        (Where::Left, _) => ["ME1", "ED1", "CG1", "AG1", "DE1", "PH1"],
-        (Where::Right, _) => ["ME5", "ED4", "CO3", "AU3", "DE3", "PH3"],
-        _ => ["ME4", "ED6", "CG2", "AU4", "DE4", "PH4"],
+        (Where::Left, _) => ["ME1", "ED1", "CG1", "AG1", "DE1", "PH1", "CU1", "CM1"],
+        (Where::Right, _) => ["ME5", "ED4", "CO3", "AU3", "DE3", "PH3", "CU4", "CM4"],
+        _ => ["ME4", "ED6", "CG2", "AU4", "DE4", "PH4", "CU6", "CM6"],
     };
     Some(row[page as usize])
 }
@@ -242,6 +244,9 @@ fn pane(d: Dock) -> Option<(&'static str, usize)> {
         "PH1" => ("photo.main", 0),
         "PH3" => ("photo.main", 2),
         "PH4" => ("photo.rows", 1),
+        "CU1" => ("cut.main", 0),
+        "CM4" => ("compose.main", 1),
+        "CM7" => ("compose.low", 1),
         _ => return None,
     })
 }
@@ -461,7 +466,7 @@ pub fn float(ui: &mut Ui, p: PanelId, on: bool) {
 // ------------------------------------------------------------------ pages that are not shown (ui-workspaces)
 const HIDDEN_PAGES: &str = "layout/hidden_pages";
 pub fn page_hidden(ui: &Ui, p: Page) -> bool {
-    ui.persist.get(HIDDEN_PAGES).is_some_and(|v| v.split(',').any(|x| x == p.id()))
+    ui.persist.get(HIDDEN_PAGES).map_or(p.for_some(), |v| v.split(',').any(|x| x == p.id()))
 }
 /// Pages in the page bar: those that are not hidden, and the one that is open.
 pub fn pages_shown(ui: &Ui, open: Page) -> Vec<Page> {
@@ -477,7 +482,8 @@ pub fn hide_page(ui: &mut Ui, p: Page, on: bool) -> Result<(), &'static str> {
         return Err(tr("layout.last_page").text);
     }
     if on { v.push(p) } else { v.retain(|x| *x != p) }
-    if v.is_empty() {
+    // (as they come: nothing is kept)
+    if PAGES.into_iter().all(|x| v.contains(&x) == x.for_some()) {
         ui.persist.remove(HIDDEN_PAGES)
     } else {
         ui.persist.set(HIDDEN_PAGES, v.iter().map(|x| x.id()).collect::<Vec<_>>().join(","))
@@ -486,7 +492,7 @@ pub fn hide_page(ui: &mut Ui, p: Page, on: bool) -> Result<(), &'static str> {
     Ok(())
 }
 /// Page whose guests a page shows: for tests.
-pub fn pages() -> [Page; 6] {
+pub fn pages() -> [Page; 8] {
     PAGES
 }
 

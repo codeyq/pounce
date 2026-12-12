@@ -631,8 +631,8 @@ fn control(s: &mut Session, ui: &mut Ui, op: &str, a: &Value) -> Result<Value> {
     match op {
         "state" => Ok(state(s, ui)),
         "page" => {
-            let n = a["name"].as_str().context("name is required: media, edit, color, audio, deliver")?;
-            let p = Page::parse(n).with_context(|| format!("no page '{n}'. Pages: media, edit, color, audio, deliver"))?;
+            let n = a["name"].as_str().context("name is required: media, cut, edit, compose, color, audio, deliver, photo")?;
+            let p = Page::parse(n).with_context(|| format!("no page '{n}'. Pages: media, cut, edit, compose, color, audio, deliver, photo"))?;
             verbs::view::go_page(s, ui, p);
             Ok(json!({"page": n}))
         }
@@ -787,7 +787,7 @@ fn set_view(s: &mut Session, ui: &mut Ui, k: &str, v: &Value) -> Result<()> {
         return Ok(());
     }
     if let Some(p) = k.strip_prefix("page.") {
-        let id = Page::parse(p).with_context(|| format!("no page '{p}'. Pages: media, edit, color, audio, deliver"))?;
+        let id = Page::parse(p).with_context(|| format!("no page '{p}'. Pages: media, cut, edit, compose, color, audio, deliver, photo"))?;
         let on = v.as_bool().context("true: in the page bar, false: hidden")?;
         return layout::hide_page(ui, id, !on).map_err(|e| anyhow!("{e}"));
     }

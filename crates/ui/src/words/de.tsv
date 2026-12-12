@@ -303,6 +303,7 @@ A percentage is above 127	Ein Prozentsatz liegt über 127
 A person decides about that	Darüber entscheidet ein Mensch
 A person reviews plug-ins	Plug-ins prüft ein Mensch
 A person reviews recipes	Rezepte prüft ein Mensch
+A photo is not as large as the others	Ein Foto ist nicht so groß wie die anderen
 A photo is turned by quarter turns	Ein Foto wird in Vierteldrehungen gedreht
 A picture has another size than the animation	Ein Bild hat eine andere Größe als die Animation
 A picture has one curve for both ends	Ein Bild hat eine Kurve für beide Enden
@@ -857,6 +858,7 @@ B-roll	Schnittbilder
 B-roll role	Rolle B-Roll
 B-spline	B-Spline
 Background Opacity	Deckkraft des Hintergrunds
+Black and white negative	Schwarzweißnegativ
 Black strip	Schwarzer Streifen
 Blurred photo	Unscharfes Foto
 Boomerang	Bumerang
@@ -1143,6 +1145,7 @@ CDL Power	CDL-Power
 Chapter bar	Kapitelleiste
 Choose a photo first	Zuerst ein Foto auswählen
 Choose a photo of somebody first	Zuerst ein Foto einer Person auswählen
+Choose three or more photos of the same place	Wählen Sie drei oder mehr Fotos desselben Ortes
 Choose two photos or more	Wähle zwei oder mehr Fotos
 CIE	CIE
 Cinematic music	Filmische Musik
@@ -1503,6 +1506,7 @@ Colour Compression	Farbkompression
 Colour Cycle	Farbzyklus
 Colour D	Farbe D
 Colour Density	Farbdichte
+Colour negative	Farbnegativ
 Colour Palette	Farbpalette
 Colour Shift	Farbverschiebung
 Colour Space	Farbraum
@@ -1557,6 +1561,7 @@ Comment at the playhead	Kommentar an der Abspielposition
 Comments	Kommentare
 Comments and review	Kommentare und Prüfung
 Comments to markers	Kommentare zu Markern
+Comp	Comp
 Compact	Kompakt
 Compare	Vergleichen
 Compare frames	Frames vergleichen
@@ -1569,9 +1574,11 @@ Compiled apart…	Wird separat kompiliert …
 Compiling its kernels took longer than {0} s and was ended	Das Kompilieren seiner Kernel dauerte länger als {0} s und wurde beendet
 Compiling its kernels took more than {0} MB of memory and was ended	Das Kompilieren seiner Kernel brauchte mehr als {0} MB Speicher und wurde beendet
 Compiling…	Wird kompiliert …
+Compose page	Compositing-Seite
 Composite	Kompositmodus
 Composition	Comp
 Compositions	Kompositionen
+Compositions are made on this page	Kompositionen entstehen auf dieser Seite
 Compound	Verbundclip
 Compound and multicam	Verbund und Multicam
 Compound node	Verbund-Node
@@ -1743,6 +1750,7 @@ DCP 2K scope	DCP 2K Scope
 DCP 4K flat	DCP 4K Flat
 DCP picture	DCP-Bild
 DCP standard	DCP-Standard
+Densest	Dichteste Stelle
 DJI .SRT color_md=d_cinelike (a flat Rec.709 look, not a log curve)	DJI .SRT color_md=d_cinelike (ein flacher Rec.709-Look, keine Log-Kurve)
 DJI .SRT color_md={0}	DJI .SRT color_md={0}
 DJI .SRT color_md={0} is unknown	DJI .SRT color_md={0} ist unbekannt
@@ -1769,6 +1777,7 @@ DPX of {0} bits is not written	DPX mit {0} Bit wird nicht geschrieben
 DPX transfer characteristic {0}	DPX-Übertragungscharakteristik {0}
 DPX whose colours have several depths is not supported	DPX mit unterschiedlicher Tiefe je Farbe wird nicht unterstützt
 Driving licence of China, 22 × 32 mm	Führerschein Chinas, 22 × 32 mm
+Dub subtitles	Untertitel vertonen
 DWAA (small loss)	DWAA (geringer Verlust)
 DWAB (small loss)	DWAB (geringer Verlust)
 DaVinci Wide Gamut	DaVinci Wide Gamut
@@ -2166,8 +2175,13 @@ Expected {0} at character {1}	Erwartet {0} bei Zeichen {1}
 Expected {0} at character {1}, not {2}	Erwartet {0} bei Zeichen {1}, nicht {2}
 Expects {space}	Erwartet {space}
 Exponential	Exponentiell
+Fastest is between 100 and {1} %	Am schnellsten liegt zwischen 100 und {1} %
+Film Base	Filmträger
 Film from text	Film aus Text
 Film from text…	Film aus Text …
+Film Negative	Filmnegativ
+Film negative	Filmnegativ
+Films are cut quickly on this page	Auf dieser Seite wird schnell geschnitten
 Finds passages of a long film that stand by themselves and makes an upright timeline with captions of each. What is said is transcribed first.	Findet Abschnitte eines langen Films, die für sich stehen, und macht aus jedem eine hochkante Timeline mit Untertiteln. Gesprochenes wird vorher transkribiert.
 Finish talking head	Sprechvideo fertigstellen
 Finished. One undo takes all of it back	Fertig. Ein Widerrufen nimmt alles zurück
@@ -2194,6 +2208,7 @@ Lengths go from 3 to 600 seconds, and the longest has to be longer than the shor
 Lo-fi	Lo-Fi
 Lo-fi music	Lo-Fi-Musik
 Long picture	Langes Bild
+Lowering is between 0 and 40 dB	Absenkung liegt zwischen 0 und 40 dB
 Made a sticker. Edge and shadow are in the Inspector	Sticker erstellt. Rand und Schatten sind im Inspektor
 Made automatically	Automatisch erstellt
 Make a film	Film erstellen
@@ -2206,7 +2221,11 @@ Makes faces and number plates in the chosen photos unrecognisable.	Macht Gesicht
 Makes the picture small and round at the lower right, for somebody who speaks beside what they show.	Macht das Bild klein und rund unten rechts, für jemanden, der neben dem Gezeigten spricht.
 Mark covers	Titelbilder markieren
 Mark good covers	Gute Titelbilder markieren
+Merge to long exposure	Zu Langzeitbelichtung zusammenfügen
+Merge to remove people	Zusammenfügen und Personen entfernen
+Merge to star trails	Zu Sternspuren zusammenfügen
 More of the shoulders has to be seen	Die Schultern müssen weiter zu sehen sein
+Negative to positive	Negativ zu Positiv
 No face is seen in this photo	Auf diesem Foto ist kein Gesicht zu sehen
 No face is seen in {0}	In {0} ist kein Gesicht zu sehen
 No faces and no number plates were found	Keine Gesichter oder Kennzeichen gefunden
@@ -2229,6 +2248,7 @@ Plays the clip, runs it back at the same speed, and plays it again.	Spielt den C
 Punch in	Näher heran im Wechsel
 Put the playhead on a picture of somebody first	Zuerst den Abspielkopf auf ein Bild einer Person setzen
 Puts large words behind whoever is in the picture: they stand in front of the letters.	Setzt große Wörter hinter die Person im Bild: Sie steht vor den Buchstaben.
+Quick page	Schnellschnitt-Seite
 Remove the stabilisation first	Zuerst die Stabilisierung entfernen
 Round corners	Runde Ecken
 Round picture	Rundes Bild
@@ -3373,6 +3393,7 @@ JPEG 2000 (J2C)	JPEG 2000 (J2C)
 JPEG 2000 depth	Bittiefe von JPEG 2000
 Save…	Sichern …
 Say where each part begins and ends	Für jeden Teil Anfang und Ende angeben
+Scene Range	Umfang der Szene
 Select a recording of a drone first	Zuerst eine Drohnenaufnahme auswählen
 Select photos on the timeline first	Zuerst Fotos in der Timeline auswählen
 shape of the border	Form des Rahmens
@@ -4138,8 +4159,10 @@ The speed goes from {1} to {2} %	Die Geschwindigkeit geht von {1} bis {2} %
 The subtitle at {0} is too long for STL	Der Untertitel bei {0} ist zu lang für STL
 The text has {0} letters; at most {1} make a film	Der Text hat {0} Zeichen; höchstens {1} ergeben einen Film
 The voice {0} cannot be used for this	Die Stimme {0} ist hierfür nicht geeignet
+The voice {0} cannot say these subtitles	Die Stimme {0} kann diese Untertitel nicht sprechen
 The voice {0} cannot say this text: choose one of its language	Die Stimme {0} kann diesen Text nicht sprechen: eine in seiner Sprache wählen
 The words are behind. Change them	Der Text ist dahinter. Jetzt ändern
+There are no subtitles to say	Es gibt keine Untertitel zum Sprechen
 There are no subtitles to write	Es gibt keine Untertitel zu schreiben
 There are too many subtitles for STL	Es sind zu viele Untertitel für STL
 The ACES Metadata File says nothing of a picture	Die ACES-Metadatendatei sagt nichts über ein Bild
@@ -4148,9 +4171,11 @@ The saturation of a correction has to be a number of at least 0	Die Sättigung e
 There is no flight data: turn on Video Subtitles in the app of the drone, and keep the .SRT file beside the video	Keine Flugdaten: In der App der Drohne Videountertitel einschalten und die .SRT-Datei neben dem Video lassen
 There is no music with a clear beat on the timeline	Auf der Timeline ist keine Musik mit klarem Takt
 There is no sound from {0} to {1}	Von {0} bis {1} gibt es keinen Ton
+Thinnest	Dünnste Stelle
 This table is no look of ACES	Diese Tabelle ist kein ACES-Look
 Three words are needed: height, speed and distance	Drei Wörter werden gebraucht: Höhe, Geschwindigkeit, Strecke
 TITLE	TITEL
+Track {0} has no subtitles to say	Spur {0} hat keine Untertitel zum Sprechen
 Travel music	Reisemusik
 Two inches, 35 × 49 mm	Zwei Zoll, 35 × 49 mm
 Type a name first	Zuerst einen Namen eingeben
@@ -4159,6 +4184,8 @@ Upbeat	Fröhlich
 Upbeat music	Fröhliche Musik
 Visa of the USA, 51 × 51 mm	US-Visum, 51 × 51 mm
 Visa, 35 × 45 mm	Visum, 35 × 45 mm
+Web gallery	Web-Galerie
+Web gallery…	Web-Galerie…
 What they do	Was sie tun
 Where the sky is	Wo der Himmel ist
 Noise of photos	Rauschen von Fotos
@@ -4212,6 +4239,7 @@ Nothing is downloaded: a network comes as a file	Nichts wird geladen: Ein Netzwe
 Pounce's own stands in for it	Das von Pounce vertritt es
 {0} here, {1} there	hier {0}, dort {1}
 {0} is no aspect	{0} ist kein Seitenverhältnis
+{0} is no plug-in: a folder with {1}, a .metal file or a DCTL file	{0} ist kein Plug-in: ein Ordner mit {1}, eine .metal-Datei oder eine DCTL-Datei
 {0} is not a value of the flight	{0} ist kein Wert des Flugs
 {0} of a correction has to be three numbers	{0} einer Korrektur muss aus drei Zahlen bestehen
 {0} s ({1} frames)	{0} s ({1} Frames)
@@ -10983,6 +11011,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} subtitles moved to cuts	{n} Untertitel auf Schnitte verschoben
 {n} subtitles moved to what is said	{n} Untertitel auf das Gesprochene verschoben
 {n} subtitles put right, {m} left	{n} Untertitel korrigiert, {m} übrig
+{n} subtitles said, on track {track}	{n} Untertitel gesprochen, auf Spur {track}
 {n} subtitles unlinked	Verknüpfung von {n} Untertiteln gelöst
 {n} subtitles, {m} with remarks	{n} Untertitel, {m} mit Hinweisen
 {n} texts have no dictionary on this Mac	{n} Texte haben auf diesem Mac kein Wörterbuch

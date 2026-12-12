@@ -630,6 +630,7 @@ fn unlimited(
         "ocio" => color::ocio(c, &p, t)?,
         "gamut_compress" => color::gamut_compress(c, &p, t)?,
         "split_tone" => tones::split_tone(c, &p, t)?,
+        "negative" => tones::negative(c, &p, t)?,
         "monochrome" => tones::monochrome(c, &p, t)?,
         "color_compress" => tones::color_compress(c, &p, t)?,
         "threshold" => tones::threshold(c, &p, t)?,

@@ -699,7 +699,9 @@ impl Bars {
         let compact = r.w < 1440.0;
         ui.push_scope_id(Id::new("bottom"), "bottom");
         self.pages(s, ui, r, compact);
-        let first = r.x + PAGES.len() as f32 * if compact { 72.0 } else { 100.0 } + 12.0;
+        // (where the pages end that most people see; more of them take their room)
+        let shown = crate::layout::pages_shown(ui, s.page).len().max(PAGES.iter().filter(|p| !p.for_some()).count());
+        let first = r.x + shown as f32 * if compact { 72.0 } else { 100.0 } + 12.0;
         let photo = s.page == crate::session::Page::Photo;
         let all: Vec<(&str, usize)> = if photo { PHOTO_CLUSTER.to_vec() } else { CLUSTER.iter().enumerate().map(|(i, id)| (*id, i)).collect() };
         for (id, i) in all {
@@ -741,8 +743,8 @@ impl Bars {
         for p in crate::layout::pages_shown(ui, s.page) {
             let b = rect(x, r.y + hair, pw, r.h - hair);
             x += pw;
-            let cid = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.photo"][p as usize];
-            let name = [tr("page.media"), tr("page.edit"), tr("page.color"), tr("page.audio"), tr("page.deliver"), tr("page.photo")][p as usize];
+            let cid = p.command();
+            let name = tr(cid);
             let id = ui.make_id(cid);
             let o = ui.interact(b, id, Sense::PART);
             ui.accept_first_click(b);
@@ -759,7 +761,7 @@ impl Bars {
             if !compact {
                 ui.draw.icon(
                     rect(tx, b.cy() - 8.0, 16.0, 16.0),
-                    ["page_media", "page_edit", "page_color", "page_audio", "page_deliver", "gallery"][p as usize],
+                    p.icon(),
                     16.0,
                     c,
                 );
@@ -789,18 +791,17 @@ impl Bars {
             if !ui.popup_open(there) {
                 continue;
             }
-            let all = [tr("page.media"), tr("page.edit"), tr("page.color"), tr("page.audio"), tr("page.deliver"), tr("page.photo")];
             let last = PAGES.iter().filter(|q| !crate::layout::page_hidden(ui, **q)).count() == 1;
             let shown: Vec<bool> = PAGES.iter().map(|q| !crate::layout::page_hidden(ui, *q)).collect();
             let pick = ui.context_menu_at(there, || {
-                let m = PAGES.iter().fold(Menu::new().section(tr("bar.pages").text), |m, q| {
-                    let on = shown[*q as usize];
-                    m.item(q.id(), all[*q as usize].text).checked(on).unavailable((on && last).then(|| tr("layout.last_page").text))
+                let m = PAGES.iter().zip(&shown).fold(Menu::new().section(tr("bar.pages").text), |m, (q, on)| {
+                    let on = *on;
+                    m.item(q.id(), tr(q.command()).text).checked(on).unavailable((on && last).then(|| tr("layout.last_page").text))
                 });
                 m.sep().cmds(&["page.hide", "page.showAll"])
             });
             if let Some(q) = pick.as_deref().and_then(crate::session::Page::parse) {
-                let on = shown[q as usize];
+                let on = !crate::layout::page_hidden(ui, q);
                 let _ = crate::layout::hide_page(ui, q, on);
             }
         }

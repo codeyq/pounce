@@ -319,6 +319,7 @@ cmd.title.add	Puts words on the picture; type at once.	在画面上加字，直�
 cmd.subtitle.add	Adds what is said here as words on the picture.	在这里加一条字幕，把说的话写在画面上。
 cmd.subtitle.fromSpeech	Pounce listens and writes the subtitles.	Pounce 会听写出字幕。
 cmd.subtitle.fix	Puts subtitles right that are too long, too fast to read, or have tiny gaps.	修好过长、太快或间隙太小的字幕。
+cmd.subtitle.dub	Says the subtitles with a voice of this Mac, each when it is shown, on a new audio track; the other sound goes down under it.	用 Mac 的声音按字幕出现的时间朗读，放在新的音频轨道上，其他声音在朗读时压低。
 cmd.subtitle.split	Makes two subtitles of one, at the playhead or between two words.	把一条字幕分成两条，在播放头处或词之间。
 cmd.subtitle.merge	Makes one subtitle of the selected ones.	把所选的几条字幕合成一条。
 cmd.subtitle.snap	Lets subtitles begin and end exactly at the edit points beside them.	让字幕的起止正好落在旁边的剪辑点上。
@@ -559,6 +560,8 @@ cmd.page.color	Colour is changed on this page.	颜色都在这一页调。
 cmd.page.audio	Sound is mixed on this page.	声音都在这一页调。
 cmd.page.deliver	Films are rendered to files on this page.	成片从这一页渲染成文件。
 cmd.page.photo	Photos are edited on this page.	照片都在这一页修。
+cmd.page.cut	Films are cut quickly on this page: the picture, what there is, and the whole time.	快速剪辑在这一页做：画面、素材和整条时间线。
+cmd.page.compose	Compositions are made on this page: the picture over the graph that makes it.	合成都在这一页做：上面是画面，下面是生成它的节点。
 cmd.page.last	Goes back to the page you were on before.	回到刚才的页面。
 cmd.page.hide	Takes this page out of the bar below; its key still opens it.	从底栏隐藏这个页面，按键仍可打开。
 cmd.page.showAll	Brings all hidden pages back into the bar below.	让隐藏的页面都回到底栏。
@@ -847,6 +850,10 @@ cmd.photo.mergeHdr	Makes one photo of different exposures, with detail in bright
 cmd.photo.mergePanorama	Joins photos that overlap into one wide one.	把互相重叠的照片拼成一张宽幅。
 cmd.photo.mergeHdrPanorama	Joins overlapping photos, each taken at several exposures, into one wide one with all the light.	把多种曝光的重叠照片拼成一张光线完整的全景。
 cmd.photo.mergeFocus	Makes one photo that is sharp everywhere, of photos focused at different places.	把对焦位置不同的照片合成一张处处清晰的。
+cmd.photo.negative	Turns scans of film negatives into the scene, each measured by itself; pressed again it takes that away.	把胶片底片的翻拍或扫描变成正常的照片，每张各自测量；再按一次取消。
+cmd.photo.mergeTrails	Makes one photo in which stars draw lines, of many taken one after the other from where the camera stands.	把原地连续拍的多张夜空合成一张，星星划出轨迹。
+cmd.photo.mergeLong	Makes one photo in which water and clouds are soft, as of a long exposure.	把多张合成一张，水和云变得柔和，像长时间曝光。
+cmd.photo.mergeEmpty	Makes one photo without those who walk through, of three or more of the same place.	把同一地点的三张以上合成一张，走动的人会消失。
 cmd.photo.mergeNoise	Makes one photo with less noise of a burst, as for night pictures.	把连拍合成一张噪点更少的，适合夜景。
 cmd.photo.follow	Photos that your camera's program saves into a folder come into the album as you shoot.	边拍边进相册：自动导入相机软件存进文件夹的照片。
 cmd.photo.tether	Uses a camera on a cable from here: its settings, its view, its shutter.	在这里操作用线连接的相机：设置、取景和快门。
@@ -857,6 +864,7 @@ cmd.photo.export	Writes the photos as image files, with the size and format that
 cmd.photo.privacy	Makes faces and number plates in the chosen photos unrecognisable.	把所选照片里的人脸和车牌打上马赛克。
 cmd.photo.cutout	Cuts people or things out of a photo and saves them as a PNG with nothing around them.	把人物或物体从照片里抠出来，存成透明背景的 PNG。
 cmd.photo.document	Makes photos for passports, visas and forms: the person is cut out and put before white, blue or red.	做证件照：把人抠出来，换成白、蓝或红底，按尺寸裁好。
+cmd.photo.gallery	Writes a page for the web of the chosen photos: small side by side, large one by one, from a disk or any web server.	把选中的照片做成网页相册：小图并排，点开看大图，放在硬盘或任何网站上都能看。
 cmd.photo.tiles	Cuts a photo into nine square pictures, to post side by side.	把一张照片切成九张方图，发出来拼成一张大图。
 cmd.photo.collage	Puts several photos into one picture, for posts.	把几张照片拼成一张图，方便发布。
 cmd.photo.print	Prints photos, one on a page or many as a contact sheet.	打印照片，每页一张或排成联系表。
@@ -1734,6 +1742,7 @@ fx.color_space_transform	Turns the picture from one colour space into another.	�
 fx.lut	Changes colours by a ready-made table, as a look or for a camera.	用 LUT 改变颜色，做风格或还原相机画面。
 fx.ocio	Changes colours by the OpenColorIO setup of the project.	按项目的 OpenColorIO 配置转换颜色。
 fx.gamut_compress	Brings colours that are too strong back in gently.	把过于鲜艳的颜色柔和地收回来。
+fx.negative	Turns a scan of a film negative into the scene: density above the base becomes light, from the thinnest to the densest part.	把胶片底片的扫描变回原来的景物：比片基密的部分按从薄到密变成从暗到亮。
 fx.split_tone	Gives shadows one colour cast and highlights another.	给阴影和高光分别染上不同的颜色。
 fx.monochrome	Makes the picture black and white, and says how bright each colour becomes.	变成黑白，可以设每种颜色多亮。
 fx.color_compress	Brings similar colours together, for example for even skin.	让相近的颜色更统一，比如让肤色均匀。
@@ -2597,6 +2606,11 @@ param.fx.background_fill.blur	How blurred the background is.	背景有多模糊�
 param.fx.background_fill.zoom	How much the background is enlarged.	背景放大多少。
 param.fx.background_fill.brightness	How bright the background is: 100 leaves it as it is.	背景有多亮，100 为原样。
 param.fx.background_fill.color	The colour of the background, when a colour is chosen.	选纯色时，背景是什么颜色。
+param.fx.negative.film	Colour film or black and white: black and white takes one light of all three layers.	彩色或黑白胶片：黑白时三层合成一个亮度。
+param.fx.negative.base	What film without picture lets through, in each colour: the orange mask of colour film.	没有画面的片基透过多少光，分颜色：彩色胶片的橙色片基。
+param.fx.negative.thin	The density of the darkest part of the scene, in stops above the base.	景物最暗处的密度，比片基高几档。
+param.fx.negative.dense	The density of the brightest part of the scene, in stops above the base.	景物最亮处的密度，比片基高几档。
+param.fx.negative.range	How many stops lie between the darkest and the brightest of the scene: more is softer.	景物最暗到最亮之间有几档：越多越柔和。
 param.fx.split_tone.shadows	The colour that dark parts are tinted with.	暗部染成什么颜色。
 param.fx.split_tone.highlights	The colour that bright parts are tinted with.	亮部染成什么颜色。
 param.fx.split_tone.strength	How strongly they are tinted: 0 not at all.	染色有多重，0 为不染。
