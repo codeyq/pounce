@@ -77,7 +77,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
         "settings.preset" => {
             s.click(crate::Obj::App, None);
             crate::layout::show(ui, s.page, crate::layout::PanelId::Inspector);
-            ui.persist.set_bool("section/app/presets", true);
+            ui.bring_section("app/presets");
             s.win.presets.focus = true;
         }
         "settings.import" => {

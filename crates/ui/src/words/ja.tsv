@@ -435,6 +435,7 @@ ACES AP1	ACES AP1
 ACES output	ACES 出力
 ACES tone	ACES トーン
 Add audio spectrum	オーディオスペクトラムを追加
+Add chapter bar	チャプターバーを追加
 Add music	音楽を追加
 Add sounds	効果音を追加
 Add sounds to transitions and titles	トランジションとタイトルに効果音を追加
@@ -855,8 +856,10 @@ B-frames	Bフレーム
 B-roll	Bロール
 B-roll role	役割：Bロール
 B-spline	B スプライン
+Background Opacity	背景の不透明度
 Black strip	黒い帯
 Blurred photo	ぼかした写真
+Boomerang	ブーメラン
 border	枠
 BT.2111 HDR Bars	BT.2111 HDRカラーバー
 Back	戻る
@@ -1137,6 +1140,7 @@ C	C
 CAF of {0} bits is not supported	{0}ビットのCAFには対応していません
 Camera and settings	カメラと撮影設定
 CDL Power	CDLパワー
+Chapter bar	チャプターバー
 Choose a photo first	先に写真を選択してください
 Choose a photo of somebody first	先に人物の写真を選択してください
 Choose two photos or more	写真を 2 枚以上選んでください
@@ -1659,6 +1663,7 @@ Counter	カウンター
 Counts	カウント方式
 Course	進行
 Cover	カバー
+Cover faces and plates	顔とナンバープレートを隠す
 Cover faces, plates and screens	顔、ナンバープレート、画面を隠す
 Cover made. Change the words, then choose Save frame	カバーを作成しました。文字を変えて「フレームを保存」を選びます
 Cover picture	カバー画像
@@ -1724,6 +1729,7 @@ Cut to angle 8	アングル8にカット
 Cut to angle 9	アングル9にカット
 Cuts are for dividing	カット位置は分割にのみ使います
 Cuts by voice	声で切り替え
+Cuts out whoever or whatever is in the clip, with a white edge and a shadow like a sticker.	クリップの中の人や物を切り抜き、ステッカーのように白い縁と影を付けます。
 Cutting by voice needs sound: no angle of {0} has any	声によるカット切り替えには音声が必要です：{0} のどのアングルにも音声がありません
 Cutting by voice needs the sound of at least two angles, or faces that can be seen	声によるカット切り替えには、2つ以上のアングルの音声か、見える顔が必要です
 Cyan slice	シアンスライス
@@ -2160,6 +2166,8 @@ Expected {0} at character {1}	{1} 文字目には {0} が必要です
 Expected {0} at character {1}, not {2}	{1} 文字目には {2} ではなく {0} が必要です
 Expects {space}	入力は{space}
 Exponential	指数
+Film from text	テキストから動画
+Film from text…	テキストから動画…
 Finds passages of a long film that stand by themselves and makes an upright timeline with captions of each. What is said is transcribed first.	長い動画から、それだけで成り立つ部分を見つけ、字幕付きの縦型タイムラインにします。話している内容は先に文字起こしします。
 Finish talking head	トーク動画を仕上げる
 Finished. One undo takes all of it back	仕上がりました。1回の取り消しですべて元に戻ります
@@ -2175,23 +2183,33 @@ From 64 to 16384 pixels	64～16384 ピクセル
 Gives a photo depth: whoever is in front comes nearer faster than the background.	写真に奥行きを付けます。手前の人が背景より速く近づきます。
 How it will look	仕上がりのプレビュー
 ID photo…	証明写真…
+Import recordings or photos first	先に素材や写真を読み込んでください
 In a screen recording the picture comes closer to where somebody types, points or opens something, and goes away again.	画面収録で、入力、クリック、メニューを開いた場所に寄り、終わると戻ります。
 Instant film	インスタント写真
 Introduction	紹介
 Introduction made. Change the words	紹介を作成しました。文字を変更してください
+Lays a bar along the lower edge of the picture that says how far the film is, with the names of its chapters.	映像の下端に、再生位置とチャプター名を示すバーを置きます。
 Lays bars over the picture that move with the sound: of the chosen clip, or of the whole film. With a spectrum chosen, it hears the sound again.	音に合わせて動くバーを映像の上に置きます。選んだクリップの音、または全体の音です。スペクトラムを選んでいるときは、音を聞き直します。
 Lengths go from 3 to 600 seconds, and the longest has to be longer than the shortest	長さは 3 から 600 秒で、最長は最短より長くしてください
 Lo-fi	ローファイ
 Lo-fi music	ローファイ音楽
 Long picture	縦長の画像
+Made a sticker. Edge and shadow are in the Inspector	ステッカーにしました。縁と影はインスペクタで変えられます
+Made automatically	自動で作成
+Make a film	動画を作る
 Make cover	カバーを作成
 Make cover of this frame	このフレームでカバーを作成
+Make sticker	ステッカーにする
 Make upright cover	縦長カバーを作成
+Makes a film of a text: a voice of this Mac says it, pictures of the project lie over it, with captions and music.	テキストから動画を作ります。この Mac の声が読み上げ、プロジェクトの映像、字幕、音楽を付けます。
+Makes faces and number plates in the chosen photos unrecognisable.	選んだ写真の顔とナンバープレートを分からなくします。
+Makes the picture small and round at the lower right, for somebody who speaks beside what they show.	映像を右下の丸い小窓にします。説明しながら見せるときに使います。
 Mark covers	カバーをマーク
 Mark good covers	カバーに良い場面をマーク
 More of the shoulders has to be seen	肩がもっと写っている必要があります
 No face is seen in this photo	この写真には顔が見つかりません
 No face is seen in {0}	{0} に顔が見つかりません
+No faces and no number plates were found	顔もナンバープレートも見つかりませんでした
 No recording is seen there	そこには映像がありません
 No sound that comes with Pounce is called {0}	{0}という付属の効果音はありません
 No timeline was made	タイムラインは作られませんでした
@@ -2207,11 +2225,13 @@ Only sound of the timeline can be shown	表示できるのはタイムライン�
 Passport of China, 33 × 48 mm	中国パスポート、33 × 48 mm
 Piano	ピアノ
 Piano music	ピアノ音楽
+Plays the clip, runs it back at the same speed, and plays it again.	クリップを再生し、同じ速さで逆再生して、もう一度再生します。
 Punch in	1カットおきに寄る
 Put the playhead on a picture of somebody first	先に再生ヘッドを人物の映像に合わせてください
 Puts large words behind whoever is in the picture: they stand in front of the letters.	大きな文字を人物の後ろに置きます。人物が文字の前に立ちます。
 Remove the stabilisation first	先にスタビライズを解除してください
 Round corners	角丸
+Round picture	丸い小窓
 Rounded	角丸
 Save collage…	コラージュを保存…
 Save cutout…	切り抜きを保存…
@@ -4101,6 +4121,7 @@ Subtitles of the file	ファイル内の字幕を取り出す
 Tech	エレクトロ
 Text behind subject	被写体の後ろに文字
 The clip shows nothing	クリップに映像がありません
+The film has no chapters yet: name markers, then add the bar again	まだチャプターがありません。マーカーに名前を付けてから、もう一度追加してください
 The film is too short	映像が短すぎます
 The flight data of these clips does not say this	これらのクリップのフライトデータにはこの項目がありません
 The person stays the same size: move the camera towards them or away while you record	人物の大きさが変わっていません。撮影時にカメラを近づけるか遠ざけてください
@@ -4113,7 +4134,11 @@ The playhead is not in the film	再生ヘッドが映像の中にありません
 The playhead is not on {2}	再生ヘッドが {2} の上にありません
 The recording holds no subtitles	素材に字幕が含まれていません
 The spectrum lies over the picture. Style and colours are in the Inspector.	スペクトラムを映像の上に置きました。スタイルと色はインスペクタで変えられます。
+The speed goes from {1} to {2} %	速さは {1} から {2}% までです
 The subtitle at {0} is too long for STL	{0} の字幕は STL には長すぎます
+The text has {0} letters; at most {1} make a film	テキストは {0} 文字です。最大 {1} 文字です
+The voice {0} cannot be used for this	声「{0}」は使えません
+The voice {0} cannot say this text: choose one of its language	声「{0}」はこのテキストを読めません。言語に合う声を選んでください
 The words are behind. Change them	文字を後ろに置きました。内容を変えてください
 There are no subtitles to write	書き出す字幕がありません
 There are too many subtitles for STL	字幕が多すぎて STL に収まりません
@@ -4171,6 +4196,7 @@ With a border, 2048 px	枠付き、2048 px
 words on the border	枠の文字
 Zoom in on screen	画面をズーム
 Zoom in on screen recording	画面収録をズーム
+{0} chapters are too many: at most {1} have room	チャプターが多すぎます（{0} 個）。最大 {1} 個です
 {0} comes with Pounce	{0} は Pounce に付属しています
 {0} does not run on this Mac	{0} はこの Mac では動作しません
 The package is damaged	パッケージが破損しています
@@ -10819,6 +10845,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} % certain	確度 {n} %
 {n} / {of} fps	{n} / {of} fps
 {n} clips go with the music	{n} 個のクリップが音楽に合いました
+{n} faces and plates are covered. Look at the photos before you share them	{n} か所を隠しました。共有する前に写真を確認してください
 {n} good covers are marked	カバーに良い場面を{n}か所マークしました
 {n} LUTs relinked	{n} 個の LUT を再リンクしました
 {n} after the end	終了点より後に{n}個
@@ -10962,6 +10989,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} that Pounce made and can make again are deleted, not moved to the Trash. Proxies, masks and measurements stay ({kept}), and so does everything that Pounce did not make.	Pounceが作成し再作成できる{n}を、ゴミ箱に入れずに削除します。プロキシ、マスク、測定結果（{kept}）と、Pounceが作成していないものはすべて残ります。
 {n} that sound alike	似た発音{n}件
 {n} things were repaired on opening	開くときに{n}件を修復しました
+{n} timelines	{n} 本のタイムライン
 {n} titles are subtitles now	{n}個のタイトルを字幕にしました
 {n} titles changed, {same} are as they were	{n}個のタイトルを変更、{same}個は変更なし
 {n} titles were added	{n}個のタイトルを追加しました

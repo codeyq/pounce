@@ -236,7 +236,10 @@ fn learnable(a: &str) -> bool {
 /// The commands; false when it is none of them.
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
     match id {
-        "connections.show" => crate::bars::show_setting(s, ui, "control_surfaces"),
+        "connections.show" => {
+            ui.bring_section("app/surfaces");
+            crate::bars::show_setting(s, ui, "control_surfaces")
+        }
         // a desk is taught by a desk, and by nothing that a program sends: OSC is asked for (where both are on, by the next press)
         "surface.learn" => {
             let (desk, both) = (s.app.doors.open(Door::Surfaces), s.app.doors.open(Door::Surfaces) && s.app.doors.open(Door::Osc));

@@ -18,6 +18,8 @@ pub const STRINGS: &[Entry] = &[
     ("voices.speed", "Speed", "语速"),
     ("voices.pitch", "Pitch", "音高"),
     ("voices.say", "Say at playhead", "在播放头处说出"),
+    ("voices.film", "Make a film", "做成影片"),
+    ("voices.no_pictures", "Import recordings or photos first", "先导入素材或照片"),
     ("voices.said", "Said: {name}", "已说出：{name}"),
     ("voices.again", "Say again in its place", "在原处重新说出"),
     ("voices.change", "Change the Voice of the Chosen Clips", "变换所选片段的声音"),
@@ -81,12 +83,12 @@ fn ask(s: &Session, ui: &Ui, args: Value) {
 }
 /// The menus of Audio: the section is opened.
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
-    if !matches!(id, "audio.speak" | "audio.changeVoice" | "audio.consents") {
+    if !matches!(id, "audio.speak" | "audio.changeVoice" | "audio.consents" | "script.film") {
         return false;
     }
     s.click(crate::Obj::App, None);
     crate::layout::show(ui, s.page, crate::layout::PanelId::Inspector);
-    ui.persist.set_bool("section/app/voices", true);
+    ui.bring_section("app/voices");
     s.win.voices.focus = true;
     true
 }
@@ -219,6 +221,18 @@ fn body(ui: &mut Ui, s: &mut Session) {
                 a["clip"] = json!(format!("clip:{c}"))
             }
             crate::verbs::media::background(s, ui, label, "waveform", "audio_process", a);
+        }
+        // all of a film: pictures over what is said
+        let seen = s.f.p.media.values().any(|m| m.info.has_video() || m.info.is_still());
+        let why = why.or((!seen).then(|| tr("voices.no_pictures").text));
+        let label = tr("voices.film").text;
+        if Button::new(label).unavailable(why).show(ui).clicked && !s.driven && why.is_none() {
+            let mut a = json!({"op": "script", "text": s.win.voices.text, "speed": SPEEDS[speed.min(4)].1});
+            // (the first one is what stands there when nobody has chosen: the language of the text chooses better)
+            if let Some((id, _)) = s.win.voices.says.get(voice).filter(|_| voice > 0) {
+                a["voice"] = json!(id)
+            }
+            crate::verbs::media::background(s, ui, label, "film", "assemble", a);
         }
     });
     // another voice for the chosen clips

@@ -135,15 +135,38 @@ fn speaker(id: &str) -> Result<Speaker> {
         format!("there is no voice {id} on this Mac; audio_process op=voices lists them ({} of the system, and those that were given: model op=install). Nothing was made", all.len())
     })
 }
+/// The less, the more a voice sounds like somebody: those that were fetched, those that macOS comes with, those that read screens out, those that are jokes.
+fn natural(v: &system::Voice) -> u8 {
+    match (v.quality.as_str(), v.id.as_str()) {
+        ("premium", _) => 0,
+        ("enhanced", _) => 1,
+        (_, id) if id.contains(".voice.") && !id.contains("synthesis") => 2,
+        (_, id) if id.contains("siri") => 2,
+        (_, id) if id.contains("eloquence") => 3,
+        _ => 4,
+    }
+}
 /// The voice of the system that speaks the language of the person, where none is named.
 fn first_voice() -> Result<String> {
     let all = system::list();
     // (English first: the language of the interface is the person's, not of what they say)
-    let rank = |v: &system::Voice| (!v.language.starts_with("en"), v.quality == "default", v.id.clone());
+    let rank = |v: &system::Voice| (!v.language.starts_with("en"), natural(v), v.id.clone());
     all.iter().min_by_key(|v| rank(v)).map(|v| v.id.clone()).context("this Mac has no voices of the system; name one that was given (voice=…)")
 }
+/// The best voice of the system for a language ("zh").
+pub(super) fn voice_for(language: &str) -> Result<String> {
+    let all = system::list();
+    let usual = match language {
+        "zh" => "zh-CN",
+        "ja" => "ja-JP",
+        "ko" => "ko-KR",
+        _ => "en-US",
+    };
+    let rank = |v: &system::Voice| (natural(v), v.language != usual, v.id.clone());
+    all.iter().filter(|v| v.language.starts_with(language)).min_by_key(|v| rank(v)).map(|v| v.id.clone()).map_or_else(first_voice, Ok)
+}
 /// What is said, as samples, and who said it (for the credentials).
-fn say(app: &App, c: &Ctx, text: &str, voice: &str, speed: f64, pitch: f64) -> Result<(made::Spoken, String)> {
+pub(super) fn say(app: &App, c: &Ctx, text: &str, voice: &str, speed: f64, pitch: f64) -> Result<(made::Spoken, String)> {
     let cancelled = || (c.cancelled)();
     match speaker(voice)? {
         Speaker::System(v) => {
@@ -163,7 +186,7 @@ fn say(app: &App, c: &Ctx, text: &str, voice: &str, speed: f64, pitch: f64) -> R
     }
 }
 /// Writes it, and makes a media item of it.
-fn recording(app: &App, sub: &str, name: &str, rate: u32, x: &[f32]) -> Result<MediaItem> {
+pub(super) fn recording(app: &App, sub: &str, name: &str, rate: u32, x: &[f32]) -> Result<MediaItem> {
     let path = free_wav(&super::record::sound_dir(app, sub), name)?;
     let mut w = pn_audio::offline::WavWriter::create(&path, rate, 1, 32, Taken::Number)?;
     w.write(x)?;

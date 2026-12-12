@@ -109,7 +109,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     if crate::verbs::acts(phase) && !held() {
         s.click(crate::Obj::App, None);
         crate::layout::show(ui, s.page, crate::layout::PanelId::Inspector);
-        ui.persist.set_bool("section/app/providers", true);
+        ui.bring_section("app/providers");
         s.win.providers.focus = true;
         ui.relayout()
     }

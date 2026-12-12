@@ -435,6 +435,7 @@ ACES AP1	ACES AP1
 ACES output	ACES 출력
 ACES tone	ACES 톤
 Add audio spectrum	오디오 스펙트럼 추가
+Add chapter bar	챕터 막대 추가
 Add music	음악 추가
 Add sounds	효과음 추가
 Add sounds to transitions and titles	전환과 타이틀에 효과음 추가
@@ -855,8 +856,10 @@ B-frames	B 프레임
 B-roll	B롤
 B-roll role	B롤 역할
 B-spline	B-스플라인
+Background Opacity	배경 불투명도
 Black strip	검은색 띠
 Blurred photo	흐린 사진
+Boomerang	부메랑
 border	테두리
 BT.2111 HDR Bars	BT.2111 HDR 컬러 바
 Back	뒤로
@@ -1137,6 +1140,7 @@ C	C
 CAF of {0} bits is not supported	{0}비트 CAF는 지원되지 않습니다
 Camera and settings	카메라와 촬영 설정
 CDL Power	CDL 파워
+Chapter bar	챕터 막대
 Choose a photo first	먼저 사진을 선택하세요
 Choose a photo of somebody first	먼저 인물 사진을 선택하세요
 Choose two photos or more	사진을 두 장 이상 선택하세요
@@ -1659,6 +1663,7 @@ Counter	카운터
 Counts	계수 방식
 Course	진행
 Cover	덮기
+Cover faces and plates	얼굴과 번호판 가리기
 Cover faces, plates and screens	얼굴, 번호판, 화면 가리기
 Cover made. Change the words, then choose Save frame	커버를 만들었습니다. 문구를 바꾼 다음 프레임 저장을 선택하세요
 Cover picture	표지 이미지
@@ -1724,6 +1729,7 @@ Cut to angle 8	앵글 8로 컷
 Cut to angle 9	앵글 9로 컷
 Cuts are for dividing	컷 지점은 분할에만 사용합니다
 Cuts by voice	음성 기반 컷
+Cuts out whoever or whatever is in the clip, with a white edge and a shadow like a sticker.	클립 속 사람이나 사물을 오려 내고 스티커처럼 흰 테두리와 그림자를 넣습니다.
 Cutting by voice needs sound: no angle of {0} has any	음성으로 전환하려면 사운드가 필요합니다: {0}의 어떤 앵글에도 사운드가 없습니다
 Cutting by voice needs the sound of at least two angles, or faces that can be seen	음성으로 전환하려면 최소 두 앵글의 사운드나 보이는 얼굴이 필요합니다
 Cyan slice	시안 슬라이스
@@ -2160,6 +2166,8 @@ Expected {0} at character {1}	{1}번째 문자에 {0}이(가) 와야 합니다
 Expected {0} at character {1}, not {2}	{1}번째 문자에 {2}이(가) 아니라 {0}이(가) 와야 합니다
 Expects {space}	{space} 입력
 Exponential	지수
+Film from text	글로 영상 만들기
+Film from text…	글로 영상 만들기…
 Finds passages of a long film that stand by themselves and makes an upright timeline with captions of each. What is said is transcribed first.	긴 영상에서 그 자체로 완결된 부분을 찾아 자막이 있는 세로 타임라인으로 만듭니다. 말한 내용은 먼저 받아 적습니다.
 Finish talking head	말하는 영상 완성
 Finished. One undo takes all of it back	완성했습니다. 한 번 실행 취소하면 모두 되돌아갑니다
@@ -2175,23 +2183,33 @@ From 64 to 16384 pixels	64~16384픽셀
 Gives a photo depth: whoever is in front comes nearer faster than the background.	사진에 깊이를 줍니다. 앞에 있는 사람이 배경보다 빨리 다가옵니다.
 How it will look	결과 미리보기
 ID photo…	증명사진…
+Import recordings or photos first	먼저 영상이나 사진을 가져오세요
 In a screen recording the picture comes closer to where somebody types, points or opens something, and goes away again.	화면 녹화에서 입력하거나 클릭하거나 여는 곳으로 화면이 다가갔다가 다시 멀어집니다.
 Instant film	즉석 사진
 Introduction	소개
 Introduction made. Change the words	소개를 만들었습니다. 문구를 바꾸세요
+Lays a bar along the lower edge of the picture that says how far the film is, with the names of its chapters.	화면 아래쪽에 재생 위치와 챕터 이름을 보여 주는 막대를 놓습니다.
 Lays bars over the picture that move with the sound: of the chosen clip, or of the whole film. With a spectrum chosen, it hears the sound again.	소리에 맞춰 움직이는 막대를 화면 위에 올립니다. 선택한 클립의 소리 또는 영화 전체의 소리입니다. 스펙트럼을 선택했으면 소리를 다시 듣습니다.
 Lengths go from 3 to 600 seconds, and the longest has to be longer than the shortest	길이는 3초에서 600초이며, 최장은 최단보다 길어야 합니다
 Lo-fi	로파이
 Lo-fi music	로파이 음악
 Long picture	긴 이미지
+Made a sticker. Edge and shadow are in the Inspector	스티커를 만들었습니다. 테두리와 그림자는 인스펙터에 있습니다
+Made automatically	자동으로 만들기
+Make a film	영상 만들기
 Make cover	커버 만들기
 Make cover of this frame	이 프레임으로 커버 만들기
+Make sticker	스티커 만들기
 Make upright cover	세로 커버 만들기
+Makes a film of a text: a voice of this Mac says it, pictures of the project lie over it, with captions and music.	글로 영상을 만듭니다. 이 Mac의 목소리가 읽고, 프로젝트의 화면과 자막, 음악을 더합니다.
+Makes faces and number plates in the chosen photos unrecognisable.	선택한 사진의 얼굴과 번호판을 알아볼 수 없게 합니다.
+Makes the picture small and round at the lower right, for somebody who speaks beside what they show.	화면을 오른쪽 아래의 둥근 작은 창으로 만듭니다. 보여 주면서 설명할 때 씁니다.
 Mark covers	커버 표시
 Mark good covers	커버로 좋은 장면 표시
 More of the shoulders has to be seen	어깨가 더 보여야 합니다
 No face is seen in this photo	이 사진에 얼굴이 보이지 않습니다
 No face is seen in {0}	{0}에 얼굴이 보이지 않습니다
+No faces and no number plates were found	얼굴이나 번호판을 찾지 못했습니다
 No recording is seen there	그곳에는 촬영 영상이 없습니다
 No sound that comes with Pounce is called {0}	{0}(이)라는 기본 효과음이 없습니다
 No timeline was made	타임라인이 만들어지지 않았습니다
@@ -2207,11 +2225,13 @@ Only sound of the timeline can be shown	타임라인의 소리만 표시할 수 
 Passport of China, 33 × 48 mm	중국 여권, 33 × 48mm
 Piano	피아노
 Piano music	피아노 음악
+Plays the clip, runs it back at the same speed, and plays it again.	클립을 재생하고 같은 속도로 되돌린 뒤 다시 재생합니다.
 Punch in	한 컷씩 번갈아 확대
 Put the playhead on a picture of somebody first	먼저 재생 헤드를 인물이 나오는 화면에 두세요
 Puts large words behind whoever is in the picture: they stand in front of the letters.	큰 글자를 화면 속 사람 뒤에 놓습니다. 사람이 글자 앞에 섭니다.
 Remove the stabilisation first	먼저 흔들림 보정을 제거하세요
 Round corners	둥근 모서리
+Round picture	둥근 작은 화면
 Rounded	둥글게
 Save collage…	콜라주 저장…
 Save cutout…	오려 내기 저장…
@@ -4101,6 +4121,7 @@ Subtitles of the file	파일 안의 자막 가져오기
 Tech	일렉트로닉
 Text behind subject	피사체 뒤에 글자
 The clip shows nothing	클립에 화면이 없습니다
+The film has no chapters yet: name markers, then add the bar again	아직 챕터가 없습니다. 마커에 이름을 붙인 뒤 다시 추가하세요
 The film is too short	영상이 너무 짧습니다
 The flight data of these clips does not say this	이 클립의 비행 데이터에는 이 항목이 없습니다
 The person stays the same size: move the camera towards them or away while you record	인물의 크기가 변하지 않습니다. 촬영할 때 카메라를 가까이하거나 멀리하세요
@@ -4113,7 +4134,11 @@ The playhead is not in the film	재생 헤드가 영상 안에 없습니다
 The playhead is not on {2}	재생 헤드가 {2} 위에 없습니다
 The recording holds no subtitles	원본에 자막이 없습니다
 The spectrum lies over the picture. Style and colours are in the Inspector.	스펙트럼을 화면 위에 올렸습니다. 스타일과 색은 인스펙터에서 바꿀 수 있습니다.
+The speed goes from {1} to {2} %	속도는 {1}%에서 {2}%까지입니다
 The subtitle at {0} is too long for STL	{0}의 자막이 STL에는 너무 깁니다
+The text has {0} letters; at most {1} make a film	글자가 {0}자입니다. 최대 {1}자입니다
+The voice {0} cannot be used for this	목소리 “{0}”은(는) 사용할 수 없습니다
+The voice {0} cannot say this text: choose one of its language	목소리 “{0}”은(는) 이 글을 읽을 수 없습니다. 해당 언어의 목소리를 고르세요
 The words are behind. Change them	글자를 뒤에 놓았습니다. 내용을 바꾸세요
 There are no subtitles to write	기록할 자막이 없습니다
 There are too many subtitles for STL	자막이 너무 많아 STL에 담을 수 없습니다
@@ -4171,6 +4196,7 @@ With a border, 2048 px	테두리 포함, 2048 px
 words on the border	테두리 글자
 Zoom in on screen	화면 확대
 Zoom in on screen recording	화면 녹화 확대
+{0} chapters are too many: at most {1} have room	챕터가 너무 많습니다({0}개). 최대 {1}개입니다
 {0} comes with Pounce	{0}은(는) Pounce에 포함되어 있습니다
 {0} does not run on this Mac	{0}은(는) 이 Mac에서 실행되지 않습니다
 The package is damaged	패키지가 손상되었습니다
@@ -10819,6 +10845,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} % certain	신뢰도 {n} %
 {n} / {of} fps	{n} / {of} fps
 {n} clips go with the music	클립 {n}개가 음악을 따라갑니다
+{n} faces and plates are covered. Look at the photos before you share them	{n}곳을 가렸습니다. 공유하기 전에 사진을 확인하세요
 {n} good covers are marked	커버로 좋은 장면 {n}곳을 표시했습니다
 {n} LUTs relinked	LUT {n}개 다시 링크됨
 {n} after the end	끝 이후 {n}개
@@ -10962,6 +10989,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} that Pounce made and can make again are deleted, not moved to the Trash. Proxies, masks and measurements stay ({kept}), and so does everything that Pounce did not make.	Pounce가 만들었고 다시 만들 수 있는 {n}은(는) 휴지통으로 옮기지 않고 삭제됩니다. 프록시, 마스크, 측정값은 유지되며({kept}), Pounce가 만들지 않은 모든 것도 유지됩니다.
 {n} that sound alike	비슷하게 들리는 것 {n}개
 {n} things were repaired on opening	열 때 {n}개 항목을 복구했습니다
+{n} timelines	타임라인 {n}개
 {n} titles are subtitles now	타이틀 {n}개가 이제 자막입니다
 {n} titles changed, {same} are as they were	타이틀 {n}개 변경, {same}개는 그대로
 {n} titles were added	타이틀 {n}개를 추가했습니다

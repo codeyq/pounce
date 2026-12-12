@@ -169,7 +169,7 @@ pub fn blocked(preset: &str) -> Option<&'static str> {
 pub fn show(s: &mut Session, ui: &mut Ui, key: Option<&str>) {
     s.click(crate::Obj::App, None);
     crate::layout::show(ui, s.page, crate::layout::PanelId::Inspector);
-    ui.persist.set_bool("section/app/plugs", true);
+    ui.bring_section("app/plugs");
     s.win.plugs.focus = true;
     if let Some(k) = key {
         s.win.plugs.open = Some(k.into());

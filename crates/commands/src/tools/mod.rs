@@ -17,6 +17,7 @@ mod cards;
 mod live_grade;
 mod tether;
 mod amf;
+mod chapter_bar;
 mod chart;
 mod checkerboard;
 pub mod by_code;

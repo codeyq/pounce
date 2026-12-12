@@ -79,6 +79,7 @@ cmd.annotate.clear	Takes away what is drawn on the marker; the marker stays.	擦
 cmd.annotate.stop	Puts the pen away, so that the pointer works in the picture as usual.	放下画笔，指针恢复正常。
 cmd.chapter.mark	Lets a chapter of the film begin at this marker; viewers can then jump to it.	让影片的一章从这个标记开始，观众可以直接跳到这里。
 cmd.chapter.picture	Takes the picture at the playhead to stand for the chapter.	用播放头处的画面代表这一章。
+cmd.chapter.bar	Lays a bar along the lower edge of the picture that says how far the film is, with the names of its chapters.	在画面底部加一条进度条，显示播放到哪里和各章的名字。
 cmd.chapter.copy	Copies times and titles of the chapters as text, ready for the description of a video.	把章节时间和标题拷贝成文字，可贴进视频简介。
 # ---- keyframes
 cmd.keyframe.set	Here it has this value; at another time it can have another one, and it changes in between.	此处是这个值，别处可以是另一个值，中间自动变化。
@@ -212,6 +213,7 @@ cmd.frame.live	Saves a photo that moves: the picture at the playhead and the sec
 cmd.beat.ramp	Lets the speed of the chosen pictures go with the music: slow on a beat, fast towards the next one.	让所选画面的速度跟着音乐走：拍点上放慢，拍点之间加速。
 cmd.ramp.montage	Goes fast and slow by turns, as in a montage to music.	快慢交替，适合配音乐的蒙太奇。
 cmd.ramp.jump_cut	Leaves out a few frames at each marker of the clip, so that the picture jumps.	在片段的每个标记处跳过几帧，形成跳切。
+cmd.ramp.boomerang	Plays the clip, runs it back at the same speed, and plays it again.	正放一遍，按原速倒放回来，再正放一遍。
 cmd.ramp.rewind	Plays, runs back fast like a tape, and plays again.	播放一遍，快速倒回，再播一遍。
 cmd.pan.in	The picture comes slowly nearer over the length of the clip.	画面在片段里慢慢推近。
 cmd.pan.out	The picture goes slowly farther away over the length of the clip.	画面在片段里慢慢拉远。
@@ -238,6 +240,7 @@ cmd.crop.reset	Takes the crop away; the whole picture is seen again.	去掉裁�
 cmd.pip.topLeft	Makes the picture small at the top left, over the one below it.	把画面缩小放到左上角，叠在下方画面上。
 cmd.pip.topRight	Makes the picture small at the top right, over the one below it.	把画面缩小放到右上角，叠在下方画面上。
 cmd.pip.bottomLeft	Makes the picture small at the bottom left, over the one below it.	把画面缩小放到左下角，叠在下方画面上。
+cmd.pip.round	Makes the picture small and round at the lower right, for somebody who speaks beside what they show.	把画面缩成右下角的圆形小窗，适合边讲边演示。
 cmd.pip.bottomRight	Makes the picture small at the bottom right, over the one below it.	把画面缩小放到右下角，叠在下方画面上。
 cmd.collage.grid	Shows all selected pictures at once, in a grid.	把所选画面拼成网格，同时显示。
 cmd.collage.row	Shows the selected pictures at once, side by side.	把所选画面左右并排，同时显示。
@@ -580,6 +583,7 @@ cmd.assistant.new	Begins a new conversation; the old ones stay in the list.	开�
 cmd.assistant.stop	Stops the assistant at once; what it has done stays and can be undone.	让助手立刻停下，已做的保留，也可以撤销。
 cmd.assistant.undo	Takes back all that the assistant did for your last message, as one step.	把助手为上一条消息做的全部撤回，算一步。
 cmd.assemble.judge	Measures what is good and what is weak in the cut; nothing is changed.	分析剪辑哪里好、哪里弱，不做任何改动。
+cmd.script.film	Makes a film of a text: a voice of this Mac says it, pictures of the project lie over it, with captions and music.	用一段文字做成影片：本机的声音朗读，配上项目里的画面、字幕和音乐。
 cmd.talk.finish	Finishes the recording of somebody who speaks: filler words and long pauses go, subtitles come, every other shot comes closer, the loudness is right.	把一段口播做成成片：去掉口头语和长停顿，加字幕，镜头隔段推近，响度达标。
 cmd.punch.in	Of somebody who speaks, every other shot comes closer, so that jump cuts look meant. Long shots are cut between sentences first.	说话的镜头隔段放大，让跳剪显得自然。太长的镜头先在句子之间切开。
 cmd.music.lofi	Makes relaxed music for the whole film, with an end. Choose it again for another piece.	为整部影片生成轻松的配乐，有完整的结尾。再选一次换一首。
@@ -620,6 +624,7 @@ cmd.workspace.save	Keeps where all panels are under a name, to come back to it l
 cmd.layout.fastCut	Arranges the window for fast cutting: a larger picture and the most used values over the timeline.	切换到快剪布局：画面更大，常用参数在时间线上方。
 cmd.layout.reset	Puts all panels of this page back where they were at first.	把这个页面的面板恢复到最初的位置。
 cmd.clip.cutOut	Shows only whoever or whatever is in the clip, so that the picture below is seen around it. With nothing below, a copy on the track above is cut out.	只留下片段里的人或物，周围露出下面的画面。下面没有画面时，会在上方轨道放一个抠好的副本。
+cmd.clip.sticker	Cuts out whoever or whatever is in the clip, with a white edge and a shadow like a sticker.	把片段里的人或物抠出来，加上白边和投影，像贴纸一样。
 cmd.clip.textBehind	Puts large words behind whoever is in the picture: they stand in front of the letters.	把大字放到人物身后，人挡在字前面。
 cmd.clip.depth	Gives a photo depth: whoever is in front comes nearer faster than the background.	让照片有立体感：前面的人比背景推近得更快。
 cmd.clip.screen	In a screen recording the picture comes closer to where somebody types, points or opens something, and goes away again.	录屏里打字、点击或打开菜单的地方会自动推近，做完再拉回来。
@@ -849,6 +854,7 @@ cmd.photo.fromLightroom	Brings your photo catalog in with its albums, stars and 
 cmd.photo.lightroomFolder	Says where the photos of the imported catalog are now, if they were not found.	没找到照片时，指出目录里的照片现在在哪里。
 cmd.photo.takeOver	Takes over the edits that were saved beside or in the photo, in place of yours.	采用存在照片旁或照片里的调整，代替现有的。
 cmd.photo.export	Writes the photos as image files, with the size and format that you choose.	把照片渲染成图片文件，尺寸和格式可以选。
+cmd.photo.privacy	Makes faces and number plates in the chosen photos unrecognisable.	把所选照片里的人脸和车牌打上马赛克。
 cmd.photo.cutout	Cuts people or things out of a photo and saves them as a PNG with nothing around them.	把人物或物体从照片里抠出来，存成透明背景的 PNG。
 cmd.photo.document	Makes photos for passports, visas and forms: the person is cut out and put before white, blue or red.	做证件照：把人抠出来，换成白、蓝或红底，按尺寸裁好。
 cmd.photo.tiles	Cuts a photo into nine square pictures, to post side by side.	把一张照片切成九张方图，发出来拼成一张大图。

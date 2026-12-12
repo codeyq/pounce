@@ -145,7 +145,7 @@ pub fn offered(s: &Session, o: &Obj) -> Vec<&'static str> {
                     "clip.alignEyes" => !sound && s.seq().is_some_and(|q| q.stereo),
                     "clip.depth" => !sound && c.is_some_and(|c| crate::verbs::story::still(s, c)),
                     "clip.flight" => !sound && c.is_some_and(|c| crate::verbs::story::flew(s, c)),
-                    "clip.stabilize" | "clip.stabilizeRecorded" | "clip.unstabilize" | "clip.splitLayers" | "clip.flipH" | "clip.flipV" | "clip.privacy" | "clip.cutOut" | "clip.textBehind" | "clip.dolly" | "clip.screen" | "beat.ramp" | "clip.introduce" | "clip.reframe" | "clip.closeUp" | "lens.straighten" | "lens.profile" | "lens.save" | "mask.ellipse" | "mask.rectangle" | "mask.pen" | "cut.scenes" | "cut.scenesHeld" | "pipeline.show" => !sound,
+                    "clip.stabilize" | "clip.stabilizeRecorded" | "clip.unstabilize" | "clip.splitLayers" | "clip.flipH" | "clip.flipV" | "clip.privacy" | "clip.cutOut" | "clip.sticker" | "clip.textBehind" | "clip.dolly" | "clip.screen" | "beat.ramp" | "clip.introduce" | "clip.reframe" | "clip.closeUp" | "lens.straighten" | "lens.profile" | "lens.save" | "mask.ellipse" | "mask.rectangle" | "mask.pen" | "cut.scenes" | "cut.scenesHeld" | "pipeline.show" => !sound,
                     _ => true,
                 },
             });

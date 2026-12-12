@@ -7,6 +7,7 @@ app_info		reads
 assemble	shots	reads
 assemble	music	reads
 assemble	montage	in edit assemble	changes
+assemble	script	cmd script.film	changes
 assemble	rough_cut	in edit assemble	changes
 assemble	highlights	in edit assemble	changes
 assemble	plan	reads
@@ -380,6 +381,7 @@ generator	list	reads
 generator	add	at edit browser tabs/generators	changes
 generator	flight	cmd clip.flight	adds
 generator	spectrum	cmd spectrum.add	adds
+generator	chapters	cmd chapter.bar	adds
 grade	get	reads
 grade	set_curve	at color inspector secondary/tabs/curves	adds
 grade	copy	cmd object.copy	changes
@@ -830,7 +832,7 @@ prefs	keymap_preset	in edit inspector	changes
 prefs	keymap_export	in edit inspector	changes
 prefs	keymap_import	in edit inspector	changes
 privacy	find	reads
-privacy	apply	cmd clip.privacy	adds
+privacy	apply	cmd clip.privacy | cmd photo.privacy	adds
 privacy	check	reads
 privacy	list	reads
 privacy	remove	cmd object.remove	changes
@@ -1034,7 +1036,7 @@ stabilize	get	reads
 stabilize	reframe	cmd clip.reframe	adds
 stabilize	dolly	cmd clip.dolly	adds
 stabilize	screen	cmd clip.screen	adds
-mask	cut_out	cmd clip.cutOut	changes
+mask	cut_out	cmd clip.cutOut | cmd clip.sticker	changes
 title	behind	cmd clip.textBehind	changes
 pan_zoom	depth	cmd clip.depth	changes
 still	grab	cmd still.grab	changes

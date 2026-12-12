@@ -514,6 +514,10 @@ fn a_jump_cut_and_a_rewind() {
     let (a, b) = r.span(r.v[1]);
     assert!((b - a - 112).abs() <= 1 && r.span(r.a[1]) == (a, b) && r.clip(r.v[1]).remap.len() == 8, "{:?} {:?}", (a, b), r.clip(r.v[1]).remap);
     r.undo();
+    r.once("ramp.boomerang");
+    let (a, b) = r.span(r.v[1]);
+    assert!((b - a - 150).abs() <= 1 && r.span(r.a[1]) == (a, b), "{:?}", (a, b));
+    r.undo();
     // with markers it jumps there
     r.sh.s.app.call(&pn_commands::Ctx::none(), "marker", json!({"op": "add", "clip": format!("clip:{}", r.v[1]), "at": "70f", "name": "here"})).unwrap();
     r.settle();

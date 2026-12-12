@@ -24,11 +24,15 @@ pub const STRINGS: &[Entry] = &[
     ("cover.marked", "{n} good covers are marked", "已标出 {n} 个适合做封面的画面"),
     ("dolly.done", "Dolly zoom made", "希区柯克变焦做好了"),
     ("cutout.done", "Cut out. What lies below is seen around it", "已抠出，周围露出下面的画面"),
+    ("privacy.nobody", "No faces and no number plates were found", "没有找到人脸或车牌"),
+    ("privacy.covered", "{n} faces and plates are covered. Look at the photos before you share them", "已打码 {n} 处，分享前请看一遍照片"),
+    ("sticker.done", "Made a sticker. Edge and shadow are in the Inspector", "贴纸做好了，白边和投影在检查器里调"),
     ("depth.none", "Select photos on the timeline first", "先在时间线上选中照片"),
     ("depth.done", "The photos have depth. Both layers can be changed", "照片有了立体感，两层都可以再调"),
     ("behind.word", "TITLE", "标题"),
     ("behind.made", "The words are behind. Change them", "文字已放到后面，改一下内容"),
     ("screen.done", "The picture comes closer where something happens", "已加上推近，画面会跟着操作走"),
+    ("chapters.none", "The film has no chapters yet: name markers, then add the bar again", "影片还没有章节：给标记起名后再加一次"),
     ("spectrum.done", "The spectrum lies over the picture. Style and colours are in the Inspector.", "频谱已加到画面上，样式和颜色在检查器里调。"),
     ("live.done", "The photo is saved, its movie is being rendered. Send both files to the iPhone together", "照片已存好，视频正在渲染。两个文件要一起传到 iPhone"),
     ("beat.done", "{n} clips go with the music", "{n} 个片段已跟着音乐变速"),
@@ -93,11 +97,11 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
         s.hold();
     }
     let timeline = if s.seq().is_some() { Ok(()) } else { Err(tr("story.no_timeline").text) };
-    for c in ["frame.live", "variant.vertical", "variant.square", "variant.shorts", "variant.update", "assemble.judge", "cover.mark", "cover.best", "cover.here", "cover.upright", "accents.add", "spectrum.add", "punch.in", "talk.finish", "music.lofi", "music.piano", "music.upbeat", "music.travel", "music.cinematic", "music.ambient", "music.tech"] {
+    for c in ["frame.live", "variant.vertical", "variant.square", "variant.shorts", "variant.update", "assemble.judge", "cover.mark", "cover.best", "cover.here", "cover.upright", "accents.add", "spectrum.add", "chapter.bar", "punch.in", "talk.finish", "music.lofi", "music.piano", "music.upbeat", "music.travel", "music.cinematic", "music.ambient", "music.tech"] {
         ui.cmds.enable(c, timeline);
     }
     let clips = s.target_clips().into_iter().any(|c| s.is_video(c.id) && c.kind == pn_model::ClipKind::Media);
-    for c in ["clip.privacy", "grade.beforeAfter", "beat.ramp", "clip.dolly", "clip.screen", "clip.cutOut"] {
+    for c in ["clip.privacy", "grade.beforeAfter", "beat.ramp", "clip.dolly", "clip.screen", "clip.cutOut", "clip.sticker"] {
         ui.cmds.enable(c, if clips { Ok(()) } else { Err(tr("story.no_clips").text) });
     }
     ui.cmds.enable("clip.textBehind", if shown(s).is_some() { Ok(()) } else { Err(tr("intro.none").text) });
@@ -143,7 +147,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         _ => None,
     };
     let music = id.strip_prefix("music.").and_then(pn_audio::score::style);
-    if music.is_none() && !matches!(id, "variant.shorts" | "clip.cutOut" | "clip.textBehind" | "clip.depth" | "clip.dolly" | "clip.screen" | "frame.live" | "beat.ramp" | "clip.flight" | "clip.introduce" | "grade.beforeAfter" | "talk.finish" | "cover.mark" | "punch.in" | "accents.add" | "spectrum.add" | "cover.best" | "cover.here" | "cover.upright" | "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
+    if music.is_none() && !matches!(id, "photo.privacy" | "variant.shorts" | "clip.cutOut" | "clip.sticker" | "clip.textBehind" | "clip.depth" | "clip.dolly" | "clip.screen" | "frame.live" | "beat.ramp" | "clip.flight" | "clip.introduce" | "grade.beforeAfter" | "talk.finish" | "cover.mark" | "punch.in" | "accents.add" | "spectrum.add" | "chapter.bar" | "cover.best" | "cover.here" | "cover.upright" | "variant.vertical" | "variant.square" | "variant.update" | "assemble.judge" | "media.autoBins" | "clip.privacy") {
         return false;
     }
     if !acts(phase) {
@@ -212,13 +216,14 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 Ok((ToastKind::Ok, trf("beat.done", &[("n", &n.to_string())])))
             });
         }
-        "clip.cutOut" => {
+        "clip.cutOut" | "clip.sticker" => {
             let Some(q) = s.seq().cloned() else { return true };
             let clips: Vec<String> = s.target_clips().into_iter().filter(|c| s.is_video(c.id) && c.kind == pn_model::ClipKind::Media).map(|c| format!("clip:{}", c.id)).collect();
-            let (of, done) = (format!("timeline:{}", q.id), tr("cutout.done").text);
+            let (of, done) = (format!("timeline:{}", q.id), tr(if id == "clip.cutOut" { "cutout.done" } else { "sticker.done" }).text);
+            let edge = if id == "clip.sticker" { 12 } else { 0 };
             spawn(s, ui, label.clone(), "matte", move |call| {
                 for c in clips {
-                    call("mask", json!({"op": "cut_out", "clip": c, "timeline": of, "label": label}))?;
+                    call("mask", json!({"op": "cut_out", "clip": c, "edge": edge, "timeline": of, "label": label}))?;
                 }
                 Ok((ToastKind::Ok, done.into()))
             });
@@ -293,6 +298,12 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 Ok(if n > 0 { (ToastKind::Ok, trf("punch.done", &[("n", &n.to_string())])) } else { (ToastKind::Info, tr("punch.none").text.into()) })
             });
         }
+        "chapter.bar" => {
+            let o = s.run(ui, "generator", json!({"op": "chapters", "label": label}));
+            if o.is_some_and(|o| o.json["chapters"] == 0) {
+                s.toast(ui, Toast::new(ToastKind::Info, tr("chapters.none").text))
+            }
+        }
         "spectrum.add" => {
             let chosen = s.target_clips();
             // one that is there hears again; else whose sound is chosen, else that of the film
@@ -334,6 +345,20 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             });
         }
         // found, shown and decided upon in the panel: nothing is covered that nobody looked at
+        "photo.privacy" => {
+            let Some(q) = s.seq().cloned() else { return true };
+            let clips: Vec<String> = crate::photo_grid::meant(s).iter().map(|c| format!("clip:{}", c.id)).collect();
+            let of = format!("timeline:{}", q.id);
+            spawn(s, ui, label.clone(), "blur", move |call| {
+                let o = call("privacy", json!({"op": "find", "clips": clips, "kinds": ["faces", "plates"], "timeline": of}))?;
+                let n = o["covers"].as_array().map_or(0, Vec::len);
+                if n == 0 {
+                    return Ok((ToastKind::Info, tr("privacy.nobody").text.into()));
+                }
+                call("privacy", json!({"op": "apply", "review": o["review"], "timeline": of, "label": label}))?;
+                Ok((ToastKind::Ok, trf("privacy.covered", &[("n", &n.to_string())])))
+            });
+        }
         "clip.privacy" => {
             s.win.assemble = Some("faces");
             crate::layout::show(ui, s.page, crate::layout::PanelId::Assemble);

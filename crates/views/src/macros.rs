@@ -168,7 +168,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
             // it is named where it is kept
             s.click(crate::Obj::App, None);
             crate::layout::show(ui, s.page, crate::layout::PanelId::Inspector);
-            ui.persist.set_bool("section/app/macros", true);
+            ui.bring_section("app/macros");
             s.win.macros.focus = true
         }
         "macro.record" => ask(s, ui, json!({"op": "record"})),

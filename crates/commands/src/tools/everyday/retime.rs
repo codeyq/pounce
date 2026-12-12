@@ -15,6 +15,7 @@ pub const PRESETS: &[(&str, &[(f64, f64)])] = &[
     // at the markers of the clip, where it has any (`jumps`)
     ("jump_cut", &[(0.3, 1.0), (0.05, JUMP), (0.3, 1.0), (0.05, JUMP), (0.3, 1.0)]),
     ("rewind", &[(1.0, 1.0), (1.0, -4.0), (1.0, 1.0)]),
+    ("boomerang", &[(1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]),
 ];
 /// The speed of what is left out: it takes no time.
 pub const JUMP: f64 = f64::INFINITY;

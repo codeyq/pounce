@@ -112,8 +112,13 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.enable("audio.unitWindow", if unit.is_some() { Ok(()) } else { Err(tr("units.choose").text) });
     ui.cmds.set_on("audio.unitWindow", unit.is_some_and(pn_audio::au::control::shown));
 }
+/// Timelines that are chosen, in the order in which they are listed.
+fn several(s: &Session) -> Vec<Id> {
+    let chosen = s.ids(Kind::Timeline);
+    s.f.p.sequences.values().filter(|q| chosen.contains(&q.id) && !q.album).map(|q| q.id).collect()
+}
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
-    let mine = id.starts_with("audio.") || id.starts_with("bus.") || id.starts_with("job.") || id.starts_with("quick.");
+    let mine = id.starts_with("audio.") || id == "script.film" || id.starts_with("bus.") || id.starts_with("job.") || id.starts_with("quick.");
     if !mine && id != "media.show" {
         return false;
     }
@@ -202,6 +207,13 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             if let Some(id) = queue::add(s, ui) {
                 queue::start(s, ui, vec![id]);
             }
+        }
+        // several timelines that are chosen in the Browser, each as it is (short films that were cut out of a long one)
+        "job.add" if several(s).len() > 1 => {
+            let list = several(s);
+            let name = format!("{} · {}", ui.cmds.label(id), trf("queue.n_timelines", &[("n", &list.len().to_string())]));
+            let ops: Vec<serde_json::Value> = list.iter().map(|t| json!({"tool": "render", "args": {"op": "add", "timeline": format!("timeline:{t}"), "start": false}})).collect();
+            s.run(ui, "batch", json!({"ops": ops, "label": name}));
         }
         "job.add" => {
             if let Some(id) = queue::add(s, ui) {

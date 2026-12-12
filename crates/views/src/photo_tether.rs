@@ -124,7 +124,7 @@ pub fn run(s: &mut Session, ui: &mut Ui) {
         return ask(s, ui, "capture", json!({"op": "tether", "action": "stop"}));
     }
     if !s.app.doors.open(Door::Capture) {
-        ui.persist.set_bool("section/app/capture", true);
+        ui.bring_section("app/capture");
         crate::bars::show_setting(s, ui, "capture");
         return s.toast(ui, Toast::new(ToastKind::Info, tr("tether.off").text));
     }

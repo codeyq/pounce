@@ -679,7 +679,7 @@ fn live_grade(s: &mut Session, ui: &mut Ui) {
     match one_camera(&s.win.outside).filter(|_| s.app.doors.open(Door::Capture)) {
         Some(c) => ask(s, ui, "capture", json!({"op": "live_grade", "action": "start", "source": c})),
         None => {
-            ui.persist.set_bool("section/app/capture", true);
+            ui.bring_section("app/capture");
             crate::bars::show_setting(s, ui, "capture");
             let key = if s.app.doors.open(Door::Capture) { "livegrade.one" } else { "capture.off" };
             s.toast(ui, Toast::new(ToastKind::Info, tr(key).text));
@@ -704,7 +704,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
         return true;
     }
     if !s.app.doors.open(Door::Capture) || s.win.outside.chosen.is_empty() {
-        ui.persist.set_bool("section/app/capture", true);
+        ui.bring_section("app/capture");
         crate::bars::show_setting(s, ui, "capture");
         let key = if s.app.doors.open(Door::Capture) { "capture.none" } else { "capture.off" };
         s.toast(ui, Toast::new(ToastKind::Info, tr(key).text));

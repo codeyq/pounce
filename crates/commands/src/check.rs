@@ -342,6 +342,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("privacy", "step", 1.0, 60.0),
     // films that are made
     ("assemble", "secs", 1.0, 36_000.0),
+    ("assemble", "speed", 50.0, 200.0),
     ("assemble", "seed", 0.0, 9e15),
     ("assemble", "pace", 0.05, 20.0),
     ("assemble", "shortest", 0.04, 3600.0),
@@ -352,6 +353,7 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("assemble", "cut", 1.0, 1e5),
     ("variant", "secs", 0.0, 36_000.0),
     ("variant", "count", 1.0, 20.0),
+    ("mask", "edge", 0.0, 200.0),
     ("variant", "shortest", 3.0, 600.0),
     ("variant", "longest", 3.0, 600.0),
     ("cover", "count", 1.0, 24.0),

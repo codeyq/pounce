@@ -143,6 +143,13 @@ fn somebody_is_cut_out() {
     let v = picture(&k, 1.0);
     let green = v.iter().filter(|x| x[1] > 0.9 && x[0] < 0.1 && x[2] < 0.1).count() as f64 / v.len() as f64;
     assert!(green > 0.45 && green < 0.9 && face(&k, 1.0) > 0.1, "{green}");
+    // as a sticker: white around it
+    k.ok("history", json!({"op": "undo"}));
+    k.ok("mask", json!({"op": "cut_out", "clip": c, "edge": 14}));
+    let w = picture(&k, 1.0);
+    let white = |v: &[[f32; 3]]| v.iter().filter(|x| x.iter().all(|c| *c > 0.97)).count();
+    assert!(white(&w) > white(&v) + 600, "{} {}", white(&w), white(&v));
+    assert_eq!(k.p().active().unwrap().clip(id(&json!(c))).unwrap().fx.iter().map(|f| f.kind.to_string()).collect::<Vec<_>>(), ["border", "drop_shadow"]);
     // nobody is in it
     let g = k.ok("place", json!({"source": {"kind": "generator", "generator": "gradient", "duration": "3s"}, "mode": "append"}))["video"][0].clone();
     assert!(k.no("mask", json!({"op": "cut_out", "clip": g})).contains("is no recording and no photo"));

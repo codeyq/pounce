@@ -208,7 +208,7 @@ Compressed codecs round pictures; a check says that the file is what the encoder
 
 Make a vertical version and Make a square version make a timeline that follows the first one, with the subject in the frame; Update versions brings later changes over and keeps what you changed by hand.
 
-**Cut into shorts** (menu Timeline) makes short films of a long one in which somebody speaks, such as a podcast, a lecture or a stream. Pounce looks for passages of 15 to 60 seconds that stand by themselves: they begin with a question or something that catches, speak of one thing, and end where the speaker pauses. Each becomes an upright timeline with the speaker in the frame and captions, named after what is said; the best one comes first. What is said is transcribed on this Mac first. An agent that you ask can read the transcript and choose the passages instead.
+**Cut into shorts** (menu Timeline) makes short films of a long one in which somebody speaks, such as a podcast, a lecture or a stream. Pounce looks for passages of 15 to 60 seconds that stand by themselves: they begin with a question or something that catches, speak of one thing, and end where the speaker pauses. Each becomes an upright timeline with the speaker in the frame and captions, named after what is said; the best one comes first. What is said is transcribed on this Mac first. An agent that you ask can read the transcript and choose the passages instead. Choose several timelines in the Browser, and Add to queue puts all of them into the queue.
 
 ## Photos that move
 

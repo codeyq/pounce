@@ -139,13 +139,13 @@ A take is another source for the same place: select media in the Pool and a clip
 - **Dolly zoom** (menu Clip): record while the camera goes towards somebody or away from them. Pounce finds them and gives the clip keyframes for zoom and position, so that they stay as large as they are and what is behind them seems to come or go.
 - **Zoom in on screen recording** (menu Clip): in a recording of a screen the picture comes closer to where somebody types, points or opens something, goes on to the next place, and away when nothing happens or the page changes. It goes by what changes in the picture, so any screen recording will do. What it makes are keyframes of zoom and position.
 - **Text behind subject** (menu Clip): large words lie behind whoever or whatever is in the picture at the playhead. Pounce puts the words on one track and a copy of the clip on the track above, of which only the subject is seen. Type your own words; move and style them like any title.
-- **Cut out subject** (menu Clip): nothing is seen of a clip but who or what is in it. Over another picture it is cut out where it lies: lay two takes of one camera that stands still over each other, cut out the upper one, and the same person is seen twice. With nothing below, a copy on the track above is cut out, and what you put between the two is behind the subject. Hair and fast movement may show at the edges.
+- **Cut out subject** (menu Clip): nothing is seen of a clip but who or what is in it. Over another picture it is cut out where it lies: lay two takes of one camera that stands still over each other, cut out the upper one, and the same person is seen twice. With nothing below, a copy on the track above is cut out, and what you put between the two is behind the subject. Hair and fast movement may show at the edges. **Make sticker** does the same and adds a white edge and a shadow.
 - **3D photo** (menu Clip) gives photos on the timeline depth: who or what is in front is cut out onto the track above, the hole behind it is filled in, and the front comes nearer faster than the rest. Both layers are ordinary clips.
 - **Between frames**: Nearest frame, Frame blend, Optical flow or Machine learning, in the Inspector under Speed (Frame interpolation). Machine learning uses the frame processor of macOS where only one of the two frames shows something, and optical flow for the rest; where macOS has none, and while playing, it is optical flow.
 - **Upscale**, in the Inspector of a clip: 2x, 3x or 4x the pixels, with sharpness and noise reduction. Model of macOS uses the model that macOS has on this Mac (nothing is downloaded); without it, and while playing, Pounce enlarges the picture itself.
 - Recordings of a high frame rate: Play frame by frame plays every recorded frame of the media item as one frame of the timeline.
 
-Jump cut leaves out frames at the markers of a clip, Rewind plays it back and on again. In the Keyframes panel the curve of a ramp has handles, Free curve smooths a point, and a second lane shows the speed in per cent.
+Jump cut leaves out frames at the markers of a clip, Rewind plays it back and on again, Boomerang runs it back at its own speed and plays it again. In the Keyframes panel the curve of a ramp has handles, Free curve smooths a point, and a second lane shows the speed in per cent.
 
 ## Aligning pictures
 
@@ -299,7 +299,7 @@ Known: levels are those of the clips with their volume, fades and faders, before
 
 ## Markers, flags, history
 
-`M` sets a marker, `⇧M` and `⌥M` go to the next and the previous. A marker has a name, a note, a colour and a length; as a chapter it goes into the movie. Clip markers stay on the content of a clip. Flags (16 colours) and labels tell clips and media apart. Markers go with a ripple unless Ripple markers (menu Timeline) is off.
+`M` sets a marker, `⇧M` and `⌥M` go to the next and the previous. A marker has a name, a note, a colour and a length; as a chapter it goes into the movie. **Add chapter bar** (menu Timeline) lays a bar along the lower edge of the picture that says how far the film is, with the names of its chapters; after chapters were changed, use it again. Clip markers stay on the content of a clip. Flags (16 colours) and labels tell clips and media apart. Markers go with a ripple unless Ripple markers (menu Timeline) is off.
 
 **Annotations.** Draw arrow, line, ellipse, rectangle or freehand (menu Mark, Annotate) draws on the picture of a marker, with colour and width. Annotations (menu View, Overlays) hides them. They are never part of the film; Burn in annotations in a job draws them into that file.
 
@@ -356,6 +356,8 @@ Record macro (menu Pounce, Macros) keeps the commands that you use, Run macro 1 
 ## Assembling by machine
 
 Assemble (a panel) makes a first cut of the footage, to music or to a narration, from what it measures in the pictures and the sound, and says why it chose each shot. It is a proposal; everything in it is an ordinary clip, and the next best shots are kept beside it as takes.
+
+**Film from text…** (menu Timeline) makes a whole film of a text. Type or paste it into Voices in the Inspector, choose a voice if you like, and press **Make a film**: a voice of this Mac says it, recordings and photos of the project that show what is said lie over it, with captions, music that is made for it and the right loudness. An empty line is a longer pause. Everything in it is an ordinary clip; one undo takes it all away. Better voices than those that macOS comes with can be downloaded in System Settings, Accessibility, Spoken Content.
 
 Photos can be in it too: select them in the pool with the footage, or switch on **Photos** where nothing is selected. They fill the frame and move slowly, towards what one looks at first. On the Photo page, **Make film of photos** in the menu of a photo makes one of the photos you chose, or of the whole album.
 

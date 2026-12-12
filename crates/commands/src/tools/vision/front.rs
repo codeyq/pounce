@@ -13,6 +13,9 @@ const ALL: f64 = 10.0;
 const GROWS: f64 = 1.06;
 const MORE: f64 = 1.1;
 
+/// Of the outline: less than the first is nothing, more than the second all.
+const SURE: [f64; 2] = [0.3, 0.92];
+
 /// What is asked of other commands.
 type Call<'a> = dyn Fn(&str, Value) -> Result<Value> + 'a;
 
@@ -66,7 +69,11 @@ fn again(p: &mut Project, seq: Id, clip: Id, from: Time, to: Time, n: usize) -> 
 /// Nothing is seen of a clip but who or what is in it. Where that is, shares of its picture, and which of the two it is.
 fn cut(call: &Call, clip: Id, name: &str, at: &str) -> Result<(Place, &'static str)> {
     let node = call("grade_node", json!({"op": "add", "clip": cid(clip), "label": "Cutout"}))?["address"].clone();
-    let (_, place, which) = subject(call, clip, at, &node)?.with_context(|| format!("nobody and nothing stands out in '{name}'"))?;
+    let (o, place, which) = subject(call, clip, at, &node)?.with_context(|| format!("nobody and nothing stands out in '{name}'"))?;
+    // what may be a part of it and may be not is none: no shadow of the background goes along
+    for w in o["windows"].as_array().into_iter().flatten() {
+        call("param_set", json!({"target": w, "values": {"matte_clip": SURE}}))?;
+    }
     call("grade_node", json!({"op": "alpha_out", "clip": cid(clip), "node": node}))?;
     Ok((place, which))
 }
@@ -88,10 +95,16 @@ pub(super) fn cut_out(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let i = seq.video.iter().position(|t| t.index_of(x.id).is_some()).context("no video track")?;
     let below = seq.video[..i].iter().filter(|t| !t.muted).flat_map(|t| &t.clips).any(|y| y.enabled && y.start < x.end() && y.end() > x.start);
     let copy = a.bool("above").unwrap_or(!below);
+    let edge = a.f64("edge").filter(|e| *e > 0.0);
     let call = caller(app, c, &seq);
     let (o, info) = app.batch(a, "Cut out subject", || {
         let id = if copy { app.mutate(&Args::new(json!({}))?, "Cut out subject", |p| again(p, seq.id, x.id, x.start, x.end(), 1))?.0.0 } else { x.id };
         let (b, which) = cut(&call, id, &x.name, &frame(&seq, at))?;
+        // an edge around it, as a sticker has
+        if let Some(wide) = edge {
+            call("fx", json!({"op": "add", "clip": cid(id), "type": "border", "values": {"width": wide, "color": a.get("color").cloned().unwrap_or(json!("#ffffff"))}}))?;
+            call("fx", json!({"op": "add", "clip": cid(id), "type": "drop_shadow"}))?;
+        }
         Ok(json!({"clip": cid(id), "of": cid(x.id), "subject": which, "bounds": bounds(&b)}))
     })?;
     Ok(with(info, o).into())

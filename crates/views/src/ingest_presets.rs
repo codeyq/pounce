@@ -148,7 +148,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
         "media.ingestPresets" => {
             s.click(crate::Obj::App, None);
             crate::layout::show(ui, s.page, crate::layout::PanelId::Inspector);
-            ui.persist.set_bool("section/app/ingest", true);
+            ui.bring_section("app/ingest");
             s.win.ingest.focus = true
         }
         "ingest.back" => {

@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.16.0 (preview) — 2026-12-11
+
+- New: Film from text. Type or paste a text: a voice of the Mac says it, recordings and photos of the project lie over it, with captions and music. 新增：“文稿成片”。写一段文字，用 Mac 的声音朗读，配上项目里的素材和照片、字幕和音乐。
+- New: Add chapter bar shows how far the film is and the names of its chapters. Several timelines that are chosen in the Browser go into the queue at once. 新增：“添加章节进度条”，显示播放到哪里和各章的名字。在浏览器里选中的多条时间线可以一次加入队列。
+- New: Make sticker cuts a person or a thing out with a white edge and a shadow; Round picture makes a small round picture of somebody who speaks; Boomerang plays a clip, back and again. 新增：“做成贴纸”抠出人或物，加白边和投影；“圆形小窗”把讲话的人缩成圆形小画面；“来回播放”让片段正放、倒放、再正放。
+- Photos: Cover faces and plates makes them unrecognisable. Cut-out people and things have cleaner edges. 照片：“人脸和车牌打码”。抠出的人和物边缘更干净。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.15.0 (preview) — 2026-12-11
 
 - New, in the menu Clip: Text behind subject puts large words behind whoever is in the picture; Cut out subject shows only a person or a thing, over another picture; 3D photo lets whoever is in front of a photo come nearer faster than the background. 新增（“片段”菜单）：“文字放到人物后面”把大字放到人物身后；“抠出主体”只留下人或物，叠在别的画面上；“立体照片”让照片里前面的人比背景推近得更快。

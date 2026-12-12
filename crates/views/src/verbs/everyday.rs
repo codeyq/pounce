@@ -49,7 +49,7 @@ pub const STRINGS: &[Entry] = &[
     ("menu.flags", "Flags", "旗标"),
     ("menu.sound", "Sound between frames", "帧间移动声音"),
 ];
-const RAMPS: [&str; 10] = ["slow_in", "slow_out", "speed_up", "flash_in", "flash_out", "bullet", "hero", "montage", "jump_cut", "rewind"];
+const RAMPS: [&str; 11] = ["slow_in", "slow_out", "speed_up", "flash_in", "flash_out", "bullet", "hero", "montage", "jump_cut", "rewind", "boomerang"];
 /// The folder that stills of markers go to, while the panel is open.
 #[derive(Default)]
 struct Folder(Option<(Ticket<Vec<PathBuf>>, Id, bool)>);
@@ -212,7 +212,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let footage = s.seq().is_some_and(|q| q.video.iter().any(|t| t.clips.iter().any(|c| c.kind == ClipKind::Media)));
     ui.cmds.enable("timeline.handles", if footage { Ok(()) } else { Err(tr("day.no_media").text) });
     let markers = s.seq().is_some_and(|q| q.markers.iter().any(|m| !m.off));
-    for id in ["photo.export", "photo.print", "photo.collage", "photo.tiles", "photo.document", "photo.cutout", "photo.group", "photo.auto", "photo.camera"] {
+    for id in ["photo.export", "photo.print", "photo.collage", "photo.tiles", "photo.document", "photo.cutout", "photo.privacy", "photo.group", "photo.auto", "photo.camera"] {
         ui.cmds.enable(id, if s.seq().is_some_and(|q| q.album) { Ok(()) } else { Err(tr("day.not_album").text) });
     }
     crate::photo_merge::enable(s, ui);
@@ -531,7 +531,12 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 "pip.bottomLeft" => "bottom_left",
                 _ => "bottom_right",
             };
-            call(s, ui, "fx", json!({"op": "pip", "clips": addrs(&pics), "values": {"anchor": anchor}}), &pics);
+            let mut v = json!({"anchor": anchor});
+            if id == "pip.round" {
+                // (a face beside what is shown)
+                v = json!({"anchor": "bottom_right", "shape": "ellipse", "ratio": 1, "width": 18, "border": 6, "shadow": true})
+            }
+            call(s, ui, "fx", json!({"op": "pip", "clips": addrs(&pics), "values": v}), &pics);
         }
         _ if id.starts_with("collage.") => {
             let n = pics.len();

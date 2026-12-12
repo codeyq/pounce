@@ -62,7 +62,7 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
     ("sizing", &[("get", "clip at"), ("presets", ""), ("save", "target targets place name at overwrite"), ("apply", "target targets place name"), ("reset", "target targets place"), ("preset_remove", "name")]),
     ("lens", &[("analyze", "clips at"), ("save", "clip name"), ("apply", "clips"), ("list", "text")]),
     ("mask", &[
-        ("object", "clip subject at point text from to handles target shape size"), ("cut_out", "clip at above"), ("wipe", "target subject point at size"), ("paint", "target points pressure radius soft flow erase to_edges at from to"), ("paint_clear", "target at"), ("make", "clip target subject"), ("list", "clip"), ("remove", "files"),
+        ("object", "clip subject at point text from to handles target shape size"), ("cut_out", "clip at above edge color"), ("wipe", "target subject point at size"), ("paint", "target points pressure radius soft flow erase to_edges at from to"), ("paint_clear", "target at"), ("make", "clip target subject"), ("list", "clip"), ("remove", "files"),
         ("add", "target shape points smooth op_with invert opacity feather expand enabled point at"), ("set", "target shape points smooth key at op_with invert opacity feather expand enabled"), ("delete", "target shape"),
         ("place", "target values key at"), ("get", "target"),
     ]),
@@ -130,11 +130,11 @@ pub(crate) const USES: &[(&str, &[(&str, &str)])] = &[
         ("script_save", "comp clip fx node name overwrite"), ("script_list", ""), ("passes", "comp clip fx media group"), ("crypto", "comp clip fx node at"), ("pick", "comp clip fx node at at_xy names add"), ("calibrate", "comp clip fx node lines"), ("template_save", "comp clip fx kind name path overwrite dur intro outro"), ("import_3d", "comp clip fx path group values pos"), ("export_camera", "comp clip fx node path overwrite at dur"), ("variants", "comp clip fx node set choice prim"), ("export_3d", "comp clip fx node path overwrite at dur"), ("review", "comp clip fx node values"),
     ]),
     ("link", &[("help", ""), ("list", "target at"), ("check", "target expression at"), ("set", "target expression at"), ("remove", "target bake at")]),
-    ("generator", &[("list", ""), ("add", "type at dur track clip values points smooth open"), ("flight", "clips units show words"), ("spectrum", "target from to clip values")]),
+    ("generator", &[("list", ""), ("add", "type at dur track clip values points smooth open"), ("flight", "clips units show words"), ("spectrum", "target from to clip values"), ("chapters", "from to edge names")]),
     ("assemble", &[
         ("shots", "ids"), ("music", "ids music"), ("montage", "ids photos album music secs seed pace order shortest longest from size rate must title dissolve flawed repeat nat reframe name images"),
         ("rough_cut", "ids photos music secs seed size rate brief lines titles cover nat reframe name images"), ("highlights", "ids secs shortest longest size rate words flawed repeat nat reframe name images"),
-        ("plan", "plan cut"), ("apply", "plan swap name reframe images"), ("judge", "music limits render"),
+        ("script", "text voice speed style music ids size rate seed name captions"), ("plan", "plan cut"), ("apply", "plan swap name reframe images"), ("judge", "music limits render"),
     ]),
     ("collab", &[("list", ""), ("changes", "since mine"), ("follow", "after kinds wait mine"), ("lease", "objects seconds note"), ("release", "lease"), ("share", "name"), ("unshare", ""), ("lock", "objects"), ("unlock", "objects"), ("refresh", "prefer resolve discard"), ("say", "note"), ("join", "name"), ("leave", ""), ("cloud", "step bytes copy prefer resolve")]),
     ("assistants", &[("list", ""), ("show", "id"), ("connect", "id agreed"), ("disconnect", "id agreed"), ("test", "id")]),

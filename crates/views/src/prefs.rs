@@ -1331,7 +1331,7 @@ fn act(ui: &mut Ui, s: &mut Session, d: &Def, a: ParamAct) {
 fn about(ui: &mut Ui, s: &mut Session) {
     let t = ui.theme;
     if s.win.show_about {
-        ui.persist.set_bool("section/app/about", true);
+        ui.bring_section("app/about");
     }
     let o = Section::new(tr("prefs.about")).addr("app/about").persist("app/about").closed(true).show(ui);
     if s.win.show_about {

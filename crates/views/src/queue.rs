@@ -19,6 +19,7 @@ use std::path::PathBuf;
 
 pub const STRINGS: &[Entry] = &[
     ("queue.draft", "New job", "新任务"),
+    ("queue.n_timelines", "{n} timelines", "{n} 条时间线"),
     ("queue.preset", "Preset", "预设"),
     ("queue.no_preset", "None", "无"),
     ("queue.changed", "changed", "已修改"),

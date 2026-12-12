@@ -74,7 +74,7 @@ fn id() -> Id {
 }
 /// `display.calibrate`: the section is there, open.
 pub fn show(s: &mut Session, ui: &mut Ui) {
-    ui.persist.set_bool("section/app/calibrate", true);
+    ui.bring_section("app/calibrate");
     crate::bars::show_setting(s, ui, "calibrate")
 }
 /// Esc while a colour is in the viewer: it ends. False: there is none.

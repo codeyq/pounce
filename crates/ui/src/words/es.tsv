@@ -435,6 +435,7 @@ ACES AP1	ACES AP1
 ACES output	Salida ACES
 ACES tone	Tonal ACES
 Add audio spectrum	Añadir espectro de audio
+Add chapter bar	Añadir barra de capítulos
 Add music	Añadir música
 Add sounds	Añadir sonidos
 Add sounds to transitions and titles	Añadir sonidos a transiciones y títulos
@@ -855,8 +856,10 @@ B-frames	Fotogramas B
 B-roll	Recursos
 B-roll role	Función de recurso
 B-spline	B-spline
+Background Opacity	Opacidad del fondo
 Black strip	Franja negra
 Blurred photo	Foto desenfocada
+Boomerang	Bumerán
 border	borde
 BT.2111 HDR Bars	Barras HDR BT.2111
 Back	Atrás
@@ -1137,6 +1140,7 @@ C	C
 CAF of {0} bits is not supported	No se admite CAF de {0} bits
 Camera and settings	Cámara y ajustes
 CDL Power	Potencia CDL
+Chapter bar	Barra de capítulos
 Choose a photo first	Elija primero una foto
 Choose a photo of somebody first	Elija primero una foto de alguien
 Choose two photos or more	Elige dos fotos o más
@@ -1659,6 +1663,7 @@ Counter	Contador
 Counts	Cuenta
 Course	Progreso
 Cover	Cubrir
+Cover faces and plates	Cubrir caras y matrículas
 Cover faces, plates and screens	Ocultar caras, matrículas y pantallas
 Cover made. Change the words, then choose Save frame	Portada creada. Cambia el texto y elige Guardar fotograma
 Cover picture	Imagen de portada
@@ -1724,6 +1729,7 @@ Cut to angle 8	Cortar al ángulo 8
 Cut to angle 9	Cortar al ángulo 9
 Cuts are for dividing	Los cortes sirven para dividir
 Cuts by voice	Cortes por voz
+Cuts out whoever or whatever is in the clip, with a white edge and a shadow like a sticker.	Recorta a quien o lo que está en el clip, con borde blanco y sombra, como una pegatina.
 Cutting by voice needs sound: no angle of {0} has any	Cortar por voz necesita sonido: ningún ángulo de {0} lo tiene
 Cutting by voice needs the sound of at least two angles, or faces that can be seen	Cortar por voz necesita el sonido de al menos dos ángulos o caras visibles
 Cyan slice	Sector cian
@@ -2160,6 +2166,8 @@ Expected {0} at character {1}	Se esperaba {0} en el carácter {1}
 Expected {0} at character {1}, not {2}	Se esperaba {0} en el carácter {1}, no {2}
 Expects {space}	Espera {space}
 Exponential	Exponencial
+Film from text	Película a partir de texto
+Film from text…	Película a partir de texto…
 Finds passages of a long film that stand by themselves and makes an upright timeline with captions of each. What is said is transcribed first.	Busca pasajes de una película larga que se sostienen solos y hace de cada uno una línea de tiempo vertical con subtítulos. Antes transcribe lo que se dice.
 Finish talking head	Terminar vídeo hablado
 Finished. One undo takes all of it back	Terminado. Un solo deshacer lo revierte todo
@@ -2175,23 +2183,33 @@ From 64 to 16384 pixels	De 64 a 16384 píxeles
 Gives a photo depth: whoever is in front comes nearer faster than the background.	Da profundidad a una foto: quien está delante se acerca más rápido que el fondo.
 How it will look	Así se verá
 ID photo…	Foto de carné…
+Import recordings or photos first	Primero importa grabaciones o fotos
 In a screen recording the picture comes closer to where somebody types, points or opens something, and goes away again.	En una grabación de pantalla, la imagen se acerca adonde alguien escribe, señala o abre algo, y luego se aleja.
 Instant film	Foto instantánea
 Introduction	Presentación
 Introduction made. Change the words	Presentación creada. Cambie el texto
+Lays a bar along the lower edge of the picture that says how far the film is, with the names of its chapters.	Pone en el borde inferior una barra que indica por dónde va la película, con los nombres de los capítulos.
 Lays bars over the picture that move with the sound: of the chosen clip, or of the whole film. With a spectrum chosen, it hears the sound again.	Pone sobre la imagen barras que se mueven con el sonido: el del clip elegido o el de toda la película. Con un espectro elegido, vuelve a escuchar el sonido.
 Lengths go from 3 to 600 seconds, and the longest has to be longer than the shortest	Las duraciones van de 3 a 600 segundos, y la mayor debe superar a la menor
 Lo-fi	Lo-fi
 Lo-fi music	Música lo-fi
 Long picture	Imagen larga
+Made a sticker. Edge and shadow are in the Inspector	Pegatina creada. El borde y la sombra están en el inspector
+Made automatically	Hecho automáticamente
+Make a film	Crear película
 Make cover	Crear portada
 Make cover of this frame	Crear portada con este fotograma
+Make sticker	Crear pegatina
 Make upright cover	Crear portada vertical
+Makes a film of a text: a voice of this Mac says it, pictures of the project lie over it, with captions and music.	Hace una película de un texto: lo dice una voz de este Mac, con imágenes del proyecto, subtítulos y música.
+Makes faces and number plates in the chosen photos unrecognisable.	Hace irreconocibles las caras y matrículas de las fotos elegidas.
+Makes the picture small and round at the lower right, for somebody who speaks beside what they show.	Hace la imagen pequeña y redonda abajo a la derecha, para quien habla junto a lo que muestra.
 Mark covers	Marcar portadas
 Mark good covers	Marcar buenas portadas
 More of the shoulders has to be seen	Deben verse más los hombros
 No face is seen in this photo	No se ve ninguna cara en esta foto
 No face is seen in {0}	No se ve ninguna cara en {0}
+No faces and no number plates were found	No se encontraron caras ni matrículas
 No recording is seen there	Ahí no se ve ninguna grabación
 No sound that comes with Pounce is called {0}	Ningún sonido incluido se llama {0}
 No timeline was made	No se creó ninguna línea de tiempo
@@ -2207,11 +2225,13 @@ Only sound of the timeline can be shown	Solo se puede mostrar el sonido de la l�
 Passport of China, 33 × 48 mm	Pasaporte de China, 33 × 48 mm
 Piano	Piano
 Piano music	Música de piano
+Plays the clip, runs it back at the same speed, and plays it again.	Reproduce el clip, lo devuelve a la misma velocidad y lo reproduce otra vez.
 Punch in	Acercar alternando planos
 Put the playhead on a picture of somebody first	Coloque primero el cursor sobre una imagen de alguien
 Puts large words behind whoever is in the picture: they stand in front of the letters.	Pone palabras grandes detrás de quien está en la imagen, que queda delante de las letras.
 Remove the stabilisation first	Quite primero la estabilización
 Round corners	Esquinas redondeadas
+Round picture	Imagen redonda
 Rounded	Redondeado
 Save collage…	Guardar collage…
 Save cutout…	Guardar recorte…
@@ -4101,6 +4121,7 @@ Subtitles of the file	Subtítulos del archivo
 Tech	Electrónica
 Text behind subject	Texto detrás del sujeto
 The clip shows nothing	El clip no muestra nada
+The film has no chapters yet: name markers, then add the bar again	La película aún no tiene capítulos: pon nombre a los marcadores y vuelve a añadir la barra
 The film is too short	La película es demasiado corta
 The flight data of these clips does not say this	Los datos de vuelo de estos clips no lo indican
 The person stays the same size: move the camera towards them or away while you record	La persona no cambia de tamaño: acerque o aleje la cámara mientras graba
@@ -4113,7 +4134,11 @@ The playhead is not in the film	El cursor no está dentro de la película
 The playhead is not on {2}	El cursor no está sobre {2}
 The recording holds no subtitles	La grabación no contiene subtítulos
 The spectrum lies over the picture. Style and colours are in the Inspector.	El espectro está sobre la imagen. El estilo y los colores están en el inspector.
+The speed goes from {1} to {2} %	La velocidad va de {1} a {2} %
 The subtitle at {0} is too long for STL	El subtítulo en {0} es demasiado largo para STL
+The text has {0} letters; at most {1} make a film	El texto tiene {0} letras; como máximo {1} hacen una película
+The voice {0} cannot be used for this	La voz {0} no sirve para esto
+The voice {0} cannot say this text: choose one of its language	La voz {0} no puede decir este texto: elige una de su idioma
 The words are behind. Change them	El texto está detrás. Cámbialo
 There are no subtitles to write	No hay subtítulos que escribir
 There are too many subtitles for STL	Hay demasiados subtítulos para STL
@@ -4171,6 +4196,7 @@ With a border, 2048 px	Con borde, 2048 px
 words on the border	texto del borde
 Zoom in on screen	Acercar la pantalla
 Zoom in on screen recording	Acercar en la grabación de pantalla
+{0} chapters are too many: at most {1} have room	{0} capítulos son demasiados: caben {1} como máximo
 {0} comes with Pounce	{0} viene con Pounce
 {0} does not run on this Mac	{0} no funciona en este Mac
 The package is damaged	El paquete está dañado
@@ -10819,6 +10845,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} % certain	{n} % de certeza
 {n} / {of} fps	{n} / {of} fps
 {n} clips go with the music	{n} clips siguen la música
+{n} faces and plates are covered. Look at the photos before you share them	{n} caras y matrículas cubiertas. Mira las fotos antes de compartirlas
 {n} good covers are marked	{n} buenas portadas marcadas
 {n} LUTs relinked	{n} LUT vinculadas de nuevo
 {n} after the end	{n} después del final
@@ -10962,6 +10989,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {n} that Pounce made and can make again are deleted, not moved to the Trash. Proxies, masks and measurements stay ({kept}), and so does everything that Pounce did not make.	Se eliminarán {n} que Pounce creó y puede volver a crear, sin pasar por la Papelera. Los proxies, máscaras y mediciones se conservan ({kept}), igual que todo lo que no creó Pounce.
 {n} that sound alike	{n} que suenan parecido
 {n} things were repaired on opening	Se repararon {n} cosas al abrir
+{n} timelines	{n} líneas de tiempo
 {n} titles are subtitles now	{n} títulos son ahora subtítulos
 {n} titles changed, {same} are as they were	{n} títulos cambiados, {same} siguen como estaban
 {n} titles were added	Se han añadido {n} títulos

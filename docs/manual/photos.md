@@ -221,6 +221,8 @@ Soft proof (menu of a photo › Print and proof) shows the photo as it will be i
 
 **Save cutout…** cuts people out of each chosen photo, or the things that stand out of it where nobody is, and saves them as PNG files that are transparent around them.
 
+**Cover faces and plates** makes faces and number plates in the chosen photos unrecognisable. Look at the photos before you share them: faces from the side, small ones and unusual plates may be missed. One undo takes it away.
+
 ## By command
 
 ```sh

@@ -75,7 +75,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
         "app.updates" => {
             s.click(crate::Obj::App, None);
             crate::layout::show(ui, s.page, crate::layout::PanelId::Inspector);
-            ui.persist.set_bool("section/app/updates", true);
+            ui.bring_section("app/updates");
             s.win.updates.reveal = true;
             ui.relayout()
         }

@@ -28,6 +28,7 @@ mod search;
 pub(crate) mod summary;
 pub mod reviews;
 pub(crate) mod seen;
+mod script_film;
 mod shorts;
 mod variant;
 

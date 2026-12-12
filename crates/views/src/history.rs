@@ -297,6 +297,8 @@ const WORDS: &[(&str, &str)] = &[
     ("Collage", "拼贴"),
     ("Flight data", "飞行数据"),
     ("Audio spectrum", "音频频谱"),
+    ("Chapter bar", "章节进度条"),
+    ("Film from text", "文稿成片"),
     ("Cut into shorts", "切成短视频"),
     ("Introduction", "定格介绍"),
     ("Dolly zoom", "希区柯克变焦"),

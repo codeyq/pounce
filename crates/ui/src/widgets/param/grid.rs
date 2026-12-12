@@ -8,6 +8,16 @@ use crate::text::Elide;
 use crate::theme::*;
 use pn_base::{rect, vec2};
 
+const COME: &str = "section.come";
+impl Ui {
+    /// A section that is kept under this name opens and comes into view.
+    pub fn bring_section(&mut self, persist: &str) {
+        let key = format!("section/{persist}");
+        self.persist.set_bool(&key, true);
+        *self.state::<String>(Id::new(COME)) = key;
+        self.relayout()
+    }
+}
 /// Adapter from a model to the property grid.
 pub trait ParamSource {
     fn count(&self) -> usize;
@@ -236,6 +246,12 @@ impl<'a> Section<'a> {
             None => format!("section/{}/{}", ui.path(), self.cap.key),
         };
         let mut open = ui.persist.bool(&pkey).unwrap_or(!self.closed);
+        // one that was asked for comes into view, with some of what is in it
+        let come = ui.state::<String>(Id::new(COME));
+        if *come == pkey {
+            come.clear();
+            ui.reveal(rect(r.x, r.y, r.w, r.h + 240.0))
+        }
         let subject = !self.addr.is_empty() && ui.subject() == self.addr;
         let o = ui.interact(r, id, Sense::CLICK | Sense::DRAG);
         let rest = if self.depth > 0 { t.bg_stripe } else { t.bg_header };

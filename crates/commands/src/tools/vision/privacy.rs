@@ -77,7 +77,7 @@ fn find(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             skipped.push(format!("clip:{id} on {} is no picture (sound and subtitles have no faces)", seq.track_label(f.0.id)));
             continue;
         }
-        match Shot::open(app, &seq, *id) {
+        match Shot::seen(app, &seq, *id) {
             Ok(s) => shots.push(s),
             Err(e) => skipped.push(format!("{e:#}")),
         }
@@ -135,8 +135,9 @@ fn find(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let ctl = Ctl { progress: &|_| {}, cancelled: &|| (c.cancelled)() };
     for ((i, t), p) in tracks.iter().zip(&who) {
         let s = &shots[*i];
-        // one sighting of little confidence is a pattern in the leaves
-        if t.samples.is_empty() || t.samples.len() < 2 && t.samples.iter().all(|x| x.confidence < 0.75) {
+        // one sighting of little confidence is a pattern in the leaves (a photo has no more than one)
+        let sure = if s.f.media.info.is_still() { 0.4 } else { 0.75 };
+        if t.samples.is_empty() || t.samples.len() < 2 && t.samples.iter().all(|x| x.confidence < sure) {
             continue;
         }
         let at = on_clip(s, &covering::complete(s, &t.samples.iter().map(|x| (x.frame, x.bounds)).collect::<Vec<_>>(), &ctl)?);
@@ -309,7 +310,7 @@ fn apply(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             continue;
         }
         ensure!(!(c.cancelled)(), "cancelled");
-        let s = Shot::open(app, &seq, *id).with_context(|| format!("clip:{id} of the review"))?;
+        let s = Shot::seen(app, &seq, *id).with_context(|| format!("clip:{id} of the review"))?;
         let same = (s.clip.media, s.clip.src_in, s.clip.dur, s.clip.speed.to_bits(), s.clip.reverse) == (was.media, was.src_in, was.dur, was.speed.to_bits(), was.reverse);
         let same = same && r.files.get(id).is_none_or(|f| *f == s.f.media.info.stamp());
         ensure!(same, "clip:{id} shows something else than when it was reviewed: find again");

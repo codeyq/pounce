@@ -39,9 +39,13 @@ fn written(app: &App, a: &Args, st: &Style, seed: u32, x: &[[f32; 2]]) -> Result
 pub(super) fn compose(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let n = a.need("style")?;
     let st = score::style(n).with_context(|| format!("style: there is no '{n}'. {}", score::STYLES.iter().map(|s| format!("{}: {}", s.id, s.about)).collect::<Vec<_>>().join("; ")))?;
-    let seq = app.seq(a)?;
-    let at = a.time("at", app, &seq)?.unwrap_or(Time::ZERO);
     let place = a.bool("place") != Some(false);
+    let seq = match app.seq(a) {
+        // (music that is laid nowhere needs no timeline)
+        Err(_) if !place && a.get("secs").is_some() && a.get("timeline").is_none() => Default::default(),
+        s => s?,
+    };
+    let at = a.time("at", app, &seq)?.unwrap_or(Time::ZERO);
     let p = app.project();
     // the one that lies there is replaced: another one is tried
     let old: Vec<(Id, Id)> = seq.audio.iter().filter(|t| place && !t.locked).flat_map(|t| t.clips.iter().map(move |x| (t.id, x))).filter(|(_, x)| x.start == at && p.media.get(&x.media).is_some_and(|m| made(&m.path).is_some())).map(|(t, x)| (t, x.id)).collect();
